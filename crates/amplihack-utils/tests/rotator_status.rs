@@ -8,8 +8,9 @@
 
 use amplihack_utils::rotator_status::{
     CycleStatus, FRESH_MARGIN_SECS, LIMIT_RESUME_TIMEOUT_MARGIN, LIMIT_RESUME_TIMEOUT_SECS, Ledger,
-    MAX_WAIT, auto_switch_on_from, foreign_rotator, is_rotator, ledger_path, parse_cycle, pid_path,
-    read_cycle, read_ledger, resolve_root_from, rotator_down_at, valid_live_name,
+    MAX_LEDGER_BYTES, MAX_WAIT, auto_switch_on_from, foreign_rotator, is_rotator, ledger_path,
+    parse_cycle, pid_path, read_cycle, read_ledger, resolve_root_from, rotator_down_at,
+    valid_live_name,
 };
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -383,11 +384,11 @@ fn parse_cycle_refuses_other_versions_and_garbage() {
 }
 
 #[test]
-fn parse_cycle_refuses_more_than_64_kib() {
+fn parse_cycle_refuses_more_than_the_ledger_limit() {
     let mut raw =
         format!(r#"{{"version":1,"last_cycle":{{"at":{NOW},"outcome":"swapped"}},"pad":""#)
             .into_bytes();
-    raw.resize(64 * 1024 + 10, b'x');
+    raw.resize(MAX_LEDGER_BYTES as usize + 10, b'x');
     raw.extend_from_slice(b"\"}");
     assert_eq!(parse_cycle(&raw, NOW), None);
 }
@@ -1055,9 +1056,9 @@ fn issue_2857_live_room_survives_the_file_checks_unchanged() {
     assert!(read_cycle(root.path(), NOW).is_none(), "world-writable");
     let big = format!(
         r#"{{"version":1,"pad":"{}","last_cycle":{{"at":{NOW},"outcome":"swapped","live_room":true}}}}"#,
-        "x".repeat(70 * 1024)
+        "x".repeat(MAX_LEDGER_BYTES as usize + 1)
     );
-    assert!(parse_cycle(big.as_bytes(), NOW).is_none(), "over 64 KiB");
+    assert!(parse_cycle(big.as_bytes(), NOW).is_none(), "over the limit");
     let v2 = br#"{"version":2,"last_cycle":{"at":1,"outcome":"swapped","live_room":true}}"#;
     assert!(parse_cycle(v2, NOW).is_none(), "an unknown version");
 }

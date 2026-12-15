@@ -1,15 +1,12 @@
 //! The state of a rotate cycle and of a watch process's retained readings.
 
 use super::super::cred_identity::{DEFAULT_READ, ReadFn};
-use super::super::decide::last_good::{LastGood, live_last_good};
-use super::super::decide::{Probed, Reading};
 use super::super::fresh::{RereadFn, live};
 use super::super::identify::Skip;
 use super::super::key_check::{self, KeyCheckFn};
 use super::super::ledger::RotateState;
 use super::super::log::Sink;
 use super::super::measure::probe_reading::credit_why::ProbeWhys;
-use super::super::observe::Snap;
 use super::super::revalidate;
 use super::super::settings::Settings;
 use super::MeasureFn;
@@ -112,6 +109,10 @@ pub struct Ctx {
     /// candidates in order only until one is confirmed (`walk_read`). Set
     /// by `run_cycle` for each run; the one-shot `rotate` reads every login.
     pub(in crate::commands::profile::rotate) watch: bool,
+    /// Issue #3914: a watch cycle a test steps waits for every read, with
+    /// no cycle deadline ([`Self::cycle_deadline`]). Only the watch loop
+    /// sets it, once, for a rotator a test armed to step.
+    pub(in crate::commands::profile::rotate) wait_all: bool,
     /// Issue #2909: the last reading this process took of each login.
     pub(in crate::commands::profile::rotate) stored: super::event_read::Stored,
     /// The clock of the decision; tests set a synthetic one.
@@ -135,6 +136,14 @@ pub struct Ctx {
     /// Issue #3778: why each login's last probe failed, noted by the reads
     /// and written to the rotate log for a credit login.
     pub(in crate::commands::profile::rotate) probe_whys: ProbeWhys,
+    /// Issue #3916: why each config folder last got no approved account
+    /// move, so a lasting cause is one line and not one every cycle.
+    pub(in crate::commands::profile::rotate) approval_skips:
+        super::super::swap::account_moves::SkipLog,
+    /// Issue #3157: the shared live record a ledger write left to write
+    /// once the rotate lock is released (`shared_live::stage`).
+    pub(in crate::commands::profile::rotate) shared_pending:
+        super::super::prelude::shared_live::Pending,
 }
 
 impl Ctx {
@@ -190,6 +199,7 @@ impl Ctx {
             switch_read: None,
             event: false,
             watch: false,
+            wait_all: false,
             stored: super::event_read::Stored::default(),
             now: crate::commands::profile::auto_switch::kit::now,
             call_check: None,
@@ -197,6 +207,8 @@ impl Ctx {
             entry_check: None,
             sign_in_claude: crate::commands::profile::sign_in_end::Claude::CacheOnly,
             probe_whys: ProbeWhys::default(),
+            approval_skips: Default::default(),
+            shared_pending: Default::default(),
         }
     }
 
@@ -211,6 +223,17 @@ impl Ctx {
         self.entry_check = Some(super::super::spend_blocks::model_entry::check);
         self.sign_in_claude = crate::commands::profile::sign_in_end::Claude::Host;
         self
+    }
+
+    /// When a watch cycle that began at `start` stops waiting for its reads
+    /// (`measure::cycle_deadline`); `None` for a stepped cycle, which waits
+    /// for every read (issue #3914).
+    pub(in crate::commands::profile::rotate) fn cycle_deadline(
+        &self,
+        start: std::time::Instant,
+    ) -> Option<std::time::Instant> {
+        let interval = std::time::Duration::from_secs(self.settings.interval);
+        (!self.wait_all).then(|| super::super::measure::cycle_deadline(start, interval))
     }
 
     /// The probe mode a read-only run forces, whatever the environment says.
@@ -306,32 +329,4 @@ fn emit_new(out: &mut Sink, t: i64, prev: &mut Vec<String>, lines: Vec<String>) 
         out.emit(t, line);
     }
     *prev = lines;
-}
-
-impl Ctx {
-    /// Issue #3724: when the live probe `probe` measured nothing, the live
-    /// login's last good reading at `at` (the watch's held reading or its
-    /// usage-history point, `last_good::live_last_good`), which an
-    /// unconfirmed swap's target must not exceed. Only then is the usage
-    /// history read a second time in the cycle, for this one login.
-    pub(in crate::commands::profile::rotate) fn live_last_good(
-        &self,
-        snap: &Snap,
-        probe: &Probed,
-        at: i64,
-    ) -> Option<LastGood> {
-        if matches!(probe.reading, Reading::Measured { .. }) {
-            return None;
-        }
-        let live = snap.measured_live()?;
-        let held = self.live_series.held(live, at).map(|h| LastGood {
-            reading: Reading::Measured {
-                session: h.session,
-                week: h.week,
-            },
-            at: h.at,
-            observed_at: Some(h.at),
-        });
-        live_last_good(self.store.root(), live, held, at)
-    }
 }

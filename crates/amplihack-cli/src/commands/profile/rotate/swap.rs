@@ -289,18 +289,15 @@ pub(super) fn swap_with(
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
     super::swap_authorize::check_record(store, to, incoming.account())
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
-    // Issue #3777: only the rotator's own move between plan logins holds
-    // Claude Code's "don't ask again", and only when the user opted in.
-    let plan = match (mover, basis) {
-        (Mover::Rotator { .. }, Some(s))
-            if !platform && !platform_out && account_moves::opted_in() =>
-        {
-            account_moves::plan_starts(store, s, &from, to)
-        }
-        _ => None,
+    // Issues #3777 and #3884: only the rotator's own move, with its setting on, onto
+    // a login `platform` (read before the move) found no API key approves moves.
+    let rotator = basis.filter(|_| account_moves::approves(mover) && !platform);
+    let moved = account_moves::Move {
+        outgoing: auth.outgoing.account(),
+        incoming: incoming.account(),
+        key_out: platform_out,
     };
-    let hold = (plan.as_deref().zip(auth.outgoing.account()))
-        .map(|(plan_starts, from)| account_moves::Hold { from, plan_starts });
+    let hold = rotator.and_then(|s| account_moves::hold(rs, store, s, moved));
     finish(rs, home, &j, &incoming, live_login_at, hold)?;
     drop_locks(store, rs, home, &mut j)?;
     rs.delete_journal()?;

@@ -52,13 +52,12 @@ fn snap() -> Snap {
     }
 }
 
-/// The cycle saw `quiet` and `tried` answer HTTP 429, made a test call on
-/// `tried` that was not accepted, and found the reset `stale` stated pass.
+/// The cycle saw `quiet` and `tried` answer HTTP 429 and found the reset
+/// `stale` stated pass. Issue #3848: no test call is made on either.
 fn seen() -> Seen {
     let mut s = Seen::default();
     s.extra.labels.insert(n("quiet"), ProbeLabel::Http429);
     s.extra.labels.insert(n("tried"), ProbeLabel::Http429);
-    s.extra.tested.insert(n("tried"), false);
     s.passed = vec![n("stale")];
     s
 }
@@ -75,8 +74,8 @@ fn each_login_not_measured_is_named_with_why() {
     assert!(why("busy").contains("4242"), "names the holding process");
     assert_eq!(why("lent"), Skip::Leased.as_str());
     assert_eq!(why("quiet"), ProbeLabel::Http429.as_str());
-    assert!(why("tried").starts_with(ProbeLabel::Http429.as_str()));
-    assert!(why("tried").contains("not accepted"));
+    assert_eq!(why("tried"), ProbeLabel::Http429.as_str());
+    assert!(!why("tried").contains("test call"), "{}", why("tried"));
     assert!(why("stale").contains("reset passed"));
     assert!(why("other").contains("no reading"));
 }

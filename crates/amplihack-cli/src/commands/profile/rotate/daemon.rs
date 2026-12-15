@@ -3,7 +3,7 @@
 //! and process checks used by `status` and `stop` (in `control.rs`) live
 //! here.
 
-use super::cycle::{self, Ctx, CycleOutcome, LOCK_WAIT, Mode, prototype_guard};
+use super::cycle::{self, CycleOutcome, LOCK_WAIT, Mode, prototype_guard};
 use super::exhausted::{self, paused};
 use super::inflight::{finish_refreshes, refresh_grace};
 use super::ledger::{LastCycle, RotateState};
@@ -25,6 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+#[path = "daemon_start.rs"]
+pub(super) mod start;
 #[path = "wake.rs"]
 pub(super) mod wake;
 pub use amplihack_utils::rotator_status::DaemonState;
@@ -187,8 +189,7 @@ fn record_root(rs: &RotateState, home: &Path, root: &Path) -> Vec<ProfileError> 
 /// What starts the background process: [`spawn`], or a fake in tests.
 pub(super) type Spawner = dyn Fn(&RotateState, &Settings, &Path) -> Result<u32, ProfileError>;
 
-/// The argv after the executable that [`spawn`] gives the daemon:
-/// `profile rotate watch <flags> --spawned`.
+/// The argv [`spawn`] gives after the executable: `profile rotate watch <flags> --spawned`.
 ///
 /// `scripts/check-leaked-rotators.sh` finds leaked daemons by the exact
 /// entries `profile`, `rotate`, `watch` and `--spawned`;
@@ -302,17 +303,16 @@ pub fn watch(
         let why = format!("overflow: gate not recorded, auto-switch will not use overflow ({e})");
         log_line(&rs, &why);
     }
-    let archive_home = home.clone();
-    let mut ctx = Ctx::new(store.clone(), home, s).with_rereads();
-    ctx.stop = Some(stop.clone());
+    let mut ctx = start::ctx(store, home, s, &stop); // #3157: one line, and the record
     // Issue #1844: reads that outlast a cycle are used by the next one.
     let (probe_secs, _) = crate::commands::profile::probe_limits::timeout_from_env(None);
     let probe_timeout = Duration::from_secs(probe_secs);
     ctx.in_flight = Some(std::sync::Mutex::new(super::inflight::InFlight::new(
         super::inflight::max_age(probe_timeout),
     )));
-    // Armed once, after the stop flag, with any test lifetime pipe (#2909, #2095).
+    // Armed once, after the stop flag, with any test pipes (#2909, #2095, #3914).
     let mut waker = wake::Waker::arm(&rs, &stop);
+    ctx.wait_all = waker.start_steps(&rs, &stop);
     let mut idle = false;
     while !stop.load(Ordering::SeqCst) {
         follow.at_cycle_start(&ctx, &stop, &rs);
@@ -323,7 +323,7 @@ pub fn watch(
                 // Issue #2279 (D6): heal the hooks block after the cycle,
                 // outside the swap lock. It never changes the outcome.
                 Ok(outcome) => super::hook_heal::after_cycle(outcome, &ctx),
-                Err(e) => log_line(&rs, &failure(&e)),
+                Err(e) => super::swap::account_moves::after_failed_cycle(&ctx, &e),
             }
         } else if !idle {
             idle = true;
@@ -334,7 +334,7 @@ pub fn watch(
         if let Some(line) = exhausted::watch_line(store.root(), now()) {
             log_line(&rs, &line);
         }
-        super::sessions_daily::tick(&rs, &archive_home, now(), &stop);
+        super::sessions_daily::tick(&rs, &ctx.home, now(), &stop);
         ctx.event = waker.wait(&rs, s.interval, &stop).event();
     }
     // SR-9: `stop` is `PROBE_CANCEL`, already set here. A refresh counts
@@ -352,7 +352,7 @@ pub fn watch(
 }
 
 /// The log line for a cycle that failed: a refused swap is an ALERT.
-fn failure(e: &ProfileError) -> String {
+pub(super) fn failure(e: &ProfileError) -> String {
     match e {
         ProfileError::RotateRefused(_) => format!("ALERT: {e}"),
         ProfileError::RotatePrototypeRunning => "skip: the external rotator is running".into(),

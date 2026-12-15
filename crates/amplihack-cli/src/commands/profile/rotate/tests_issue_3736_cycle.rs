@@ -329,6 +329,7 @@ fn on_credit_verdict(live: &Probed, credit_2: Option<Probed>, projected: Option<
         platform_block: None,
         live_projected: projected,
         regains_first: None,
+        live_counted: false,
         swapped_at: None,
         now: t,
     })

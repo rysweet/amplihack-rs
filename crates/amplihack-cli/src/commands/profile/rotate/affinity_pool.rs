@@ -17,8 +17,10 @@
 //!    that still has room and whose week use is below `--week-at`.
 //!
 //! With no known source organisation the pool is every usable login, as
-//! before. `capacity` on a [`Candidate`] means "qualifies and is not held";
-//! `room` is not read. The shared `amplihack_utils::organisation_affinity` is
+//! before. The record of logins live in another rotator (issue #3157) is
+//! applied within the pool once it is chosen, never to choose it.
+//! `capacity` on a [`Candidate`] means "qualifies and is not held"; `room`
+//! is not read. The shared `amplihack_utils::organisation_affinity` is
 //! unchanged, because auto-switch uses it too. Pure functions: no file, no
 //! clock, no network.
 

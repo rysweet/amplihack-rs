@@ -82,6 +82,8 @@ fn settings() -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        shared_live: Default::default(),
+        approve_account_moves: true,
     }
 }
 
@@ -173,6 +175,7 @@ fn cand(name: &str, p: &Probed) -> Measured {
         windows: p.windows.clone(),
         spend_limit: p.spend_limit,
         unknown: p.unknown,
+        live_elsewhere: false,
     }
 }
 
@@ -269,6 +272,7 @@ impl<'a> Case<'a> {
             unmeasured_plan: &self.unmeasured,
             live_projected: None,
             regains_first: None,
+            live_counted: false,
             swapped_at: self.swapped_at,
             now: NOW,
         })
@@ -1577,6 +1581,7 @@ fn issue_2136_blocked_overflow_room_fallback_ranks_only_its_pool() {
                 unmeasured_plan: &[],
                 live_projected: None,
                 regains_first: None,
+                live_counted: false,
                 swapped_at: None,
                 now: NOW,
             },

@@ -611,6 +611,8 @@ mod profile_usage_direct;
 mod issue_3392_shared_login;
 #[path = "issue_3486_rotator_readings_stand_in.rs"]
 mod issue_3486_rotator_readings_stand_in;
+#[path = "issue_3848_reads_per_cycle.rs"]
+mod issue_3848_reads_per_cycle;
 #[path = "remote_cli_contract.rs"]
 mod remote_cli_contract;
 #[path = "runner_probe_cleanup.rs"]
@@ -811,3 +813,8 @@ mod issue_3817_spend_model_limit;
 // login under the ceiling has session room.
 #[path = "issue_3860_above_ceiling.rs"]
 mod issue_3860_above_ceiling;
+
+// Issue #3914: a recipe run's runner capability probe waits until the run is
+// stopped, never for a fixed time, so a loaded host cannot fail a turn run.
+#[path = "issue_3914_runner_probe.rs"]
+mod issue_3914_runner_probe;

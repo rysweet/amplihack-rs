@@ -3,12 +3,9 @@
 //!
 //! A swap is due when the live login has a standing recorded block, or the
 //! decision moves it at its threshold (`Reason::Threshold`) or on its
-//! projection (`Reason::Projected`). When such a swap's target reads unknown
-//! (HTTP 429, or a read still running), the gate takes the reading the
-//! decision used, within issue #2820's bounds (recent, a known per-model
-//! week, none at `--week-at`), and the swap line says it was not confirmed
-//! and how old that reading was. A swap that is not due is unchanged: an
-//! unknown target is rejected and the cycle stays.
+//! projection (`Reason::Projected`). Issue #3848 withdraws the acceptance
+//! this issue gave such a swap: a target that reads unknown (HTTP 429) is
+//! rejected and the cycle stays, as for a swap that is not due.
 //!
 //! A target whose read is still running in this cycle is joined, not
 //! rejected unread: the gate waits for that read's own result (no timer)

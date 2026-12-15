@@ -160,20 +160,50 @@ fn drive(adapter: &str, case: &str, extra: &[&str]) -> (Harness, Output) {
             "\nworktree status: {}",
             git(&h.repo, &["status", "--porcelain"])
         ));
-        for name in [
-            "adapter-calls",
-            "assessments",
-            "state/turns/001/reading.json",
-            "state/turns/001/decision.json",
-            "state/turns/001/before-assessment.json",
-            "state/turns/001/turn.log",
-        ] {
-            if let Ok(text) = fs::read_to_string(h.base.join(name)) {
+        details.push_str(&format!("\nturns: {:?}", h.turns()));
+        let mut names = vec!["adapter-calls".to_owned(), "assessments".to_owned()];
+        // Every turn's records, so that a failed turn the loop ran past is
+        // reported with its own log and result.
+        for turn in h.turns() {
+            for file in [
+                "reading.json",
+                "decision.json",
+                "before-assessment.json",
+                "result.json",
+                "turn.log",
+            ] {
+                names.push(format!("state/turns/{turn}/{file}"));
+            }
+        }
+        names.push("state/loop-end.json".to_owned());
+        for name in names {
+            if let Ok(text) = fs::read_to_string(h.base.join(&name)) {
                 details.push_str(&format!("\n{name}: {text}"));
             }
         }
         details
     };
+    // The loop's own records exist before any value in them is checked, so a
+    // drive that did not produce them reports its diagnostics, not NotFound.
+    //
+    // `command.output()` above returns only after the drive has ended, so a
+    // missing record comes from the drive's own turns, not from the test
+    // reading early. Under heavy load (#3914 item 3) turn 001's run failed
+    // its runner capability probe on a ten-second limit before any step,
+    // and turn 002 ended the drive. That probe now waits until the run is
+    // stopped (`issue_3914_runner_probe`); this check keeps any other failed
+    // turn reported with its records.
+    for record in [
+        h.state.join("turns/001/decision.json"),
+        h.state.join("loop-end.json"),
+    ] {
+        assert!(
+            record.is_file(),
+            "{adapter}, {case}: the drive wrote no {}: {}",
+            record.display(),
+            diagnostic()
+        );
+    }
     assert_eq!(
         report["stop_reason"],
         expected_reason,

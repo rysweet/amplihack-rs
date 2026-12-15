@@ -1,104 +1,126 @@
-//! Issue #3777: after a login move, Claude Code asks a session started as
-//! one account whether it may go on as another. Until someone answers, the
-//! session says that nothing was sent. Claude Code keeps the answer
-//! "Continue, and don't ask again" in `approvedAccountMoves` of
-//! `~/.claude.json`: one key per pair, `login:<account>:<org>` for the
-//! account the session started as, `>`, and the same for the account now
-//! signed in, with the value `true`.
+//! Issues #3777, #3884 and #3916: after a login move, Claude Code asks a
+//! session started as one account whether it may go on as another. Until
+//! someone answers, the session does nothing. Claude Code keeps the answer
+//! "Continue, and don't ask again" in `approvedAccountMoves` of the
+//! `.claude.json` in the session's config folder: one key per ordered pair,
+//! `login:<account>:<org>` for the account the session started as, `>`, and
+//! the same for the account now signed in, with the value `true`.
 //!
-//! The owner gave standing approval for that answer on moves between plan
-//! logins. The write is off unless [`OPT_IN_VAR`] is `1` in the rotator's
-//! environment ([`opted_in`]): the key format is inferred from strings in
-//! the Claude Code binary, no run has shown that a session reads the pair,
-//! and a pair once written is never removed (below), so nothing is added to
-//! a file the user owns until the user asks for it. With the variable set,
-//! the rotator's own swap between plan logins writes the pair in
-//! the same write that puts the incoming `oauthAccount` in place
-//! (`swap_finish::finish`), and the rotate log records one line for it.
-//! Nothing is typed into any pane. Whether a running session reads the
-//! pair before it refuses to send has not been shown (see the reference's
-//! "Account moves held for Claude Code"); the log line is what ties a
-//! stalled session to a pair that was written.
+//! The owner gave standing approval for that answer on every move among the
+//! known accounts (issue #3916). An account is known when a profile in the
+//! store has a usable record of it ([`known_keys`]), plan, credit, excluded
+//! and other-organization profiles alike, or when a config folder's
+//! `.claude.json` names it ([`config_keys`]). An account without both an
+//! account uuid and an organization gives no key. The approvals are written unless
+//! the setting (`settings::approve_moves`) is off:
+//! - in the rotator's own move ([`hold`]), into `$HOME/.claude.json`, in the
+//!   same write that puts the incoming `oauthAccount` in place
+//!   (`swap_finish::finish`), when its `Settings::approve_account_moves` is
+//!   on ([`approves`]);
+//! - into every config folder ([`sync`]): `$HOME` and each profile's folder,
+//!   after an accepted `profile login` ([`at_sign_in`]), a `profile add` and
+//!   a hand `profile switch` ([`after_command`]), and after every rotator
+//!   cycle that is not a dry run ([`after_cycle`]), the first one at start
+//!   among them. The watch does so after a cycle that failed too
+//!   ([`after_failed_cycle`]). A pair a running session drops when it
+//!   rewrites its file comes back at the watch's next cycle.
 //!
-//! A session may have started on a login several moves ago. For each
-//! approved pair that ends at the outgoing login and starts at a plan login
-//! (one with an expected record that is not marked for overflow), the pair
-//! from that start to the incoming login is approved too. A pair that
-//! starts anywhere else, such as an overflow login a person approved by
-//! hand, is kept and never extended. A value that is not an object is never
-//! replaced. A hand switch, an overflow or API-key move and a recovery write
-//! nothing here.
+//! Each folder's write has its own re-read, merge, daily backup
+//! ([`claude_json_backup`]) and atomic replace (`account_moves_write.rs`).
+//! The rotate log gets one line of two counts per folder written
+//! ([`count_line`]), naming the folder as `$HOME` or by its profile name and
+//! no account. A folder whose write adds no pair because something it needs
+//! cannot be read, kept or written is one warning and one rotate log line
+//! ([`Skip`]), not repeated at later cycles while the cause stays the same
+//! ([`SkipLog`]); the other folders are still written.
 //!
-//! Nothing here removes a pair. Every pair added runs between two plan
-//! logins, so with `N` distinct plan logins at most `N × (N − 1)` keys are
-//! ever added. They are not pruned because a pair written here cannot be
-//! told apart from the same pair a person approved in Claude Code.
+//! Nothing here removes a key: one written here cannot be told apart from
+//! the same key a person approved in Claude Code, and the pairs of a login
+//! removed later stay. With `N` known accounts at most `N × (N − 1)` keys
+//! are added to each folder.
 
 use super::super::identify::Account;
-use super::super::identity_claims;
+use super::super::ledger::RotateState;
 use super::super::observe::Snap;
-use crate::commands::profile::auto_switch::kit::State;
+use super::super::settings::approve_moves;
+use super::super::swap_authorize::Mover;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::store::ProfileStore;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+// Declared here, not in rotate/mod.rs: that file is at the 400-line budget
+// of `tests_source_scan::rotate_files_stay_within_the_line_budget`.
+#[path = "claude_json_backup.rs"]
+pub(in crate::commands::profile) mod claude_json_backup;
+// Kept apart so this file has room under the same budget.
+#[path = "account_moves_write.rs"]
+mod write;
+// Issue #3916: the write into every config folder, and its triggers.
+#[path = "account_moves_sync.rs"]
+mod sync;
+// Issue #3916: the accounts the store and the config folders know.
+#[path = "account_moves_known.rs"]
+mod known;
+// Issue #3916: why a folder got no pair, and when that is logged.
+#[path = "account_moves_skip.rs"]
+mod skip;
+
+pub use known::{config_keys, known_keys};
+#[cfg(test)]
+pub use skip::skip_line_in;
+pub use skip::{Refusal, Skip, SkipLog, skip_line, skipped};
+pub use sync::{after_command, after_cycle, after_failed_cycle, at_sign_in};
+#[cfg(test)]
+pub use sync::{folders, sync, sync_locked};
+#[cfg(test)]
+pub(in crate::commands::profile) use write::{BEFORE_REPLACE, BEFORE_REREAD};
+pub use write::{HomeJson, back_up, before_reread, config_keys_in, merge, read_home, write_folder};
 
 /// The key in `~/.claude.json` where Claude Code keeps the choice.
 pub const APPROVED_MOVES: &str = "approvedAccountMoves";
 
-/// The variable that turns the write on. Only the value `1` turns it on;
-/// unset, empty or any other value leaves `~/.claude.json` without a pair.
-pub const OPT_IN_VAR: &str = "AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES";
+/// The variable of the setting that turns the write off
+/// (`settings::approve_moves`).
+#[cfg(test)]
+pub const SETTING_VAR: &str = approve_moves::FLAG.1;
 
-/// Whether [`OPT_IN_VAR`] is `1` in this process's environment. Read at
-/// each swap, so a rotator started without it writes nothing.
-pub fn opted_in() -> bool {
-    std::env::var_os(OPT_IN_VAR).is_some_and(|v| v == "1")
+/// Whether the setting's variable leaves the write on in this process.
+/// Read at each accepted `profile login`; a rotator reads its `Settings`.
+pub fn enabled() -> bool {
+    approve_moves::from_env(&|k| std::env::var_os(k))
 }
 
-/// The choice to hold for one rotator move: the outgoing account and the
-/// plan logins whose earlier approved pairs may be carried on.
-#[derive(Clone, Copy)]
-pub struct Hold<'a> {
-    pub from: &'a Account,
-    pub plan_starts: &'a [String],
+/// Whether the swap of `mover` may add pairs: a rotator move with its
+/// `Settings::approve_account_moves` on. A hand move never does.
+pub fn approves(mover: Mover) -> bool {
+    matches!(
+        mover,
+        Mover::Rotator {
+            approve_moves: true,
+            ..
+        }
+    )
 }
 
-/// The `login:<account>:<org>` half of a key, for an account that names one
-/// user in one organization with no `:` or `>` in either id.
-pub fn login_key(a: &Account) -> Option<String> {
-    half(a.uuid()?, a.org()?)
+/// How many pairs one merge added and how many were already there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub added: usize,
+    pub present: usize,
 }
 
-fn half(account: &str, org: &str) -> Option<String> {
-    let plain = |s: &str| !s.is_empty() && !s.contains([':', '>']);
+/// The `login:<account>:<org>` half of a key, for an account uuid and an
+/// organization that are not empty and hold no `:`, `>` or `@`: an e-mail
+/// is never a key.
+pub fn key_of(account: &str, org: &str) -> Option<String> {
+    let plain = |s: &str| !s.is_empty() && !s.contains([':', '>', '@']);
     (plain(account) && plain(org)).then(|| format!("login:{account}:{org}"))
 }
 
-/// The keys of the plan logins in `s` for a move from `from` to `to`, or
-/// `None` when the move is not between plan logins: the live login is an
-/// API key, or either side is marked for overflow (which includes the
-/// API-key profile). A plan login is a profile of `store` that is not
-/// marked for overflow, ignored or an unmarked API-key profile, and whose
-/// expected record names an account and an organization.
-pub fn plan_starts(
-    store: &ProfileStore,
-    s: &Snap,
-    from: &ProfileName,
-    to: &ProfileName,
-) -> Option<Vec<String>> {
-    if !plan_move(s, from, to) {
-        return None;
-    }
-    let marked = |n: &ProfileName| marked(s, n);
-    let state = State::new(store.root()).ok();
-    let names = store.list().unwrap_or_default();
-    let keys = names
-        .iter()
-        .filter_map(|raw| ProfileName::parse(raw).ok())
-        .filter(|n| !marked(n))
-        .filter_map(|n| identity_claims::record(state.as_ref()?, &n).ok().flatten())
-        .filter_map(|r| half(&r.account, r.org.as_deref()?))
-        .collect();
-    Some(keys)
+/// [`key_of`] for an account with a uuid and an organization.
+pub fn login_key(a: &Account) -> Option<String> {
+    key_of(a.uuid()?, a.org()?)
 }
 
 /// Whether `n` is marked for overflow, ignored or an unmarked API-key
@@ -109,65 +131,174 @@ fn marked(s: &Snap, n: &ProfileName) -> bool {
 
 /// Whether a move from `from` to `to`, seen in `s`, runs between plan
 /// logins: the live login is not an API key and neither side is marked.
-/// The one test for [`plan_starts`] and for the swap record's
-/// `rotator_plan_move`, which the `move-resume` hook reads.
+/// The one test for the swap record's `rotator_plan_move`, which the
+/// `move-resume` hook reads.
 pub fn plan_move(s: &Snap, from: &ProfileName, to: &ProfileName) -> bool {
     !s.platform_live() && !marked(s, from) && !marked(s, to)
 }
 
-/// Adds to `v` (a parsed `.claude.json`) the approval for a move from
-/// `hold.from` to `to`, and for every approved start in `hold.plan_starts`
-/// that reached `hold.from`. Returns how many pairs were added. A value of
-/// `v` or of the key that is not an object, an account without a usable
-/// key, or a move onto the same login adds nothing.
-pub fn approve(v: &mut serde_json::Value, hold: Hold<'_>, to: &Account) -> usize {
-    let (Some(from), Some(to)) = (login_key(hold.from), login_key(to)) else {
-        return 0;
-    };
-    if from == to {
-        return 0;
-    }
-    let Some(root) = v.as_object_mut() else {
-        return 0;
-    };
-    let moves = root
-        .entry(APPROVED_MOVES)
-        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-    let Some(moves) = moves.as_object_mut() else {
-        return 0;
-    };
-    let ends_at_from = format!(">{from}");
-    let mut starts: Vec<String> = moves
-        .iter()
-        .filter(|(_, approved)| approved.as_bool() == Some(true))
-        .filter_map(|(k, _)| k.strip_suffix(&ends_at_from))
-        .filter(|start| *start != to && hold.plan_starts.iter().any(|p| p == start))
-        .map(str::to_string)
-        .collect();
-    starts.push(from);
-    let mut added = 0;
-    for start in starts {
-        let key = format!("{start}>{to}");
-        if moves.get(&key).and_then(serde_json::Value::as_bool) != Some(true) {
-            moves.insert(key, serde_json::Value::Bool(true));
-            added += 1;
-        }
-    }
-    added
+/// The pairs among some keys that a file lacks, and how many it has.
+struct Missing {
+    pairs: Vec<String>,
+    present: usize,
 }
 
-/// The rotate log line for `added` pairs written on a move from profile
-/// `from` to profile `to`. It names only the profiles, as every log line
-/// does, and says the pairs were written, not held: the file is not read
-/// again, and Claude Code, which rewrites `~/.claude.json` from the copy a
-/// running session loaded, can drop a pair after this write (issue #3777).
-pub fn held_line(from: &str, to: &str, added: usize) -> String {
+/// `None` when `v` or its [`APPROVED_MOVES`] value is not an object.
+fn missing(v: &Value, keys: &[String]) -> Option<Missing> {
+    let moves = match v.as_object()?.get(APPROVED_MOVES) {
+        None => None,
+        Some(m) => Some(m.as_object()?),
+    };
+    let mut keys = keys.to_vec();
+    keys.sort();
+    keys.dedup();
+    let mut out = Missing {
+        pairs: Vec::new(),
+        present: 0,
+    };
+    for from in &keys {
+        for to in keys.iter().filter(|to| *to != from) {
+            let pair = format!("{from}>{to}");
+            if moves.is_some_and(|m| m.contains_key(&pair)) {
+                out.present += 1;
+            } else {
+                out.pairs.push(pair);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Inserts `m.pairs` as `true`. The object is made only for a pair.
+fn insert(v: &mut Value, m: Missing) -> Option<Counts> {
+    let present = m.present;
+    if m.pairs.is_empty() {
+        return Some(Counts { added: 0, present });
+    }
+    let moves = v
+        .as_object_mut()?
+        .entry(APPROVED_MOVES)
+        .or_insert_with(|| Value::Object(serde_json::Map::new()))
+        .as_object_mut()?;
+    let added = m.pairs.len();
+    for pair in m.pairs {
+        moves.insert(pair, Value::Bool(true));
+    }
+    Some(Counts { added, present })
+}
+
+/// Adds to `v` (a parsed `.claude.json`) every ordered pair among `keys`
+/// that it lacks, as `true`. A key already there keeps its value, whatever
+/// it is, and counts as present; nothing is removed and no other key is
+/// touched. `None`, with `v` unchanged, when `v` or its
+/// [`APPROVED_MOVES`] value is not an object.
+pub fn add_pairs(v: &mut Value, keys: &[String]) -> Option<Counts> {
+    let m = missing(v, keys)?;
+    insert(v, m)
+}
+
+/// Issue #3916: one Claude config folder the approvals are written into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Folder {
+    /// `$HOME`, whose file is `$HOME/.claude.json`.
+    Home(PathBuf),
+    /// A profile's own config folder, whose file is `<dir>/.claude.json`.
+    Profile(ProfileName, PathBuf),
+}
+
+impl Folder {
+    pub fn dir(&self) -> &Path {
+        match self {
+            Self::Home(d) | Self::Profile(_, d) => d,
+        }
+    }
+
+    /// The profile whose folder this is; `None` for `$HOME`.
+    pub fn profile(&self) -> Option<&ProfileName> {
+        match self {
+            Self::Home(_) => None,
+            Self::Profile(n, _) => Some(n),
+        }
+    }
+}
+
+/// The start of a line about the folder of `profile`, or of `$HOME`.
+fn head(profile: Option<&ProfileName>) -> String {
+    match profile {
+        None => format!("{APPROVED_MOVES}:"),
+        Some(n) => format!("{APPROVED_MOVES} in profile {n}:"),
+    }
+}
+
+/// The rotate log line for one write into `$HOME/.claude.json`: the two
+/// counts and nothing else.
+pub fn count_line(c: Counts) -> String {
+    count_line_in(None, c)
+}
+
+/// [`count_line`] for the folder of `profile`, named by the profile.
+pub fn count_line_in(profile: Option<&ProfileName>, c: Counts) -> String {
     format!(
-        "wrote Claude Code's account-move approval: {from} -> {to} \
-         ({added} new pair(s) in approvedAccountMoves; not re-read)"
+        "{} {} pair(s) added, {} already present",
+        head(profile),
+        c.added,
+        c.present
     )
+}
+
+/// The pairs one rotator move writes into `$HOME/.claude.json`.
+pub struct Hold {
+    keys: Vec<String>,
+}
+
+impl Hold {
+    pub fn keys(&self) -> &[String] {
+        &self.keys
+    }
+}
+
+/// One rotator move, as `swap_with` sees it once the logins moved. The
+/// swap gives one only for an incoming profile that its kind, read before
+/// the move, did not find to be an API-key profile.
+pub struct Move<'a> {
+    pub outgoing: Option<&'a Account>,
+    pub incoming: Option<&'a Account>,
+    /// The outgoing login was an API key.
+    pub key_out: bool,
+}
+
+/// Issue #3916: the pairs for the rotator's own move `m`, seen in `s` (the
+/// cycle's snapshot): the [`known_keys`], the incoming login's own, and the
+/// outgoing login's when it was no API key, whatever their kind or
+/// organization. An account without a uuid or an organization gives no key.
+/// `None` when fewer than two keys make no pair, or the root cannot be read,
+/// with one warning and one line in the rotate log of `rs`. The caller asks
+/// only when [`approves`] the move.
+pub fn hold(rs: &RotateState, store: &ProfileStore, s: &Snap, m: Move<'_>) -> Option<Hold> {
+    let mut keys = known_keys(store)
+        .map_err(|e| skipped(rs, None, &e.into()))
+        .ok()?;
+    keys.extend(m.incoming.and_then(login_key));
+    if !m.key_out && !s.platform_live() {
+        keys.extend(m.outgoing.and_then(login_key));
+    }
+    keys.sort();
+    keys.dedup();
+    (keys.len() > 1).then_some(Hold { keys })
 }
 
 #[cfg(test)]
 #[path = "tests_issue_3777_moves.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests_issue_3884_moves.rs"]
+mod tests_issue_3884_moves;
+#[cfg(test)]
+#[path = "tests_issue_3916_fixture.rs"]
+mod tests_issue_3916_fixture;
+#[cfg(test)]
+#[path = "tests_issue_3916_folders.rs"]
+mod tests_issue_3916_folders;
+#[cfg(test)]
+#[path = "tests_issue_3916_triggers.rs"]
+mod tests_issue_3916_triggers;

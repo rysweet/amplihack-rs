@@ -281,15 +281,16 @@ fn an_unconfirmed_swap_does_not_take_a_candidate_with_more_use_than_the_live_log
 }
 
 /// The same, with the live login's week at 10%: the candidate shows less
-/// use on both windows, so the swap goes ahead unconfirmed.
+/// use on both windows. Issue #3848: with no read of it in the cycle, the
+/// cycle still stays.
 #[test]
-fn an_unconfirmed_swap_takes_a_candidate_with_less_use_than_the_live_login() {
+fn a_swap_with_no_read_of_a_candidate_with_less_use_than_the_live_login_stays() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         let out = cycle_unblocked(&f, s(), rd(96.0, 10.0, None), 32, 73, 8);
         let log = f.log();
-        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("aa"), "{label}: {log}");
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
     }
 }
 
@@ -343,15 +344,15 @@ fn every_read_429_does_not_take_a_candidate_with_more_use_than_the_live_logins_l
 }
 
 /// The same, with the live login's last good reading at week 10%: the
-/// candidate shows less use on both windows, so the due swap goes ahead
-/// unconfirmed.
+/// candidate shows less use on both windows. Issue #3848: with every read
+/// at 429 the cycle still stays.
 #[test]
-fn every_read_429_takes_a_candidate_with_less_use_than_the_live_logins_last_reading() {
+fn every_read_429_stays_even_for_a_candidate_with_less_use_than_the_live_logins_last_reading() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         let out = cycle_all_429(&f, s(), 10, 8);
         let log = f.log();
-        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("aa"), "{label}: {log}");
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
     }
 }

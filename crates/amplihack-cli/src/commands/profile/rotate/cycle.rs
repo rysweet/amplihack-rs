@@ -19,7 +19,7 @@ use super::overflow_record::{
 };
 use super::pin::{self, Gate as PinGate}; // the switch-hold gate
 pub use super::prelude::prototype_guard;
-use super::prelude::{Prelude, locked_prelude};
+use super::prelude::{Prelude, locked_prelude, shared_live::read_again};
 use super::revalidate::{self, Verdict};
 use super::settings::credit_fallback_hook::stay_room as credit_stay_room;
 use super::swap::{self, Source};
@@ -58,9 +58,17 @@ pub(super) fn save(
     live_room: Option<bool>,
 ) -> Result<(), ProfileError> {
     overflow_record::record(&ctx.rs, l, o.as_str(), t, measured_at, tag, live_room)
+        .inspect(|()| super::prelude::shared_live::stage(ctx, l.live.as_deref(), t)) // #3157
 }
 
+/// One cycle, then any shared live record it left and has not written (#3157).
 pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> {
+    let out = cycle_steps(ctx, mode);
+    super::prelude::shared_live::flush(ctx);
+    out
+}
+
+fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> {
     let _shared = hold_shared_reads(); // #3695: one read of the shared exclude file per cycle
     // Issue #1962: set for each run, so a real cycle never inherits it.
     (ctx.read_only, ctx.watch) = (mode == Mode::DryRun, mode == Mode::Watch);
@@ -81,13 +89,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             return Ok(CycleOutcome::Alerted);
         }
         Prelude::Inconsistent(reason) => {
-            alert(
-                ctx,
-                &mut out,
-                "inconsistent",
-                None,
-                &msg::inconsistent(&reason),
-            )?;
+            let line = msg::inconsistent(&reason);
+            alert(ctx, &mut out, "inconsistent", None, &line)?;
             return match mode {
                 Mode::Watch => Ok(CycleOutcome::Alerted),
                 _ => Err(ProfileError::RotateInconsistent(reason)),
@@ -161,7 +164,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let line = msg::cycle(name, &live_shown, &others_shown, platform)
         + &super::sign_in_end::cycle_entries(&first); // Issue #3750.
     ctx.probe_whys.emit(&mut out, now(), (&first, &m), &line); // Issue #3778.
-    let m = fresh::gate(ctx, &first, m, Reread::Allowed)?;
+    let m = fresh::gate(ctx, &first, read_again(ctx, &first, m)?, Reread::Allowed)?; // #3157
     let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627
     // Issue #2909: what a later event cycle may take figures from; #3706: as measured.
     let kept = super::observe::model_evidence::measured(ctx, &first, m.probed.as_ref());
@@ -284,7 +287,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
                 t,
                 ctx.identity_reader(),
                 Some(&first),
-                swap::Mover::rotator(saw.may_cross),
+                swap::Mover::rotator(saw.may_cross, ctx.settings.approve_account_moves),
                 ctx.exchange.as_ref(),
             ) {
                 Ok(from) => from,
@@ -321,6 +324,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             let context = (&first, &ctx.settings);
             let line = target_msg::swap_line(&saw, &from, &to, &live_shown, shown, reason, context);
             ctx.note_swap(&mut out, now(), &line, saw.hold_ended);
+            saw.model_counted.iter().for_each(|n| out.emit(now(), n)); // #3885
             if let Some(line) = amplihack_utils::organisation_affinity::Affinity::between(
                 first.source_org(),
                 first.org_of(&to),
@@ -359,9 +363,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         }
     };
     super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
-    credit_pointer::end(ctx, outcome)?; // Issue #3733: at the next move.
+    credit_pointer::end(ctx, outcome, saw.live_fresh)?; // Issue #3733: at the next move.
     let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
-    let others = saw.recorded(&others); // #2820: a target taken on no fresh reading reads unread.
     record::record(
         ctx,
         &mut out,
@@ -370,7 +373,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             outcome,
             first: &first,
             live: &live,
-            others: &others,
+            others: &saw.recorded(&others), // #2820: an unconfirmed target reads unread.
             used: &used,
             probed: probed.as_ref(),
             measured_at,
@@ -381,14 +384,13 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             on_credit: fb.on_credit && outcome != CycleOutcome::Alerted,
         },
     )?;
-    // Issue #1634: link the session dirs of both profiles swapped, after the
-    // lock is released so a long merge never stalls a launch waiting on it.
-    drop(lock);
+    super::prelude::shared_live::release(ctx, lock); // #3157: the record at once
     // Issue #1797: one usage-history line per measured cycle, after the lock.
     if let Some(p) = &probed {
         let root = ctx.store.root();
         history::record(root, &mut out, &first, p, spent, kept_above, measured_at);
     }
+    // Issue #1634: session dirs are linked after the lock: a long merge stalls no launch.
     for p in swapped.iter().flatten() {
         shared_dirs::ensure_for(&ctx.store, p);
     }

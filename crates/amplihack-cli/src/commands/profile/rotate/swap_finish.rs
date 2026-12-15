@@ -5,7 +5,7 @@ use super::swap::{HOME_JSON_UNREADABLE, step};
 use super::swap_authorize::refused;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{
-    CLAUDE_JSON, CREDS, exists, read_claude_json, write_atomic_keep_mode,
+    CLAUDE_JSON, CREDS, exists, now, write_atomic_keep_mode,
 };
 use crate::commands::profile::store::ProfileStore;
 use std::fs;
@@ -13,7 +13,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 #[path = "account_moves.rs"]
-pub(super) mod account_moves;
+pub(in crate::commands::profile) mod account_moves;
 
 /// Write `s3` and `s4`; the caller releases its locks before deleting the journal.
 ///
@@ -24,10 +24,11 @@ pub(super) mod account_moves;
 /// exchange, so a refresh or `claude login` may already have written the
 /// login, and a time read then would hide that write.
 ///
-/// Issue #3777: `hold` is given only for the rotator's own move between
-/// plan logins. The same write of `~/.claude.json` then holds Claude Code's
-/// "don't ask again" choice for the move (`account_moves::approve`), and
-/// the rotate log records one line naming the two profiles. Every other
+/// Issues #3777, #3884 and #3916: `hold` is given only for the rotator's own
+/// move onto a login that is no API key (`account_moves::hold`). The same
+/// write of `~/.claude.json` then adds Claude Code's "don't ask again"
+/// choice for every pair among the known accounts, whatever their kind or
+/// organization, and the rotate log records one line of counts. Every other
 /// caller passes `None`.
 pub(super) fn finish(
     rs: &RotateState,
@@ -35,7 +36,7 @@ pub(super) fn finish(
     j: &RotateJournal,
     incoming: &super::login_identity::Bound,
     live_login_at: Option<i64>,
-    hold: Option<account_moves::Hold<'_>>,
+    hold: Option<account_moves::Hold>,
 ) -> Result<(), ProfileError> {
     let mut j = j.clone();
     if !incoming.current() {
@@ -44,11 +45,8 @@ pub(super) fn finish(
         ));
     }
     let block = incoming.account().map(Account::block);
-    let approve = hold.zip(incoming.account());
-    let added = patch_home_account(home, block.as_ref(), approve)?;
-    if added > 0 {
-        let line = account_moves::held_line(&j.from, &j.to, added);
-        super::daemon::log_line(rs, &line);
+    if let Some(c) = patch_home_account(rs, home, block.as_ref(), hold.as_ref())? {
+        super::daemon::log_line(rs, &account_moves::count_line(c));
     }
     step(rs, &mut j, Phase::S3)?;
     let mut l = rs.load_ledger()?.unwrap_or_default();
@@ -98,35 +96,50 @@ pub(super) fn installed_at(home: &Path) -> Option<i64> {
 /// `s3`: replaces only `oauthAccount` in `$HOME/.claude.json`, keeping
 /// every other key and the file's mode. A missing file is created. With no
 /// block (an API-key profile without `oauthAccount`) the file is left
-/// byte for byte as it was. With `approve` (issue #3777) the approved
-/// moves from the outgoing to the incoming account are added in the same
-/// write. Returns how many pairs were written.
+/// byte for byte as it was. With `hold` (issues #3884 and #3916) the day's
+/// backup is kept first when a pair of known accounts is missing
+/// (`account_moves::back_up`), then the file is read again, the missing
+/// pairs go into the same write, and the counts are returned for the rotate
+/// log. `None` when the write carried no pairs or nothing was written. This
+/// write is not left out when another process changes the file after the
+/// read, as a folder's is (`account_moves::write_folder`): the move has to
+/// put the incoming `oauthAccount` in place.
 fn patch_home_account(
+    rs: &RotateState,
     home: &Path,
     block: Option<&serde_json::Value>,
-    approve: Option<(account_moves::Hold<'_>, &Account)>,
-) -> Result<usize, ProfileError> {
+    hold: Option<&account_moves::Hold>,
+) -> Result<Option<account_moves::Counts>, ProfileError> {
+    use account_moves::{HomeJson, Skip};
     let Some(block) = block else {
-        return Ok(0);
+        return Ok(None);
     };
-    let mut v = match read_claude_json(home) {
-        Some((v, _)) => v,
-        None if !exists(&home.join(CLAUDE_JSON)) => serde_json::json!({}),
+    let at = now();
+    let hold = hold.filter(|h| account_moves::back_up(rs, home, h.keys(), at));
+    if hold.is_some() {
+        account_moves::before_reread(home);
+    }
+    let (mut v, raw) = match account_moves::read_home(home) {
+        HomeJson::Found(raw, v) => (v, Some(raw)),
+        HomeJson::Missing => (serde_json::json!({}), None),
         // `swap` refuses this before J0; only a file damaged since then,
         // during recovery, gets here.
-        None => {
+        HomeJson::Unreadable => {
             eprintln!("warning: {HOME_JSON_UNREADABLE}; its account was not updated");
-            return Ok(0);
+            if hold.is_some() {
+                super::daemon::log_line(rs, &account_moves::skip_line(Skip::Home));
+            }
+            return Ok(None);
         }
     };
-    let added = approve.map_or(0, |(hold, to)| account_moves::approve(&mut v, hold, to));
-    if v.get("oauthAccount") == Some(block) && added == 0 {
-        return Ok(0);
+    let counts = hold.and_then(|h| account_moves::merge(rs, &mut v, raw.as_deref(), h.keys(), at));
+    if v.get("oauthAccount") == Some(block) && counts.is_none_or(|c| c.added == 0) {
+        return Ok(None);
     }
     v["oauthAccount"] = block.clone();
     let bytes = serde_json::to_vec_pretty(&v).map_err(|e| refused(e.to_string()))?;
     write_atomic_keep_mode(home, CLAUDE_JSON, &bytes).map_err(ProfileError::Io)?;
-    Ok(added)
+    Ok(counts)
 }
 
 /// Removes a profile the swap adopted that still holds no login: nothing

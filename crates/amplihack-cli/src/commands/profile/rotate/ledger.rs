@@ -1,7 +1,6 @@
-//! `<root>/.auto-switch.d/rotate/`: the rotate ledger and journal, the pid
-//! file and the log (D7), versioned, capped at 64 KiB and written privately
-//! and atomically. The journal rejects unknown fields; the ledger ignores
-//! them (#1659). A file that fails to parse is reported, never overwritten.
+//! `<root>/.auto-switch.d/rotate/`: the rotate ledger and journal, the pid file and the log
+//! (D7), versioned, capped at [`MAX_STATE`] and written privately and atomically. The journal
+//! rejects unknown fields; the ledger ignores them (#1659). A failed parse is never overwritten.
 
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{
@@ -32,7 +31,9 @@ pub use super::spend_blocks::{
     prune_blocks, spend_reset,
 };
 const VERSION: u32 = 1;
-const MAX_STATE: u64 = 64 * 1024;
+#[path = "ledger_bound.rs"]
+pub(crate) mod bound;
+use bound::MAX_STATE;
 #[path = "ledger_sign_in.rs"]
 mod sign_in_fields;
 /// The longest account value accepted (an e-mail address is at most 320).
@@ -173,6 +174,10 @@ pub struct RotateLedger {
         deserialize_with = "super::login_files::lenient"
     )]
     pub login_files: super::login_files::LoginFiles,
+    /// Issue #3887: profiles past the record's cap, as last logged. Loaded leniently.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "super::login_files::lenient_left_out")]
+    pub login_files_left_out: Vec<String>,
     /// Last switch time, until a later cycle rereads the live login (#3774).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_reread: Option<i64>,
@@ -278,7 +283,7 @@ impl RotateState {
     }
 
     /// A state file: `None` when missing; an error for a symlink, a file
-    /// over 64 KiB, or one that is someone else's or writable by others.
+    /// over [`MAX_STATE`], or one that is someone else's or writable by others.
     pub(super) fn read(&self, path: &Path, what: &str) -> Result<Option<Vec<u8>>, ProfileError> {
         match read_bounded_nofollow(path, MAX_STATE) {
             Ok(None) => Ok(None),

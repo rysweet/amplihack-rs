@@ -108,6 +108,9 @@ pub(crate) struct LimitWait {
     reset: Option<i64>,
     parent: u32,
     waiter: Waiter,
+    /// The folder the waiter watches: the login folder, or the nearest
+    /// existing folder above it.
+    watched: PathBuf,
 }
 
 /// Arms a wait on the login file `name` in `dir`, which ends at `reset`
@@ -125,7 +128,22 @@ pub(crate) fn arm_limit_wait(
     reset: Option<i64>,
     parent: u32,
 ) -> Result<LimitWait, GuideError> {
-    let waiter = watch(dir, name, parent)?;
+    arm_with(dir, name, reset, parent, &mut || {})
+}
+
+/// [`arm_limit_wait`], with `between` run after each look for the folder to
+/// watch and before its watch is registered. Production passes a no-op; a
+/// test uses it to make a folder appear inside that window.
+fn arm_with(
+    dir: &Path,
+    name: &'static str,
+    reset: Option<i64>,
+    parent: u32,
+    between: &mut dyn FnMut(),
+) -> Result<LimitWait, GuideError> {
+    let (waiter, watched) = watch_with(dir, name, parent, between)?;
+    // The baseline is read only once the final watch is in place, so a
+    // login written after this read always wakes the waiter.
     Ok(LimitWait {
         dir: dir.to_path_buf(),
         name,
@@ -133,6 +151,7 @@ pub(crate) fn arm_limit_wait(
         reset,
         parent,
         waiter,
+        watched,
     })
 }
 
@@ -145,55 +164,111 @@ impl LimitWait {
     /// [`GuideError::Io`] when the wait fails or its parent process exits.
     pub(crate) fn wait(mut self) -> Result<LimitEnd, GuideError> {
         loop {
-            if self.reset.is_some_and(|r| now() >= r) {
-                return Ok(LimitEnd::Reset);
-            }
-            let woke = self
-                .waiter
-                .wait(deadline(self.reset))
-                .map_err(|e| GuideError::Io(format!("the usage-limit wait failed: {e}")))?;
-            match woke {
-                Woke::File(_) | Woke::Overflow => {}
-                // The watched folder went away or appeared: watch again,
-                // then compare, since the file may have come with it.
-                Woke::Lost(_) => self.waiter = watch(&self.dir, self.name, self.parent)?,
-                Woke::ProcessGone => {
-                    return Err(GuideError::Io(
-                        "the process that started the usage-limit wait exited".to_string(),
-                    ));
-                }
-                Woke::Deadline => continue,
-            }
-            if read(&self.dir, self.name) != self.baseline {
-                return Ok(LimitEnd::LoginChanged);
+            if let Some(end) = self.step()? {
+                return Ok(end);
             }
         }
     }
+
+    /// Handles one wake: `Some` when the wait has ended, `None` when it
+    /// goes on.
+    ///
+    /// # Errors
+    ///
+    /// As [`LimitWait::wait`].
+    pub(crate) fn step(&mut self) -> Result<Option<LimitEnd>, GuideError> {
+        if self.reset.is_some_and(|r| now() >= r) {
+            return Ok(Some(LimitEnd::Reset));
+        }
+        let woke = self
+            .waiter
+            .wait(deadline(self.reset))
+            .map_err(|e| GuideError::Io(format!("the usage-limit wait failed: {e}")))?;
+        match woke {
+            // A change in the login folder: compare below.
+            Woke::File(_) | Woke::Overflow if self.on_login_folder() => {}
+            // A change in a folder above a missing login folder, which may
+            // be the login folder or one nearer to it appearing; or the
+            // watched folder went away. Watch again, then compare, since
+            // the file may have come with it.
+            Woke::File(_) | Woke::Overflow | Woke::Lost(_) => self.rewatch()?,
+            Woke::ProcessGone => {
+                return Err(GuideError::Io(
+                    "the process that started the usage-limit wait exited".to_string(),
+                ));
+            }
+            Woke::Deadline => return Ok(None),
+        }
+        if read(&self.dir, self.name) != self.baseline {
+            return Ok(Some(LimitEnd::LoginChanged));
+        }
+        Ok(None)
+    }
+
+    /// The folder the waiter watches now.
+    #[cfg(test)]
+    pub(crate) fn watched(&self) -> &Path {
+        &self.watched
+    }
+
+    fn on_login_folder(&self) -> bool {
+        real_dir(&self.dir).is_some_and(|d| d == self.watched)
+    }
+
+    fn rewatch(&mut self) -> Result<(), GuideError> {
+        let (waiter, watched) = watch_with(&self.dir, self.name, self.parent, &mut || {})?;
+        self.waiter = waiter;
+        self.watched = watched;
+        Ok(())
+    }
+}
+
+/// `p` resolved, when it is a real folder.
+fn real_dir(p: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(p).ok().filter(|r| r.is_dir())
+}
+
+/// The nearest existing folder at or above `dir`, with how many steps above
+/// `dir` it is (0 for `dir` itself).
+fn nearest(dir: &Path) -> Option<(usize, PathBuf)> {
+    dir.ancestors()
+        .take(MAX_ANCESTORS + 1)
+        .enumerate()
+        .find_map(|(up, p)| real_dir(p).map(|d| (up, d)))
 }
 
 /// The waiter for `name` in `dir`, or for any name in the nearest folder
-/// above it when `dir` does not exist yet.
-fn watch(dir: &Path, name: &'static str, parent: u32) -> Result<Waiter, GuideError> {
-    let real = |p: &Path| std::fs::canonicalize(p).ok().filter(|r| r.is_dir());
-    let target = match real(dir) {
-        Some(d) => (d, Some(name)),
-        None => dir
-            .ancestors()
-            .skip(1)
-            .take(MAX_ANCESTORS)
-            .find_map(real)
-            .map(|d| (d, None))
-            .ok_or_else(|| {
-                GuideError::NotFound(format!("no folder to watch for {}", dir.display()))
-            })?,
-    };
-    let watches = [file_event::Watch {
-        dir: target.0,
-        name: target.1,
-        mask: MASK,
-    }];
-    Waiter::new(&watches, parent)
-        .map_err(|e| GuideError::Io(format!("cannot watch {}: {e}", dir.display())))
+/// above it when `dir` does not exist yet, with the folder it watches.
+///
+/// A folder above `dir` is looked at again once its watch is in place: a
+/// folder made nearer to `dir` between the look and the watch raised no
+/// event there, so the watch moves to it. Each move is strictly nearer to
+/// `dir`, so there are at most `MAX_ANCESTORS + 1` passes.
+fn watch_with(
+    dir: &Path,
+    name: &'static str,
+    parent: u32,
+    between: &mut dyn FnMut(),
+) -> Result<(Waiter, PathBuf), GuideError> {
+    let missing = || GuideError::NotFound(format!("no folder to watch for {}", dir.display()));
+    let (mut up, mut target) = nearest(dir).ok_or_else(missing)?;
+    loop {
+        between();
+        let watches = [file_event::Watch {
+            dir: target.clone(),
+            name: (up == 0).then_some(name),
+            mask: MASK,
+        }];
+        let waiter = Waiter::new(&watches, parent)
+            .map_err(|e| GuideError::Io(format!("cannot watch {}: {e}", dir.display())))?;
+        if up == 0 {
+            return Ok((waiter, target));
+        }
+        match nearest(dir) {
+            Some((nearer, d)) if nearer < up => (up, target) = (nearer, d),
+            _ => return Ok((waiter, target)),
+        }
+    }
 }
 
 /// The login file's bytes, compared and never shown; `None` when absent.

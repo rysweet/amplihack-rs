@@ -13,7 +13,7 @@
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use crate::commands::profile::rotate::log::{RotateLog, Sink, msg};
 use crate::commands::profile::rotate::login_files::{
-    LoginFile, LoginFiles, MAX_LOGIN_FILES, changed_outside, check,
+    LoginFile, LoginFiles, changed_outside, check,
 };
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_measured};
 use crate::commands::profile::rotate::tests::tests_fixture_identity;
@@ -83,7 +83,7 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, crate::commands::profi
 
 /// The fixture and its rotator context; the stand-in server answers a
 /// refresh with `status` and `body`.
-fn setup(status: u16, body: Value) -> (Env, Ctx) {
+pub(super) fn setup(status: u16, body: Value) -> (Env, Ctx) {
     NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
     ANSWER.with(|a| *a.borrow_mut() = (status, body));
     let e = env();
@@ -150,7 +150,7 @@ fn sign_in_alert(e: &Env, name: &str) -> String {
         .to_string()
 }
 
-fn changed_alerts(e: &Env) -> Vec<String> {
+pub(super) fn changed_alerts(e: &Env) -> Vec<String> {
     log_of(e)
         .lines()
         .filter(|l| l.contains("login changed outside amplihack"))
@@ -471,29 +471,5 @@ fn the_error_value_keeps_printable_ascii_and_at_most_64_characters() {
     assert_eq!(kept(&both.to_string()).as_deref(), Some("invalid_grant"));
 }
 
-#[test]
-fn profiles_past_the_record_cap_give_one_line_per_cycle_with_their_count() {
-    let (e, mut ctx) = setup(200, Value::Null);
-    // `work` and `spare` plus these make two more than the record holds.
-    for i in 0..MAX_LOGIN_FILES {
-        let name = format!("extra{i:02}");
-        e.store.add(&n(&name)).unwrap();
-        login(&e.root.join(&name).join(CREDS));
-    }
-    for _ in 0..2 {
-        ctx.identity_budget.reset();
-        run_cycle(&mut ctx, Mode::Watch).unwrap();
-    }
-    let lines: Vec<_> = log_of(&e)
-        .lines()
-        .filter(|l| l.contains("skip: login file record: "))
-        .map(str::to_string)
-        .collect();
-    assert_eq!(lines.len(), 2, "one line per cycle: {lines:#?}");
-    assert!(
-        lines.iter().all(|l| l.contains(": 2 profiles left out;")),
-        "{lines:#?}"
-    );
-    let record = e.rs.load_ledger().unwrap().unwrap().login_files;
-    assert_eq!(record.len(), MAX_LOGIN_FILES);
-}
+// Issue #3887 replaced the line written at every cycle for profiles past
+// the record's cap: see `tests_issue_3887.rs`.

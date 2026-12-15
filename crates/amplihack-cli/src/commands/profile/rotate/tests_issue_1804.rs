@@ -58,6 +58,8 @@ fn settings(session_at: u8) -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        shared_live: Default::default(),
+        approve_account_moves: true,
     }
 }
 
@@ -213,6 +215,7 @@ impl Case {
             refused: &self.refused,
             live_projected: None,
             regains_first: None,
+            live_counted: false,
             swapped_at: Some(NOW - 60),
             now: NOW,
         })

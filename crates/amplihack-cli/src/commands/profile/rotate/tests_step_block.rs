@@ -447,6 +447,8 @@ fn settings() -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        shared_live: Default::default(),
+        approve_account_moves: true,
     }
 }
 
@@ -470,6 +472,7 @@ fn cand(name: &str, p: &Probed) -> Measured {
         windows: p.windows.clone(),
         spend_limit: p.spend_limit,
         unknown: p.unknown,
+        live_elsewhere: false,
     }
 }
 
@@ -493,6 +496,7 @@ fn cycle(
         platform_block: None,
         live_projected: None,
         regains_first: None,
+        live_counted: false,
         swapped_at: None,
         now,
     })
@@ -599,6 +603,7 @@ fn the_swap_off_a_blocked_login_is_not_held_by_the_swap_hold() {
         platform_block: None,
         live_projected: None,
         regains_first: None,
+        live_counted: false,
         swapped_at: Some(NOW - 10),
         now: NOW,
     })

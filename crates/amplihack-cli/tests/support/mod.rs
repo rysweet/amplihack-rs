@@ -28,10 +28,12 @@ pub mod profile_rotate;
 pub mod quick_change_repo;
 pub mod quiet_process;
 pub mod recipe_guide;
-/// The crate-private bounded capability probe, compiled into this binary once
-/// for `runner_probe_cleanup` and `runner_probe_lifecycle` (a file may be a
-/// module only once per crate). Both run their tests in a quiet process, so
-/// its thread-local test hooks are never shared.
+/// The crate-private capability probe, compiled into this binary once for
+/// `runner_probe_cleanup`, `runner_probe_lifecycle` and
+/// `issue_3914_runner_probe` (a file may be a module only once per crate).
+/// The first two run their tests in a quiet process. The third runs in the
+/// shared process; the only hook it sets, the elapsed-time skew, is local to
+/// its test's thread and reset when the call returns, so no other test sees it.
 #[cfg(unix)]
 #[path = "../../src/runner_probe.rs"]
 pub mod runner_probe;

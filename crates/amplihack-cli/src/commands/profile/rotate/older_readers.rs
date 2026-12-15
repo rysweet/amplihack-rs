@@ -40,6 +40,9 @@ use std::path::Path;
 /// - `login_files` (issue #3748), read only by this binary's cycle. Without
 ///   it no login-changed ALERT is written, which loses an alert and moves
 ///   nothing.
+/// - `login_files_left_out` (issue #3887), read only by this binary's cycle.
+///   Without it the line naming the profiles past the record's cap is
+///   written once more.
 /// - `switch_reread` (issue #3774), read only by this binary's cycle.
 ///   Without it the first cycle after a switch decides on the cached live
 ///   reading, as before.
@@ -83,6 +86,7 @@ pub fn for_older_readers(l: &RotateLedger, older: bool) -> RotateLedger {
         out.model_limits = Default::default(); // Issue #3706.
         out.sign_in_end_alerts.clear(); // Issue #3750.
         out.login_files.clear(); // Issue #3748.
+        out.login_files_left_out.clear(); // Issue #3887.
         out.switch_reread = None; // Issue #3774.
         out.advisory_alert = None;
         // Issue #2218: only this binary's local proof of an excluded live

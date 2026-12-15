@@ -141,7 +141,8 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     );
     let live_name = ledger.as_ref().and_then(|l| l.live.as_deref()); // Issue #3867.
     let fallback = status_fields::credit_fallback_line(&fallback, live_name);
-    println!("credit fallback: {fallback}");
+    let shared = status_fields::shared_live_line(store.root(), state); // Issue #3157.
+    println!("credit fallback: {fallback}\nshared live dir: {shared}");
     // Issue #3768: the standing records of a limit on one model.
     for line in model_limit_lines(ledger.as_ref(), at) {
         println!("{line}");

@@ -159,7 +159,7 @@ pub(super) fn login_checked(
         run()
     };
     // The lease check runs again: a swap may have started while Claude ran.
-    let _lock = guard_held(&state, name, Action::Login).map_err(|e| {
+    let lock = guard_held(&state, name, Action::Login).map_err(|e| {
         after_claude(
             fail(
                 format!(
@@ -184,13 +184,25 @@ pub(super) fn login_checked(
             &outcome,
         ));
     }
+    // Issue #3884: an accepted login adds Claude Code's account-move
+    // approvals under this lock, the one the rotator's swap holds.
+    let signed_in = Signed {
+        home: home.filter(|_| lock.is_some()),
+    };
     match outcome {
         Err(e) => match failed(&held, name.as_str()) {
             Ok(()) => Err(e),
             Err(cleanup) => Err(after_claude(cleanup, &Err(e))),
         },
-        Ok(()) => finish(store, &held, name, home),
+        Ok(()) => finish(store, &held, name, home, signed_in),
     }
+}
+
+/// Where an accepted login writes Claude Code's account-move approvals:
+/// `$HOME`, while the state lock is held; `None` writes none.
+#[derive(Clone, Copy)]
+struct Signed<'a> {
+    home: Option<&'a Path>,
 }
 
 /// Keeps Claude's own error when the cleanup after it fails too.
@@ -320,11 +332,12 @@ fn finish(
     held: &Held,
     name: &ProfileName,
     home: Option<&Path>,
+    signed_in: Signed<'_>,
 ) -> Result<()> {
     let n = name.as_str();
     let slot = held.slot();
     if !exists(&slot) {
-        return no_login_file(store, held, name, home);
+        return no_login_file(store, held, name, home, signed_in);
     }
     if !movable_login(&slot) {
         return Err(exposed(held, n));
@@ -332,7 +345,7 @@ fn finish(
     match duplicate_of(store, held, name, home) {
         Ok(None) => {
             replace_previous(held, n)?;
-            record_login(store, held, name);
+            record_login(store, held, name, signed_in);
             Ok(())
         }
         Ok(Some(h)) => {
@@ -371,6 +384,7 @@ fn no_login_file(
     held: &Held,
     name: &ProfileName,
     home: Option<&Path>,
+    signed_in: Signed<'_>,
 ) -> Result<()> {
     let n = name.as_str();
     // Phase A removed the key, so an account named now is the new login. An
@@ -394,7 +408,7 @@ fn no_login_file(
     match duplicate_of(store, held, name, home) {
         Ok(None) => {
             replace_previous(held, n)?;
-            record_login(store, held, name);
+            record_login(store, held, name, signed_in);
             Ok(())
         }
         Ok(Some(h)) if held.held => {
@@ -438,9 +452,18 @@ fn no_login_file(
 /// profile's new `.claude.json` as the one it is meant to hold, replacing
 /// any earlier record. Nothing is recorded without an account; a record
 /// that cannot be saved is a warning and the login stands.
-fn record_login(store: &ProfileStore, held: &Held, name: &ProfileName) {
-    if let Some(account) = Account::of_dir(&held.dir) {
-        super::expected::save(store.root(), name, &account, false);
+///
+/// Issues #3884 and #3916: then, once the new record is saved and with
+/// `signed_in.home`, the account moves among every known account, the
+/// accepted one among them, are approved in `$HOME/.claude.json` and in each
+/// profile's `.claude.json`. That never fails or undoes the login.
+fn record_login(store: &ProfileStore, held: &Held, name: &ProfileName, signed_in: Signed<'_>) {
+    let Some(account) = Account::of_dir(&held.dir) else {
+        return;
+    };
+    let saved = super::expected::save(store.root(), name, &account, false);
+    if let Some(home) = signed_in.home.filter(|_| saved) {
+        super::rotate::swap_finish::account_moves::at_sign_in(store, home);
     }
 }
 

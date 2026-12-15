@@ -58,6 +58,8 @@ fn settings(overflow_wait: u64, unknown_reset: bool) -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        shared_live: Default::default(),
+        approve_account_moves: true,
     }
 }
 
@@ -390,6 +392,7 @@ fn measured(name: &str, p: &Probed) -> Measured {
         windows: p.windows.clone(),
         spend_limit: false,
         unknown: false,
+        live_elsewhere: false,
     }
 }
 
@@ -412,6 +415,7 @@ fn rotator_spends(s: &Settings, live: f64, spare: f64, resets_in: i64) -> bool {
         unmeasured_plan: &[],
         live_projected: None,
         regains_first: None,
+        live_counted: false,
         swapped_at: None,
         now: NOW,
     });
@@ -527,6 +531,7 @@ fn rotator_returns(s: &Settings, session: f64, week: f64) -> bool {
         unmeasured_plan: &[],
         live_projected: None,
         regains_first: None,
+        live_counted: false,
         swapped_at: None,
         now: NOW,
     });
