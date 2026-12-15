@@ -13,8 +13,9 @@
 //! login was swapped in, with nothing on the line to tell them apart. The
 //! two scenarios below pin the two halves of the fix at that boundary:
 //!
-//! - a cached reading the cycle decides on is labelled `cached=<n>s`, on
-//!   the `cycle` line and on the decision line;
+//! - since issue #3392 the rotator reads its live login fresh in every
+//!   cycle, so even a young cached reading gives way to a fresh one and no
+//!   line carries `cached=` (the label is covered by the in-crate tests);
 //! - a fresh re-read beats an older cached reading, and the line the
 //!   operator reads shows the fresh figures, with no `cached=` on them.
 
@@ -271,31 +272,16 @@ fn one_line<'a>(out: &'a str, prefix: &str) -> &'a str {
     line
 }
 
-/// The age in seconds that `line` reports for a cached reading, from the
-/// first `cached=<n>s` on it.
-fn cached_age(line: &str) -> i64 {
-    let re = regex::Regex::new(r"cached=(\d+)s").unwrap();
-    let caps = re
-        .captures(line)
-        .unwrap_or_else(|| panic!("no cached=<n>s on: {line}"));
-    caps[1].parse().unwrap()
-}
-
-/// Scenario 1, simple. A cached reading the cycle decides on is labelled
-/// with its age, where before #2889 it was shown as if it had just been
-/// read.
+/// Scenario 1, simple. Before issue #3392 a cached reading younger than
+/// one `--interval` was decided on as it stood and labelled `cached=<n>s`.
+/// Since #3392 the rotator reads its live login from the usage endpoint in
+/// every cycle, so even a young cached reading gives way to a fresh one,
+/// and no line carries `cached=`.
 ///
-/// The live login's only reading is a passive one taken `AGE` seconds ago.
-/// It is younger than one `--interval`, so the cycle does not re-read it
-/// (#2211) and decides on it as it stands. The operator must be able to see
-/// that: both the `cycle` line and the decision line carry `cached=<n>s`,
-/// and the number is at least the planted age.
-///
-/// The figures themselves (80%, well over `--session-at 70`) are the ones
-/// the decision is made on, so the same lines prove the cache was used and
-/// not quietly replaced.
+/// The cached 80%/15% and the fresh 90%/40% both exceed `--session-at 70`,
+/// so only the figures on the lines tell the two apart.
 #[test]
-fn a_cached_live_reading_is_shown_with_its_age() {
+fn a_young_cached_live_reading_gives_way_to_a_fresh_read() {
     const AGE: i64 = 60;
     let f = Fixture::new();
     f.passive("work", 80, 15, AGE);
@@ -310,32 +296,25 @@ fn a_cached_live_reading_is_shown_with_its_age() {
 
     assert!(
         !out.contains("stale live reading"),
-        "a reading younger than the interval must not be re-read:\n{out}"
+        "the live login was read fresh, not re-read:\n{out}"
     );
     let cycle = one_line(&out, "cycle live=work ");
     assert!(
-        cycle.contains("work:s=80%,w=15%,cached="),
-        "the cycle line must show the cached figures and say they are cached:\n{out}"
+        cycle.contains(&format!(
+            "work:s={LIVE_DIRECT_SESSION}%,w={LIVE_DIRECT_WEEK}%"
+        )) && !cycle.contains("cached="),
+        "the cycle line must show the fresh figures:\n{out}"
     );
     let decision = one_line(&out, "would swap work->spare ");
     assert!(
-        decision.starts_with("would swap work->spare live s=80% w=15% cached=")
-            && decision.ends_with("reason=threshold"),
-        "the decision line must show the cached figures and say they are cached:\n{out}"
+        decision.starts_with(&format!(
+            "would swap work->spare live s={LIVE_DIRECT_SESSION}% w={LIVE_DIRECT_WEEK}% target "
+        )) && decision.ends_with("reason=threshold"),
+        "the decision must be made on the fresh figures:\n{out}"
     );
-    // Under `--nocapture` the two lines the scenario is about are the
-    // evidence an operator would read.
-    println!("[#2889 cached] {cycle}\n[#2889 cached] {decision}");
-    for line in [cycle, decision] {
-        let age = cached_age(line);
-        assert!(
-            (AGE..AGE + 600).contains(&age),
-            "the age must be the reading's own, from {AGE}s: {line}"
-        );
-    }
     assert!(
-        !out.contains("spare:s=45%,w=40%,cached="),
-        "no candidate may be labelled cached:\n{out}"
+        !out.contains("cached="),
+        "no line shows a cached reading:\n{out}"
     );
     for line in out.lines() {
         assert_log_grammar(line, false);
@@ -350,8 +329,8 @@ fn a_cached_live_reading_is_shown_with_its_age() {
 /// for the live login, the cycle decides on the fresh one and logs it.
 ///
 /// The cached reading (20% of the session, 15% of the week) is older than
-/// one `--interval`, so the cycle re-reads the live login directly and gets
-/// 90%/40% from the usage endpoint. That is the freshest reading it holds,
+/// one `--interval`. The cycle reads the live login directly (since #3392,
+/// in every cycle) and gets 90%/40% from the usage endpoint. That is the freshest reading it holds,
 /// so every line the operator reads must show it: the `cycle` line, which
 /// before #2889 showed the cached figures the cycle had already discarded,
 /// and the decision line. Neither may carry `cached=`, because neither
@@ -376,16 +355,15 @@ fn a_fresh_reading_beats_an_older_cached_reading_on_every_line() {
         ],
     );
 
-    assert_eq!(
-        out.lines()
-            .filter(|l| *l == "stale live reading; re-read")
-            .count(),
-        1,
-        "exactly one re-read of the stale cached reading:\n{out}"
+    // Since #3392 the live login is read fresh in every cycle, so the
+    // stale cached reading is never taken and never re-read.
+    assert!(
+        !out.contains("stale live reading"),
+        "the live login was read fresh, not re-read:\n{out}"
     );
     assert!(
         !out.contains("reread: work failed"),
-        "the live re-read failed, so this run proves nothing:\n{out}"
+        "the live read failed, so this run proves nothing:\n{out}"
     );
 
     let cycle = one_line(&out, "cycle live=work ");

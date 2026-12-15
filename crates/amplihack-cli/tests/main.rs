@@ -440,6 +440,8 @@ mod issue_3696_exclude;
 mod issue_3700_release_changelog;
 #[path = "issue_3700_release_check_staged.rs"]
 mod issue_3700_release_check_staged;
+#[path = "issue_3733_recipe_credit.rs"]
+mod issue_3733_recipe_credit;
 // Local-model launches of `amplihack codex`: the generated Codex home and
 // AMPLIHACK_HOOK_TEXT=none for the child.
 #[path = "codex_local_model_launch/mod.rs"]
@@ -599,6 +601,8 @@ mod profile_rotate_issue_1886;
 mod profile_usage_direct;
 // Issue #3486: a login the rotator has just read directly is read passively
 // by `profile usage`, with no request.
+#[path = "issue_3392_shared_login.rs"]
+mod issue_3392_shared_login;
 #[path = "issue_3486_rotator_readings_stand_in.rs"]
 mod issue_3486_rotator_readings_stand_in;
 #[path = "remote_cli_contract.rs"]

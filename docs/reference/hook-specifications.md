@@ -1282,7 +1282,7 @@ continue message is written for exactly those three, and none of them is
 recorded. Every other outcome, including
 `resumed-keys`, `resume-keys-failed`, `watch-lost`, `no-capacity-timeout`,
 `moved-on`, `session-gone`, `disabled`, `duplicate`,
-`session-record-reset`, `stop-hook-active`, `rotator-down`,
+`session-record-reset`, `limit-note-failed`, `stop-hook-active`, `rotator-down`,
 `guard-failed`, `not-limit`, `bad-session-id`, `bad-payload` and
 `panicked`, exits `0`. stdout is always empty. stderr is empty too, except
 for one fixed line when a log line cannot be written or the profile root

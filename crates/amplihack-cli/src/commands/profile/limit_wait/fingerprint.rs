@@ -2,7 +2,9 @@
 //! The wait ends early when it changes, because a rotation or auto-switch
 //! moved a login with capacity into place. For `$HOME/.claude` the wait also
 //! ends when the rotator records a fresh cycle with capacity
-//! ([`Watch::rotator_capacity`]), the signal the limit-resume hook uses.
+//! ([`Watch::rotator_capacity`]), the signal the limit-resume hook uses,
+//! and when the rotator points new launches at an in-use credit login
+//! ([`Watch::credit_pointer`], issue #3733).
 //!
 //! The watched directory is the one the retry runs with: the inherited
 //! profile's, else `$CLAUDE_CONFIG_DIR`, else `$HOME/.claude`. Three parts
@@ -139,13 +141,17 @@ impl Watch {
         }
         let home_dir = home.map(|h| h.join(".claude"));
         match home {
-            Some(home) if config_dir.is_none() || config_dir == home_dir.as_deref() => Self {
-                dir: home_dir,
-                kind: Kind::Home {
-                    json: config_dir.unwrap_or(home).to_path_buf(),
-                    root,
-                },
-            },
+            Some(home)
+                if config_dir.is_none_or(|d| super::super::is_home_config_dir(d, Some(home))) =>
+            {
+                Self {
+                    dir: home_dir,
+                    kind: Kind::Home {
+                        json: config_dir.unwrap_or(home).to_path_buf(),
+                        root,
+                    },
+                }
+            }
             _ => Self {
                 dir: config_dir.map(Path::to_path_buf),
                 kind: Kind::ConfigDir,
@@ -230,6 +236,11 @@ impl Watch {
                     let rotate = rotate_dir(root);
                     out.push((rotate.clone(), LEDGER));
                     out.push((rotate, SWAP_FILE));
+                    // Issue #3733: the rotator writes its record file
+                    // (`.default.rotator`) before the pointer, so the
+                    // pointer's own write is what completes
+                    // [`Watch::credit_pointer`].
+                    out.push((root.clone(), super::super::pointer::FILE));
                 }
                 root.as_deref()
             }
@@ -290,6 +301,34 @@ impl Watch {
     /// [`CycleStatus::fresh_capacity`], shared with the limit-resume hook.
     pub(crate) fn rotator_capacity(&self, start: i64) -> bool {
         self.cycle().is_some_and(|c| c.fresh_room(start))
+    }
+
+    /// Issue #3733: the credit login the rotator's default pointer names,
+    /// for a `$HOME/.claude` watch only: the rotator writes that pointer
+    /// when the login live in `$HOME/.claude` is spent and the one usable
+    /// credit login has a session running from its own folder, so new
+    /// launches use the credit login without a swap. A pointer a person set
+    /// is not the rotator's and reads `None` (`credit_pointer::rotator_pointed`).
+    /// A pointer whose login the launch's own checks refuse
+    /// (`profile::credit_pointer_checks`) reads `None` too: the launch then
+    /// runs with no profile, on the login in `$HOME/.claude`.
+    ///
+    /// A retry resolves its launch again, so a step whose wait ends on this
+    /// runs on the credit login (`Waiter::note_attempt_login` anchors it).
+    pub(crate) fn credit_pointer(&self) -> Option<ProfileName> {
+        match &self.kind {
+            Kind::Home {
+                root: Some(root), ..
+            } => {
+                let name = super::super::rotate::credit_pointer::rotator_pointed(root)?;
+                let home = self.dir.as_deref().and_then(Path::parent);
+                let store = ProfileStore::new(root.clone());
+                super::super::credit_pointer_checks(&store, &name, home)
+                    .ok()
+                    .map(|_| name)
+            }
+            _ => None,
+        }
     }
 
     /// The rotate ledger under this watch's root, as the checked reader

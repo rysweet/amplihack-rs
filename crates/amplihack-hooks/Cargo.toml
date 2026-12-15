@@ -24,6 +24,8 @@ sha2 = { workspace = true }
 amplihack-signal = { workspace = true, optional = true }
 libc = { workspace = true }
 chrono = { workspace = true }
+# Issue #3392: an unlinked file holds the stop text handed to `note-limit`.
+tempfile = { workspace = true }
 
 [features]
 # Off by default: pulls in the Signal onboarding integration (and its config

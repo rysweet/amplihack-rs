@@ -86,16 +86,26 @@ pub(in crate::commands::profile::rotate) fn not_plan(
 }
 
 /// Issue #3568: whether the rotate ledger `l` records `login` as the live
-/// login.
-pub(in crate::commands::profile::rotate) fn is_live(l: &RotateLedger, login: &str) -> bool {
+/// login. Issue #3733: or the rotator's credit pointer under `rs` names it:
+/// new launches use it as they would a live credit login, so a session,
+/// weekly or credits limit met there writes its block, and that block ends
+/// the pointer at the next alerting cycle (`credit_pointer`).
+pub(in crate::commands::profile::rotate) fn is_live(
+    rs: &RotateState,
+    l: &RotateLedger,
+    login: &str,
+) -> bool {
+    use crate::commands::profile::rotate::credit_pointer::rotator_pointed;
     l.live.as_deref() == Some(login)
+        || rotator_pointed(&rs.root).is_some_and(|p| p.as_str() == login)
 }
 
 /// Issue #3568: whether the rotate ledger under `rs`, read without the lock,
-/// records `login` as live. A ledger that cannot be read records no live
-/// login. The writer asks again under the lock before it stores a block.
+/// records `login` as live ([`is_live`]). A ledger that cannot be read
+/// records no live login. The writer asks again under the lock before it
+/// stores a block.
 pub(in crate::commands::profile::rotate) fn live_in(rs: &RotateState, login: &ProfileName) -> bool {
-    matches!(rs.load_ledger(), Ok(Some(l)) if is_live(&l, login.as_str()))
+    matches!(rs.load_ledger(), Ok(Some(l)) if is_live(rs, &l, login.as_str()))
 }
 
 /// Issue #3702: [`super::note_limit_block`] for a limit whose message may
