@@ -182,6 +182,13 @@ fn the_mark_is_the_last_spending_reset_and_the_week_still_used_then() {
         None,
         "at the ceiling"
     );
+    // Issue #3860: a week above the ceiling and below 100% may be weekly
+    // room, so it is not marked spent either.
+    assert_eq!(
+        mark(&kept(Some((99.0, later)), None)),
+        None,
+        "above the ceiling"
+    );
     assert_eq!(mark(&kept(Some((99.0, now)), None)), None, "reset already");
     // Issue #3728: a session at or above `--session-at` is not read again
     // before its reset, but it is not spent: the week has room.

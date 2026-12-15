@@ -358,9 +358,10 @@ fn host_fleet() -> Fleet {
 /// The live login is spent, about ten plan logins are above the ceiling,
 /// some with session room and some without, and a credit login is usable.
 /// The cycle takes the login above the ceiling with session room and the
-/// most room (`charlie`, 95.6%). It neither stays on the spent live login
-/// nor moves onto credits, and logins with more week room but no session
-/// room (84% and above, past 85 minus 3) are passed over.
+/// most room (`foxtrot`, 95.6%), not the first by name with session room
+/// (`charlie`). It neither stays on the spent live login nor moves onto
+/// credits, and logins with more week room but no session room (84% and
+/// above, past 85 minus 3) are passed over.
 #[test]
 fn a_host_of_logins_above_the_ceiling_takes_the_one_with_session_room_and_most_room() {
     let f = host_fleet();
@@ -370,10 +371,10 @@ fn a_host_of_logins_above_the_ceiling_takes_the_one_with_session_room_and_most_r
             ("spare", rd(84.0, 95.1, None)),
             ("alpha", exh(100.0, 96.0)),
             ("bravo", rd(90.0, 95.2, None)),
-            ("charlie", rd(30.0, 95.6, None)),
+            ("charlie", rd(30.0, 98.0, None)),
             ("delta", rd(10.0, 96.5, None)),
             ("echo", rd(50.0, 97.0, None)),
-            ("foxtrot", rd(20.0, 98.0, None)),
+            ("foxtrot", rd(20.0, 95.6, None)),
             ("golf", rd(70.0, 99.0, None)),
             ("hotel", rd(83.0, 96.0, None)),
             ("india", rd(10.0, 99.5, None)),
@@ -381,10 +382,10 @@ fn a_host_of_logins_above_the_ceiling_takes_the_one_with_session_room_and_most_r
     );
     let log = f.log();
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
-    assert!(f.live_is("charlie"), "{log}");
+    assert!(f.live_is("foxtrot"), "{log}");
     assert!(!f.live_is("credits") && !f.live_is("work"), "{log}");
-    assert_eq!(decided().1, Some(name("charlie")), "{log}");
-    assert_eq!(suffixes(&f, "charlie"), 1, "{log}");
+    assert_eq!(decided().1, Some(name("foxtrot")), "{log}");
+    assert_eq!(suffixes(&f, "foxtrot"), 1, "{log}");
 }
 
 /// The same host with no login above the ceiling that has session room:
