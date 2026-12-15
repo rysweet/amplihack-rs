@@ -250,10 +250,11 @@ impl Seen {
         self.live_spent || self.move_due
     }
 
-    /// The readings the cycle records (the capacity file, the no-room marks,
-    /// `live_room` and the swap record): `others`, with a swap target taken
-    /// on no read made for the swap (issue #2820) recorded as read nothing,
-    /// so no room is claimed for it until a cycle reads it with room.
+    /// The readings the cycle records in the capacity file, the no-room
+    /// marks and `live_room`: `others`, with a swap target taken on no read
+    /// made for the swap (issue #2820) recorded as read nothing, so no room
+    /// is claimed for it until a cycle reads it with room. The swap record
+    /// is written from [`Self::used`] (issues #3702 and #3728).
     pub fn recorded(&self, others: &[(ProfileName, Reading)]) -> Vec<(ProfileName, Reading)> {
         let unread = self.unconfirmed.as_ref().map(|(n, _)| n);
         others
@@ -268,6 +269,29 @@ impl Seen {
                     },
                 )
             })
+            .collect()
+    }
+
+    /// Issue #3728, point 11: the readings the swap record is written from:
+    /// `others`, with the reading the swap line shows for a target taken
+    /// without a fresh reading (issue #3702, `target_msg::line_reading`), so
+    /// the record and the line agree and a move made on a stored reading
+    /// records the room it was made for. The probes are the cycle's
+    /// (`Measurement::probed`); without them `others` stand.
+    pub fn used(
+        &self,
+        others: &[(ProfileName, Reading)],
+        probes: Option<&[(ProfileName, Probed)]>,
+    ) -> Vec<(ProfileName, Reading)> {
+        let unconfirmed = self.unconfirmed.as_ref().map(|(n, _)| n);
+        let probe = |n: &ProfileName| probes?.iter().find(|(p, _)| p == n).map(|(_, p)| p);
+        let used = |n: &ProfileName, r: Reading| match probe(n) {
+            Some(p) if unconfirmed == Some(n) => super::target_msg::line_reading(self, n, p),
+            _ => r,
+        };
+        others
+            .iter()
+            .map(|(n, r)| (n.clone(), used(n, *r)))
             .collect()
     }
 }

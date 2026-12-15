@@ -22,8 +22,13 @@
 //! `Extra` as it was then, so the gate under the lock decides the same move
 //! again (`Extra::unconfirmed`). It comes before the credit fallback of
 //! #3873, which is for a cycle with no candidate at all ([`settle`]). The
-//! swap line says the move is unconfirmed, and the cycle records that login
-//! as read nothing (`Seen::recorded`). No read, retry or timer is added.
+//! reads the gate made after it kept the move stay in the restored
+//! measurement, and the candidate's own rejection line is dropped, since the
+//! move onto it goes ahead (round 12, minors 4 and 5). The swap line says the
+//! move is unconfirmed. The swap record is written from the reading that
+//! line shows (`Seen::used`), and the capacity file, the no-room marks and
+//! `live_room` record that login as read nothing (`Seen::recorded`). No
+//! read, retry or timer is added.
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
@@ -45,10 +50,12 @@ pub(super) struct Kept {
     age: u64,
 }
 
-/// The move the gate falls back to, and why it is unconfirmed.
+/// The move the gate falls back to, why it is unconfirmed, and where the
+/// candidate's rejection line is in the gate's lines, when it has one.
 pub(super) struct Fallback {
     kept: Kept,
     why: Unconfirmed,
+    line: Option<usize>,
 }
 
 /// The decision `m` that chose `to`, whose probe is `p`, and the cycle's
@@ -82,15 +89,17 @@ pub(super) fn before(
 }
 
 /// Notes the candidate [`before`] kept as the move to fall back on, with
-/// why it is unconfirmed, given the reading's age.
+/// why it is unconfirmed, given the reading's age, and the index in the
+/// gate's lines its rejection line is pushed at next (`line`), if any.
 pub(super) fn note(
     noted: &mut Option<Fallback>,
     kept: Option<Kept>,
     why: impl FnOnce(u64) -> Unconfirmed,
+    line: Option<usize>,
 ) {
     if let Some(kept) = kept {
         let why = why(kept.age);
-        *noted = Some(Fallback { kept, why });
+        *noted = Some(Fallback { kept, why, line });
     }
 }
 
@@ -98,23 +107,43 @@ pub(super) fn note(
 /// and `m` makes no move or only the credit fallback's (#3873), that move
 /// marked unconfirmed. The unconfirmed move comes first: the credit fallback
 /// is for a cycle with no candidate at all. Never on a stop request
-/// (`stopping`).
+/// (`stopping`). A restored move keeps every other login's probe as the
+/// gate left it in `probes`, with its rejection and label, so a read made
+/// after the move was kept is what the cycle records of that login; the
+/// candidate's own rejection line is taken out of `lines`.
 pub(super) fn settle(
-    m: Measurement,
-    extra: Extra,
+    (m, extra): (Measurement, Extra),
     noted: Option<Fallback>,
     stopping: bool,
+    (probes, lines): (&[(ProfileName, Probed)], &mut Vec<String>),
 ) -> (Measurement, Extra) {
     let moves = match &m.decision {
         Decision::Swap { reason, .. } => *reason != Reason::CreditFallback,
         Decision::Stay | Decision::Alert => false,
     };
     match noted {
-        Some(Fallback { kept, why }) if !stopping && !moves => {
-            let (mut m, mut extra) = (kept.m, kept.extra);
-            extra.unconfirmed.insert(kept.to.clone(), why);
-            m.seen.unconfirmed = Some((kept.to, why));
-            (m, extra)
+        Some(Fallback { kept, why, line }) if !stopping && !moves => {
+            let (mut m, mut kept_extra, to) = (kept.m, kept.extra, kept.to);
+            let other = |n: &ProfileName| *n != to;
+            if let Some((_, restored)) = &mut m.probed {
+                for (n, p) in restored.iter_mut().filter(|(n, _)| other(n)) {
+                    if let Some((_, now)) = probes.iter().find(|(k, _)| k == n) {
+                        p.clone_from(now);
+                    }
+                }
+            }
+            kept_extra
+                .rejected
+                .extend(extra.rejected.into_iter().filter(other));
+            kept_extra
+                .labels
+                .extend(extra.labels.into_iter().filter(|(n, _)| other(n)));
+            if let Some(i) = line.filter(|i| *i < lines.len()) {
+                lines.remove(i);
+            }
+            kept_extra.unconfirmed.insert(to.clone(), why);
+            m.seen.unconfirmed = Some((to, why));
+            (m, kept_extra)
         }
         _ => (m, extra),
     }

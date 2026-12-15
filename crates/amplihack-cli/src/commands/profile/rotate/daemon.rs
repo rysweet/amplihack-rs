@@ -3,7 +3,7 @@
 //! and process checks used by `status` and `stop` (in `control.rs`) live
 //! here.
 
-use super::cycle::{self, Ctx, CycleOutcome, LOCK_WAIT, Mode, prototype_guard};
+use super::cycle::{self, CycleOutcome, LOCK_WAIT, Mode, prototype_guard};
 use super::exhausted::{self, paused};
 use super::inflight::{finish_refreshes, refresh_grace};
 use super::ledger::{LastCycle, RotateState};
@@ -27,6 +27,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const MAX_PID_FILE: usize = 32;
+#[path = "daemon_start.rs"]
+pub(super) mod start;
 #[path = "wake.rs"]
 pub(super) mod wake;
 pub use amplihack_utils::rotator_status::DaemonState;
@@ -303,9 +305,7 @@ pub fn watch(
         log_line(&rs, &why);
     }
     let archive_home = home.clone();
-    let mut ctx = Ctx::new(store.clone(), home, s).with_rereads();
-    ctx.stop = Some(stop.clone());
-    super::prelude::shared_live::start(&ctx); // #3157: one line, and the record
+    let mut ctx = start::ctx(store, home, s, &stop); // #3157: one line, and the record
     // Issue #1844: reads that outlast a cycle are used by the next one.
     let (probe_secs, _) = crate::commands::profile::probe_limits::timeout_from_env(None);
     let probe_timeout = Duration::from_secs(probe_secs);

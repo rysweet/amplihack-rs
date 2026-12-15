@@ -465,9 +465,9 @@ fn only_production_call_sites_wire_the_direct_reread() {
         code_has("cycle_ctx.rs", "fresh::reread_as_configured)"),
         "Ctx::with_rereads no longer wires fresh::reread_as_configured"
     );
-    // One-shot and --dry-run (mod.rs) and watch (daemon.rs). A switch
-    // decides nothing, so it has no re-read.
-    for file in ["mod.rs", "daemon.rs"] {
+    // One-shot and --dry-run (mod.rs) and watch (its start, daemon_start.rs).
+    // A switch decides nothing, so it has no re-read.
+    for file in ["mod.rs", "daemon_start.rs"] {
         assert!(
             code_has(file, ".with_rereads()"),
             "rotate/{file} no longer wires the configured re-reads"

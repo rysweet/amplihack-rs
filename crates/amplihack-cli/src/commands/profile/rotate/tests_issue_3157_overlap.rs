@@ -7,6 +7,7 @@
 //! inside the first one's stand-in reader.
 
 use super::*;
+use crate::commands::profile::rotate::decide::{Reading, Win, Windows};
 use std::rc::Rc;
 
 /// Ruling B: the second rotator's cycle runs inside the first one's usage
@@ -41,9 +42,10 @@ fn a_login_another_rotator_took_during_the_reads_is_seen_before_the_swap() {
     assert!(a.live_is("bb"), "{}", log_of(&a.e));
 }
 
-/// Ruling B: when the watch starts, it writes the record of the live login
-/// its ledger last noted, before its first cycle; with the setting off it
-/// writes none.
+/// Ruling B, through the watch's start path (minor 6 of round 12): the
+/// context the watch makes when it starts (`daemon::start::ctx`) writes the
+/// record of the live login its ledger last noted, before its first cycle;
+/// with the setting off it writes none.
 #[test]
 fn the_watch_records_its_live_login_when_it_starts() {
     let (_, b) = pair();
@@ -51,17 +53,49 @@ fn the_watch_records_its_live_login_when_it_starts() {
     b_goes_live_on_aa(&b, dir.path());
     std::fs::remove_file(dir.path().join(own(&b))).unwrap();
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let start = |c: &Ctx| daemon::start::ctx(&c.store, b.e.home.clone(), c.settings, &stop);
     let (_off_env, off) = ctx_env(&b, None);
-    shared_live::start(&off);
+    start(&off);
     assert!(records(dir.path()).is_empty());
     let (_env, on) = ctx_env(&b, Some(dir.path()));
-    shared_live::start(&on);
+    start(&on);
     let recs = records(dir.path());
     assert_eq!(recs.get(&own(&b)).map(|r| &r["live"]), Some(&"aa".into()));
 }
 
+/// A stand-in for the rotate lock: when it is released, the folder holds
+/// no record yet.
+struct Lock<'a>(&'a Path, &'a std::cell::Cell<bool>);
+
+impl Drop for Lock<'_> {
+    fn drop(&mut self) {
+        assert!(records(self.0).is_empty(), "written under the lock");
+        self.1.set(true);
+    }
+}
+
+/// Ruling B and ruling 5 of round 10 (minor 6 of round 12): a cycle's
+/// record is written as soon as the rotate lock is released, by `release`
+/// itself, before the rest of the cycle runs; never while the lock is held.
+#[test]
+fn the_record_is_written_when_the_lock_is_released() {
+    let (a, _) = pair();
+    let dir = shared();
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, c) = ctx_env(&a, Some(dir.path()));
+    shared_live::stage(&c, Some("aa"), clock());
+    assert!(records(dir.path()).is_empty(), "staged, not written");
+    let released = std::cell::Cell::new(false);
+    shared_live::release(&c, Lock(dir.path(), &released));
+    assert!(released.get());
+    let recs = records(dir.path());
+    assert_eq!(recs.get(&own(&a)).map(|r| &r["live"]), Some(&"aa".into()));
+}
+
 /// Minor 9: a record set aside is named once, not once a read: a watch
-/// reads the folder twice a cycle, and two cycles name it once. Its line
+/// reads the folder once a cycle, twice for a swap, and two cycles name it
+/// once. Its line
 /// is written again when the reason changes.
 #[test]
 fn a_record_set_aside_is_named_once_until_it_changes() {
@@ -126,37 +160,75 @@ fn a_dry_run_names_a_record_set_aside_and_writes_nothing() {
     assert!(a.live_is("work"));
 }
 
-/// The live login's reading is an hour old, its re-read fails and nothing
-/// shows high use, so the live step keeps it for the cycle (#3458). The
-/// second rotator's record of `aa` appears during the first one's reads, so
-/// the first decides again on the new set. That happens before the live
-/// step, so the step's stay stands and the first rotator stays on `work`.
-/// Decided again after the step, the stale reading would bring back a swap.
+/// The live session full in a window whose reset passed a minute before
+/// `t`, read from the cache three minutes before that (#3774).
+fn full_before_reset(t: i64) -> Probed {
+    let win = |used, resets_at| Some(Win { used, resets_at });
+    Probed {
+        reading: Reading::Exhausted {
+            session: Some(100.0),
+            week: Some(24.0),
+        },
+        windows: Windows {
+            session: win(100.0, Some(t - 60)),
+            week: win(24.0, Some(t + 3 * 86_400)),
+            week_models: Vec::new(),
+            model_account: None,
+            no_session_limit: false,
+        },
+        passive: true,
+        observed_at: Some(t - 240),
+        ..Probed::platform()
+    }
+}
+
+/// Ruling 2 of round 12. The live login's reading is one the live step
+/// does not judge on: its reset has passed (#3774), or it is an hour old.
+/// Its re-read fails and nothing shows high use, so the live step keeps it
+/// for the cycle (#3458, #3489). The second rotator's record of `aa`
+/// appears during the first one's reads, so the set of logins live
+/// elsewhere changes. The folder is read again only for a swap, so the
+/// step's stay stands and the first rotator stays on `work`. Decided again
+/// on the readings it has, the refused figures would bring back a swap.
 #[test]
 fn a_live_login_kept_after_a_failed_live_read_stays_when_the_set_changes() {
-    let (a, b) = pair();
-    let dir = shared();
-    b_goes_live_on_aa(&b, dir.path());
-    let rec = dir.path().join(own(&b));
-    let body = std::fs::read(&rec).unwrap();
-    std::fs::remove_file(&rec).unwrap();
-    let mut old = at_threshold();
-    old.observed_at = Some(clock() - 3_600);
-    set("work", old);
-    DURING_READ.with(|d| {
-        *d.borrow_mut() = Some(Box::new(move || std::fs::write(&rec, &body).unwrap()));
-    });
-    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
-    let (_env, mut c) = ctx_env(&a, Some(dir.path()));
-    c.reread_live = Some(|_, _, _| (Probed::failed(), None));
-    set_clock(clock() + 60);
-    let out = run_cycle(&mut c, Mode::OneShot).expect("the cycle runs");
-    assert!(
-        DURING_READ.with(|d| d.borrow().is_none()),
-        "the record appeared during the first rotator's reads"
-    );
-    assert_eq!(out, CycleOutcome::Stayed, "{}", log_of(&a.e));
-    assert!(a.live_is("work"), "{}", log_of(&a.e));
+    for passed in [true, false] {
+        let (a, b) = pair();
+        let dir = shared();
+        b_goes_live_on_aa(&b, dir.path());
+        let rec = dir.path().join(own(&b));
+        let body = std::fs::read(&rec).unwrap();
+        std::fs::remove_file(&rec).unwrap();
+        let t = clock() + 60;
+        let live = if passed {
+            full_before_reset(t)
+        } else {
+            Probed {
+                observed_at: Some(t - 3_660),
+                ..at_threshold()
+            }
+        };
+        set("work", live);
+        DURING_READ.with(|d| {
+            *d.borrow_mut() = Some(Box::new(move || std::fs::write(&rec, &body).unwrap()));
+        });
+        let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let (_env, mut c) = ctx_env(&a, Some(dir.path()));
+        c.reread_live = Some(|_, _, _| (Probed::failed(), None));
+        set_clock(t);
+        let out = run_cycle(&mut c, Mode::OneShot).expect("the cycle runs");
+        assert!(
+            DURING_READ.with(|d| d.borrow().is_none()),
+            "passed={passed}: the record appeared during the first rotator's reads"
+        );
+        assert_ne!(
+            out,
+            CycleOutcome::Swapped,
+            "passed={passed}: {}",
+            log_of(&a.e)
+        );
+        assert!(a.live_is("work"), "passed={passed}: {}", log_of(&a.e));
+    }
 }
 
 /// An unreadable ledger when the watch starts names no login, so the

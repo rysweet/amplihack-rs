@@ -1612,14 +1612,20 @@ watch starts, a rotator writes its live login to one file of its own in the
 directory, named by a hash of its profile root and its host, as
 `{"version":1,"live":"<profile>","at":<epoch>}`. A cycle held by a `profile
 switch` pin writes it too. A cycle reads the other files before its usage
-reads, and again after them, before it confirms its target; when the logins
-live elsewhere changed in between, it decides again. Two rotators whose
+reads, and again after them, before it confirms its target; when its
+decision is a swap and the logins live elsewhere changed in between, it
+decides again. Two rotators whose
 cycles overlap can still take one login between that second read and the
 swap; issue #3890 tracks an exclusive claim. The watch writes one line when
 it starts, saying whether the record is on and which folder it uses, and
 `rotate status` prints the folder as `shared live dir:`. A login live elsewhere ranks after every
 candidate with room, in the background watch's read order and in every way a
-target is chosen, and is taken only when no other candidate has room. It is
+target is chosen, and is taken only when no other candidate of the same
+kind, in the same organisation group, has room. The kinds are the order of
+[weekly room above the
+ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling): a
+login under `--target-week-max` that is live elsewhere and has room is taken
+before a free login above it. It is
 never left out. Room here means model room and a session below
 `--session-at`. An upgrade, made while the rotator's own live login still
 has room, never moves onto a login live elsewhere: the cycle stays instead.
@@ -1632,7 +1638,9 @@ stops rotation. Records do not expire: no rotator reads `at`, which is there
 for you. A rotator that crashes, or moves to another profile root, leaves its
 file, and that file keeps its login ranked after every login with room on
 every other rotator until you delete it. Delete such a file by hand; issue
-#3858 tracks an expiry. `--dry-run` writes nothing and prints its `skip:`
+#3858 tracks an expiry. `--dry-run` reads the folder once, before its usage
+reads, so its report can differ from the next cycle's when another
+rotator's record changes during those reads. It writes nothing and prints its `skip:`
 lines. Without the setting, nothing is read or written and the ranking is
 unchanged.
 

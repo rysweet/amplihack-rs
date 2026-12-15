@@ -7053,7 +7053,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
-| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and again after them, before the [live reading freshness](#freshest-live-reading) step and the confirming read; when the logins live elsewhere changed, it decides again on the readings it has. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every candidate with room and is never left out: it is taken only when no other candidate has room ([Ranking](#ranking)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
+| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and again after them and the [live reading freshness](#freshest-live-reading) step, before the confirming read; when the cycle's decision is a swap and the logins live elsewhere changed, it decides again on the readings it has. Any other decision stands as it is, as in the revalidation under the lock: a login live elsewhere is never left out, so a changed record cannot make a stay or an ALERT need a move. `--dry-run` reads the folder once, before the cycle's usage reads, so its report can differ from the next cycle's when another rotator's record changes during those reads. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every candidate with room and is never left out: it is taken only when no other candidate of the same kind, in the same organisation group, has room ([Ranking](#ranking), [Weekly room above the ceiling](#weekly-room-above-the-ceiling)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
@@ -7594,7 +7594,13 @@ logins live in other rotators (issue #3157) applies within each kind, as
 the ranking applies it: a login of kind 2 live in another rotator comes
 after every other login of kind 2 with room. It does not change the order
 of the kinds, so a login of kind 1 live in another rotator still comes
-before a login of kind 2.
+before a login of kind 2. A login live elsewhere is therefore taken only
+when no other candidate of the same kind, in the same organisation group,
+has room. An account may be live on more than one host: the record is a
+ranking preference, not a fault, while the week ceiling is the operator's
+setting. So a login under the ceiling that is live elsewhere and has room
+is taken before a free login above the ceiling, and the last resort keeps
+its condition.
 
 Off a live plan login, the cycle takes a login of kind 2 when all of these
 hold:
@@ -7789,8 +7795,9 @@ order:
    issue #3157): a login with room (model room and session use below
    `--session-at`) that no other rotator records as live ranks before one
    with room that another rotator records as live, and both rank before a
-   login without room. A login live elsewhere is never left out: it is the
-   target when no other login has room;
+   login without room. A login live elsewhere is never left out: it is
+   taken only when no other candidate of the same kind, in the same
+   organisation group, has room;
 2. model room: a login with no per-model week at or above `--week-at`
    ranks before one with such a week (issue #3689). A login without model
    room stays in the ranking and is the target only when no login has
@@ -8234,9 +8241,17 @@ and, for a standing block, which block and until when:
 2026-11-23T18:40:12Z swap work->aa live s=94% w=75% target s=30% w=40% last 30m ago reason=threshold unconfirmed (HTTP 429, reading 1800s old); live work has no room: spend limit until 2026-11-23T22:40Z
 ```
 
-The cycle records that login as read nothing, so no room is claimed for it
-and a waiting run is not woken onto it until a cycle reads it with room.
-Revalidation under the lock takes the same move again without a read. A
+The cycle writes the move's [swap record](#swap-record) from the target
+reading its swap line shows: the last good reading with its age, or the
+figures read earlier with how old they are (issues #3702 and #3728), so the
+record holds the room the move was made for. A line that shows the target
+unknown still writes a record, with each unknown figure as 100 (issue
+#3798). The capacity file, the no-room marks and the live room record that
+login as read nothing, so no room is claimed for it there and a waiting run
+is not woken onto it until a cycle reads it with room. A read the gate made
+of another candidate after it kept the move stays as read, and no `reject:`
+line is written for the login moved onto. Revalidation under the lock takes
+the same move again without a read. A
 live credit login is not covered: a move off it keeps the rules of issue
 #3728.
 
@@ -13650,7 +13665,7 @@ run and prints their `reread:` lines; see
 | `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `shared live: on, folder <dir>` or `shared live: off` | `watch` only, once when it starts: whether the record of each rotator's live login ([`--shared-live-dir`](#rotate-commands)) is on, and its folder. |
-| `shared live: logins live elsewhere changed during the cycle's reads; decided again` | The folder, read again after the cycle's usage reads, before the [live reading freshness](#freshest-live-reading) step and the confirming read, names other logins live elsewhere than it did before those reads, so the cycle decided again on the readings it has ([`--shared-live-dir`](#rotate-commands)). |
+| `shared live: logins live elsewhere changed during the cycle's reads; decided again` | The cycle's decision was a swap, and the folder, read again after the cycle's usage reads and the [live reading freshness](#freshest-live-reading) step and before the confirming read, names other logins live elsewhere than it did before those reads, so the cycle decided again on the readings it has ([`--shared-live-dir`](#rotate-commands)). Never written in `--dry-run`, which reads the folder once. |
 | `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. After the stop request the cycle writes only its `wake: read` line, which counts the logins not read after the stop request, and then this line: no cycle line and no decision line (#3782). A stop during measurement or the live login's re-read comes before the cycle line, so none is written. A stop during a target's re-read or a credit login's entry call comes after it, so the cycle line written before the request stands, and no line follows it but these two. |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |
 | `ALERT: auto-switch is off while the live login is exhausted (<profile>: <reason>)` | `watch` with auto-switch turned off, while the live login has no capacity left; see [Exhausted while off](#exhausted-while-off). Written on every cycle while the condition holds, and does not change what the cycle does. |

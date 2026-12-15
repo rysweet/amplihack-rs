@@ -17,7 +17,8 @@
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
-use crate::commands::profile::rotate::decide::target_confirm::Unconfirmed;
+use crate::commands::profile::rotate::decide::target_confirm::{Unconfirmed, Why};
+use crate::commands::profile::rotate::decide::target_msg::reject;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     BOTH, Fleet, clock, fleet, name, run_tuned, stub, unread,
 };
@@ -29,6 +30,7 @@ use crate::commands::profile::rotate::observe::{Measurement, decide_with, snapsh
 use crate::commands::profile::rotate::settings::CreditFallback;
 use crate::commands::profile::rotate::tests_issue_1870::rd;
 use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
+use amplihack_utils::rotator_status::swap_record::{SWAP_FILE, SwapRecord};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -521,7 +523,10 @@ fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it
 /// stored reading of it from ten minutes before. A stay is a certain stop,
 /// so A moves onto `rr` on that reading, with no read of it. With A's live
 /// login at its threshold below 100%, A stays
-/// (`a_rotator_does_not_swap_onto_a_login_another_rotator_spent`).
+/// (`a_rotator_does_not_swap_onto_a_login_another_rotator_spent`). The swap
+/// record holds the stored reading the move was made on, as the swap line
+/// shows it (ruling 1 of round 12; #3702, #3728), so the limit-resume hook
+/// sees the room the move was made for.
 #[test]
 fn a_live_login_that_cannot_run_moves_on_the_stored_reading_when_every_read_fails() {
     for (label, s) in BOTH {
@@ -533,7 +538,49 @@ fn a_live_login_that_cannot_run_moves_on_the_stored_reading_when_every_read_fail
         assert_eq!(out, CycleOutcome::Swapped, "{label}: {}", a.log());
         assert!(a.live_is("rr"), "{label}: {}", a.log());
         assert_eq!(calls("rr"), 0, "{label}: no read is added for the move");
+        let raw = std::fs::read(a.e.rs.dir.join(SWAP_FILE)).expect("a swap record");
+        let rec: SwapRecord = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(rec.live_login, "rr", "{label}");
+        let figures = (rec.reading.session, rec.reading.week);
+        assert_eq!(figures, (21, 30), "{label}: the stored reading");
     }
+}
+
+/// Round 12, minors 4 and 5. The live login cannot run. `rr`, whose probe
+/// answered 429 in the cycle, is chosen on its stored reading and rejected
+/// without a read; the decision then takes `bb`, read in the cycle with
+/// room, whose confirming read shows it spent. No candidate is confirmed
+/// with room, so the move onto `rr` is restored. The restored measurement
+/// holds `bb`'s confirming read, which the cycle records, and the gate's
+/// lines hold no rejection of `rr`, the login moved onto.
+#[test]
+fn a_restored_move_keeps_the_later_reads_and_drops_its_rejection() {
+    reset_reader();
+    let f = fleet(&["rr", "bb"], &[]);
+    stored_low(&f, "rr", 60);
+    answer("rr", Answer::Http429);
+    let spent = rd(100.0, 100.0, None);
+    answer("bb", Answer::Read(spent.clone()));
+    // `rr`'s stored reading (21% and 30%) has more room than `bb`'s.
+    let probes = vec![(name("rr"), unread()), (name("bb"), rd(40.0, 40.0, None))];
+    let labels = vec![(name("rr"), ProbeLabel::Http429)];
+    let m = gate_on(&f, cannot_run(), false, (probes, labels), "rr", |_| {});
+    assert_eq!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
+    assert!(
+        matches!(m.seen.unconfirmed, Some((ref n, _)) if n == &name("rr")),
+        "{:?}",
+        m.seen.unconfirmed
+    );
+    assert_eq!((calls("rr"), calls("bb")), (0, 1));
+    let (_, probes) = m.probed.as_ref().expect("the gate keeps the probes");
+    let bb = probes.iter().find(|(n, _)| n == &name("bb"));
+    assert_eq!(bb.map(|(_, p)| p.reading), Some(spent.reading));
+    let rejected = reject(&name("rr"), &Why::Unknown(ProbeLabel::Http429), 95);
+    assert!(
+        !m.fresh_lines.iter().any(|l| l.starts_with(&rejected)),
+        "{:?}",
+        m.fresh_lines
+    );
 }
 
 /// The order against the credit fallback (#3873): the unconfirmed move

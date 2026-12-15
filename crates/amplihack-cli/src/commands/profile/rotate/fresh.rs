@@ -246,7 +246,7 @@ pub(super) fn settle_timed(
             Step::Reject(why) => {
                 if let Why::Unknown(label) = why {
                     let why = |age| Unconfirmed::Unknown { label, age };
-                    unconfirmed::note(&mut fallback, before, why);
+                    unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                 }
                 rejected_unknown |= matches!(why, Why::Unknown(_));
                 lines.push(reject(&to, &why, week_max));
@@ -256,7 +256,7 @@ pub(super) fn settle_timed(
             }
             Step::NotTried(limit @ Limit::Confirmation) => {
                 let why = |age| Unconfirmed::NotTried { limit, age };
-                unconfirmed::note(&mut fallback, before, why);
+                unconfirmed::note(&mut fallback, before, why, None);
                 reread::stay_unconfirmed(ctx, &mut m);
                 break;
             }
@@ -266,7 +266,7 @@ pub(super) fn settle_timed(
                     limit: Limit::Time,
                     age,
                 };
-                unconfirmed::note(&mut fallback, before, why);
+                unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                 lines.push(fresh_msg::time_limit(&to));
                 extra.labels.insert(to.clone(), ProbeLabel::Timeout);
                 extra.rejected.insert(to.clone());
@@ -300,7 +300,8 @@ pub(super) fn settle_timed(
                         // replaced by the stored figure the decision used.
                         (None, Some(l)) => {
                             let why = |age| Unconfirmed::Unknown { label: l, age };
-                            unconfirmed::note(&mut fallback, before, why);
+                            let at = Some(lines.len()); // The reject line below.
+                            unconfirmed::note(&mut fallback, before, why, at);
                             extra.labels.insert(to.clone(), l);
                             Why::Unknown(l)
                         }
@@ -353,7 +354,8 @@ pub(super) fn settle_timed(
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
         }
     }
-    let (mut m, extra) = unconfirmed::settle(m, extra, fallback, ctx.stopping());
+    let gate = (&probes[..], &mut lines);
+    let (mut m, extra) = unconfirmed::settle((m, extra), fallback, ctx.stopping(), gate);
     // D10: a cycle left with nothing because every qualifying login's
     // reading was unknown or superseded is a stay with that note, not the
     // no-target line, whatever room the live login has (issue #3105).
