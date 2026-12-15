@@ -67,7 +67,7 @@ use crate::commands::profile::name::ProfileName;
 #[path = "overflow_above.rs"]
 mod above;
 pub(in crate::commands::profile::rotate) use above::{above_room, named_apart};
-pub(super) use above::{way_off, weekly_room};
+pub(super) use above::{keep_live, way_off, weekly_room};
 
 /// Whether any plan login, the live one included, is room for the overflow
 /// rule.
@@ -108,21 +108,6 @@ pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
         above: live_above || plan.iter().any(|c| above_room(s, c)),
         live_above,
     }
-}
-
-/// Review round 6 item 2: the move `d` the overflow rule returns off a live
-/// plan login that holds the per-token tiers (`tiers`: a credit login or the
-/// API key, not blocked, in any organisation pool). When the hold is the live
-/// login's own weekly room above the ceiling (`Rooms::live_above`), `d` can
-/// only be a move onto a login at or above `--session-at` or with a model
-/// week at or above `--week-at` ([`onto_near`]): the live login stays.
-/// Without this the two would swap back and forth, each due on its own
-/// reading, where before issue #3860 the move went onto credits.
-pub(super) fn keep_live(rooms: Rooms, d: Decision, tiers: bool) -> Decision {
-    if tiers && rooms.live_above && matches!(d, Decision::Swap { .. }) {
-        return Decision::Stay;
-    }
-    d
 }
 
 /// Issue #3860: whether the live plan login `live` is itself room for the

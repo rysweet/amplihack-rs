@@ -27,7 +27,7 @@
 
 use super::super::super::decide::{Decision, Measured, Reading, Reason, session_room, target};
 use super::super::super::settings::Settings;
-use super::plan_room;
+use super::{Rooms, plan_room};
 use crate::commands::profile::name::ProfileName;
 
 /// `s` with no week ceiling below 100%.
@@ -125,4 +125,20 @@ pub(in crate::commands::profile::rotate) fn named_apart(s: &Settings, c: &Measur
     let at = f64::from(s.week_at);
     c.windows.week_models.retain(|w| w.used_percentage < at);
     c
+}
+
+/// Review round 6 item 2: the move `d` the overflow rule returns off a live
+/// plan login that holds the per-token tiers (`tiers`: a credit login or the
+/// API key, not blocked, in any organisation pool). When the hold is the live
+/// login's own weekly room above the ceiling (`Rooms::live_above`), `d` can
+/// only be a move onto a login at or above `--session-at` or with a model
+/// week at or above `--week-at` (`overflow_near::onto_near`): the live login
+/// stays.
+/// Without this the two would swap back and forth, each due on its own
+/// reading, where before issue #3860 the move went onto credits.
+pub(in super::super) fn keep_live(rooms: Rooms, d: Decision, tiers: bool) -> Decision {
+    if tiers && rooms.live_above && matches!(d, Decision::Swap { .. }) {
+        return Decision::Stay;
+    }
+    d
 }
