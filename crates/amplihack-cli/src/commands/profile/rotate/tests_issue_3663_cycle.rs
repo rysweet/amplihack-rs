@@ -279,11 +279,9 @@ fn a_step_block_handed_on_under_the_lock_ends_the_hold() {
 }
 
 /// The second host's case, part two: every candidate's probe returns HTTP
-/// 429, and only their last good readings show room. Issue #3848: a last
-/// good reading is never the figure a swap is made on, so the rotator stays
-/// on the blocked live login.
+/// 429, and only their last good readings show room.
 #[test]
-fn a_step_block_with_every_candidate_at_429_stays() {
+fn a_step_block_with_every_candidate_at_429_ends_the_hold() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         for w in ["aa", "bb"] {
@@ -302,22 +300,15 @@ fn a_step_block_with_every_candidate_at_429_stays() {
             Mode::Watch,
             &|ctx| ctx.failed_live = FAILED_PROBE_LIMIT - 1,
         );
-        assert_stayed(label, &f, got.0);
+        assert_ended(label, &f, got, step_end(SESSION_LIMIT));
     }
 }
 
-/// No swap: the live login is still `work`.
-fn assert_stayed(label: &str, f: &Fleet, out: CycleOutcome) {
-    let log = f.log();
-    assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
-    assert!(f.live_is("work"), "{label}: {log}");
-}
-
 /// The same case outside the hold, on a rotator that has run a cycle
-/// before. Issue #3848 withdraws the #2820 move on last good readings off a
-/// blocked live login: with every candidate at 429 the rotator stays.
+/// before: the #3181 bound (the previous cycle's measurement) must not undo
+/// the #2820 move on last good readings off a blocked live login.
 #[test]
-fn a_step_block_after_an_earlier_cycle_stays_when_every_read_answers_429() {
+fn a_step_block_after_an_earlier_cycle_moves_on_last_good_readings() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         for w in ["aa", "bb"] {
@@ -344,7 +335,7 @@ fn a_step_block_after_an_earlier_cycle_stays_when_every_read_answers_429() {
             Mode::Watch,
             &|_| {},
         );
-        assert_stayed(label, &f, out);
+        assert_swapped(label, &f, out);
     }
 }
 

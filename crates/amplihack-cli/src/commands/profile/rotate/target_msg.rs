@@ -21,6 +21,7 @@ use super::super::overflow::{Hold, Tag};
 use super::super::settings::Settings;
 use super::Reading;
 use super::target::{NoMove, Unfit};
+use super::target_confirm::Unconfirmed;
 use super::target_seen::{Basis, Seen};
 use crate::commands::profile::name::ProfileName;
 
@@ -301,9 +302,14 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
 /// prefixes it with `would `, so the two cannot drift apart. A swap is made
 /// on a fresh reading (issue #3105). A failed-probe swap during the hold, and
 /// a swap after a failed live re-read (issue #3489), also log the high-use
-/// evidence. Issue #3601: a fallback onto a
-/// plan login at or above `--session-at` adds [`credit::fallback`]. Issue
-/// #3689: a target taken ahead of overflow adds `msg::model_way`.
+/// evidence. Issue #2820, kept for a live login that cannot run (#3848
+/// ruling): a target taken on the reading the decision used, with no
+/// candidate confirmed, ends with ` unconfirmed (<why>, reading <n>s old)`
+/// and, for a live login with a standing block, which block and until when.
+/// Issue
+/// #3601: a fallback onto a plan login at or above `--session-at` adds
+/// [`credit::fallback`]. Issue #3689: a target taken ahead of overflow adds
+/// `msg::model_way`.
 pub fn swap_line(
     seen: &Seen,
     from: &ProfileName,
@@ -322,11 +328,19 @@ pub fn swap_line(
         line.push_str(&format!("; {evidence}"));
     }
     line.push_str(&hold_end::suffix(seen.hold_ended.as_ref(), from));
+    if let Some((_, why)) = seen.unconfirmed.as_ref().filter(|(n, _)| n == to) {
+        line.push_str(&format!(" unconfirmed ({})", why.text()));
+        if let Some((until, kind)) = seen.live_blocked {
+            let until = utc_minute(until);
+            line.push_str(&format!("; live {from} has no room: {kind} until {until}"));
+        }
+    }
     line
 }
 
 /// The target figures of a `swap` line: a target chosen on its last good
-/// reading shows that reading and its age; any other shows its
+/// reading shows that reading and its age; one taken unread at a limit
+/// (#2820) shows its figures and how old they are; any other shows its
 /// figures as read, with no `cycle`-line reason. Only [`swap_line`] builds
 /// the line.
 fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
@@ -335,11 +349,20 @@ fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
             note: Some(format!("last {}m ago", minutes(*age))),
             ..Shown::from_reading(*reading)
         },
-        _ => Shown {
-            label: None,
-            note: None,
-            ..shown
-        },
+        _ => {
+            // A target left unread at a limit (#2820) says how old its figures are.
+            let note = match &seen.unconfirmed {
+                Some((n, Unconfirmed::NotTried { age, .. })) if n == to => {
+                    Some(format!("read {}m ago", minutes(*age)))
+                }
+                _ => None,
+            };
+            Shown {
+                label: None,
+                note,
+                ..shown
+            }
+        }
     }
 }
 

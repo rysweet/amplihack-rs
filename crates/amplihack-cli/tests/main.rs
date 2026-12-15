@@ -603,6 +603,8 @@ mod profile_usage_direct;
 mod issue_3392_shared_login;
 #[path = "issue_3486_rotator_readings_stand_in.rs"]
 mod issue_3486_rotator_readings_stand_in;
+#[path = "issue_3848_reads_per_cycle.rs"]
+mod issue_3848_reads_per_cycle;
 #[path = "remote_cli_contract.rs"]
 mod remote_cli_contract;
 #[path = "runner_probe_cleanup.rs"]

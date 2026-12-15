@@ -7942,7 +7942,7 @@ does not start another candidate's probe.
 | Fresh usable figures, no model week at or above `--week-at`, and the same target still qualifies | The swap goes ahead. |
 | A model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
 | Session or all-models limits make the target ineligible, or its standing block prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
-| Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. The reading the decision ranked on never stands in for the confirming read (issue #3848). |
+| Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. While the live login can still run, the reading the decision ranked on never stands in for the confirming read (issue #3848). A live login that cannot run keeps the unconfirmed move described below. |
 | The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read neither counts against the cap of three re-reads nor uses the decision's one confirmation, so the next candidate selected keeps its confirming read however many were rejected before it (issue #3848). |
 | The cycle's re-reads or its time are used up, or the decision has used its one confirmation | The target is unknown for this cycle. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
@@ -7972,16 +7972,44 @@ rejects it and the rotator stays, although the other candidates were read
 earlier in the same cycle. This is accepted: it follows from the one
 confirming read per decision, and the next cycle reads again.
 
-Issue #3848 withdraws the due-swap exception of issues #2820, #3691,
-#3707, #3724 and #3725. That exception took a target on the stored
-reading the decision used when the live login was blocked or at its
-threshold and the target's read failed. A stored reading can predate use
-of the login by another host, so a move on it could land on a login that
-was already spent. The ranking rule is unchanged: a last good reading
-still stands in for a failed probe when candidates are ordered (issues
-#2910 and #3734), and a credit login's entry call still decides a move
-onto it (issues #3627 and #3778). The swap line no longer carries an
-` unconfirmed (...)` suffix.
+While the live login can still run, a target is taken only on a read
+made for the swap (issue #3848). A live login at its threshold below 100%
+can still run, so a failed confirming read there ends in a stay. A stored
+reading can predate use of the login by another host, so a move on it
+could land on a login that was already spent.
+
+A live login that cannot run keeps the rule of issue #2820: it is a plan
+login with a standing recorded block (its own, or the API key's), or its
+reading shows a window at 100%. There a stay is a certain stop. When no
+candidate is confirmed and a candidate was rejected because its read
+failed, answered HTTP 429 or ran out of time, or was left unread at the
+decision's one confirmation, the rotator moves onto the first such
+candidate, the best the decision chose, on the reading the decision used.
+That reading must have a time, be at most five hours old and be later
+than when the rotator last left or damped the login, and the login's
+per-model weeks of its current week must be known with none at or above
+`--week-at` (issues #3347, #3706, #3707 and #3724). No read is added for
+the move. The swap line ends with ` unconfirmed (<why>, reading <n>s old)`
+and, for a standing block, which block and until when:
+
+```
+2026-11-23T18:40:12Z swap work->aa live s=94% w=75% target s=30% w=40% last 30m ago reason=threshold unconfirmed (HTTP 429, reading 1800s old); live work has no room: spend limit until 2026-11-23T22:40Z
+```
+
+The cycle records that login as read nothing, so no room is claimed for it
+and a waiting run is not woken onto it until a cycle reads it with room.
+Revalidation under the lock takes the same move again without a read. A
+live credit login is not covered: a move off it keeps the rules of issue
+#3728.
+
+This move comes before the [credit fallback](#rotate-credit-fallback) (#3873).
+The credit fallback applies only when there is no candidate at all: when
+a candidate whose read failed is left and the live login cannot run, the
+rotator moves onto that candidate unconfirmed, and the credit fallback is
+not used. The ranking rule is unchanged: a last good reading still stands
+in for a failed probe when candidates are ordered (issues #2910 and
+#3734), and a credit login's entry call still decides a move onto it
+(issues #3627 and #3778).
 
 The model threshold is inclusive and uses the observed percentage, without
 rounding. Existing session eligibility, candidate limits and the all-models
@@ -8505,9 +8533,9 @@ The target confirmation uses the existing probe deadline. It takes no rotate
 lock; a direct request may take the existing token-refresh lock outside a
 dry run. Its figures replace the previous ones for the rest of the cycle,
 and selection runs again. Only the same successfully confirmed target may
-be swapped to. A changed choice waits for the next cycle, unless the swap is
-due and the [recovery rule](#rotate-confirmation) takes it on its recent
-reading.
+be swapped to. A changed choice waits for the next cycle, unless the live
+login cannot run and the [unconfirmed move](#rotate-confirmation) takes it
+on its recent reading.
 
 There is one target confirmation per decision. A failed or still-stale
 result becomes unknown rather than exhausted; it cannot authorise a swap.

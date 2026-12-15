@@ -30,7 +30,7 @@ use std::time::Duration;
 mod due;
 #[path = "fresh_join.rs"]
 pub(super) mod join;
-pub(in crate::commands::profile::rotate) use due::due;
+pub(in crate::commands::profile::rotate) use due::{cannot_run, due};
 
 /// The settings of a re-read: the user's probe method `mode`
 /// (`AMPLIHACK_PROFILE_USAGE_PROBE`), with passive readings off and the

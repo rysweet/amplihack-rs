@@ -21,6 +21,7 @@ use super::super::observe::Snap;
 use super::super::{ledger::OverflowBlock, overflow::ServeWay};
 use super::last_good::{LastGood, last_good};
 use super::target::{Block, NoMove, Unfit, fit_blocked, standing_block};
+use super::target_confirm::Unconfirmed;
 use super::{Measured, Probed, Reading, Windows};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::OverflowEntry;
@@ -52,6 +53,11 @@ pub struct Extra {
     /// Candidates rejected at confirmation for an unknown reading: their
     /// last good reading is no longer used in this cycle.
     pub rejected: BTreeSet<ProfileName>,
+    /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
+    /// the candidate the gate took on the reading the decision used after
+    /// its read failed, with why, so the gate under the lock (revalidation)
+    /// takes it again rather than staying.
+    pub unconfirmed: BTreeMap<ProfileName, Unconfirmed>,
     /// Last good readings of the labelled candidates; `None` when the history
     /// was not read, so nothing is substituted.
     pub last_good: Option<BTreeMap<ProfileName, LastGood>>,
@@ -96,7 +102,7 @@ pub struct Extra {
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
     /// Issue #3157: the logins other rotators record as live, read once a
-    /// cycle (`shared_live::read`); each ranks after an otherwise equal one.
+    /// cycle (`shared_live::read`); each ranks after every login with room.
     pub live_elsewhere: BTreeSet<ProfileName>,
 }
 
@@ -185,6 +191,9 @@ pub struct Seen {
     pub may_cross: bool,
     /// Why an ALERT decision did not move.
     pub why: Option<NoMove>,
+    /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
+    /// the swap target taken on the reading the decision used, and why.
+    pub unconfirmed: Option<(ProfileName, Unconfirmed)>,
     /// Issue #2820: the live plan login's standing recorded block (its own, or
     /// the API key's), set by the caller. It makes a swap due (`fresh::due`);
     /// a target is still taken only on a read made for the swap (#3848).
@@ -227,6 +236,27 @@ impl Seen {
     /// Issue #3736: the live credit login is blocked or a move off it is due.
     pub fn leave_due(&self) -> bool {
         self.live_spent || self.move_due
+    }
+
+    /// The readings the cycle records (the capacity file, the no-room marks,
+    /// `live_room` and the swap record): `others`, with a swap target taken
+    /// on no read made for the swap (issue #2820) recorded as read nothing,
+    /// so no room is claimed for it until a cycle reads it with room.
+    pub fn recorded(&self, others: &[(ProfileName, Reading)]) -> Vec<(ProfileName, Reading)> {
+        let unread = self.unconfirmed.as_ref().map(|(n, _)| n);
+        others
+            .iter()
+            .map(|(n, r)| {
+                (
+                    n.clone(),
+                    if unread == Some(n) {
+                        Reading::Failed
+                    } else {
+                        *r
+                    },
+                )
+            })
+            .collect()
     }
 }
 

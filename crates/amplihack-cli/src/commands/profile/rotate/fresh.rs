@@ -17,7 +17,9 @@
 
 use super::cycle::Ctx;
 use super::decide::target::{NoMove, Unfit, fit};
-use super::decide::target_confirm::{Facts, Limit, Step, Why, confirmation_spent, next};
+use super::decide::target_confirm::{
+    Facts, Limit, Step, Unconfirmed, Why, confirmation_spent, next,
+};
 use super::decide::target_msg::{blocked, reject};
 use super::decide::target_seen::Extra;
 use super::decide::{Decision, Measured, Probed, Reading};
@@ -39,6 +41,8 @@ pub(in crate::commands::profile) mod live;
 pub(super) mod post;
 #[path = "fresh_time.rs"]
 mod time;
+#[path = "fresh_unconfirmed.rs"]
+mod unconfirmed;
 pub(super) use credit::{gated, logins as credit_logins};
 pub(super) use reread::due;
 pub use time::{gated_target, live_time, made_read, read_at, stale};
@@ -81,13 +85,16 @@ pub enum Reread {
 }
 
 /// Confirms the chosen target once, including a fresh passive target, using
-/// the configured direct reader. Issue #3848: a target is taken only on a
-/// read made for this swap; a stored reading never stands in for one, due
-/// or not. A 429 or a failed read rejects the target, and the decision moves
-/// to the next candidate or stays. Locked revalidation reuses a read made in
-/// this cycle; it never reads another target. The existing budget and stop
-/// handling apply. Ledger read failures remain errors; standing blocks add no
-/// probe and the failed live count is unchanged.
+/// the configured direct reader. Issue #3848: while the live login can still
+/// run, a target is taken only on a read made for this swap; a stored
+/// reading never stands in for one. A 429 or a failed read rejects the
+/// target, and the decision moves to the next candidate or stays. A live
+/// login that cannot run keeps the #2820 move on the reading the decision
+/// used, when no candidate is confirmed (`fresh_unconfirmed.rs`). Locked
+/// revalidation reuses a read made in this cycle; it never reads another
+/// target. The existing budget and stop handling apply. Ledger read failures
+/// remain errors; standing blocks add no probe and the failed live count is
+/// unchanged.
 pub fn gate(
     ctx: &Ctx,
     snap: &Snap,
@@ -145,6 +152,7 @@ pub(super) fn settle_timed(
     m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
     m = credit::read(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3728.
     let credit = credit::logins(snap);
+    let live_credit = snap.measured_live().is_some_and(|n| credit.contains(n));
     if gated(&m, &credit).is_none() {
         return Ok(m);
     }
@@ -173,6 +181,8 @@ pub(super) fn settle_timed(
     // target rejected without a read (its probe failed in this cycle) uses
     // neither, so the next candidate keeps its confirming read.
     let mut confirmed_read = false;
+    // The #2820 move kept for a live login that cannot run (#3848 ruling).
+    let mut fallback = None;
     let max_handled = 2 * probes.len();
     let mut handled = 0;
     while let Some(to) = gated(&m, &credit).cloned() {
@@ -188,6 +198,17 @@ pub(super) fn settle_timed(
         if extra.confirmed.contains(&to) && fresh {
             break;
         }
+        // An earlier gate of this cycle took `to` unconfirmed (#2820).
+        if let Some(why) = extra.unconfirmed.get(&to).copied()
+            && !live_credit
+            && reread::cannot_run(&m)
+        {
+            m.seen.unconfirmed = Some((to, why));
+            break;
+        }
+        let candidate = (&to, &probes[i].1);
+        let state = (&fallback, live_credit);
+        let before = unconfirmed::before(ctx, state, (&m, &extra), candidate, left_or_damped);
         if handled >= max_handled {
             return Err(ProfileError::GateUnsettled);
         }
@@ -227,17 +248,25 @@ pub(super) fn settle_timed(
         };
         match step {
             Step::Reject(why) => {
+                if let Why::Unknown(label) = why {
+                    let why = |age| Unconfirmed::Unknown { label, age };
+                    unconfirmed::note(&mut fallback, before, why);
+                }
                 rejected_unknown |= matches!(why, Why::Unknown(_));
                 lines.push(reject(&to, &why, week_max));
                 extra.rejected.insert(to.clone());
                 // Unknown for the rest of the cycle, as the arms below make it.
                 probes[i].1 = Probed::failed();
             }
-            Step::NotTried(Limit::Confirmation) => {
+            Step::NotTried(limit @ Limit::Confirmation) => {
+                let why = |age| Unconfirmed::NotTried { limit, age };
+                unconfirmed::note(&mut fallback, before, why);
                 reread::stay_unconfirmed(ctx, &mut m);
                 break;
             }
-            Step::NotTried(Limit::Count) => {
+            Step::NotTried(limit @ Limit::Count) => {
+                let why = |age| Unconfirmed::NotTried { limit, age };
+                unconfirmed::note(&mut fallback, before, why);
                 lines.push(fresh_msg::limit(&to));
                 not_tried.insert(to.clone());
                 extra.rejected.insert(to.clone());
@@ -245,6 +274,11 @@ pub(super) fn settle_timed(
             }
             Step::NotTried(Limit::Time) => {
                 // The gate's time budget is spent: unknown for this cycle.
+                let why = |age| Unconfirmed::NotTried {
+                    limit: Limit::Time,
+                    age,
+                };
+                unconfirmed::note(&mut fallback, before, why);
                 lines.push(fresh_msg::time_limit(&to));
                 extra.labels.insert(to.clone(), ProbeLabel::Timeout);
                 extra.rejected.insert(to.clone());
@@ -278,6 +312,8 @@ pub(super) fn settle_timed(
                         // Issue #3848: a 429 or a failed read is never
                         // replaced by the stored figure the decision used.
                         (None, Some(l)) => {
+                            let why = |age| Unconfirmed::Unknown { label: l, age };
+                            unconfirmed::note(&mut fallback, before, why);
                             extra.labels.insert(to.clone(), l);
                             Why::Unknown(l)
                         }
@@ -321,6 +357,7 @@ pub(super) fn settle_timed(
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
         }
     }
+    let (mut m, extra) = unconfirmed::settle(m, extra, fallback, ctx.stopping());
     // D10: a cycle left with nothing because every qualifying login's
     // reading was unknown or superseded is a stay with that note, not the
     // no-target line, whatever room the live login has (issue #3105).

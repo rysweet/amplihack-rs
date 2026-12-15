@@ -53,17 +53,27 @@ fn assert_stays(label: &str, f: &Fleet, out: CycleOutcome) -> String {
 // --- (a) and (b): a due swap whose target rereads unknown -------------------------
 
 /// (a) The live login is at its threshold with no recorded block, so the
-/// swap is due. Both targets read HTTP 429 in the cycle. Issue #3848: the
-/// reading the decision used is never the figure a swap is made on, so the
-/// gate rejects the target and the cycle stays.
+/// swap is due. Both targets reread HTTP 429. The gate swaps to the best one
+/// on the reading the decision used, and the swap line names the label and
+/// that reading's age.
 #[test]
-fn a_due_swap_whose_target_reads_429_stays() {
+fn a_due_swap_whose_target_rereads_429_moves_on_the_last_reading_with_room() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         two_known(&f, 1800);
         let table = [("aa", unread()), ("bb", unread())];
         let out = run(&f, s(), exh(100.0, 75.0), &table, LABELS);
-        assert_stays(label, &f, out);
+        let log = f.log();
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("aa"), "{label}: {log}");
+        assert!(
+            log.contains(" unconfirmed (HTTP 429, reading 1800s old)"),
+            "{label}: {log}"
+        );
+        assert!(
+            !log.contains("stay: no candidate confirmed by a fresh reading"),
+            "{label}: {log}"
+        );
     }
 }
 

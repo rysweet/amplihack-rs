@@ -1,0 +1,175 @@
+//! Issue #2820, kept for a live login that cannot run by the maintainer's
+//! ruling on #3848. While the live login can still run, a swap target is
+//! taken only on a read made for the swap. When it cannot run (a standing
+//! recorded block or a window at 100%: `cannot_run` in `target_due.rs`), a
+//! stay is a certain stop. So when the gate ends with
+//! no move, and a candidate was rejected because its read failed, answered
+//! 429 or ran out of time, or was left unread at the decision's one
+//! confirmation, the move onto the first such candidate goes ahead on the
+//! reading the decision used. That candidate is the best of them: the
+//! decision chose it before the others.
+//!
+//! The earlier rule's conditions on that reading stand ([`before`]): it has
+//! a time, is at most `LAST_GOOD_MAX_AGE_SECS` old and is later than when
+//! the target was last left or damped, so the rotator never moves straight
+//! back onto a login on a reading from before it left it; and the target's
+//! per-model weeks of its current week are known, with none at `--week-at`
+//! (issues #3347, #3706, #3707 and #3724), so a used-up model week the
+//! rotator never saw is not moved onto. A live credit login is left out, as
+//! the earlier rule left it out: a move off it keeps the rules of #3728.
+//!
+//! The move is the decision that chose the candidate, with the cycle's
+//! `Extra` as it was then, so the gate under the lock decides the same move
+//! again (`Extra::unconfirmed`). It comes before the credit fallback of
+//! #3873, which is for a cycle with no candidate at all ([`settle`]). The
+//! swap line says the move is unconfirmed, and the cycle records that login
+//! as read nothing (`Seen::recorded`). No read, retry or timer is added.
+
+use super::super::cycle::Ctx;
+use super::super::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
+use super::super::decide::target_confirm::Unconfirmed;
+use super::super::decide::target_seen::Extra;
+use super::super::decide::{Decision, Probed, Reading, Reason};
+use super::super::observe::{Measurement, model_evidence};
+use super::reread::{cannot_run, taken_at};
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_parse::UsageWindow;
+
+/// A candidate the gate may fall back on: the decision that chose it, the
+/// cycle's `Extra` before it was handled, and how old the reading the
+/// decision used for it was, in seconds.
+pub(super) struct Kept {
+    m: Measurement,
+    extra: Extra,
+    to: ProfileName,
+    age: u64,
+}
+
+/// The move the gate falls back to, and why it is unconfirmed.
+pub(super) struct Fallback {
+    kept: Kept,
+    why: Unconfirmed,
+}
+
+/// The decision `m` that chose `to`, whose probe is `p`, and the cycle's
+/// `extra` then, kept before `to` is handled. Only while no move has been
+/// noted, the live login is not a credit login (`live_credit`) and cannot
+/// run, and the reading the decision used for `to` may stand for the move
+/// (module documentation). `left_or_damped` is when `to` was last left or
+/// damped.
+pub(super) fn before(
+    ctx: &Ctx,
+    (noted, live_credit): (&Option<Fallback>, bool),
+    (m, extra): (&Measurement, &Extra),
+    (to, p): (&ProfileName, &Probed),
+    left_or_damped: Option<i64>,
+) -> Option<Kept> {
+    if noted.is_some() || live_credit || !cannot_run(m) {
+        return None;
+    }
+    let t = (ctx.now)();
+    let at = taken_at(p, m.measured_at, extra.substitute(to, p))?;
+    let recent = t.saturating_sub(LAST_GOOD_MAX_AGE_SECS) <= at
+        && at <= t
+        && left_or_damped.is_none_or(|d| at > d);
+    let (known, full) = model_weeks(ctx, m, to, p, at, t);
+    (recent && known && !full).then(|| Kept {
+        m: m.clone(),
+        extra: extra.clone(),
+        to: to.clone(),
+        age: u64::try_from(t - at).unwrap_or(0),
+    })
+}
+
+/// Notes the candidate [`before`] kept as the move to fall back on, with
+/// why it is unconfirmed, given the reading's age.
+pub(super) fn note(
+    noted: &mut Option<Fallback>,
+    kept: Option<Kept>,
+    why: impl FnOnce(u64) -> Unconfirmed,
+) {
+    if let Some(kept) = kept {
+        let why = why(kept.age);
+        *noted = Some(Fallback { kept, why });
+    }
+}
+
+/// The gate's end: `m` and `extra` as they are, or, when a move was noted
+/// and `m` makes no move or only the credit fallback's (#3873), that move
+/// marked unconfirmed. The unconfirmed move comes first: the credit fallback
+/// is for a cycle with no candidate at all. Never on a stop request
+/// (`stopping`).
+pub(super) fn settle(
+    m: Measurement,
+    extra: Extra,
+    noted: Option<Fallback>,
+    stopping: bool,
+) -> (Measurement, Extra) {
+    let moves = match &m.decision {
+        Decision::Swap { reason, .. } => *reason != Reason::CreditFallback,
+        Decision::Stay | Decision::Alert => false,
+    };
+    match noted {
+        Some(Fallback { kept, why }) if !stopping && !moves => {
+            let (mut m, mut extra) = (kept.m, kept.extra);
+            extra.unconfirmed.insert(kept.to.clone(), why);
+            m.seen.unconfirmed = Some((kept.to, why));
+            (m, extra)
+        }
+        _ => (m, extra),
+    }
+}
+
+/// Whether the target's per-model weeks of its current week are known
+/// (issue #3347), and whether one reaches `--week-at`. They are known when
+/// one is in its probe with a reset still to come, or in its stored reading
+/// (`model_evidence::stored_for`, which counts a standing record of a limit
+/// on one model, issue #3706). Issue #3707: also when its probe is a reading
+/// the rotator made that reported none, so none is spent. Issue #3724: also
+/// when its probe read nothing in this cycle and the reading the watch kept
+/// of it ([`kept_none`]) is one the rotator made that reported none, taken
+/// no earlier than `used_at`, the time of the reading the decision used.
+fn model_weeks(
+    ctx: &Ctx,
+    m: &Measurement,
+    to: &ProfileName,
+    p: &Probed,
+    used_at: i64,
+    now: i64,
+) -> (bool, bool) {
+    let threshold = f64::from(ctx.settings.week_at);
+    let current = |w: &UsageWindow| {
+        w.resets_at.is_some_and(|r| r > now) && w.observed_at.is_none_or(|at| at <= now)
+    };
+    let unread = p.reading == Reading::Failed || p.unknown || p.still_running;
+    // Issue #3707: a reading the rotator made, not the status line's stored
+    // one, which may predate per-model weeks (#3347), and that reported none.
+    let none = !unread && !p.passive && p.windows.model_account.is_none();
+    let stored;
+    let models: &[UsageWindow] = if unread {
+        stored = model_evidence::stored_for(ctx, m, to);
+        &stored
+    } else {
+        &p.windows.week_models
+    };
+    let kept_none = unread && kept_none(ctx, to, used_at, now);
+    let known = ((none || kept_none) && models.is_empty()) || models.iter().any(current);
+    let full = models.iter().any(|w| {
+        (current(w) || (!unread && w.resets_at.is_none())) && w.used_percentage >= threshold
+    });
+    (known, full)
+}
+
+/// Issue #3724: the reading the watch kept of `to` is one the rotator made
+/// (not the status line's), with figures and no per-model week (the #3707
+/// rule), taken no later than `now` and no earlier than `used_at`. The
+/// one-shot `rotate` keeps no reading.
+fn kept_none(ctx: &Ctx, to: &ProfileName, used_at: i64, now: i64) -> bool {
+    let Some((at, p)) = ctx.stored.kept(to) else {
+        return false;
+    };
+    let w = &p.windows;
+    let figures = w.session.is_some() || w.week.is_some();
+    let none = w.model_account.is_none() && w.week_models.is_empty();
+    !p.passive && !p.carried && figures && none && used_at <= at && at <= now
+}

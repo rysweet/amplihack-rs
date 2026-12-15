@@ -376,7 +376,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             outcome,
             first: &first,
             live: &live,
-            others: &others,
+            others: &saw.recorded(&others), // #2820: an unconfirmed target reads unread.
             probed: probed.as_ref(),
             measured_at,
             t,

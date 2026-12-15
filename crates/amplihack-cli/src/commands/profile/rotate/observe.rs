@@ -302,7 +302,9 @@ pub fn live_alert_for(live: &LiveId, home_no_oauth: bool) -> Option<(&'static st
 pub type Probes = (Probed, Vec<(ProfileName, Probed)>);
 
 /// One cycle's measurements and its decision, after the overflow policy
-/// and failed-probe damping.
+/// and failed-probe damping. Cloned only by the freshness gate, which keeps
+/// the decision that chose a target it may fall back on (`fresh_unconfirmed`).
+#[derive(Clone)]
 pub struct Measurement {
     pub live: Reading,
     pub others: Vec<(ProfileName, Reading)>,

@@ -190,21 +190,25 @@ fn blocked_live_unread_target(stored_model: Option<f64>) -> (Fleet, CycleOutcome
     (f, out)
 }
 
-/// Issue #3848: a week-blocked live login does not let a target whose
-/// confirming read failed be taken on its stored reading, whatever its
-/// stored per-model week. A target whose stored model week is used up is
-/// rejected unread; one with room is read once and rejected on the failure.
 #[test]
-fn issue_3301_blocked_login_recovery_never_takes_a_target_whose_read_failed() {
-    for (stored_model, read) in [(100.0, false), (10.0, true)] {
+fn issue_3301_blocked_login_recovery_requires_no_exhausted_stored_model_week() {
+    for (stored_model, accepted) in [(100.0, false), (10.0, true)] {
         let (f, out) = blocked_live_unread_target(Some(stored_model));
-        assert_ne!(out, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("work"), "{}", f.log());
-        assert!(!f.live_is("top"), "{}", f.log());
+        assert_eq!(out == CycleOutcome::Swapped, accepted, "{}", f.log());
+        assert_eq!(f.live_is("top"), accepted);
+        assert_eq!(f.live_is("work"), !accepted);
         SCENE.with(|s| {
-            let expected = if read { vec![name("top")] } else { vec![] };
+            let expected = if accepted { vec![name("top")] } else { vec![] };
             assert_eq!(s.borrow().calls, expected);
         });
+        if accepted {
+            assert!(
+                f.log()
+                    .contains("unconfirmed (probe error, reading 0s old)"),
+                "{}",
+                f.log()
+            );
+        }
     }
 }
 
@@ -234,15 +238,14 @@ fn issue_3347_a_target_with_no_known_model_week_is_unknown_and_not_swapped_to() 
     );
 }
 
-/// Issue #3347, test 2, reversed by issue #3848: a stored per-model week
-/// below `--week-at` no longer lets a target whose confirming read failed be
-/// taken unread. It is read once and the live login stays.
+/// Issue #3347, test 2: a stored per-model week below `--week-at` makes the
+/// model weeks known, so the target is accepted unread, as under #2820.
 #[test]
-fn issue_3347_a_known_model_week_below_the_threshold_is_not_taken_unread() {
+fn issue_3347_a_known_model_week_below_the_threshold_is_accepted_unread() {
     let below = f64::from(reporter().week_at) - 1.0;
     let (f, out) = blocked_live_unread_target(Some(below));
-    assert_ne!(out, CycleOutcome::Swapped, "{}", f.log());
-    assert!(f.live_is("work"), "{}", f.log());
+    assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+    assert!(f.live_is("top"), "{}", f.log());
     SCENE.with(|s| assert_eq!(s.borrow().calls, [name("top")]));
 }
 

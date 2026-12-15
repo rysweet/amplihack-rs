@@ -3,8 +3,8 @@
 #### Fixed
 
 - A rotator could swap onto a login on a stored reading after another host
-  had spent that login. The live login was at its threshold, so the swap was
-  due. The cause was found from the code alone; the host's rotate log was
+  had spent that login. The live login was at its threshold below 100%, so
+  the swap was due and the live login could still run. The cause was found from the code alone; the host's rotate log was
   not read. Two cases lead there, and this change closes both. In the first,
   the target's read in the cycle answered 429 or failed, and the due-swap
   exception of #2820, #3691, #3707, #3724 and #3725 took the target on the
@@ -23,11 +23,20 @@
   decision's one confirming read for the next candidate selected. A target
   whose confirming read answers 429 or fails is rejected, and the rotator
   then moves to a candidate already confirmed by a read in the cycle, or
-  stays on its current login. No timer or retry is added, and there is
-  still at most one confirming read per decision.
-- The swap line no longer carries the ` unconfirmed (...)` suffix. A last
-  good reading still ranks candidates whose probe failed (#2910, #3734), and
-  a credit login's entry call still decides a move onto it (#3627, #3778).
+  stays on its current login, while the live login can still run. No timer
+  or retry is added, and there is still at most one confirming read per
+  decision.
+- A live login that cannot run (a plan login with a standing block, or a
+  window at 100%) keeps the rule of #2820, because a stay there is a
+  certain stop. When no candidate is confirmed and a candidate's read
+  failed, answered 429 or ran out of time, or was left unread at the one
+  confirmation, the rotator moves onto the first such candidate on the
+  recent reading the decision used, with its per-model weeks known. The
+  swap line ends with ` unconfirmed (...)`, and the cycle records that
+  login as read nothing. This move comes before the credit fallback (#3873),
+  which applies only when there is no candidate at all. A last good reading
+  still ranks candidates whose probe failed (#2910, #3734), and a credit
+  login's entry call still decides a move onto it (#3627, #3778).
 - The watch cycle no longer confirms a plan login whose read in the cycle
   failed on the reading it kept after the login's windows' resets, and no
   longer makes a test call on such a login when it is the move target
@@ -36,6 +45,7 @@
   call used to end the cycle's reads early. The `overflow:` and `per-token`
   lines no longer append `test call accepted` or `test call not accepted`.
 - Reversed behaviour: after a 429, an accepted test call (#3728) no longer
-  lets the rotator leave an overflow login on a last good reading, and after
-  the confirming read rejects the preferred target the rotator stays rather
-  than taking the next one on its stored figure (#3808).
+  lets the rotator leave an overflow login on a last good reading, and,
+  while the live login can still run, after the confirming read rejects the
+  preferred target the rotator stays rather than taking the next one on its
+  stored figure (#3808).

@@ -175,21 +175,24 @@ fn measure_b(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     Ok(m)
 }
 
-/// `spare`'s fresh figures move the decision to `third`. Issue #3848:
-/// `third` was read in the measurement, not for the swap, and the
-/// decision's one confirmation is spent on `spare`, so the rotator stays and
-/// the next cycle confirms its target.
+/// `spare`'s fresh figures move the decision to `third`. The live login is
+/// spent, so the swap is due, and `third`, read in this cycle with room and
+/// no per-model week, is taken on that reading with no second read (issues
+/// #3691 and #3707).
 #[test]
 fn b_a_stale_target_is_read_again_and_the_decision_uses_the_fresh_figures() {
     let e = env();
-    let _third = add_stored(&e, "third");
-    let live = ino_at(&e.live());
+    let third = add_stored(&e, "third");
     let mut c = ctx(&e, measure_b, Some(reread_b));
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = log_of(&e);
-    assert_ne!(got, CycleOutcome::Swapped, "{log}");
-    assert_eq!(ino_at(&e.live()), live, "{log}");
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(third), "{log}");
     assert_eq!(calls(&CALLS_B), ["spare"]);
+    assert!(
+        log.contains(" unconfirmed (confirmation limit 1, reading 0s old)"),
+        "{log}"
+    );
 }
 
 // --- (c) Fresh targets still need a direct confirmation ----------------------

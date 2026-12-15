@@ -15,13 +15,26 @@
 //! confirmation) is unknown for the cycle, which is a stay unless another
 //! candidate is already confirmed by a read in the cycle.
 //!
-//! Issue #3848 withdraws the due-swap exception of issues #2820, #3691,
-//! #3707, #3724 and #3725, which took such a target on the stored reading
-//! the decision used when the live login was at its threshold or blocked.
-//! That stored reading may predate use of the login by another host, so a
-//! move on it can land on a login that is already spent. The ranking rule
-//! (a last good reading standing in for a failed probe, #2910 and #3734) is
-//! unchanged: it orders candidates, and the swap target is still read.
+//! Issue #3848 narrows the due-swap exception of issues #2820, #3691,
+//! #3707, #3724 and #3725 to a live login that cannot run: a target is not
+//! taken on the stored reading the decision used when the live login is
+//! only at its threshold. That stored reading may predate use of the login
+//! by another host, so a move on it can land on a login that is already
+//! spent. The ranking rule (a last good reading standing in for a failed
+//! probe, #2910 and #3734) is unchanged: it orders candidates, and the swap
+//! target is still read.
+//!
+//! A live login that cannot run keeps the #2820 rule, by the maintainer's
+//! ruling on #3848: it has a standing recorded block, or its reading shows
+//! a window at 100% (`cannot_run` in `target_due.rs`), and it is not a
+//! credit login. There a stay is a certain stop. When the gate ends with no
+//! move, or only the credit fallback's, and a candidate was rejected because
+//! its read failed, answered 429 or ran out of time, or was left unread at
+//! the one confirmation, the move onto the best such candidate, the first
+//! the decision chose, goes ahead on the recent reading the decision used
+//! (`fresh_unconfirmed.rs`). The swap line says it is [`Unconfirmed`], and
+//! the cycle records that login as read nothing, so no room is claimed for
+//! it. No read is added for this.
 //!
 //! | The chosen target | Step |
 //! |-------------------|------|
@@ -81,6 +94,37 @@ pub enum Why {
     /// Its confirming read is this many seconds older than a reading already
     /// held for it (issue #3105).
     Older(u64),
+}
+
+/// Issue #2820, kept for a live login that cannot run (#3848 ruling): why
+/// a swap target was taken on the reading the decision used, with no
+/// candidate confirmed, and how old that reading was (`age`, seconds). In
+/// memory only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unconfirmed {
+    /// Its read failed or answered 429, with the probe's label.
+    Unknown { label: ProbeLabel, age: u64 },
+    /// The gate stopped short of reading it (`limit`).
+    NotTried { limit: Limit, age: u64 },
+}
+
+impl Unconfirmed {
+    /// The text in ` unconfirmed (<text>)` on the swap line: the label or
+    /// the limit, then `, reading <n>s old`.
+    pub fn text(&self) -> String {
+        let (why, age) = match self {
+            Self::Unknown { label, age } => (label.as_str().to_string(), age),
+            Self::NotTried { limit, age } => (
+                match limit {
+                    Limit::Confirmation => "confirmation limit 1".to_string(),
+                    Limit::Count => format!("re-read limit {MAX_REREADS_PER_CYCLE}"),
+                    Limit::Time => "time limit".to_string(),
+                },
+                age,
+            ),
+        };
+        format!("{why}, reading {age}s old")
+    }
 }
 
 /// What the gate does with the chosen target.

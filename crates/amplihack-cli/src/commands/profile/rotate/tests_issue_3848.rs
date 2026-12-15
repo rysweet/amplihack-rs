@@ -17,14 +17,16 @@
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
-use crate::commands::profile::rotate::decide::target_seen::Extra;
+use crate::commands::profile::rotate::decide::target_confirm::Unconfirmed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     BOTH, Fleet, clock, fleet, name, run_tuned, stub, unread,
 };
-use crate::commands::profile::rotate::decide::{Decision, Probed};
+use crate::commands::profile::rotate::decide::target_seen::{Extra, Seen};
+use crate::commands::profile::rotate::decide::{Decision, Probed, Reading, Reason};
 use crate::commands::profile::rotate::fresh::{self, Reread};
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, decide_with, snapshot};
+use crate::commands::profile::rotate::settings::CreditFallback;
 use crate::commands::profile::rotate::tests_issue_1870::rd;
 use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
 use std::cell::RefCell;
@@ -210,9 +212,33 @@ fn gate_first(
     labels: Vec<(ProfileName, ProbeLabel)>,
     first: &str,
 ) -> Measurement {
+    gate_on(
+        f,
+        at_threshold(),
+        bb_confirmed,
+        (probes, labels),
+        first,
+        |_| {},
+    )
+}
+
+/// The cycle's probes and the labels their errors earned.
+type Probes = (Vec<(ProfileName, Probed)>, Vec<(ProfileName, ProbeLabel)>);
+
+/// [`gate_first`] with the live login's probe `live` and the context changed
+/// by `tune`.
+fn gate_on(
+    f: &Fleet,
+    live: Probed,
+    bb_confirmed: bool,
+    (probes, labels): Probes,
+    first: &str,
+    tune: impl FnOnce(&mut Ctx),
+) -> Measurement {
     let mut ctx = ctx_with(&f.e, stub);
     ctx.now = clock;
     ctx.reread = Some(stand_in);
+    tune(&mut ctx);
     let snap = snapshot(&ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
     let at = clock();
     let mut extra = Extra::for_cycle(
@@ -226,7 +252,7 @@ fn gate_first(
     if bb_confirmed {
         extra.confirmed.insert(name("bb"));
     }
-    let m = decide_with(&ctx, &snap, at_threshold(), probes, at, &extra).unwrap();
+    let m = decide_with(&ctx, &snap, live, probes, at, &extra).unwrap();
     assert!(
         matches!(&m.decision, Decision::Swap { to, .. } if to == &name(first)),
         "the decision chooses {first} first: {:?}",
@@ -438,4 +464,146 @@ fn the_swap_is_approved_on_the_read_made_for_it() {
     assert_eq!(swapped_to.reading, read.reading);
     assert_eq!(swapped_to.windows, read.windows);
     assert!(m.seen.extra.confirmed.contains(&name("rr")));
+}
+
+// --- A live login that cannot run (the maintainer's ruling on #3848) ----------------
+
+/// The live login with its session window at 100%: it cannot run.
+fn cannot_run() -> Probed {
+    rd(100.0, 50.0, None)
+}
+
+/// Each side of the ruling at the gate. `rr`, read in the cycle with the
+/// most room, is chosen; its confirming read gives `bad`, and `bb` is left
+/// unread at the decision's one confirmation. While the live login can
+/// still run (at its threshold, below 100%), the rotator stays. When it
+/// cannot run, a stay is a certain stop: the move onto `rr` goes ahead on
+/// the reading the decision used, marked unconfirmed, with no further read.
+#[test]
+fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it_cannot() {
+    for (bad, label) in [
+        (Answer::Http429, ProbeLabel::Http429),
+        (Answer::Failed, ProbeLabel::Transport),
+    ] {
+        for (live, moves) in [(at_threshold(), false), (cannot_run(), true)] {
+            reset_reader();
+            let f = fleet(&["rr", "bb"], &[]);
+            answer("rr", bad.clone());
+            answer("bb", Answer::Read(rd(30.0, 30.0, None)));
+            let probes = vec![
+                (name("rr"), rd(10.0, 10.0, None)),
+                (name("bb"), rd(30.0, 30.0, None)),
+            ];
+            let m = gate_on(&f, live, false, (probes, Vec::new()), "rr", |_| {});
+            let case = format!("{bad:?}, moves={moves}");
+            assert_eq!(calls("rr"), 1, "{case}: rr is read once for the swap");
+            assert_eq!(calls("bb"), 0, "{case}: one confirming read per decision");
+            assert!(!m.seen.extra.confirmed.contains(&name("rr")), "{case}");
+            if moves {
+                assert_eq!(
+                    swap_target(&m),
+                    Some(&name("rr")),
+                    "{case}: {:?}",
+                    m.decision
+                );
+                let why = Unconfirmed::Unknown { label, age: 0 };
+                assert_eq!(m.seen.unconfirmed, Some((name("rr"), why)), "{case}");
+            } else {
+                assert_eq!(swap_target(&m), None, "{case}: {:?}", m.decision);
+                assert_eq!(m.seen.unconfirmed, None, "{case}");
+            }
+        }
+    }
+}
+
+/// The 14 December case, with the live login of rotator A unable to run:
+/// `rr`, its only candidate, answers 429 in the cycle and A holds a low
+/// stored reading of it from ten minutes before. A stay is a certain stop,
+/// so A moves onto `rr` on that reading, with no read of it. With A's live
+/// login at its threshold below 100%, A stays
+/// (`a_rotator_does_not_swap_onto_a_login_another_rotator_spent`).
+#[test]
+fn a_live_login_that_cannot_run_moves_on_the_stored_reading_when_every_read_fails() {
+    for (label, s) in BOTH {
+        reset_reader();
+        answer("rr", Answer::Http429);
+        let a = fleet(&["rr"], &[]);
+        stored_low(&a, "rr", 600);
+        let out = cycle(&a, s, cannot_run(), &["rr"]);
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {}", a.log());
+        assert!(a.live_is("rr"), "{label}: {}", a.log());
+        assert_eq!(calls("rr"), 0, "{label}: no read is added for the move");
+    }
+}
+
+/// The order against the credit fallback (#3873): the unconfirmed move
+/// comes first, and the fallback applies only when there is no candidate at
+/// all. `reserve` is named as the credit fallback and is spent; the live
+/// login cannot run. With `rr` a candidate whose read failed, the rotator
+/// moves onto `rr`, unconfirmed. Without it, the credit fallback is used.
+#[test]
+fn the_unconfirmed_move_comes_before_the_credit_fallback() {
+    let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
+    reset_reader();
+    let f = fleet(&["rr", "reserve"], &[]);
+    stored_low(&f, "rr", 60);
+    answer("rr", Answer::Http429);
+    let probes = vec![
+        (name("rr"), unread()),
+        (name("reserve"), rd(100.0, 100.0, None)),
+    ];
+    let labels = vec![(name("rr"), ProbeLabel::Http429)];
+    let m = gate_on(&f, cannot_run(), false, (probes, labels), "rr", fallback);
+    assert_eq!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
+    assert!(
+        matches!(m.seen.unconfirmed, Some((ref n, _)) if n == &name("rr")),
+        "{:?}",
+        m.seen.unconfirmed
+    );
+    assert_eq!(calls("rr"), 0, "rr's failed probe is not read again");
+
+    reset_reader();
+    let f = fleet(&["reserve"], &[]);
+    let probes = vec![(name("reserve"), rd(100.0, 100.0, None))];
+    let m = gate_on(
+        &f,
+        cannot_run(),
+        false,
+        (probes, Vec::new()),
+        "reserve",
+        fallback,
+    );
+    assert!(
+        matches!(
+            m.decision,
+            Decision::Swap {
+                reason: Reason::CreditFallback,
+                ..
+            }
+        ),
+        "{:?}",
+        m.decision
+    );
+    assert_eq!(m.seen.unconfirmed, None);
+}
+
+/// The cycle records a target taken unconfirmed as read nothing, so no
+/// room is claimed for it; every other reading is recorded as it is.
+#[test]
+fn an_unconfirmed_target_is_recorded_as_read_nothing() {
+    let why = Unconfirmed::Unknown {
+        label: ProbeLabel::Http429,
+        age: 600,
+    };
+    let seen = Seen {
+        unconfirmed: Some((name("rr"), why)),
+        ..Seen::default()
+    };
+    let others = vec![
+        (name("rr"), rd(21.0, 30.0, None).reading),
+        (name("bb"), rd(30.0, 30.0, None).reading),
+    ];
+    let recorded = seen.recorded(&others);
+    assert_eq!(recorded[0], (name("rr"), Reading::Failed));
+    assert_eq!(recorded[1], others[1]);
 }

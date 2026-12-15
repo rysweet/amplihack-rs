@@ -282,6 +282,31 @@ fn evidence_again(
     update(probe, key, &stored, previous, now, now, stale);
 }
 
+/// Stored evidence for the move kept for a live login that cannot run
+/// (issue #2820, `fresh_unconfirmed.rs`), read again as in [`reread`]. A
+/// model window can expire between measurement and confirmation. Issue
+/// #3706: with a week at 100% for each record of a limit on one model
+/// standing for `name`, so a target that could not be read still meets the
+/// model rule.
+pub(in crate::commands::profile::rotate) fn stored_for(
+    ctx: &Ctx,
+    m: &Measurement,
+    name: &ProfileName,
+) -> Vec<UsageWindow> {
+    let now = (ctx.now)();
+    let stored = m
+        .seen
+        .extra
+        .model_evidence
+        .as_ref()
+        .and_then(|known| known.get(name))
+        .filter(|known| known.still_expected(ctx, name))
+        .map_or_else(Vec::new, |known| stored_now(ctx, name, known, now));
+    let limits = limits_of(&ctx.rs.load_ledger()).counted(ctx.settings.models);
+    let more = model_limit::added(&limits, name.as_str(), &stored, now);
+    stored.into_iter().chain(more).collect()
+}
+
 /// Use the newest dated evidence, retaining its independent reset. A
 /// session or aggregate peak can prevent a lower replacement, but an
 /// increase in a model week still counts. An undated increase keeps the

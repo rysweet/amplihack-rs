@@ -148,21 +148,22 @@ fn assert_names_record(label: &str, log: &str) {
 }
 
 /// The logged sequence: a due threshold swap, a target read in this cycle
-/// with no per-model week, a reread that answers HTTP 429. Issue #3848: the
-/// gate no longer swaps on the cycle's earlier reading, so the cycle stays.
+/// with no per-model week, a reread that answers HTTP 429. The gate swaps on
+/// the cycle's reading, and the swap line says it was not confirmed.
 #[test]
-fn a_due_swap_onto_a_target_read_with_no_model_week_stays_when_its_reread_answers_429() {
+fn a_due_swap_onto_a_target_read_with_no_model_week_moves_when_its_reread_answers_429() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         left_hours_ago(&f);
         let (out, rereads) = cycle(&f, s(), exh(100.0, 66.0), measured_no_model_week(), &[]);
-        assert_eq!(
-            rereads,
-            1,
-            "{label}: the target is read again once: {}",
-            f.log()
+        let log = f.log();
+        assert_eq!(rereads, 1, "{label}: the target is read again once: {log}");
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("aa"), "{label}: {log}");
+        assert!(
+            log.contains(" unconfirmed (HTTP 429, reading 0s old)"),
+            "{label}: {log}"
         );
-        assert_stays(label, &f, out);
     }
 }
 

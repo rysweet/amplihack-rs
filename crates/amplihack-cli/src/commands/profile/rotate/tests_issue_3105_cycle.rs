@@ -265,8 +265,8 @@ fn a_block_whose_end_has_come_no_longer_applies() {
 // --- (a) The block line, once per cycle --------------------------------------------------
 
 /// `top` ranks first on a stale reading, is read again and found full; the
-/// decision runs again. Issue #3848: `next` was read in the measurement, not
-/// for the swap, and the one confirmation is spent, so the rotator stays. Two
+/// decision runs again and, the live login being full, takes `next` on its
+/// reading of this cycle with no second read (issues #3691 and #3707). Two
 /// blocked logins with roomy readings are left out of every pass, and each
 /// has exactly one line.
 #[test]
@@ -298,8 +298,8 @@ fn each_blocked_login_has_one_line_however_many_times_the_decision_runs() {
             stub,
         );
         let log = f.log();
-        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("work"), "{label}: {log}");
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("next"), "{label}: {log}");
         assert_eq!(CONFIRMATIONS.get(), 1);
         assert!(
             log.contains("reject: top no room on a fresh reading"),
@@ -364,10 +364,11 @@ fn a_cycle_that_looks_for_no_target_writes_no_block_line() {
 
 /// `held` ranks first on a passive reading taken at the time the watch kept
 /// it; its confirming read comes back dated 140 seconds before that. It is
-/// rejected. Issue #3848: `other` was read in the measurement, not for the
-/// swap, and the one confirmation is spent, so the rotator stays.
+/// rejected. The live login is full, so the swap is due, and `other`, read
+/// in this cycle with room and no per-model week, is taken on that reading
+/// with no second read (issues #3691 and #3707).
 #[test]
-fn a_confirming_read_older_than_the_kept_reading_is_rejected_and_the_rotator_stays() {
+fn a_confirming_read_older_than_the_kept_reading_is_rejected_and_the_next_login_is_taken() {
     fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
         assert_eq!(who.as_str(), "held");
         CONFIRMATIONS.with(|count| count.set(count.get() + 1));
@@ -394,8 +395,8 @@ fn a_confirming_read_older_than_the_kept_reading_is_rejected_and_the_rotator_sta
             },
         );
         let log = f.log();
-        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("work"), "{label}: {log}");
+        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("other"), "{label}: {log}");
         assert_eq!(CONFIRMATIONS.get(), 1);
         assert!(
             log.contains("reject: held reading 140s older than one already held"),
