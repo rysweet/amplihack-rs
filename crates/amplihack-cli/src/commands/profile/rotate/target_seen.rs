@@ -105,7 +105,8 @@ pub struct Extra {
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
     /// Issue #3157: the logins other rotators record as live, read once a
-    /// cycle (`shared_live::read`); each ranks after every login with room.
+    /// cycle (`shared_live::read`), and again for a swap (`read_again`); each
+    /// ranks after every other login of its kind with room.
     pub live_elsewhere: BTreeSet<ProfileName>,
     /// Issue #3860: the candidates taken from a kept reading for a week above
     /// the ceiling alone (`spent_read::kept_above`), for the history line.

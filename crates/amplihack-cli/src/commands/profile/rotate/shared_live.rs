@@ -2,9 +2,9 @@
 //!
 //! Rotators on several hosts may serve the same set of logins. Two hosts on
 //! one login spend it about twice as fast, so a rotator that knows where the
-//! others are live ranks those logins after every candidate with room
-//! (`target::order`). It never excludes them: a login live elsewhere is still
-//! chosen when no other candidate has room.
+//! others are live ranks those logins after every other candidate of their
+//! kind, in their organisation group, with room (`target::order`). It never
+//! excludes them: such a login is chosen when no other of its kind has room.
 //!
 //! The setting is `--shared-live-dir DIR`, then `AMPLIHACK_ROTATE_SHARED_LIVE_DIR`
 //! (empty counts as unset), then off. It is carried in `Settings`, so a
@@ -15,10 +15,10 @@
 //! by a stable id of its profile root and the host it runs on, holding
 //! `{"version":1,"live":"<profile>","at":<epoch>}`. Before a cycle's usage
 //! reads it lists DIR, skips its own file and takes each other file's
-//! `live`. It lists DIR again after those reads, before the live step and
-//! the confirming read, and decides again when the set changed
+//! `live`. For a swap it lists DIR again after those reads and the live
+//! step, before the confirming read, and decides again when the set changed
 //! ([`read_again`]). That narrows the span in which two rotators whose cycles
-//! overlap take the same login to those two steps and the swap; an
+//! overlap take the same login to the confirming read and the swap; an
 //! exclusive claim on a target is issue #3890's. A missing or unreadable
 //! directory, an unreadable file and malformed content all count as "not
 //! live elsewhere", each with a `skip:` line naming the folder or file and
@@ -266,7 +266,7 @@ pub fn write(dir: &Path, file: &str, live: Option<&str>, at: i64) -> std::io::Re
     })
 }
 
-/// Before a cycle's usage reads, and again before its confirming read: the
+/// Before a cycle's usage reads, and for a swap before its confirming read: the
 /// logins the other rotators record as live, with one `skip:` line for each
 /// record set aside, written once per change. Empty when off.
 pub fn read(ctx: &Ctx) -> BTreeSet<ProfileName> {
@@ -393,7 +393,7 @@ impl Measured {
     }
 }
 
-/// Ruling B of round 11: the folder read again before the live step.
+/// Ruling B of round 11: the folder read again before the confirming read.
 #[path = "shared_live_again.rs"]
 mod again_read;
 pub use again_read::read_again;

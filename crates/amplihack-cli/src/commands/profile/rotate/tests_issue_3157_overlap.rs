@@ -221,14 +221,44 @@ fn a_live_login_kept_after_a_failed_live_read_stays_when_the_set_changes() {
             DURING_READ.with(|d| d.borrow().is_none()),
             "passed={passed}: the record appeared during the first rotator's reads"
         );
-        assert_ne!(
-            out,
-            CycleOutcome::Swapped,
-            "passed={passed}: {}",
+        assert!(
+            matches!(out, CycleOutcome::Stayed | CycleOutcome::StayedUnread),
+            "passed={passed}: {out:?}: {}",
             log_of(&a.e)
         );
         assert!(a.live_is("work"), "passed={passed}: {}", log_of(&a.e));
     }
+}
+
+/// The folder is read again after the live step. The live login's cached
+/// reading is an hour old and shows room, so the measurement stays; its
+/// fresh re-read shows it at its threshold, so the live step swaps, onto
+/// `aa`, first by name. The second rotator's record of `aa` appears during
+/// the first one's reads, so the second read of the folder, made for that
+/// swap, sees it and the first rotator takes `bb`. Read before the live
+/// step, when the decision was still a stay, the folder would not have
+/// been read again and the step would take `aa`.
+#[test]
+fn a_swap_the_live_step_makes_is_decided_on_the_second_read_of_the_folder() {
+    let (a, b) = pair();
+    let dir = shared();
+    b_goes_live_on_aa(&b, dir.path());
+    let rec = dir.path().join(own(&b));
+    let body = std::fs::read(&rec).unwrap();
+    std::fs::remove_file(&rec).unwrap();
+    let t = clock() + 60;
+    set("work", rd(10.0, 20.0, Some(t - 3_660)));
+    DURING_READ.with(|d| {
+        *d.borrow_mut() = Some(Box::new(move || std::fs::write(&rec, &body).unwrap()));
+    });
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, mut c) = ctx_env(&a, Some(dir.path()));
+    c.reread_live = Some(|_, _, _| (at_threshold(), None));
+    set_clock(t);
+    let out = run_cycle(&mut c, Mode::OneShot).expect("the cycle runs");
+    assert!(DURING_READ.with(|d| d.borrow().is_none()));
+    assert_eq!(out, CycleOutcome::Swapped, "{}", log_of(&a.e));
+    assert!(a.live_is("bb"), "{}", log_of(&a.e));
 }
 
 /// An unreadable ledger when the watch starts names no login, so the

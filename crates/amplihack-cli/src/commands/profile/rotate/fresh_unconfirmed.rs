@@ -132,6 +132,13 @@ pub(super) fn settle(
                     }
                 }
             }
+            // `others` is built from the probes: the capacity file and the
+            // no-room record take the same later reads.
+            for (n, r) in m.others.iter_mut().filter(|(n, _)| other(n)) {
+                if let Some((_, now)) = probes.iter().find(|(k, _)| k == n) {
+                    *r = now.reading;
+                }
+            }
             kept_extra
                 .rejected
                 .extend(extra.rejected.into_iter().filter(other));

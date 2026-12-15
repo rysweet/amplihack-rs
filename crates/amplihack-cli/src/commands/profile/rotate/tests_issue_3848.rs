@@ -25,6 +25,7 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
 use crate::commands::profile::rotate::decide::target_seen::{Extra, Seen};
 use crate::commands::profile::rotate::decide::{Decision, Probed, Reading, Reason};
 use crate::commands::profile::rotate::fresh::{self, Reread};
+use crate::commands::profile::rotate::fresh_msg::time_limit;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, decide_with, snapshot};
 use crate::commands::profile::rotate::settings::CreditFallback;
@@ -66,6 +67,8 @@ struct Reader {
 
 thread_local! {
     static READER: RefCell<Reader> = RefCell::new(Reader::default());
+    /// What the gate of [`gate_on`] has spent of its time budget.
+    static SPENT: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
 }
 
 fn reset_reader() {
@@ -266,7 +269,7 @@ fn gate_on(
         m,
         Reread::Allowed,
         Duration::from_secs(60),
-        || Duration::ZERO,
+        || SPENT.with(std::cell::Cell::get),
         |live, probes, extra, at| decide_with(&ctx, &snap, live, probes, at, extra),
     )
     .unwrap()
@@ -510,6 +513,13 @@ fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it
                 );
                 let why = Unconfirmed::Unknown { label, age: 0 };
                 assert_eq!(m.seen.unconfirmed, Some((name("rr"), why)), "{case}");
+                // The confirming read's rejection of `rr` is dropped (minor 5).
+                let rejected = reject(&name("rr"), &Why::Unknown(label), 95);
+                assert!(
+                    !m.fresh_lines.iter().any(|l| l.starts_with(&rejected)),
+                    "{case}: {:?}",
+                    m.fresh_lines
+                );
             } else {
                 assert_eq!(swap_target(&m), None, "{case}: {:?}", m.decision);
                 assert_eq!(m.seen.unconfirmed, None, "{case}");
@@ -575,6 +585,12 @@ fn a_restored_move_keeps_the_later_reads_and_drops_its_rejection() {
     let (_, probes) = m.probed.as_ref().expect("the gate keeps the probes");
     let bb = probes.iter().find(|(n, _)| n == &name("bb"));
     assert_eq!(bb.map(|(_, p)| p.reading), Some(spent.reading));
+    let bb = m.others.iter().find(|(n, _)| n == &name("bb"));
+    assert_eq!(
+        bb.map(|(_, r)| *r),
+        Some(spent.reading),
+        "the capacity file's"
+    );
     let rejected = reject(&name("rr"), &Why::Unknown(ProbeLabel::Http429), 95);
     assert!(
         !m.fresh_lines.iter().any(|l| l.starts_with(&rejected)),
@@ -632,6 +648,33 @@ fn the_unconfirmed_move_comes_before_the_credit_fallback() {
         m.decision
     );
     assert_eq!(m.seen.unconfirmed, None);
+}
+
+/// Minor 5 at the gate's time limit. The live login cannot run and the
+/// gate's time budget is spent, so `rr`, then `bb`, are left unread at the
+/// time limit, each with its line. The move onto `rr` is restored, its
+/// line is dropped, and `bb`'s stays.
+#[test]
+fn a_move_restored_at_the_time_limit_drops_its_line() {
+    reset_reader();
+    let f = fleet(&["rr", "bb"], &[]);
+    let probes = vec![
+        (name("rr"), rd(10.0, 10.0, None)),
+        (name("bb"), rd(30.0, 30.0, None)),
+    ];
+    SPENT.with(|s| s.set(Duration::from_secs(60)));
+    let m = gate_on(&f, cannot_run(), false, (probes, Vec::new()), "rr", |_| {});
+    SPENT.with(|s| s.set(Duration::ZERO));
+    assert_eq!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
+    assert!(
+        matches!(m.seen.unconfirmed, Some((ref n, Unconfirmed::NotTried { .. })) if n == &name("rr")),
+        "{:?}",
+        m.seen.unconfirmed
+    );
+    assert_eq!((calls("rr"), calls("bb")), (0, 0));
+    let lines = &m.fresh_lines;
+    assert!(!lines.contains(&time_limit(&name("rr"))), "{lines:?}");
+    assert!(lines.contains(&time_limit(&name("bb"))), "{lines:?}");
 }
 
 /// The cycle records a target taken unconfirmed as read nothing, so no

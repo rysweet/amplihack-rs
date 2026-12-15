@@ -33,7 +33,7 @@
   confirmation, the rotator moves onto the first such candidate on the
   recent reading the decision used, with its per-model weeks known. The
   swap line ends with ` unconfirmed (...)`. The swap record is written from
-  the reading that line shows, as on main (#3702, #3728), and the capacity
+  the reading that line shows (#3702, #3728), and the capacity
   file, the no-room marks and the live room record that login as read
   nothing. This move comes before the credit fallback (#3873),
   which applies only when there is no candidate at all. A last good reading

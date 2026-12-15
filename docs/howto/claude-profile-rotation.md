@@ -1612,15 +1612,16 @@ watch starts, a rotator writes its live login to one file of its own in the
 directory, named by a hash of its profile root and its host, as
 `{"version":1,"live":"<profile>","at":<epoch>}`. A cycle held by a `profile
 switch` pin writes it too. A cycle reads the other files before its usage
-reads, and again after them, before it confirms its target; when its
-decision is a swap and the logins live elsewhere changed in between, it
+reads, and, when its decision is a swap, again after them, before it
+confirms its target; when the logins live elsewhere changed in between, it
 decides again. Two rotators whose
 cycles overlap can still take one login between that second read and the
 swap; issue #3890 tracks an exclusive claim. The watch writes one line when
 it starts, saying whether the record is on and which folder it uses, and
 `rotate status` prints the folder as `shared live dir:`. A login live elsewhere ranks after every
-candidate with room, in the background watch's read order and in every way a
-target is chosen, and is taken only when no other candidate of the same
+other candidate of its kind, in its organisation group, with room, in the
+background watch's read order and in every way a target is chosen, and is
+taken only when no other candidate of the same
 kind, in the same organisation group, has room. The kinds are the order of
 [weekly room above the
 ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling): a
@@ -1636,7 +1637,7 @@ the folder or file and the reason, written again only when it changes, and
 a failed write is logged and never
 stops rotation. Records do not expire: no rotator reads `at`, which is there
 for you. A rotator that crashes, or moves to another profile root, leaves its
-file, and that file keeps its login ranked after every login with room on
+file, and that file keeps its login ranked after every other login of its kind with room on
 every other rotator until you delete it. Delete such a file by hand; issue
 #3858 tracks an expiry. `--dry-run` reads the folder once, before its usage
 reads, so its report can differ from the next cycle's when another
