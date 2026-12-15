@@ -18,6 +18,14 @@ path it tracks. When they differ, it replaces itself with the installed
 binary, with the same process id and the same arguments, and carries on
 from the next cycle. Nothing is restarted by install or update.
 
+The new binary receives the rotator's arguments unchanged. If it does not
+accept them, for example an older build installed over one that added a
+flag the rotator was started with (such as `--credit-fallback`), it rejects
+them and exits, and the rotator stops. Nothing restarts a rotator launched
+by `rotate start`; the error is written to `rotate.err`, and
+`rotate status` reports the rotator as `stale`. Start it again with the
+installed binary's own flags.
+
 The rotator tracks only the published link, `~/.local/bin/amplihack`, and
 only when, at the moment the watch starts, that link is the binary the
 rotator is running. It never tracks its own `argv[0]`.
@@ -51,6 +59,9 @@ not protected either.
 - When a usage read or a token refresh is still running, the switch waits
   for the next cycle.
 - A stop requested before the switch ends the rotator instead.
+- An installed binary that starts but rejects the rotator's arguments ends
+  the rotator. This is not a failed switch: the old image has already been
+  replaced, so nothing can continue.
 - When the switch itself fails, the rotator logs it once, stops following
   the installed binary, removes its follow claim from `rotator.json` and
   keeps running. It does not try again, even after a later install. Status

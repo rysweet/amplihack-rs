@@ -52,7 +52,11 @@
 //!   following (no retry, not even for a later install), the follow claim
 //!   is removed from `rotator.json`, and the rotator continues on its old
 //!   image with SIGPIPE still ignored ([`exec`] undoes std's reset). A
-//!   restart starts following again.
+//!   restart starts following again. I8 covers only an exec that fails: an
+//!   exec that succeeds into a binary that rejects this argv (an older
+//!   build without a flag the rotator uses) ends the rotator, because the
+//!   old image is gone. Nothing restarts it; the error reaches `rotate.err`
+//!   and status reports the rotator as `stale`.
 //! - I9: no read and no token refresh is in flight at the exec; otherwise
 //!   the exec waits for the next cycle.
 //! - I10: a watch that is not `--spawned` and finds its own pid in
