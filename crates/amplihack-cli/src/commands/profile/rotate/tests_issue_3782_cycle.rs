@@ -95,7 +95,9 @@ fn due_swap(f: &Fleet, names: &[String], t: i64) -> Ctx {
     c
 }
 
-/// The fleet with `work`'s week at 96%, every other plan login's week spent
+/// The fleet with `work`'s week at 96% and its session at 90% (issue #3860:
+/// at `--session-at`, so not weekly room above the ceiling), every other
+/// plan login's week spent
 /// and the credit login unblocked, so the decision moves to the credit
 /// login and the credit-entry check calls it. `f` holds the credit login as
 /// a profile. The stop is raised by
@@ -109,7 +111,7 @@ fn due_credit(f: &Fleet, names: &[String], t: i64) -> Ctx {
     c.call_check = Some(cancelled);
     f.mark_overflow(CREDIT);
     set(CREDIT, rd(t, 20.0, 30.0));
-    set("work", rd(t, 50.0, 96.0));
+    set("work", rd(t, 90.0, 96.0));
     for who in names.iter().map(String::as_str).chain(["spare"]) {
         set(who, rd(t, 50.0, 100.0));
     }

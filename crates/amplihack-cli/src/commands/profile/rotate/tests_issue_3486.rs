@@ -83,6 +83,7 @@ fn env(fake: &FakeHttp, passive_max_age: u64) -> SourceEnv {
         mode: ProbeMode::Ordered,
         passive_max_age,
         spend_probe: false,
+        kept: true,
         endpoints: super::super::tests_issue_1886::endpoints(fake),
         timeout: Duration::from_secs(5),
     }
@@ -103,6 +104,7 @@ fn usage_command_reader(s: &Setup, passive_max_age: u64) -> RowReader {
         now: chrono::Utc::now().timestamp(),
         keep_raw: false,
         record_usage: false,
+        live_unstored: false,
     }
 }
 

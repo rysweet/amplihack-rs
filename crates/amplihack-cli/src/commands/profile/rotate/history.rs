@@ -40,13 +40,17 @@ mod tests_issue_3765_status;
 /// Issue #3717: `spent` holds the logins the cycle took from a kept reading
 /// that shows a week spent until a stated reset (`Extra::spent`); each is
 /// recorded under the line's `spent` key while its probe is still that kept
-/// reading (`usage_history::from_probes`).
+/// reading (`usage_history::from_probes`). Issue #3860: `kept_above` holds
+/// those it took for a week above the ceiling alone (`Extra::kept_above`),
+/// which are not marked spent; the line records each from that reading
+/// ([`kept_points`]).
 pub fn record(
     root: &Path,
     out: &mut Sink,
     first: &Snap,
     probes: &Probes,
     spent: &BTreeMap<ProfileName, Spent>,
+    kept_above: &[ProfileName],
     at: i64,
 ) {
     // Issue #2218: an excluded live login was not probed, so its synthetic
@@ -54,12 +58,37 @@ pub fn record(
     let live = first.measured_live();
     let unmeasured = first.unmeasured_plan();
     let platform = first.platform();
-    let entry = usage_history::from_probes(at, live, probes, platform, &unmeasured, spent)
+    let mut entry = usage_history::from_probes(at, live, probes, platform, &unmeasured, spent)
         .entry(usage_history::Writer::Rotate);
+    kept_points(&mut entry, probes, kept_above, at);
     if let Err(e) = usage_history::append(root, &entry, now())
         && let Some(w) = e.warning()
     {
         out.emit(now(), &w);
+    }
+}
+
+/// Issue #3860, review round 7: each login of `kept` whose probe is still the
+/// reading a watch kept for a week above the ceiling (`carried`), taken no
+/// later than `at`, as a point of `entry`, the cycle's own line, and not as
+/// unknown. The reading stands for the login until one of its windows resets
+/// (`spent_read.rs`), so `rotate status` counts the login from this line.
+/// The point is the one the history records for that reading at the time it
+/// was taken, which keeps that time.
+fn kept_points(entry: &mut usage_history::Entry, probes: &Probes, kept: &[ProfileName], at: i64) {
+    let (live, others) = probes;
+    for (name, probe) in others.iter().filter(|(n, p)| p.carried && kept.contains(n)) {
+        let Some(taken) = probe.observed_at.filter(|t| *t <= at) else {
+            continue;
+        };
+        let one = (live.clone(), vec![(name.clone(), probe.clone())]);
+        let own = usage_history::from_probes(taken, None, &one, None, &[], &BTreeMap::new());
+        if let Some(point) = own.points.get(name.as_str()) {
+            entry
+                .profiles
+                .insert(name.as_str().to_string(), point.clone());
+            entry.unknown.retain(|n| n != name.as_str());
+        }
     }
 }
 

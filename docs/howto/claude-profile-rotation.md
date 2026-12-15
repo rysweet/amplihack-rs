@@ -1143,8 +1143,11 @@ with new times, so a lower cached figure in the same window, or with no
 reset time to compare, is read again. See the
 [cache recovery contract](../reference/profile-command.md#stale-live-reading).
 
-The live re-read uses the configured probe method with passive readings
-off. A direct read uses the credentials in `~/.claude` (the rotator
+Each cycle reads the live login itself with passive readings off as well
+(issue #3392). A stored reading is the server's figure when it was taken,
+up to 300 seconds ago, so it misses any use since then by another host on
+the same login. The live re-read uses the configured probe
+method with passive readings off. A direct read uses the credentials in `~/.claude` (the rotator
 home's `.claude` directory), never the copy stored in
 `~/.claude-profiles/<name>`, which is stale or absent while the login is
 live. It never refreshes the token and writes no file. Probe modes `auto`
@@ -1716,6 +1719,11 @@ account ID or an e-mail address. The full rules are in
 A swap only helps a session that sends another request. When a turn ends
 on a usage limit, amplihack's `limit-resume` hook waits for the rotator to
 swap `~/.claude` to a login with room, then continues the session.
+When the session runs on `~/.claude` and stopped on the rotator's live
+login, the hook first tells the rotator about the stop, so the rotator
+moves at once instead of at its next reading (issue #3392). This matters
+when another host uses the same login: this host's rotator cannot see that
+use until it reads the login again.
 
 For a session that runs in tmux, the hook answers the usage-limit menu
 itself. It runs inside the session's own process tree, and once the rotator
@@ -2402,13 +2410,19 @@ to give the runway a starting point.
 It counts every login that cycle covered. A login the cycle read counts
 from that reading. A login it skipped because its week is spent until a
 stated reset counts with no headroom until then, and the rise it showed
-while it was read stays in the rate. The rotator skips a login as spent
-when its week is above `--target-week-max`, not only at 100%, so such a
-login counts here with no headroom although `profile usage` shows some. A
-login it did not read for another reason, such as a busy one or one whose
+while it was read stays in the rate. Only a week at 100% marks a login
+spent. A login whose week is above `--target-week-max` and below 100% is not
+spent: it counts with the headroom its kept reading shows, as described
+below. A login it did not read for another reason, such as a busy one or one whose
 read failed, counts from its newest good reading in the usage history, and
 the line says how many logins it counted that way and how old the oldest
-such reading is (`2 from older readings (oldest 3h old)`). A login with no
+such reading is (`2 from older readings (oldest 3h old)`). A login the
+cycle did not read because its week is above `--target-week-max` but below
+100% counts from the reading the rotator keeps for it, which the cycle's own
+line holds with the time it was taken. When that kept reading is older than
+any reading counted from an earlier line, the age given is the kept
+reading's. When no login was counted from an earlier line, the line gives
+the kept reading's age on its own (`oldest reading 2h old`). A login with no
 good reading in the history, or only one from a week that has since reset,
 counts in `unknown`. When a login counted from an older reading had headroom
 then, or the cycle left out a login that counts in `unknown`, that login's
@@ -2969,6 +2983,125 @@ To see only overflow moves:
 ```bash
 grep -E 'reason=overflow|^\S+ per-token |overflow: (on|off|staying)|spend limit|key_check_refused' ~/.claude-profiles/.auto-switch.d/rotate/rotate.log
 ```
+
+### When the only credit login has a session running
+
+A credit login whose folder a running session uses (`CLAUDE_CONFIG_DIR` set
+to it) is never swapped into `~/.claude`: the swap would move its login file
+out from under that session. The rotator points new launches at it instead
+when the cycle's facts say so: the live login has no room, the overflow rule
+found no credit login it may take, and exactly one credit login is kept out
+only by its running session. That last fact is the overflow rule itself, run
+again with that login treated as free: the pointer is written only when the
+rule would then move onto it. So the overflow wait (`--overflow-wait`) and
+every other overflow rule apply to the pointer exactly as they apply to a
+move onto a free credit login. A credit login counts as usable when it has
+no block, no auto-switch hold, and a sign-in that has not ended and does not
+end inside `--sign-in-end-margin`.
+
+The rotator then writes the default pointer naming the credit login, records
+that it wrote it in a file beside the pointer (`.default.rotator` in the
+profile root, which only the rotator writes), and logs one ALERT line in
+place of its usual one. No login file moves, and the live login stays in
+`~/.claude`. The record is not kept in the shared rotate ledger, so an older
+release that saves that ledger cannot turn the rotator's pointer into a
+person's.
+
+With two or more usable credit logins all in use, no pointer is written and
+the host stays on the spent login
+([#3880](https://github.com/rysweet/amplihack-rs/issues/3880)). With a free
+credit login, the rotator swaps onto it as before; that is the overflow rule,
+and no pointer is written.
+
+New launches then use the credit login's folder. Recipe steps do too,
+although they skip a pointer a person set. The usage-limit wait of any
+launch on this pointer, recipe step or interactive `-p` launch, still watches
+`~/.claude` rather than the credit login, so the rotator's next move ends the
+wait and the retry starts on whatever login the host has then.
+
+A step on `~/.claude` that was already waiting on the spent login when the
+rotator wrote the pointer is moved too. Its wait ends `credit pointer` as
+soon as the pointer appears, and its retry resolves the launch again, so it
+runs on the credit login. A step whose attempt was launched while the
+pointer already named that login ran on the credit login itself; a limit met
+there is not answered by sending it back to the same login, so its wait goes
+on until another event ends it (see
+[What ends a wait with no deadline](../reference/usage-limit-waits.md#what-ends-a-wait-with-no-deadline)).
+
+A limit that a launch on the pointer meets is the credit login's: the step
+books its block on the credit login, and its wait's `account=` names it,
+not the spent login in `~/.claude`. A session, weekly or spend limit met
+there writes that block, as it does on a live credit login, and the block is
+what makes the rotator see that the credit login no longer answers and clear
+the pointer (below).
+
+"No room" here means the live login has no fresh reading below 100%: a
+reading at 100%, or a block. A live login past `--session-at` or `--week-at`
+but read fresh below 100% still has room; its ALERT is advisory and the cycle
+counts as a stay, so the rotator writes no pointer for it and clears one it
+wrote before. A live login whose probe read nothing gets no pointer, as it
+gets no move onto a credit login: the overflow rule does not leave a live
+login it could not read.
+
+A launch on the rotator's pointer is not pinned to the credit login for what
+it starts: `AMPLIHACK_CLAUDE_PROFILE` is not set on its Claude, which instead
+gets `AMPLIHACK_CREDIT_POINTER_DIR` naming the folder. A nested
+`amplihack claude` or sub-recipe resolves its profile again. While the
+pointer is in place it runs on the credit login too; once the rotator has
+cleared it, the nested launch drops the inherited `CLAUDE_CONFIG_DIR` and runs
+on `~/.claude`. A `CLAUDE_CONFIG_DIR` set any other way is kept as before: a
+launch that inherits one, set by a person or by a pinned launch, inside a
+recipe run or not, does not take the rotator's pointer at all, and its
+usage-limit wait watches that folder. A `CLAUDE_CONFIG_DIR` naming
+`~/.claude` itself is no folder of the launch's own: the launch takes the
+pointer, and its wait books a limit on the credit login it ran on.
+
+A launch on the pointer passes the same checks as any profile launch: the
+profile-kind check, the auto-switch lease check and the check just before
+the spawn. When one of them refuses the credit login, the launch prints one
+`warning:` line and runs with no profile, on `~/.claude`, as it would with no
+pointer. Its usage-limit wait applies the same checks, so a limit met there
+is booked on the login in `~/.claude`.
+
+The arrangement ends at the rotator's next move: a swap, or a cycle that
+stays on a live login with room. The rotator then clears the pointer if it
+still names that credit login, and clears its record either way. It acts only
+when no pointer exists, and never changes or clears a pointer a person set.
+A `profile switch` makes the pointer the person's: it writes the pointer and
+clears the rotator's record, even when it names the same credit login, so
+from then on recipe steps skip it and the rotator leaves it alone.
+
+Nothing else ends it. While no cycle makes a move, the pointer stays and new
+launches keep spending credit:
+
+- the rotator is not running (`profile rotate watch` stopped, or no daemon);
+- cycles are held by a rotation pin the rotator cannot read (`pin unreadable`);
+- cycles stay without a fresh reading of the live login (`stayed-unread`).
+
+A pin set by `profile switch` does not leave it in place, since the switch
+itself ended the arrangement. `amplihack profile rotate status` shows the
+pointer and, on a `credit pointer:` line, that the rotator wrote it, so a
+pointer that ends by itself can be told from a person's. `amplihack profile
+switch --none` clears it by hand, together with the rotator's record of it. `--none` does not stop the rotator: if the
+case still holds, a running rotator finds no pointer at its next alerting
+cycle and writes it again, since a host is not left on a spent login while a
+credit login answers. To keep new launches off the credit login, run
+`amplihack profile switch <other>` (the rotator never changes a pointer a
+person set) or stop the rotator.
+
+It also ends, in the same cycle, when the credit login stops being usable
+while the rotator is still alerting: a block (a session, weekly or spend
+limit a step met there), an auto-switch hold, its sign-in ending, or its
+session ending. New launches then go back to `~/.claude`, and the logged
+ALERT is the ordinary one again.
+
+The original run ending does not, on its own, end the arrangement. Every
+launch through the pointer runs with `CLAUDE_CONFIG_DIR` set to the credit
+login's folder, so while any of those launches lives the credit login still
+has a session running and is still kept from being swapped in. In practice the
+arrangement lasts until a plan login regains room, the live login resets, or
+the credit login becomes unusable. `amplihack profile rotate status` shows
+the pointer while it is in place.
 
 ### See whether you are running on credits
 

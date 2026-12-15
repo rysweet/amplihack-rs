@@ -1,9 +1,11 @@
 //! Issue #3702: the live re-read takes the rotator's own stored direct
 //! reading (issue #3486) in place of a request, when that reading is newer
-//! than the one the cycle measured. Every other reader of the live login
-//! takes a stored reading first; the re-read ran with stored readings off,
-//! so it was the one extra request on the live login in each cycle, and a
-//! request on a login near its limit is what draws a 429.
+//! than the one the cycle measured. Issue #3392: the cycle's first read of
+//! the live login now goes to the usage endpoint every cycle, because a
+//! stored reading cannot see another host's use of the same login. That is
+//! one request on the live login per cycle by design. The re-read still
+//! avoids a second one, since a request on a login near its limit is what
+//! draws a 429.
 //!
 //! A held 429 needs nothing here: the direct read declines locally under a
 //! saved retry deadline and sends nothing (issue #3728), and the re-read

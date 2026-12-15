@@ -460,6 +460,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         now,
         keep_raw: raw,
         record_usage: false, // The command records its rows together after output.
+        live_unstored: false,
     };
     let pool = match mode {
         ProbeMode::Auto | ProbeMode::Text | ProbeMode::ControlOnly => claude_bound,
@@ -1513,6 +1514,13 @@ pub(super) struct RowReader {
     /// Rotator reads record their observations before returning the result.
     /// The usage command records its completed rows as one batch instead.
     pub(super) record_usage: bool,
+    /// Issue #3392: the rotator's reads, dry runs included. Its live row is
+    /// never answered from a stored reading: a stored reading is the
+    /// server's figure when it was taken, up to 300 s ago, and misses any use
+    /// since then by another host on the same login, so the live figure is
+    /// read from the usage endpoint each cycle. A saved 429 deadline still
+    /// declines the read locally. Candidates keep their stored readings.
+    pub(super) live_unstored: bool,
 }
 
 impl RowReader {
@@ -1624,8 +1632,15 @@ impl RowReader {
         };
         #[cfg(unix)]
         let login = identity();
+        let unstored;
+        let env = if live {
+            unstored = self.live_env();
+            &unstored
+        } else {
+            &self.env
+        };
         let p = self.finish(usage_source::read_from(
-            &self.env,
+            env,
             &plan,
             self.store.root(),
             self.home.as_deref().unwrap_or(self.store.root()),
@@ -1674,7 +1689,10 @@ impl RowReader {
         let creds_dir = if live {
             self.home.as_ref().map(|h| h.join(".claude"))
         } else if matches!(self.env.mode, ProbeMode::Auto | ProbeMode::Text) {
-            // Never read: the named modes go straight to `claude`.
+            // The named modes go straight to `claude`, which checks the
+            // directory itself. Issue #3854: only a login whose refresh
+            // token is past its limit is read here instead, from the
+            // unchecked path, since no `claude` may start for it.
             Some(self.store.root().join(name.as_str()))
         } else {
             match self.store.verify_profile_dir(name) {
@@ -1699,8 +1717,27 @@ impl RowReader {
         })
     }
 
+    /// Issue #3392: the settings for a read of the live login, whether a
+    /// profile holds it ([`Self::profile_with`]) or not ([`Self::home`]).
+    /// Stored readings are off for the rotator's live row, as the freshness
+    /// re-read turns them off (`fresh_reread::reread_env`). Every live row,
+    /// the rotator's or `profile usage`'s, skips the login's kept endpoint
+    /// reading (#3726): another host may be using the live login, so its
+    /// figure is asked of the endpoint.
+    fn live_env(&self) -> SourceEnv {
+        SourceEnv {
+            passive_max_age: if self.live_unstored {
+                0
+            } else {
+                self.env.passive_max_age
+            },
+            kept: false,
+            ..self.env.clone()
+        }
+    }
+
     /// The `~/.claude` row of a login no profile holds: no passive step and
-    /// no refresh.
+    /// no refresh, and the live row's settings ([`Self::live_env`]).
     pub(super) fn home(&self) -> Probe {
         let claude = |m: ProbeMode| {
             usage_source::fallback_with(&self.binary, |bin| {
@@ -1721,7 +1758,7 @@ impl RowReader {
             overflow: false,
         };
         self.finish(usage_source::read_from(
-            &self.env,
+            &self.live_env(),
             &plan,
             self.store.root(),
             home,
@@ -1745,6 +1782,11 @@ impl RowReader {
         };
         let retry_parent = self.home.as_deref().unwrap_or(self.store.root());
         if usage_source::declined(&self.env, &plan, self.store.root(), retry_parent).is_some() {
+            return Spend::Unknown;
+        }
+        // Issue #3854: no `claude` for a login whose refresh token is past
+        // its recorded time limit; it would empty the login file.
+        if usage_source::refresh_ended(&self.env, &plan) {
             return Spend::Unknown;
         }
         let Some(bin) = self.binary.get() else {
@@ -2306,6 +2348,19 @@ pub(super) fn call_reply(
     model: Option<&str>,
     timeout: Duration,
 ) -> CallReply {
+    // Issue #3854: no `claude -p` for a login whose refresh token is past
+    // its recorded time limit. It would try a refresh of its own once its
+    // access token is due for one, fail and empty the login file. No answer
+    // comes from the login, so its block or record stands and an entry
+    // check does not enter it.
+    let dir = if live {
+        home_dir().map(|h| h.join(".claude"))
+    } else {
+        Some(store.root().join(name.as_str()))
+    };
+    if dir.is_some_and(|d| super::usage_direct::refresh_ended_now(&d)) {
+        return CallReply::Unanswered(CallFault::RefreshEnded);
+    }
     let Ok(binary) = run::resolve_claude_binary() else {
         return CallReply::Unanswered(CallFault::NoClaude);
     };
@@ -2437,6 +2492,9 @@ pub(crate) enum CallFault {
     Deadline,
     /// The probe was cancelled while the run was going.
     Cancelled,
+    /// Issue #3854: the login's refresh token is past its recorded time
+    /// limit, so no call was started.
+    RefreshEnded,
 }
 
 impl CallFault {
@@ -2450,6 +2508,7 @@ impl CallFault {
             Self::WaitFailed => "claude could not be waited for",
             Self::Deadline => "the call did not end within the probe deadline",
             Self::Cancelled => "the call was cancelled",
+            Self::RefreshEnded => "its refresh token is past its time limit",
         }
     }
 
@@ -3247,16 +3306,24 @@ fn recorded_report(
 
 /// Issue #3645: the probe failed on authentication. It found no login it
 /// can use (`not_logged_in`, from the direct read or from `claude`), or the
-/// token server rejected the login's refresh grant (`refresh rejected (http
-/// 400)` or `refresh rejected (http 401)`, matched by
-/// `usage_direct::reason::refresh_rejected`) and no fallback read the
-/// login. The recorder keeps such a login out of auto-switch until a later
-/// probe reads it.
+/// row carries a refresh grant the token server rejected (`refresh rejected
+/// (http 400)` or `refresh rejected (http 401)`, matched by
+/// `usage_direct::reason::refresh_rejected`) as an error. The recorder keeps
+/// such a login out of auto-switch until a later probe reads it.
+///
+/// Issue #3854: the usage read no longer starts a `claude` fallback after a
+/// rejected grant, so it no longer gives a row with the rejection as its
+/// `direct_failure`. A rejected grant is a `not_logged_in` row from the
+/// direct read (`usage_source::not_signed_in`), which the first test
+/// counts. After a rejected refresh of an access token that had not
+/// expired, a failed read with that token is an error row with its own
+/// reason, which counts only as that reason does. The second test is kept
+/// for any row that still carries the rejection as its direct failure.
 ///
 /// Nothing else counts: not `refresh failed` (a `429`, a redirect, or a
 /// request that never reached the server, such as a failed DNS lookup or
-/// connection), not a rate limit or a timeout of the read itself, and not a
-/// rejected grant whose `claude` fallback then timed out, since a timeout
+/// connection), not a rate limit, and not a row whose read timed out
+/// (`timeout` state), whatever direct failure it carries, since a timeout
 /// says nothing about the login. Each of those can pass, and a mark would
 /// keep an idle login out until it was probed again.
 pub(super) fn auth_failed(

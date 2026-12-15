@@ -81,6 +81,13 @@ const MAX_SKEW: i64 = 100 * 31_557_600;
 /// by at most 300 s, under 2% of the shortest span a rate is taken over
 /// (4.5 h). An older reading is unknown in the snapshot, so it is in no
 /// figure, no rate and no history point; the line lists it as unknown.
+///
+/// Issue #3860: one exception. A rotate cycle writes the reading a watch
+/// keeps for a plan login above the week ceiling into its own line, with
+/// the `observed_at` of the time it was taken (`history::kept_points`),
+/// which can be hours before the line. A reader that decides on a reading's
+/// age uses that `observed_at`, not the line's `at`: the last good stand-in
+/// (`last_good`) and the oldest age of the capacity line.
 pub(super) const READING_MAX_AGE: i64 = 300;
 /// Issue #1970: two weekly reset times this close are the same week. A
 /// reading's reset time can move by a few seconds between reads.

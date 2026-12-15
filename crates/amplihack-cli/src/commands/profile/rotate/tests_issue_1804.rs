@@ -212,6 +212,7 @@ impl Case {
             unmeasured_plan: &self.unmeasured,
             refused: &self.refused,
             live_projected: None,
+            regains_first: None,
             swapped_at: Some(NOW - 60),
             now: NOW,
         })

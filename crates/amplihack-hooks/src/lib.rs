@@ -56,6 +56,8 @@ pub mod hook_verification;
 /// Known amplihack agent name registry.
 pub mod known_agents;
 #[cfg(unix)]
+mod limit_note;
+#[cfg(unix)]
 pub mod limit_resume;
 /// Host-specific hook strategies (Claude, Copilot).
 pub mod strategies;

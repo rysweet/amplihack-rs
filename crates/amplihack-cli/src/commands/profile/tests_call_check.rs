@@ -141,6 +141,24 @@ fn each_cause_has_its_own_fixed_words() {
     assert_eq!(words.len(), all.len(), "{words:?}");
 }
 
+/// Issue #3854: a call not started because the login's refresh token is
+/// past its limit has words of its own, apart from every other cause.
+#[test]
+fn a_call_not_started_for_an_ended_refresh_token_has_its_own_words() {
+    let others = [
+        CallFault::NoClaude,
+        CallFault::ProfileRefused,
+        CallFault::StartFailed,
+        CallFault::ReadFailed,
+        CallFault::WaitFailed,
+        CallFault::Deadline,
+        CallFault::Cancelled,
+    ];
+    let words = CallFault::RefreshEnded.as_str();
+    assert!(!words.is_empty());
+    assert!(others.iter().all(|f| f.as_str() != words), "{words}");
+}
+
 // --- Issue #3818: the reply the entry call before a move reads -------------------------
 
 /// A limit message of any kind is a limit, told apart from a spend limit,

@@ -285,7 +285,9 @@ pub(super) fn switch_in(
     if pinned && let Err(err) = pin::write(&ctx.rs, name) {
         return after("rotation hold", err);
     }
-    if let Err(err) = pointer::write(store.root(), name) {
+    // Issue #3733: the person's pointer; the rotator's record of its own goes first.
+    let cleared = pointer::rotator::clear(store.root());
+    if let Err(err) = cleared.and_then(|()| pointer::write(store.root(), name)) {
         return after("default pointer", err);
     }
     if let Err(err) = record_switch(&ctx.rs) {

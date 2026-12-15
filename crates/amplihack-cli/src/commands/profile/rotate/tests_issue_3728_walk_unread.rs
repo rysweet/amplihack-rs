@@ -60,6 +60,8 @@ fn a_read_declined_under_its_own_saved_retry_deadline_does_not_end_the_walk() {
 /// The live plan login's week is at 96%, at `--week-at` and above
 /// `--target-week-max`, so it is no eligible plan login and the #3538 rule
 /// for one at or above `--session-at` does not keep the API key unused.
+/// Issue #3860: its session is at 90%, at `--session-at`, so it is not
+/// weekly room above the ceiling, which would keep it off credits.
 /// `spare` has its week spent, the API key's login check passes, and the
 /// watch has never read the credit login `damson`. The decision after the
 /// last plan login, with no reading of `damson`, is a move onto the API
@@ -73,7 +75,7 @@ fn the_api_key_waits_for_the_credit_logins_the_walk_has_not_read() {
         let mut c = watch(&f);
         api_key(&f, &mut c);
         f.mark_overflow("damson");
-        set("work", rd(t, 50.0, 96.0));
+        set("work", rd(t, 90.0, 96.0));
         set("spare", rd(t, 50.0, 100.0));
         set("damson", rd(t, 20.0, 30.0));
         let outcome = cycle(&mut c, t, Mode::Watch);
@@ -86,7 +88,8 @@ fn the_api_key_waits_for_the_credit_logins_the_walk_has_not_read() {
 }
 
 /// The first cycle of the two tests below: the live plan login's week is
-/// at 96%, `spare` has its week spent and the credit login `damson` answers
+/// at 96% and its session at 90% (issue #3860: not weekly room), `spare`
+/// has its week spent and the credit login `damson` answers
 /// HTTP 429. Issue #3778: an unread credit login stays a target, so its
 /// entry call is declined here, and the cycle moves onto the API key after
 /// reading `damson`. The watch keeps no reading of `damson`, and later
@@ -94,7 +97,7 @@ fn the_api_key_waits_for_the_credit_logins_the_walk_has_not_read() {
 fn onto_the_key(f: &Fleet, c: &mut Ctx, t0: i64) {
     api_key(f, c);
     f.mark_overflow("damson");
-    set("work", rd(t0, 50.0, 96.0));
+    set("work", rd(t0, 90.0, 96.0));
     set("spare", rd(t0, 50.0, 100.0));
     refuse("damson");
     ACCEPT.with(|a| *a.borrow_mut() = false);

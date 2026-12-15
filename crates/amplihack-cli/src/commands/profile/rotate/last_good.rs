@@ -10,6 +10,10 @@
 //! Rules:
 //!
 //! - L1: a point counts when `now - LAST_GOOD_MAX_AGE_SECS <= at < now`.
+//!   Issue #3860, review round 8: the age limit applies to the time the
+//!   point's reading was taken, its `observed_at` when it has one and that
+//!   is not after the line, else the line's `at`. A line can hold a reading
+//!   taken long before it (`history::kept_points`).
 //! - L2: the newest point per login wins; on an equal time the later line.
 //! - L3: when the newest point is unusable there is no last good reading,
 //!   even if an older point would have been usable (E17): the newest point
@@ -33,8 +37,10 @@
 //! - L7: the result is [`Reading::Measured`] in whole percentages.
 //!
 //! The history stores whole percentages, so a stored 95 may have been 95.4.
-//! Candidate selection uses the batch time, which may understate the age of
-//! a point copied in place of a stale passive reading (issue #1970). The
+//! [`LastGood::at`] is the time the reading was taken, as in L1, so every
+//! reader of its age, the swap line included, goes by that time. A point
+//! copied in place of a stale passive reading (issue #1970) has no
+//! `observed_at` and is dated by its line, which may understate its age. The
 //! history records a point only for a probe that read the login, so a spend
 //! limit or a refused token leaves the newest point available.
 
@@ -51,12 +57,19 @@ pub const LAST_GOOD_MAX_AGE_SECS: i64 = 18_000;
 /// One session window, in seconds.
 const SESSION_WINDOW_SECS: i64 = LAST_GOOD_MAX_AGE_SECS;
 
-/// A login's last good reading, with its batch and observation times.
+/// A login's last good reading, with the time it was taken (`at`, rule L1)
+/// and the point's own observation time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LastGood {
     pub reading: Reading,
     pub at: i64,
     pub observed_at: Option<i64>,
+}
+
+/// L1: when the reading of `p`, in a line at `line_at`, was taken: its
+/// `observed_at` when it has one, never later than the line.
+fn taken_at(p: &Point, line_at: i64) -> i64 {
+    p.observed_at.map_or(line_at, |o| o.min(line_at))
 }
 
 /// L4, L6, L7: the reading of a usable point at `now`.
@@ -99,13 +112,17 @@ pub fn last_good(root: &Path, names: &[ProfileName], now: i64) -> BTreeMap<Profi
     names
         .iter()
         .filter_map(|n| {
-            let (at, p) = newest.get(n.as_str())?;
+            let (line_at, p) = newest.get(n.as_str())?;
+            let at = taken_at(p, *line_at);
+            if at < now.saturating_sub(LAST_GOOD_MAX_AGE_SECS) {
+                return None;
+            }
             let reading = usable(p, now)?;
             Some((
                 n.clone(),
                 LastGood {
                     reading,
-                    at: *at,
+                    at,
                     observed_at: p.observed_at,
                 },
             ))
@@ -181,3 +198,7 @@ mod tests_issue_2910_last_good;
 #[cfg(test)]
 #[path = "tests_issue_3755_room.rs"]
 mod tests_issue_3755_room;
+
+#[cfg(test)]
+#[path = "tests_issue_3860_age.rs"]
+mod tests_issue_3860_age;

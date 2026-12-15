@@ -59,7 +59,8 @@ fn a_login_skipped_as_spent_is_recorded_spent_and_counted_with_no_room() {
         let reset = t0 + 3 * DAY;
         // Five hours before the watch, `profile usage` read `work` at 10,
         // `spare` at 30 and `alder` at 50. In the watch `work` reads 20 and
-        // `spare` 30 (`private_run`), and `alder` 99, above the 95 ceiling.
+        // `spare` 30 (`private_run`), and `alder` 100, spent. Issue #3860:
+        // a week above the 95 ceiling and below 100% is not spent.
         let dir = f.e.root.join(".auto-switch.d");
         fs::create_dir_all(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -69,7 +70,7 @@ fn a_login_skipped_as_spent_is_recorded_spent_and_counted_with_no_room() {
             reset,
         );
         usage_history::append_with(&f.e.root, &earlier, clock(), None).unwrap();
-        set("alder", week_at(99.0, reset));
+        set("alder", week_at(100.0, reset));
 
         let mut c = watch(&f, reporter());
         let times = [t0, t0 + STEP, t0 + 2 * STEP, t0 + 7 * STEP];
@@ -87,7 +88,7 @@ fn a_login_skipped_as_spent_is_recorded_spent_and_counted_with_no_room() {
             "one line a cycle"
         );
         // The cycle that read it holds its reading.
-        assert_eq!(entries[1].profiles["alder"].w, 99);
+        assert_eq!(entries[1].profiles["alder"].w, 100);
         assert!(entries[1].spent.is_empty());
         // Each cycle that skipped it holds it as spent until its week resets,
         // the last one 420 s after the reading, past the 300 s a carried
@@ -105,9 +106,9 @@ fn a_login_skipped_as_spent_is_recorded_spent_and_counted_with_no_room() {
 
         // `alder` is in N with no headroom and is not usable or unknown:
         // 80 + 70 + 0 points of 3 logins. The rate keeps `alder`'s rise from
-        // 50 to 99 while it was read, beside `work`'s 10 points, since the
-        // `profile usage` line 5 h 7 min before the newest: 0.115
-        // login-weeks an hour and about 13 hours. Leaving that rise out
+        // 50 to 100 while it was read, beside `work`'s 10 points, since the
+        // `profile usage` line 5 h 7 min before the newest: 0.117
+        // login-weeks an hour and about 12.8 hours. Leaving that rise out
         // would give `work`'s 0.0195 an hour alone, about 77 hours.
         let last = t0 + 7 * STEP;
         assert_eq!(
@@ -115,16 +116,16 @@ fn a_login_skipped_as_spent_is_recorded_spent_and_counted_with_no_room() {
             json!({
                 "n": 3, "headroom": 1.5, "usable": 2, "unknown": [],
                 "older": 0, "oldest": null, "runway_from": "counted",
-                "rate": 0.115, "runway_h": 13.0, "beyond_24h": false, "lowest": null,
+                "rate": 0.117, "runway_h": 12.8, "beyond_24h": false, "lowest": null,
             })
         );
-        // The cycle that read `alder` at 99 had the same rise in five hours:
-        // 0.118 an hour, and its 1.51 login-weeks lasted about 13 hours too.
+        // The cycle that read `alder` at 100 had the same rise in five hours:
+        // 0.12 an hour, and its 1.5 login-weeks lasted about 12.5 hours.
         // Marking the login spent does not lengthen the runway.
         let read = status(&entries[1], &entries[..1], &Weights::default(), 95).figures();
         assert_eq!(
             (&read["headroom"], &read["rate"], &read["runway_h"]),
-            (&json!(1.51), &json!(0.118), &json!(12.8)),
+            (&json!(1.5), &json!(0.12), &json!(12.5)),
             "{read}"
         );
     });
@@ -181,6 +182,13 @@ fn the_mark_is_the_last_spending_reset_and_the_week_still_used_then() {
         mark(&kept(Some((95.0, later)), None)),
         None,
         "at the ceiling"
+    );
+    // Issue #3860: a week above the ceiling and below 100% may be weekly
+    // room, so it is not marked spent either.
+    assert_eq!(
+        mark(&kept(Some((99.0, later)), None)),
+        None,
+        "above the ceiling"
     );
     assert_eq!(mark(&kept(Some((99.0, now)), None)), None, "reset already");
     // Issue #3728: a session at or above `--session-at` is not read again

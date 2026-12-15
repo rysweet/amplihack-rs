@@ -30,6 +30,8 @@ mod credit;
 #[path = "target_msg_tally.rs"]
 mod tally;
 pub(in crate::commands::profile::rotate) use tally::tally;
+#[path = "target_msg_ceiling.rs"]
+pub(in crate::commands::profile::rotate) mod ceiling;
 #[path = "target_msg_reject.rs"]
 mod reject;
 pub use reject::{blocked, reject, unconfirmed};
@@ -44,8 +46,7 @@ pub const KEY_HELD: &str = "no-capacity/held";
 pub const KEY_UNCONFIRMED: &str = "no-capacity/unconfirmed";
 /// Issue #1906: the stay when no target has session room by the margin.
 pub const KEY_SESSION_ROOM: &str = "no-capacity/session-room";
-/// #3734: that stay with a target's room unknown; its own kind, so a stay that
-/// turns from all known to some unknown (or back) writes its line afresh.
+/// #3734: that stay with a target's room unknown, a kind of its own so its line is written afresh.
 pub const KEY_SESSION_ROOM_UNKNOWN: &str = "no-capacity/session-room-unknown";
 /// The key kind of the line for a marked overflow held by plan logins.
 pub const KEY_OVERFLOW_HELD: &str = "no-capacity/overflow-held";
@@ -101,6 +102,7 @@ pub fn stay_note(m: &NoMove, s: &Settings) -> Option<String> {
             pct(*session)
         )),
         NoMove::Unconfirmed => Some("stay: no candidate confirmed by a fresh reading".to_string()),
+        NoMove::LiveAboveRoom { room } => Some(ceiling::live_stay(*room)),
         NoMove::NoSessionRoom {
             next_reset,
             unknown,
@@ -109,8 +111,7 @@ pub fn stay_note(m: &NoMove, s: &Settings) -> Option<String> {
                 || "next session reset unknown".to_string(),
                 |t| format!("next session reset {}", utc_minute(t)),
             );
-            // Issue #3734: a login whose room is not known may have room, so
-            // with one the note claims only the known logins.
+            // Issue #3734: an unknown login may have room, so the note claims only the known ones.
             let (who, unknown) = match unknown {
                 0 => ("no target", String::new()),
                 n => ("no known target", format!(", {n} unknown")),
@@ -255,7 +256,7 @@ fn alert_body(
             NoMove::Unconfirmed => KEY_UNCONFIRMED,
             NoMove::NoSessionRoom { unknown: 0, .. } => KEY_SESSION_ROOM,
             NoMove::NoSessionRoom { .. } => KEY_SESSION_ROOM_UNKNOWN,
-            NoMove::LessRoom { .. } | NoMove::NoTarget => KEY_STAY,
+            NoMove::LessRoom { .. } | NoMove::NoTarget | NoMove::LiveAboveRoom { .. } => KEY_STAY,
         };
         return Line {
             kind: NO_CAPACITY,
@@ -335,6 +336,7 @@ pub fn swap_line(
     line.push_str(&credit);
     line.push_str(&msg::model_way(seen.model_way.as_ref(), to));
     line.push_str(&msg::serve_way(seen.serve_way.as_ref(), to)); // #3758.
+    line.push_str(&ceiling::suffix(seen.above_ceiling.as_ref(), to)); // #3860.
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }
@@ -359,20 +361,15 @@ pub fn line_reading(seen: &Seen, to: &ProfileName, p: &super::Probed) -> Reading
 
 /// The target figures of a `swap` line: a target chosen on its last good
 /// reading shows that reading, its age and, issue #3734, when it was taken
-/// (UTC); one accepted unread at a limit
-/// (#2820) shows its figures and how old they are; any other shows its
-/// figures as read, with no `cycle`-line reason. Only [`swap_line`] builds
-/// the line.
+/// (UTC); one accepted unread at a limit (#2820) shows its figures and how
+/// old they are; any other shows its figures as read, with no `cycle`-line
+/// reason. Only [`swap_line`] builds the line.
 fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
     match seen.logins.get(to).map(|st| &st.basis) {
         Some(Basis::LastGood {
             reading, age, at, ..
         }) => Shown {
-            note: Some(format!(
-                "last {}m ago at {}",
-                minutes(*age),
-                utc_minute(*at)
-            )),
+            note: format!("last {}m ago at {}", minutes(*age), utc_minute(*at)).into(),
             ..Shown::from_reading(*reading)
         },
         _ => {

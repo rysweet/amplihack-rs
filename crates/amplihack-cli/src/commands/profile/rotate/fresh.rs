@@ -44,7 +44,10 @@ pub(super) mod post;
 mod time;
 pub(super) use credit::{gated, logins as credit_logins};
 pub(super) use reread::due;
-pub use time::{gated_target, live_time, read_at, stale};
+pub use time::{Reread, gated_target, live_time, read_at, stale};
+/// Issue #3860: the confirming read of the plan login that regains first.
+#[path = "fresh_regain.rs"]
+pub(super) mod regain;
 #[path = "fresh_reread.rs"]
 mod reread;
 #[cfg(test)]
@@ -65,22 +68,6 @@ pub const MAX_REREADS_PER_CYCLE: usize = 3;
 /// [`gate`]), never a fresh deadline per read; [`reread_as_configured`] outside tests.
 /// Issue #2910: with the label of a read that said nothing.
 pub type RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLabel>);
-
-/// Whether the gate may read a stale target again.
-///
-/// The mode and [`Ctx`]'s `reread` hook are both needed: the hook says
-/// whether this context can read at all (`None` in `Ctx::new`, so tests
-/// never reach a live read), and the mode says whether this call may
-/// (revalidation runs under the lock on the same context). `Never` takes
-/// precedence: no read is made even with a hook. `Allowed` with no hook
-/// makes a stale target unknown, with no read and no log line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reread {
-    /// Unlocked: read it again.
-    Allowed,
-    /// Under the lock (revalidation): never read; a stale target is unknown.
-    Never,
-}
 
 /// Confirms the chosen target once, including a fresh passive target, using
 /// the configured direct reader. Issue #2820 permits a recent reading when
@@ -360,6 +347,15 @@ pub(super) fn settle_timed(
         if !done.contains(&to) {
             done.push(to.clone());
         }
+        if read.as_ref().is_some_and(|p| regain::kept(ctx, &m, &to, p)) {
+            extra.regains_first = Some(to.clone()); // The first reads fixed the order.
+        }
+        // #3860: a target taken above the ceiling is not rejected for it.
+        let ceiling = if m.seen.above_ceiling.as_ref() == Some(&to) {
+            100
+        } else {
+            week_max
+        };
         let again = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
         debug_assert_eq!(
             again.failed, m.failed,
@@ -368,7 +364,7 @@ pub(super) fn settle_timed(
         // A fresh reading that moved the decision off its target rejected it.
         if let Some(p) = read
             && gated_target(&again.decision) != Some(&to)
-            && let Err(unfit) = fit(&Measured::new(to.clone(), &p), week_max)
+            && let Err(unfit) = fit(&Measured::new(to.clone(), &p), ceiling)
         {
             lines.push(reject(&to, &Why::Unfit(unfit), week_max));
         }

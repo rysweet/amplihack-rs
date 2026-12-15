@@ -6,6 +6,7 @@ use super::super::name::ProfileName;
 use super::super::run;
 use super::super::store::ProfileStore;
 use super::super::usage_cmd::{ENV_CREDENTIAL_VARS, RunFault, run_for_stdout};
+use super::super::usage_direct;
 use super::{ARGS, Claude, Marker, Place, SignInEnd, login_file, parse_end};
 use crate::binary_finder::BinaryInfo;
 use serde::{Deserialize, Serialize};
@@ -150,9 +151,17 @@ pub(super) fn read_with(
 ) -> Read {
     // The file may change while `claude` runs; the result is kept against
     // the marker taken before, so a change runs it again.
-    let Some(marker) = Marker::of(&login_file(store, home, name, place)) else {
+    let file = login_file(store, home, name, place);
+    let Some(marker) = Marker::of(&file) else {
         return Read::NOTHING;
     };
+    // Issue #3854: a `claude` started for a login whose refresh token is
+    // past its recorded time limit tries a refresh of its own once its
+    // access token is due for one, fails and empties the login file.
+    // Nothing runs for it and nothing is kept: its end stays unknown.
+    if file.parent().is_some_and(usage_direct::refresh_ended_now) {
+        return Read::NOTHING;
+    }
     let binary = match claude {
         Claude::CacheOnly => return Read::NOTHING,
         Claude::Host => match run::resolve_claude_binary() {
