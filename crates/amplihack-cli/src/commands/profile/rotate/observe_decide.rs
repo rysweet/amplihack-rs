@@ -250,12 +250,17 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         now: t,
     };
     let fb = fallback::apply(&mut verdict.decision, s, &cy);
+    // #3879 rulings: on the credit fallback, which records no plan block, or on a
+    // login whose sign-in is ending, a 429 read counts and moves as any failed read.
+    let exempt =
+        live_name.is_some_and(|n| s.credit_fallback.is(n)) || sign_in_end::live_ending(snap, s, t);
+    let label = extra.live_label.filter(|_| !exempt);
     // A spend limit on a live overflow profile is handled by its block, so
     // it does not count towards the failed live probes; nor does a 429 (#3879).
     let failed = if live_over && probe.spend_limit {
         ctx.failed_live
     } else {
-        counted(ctx.failed_live, &probe.reading, extra.live_label)
+        counted(ctx.failed_live, &probe.reading, label)
     };
     // Issue #2820: the failed-probe rules read the live reading the decision
     // used. A blocked live login's is no room (E11), which is evidence, so a
@@ -270,7 +275,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         s,
         |swapped_at| high_use::known_high(&ctx.live_series, high?, live_name?, swapped_at, t, s),
     );
-    let (decision, note) = keep_on_429(before, decision, note, &live_reading, extra.live_label);
+    let (decision, note) = keep_on_429(before, decision, note, &live_reading, label);
     // Only here is the file read (a rare ground). The strict reader, not `key_check::home_key`:
     // a key Claude may not read must not keep a dead login live; the swap it would stop is harmless.
     let home_key = (is_failed_probe_swap(&decision, &live_reading) && !snap.platform_live())

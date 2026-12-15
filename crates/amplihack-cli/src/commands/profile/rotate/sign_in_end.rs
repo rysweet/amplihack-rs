@@ -236,10 +236,11 @@ pub(super) fn leave_out(
     });
 }
 
-/// A stay of a live plan login whose end time is within the enabled margin
-/// becomes a swap to the top of the threshold ranking. Never across
-/// organisations. Any other verdict is returned as is. Elapsed ends are
-/// included, even when usage still answers.
+/// A stay or a threshold swap of a live plan login whose end time is within
+/// the enabled margin becomes a swap to the top of the threshold ranking.
+/// Never across organisations. Any other verdict is returned as is. Elapsed
+/// ends are included, even when usage still answers. Issue #3879: so a run
+/// of 429 answers on a failed live read does not keep the login past its end.
 ///
 /// The targets are the eligible plan logins with session room under rule 1
 /// of [`session_room`] ([`session_room::with_room`]): a session below
@@ -260,7 +261,8 @@ pub(super) fn live_due(
     eligible: &[bool],
 ) -> Verdict {
     let s = i.settings;
-    let Some(live) = i.live_name.filter(|_| v.decision == Decision::Stay) else {
+    let due = matches!(&v.decision, Decision::Swap { reason, .. } if *reason == Reason::Threshold);
+    let Some(live) = i.live_name.filter(|_| due || v.decision == Decision::Stay) else {
         return v;
     };
     let on_paid = |n: &ProfileName| i.overflow.iter().any(|e| &e.name == n);

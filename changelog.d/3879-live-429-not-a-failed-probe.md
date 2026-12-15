@@ -11,3 +11,9 @@ Fixes [#3879](https://github.com/rysweet/amplihack-rs/issues/3879).
   login with room onto one with less. A standing block, a step's limit stop
   or a spend-limit report still moves the host, and other failed live probes
   count as before.
+- Two live logins keep the old count. On the `--credit-fallback` profile,
+  which records no plan block, a 429 read counts as a failed live probe, so
+  the host still moves to a plan login with room on the third. A live login
+  whose sign-in ends within `--sign-in-end-margin` is still left during a
+  run of 429 answers: the sign-in end move now also takes the place of a
+  threshold swap, including the one a failed live probe gives.

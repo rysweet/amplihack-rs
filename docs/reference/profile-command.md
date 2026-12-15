@@ -7481,7 +7481,7 @@ the [no-target line](#rotate-no-target) is written only when none does.
 | Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin on room applies, but off a live plan login a candidate needs [session room](#session-room): its session below `--session-at` by `--margin` (issue #1906). The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
 | Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`, and off a live plan login it needs [session room](#session-room) too: its session at or below `--session-at` minus `--margin` (issue #1906). The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
-| No threshold reached on the live reading, but the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin` | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: stay, with no no-capacity ALERT. |
+| No threshold reached on the live reading, or a `reason=threshold` swap above, including the one a failed live probe gives, and the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin` | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: the stay or the threshold swap stands, and a stay has no no-capacity ALERT. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
 | No threshold reached, `now - swapped_at >= hold` (or no earlier swap), and the best candidate's room is more than the live login's and at least `upgrade-margin` more | Swap to it, `reason=upgrade`. Never in another organisation. |
 | Otherwise | Stay. |
@@ -7922,7 +7922,11 @@ With the margin at 0 it is a candidate again. `profile switch` to it is
 refused with the same reason.
 
 A live plan login within the margin makes a swap due, with
-`reason=sign-in-end`, even below both thresholds. The target is the best
+`reason=sign-in-end`, even below both thresholds. It also takes the place of
+a `reason=threshold` swap, including the one a failed live probe gives, so
+neither [failed-probe damping](#rotate-failed-live-probes) nor a run of
+HTTP 429 answers keeps the login past its end (issue
+[#3879](https://github.com/rysweet/amplihack-rs/issues/3879)). The target is the best
 login the threshold rule ranks, in the live login's organisation, among the
 eligible logins with [session room](#session-room) under rule 1: a session
 below `--session-at` and at or below `--session-at` minus `--margin`. With
@@ -8422,6 +8426,18 @@ near-threshold swap below, with `reason=projected`, which is decided on the
 last known reading and not on the failed read. Every other failed live probe
 counts, including a timeout, a transport failure, no output, a sign-in error
 and a busy local retry lock.
+
+Two live logins are not given the 429 exception, and on them a 429 read
+counts in `k` as any failed live probe does. One is the
+[credit fallback](#rotate-credit-fallback) named by `--credit-fallback`:
+steps on it are billed to credits, so no plan block is recorded there to move
+the host, and while a plan login has room the third 429 read in a row moves
+the host to it with `reason=failed-probe`. A fallback with plan room of its
+own moves the same way. The other is a live plan login whose
+[sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin`: a
+login whose sign-in is ending is still left during a run of 429 answers, on
+the first such cycle with `reason=sign-in-end` when a target has session
+room, and otherwise on the third failure in a row.
 
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
@@ -11516,7 +11532,10 @@ starts no rotator.
 - A live named profile whose sign-in has ended is left to the cycle's own
   decision: its ALERT stands.
 - No rule is needed to leave it. The first cycle in which a plan login has
-  room makes the ordinary relief move there.
+  room makes the ordinary relief move there. When the fallback's live read
+  fails, the move waits for the third failed read in a row, as on any live
+  login, and a read that answers HTTP 429 counts here
+  ([Rotate failed live probes](#rotate-failed-live-probes)).
 - Every cycle with the setting writes one line about the named profile to
   the rotate log, whatever it decides: that it is taken, that it is not
   taken and why, or that the host is on it and why. On every ALERT the line

@@ -24,6 +24,9 @@
 //! says nothing about the login's room. It is not counted ([`counted`]) and
 //! never causes the failed-probe swap ([`keep_on_429`]). Evidence still moves
 //! the host: a standing block makes the live reading no room, not failed.
+//! The cycle gives no label, so a 429 counts, on the `--credit-fallback`
+//! profile, which records no plan block, and on a login whose sign-in ends
+//! within the margin (`observe_decide`).
 
 use super::decide::{Decision, Reading, Reason, held};
 use super::log::msg;
