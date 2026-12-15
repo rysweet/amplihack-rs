@@ -10,7 +10,8 @@
   For an agent step run by Codex, the runner prints one notice when the step
   starts instead.
 - `recipe run --detach` waits for the run to start until the run starts,
-  fails to start, is stopped, or its tmux session ends. The 15-second limit
+  fails to start, is stopped, or the pane's own process has gone, including
+  on a host that keeps dead panes with `remain-on-exit`. The 15-second limit
   and `AMPLIHACK_TEST_DETACH_START_SECS` are gone.
 - A run whose runner has exited is recorded by the runner's result, even
   when another process still holds the runner's output open. It is no longer

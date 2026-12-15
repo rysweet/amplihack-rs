@@ -12,7 +12,7 @@ Use this guide when a recipe step fails unexpectedly — a shell step hangs, an 
 - [Shell step fails with "python3 not found"](#shell-step-fails-with-python3-not-found)
 - [Workflow classification routes to the wrong type](#workflow-classification-routes-to-the-wrong-type)
 - [Workflow step requires a Git repository](#workflow-step-requires-a-git-repository)
-- [Agent step killed by step timeout](#agent-step-killed-by-step-timeout)
+- [A step prints a timeout line and goes on](#a-step-prints-a-timeout-line-and-goes-on)
 - [Update completes but assets are stale](#update-completes-but-assets-are-stale)
 - [smart-orchestrator fails after update with stale Python behavior](#smart-orchestrator-fails-after-update-with-stale-python-behavior)
 - [Install fails after switching to the Rust repository](#install-fails-after-switching-to-the-rust-repository)
@@ -420,35 +420,15 @@ telemetry` and continues.
 
 ---
 
-## Agent step killed by step timeout
+## A step prints a timeout line and goes on
 
-**Symptom:** An agent step (architecture design, large refactoring, complex analysis) appears to fail mid-thought with a timeout error.
+**Symptom:** The run prints a line saying a step passed its timeout, and the step keeps running.
 
-**Cause:** A user-supplied `--step-timeout` override (or `AMPLIHACK_STEP_TIMEOUT` in the environment) is forcing a per-step ceiling on agent steps. The bundled recipes under `amplifier-bundle/recipes/` no longer set per-step timeouts on agent steps — agent reasoning is highly variable and aborting mid-thought corrupts orchestrator state ([issue #439](https://github.com/rysweet/amplihack-rs/issues/439)). If you are seeing a timeout on an agent step, something outside the recipe is imposing it.
+**Cause:** `amplihack recipe run` sets no time limit on a run or a step ([issue #3869](https://github.com/rysweet/amplihack-rs/issues/3869)). It starts the runner with `--timeout-action report`, so a step that passes its own `timeout:` or `timeout_seconds:` gets one line and is not killed. For an agent step run by Codex, the runner prints one notice when the step starts instead.
 
-**Fix:** Remove or relax the override.
+**Fix:** None is needed. If the step does not return, stop the run with `amplihack recipe stop` or Ctrl-C. `--step-timeout`, `AMPLIHACK_STEP_TIMEOUT` and `recipe.step_timeout` have no effect; `recipe run` prints one warning line when any of them is set. See the [recipe command reference](../reference/recipe-command.md#recipe-run).
 
-```sh
-# Drop the --step-timeout flag entirely (recommended for agent-heavy work)
-amplihack recipe run recipe.yaml \
-  -c task_description="Complex task"
-
-# Or explicitly disable timeouts for the run
-amplihack recipe run recipe.yaml \
-  -c task_description="Very long task" \
-  --step-timeout 0
-
-# Or raise the ceiling to a generous floor (e.g., for a CI guard rail)
-amplihack recipe run recipe.yaml \
-  -c task_description="CI run" \
-  --step-timeout 1800
-```
-
-If `AMPLIHACK_STEP_TIMEOUT` is set in your shell or CI environment, unset it (`unset AMPLIHACK_STEP_TIMEOUT`) or override it on the command line with `--step-timeout 0`.
-
-**Note:** A handful of bash steps in bundled recipes still carry `timeout_seconds: 1800`. Those are the network-I/O steps (`gh api`, `git fetch`, `curl`) where a stuck socket could hang indefinitely. The 1800-second floor is an availability guardrail, not a work bound — if one of those fires, the underlying network call has hung and the right fix is to investigate the network failure, not to extend the timeout.
-
-**Note:** `--step-timeout` overrides per-step `timeout_seconds` only. It does not affect recipe-level `default_step_timeout` (e.g., `quality-loop.yaml`) or the `max_runtime` budget in multitask workstreams.
+**Note:** The `max_runtime` budget of multitask workstreams is not part of `recipe run` and is not changed by this.
 
 ---
 

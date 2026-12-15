@@ -36,7 +36,8 @@ case "$1" in
     shift
     while [ "$1" != -- ]; do shift; done
     shift
-    "$@"
+    "$@" >&2
+    sh -c 'echo $$'
     exit 0 ;;
   kill-session) exit 0 ;;
 esac

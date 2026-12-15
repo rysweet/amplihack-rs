@@ -442,8 +442,8 @@ fn sweep_on_measures_grace_on_the_given_clock_and_honours_give_up() {
 // -------------------------------------------------------------------------
 // Test 3c — the executor's tree sweep waits its grace on the runner's clock.
 //
-// The timeout teardown, the stop teardown and the sweep after a runner that
-// exited with a stop signal pending all wait the grace in
+// The stop teardown and the sweep after a runner that
+// exited with a stop signal pending both wait the grace in
 // `execute::sweep_runner_tree`, which takes the attempt's `RunnerClock`. This
 // runs that helper on a `RunnerWorker` with virtual time, the way the recipe
 // tests run the executor, against a child that ignores TERM.

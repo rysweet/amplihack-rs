@@ -5,6 +5,7 @@ use super::failure_class::{
     FAILURE_CLASS_RESULT_KEY, FailureVerdict, classify_error, classify_run_failure,
     emit_failure_class_marker,
 };
+use super::limit_warnings::{RECIPE_RUNNER_TIMEOUT_ENV, STEP_TIMEOUT_ENV};
 use super::retry::{AttemptOutcome, RetrySummary, TransientRetryLimits, run_with_transient_retry};
 use super::*;
 use crate::commands::profile::limit_wait::RECIPE_LOG_RELAY_ENV;
@@ -51,9 +52,6 @@ const RECIPE_RUNNER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const RECIPE_RUNNER_PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 const RECIPE_RUNNER_TERMINATE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Issue #3869: this variable has no effect. Its name stays only for the
-/// start warning and so the runner's environment never carries it.
-pub(crate) const RECIPE_RUNNER_TIMEOUT_ENV: &str = "AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS";
 /// Env var controlling the SIGTERM -> SIGKILL grace window (whole seconds) used
 /// when deterministically tearing down the recipe-runner process tree (#964).
 /// `0` escalates to SIGKILL immediately (no graceful window).
@@ -2394,48 +2392,6 @@ pub(super) fn meaningful_stderr_tail_with_prior_drops(
         tail.push_str(&format!("[truncated: discarded {discarded} stderr lines]"));
     }
     tail
-}
-
-/// Issue #3869: `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` has no effect. When
-/// it is present (any value, empty or not UTF-8 included), writes one line to
-/// `out` that names it and says so. `amplihack recipe run` sets no time limit
-/// on a run or a step.
-pub(crate) fn warn_if_runner_limit_set(out: &mut dyn std::io::Write) {
-    if std::env::var_os(RECIPE_RUNNER_TIMEOUT_ENV).is_some() {
-        let _ = writeln!(
-            out,
-            "amplihack: warning: {RECIPE_RUNNER_TIMEOUT_ENV} has no effect and is ignored; \
-             amplihack recipe run sets no time limit on a run or a step (issue #3869)"
-        );
-    }
-}
-
-/// The variable `--step-timeout` sets for the runner.
-pub(crate) const STEP_TIMEOUT_ENV: &str = "AMPLIHACK_STEP_TIMEOUT";
-
-/// Issue #3869: `--step-timeout`, `AMPLIHACK_STEP_TIMEOUT` and
-/// `recipe.step_timeout` have no effect: the runner only records the value,
-/// and it is started with `--timeout-action report`. When any of them is set
-/// (`flag`, a non-empty variable, or the key in the configuration that applies
-/// to `working`), writes one line to `out` that says so.
-pub(crate) fn warn_if_step_timeout_set(
-    flag: Option<u64>,
-    working: Option<&Path>,
-    out: &mut dyn std::io::Write,
-) {
-    let set = flag.is_some()
-        || std::env::var_os(STEP_TIMEOUT_ENV).is_some_and(|value| !value.is_empty())
-        || working
-            .and_then(crate::user_config::recipe_step_timeout)
-            .is_some();
-    if set {
-        let _ = writeln!(
-            out,
-            "amplihack: warning: --step-timeout, {STEP_TIMEOUT_ENV} and recipe.step_timeout \
-             have no effect; amplihack recipe run sets no time limit on a run or a step \
-             (issue #3869)"
-        );
-    }
 }
 
 /// How waiting for the runner ended.

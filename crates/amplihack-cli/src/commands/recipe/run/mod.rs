@@ -22,6 +22,8 @@ pub(crate) mod format;
 /// Issue #1618: the usage-limit patterns of every agent harness, in one place.
 pub(crate) mod limit_patterns;
 mod limit_reset;
+/// Issue #3869: start warnings for time-limit settings that have no effect.
+pub(crate) mod limit_warnings;
 /// Issue #1976 — a nested run watches its parent `recipe run`.
 pub(crate) mod orphan_record;
 pub(crate) mod parent_watch;
@@ -42,10 +44,10 @@ pub(crate) mod stop_signal;
 mod termination;
 
 pub use context_sources::resolve_context_args;
-pub(crate) use execute::{warn_if_runner_limit_set, warn_if_step_timeout_set};
 /// Issue #1569: the auto-switch rerun supervisor uses the same classifier, so
 /// it and the runner never disagree about what a usage limit is.
 pub(crate) use failure_class::{FailureClass, classify_failure_text};
+pub(crate) use limit_warnings::{warn_if_runner_limit_set, warn_if_step_timeout_set};
 pub(crate) use removed_keys::reject_removed_context_keys;
 
 #[cfg(test)]
@@ -279,7 +281,8 @@ fn run_recipe_with_options(
     // Issue #1606: --step-timeout, then an inherited AMPLIHACK_STEP_TIMEOUT
     // (passed through untouched, as before), then `recipe.step_timeout`.
     let step_timeout = step_timeout.or_else(|| {
-        let inherited = std::env::var_os(execute::STEP_TIMEOUT_ENV).is_some_and(|v| !v.is_empty());
+        let inherited =
+            std::env::var_os(limit_warnings::STEP_TIMEOUT_ENV).is_some_and(|v| !v.is_empty());
         if inherited {
             None
         } else {

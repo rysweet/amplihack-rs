@@ -811,6 +811,17 @@ fn dispatch_recipe(command: RecipeCommands) -> Result<()> {
                     recipe_path: &recipe_path,
                     working_dir: &working,
                     agent_binary: &agent_binary,
+                })
+                .map_err(|error| {
+                    // Issue #3869: a launch stopped by a signal exits as a
+                    // stopped foreground run does (130 for SIGINT).
+                    match error.downcast_ref::<recipe::run::stop_signal::StoppedBySignal>() {
+                        Some(stopped) => {
+                            eprintln!("Error: {error:#}");
+                            crate::command_error::exit_error(stopped.exit_code())
+                        }
+                        None => error,
+                    }
                 });
             }
             let context = resolved;

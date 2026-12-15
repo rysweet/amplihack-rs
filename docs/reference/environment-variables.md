@@ -479,11 +479,11 @@ amplihack recipe run recipe.yaml
 # AMPLIHACK_STEP_TIMEOUT is NOT set in child environment
 ```
 
-**Why it exists:** The default-workflow recipes no longer define `timeout_seconds` on agent steps, so agent steps run to completion without artificial time limits. This variable provides an opt-in escape hatch for CI environments that need wall-clock budgets. The env var approach is forward-compatible — `recipe-runner-rs` can adopt it independently without CLI changes.
+**Effect:** none ([#3869](https://github.com/rysweet/amplihack-rs/issues/3869)). The runner only records the value; no step and no run has a time limit, with or without it. To end a run, use `amplihack recipe stop` or a signal.
 
 **Security note:** The value is always a `u64` rendered as a string. No shell metacharacters are possible. The CLI rejects non-numeric input at parse time via clap's type enforcement.
 
-**Usage-limit wait:** a usage-limit wait does not read this variable. A Claude agent step that waits on a usage limit, for a reset, for another login with capacity, or for the login in `~/.claude` to change, waits on its own terms and then runs the step again, however long the step has already run ([#3037](https://github.com/rysweet/amplihack-rs/issues/3037)). It used to end its wait 60 seconds before this timeout and fail the step with `failed reason=step_timeout`, on the reading that the recipe runner kills a step at this timeout. `recipe-runner-rs` enforces only a step's own YAML `timeout:` field, so that was the only place the variable ended anything. To stop a step waiting, send it a stop signal; to keep steps from waiting at all, set [AMPLIHACK_USAGE_LIMIT_WAIT](#amplihack_usage_limit_wait) to `0`. See [The step timeout does not cut a wait](./usage-limit-waits.md#the-step-timeout-does-not-cut-a-wait).
+**Usage-limit wait:** a usage-limit wait does not read this variable. A Claude agent step that waits on a usage limit, for a reset, for another login with capacity, or for the login in `~/.claude` to change, waits on its own terms and then runs the step again, however long the step has already run ([#3037](https://github.com/rysweet/amplihack-rs/issues/3037)). It used to end its wait 60 seconds before this timeout and fail the step with `failed reason=step_timeout`, on the reading that the recipe runner kills a step at this timeout. That was the only place the variable ended anything. To stop a step waiting, send it a stop signal; to keep steps from waiting at all, set [AMPLIHACK_USAGE_LIMIT_WAIT](#amplihack_usage_limit_wait) to `0`. See [The step timeout does not cut a wait](./usage-limit-waits.md#the-step-timeout-does-not-cut-a-wait).
 
 ---
 

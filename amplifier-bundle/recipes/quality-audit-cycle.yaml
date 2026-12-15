@@ -776,9 +776,10 @@ steps:
       FIXALL_V=$(v fix_all_per_cycle); CAT_V=$(v categories)
       OUT_V=$(v output_dir); NEXT_V=$(v next_cycle)
 
-      # Bug #646: Shell timeout 900s prevents unbounded recursion hangs.
-      # Uses shell `timeout` (not YAML timeout: field) for issue #439 compliance.
-      timeout 900 amplihack recipe run quality-audit-cycle \
+      # Issue #3869: no time limit ends the nested run. The recursion is
+      # bounded by max_cycles: each nested run gets cycle_number + 1, and
+      # recurse-decision stops once cycle_number reaches max_cycles.
+      amplihack recipe run quality-audit-cycle \
         --context-from-file task_description="$_TASK_TMPFILE" \
         --context-from-file cycle_history="$_HISTORY_TMPFILE" \
         -c repo_path="$REPO_V" \

@@ -322,7 +322,7 @@ fn the_step_timeout_warning_is_one_line_when_a_value_is_set() {
         super::warn_if_step_timeout_set(flag, None, &mut out);
         String::from_utf8(out).expect("the warning is UTF-8")
     };
-    env.clear(super::execute::STEP_TIMEOUT_ENV);
+    env.clear(super::limit_warnings::STEP_TIMEOUT_ENV);
     assert_eq!(warned(None), "");
     for flag in [0, 1800] {
         assert_eq!(
@@ -331,7 +331,7 @@ fn the_step_timeout_warning_is_one_line_when_a_value_is_set() {
             "--step-timeout {flag}"
         );
     }
-    env.assign(super::execute::STEP_TIMEOUT_ENV, "600");
+    env.assign(super::limit_warnings::STEP_TIMEOUT_ENV, "600");
     assert_eq!(warned(None).lines().count(), 1, "the variable set");
     assert_eq!(warned(Some(600)).lines().count(), 1, "both set");
 }

@@ -173,8 +173,19 @@ pub(crate) fn launch(request: Launch<'_>) -> Result<()> {
     for name in PANE_ENV_REMOVED {
         tmux.env_remove(name);
     }
+    // `-P -F` prints the pane's process id: the start wait below ends when
+    // that process has gone, with no tmux call per pass (issue #3869).
     let started = tmux
-        .args(["new-session", "-d", "-s", &session, "--"])
+        .args([
+            "new-session",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_pid}",
+            "-s",
+            &session,
+            "--",
+        ])
         .arg(&exe)
         .args(["recipe", "detached-child", "--log"])
         .arg(&log)
@@ -189,7 +200,18 @@ pub(crate) fn launch(request: Launch<'_>) -> Result<()> {
         );
     }
 
-    match wait_for_start(&log, &session) {
+    let pane = match pane_pid(&started.stdout) {
+        Some(pid) => pid,
+        None => {
+            kill_session(&session);
+            bail!(
+                "tmux new-session printed no pane process id for {session}: {:?}",
+                String::from_utf8_lossy(&started.stdout).trim()
+            );
+        }
+    };
+
+    match wait_for_start(&log, pane) {
         Start::Started => {
             // The run owns the context file now, and removes it when it ends.
             secrets.keep_context = true;
@@ -204,9 +226,12 @@ pub(crate) fn launch(request: Launch<'_>) -> Result<()> {
                 crate::commands::recipe::run::stop_signal::StoppedBySignal(signal),
             ));
         }
-        Start::SessionEnded => {
+        Start::PaneEnded => {
+            // The session is left as it is: tmux has removed it, or a host
+            // that sets `remain-on-exit` keeps the dead pane, and with it
+            // the message the pane printed, for the operator to read.
             bail!(
-                "tmux session {session} ended before the run started; see {}",
+                "the pane of tmux session {session} ended before the run started; see {}",
                 log.display()
             );
         }
@@ -246,8 +271,8 @@ enum Start {
     Started,
     Failed(String),
     Stopped(i32),
-    /// The tmux session no longer exists and its log has neither line.
-    SessionEnded,
+    /// The pane's process has gone and its log has neither line.
+    PaneEnded,
 }
 
 /// What the log says about the start, decided by whichever of the `started`
@@ -268,23 +293,48 @@ fn start_in(log: &str) -> Option<Start> {
 /// Wait for the pane's `started` line or its start-up error in `log`.
 ///
 /// Issue #3869: only an event ends the wait, never a duration: one of those
-/// two lines, a stop signal, or `session` no longer existing. The log is read
-/// once more after the session is found gone, so a run that wrote its line
-/// and ended between two reads still counts by its line.
-fn wait_for_start(log: &Path, session: &str) -> Start {
+/// two lines, a stop signal, or the pane's process `pane` having gone. The
+/// last holds when tmux keeps a dead pane (`remain-on-exit`). The log is read
+/// once more after the process is found gone, so a run that wrote its line
+/// and ended between two reads still counts by its line. The stop flag is
+/// read again before any other outcome is returned, so a stop always ends
+/// the wait as [`Start::Stopped`].
+fn wait_for_start(log: &Path, pane: libc::pid_t) -> Start {
     let read = || start_in(&fs::read_to_string(log).unwrap_or_default());
+    let stopped = || crate::commands::recipe::run::stop_signal::pending().map(Start::Stopped);
     loop {
-        if let Some(start) = read() {
-            return start;
+        let outcome = match read() {
+            Some(start) => Some(start),
+            None if !process_exists(pane) => Some(read().unwrap_or(Start::PaneEnded)),
+            None => None,
+        };
+        if let Some(stop) = stopped() {
+            return stop;
         }
-        if let Some(signal) = crate::commands::recipe::run::stop_signal::pending() {
-            return Start::Stopped(signal);
-        }
-        if !session_exists(session) {
-            return read().unwrap_or(Start::SessionEnded);
+        if let Some(outcome) = outcome {
+            return outcome;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// The process id `tmux new-session -P -F '#{pane_pid}'` printed.
+fn pane_pid(stdout: &[u8]) -> Option<libc::pid_t> {
+    std::str::from_utf8(stdout)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+        .filter(|pid: &libc::pid_t| *pid > 0)
+}
+
+/// Whether process `pid` still exists. Signal 0 checks without sending
+/// anything; only "no such process" counts as gone, so a process this user
+/// may not signal still counts as present.
+fn process_exists(pid: libc::pid_t) -> bool {
+    // SAFETY: kill(2) with signal 0 sends nothing and touches no memory.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
 fn kill_session(session: &str) {
@@ -380,7 +430,7 @@ pub(crate) const PANE_ENV_REMOVED: [&str; 10] = [
     "AMPLIHACK_RUN_ID",
     // Issue #3869: the variable has no effect and the launcher has already
     // warned about it once; the pane's run must not warn again.
-    super::run::execute::RECIPE_RUNNER_TIMEOUT_ENV,
+    super::run::limit_warnings::RECIPE_RUNNER_TIMEOUT_ENV,
 ];
 
 /// Where a detached run's steps append their usage-limit wait lines (issue
@@ -846,6 +896,27 @@ mod tests {
         let failed = format!("{START_ERROR} no such directory\n");
         assert!(matches!(start_in(&failed), Some(Start::Failed(r)) if r.contains("no such")));
         assert!(start_in("nothing yet\n").is_none());
+    }
+
+    /// Issue #3869: the start wait follows the process id tmux printed, so
+    /// anything but one positive id fails the launch.
+    #[test]
+    fn the_pane_pid_is_one_positive_number() {
+        assert_eq!(pane_pid(b"4242\n"), Some(4242));
+        for bad in [&b""[..], b"0\n", b"-1\n", b"4242 4243\n", b"pid\n"] {
+            assert_eq!(pane_pid(bad), None, "{bad:?}");
+        }
+    }
+
+    /// Issue #3869: a process that has been reaped counts as gone, and this
+    /// process counts as present.
+    #[test]
+    fn a_reaped_process_has_gone() {
+        let mut child = Command::new("true").spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        child.wait().unwrap();
+        assert!(!process_exists(pid));
+        assert!(process_exists(std::process::id() as libc::pid_t));
     }
 
     #[test]

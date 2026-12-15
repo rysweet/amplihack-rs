@@ -9,9 +9,9 @@
 //!        results back — must be converted to `type: bash` invoking
 //!        `amplihack recipe run quality-audit-cycle` as a subprocess.
 //!
-//! Bug 3: run-recursive-cycle has no timeout guard — must wrap the subprocess
-//!        call in shell `timeout 900` (NOT a YAML-level `timeout:` field,
-//!        which would violate issue #439's CI tests).
+//! Bug 3: run-recursive-cycle has no YAML-level `timeout:` field. Issue
+//!        #3869 removed the shell `timeout 900` it once had: no time limit
+//!        ends a recipe run, and `max_cycles` bounds the recursion.
 //!
 //! These tests are written TDD-style: they assert the expected YAML structure
 //! BEFORE the implementation changes land, so they fail initially and pass
@@ -333,27 +333,8 @@ fn run_recursive_cycle_captures_output() {
 }
 
 // =========================================================================
-// Bug 3: run-recursive-cycle must have a 900s timeout guard
+// Bug 3: run-recursive-cycle has no YAML-level timeout
 // =========================================================================
-
-#[test]
-fn run_recursive_cycle_has_shell_timeout_900() {
-    let recipe = load_recipe();
-    let step = find_step(&recipe, "run-recursive-cycle");
-    let cmd = step
-        .get("command")
-        .and_then(Value::as_str)
-        .expect("run-recursive-cycle must have a command field");
-
-    // The timeout must be a shell `timeout` command wrapping the subprocess,
-    // NOT a YAML-level `timeout:` field (which would violate issue #439).
-    assert!(
-        cmd.contains("timeout 900") || cmd.contains("timeout 900s"),
-        "Bug 3: run-recursive-cycle must use shell 'timeout 900' to guard \
-         the subprocess call against unbounded execution.\n\
-         Current command does NOT contain 'timeout 900'."
-    );
-}
 
 #[test]
 fn run_recursive_cycle_has_no_yaml_timeout_field() {
@@ -364,7 +345,7 @@ fn run_recursive_cycle_has_no_yaml_timeout_field() {
     assert!(
         step.get("timeout").is_none(),
         "Bug 3 / Issue #439: run-recursive-cycle must NOT have a YAML-level \
-         timeout: field. Use shell 'timeout 900' inside the command instead. \
+         timeout: field. \
          The issue_439_no_per_step_timeout test enforces: bash step YAML \
          timeouts only for network commands and >= 1800s."
     );

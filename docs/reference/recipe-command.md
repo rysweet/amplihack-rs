@@ -403,9 +403,15 @@ log: /home/alice/.amplihack/recipe-logs/amp-smart-orchestrator-myapp-20261020-10
   resolve it, and handed over tagged; every agent session marker the tmux
   server holds is removed. The environment travels in a 0600 file in the log
   directory that the pane reads and deletes at once, never on a command line.
-  If the tmux session ends before the pane has read it, or the launch is
-  interrupted, the file is deleted and the launch fails. Only those events
-  end the wait for the start (issue #3869): there is no time limit on it. The run also gets your shell's
+  If the pane's process exits before the run has started, or the launch is
+  interrupted, the file is deleted and the launch fails. The launch takes the
+  pane's process id when it creates the session, and only these events end
+  its wait for the start (issue #3869): the run's start line or start error
+  in the log, a stop signal, or that process having gone. There is no time
+  limit on the wait. A stop signal always ends the launch as stopped and ends
+  the session. When the pane's process has gone first, the session is left as
+  tmux leaves it: removed, or kept with its dead pane on a host that sets
+  `remain-on-exit`, so its message can be read there. The run also gets your shell's
   file-creation mask (umask), not the tmux server's, through the same file,
   so the files it creates have the modes a foreground run would give them: a
   run launched from a shell with umask `022` keeps `022` even when the tmux

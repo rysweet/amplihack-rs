@@ -108,12 +108,15 @@ usage-limit wait` when auto-switch is on). The conditions are listed in the
 ### The step timeout does not cut a wait
 
 `AMPLIHACK_STEP_TIMEOUT` (`--step-timeout`, `recipe.step_timeout`) does not end
-a limit wait. `recipe-runner-rs` enforces only a step's own YAML `timeout:`,
-so a wait that ended at the step timeout was the only code that turned the
+a limit wait. The setting has no effect at all
+([#3869](https://github.com/rysweet/amplihack-rs/issues/3869)), and a wait
+that ended at the step timeout used to be the only code that turned the
 variable into an ending, for steps waiting on a limit alone
 ([#3037](https://github.com/rysweet/amplihack-rs/issues/3037)). It used to write
 `failed reason=step_timeout`; it no longer does. A step's own YAML `timeout:`
-still kills it, as it kills any step.
+does not end a wait either: `amplihack recipe run` starts the runner with
+`--timeout-action report`, so a step that passes its `timeout:` gets one line
+and is not killed.
 
 ### A prompt piped to the step
 
