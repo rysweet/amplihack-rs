@@ -7,6 +7,8 @@
   ([#3869](https://github.com/rysweet/amplihack-rs/issues/3869)).
 - The runner is started with `--timeout-action report`: a step's own
   `timeout:` prints one line when the step passes it, and nothing is killed.
+  For an agent step run by Codex, the runner prints one notice when the step
+  starts instead.
 - `recipe run --detach` waits for the run to start until the run starts,
   fails to start, is stopped, or its tmux session ends. The 15-second limit
   and `AMPLIHACK_TEST_DETACH_START_SECS` are gone.

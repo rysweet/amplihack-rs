@@ -235,14 +235,15 @@ a private repository. See [execution locations](recipe-checkout-isolation.md#exe
 
 When the [capacity governor](./capacity-governor.md) is turned on (it ships off; see [Kill switch and governor keys](./capacity-governor.md#kill-switch-and-governor-keys)), then after the pre-flight checks and before `recipe-runner-rs` starts, `recipe run` (but not `--dry-run`) asks it for a slot and holds it until the recipe returns. Before the slot is recorded, the run's `AMPLIHACK_TREE_ID` is settled (inherited, or generated once) and the environment built for agent steps reuses it, so agent steps run under that slot. If the governor makes the run wait, a reason line goes to stderr; if the wait runs out or the run is refused, the runner is not started and the command exits with 80. With `--detach`, the governor flags are passed on to the run in the tmux session, and that run asks the governor; the detaching command itself holds no slot.
 
-Before spawning `recipe-runner-rs`, the Rust CLI always injects `AMPLIHACK_HOME` and, when available, `AMPLIHACK_ASSET_RESOLVER` into the child environment. That gives recipes a stable native way to resolve `amplifier-bundle/...` assets without assuming the Python package layout. When `--step-timeout` is provided, the CLI sets [`AMPLIHACK_STEP_TIMEOUT`](./environment-variables.md#amplihack_step_timeout) in the child environment. Without the flag, an `AMPLIHACK_STEP_TIMEOUT` already in the environment is passed on unchanged, and otherwise a configured `recipe.step_timeout` is exported. The runner only records the value and limits nothing (issue #3869). The CLI also starts the runner with `--timeout-action report`, so a step's own `timeout:` prints one line when the step passes it, and nothing is killed.
+Before spawning `recipe-runner-rs`, the Rust CLI always injects `AMPLIHACK_HOME` and, when available, `AMPLIHACK_ASSET_RESOLVER` into the child environment. That gives recipes a stable native way to resolve `amplifier-bundle/...` assets without assuming the Python package layout. When `--step-timeout` is provided, the CLI sets [`AMPLIHACK_STEP_TIMEOUT`](./environment-variables.md#amplihack_step_timeout) in the child environment. Without the flag, an `AMPLIHACK_STEP_TIMEOUT` already in the environment is passed on unchanged, and otherwise a configured `recipe.step_timeout` is exported. The runner only records the value and limits nothing (issue #3869). The CLI also starts the runner with `--timeout-action report`, so a step's own `timeout:` prints one line when the step passes it, and nothing is killed. For an agent step run by Codex, the runner prints one notice when the step starts and does not watch the timeout.
 
 > **No time limit on any step.** As of the resolution of
 > [issue #439](https://github.com/rysweet/amplihack-rs/issues/439), the
 > bundled recipes under `amplifier-bundle/recipes/*.yaml` no longer set
 > `timeout:` / `timeout_seconds:` on agent steps. Since issue #3869,
 > `amplihack recipe run` sets no time limit on a run or a step: a `timeout:`
-> that any recipe sets only prints one line when the step passes it, and
+> that any recipe sets only prints one line when the step passes it (for a
+> Codex agent step, one notice when the step starts), and
 > `--step-timeout` has no effect. To end a run, use `amplihack recipe stop`
 > or a signal.
 
@@ -748,7 +749,7 @@ A recipe is a YAML file. The top-level document must be a mapping.
 | `condition`   | string  | no       | Expression; step is skipped when false |
 | `output`      | string  | no       | Variable name to store step output |
 | `parse_json`  | bool    | no       | Parse step output as JSON |
-| `timeout`     | integer | no       | Step timeout in seconds. Since issue #3869 it ends nothing: `amplihack recipe run` starts the runner with `--timeout-action report`, so when a step passes this many seconds the runner prints one line and the step keeps running. Omit it. |
+| `timeout`     | integer | no       | Step timeout in seconds. Since issue #3869 it ends nothing: `amplihack recipe run` starts the runner with `--timeout-action report`, so when a step passes this many seconds the runner prints one line and the step keeps running. For an agent step run by Codex, the runner prints one notice when the step starts instead. Omit it. |
 | `working_dir` | string  | no       | Working directory override for this step |
 | `model`       | string  | no       | For an `agent` step, the [model tier](./model-tiers.md) the step needs (`fast`, `standard` or `strong`), which amplihack turns into a model, and on Codex a reasoning effort, for the CLI it launches. A value that is not one of the three words is treated as a concrete model id and passed through as typed. |
 | `recipe`      | string  | no       | Sub-recipe path (for `recipe` steps) |
@@ -942,7 +943,7 @@ Recipe execution can fail at multiple levels. For diagnosis:
 | Failure | Symptom | See |
 |---|---|---|
 | Runner binary missing | `recipe-runner-rs: command not found` | [Recipe search path](#recipe-search-path) and [Binary Resolution](./binary-resolution.md) |
-| Step timeout | None. A step's `timeout:` prints one line when the step passes it; nothing is killed (issue #3869) | [Recipe Executor Environment](./recipe-executor-environment.md) |
+| Step timeout | None. A step's `timeout:` prints one line when the step passes it (for a Codex agent step, one notice when it starts); nothing is killed (issue #3869) | [Recipe Executor Environment](./recipe-executor-environment.md) |
 | Routing gap (no step runs) | Empty result after execution phase | [Smart-Orchestrator Recovery](../concepts/smart-orchestrator-recovery.md) |
 | Duplicate issues filed | Repeated `gh issue create` on retries | [Issue Deduplication](./issue-dedup.md) |
 | Condition parse error | `condition` field uses unsupported expression | [Agentic Step Patterns](../concepts/agentic-step-patterns.md) |
