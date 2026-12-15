@@ -184,6 +184,91 @@ pub fn account_json(p: &str) -> serde_json::Value {
     serde_json::json!({"accountUuid": format!("uuid-{p}"), "emailAddress": email(p)})
 }
 
+/// Issue #3914: names the fd of the step pipe's read end, from which a
+/// stepped rotator takes one byte before each cycle after its first.
+pub const STEP_FD_ENV: &str = "AMPLIHACK_TEST_ROTATOR_STEP_FD";
+/// Issue #3914: names the fd of the done pipe's write end, to which a
+/// stepped rotator writes one byte when each cycle ends.
+pub const DONE_FD_ENV: &str = "AMPLIHACK_TEST_ROTATOR_DONE_FD";
+
+/// Issue #3914: drives a rotator one cycle at a time. The rotator's first
+/// cycle starts on its own; each later one starts on [`Steps::cycle`]. Each
+/// cycle waits for every read, so no cycle can end while a probe is held,
+/// and [`Steps::ended`] returns once a cycle has ended. Nothing here has a
+/// time limit: every ordering is a byte in a pipe or a pipe's end.
+///
+/// Dropping it ends the step pipe, and the rotator then waits on its
+/// `--interval` again.
+pub struct Steps {
+    /// The step pipe's write end, kept by the test.
+    ask: PipeWriter,
+    /// The done pipe's read end, kept by the test.
+    said: PipeReader,
+    /// The ends the rotator inherits, closed in the test by
+    /// [`Steps::started`], so the done pipe ends when the rotator does.
+    theirs: Option<(PipeReader, PipeWriter)>,
+}
+
+impl Steps {
+    pub fn new() -> Self {
+        // `std::io::pipe` opens both ends close-on-exec.
+        let (trigger, ask) = std::io::pipe().expect("create the step pipe");
+        let (said, done) = std::io::pipe().expect("create the done pipe");
+        Self {
+            ask,
+            said,
+            theirs: Some((trigger, done)),
+        }
+    }
+
+    /// Lets `c`, and the rotator it starts, inherit the rotator's ends,
+    /// named by [`STEP_FD_ENV`] and [`DONE_FD_ENV`], as [`Fixture::cmd`]
+    /// does for the lifetime pipe.
+    pub fn arm(&self, c: &mut Command) {
+        let (trigger, done) = self.theirs.as_ref().expect("armed before `started`");
+        let fds = [trigger.as_raw_fd(), done.as_raw_fd()];
+        c.env(STEP_FD_ENV, fds[0].to_string())
+            .env(DONE_FD_ENV, fds[1].to_string());
+        // SAFETY: the closure runs in the child between fork and exec. It
+        // captures only integers and calls only fcntl(F_SETFD), which is
+        // async-signal-safe, clearing close-on-exec in this child alone.
+        unsafe {
+            c.pre_exec(move || {
+                for fd in fds {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+
+    /// Closes the test's copies of the rotator's ends, once the command
+    /// that started the rotator has run.
+    pub fn started(&mut self) {
+        self.theirs = None;
+    }
+
+    /// Starts the rotator's next cycle.
+    pub fn cycle(&mut self) {
+        use std::io::Write;
+        self.ask
+            .write_all(&[1])
+            .expect("ask the rotator for a cycle");
+    }
+
+    /// Returns once the rotator's current cycle has ended. Panics when the
+    /// rotator ended first: its done pipe then reads end of file.
+    pub fn ended(&mut self) {
+        use std::io::Read;
+        let mut byte = [0u8; 1];
+        self.said
+            .read_exact(&mut byte)
+            .expect("the rotator ended before its cycle did");
+    }
+}
+
 /// The lifetime pipe of an armed fixture (issue #2095).
 struct Lifetime {
     reader: PipeReader,

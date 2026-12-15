@@ -72,6 +72,8 @@ use std::time::{Duration, Instant};
 #[path = "wake_blocks.rs"]
 mod blocks;
 pub use blocks::Blocks;
+#[path = "step.rs"]
+mod step; // Issue #3914: the test-only step pipes.
 
 /// The earliest recorded reset after `now_unix`, over every block in the
 /// ledger: the per-login `overflow_blocked` entries and the API-key
@@ -147,6 +149,8 @@ pub struct Waker {
     seen: Blocks,
     /// The hand-offs waiting when the cycle before this wait began.
     handoffs: BTreeSet<String>,
+    /// Issue #3914: the step pipes of a rotator a test drives cycle by cycle.
+    step: Option<step::Step>,
 }
 
 impl Waker {
@@ -169,6 +173,7 @@ impl Waker {
             cycle_from: now(),
             seen: Blocks::of(&current(rs)),
             handoffs: handoff::pending(rs),
+            step: step::Step::arm(),
         };
         match stop_pipe().and_then(|(i, tx)| build(rs, &i).map(|waiter| (i, tx, waiter))) {
             Ok((i, tx, waiter)) => {
@@ -190,6 +195,12 @@ impl Waker {
     /// why the wait ended, having changed nothing; a wait a stop signal ended
     /// returns the reason it would have logged.
     pub fn wait(&mut self, rs: &RotateState, interval: u64, stop: &AtomicBool) -> Reason {
+        if let Some(s) = self.step.as_mut() {
+            match s.next(self.interrupt.as_ref(), stop) {
+                step::Next::Unarmed => self.step = None,
+                step::Next::Cycle | step::Next::Stop => return Reason::Interval,
+            }
+        }
         let interval = Duration::from_secs(interval);
         let ledger = current(rs);
         // One clock for both, so the comparison below is exact.
@@ -261,6 +272,12 @@ impl Waker {
         self.seen = Blocks::of(&current(rs));
         self.handoffs = handoff::pending(rs);
         why
+    }
+
+    /// Whether a test steps this rotator (#3914): each wait is for its step,
+    /// and each cycle waits for every read, as an `--interval` cycle reads.
+    pub fn stepped(&self) -> bool {
+        self.step.is_some()
     }
 
     /// Whether a hand-off waits that the last cycle did not begin with.

@@ -84,7 +84,11 @@ fn status(f: &Fixture) -> String {
 /// records its environment, and only then are probes released. A `start`
 /// that waited for a cycle would never return while probes are held, and
 /// the ceiling would fail it (issue #1973 replaced an elapsed-time check).
-fn start(f: &Fixture, extra: &[&str]) -> (Reaper, i32) {
+///
+/// Issue #3914: the rotator is stepped ([`Steps`]). Its first cycle waits
+/// for every read, so it cannot end while its probe is held, however
+/// loaded the host; each later cycle starts only when the test asks.
+fn start(f: &Fixture, extra: &[&str]) -> (Reaper, i32, Steps) {
     let reaper = reaper(f);
     let mut args = vec![
         "profile",
@@ -98,7 +102,11 @@ fn start(f: &Fixture, extra: &[&str]) -> (Reaper, i32) {
     args.extend_from_slice(extra);
     let probes_before = f.probe_envs().len();
     let hold = f.hold_probes();
-    let out = output_within("`profile rotate start` with probes held", &mut f.cmd(&args));
+    let mut steps = Steps::new();
+    let mut cmd = f.cmd(&args);
+    steps.arm(&mut cmd);
+    let out = output_within("`profile rotate start` with probes held", &mut cmd);
+    steps.started();
     assert_no_secrets(&out);
     assert!(
         out.status.success(),
@@ -127,7 +135,7 @@ fn start(f: &Fixture, extra: &[&str]) -> (Reaper, i32) {
     // The daemon this test's `start` launched: a grandchild after `setsid`,
     // still one of the test's own descendants. Its link dangles once it exits.
     reaper.1.link_own(pid as u32);
-    (reaper, pid)
+    (reaper, pid, steps)
 }
 
 #[test]
@@ -140,7 +148,7 @@ fn start_status_and_stop() {
         status(&f)
     );
 
-    let (_reaper, pid) = start(&f, &[]);
+    let (_reaper, pid, _steps) = start(&f, &[]);
     wait_until("a cycle in the log", || {
         f.log().lines().any(|l| l.contains(" cycle live=work"))
     });
@@ -169,16 +177,10 @@ fn start_status_and_stop() {
 #[test]
 fn the_daemon_swaps_and_logs_like_the_one_shot() {
     let f = Fixture::new();
-    let (_reaper, pid) = start(&f, &[]);
-    // The swap that makes spare live. On a busy host spare's first reading
-    // can still be running, so the daemon may swap work->extra on threshold
-    // and then extra->spare on upgrade; either route ends with spare live,
-    // which the assertions below check.
-    wait_until("a swap to spare", || {
-        f.log()
-            .lines()
-            .any(|l| l.contains(" swap ") && l.contains("->spare live "))
-    });
+    let (_reaper, pid, mut steps) = start(&f, &[]);
+    // Issue #3914: the first cycle reads every login before it decides, as
+    // the one-shot does, whatever the host's load, and makes spare live.
+    steps.ended();
     let (out, refused) = f.stop_until_gone(pid);
     f.assert_stopped(&out, refused, pid);
     assert_eq!(ino(&f.home_login()), Some(f.spare_ino));
@@ -342,7 +344,7 @@ fn stop_and_status_without_a_state_directory() {
 fn starts_beside_a_running_rotator_refuse() {
     let f = Fixture::new();
     f.usage("work", 10, 10);
-    let (_reaper, pid) = start(&f, &[]);
+    let (_reaper, pid, _steps) = start(&f, &[]);
     let args = [
         "profile",
         "rotate",

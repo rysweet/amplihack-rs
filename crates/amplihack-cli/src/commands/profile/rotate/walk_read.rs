@@ -124,7 +124,7 @@
 use super::super::super::decide::{Decision, Measured, Probed, Reading, Reason};
 use super::super::super::fresh::{self, read_at};
 use super::super::super::log::wake_msg::Unread;
-use super::super::super::measure::{Gathered, Live, cycle_deadline};
+use super::super::super::measure::{Gathered, Live};
 use super::super::super::observe::{Measurement, Snap};
 use super::super::super::overflow::{Tag, credit};
 use super::super::Ctx;
@@ -158,7 +158,7 @@ pub(super) fn measure(
     unbound: &[ProfileName],
 ) -> Result<Measurement, ProfileError> {
     let (at, start) = (c.at, Instant::now());
-    let deadline = cycle_deadline(start, Duration::from_secs(ctx.settings.interval));
+    let deadline = ctx.cycle_deadline(start);
     let (queue, mut carried) =
         order::event_split(ctx, snap, order::order(ctx, snap, to_read, at), at);
     carried.extend(spent);
@@ -310,7 +310,7 @@ fn waits_for_credit(snap: &Snap, m: &Measurement, confirmed: bool) -> bool {
 
 /// What the walk does after the decision `m`, with `deadline` the cycle's
 /// one deadline.
-fn settle(ctx: &Ctx, m: &Measurement, walked: &mut Walked, deadline: Instant) -> Settle {
+fn settle(ctx: &Ctx, m: &Measurement, walked: &mut Walked, deadline: Option<Instant>) -> Settle {
     match &m.decision {
         Decision::Swap {
             reason: Reason::OverflowIn,
@@ -353,7 +353,7 @@ fn test_call(
     m: &Measurement,
     to: &ProfileName,
     walked: &mut Walked,
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> Settle {
     let failed = probe_of(m, to).is_some_and(|p| p.reading == Reading::Failed && p.unknown);
     let post = fresh::post::room(ctx, to, m.measured_at);
@@ -374,11 +374,11 @@ fn test_call(
 }
 
 /// The time the walk may give a test call at `now`: what is left before the
-/// cycle's `deadline`, the probe timeout at most; `None` after a stop
-/// request or once the deadline has passed.
-fn call_time(ctx: &Ctx, deadline: Instant, now: Instant) -> Option<Duration> {
-    let left = deadline.saturating_duration_since(now);
+/// cycle's `deadline` (all of it with none), the probe timeout at most;
+/// `None` after a stop request or once the deadline has passed.
+fn call_time(ctx: &Ctx, deadline: Option<Instant>, now: Instant) -> Option<Duration> {
     let quiet = super::super::super::measure::timeout_quiet();
+    let left = deadline.map_or(quiet, |d| d.saturating_duration_since(now));
     (!ctx.stopping() && !left.is_zero()).then(|| left.min(quiet))
 }
 

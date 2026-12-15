@@ -336,8 +336,8 @@ pub fn measure_ordered(
             // Join outstanding refresh reads without trusting their results.
             join_pending(&fl, &mut keys);
             fl.set_bound(bound);
-            let until = cycle_deadline(start, Duration::from_secs(ctx.settings.interval));
-            gather(&mut fl, &keys, make, Wait::Until(until))
+            let wait = ctx.cycle_deadline(start).map_or(Wait::Full, Wait::Until);
+            gather(&mut fl, &keys, make, wait)
         }
         None => {
             let mut fl = InFlight::new(super::inflight::max_age(timeout));

@@ -227,7 +227,8 @@ fn the_walks_test_call_is_given_the_time_left_before_the_deadline() {
 
 /// The time the walk may give a test call: what is left before the cycle's
 /// deadline, the probe timeout at most; none once the deadline has passed
-/// or a stop is requested.
+/// or a stop is requested. Issue #3914: a stepped cycle has no deadline, so
+/// a call is given the probe timeout until a stop is requested.
 #[test]
 fn a_test_call_is_given_only_the_time_left_before_the_deadline() {
     let f = fleet(&[], &[]);
@@ -236,12 +237,14 @@ fn a_test_call_is_given_only_the_time_left_before_the_deadline() {
         let now = Instant::now();
         let quiet = crate::commands::profile::rotate::measure::timeout_quiet();
         let time = |c: &Ctx, deadline| super::super::call_time(c, deadline, now);
-        assert_eq!(time(&c, now), None, "the deadline has passed");
+        assert_eq!(time(&c, Some(now)), None, "the deadline has passed");
         let soon = now + Duration::from_secs(5);
-        assert_eq!(time(&c, soon), Some(Duration::from_secs(5)));
-        assert_eq!(time(&c, now + quiet * 2), Some(quiet));
+        assert_eq!(time(&c, Some(soon)), Some(Duration::from_secs(5)));
+        assert_eq!(time(&c, Some(now + quiet * 2)), Some(quiet));
+        assert_eq!(time(&c, None), Some(quiet), "a stepped cycle");
         c.stop = Some(Arc::new(AtomicBool::new(true)));
-        assert_eq!(time(&c, soon), None, "a stop was requested");
+        assert_eq!(time(&c, Some(soon)), None, "a stop was requested");
+        assert_eq!(time(&c, None), None, "a stop ends a stepped cycle too");
     });
 }
 

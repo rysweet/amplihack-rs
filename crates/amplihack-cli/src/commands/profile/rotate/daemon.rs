@@ -303,7 +303,6 @@ pub fn watch(
         let why = format!("overflow: gate not recorded, auto-switch will not use overflow ({e})");
         log_line(&rs, &why);
     }
-    let archive_home = home.clone();
     let mut ctx = Ctx::new(store.clone(), home, s).with_rereads();
     ctx.stop = Some(stop.clone());
     // Issue #1844: reads that outlast a cycle are used by the next one.
@@ -312,8 +311,9 @@ pub fn watch(
     ctx.in_flight = Some(std::sync::Mutex::new(super::inflight::InFlight::new(
         super::inflight::max_age(probe_timeout),
     )));
-    // Armed once, after the stop flag, with any test lifetime pipe (#2909, #2095).
+    // Armed once, after the stop flag, with any test pipes (#2909, #2095, #3914).
     let mut waker = wake::Waker::arm(&rs, &stop);
+    ctx.wait_all = waker.stepped();
     let mut idle = false;
     while !stop.load(Ordering::SeqCst) {
         if !paused(store.root()) {
@@ -334,7 +334,7 @@ pub fn watch(
         if let Some(line) = exhausted::watch_line(store.root(), now()) {
             log_line(&rs, &line);
         }
-        super::sessions_daily::tick(&rs, &archive_home, now(), &stop);
+        super::sessions_daily::tick(&rs, &ctx.home, now(), &stop);
         ctx.event = waker.wait(&rs, s.interval, &stop).event();
     }
     // SR-9: `stop` is `PROBE_CANCEL`, already set here. A refresh counts
