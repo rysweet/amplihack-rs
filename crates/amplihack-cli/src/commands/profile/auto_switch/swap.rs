@@ -240,7 +240,7 @@ fn patch_oauth_account(state: &State, dir: &str, account: &str) {
 
 /// Whether `now` is the same version of a file as `before`: same inode,
 /// size and full mtime (seconds and nanoseconds).
-fn same_version(before: &fs::Metadata, now: &fs::Metadata) -> bool {
+pub fn same_version(before: &fs::Metadata, now: &fs::Metadata) -> bool {
     now.ino() == before.ino()
         && now.mtime() == before.mtime()
         && now.mtime_nsec() == before.mtime_nsec()
