@@ -23,7 +23,7 @@ use super::prelude::{Prelude, locked_prelude, shared_live::read_again};
 use super::revalidate::{self, Verdict};
 use super::settings::credit_fallback_hook::stay_room as credit_stay_room;
 use super::swap::{self, Source};
-use super::{dry_run::dry_run, held::held_cycle, identify::LiveId};
+use super::{credit_pointer, dry_run::dry_run, held::held_cycle, identify::LiveId};
 use super::{history, spend_blocks::window_reset::lift_locked};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::{config::hold_shared_reads, kit::now};
@@ -352,22 +352,22 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
                 out.emit(t, line);
             }
             note_live(&mut l, &first, t);
-            // Issue #1907: capacity only on a fresh reading below 100%.
-            room.stay(&mut l)
+            room.stay(&mut l) // Issue #1907: capacity only on a fresh reading below 100%.
         }
         Decision::Alert => {
             if unproven.is_none() {
                 note_live(&mut l, &first, t);
             }
+            let (s, held) = (&ctx.settings, (&key_held[..], &overflow_held[..]));
             let reason = || platform_block_reason(ctx);
-            let s = &ctx.settings;
-            let held = (&key_held[..], &overflow_held[..]);
             let line = target_msg::alert_line(&first, tag, &live, held, &saw, s, reason);
+            let line = credit_pointer::point(ctx, &first, (&saw, room), &l, line)?;
             let key = alert_key(line.key_kind, live_name(&first.live));
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)
         }
     };
     super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
+    credit_pointer::end(ctx, outcome)?; // Issue #3733: at the next move.
     record::record(
         ctx,
         &mut out,

@@ -17,12 +17,13 @@ use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_sw
 use super::super::decide::{relief_reason, session_room};
 use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag};
+use super::super::settings::credit_fallback_hook as fallback;
 use super::super::spend_blocks::call_check::lift_accepted;
 use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
 };
 use super::super::spend_blocks::{OverflowBlock, kind_label};
-use super::super::{key_check, settings::credit_fallback_hook as fallback, sign_in_end};
+use super::super::{credit_pointer::pointable, key_check, sign_in_end};
 use super::{Measurement, Snap, affinity, live_model_week as week};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -92,8 +93,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         // Issue #3568: a step's block on a credit login whose call was accepted.
         lift_accepted(&mut l.overflow_blocked, &extra.accepted, &credit, t);
     }
-    // Issue #3181: a measured reading below the highest one taken in its
-    // window is decided on at that highest figure; the probes stay as read.
+    // Issue #3181: a reading below the window's highest is decided at that highest; probes stay.
     let high = ledger.as_ref().map(|l| &l.high_water);
     let floor = |n: &ProfileName, p: Probed| match high {
         Some(h) => h.floor(n.as_str(), &p, t),
@@ -268,9 +268,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         s,
         |swapped_at| high_use::known_high(&ctx.live_series, high?, live_name?, swapped_at, t, s),
     );
-    // Only here is the file read: a swap on this ground is rare. The strict
-    // reader, not `key_check::home_key`: a key Claude may not read must not
-    // keep a dead login live, and the swap it would have stopped is harmless.
+    // Only here is the file read (a rare ground). The strict reader, not `key_check::home_key`:
+    // a key Claude may not read must not keep a dead login live; the swap it would stop is harmless.
     let home_key = (is_failed_probe_swap(&decision, &live_reading) && !snap.platform_live())
         .then(|| key_check::reachable(&ctx.home).ok())
         .flatten();
@@ -323,6 +322,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);
     (seen.may_cross, seen.credit_fallback) = (may_cross, fb); // Issue #3867.
+    let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.
+    seen.credit_pointable = pointable(ctx, snap, facts, may_cross, &decision)?;
     // Issues #3663, #3728: what ended the hold for a swap inside it.
     let facts = Facts {
         ledger: ledger.as_ref(),

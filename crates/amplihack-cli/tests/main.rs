@@ -440,6 +440,8 @@ mod issue_3696_exclude;
 mod issue_3700_release_changelog;
 #[path = "issue_3700_release_check_staged.rs"]
 mod issue_3700_release_check_staged;
+#[path = "issue_3733_recipe_credit.rs"]
+mod issue_3733_recipe_credit;
 // Local-model launches of `amplihack codex`: the generated Codex home and
 // AMPLIHACK_HOOK_TEXT=none for the child.
 #[path = "codex_local_model_launch/mod.rs"]
