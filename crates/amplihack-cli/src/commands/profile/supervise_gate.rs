@@ -138,12 +138,28 @@ mod unix {
 /// from the `.default` pointer, resolved as `launch_profile_dir` does it.
 /// Recipe launches skip the pointer. Prints nothing; the launch itself
 /// reports any problem.
+///
+/// Issue #3733: a pointer the rotator wrote for an in-use credit login is
+/// skipped here in every launch, interactive or recipe. It lasts until the
+/// rotator's next move, so a wait that watched it would stick to a default
+/// that is only temporary (#3406); the wait watches `~/.claude` instead.
 #[cfg(unix)]
 fn default_profile(
     store: &super::store::ProfileStore,
     home: Option<&std::path::Path>,
 ) -> Option<super::name::ProfileName> {
-    if !super::uses_default_launch_profile() {
+    default_profile_with(store, home, super::uses_default_launch_profile())
+}
+
+/// [`default_profile`] with `uses_default` (false in a recipe run) passed in,
+/// so tests do not depend on the caller's environment.
+#[cfg(unix)]
+pub(super) fn default_profile_with(
+    store: &super::store::ProfileStore,
+    home: Option<&std::path::Path>,
+    uses_default: bool,
+) -> Option<super::name::ProfileName> {
+    if !uses_default || super::rotate::credit_pointer::rotator_pointed(store.root()).is_some() {
         return None;
     }
     let (name, _) = super::resolve_launch_profile(store, None, None).ok()??;

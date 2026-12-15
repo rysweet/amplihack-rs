@@ -212,7 +212,7 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) {
             Some((_, login, What::Block(kind)))
                 if kind != LimitKind::Spend
                     && credit.contains(&login)
-                    && !is_live(&l, login.as_str()) =>
+                    && !is_live(rs, &l, login.as_str()) =>
             {
                 remove(rs, &name);
                 out.emit(now, &msg::step_limit_on_credit_login(&login, kind));
