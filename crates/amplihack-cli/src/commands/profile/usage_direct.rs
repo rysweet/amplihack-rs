@@ -129,6 +129,12 @@ pub(super) mod reason {
         NO_TOKEN = NoToken: "no oauth token";
         /// Issue #3808: the identity endpoint's specific nonrenewable login
         /// time-limit refusal. Generic HTTP/authentication errors are not this.
+        /// Issue #3854: also a direct read's verdict on a login that
+        /// records a refresh token past its time limit
+        /// (`refreshTokenExpiresAt`) when its access token is expired or the
+        /// usage endpoint refused it with `401`; no refresh is sent for it.
+        /// An access token that has not expired is read with, and is not
+        /// refreshed.
         SIGN_IN_ENDED = SignInEnded: "sign-in ended";
         EXPIRED = Expired: "token expired";
         TIMEOUT = Timeout: "timeout";
@@ -448,6 +454,9 @@ pub(super) struct Creds {
     /// `None`, yet the login is not known to have no refresh token.
     refresh_rejected: bool,
     expires_at_ms: Option<i64>,
+    /// Issue #3854: `refreshTokenExpiresAt` in epoch milliseconds, when the
+    /// login records a usable one. Never shown or logged.
+    refresh_ends_at_ms: Option<i64>,
     whole: Value,
 }
 
@@ -503,6 +512,7 @@ impl Creds {
         };
         let refresh = field(oauth, "refreshToken");
         let expires_at_ms = oauth.get("expiresAt").and_then(Value::as_i64);
+        let refresh_ends_at_ms = oauth.get(REFRESH_ENDS_AT).and_then(epoch_ms);
         let (refresh, refresh_rejected) = match refresh {
             Field::Absent => (None, false),
             Field::Rejected => (None, true),
@@ -513,9 +523,59 @@ impl Creds {
             refresh,
             refresh_rejected,
             expires_at_ms,
+            refresh_ends_at_ms,
             whole,
         })
     }
+
+    /// Issue #3854: the login records that its refresh token's time limit
+    /// is at or before `now_ms`, so no refresh can renew it.
+    fn refresh_ended(&self, now_ms: i64) -> bool {
+        expired_at(self.refresh_ends_at_ms, now_ms)
+    }
+
+    /// Issue #3854: the refresh token is past its recorded time limit and
+    /// the access token is at or past its `expiresAt`. An access token that
+    /// has not expired, even inside [`REFRESH_MARGIN_SECS`], or one with no
+    /// `expiresAt`, still reads usage, so the login is not ended yet.
+    fn sign_in_ended(&self, now_ms: i64) -> bool {
+        self.refresh_ended(now_ms) && expired_at(self.expires_at_ms, now_ms)
+    }
+}
+
+/// The login field that records when its refresh token stops working.
+const REFRESH_ENDS_AT: &str = "refreshTokenExpiresAt";
+/// An integer below this is epoch seconds; at or above it, milliseconds.
+const MS_FROM: i64 = 100_000_000_000;
+
+/// Issue #3854: a positive JSON integer read as epoch milliseconds, a value
+/// below [`MS_FROM`] being seconds. Anything else is `None`.
+fn epoch_ms(v: &Value) -> Option<i64> {
+    let n = v.as_i64().filter(|n| *n > 0)?;
+    if n < MS_FROM {
+        n.checked_mul(1000)
+    } else {
+        Some(n)
+    }
+}
+
+/// Issue #3854: whether the login in `creds_dir` records a refresh token
+/// whose `refreshTokenExpiresAt` is at or before `now_ms`. A `claude`
+/// started for such a login tries a refresh of its own once its access token
+/// is due for one, which it decides by its own margin and clock, fails, and
+/// empties the login file; so no `claude` is started for it at all. `false`
+/// when the refresh token has no recorded limit, a limit still ahead, or the
+/// file cannot be read. Reads the file as every direct read does; sends
+/// nothing and writes nothing.
+pub(super) fn refresh_ended(creds_dir: &Path, now_ms: i64) -> bool {
+    load(creds_dir).is_ok_and(|creds| creds.refresh_ended(now_ms))
+}
+
+/// Issue #3854: [`refresh_ended`] by the usage clock, for a caller that
+/// starts `claude` with no usage read of its own, so its check and the
+/// usage read's agree.
+pub(super) fn refresh_ended_now(creds_dir: &Path) -> bool {
+    refresh_ended(creds_dir, Endpoints::from_env().0.usage_now_ms())
 }
 
 /// A token field of `claudeAiOauth`: absent (missing, `null` or `""`), a
@@ -979,6 +1039,12 @@ pub(super) struct Failure {
     /// it ([`check_retry`]), so no request was sent. A 429 the server sent
     /// now leaves it `false`.
     pub(super) held: bool,
+    /// Issue #3854: the token server rejected the login's refresh (400 or
+    /// 401) in this read, and the read with its stored access token, which
+    /// had not expired, then failed with `why`. A `claude` started for the
+    /// login would send the same refresh token, so the caller gives the
+    /// failure as the row and starts none.
+    pub(super) refresh_rejected: bool,
 }
 
 impl From<&'static str> for Failure {
@@ -987,6 +1053,7 @@ impl From<&'static str> for Failure {
             why,
             retry_until_ms: None,
             held: false,
+            refresh_rejected: false,
         }
     }
 }
@@ -997,6 +1064,7 @@ impl Failure {
             why: reason::HTTP_429,
             retry_until_ms,
             held: false,
+            refresh_rejected: false,
         }
     }
 
@@ -1308,8 +1376,27 @@ fn read_with_slot(
         }
         result
     };
-    let refresh_and_read = |held: Option<usage_retry::Held>| {
-        let fresh = refresh(ep, req, ctx, &creds.access, deadline, None)?;
+    // `still_valid`: the stored access token has not expired, and the
+    // endpoint has not refused it. Issue #3854: when the token server
+    // rejects the refresh, usage is read with that token rather than
+    // reporting the login as not signed in while its token still works.
+    // The rejection is kept: a `401` for that token makes it final, and any
+    // other failure is marked so that no `claude` is started for the login.
+    let refresh_and_read = |held: Option<usage_retry::Held>, still_valid: bool| {
+        let fresh = match refresh(ep, req, ctx, &creds.access, deadline, None) {
+            Ok(fresh) => fresh,
+            Err(why) if still_valid && reason::refresh_rejected(why) => {
+                return match usage(&creds, held.as_ref()) {
+                    Err(failure) if failure.why == reason::HTTP_401 => Err(why.into()),
+                    Err(failure) => Err(Failure {
+                        refresh_rejected: true,
+                        ..failure
+                    }),
+                    read => read,
+                };
+            }
+            Err(why) => return Err(why.into()),
+        };
         let fresh_key = fresh.retry_key(&ep.api);
         if fresh_key == key {
             return usage(&fresh, held.as_ref());
@@ -1321,17 +1408,28 @@ fn read_with_slot(
     };
     let margin_ms = REFRESH_MARGIN_SECS * 1000;
     let due = expired_at(creds.expires_at_ms, req.now_ms.saturating_add(margin_ms));
+    // Issue #3854: a refresh token past its recorded time limit is never
+    // sent, here or after a usage `401`. [`require_refresh_token`] has
+    // already ended an expired access token for it; one still inside the
+    // margin is used as it is.
+    let may_refresh = req.allow_refresh && !creds.refresh_ended(req.now_ms);
+    let expired = expired_at(creds.expires_at_ms, req.now_ms);
     if due {
-        if req.allow_refresh {
-            return refresh_and_read(held);
+        if may_refresh {
+            return refresh_and_read(held, !expired);
         }
-        if expired_at(creds.expires_at_ms, req.now_ms) {
+        if expired {
             return Err(reason::EXPIRED.into());
         }
     }
     match usage(&creds, held.as_ref()) {
-        Err(failure) if failure.why == reason::HTTP_401 && req.allow_refresh => {
-            refresh_and_read(held)
+        Err(failure) if failure.why == reason::HTTP_401 && may_refresh => {
+            refresh_and_read(held, false)
+        }
+        // Issue #3854: the endpoint refused the access token, and the
+        // refresh token that could renew it is past its recorded limit.
+        Err(failure) if failure.why == reason::HTTP_401 && creds.refresh_ended(req.now_ms) => {
+            Err(reason::SIGN_IN_ENDED.into())
         }
         other => other,
     }
@@ -1342,12 +1440,18 @@ fn require_refresh_token(creds: &Creds, now_ms: i64) -> Result<(), &'static str>
     // never counts as expired here.
     // Only an absent refresh token is a verdict; one that is there but
     // rejected is `unreadable credentials` and falls back to `claude`.
-    if creds.refresh.is_none() && expired_at(creds.expires_at_ms, now_ms) {
+    let expired = expired_at(creds.expires_at_ms, now_ms);
+    if creds.refresh.is_none() && expired {
         return Err(if creds.refresh_rejected {
             reason::UNREADABLE_CREDS
         } else {
             reason::NO_REFRESH_TOKEN
         });
+    }
+    // Issue #3854: an expired access token whose refresh token has passed
+    // its recorded time limit cannot be renewed. Nothing is sent for it.
+    if creds.sign_in_ended(now_ms) {
+        return Err(reason::SIGN_IN_ENDED);
     }
     Ok(())
 }
@@ -1591,6 +1695,7 @@ fn get_usage(
                 why: reason::RETRY_NOT_SAVED,
                 retry_until_ms,
                 held: false,
+                refresh_rejected: false,
             })?,
             None => held.clear().map_err(|_| reason::RETRY_STATE)?,
         }
@@ -1813,6 +1918,9 @@ fn refresh(
         Ok(resp) => resp,
         Err(e) => {
             let why = post_failure(&e);
+            if let Some(newer) = replaced_meanwhile(req.creds_dir, used, why) {
+                return Ok(newer);
+            }
             if let (Some(slot), HttpError::Status(code, resp)) = (rejected, *e) {
                 *slot = rejection(code, resp, deadline.wall_ms(req.now_ms));
             }
@@ -1821,10 +1929,14 @@ fn refresh(
     };
     if resp.status() != 200 {
         let code = resp.status();
+        let why = refresh_status(code);
+        if let Some(newer) = replaced_meanwhile(req.creds_dir, used, why) {
+            return Ok(newer);
+        }
         if let Some(slot) = rejected {
             *slot = rejection(code, resp, deadline.wall_ms(req.now_ms));
         }
-        return Err(refresh_status(code));
+        return Err(why);
     }
     // A 200 means the server issued new tokens; an answer that cannot be
     // used leaves the login with a refresh token that may be retired.
@@ -1839,6 +1951,15 @@ fn refresh(
         .get("expires_in")
         .and_then(expires_in)
         .ok_or(reason::REFRESH_NOT_SAVED)?;
+    // Issue #3854: the new refresh token's time limit, when the answer gives
+    // one. Without it, a refresh token the answer replaced loses the old
+    // limit (which belonged to the token it replaced, and would otherwise end
+    // a working login), and one it kept keeps its limit.
+    let refresh_lifetime = answer
+        .get("refresh_token_expires_in")
+        .filter(|v| v.is_i64() || v.is_u64())
+        .and_then(Value::as_i64)
+        .filter(|s| *s > 0);
     let next_refresh = match answer.get("refresh_token") {
         None | Some(Value::Null) => None,
         Some(v) => Some(
@@ -1856,6 +1977,8 @@ fn refresh(
         .as_ref()
         .filter(|next| !next.same(old_refresh))
         .map(|_| current.retry_key(&ep.api));
+    // The answer replaced the refresh token with a different one.
+    let rotated = previous_key.is_some();
     let Some(oauth) = current
         .whole
         .get_mut("claudeAiOauth")
@@ -1865,6 +1988,14 @@ fn refresh(
     };
     oauth.insert("accessToken".into(), Value::from(fresh.as_str()));
     oauth.insert("expiresAt".into(), Value::from(expires_at));
+    let refresh_ends_at = refresh_lifetime
+        .and_then(|s| s.checked_mul(1000))
+        .and_then(|ms| now_ms.checked_add(ms));
+    if let Some(ends_at) = refresh_ends_at {
+        oauth.insert(REFRESH_ENDS_AT.into(), Value::from(ends_at));
+    } else if rotated {
+        oauth.remove(REFRESH_ENDS_AT);
+    }
     if let Some(r) = &next_refresh {
         oauth.insert("refreshToken".into(), Value::from(r.as_str()));
     }
@@ -1882,10 +2013,27 @@ fn refresh(
     let bytes = serde_json::to_vec_pretty(&current.whole).map_err(|_| reason::REFRESH_NOT_SAVED)?;
     temp.commit(&bytes).map_err(|_| reason::REFRESH_NOT_SAVED)?;
     current.access = fresh;
+    if refresh_ends_at.is_some() || rotated {
+        current.refresh_ends_at_ms = refresh_ends_at;
+    }
     if next_refresh.is_some() {
         current.refresh = next_refresh;
     }
     Ok(current)
+}
+
+/// Issue #3854: after the token server rejected a refresh (`why` is
+/// [`reason::refresh_rejected`]), the login as it is on file now, when a
+/// writer that does not take our lock (a live `claude`) put a different
+/// access token there while the POST was out. The rejection was then of the
+/// refresh token it retired, which says nothing about the login, and the
+/// caller reads with the newer token, as it does when the file changed
+/// before the POST. Any other failure, or an unchanged file, is `None`.
+fn replaced_meanwhile(creds_dir: &Path, used: &Token, why: &str) -> Option<Creds> {
+    if !reason::refresh_rejected(why) {
+        return None;
+    }
+    load(creds_dir).ok().filter(|now| !now.access.same(used))
 }
 
 #[cfg(test)]
