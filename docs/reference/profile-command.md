@@ -6464,12 +6464,8 @@ sees the final attempt.
 
 The supervised attempt runs with `AMPLIHACK_AUTO_SWITCH_SUPERVISED=1`, which
 stops it supervising itself; amplihack removes that variable before it starts
-Claude. It starts Claude with `AMPLIHACK_STEP_SUPERVISED=1` instead, and
-every launch that is not a supervised attempt removes that one: the
-`limit-resume` hook hands no print-mode limit stop on from a session that
-carries it, since the supervisor records the step's limit itself
-(issue #3896). If the supervisor cannot start, the launch runs unsupervised,
-with a warning.
+Claude. If the supervisor cannot start, the launch runs unsupervised, with a
+warning.
 
 The stdout buffer is `rerun/<pid>-<n>.out`, where `<pid>` is the supervisor
 and `<n>` the attempt. It is deleted when the attempt is rerun or its output
