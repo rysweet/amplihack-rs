@@ -52,11 +52,38 @@ fn a_write_of_the_same_login_or_another_file_leaves_the_wait() {
 fn a_login_made_in_a_folder_that_did_not_exist_ends_the_wait() {
     let root = tempfile::tempdir().expect("tempdir");
     let dir = root.path().join(".codex");
-    let rx = armed(&dir, None);
+    let wait = arm_limit_wait(&dir, "auth.json", None, me()).expect("the wait arms");
     std::fs::create_dir(&dir).expect("mkdir");
     std::fs::write(dir.join("auth.json"), b"login").expect("write");
-    let ended = rx.recv_timeout(Duration::from_secs(30)).expect("ended");
-    assert_eq!(ended, Ok(LimitEnd::LoginChanged));
+    // Both events are queued before the wait starts, so its end depends on
+    // them alone.
+    assert_eq!(wait.wait(), Ok(LimitEnd::LoginChanged));
+}
+
+#[test]
+fn a_wait_on_a_folder_above_moves_to_the_login_folder_when_it_appears() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let dir = root.path().join(".codex");
+    let mut wait = arm_limit_wait(&dir, "auth.json", None, me()).expect("the wait arms");
+    std::fs::create_dir(&dir).expect("mkdir");
+    assert_eq!(wait.step(), Ok(None));
+    let real = std::fs::canonicalize(&dir).expect("canonical");
+    assert_eq!(wait.watched(), real.as_path());
+    std::fs::write(dir.join("auth.json"), b"login").expect("write");
+    assert_eq!(wait.step(), Ok(Some(LimitEnd::LoginChanged)));
+}
+
+#[test]
+fn a_login_folder_made_while_the_watch_is_set_up_is_watched() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let dir = root.path().join(".codex");
+    let made = dir.clone();
+    let mut make = move || std::fs::create_dir_all(&made).expect("mkdir");
+    let wait = arm_with(&dir, "auth.json", None, me(), &mut make).expect("the wait arms");
+    let real = std::fs::canonicalize(&dir).expect("canonical");
+    assert_eq!(wait.watched(), real.as_path());
+    std::fs::write(dir.join("auth.json"), b"login").expect("write");
+    assert_eq!(wait.wait(), Ok(LimitEnd::LoginChanged));
 }
 
 #[test]
