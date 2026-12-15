@@ -1,6 +1,7 @@
-//! Issue #3885, review round 1: a counted model week on the live plan login
-//! at the thresholds the hosts run, with a session move, beside a week of a
-//! model the flag does not name, and the two record cases of `counted`.
+//! Issue #3885, review rounds 1 and 2: a counted model week on the live
+//! plan login at the thresholds the hosts run, with a session move, beside a
+//! week of a model the flag does not name, and the two record cases of
+//! `counted`.
 //!
 //! The tests run the real watch cycle through the harness of
 //! `tests_issue_3728_walk.rs` (the parent module), with the helpers of the
@@ -15,7 +16,7 @@ use crate::commands::profile::usage_parse::UsageWindow;
 use amplihack_utils::limit_model::LimitModel;
 
 /// `p` with a week of `label` at `used` percent as well.
-fn with_week(mut p: Probed, t: i64, label: &str, used: f64) -> Probed {
+pub(super) fn with_week(mut p: Probed, t: i64, label: &str, used: f64) -> Probed {
     p.windows.week_models.push(UsageWindow {
         label: label.into(),
         used_percentage: used,
@@ -28,7 +29,7 @@ fn with_week(mut p: Probed, t: i64, label: &str, used: f64) -> Probed {
 }
 
 /// [`fable`] with an Opus week at `opus` percent as well.
-fn with_opus(p: Probed, t: i64, opus: f64) -> Probed {
+pub(super) fn with_opus(p: Probed, t: i64, opus: f64) -> Probed {
     with_week(p, t, "Opus", opus)
 }
 
@@ -246,179 +247,6 @@ fn a_record_with_no_stated_reset_ends_at_the_next_reading() {
             let log = f.log();
             assert_eq!(f.live_is("aspen"), !read_after, "{read_after}: {log}");
             assert_eq!(outcome == CycleOutcome::Swapped, !read_after, "{log}");
-        });
-    }
-}
-
-/// Review round 3, major 2, and round 3's ruling 1: at `--week-at 98
-/// --target-week-max 95`, the live all-models week at 99% with session room
-/// and its Fable week spent, with no other plan login with room, a credit
-/// login marked and a credit fallback named that credits would carry (no
-/// plan room of its own, no block). Issue #3860 holds credits off for a
-/// live login above the ceiling with session room, judged on its session
-/// and all-models week, and the fallback hook judges the live room on the
-/// same reading, so the named Fable week may not tip the host onto either:
-/// with no record and with a standing Fable record. No swap and no test
-/// call.
-#[test]
-fn a_named_week_takes_no_credit_login_above_the_week_ceiling() {
-    for recorded in [false, true] {
-        let f = fleet(&["aspen", "damson", "elm"], &[]);
-        private_run(&f, |t| {
-            f.mark_overflow("damson");
-            if recorded {
-                fable_record(&f, "work", t);
-            }
-            let mut c = watch_3885(&f, false);
-            c.settings.target_week_max = 95;
-            c.settings.credit_fallback = CreditFallback::of("elm");
-            set("work", fable(t, 18.0, 99.0, Some(100.0)));
-            set("aspen", fable(t, 0.0, 100.0, Some(100.0)));
-            set("spare", fable(t, 0.0, 100.0, Some(100.0)));
-            set("damson", fable(t, 0.0, 10.0, None));
-            set("elm", fable(t, 0.0, 100.0, None));
-            cycle(&mut c, t, Mode::Watch);
-            let log = f.log();
-            assert!(f.live_is("work"), "{recorded}: {log}");
-            assert!(swaps().is_empty(), "{recorded}: {log}");
-            assert!(calls().is_empty(), "{recorded}: {log}");
-        });
-    }
-}
-
-/// Round 3's ruling 1, the session case: the live session at 96%, at or
-/// above `--session-at` and below 100%, its all-models week at 23% and its
-/// Fable week spent, every other plan login full and a credit fallback
-/// named that credits would carry. On its session and all-models week
-/// alone the live login still has room, so the fallback hook leaves the
-/// fallback untaken: with no record and with a standing Fable record. No
-/// move onto the fallback and no test call.
-#[test]
-fn a_named_week_takes_no_credit_fallback_past_the_session_line() {
-    for recorded in [false, true] {
-        let f = fleet(&["aspen", "elm"], &[]);
-        private_run(&f, |t| {
-            if recorded {
-                fable_record(&f, "work", t);
-            }
-            let mut c = watch_3885(&f, false);
-            c.settings.credit_fallback = CreditFallback::of("elm");
-            set("work", fable(t, 96.0, 23.0, Some(100.0)));
-            set("aspen", fable(t, 0.0, 100.0, Some(100.0)));
-            set("spare", fable(t, 0.0, 100.0, Some(100.0)));
-            set("elm", fable(t, 0.0, 100.0, None));
-            cycle(&mut c, t, Mode::Watch);
-            let log = f.log();
-            assert!(f.live_is("work"), "{recorded}: {log}");
-            assert_eq!(swaps_to("elm"), 0, "{recorded}: {log}");
-            assert!(calls().is_empty(), "{recorded}: {log}");
-        });
-    }
-}
-
-/// Round 3's ruling 3: the live session at 96%, its all-models week at 50%
-/// and its Fable week spent, every other plan login full, and the API key
-/// the only per-token profile. The overflow rule reads the live login's
-/// eligibility on its session and all-models week, as the live test of
-/// #3860 does, so an eligible live login at or above `--session-at` holds
-/// the API key unused as it would with no model week spent: with no record
-/// and with a standing Fable record. No move onto the key.
-#[test]
-fn a_named_week_takes_no_api_key_past_the_session_line() {
-    for recorded in [false, true] {
-        let f = fleet(&["aspen"], &[]);
-        private_run(&f, |t| {
-            if recorded {
-                fable_record(&f, "work", t);
-            }
-            let mut c = watch_3885(&f, false);
-            api_key(&f, &mut c);
-            set("work", fable(t, 96.0, 50.0, Some(100.0)));
-            set("aspen", fable(t, 0.0, 100.0, Some(100.0)));
-            set("spare", fable(t, 0.0, 100.0, Some(100.0)));
-            cycle(&mut c, t, Mode::Watch);
-            let log = f.log();
-            assert_eq!(key_moves(), 0, "{recorded}: {log}");
-            assert!(f.live_is("work"), "{recorded}: {log}");
-        });
-    }
-}
-
-/// Round 3's ruling 4: a counted move may take weekly room above the
-/// ceiling, which is plan capacity (#3898 uses it before credits). At
-/// `--week-at 98 --target-week-max 95`, the live login at 8% and 23% with a
-/// standing Fable record, and `aspen` the one other plan login with room for
-/// Fable, at an all-models week of 97% with session room. The cycle moves
-/// to `aspen`, with no test call.
-#[test]
-fn a_counted_move_takes_weekly_room_above_the_ceiling() {
-    let f = fleet(&["aspen"], &[]);
-    private_run(&f, |t| {
-        fable_record(&f, "work", t);
-        let mut c = watch_3885(&f, false);
-        c.settings.target_week_max = 95;
-        set("work", fable(t, 8.0, 23.0, Some(100.0)));
-        set("aspen", fable(t, 0.0, 97.0, Some(40.0)));
-        set("spare", fable(t, 0.0, 20.0, Some(100.0)));
-        let outcome = cycle(&mut c, t, Mode::Watch);
-        let log = f.log();
-        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
-        assert!(f.live_is("aspen"), "{log}");
-        assert_eq!(swaps_to("spare"), 0, "{log}");
-        assert!(calls().is_empty(), "{log}");
-    });
-}
-
-/// Round 3's ruling 5, ranking: the live login in `org-a` with its Opus
-/// week spent (the flag does not name Opus) and a standing Fable record.
-/// `aspen`, in `org-a`, has room for Opus and its Fable week at `--week-at`;
-/// `birch`, in `org-b`, has room for both. The Opus week makes the move due
-/// and the counted Fable week only ranks targets, so its first pass stays in
-/// the organisation group the second pass uses: `aspen` in `org-a`, not
-/// `birch`. No test call.
-#[test]
-fn a_counted_model_that_only_ranks_keeps_the_organisation_pool() {
-    let orgs = [("work", "org-a"), ("aspen", "org-a"), ("birch", "org-b")];
-    let f = fleet(&["aspen", "birch"], &orgs);
-    private_run(&f, |t| {
-        fable_record(&f, "work", t);
-        let mut c = watch_3885(&f, false);
-        set("work", with_opus(fable(t, 8.0, 23.0, None), t, 100.0));
-        set("aspen", with_opus(fable(t, 0.0, 20.0, Some(98.0)), t, 20.0));
-        set("birch", with_opus(fable(t, 0.0, 20.0, Some(40.0)), t, 20.0));
-        set("spare", with_opus(fable(t, 0.0, 100.0, None), t, 100.0));
-        let outcome = cycle(&mut c, t, Mode::Watch);
-        let log = f.log();
-        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
-        assert!(f.live_is("aspen"), "{log}");
-        assert_eq!(swaps_to("birch"), 0, "{log}");
-        assert!(calls().is_empty(), "{log}");
-    });
-}
-
-/// Round 3's ruling 5, a counted move: the live login in `org-a` at 8% and
-/// 23% with a standing Fable record and its Fable week at `fable` percent.
-/// The counted Fable week makes the move due, so the live login has no room
-/// for Fable and may cross as any live login with no room may: `aspen`, in
-/// `org-a`, has its Fable week spent, so the move goes to `birch` in
-/// `org-b`, which has room for Fable. No test call.
-#[test]
-fn a_counted_move_crosses_as_a_live_login_with_no_room() {
-    for fable_week in [99.0, 100.0] {
-        let orgs = [("work", "org-a"), ("aspen", "org-a"), ("birch", "org-b")];
-        let f = fleet(&["aspen", "birch"], &orgs);
-        private_run(&f, |t| {
-            fable_record(&f, "work", t);
-            let mut c = watch_3885(&f, false);
-            set("work", fable(t, 8.0, 23.0, Some(fable_week)));
-            set("aspen", fable(t, 0.0, 20.0, Some(100.0)));
-            set("birch", fable(t, 0.0, 20.0, Some(40.0)));
-            set("spare", fable(t, 0.0, 100.0, Some(100.0)));
-            let outcome = cycle(&mut c, t, Mode::Watch);
-            let log = f.log();
-            assert_eq!(outcome, CycleOutcome::Swapped, "{fable_week}: {log}");
-            assert!(f.live_is("birch"), "{fable_week}: {log}");
-            assert!(calls().is_empty(), "{fable_week}: {log}");
         });
     }
 }

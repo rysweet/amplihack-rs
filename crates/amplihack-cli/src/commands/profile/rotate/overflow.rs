@@ -285,7 +285,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // measured and none eligible at or above `--session-at` (`plan`, #3736).
         let name = i.live_name.cloned();
         let name = name.unwrap_or_else(|| ProfileName::parse("live").expect("a valid name"));
-        let rooms = near::rooms(s, &Measured::new(name, &live), &plan);
+        let live_m = Measured::new(name, &live);
+        let rooms = near::rooms(s, &live_m, &plan);
         if rooms.below_at {
             return verdict(d, None, None);
         }
@@ -304,11 +305,15 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // `not_logged_in`, `unparsed`, `spend_limit`, or `ok` with no week
         // figure does not. Issue #3558: nor is a login whose stored reset has
         // passed known, the live one included; the cycle reads the others again.
+        // Issue #3885: the live login regains room on its session and
+        // all-models week when every spent model week is named, so a named
+        // model's reset neither starts nor ends the wait.
+        let apart = near::named_apart(s, &live_m);
         let unknown = plan.iter().any(|c| c.unknown)
             || !declined.is_empty()
             || !passed.is_empty()
-            || capacity::reset_passed(s, &live.reading, &live.windows, i.now);
-        let pool = std::iter::once((&live.reading, &live.windows))
+            || capacity::reset_passed(s, &apart.reading, &apart.windows, i.now);
+        let pool = std::iter::once((&apart.reading, &apart.windows))
             .chain(plan.iter().map(|c| (&c.reading, &c.windows)));
         let earliest = earliest_plan_reset(s, pool, i.now);
         let paid = next_paid(rooms.near).filter(|_| !unknown && gate.far(earliest, i.now));

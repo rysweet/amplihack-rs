@@ -25,6 +25,15 @@
 //!   The credit fallback hook judges the live login's room on the reading
 //!   with no named week counted (`Judged::uncounted`), so a counted week
 //!   never moves the host onto the fallback where that reading has room.
+//!   Per-token logins and the #3862 pointer cross organisations only where
+//!   that reading may (`observe_decide`), and the `--overflow-wait` test
+//!   reads the live login's regain time on its session and all-models week
+//!   (`overflow_above::named_apart`).
+//! - While the live plan login is itself room for the overflow rule, a plan
+//!   login on which a named week would count once it is live ([`counts_on`])
+//!   is no target, so the rotator does not move back onto a login it would
+//!   leave again for the same model. A live login that is not room may still
+//!   take one ahead of overflow (#3706, #3714).
 //! - When the session or all-models week needs a swap on its own, the
 //!   counted model does not narrow the targets ([`sideways`] gets no
 //!   models). The live login is judged on its reading as measured, so it
@@ -46,7 +55,9 @@
 //!   measured, whose week is at or above `--week-at`, so the move may cross
 //!   organisations as off any live login spent on its week (#3368). A stay the #3689 rule
 //!   makes there may still take weekly room above the ceiling (#3860),
-//!   which is plan capacity: `Verdict::model_held`.
+//!   which is plan capacity: `Verdict::model_held`. It does not while an
+//!   eligible plan login under the ceiling is room for the overflow rule,
+//!   one between `--week-at` and `--target-week-max` included.
 //!
 //! A live credit login, one with a standing block and a failed reading are
 //! left as they are. No clock and no I/O.
@@ -56,6 +67,7 @@ use super::super::ledger::model_limit::{self, ModelLimits};
 use super::super::log::msg;
 use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_parse::UsageWindow;
 use amplihack_utils::limit_model::LimitModel;
 
 /// The decision's view of the live login, from [`judge`].
@@ -115,7 +127,7 @@ pub(super) fn judge(
     if !plan {
         return judged(p, Vec::new(), None, true, None);
     }
-    let counted = counted(s, &p, live, limits, t);
+    let counted = counted(s, &p.windows.week_models, live, limits, t);
     if p.reading != Reading::Failed && !counted.is_empty() {
         // A session or all-models week that needs a swap on its own makes
         // the move an aggregate one: no model narrows its targets and no
@@ -167,12 +179,11 @@ pub(super) fn judge(
 /// label no model reads as never counts. Each model is given once.
 fn counted(
     s: &Settings,
-    p: &Probed,
+    weeks: &[UsageWindow],
     live: Option<&ProfileName>,
     limits: Option<&ModelLimits>,
     t: i64,
 ) -> Vec<(String, bool)> {
-    let weeks = &p.windows.week_models;
     let stands = |m: LimitModel| {
         let (Some(live), Some(limits)) = (live, limits) else {
             return false;
@@ -203,6 +214,14 @@ fn counted(
     out.into_iter()
         .map(|(_, label, recorded)| (label, recorded))
         .collect()
+}
+
+/// Issue #3885: whether a named week of the plan login `c` would count once
+/// it is live ([`counted`], on its windows and its own records): a move onto
+/// it would be due again for that model. The decision keeps it out while the
+/// live plan login is itself room (`observe_decide`).
+pub(super) fn counts_on(s: &Settings, c: &Measured, limits: Option<&ModelLimits>, t: i64) -> bool {
+    !counted(s, &c.windows.week_models, Some(&c.name), limits, t).is_empty()
 }
 
 /// Whether the target `c` is spent on a week of one of the `due` models: no

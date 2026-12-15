@@ -7600,7 +7600,12 @@ hold:
   [overflow decision](#overflow-decision) (session room and no model week at
   or above `--week-at`), even one the [hold](#rotate-hold) keeps out;
 - every other pass ended in the ALERT: none made a move, onto a credit
-  login or the API key included.
+  login or the API key included. Off a live plan login on which a named
+  model's week counts (issue #3885), a stay that the #3689 rule made in
+  place of a move counts as that ALERT. A plan login at or below the ceiling
+  that is room for the overflow decision still keeps that stay in place, even
+  one the #3689 rule does not take because its all-models week is at or
+  above `--week-at`.
 
 A candidate meets every part of the eligible rule except the ceiling: both
 windows below 100%, session room, no recorded block, no `spend_limit`
@@ -10060,8 +10065,12 @@ session and all-models week alone:
   is weekly room that keeps the host off credit logins (issue #3860), and
   that test also reads the session and all-models week alone. So does the
   test of whether the live login is eligible: at or above `--session-at`
-  with an eligible all-models week, it keeps the API key unused as it would
-  with no model week spent. It may move to a plan login whose session and all-models
+  with an eligible all-models week, it keeps the API key, and a credit login
+  whose session is at or above `--session-at`, unused as it would with no
+  model week spent. The time at which the live login regains room, which the
+  `--overflow-wait` test reads, is taken from its session and all-models
+  week alone as well, so a named model's reset neither starts nor ends that
+  wait (issue #3885). It may move to a plan login whose session and all-models
   week are below `--session-at` and `--week-at` and which has no per-model
   week at or above `--week-at`. When the model week alone would have moved it
   onto overflow, the rotate log has one line, `overflow: not entered for
@@ -10091,8 +10100,19 @@ judged as follows:
   stays. No credit login, pay-per-token login or `--credit-fallback` profile
   is taken for it. A plan login above `--target-week-max` that is
   [weekly room above the ceiling](#weekly-room-above-the-ceiling) and has
-  room for that model is plan capacity, and the move takes it when no plan
-  login under the ceiling can (issue #3860). The live login has no room for
+  room for that model is plan capacity, and the move takes it when no
+  eligible plan login at or below the ceiling is room for the overflow
+  decision (issue #3860). A plan login whose all-models week is at or above
+  `--week-at` and at or below `--target-week-max` is not taken for the move,
+  as before this change; while one is room for the overflow decision, the
+  watch stays and no login above the ceiling is taken either. While the live
+  plan login is itself room for the overflow decision, judged on its session
+  and all-models week, a plan login on which a named model's week would
+  count once it is live, by the same two cases, is no target: the rotator
+  does not move back onto a login it would leave again for the same model.
+  After a move onto a login above the ceiling, that login keeps its own room
+  and the next cycle stays. A live login that is not itself room may still
+  move onto such a login ahead of overflow, as before (issues #3706, #3714). The live login has no room for
   that model: it is judged on its reading as measured, whose week is at or
   above `--week-at`, so the move may cross organisations as off any live
   login spent on its week (issue #3368). A record that does not
@@ -10101,7 +10121,10 @@ judged as follows:
   week is not what narrows the targets. The live login cannot serve that
   model, so it is read as having no room, as on a host without the flag: the
   move onto a plan login needs no margin and may cross organisations. That
-  reading is for plan targets only. While the session is
+  reading is for plan targets only. A credit login, the API key and the
+  default pointer of issue #3862 are reached in another organisation only
+  where the session and all-models week alone may cross, so session
+  pressure alone never crosses to them. While the session is
   below `--session-at` and the all-models week is at or below
   `--target-week-max`, the rule above still keeps the host off credit
   logins, pay-per-token logins and the `--credit-fallback` profile, and it

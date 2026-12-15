@@ -66,7 +66,7 @@ use crate::commands::profile::name::ProfileName;
 
 #[path = "overflow_above.rs"]
 mod above;
-pub(in crate::commands::profile::rotate) use above::above_room;
+pub(in crate::commands::profile::rotate) use above::{above_room, named_apart};
 pub(super) use above::{way_off, weekly_room};
 
 /// Whether any plan login, the live one included, is room for the overflow

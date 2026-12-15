@@ -10,7 +10,13 @@
   login makes a move due whatever `--overflow-ignores-model-week` says.
 - Such a move goes only to a plan login whose week for that model is below
   `--week-at`, a plan login above `--target-week-max` that is weekly room
-  (#3860) included. With none, the watch stays. The live login has no room
+  (#3860) included when no eligible plan login at or below the ceiling is
+  room for the overflow rule. A plan login whose all-models week is between
+  `--week-at` and `--target-week-max` is not taken, as before, and keeps the
+  watch on the live login. With no target, the watch stays. While the live
+  plan login is itself room, a plan login on which a named model's week
+  would count once it is live is no target, so the rotator does not move
+  back onto a login it would leave again for the same model. The live login has no room
   for that model, so the move may cross organisations as off a login spent
   on its week. The flag still keeps credit and
   pay-per-token logins and the `--credit-fallback` profile out for a named
@@ -21,14 +27,20 @@
   while its session is below `--session-at` and both windows are below
   100%, judged on its session and all-models week alone, with or without a
   counted model. The `--credit-fallback` profile judges the live login's
-  room the same way, and the API key reads the live login's eligibility on
-  its session and all-models week too. Only what would enter overflow with
+  room the same way, and the API key and a credit login whose session is at
+  or above `--session-at` read the live login's eligibility on its session
+  and all-models week too. The `--overflow-wait` test reads the live login's
+  regain time on its session and all-models week, so a named model's reset
+  neither starts nor ends that wait. Only what would enter overflow with
   no model week spent does so.
 - When the live login's session or all-models week needs a swap on its own,
   the counted model's week does not narrow the move. The live login cannot
   serve that model, so it is read as having no room, as on a host without
   the flag: a move onto a plan login needs no margin and may cross
-  organisations. That reading is for plan targets only, never for credits. While
+  organisations. That reading is for plan targets only, never for credits:
+  a credit login, the API key and the default credit pointer in another
+  organisation are reached only where the session and all-models week alone
+  may cross. While
   its all-models week is at or below `--target-week-max`, the #3689 rule
   still keeps only a move onto a plan login with no model week at or above
   `--week-at`.

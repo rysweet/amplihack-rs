@@ -16,12 +16,8 @@ use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
 use super::super::log::msg;
-use super::super::overflow::{OverflowInput, Tag, Verdict};
+use super::super::overflow::{OverflowInput, Tag, Verdict, near};
 use super::super::settings::credit_fallback_hook as fallback;
-use super::super::spend_blocks::call_check::lift_accepted;
-use super::super::spend_blocks::window_reset::{
-    credit_logins, lift, lift_contradicted, lift_plan, readings,
-};
 use super::super::spend_blocks::{OverflowBlock, kind_label};
 use super::super::{credit_pointer::pointable, key_check, sign_in_end};
 use super::{Measurement, Snap, affinity, live_model_week as week};
@@ -29,6 +25,9 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
 use amplihack_utils::organisation_affinity::{Affinity, Need};
+
+#[path = "observe_lift.rs"]
+mod lift_blocks;
 
 /// The reading of a login with an active recorded block: no room (issue
 /// #2890, `overflow_blocked::no_room`).
@@ -73,25 +72,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         measured_at,
         t,
     );
-    // Issue #3505: a session or week block that a reading of this cycle shows
-    // has reset ends before any rule reads the blocks. The cycle removes it
-    // from the ledger under the lock (`window_reset::lift_locked`).
+    // Issues #3505, #3277, #3537, #3568: blocks this cycle shows have ended.
     if let Some(l) = ledger.as_mut() {
-        let live = snap.measured_live();
-        let read = readings(live, &probe, &probes);
-        lift(&mut l.overflow_blocked, read, measured_at, t);
-        // Issue #3277: a step's spend or credit block on a credit login that
-        // a reading of this cycle shows has room in both windows.
-        let read = readings(live, &probe, &probes);
-        let credit = credit_logins(snap);
-        let on = l.live.clone().zip(l.since);
-        let on = on.as_ref().map(|(n, at)| (n.as_str(), *at));
-        lift_contradicted(&mut l.overflow_blocked, read, &credit, on, measured_at, t);
-        // Issue #3537: a step's block on a plan login with room in both.
-        let read = readings(live, &probe, &probes);
-        lift_plan(&mut l.overflow_blocked, read, &credit, measured_at, t);
-        // Issue #3568: a step's block on a credit login whose call was accepted.
-        lift_accepted(&mut l.overflow_blocked, &extra.accepted, &credit, t);
+        let at = (measured_at, t);
+        lift_blocks::lift_ended(l, snap, (&probe, &probes), &extra.accepted, at);
     }
     // Issue #3181: a reading below the window's highest is decided at that highest; probes stay.
     let high = ledger.as_ref().map(|l| &l.high_water);
@@ -150,22 +134,29 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     } else {
         decided.reading
     };
-    let need = Need::of(on_overflow, !on_overflow && needs_swap(s, &live_reading));
     let room = target::live_room(&decided.reading, live_blocked);
     // Issue #3885: the fallback and #3860 report judge it uncounted.
     let uncounted_room = target::live_room(&j.uncounted, live_blocked);
     // Relief crosses only with no room, week use at --week-at (#3368),
     // or a failed probe after damping. Session pressure alone and upgrades
     // never cross. The outlook cannot hasten a failed-probe crossing.
-    let may_cross = match need {
-        Need::LeaveOverflow => true,
-        Need::Relief => {
-            room == LiveRoom::NoRoom
-                || probe.reading == Reading::Failed
-                || target::week_reached(s, &live_reading)
+    let crosses = |r: &Reading, room: LiveRoom| {
+        let need = Need::of(on_overflow, !on_overflow && needs_swap(s, r));
+        match need {
+            Need::LeaveOverflow => true,
+            Need::Relief => {
+                room == LiveRoom::NoRoom
+                    || probe.reading == Reading::Failed
+                    || target::week_reached(s, r)
+            }
+            Need::Upgrade => false,
         }
-        Need::Upgrade => false,
     };
+    let may_cross = crosses(&live_reading, room);
+    // Issue #3885: per-token logins and the #3862 pointer cross only where
+    // the reading with no named week counted may.
+    let uncounted = if live_blocked { NO_ROOM } else { j.uncounted };
+    let paid_cross = may_cross && crosses(&uncounted, uncounted_room);
     // Issue #3627: a spend-limit reading leaves out a plan login or the API
     // key, never a credit login; only a declined call does that.
     let credit = |n: &ProfileName| {
@@ -173,10 +164,21 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             .iter()
             .any(|e| &e.name == n && e.tier != PLATFORM_TIER)
     };
+    let source = snap.source_org(); // #3867, #3885: the logins a move crosses to.
+    let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
+    // Issue #3885: no way back, while the live plan login is itself room, onto
+    // a login it would leave again; a per-token login crosses by `paid_cross`.
+    let live_m = live_name.map(|n| Measured::new(n.clone(), &decided));
+    let own = live_m.is_some_and(|m| near::live_is_room(s, &near::named_apart(s, &m)));
+    let counts = |c: &Measured| plan_live && own && week::counts_on(s, c, limits, t);
+    let paid_far = |c: &Measured| is_overflow(&c.name) && !paid_cross && far(c);
     let eligible = |due: &[String]| -> Vec<bool> {
         let spent = |c: &Measured| (c.spend_limit && !credit(&c.name)) || week::sideways(s, due, c);
-        let ok = |c: &Measured| !spent(c) && !blocked(&c.name) && !extra.keeps_out(&c.name);
-        measured.iter().map(ok).collect()
+        let out = |c: &Measured| spent(c) || counts(c) || paid_far(c) || blocked(&c.name);
+        measured
+            .iter()
+            .map(|c| !out(c) && !extra.keeps_out(&c.name))
+            .collect()
     };
     // An unreadable ledger already failed closed; only a missing ledger has no blocks.
     let swapped_at = ledger.as_ref().and_then(|l| l.swapped_at);
@@ -238,8 +240,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         None => verdict,
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
-    let source = snap.source_org(); // #3867: the credit fallback, on an ALERT with no plan room.
-    let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
     let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
     let read_now = |n: &ProfileName| probes.iter().any(|(m, p)| m == n && fallback::read_now(p));
     let unread: Vec<ProfileName> = unmeasured_plan.iter().chain(&refused).cloned().collect();
@@ -334,7 +334,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .and_then(active_block);
     (seen.may_cross, seen.credit_fallback) = (may_cross, fb); // Issue #3867.
     let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.
-    seen.credit_pointable = pointable(ctx, snap, facts, may_cross, &decision)?;
+    seen.credit_pointable = pointable(ctx, snap, facts, paid_cross, &decision)?; // #3885
     // Issues #3663, #3728: what ended the hold for a swap inside it.
     let facts = Facts {
         ledger: ledger.as_ref(),
