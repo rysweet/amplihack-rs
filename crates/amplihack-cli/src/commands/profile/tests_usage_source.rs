@@ -2095,25 +2095,43 @@ fn a_usable_access_token_reads_as_before_whatever_its_refresh_limit() {
 }
 
 /// An access token within `REFRESH_MARGIN_SECS` of expiry, whose refresh
-/// token is past its limit, still works: no mode reports the login as not
-/// signed in, the modes that start `claude` start it as before, and the
+/// token is past its limit, still works, but a `claude` started for it would
+/// refresh it with the ended refresh token and empty the login file. No mode
+/// starts `claude` for it, and no mode reports it as not signed in: the
+/// modes that would start `claude` give a direct error row instead, and the
 /// direct read uses the stored token with no refresh sent.
 #[test]
-fn an_access_token_in_its_refresh_margin_is_not_reported_signed_out() {
+fn an_access_token_in_its_refresh_margin_starts_no_claude_and_is_not_signed_out() {
     let _serial = crate::test_support::refresh_count_lock();
     let ended = Some(now() * 1000 - DAY_MS_3854);
     let in_margin = reason_margin_ms() / 2;
+    let assert_error_row = |p: &Probe, why: &'static str| {
+        assert_eq!(p.report.state, UsageState::Error, "{p:?}");
+        assert_eq!(p.error, Some(ErrorReason::Direct(why)), "{p:?}");
+        assert_eq!(p.source, Some(Source::Direct), "{p:?}");
+        assert!(!reason::needs_sign_in(why), "{why}");
+    };
     for mode in [ProbeMode::Auto, ProbeMode::Text, ProbeMode::ControlOnly] {
-        let s = setup();
-        login_expiring(&s, in_margin, ended);
-        let fake = ok_server();
-        let fb = Fallback::new();
-        let p = read(&env_for(&fake, mode), &s.plan(), &s.root, now(), |m| {
-            fb.run(m)
-        });
-        assert_eq!(fb.calls(), [mode], "{mode:?}");
-        assert_eq!(p.source, Some(Source::Fallback), "{mode:?}");
-        assert_ne!(p.report.state, UsageState::NotLoggedIn, "{p:?}");
+        for overflow in [false, true] {
+            let s = setup();
+            login_expiring(&s, in_margin, ended);
+            let before = fs::read(s.dir().join(".credentials.json")).unwrap();
+            let fake = ok_server();
+            let fb = Fallback::new();
+            let plan = Plan {
+                overflow,
+                ..s.plan()
+            };
+            let p = read(&env_for(&fake, mode), &plan, &s.root, now(), |m| fb.run(m));
+            assert!(
+                fb.calls().is_empty(),
+                "{mode:?} {overflow}: {:?}",
+                fb.calls()
+            );
+            assert_error_row(&p, reason::SIGN_IN_ENDING);
+            assert!(fake.seen().is_empty(), "{mode:?} {overflow}");
+            assert_eq!(fs::read(s.dir().join(".credentials.json")).unwrap(), before);
+        }
     }
     let s = setup();
     login_expiring(&s, in_margin, ended);
@@ -2133,6 +2151,96 @@ fn an_access_token_in_its_refresh_margin_is_not_reported_signed_out() {
         fake.seen().iter().all(|r| r.path != "/v1/oauth/token"),
         "no refresh sent"
     );
+
+    // A direct read that fails on a 5xx does not fall back either: the row
+    // carries the direct read's own failure.
+    let s = setup();
+    login_expiring(&s, in_margin, ended);
+    let fake = failing_server();
+    let fb = Fallback::new();
+    let p = read(
+        &env_for(&fake, ProbeMode::Ordered),
+        &s.plan(),
+        &s.root,
+        now(),
+        |m| fb.run(m),
+    );
+    assert!(fb.calls().is_empty(), "{:?}", fb.calls());
+    assert_error_row(&p, reason::HTTP_5XX);
+    assert!(fake.seen().iter().all(|r| r.path != "/v1/oauth/token"));
+}
+
+/// A refresh the token server rejects (400 or 401) while the access token,
+/// due within the margin, has not expired: usage is read with that token,
+/// the login is not reported as not signed in, and no `claude` starts.
+#[test]
+fn a_rejected_refresh_of_a_working_access_token_reads_usage_with_it() {
+    let _serial = crate::test_support::refresh_count_lock();
+    for code in [400, 401] {
+        for mode in [ProbeMode::Ordered, ProbeMode::Direct] {
+            let s = setup();
+            login_expiring(&s, reason_margin_ms() / 2, None);
+            let before = fs::read(s.dir().join(".credentials.json")).unwrap();
+            let fake = refresh_answering(code);
+            let fb = Fallback::new();
+            let p = read(&env_for(&fake, mode), &s.plan(), &s.root, now(), |m| {
+                fb.run(m)
+            });
+            assert!(fb.calls().is_empty(), "{code} {mode:?}: {:?}", fb.calls());
+            assert_eq!(p.source, Some(Source::Direct), "{code} {mode:?}: {p:?}");
+            assert_eq!(session(&p), Some(10.0), "{code} {mode:?}");
+            assert_ne!(p.report.state, UsageState::NotLoggedIn, "{p:?}");
+            let posts = fake
+                .seen()
+                .iter()
+                .filter(|r| r.path == "/v1/oauth/token")
+                .count();
+            assert_eq!(posts, 1, "{code} {mode:?}");
+            assert_eq!(fs::read(s.dir().join(".credentials.json")).unwrap(), before);
+        }
+    }
+}
+
+/// The usage endpoint refuses an access token with an hour to run, and the
+/// login's refresh token is past its limit: no refresh is sent, no `claude`
+/// starts (it would try that refresh), and the row is the `401` as a direct
+/// error, not `not_logged_in`.
+#[test]
+fn a_usage_401_with_an_ended_refresh_token_sends_no_refresh_and_starts_no_claude() {
+    let _serial = crate::test_support::refresh_count_lock();
+    let s = setup();
+    login_expiring(&s, 3_600_000, Some(now() * 1000 - DAY_MS_3854));
+    let before = fs::read(s.dir().join(".credentials.json")).unwrap();
+    let fake = FakeHttp::start(|s, _| {
+        if s.path == "/v1/oauth/token" {
+            Reply::json(
+                200,
+                &json!({"access_token": "FAKE-NEW-3854", "expires_in": 3600}),
+            )
+        } else {
+            Reply::json(401, &json!({"error": "expired"}))
+        }
+    });
+    let fb = Fallback::new();
+    let p = read(
+        &env_for(&fake, ProbeMode::Ordered),
+        &s.plan(),
+        &s.root,
+        now(),
+        |m| fb.run(m),
+    );
+    assert!(fb.calls().is_empty(), "{:?}", fb.calls());
+    assert!(
+        fake.seen().iter().all(|r| r.path != "/v1/oauth/token"),
+        "no refresh sent"
+    );
+    assert_eq!(p.report.state, UsageState::Error, "{p:?}");
+    assert_eq!(
+        p.error,
+        Some(ErrorReason::Direct(reason::HTTP_401)),
+        "{p:?}"
+    );
+    assert_eq!(fs::read(s.dir().join(".credentials.json")).unwrap(), before);
 }
 
 fn reason_margin_ms() -> i64 {

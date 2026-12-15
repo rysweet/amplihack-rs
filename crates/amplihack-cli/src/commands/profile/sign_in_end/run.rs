@@ -6,7 +6,7 @@ use super::super::name::ProfileName;
 use super::super::run;
 use super::super::store::ProfileStore;
 use super::super::usage_cmd::{ENV_CREDENTIAL_VARS, RunFault, run_for_stdout};
-use super::super::usage_direct::{self, Endpoints};
+use super::super::usage_direct::{self, EndedRefresh, Endpoints};
 use super::{ARGS, Claude, Marker, Place, SignInEnd, login_file, parse_end};
 use crate::binary_finder::BinaryInfo;
 use serde::{Deserialize, Serialize};
@@ -162,15 +162,18 @@ pub(super) fn read_with(
         return Read::NOTHING;
     };
     // Issue #3854: a `claude` started for a login whose refresh token is
-    // past its recorded time limit, and whose access token has expired,
-    // tries a refresh of its own, fails and empties the login file. Nothing
-    // runs for it and nothing is kept: its end stays unknown, and the usage
-    // read reports it as ended. A login whose access token still works is
-    // read as before.
-    if file
-        .parent()
-        .is_some_and(|dir| usage_direct::sign_in_ended(dir, usage_now_ms()))
-    {
+    // past its recorded time limit tries a refresh of its own when its
+    // access token has expired or is within `REFRESH_MARGIN_SECS` of expiry,
+    // fails and empties the login file. Nothing runs for it and nothing is
+    // kept: its end stays unknown. An access token with longer to run is
+    // read as before, since `claude` does not refresh it.
+    let refresh_due = file.parent().is_some_and(|dir| {
+        matches!(
+            usage_direct::ended_refresh(dir, usage_now_ms()),
+            Some(EndedRefresh::Ended | EndedRefresh::Due)
+        )
+    });
+    if refresh_due {
         return Read::NOTHING;
     }
     let binary = match claude {

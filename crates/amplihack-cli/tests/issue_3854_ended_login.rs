@@ -290,6 +290,51 @@ fn profile_usage_reads_a_working_access_token_whatever_its_refresh_limit() {
     }
 }
 
+/// Under `AMPLIHACK_PROFILE_USAGE_PROBE=auto`, which reads only through
+/// `claude`, a login whose refresh token is past its limit and whose access
+/// token is inside the refresh margin starts no `claude`: one started for it
+/// would refresh with the ended refresh token and empty the file. The row
+/// is an error, neither `not_logged_in` nor `sign-in ended`, since the
+/// access token still works.
+#[test]
+fn a_fallback_mode_starts_no_claude_inside_the_refresh_margin_of_an_ended_login() {
+    let f = Fixture::new();
+    f.assert_isolated();
+    set_login(&f, now_ms() + 50_000, Some(now_ms() - DAY_MS));
+    wrap(&f);
+    let before = login_bytes(&f);
+    let mut c = f.cmd(&["profile", "usage", "--json"]);
+    c.env("AMPLIHACK_PROFILE_USAGE_PROBE", "auto");
+    let out = output_within("`amplihack profile usage --json`", &mut c);
+    let row = usage_row(&f, &out);
+    assert_eq!(login_bytes(&f), before, "{}", describe(&f, &out));
+    assert_eq!(
+        starts_for_x(&f),
+        Vec::<String>::new(),
+        "{}",
+        describe(&f, &out)
+    );
+    assert_eq!(row["source"], "direct", "{row}");
+    assert_eq!(row["state"], "error", "{row}");
+}
+
+/// A refresh the token server rejects with 400 while the access token,
+/// inside the refresh margin, has not expired: usage is read with that
+/// token. The row is `ok`, the file is unchanged and no `claude` starts.
+#[test]
+fn a_rejected_refresh_of_an_access_token_that_still_works_reads_with_it() {
+    let f = Fixture::new();
+    f.assert_isolated();
+    set_login(&f, now_ms() + 50_000, None);
+    wrap(&f);
+    f.usage_direct(X, 40, 20);
+    let server = Rejecting::new();
+    let row = usage_keeps_the_login(&f, Some(&server.url()));
+    assert_eq!(row["state"], OK, "{row}");
+    assert!(row["error"].is_null(), "{row}");
+    assert!(server.posts() > 0, "the refresh reached the token URL");
+}
+
 /// A refresh the token server rejects with 400 or 401 while another writer
 /// put a new access token in the login file is no verdict on the login: the
 /// file is read again and the usage read with the newer token. The file

@@ -2660,7 +2660,13 @@ fn a_refused_file_is_refused_before_its_refresh_token_is_looked_at() {
 // Issue #3854: a login whose refresh token is past its recorded time limit
 // ---------------------------------------------------------------------------
 
-use super::usage_direct::sign_in_ended;
+use super::usage_direct::{EndedRefresh, ended_refresh};
+
+/// The login in `dir` has ended: its refresh token is past its limit and its
+/// access token has expired.
+fn sign_in_ended(dir: &std::path::Path, now: i64) -> bool {
+    ended_refresh(dir, now) == Some(EndedRefresh::Ended)
+}
 
 /// `login_expiring_in(ms)` with `refreshTokenExpiresAt` set to `ends`
 /// (written as given), or removed when `ends` is `None`.
@@ -2850,14 +2856,24 @@ fn an_ended_refresh_token_ends_the_login_only_once_the_access_token_expires() {
     let ended = Some(json!(now - DAY_MS));
     let margin_ms = REFRESH_MARGIN_SECS * 1000;
     for (access_ms, want) in [
-        (-1000, true),
-        (margin_ms / 2, false),
-        (margin_ms, false),
-        (margin_ms + 60_000, false),
-        (3_600_000, false),
+        (-1000, EndedRefresh::Ended),
+        (margin_ms / 2, EndedRefresh::Due),
+        (margin_ms - 1000, EndedRefresh::Due),
+        (margin_ms + 60_000, EndedRefresh::Later),
+        (3_600_000, EndedRefresh::Later),
     ] {
         let l = login_ending(access_ms, ended.clone());
-        assert_eq!(sign_in_ended(&l.dir, now), want, "{access_ms}");
+        assert_eq!(ended_refresh(&l.dir, now), Some(want), "{access_ms}");
+        assert_eq!(
+            sign_in_ended(&l.dir, now),
+            want == EndedRefresh::Ended,
+            "{access_ms}"
+        );
+    }
+    // A limit still ahead, or none, is no ended refresh token at all.
+    for ends in [Some(json!(now + DAY_MS)), None] {
+        let l = login_ending(-1000, ends.clone());
+        assert_eq!(ended_refresh(&l.dir, now), None, "{ends:?}");
     }
     // At the exact expiry the access token no longer works.
     let l = login_ending(1000, ended.clone());
@@ -2872,6 +2888,61 @@ fn an_ended_refresh_token_ends_the_login_only_once_the_access_token_expires() {
         .remove("expiresAt");
     fs::write(l.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
     assert!(!sign_in_ended(&l.dir, now), "no expiresAt");
+    assert_eq!(ended_refresh(&l.dir, now), Some(EndedRefresh::Later));
+}
+
+/// A refresh the token server rejects while the stored access token has not
+/// expired (it is only inside the refresh margin) reads usage with that
+/// token. The login is not reported as needing a sign-in, and the file is
+/// left as it was.
+#[test]
+fn a_rejected_refresh_reads_with_an_access_token_that_still_works() {
+    for code in [400, 401] {
+        for ends in [None, Some(json!(now_ms() + DAY_MS))] {
+            let _serial = crate::test_support::refresh_count_lock();
+            let fake = FakeHttp::start(move |s, _| {
+                if s.path == TOKEN_PATH {
+                    Reply::json(code, &json!({"error": "invalid_grant"}))
+                } else {
+                    Reply::json(200, &body_100_55())
+                }
+            });
+            let l = login_ending(REFRESH_MARGIN_SECS * 1000 / 2, ends.clone());
+            let before = fs::read(l.path()).unwrap();
+            let read = run_with(&fake, &l, true);
+            assert!(read.is_ok(), "{code} {ends:?}: {read:?}");
+            assert_eq!(posts(&fake), 1, "{code} {ends:?}");
+            let g = gets(&fake);
+            assert_eq!(g.len(), 1, "{code} {ends:?}");
+            assert_eq!(bearer(&g[0]), Some(&*format!("Bearer {ACCESS}")));
+            assert_eq!(fs::read(l.path()).unwrap(), before, "{code} {ends:?}");
+        }
+    }
+}
+
+/// After the usage endpoint refuses an access token with `401`, a refresh
+/// token past its recorded limit is not sent: the read ends with the `401`.
+#[test]
+fn an_ended_refresh_token_is_not_sent_after_a_usage_401() {
+    let _serial = crate::test_support::refresh_count_lock();
+    let fake = FakeHttp::start(|s, _| {
+        if s.path == TOKEN_PATH {
+            Reply::json(200, &token_answer())
+        } else {
+            Reply::json(401, &json!({"error": "expired"}))
+        }
+    });
+    let l = login_ending(3_600_000, Some(json!(now_ms() - DAY_MS)));
+    let before = fs::read(l.path()).unwrap();
+    assert_eq!(run_with(&fake, &l, true).err(), Some(reason::HTTP_401));
+    assert_eq!(posts(&fake), 0, "{:?}", fake.seen());
+    assert_eq!(gets(&fake).len(), 1);
+    assert_eq!(fs::read(l.path()).unwrap(), before);
+
+    // With the limit still ahead, the same 401 is refreshed as before.
+    let l = login_ending(3_600_000, Some(json!(now_ms() + DAY_MS)));
+    let _ = run_with(&fake, &l, true);
+    assert_eq!(posts(&fake), 1, "{:?}", fake.seen());
 }
 
 /// An access token inside the refresh margin whose refresh token is past its

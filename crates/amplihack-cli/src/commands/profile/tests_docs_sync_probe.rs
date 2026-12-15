@@ -273,6 +273,8 @@ fn reference_lists_every_direct_failure_reason() {
         reason::REFRESH_NOT_SAVED,
         reason::NO_REFRESH_TOKEN,
         reason::UNREADABLE_CREDS,
+        reason::SIGN_IN_ENDED,
+        reason::SIGN_IN_ENDING,
     ] {
         assert!(
             REFERENCE.contains(&format!("`{r}`")),

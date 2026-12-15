@@ -17,13 +17,20 @@
 //! and on Linux `no credentials file`. Issue #3854: so are `sign-in ended`
 //! (an expired token whose refresh token is past its recorded
 //! `refreshTokenExpiresAt`) and a refresh the token server rejected with 400
-//! or 401, unless the login file holds a different access token by then. In
-//! every mode, no fallback runs for a login whose refresh token is past that
-//! time while its access token is expired or within `REFRESH_MARGIN_SECS` of
-//! expiry (the window in which `claude` would refresh it): the row is
-//! `not signed in (sign-in ended)`. An access token with longer to run reads
-//! as before in every mode, through the direct read or `claude`, since
-//! neither refreshes it. The row is `not_logged_in` from the
+//! or 401 for an expired access token or one the endpoint refused, unless
+//! the login file holds a different access token by then. A rejected
+//! refresh of an access token that has not expired reads usage with it.
+//!
+//! Issue #3854: in every mode, no fallback runs for a login whose refresh
+//! token is past that time while `claude` would have to refresh it
+//! ([`ended_refresh_row`]). An expired access token gives
+//! `not signed in (sign-in ended)`. One within `REFRESH_MARGIN_SECS` of
+//! expiry (the window in which `claude` would refresh it), or one the usage
+//! endpoint refused with `401`, still may work, so the row is a plain
+//! direct error and not `not_logged_in`: the direct read's own failure, or
+//! `sign-in ending` when no direct read ran. An access token with longer to
+//! run reads as before in every mode, through the direct read or `claude`,
+//! since neither refreshes it. The row is `not_logged_in` from the
 //! direct read, shown as `not signed in (<reason>)`, and no `claude` is
 //! looked up or started; `claude` would find the same empty login. An HTTP 429
 //! skips `/usage`. Without a usable server deadline the ordered mode can
@@ -228,13 +235,11 @@ pub(super) fn read_from(
 ) -> Probe {
     let fall = |mode: ProbeMode, failure: Option<&'static str>| {
         // Issue #3854: a `claude` started for a login whose refresh token
-        // has passed its time limit, and whose access token has expired,
-        // tries a refresh of its own, fails and empties the login file. Such
-        // a login is not signed in, and no `claude` is looked up or started
-        // for it. While the access token still works, the login is read as
-        // before.
-        if sign_in_ended(env, plan) {
-            return Probe::not_signed_in(ended_reason());
+        // has passed its time limit tries a refresh of its own when its
+        // access token is due for one, fails and empties the login file. No
+        // `claude` is looked up or started for it then.
+        if let Some(p) = ended_refresh_row(env, plan, failure) {
+            return p;
         }
         let mut p = fallback(mode);
         p.source = Some(Source::Fallback);
@@ -328,27 +333,38 @@ pub(super) fn declined(_: &SourceEnv, _: &Plan, _: &Path, _: &Path) -> Option<Pr
     None
 }
 
-/// Issue #3854: whether the login read for `plan` records a refresh token
-/// past its time limit for an access token that is expired or within
-/// `REFRESH_MARGIN_SECS` of expiry, by the usage clock.
+/// Issue #3854: the row given in place of a fallback for the login read for
+/// `plan`, when its refresh token is past its recorded time limit (by the
+/// usage clock) and a `claude` would have to refresh it:
+///
+/// - its access token has expired: `not signed in (sign-in ended)`;
+/// - its access token is within `REFRESH_MARGIN_SECS` of expiry, or the
+///   direct read failed with `http 401`: a direct error row with the direct
+///   read's failure, or `sign-in ending` when there was none. The access
+///   token may still work, so the login is not reported as not signed in.
+///
+/// `None` lets the fallback run: the refresh token has no recorded limit or
+/// one still ahead, or the access token has longer to run and was not
+/// refused.
 #[cfg(unix)]
-fn sign_in_ended(env: &SourceEnv, plan: &Plan) -> bool {
-    usage_direct::sign_in_ended(&plan.creds_dir, env.endpoints.usage_now_ms())
+fn ended_refresh_row(env: &SourceEnv, plan: &Plan, failure: Option<&'static str>) -> Option<Probe> {
+    use usage_direct::{EndedRefresh, reason};
+    let ended = usage_direct::ended_refresh(&plan.creds_dir, env.endpoints.usage_now_ms())?;
+    match ended {
+        EndedRefresh::Ended => Some(Probe::not_signed_in(reason::SIGN_IN_ENDED)),
+        EndedRefresh::Due => Some(Probe::direct_error(
+            failure.unwrap_or(reason::SIGN_IN_ENDING),
+        )),
+        EndedRefresh::Later if failure == Some(reason::HTTP_401) => {
+            Some(Probe::direct_error(reason::HTTP_401))
+        }
+        EndedRefresh::Later => None,
+    }
 }
 
 #[cfg(not(unix))]
-fn sign_in_ended(_env: &SourceEnv, _plan: &Plan) -> bool {
-    false
-}
-
-#[cfg(unix)]
-fn ended_reason() -> &'static str {
-    usage_direct::reason::SIGN_IN_ENDED
-}
-
-#[cfg(not(unix))]
-fn ended_reason() -> &'static str {
-    "sign-in ended"
+fn ended_refresh_row(_: &SourceEnv, _: &Plan, _: Option<&'static str>) -> Option<Probe> {
+    None
 }
 
 #[cfg(unix)]

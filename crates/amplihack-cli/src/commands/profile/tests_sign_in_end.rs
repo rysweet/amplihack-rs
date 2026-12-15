@@ -748,4 +748,18 @@ fn no_auth_status_runs_for_a_login_whose_refresh_token_has_ended() {
     private(&live, &login_until(now_ms + 3_600_000, now_ms - 86_400_000));
     assert_eq!(end_of(&f, &s, "gamma", Place::Live), Some(epoch(END)));
     assert_eq!(s.count("live"), 1, "a usable access token runs it");
+
+    // Inside `REFRESH_MARGIN_SECS` of expiry `claude` would refresh the
+    // access token with the ended refresh token: nothing runs for it.
+    s.answer("beta", END);
+    let margin_ms = super::usage_direct::REFRESH_MARGIN_SECS * 1000;
+    let beta = f.store.root().join("beta/.credentials.json");
+    private(
+        &beta,
+        &login_until(now_ms + margin_ms / 2, now_ms - 86_400_000),
+    );
+    let before = fs::read(&beta).unwrap();
+    assert_eq!(end_of(&f, &s, "beta", Place::Parked), None);
+    assert_eq!(s.count("beta"), 0, "nothing ran inside the margin");
+    assert_eq!(fs::read(&beta).unwrap(), before);
 }

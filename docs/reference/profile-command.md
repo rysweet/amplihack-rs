@@ -444,6 +444,8 @@ when the endpoint settings are unusable, and never `transport`.
 | `unreadable credentials` | The file is there but is not a login this read recognises: it is not JSON (a format change, or a file caught mid-write), is not a JSON object, is a non-empty object with no `claudeAiOauth` (an API-key login, or a renamed key), has a `claudeAiOauth` that is not an object, or has an `accessToken` that is not a string or is over 4096 bytes or holds whitespace or a non-printable byte. Also given for an expired token whose `refreshToken` is there but rejected the same way. |
 | `no refresh token` | The token has expired (`expiresAt` is at or before now), and the file has no `claudeAiOauth.refreshToken` (missing, `null` or empty). A refresh token that is there but rejected (not a string, over 4096 bytes or holding whitespace) gives `unreadable credentials` instead. Checked before any request, whether or not amplihack may [refresh](#token-refresh) in this directory. No request is sent. A missing or non-numeric `expiresAt` does not count as expired. |
 | `token expired` | The token has expired, the file has a refresh token, and amplihack may not [refresh](#token-refresh) it in this directory, so `claude` is left to refresh it. |
+| `sign-in ended` | The token has expired, and `claudeAiOauth.refreshTokenExpiresAt` (epoch milliseconds, or seconds for a value below 10^11) is at or before now: the refresh token is past its time limit and only a fresh sign-in can renew the login. No request is sent. A missing, non-integer or non-positive `refreshTokenExpiresAt` records no limit. |
+| `sign-in ending` | Never from the direct read itself. The row of a login whose refresh token is past its recorded `refreshTokenExpiresAt`, whose access token has not expired but is within the 60-second refresh margin, when no direct read ran (under `auto`, `text` or an overflow profile). No `claude` is started for it; see [Ended refresh tokens](#ended-refresh-tokens). |
 | `http 401`, `http 403`, `http 429` | The endpoint answered with that status (a `401` after any allowed refresh). |
 | `http 3xx`, `http 4xx`, `http 5xx` | Any other status of that class. |
 | `timeout` | A timeout or the deadline was reached. |
@@ -453,7 +455,7 @@ when the endpoint settings are unusable, and never `transport`.
 | `refresh busy` | The token needs a refresh, but the refresh lock is held or a swap is in progress. |
 | `refresh refused` | The checks before a refresh failed (see [Token refresh](#token-refresh)). |
 | `refresh failed` | A token that is still valid needed a refresh (it is due within the refresh margin, or the endpoint answered `401`) and the file has no usable refresh token; or the refresh request did not reach the token server (a DNS lookup that failed or ran out of time, or a failed connection or TLS handshake), or the server turned it away with a `3xx` or a `4xx` status other than `400` and `401` (a `429`, for example). When a refresh request was sent, the old refresh token is still on file. |
-| `refresh rejected (http 400)` | The token server answered the refresh request with `400`, the status [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) gives a rejected grant (`invalid_grant`, which includes a login past its time limit) or a malformed request. The old refresh token is still on file. Unlike `refresh failed`, this is the server's answer about the login; see [Failed probes and old readings](#failed-probes-and-old-readings). |
+| `refresh rejected (http 400)` | The token server answered the refresh request with `400`, the status [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) gives a rejected grant (`invalid_grant`, which includes a login past its time limit) or a malformed request. The old refresh token is still on file. Unlike `refresh failed`, this is the server's answer about the login; see [Failed probes and old readings](#failed-probes-and-old-readings). Given only for a token that has expired or that the endpoint answered `401`: a token that has not expired, refreshed because it was due within the margin, is used to read usage instead. When the credentials file holds a different access token by the time the answer arrives (another writer renewed the login), the newer token is read instead. |
 | `refresh rejected (http 401)` | As `refresh rejected (http 400)`, for a `401`, the status RFC 6749 section 5.2 gives a client the server did not accept (`invalid_client`). A server may also give it for a login past its time limit. |
 | `refresh not saved` | The refresh request may have reached the token server, but its new login was not written: the answer was a `5xx` or a `2xx` other than `200`, the answer did not arrive before the deadline, the connection failed after the request was sent, a `200` answer was not usable, or the write failed. |
 
@@ -486,25 +488,46 @@ use either. For these, the direct read's result is final: amplihack does
 not look for `claude` or start it, and the row is ready as soon as the
 credentials file has been checked. This holds in the default order and
 under `AMPLIHACK_PROFILE_USAGE_PROBE=direct`; `auto` and `text` do no direct
-read and are unchanged.
+read and are unchanged, except for [ended refresh tokens](#ended-refresh-tokens).
 
 | Reason | Final when |
 |--------|------------|
 | `no oauth token` | Always, on Unix. The file is `{}`, or its `claudeAiOauth` has no `accessToken` or an empty one. |
 | `no refresh token` | Always, on Unix. The token has expired and there is nothing to refresh it with; `claude` would fail the same way. |
+| `sign-in ended` | Always, on Unix. The token has expired and its refresh token is past its recorded time limit. |
+| `refresh rejected (http 400)`, `refresh rejected (http 401)` | Always, on Unix. The token server rejected the refresh of an expired or refused token; a `claude` started for the login would try the same refresh, fail, and empty its credentials file. |
 | `no credentials file` | On Linux only, and only when the directory read is a real directory (checked with `lstat`, so not a symlink). A symlinked directory, and the live login when `$HOME` is not set, still go to the fallback. |
 
 Every other reason still goes to the fallback, including
 `credentials refused` (the file exists but is a symlink, has loose
 permissions or could not be read: a login may be there), `token expired`
 (the token has expired but has a refresh token, and `claude` can refresh
-it), `refresh refused`, `refresh failed`, `refresh rejected (http 400)`, `refresh rejected (http 401)`, `refresh busy`,
+it), `refresh refused`, `refresh failed`, `refresh busy`,
 `refresh not saved`, `unreadable credentials` (the file did not parse or held a token the read rejects: a statement about this read, not about the login), `timeout`, `transport`, `unparseable`,
 `usage credits on` and every `http` status: these can be passing
 conditions, or ones `claude` can still get past. Only the reason is used to
 decide; the token is never read again or shown. Checking for a missing
 file reads only the directory's own metadata; nothing inside it is opened
 or listed.
+
+##### Ended refresh tokens
+
+A login whose `refreshTokenExpiresAt` has passed can only be renewed by a
+fresh sign-in. A `claude` started for it refreshes its access token when that
+token has expired or is due within 60 seconds, fails, and empties the
+credentials file. So in every mode, including `auto` and `text`, no `claude`
+is started for such a login while a refresh is due, and amplihack never sends
+its refresh token:
+
+| Access token | Row |
+|--------------|-----|
+| Expired | `not signed in (sign-in ended)` |
+| Not expired, within 60 seconds of expiry | Read directly with the stored token in the default order and under `direct`. When that read fails, or under `auto`, `text` or an overflow profile, the row is `error` with the direct read's reason, or `direct read: sign-in ending` when no direct read ran. Not `not signed in`: the token still works. |
+| Refused by the usage endpoint with `401` | `error`, `direct read: http 401`. |
+| Longer to run, or no `expiresAt` | Read as any other login, in every mode. |
+
+The rotator's sign-in-end read starts no `auth status` for such a login
+while a refresh is due, and keeps no end for it.
 
 On macOS, Claude Code keeps its login in the Keychain, so a profile with no
 `.credentials.json` may still be signed in. There, `no credentials file`

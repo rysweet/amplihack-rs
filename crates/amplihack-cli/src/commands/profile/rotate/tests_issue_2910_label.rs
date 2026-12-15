@@ -72,6 +72,7 @@ const TABLE: &[(Reason, Option<ProbeLabel>)] = &[
     (Reason::Refused, None),
     (Reason::NoToken, None),
     (Reason::SignInEnded, None),
+    (Reason::SignInEnding, None),
     (Reason::Expired, None),
     (Reason::Timeout, Some(Timeout)),
     (Reason::Transport, Some(Transport)),
