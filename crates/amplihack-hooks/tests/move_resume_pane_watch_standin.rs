@@ -32,7 +32,7 @@ use amplihack_hooks::limit_resume::pane_watch::{BUSY, PIPE_PREFIX, TAG_OPTION};
 use amplihack_hooks::limit_resume::{Deps, Event, system_deps_at};
 use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -56,8 +56,14 @@ const DIM_CONFIRM: &str = "Copy this session to work@example.com?\n\
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
+/// Creates `p` and every missing folder above it with mode 0700, whatever
+/// the umask, so each folder the code checks is owner-only.
 fn private_dir(p: &Path) {
-    fs::create_dir_all(p).unwrap();
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(p)
+        .unwrap();
     fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
