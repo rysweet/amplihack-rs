@@ -427,4 +427,44 @@ fn a_launch_that_is_already_supervised_never_waits() {
         "a nested launch cannot start a second wait"
     );
     assert!(wait_lines(&out).is_empty(), "{:?}", wait_lines(&out));
+    // Issue #3896: the attempt tells its Claude session that it is
+    // supervised.
+    assert_eq!(f.call("0", 1)["STEP_SUPERVISED"], "1");
+}
+
+/// Issue #3896: each attempt of a `$HOME/.claude` step that the wait
+/// supervises tells its Claude session so, by `AMPLIHACK_STEP_SUPERVISED`.
+/// The `limit-resume` hook then hands no print-mode limit stop on for it:
+/// the supervisor records the step's limit by the step's own rules (#3702,
+/// #3817), and a second writer without them would block the whole login.
+#[test]
+fn issue_3896_every_attempt_of_a_supervised_home_step_is_marked() {
+    let f = Fixture::new();
+    let mut c = f.step();
+    c.env_remove("CLAUDE_CONFIG_DIR");
+    let out = f.run(&mut c);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(f.count("0"), 2, "one retry");
+    for n in [1, 2] {
+        let call = f.call("0", n);
+        assert_eq!(call["CLAUDE_CONFIG_DIR"], "<unset>", "call {n}");
+        assert_eq!(call["STEP_SUPERVISED"], "1", "call {n}");
+    }
+}
+
+/// Issue #3896: a print step that nothing supervises carries no marker,
+/// even one it inherited from a supervised step around it, so the hook is
+/// its one witness and hands its limit stop on.
+#[test]
+fn issue_3896_an_unsupervised_step_drops_an_inherited_marker() {
+    let f = Fixture::new();
+    let mut c = f.step();
+    c.env_remove("CLAUDE_CONFIG_DIR")
+        .env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
+        .env("AMPLIHACK_STEP_SUPERVISED", "1");
+    let out = f.run(&mut c);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert_eq!(f.count("0"), 1, "not supervised: run once");
+    assert!(wait_lines(&out).is_empty(), "{:?}", wait_lines(&out));
+    assert_eq!(f.call("0", 1)["STEP_SUPERVISED"], "<unset>");
 }

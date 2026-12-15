@@ -271,6 +271,8 @@ struct Fake {
     stop_calls: Vec<(Option<PathBuf>, i64)>,
     /// What `session_interactive` reports (issue #3791).
     interactive: bool,
+    /// Issue #3896: what `session_supervised` reports.
+    supervised: bool,
     /// Issue #3392: what `session_on_home` reports.
     home_session: bool,
     /// Issue #3392: each `note_limit` call, as `(login, stop text)`.
@@ -318,6 +320,7 @@ impl Fake {
             stop: None,
             stop_calls: Vec::new(),
             interactive: true,
+            supervised: false,
             home_session: false,
             notes: Vec::new(),
             swap_on_note: None,
@@ -406,6 +409,9 @@ impl Deps for Fake {
     }
     fn session_interactive(&mut self) -> bool {
         self.interactive
+    }
+    fn session_supervised(&mut self) -> bool {
+        self.supervised
     }
     fn session_on_home(&mut self) -> bool {
         self.home_session

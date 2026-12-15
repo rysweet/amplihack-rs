@@ -17,5 +17,15 @@
   it does for any stop handed on while one stands. A hand-off that cannot
   be started is logged as `limit-note-failed` before the run's own line.
   The resume decisions are unchanged.
+- A print-mode session that runs as an attempt of a supervised recipe step
+  hands nothing on. The supervisor records that step's limit itself, by
+  the step's own model: a spend limit naming no model, met on a plan login
+  by a step on one model, stays a limit on that model with no block
+  (#3817), and a spend limit stating a window gets a block of that window's
+  kind (#3702). `note-limit` cannot read the step's model and would have
+  written a spend block on the whole login. The launcher starts each
+  supervised attempt's Claude with `AMPLIHACK_STEP_SUPERVISED=1`, and the
+  hook reads it; every other `amplihack` launch removes it, so a launch
+  nested inside a supervised step does not inherit it.
 
 Fixes [#3896](https://github.com/rysweet/amplihack-rs/issues/3896).

@@ -29,14 +29,20 @@
 //! named live at the start and not on one a swap had already left, in a
 //! session on `~/.claude`. A session that waits hands the stop on after its
 //! watches are armed and before the first read. Issue #3896: a print-mode
-//! session hands it on before it ends with `not-interactive`, and a
-//! delivery the guard reads as a duplicate hands it on before it ends as
+//! session hands it on before it ends with `not-interactive`, unless it is
+//! a step under amplihack's supervisor ([`Deps::session_supervised`]), and
+//! a delivery the guard reads as a duplicate hands it on before it ends as
 //! `duplicate`, since the first delivery may have been handled by a release
-//! that handed nothing on. `note-limit` keeps a record or block that already
-//! stands as it is, so a repeat adds no record and no block. For a limit
-//! that is not on one model, `note-limit` logs one rotate-log line saying
-//! the block stands, as it does for any stop handed on while one stands.
-//! The hand-off changes no resume decision.
+//! that handed nothing on. A supervised step's launcher records the step's
+//! limit itself, by rules the hook cannot apply because it does not know
+//! the step's model: a spend limit that names no model, met by a step on
+//! one model on a plan login, is recorded as a limit on that model with no
+//! block (#3817), and a spend limit that states a window writes a block of
+//! that window's kind (#3702). `note-limit` keeps a record or block that
+//! already stands as it is, so a repeat adds no record and no block. For a
+//! limit that is not on one model, `note-limit` logs one rotate-log line
+//! saying the block stands, as it does for any stop handed on while one
+//! stands. The hand-off changes no resume decision.
 //!
 //! On a resume the hook re-checks the toggle and moved-on, takes a verdict
 //! on its tmux pane ([`keys::PaneCheck`]) and, for a proved pane, on what
@@ -70,7 +76,8 @@
 //! ledger, swap record and pid file, the rotator's `/proc/<pid>/cmdline`,
 //! `/proc/<pid>/{stat,fd/0}` of its own ancestry, `/proc/<pid>/{comm,cmdline}`
 //! of its ancestry up to the session's Claude process (matched and
-//! dropped), its own `$CLAUDE_CODE_ENTRYPOINT`, `$TMUX`, `$TMUX_PANE`,
+//! dropped), its own `$CLAUDE_CODE_ENTRYPOINT`,
+//! `$AMPLIHACK_STEP_SUPERVISED`, `$TMUX`, `$TMUX_PANE`,
 //! the tmux pane ids and ttys of its server when the environment names no
 //! pane, and the visible text of its own pane (all matched and dropped;
 //! never logged), and its own resume state; it never opens a login file. Of
@@ -368,11 +375,21 @@ pub trait Deps {
     /// session does not exit while its async hooks run. A session whose
     /// kind cannot be read is not interactive. Issue #3896: the limit hook
     /// first hands a qualifying stop to the rotator ([`Deps::note_limit`]),
-    /// since a print-mode session no step launcher started has no other
-    /// witness. The default, for stand-ins that model an interactive
-    /// session, reports one.
+    /// since a print-mode session that no step supervisor runs
+    /// ([`Deps::session_supervised`]) has no other witness. The default,
+    /// for stand-ins that model an interactive session, reports one.
     fn session_interactive(&mut self) -> bool {
         true
+    }
+    /// Issue #3896: whether the session runs as an attempt under amplihack's
+    /// step supervisor, which marks it with
+    /// [`STEP_SUPERVISED_ENV`](amplihack_utils::rotator_status::note_limit::STEP_SUPERVISED_ENV)
+    /// set and not empty. The supervisor records that step's limit stops by
+    /// the step's own rules (#3702, #3817), so a print-mode stop in such a
+    /// session is not handed on as well. Read only for a session that is
+    /// not interactive. The default, for stand-ins, is no.
+    fn session_supervised(&mut self) -> bool {
+        false
     }
     /// Issue #3392: whether the session's login is `~/.claude`, the one the
     /// rotator moves: `CLAUDE_CONFIG_DIR` unset, empty or `$HOME/.claude`
@@ -387,7 +404,8 @@ pub trait Deps {
     /// Called at most once per run: after the watches are armed for a
     /// session that waits, and (issue #3896) before the `duplicate` return
     /// at the duplicate check and before the `not-interactive` return of a
-    /// print-mode session. `Err` carries one of [`LIMIT_NOTE_FAILURES`].
+    /// print-mode session that no step supervisor runs. `Err` carries one
+    /// of [`LIMIT_NOTE_FAILURES`].
     /// The default records nothing.
     fn note_limit(&mut self, _login: &str, _stop: &str) -> Result<(), &'static str> {
         Ok(())
@@ -762,9 +780,10 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // stop time: a swap just before the hook started could then be read as
     // after the stop, and the block written for the login the rotator moved
     // to. A failure is logged and the run goes on to its own outcome.
-    // Issue #3896: called at three points, the print-mode return, the
-    // duplicate return and the start of the wait. No run reaches two of
-    // them, so each run hands the stop on at most once.
+    // Issue #3896: called at three points, the print-mode return (for a
+    // session no step supervisor runs), the duplicate return and the start
+    // of the wait. No run reaches two of them, so each run hands the stop
+    // on at most once.
     let hand_on = |deps: &mut D| {
         if facts.limit
             && stop.is_some()
@@ -782,10 +801,14 @@ fn run_with_affinity<D: Deps + ?Sized>(
     }
     // Issue #3791: a print-mode session does not exit while this hook
     // waits, and has no screen to answer; the launcher's own limit wait
-    // handles steps. Issue #3896: a print-mode run that no step launcher
-    // started has no other witness, so the stop is handed on first.
+    // handles steps. Issue #3896: a print-mode run that no step supervisor
+    // runs has no other witness, so the stop is handed on first. A
+    // supervised step's launcher records the limit itself, by the step's
+    // own rules (#3702, #3817), and is left as the one writer.
     if !deps.session_interactive() {
-        hand_on(deps);
+        if !deps.session_supervised() {
+            hand_on(deps);
+        }
         let detail = Some(move_resume::NOT_INTERACTIVE.to_string());
         return note(
             deps,
@@ -1230,6 +1253,9 @@ struct SystemDeps {
     /// in the hook's environment but not in the Claude process's
     /// `/proc/<pid>/environ`.
     entrypoint: Option<std::ffi::OsString>,
+    /// Issue #3896: the hook's own `$AMPLIHACK_STEP_SUPERVISED` was set and
+    /// not empty when it started ([`Deps::session_supervised`]).
+    supervised: bool,
 }
 
 impl Deps for SystemDeps {
@@ -1293,6 +1319,10 @@ impl Deps for SystemDeps {
             amplihack_utils::secure_files::euid(),
             self.entrypoint.as_deref(),
         )
+    }
+
+    fn session_supervised(&mut self) -> bool {
+        self.supervised
     }
 
     fn session_on_home(&mut self) -> bool {
@@ -1435,5 +1465,9 @@ fn system_deps(name: &str) -> Option<SystemDeps> {
             std::env::var_os("HOME").as_deref().map(Path::new),
         ),
         entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
+        supervised: std::env::var_os(
+            amplihack_utils::rotator_status::note_limit::STEP_SUPERVISED_ENV,
+        )
+        .is_some_and(|v| !v.is_empty()),
     })
 }

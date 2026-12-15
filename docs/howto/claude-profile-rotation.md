@@ -1725,7 +1725,11 @@ moves at once instead of at its next reading (issue #3392). This matters
 when another host uses the same login: this host's rotator cannot see that
 use until it reads the login again. The hook tells the rotator about a
 repeat of a stop it has already seen, and about a stop in a print-mode
-session, which it then leaves without a wait (issue #3896).
+session, which it then leaves without a wait (issue #3896). A print-mode
+recipe step that amplihack supervises is the exception: the supervisor
+records that step's limit itself, by the step's own model, and the hook
+leaves it alone (see
+[usage-limit waits](../reference/usage-limit-waits.md)).
 
 For a session that runs in tmux, the hook answers the usage-limit menu
 itself. It runs inside the session's own process tree, and once the rotator

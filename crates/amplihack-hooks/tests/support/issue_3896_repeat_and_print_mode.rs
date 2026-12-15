@@ -5,7 +5,10 @@
 //! with `not-interactive`, with nothing armed, waited on or recorded. A
 //! stop on an outgoing login, a session not on `~/.claude`, a stop with no
 //! stop time, a stop that is not a limit and `stop_hook_active` hand
-//! nothing on in either case. Uses the event-scripted fake.
+//! nothing on in either case. A print-mode session that runs as a step
+//! under amplihack's supervisor hands nothing on either: its launcher
+//! records the limit by the step's own rules (#3702, #3817). Uses the
+//! event-scripted fake.
 use super::*;
 use amplihack_hooks::limit_resume::NOTE_NOT_STARTED;
 use amplihack_hooks::limit_resume::decide::stop_text;
@@ -91,6 +94,60 @@ fn a_print_mode_stop_on_the_live_login_is_handed_on_and_ends_at_once() {
     let mut d = print_mode();
     let out = run_with(&limit_input("s", STOP), &mut d);
     assert_limit_ended_at_once(out, &d);
+    assert_eq!(d.notes, [("work".to_string(), stop_text(Some(STOP), None))]);
+}
+
+#[test]
+fn a_supervised_print_mode_stop_hands_nothing_on_and_ends_at_once() {
+    // The launcher marks a supervised step's session; its own limit path
+    // records the stop. A hand-off that would fail shows that none is even
+    // tried: no `limit-note-failed` line precedes the run's own.
+    let mut d = Fake {
+        supervised: true,
+        note_fails: Some(NOTE_NOT_STARTED),
+        ..print_mode()
+    };
+    let out = run_with(&limit_input("s", STOP), &mut d);
+    assert_limit_ended_at_once(out, &d);
+    assert!(d.notes.is_empty(), "notes: {:?}", d.notes);
+    assert!(
+        !d.guard.order.iter().any(|o| o == "note"),
+        "no hand-off tried"
+    );
+}
+
+#[test]
+fn an_unsupervised_print_mode_stop_is_handed_on_and_ends_at_once() {
+    let mut d = Fake {
+        supervised: false,
+        ..print_mode()
+    };
+    let out = run_with(&limit_input("s", STOP), &mut d);
+    assert_limit_ended_at_once(out, &d);
+    assert_eq!(d.notes, [("work".to_string(), stop_text(Some(STOP), None))]);
+}
+
+#[test]
+fn the_supervision_marker_changes_only_the_print_mode_hand_off() {
+    // An interactive session is read as interactive whatever its
+    // environment carries, and the marker is read only for one that is
+    // not: a repeat delivery and a session that waits hand on as before.
+    let mut d = Fake {
+        supervised: true,
+        ..repeat()
+    };
+    assert_eq!(
+        run_with(&limit_input("s", STOP), &mut d),
+        Outcome::Duplicate
+    );
+    assert_eq!(d.notes, [("work".to_string(), stop_text(Some(STOP), None))]);
+
+    let mut d = Fake {
+        supervised: true,
+        ..on_home().then(Act::Swap(fresh(1)))
+    };
+    run_with(&limit_input("s", STOP), &mut d);
+    assert_eq!(d.arms, 1, "the session waits");
     assert_eq!(d.notes, [("work".to_string(), stop_text(Some(STOP), None))]);
 }
 

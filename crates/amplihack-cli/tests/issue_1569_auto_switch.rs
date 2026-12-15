@@ -16,6 +16,7 @@ use crate::support::amplihack_bin::amplihack_bin;
 #[cfg(target_os = "linux")]
 use crate::support::fake_proc::{FAKE_PID_BASE, FakeProc};
 use crate::support::profile_default::set_default;
+use amplihack_utils::rotator_status::note_limit::STEP_SUPERVISED_ENV;
 #[cfg(target_os = "linux")]
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -79,6 +80,7 @@ echo "$p" >> "$RECORD_DIR/attempts"
   printf 'CLAUDE_CONFIG_DIR=%s\n' "${CLAUDE_CONFIG_DIR-<unset>}"
   printf 'AMPLIHACK_CLAUDE_PROFILE=%s\n' "$p"
   printf 'AMPLIHACK_AUTO_SWITCH_SUPERVISED=%s\n' "${AMPLIHACK_AUTO_SWITCH_SUPERVISED-<unset>}"
+  printf 'AMPLIHACK_STEP_SUPERVISED=%s\n' "${AMPLIHACK_STEP_SUPERVISED-<unset>}"
   if [ -e "$CLAUDE_CONFIG_DIR/.credentials.json" ]; then
     printf 'CRED_INODE=%s\n' "$(stat -c %i "$CLAUDE_CONFIG_DIR/.credentials.json")"
   fi
@@ -2300,6 +2302,10 @@ fn usage_limited_step_reruns_under_the_next_candidate() {
         rec.contains(&format!("{SUPERVISED_ENV}=<unset>\n")),
         "{rec}"
     );
+    // Issue #3896: Claude is told by a marker of its own that it runs as a
+    // supervised attempt, so its limit hook leaves the stop to this
+    // supervisor's record.
+    assert!(rec.contains(&format!("{STEP_SUPERVISED_ENV}=1\n")), "{rec}");
     f.assert_no_leak();
 }
 
@@ -2506,6 +2512,10 @@ fn off_changes_nothing() {
         let rec = f.record(p);
         assert!(
             rec.contains(&format!("{SUPERVISED_ENV}=<unset>\n")),
+            "{rec}"
+        );
+        assert!(
+            rec.contains(&format!("{STEP_SUPERVISED_ENV}=<unset>\n")),
             "{rec}"
         );
         assert!(

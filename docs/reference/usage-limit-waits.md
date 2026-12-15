@@ -194,6 +194,21 @@ seen and for a print-mode session too, which it then leaves without a wait
 (issue #3896). A record or block that already stands is kept as it is. See
 [Resume decision](./profile-command.md#resume-decision).
 
+A supervised step is left to the supervisor alone. Each supervised attempt
+starts Claude with `AMPLIHACK_STEP_SUPERVISED=1`, and the hook hands no
+print-mode stop on from a session that carries it. The supervisor knows
+the step's `--model` and the hook does not, so only the supervisor can
+apply the step's own rules: a spend limit that names no model, met on a
+plan login by a step on one model, is recorded as a limit on that model
+with no block (issue #3817), and a spend limit that states a window writes
+a block of that window's kind (issue #3702). `note-limit` would write a
+spend block for either, and the rotator would move off a login that still
+serves every other model. An `amplihack` launch that is not itself a
+supervised attempt removes the variable, so a step nested inside a
+supervised one does not inherit it. A `claude` started directly from inside
+a supervised step does inherit it, and the hook hands nothing on for its
+print-mode stop.
+
 ```json
 "overflow_blocked": {
   "work": { "at": 1792826100, "until": 1792843200, "reason": "spend_limit", "kind": "session_limit" }
