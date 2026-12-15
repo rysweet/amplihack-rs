@@ -14964,10 +14964,16 @@ foreground check as the limit-resume hook.
 A move made while the session is idle is seen by the hook waiting from the
 turn before, whose capture shows the idle prompt. That hook sends nothing,
 records the move under `resume/deferred/` for the session, logs
-`not-resumed` with `move-deferred`, and goes on waiting. When the
-session's next prompt is written, it watches the pane and walks the first
-move screen that shows, so an account menu that comes up at that prompt
-is answered even though no turn has ended; it then takes the record.
+`not-resumed` with `move-deferred`, and goes on waiting. From then on it
+watches the pane and walks the first move screen that shows, so an
+account menu that comes up for the session's next prompt is answered even
+though no turn has ended; it then takes the record. The watch starts at
+the deferral and again when the next prompt is written, because the menu
+can show before or after that prompt's marker is written: the order was
+read from Claude Code's bundled script and not observed. A newer rotator
+move while the hook waits wakes it to read the swap record again, and a
+newer record that qualifies from the deferral's time replaces the one
+deferred, so the menu answers the newest move.
 The watch can last as long as the hook may wait, so before any key the
 hook reads the setting and the swap record again: with auto-switch off it
 logs `disabled`, and when the record is no longer the same move or the
@@ -14976,10 +14982,12 @@ API-key login, since the deferral) it logs `not-resumed` with
 `deferral-dropped`. Either way it sends no keys. When a newer hook took
 the record first, this one ends as `moved-on` with `superseded` and the
 newer one answers the move. That
-watch reads at most 32 draws: a turn that runs draws all the time, so
-when none of them shows a move screen the watch ends (`moved-on`,
-`draws-spent`), and a second prompt also ends it (`moved-on`), leaving the
-record in place. If it cannot watch the pane, or ends first, the hook that starts when the next
+watch reads at most 32 draws from the deferral and at most 32 more from
+the next prompt. Draws past the first 32 wake the hook but are not read
+until that prompt. A turn that runs draws all the time, so when none of
+the draws after the prompt shows a move screen the watch ends
+(`moved-on`, `draws-spent`), and a second prompt also ends it
+(`moved-on`), leaving the record in place. If it cannot watch the pane, or ends first, the hook that starts when the next
 turn ends takes the record, so the move counts as inside its turn and a
 refusal on screen is answered. This holds however many rotator cycles have
 run since the move, because the swap record, not the last cycle, says the
@@ -14995,7 +15003,8 @@ prompt markers.
 At most one hook per session waits. Before it arms its watches, each hook
 writes its process id and start time to `resume/waiting/` under the
 session's hash, replacing the name of any earlier hook, and it also watches
-that directory. A waiting hook that sees the name replaced ends as
+that directory. A waiting hook that sees the name replaced, or finds
+it gone because a copy moved it to a new conversation id, ends as
 `moved-on` with `superseded`; one replaced between its own write and its
 watch finds this in the one read it makes after arming. This bounds the
 waiters for turns that start without a typed prompt, such as a turn woken
@@ -15058,8 +15067,8 @@ its exit or 7 days. A hook that defers a move waits past the next prompt
 too, until its watch ends. Each rotator swap wakes all of them to
 read the swap record, and a swap that qualifies costs each a pane check and
 one capture, then one capture for each draw its walk reads, at most 32. A
-deferred move's watch reads at most 32 more draws after the next
-prompt. Before this hook, a waiting process existed only after a
+deferred move's watch reads at most 32 draws from the deferral and 32
+more after the next prompt. Before this hook, a waiting process existed only after a
 `StopFailure` with `rate_limit`.
 
 Each waiting hook holds one inotify instance, and the kernel limits

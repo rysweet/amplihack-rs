@@ -225,7 +225,17 @@ struct Fake {
     /// When set, a newer hook takes the deferred move with the next
     /// `Prompted` event.
     guard_take_at_prompt: bool,
+    /// Draws a watched pane has made with no scripted event left. Past
+    /// [`IDLE_DRAWS`] the stand-in's wait reaches its deadline, so a hook
+    /// that reads no more draws still ends.
+    idle_draws: usize,
+    /// When set, the next `Superseded` event comes from a copy to a new
+    /// conversation id, which moves this session's waiter name to that id.
+    copy_at_superseded: bool,
 }
+
+/// More draws than any budget of one hook reads.
+const IDLE_DRAWS: usize = 4 * MAX_DRAWS;
 
 impl Fake {
     fn new(record: Option<SwapRecord>) -> Self {
@@ -267,6 +277,8 @@ impl Fake {
             auto_switch: true,
             off_at_prompt: false,
             guard_take_at_prompt: false,
+            idle_draws: 0,
+            copy_at_superseded: false,
         }
     }
     fn screens(mut self, s: &[&str]) -> Self {
@@ -329,12 +341,14 @@ impl Deps for Fake {
         self.now += 60;
         // A watched pane draws again after keys; once the scripted screens
         // run out it draws nothing the hook reads (an empty capture).
-        let idle = if self.watching {
-            Event::Redrawn
-        } else {
-            Event::Deadline
+        let e = match self.events.pop_front() {
+            Some(e) => e,
+            None if self.watching && self.idle_draws < IDLE_DRAWS => {
+                self.idle_draws += 1;
+                Event::Redrawn
+            }
+            None => Event::Deadline,
         };
-        let e = self.events.pop_front().unwrap_or(idle);
         if e == Event::Superseded && self.second_stop.as_ref().is_some_and(Vec::is_empty) {
             // The turn after this hook's own was started without a typed
             // prompt, so no prompt marker was written; its `Stop` starts a
@@ -346,6 +360,12 @@ impl Deps for Fake {
             run(&mut second);
             self.guard = std::mem::take(&mut second.guard);
             self.second_stop = Some(second.lines);
+        }
+        if e == Event::Superseded && std::mem::take(&mut self.copy_at_superseded) {
+            let old = session_key(SESSION_ID);
+            if let Some(w) = self.guard.waiters.remove(&old) {
+                self.guard.waiters.insert(session_key("copied-session"), w);
+            }
         }
         if e == Event::Prompted && std::mem::take(&mut self.off_at_prompt) {
             self.auto_switch = false;
@@ -1856,5 +1876,133 @@ fn a_deferral_taken_by_a_newer_hook_is_not_walked_twice() {
     assert_eq!(
         d.lines.last(),
         Some(&(Outcome::MovedOn, Some(SUPERSEDED.to_string())))
+    );
+}
+
+// ── Round 1 rulings on the deferred wait ───────────────────────────────────
+
+/// Ruling 4: the menu can show before the prompt's marker is written (the
+/// order read from Claude Code's script, not observed). The watch starts
+/// at the deferral, so a menu that shows with no prompt marker is walked.
+#[test]
+fn a_menu_that_shows_before_the_prompt_marker_is_answered() {
+    let screens = [
+        IDLE.to_string(),
+        // The prompt being typed, then the menu with no marker written.
+        "> refactor the pa\n".to_string(),
+        account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
+        account_menu(3, true),
+        confirmation(false, true, false),
+    ];
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut d = Fake::new(None).screens(&screens).events(&[Event::Swap]);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        d.keys,
+        vec![Key::Down, Key::Down, Key::Down, Key::Enter, Key::Enter]
+    );
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string()))
+        ]
+    );
+    assert_eq!(d.guard.deferred, None, "the answered deferral is taken");
+}
+
+/// Ruling 4: the watch from the deferral reads at most MAX_DRAWS draws.
+/// Later draws are not read until the prompt marker, which starts a
+/// second budget of the same size.
+#[test]
+fn draws_before_the_prompt_marker_have_their_own_budget() {
+    let mut screens = vec![IDLE.to_string()];
+    screens.extend(std::iter::repeat_n(RUNNING.to_string(), 4 * MAX_DRAWS));
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut events = vec![Event::Swap];
+    events.extend(std::iter::repeat_n(Event::Redrawn, MAX_DRAWS + 5));
+    events.push(Event::Prompted);
+    let mut d = Fake::new(None).screens(&screens).events(&events);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    d.next_prompt = Some(START + 9_000);
+    run(&mut d);
+    assert!(d.keys.is_empty());
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::MovedOn, Some(DRAWS_SPENT.to_string())),
+        ]
+    );
+    // The idle capture, MAX_DRAWS before the prompt, the prompt's own
+    // capture and MAX_DRAWS after it.
+    assert_eq!(d.captures as usize, 2 + 2 * MAX_DRAWS);
+    assert_eq!(d.guard.deferred, Some(START + 30), "left for the next hook");
+}
+
+/// Ruling 5: a second rotator move while the deferred move waits. The
+/// record is read again, and the newer move, which qualifies from the
+/// deferral's time, is the one the menu answers.
+#[test]
+fn a_second_rotator_move_during_the_deferred_wait_is_answered() {
+    let mut d = deferred_to_menu(&[
+        account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
+        account_menu(3, true),
+        confirmation(false, true, false),
+    ]);
+    d.events = [Event::Swap, Event::Swap, Event::Prompted].into();
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 100,
+        from_login: "third".into(),
+        ..moved(6, 0)
+    });
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        d.keys,
+        vec![Key::Down, Key::Down, Key::Down, Key::Enter, Key::Enter]
+    );
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string()))
+        ]
+    );
+    let newer = move_event_key(SESSION_ID, 6, "work", START + 100);
+    assert!(
+        d.guard.events.contains(&newer),
+        "claimed under the newer move"
+    );
+    assert_eq!(d.guard.deferred, None, "the answered deferral is taken");
+}
+
+/// Ruling 6: a copy to a new conversation id moves the session's waiter
+/// name to that id. A hook that still waits under the old id reads no name
+/// and ends as superseded.
+#[test]
+fn a_waiter_whose_name_was_moved_by_a_copy_ends_as_superseded() {
+    let mut d = Fake::new(None).events(&[Event::Superseded, Event::Swap]);
+    d.swaps.push_back(moved(4, -90));
+    d.copy_at_superseded = true;
+    run(&mut d);
+    assert!(d.keys.is_empty(), "keys: {:?}", d.keys);
+    assert_eq!(
+        d.lines,
+        vec![(Outcome::MovedOn, Some(SUPERSEDED.to_string()))]
     );
 }
