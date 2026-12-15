@@ -23,9 +23,16 @@
 //! on the step pipe and the watch loop's stop pipe. One byte on the step
 //! pipe starts the next cycle; a byte on the stop pipe (a signal, or the
 //! lifetime pipe's end) ends the wait so the loop can leave. End of file on
-//! the step pipe, or any failure, gives the rotator back to `--interval`.
+//! the step pipe, or a failed wait, gives the rotator back to `--interval`.
+//!
+//! A rotator that names either fd but cannot arm them does not fall back to
+//! `--interval`: [`Step::arm`] returns the reason, the watch loop logs it as
+//! a `stop:` line and the rotator exits before its first cycle. The test is
+//! blocked reading the done pipe, and only that exit gives it end of file,
+//! so it panics with the log line as evidence instead of waiting forever.
 
 use super::super::super::lifetime::{TEST_GUARD_ENV, armed_fd, inherited_fifo};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
@@ -57,27 +64,25 @@ pub(super) enum Next {
 }
 
 impl Step {
-    /// The step pipes when every arming condition holds for both fds;
-    /// `None` otherwise, and then the rotator runs exactly as it does
-    /// without them.
-    pub(super) fn arm() -> Option<Self> {
+    /// The step pipes when every arming condition holds for both fds.
+    ///
+    /// `Ok(None)` when neither variable is set: the rotator was not asked to
+    /// be stepped and runs exactly as it does without them. `Err` with the
+    /// reason when either variable is set but arming fails; the caller must
+    /// then end the rotator rather than run it on `--interval`, because the
+    /// test is blocked reading the done pipe and only the rotator's exit
+    /// gives it end of file (and so a panic with evidence) instead of a
+    /// wait with no bound.
+    pub(super) fn arm() -> Result<Option<Self>, String> {
+        let step = std::env::var_os(STEP_FD_ENV);
+        let done = std::env::var_os(DONE_FD_ENV);
         let guard = std::env::var_os(TEST_GUARD_ENV);
-        let fd = |name| {
-            armed_fd(
-                std::env::var_os(name).as_deref(),
-                guard.as_deref(),
-                inherited_fifo,
-            )
-        };
-        let (trigger, done) = (fd(STEP_FD_ENV)?, fd(DONE_FD_ENV)?);
-        if trigger == done || !close_on_exec(trigger) || !close_on_exec(done) {
-            return None;
-        }
-        // SAFETY: each fd was an open FIFO with FD_CLOEXEC clear when it was
-        // checked, which no fd that std or this crate opens has, so nothing
-        // else owns it; the two are distinct.
-        let (trigger, done) = unsafe { (File::from_raw_fd(trigger), File::from_raw_fd(done)) };
-        Some(Self { trigger, done })
+        arm_with(
+            step.as_deref(),
+            done.as_deref(),
+            guard.as_deref(),
+            inherited_fifo,
+        )
     }
 
     /// Says the last cycle has ended, then waits for the test to ask for
@@ -106,6 +111,44 @@ impl Step {
             };
         }
     }
+}
+
+/// [`Step::arm`] on the variables and fd check given, so each refusal can
+/// be tested without setting a process-wide environment variable.
+fn arm_with(
+    step: Option<&OsStr>,
+    done: Option<&OsStr>,
+    guard: Option<&OsStr>,
+    inherited: impl Fn(RawFd) -> bool,
+) -> Result<Option<Step>, String> {
+    if step.is_none() && done.is_none() {
+        return Ok(None);
+    }
+    let fd = |name: &str, var: Option<&OsStr>| {
+        armed_fd(var, guard, &inherited).ok_or_else(|| {
+            format!(
+                "{name}={} is not an inherited pipe fd of 3 or more with {TEST_GUARD_ENV}=1",
+                var.map_or("(unset)".into(), OsStr::to_string_lossy)
+            )
+        })
+    };
+    let (trigger, done) = (fd(STEP_FD_ENV, step)?, fd(DONE_FD_ENV, done)?);
+    if trigger == done {
+        return Err(format!(
+            "{STEP_FD_ENV} and {DONE_FD_ENV} both name fd {trigger}"
+        ));
+    }
+    for fd in [trigger, done] {
+        if !close_on_exec(fd) {
+            let e = io::Error::last_os_error();
+            return Err(format!("fd {fd} could not be made close-on-exec ({e})"));
+        }
+    }
+    // SAFETY: each fd was an open FIFO with FD_CLOEXEC clear when it was
+    // checked, which no fd that std or this crate opens has, so nothing
+    // else owns it; the two are distinct.
+    let (trigger, done) = unsafe { (File::from_raw_fd(trigger), File::from_raw_fd(done)) };
+    Ok(Some(Step { trigger, done }))
 }
 
 /// Blocks until `trigger` or `stop` is readable or hung up. `Ok(true)` when

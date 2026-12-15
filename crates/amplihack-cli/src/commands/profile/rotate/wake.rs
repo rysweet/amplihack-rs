@@ -151,6 +151,8 @@ pub struct Waker {
     handoffs: BTreeSet<String>,
     /// Issue #3914: the step pipes of a rotator a test drives cycle by cycle.
     step: Option<step::Step>,
+    /// Issue #3914: why step pipes a test named could not be armed.
+    step_refused: Option<String>,
 }
 
 impl Waker {
@@ -165,6 +167,10 @@ impl Waker {
     /// test. The lifetime thread sets `stop` and then writes to the stop
     /// pipe, in the same order as a signal, so this wait ends at once.
     pub fn arm(rs: &RotateState, stop: &Arc<AtomicBool>) -> Self {
+        let (step, step_refused) = match step::Step::arm() {
+            Ok(step) => (step, None),
+            Err(why) => (None, Some(why)),
+        };
         let mut w = Self {
             waiter: None,
             interrupt: None,
@@ -173,7 +179,8 @@ impl Waker {
             cycle_from: now(),
             seen: Blocks::of(&current(rs)),
             handoffs: handoff::pending(rs),
-            step: step::Step::arm(),
+            step,
+            step_refused,
         };
         match stop_pipe().and_then(|(i, tx)| build(rs, &i).map(|waiter| (i, tx, waiter))) {
             Ok((i, tx, waiter)) => {
@@ -278,6 +285,13 @@ impl Waker {
     /// and each cycle waits for every read, as an `--interval` cycle reads.
     pub fn stepped(&self) -> bool {
         self.step.is_some()
+    }
+
+    /// Issue #3914: why the step pipes a test named could not be armed, if
+    /// they could not. The watch loop must then end before its first
+    /// cycle, so the test reads end of file on the done pipe.
+    pub fn step_refused(&self) -> Option<&str> {
+        self.step_refused.as_deref()
     }
 
     /// Whether a hand-off waits that the last cycle did not begin with.

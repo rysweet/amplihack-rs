@@ -314,6 +314,13 @@ pub fn watch(
     // Armed once, after the stop flag, with any test pipes (#2909, #2095, #3914).
     let mut waker = wake::Waker::arm(&rs, &stop);
     ctx.wait_all = waker.stepped();
+    // Issue #3914: a test that named step pipes is blocked on the done
+    // pipe. Running on `--interval` instead would never write to it, so the
+    // rotator says why and leaves, and the test reads end of file.
+    if let Some(why) = waker.step_refused() {
+        log_line(&rs, &format!("stop: test step pipes not armed: {why}"));
+        stop.store(true, Ordering::SeqCst);
+    }
     let mut idle = false;
     while !stop.load(Ordering::SeqCst) {
         if !paused(store.root()) {

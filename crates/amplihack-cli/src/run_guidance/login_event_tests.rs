@@ -1,6 +1,5 @@
 use super::*;
 use amplihack_utils::codex_capacity::{Window, WindowName};
-use std::sync::mpsc;
 
 fn me() -> u32 {
     std::process::id()
@@ -15,37 +14,37 @@ fn window(used: f64, resets_at: Option<i64>) -> Window {
     }
 }
 
-/// Arms a wait here, then waits on a thread; the channel reports its end.
-fn armed(dir: &Path, reset: Option<i64>) -> mpsc::Receiver<Result<LimitEnd, GuideError>> {
-    let wait = arm_limit_wait(dir, "auth.json", reset, me()).expect("the wait arms");
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(wait.wait());
-    });
-    rx
+/// Arms a wait on `auth.json` in `dir`.
+///
+/// Issue #3914: no test here decides its result with a receive timeout.
+/// Each queues the events it means before calling `step` or `wait`, so the
+/// wait's end depends on those events alone however loaded the host is;
+/// the one that waits for a reset waits on the wait's own deadline.
+fn armed(dir: &Path, reset: Option<i64>) -> LimitWait {
+    arm_limit_wait(dir, "auth.json", reset, me()).expect("the wait arms")
 }
 
 #[test]
 fn a_changed_login_ends_the_wait() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("auth.json"), b"first").expect("write");
-    let rx = armed(dir.path(), None);
+    let wait = armed(dir.path(), None);
     std::fs::write(dir.path().join("auth.json"), b"second").expect("write");
-    let ended = rx.recv_timeout(Duration::from_secs(30)).expect("ended");
-    assert_eq!(ended, Ok(LimitEnd::LoginChanged));
+    assert_eq!(wait.wait(), Ok(LimitEnd::LoginChanged));
 }
 
 #[test]
 fn a_write_of_the_same_login_or_another_file_leaves_the_wait() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("auth.json"), b"same").expect("write");
-    let rx = armed(dir.path(), None);
+    let mut wait = armed(dir.path(), None);
     std::fs::write(dir.path().join("auth.json"), b"same").expect("write");
     std::fs::write(dir.path().join("history.jsonl"), b"x").expect("write");
-    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    // The write of `auth.json` is queued, so this wake returns at once; it
+    // finds the same login and the wait goes on.
+    assert_eq!(wait.step(), Ok(None));
     std::fs::write(dir.path().join("auth.json"), b"other").expect("write");
-    let ended = rx.recv_timeout(Duration::from_secs(30)).expect("ended");
-    assert_eq!(ended, Ok(LimitEnd::LoginChanged));
+    assert_eq!(wait.wait(), Ok(LimitEnd::LoginChanged));
 }
 
 #[test]
@@ -87,11 +86,19 @@ fn a_login_folder_made_while_the_watch_is_set_up_is_watched() {
 }
 
 #[test]
-fn a_stated_reset_ends_the_wait() {
+fn a_stated_reset_that_has_come_ends_the_wait_at_once() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let rx = armed(dir.path(), Some(now() + 1));
-    let ended = rx.recv_timeout(Duration::from_secs(30)).expect("ended");
-    assert_eq!(ended, Ok(LimitEnd::Reset));
+    let mut wait = armed(dir.path(), Some(now()));
+    assert_eq!(wait.step(), Ok(Some(LimitEnd::Reset)));
+}
+
+#[test]
+fn a_stated_reset_ends_the_wait() {
+    // The wait blocks until its own deadline, then sees the reset has come.
+    // Nothing else is queued, so only the reset can end it.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wait = armed(dir.path(), Some(now() + 1));
+    assert_eq!(wait.wait(), Ok(LimitEnd::Reset));
 }
 
 #[test]

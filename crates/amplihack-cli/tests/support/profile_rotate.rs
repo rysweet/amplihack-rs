@@ -267,6 +267,21 @@ impl Steps {
             .read_exact(&mut byte)
             .expect("the rotator ended before its cycle did");
     }
+
+    /// Returns once the rotator has ended, and panics if it said a cycle
+    /// ended first. For a rotator that refused its step pipes and left.
+    pub fn left_without_a_cycle(&mut self) {
+        use std::io::Read;
+        let mut said = Vec::new();
+        self.said
+            .read_to_end(&mut said)
+            .expect("read the done pipe to its end");
+        assert!(
+            said.is_empty(),
+            "the rotator said {} cycle(s) ended",
+            said.len()
+        );
+    }
 }
 
 /// The lifetime pipe of an armed fixture (issue #2095).

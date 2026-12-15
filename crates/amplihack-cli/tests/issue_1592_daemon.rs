@@ -191,6 +191,47 @@ fn the_daemon_swaps_and_logs_like_the_one_shot() {
     }
 }
 
+/// Issue #3914: a rotator told to be stepped that cannot arm its step pipes
+/// logs why and ends before its first cycle. Were it to run on `--interval`
+/// instead, it would never write to the done pipe and [`Steps::ended`]
+/// would wait with no bound and no evidence; its exit ends the done pipe,
+/// so the test reads end of file and the log says what went wrong.
+#[test]
+fn a_rotator_whose_step_pipes_cannot_be_armed_says_why_and_ends() {
+    let f = Fixture::new();
+    let _reaper = reaper(&f);
+    let mut steps = Steps::new();
+    let mut cmd = f.cmd(&[
+        "profile",
+        "rotate",
+        "start",
+        "--interval",
+        "1",
+        "--hold",
+        "0",
+    ]);
+    steps.arm(&mut cmd);
+    // Stdin: below 3, so never armed, while the done fd is inherited.
+    cmd.env(STEP_FD_ENV, "0");
+    let out = output_within("`profile rotate start` with a bad step fd", &mut cmd);
+    steps.started();
+    assert!(
+        out.status.success(),
+        "`profile rotate start` failed: {}\nstderr: {}",
+        out.status,
+        text(&out.stderr)
+    );
+    steps.left_without_a_cycle();
+    let log = f.log();
+    assert!(
+        log.contains(&format!(
+            "stop: test step pipes not armed: {STEP_FD_ENV}=0 is not an inherited pipe fd"
+        )),
+        "{log}"
+    );
+    assert!(!log.lines().any(|l| l.contains(" cycle ")), "{log}");
+}
+
 #[test]
 fn a_stale_pid_file_is_reported_removed_and_never_signalled() {
     let f = Fixture::new();
