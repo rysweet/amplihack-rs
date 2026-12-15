@@ -20,6 +20,7 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
     clock, fleet, reporter,
 };
 use crate::commands::profile::rotate::history::capacity_figures;
+use crate::commands::profile::usage_cmd::utc_time;
 use crate::commands::profile::usage_history;
 
 #[test]
@@ -50,5 +51,24 @@ fn a_login_above_the_ceiling_is_counted_from_the_cycles_own_line() {
         let figures = capacity_figures(&f.e.root, t0 + 7 * STEP + 60);
         assert_eq!(figures["older"], 0, "{figures}");
         assert_eq!(figures["runway_from"], "counted", "{figures}");
+    });
+}
+
+/// Review round 8, finding 2, as ruled by the maintainer: the capacity line
+/// gives the age of the oldest reading in the newest line. The kept reading
+/// of `alder`, taken at the first cycle, is that reading in the last line.
+#[test]
+fn the_capacity_line_dates_a_kept_reading_by_when_it_was_taken() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t0| {
+        let reset = t0 + 3 * DAY;
+        set("alder", week_at(97.0, reset));
+        let mut c = watch(&f, reporter());
+        for t in [t0, t0 + STEP, t0 + 7 * STEP] {
+            cycle(&mut c, t, false);
+        }
+        let figures = capacity_figures(&f.e.root, t0 + 7 * STEP + 60);
+        assert_eq!(figures["oldest"], utc_time(t0), "{figures}");
+        assert_eq!(figures["older"], 0, "{figures}");
     });
 }

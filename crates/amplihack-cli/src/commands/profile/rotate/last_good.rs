@@ -129,3 +129,7 @@ mod tests_issue_2910_last_good;
 #[cfg(test)]
 #[path = "tests_issue_3755_room.rs"]
 mod tests_issue_3755_room;
+
+#[cfg(test)]
+#[path = "tests_issue_3860_age.rs"]
+mod tests_issue_3860_age;

@@ -225,6 +225,35 @@ fn a_blocked_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regain
     assert!(listed(&f, TIER1).is_some(), "tier 1 is listed as blocked");
 }
 
+/// The confirming read of the plan login that regains first gives its reset
+/// times a second later than the first read did, as when the clock passes a
+/// second between the two reads. The move still goes ahead: reset times that
+/// close are a tie, and a tie goes to the first candidate, as before (issue
+/// #3860, CI run of PR #3864).
+fn plan_out_a_second_later() -> Probed {
+    let mut p = plan_out();
+    for w in [p.windows.session.as_mut(), p.windows.week.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        w.resets_at = w.resets_at.map(|r| r + 1);
+    }
+    p
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_move_to_the_plan_login_that_regains_first_survives_a_confirming_read_a_second_later() {
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
+    seed_step_block(&f, TIER1);
+    let work = live_login(&f, WORK);
+    c.reread = Some(|_, _, _| (plan_out_a_second_later(), None));
+    swapped_earlier(&f);
+    let (got, log) = run(&f, &mut c, tier1_full_alone);
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(f.home_login(), work, "the plan login is live: {log:?}");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_credit_login_below_a_full_session_window_and_not_declined_stays() {
