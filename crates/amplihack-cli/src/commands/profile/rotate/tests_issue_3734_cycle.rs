@@ -98,23 +98,14 @@ fn cycle_called(
     (out, READS.with(Cell::get), calls)
 }
 
-/// `t` as `YYYY-MM-DDTHH:MMZ`.
-fn utc(t: i64) -> String {
-    chrono::DateTime::from_timestamp(t, 0)
-        .unwrap()
-        .format("%Y-%m-%dT%H:%MZ")
-        .to_string()
-}
-
 /// (a) The live login has room, so a move would be an upgrade, which is not
 /// due. The candidate's read answers HTTP 429, and its last good reading,
-/// two minutes old with a known per-model week, shows room. The gate makes
-/// one test call on it (issue #3728) and no read. With the call accepted the
-/// cycle swaps to it on that reading, and the log names when that reading
-/// was taken. With the call not accepted, or with no call check to make
-/// one, the cycle stays.
+/// two minutes old with a known per-model week, shows room. A swap target
+/// is taken only on a read made for the swap (#3857), and after the 429 the
+/// cycle makes no read, so the cycle stays. It makes no test call, whether
+/// the call check would accept, would not, or is absent.
 #[test]
-fn a_not_due_move_takes_a_429_candidate_on_its_last_good_reading() {
+fn a_not_due_move_stays_on_a_429_candidate_with_a_last_good_reading() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         f.history("aa", 120, 0, 0);
@@ -129,13 +120,10 @@ fn a_not_due_move_takes_a_429_candidate_on_its_last_good_reading() {
             true,
         );
         let log = f.log();
-        assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("aa"), "{label}: {log}");
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
         assert_eq!(reads, 0, "{label}: a refused read is not read again");
-        assert_eq!(calls, ["aa"], "{label}: one test call before the move");
-        let taken = utc(clock() - 120);
-        let swap: Vec<&str> = log.lines().filter(|l| l.contains(" swap ")).collect();
-        assert!(swap.iter().any(|l| l.contains(&taken)), "{label}: {log}");
+        assert!(calls.is_empty(), "{label}: no test call: {log}");
     }
     for (label, s) in BOTH {
         for check in [Some(false), None] {
@@ -156,14 +144,13 @@ fn a_not_due_move_takes_a_429_candidate_on_its_last_good_reading() {
             assert_ne!(out, CycleOutcome::Swapped, "{label} {check:?}: {log}");
             assert!(f.live_is("work"), "{label} {check:?}: {log}");
             assert_eq!(reads, 0, "{label} {check:?}: {log}");
-            let expected: &[&str] = if check.is_some() { &["aa"] } else { &[] };
-            assert_eq!(calls, expected, "{label} {check:?}");
+            assert!(calls.is_empty(), "{label} {check:?}: no test call");
         }
     }
     // A read withheld under the login's saved retry deadline follows an
-    // earlier 429 and is judged as one: the one call decides. It sent no
-    // request, so it does not end the cycle's reads: in test (b)'s cycle,
-    // `top` is still read.
+    // earlier 429 and is judged as one: the cycle stays, with no call. It
+    // sent no request, so it does not end the cycle's reads: in test (b)'s
+    // cycle, `top` is still read.
     for (label, s) in BOTH {
         for accept in [true, false] {
             let f = fleet(&["aa"], &[]);
@@ -175,17 +162,9 @@ fn a_not_due_move_takes_a_429_candidate_on_its_last_good_reading() {
             let (out, reads, calls) =
                 cycle_called(&f, s(), live, &table, &held, counted_429, accept);
             let log = f.log();
-            assert_eq!(
-                out == CycleOutcome::Swapped,
-                accept,
-                "{label} {accept}: {log}"
-            );
-            assert_eq!(f.live_is("aa"), accept, "{label} {accept}: {log}");
-            assert_eq!(
-                (reads, calls),
-                (0, vec!["aa".to_string()]),
-                "{label} {accept}"
-            );
+            assert_ne!(out, CycleOutcome::Swapped, "{label} {accept}: {log}");
+            assert!(f.live_is("work"), "{label} {accept}: {log}");
+            assert_eq!((reads, calls), (0, Vec::new()), "{label} {accept}");
         }
         let f = fleet(&["top", "lg"], &[]);
         f.history("lg", 1800, 0, 45);
@@ -197,12 +176,12 @@ fn a_not_due_move_takes_a_429_candidate_on_its_last_good_reading() {
 }
 
 /// Review of #3734: the confirming re-read of a target answers HTTP 429 in
-/// a cycle with no earlier 429, and the swap is not due. The gate makes one
-/// test call on it. Accepted, the cycle moves to it on the reading it held,
-/// with no further read. Not accepted, the target is passed over and the
-/// cycle stays on the live login.
+/// a cycle with no earlier 429, and the swap is not due. A swap target is
+/// taken only on a read made for the swap (#3857), so the target is passed
+/// over and the cycle stays on the live login, with no test call and no
+/// further read, whether the call check would accept or not.
 #[test]
-fn a_reread_that_answers_429_is_taken_only_after_an_accepted_call() {
+fn a_reread_that_answers_429_passes_the_target_over_and_stays() {
     for (label, s) in BOTH {
         for accept in [true, false] {
             let f = fleet(&["top"], &[]);
@@ -212,26 +191,21 @@ fn a_reread_that_answers_429_is_taken_only_after_an_accepted_call() {
             let (out, reads, calls) = cycle_called(&f, s(), live, &table, &[], counted_429, accept);
             let log = f.log();
             assert_eq!(reads, 1, "{label} {accept}: {log}");
-            assert_eq!(calls, ["top"], "{label} {accept}: {log}");
-            if accept {
-                assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-                assert!(f.live_is("top"), "{label}: {log}");
-            } else {
-                assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
-                assert!(f.live_is("work"), "{label}: {log}");
-                let passed_over = log.lines().any(|l| l.contains("reject: top"));
-                assert!(passed_over, "{label}: the first pass passes it over: {log}");
-            }
+            assert!(calls.is_empty(), "{label} {accept}: {log}");
+            assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+            assert!(f.live_is("work"), "{label}: {log}");
+            let passed_over = log.lines().any(|l| l.contains("reject: top"));
+            assert!(passed_over, "{label}: the first pass passes it over: {log}");
         }
     }
 }
 
-/// Review of #3734: after a test call that is not accepted the cycle stays,
-/// however its target came to be unread: its own read answered HTTP 429, or
-/// it was not read again because another login's read did. The second
-/// candidate gets no call of its own.
+/// Review of #3734: with two candidates after a 429 the cycle stays,
+/// however the first came to be unread: its own read answered HTTP 429, or
+/// it was not read again because another login's read did. Neither
+/// candidate gets a test call (#3857).
 #[test]
-fn after_a_call_that_is_not_accepted_the_cycle_stays_with_two_candidates() {
+fn with_two_candidates_after_a_429_the_cycle_stays_with_no_call() {
     for (label, s) in BOTH {
         for own in [true, false] {
             let f = fleet(&["aa", "bb", "lg"], &[]);
@@ -255,7 +229,7 @@ fn after_a_call_that_is_not_accepted_the_cycle_stays_with_two_candidates() {
             assert_ne!(out, CycleOutcome::Swapped, "{label} own={own}: {log}");
             assert!(f.live_is("work"), "{label} own={own}: {log}");
             assert_eq!(reads, 0, "{label} own={own}: {log}");
-            assert_eq!(calls, ["aa"], "{label} own={own}: one call: {log}");
+            assert!(calls.is_empty(), "{label} own={own}: no call: {log}");
         }
     }
 }

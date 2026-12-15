@@ -359,9 +359,12 @@ fn a_failed_confirming_read_with_no_candidate_confirmed_stays() {
 // --- A candidate rejected without a read ------------------------------------------
 
 /// `rr`'s probe answered `bad` in this cycle, and its recent low stored
-/// reading ranks it first. Rejecting it makes no read, so the decision's one
-/// confirming read is left for `bb`, read in the cycle with less room but enough: `bb` is
-/// read once to confirm it and the rotator swaps onto it.
+/// reading ranks it first. Rejecting it makes no read. After a failed read
+/// that is not a 429, the decision's one confirming read is left for `bb`,
+/// read in the cycle with less room but enough: `bb` is read once to confirm
+/// it and the rotator swaps onto it. After a 429 the cycle makes no further
+/// usage read (#3734), the confirming read included: `bb` is not read and
+/// the rotator stays.
 fn a_failed_probe_leaves_the_confirmation_to_the_next(bad: Answer) {
     reset_reader();
     let f = fleet(&["rr", "bb"], &[]);
@@ -381,6 +384,12 @@ fn a_failed_probe_leaves_the_confirmation_to_the_next(bad: Answer) {
         0,
         "{bad:?}: rr's failed probe is not read again"
     );
+    if bad == Answer::Http429 {
+        assert_eq!(calls("bb"), 0, "{bad:?}: no read after the 429");
+        assert_eq!(swap_target(&m), None, "{bad:?}: {:?}", m.decision);
+        assert!(!m.seen.extra.confirmed.contains(&name("bb")));
+        return;
+    }
     assert_eq!(calls("bb"), 1, "{bad:?}: bb gets the one confirming read");
     assert_eq!(
         swap_target(&m),
@@ -392,7 +401,7 @@ fn a_failed_probe_leaves_the_confirmation_to_the_next(bad: Answer) {
 }
 
 #[test]
-fn a_429_cycle_probe_leaves_the_confirmation_to_the_next_candidate() {
+fn a_429_cycle_probe_leaves_no_confirming_read_and_stays() {
     a_failed_probe_leaves_the_confirmation_to_the_next(Answer::Http429);
 }
 
@@ -401,9 +410,10 @@ fn a_failed_cycle_probe_leaves_the_confirmation_to_the_next_candidate() {
     a_failed_probe_leaves_the_confirmation_to_the_next(Answer::Failed);
 }
 
-/// The same, but `bb`'s confirming read answers 429: the rotator stays.
+/// The same, with `bb`'s read set to answer 429: after `rr`'s 429 the
+/// cycle makes no read of `bb`, and the rotator stays.
 #[test]
-fn a_failed_probe_then_a_429_confirming_read_stays() {
+fn a_429_probe_then_no_read_of_the_next_candidate_stays() {
     reset_reader();
     let f = fleet(&["rr", "bb"], &[]);
     stored_low(&f, "rr", 60);
@@ -413,15 +423,16 @@ fn a_failed_probe_then_a_429_confirming_read_stays() {
     let m = gate_with(&f, false, probes, vec![(name("rr"), ProbeLabel::Http429)]);
     assert_eq!(swap_target(&m), None, "{:?}", m.decision);
     assert_eq!(calls("rr"), 0);
-    assert_eq!(calls("bb"), 1, "one confirming read per decision");
+    assert_eq!(calls("bb"), 0, "no read after the 429");
 }
 
 /// Ruling 6: three targets rejected without a read, each ranked first on a
-/// recent stored reading after its probe answered 429 in the cycle, do not
-/// use the decision's one confirming read. The fourth, `bb`, read in the
-/// cycle with less room, keeps its confirming read and is taken on it.
+/// recent stored reading after its probe answered 429 in the cycle. After
+/// those 429s the cycle makes no further usage read (#3734), so the fourth,
+/// `bb`, read in the cycle with less room, gets no confirming read and the
+/// rotator stays.
 #[test]
-fn three_rejections_without_a_read_leave_the_next_its_confirming_read() {
+fn three_rejections_after_a_429_leave_no_confirming_read_and_stay() {
     reset_reader();
     let failed = ["r1", "r2", "r3"];
     let f = fleet(&["r1", "r2", "r3", "bb"], &[]);
@@ -441,8 +452,8 @@ fn three_rejections_without_a_read_leave_the_next_its_confirming_read() {
         assert!(m.seen.extra.rejected.contains(&name(who)), "{who}");
         assert_eq!(calls(who), 0, "{who} is not read again");
     }
-    assert_eq!(calls("bb"), 1, "bb gets the one confirming read");
-    assert_eq!(swap_target(&m), Some(&name("bb")), "{:?}", m.decision);
+    assert_eq!(calls("bb"), 0, "no read after the 429");
+    assert_eq!(swap_target(&m), None, "{:?}", m.decision);
 }
 
 // --- The approving figure -----------------------------------------------------------
@@ -559,18 +570,19 @@ fn a_live_login_that_cannot_run_moves_on_the_stored_reading_when_every_read_fail
 /// Round 12, minors 4 and 5. The live login cannot run. `rr`, whose probe
 /// answered 429 in the cycle, is chosen on its stored reading and rejected
 /// without a read; the decision then takes `bb`, read in the cycle with
-/// room, whose confirming read shows it spent. No candidate is confirmed
-/// with room, so the move onto `rr` is restored. The restored measurement
-/// holds `bb`'s confirming read, which the cycle records, and the gate's
-/// lines hold no rejection of `rr`, the login moved onto.
+/// room. After the 429 the cycle makes no further usage read (#3734), so
+/// `bb` gets no confirming read (its endpoint would show it spent) and is
+/// unknown for the cycle. No candidate is confirmed with room, so the move
+/// onto `rr` is restored. The restored measurement holds `bb` as unknown,
+/// which the cycle records, and the gate's lines hold no rejection of `rr`,
+/// the login moved onto.
 #[test]
-fn a_restored_move_keeps_the_later_reads_and_drops_its_rejection() {
+fn a_restored_move_after_a_429_reads_nothing_more_and_drops_its_rejection() {
     reset_reader();
     let f = fleet(&["rr", "bb"], &[]);
     stored_low(&f, "rr", 60);
     answer("rr", Answer::Http429);
-    let spent = rd(100.0, 100.0, None);
-    answer("bb", Answer::Read(spent.clone()));
+    answer("bb", Answer::Read(rd(100.0, 100.0, None)));
     // `rr`'s stored reading (21% and 30%) has more room than `bb`'s.
     let probes = vec![(name("rr"), unread()), (name("bb"), rd(40.0, 40.0, None))];
     let labels = vec![(name("rr"), ProbeLabel::Http429)];
@@ -581,14 +593,14 @@ fn a_restored_move_keeps_the_later_reads_and_drops_its_rejection() {
         "{:?}",
         m.seen.unconfirmed
     );
-    assert_eq!((calls("rr"), calls("bb")), (0, 1));
+    assert_eq!((calls("rr"), calls("bb")), (0, 0));
     let (_, probes) = m.probed.as_ref().expect("the gate keeps the probes");
     let bb = probes.iter().find(|(n, _)| n == &name("bb"));
-    assert_eq!(bb.map(|(_, p)| p.reading), Some(spent.reading));
+    assert_eq!(bb.map(|(_, p)| p.reading), Some(Reading::Failed));
     let bb = m.others.iter().find(|(n, _)| n == &name("bb"));
     assert_eq!(
         bb.map(|(_, r)| *r),
-        Some(spent.reading),
+        Some(Reading::Failed),
         "the capacity file's"
     );
     let rejected = reject(&name("rr"), &Why::Unknown(ProbeLabel::Http429), 95);

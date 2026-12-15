@@ -23,7 +23,7 @@ use super::tests_issue_1870::{exh, rd};
 use super::tests_revalidate_cause::ctx_with;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
+use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
 use crate::test_support::{EnvGuard, env_lock};
 use std::cell::RefCell;
 use std::time::Duration;
@@ -217,13 +217,12 @@ fn fail(
     )
 }
 
-/// The accepted-call check, a stand-in that accepts every call.
-fn accept_call(_: &Ctx, _: &ProfileName, _: bool, _: Duration) -> CallAnswer {
-    CallAnswer::Accepted
-}
-
+/// The third counted failure swaps onto `reserve` after reading it. When
+/// the live read answered HTTP 429, the cycle makes no further usage read
+/// (#3734), so `reserve` is not read, no target is confirmed and the cycle
+/// raises the ALERT on the live login.
 #[test]
-fn rising_use_swaps_on_the_third_counted_failure_after_cached_cycles() {
+fn rising_use_swaps_on_the_third_counted_failure_unless_the_read_answered_429() {
     for label in [
         None,
         Some(ProbeLabel::Http429),
@@ -231,9 +230,6 @@ fn rising_use_swaps_on_the_third_counted_failure_after_cached_cycles() {
     ] {
         after_swap(|f, ctx, t| {
             rising_then_cached(f, ctx, t, 7200);
-            // Issue #3734: after the live read's 429 the gate does not read
-            // `reserve`; the move rests on its one accepted test call.
-            ctx.call_check = Some(accept_call);
             for (i, offset) in [1528, 1578, 1627].into_iter().enumerate() {
                 let at = t + offset;
                 let (outcome, calls) = fail(
@@ -248,15 +244,15 @@ fn rising_use_swaps_on_the_third_counted_failure_after_cached_cycles() {
                     assert_eq!(ctx.failed_live, i as u32 + 1);
                     assert!(calls.is_empty());
                     assert!(f.live_is("target"));
-                } else {
-                    assert_eq!(outcome, CycleOutcome::Swapped);
+                } else if label == Some(ProbeLabel::Http429) {
                     // Issue #3734: after a live read that answered HTTP 429
                     // the cycle reads no target again.
-                    let read: &[ProfileName] = match label {
-                        Some(ProbeLabel::Http429) => &[],
-                        _ => &[name("reserve")],
-                    };
-                    assert_eq!(calls, read);
+                    assert_eq!(outcome, CycleOutcome::Alerted);
+                    assert!(calls.is_empty());
+                    assert!(f.live_is("target"));
+                } else {
+                    assert_eq!(outcome, CycleOutcome::Swapped);
+                    assert_eq!(calls, [name("reserve")]);
                     assert!(f.live_is("reserve"));
                 }
             }

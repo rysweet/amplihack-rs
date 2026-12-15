@@ -183,14 +183,14 @@ fn a_stored_walk_reading_of_a_credit_login_does_not_end_the_walk() {
     });
 }
 
-/// Finding 4: the gate's read of the credit login `damson` before the move
-/// is answered with a stored reading. That is no read made, so it is a
-/// failed read, and `damson` keeps no reading for the rest of the cycle. It
-/// stays a target and its accepted entry call decides (#3778), so the move
-/// is made, but not on the stored figures: the swap record shows both
-/// figures unknown (100), not the stored reading's room.
+/// Finding 4, with a 429 earlier in the cycle: `spare`'s read answers 429,
+/// which ends the walk before the credit login `damson`. After that 429 the
+/// cycle makes no further usage read (#3734), so the gate does not read
+/// `damson` before the move (the read would be answered with a stored
+/// reading). No candidate is confirmed by a read, so the cycle stays: no
+/// entry call, no move and no swap record.
 #[test]
-fn a_stored_answer_to_the_read_before_a_credit_move_is_a_failed_read() {
+fn after_a_429_in_the_walk_the_credit_login_is_not_read_and_the_cycle_stays() {
     let f = fleet(&["damson"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
@@ -201,11 +201,11 @@ fn a_stored_answer_to_the_read_before_a_credit_move_is_a_failed_read() {
         refuse("spare");
         keep(&mut c, "damson", rd(t - 120, 20.0, 30.0), t - 120);
         let outcome = cycle(&mut c, t, Mode::Watch);
-        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("damson"), "{}", f.log());
+        assert_eq!(outcome, CycleOutcome::Stayed, "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
         assert_eq!(reads("damson"), 0, "not read in the walk");
-        assert_eq!(gate_reads(), ["damson"], "one read before the move");
-        assert_eq!(calls(), ["damson"], "the entry call decides");
-        assert_eq!(recorded(&f), (100, 100), "no figure from the stored answer");
+        assert!(gate_reads().is_empty(), "no read after the 429");
+        assert!(calls().is_empty(), "no entry call");
+        assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
     });
 }

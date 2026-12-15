@@ -29,7 +29,7 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
 use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::test_support::{EnvGuard, env_lock};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 const INTERVAL: i64 = 30;
@@ -40,6 +40,8 @@ type Scene = (Probed, Vec<(&'static str, Probed)>, bool);
 
 thread_local! {
     static SCENE: RefCell<Option<Scene>> = RefCell::default();
+    /// How many confirming reads [`confirm`] was asked for.
+    static CONFIRMS: Cell<usize> = const { Cell::new(0) };
 }
 
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
@@ -52,6 +54,7 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 fn confirm(_: &Ctx, target: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    CONFIRMS.with(|n| n.set(n.get() + 1));
     SCENE.with(|s| {
         let scene = s.borrow();
         let (_, table, _) = scene.as_ref().unwrap();
@@ -166,17 +169,21 @@ fn a_threshold_swap_takes_the_login_below_the_line() {
     }
 }
 
-/// A live login last read at 94% that then answers 429 swaps at once, and
-/// takes `late` below the line, not `spare` at 94%.
+/// A live login last read at 94% that then answers 429 makes a swap due at
+/// once. Issue #3734: after the 429 the cycle makes no further usage read,
+/// so neither `late` below the line nor `spare` at 94% is read to confirm
+/// it, and the cycle raises the ALERT on `work`.
 #[test]
-fn a_swap_off_an_unknown_live_login_takes_the_login_below_the_line() {
+fn a_429_off_an_unknown_live_login_reads_no_target_and_alerts() {
     exercise(|f, ctx, start| {
         let rows = table(start, 94.0);
         let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
         assert_eq!(first, CycleOutcome::Stayed, "{}", f.log());
         let t = start + INTERVAL;
+        CONFIRMS.with(|n| n.set(0));
         let got = cycle(ctx, t, Probed::failed(), &rows, true);
-        assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("late"), "{}", f.log());
+        assert_eq!(got, CycleOutcome::Alerted, "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+        assert_eq!(CONFIRMS.with(Cell::get), 0, "no read after the 429");
     });
 }
