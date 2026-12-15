@@ -7482,8 +7482,10 @@ last, is:
 3. a credit login, then the API key, as the
    [overflow rules](#overflow-decision) choose them;
 4. the [credit fallback](#rotate-credit-fallback), when one is named, only
-   after all of those: a login of kind 2 is room, so it keeps the fallback
-   out.
+   after all of those: a login of kind 2 that the cycle would take (below)
+   is room, so it keeps the fallback out. A login above the ceiling that the
+   cycle will not take, such as one with a model week at or above
+   `--week-at`, does not.
 
 A plan login at or below the ceiling without session room still comes after
 a credit login, as [before](#plan-logins-near-their-session-limit), and so
@@ -7510,7 +7512,8 @@ windows below 100%, session room, no recorded block, no `spend_limit`
 reading, and no model week at or above `--week-at`. That is the test by
 which such a login holds the move onto credits (below), so the cycle takes
 only a login that would hold it. A login above the ceiling with a model week
-at or above `--week-at` is not taken, with a credit login or without one. The [organisation pool](#rotate-target-choice)
+at or above `--week-at` is not taken, with a credit login or without one,
+and it does not keep the [credit fallback](#rotate-credit-fallback) out. The [organisation pool](#rotate-target-choice)
 applies as for any move, and the live login is never a candidate.
 
 Off a credit login or the API key, a login of kind 2 is a way off after
@@ -10306,7 +10309,7 @@ While the live login is an overflow profile, these rules apply in order:
 | Condition | Outcome |
 |-----------|---------|
 | A plan candidate is eligible under the [target rule](#rotate-target-choice) and has [session room](#session-room): its session at or below `--session-at` minus `--margin` | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: the most room, then the lowest week use, then the name. The live login counts as having no room, so every such login qualifies. `--hold` and `--upgrade-margin` do not apply, and `--margin` applies only through session room (issue #1906). A login above `--target-week-max`, with a recorded block, or above `--session-at` minus `--margin` is not chosen here. |
-| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login with session room, else to the API key under the wait rule when no plan login is eligible, else (issue #3758) to the first-ranked eligible plan login below 100% of both windows without session room, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset or with a recorded block is not chosen by that last step. The swap line names the fallback taken. The API-key profile keeps its own rules. |
+| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login with session room, else to the API key under the wait rule when no plan login is eligible, else (issue #3758) to the first-ranked eligible plan login below 100% of both windows without session room, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; resets within 60 seconds of the earliest are a tie, and a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset or with a recorded block is not chosen by that last step. The swap line names the fallback taken. The API-key profile keeps its own rules. |
 | Live probe failed | [Failed-probe rules](#rotate-failed-live-probes), with plan candidates as the only targets; otherwise stay on credits. |
 | The live credit login's session is at or above `--session-at`, its all-models week at or above `--week-at`, a per-model week at or above `--week-at` for a model `--overflow-ignores-model-week` does not name, or its [projected session](#projected-swap) reaches `--session-at` | Swap to the next credit login by tier whose session is below `--session-at` and whose per-model weeks pass the rule above, `reason=overflow-in`. Failing that, stay on credits: a plan login at or above `--session-at` is never taken off a live credit login that can still run. A week at a threshold, all-models or per-model, never makes a credit login one that cannot run; only a declined call does, through the block row above. A plan login below `--session-at` is taken before either, by the first row. |
 | Otherwise | Stay on credits. |
@@ -11346,9 +11349,14 @@ starts no rotator.
     own target rules would take it, apart from the week ceiling: its
     session is below `--session-at` and at or below `--session-at` minus
     `--margin`, no window is at 100%, it has no standing block and no rule
-    keeps it out this cycle. With the defaults, a plan login at 90% of its
-    session has no room, and one at 97% of its week with session room has
-    room.
+    keeps it out this cycle. A plan login above the ceiling has room only
+    when the cycle would take it above the ceiling
+    ([weekly room above the ceiling](#weekly-room-above-the-ceiling)): it
+    also has no model week at or above `--week-at`. With the defaults, a
+    plan login at 90% of its session has no room, one at 97% of its week
+    with session room has room, and one at 97% of its week with session
+    room and a model week at 91% has none. While the host is on the
+    fallback, such a login leaves it on credits.
 
   An ALERT alone is not enough. The decision also ends in an ALERT when the
   live login is past a threshold but still has room and no login clears the

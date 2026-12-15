@@ -37,18 +37,20 @@ mod tests_issue_3765_status;
 /// is written while a credential variable is set. A line that cannot be
 /// written puts one fixed line in the rotate log and never fails the cycle.
 ///
-/// Issue #3717: `spent.0` holds the logins the cycle took from a kept reading
+/// Issue #3717: `spent` holds the logins the cycle took from a kept reading
 /// that shows a week spent until a stated reset (`Extra::spent`); each is
 /// recorded under the line's `spent` key while its probe is still that kept
-/// reading (`usage_history::from_probes`). Issue #3860: `spent.1` holds those
-/// it took for a week above the ceiling alone (`Extra::kept_above`), which
-/// the line records from that reading ([`kept_points`]).
+/// reading (`usage_history::from_probes`). Issue #3860: `kept_above` holds
+/// those it took for a week above the ceiling alone (`Extra::kept_above`),
+/// which are not marked spent; the line records each from that reading
+/// ([`kept_points`]).
 pub fn record(
     root: &Path,
     out: &mut Sink,
     first: &Snap,
     probes: &Probes,
-    spent: (&BTreeMap<ProfileName, Spent>, &[ProfileName]),
+    spent: &BTreeMap<ProfileName, Spent>,
+    kept_above: &[ProfileName],
     at: i64,
 ) {
     // Issue #2218: an excluded live login was not probed, so its synthetic
@@ -56,9 +58,9 @@ pub fn record(
     let live = first.measured_live();
     let unmeasured = first.unmeasured_plan();
     let platform = first.platform();
-    let mut entry = usage_history::from_probes(at, live, probes, platform, &unmeasured, spent.0)
+    let mut entry = usage_history::from_probes(at, live, probes, platform, &unmeasured, spent)
         .entry(usage_history::Writer::Rotate);
-    kept_points(&mut entry, probes, spent.1, at);
+    kept_points(&mut entry, probes, kept_above, at);
     if let Err(e) = usage_history::append(root, &entry, now())
         && let Some(w) = e.warning()
     {

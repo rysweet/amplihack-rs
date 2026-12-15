@@ -82,7 +82,7 @@ pub(super) mod credit;
 pub(in crate::commands::profile::rotate) mod near;
 #[path = "overflow_verdict.rs"]
 mod verdict;
-use blocked_room::{active, key_blocks, no_room, unblocked};
+use blocked_room::{active, key_blocks, key_spent, no_room, unblocked};
 #[cfg(test)]
 pub use capacity::regains;
 pub use capacity::{earliest_plan_reset, gate, reset_passed};
@@ -143,9 +143,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let (mut targets, mut session_line) = near::guard(s, i.live, not_run, &plan);
     targets.retain(|c| allowed(&c.name));
     session_line.retain(|n| allowed(n));
-    // Issue #3627: a spend-limit reading counts only on the API-key profile.
-    // On a credit login it is not a limit: only a declined call is.
-    let spent = |c: &ProfileName, spend_limit: bool| spend_limit && Some(c) == platform;
+    let spent = |c: &ProfileName, spend_limit: bool| key_spent(c, spend_limit, platform);
     // Spend-limit evidence on the API-key profile, live or candidate, blocks it once.
     let new_blocks = key_blocks(i, &order, platform, live_over);
     let blocked = |n: &ProfileName| {
