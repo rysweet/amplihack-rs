@@ -130,7 +130,7 @@ use super::{ReadFn, models_belong};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// What the walk does after a decision.
 enum Settle {

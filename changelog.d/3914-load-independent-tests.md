@@ -24,9 +24,11 @@ Fixes [#3914](https://github.com/rysweet/amplihack-rs/issues/3914).
   `switch_reread` mark at their own second, so the test now allows that mark
   to move forward and checks that nothing else in the ledger changes.
 - When a capability check stops waiting and the cleanup of its probe also
-  fails, the error still carries why the check stopped (deadline or stop),
-  with the cleanup failure added to it. Before, both were joined into one new
-  message and the cause was lost when the cleanup took more than a second.
+  fails, the error keeps its typed cause (deadline or stop), with the cleanup
+  failure added as context. Before, both were joined into one new message:
+  the text held both, but the typed cause, which only tests read, was lost
+  when the cleanup took more than a second. The message now leads with the
+  cleanup failure.
 
 #### Changed
 

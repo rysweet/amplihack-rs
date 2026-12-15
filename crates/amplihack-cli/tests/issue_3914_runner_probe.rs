@@ -8,7 +8,7 @@
 //! recipe run now waits for the runner's answer until the run is stopped, as
 //! it waits for the runner itself.
 //!
-//! The first three tests call the probe directly. The probe's deadline
+//! The first four tests call the probe directly. The probe's deadline
 //! reads elapsed time through a test hook that can add an hour to it, so the
 //! tests show which wait reads the clock without waiting for one. The
 //! process test runs the real `amplihack recipe run`, under Claude and under
