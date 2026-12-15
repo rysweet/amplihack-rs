@@ -1,0 +1,6 @@
+//! Issue #3931: drive recipes run to merge and cleanup, and a question or an
+//! outside wait pauses the run through await-answer instead of ending it.
+//!
+//! Run with `cargo test -p amplihack-cli --test cli_integration issue_3931_await_answer::`.
+
+mod static_routes;

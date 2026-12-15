@@ -413,8 +413,21 @@ steps:
         printf '%s\n' '{"decision":"unmeasured","reason":"build_result did not name the PR, head and base, so the change was not measured"}'
         exit 0
       fi
-      case "$DIR" in /*) ;; *) die "no absolute state folder (autodrive_state_dir, or build_result.state_dir outside a drive)" ;; esac
-      autodrive_private_dir "$DIR" || exit 1
+      # #3931: past this point the PR is known, so an internal fault pauses
+      # the run on a question for the operator instead of ending it. With no
+      # run folder `recipe await` fails and the step fails, as before.
+      fault() {
+        echo "ERROR: auto-drive-light/light-eligibility: $1" >&2
+        amplihack recipe await --kind question --owner operator --step light-eligibility \
+          --question "light-eligibility could not measure PR #$PR: $1. Give guidance on how the run should go on." \
+          ${RECIPE_VAR_autodrive_state_dir:+--autodrive-state-dir "$RECIPE_VAR_autodrive_state_dir"} >&2
+        local rc=$?
+        # 86: paused. Any other code, even 0 (answered already), fails the step.
+        [ "$rc" -ne 0 ] || rc=1
+        exit "$rc"
+      }
+      case "$DIR" in /*) ;; *) fault "no absolute state folder (autodrive_state_dir, or build_result.state_dir outside a drive)" ;; esac
+      autodrive_private_dir "$DIR" || fault "the state folder is not private"
       umask 077
       put() { local t; t="$(mktemp "$DIR/.$1.XXXXXX")" || return 1; cat > "$t" && mv -f -- "$t" "$DIR/$1"; }
       ELIG="$DIR/light-eligibility.json"
@@ -428,7 +441,7 @@ steps:
         [ -z "$J" ] || echo "INFO: reusing the eligibility decision recorded for head ${HEAD_SHA}" >&2
       fi
       if [ -z "$J" ]; then
-        ERR="$(mktemp "${TMPDIR:-/tmp}/light-eligibility.XXXXXX")" || die "mktemp failed"
+        ERR="$(mktemp "${TMPDIR:-/tmp}/light-eligibility.XXXXXX")" || fault "mktemp failed"
         OUT="$(bash "$T/autodrive_light_eligibility.sh" --repo "${RECIPE_VAR_repo_path:-.}" --base "$BASE_SHA" --head "$HEAD_SHA" "${LIM[@]}" 2>"$ERR")"
         RC=$?
         TOKEN="$(sed -n 's/^AUTODRIVE_LIGHT_ELIGIBILITY=fault reason=\([a-z-]*\)$/\1/p' "$ERR" | head -n 1)"
@@ -441,8 +454,8 @@ steps:
         fi
       fi
       printf '%s' "$J" | jq -e '(.decision == "light" or .decision == "escalate") and (.reason | type == "string")' >/dev/null 2>&1 \
-        || die "the eligibility measurement could not be read"
-      printf '%s\n' "$J" | put light-eligibility.json || die "light-eligibility.json could not be written"
+        || fault "the eligibility measurement could not be read"
+      printf '%s\n' "$J" | put light-eligibility.json || fault "light-eligibility.json could not be written"
       DECISION="$(printf '%s' "$J" | jq -r .decision)"; REASON="$(printf '%s' "$J" | jq -r .reason)"
       echo "AUTODRIVE_LIGHT_ELIGIBILITY=${DECISION} reason=${REASON}" >&2
       printf '%s\n' "$J"

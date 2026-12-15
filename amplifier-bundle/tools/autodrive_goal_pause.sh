@@ -8,7 +8,8 @@
 # has happened. Nothing here sleeps, sets a timer or polls.
 #
 #   goal_pause_run_dir             prints the run folder when the run can be
-#                                  resumed: AMPLIHACK_RUN_DIR is a private
+#                                  resumed: the goal is the drive goal
+#                                  (autodrive_pr_goal.sh), AMPLIHACK_RUN_DIR is a private
 #                                  folder whose run.json names the recipe and
 #                                  which holds resume-context.json (written by
 #                                  the drive's resume-context step). Else 1.
@@ -38,8 +39,17 @@
 GOAL_PAUSE_EXIT=86
 GOAL_PAUSE_OWNER="the operator who started this run"
 
+# Only the drive goal (auto-drive-to-merge, auto-drive-light) pauses and
+# closes its run. The build loop of default-workflow shares this driver and
+# keeps its own ends: its caller reads them (#3427).
+goal_pause_drive() {
+  local tool="${GOAL_TOOL:-${AUTODRIVE_GOAL_TOOL:-}}"
+  [ "${tool##*/}" = autodrive_pr_goal.sh ]
+}
+
 goal_pause_run_dir() {
   local d="${AMPLIHACK_RUN_DIR:-}" recipe
+  goal_pause_drive || return 1
   case "$d" in /*) ;; *) return 1 ;; esac
   d="${d%/}"
   [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 1
@@ -100,6 +110,7 @@ goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scra
 # `closed`. A loop with no run folder (a test, a bare call) closes nothing.
 goal_close_run() { # <merged|closed|handoff> <state> <td>
   local outcome="$1" state="$2" td="$3" d="${AMPLIHACK_RUN_DIR:-}" target out rc
+  goal_pause_drive || return 0
   case "$d" in /*) ;; *) return 0 ;; esac
   d="${d%/}"
   [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] && [ -f "$d/run.json" ] || return 0
