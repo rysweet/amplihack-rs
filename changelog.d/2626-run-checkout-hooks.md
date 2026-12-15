@@ -15,6 +15,14 @@ Fixes [#2626](https://github.com/rysweet/amplihack-rs/issues/2626).
   checkout has a `.pre-commit-config.yaml` and lacks either hook. A bundle
   that lacks `workflow_repo_hooks.sh` fails the push instead of pushing
   unchecked.
+- The build loop's agent pushes with
+  `workflow_repo_hooks.sh require-for-push && git push`, so a worktree whose
+  hooks could not be installed stops with that `ERROR:` before it pushes.
+  `prepare-worktree` installs the hooks in the worktree it restores, adopts or
+  puts on a fresh branch, and refuses one that still lacks them.
+- Workflow and consensus worktree setup print a `WARNING:` naming
+  `workflow_repo_hooks.sh` when their tools folder lacks it, instead of
+  skipping the install silently.
 
 #### Changed
 

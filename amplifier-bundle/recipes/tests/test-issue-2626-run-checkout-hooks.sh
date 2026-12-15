@@ -15,8 +15,11 @@
 #   5 a checkpoint commit through commit_with_pre_commit_guard runs pre-commit
 #   6 a repository with no .pre-commit-config.yaml is left alone
 #   7 each plain recipe push line (step-20b, step-18c, consensus step9 and
-#     step12, the crusty round) pushes with the hooks, stops without one, and
-#     stops loudly when workflow_repo_hooks.sh itself is absent
+#     step12, the crusty round) and the push command the goal turn gives the
+#     build agent push with the hooks, stop without one, and stop loudly when
+#     workflow_repo_hooks.sh itself is absent
+#   8 both setup steps warn, naming the helper, when workflow_repo_hooks.sh is
+#     absent from the tools they use
 #
 # An optional argument runs one case by number.
 set -euo pipefail
@@ -269,9 +272,17 @@ case_6() {
     [[ ! -e "$hooks/pre-commit" && ! -e "$hooks/pre-push" ]] || die "hooks were installed without a config"
 }
 
-# push_line <recipe>: the shipped push line, found by its #2626 marker.
+# push_line <recipe>: the shipped push line, found by its #2626 marker. For
+# the goal turn it is the one command the prompt gives the build agent.
 push_line() {
     local line
+    if [[ $1 == autodrive-goal-turn ]]; then
+        line="$(sed -n 's/.*`\(bash [^`]*workflow_repo_hooks\.sh" require-for-push && git push\)`.*/\1/p' \
+            "$SOURCE/amplifier-bundle/recipes/$1.yaml")"
+        [[ -n "$line" && "$(printf '%s\n' "$line" | wc -l)" -eq 1 ]] || die "$1: expected one gated push command in the prompt"
+        printf '%s\n' "${line//'$AMPLIHACK_HOME/amplifier-bundle/tools'/\$TOOLS_DIR}"
+        return 0
+    fi
     line="$(grep -F '#2626: no push without the hooks' "$SOURCE/amplifier-bundle/recipes/$1.yaml")"
     [[ -n "$line" && "$(printf '%s\n' "$line" | wc -l)" -eq 1 ]] || die "$1: expected one #2626 push line"
     line="${line#"${line%%[![:space:]]*}"}"
@@ -292,6 +303,9 @@ run_push_line() {
     (
         cd "$WT"
         export TOOLS_DIR="$2" WT_TOOL="$2/worktree_setup_path.sh" S="$2/workflow_stage_changes.sh" H="$2"
+        # step-18c's line makes a temp file for its push output that a later
+        # line of the recipe removes; keep it inside the test's own folder.
+        export TMPDIR="$CASE_ROOT"
         export BRANCH current_branch="$BRANCH" remote_branch='' FIRST_PUSH_BRANCH="$BRANCH"
         redact_to_stderr() { "$@" >&2; }; export -f redact_to_stderr
         git config "branch.$BRANCH.remote" origin
@@ -336,10 +350,28 @@ case_7_site() {
 }
 case_7() {
     local r
-    for r in workflow-finalize workflow-pr-review consensus-publish consensus-pr-feedback autodrive-crusty-round; do
+    for r in workflow-finalize workflow-pr-review consensus-publish consensus-pr-feedback autodrive-crusty-round autodrive-goal-turn; do
         case_7_site "$r"
     done
 }
+
+# case_8_variant <default|consensus>: setup with a tools folder that lacks
+# workflow_repo_hooks.sh says so, and installs nothing.
+case_8_variant() {
+    local bundle hooks
+    fixture "no-helper-$1"
+    bundle="$CASE_ROOT/bundle"; mkdir -p "$bundle/amplifier-bundle/tools"
+    cp "$TOOLS"/*.sh "$bundle/amplifier-bundle/tools/"
+    rm -f "$bundle/amplifier-bundle/tools/workflow_repo_hooks.sh"
+    export AMPLIHACK_HOME="$bundle"
+    run_setup "$1"
+    grep -q "WARNING: $bundle/amplifier-bundle/tools/workflow_repo_hooks.sh not found" "$CASE_ROOT/setup.err" \
+        || { cat "$CASE_ROOT/setup.err" >&2; die "$1 setup skipped the hook install without a warning"; }
+    hooks="$(git -C "$WT" rev-parse --path-format=absolute --git-path hooks)"
+    [[ ! -s "$PRE_COMMIT_LOG" && ! -e "$hooks/pre-commit" && ! -e "$hooks/pre-push" ]] \
+        || die "$1 setup installed hooks without the helper"
+}
+case_8() { case_8_variant default; case_8_variant consensus; }
 
 run_case() {
     echo "--- case $1"
@@ -352,7 +384,7 @@ run_case() {
 if (($#)); then
     for c in "$@"; do run_case "$c"; done
 else
-    for c in 1 2 3 4 5 6 7; do run_case "$c"; done
+    for c in 1 2 3 4 5 6 7 8; do run_case "$c"; done
 fi
 if ((FAILURES)); then echo "$FAILURES case(s) failed" >&2; exit 1; fi
 echo "All issue #2626 cases passed"

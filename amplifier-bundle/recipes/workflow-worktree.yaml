@@ -237,7 +237,7 @@ steps:
           git -C "$WORKTREE_PATH" branch --set-upstream-to="origin/$BRANCH_NAME" "$BRANCH_NAME" >&2
         fi
 
-        [ ! -f "$TOOLS_DIR/workflow_repo_hooks.sh" ] || bash "$TOOLS_DIR/workflow_repo_hooks.sh" install "$WORKTREE_PATH" >&2; echo "" >&2  # #2626: the repository's hooks before the first commit
+        if [ -f "$TOOLS_DIR/workflow_repo_hooks.sh" ]; then bash "$TOOLS_DIR/workflow_repo_hooks.sh" install "$WORKTREE_PATH" >&2; else echo "WARNING: $TOOLS_DIR/workflow_repo_hooks.sh not found, so the repository's hooks are not installed in $WORKTREE_PATH: commits there run none of them until they are, and every recipe-owned push stops (#2626)." >&2; fi; echo "" >&2  # #2626: the repository's hooks before the first commit
         echo "=== Worktree Setup Complete (existing-branch path) ===" >&2
 
         # Stdout is reserved for the JSON contract. printf (not heredoc): a heredoc
@@ -375,7 +375,7 @@ steps:
       fi
       export AMPLIHACK_RUNTIME_ROOT; HOST_INPUTS="$TOOLS_DIR/workflow_worktree_host_inputs.sh"; [ ! -f "$HOST_INPUTS" ] || bash "$HOST_INPUTS" link "$REPO_PATH" "$WORKTREE_PATH" >&2 || true  # #3102: link the launch checkout's git-ignored .venv folders
 
-      [ ! -f "$TOOLS_DIR/workflow_repo_hooks.sh" ] || bash "$TOOLS_DIR/workflow_repo_hooks.sh" install "$WORKTREE_PATH" >&2; echo "" >&2  # #2626: the repository's hooks before the first commit
+      if [ -f "$TOOLS_DIR/workflow_repo_hooks.sh" ]; then bash "$TOOLS_DIR/workflow_repo_hooks.sh" install "$WORKTREE_PATH" >&2; else echo "WARNING: $TOOLS_DIR/workflow_repo_hooks.sh not found, so the repository's hooks are not installed in $WORKTREE_PATH: commits there run none of them until they are, and every recipe-owned push stops (#2626)." >&2; fi; echo "" >&2  # #2626: the repository's hooks before the first commit
       echo "=== Worktree Setup Complete ===" >&2
 
       # Output structured JSON for subsequent steps.

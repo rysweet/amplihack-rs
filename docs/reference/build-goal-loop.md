@@ -266,7 +266,7 @@ contract: exit 2 for a bad call, 75 and 79 passed up unchanged.
 | `mark-ready` | pull request | Runs `gh pr ready <n>` and reads back `isDraft`. Refuses a cross-repository pull request | `marked-ready`, `already-ready`, `still-draft`, `not-open`, `refused`, `refused-cross-repo`, `guidance-unknown`, `no-pr`, `failed` |
 | `review` | pull request | Runs one review round at the pushed head through the shared review entry point | the verdict, `no-pr`, `failed` |
 | `wait` | pull request | Uses the [shared conditional REST wait](./autodrive-goal-loop.md#waiting) at the configured interval | `checks-complete` with `checks_state` of `passed`, `failed`, or `unverified`, `head-changed`, `guidance-arrived`, `wait-error` |
-| `prepare-worktree` | recorded branch | Restores a missing worktree, or adopts one, and links host inputs. With `args.fresh`, puts the run's worktree on a [fresh branch](#fresh-branch) from the base. Never uses `-f`, never resets | Reports whether the worktree is usable and which host inputs were linked, or the fresh branch and the base commit it starts at |
+| `prepare-worktree` | recorded branch | Restores a missing worktree, or adopts one, and links host inputs. With `args.fresh`, puts the run's worktree on a [fresh branch](#fresh-branch) from the base. Installs the repository's `pre-commit` and `pre-push` hooks in the worktree and fails, naming them, while either is still missing (#2626). Never uses `-f`, never resets | Reports whether the worktree is usable and which host inputs were linked, or the fresh branch and the base commit it starts at |
 
 How the agent commits and pushes: it runs `git commit` and `git push` in the
 worktree like any developer, through the repository's hooks and never with

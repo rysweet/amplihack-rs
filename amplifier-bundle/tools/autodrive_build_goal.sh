@@ -13,7 +13,9 @@
 #                              when there is none, or the text or gh fails
 #
 # The agent edits, commits and pushes in the worktree itself, through the
-# repository's hooks. Fixed code here opens and marks the pull request, runs a
+# repository's hooks. prepare-worktree installs those hooks in the worktree it
+# restores, adopts or puts on a fresh branch, and refuses it while they are
+# missing (#2626); the goal turn checks them again before each push. Fixed code here opens and marks the pull request, runs a
 # review round or a check wait through PR 1's goal tool, and restores or adopts
 # a worktree, or puts the run's worktree on a fresh branch from the base (#3592). It never merges: there is no merge word, and nothing here calls
 # `gh pr merge`. A build ends with its pull request open.
@@ -284,14 +286,33 @@ adoption_ok() {
   return 1
 }
 
+# hooks_for_worktree <worktree> (#2626): the agent commits and pushes in the
+# run's worktree with plain git, so its only checks are the repository's own
+# hooks. This installs them when they are missing, then refuses the worktree,
+# with the reason on stdout, while either hook is still missing: pre-commit not
+# on PATH, a failed install, or a core.hooksPath that does not provide them.
+# A worktree without a .pre-commit-config.yaml passes.
+hooks_for_worktree() {
+  local h="$HERE/workflow_repo_hooks.sh"
+  [ -f "$h" ] || { echo "workflow_repo_hooks.sh is missing beside autodrive_build_goal.sh, so the repository's hooks in ${1} can be neither installed nor checked before a push (#2626)"; return 1; }
+  # Sourced in the caller's command substitution, so nothing leaks into the tool.
+  # shellcheck source=workflow_repo_hooks.sh
+  . "$h" || { echo "workflow_repo_hooks.sh did not load, so the repository's hooks in ${1} can be neither installed nor checked before a push (#2626)"; return 1; }
+  repo_hooks_install "$1"
+  repo_hooks_require_for_push "$1" && return 0
+  echo "hooks missing or not executable: ${REPO_HOOKS_MISSING}, in ${REPO_HOOKS_DIR}. A push from ${1} would skip the repository's checks; run '${REPO_HOOKS_INSTALL_CMD}' there, then prepare the worktree again (#2626)"
+  return 1
+}
+
 # worktree_for <branch>: an existing linked worktree on <branch>, or a new one
-# under the repository's worktree root. Never -f, never a reset.
+# under the repository's worktree root, refused while it lacks the
+# repository's hooks (hooks_for_worktree). Never -f, never a reset.
 WT_PATH=""
 worktree_for() {
   local b="$1" listed root target rc
   WT_PATH=""
   listed="$(build_worktree_lookup "$LAUNCH" "$b")"
-  if [ -n "$listed" ] && [ -d "$listed" ]; then WT_PATH="$(cd "$listed" && pwd -P)"; return 0; fi
+  if [ -n "$listed" ] && [ -d "$listed" ]; then WT_PATH="$(cd "$listed" && pwd -P)"; hooks_for_worktree "$WT_PATH"; return; fi
   git -C "$LAUNCH" worktree prune 2>/dev/null || :
   root="$(bash "$HERE/workflow_worktree_root.sh" root "$LAUNCH" 2>/dev/null)" || { echo "the repository's main checkout could not be worked out"; return 1; }
   target="${ID_WORKTREE:-}"
@@ -307,6 +328,7 @@ worktree_for() {
   fi
   [ "$rc" -eq 0 ] || { echo "git worktree add failed (exit ${rc}): $(build_redact_tail < "$S/wt.log")"; return 1; }
   WT_PATH="$(cd "$target" && pwd -P)"
+  hooks_for_worktree "$WT_PATH"
 }
 
 write_identity() { # write_identity <branch> <worktree> <source> [previous json] [previous branch]
@@ -331,7 +353,7 @@ linked_names() { # the host inputs that are links in the worktree, as a JSON arr
 # it is. Never a reset, a stash or a forced switch: a switch git declines is
 # reported for the turn to judge.
 fresh_branch() {
-  local want="$1" wt real base old name start fetched=true rc
+  local want="$1" wt real base old name start fetched=true rc why
   wt="${ID_WORKTREE:-$(build_ws_field worktree_path)}"
   case "$wt" in /*) ;; *) wt="" ;; esac
   if [ -z "$wt" ] || [ ! -d "$wt" ] || [ -L "$wt" ]; then
@@ -345,6 +367,7 @@ fresh_branch() {
   if [ "$rc" -ne 0 ]; then
     result failed "a fresh branch is made only in the run's own linked worktree; ${real} is not one of the launch checkout's"; return 0
   fi
+  if ! why="$(hooks_for_worktree "$real")"; then result failed "no fresh branch was made: ${why}"; return 0; fi
   base="${RECIPE_VAR_base_branch:-}"; build_valid_branch "$base" || base="$ID_BASE"
   build_valid_branch "$base" || base="$(build_ws_field base_branch)"
   build_valid_branch "$base" || { result failed "the base branch is not known from base_branch, the run identity or worktree_setup, so there is nothing to start a fresh branch from"; return 0; }

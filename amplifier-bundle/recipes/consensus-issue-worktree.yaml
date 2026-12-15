@@ -191,7 +191,7 @@ steps:
           echo "ERROR: branch '$BRANCH_NAME' not found locally or on origin." >&2
           exit 1
         fi
-        [ ! -f "$TOOLS_DIR/workflow_repo_hooks.sh" ] || bash "$TOOLS_DIR/workflow_repo_hooks.sh" install "$WORKTREE_PATH" >&2  # #2626: hooks before the first commit. MIRROR #1930: setup never pushes; link only a matching remote ref locally.
+        if [ -f "$TOOLS_DIR/workflow_repo_hooks.sh" ]; then bash "$TOOLS_DIR/workflow_repo_hooks.sh" install "$WORKTREE_PATH" >&2; else echo "WARNING: $TOOLS_DIR/workflow_repo_hooks.sh not found, so the repository's hooks are not installed in $WORKTREE_PATH: commits there run none of them until they are, and every recipe-owned push stops (#2626)." >&2; fi  # #2626: hooks before the first commit. MIRROR #1930: setup never pushes; link only a matching remote ref locally.
         if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH_NAME"; then
           git -C "$WORKTREE_PATH" branch --set-upstream-to="origin/$BRANCH_NAME" "$BRANCH_NAME" >&2
         fi
@@ -358,7 +358,7 @@ steps:
         bash "$TOOLS_DIR/amplihack_run_owned.sh" setup-worktree "$SETUP_STATE" "$WORKTREE_PATH" "$BRANCH_NAME" || true
       fi
 
-      [ ! -f "$TOOLS_DIR/workflow_repo_hooks.sh" ] || bash "$TOOLS_DIR/workflow_repo_hooks.sh" install "$WORKTREE_PATH" >&2  # #2626: hooks before the first commit. MIRROR #1930, #3592: setup never pushes. A branch it resumes (reused or
+      if [ -f "$TOOLS_DIR/workflow_repo_hooks.sh" ]; then bash "$TOOLS_DIR/workflow_repo_hooks.sh" install "$WORKTREE_PATH" >&2; else echo "WARNING: $TOOLS_DIR/workflow_repo_hooks.sh not found, so the repository's hooks are not installed in $WORKTREE_PATH: commits there run none of them until they are, and every recipe-owned push stops (#2626)." >&2; fi  # #2626: hooks before the first commit. MIRROR #1930, #3592: setup never pushes. A branch it resumes (reused or
       # attached) keeps or gets its link to a matching remote ref, as on the
       # existing-branch path; a branch created new has no upstream until its first push.
       if ! cd "$WORKTREE_PATH"; then
