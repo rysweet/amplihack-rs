@@ -58,7 +58,16 @@ not protected either.
   as replaced. Nothing retries; the next cycle checks again.
 - When a usage read or a token refresh is still running, the switch waits
   for the next cycle.
-- A stop requested before the switch ends the rotator instead.
+- A stop requested before the switch ends the rotator instead. A SIGTERM or
+  SIGINT that arrives after that last check and before the new binary has
+  set up its handlers ends the rotator and leaves a stale pid file. That
+  interval is the new binary's start-up: loading, argument parsing and
+  settings resolution.
+- The new binary skips the start-up self-heal, the framework re-stage other
+  commands run when the install stamp differs from the binary's version.
+  An install switches the link before it writes the stamp, so a re-stage
+  there would wait for the install to finish or run an install inside the
+  rotator. `amplihack profile rotate start` and every launch still run it.
 - An installed binary that starts but rejects the rotator's arguments ends
   the rotator. This is not a failed switch: the old image has already been
   replaced, so nothing can continue.

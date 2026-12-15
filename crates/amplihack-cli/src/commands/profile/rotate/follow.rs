@@ -47,7 +47,11 @@
 //! - I7: a stop flag set before the final check means exit, not re-exec.
 //!   A signal that lands between that check and the new image installing
 //!   its handlers takes the default action and ends the process, leaving
-//!   a stale pid file; that gap is a few microseconds.
+//!   a stale pid file. That gap is the new image's start-up: loading,
+//!   argument parsing and settings resolution. `profile rotate watch` is
+//!   exempt from the start-up self-heal, so the gap never includes a wait
+//!   for the install lock or an install (an install switches the link
+//!   before it writes the version stamp).
 //! - I8: when the exec fails, the failure is logged once, the rotator stops
 //!   following (no retry, not even for a later install), the follow claim
 //!   is removed from `rotator.json`, and the rotator continues on its old
