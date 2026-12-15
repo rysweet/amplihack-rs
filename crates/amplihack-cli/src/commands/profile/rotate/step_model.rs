@@ -107,7 +107,8 @@ fn note(
         Ok(Stored::Kept { stands, .. }) => stands,
         Ok(Stored::NoLedger) => false,
         Err(BUSY) if handoff::hand_on_model(&rs, login, model, rec) => {
-            eprintln!("{}", msg::step_model_limit_handed_on(login, model));
+            let line = msg::step_model_limit_handed_on(login, model);
+            super::logged::stderr_only(&rs, at, &line, super::logged::print);
             false
         }
         Err(why) => {

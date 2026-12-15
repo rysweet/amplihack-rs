@@ -277,8 +277,11 @@ fn one_shot_fresh_live_reading_stays_and_threshold_still_swaps() {
 }
 
 /// Issue #2211 B1/B2 out of process: a passive reading of the live login
-/// older than one `--interval` is read again once, directly, from the login
-/// in `HOME/.claude`, and the decision uses that figure.
+/// older than one `--interval` is not decided on; the live login is read
+/// directly from `HOME/.claude`, and the decision uses that figure. Since
+/// issue #3392 the rotator reads its live login from the usage endpoint in
+/// every cycle, so the stored reading is never taken and no
+/// `stale live reading; re-read` line follows.
 ///
 /// The stale passive figure (20%) would stay under `--session-at 70`; the
 /// server's figure for the home credential (90%) swaps. A `would swap` with
@@ -313,7 +316,10 @@ fn one_shot_old_passive_live_reading_is_reread_from_home() {
         .lines()
         .filter(|l| *l == "stale live reading; re-read")
         .count();
-    assert_eq!(stale, 1, "exactly one stale line:\n{out}");
+    assert_eq!(
+        stale, 0,
+        "the live login was read fresh, not re-read:\n{out}"
+    );
     assert!(
         out.lines().any(|l| l.starts_with("cycle live=work ")),
         "no cycle line for work:\n{out}"

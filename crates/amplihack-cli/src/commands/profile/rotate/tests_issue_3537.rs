@@ -377,3 +377,34 @@ fn only_a_step_block_on_a_plan_login_is_ended_by_room() {
         assert!(ended.is_empty(), "{case}");
     }
 }
+
+/// Issue #3392: a session stop on the live plan login, handed to the rotator
+/// (`profile note-limit`), writes a step's session block on that login. The
+/// cycle the block starts reads the live login fresh. When that reading,
+/// taken after the block's `at`, shows both windows below 100%, it prevails:
+/// the block ends and the rotator stays.
+#[test]
+fn issue_3392_a_live_session_block_ends_on_the_cycles_fresh_reading_with_room() {
+    for (label, s) in BOTH {
+        let f = fleet(&["other"], &[]);
+        let at = clock() - 1;
+        let mut l = f.e.rs.load_ledger().unwrap().unwrap();
+        let block = OverflowBlock {
+            at,
+            until: at + 2 * HOUR,
+            reason: "spend_limit".into(),
+            kind: Some("session_limit".into()),
+        };
+        l.overflow_blocked.insert("work".into(), block);
+        f.e.rs.save_ledger(&l).unwrap();
+        let live = reading((20.0, clock() + 4 * HOUR), (41.0, clock() + 3 * DAY), None);
+        let other = reading((10.0, clock() + 4 * HOUR), (20.0, clock() + 3 * DAY), None);
+        let out = run(&f, s(), live, &[("other", other)], &[]);
+        let log = f.log();
+        assert_eq!(block_of(&f, "work"), None, "{label}: ended: {log}");
+        let line = msg::block_room_seen(&name("work"));
+        assert_eq!(lines_with(&log, &line).len(), 1, "{label}: one line: {log}");
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: the rotator stays: {log}");
+    }
+}

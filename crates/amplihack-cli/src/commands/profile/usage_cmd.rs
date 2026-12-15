@@ -460,6 +460,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         now,
         keep_raw: raw,
         record_usage: false, // The command records its rows together after output.
+        live_unstored: false,
     };
     let pool = match mode {
         ProbeMode::Auto | ProbeMode::Text | ProbeMode::ControlOnly => claude_bound,
@@ -1513,6 +1514,13 @@ pub(super) struct RowReader {
     /// Rotator reads record their observations before returning the result.
     /// The usage command records its completed rows as one batch instead.
     pub(super) record_usage: bool,
+    /// Issue #3392: the rotator's reads, dry runs included. Its live row is
+    /// never answered from a stored reading: a stored reading is the
+    /// server's figure when it was taken, up to 300 s ago, and misses any use
+    /// since then by another host on the same login, so the live figure is
+    /// read from the usage endpoint each cycle. A saved 429 deadline still
+    /// declines the read locally. Candidates keep their stored readings.
+    pub(super) live_unstored: bool,
 }
 
 impl RowReader {
@@ -1624,8 +1632,15 @@ impl RowReader {
         };
         #[cfg(unix)]
         let login = identity();
+        let unstored;
+        let env = if live {
+            unstored = self.live_env();
+            &unstored
+        } else {
+            &self.env
+        };
         let p = self.finish(usage_source::read_from(
-            &self.env,
+            env,
             &plan,
             self.store.root(),
             self.home.as_deref().unwrap_or(self.store.root()),
@@ -1699,8 +1714,27 @@ impl RowReader {
         })
     }
 
+    /// Issue #3392: the settings for a read of the live login, whether a
+    /// profile holds it ([`Self::profile_with`]) or not ([`Self::home`]).
+    /// Stored readings are off for the rotator's live row, as the freshness
+    /// re-read turns them off (`fresh_reread::reread_env`). Every live row,
+    /// the rotator's or `profile usage`'s, skips the login's kept endpoint
+    /// reading (#3726): another host may be using the live login, so its
+    /// figure is asked of the endpoint.
+    fn live_env(&self) -> SourceEnv {
+        SourceEnv {
+            passive_max_age: if self.live_unstored {
+                0
+            } else {
+                self.env.passive_max_age
+            },
+            kept: false,
+            ..self.env.clone()
+        }
+    }
+
     /// The `~/.claude` row of a login no profile holds: no passive step and
-    /// no refresh.
+    /// no refresh, and the live row's settings ([`Self::live_env`]).
     pub(super) fn home(&self) -> Probe {
         let claude = |m: ProbeMode| {
             usage_source::fallback_with(&self.binary, |bin| {
@@ -1721,7 +1755,7 @@ impl RowReader {
             overflow: false,
         };
         self.finish(usage_source::read_from(
-            &self.env,
+            &self.live_env(),
             &plan,
             self.store.root(),
             home,
