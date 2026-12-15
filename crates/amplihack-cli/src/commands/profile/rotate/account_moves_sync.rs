@@ -123,9 +123,10 @@ pub fn after_command(store: &ProfileStore, home: Option<&Path>) {
     }
 }
 
-/// After each rotator cycle, its first at start among them: writes every
-/// folder when its `approve_account_moves` setting is on and the cycle is
-/// not a dry run. A paused rotator runs no cycle, and so writes nothing.
+/// After each rotator cycle, its first at start among them, and after a
+/// watch cycle that failed: writes every folder when its
+/// `approve_account_moves` setting is on and the cycle is not a dry run.
+/// A paused rotator runs no cycle, and so writes nothing.
 pub fn after_cycle(ctx: &Ctx) {
     if ctx.read_only || !ctx.settings.approve_account_moves {
         return;

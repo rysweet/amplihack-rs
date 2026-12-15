@@ -323,7 +323,11 @@ pub fn watch(
                 // Issue #2279 (D6): heal the hooks block after the cycle,
                 // outside the swap lock. It never changes the outcome.
                 Ok(outcome) => super::hook_heal::after_cycle(outcome, &ctx),
-                Err(e) => log_line(&rs, &failure(&e)),
+                // Issue #3916: a failed cycle still puts back dropped pairs.
+                Err(e) => {
+                    log_line(&rs, &failure(&e));
+                    super::swap::account_moves::after_cycle(&ctx);
+                }
             }
         } else if !idle {
             idle = true;
