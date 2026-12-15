@@ -434,8 +434,10 @@ earlier one failed, and the final error names every failure.
       A folder that was replaced by another one is kept and the run fails;
       see [A replaced runtime folder is refused](#a-replaced-runtime-folder-is-refused).
    2. Finalises `run.json` with the end time, outcome and step summary.
-   3. Removes the run's own build output: the private `CARGO_TARGET_DIR` and
-      `target/` in each linked worktree the run owns or was started in. This
+   3. Removes the run's own build output: the private `CARGO_TARGET_DIR`,
+      `target/` in each linked worktree the run owns or was started in, and
+      each pre-commit target the run recorded as `created`, also when its
+      worktree is kept and when the checkout is a main checkout. This
       happens after the report is written, after a success or a failure, and
       does not depend on `AMPLIHACK_CLEANUP_ON_EXIT`. See
       [Remove a run's own build output](#remove-a-runs-own-build-output).
@@ -764,8 +766,26 @@ It removes:
   link, stays on one device, and does not enter a tagged folder, a folder
   holding `.git` or the run's `runtime/`. The rest of the run folder, such as
   the build goal's identity files, turns and logs, stays.
+- each pre-commit target the run recorded in its `owned-paths` as `created`
+  (issue #3871), when it sits directly in `<work root>/targets`, in
+  `${XDG_CACHE_HOME:-$HOME/.cache}/amplihack` or in a usable
+  `AMPLIHACK_BUILD_TARGET_ROOT`, and its name is
+  `amplihack-precommit-target-<hash>`. It stays when another active run
+  records it, or when a running process has its working folder, an open
+  file or its temporary folder in it; that is one warning line. A `created`
+  target elsewhere, such as in the temporary folder the hook falls back to,
+  or with another name, is kept with one warning line. A `reused`
+  target, and a target line with no origin, are never removed here. This
+  holds also when the worktree is kept and when the checkout is a main
+  checkout. A target that is a symbolic link is not followed and stays with
+  one warning line; see
+  [When a target is removed](#when-a-target-is-removed). The run end reads
+  `AMPLIHACK_BUILD_TARGET_ROOT` from the environment of the `amplihack recipe
+  run` process, so set it there, not only where the hook runs. The next
+  commit in the same checkout builds again, from the compile cache when one
+  is set.
 
-A main checkout is never touched, and only the `target` folder at a worktree
+A main checkout's own folder is never touched, and only the `target` folder at a worktree
 root is considered, not those of nested crates.
 
 **A linked worktree's `target/` is removed at the end of every run, and there
@@ -910,12 +930,26 @@ to a linked worktree: a folder whose `.git` is a regular file starting with
 fails the checks above are skipped, with a warning where the entry looked like
 a worktree. Only the `target/` at the worktree root is ever removed.
 
+A `target` entry is used at run end only when its origin is `created` and the
+path sits directly in one of the hook's own folders under the hook's own
+name. The checkout field is not read, so the target of a main checkout the
+run built in first is removed too. Any other `created` entry that exists is
+kept with one warning line. A `reused` entry, and a target line with no
+origin, are never removed at run end.
+
 ### Nested runs
 
 A recipe started from a step of another run is a nested run. A run is nested
 when `AMPLIHACK_RUN_ID` is set and not empty in its environment. It removes
 `target/` only from worktrees in its own `owned-paths`, and leaves the
 inherited `CARGO_TARGET_DIR` and the launch folder's `target/` alone.
+
+Each recipe run, nested or not, removes the pre-commit targets it created
+when it ends. A goal loop starts a separate recipe run for each turn, and a
+step can start `default-workflow` as its own recipe run. So each such turn or
+nested run that commits compiles into a new folder, from nothing or from the
+compile cache when one is set, and removes that folder when it ends, while
+the run that started it goes on. This cost is accepted.
 
 This protection has a limit. A worktree that a nested run reuses is recorded
 in that run's `owned-paths` as well, so when a sub-recipe reuses its parent's
@@ -1236,8 +1270,14 @@ takes that clone's branches and stash with it, and nothing is left behind.
 
 ## When a target is removed
 
-A target recorded in the five-field format is removed only when one of three
-events happens. There is no age rule: `--keep-hours` and
+A run removes each target it recorded as `created` when it ends, whatever
+its outcome, also when its worktree is kept and when the checkout is a main
+checkout. It keeps the target when another active run records it or a live
+process uses it. See
+[Remove a run's own build output](#remove-a-runs-own-build-output).
+
+Apart from that run-end removal, the sweep removes a target recorded in the
+five-field format only when one of three events happens. There is no age rule: `--keep-hours` and
 `AMPLIHACK_CLEANUP_KEEP_HOURS` do not delay or cause the removal, and a target
 is never removed because it is old.
 
@@ -1258,10 +1298,11 @@ In every other case the target is kept and the entry says why:
 | The checkout path could not be checked, for example `EACCES`. | `checkout state unknown: <error>` |
 | Another active run records the same target. | the existing `recorded by active run <id>` reason |
 
-So the target of your main checkout is never removed at the end of a run, even
-when a run built in it first, because the main checkout is never a worktree
-the sweep removes. It goes only if the main checkout folder itself
-is deleted (event b).
+So the sweep never removes the target of your main checkout, because the
+main checkout is never a worktree the sweep removes. A run that built it
+first, and so recorded it as `created`, removes it when that run ends. A
+`reused` target of the main checkout goes only if the main checkout folder
+itself is deleted (event b).
 
 Rule (a) needs the worktree to be gone. Cleanup removes worktrees before
 targets, and just before removing a target under rule (a) it checks the
@@ -1272,13 +1313,21 @@ that `git worktree remove` refused, keeps the target with the reason
 Every removal, whatever the event, also needs the checks in
 [Safety rules](#safety-rules), including a free `.cargo-lock`.
 
-Issue #2039 asked that a run's target be gone when the run ends. Cleanup
-instead removes it when the run's worktree is removed (events a and c). While
-the worktree is kept, for example an auto-drive PR worktree waiting for
-review, its target stays, because the next commit in that worktree would
-otherwise rebuild it from nothing (2-5 GB of build output). The target goes
-in the same sweep that removes the worktree, or when the checkout folder is
-deleted by any other means (event b).
+Issue #2039 asked that a run's target be gone when the run ends. Issue #3871
+does that for the targets a run created: the run removes them when it ends,
+also while the worktree is kept, for example an auto-drive PR worktree
+waiting for review. The next commit in that worktree then builds again, from
+nothing or from the compile cache when one is set. A `reused` target stays
+while its worktree is kept, and the sweep removes it with the worktree
+(events a and c), or when the checkout folder is deleted by any other means
+(event b).
+
+A pre-commit target that is a symbolic link stays at run end: the run end
+does not follow links and prints one warning line. On a host where a cargo
+wrapper replaces each new hook build folder with a link to a folder on
+another disk, the compile output therefore stays until the sweep removes the
+worktree, as before issue #3871. Set `AMPLIHACK_BUILD_TARGET_ROOT` to a folder
+on that disk instead, and the run end removes the folders there.
 
 Example: a run builds in a new worktree for `feat/issue-2039`, commits, and
 its PR merges. At the next sweep the worktree passes its checks and is

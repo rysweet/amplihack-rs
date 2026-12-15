@@ -190,6 +190,7 @@ fn live_room(f: &Fx, tag: Tag, swapped: bool, l: &RotateLedger) -> Option<bool> 
         tag: Some(tag),
         swapped: swapped.then_some(&moved),
         swapped_at: t,
+        on_credit: false,
     };
     d.live_room(l, ctx.settings.session_at)
 }

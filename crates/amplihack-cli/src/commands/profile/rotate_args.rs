@@ -88,6 +88,9 @@ pub struct TuneFlags {
     /// Shared directory where each rotator records its live login; a login live in another rotator ranks after an otherwise equal one, and is never left out (default: off)
     #[arg(long, value_name = "DIR")]
     pub shared_live_dir: Option<String>,
+    /// Profile to take, even with its usage reading full, when no plan login has room; it leaves as soon as one has (default: none)
+    #[arg(long, value_name = "PROFILE")]
+    pub credit_fallback: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, clap::Args)]

@@ -1,4 +1,6 @@
-//! The only code that deletes a pre-commit target (issue #2039, D5, D7, D8).
+//! The sweep's removal of a pre-commit target (issue #2039, D5, D7, D8). A
+//! run's own end removes the targets it created through `build_output`
+//! (issue #3871), which keeps a link instead of following it.
 //!
 //! A target is a folder directly under a managed root (`<work root>/targets`
 //! or the hook's cache base), or a link there to a folder on another disk.
