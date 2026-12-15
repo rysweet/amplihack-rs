@@ -32,9 +32,14 @@
 //!   [`serve_way`]: a plan login with session room; else, rule 1 set aside,
 //!   the best eligible plan login below 100% of both windows
 //!   ([`last_way_off`]); else the plan login that regains capacity first
-//!   ([`first_to_regain`]), such as one whose session is full. With no known
+//!   (`capacity::first_to_regain`), such as one whose session is full. With no known
 //!   regain time the ALERT stays. On these two ways a plan login rule 1
 //!   holds back still holds the API key, as before #1906.
+//!
+//! - Issue #3860: a plan login above `--target-week-max` with session room
+//!   is weekly room ([`above_room`]): it holds every per-token tier after
+//!   the plan room and model rules, and is a way off overflow after every
+//!   login under the ceiling ([`way_off`]). See `overflow_above.rs`.
 //!
 //! - Issue #3689: the models `--overflow-ignores-model-week` names. Unset,
 //!   overflow is entered and left as before, with every per-model week
@@ -59,6 +64,11 @@ use super::super::settings::Settings;
 use super::verdict::{Fallback, ServeWay, Unserving};
 use crate::commands::profile::name::ProfileName;
 
+#[path = "overflow_above.rs"]
+mod above;
+pub(in crate::commands::profile::rotate) use above::above_room;
+pub(super) use above::{way_off, weekly_room};
+
 /// Whether any plan login, the live one included, is room for the overflow
 /// rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,16 +81,51 @@ pub(super) struct Rooms {
     pub below_at: bool,
     /// None is room, and one is eligible: it holds the API-key tier only.
     pub near: bool,
+    /// Issue #3860: a plan login is weekly room above the ceiling
+    /// ([`above_room`]), or the live login is above the ceiling and below
+    /// `--session-at` with both windows below 100%. It holds every per-token
+    /// tier once the plan room and model rules made no move.
+    pub above: bool,
+    /// Issue #3860: the live login alone is that room above the ceiling.
+    pub live_above: bool,
 }
 
 /// [`Rooms`] for the live login `live` and the plan candidates `plan`.
 pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
     let below_at = below_thresholds(s, live) || plan.iter().any(|c| plan_room(s, c));
     let eligible = std::iter::once(live).chain(plan).any(|c| fits(s, c));
+    let live_above = above::live(s, live);
     Rooms {
         below_at,
         near: eligible && !below_at,
+        above: live_above || plan.iter().any(|c| above_room(s, c)),
+        live_above,
     }
+}
+
+/// Review round 6 item 2: the move `d` the overflow rule returns off a live
+/// plan login that holds the per-token tiers (`tiers`: a credit login or the
+/// API key, not blocked, in any organisation pool). When the hold is the live
+/// login's own weekly room above the ceiling (`Rooms::live_above`), `d` can
+/// only be a move onto a login at or above `--session-at` or with a model
+/// week at or above `--week-at` ([`onto_near`]): the live login stays.
+/// Without this the two would swap back and forth, each due on its own
+/// reading, where before issue #3860 the move went onto credits.
+pub(super) fn keep_live(rooms: Rooms, d: Decision, tiers: bool) -> Decision {
+    if tiers && rooms.live_above && matches!(d, Decision::Swap { .. }) {
+        return Decision::Stay;
+    }
+    d
+}
+
+/// Issue #3860: whether the live plan login `live` is itself room for the
+/// overflow rule ([`below_thresholds`], or above the ceiling with room, the
+/// live half of `Rooms::above`), so it holds every per-token tier on its own
+/// account. When it is not and the gate still holds a tier through
+/// `Rooms::above`, a plan login above the ceiling holds it, and the decision
+/// takes that login (`affinity::above_ceiling`).
+pub(in crate::commands::profile::rotate) fn live_is_room(s: &Settings, live: &Measured) -> bool {
+    below_thresholds(s, live) || above::live(s, live)
 }
 
 pub(super) fn fits(s: &Settings, c: &Measured) -> bool {
@@ -105,7 +150,8 @@ pub(in crate::commands::profile::rotate) fn plan_room(s: &Settings, c: &Measured
     fits(s, c) && session_room::has_session_room(s, c)
 }
 
-/// The plan targets that are a way off overflow: those [`plan_room`].
+/// The plan targets that are a way off overflow: those [`weekly_room`]
+/// (issue #3860: above the ceiling too; [`way_off`] ranks them last).
 /// Issue #3689: a target whose every spent model week is a named model
 /// (`Windows::ignored_model`) is judged on its [`aggregate`] reading,
 /// eligible and with session room ([`plan_room`] without the per-model
@@ -119,7 +165,7 @@ pub(super) fn room(s: &Settings, targets: &[Measured]) -> Vec<Measured> {
             Some(_) => Some(aggregate(c)).filter(|a| {
                 target::fit(a, s.target_week_max).is_ok() && session_room::has_session_room(s, a)
             }),
-            None => plan_room(s, c).then(|| c.clone()),
+            None => weekly_room(s, c).then(|| c.clone()),
         })
         .collect()
 }
@@ -315,41 +361,29 @@ pub(super) fn last_way_off(s: &Settings, targets: &[Measured]) -> Option<Decisio
 /// (`session_room::with_room`). Else rule 1 is set aside, since the live
 /// login already declines every call: the best eligible login of the
 /// unguarded `targets` ([`Fallback::BelowFull`]), else the one of them that
-/// regains first ([`first_to_regain`], [`Fallback::RegainsFirst`]). The
-/// [`ServeWay`] is set only for a fallback, for the swap line. `None` when
-/// no way is known, and the ALERT stays.
+/// regains first (`capacity::first_to_regain`, [`Fallback::RegainsFirst`]),
+/// `kept` first while it is among them (issue #3860). The [`ServeWay`] is
+/// set only for a fallback, for the swap line. `None` when no way is known,
+/// and the ALERT stays.
 pub(super) fn serve_way(
     s: &Settings,
     (ways, targets): (&[Measured], &[Measured]),
-    live: Unserving,
+    (live, kept): (Unserving, Option<&ProfileName>),
 ) -> Option<(Decision, Option<ServeWay>)> {
     if let Some(d) = last_way_off(s, ways) {
         return Some((d, None));
     }
     let (d, fallback) = last_way_off(s, targets)
         .map(|d| (d, Fallback::BelowFull))
-        .or_else(|| first_to_regain(s, targets).map(|d| (d, Fallback::RegainsFirst)))?;
+        .or_else(|| {
+            let d = super::capacity::first_to_regain(s, targets, kept);
+            d.map(|d| (d, Fallback::RegainsFirst))
+        })?;
     let Decision::Swap { to, .. } = &d else {
         return Some((d, None));
     };
     let to = to.clone();
     Some((d, Some(ServeWay { to, live, fallback })))
-}
-
-/// Issue #3568: the way off a login that cannot serve when
-/// [`last_way_off`] finds no eligible plan login: the plan login of `targets`
-/// that regains capacity first (`capacity::regains`). Logins with no known
-/// regain time, a blocked one included, are left out, and a tie goes to the
-/// first in `targets`. `None` when no regain time is known.
-pub(super) fn first_to_regain(s: &Settings, targets: &[Measured]) -> Option<Decision> {
-    targets
-        .iter()
-        .filter_map(|c| super::capacity::regains(s, &c.reading, &c.windows).map(|t| (t, c)))
-        .min_by_key(|(t, _)| *t)
-        .map(|(_, c)| Decision::Swap {
-            to: c.name.clone(),
-            reason: Reason::OverflowOut,
-        })
 }
 
 #[cfg(test)]

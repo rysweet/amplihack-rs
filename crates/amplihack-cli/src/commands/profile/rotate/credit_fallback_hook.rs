@@ -9,7 +9,10 @@
 //! target rules would take it, apart from the week ceiling: its session is
 //! below `--session-at` and at or below `--session-at` minus `--margin`
 //! (rule 1 of #1906, `session_room::session_fits`), no window is at 100%, it
-//! has no standing block and no rule keeps it out this cycle. A login whose
+//! has no standing block and no rule keeps it out this cycle. A login above
+//! the ceiling has room only when the move above the ceiling would take it
+//! (`overflow_near::above_room`): it also has no per-model week at or above
+//! `--week-at` (issue #3860, review round 8). A login whose
 //! room is not known keeps the fallback out: credits are not spent on a
 //! guess. Its room is known to be none only from a reading taken in this
 //! cycle, or from a stored window whose own reset is still ahead; a last
@@ -41,9 +44,10 @@
 
 use super::super::capacity::Room;
 use super::super::decide::session_room::session_fits;
-use super::super::decide::target::{Block, LiveRoom, fit, standing_block};
+use super::super::decide::target::{Block, LiveRoom, Unfit, fit, standing_block};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, Win};
 use super::super::ledger::{RotateLedger, SPEND_LIMIT};
+use super::super::overflow::near::above_room;
 use super::super::spend_blocks::{CREDIT_LIMIT, kind_label};
 use super::Settings;
 use crate::commands::profile::name::ProfileName;
@@ -169,7 +173,14 @@ fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
         return stored_none(s, c, cy.now).then_some(false);
     }
     // Read in this cycle: a reading with no figures is no room, as the
-    // overflow rules treat it; the cycle can never move onto it.
+    // overflow rules treat it; the cycle can never move onto it. Issue
+    // #3860, review round 8: a login above the ceiling is room only by the
+    // test the move above the ceiling uses (`above_room`), per-model weeks
+    // included, so a login the cycle will not take never keeps the fallback
+    // out.
+    if fit(c, s.target_week_max) == Err(Unfit::AboveCeiling) {
+        return Some(above_room(s, c));
+    }
     match (fit(c, 100), c.reading) {
         (Ok(_), Reading::Measured { session, .. }) => Some(session_fits(s, session)),
         _ => Some(false),

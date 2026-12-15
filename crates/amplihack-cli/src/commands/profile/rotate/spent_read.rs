@@ -2,7 +2,9 @@
 //! it took of the login shows a week spent whose stated reset is still to
 //! come. Within one window a login's use only rises until the window resets,
 //! so until then a read of such a login says nothing the stored reading does
-//! not, and the login cannot be chosen as a target.
+//! not. Above the ceiling the login is a target only as weekly room with
+//! session room (issue #3860), decided on the stored reading, which the
+//! confirmation reads again before a swap.
 //!
 //! In every watch cycle, interval and event alike, a candidate is not read
 //! when its [`Stored`] reading stands under this rule at the cycle's clock
@@ -41,6 +43,12 @@
 //! did not read. A login taken for its session alone (#3728) is not spent:
 //! its week can have room, so the history records its kept reading as any
 //! cycle's stored reading, and `rotate status` counts it from that reading.
+//! Issue #3860: nor is a login taken only for an all-models week above
+//! `--target-week-max` and below 100%, which may be weekly room above the
+//! ceiling; only a week at 100% gets the mark. Each cycle that keeps such a
+//! reading records it in its own history line, at the time it was taken
+//! ([`kept_above`]), so `rotate status` counts the login from that line and
+//! not from an older one.
 //!
 //! No timer, retry, poll or setting ends the skip. The first cycle whose
 //! clock is at or after the reset of the reading's session or all-models
@@ -68,6 +76,9 @@ mod tests;
 #[cfg(test)]
 #[path = "tests_issue_3717_cycle.rs"]
 mod tests_3717;
+#[cfg(test)]
+#[path = "tests_issue_3860_status.rs"]
+mod tests_3860_status;
 
 impl Stored {
     /// The reading kept for `name`, marked as [`Stored::usable`] marks it,
@@ -99,8 +110,13 @@ impl Stored {
 /// named in `--overflow-ignores-model-week`. `None` when no such window is
 /// open.
 fn spent_until(p: &Probed, s: &Settings, now: i64) -> Option<i64> {
+    spending_until(p, s, now, s.target_week_max)
+}
+
+/// [`spent_until`] with the all-models week spending above `ceiling`.
+fn spending_until(p: &Probed, s: &Settings, now: i64, ceiling: u8) -> Option<i64> {
     let open = |reset: Option<i64>| reset.filter(|r| *r > now);
-    let ceiling = f64::from(s.target_week_max);
+    let ceiling = f64::from(ceiling);
     let week = p
         .windows
         .week
@@ -127,12 +143,14 @@ fn session_full(p: &Probed, s: &Settings, now: i64) -> bool {
 
 /// Issue #3717: the spent mark of `p`, a reading [`split`] took in place of a
 /// read at `now`. `until` is when no spending window of it is left
-/// ([`spent_until`]). `w_after` is the all-models week still used then: 0
+/// ([`spent_until`]), counting the all-models week only at 100%: issue
+/// #3860, a week above `--target-week-max` and below 100% may be weekly room
+/// above the ceiling, so it is not marked spent. `w_after` is the all-models week still used then: 0
 /// when that week's stated reset is at or before `until`, its figure (whole,
 /// half away from zero) when it resets later, and 100 when the reading has
 /// no all-models week or no stated reset for it.
 fn mark(p: &Probed, s: &Settings, now: i64) -> Option<Spent> {
-    let until = spent_until(p, s, now)?;
+    let until = spending_until(p, s, now, 100)?;
     let w_after = match p.windows.week.and_then(|w| Some((w.used, w.resets_at?))) {
         Some((_, reset)) if reset <= until => 0,
         Some((used, _)) => whole_pct(used).unwrap_or(100),
@@ -152,6 +170,24 @@ pub(super) fn marks(
     spent
         .iter()
         .filter_map(|(name, p)| Some((name.clone(), mark(p, s, now)?)))
+        .collect()
+}
+
+/// Issue #3860, review round 7: the logins of `spent` kept for an all-models
+/// week above `--target-week-max` and below 100% alone: a spending window
+/// under this module's rule ([`spent_until`]) and no [`mark`]. Such a login
+/// may be weekly room above the ceiling, so the usage history records it
+/// from its kept reading in the cycle's own line (`history::record`), and
+/// `rotate status` counts it from that line.
+pub(super) fn kept_above(
+    spent: &[(ProfileName, Probed)],
+    s: &Settings,
+    now: i64,
+) -> Vec<ProfileName> {
+    spent
+        .iter()
+        .filter(|(_, p)| spent_until(p, s, now).is_some() && mark(p, s, now).is_none())
+        .map(|(name, _)| name.clone())
         .collect()
 }
 

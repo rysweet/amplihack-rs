@@ -11,10 +11,10 @@
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
 use super::super::damp::{damp, high_use, is_failed_probe_swap, keep_for_home_key, next_failed};
+use super::super::decide::session_room;
 use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
-use super::super::decide::{relief_reason, session_room};
 use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag};
 use super::super::settings::credit_fallback_hook as fallback;
@@ -193,6 +193,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let (unmeasured_plan, refused) = (snap.unmeasured_plan(), snap.refused_plan());
     // Every rule runs on the live reading as measured, at no less than its
     // highest figure in the window (#3181).
+    let regains_first = extra.regains_first.clone(); // #3860: `fresh_regain::kept`.
     let input = OverflowInput {
         settings: s,
         live_name,
@@ -207,6 +208,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             let mine = live_over && live_name == Some(&o.name) && !snap.platform_live();
             (mine && o.basis == super::super::fresh::live::Basis::Projected).then_some(o.session)
         }),
+        regains_first: regains_first.as_ref(),
         swapped_at,
         now: t,
     };
@@ -285,7 +287,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
-    let decision = relief_reason(s, decision, &measured);
+    let decision =
+        affinity::above_ceiling::relief(s, decision, &measured, verdict.above_ceiling.as_ref());
     // A damped move off credits is a stay on them.
     let tag = match (&decision, verdict.tag) {
         (Decision::Stay, Some(Tag::Out)) => Some(Tag::On),
@@ -342,8 +345,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     (seen.passed, seen.session_line) = (verdict.passed, verdict.session_line); // #3558, #3736.
     (seen.live_spent, seen.move_due) = (verdict.live_spent, verdict.move_due);
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
+    // #3758, #3799; #3885: judged on the aggregate reading when a counted model's week is apart.
     (seen.serve_way, seen.live_judged) = (verdict.serve_way.clone(), plan_live && j.on_aggregate);
     seen.model_counted = j.note.filter(|_| matches!(decision, Decision::Swap { .. })); // #3885
+    seen.above_ceiling = verdict.above_ceiling.clone(); // #3860.
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the
@@ -361,25 +366,16 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             Some(o) if !alert_before => o.reading(),
             _ => live_reading,
         };
-        let mut why = target::no_move(s, &why_live, &movable, swapped_at, t);
-        // S1: only a login in another organisation could take the session, and a live login with
-        // room never crosses. A stay, not the no-target line: nothing the rotator may move to has
-        // the room, and the note says that rather than giving it a figure.
-        if let (NoMove::NoTarget, LiveRoom::Room(r)) = (&why, room)
-            && seen.logins.values().any(|st| st.fit.is_ok())
-        {
-            why = NoMove::LessRoom {
-                most: None,
-                room: Some(r),
-                needs: target::relief_floor(room, s.margin),
-            };
-        }
+        let fits = seen.logins.values().any(|st| st.fit.is_ok());
+        let why = target::no_move(s, &why_live, &movable, swapped_at, t).elsewhere(room, s, fits);
         let live = (&why_live, &decided, on_overflow, live_blocked); // Issue #1906.
-        seen.why = Some(session_room::stay(s, live, &movable, t, why));
+        seen.why = Some(match verdict.live_kept {
+            true => NoMove::live_above(room), // Issue #3860: the live login's own room.
+            false => session_room::stay(s, live, &movable, t, why),
+        });
     }
     let others = probes.iter().map(|(n, p)| (n.clone(), p.reading)).collect();
-    // `probed` is always `Some` here: `Room::of` treats `None` (test stubs
-    // only) as clean.
+    // `probed` is always `Some` here: `Room::of` treats `None` (test stubs only) as clean.
     Ok(Measurement {
         live: probe.reading,
         others,

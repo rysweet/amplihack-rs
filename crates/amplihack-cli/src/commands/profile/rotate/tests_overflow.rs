@@ -268,6 +268,7 @@ impl<'a> Case<'a> {
             platform_block: None,
             unmeasured_plan: &self.unmeasured,
             live_projected: None,
+            regains_first: None,
             swapped_at: self.swapped_at,
             now: NOW,
         })
@@ -1384,21 +1385,17 @@ fn a_plan_login_under_the_session_threshold_without_capacity_comes_before_overfl
             .run();
         assert_eq!(v.decision, swap("spare", Reason::Threshold), "{v:?}");
         assert_eq!(v.tag, None);
-        // The fixture's old week, 97, is above the ceiling: no target, so it
-        // no longer keeps credits unused (issue #3466). Overflow starts when
-        // the reset is past the wait, and the cycle alerts while it is not.
+        // The fixture's old week, 97, is above the ceiling. Issue #3860: with
+        // session room it is weekly room, so it keeps credits unused whatever
+        // the reset. The overflow rule alone gives the ALERT; the cycle then
+        // takes `spare` (`tests_issue_3860_cycle`).
         let v = Case::new("work", exhausted(reset, reset))
             .cand("spare", measured(50.0, 97.0, reset, reset))
             .cand("cred", exhausted(reset, reset))
             .overflow(&["cred"])
             .run();
-        if reset == Some(NOW + 5 * HOUR) {
-            assert_eq!(v.decision, swap("cred", Reason::OverflowIn), "{v:?}");
-            assert_eq!(v.tag, Some(Tag::In));
-        } else {
-            assert_eq!(v.decision, Decision::Alert, "{v:?}");
-            assert_eq!(v.tag, None);
-        }
+        assert_eq!(v.decision, Decision::Alert, "{v:?}");
+        assert_eq!(v.tag, None);
     }
 }
 
@@ -1579,6 +1576,7 @@ fn issue_2136_blocked_overflow_room_fallback_ranks_only_its_pool() {
                 platform_block: None,
                 unmeasured_plan: &[],
                 live_projected: None,
+                regains_first: None,
                 swapped_at: None,
                 now: NOW,
             },

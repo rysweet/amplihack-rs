@@ -80,14 +80,20 @@ fn a_plan_login_at_90_percent_of_its_session_leaves_the_fallback_to_be_taken() {
 }
 
 /// Finding 1: a plan login above `--target-week-max` (95) that still has
-/// session room counts as room: it comes before credits in the order
-/// (#3864 adds the move onto it), so the fallback is not taken.
+/// session room counts as room: it comes before credits in the order, so
+/// the fallback is not taken. Issue #3860 (#3864) moves the host onto it,
+/// once a confirming read gives the same reading.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_plan_login_at_97_percent_of_its_week_with_session_room_keeps_the_fallback_out() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(Some(RESERVE));
     let _env = private_env(&f, &c);
+    c.reread = Some(|ctx, who, _| {
+        let mut p = reading_of(who.as_str());
+        p.observed_at = Some((ctx.now)());
+        (p, None)
+    });
     readings(&[
         (WORK, spent()),
         (SPARE, room(20.0, 97.0)),
@@ -97,8 +103,8 @@ fn a_plan_login_at_97_percent_of_its_week_with_session_room_keeps_the_fallback_o
     let (decision, line, on_credit) = decided();
     assert_ne!(decision, onto_fallback(), "{:?}", f.logged());
     assert!(!on_credit);
-    assert_eq!(live_after(&f).as_deref(), Some(WORK));
-    assert_ne!(swapped_to(&f).as_deref(), Some(RESERVE));
+    assert_eq!(live_after(&f).as_deref(), Some(SPARE), "{:?}", f.logged());
+    assert_eq!(swapped_to(&f).as_deref(), Some(SPARE));
     assert!(logged(&f, &line), "{line:?} {:?}", f.logged());
 }
 

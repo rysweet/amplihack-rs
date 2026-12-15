@@ -187,6 +187,7 @@ pub fn alert_overflow_held(live: &str, held: &[(ProfileName, Hold)]) -> String {
         .map(|(name, why)| {
             let why = match why {
                 Hold::Target => "usable target now",
+                Hold::AboveCeiling => "weekly room above the ceiling",
                 Hold::ResetsInWait => "regains capacity within the overflow wait",
                 Hold::NotMeasured => "not measured",
             };
