@@ -825,6 +825,16 @@ pub(super) fn execute_recipe_via_rust_fresh(
             // A stop during the probe ends the run as a stop at any later
             // point does: with the signal's exit status (75 for an orphan).
             if let Some(signal) = super::stop_signal::pending() {
+                // Issue #1976: a parent already gone sets the orphan stop
+                // before the probe ends, and that stop still leaves its own
+                // final record and orphaned.json. The captured value alone
+                // decides the status.
+                if signal == super::stop_signal::ORPHANED as i32 {
+                    record_orphan(&correlation, None, &guard.tree_id);
+                    return Err(anyhow::Error::new(super::stop_signal::StoppedBySignal(
+                        signal,
+                    )));
+                }
                 return Err(fail_with_final_record(
                     &correlation,
                     RecipeRunFinalStatus::Failure,
