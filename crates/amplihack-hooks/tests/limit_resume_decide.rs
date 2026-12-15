@@ -2664,6 +2664,10 @@ mod issue_3706_model;
 #[path = "support/issue_3392_limit_note.rs"]
 mod issue_3392_limit_note;
 
+// Issue #3896: a repeat delivery and a print-mode stop are handed on too.
+#[path = "support/issue_3896_repeat_and_print_mode.rs"]
+mod issue_3896_repeat_and_print_mode;
+
 // ── #3104: only a resume that reached the session is recorded ───────────────
 
 #[test]

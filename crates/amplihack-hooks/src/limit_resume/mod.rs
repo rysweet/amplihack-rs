@@ -9,8 +9,8 @@
 //! [`rotator_status::rotator_down`]). Directly after the
 //! `stop_hook_active` check, a session that is not interactive
 //! ([`Deps::session_interactive`], issue #3791) ends at once with
-//! `watch-lost` and [`move_resume::NOT_INTERACTIVE`], before any guard
-//! read. Then the hook takes a snapshot of the
+//! `watch-lost` and [`move_resume::NOT_INTERACTIVE`], before the duplicate
+//! check. Then the hook takes a snapshot of the
 //! swap record (`rotate/swap.json`), arms its watches ([`Deps::arm`]),
 //! hands a stop on the live login of a `~/.claude` session to the rotator
 //! ([`Deps::note_limit`], issue #3392), reads the record once, and blocks in [`Deps::wait_event`] until the
@@ -23,6 +23,18 @@
 //! that names one model's limit ([`decide::stop_model`]) resumes only onto a
 //! login the record does not list as without room for that model; a stop
 //! that names none is judged as before ([`swap_record::judge_at`]).
+//!
+//! The hand-off to the rotator takes place at three points, under one rule:
+//! a limit stop whose time the transcript gives, on the login the ledger
+//! named live at the start and not on one a swap had already left, in a
+//! session on `~/.claude`. A session that waits hands the stop on after its
+//! watches are armed and before the first read. Issue #3896: a print-mode
+//! session hands it on before it ends with `not-interactive`, and a
+//! delivery the guard reads as a duplicate hands it on before it ends as
+//! `duplicate`, since the first delivery may have been handled by a release
+//! that handed nothing on. `note-limit` keeps a record or block that already
+//! stands as it is, so a repeat writes nothing new. The hand-off changes no
+//! resume decision.
 //!
 //! On a resume the hook re-checks the toggle and moved-on, takes a verdict
 //! on its tmux pane ([`keys::PaneCheck`]) and, for a proved pane, on what
@@ -205,8 +217,10 @@ pub enum Outcome {
     SessionRecordReset,
     /// Logged only (issue #3392): `amplihack profile note-limit` could not
     /// be started, so the limit stop was not handed to the rotator (`detail`
-    /// is one of [`LIMIT_NOTE_FAILURES`]). The wait goes on and the
-    /// rotator's own reading still moves the login.
+    /// is one of [`LIMIT_NOTE_FAILURES`]). The run goes on to its own
+    /// outcome: the wait, `duplicate`, or `watch-lost` with
+    /// `not-interactive` (issue #3896). The rotator's own reading still
+    /// moves the login.
     LimitNoteFailed,
     /// The payload had `stop_hook_active: true`.
     StopHookActive,
@@ -350,8 +364,11 @@ pub trait Deps {
     /// `stop_hook_active` check, and end at once with `watch-lost` and
     /// [`move_resume::NOT_INTERACTIVE`] when it is not, since a print-mode
     /// session does not exit while its async hooks run. A session whose
-    /// kind cannot be read is not interactive. The default, for stand-ins
-    /// that model an interactive session, reports one.
+    /// kind cannot be read is not interactive. Issue #3896: the limit hook
+    /// first hands a qualifying stop to the rotator ([`Deps::note_limit`]),
+    /// since a print-mode session no step launcher started has no other
+    /// witness. The default, for stand-ins that model an interactive
+    /// session, reports one.
     fn session_interactive(&mut self) -> bool {
         true
     }
@@ -365,8 +382,11 @@ pub trait Deps {
     /// Issue #3392: hands the limit stop `stop` on the live login `login` to
     /// the rotator, by starting `amplihack profile note-limit`, which records
     /// it as a step's limit is recorded. It does not wait for the command.
-    /// `Err` carries one of [`LIMIT_NOTE_FAILURES`]. The default records
-    /// nothing.
+    /// Called at most once per run: after the watches are armed for a
+    /// session that waits, and (issue #3896) before the `duplicate` return
+    /// at the duplicate check and before the `not-interactive` return of a
+    /// print-mode session. `Err` carries one of [`LIMIT_NOTE_FAILURES`].
+    /// The default records nothing.
     fn note_limit(&mut self, _login: &str, _stop: &str) -> Result<(), &'static str> {
         Ok(())
     }
@@ -730,14 +750,40 @@ fn run_with_affinity<D: Deps + ?Sized>(
     };
     let finish =
         |deps: &mut D, now: i64, outcome: Outcome| note(deps, now, outcome, Note::default());
+    let moved = |detail: &str| Note {
+        detail: Some(detail.to_string()),
+        ..Note::default()
+    };
+    // Issue #3392: a limit stop on the live login of a `~/.claude` session
+    // is handed to the rotator. A session that stopped on an outgoing login
+    // (#2235) is not: the rotator has already left it. Nor is one with no
+    // stop time: a swap just before the hook started could then be read as
+    // after the stop, and the block written for the login the rotator moved
+    // to. A failure is logged and the run goes on to its own outcome.
+    // Issue #3896: called at three points, the print-mode return, the
+    // duplicate return and the start of the wait. No run reaches two of
+    // them, so each run hands the stop on at most once.
+    let hand_on = |deps: &mut D| {
+        if facts.limit
+            && stop.is_some()
+            && let Some(login) = live_at_start
+            && key_login == Some(login)
+            && deps.session_on_home()
+            && let Err(detail) = deps.note_limit(login, &decide::stop_text(message, details))
+        {
+            note(deps, start, Outcome::LimitNoteFailed, moved(detail));
+        }
+    };
 
     if stop_hook {
         return finish(deps, start, Outcome::StopHookActive);
     }
     // Issue #3791: a print-mode session does not exit while this hook
     // waits, and has no screen to answer; the launcher's own limit wait
-    // handles steps.
+    // handles steps. Issue #3896: a print-mode run that no step launcher
+    // started has no other witness, so the stop is handed on first.
     if !deps.session_interactive() {
+        hand_on(deps);
         let detail = Some(move_resume::NOT_INTERACTIVE.to_string());
         return note(
             deps,
@@ -772,6 +818,10 @@ fn run_with_affinity<D: Deps + ?Sized>(
         Err(_) => return finish(deps, start, Outcome::GuardFailed),
     };
     if gate(&facts) == Gate::Duplicate {
+        // Issue #3896: the first delivery may have been handled by a
+        // release that handed nothing on, or its record may since be gone.
+        // `note-limit` keeps a standing record as it is.
+        hand_on(deps);
         return finish(deps, start, Outcome::Duplicate);
     }
     if deps.rotator_down(start) {
@@ -836,10 +886,6 @@ fn run_with_affinity<D: Deps + ?Sized>(
             (PromptScreen::Limit | PromptScreen::Other, true) => Some(STOP_LINE_ABSENT),
         })
     };
-    let moved = |detail: &str| Note {
-        detail: Some(detail.to_string()),
-        ..Note::default()
-    };
 
     if let Err(e) = deps.arm() {
         let n = Note {
@@ -848,23 +894,9 @@ fn run_with_affinity<D: Deps + ?Sized>(
         };
         return note(deps, start, Outcome::WatchLost, n);
     }
-    // Issue #3392: a limit stop on the live login of a `~/.claude` session
-    // is handed to the rotator once, after the watches are armed so the
-    // swap it brings is not missed, and before the first read. A session
-    // that stopped on an outgoing login (#2235) is not: the rotator has
-    // already left it. Nor is one with no stop time: a swap just before the
-    // hook started could then be read as after the stop, and the block
-    // written for the login the rotator moved to. A failure is logged and
-    // the wait goes on.
-    if facts.limit
-        && stop.is_some()
-        && let Some(login) = live_at_start
-        && key_login == Some(login)
-        && deps.session_on_home()
-        && let Err(detail) = deps.note_limit(login, &decide::stop_text(message, details))
-    {
-        note(deps, start, Outcome::LimitNoteFailed, moved(detail));
-    }
+    // Handed on after the watches are armed, so the swap it brings is not
+    // missed, and before the first read.
+    hand_on(deps);
     let deadline = start.saturating_add(MAX_WAIT.as_secs() as i64);
     // The last record logged as stale or full, so a rewrite of it is not
     // logged again.

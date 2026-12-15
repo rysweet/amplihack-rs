@@ -1723,7 +1723,9 @@ When the session runs on `~/.claude` and stopped on the rotator's live
 login, the hook first tells the rotator about the stop, so the rotator
 moves at once instead of at its next reading (issue #3392). This matters
 when another host uses the same login: this host's rotator cannot see that
-use until it reads the login again.
+use until it reads the login again. The hook tells the rotator about a
+repeat of a stop it has already seen, and about a stop in a print-mode
+session, which it then leaves without a wait (issue #3896).
 
 For a session that runs in tmux, the hook answers the usage-limit menu
 itself. It runs inside the session's own process tree, and once the rotator

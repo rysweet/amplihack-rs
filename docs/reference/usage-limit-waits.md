@@ -186,6 +186,14 @@ rotate log:
   having no room for that model while the record stands (issue #3706; see
   [A limit on one model](./profile-command.md#a-limit-on-one-model)).
 
+A stop in a session that no step supervises reaches the same writers
+through the `limit-resume` hook, which hands a limit stop on the rotator's
+live login of a `~/.claude` session to `amplihack profile note-limit`
+(issue #3392). It does so for a repeat delivery of a stop it has already
+seen and for a print-mode session too, which it then leaves without a wait
+(issue #3896). A record or block that already stands is kept as it is. See
+[Resume decision](./profile-command.md#resume-decision).
+
 ```json
 "overflow_blocked": {
   "work": { "at": 1792826100, "until": 1792843200, "reason": "spend_limit", "kind": "session_limit" }
