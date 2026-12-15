@@ -898,7 +898,24 @@ fn run_launch_core(
             root_sandbox.as_ref(),
         )?;
         // Issue #1569: only the supervising amplihack sees this marker.
-        cmd.env_remove(crate::commands::profile::AUTO_SWITCH_SUPERVISED_ENV);
+        // Issue #3896: Claude is told instead, by a marker of its own, that
+        // this launch is a supervised attempt, whose limit stops the
+        // supervisor records. The marker names this process, the Claude
+        // session's parent: a `claude` started from inside the session
+        // inherits it but has another parent, so the hook does not count it
+        // as supervised. Every other launch removes it, so an amplihack
+        // launch nested inside a supervised step does not inherit it.
+        {
+            use amplihack_utils::rotator_status::note_limit::STEP_SUPERVISED_ENV;
+            let supervised = std::env::var_os(crate::commands::profile::AUTO_SWITCH_SUPERVISED_ENV)
+                .is_some_and(|v| !v.is_empty());
+            cmd.env_remove(crate::commands::profile::AUTO_SWITCH_SUPERVISED_ENV);
+            if supervised {
+                cmd.env(STEP_SUPERVISED_ENV, std::process::id().to_string());
+            } else {
+                cmd.env_remove(STEP_SUPERVISED_ENV);
+            }
+        }
         // Issue #3642: with the switch on, a nested launch acts only on a
         // mark and a folder set for it.
         for name in run_prompt.child_env_removals() {
