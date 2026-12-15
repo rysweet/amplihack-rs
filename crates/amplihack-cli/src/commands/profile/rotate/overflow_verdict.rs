@@ -70,6 +70,9 @@ impl Tag {
 pub enum Hold {
     /// It is a usable target now (`target::fit` accepts it).
     Target,
+    /// Issue #3860: it is weekly room above `--target-week-max`
+    /// (`near::above_room`), which this cycle may not take.
+    AboveCeiling,
     /// It regains capacity within `--overflow-wait`: a reset after now (a
     /// reset that has passed is [`Self::NotMeasured`], issue #3558).
     ResetsInWait,

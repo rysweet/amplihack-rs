@@ -68,9 +68,8 @@ impl Snap {
 ///
 /// Issue #3860: after every other pass, [`above_ceiling::last_resort`] may
 /// turn the ALERT off a live plan login that is spent, or due to move and not
-/// itself room for the overflow rule, or a move onto a login without session
-/// room, into a move onto the login above `--target-week-max` with
-/// session room and the most room. `input.live` must be the
+/// itself room for the overflow rule, into a move onto the login above
+/// `--target-week-max` that is weekly room and has the most room. `input.live` must be the
 /// live reading as measured: [`outlook`] calls [`restricted`] instead.
 pub(in super::super) fn decide(
     snap: &Snap,

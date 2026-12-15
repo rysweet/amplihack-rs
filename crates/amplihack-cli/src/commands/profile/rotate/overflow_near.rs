@@ -84,17 +84,36 @@ pub(super) struct Rooms {
     /// `--session-at` with both windows below 100%. It holds every per-token
     /// tier once the plan room and model rules made no move.
     pub above: bool,
+    /// Issue #3860: the live login alone is that room above the ceiling.
+    pub live_above: bool,
 }
 
 /// [`Rooms`] for the live login `live` and the plan candidates `plan`.
 pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
     let below_at = below_thresholds(s, live) || plan.iter().any(|c| plan_room(s, c));
     let eligible = std::iter::once(live).chain(plan).any(|c| fits(s, c));
+    let live_above = above::live(s, live);
     Rooms {
         below_at,
         near: eligible && !below_at,
-        above: above::live(s, live) || plan.iter().any(|c| above_room(s, c)),
+        above: live_above || plan.iter().any(|c| above_room(s, c)),
+        live_above,
     }
+}
+
+/// Review round 6 item 2: the move `d` the overflow rule returns off a live
+/// plan login that holds the per-token tiers (`tiers`: a credit login or the
+/// API key, not blocked, in any organisation pool). When the hold is the live
+/// login's own weekly room above the ceiling (`Rooms::live_above`), `d` can
+/// only be a move onto a login at or above `--session-at` or with a model
+/// week at or above `--week-at` ([`onto_near`]): the live login stays.
+/// Without this the two would swap back and forth, each due on its own
+/// reading, where before issue #3860 the move went onto credits.
+pub(super) fn keep_live(rooms: Rooms, d: Decision, tiers: bool) -> Decision {
+    if tiers && rooms.live_above && matches!(d, Decision::Swap { .. }) {
+        return Decision::Stay;
+    }
+    d
 }
 
 /// Issue #3860: whether the live plan login `live` is itself room for the

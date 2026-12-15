@@ -19,9 +19,7 @@
 //! measured one still has room. It changes a verdict only when all of these
 //! hold:
 //!
-//! - the verdict is the ALERT, or a move onto a plan login without session
-//!   room (rule 1 of issue #1906), which comes after one above the ceiling
-//!   with session room;
+//! - the verdict is the ALERT: no other pass, credits included, made a move;
 //! - the live login is a plan login, not an overflow login;
 //! - the live login is due to move and does not hold the per-token tiers on
 //!   its own account: it has no room as measured (a standing block, a window
@@ -38,14 +36,15 @@
 //!   such a login comes first, even when the hold keeps it out.
 //!
 //! It then takes the plan login above the ceiling with the most room: one the
-//! decision found eligible, with no standing block, that `fit` rules out only
-//! for the ceiling, below 100% of both windows, and with session room by the
-//! margin. Off a live login that is not spent, the overflow rule must have
-//! made a per-token move this cycle but for weekly room above the ceiling
-//! (`Verdict::above_held`: a credit login or the API key, every plan login
-//! known, and the `--overflow-wait` gate passed), and the login must be that
-//! room (`overflow_near::above_room`). Otherwise the live login keeps its own
-//! room, as before. The organisation pool
+//! decision found eligible, with no standing block, that is weekly room for
+//! the overflow rule (`overflow_near::above_room`: `fit` rules it out only
+//! for the ceiling, both windows below 100%, session room by the margin, and
+//! no model week at or above `--week-at`). The move and the hold on credits
+//! therefore apply the same test. Off a live login that is not spent, the
+//! overflow rule must also have made a per-token move this cycle but for
+//! that room (`Verdict::above_held`: a credit login or the API key, every
+//! plan login known, and the `--overflow-wait` gate passed). Otherwise the
+//! live login keeps its own room, as before. The organisation pool
 //! applies as for any move, and the ranking is [`order`] on the room now. A
 //! login in another organisation therefore holds the credit move off a live
 //! login that has room, as one under the ceiling there does, and is taken
@@ -54,8 +53,8 @@
 //! other pass. The swap line of a move onto a login above the ceiling says
 //! so (`target_msg::ceiling`).
 
-use super::super::super::decide::target::{self, LiveRoom, Unfit, fit, order};
-use super::super::super::decide::{Decision, Measured, Reading, Reason, session_room};
+use super::super::super::decide::target::{self, LiveRoom, fit, order};
+use super::super::super::decide::{Decision, Measured, Reading, Reason};
 use super::super::super::overflow::near::{above_room, live_is_room, plan_room};
 use super::super::super::overflow::{OverflowInput, Verdict};
 use super::super::Snap;
@@ -78,25 +77,16 @@ pub(in crate::commands::profile::rotate) fn last_resort(
 ) -> Verdict {
     let s = input.settings;
     let is_overflow = |n: &ProfileName| input.overflow.iter().any(|e| &e.name == n);
-    let short = |to: &ProfileName| {
-        !is_overflow(to)
-            && measured
-                .iter()
-                .any(|c| &c.name == to && !session_room::has_session_room(s, c))
-    };
-    let open = match &verdict.decision {
-        Decision::Alert => true,
-        Decision::Swap { to, .. } => short(to),
-        Decision::Stay => false,
-    };
     let spent = live_spent(input);
-    if !open || !(spent || live_moving(input)) {
+    if verdict.decision != Decision::Alert || !(spent || live_moving(input)) {
         return verdict;
     }
     // Off a live login that still has room, only when weekly room above the
     // ceiling alone held a per-token move the wait gate makes this cycle
     // (`Verdict::above_held`): else the live login keeps its own room.
-    let holds = |c: &Measured| spent || (verdict.above_held && above_room(s, c));
+    if !spent && !verdict.above_held {
+        return verdict;
+    }
     let blocked = |n: &ProfileName| target::standing_block(input.blocks, n, input.now).is_some();
     let plan: Vec<&Measured> = measured
         .iter()
@@ -111,10 +101,11 @@ pub(in crate::commands::profile::rotate) fn last_resort(
     if plan.iter().any(|c| plan_room(s, c)) {
         return verdict;
     }
+    // The hold's own test (`above_room`), so the login taken is one that
+    // holds the credit move, per-model weeks included.
     let above: Vec<(&Measured, u8)> = plan
         .into_iter()
-        .filter(|c| fit(c, s.target_week_max) == Err(Unfit::AboveCeiling))
-        .filter(|c| session_room::has_session_room(s, c) && holds(c))
+        .filter(|c| above_room(s, c))
         .filter_map(|c| fit(c, 100).ok().map(|room| (c, room)))
         .collect();
     let candidates: Vec<Candidate<'_>> = above
@@ -165,7 +156,7 @@ fn live_spent(input: &OverflowInput<'_>) -> bool {
 /// Whether the live login is a plan login with a reading that is not room
 /// for the overflow rule ([`live_is_room`]): past `--session-at`, or past
 /// `--week-at` or above the ceiling without the room that keeps it. Reached
-/// only on the ALERT or a short move, so the decision already moves off it.
+/// only on the ALERT.
 /// A failed probe is not read as one: the gate keeps its verdict as made.
 fn live_moving(input: &OverflowInput<'_>) -> bool {
     let Some(live) = input.live_name else {

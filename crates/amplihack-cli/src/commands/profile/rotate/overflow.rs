@@ -307,8 +307,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             return verdict(d, None, None);
         }
         // Issue #3689: session and all-models room comes before overflow.
-        let paid = order.iter().any(|o| Some(*o) != i.live_name && !blocked(o));
-        if paid && let Some((d, way)) = near::model_way(s, (&live, not_run), &targets, &d) {
+        let tiers = order.iter().any(|o| Some(*o) != i.live_name && !blocked(o));
+        if tiers && let Some((d, way)) = near::model_way(s, (&live, not_run), &targets, &d) {
             let model_way = Some(way);
             return Verdict {
                 model_way,
@@ -334,6 +334,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         }
         if rooms.near || rooms.above {
             // The API key; #3860: every tier, `above_held` if the gate moves.
+            let d = near::keep_live(rooms, d, tiers); // The live login's own room.
             return reread(verdict(d, None, None).held_above(rooms.above && paid.is_some()));
         }
         return reread(no_move(d, earliest));

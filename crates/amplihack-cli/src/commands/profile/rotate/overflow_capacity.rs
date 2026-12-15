@@ -136,8 +136,10 @@ pub fn holders(
         .filter(|c| !unknown.contains(&c.name))
         .filter_map(|c| {
             let near_target = key_only && near::fits(s, c);
-            if near_target || near::weekly_room(s, c) {
+            if near_target || near::plan_room(s, c) {
                 Some((c.name.clone(), Hold::Target))
+            } else if near::above_room(s, c) {
+                Some((c.name.clone(), Hold::AboveCeiling)) // Issue #3860.
             } else {
                 soon(c).then(|| (c.name.clone(), Hold::ResetsInWait))
             }
@@ -156,3 +158,6 @@ mod tests_issue_3558_cycle;
 #[cfg(test)]
 #[path = "tests_issue_3765.rs"]
 mod tests_issue_3765;
+#[cfg(test)]
+#[path = "tests_issue_3860_holders.rs"]
+mod tests_issue_3860_holders;
