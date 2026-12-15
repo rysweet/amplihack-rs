@@ -104,4 +104,9 @@ pub struct WatchFlags {
     /// run by the service manager unit UNIT (found from the cgroup when omitted)
     #[arg(long, value_name = "UNIT", num_args = 0..=1, require_equals = true)]
     pub supervised: Option<Option<String>>,
+    /// `watch` only, set by a running rotator before it re-executes the
+    /// installed binary: parse these arguments, resolve the settings and
+    /// exit, with no cycle (issue #2339)
+    #[arg(long, hide = true)]
+    pub check_args: bool,
 }

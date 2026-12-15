@@ -31,7 +31,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{FromRawFd, RawFd};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::thread::{self, JoinHandle};
 
 /// Names the inherited read end of the test's lifetime pipe. It must not
@@ -40,6 +40,9 @@ pub(super) const LIFETIME_FD_ENV: &str = "AMPLIHACK_TEST_ROTATOR_LIFETIME_FD";
 
 /// Set to `1` by the test harness only; production never sets it.
 const TEST_GUARD_ENV: &str = "AMPLIHACK_TEST_HOME_GUARD";
+
+/// The read end [`arm`] armed, or -1. Issue #2339: a re-exec passes it on.
+static ARMED: AtomicI32 = AtomicI32::new(-1);
 
 /// Returns the fd to watch when every arming condition holds: the variable
 /// is UTF-8 that parses, untrimmed, as an `i32` of at least 3; the guard is
@@ -103,7 +106,26 @@ pub(super) fn arm<W: Write + Send + 'static>(stop: &Arc<AtomicBool>, wake: Optio
     // A thread that cannot start leaves the watcher unarmed, by design
     // silently; the harness's own stop path still applies. Dropping the
     // handle detaches the thread.
-    let _ = watch_pipe(file, Arc::clone(stop), wake);
+    if watch_pipe(file, Arc::clone(stop), wake).is_ok() {
+        ARMED.store(fd, Ordering::SeqCst);
+    }
+}
+
+/// Issue #2339: makes the armed read end inheritable just before a re-exec,
+/// so the new image finds it as [`inherited_fifo`] expects and arms it
+/// again: a watch the harness started stays tied to its test. Returns the
+/// fd, for [`close_on_exec`] when the exec failed; `None` when unarmed.
+pub(super) fn inherit_across_exec() -> Option<RawFd> {
+    let fd = ARMED.load(Ordering::SeqCst);
+    // SAFETY: F_SETFD only changes the descriptor flags of `fd`, which the
+    // lifetime thread owns for the life of this image.
+    (fd >= 3 && unsafe { libc::fcntl(fd, libc::F_SETFD, 0) } != -1).then_some(fd)
+}
+
+/// Makes `fd` close-on-exec again, as [`arm`] left it.
+pub(super) fn close_on_exec(fd: RawFd) {
+    // SAFETY: as in [`inherit_across_exec`].
+    unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
 }
 
 fn watch_pipe<R, W>(reader: R, stop: Arc<AtomicBool>, wake: Option<W>) -> io::Result<JoinHandle<()>>
@@ -113,7 +135,12 @@ where
 {
     thread::Builder::new()
         .name("rotate-lifetime".into())
-        .spawn(move || pump(reader, &stop, wake))
+        .spawn(move || {
+            // `pump` sets `stop` before it closes the read end, so no
+            // re-exec starts once the number may name another descriptor.
+            pump(reader, &stop, wake);
+            ARMED.store(-1, Ordering::SeqCst);
+        })
 }
 
 /// Reads until end of file or an error other than `Interrupted`, ignoring

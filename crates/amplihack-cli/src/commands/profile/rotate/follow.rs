@@ -28,7 +28,9 @@
 //! requested); `Unusable` (the tracked path is missing or not an executable
 //! file: log once, keep running); `Defer` (replaced, but a read or token
 //! refresh is in flight: wait for the next natural cycle); `Reexec`
-//! (replaced and quiet: log, check the stop flag again, exec).
+//! (replaced and quiet: run the installed binary once to check that it
+//! accepts this rotator's arguments, then log, check the stop flag again,
+//! exec).
 //!
 //! Invariants:
 //! - I1: re-exec happens only at the top of the watch loop, with no state
@@ -36,12 +38,17 @@
 //! - I2: the pid stays the same (`execve`), so `rotate.pid`, the owner
 //!   marker and a systemd unit's main pid stay valid, and no second rotator
 //!   can start.
-//! - I3: the argv is the same, `--spawned` and `--supervised` included; the
-//!   environment and working directory are inherited, so the root pin
-//!   stays.
+//! - I3: the argv is the same, `--spawned` and `--supervised` included,
+//!   with the tracked path as `argv[0]`. The environment and working
+//!   directory are inherited, and the root this rotator runs on is set in
+//!   the environment, so the root pin stays however the watch was started.
 //! - I4: the ledger and swap records on disk are untouched; in-memory state
 //!   is lost only as in a manual restart.
-//! - I5: the target is the tracked stable path, never `<proc>/self/exe`.
+//! - I5: the target is the tracked stable path, never `<proc>/self/exe`,
+//!   resolved once, so the check and the exec run the same file. It is
+//!   used only when it is an executable regular file of this user that
+//!   other users cannot write. The rotator's own image is read
+//!   from the host's `/proc`, never from the test process-table variable.
 //! - I6: a missing or unusable installed binary means one log line, a
 //!   rotator that keeps running and a stale report; no gate and no retry.
 //! - I7: a stop flag set before the final check means exit, not re-exec.
@@ -56,11 +63,7 @@
 //!   following (no retry, not even for a later install), the follow claim
 //!   is removed from `rotator.json`, and the rotator continues on its old
 //!   image with SIGPIPE still ignored ([`exec`] undoes std's reset). A
-//!   restart starts following again. I8 covers only an exec that fails: an
-//!   exec that succeeds into a binary that rejects this argv (an older
-//!   build without a flag the rotator uses) ends the rotator, because the
-//!   old image is gone. Nothing restarts it; the error reaches `rotate.err`
-//!   and status reports the rotator as `stale`.
+//!   restart starts following again.
 //! - I9: no read and no token refresh is in flight at the exec; otherwise
 //!   the exec waits for the next cycle.
 //! - I10: a watch that is not `--spawned` and finds its own pid in
@@ -68,12 +71,21 @@
 //!   claim the pid file or rewrite the owner marker ([`claims_start`]). A
 //!   new process cannot hold the pid of a running rotator, so only a pid
 //!   file left by a dead rotator whose pid was reused can match by chance.
+//! - I11: the exec happens only after the installed binary, run once as a
+//!   child on the same arguments with `--check-args`, exited with status 0:
+//!   it parsed them and resolved its settings, with no cycle. Any other
+//!   result (a binary that rejects a flag this rotator uses, or does not
+//!   know `--check-args`) is handled as a failed exec (I8), so the rotator
+//!   keeps running on its old image. A binary that passes the check and
+//!   then fails at a later start-up step still ends the rotator.
 
 use super::cycle::Ctx;
-use super::daemon::{log_line, proc_root};
+use super::daemon::log_line;
 use super::ledger::RotateState;
 use crate::commands::profile::auto_switch::kit::read_bounded_nofollow;
 use amplihack_utils::rotator_status::{RotatorBinary, rotator_binary};
+use handover::exec;
+pub(super) use handover::watch_unless_check;
 use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -90,11 +102,16 @@ fn identity(p: &Path) -> Option<Id> {
     std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
 }
 
-/// Device and inode of `p` when it is an executable regular file.
+/// Device and inode of `p` when it is an executable regular file of this
+/// user that other users cannot write (I5), by the state files' rule.
 fn usable(p: &Path) -> Option<Id> {
     let m = std::fs::metadata(p).ok()?;
-    (m.is_file() && m.mode() & 0o111 != 0).then(|| (m.dev(), m.ino()))
+    let ok = m.is_file() && m.mode() & 0o111 != 0 && super::ledger::trusted(&m);
+    ok.then(|| (m.dev(), m.ino()))
 }
+
+/// The process table the rotator reads its own image from (I5).
+const HOST_PROC: &str = "/proc";
 
 /// The published link for `home`: `~/.local/bin/amplihack`.
 pub(super) fn installed_link(home: &Path) -> PathBuf {
@@ -143,40 +160,6 @@ pub(super) fn decide(
     }
 }
 
-/// Replaces this process with `target`, run with `argv` (`argv[0]` kept as
-/// given). Returns only when the exec failed, and then with SIGPIPE handled
-/// as it was before the call (I8).
-///
-/// std's `Command::exec` sets SIGPIPE to its default action in this process
-/// just before `execvp` and does not undo that when `execvp` fails. The
-/// Rust runtime starts the rotator with SIGPIPE ignored, and its usage reads
-/// depend on that: a `claude` that closes its stdin early must give EPIPE,
-/// not kill the rotator. So the disposition is saved before the exec and put
-/// back when it returns. No read or token refresh is in flight during the
-/// call (I9), so no other thread writes to a pipe in that window.
-pub(super) fn exec(target: &Path, argv: &[OsString]) -> std::io::Error {
-    use std::os::unix::process::CommandExt;
-    let mut cmd = std::process::Command::new(target);
-    if let Some((first, rest)) = argv.split_first() {
-        cmd.arg0(first).args(rest);
-    }
-    // SAFETY: a zeroed `sigaction` is a valid out-parameter, and a null
-    // `act` only reads the current SIGPIPE disposition.
-    let mut before: libc::sigaction = unsafe { std::mem::zeroed() };
-    let saved = unsafe { libc::sigaction(libc::SIGPIPE, std::ptr::null(), &mut before) } == 0;
-    let e = cmd.exec();
-    // SAFETY: `before` was filled by the read above; when that read failed,
-    // ignoring SIGPIPE is the disposition the Rust runtime installs at start.
-    unsafe {
-        if saved {
-            libc::sigaction(libc::SIGPIPE, &before, std::ptr::null_mut());
-        } else {
-            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-        }
-    }
-    e
-}
-
 /// Whether a `watch` takes the lock, claims `rotate.pid` and writes the
 /// owner marker: only when it is not `--spawned` and is not continuing
 /// after a re-exec (I10).
@@ -203,6 +186,8 @@ fn quiet(ctx: &Ctx) -> bool {
 pub(super) struct Follow {
     tracked: Option<PathBuf>,
     proc_root: PathBuf,
+    /// The root this rotator runs on, pinned for the new image (I3).
+    root: PathBuf,
     argv: Vec<OsString>,
     /// This process's pid, whose record a failed exec updates.
     pid: u32,
@@ -210,22 +195,24 @@ pub(super) struct Follow {
 }
 
 impl Follow {
-    pub(super) fn start(home: &Path) -> Self {
-        let proc_root = proc_root();
+    pub(super) fn start(home: &Path, root: &Path) -> Self {
+        let proc_root = PathBuf::from(HOST_PROC);
         let tracked = tracked_path(home, &proc_root);
         let argv = std::env::args_os().collect();
-        Self::new(tracked, proc_root, argv, std::process::id())
+        Self::new(tracked, proc_root, root, argv, std::process::id())
     }
 
     pub(super) fn new(
         tracked: Option<PathBuf>,
         proc_root: PathBuf,
+        root: &Path,
         argv: Vec<OsString>,
         pid: u32,
     ) -> Self {
         Self {
             tracked,
             proc_root,
+            root: root.to_path_buf(),
             argv,
             pid,
             noted: None,
@@ -241,16 +228,21 @@ impl Follow {
 
     /// The check at the top of each watch cycle, after the stop check.
     pub(super) fn at_cycle_start(&mut self, ctx: &Ctx, stop: &AtomicBool, rs: &RotateState) {
-        self.cycle_start(|| quiet(ctx), stop, rs, exec);
+        let root = self.root.clone();
+        let check = |image: &Path, argv: &[OsString]| handover::check(image, argv, &root);
+        let exec = |image: &Path, argv: &[OsString]| exec(image, argv, &root);
+        self.cycle_start(|| quiet(ctx), stop, rs, check, exec);
     }
 
-    /// [`Self::at_cycle_start`] with the in-flight check and the exec
-    /// injected. `exec` returns only when the exec failed.
+    /// [`Self::at_cycle_start`] with the in-flight check, the check of the
+    /// installed binary and the exec injected. `exec` returns only when the
+    /// exec failed. Both get the resolved image and the argv to run.
     pub(super) fn cycle_start(
         &mut self,
         quiet: impl FnOnce() -> bool,
         stop: &AtomicBool,
         rs: &RotateState,
+        check: impl FnOnce(&Path, &[OsString]) -> Result<(), String>,
         exec: impl FnOnce(&Path, &[OsString]) -> std::io::Error,
     ) {
         let step = decide(self.tracked.as_deref(), &self.proc_root, quiet, stop);
@@ -261,19 +253,31 @@ impl Follow {
             self.noted = (step != Step::Stay).then_some(step);
             return;
         };
-        let shown = target.display();
-        log_line(
-            rs,
-            &format!("follow: the installed binary changed; re-executing {shown}"),
-        );
-        if stop.load(Ordering::SeqCst) {
-            return;
+        // I3: the tracked path is `argv[0]`; I5: one resolution of it.
+        let mut argv = self.argv.clone();
+        if let Some(first) = argv.first_mut() {
+            *first = target.clone().into_os_string();
         }
-        let e = exec(&target, &self.argv);
+        let failure = match target.canonicalize() {
+            Err(e) => format!("the installed binary could not be resolved ({e})"),
+            Ok(image) => match check(&image, &argv) {
+                Err(why) => why,
+                Ok(()) => {
+                    let shown = target.display();
+                    let line =
+                        format!("follow: the installed binary changed; re-executing {shown}");
+                    log_line(rs, &line);
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    format!("re-exec failed ({})", exec(&image, &argv))
+                }
+            },
+        };
         self.tracked = None;
         log_line(
             rs,
-            &format!("follow: re-exec failed ({e}); this rotator keeps its binary"),
+            &format!("follow: {failure}; this rotator keeps its binary"),
         );
         if let Err(e) = super::self_record::stop_following(rs, self.pid) {
             log_line(rs, &format!("skip: rotator record not updated ({e})"));
@@ -359,6 +363,9 @@ pub(super) fn status_line(rs: &RotateState, home: Option<&Path>, proc_root: &Pat
         RotatorBinary::Unknown => BinaryLine::Unknown,
     }
 }
+
+#[path = "handover.rs"]
+mod handover;
 
 #[cfg(test)]
 #[path = "tests_issue_2339.rs"]

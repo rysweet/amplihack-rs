@@ -18,13 +18,16 @@ path it tracks. When they differ, it replaces itself with the installed
 binary, with the same process id and the same arguments, and carries on
 from the next cycle. Nothing is restarted by install or update.
 
-The new binary receives the rotator's arguments unchanged. If it does not
-accept them, for example an older build installed over one that added a
-flag the rotator was started with (such as `--credit-fallback`), it rejects
-them and exits, and the rotator stops. Nothing restarts a rotator launched
-by `rotate start`; the error is written to `rotate.err`, and
-`rotate status` reports the rotator as `stale`. Start it again with the
-installed binary's own flags.
+Before the switch, the rotator runs the installed binary once, as a child,
+with its own arguments and the hidden flag `--check-args`. That child
+parses the arguments, resolves the settings and exits, with no cycle and no
+self-heal. The rotator switches only when the child exits with status 0.
+If the installed binary does not accept the arguments, for example an
+older build installed over one that added a flag the rotator was started
+with (such as `--credit-fallback`), or a build that does not know
+`--check-args`, the rotator logs one line, keeps running the binary it
+has, and `rotate status` tells you to restart it. The child's error is
+written to `rotate.err`.
 
 The rotator tracks only the published link, `~/.local/bin/amplihack`, and
 only when, at the moment the watch starts, that link is the binary the
@@ -47,12 +50,17 @@ not protected either.
 - The process id stays the same, so `rotate.pid`, the rotation owner marker
   and a systemd unit's main process stay valid, and no second rotator can
   start.
-- The arguments stay the same, `--spawned` and `--supervised` included. The
-  environment and working directory are inherited, so the profile root the
-  rotator was started with stays.
+- The arguments stay the same, `--spawned` and `--supervised` included, and
+  `argv[0]` is the published link, so `ps` shows the path the rotator
+  follows. The environment and working directory are inherited, and the
+  profile root the rotator runs on is set in the environment for the new
+  binary, so the root stays however the watch was started.
 - The rotate ledger and swap records on disk are not touched. State kept
   only in memory is lost, as in a manual restart.
-- The rotator runs the tracked path, never its own old image.
+- The rotator runs the tracked path, never its own old image. The link is
+  resolved once, so the check and the switch run the same file. The file
+  must be an executable regular file owned by the user that other users
+  cannot write; otherwise it counts as missing.
 - When the installed binary is missing or not executable, the rotator logs
   one line, keeps running the binary it has, and `rotate status` reports it
   as replaced. Nothing retries; the next cycle checks again.
@@ -68,10 +76,11 @@ not protected either.
   An install switches the link before it writes the stamp, so a re-stage
   there would wait for the install to finish or run an install inside the
   rotator. `amplihack profile rotate start` and every launch still run it.
-- An installed binary that starts but rejects the rotator's arguments ends
-  the rotator. This is not a failed switch: the old image has already been
-  replaced, so nothing can continue.
-- When the switch itself fails, the rotator logs it once, stops following
+- An installed binary that passes the check and still fails later in its
+  start-up ends the rotator, because the old image has been replaced;
+  `rotate status` then reports it as `stale`.
+- When the check fails, or the switch itself fails, the rotator logs it
+  once, stops following
   the installed binary, removes its follow claim from `rotator.json` and
   keeps running. It does not try again, even after a later install. Status
   then tells you to restart it, and the restarted rotator follows again.

@@ -301,7 +301,7 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
             Some(RotateAction::Watch(w)) => {
                 owner::check_flag(&w.supervised)?;
                 let s = settings::resolve_for(store, &w.tune, w.interval.as_deref(), &env)?;
-                daemon::watch(store, home?, s, w.spawned, w.supervised.clone())?;
+                follow::watch_unless_check(store, home?, s, &w)?;
             }
             Some(RotateAction::Stop) => control::stop(store, home.as_deref().ok())?,
             Some(RotateAction::Status) => control::status(store, home.as_deref().ok(), source),

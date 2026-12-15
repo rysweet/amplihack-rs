@@ -215,6 +215,28 @@ fn a_missing_or_unexecutable_installed_binary_does_not_re_execute() {
     assert_eq!(at(), Step::Unusable);
 }
 
+/// I5: an installed binary other users can write is not used. Group
+/// write follows the state files' rule, which allows the user's private
+/// group, so it is not asserted here.
+#[test]
+fn an_installed_binary_others_can_write_does_not_re_execute() {
+    let h = Host::new();
+    let tracked = h.tracked();
+    assert!(tracked.is_some());
+    let at = || {
+        decide(
+            tracked.as_deref(),
+            &h.proc_root,
+            || true,
+            &AtomicBool::new(false),
+        )
+    };
+    h.install(0o757);
+    assert_eq!(at(), Step::Unusable);
+    h.install_as("three", 0o755);
+    assert_eq!(at(), Step::Reexec(h.link()));
+}
+
 #[test]
 fn a_set_stop_flag_does_not_re_execute() {
     let h = Host::new();
