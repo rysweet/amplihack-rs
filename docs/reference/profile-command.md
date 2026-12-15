@@ -7464,7 +7464,10 @@ last, is:
    100%: the one with the most room now in the
    [ranking](#rotate-target-choice);
 3. a credit login, then the API key, as the
-   [overflow rules](#overflow-decision) choose them.
+   [overflow rules](#overflow-decision) choose them;
+4. the [credit fallback](#rotate-credit-fallback), when one is named, only
+   after all of those: a login of kind 2 is room, so it keeps the fallback
+   out.
 
 A plan login at or below the ceiling without session room still comes after
 a credit login, as [before](#plan-logins-near-their-session-limit), and so
