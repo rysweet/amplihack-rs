@@ -16,10 +16,17 @@
 //! `profile switch` changes it. See "profile verify" in
 //! docs/reference/profile-command.md.
 //!
-//! Issue #2218: a profile in the auto-switch `exclude` list is not read at
-//! all, so no identity request is made with its token; nor is `~/.claude`
+//! Issue #2218: a profile in the auto-switch `exclude` list gets no identity
+//! read, so no request is made with its token; nor is `~/.claude`
 //! when the rotator's local proof names an excluded profile's login there. `--fix` never
 //! moves a login out of or into an excluded profile's folder.
+//!
+//! Issue #3849: an excluded folder's stored login file is looked at, with no
+//! request, so that an expired or absent sign-in is named as the sign-in, in
+//! the words `profile usage` gives it, and not as the list. The live
+//! profile's own folder is not looked at: its login is in `~/.claude`, and
+//! that line names it. A login that is not excluded and whose stored token
+//! has expired gets the same words.
 
 use super::ProfileError;
 use super::auto_switch::kit::{CREDS, MoveError, State, exists, move_login};
@@ -32,7 +39,9 @@ use super::rotate::identify::{Account, LoginKind, login_kind};
 use super::rotate::ledger::RotateState;
 use super::rotate::live_excluded_offline;
 use super::store::ProfileStore;
-use super::usage_cmd::{EXCLUDED_CELL, exclude_list, sanitize_display};
+use super::usage_cmd::{EXCLUDED_CELL, exclude_list_read, sanitize_display};
+use super::usage_direct::reason;
+use super::usage_excluded::{sign_in_cell, stored_cause};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -65,8 +74,10 @@ pub enum Held {
     Unread(&'static str),
     Account(Account),
     /// Issue #2218: an excluded profile, or `~/.claude` while the ledger
-    /// names one live. Not read.
-    Excluded,
+    /// names one live. No identity read is made. Issue #3849: why its stored
+    /// sign-in cannot be used as it is, from the file alone; `None` when it
+    /// can be or that is not known.
+    Excluded(Option<&'static str>),
 }
 
 /// One line of the report.
@@ -115,10 +126,24 @@ fn held_in(dir: &Path, read: Read<'_>) -> Held {
 
 /// Reads `~/.claude` and then every profile folder in name order. A folder
 /// that fails the spawn-time directory check is reported as unread. An
-/// excluded profile (issue #2218) is decided before its folder is checked
-/// or read, and so is `~/.claude` when the local proof names one there.
-pub fn survey(store: &ProfileStore, home: &Path, read: Read<'_>) -> Result<Vec<Row>, ProfileError> {
-    let excluded = exclude_list(store.root(), |w| eprintln!("{w}"))?;
+/// excluded profile (issue #2218) gets no identity read, and neither does
+/// `~/.claude` when the local proof names one there. Issue #3849: for those,
+/// only the login file is looked at, at time `t` (seconds), to name an
+/// expired or absent sign-in. The live profile's own folder is not looked
+/// at, since its login is in `~/.claude` and that line reports it. When
+/// the exclude list cannot be read, every profile counts as listed and no
+/// login file of a listed one is looked at, as in `profile usage`.
+pub fn survey(
+    store: &ProfileStore,
+    home: &Path,
+    read: Read<'_>,
+    t: i64,
+) -> Result<Vec<Row>, ProfileError> {
+    let now_ms = t.saturating_mul(1000);
+    let (excluded, readable) = exclude_list_read(store.root(), |w| eprintln!("{w}"))?;
+    // The cause of a listed login's stored sign-in, read only when the list
+    // could be read.
+    let cause = |dir: &Path| readable.then(|| stored_cause(dir, now_ms)).flatten();
     let rs = RotateState::new(store.root());
     let ledger_live = rs
         .load_ledger()
@@ -129,17 +154,24 @@ pub fn survey(store: &ProfileStore, home: &Path, read: Read<'_>) -> Result<Vec<R
     // Issue #2218: the rotator's local proof decides whether `~/.claude`
     // holds an excluded login, so it is never read when it does.
     let (live, home_held) = match live_excluded_offline(store, &rs, home)? {
-        Some((name, _)) => (Some(name), Held::Excluded),
+        Some((name, _)) => (Some(name), Held::Excluded(cause(&home.join(".claude")))),
         None => (ledger_live, held_in(&home.join(".claude"), read)),
     };
     let mut rows = vec![Row {
         record: live.as_ref().and_then(|l| record_of(store, l)),
         held: home_held,
-        place: Place::Home { live },
+        place: Place::Home { live: live.clone() },
     }];
     for name in sorted_names(store)? {
         let held = if excluded.contains(&name) {
-            Held::Excluded
+            if live.as_ref() == Some(&name) {
+                // Its login is in `~/.claude`; its own folder is normally
+                // empty, which is no sign-in fault.
+                Held::Excluded(None)
+            } else {
+                let dir = store.verify_profile_dir(&name).ok();
+                Held::Excluded(dir.and_then(|d| cause(&d)))
+            }
         } else {
             match store.verify_profile_dir(&name) {
                 Ok(dir) => held_in(&dir, read),
@@ -179,15 +211,18 @@ pub fn render(rows: &[Row]) -> Vec<String> {
     rows.iter().map(|r| line(rows, r)).collect()
 }
 
-/// The line for an excluded row (issue #2218): nothing was read for it.
-fn excluded_line(place: &Place) -> String {
+/// The line for an excluded row (issue #2218): no identity was read for it.
+/// Issue #3849: an expired or absent stored sign-in (`cause`) is named as
+/// the sign-in, as `profile usage` names it.
+fn excluded_line(place: &Place, cause: Option<&'static str>) -> String {
+    let text = cause.map_or_else(|| EXCLUDED_CELL.to_string(), sign_in_cell);
     match place {
         Place::Home { live: Some(l) } => format!(
-            "~/.claude: {EXCLUDED_CELL}, live profile {}",
+            "~/.claude: {text}, live profile {}",
             sanitize_display(l.as_str(), false)
         ),
-        Place::Home { live: None } => format!("~/.claude: {EXCLUDED_CELL}"),
-        Place::Profile(n) => format!("{}: {EXCLUDED_CELL}", sanitize_display(n.as_str(), false)),
+        Place::Home { live: None } => format!("~/.claude: {text}"),
+        Place::Profile(n) => format!("{}: {text}", sanitize_display(n.as_str(), false)),
     }
 }
 
@@ -200,8 +235,13 @@ fn line(rows: &[Row], r: &Row) -> String {
     let a = match &r.held {
         Held::NoLogin => return format!("{place} -> no login"),
         Held::NotOAuth => return format!("{place} -> not an OAuth login"),
+        // Issue #3849: an expired stored token, listed or not, is named as
+        // the sign-in.
+        Held::Unread(why) if *why == reason::EXPIRED => {
+            return format!("{place} -> {}", sign_in_cell(why));
+        }
         Held::Unread(why) => return format!("{place} -> not read ({why})"),
-        Held::Excluded => return excluded_line(&r.place),
+        Held::Excluded(cause) => return excluded_line(&r.place, *cause),
         Held::Account(a) => a,
     };
     let owners = recorded_for(rows, a);
@@ -257,7 +297,9 @@ pub fn plan_fix(rows: &[Row]) -> FixPlan {
             match target.map(|t| &t.held) {
                 Some(Held::NoLogin) => None,
                 // Issue #2218: an excluded folder is never written.
-                Some(Held::Excluded) => Some(format!("{to} is excluded; --fix does not touch it")),
+                Some(Held::Excluded(_)) => {
+                    Some(format!("{to} is excluded; --fix does not touch it"))
+                }
                 Some(Held::Account(b)) if b.same(a) => {
                     Some(format!("{to} already holds that account"))
                 }
@@ -424,7 +466,7 @@ pub fn run_with(
     } else {
         None
     };
-    let rows = survey(store, home, read)?;
+    let rows = survey(store, home, read, t)?;
     for l in render(&rows) {
         out(&l);
     }
