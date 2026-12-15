@@ -280,3 +280,34 @@ fn a_named_week_takes_no_credit_login_above_the_week_ceiling() {
         });
     }
 }
+
+/// Review round 4: the case above with a credit fallback named, with no plan
+/// room of its own and no block, so credits would carry it, and no marked
+/// credit login. The credit fallback hook judges the live room as
+/// the live overflow test of #3860 does, so with session room and an
+/// all-models week below 100% the live login still has room, with no
+/// record and with a standing Fable record. No move onto the fallback and
+/// no test call.
+#[test]
+fn a_named_week_takes_no_credit_fallback_above_the_week_ceiling() {
+    for recorded in [false, true] {
+        let f = fleet(&["aspen", "elm"], &[]);
+        private_run(&f, |t| {
+            if recorded {
+                fable_record(&f, "work", t);
+            }
+            let mut c = watch_3885(&f, false);
+            c.settings.target_week_max = 95;
+            c.settings.credit_fallback = CreditFallback::of("elm");
+            set("work", fable(t, 18.0, 99.0, Some(100.0)));
+            set("aspen", fable(t, 0.0, 100.0, Some(100.0)));
+            set("spare", fable(t, 0.0, 100.0, Some(100.0)));
+            set("elm", fable(t, 0.0, 100.0, None));
+            cycle(&mut c, t, Mode::Watch);
+            let log = f.log();
+            assert!(f.live_is("work"), "{recorded}: {log}");
+            assert_eq!(swaps_to("elm"), 0, "{recorded}: {log}");
+            assert!(calls().is_empty(), "{recorded}: {log}");
+        });
+    }
+}

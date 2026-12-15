@@ -10044,7 +10044,10 @@ judged as follows:
   `--week-at`, as for any named model's week (issue #3689). Above
   `--target-week-max` with the session below `--session-at` and both windows
   below 100%, the live login is weekly room (issue #3860) and stays off
-  those too. Only an all-models week or session at 100%, or a session at or
+  those too. The `--credit-fallback` profile is taken only when the live
+  login has no room on its session and all-models week alone, so a counted
+  week never moves the host onto it unless it would be taken with no record
+  and no `--models`. Only an all-models week or session at 100%, or a session at or
   above `--session-at`, may enter overflow, as with no model week spent.
 - When a week of a model the flag does not name makes the move due on its
   own, the counted model ranks plan logins with room for it first. It

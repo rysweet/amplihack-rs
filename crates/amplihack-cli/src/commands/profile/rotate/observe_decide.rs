@@ -152,6 +152,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let need = Need::of(on_overflow, !on_overflow && needs_swap(s, &live_reading));
     let room = target::live_room(&decided.reading, live_blocked);
+    // Issue #3885: the credit fallback and the #3860 report judge the live
+    // room with no named week counted, as with no record and no `--models`.
+    let uncounted_room = target::live_room(&j.uncounted, live_blocked);
     // Relief crosses only with no room, week use at --week-at (#3368),
     // or a failed probe after damping. Session pressure alone and upgrades
     // never cross. The outlook cannot hasten a failed-probe crossing.
@@ -242,7 +245,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let cy = fallback::Cycle {
         live: live_name,
         live_marked: on_overflow || live_over,
-        live_room: room,
+        live_room: uncounted_room,
         live_spend_limit: probe.spend_limit,
         live_ended: snap.ended_owner.is_some(),
         unread: &unread,
@@ -370,7 +373,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         let why = target::no_move(s, &why_live, &movable, swapped_at, t).elsewhere(room, s, fits);
         let live = (&why_live, &decided, on_overflow, live_blocked); // Issue #1906.
         seen.why = Some(match verdict.live_kept {
-            true => NoMove::live_above(room), // Issue #3860: the live login's own room.
+            true => NoMove::live_above(uncounted_room), // Issue #3860: the live login's own room.
             false => session_room::stay(s, live, &movable, t, why),
         });
     }

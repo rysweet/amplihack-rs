@@ -17,8 +17,9 @@
   Above both, the live login is still weekly room above the ceiling (#3860)
   while its session is below `--session-at` and both windows are below
   100%, judged on its session and all-models week alone, with or without a
-  counted model. Only what would enter overflow with no model week spent
-  does so.
+  counted model. The `--credit-fallback` profile judges the live login's
+  room the same way. Only what would enter overflow with no model week
+  spent does so.
 - When the live login's session or all-models week needs a swap on its own,
   the counted model's week does not narrow the move. The live login cannot
   serve that model, so it is read as having no room, as on a host without

@@ -22,6 +22,9 @@
 //!   spent: the live overflow test of #3860 (`overflow_above::live`) also
 //!   reads the session and all-models week alone, so a live all-models week
 //!   above the ceiling and below 100% with session room holds credits off.
+//!   The credit fallback hook judges the live login's room on the reading
+//!   with no named week counted (`Judged::uncounted`), so a counted week
+//!   never moves the host onto the fallback where that reading has room.
 //! - When the session or all-models week needs a swap on its own, the
 //!   counted model does not narrow the targets ([`sideways`] gets no
 //!   models). The live login is judged on its reading as measured, so it
@@ -67,6 +70,11 @@ pub(super) struct Judged {
     /// first, when a week of a model the flag does not name makes the move
     /// due on its own; [`sideways`] reads them for the first pass only.
     pub prefer: Vec<String>,
+    /// Issue #3885: the live reading with no named model week counted, as
+    /// [`judge`] gives it with no record and no `--models`. The credit
+    /// fallback hook judges the live login's room on it, so a counted week
+    /// never moves the host onto the fallback where this reading would not.
+    pub uncounted: Reading,
 }
 
 /// The live probe `p` as the decision judges it. `plan` is a live plan
@@ -82,6 +90,11 @@ pub(super) fn judge(
     limits: Option<&ModelLimits>,
     t: i64,
 ) -> Judged {
+    let named = s.overflow_ignores_model_week;
+    let uncounted = match plan {
+        true => p.windows.judged_live(p.reading, s.week_at, named),
+        false => p.reading,
+    };
     let judged = |probe, due_models, removed, on_aggregate, note| Judged {
         probe,
         due_models,
@@ -89,11 +102,11 @@ pub(super) fn judge(
         on_aggregate,
         note,
         prefer: Vec::new(),
+        uncounted,
     };
     if !plan {
         return judged(p, Vec::new(), None, true, None);
     }
-    let named = s.overflow_ignores_model_week;
     let counted = counted(s, &p, live, limits, t);
     if p.reading != Reading::Failed && !counted.is_empty() {
         // A session or all-models week that needs a swap on its own makes
