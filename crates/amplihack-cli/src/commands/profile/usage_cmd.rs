@@ -116,7 +116,9 @@ impl ErrorReason {
             Self::Direct(why) => format!("direct read: {why}").into(),
             Self::NotSignedIn(why) => format!("not signed in ({why})").into(),
             Self::Excluded => EXCLUDED_CELL.into(),
-            Self::NotRefreshed(why) => format!("{why}; not refreshed").into(),
+            // Issue #3849: no view shows this row's reason through here;
+            // its cell is `usage_excluded::sign_in_cell`.
+            Self::NotRefreshed(why) => why.into(),
         }
     }
 
@@ -329,7 +331,8 @@ impl Row {
 
     /// Issue #2218: the profile is in the auto-switch `exclude` list. Issue
     /// #3813: whether or not its stored token was read, it is never recorded,
-    /// counted or floored, and its `STATE` is `excluded`.
+    /// counted or floored. Its `STATE` is `excluded`, unless (issue #3849)
+    /// its stored sign-in is expired or absent; see [`state_label`].
     pub(super) fn is_excluded(&self) -> bool {
         self.excluded || self.error == Some(ErrorReason::Excluded)
     }
@@ -2975,14 +2978,21 @@ pub(super) fn no_session_limit(report: &UsageReport) -> bool {
 }
 
 /// The `STATE` of a row: `excluded` for a profile in the auto-switch
-/// `exclude` list (issue #2218), `api_key` for an API-key profile.
+/// `exclude` list (issue #2218), `api_key` for an API-key profile. Issue
+/// #3849: a login whose stored sign-in is expired or absent is named by its
+/// sign-in, not by the list, whether or not it is listed; `sign-in ended`
+/// takes precedence over `sign-in expired`, since an ended sign-in cannot be
+/// refreshed.
 pub(super) fn state_label(r: &Row) -> &'static str {
+    use super::usage_excluded::{SIGN_IN_ENDED, state};
     if r.is_excluded() {
-        "excluded"
+        state(r).unwrap_or("excluded")
     } else if r.api_key {
         "api_key"
     } else if r.sign_in_ended {
-        "sign-in ended"
+        SIGN_IN_ENDED
+    } else if let Some(s) = state(r) {
+        s
     } else {
         r.report.state.as_str()
     }

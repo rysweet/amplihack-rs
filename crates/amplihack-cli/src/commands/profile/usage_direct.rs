@@ -1233,13 +1233,7 @@ pub(super) fn read_stored(
     now_ms: i64,
     location: usage_retry::Location<'_>,
 ) -> Result<Direct, Stored> {
-    let creds = load(creds_dir).map_err(|why| match why {
-        reason::NO_FILE | reason::NO_TOKEN => Stored::NotRefreshed(why),
-        other => Stored::Failed(other.into()),
-    })?;
-    if expired_at(creds.expires_at_ms, now_ms) {
-        return Err(Stored::NotRefreshed(reason::EXPIRED));
-    }
+    let creds = load_stored(creds_dir, now_ms)?;
     let req = Request {
         creds_dir,
         journals: &[],
@@ -1249,6 +1243,31 @@ pub(super) fn read_stored(
         now_ms,
     };
     read_loaded(ep, &req, &Ctx::system(), Some(location), Ok(creds), false).map_err(Stored::Failed)
+}
+
+/// The stored credentials in `creds_dir` when their access token can be
+/// sent as it is; [`Stored::NotRefreshed`] when it is expired or absent.
+fn load_stored(creds_dir: &Path, now_ms: i64) -> Result<Creds, Stored> {
+    let creds = load(creds_dir).map_err(|why| match why {
+        reason::NO_FILE | reason::NO_TOKEN => Stored::NotRefreshed(why),
+        other => Stored::Failed(other.into()),
+    })?;
+    if expired_at(creds.expires_at_ms, now_ms) {
+        return Err(Stored::NotRefreshed(reason::EXPIRED));
+    }
+    Ok(creds)
+}
+
+/// Issue #3849: why the access token stored in `creds_dir` cannot be used
+/// as it is, the cause [`read_stored`] gives (`token expired`, `no oauth
+/// token` or `no credentials file`); `None` when it can be, or when the file
+/// is refused or not understood. It reads the file only: nothing is sent,
+/// refreshed or written.
+pub(super) fn stored_cause(creds_dir: &Path, now_ms: i64) -> Option<&'static str> {
+    match load_stored(creds_dir, now_ms) {
+        Err(Stored::NotRefreshed(cause)) => Some(cause),
+        Ok(_) | Err(Stored::Failed(_)) => None,
+    }
 }
 
 /// The body of [`read_on`], with the credentials already loaded. `cache`

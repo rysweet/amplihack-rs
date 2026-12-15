@@ -1,4 +1,5 @@
 use super::*;
+use crate::cli_memory::backend::graph_db::GRAPH_DB_BUFFER_POOL_ENV;
 use crate::test_support::home_env_lock;
 use rusqlite::{Connection as SqliteConnection, params};
 use std::fs;
@@ -160,11 +161,13 @@ fn retrieve_prompt_context_memories_enriches_graph_db_code_context() -> Result<(
     let prev_backend = std::env::var_os("AMPLIHACK_MEMORY_BACKEND");
     let prev_graph = std::env::var_os("AMPLIHACK_GRAPH_DB_PATH");
     let prev_kuzu = std::env::var_os("AMPLIHACK_KUZU_DB_PATH");
+    let prev_pool = std::env::var_os(GRAPH_DB_BUFFER_POOL_ENV);
     unsafe {
         std::env::set_var("HOME", dir.path());
         std::env::set_var("AMPLIHACK_MEMORY_BACKEND", "graph-db");
         std::env::set_var("AMPLIHACK_GRAPH_DB_PATH", &db_path);
         std::env::remove_var("AMPLIHACK_KUZU_DB_PATH");
+        std::env::remove_var(GRAPH_DB_BUFFER_POOL_ENV);
     }
 
     let record = SessionLearningRecord {
@@ -222,6 +225,10 @@ fn retrieve_prompt_context_memories_enriches_graph_db_code_context() -> Result<(
     match prev_kuzu {
         Some(value) => unsafe { std::env::set_var("AMPLIHACK_KUZU_DB_PATH", value) },
         None => unsafe { std::env::remove_var("AMPLIHACK_KUZU_DB_PATH") },
+    }
+    match prev_pool {
+        Some(value) => unsafe { std::env::set_var(GRAPH_DB_BUFFER_POOL_ENV, value) },
+        None => unsafe { std::env::remove_var(GRAPH_DB_BUFFER_POOL_ENV) },
     }
 
     assert_eq!(memories.len(), 1);
@@ -464,6 +471,7 @@ fn store_session_learning_does_not_silently_fallback_to_sqlite() -> Result<()> {
     let prev_backend = std::env::var_os("AMPLIHACK_MEMORY_BACKEND");
     let prev_graph = std::env::var_os("AMPLIHACK_GRAPH_DB_PATH");
     let prev_kuzu = std::env::var_os("AMPLIHACK_KUZU_DB_PATH");
+    let prev_pool = std::env::var_os(GRAPH_DB_BUFFER_POOL_ENV);
     let graph_parent_blocker = dir.path().join("graph-parent-blocker");
     fs::write(&graph_parent_blocker, "blocker")?;
 
@@ -475,6 +483,7 @@ fn store_session_learning_does_not_silently_fallback_to_sqlite() -> Result<()> {
             graph_parent_blocker.join("graph_db"),
         );
         std::env::remove_var("AMPLIHACK_KUZU_DB_PATH");
+        std::env::remove_var(GRAPH_DB_BUFFER_POOL_ENV);
     }
 
     let sqlite_path = dir.path().join(".amplihack").join("memory.db");
@@ -508,6 +517,10 @@ fn store_session_learning_does_not_silently_fallback_to_sqlite() -> Result<()> {
     match prev_kuzu {
         Some(value) => unsafe { std::env::set_var("AMPLIHACK_KUZU_DB_PATH", value) },
         None => unsafe { std::env::remove_var("AMPLIHACK_KUZU_DB_PATH") },
+    }
+    match prev_pool {
+        Some(value) => unsafe { std::env::set_var(GRAPH_DB_BUFFER_POOL_ENV, value) },
+        None => unsafe { std::env::remove_var(GRAPH_DB_BUFFER_POOL_ENV) },
     }
 
     assert_eq!(
