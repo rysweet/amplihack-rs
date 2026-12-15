@@ -13119,7 +13119,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
 | `autostart` | The [autostart](#rotate-autostart) setting: `on` or `off` and a newline. Missing means on. |
-| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile or the credit fallback taken for want of plan room, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins (the credit fallback taken for want of plan room counts as a plan login), `rotator_plan_move` (`true`; left out otherwise, and read by the [login-move resume](#login-move-resume) hook). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
+| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile or the credit fallback taken for want of plan room, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins (the credit fallback taken for want of plan room counts as a plan login), `rotator_plan_move` (`true`; left out otherwise), and, when the rotator's own cycle moved to or from a credit login with no API-key login on either side, `rotator_credit_move` (`true`; left out otherwise). The two are never both `true`, and both are read by the [login-move resume](#login-move-resume) hook. Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |
@@ -14696,6 +14696,8 @@ rename, so a reader never sees a partial file.
 | `reading.session`, `reading.week` | The new login's session and weekly use from this cycle's measured reading, rounded up to a whole percent and clamped to 0–255. |
 | `reading.measured_at` | Epoch seconds when that reading was taken. |
 | `overflow` | Present only when the new login is a marked [overflow profile](#rotate-overflow), or the [credit fallback](#rotate-credit-fallback) taken for want of plan room: an object with `tier`, its tier in `overflow=` (1 to 9 for a credit profile, 10 for the API-key profile, 0 for the credit fallback), and `spend_block`, `true` when a spend block in the ledger, or the [API-key block](#api-key-block) for the API-key profile, stood on it when the record was written; for the credit fallback, only an active spend-limit or credit-limit block counts. Left out for a plan login. |
+| `rotator_plan_move` | `true` only when the rotator's own cycle made the move between two plan logins; a move onto the credit fallback for want of plan room counts as one. Left out otherwise. Read by the [login-move resume](#login-move-resume) hook. |
+| `rotator_credit_move` | `true` only when the rotator's own cycle made the move to or from a credit login (a marked overflow profile below the API-key tier), with no API-key login on either side (issue #3851). Left out otherwise, and never `true` together with `rotator_plan_move`. Read by the [login-move resume](#login-move-resume) hook. |
 | `no_room_models` | Present only when the new login has no room for one or more models at the swap (issue #3706): the sorted model nouns (`Fable`, `Opus`, `Sonnet`) for which its probe in the cycle read a week labelled with that model at or above `--week-at` with its reset ahead, or for which a step's [record of a limit on one model](#a-limit-on-one-model) stands. Read by the limit-resume hook for a session stopped by one model's limit; a reader without the field judges the record on its figures alone. |
 
 A swap onto a marked overflow profile looks like this:
@@ -14853,16 +14855,21 @@ A move qualifies only when all of these hold, read together:
 
 - the swap record names a move to another login (`from_login` is not
   `live_login`);
-- the record carries `rotator_plan_move`, which only the rotator's own
-  cycle writes, and only for a move between plan logins: a `profile
-  switch`, a move onto or off an overflow login and a move involving an
-  API-key login leave it out, so none of them qualifies. A move onto the
-  [credit fallback](#rotate-credit-fallback) for want of plan room is a
-  move between plan logins, as the swap's account-move approval treats it,
-  and carries it;
-- the record has no overflow, or only the credit fallback's (tier `0`),
-  and the ledger still shows the record's `live_login` live, not on an
-  overflow profile and not as an API-key login.
+- the record carries `rotator_plan_move` or `rotator_credit_move`, which
+  only the rotator's own cycle writes. `rotator_plan_move` marks a move
+  between plan logins; a move onto the
+  [credit fallback](#rotate-credit-fallback) for want of plan room is one,
+  as the swap's account-move approval treats it. `rotator_credit_move`
+  marks a move to or from a credit login (issue #3851). A `profile switch`
+  and a move with an API-key login on either side carry neither, so none
+  of them qualifies;
+- for `rotator_plan_move`, the record has no overflow, or only the credit
+  fallback's (tier `0`), and the ledger does not show the live login on an
+  overflow profile. For `rotator_credit_move`, the record's overflow tier,
+  when there is one, is below the API-key tier, so the login made live may
+  be a credit login or a plan login;
+- either way, the ledger still shows the record's `live_login` live and
+  not as an API-key login.
 
   The ledger's last cycle is not asked whether it was a `swapped` cycle.
   The rotator rewrites the last cycle every interval (600 seconds by
