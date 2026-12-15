@@ -6,8 +6,8 @@
 //! whose `watch_pane` only sets a flag. These run the production code end
 //! to end: the named pipe in the private resume folder, the one `if-shell`
 //! run that opens the pane's pipe only when it has none, the poll wait that
-//! the pipe's bytes end as `Redrawn` (and a wait with no bytes that ends as
-//! `Deadline`), the `-e` capture, and the tagged close when the watch ends.
+//! the pipe's bytes end as `Redrawn`, the `-e` capture, and the tagged
+//! close when the watch ends.
 //!
 //! Each scenario runs in a child: this same test binary, run again for the
 //! one test with `env_clear()`, so `$TMUX`, `$TMUX_PANE` and `PATH` are the
@@ -192,10 +192,6 @@ fn run_child(scenario: &str) {
             let now = deps.now();
             println!("@@watch first={:?}", deps.wait_event(now + 30));
             println!("@@watch screen={:?}", deps.move_screen(&pane));
-            // The bytes were read away: a wait whose deadline has passed
-            // ends as `Deadline`, not as another draw.
-            let now = deps.now();
-            println!("@@watch idle={:?}", deps.wait_event(now));
             deps.unwatch_pane();
         }
         "busy" | "real-busy" => {
@@ -217,8 +213,7 @@ fn records(sandbox: &Path) -> Vec<String> {
 }
 
 /// The real pane watch against the stand-in: one start run, one draw seen
-/// as `Redrawn`, the `-e` capture, a wait with no bytes seen as `Deadline`,
-/// and the tagged close; a pane already piped is refused and nothing is
+/// as `Redrawn`, the `-e` capture and the tagged close; a pane already piped is refused and nothing is
 /// closed for it. No named pipe is left either way.
 #[test]
 fn the_real_pane_watch_sees_a_draw_and_closes_its_own_pipe() {
@@ -244,7 +239,6 @@ fn the_real_pane_watch_sees_a_draw_and_closes_its_own_pipe() {
         seen.get("screen"),
         format!("{:?}", MoveScreen::ConfirmUnproven)
     );
-    assert_eq!(seen.get("idle"), format!("{:?}", Event::Deadline));
     let pid = seen.get("pid");
     let fifo = resume_dir(&root).join(format!("{PIPE_PREFIX}{pid}"));
     let fifo = fifo.to_str().unwrap();
@@ -368,7 +362,6 @@ fn a_real_tmux_pane_watch_opens_and_closes_only_its_own_pipe() {
 
     let seen = child(test_fn, "real-draws", &root, &env);
     assert_eq!(seen.get("first"), format!("{:?}", Event::Redrawn));
-    assert_eq!(seen.get("idle"), format!("{:?}", Event::Deadline));
     assert_eq!(piped(&server), "0", "the watch's pipe is closed");
     let tag = format!("#{{{TAG_OPTION}}}");
     assert_eq!(

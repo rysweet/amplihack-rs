@@ -101,8 +101,14 @@ pub enum MoveScreen {
     /// The account menu, with no single cursor line among its own lines.
     MenuSelectionUnproven,
     /// The confirmation screen with its options drawn plain and the cursor
-    /// proved on `Continue` (`true`) or `Go Back` (`false`).
-    Confirm { on_continue: bool },
+    /// proved on `Continue` (`true`) or `Go Back` (`false`). `form` is the
+    /// menu option the screen confirms, read from its title or, for the
+    /// copy form with loops, from [`CONFIRM_MARKER`]; `None` when neither
+    /// is on screen.
+    Confirm {
+        on_continue: bool,
+        form: Option<Choice>,
+    },
     /// The confirmation screen with its options drawn dim (still
     /// disabled), or with no single cursor on its two options.
     ConfirmUnproven,
@@ -264,6 +270,21 @@ fn confirm(lines: &[Line]) -> Option<MoveScreen> {
     if !titled {
         return None;
     }
+    let shown = |title: &str| {
+        lines
+            .iter()
+            .any(|l| menu_line_text(&l.text).starts_with(title))
+    };
+    // The title names the form; with no title on screen, the marker that
+    // only the copy form carries does.
+    let form = match (shown(CONFIRM_TITLES[0]), shown(CONFIRM_TITLES[1])) {
+        (true, false) => Some(Choice::Copy),
+        (false, true) => Some(Choice::DontAskAgain),
+        (false, false) if lines.iter().any(|l| l.text.contains(CONFIRM_MARKER)) => {
+            Some(Choice::Copy)
+        }
+        _ => None,
+    };
     let go = (0..lines.len()).rfind(|&i| text(i) == CONFIRM_OPTIONS[1])?;
     let cont = (0..go)
         .rev()
@@ -274,8 +295,14 @@ fn confirm(lines: &[Line]) -> Option<MoveScreen> {
         return Some(MoveScreen::ConfirmUnproven);
     }
     match pair.map(|l| has_cursor(&l.text)) {
-        [true, false] => Some(MoveScreen::Confirm { on_continue: true }),
-        [false, true] => Some(MoveScreen::Confirm { on_continue: false }),
+        [true, false] => Some(MoveScreen::Confirm {
+            on_continue: true,
+            form,
+        }),
+        [false, true] => Some(MoveScreen::Confirm {
+            on_continue: false,
+            form,
+        }),
         _ => Some(MoveScreen::ConfirmUnproven),
     }
 }

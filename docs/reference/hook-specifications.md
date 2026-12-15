@@ -1361,13 +1361,16 @@ session's records to it (see the same section).
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with
 its inotify watches and a pidfd, from the end of each turn until the next
-prompt, the end of the next turn, the session's exit or 7 days. The bound
+prompt, the end of the next turn, the session's exit or 7 days; a hook
+that defers a move waits past the next prompt until its watch ends. The bound
 of one per session holds for turns that start without a typed prompt too,
 such as one woken by `limit-resume`'s exit `2`: each hook names itself the
 session's waiter under `resume/waiting/`, and an older hook that sees its
 name replaced ends as `moved-on` with `superseded`. Each rotator swap wakes every such
 process to read the swap record; a swap that qualifies also costs each one
-a pane check and one `tmux capture-pane`. Nothing runs on a timer.
+a pane check and one `tmux capture-pane`, then one capture for each draw
+its walk reads, at most 32, and a deferred move's watch reads at most 32
+more after the next prompt. Nothing runs on a timer.
 
 Each waiting process opens its own inotify instance, which counts against
 `fs.inotify.max_user_instances` for the user (128 by default on many

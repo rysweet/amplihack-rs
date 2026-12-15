@@ -179,6 +179,11 @@ pub enum Outcome {
     /// Logged only: a new record onto a login with a full window; the wait
     /// goes on.
     SwapNoRoom,
+    /// Logged only (issue #3850): `move-resume` sent one step's keys and
+    /// waits for the pane's next draw. `keys_sent` counts every key sent
+    /// so far and `detail` names the step (none for the resume keys). The
+    /// walk's own line follows when it ends.
+    KeysSent,
     /// No swap record with room before `MAX_WAIT` passed.
     NoCapacityTimeout,
     /// The user sent a prompt in the session while the hook waited.
@@ -234,6 +239,7 @@ impl Outcome {
             Self::WatchLost => "watch-lost",
             Self::SwapStale => "swap-stale",
             Self::SwapNoRoom => "swap-no-room",
+            Self::KeysSent => "keys-sent",
             Self::NoCapacityTimeout => "no-capacity-timeout",
             Self::MovedOn => "moved-on",
             Self::Duplicate => "duplicate",

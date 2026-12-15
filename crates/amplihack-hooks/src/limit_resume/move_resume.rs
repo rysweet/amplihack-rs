@@ -81,8 +81,12 @@
 //! and ends: `resumed-keys` after the resume keys, and
 //! `screen-unrecognised` with `confirm-unproven` after the menu's Enter,
 //! whose confirmation screen cannot be read. After the resume keys, a
-//! screen that is none of the move screens is the session going on
-//! (`resumed-keys`).
+//! screen that is none of the move screens waits for the next draw, since
+//! the menu can come up after the submitted prompt is drawn; a session
+//! that goes on spends [`MAX_DRAWS`] and the walk ends `resumed-keys`.
+//!
+//! Each step that waits for a draw logs `keys-sent` with the keys sent so
+//! far, so a walk still waiting shows in `resume.log`.
 //!
 //! A qualifying move whose capture shows none of the move screens, which
 //! is what a session idle at its prompt shows, is deferred for the
@@ -304,10 +308,12 @@ fn fresh(screen: MoveScreen) -> Option<Step> {
                 Some(Expect::Cursor { from: cursor, to }),
             ))
         }
-        MoveScreen::Confirm { on_continue: true } => {
-            Some(Step::Keys(vec![Key::Enter], CONFIRM_ANSWERED, None))
-        }
-        MoveScreen::Confirm { on_continue: false } => Some(Step::Keys(
+        MoveScreen::Confirm {
+            on_continue: true, ..
+        } => Some(Step::Keys(vec![Key::Enter], CONFIRM_ANSWERED, None)),
+        MoveScreen::Confirm {
+            on_continue: false, ..
+        } => Some(Step::Keys(
             vec![Key::Up],
             CONFIRM_MOVED,
             Some(Expect::OnContinue),
@@ -331,7 +337,10 @@ fn fresh(screen: MoveScreen) -> Option<Step> {
 ///   dim waits.
 /// * After the resume keys: the refusal still on screen is the pane drawing
 ///   the keys (wait); a menu or confirmation that comes up gets [`fresh`]'s
-///   step; any other screen is the session going on (`resumed-keys`).
+///   step; any other screen, such as the submitted prompt or an empty
+///   capture drawn before the menu, waits too. The session going on is
+///   told by [`MAX_DRAWS`] running out, which ends the walk as
+///   `resumed-keys`.
 /// * After one Down or Up: the menu with its cursor where that key puts it
 ///   gets the next step; still where it was, wait; anywhere else, no keys
 ///   (`selection-unproven`), as something other than the hook moved it. A
@@ -356,10 +365,6 @@ fn step(screen: MoveScreen, expect: Expect) -> Step {
         (Expect::First, S::Unrecognised(r)) => unknown(r),
         (Expect::First, s) => fresh(s).unwrap_or(Step::Wait),
 
-        (Expect::Resumed, S::NothingSent | S::MenuSelectionUnproven | S::ConfirmUnproven) => {
-            Step::Wait
-        }
-        (Expect::Resumed, S::Unrecognised(_)) => Step::End(Outcome::ResumedKeys, RESUMED),
         (Expect::Resumed, s) => fresh(s).unwrap_or(Step::Wait),
 
         (Expect::Cursor { to, .. }, s @ S::Menu { cursor, .. }) if cursor == to => {
@@ -374,9 +379,12 @@ fn step(screen: MoveScreen, expect: Expect) -> Step {
         (Expect::Confirmation, s @ S::Confirm { .. }) => fresh(s).unwrap_or(Step::Wait),
         (Expect::Confirmation, _) => Step::Wait,
 
-        (Expect::OnContinue, s @ S::Confirm { on_continue: true }) => {
-            fresh(s).unwrap_or(Step::Wait)
-        }
+        (
+            Expect::OnContinue,
+            s @ S::Confirm {
+                on_continue: true, ..
+            },
+        ) => fresh(s).unwrap_or(Step::Wait),
         (Expect::OnContinue, S::Menu { .. } | S::MenuSelectionUnproven | S::NothingSent) => {
             unknown(CONFIRM_UNPROVEN)
         }
@@ -854,7 +862,8 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
     let mut draws = 0usize;
     let mut expect = Expect::First;
     // Whether Enter went to the menu's copy option, so the session goes on
-    // under a new conversation id once the confirmation is answered.
+    // under a new conversation id once the confirmation is answered. The
+    // confirmation screen's own form decides when it shows one.
     let mut copied = false;
     loop {
         let walked = committed_at.is_some();
@@ -988,14 +997,14 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
                     );
                 }
                 last_detail = (detail != RESUMED).then_some(detail);
-                if detail == MENU_ANSWERED {
-                    copied = matches!(
-                        screen,
-                        MoveScreen::Menu {
-                            choice: Choice::Copy,
-                            ..
-                        }
-                    );
+                match screen {
+                    MoveScreen::Menu { choice, .. } if detail == MENU_ANSWERED => {
+                        copied = choice == Choice::Copy;
+                    }
+                    MoveScreen::Confirm {
+                        form: Some(form), ..
+                    } => copied = form == Choice::Copy,
+                    _ => {}
                 }
                 // Issue #3852: after a copy the session's next hook in this
                 // pane carries a new id; the mark lets it take over the
@@ -1028,7 +1037,19 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
                     }
                 }
                 match next {
-                    Some(n) => expect = n,
+                    Some(n) => {
+                        expect = n;
+                        let now = deps.now();
+                        line(
+                            deps,
+                            now,
+                            Outcome::KeysSent,
+                            r,
+                            Some(&pane),
+                            Some(delivered),
+                            (detail != RESUMED).then_some(detail),
+                        );
+                    }
                     None => {
                         let now = deps.now();
                         // Enter on `Continue` ends the walk as resumed. The

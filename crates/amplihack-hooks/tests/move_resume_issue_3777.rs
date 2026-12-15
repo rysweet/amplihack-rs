@@ -30,8 +30,9 @@ use amplihack_hooks::limit_resume::keys::{
 };
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{
-    CONFIRM_ANSWERED, DEFERRAL_DROPPED, DRAWS_SPENT, INOTIFY_LOW, INOTIFY_RESERVE, INOTIFY_UNKNOWN,
-    MAX_DRAWS, MOVE_DEFERRED, NOT_INTERACTIVE, SUPERSEDED, qualifies, run_with_io,
+    CONFIRM_ANSWERED, CONFIRM_MOVED, DEFERRAL_DROPPED, DRAWS_SPENT, INOTIFY_LOW, INOTIFY_RESERVE,
+    INOTIFY_UNKNOWN, MAX_DRAWS, MENU_ANSWERED, MENU_MOVED, MOVE_DEFERRED, NOT_INTERACTIVE,
+    SUPERSEDED, qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
     CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN, classify,
@@ -182,6 +183,9 @@ struct Fake {
     pane: PaneCheck,
     keys: Vec<Key>,
     lines: Vec<(Outcome, Option<String>)>,
+    /// The `keys-sent` lines a walk writes between its steps, as
+    /// (`keys_sent`, `detail`), kept apart from the run's other lines.
+    sent: Vec<(Option<u8>, Option<String>)>,
     captures: u32,
     /// When set, the next `Superseded` event is raised by a second hook
     /// run for the same session, started from a `Stop` with no prompt
@@ -245,6 +249,7 @@ impl Fake {
             },
             keys: Vec::new(),
             lines: Vec::new(),
+            sent: Vec::new(),
             captures: 0,
             second_stop: None,
             rival_at_arm: false,
@@ -291,7 +296,11 @@ impl Deps for Fake {
         &mut self.guard
     }
     fn log(&mut self, _: i64, e: &LogEntry) -> Result<(), LogWriteFailure> {
-        self.lines.push((e.outcome, e.detail.clone()));
+        if e.outcome == Outcome::KeysSent {
+            self.sent.push((e.keys_sent, e.detail.clone()));
+        } else {
+            self.lines.push((e.outcome, e.detail.clone()));
+        }
         Ok(())
     }
     fn log_existing(&mut self, now: i64, e: &LogEntry) -> Result<(), LogWriteFailure> {
@@ -477,7 +486,10 @@ fn screens_are_matched_by_text() {
     assert_eq!(classify(menu(2).as_bytes()), on(1));
     assert_eq!(
         classify(CONFIRM.as_bytes()),
-        MoveScreen::Confirm { on_continue: true }
+        MoveScreen::Confirm {
+            on_continue: true,
+            form: Some(Choice::DontAskAgain)
+        }
     );
     assert_eq!(
         classify(IDLE.as_bytes()),
@@ -1261,13 +1273,24 @@ fn every_menu_form_names_its_target_and_the_proved_cursor() {
 #[test]
 fn every_confirmation_form_is_recognised_and_dim_options_are_not_answered() {
     for copy in [true, false] {
+        let form = Some(if copy {
+            Choice::Copy
+        } else {
+            Choice::DontAskAgain
+        });
         assert_eq!(
             classify(confirmation(copy, false, false).as_bytes()),
-            MoveScreen::Confirm { on_continue: false }
+            MoveScreen::Confirm {
+                on_continue: false,
+                form
+            }
         );
         assert_eq!(
             classify(confirmation(copy, true, false).as_bytes()),
-            MoveScreen::Confirm { on_continue: true }
+            MoveScreen::Confirm {
+                on_continue: true,
+                form
+            }
         );
         assert_eq!(
             classify(confirmation(copy, false, true).as_bytes()),
@@ -1279,7 +1302,37 @@ fn every_confirmation_form_is_recognised_and_dim_options_are_not_answered() {
         confirmation(true, true, false).replace("❯ Continue", "\x1b[38;2;2;2;2m❯ Continue");
     assert_eq!(
         classify(coloured.as_bytes()),
-        MoveScreen::Confirm { on_continue: true }
+        MoveScreen::Confirm {
+            on_continue: true,
+            form: Some(Choice::Copy)
+        }
+    );
+    // With the title scrolled away, the copy form's loops sentence still
+    // names it; with neither on screen the form is not known.
+    let untitled = |copy| {
+        confirmation(copy, true, false)
+            .lines()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let loops = format!(
+        "From then on, this conversation's loops and scheduled tasks can run.\n{}",
+        untitled(true)
+    );
+    assert_eq!(
+        classify(loops.as_bytes()),
+        MoveScreen::Confirm {
+            on_continue: true,
+            form: Some(Choice::Copy)
+        }
+    );
+    assert_eq!(
+        classify(untitled(false).as_bytes()),
+        MoveScreen::Confirm {
+            on_continue: true,
+            form: None
+        }
     );
 }
 
@@ -1316,6 +1369,59 @@ fn the_hook_goes_past_the_menu_and_the_confirmation_screen() {
         vec![(Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string()))]
     );
     assert_eq!(d.guard.resumes.len(), 1, "one claim for the whole walk");
+}
+
+/// Ruling 1 on review round 1: after the resume keys, a frame that shows
+/// none of the move screens (the submitted prompt below the refusal, then
+/// an empty capture) waits for the next draw, and the menu that follows is
+/// answered. Each step that waits logs the keys sent so far.
+#[test]
+fn an_unrecognised_frame_after_the_resume_keys_waits_for_the_menu() {
+    let submitted = format!("{NOTHING_SENT}\n> continue\n");
+    let screens = [
+        NOTHING_SENT.to_string(),
+        submitted,
+        String::new(),
+        account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
+        account_menu(3, true),
+        confirmation(false, false, false),
+        confirmation(false, true, false),
+    ];
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut d = Fake::new(Some(moved(4, 120))).screens(&screens);
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    let mut want = RESUME_KEYS.to_vec();
+    want.extend([
+        Key::Down,
+        Key::Down,
+        Key::Down,
+        Key::Enter,
+        Key::Up,
+        Key::Enter,
+    ]);
+    assert_eq!(d.keys, want);
+    assert_eq!(
+        d.lines,
+        vec![(Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string()))]
+    );
+    // One line per step that waits for a draw, counting the keys sent so
+    // far; the final Enter is in the walk's own line.
+    let r = RESUME_KEYS.len() as u8;
+    let step = |n: u8, d: &str| (Some(n), Some(d.to_string()));
+    assert_eq!(
+        d.sent,
+        vec![
+            (Some(r), None),
+            step(r + 1, MENU_MOVED),
+            step(r + 2, MENU_MOVED),
+            step(r + 3, MENU_MOVED),
+            step(r + 4, MENU_ANSWERED),
+            step(r + 5, CONFIRM_MOVED),
+        ]
+    );
 }
 
 /// #3852: with only Exit, Change login and Copy offered, the hook chooses

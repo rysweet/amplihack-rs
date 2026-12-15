@@ -14924,9 +14924,11 @@ and ends: `resumed-keys` after the resume keys, and `screen-unrecognised`
 with `confirm-unproven` after the menu's Enter, as the confirmation screen
 it brings up cannot be read. Any other screen waits for a person
 (`selection-unproven` or `confirm-unproven`). After the resume keys, a
-screen that is none of those above is the session going on, and the hook
-ends with `resumed-keys`. A walk takes at most eight key steps for one
-move.
+screen that is none of those above, such as the submitted prompt drawn
+below the refusal or an empty capture, waits for the next draw, because
+the menu can come up after it. A session that goes on draws all the time,
+so its walk spends its 32 draws and ends with `resumed-keys`. A walk takes
+at most eight key steps for one move.
 
 The move is claimed under the resume lock with its own event key, in a
 domain apart from the limit events', before the first keys; first keys that
@@ -15009,21 +15011,29 @@ name the pane it typed into, it still confirms the copy and logs
 new id. A copy record that is not a private file of this user, or not in
 its form, is an error: the `move-resume` hook ends as `guard-failed`.
 
-Its log lines use the outcomes of the limit-resume hook. `resumed-keys`
-is the hook's last line and carries the `detail` of its last step:
-`confirm-answered` for Enter on the confirmation screen, `menu-answered`
-for Enter on the menu, `menu-moved` or `confirm-moved` for cursor moves,
-and none for the refusal. Only the refusal's keys and `confirm-answered`
-end a walk as `resumed-keys`. `screen-unrecognised` exits `0` here and carries
+Its log lines use the outcomes of the limit-resume hook, and one more.
+Each step whose keys lead to another screen logs `keys-sent`, with
+`keys_sent` counting every key sent so far and the step's `detail`:
+`menu-moved` for a cursor move on the menu, `menu-answered` for Enter on
+the menu, `confirm-moved` for Up on the confirmation screen, and none for
+the resume keys. So a walk that still waits for a draw shows in
+`resume.log`. `resumed-keys` is the walk's last line and carries
+`confirm-answered` after Enter on `Continue`, and no `detail` after the
+resume keys. A walk that ends while it waits (`session-gone`,
+`watch-lost` or `no-capacity-timeout`) carries the `detail` of the last
+step it sent: `menu-moved`, `menu-answered` or `confirm-moved`. `screen-unrecognised` exits `0` here and carries
 one of `selection-unproven`, `confirm-unproven`, `screen-unknown` or
 `screen-unreadable`.
 
 Cost: every session in which auto-switch is on keeps one waiting hook
 process, with its watches and pidfd, from the end of each turn until the
 next prompt, the end of the next turn (when a newer hook supersedes it),
-its exit or 7 days. Each rotator swap wakes all of them to
+its exit or 7 days. A hook that defers a move waits past the next prompt
+too, until its watch ends. Each rotator swap wakes all of them to
 read the swap record, and a swap that qualifies costs each a pane check and
-one capture. Before this hook, a waiting process existed only after a
+one capture, then one capture for each draw its walk reads, at most 32. A
+deferred move's watch reads at most 32 more draws after the next
+prompt. Before this hook, a waiting process existed only after a
 `StopFailure` with `rate_limit`.
 
 Each waiting hook holds one inotify instance, and the kernel limits
@@ -15525,6 +15535,7 @@ outcome or the exit code, and it is never silent:
 | `resume-keys-failed` | `0` | A key failed or the session exited part way; `keys_sent` says how many went. The record of the event is released so the next room event tries again. No exit `2` follows. |
 | `swap-stale` | — | A new swap record was swapped at or before the stop. The hook keeps waiting. Never the final outcome. |
 | `swap-no-room` | — | A new swap record shows the new login at 100% on a window, or, for a session stopped by one model's limit, lists that model in `no_room_models`. The hook keeps waiting. Never the final outcome. |
+| `keys-sent` | — | `move-resume` only: one step's keys went to the pane and the hook waits for its next draw. `keys_sent` counts every key sent so far; `detail` names the step (see [Login-move resume](#login-move-resume)). Never the final outcome. |
 | `watch-lost` | `0` | The [event wait](#event-wait) could not be set up, or a watch was lost. Never resumes. |
 | `no-capacity-timeout` | `0` | No swap record with room within 7 days. |
 | `moved-on` | `0` | You sent a prompt in that session during the wait, so the hook did not resume it. `detail` names the check that decided it: `limit-screen-gone` at the prompt event, `stop-line-absent` at the re-check before a resume, when the pane shows no stop line (`send a prompt to continue`, the spend-limit line or a per-model stop line, #3784) and no spend-limit menu below the last turn, `screen-unreadable`, `no-tmux-pane`, or a pane refusal reason. A prompt marker written by Claude Code's own automatic continue does not end the wait while the pane shows a limit screen (#3771); see step 8 of [Resume decision](#resume-decision). |

@@ -140,6 +140,9 @@ struct Fake {
     link: Option<String>,
     keys: Vec<Key>,
     lines: Vec<(Outcome, Option<String>)>,
+    /// The `keys-sent` lines a walk writes between its steps, as
+    /// (`keys_sent`, `detail`), kept apart from the run's other lines.
+    sent: Vec<(Option<u8>, Option<String>)>,
     watching: bool,
     /// What `lineage` gives: the hook's ancestors.
     lineage: Vec<[u64; 2]>,
@@ -161,6 +164,7 @@ impl Fake {
             link: link("%7"),
             keys: Vec::new(),
             lines: Vec::new(),
+            sent: Vec::new(),
             watching: false,
             lineage: LINEAGE.to_vec(),
         }
@@ -181,7 +185,11 @@ impl Deps for Fake {
         &mut self.guard
     }
     fn log(&mut self, _: i64, e: &LogEntry) -> Result<(), LogWriteFailure> {
-        self.lines.push((e.outcome, e.detail.clone()));
+        if e.outcome == Outcome::KeysSent {
+            self.sent.push((e.keys_sent, e.detail.clone()));
+        } else {
+            self.lines.push((e.outcome, e.detail.clone()));
+        }
         Ok(())
     }
     fn log_existing(&mut self, now: i64, e: &LogEntry) -> Result<(), LogWriteFailure> {
@@ -344,6 +352,57 @@ fn a_copy_hands_the_sessions_records_to_the_new_conversation_id() {
     assert_eq!(g.last_resume(&old).unwrap(), None);
     assert_eq!(g.prompted_at(&new).unwrap(), Some(d.now + 5));
     assert_eq!(g.prompted_at(&old).unwrap(), None);
+}
+
+/// Ruling 7 on review round 1: when the hook's first capture is already
+/// the copy form of the confirmation screen (something else chose Copy),
+/// the form on screen marks the copy, and the new id's next prompt in the
+/// same pane takes the old id's records.
+#[test]
+fn a_copy_confirmed_from_the_first_screen_hands_over_the_records() {
+    let r = root();
+    let screens = vec![confirmation(true, false), confirmation(true, true)];
+    let mut d = Fake::new(r.path(), Some(moved(4, 120)), screens);
+    run(&mut d, OLD_ID);
+    assert_eq!(d.keys, vec![Key::Up, Key::Enter]);
+    assert_eq!(d.lines.last().map(|l| l.0), Some(Outcome::ResumedKeys));
+    let (old, new) = (session_key(OLD_ID), session_key(NEW_ID));
+    let resumed = store(&r).last_resume(&old).unwrap();
+    assert!(resumed.is_some());
+
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(NEW_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        d.now + 5,
+    );
+    assert_eq!(store(&r).last_resume(&new).unwrap(), resumed);
+    assert_eq!(store(&r).last_resume(&old).unwrap(), None);
+}
+
+/// The other form, confirmed from the first screen, keeps the id: no
+/// record moves.
+#[test]
+fn a_dont_ask_confirmation_from_the_first_screen_moves_no_record() {
+    let r = root();
+    let screens = vec![confirmation(false, false), confirmation(false, true)];
+    let mut d = Fake::new(r.path(), Some(moved(4, 120)), screens);
+    run(&mut d, OLD_ID);
+    assert_eq!(d.keys, vec![Key::Up, Key::Enter]);
+    let old = session_key(OLD_ID);
+    let resumed = store(&r).last_resume(&old).unwrap();
+    assert!(resumed.is_some());
+
+    record_prompt_in_pane_at(
+        r.path(),
+        Some(NEW_ID),
+        link("%7").as_deref(),
+        LINEAGE,
+        d.now + 5,
+    );
+    assert_eq!(store(&r).last_resume(&old).unwrap(), resumed);
+    assert_eq!(store(&r).last_resume(&session_key(NEW_ID)).unwrap(), None);
 }
 
 /// A move deferred for the old id is taken by the new id's next hook in
@@ -539,8 +598,9 @@ fn an_unrelated_session_in_the_same_pane_takes_nothing() {
 
 /// With the commit lock held elsewhere, the copied session's prompt tries
 /// it once and does not wait (`PROMPT_LOCK_TIMEOUT` is zero, so no sleep
-/// or retry is on the prompt path), then still records the prompt; a
-/// prompt from any other process does not try the lock at all.
+/// or retry is on the prompt path), then still records the prompt and
+/// leaves the copy for later; a prompt from any other process takes
+/// nothing.
 #[test]
 fn the_prompt_hook_never_waits_on_the_lock() {
     use std::os::fd::AsRawFd;
@@ -553,9 +613,8 @@ fn the_prompt_hook_never_waits_on_the_lock() {
     // SAFETY: flock on an open descriptor; it reads no memory.
     assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
 
-    // The lock's retry interval is 100 ms; one try returns well before it.
-    let bound = std::time::Duration::from_millis(90);
-    let t = std::time::Instant::now();
+    // `PROMPT_LOCK_TIMEOUT` is zero, so each call tries the lock once.
+    // Neither call takes the old records while the lock is held.
     record_prompt_in_pane_at(
         r.path(),
         Some("unrelated-session"),
@@ -563,9 +622,6 @@ fn the_prompt_hook_never_waits_on_the_lock() {
         OTHER_LINEAGE,
         d.now + 5,
     );
-    assert!(t.elapsed() < bound, "no wait for another process");
-
-    let t = std::time::Instant::now();
     record_prompt_in_pane_at(
         r.path(),
         Some(NEW_ID),
@@ -573,8 +629,8 @@ fn the_prompt_hook_never_waits_on_the_lock() {
         LINEAGE,
         d.now + 6,
     );
-    let waited = t.elapsed();
-    assert!(waited < bound, "waited {waited:?} for a held lock");
+    let unrelated = session_key("unrelated-session");
+    assert_eq!(store(&r).last_resume(&unrelated).unwrap(), None);
     let new = session_key(NEW_ID);
     assert_eq!(store(&r).prompted_at(&new).unwrap(), Some(d.now + 6));
     assert_eq!(

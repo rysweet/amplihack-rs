@@ -82,7 +82,7 @@ fn the_polling_rows_are_gone() {
 
 /// Every outcome the hook logs, for the documentation checks below. Since
 /// #3172 every call leaves a line, so the gate outcomes are here too.
-const OUTCOMES: [Outcome; 21] = [
+const OUTCOMES: [Outcome; 22] = [
     Outcome::NotResumed,
     Outcome::ResumedKeys,
     Outcome::ResumeKeysFailed,
@@ -91,6 +91,7 @@ const OUTCOMES: [Outcome; 21] = [
     Outcome::WatchLost,
     Outcome::SwapStale,
     Outcome::SwapNoRoom,
+    Outcome::KeysSent,
     Outcome::NoCapacityTimeout,
     Outcome::MovedOn,
     Outcome::Duplicate,

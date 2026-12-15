@@ -532,6 +532,7 @@ tail ~/.claude-profiles/.auto-switch.d/resume/resume.log
 | `screen-unrecognised` | The pane is the session's terminal, but what it was showing is not a screen the keys answer (`detail=screen-unknown`) or could not be read (`detail=screen-unreadable`). Nothing was typed or recorded and the hook exited `2`, naming the refusal in the wake message. Same follow-up as `pane-unverified`. |
 | `resume-keys-failed` | A key failed or the session exited part way (`keys_sent=` says how many went). The claim on the event is released, so the next room event tries again. If the session is still open, its owner should follow [Continue a session yourself](https://rysweet.github.io/amplihack-rs/howto/claude-profile-rotation/#continue-a-session-yourself). |
 | `swap-no-room` / `swap-stale` | A swap record was at 100%, listed the model a session stopped on in `no_room_models`, or was swapped before the stop; the hook kept waiting. |
+| `keys-sent` | The login-move hook sent one step's keys to the session's pane and is waiting for the pane to draw again; `keys_sent=` counts the keys so far. Not the final line: the walk's own line follows. |
 | `watch-lost` | The hook could not watch for swaps (not Linux, old kernel, unsafe or deleted directory; see `detail=`). It never resumes. |
 | `no-capacity-timeout` | No swap to a login with room within 7 days. |
 | `rotator-down` | The rotator was not running (or its ledger was unreadable) when the limit hit; start it. |
