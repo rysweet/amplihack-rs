@@ -14,12 +14,18 @@
   model's week. A live plan login stays out of overflow while its session
   and all-models week need no swap, or while its session is below
   `--session-at` and its all-models week is at or below `--target-week-max`.
-  Above both, the aggregate reading itself may enter overflow, as it would
-  with no model week spent.
+  Above both, the live login is still weekly room above the ceiling (#3860)
+  while its session is below `--session-at` and both windows are below
+  100%, judged on its session and all-models week alone, with or without a
+  counted model. Only what would enter overflow with no model week spent
+  does so.
 - When the live login's session or all-models week needs a swap on its own,
-  the move is not narrowed by that model's week. The live login cannot serve
-  that model, so it is read as having no room, as on a host without the
-  flag: the move needs no margin and may cross organisations.
+  the counted model's week does not narrow the move. The live login cannot
+  serve that model, so it is read as having no room, as on a host without
+  the flag: the move needs no margin and may cross organisations. While
+  its all-models week is at or below `--target-week-max`, the #3689 rule
+  still keeps only a move onto a plan login with no model week at or above
+  `--week-at`.
 - When a week of a model the flag does not name makes the move due on its
   own, the counted model ranks plan logins with room for it first and
   removes none from the pool. Room for that model ranks ahead of the

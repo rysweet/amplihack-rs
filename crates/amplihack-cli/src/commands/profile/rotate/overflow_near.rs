@@ -194,7 +194,9 @@ fn plan_capacity(s: &Settings, c: &Measured) -> bool {
 /// the test `live_model_week::judge` uses, issue #3885) or its [`aggregate`]
 /// reading is eligible and below `--session-at` (`room_below_at`); `None`
 /// for any other live login (always when no model is named), so only a
-/// reading that fails both tests may enter overflow. Such a login never enters
+/// reading that fails both tests may enter overflow, and then only where
+/// `above::live`, which reads the same aggregate, finds no weekly room
+/// above the ceiling (issues #3860, #3885). Such a login never enters
 /// overflow. `d` stands when it is a stay, or a swap to a plan login
 /// that passes [`plan_capacity`] and has no model week at or above
 /// `--week-at`; otherwise the login stays. The label is the spent model's

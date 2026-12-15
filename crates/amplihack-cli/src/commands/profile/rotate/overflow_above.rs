@@ -25,7 +25,7 @@
 //!   taken once the live login is spent. A live login that is itself room
 //!   holds the tiers on its own account and stays.
 
-use super::super::super::decide::{Decision, Measured, Reason, session_room, target};
+use super::super::super::decide::{Decision, Measured, Reading, Reason, session_room, target};
 use super::super::super::settings::Settings;
 use super::plan_room;
 use crate::commands::profile::name::ProfileName;
@@ -96,6 +96,33 @@ pub(in crate::commands::profile::rotate) fn way_off(
 /// room: both windows below 100% and its session below `--session-at`
 /// (`target::room_below_at` with no ceiling), with no per-model week at or
 /// above `--week-at`. It holds every per-token tier.
+///
+/// Issues #3689 and #3885: when every per-model week of `live` at or above
+/// `--week-at` is a model `--overflow-ignores-model-week` names, the test
+/// reads its session and all-models week alone ([`named_apart`]), whether
+/// or not a step limit record or `--models` counts that week for the move.
+/// A named model's week never sends the host onto a per-token tier where
+/// its aggregate reading alone would not.
 pub(super) fn live(s: &Settings, live: &Measured) -> bool {
-    above_ceiling(s, live) && target::room_below_at(live, &relaxed(s))
+    let live = named_apart(s, live);
+    above_ceiling(s, &live) && target::room_below_at(&live, &relaxed(s))
+}
+
+/// `c` with its reading taken from its session and all-models week, and its
+/// per-model weeks at or above `--week-at` left out, when each of those is
+/// a named model (`Windows::ignored_model`); else `c` as it is. A reading
+/// whose aggregate is `Failed` is left as it is.
+fn named_apart(s: &Settings, c: &Measured) -> Measured {
+    let named = s.overflow_ignores_model_week;
+    let aggregate = c.windows.aggregate_reading(c.reading);
+    if c.windows.ignored_model(s.week_at, named).is_none() || aggregate == Reading::Failed {
+        return c.clone();
+    }
+    let mut c = Measured {
+        reading: aggregate,
+        ..c.clone()
+    };
+    let at = f64::from(s.week_at);
+    c.windows.week_models.retain(|w| w.used_percentage < at);
+    c
 }

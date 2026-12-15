@@ -9998,9 +9998,12 @@ session and all-models week alone:
 - A live plan login whose session and all-models week leave it room stays on
   its plan login. They leave it room when they need no swap by `--session-at`
   and `--week-at`, or when the session is below `--session-at` and the
-  all-models week is at or below `--target-week-max` (issue #3885). Only a
-  reading that fails both may enter overflow, and then it is the session or
-  all-models week that enters it, not the named model's week. It may move to a plan login whose session and all-models
+  all-models week is at or below `--target-week-max` (issue #3885). A
+  reading that fails both enters overflow only where its session and
+  all-models week alone would: a live all-models week above
+  `--target-week-max` and below 100%, with the session below `--session-at`,
+  is weekly room that keeps the host off credit logins (issue #3860), and
+  that test also reads the session and all-models week alone. It may move to a plan login whose session and all-models
   week are below `--session-at` and `--week-at` and which has no per-model
   week at or above `--week-at`. When the model week alone would have moved it
   onto overflow, the rotate log has one line, `overflow: not entered for
@@ -10031,13 +10034,18 @@ judged as follows:
   is taken for it. A record that does not
   stand, and a named week with neither case, make no move due on their own.
 - When the session or all-models week needs a swap on its own, the counted
-  week does not narrow the targets. The live login cannot serve that model,
-  so it is read as having no room, as on a host without the flag: the move
-  needs no margin and may cross organisations. While the session is below
-  `--session-at` and the all-models week is at or below `--target-week-max`,
-  the rule above still keeps the host off credit logins, pay-per-token logins
-  and the `--credit-fallback` profile. Above both, the aggregate reading
-  itself may enter overflow, as it would with no model week spent.
+  week is not what narrows the targets. The live login cannot serve that
+  model, so it is read as having no room, as on a host without the flag: the
+  move needs no margin and may cross organisations. While the session is
+  below `--session-at` and the all-models week is at or below
+  `--target-week-max`, the rule above still keeps the host off credit
+  logins, pay-per-token logins and the `--credit-fallback` profile, and it
+  keeps only a move onto a plan login with no per-model week at or above
+  `--week-at`, as for any named model's week (issue #3689). Above
+  `--target-week-max` with the session below `--session-at` and both windows
+  below 100%, the live login is weekly room (issue #3860) and stays off
+  those too. Only an all-models week or session at 100%, or a session at or
+  above `--session-at`, may enter overflow, as with no model week spent.
 - When a week of a model the flag does not name makes the move due on its
   own, the counted model ranks plan logins with room for it first. It
   removes no login from the pool: a plan login with room only for the

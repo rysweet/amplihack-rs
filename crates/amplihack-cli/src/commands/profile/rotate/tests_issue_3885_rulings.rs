@@ -249,3 +249,34 @@ fn a_record_with_no_stated_reset_ends_at_the_next_reading() {
         });
     }
 }
+
+/// Review round 3, major 2: at `--week-at 98 --target-week-max 95`, the
+/// live all-models week at 99% with session room and its Fable week spent,
+/// with no other plan login with room and a credit login marked. Issue
+/// #3860 holds credits off for a live login above the ceiling with session
+/// room, judged on its session and all-models week, so the named Fable week
+/// may not tip the host onto credits: with no record and with a standing
+/// Fable record. No move onto the credit login and no test call.
+#[test]
+fn a_named_week_takes_no_credit_login_above_the_week_ceiling() {
+    for recorded in [false, true] {
+        let f = fleet(&["aspen", "damson"], &[]);
+        private_run(&f, |t| {
+            f.mark_overflow("damson");
+            if recorded {
+                fable_record(&f, "work", t);
+            }
+            let mut c = watch_3885(&f, false);
+            c.settings.target_week_max = 95;
+            set("work", fable(t, 18.0, 99.0, Some(100.0)));
+            set("aspen", fable(t, 0.0, 100.0, Some(100.0)));
+            set("spare", fable(t, 0.0, 100.0, Some(100.0)));
+            set("damson", fable(t, 0.0, 10.0, None));
+            cycle(&mut c, t, Mode::Watch);
+            let log = f.log();
+            assert!(!f.live_is("damson"), "{recorded}: {log}");
+            assert_eq!(swaps_to("damson"), 0, "{recorded}: {log}");
+            assert!(calls().is_empty(), "{recorded}: {log}");
+        });
+    }
+}
