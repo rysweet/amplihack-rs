@@ -572,8 +572,8 @@ fn exit_79_is_terminal_and_never_retried_into() {
     // the goal's reading, the turn run or an action ends the run at once and
     // is passed up unchanged. #3931: `passed_up` lives in the pause helper
     // the driver sources, beside the pause exit 86.
-    let driver = read(&tool_path("autodrive_goal_loop.sh"))
-        + &read(&tool_path("autodrive_goal_pause.sh"));
+    let driver =
+        read(&tool_path("autodrive_goal_loop.sh")) + &read(&tool_path("autodrive_goal_pause.sh"));
     assert!(
         driver.contains("79) end_run refused \"exit 79 from ${2}: a terminal policy refusal"),
         "the loop driver must name exit 79 as the terminal policy refusal"
