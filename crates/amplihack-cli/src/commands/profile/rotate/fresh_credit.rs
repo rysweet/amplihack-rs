@@ -40,10 +40,13 @@
 //! the cycle stays ([`after_refusal`]), and a later cycle that can read the
 //! login makes the move. The same holds for any credit login the cycle did
 //! not read, with a kept reading or none, its own read refused included
-//! ([`hold_unread`]). A live credit login can still run unless it is blocked:
-//! a full session or week window is not a limit on it. A live plan login can
-//! still run unless it is blocked or its session or all-models week is at
-//! 100%; one model's week at 100% does not stop it. When the live login
+//! ([`hold_unread`]); a login the cycle read counts as read even when the
+//! read showed no figures. A live login whose sign-in has ended, or that is
+//! excluded, cannot still run. Otherwise a live credit login can still run
+//! unless it is blocked: a full session or week window is not a limit on it.
+//! A live plan login can still run unless it is blocked or its session or
+//! all-models week is at 100%; one model's week at 100% does not stop it,
+//! and nor does a read of it that failed. When the live login
 //! cannot still run, the decision stands on the login's kept reading, the
 //! entry call decides, and the swap line marks the target `unconfirmed` (not
 //! read after HTTP 429). A kept reading at or above `--session-at`, taken
@@ -186,20 +189,38 @@ pub(super) fn read_into(
     Credit::Read
 }
 
-/// Issue #3734: whether the live login of `snap` is an overflow login, a
-/// credit login or the API key, as the overflow rule counts it.
-pub(super) fn live_over(snap: &Snap) -> bool {
-    let order = snap.decision_overflow();
-    live_name(&snap.live).is_some_and(|n| order.iter().any(|e| &e.name == n))
+/// Issue #3734: what the hold after HTTP 429 needs to know of the live login
+/// of `snap`, besides its reading.
+#[derive(Clone, Copy)]
+pub(super) struct Live {
+    /// An overflow login, a credit login or the API key, as the overflow
+    /// rule counts it.
+    pub over: bool,
+    /// Its sign-in has ended (`Snap::ended_owner`) or it is on the exclude
+    /// list (`Snap::live_excluded`): the cycle leaves it, so it cannot run.
+    pub gone: bool,
 }
 
-/// Issue #3734: whether the live login of `m` can still run. A live overflow
-/// login (`live_over`) is stopped only by a block (`Seen::live_spent`): a
-/// full session or week window is not a limit on a credit login. A live plan
-/// login is stopped by a block (`Seen::live_blocked`) or by its session or
-/// all-models week at 100%; one model's week at 100% does not stop it.
-fn live_can_run(m: &Measurement, live_over: bool) -> bool {
-    if live_over {
+/// Issue #3734: the live login of `snap`, as [`Live`] describes it.
+pub(super) fn live(snap: &Snap) -> Live {
+    let order = snap.decision_overflow();
+    let over = live_name(&snap.live).is_some_and(|n| order.iter().any(|e| &e.name == n));
+    let gone = snap.ended_owner.is_some() || snap.live_excluded;
+    Live { over, gone }
+}
+
+/// Issue #3734: whether the live login of `m` can still run. A live login
+/// whose sign-in has ended or that is excluded cannot. A live overflow login
+/// is otherwise stopped only by a block (`Seen::live_spent`): a full session
+/// or week window is not a limit on a credit login. A live plan login is
+/// stopped by a block (`Seen::live_blocked`) or by its session or all-models
+/// week at 100%; one model's week at 100% does not stop it, and nor does a
+/// read of it that failed, which is no evidence that it cannot serve.
+fn live_can_run(m: &Measurement, live: Live) -> bool {
+    if live.gone {
+        return false;
+    }
+    if live.over {
         return !m.seen.live_spent;
     }
     let full = |w: Option<Win>| w.is_some_and(|w| w.used >= 100.0);
@@ -213,9 +234,9 @@ fn live_can_run(m: &Measurement, live_over: bool) -> bool {
 
 /// Issue #3734: `m` made a stay on the unconfirmed note, with the overflow
 /// tag of a stay: `on` on a live overflow login, none otherwise.
-fn stay(ctx: &Ctx, m: &mut Measurement, live_over: bool) {
+fn stay(ctx: &Ctx, m: &mut Measurement, live: Live) {
     super::reread::stay_unconfirmed(ctx, m);
-    m.tag = live_over.then_some(Tag::On);
+    m.tag = live.over.then_some(Tag::On);
     m.seen.unconfirmed = None;
 }
 
@@ -229,11 +250,11 @@ pub(super) fn after_refusal(
     m: &mut Measurement,
     to: &ProfileName,
     (probes, extra): (&Probes, &Extra),
-    live_over: bool,
+    live: Live,
 ) {
     m.seen.extra = extra.clone();
-    if live_can_run(m, live_over) {
-        stay(ctx, m, live_over);
+    if live_can_run(m, live) {
+        stay(ctx, m, live);
         return;
     }
     let at = probes
@@ -251,12 +272,14 @@ pub(super) fn after_refusal(
 /// Issue #3734: makes `m` a stay when a read of the cycle was refused, the
 /// live login can still run and the decision moves onto a credit login of
 /// `credit` that the cycle did not read: one on a kept reading, or one whose
-/// read failed, its own refused read included. Otherwise leaves it as it is.
+/// read said nothing (`unknown`), its own refused read included. A login the
+/// cycle read counts as read even when the read showed no figures, as
+/// `credit_fallback_hook::read_now` counts it. Otherwise leaves `m` as it is.
 pub(super) fn hold_unread(
     ctx: &Ctx,
     m: &mut Measurement,
     credit: &BTreeSet<ProfileName>,
-    live_over: bool,
+    live: Live,
 ) {
     let Decision::Swap { to, .. } = &m.decision else {
         return;
@@ -264,10 +287,10 @@ pub(super) fn hold_unread(
     let unread = m.probed.as_ref().is_some_and(|(_, probes)| {
         probes
             .iter()
-            .any(|(n, p)| n == to && (p.carried || p.reading == Reading::Failed))
+            .any(|(n, p)| n == to && (p.carried || p.unknown))
     });
-    if credit.contains(to) && unread && m.seen.extra.refused() && live_can_run(m, live_over) {
-        stay(ctx, m, live_over);
+    if credit.contains(to) && unread && m.seen.extra.refused() && live_can_run(m, live) {
+        stay(ctx, m, live);
     }
 }
 
@@ -279,12 +302,12 @@ pub(super) fn goes_on(
     m: &mut Measurement,
     (read, to): (Credit, &ProfileName),
     state: (&Probes, &Extra),
-    live_over: bool,
+    live: Live,
 ) -> bool {
     match read {
         Credit::Read => return true,
         Credit::Stopped => m.decision = Decision::Stay,
-        Credit::Refused => after_refusal(ctx, m, to, state, live_over),
+        Credit::Refused => after_refusal(ctx, m, to, state, live),
     }
     false
 }
@@ -292,11 +315,11 @@ pub(super) fn goes_on(
 /// `m` with each credit login of [`carried`] read and decided again on, by
 /// [`read_into`] and `decide`, until the decision moves onto none. On a stop
 /// request the decision is a stay; after a refused read, [`after_refusal`].
-/// `live_over`: the live login is an overflow login ([`live_over`]).
+/// `live_now`: the live login, as [`live`] describes it.
 pub(super) fn read(
     ctx: &Ctx,
     mut m: Measurement,
-    (mode, live_over): (Reread, bool),
+    (mode, live_now): (Reread, Live),
     budget: Duration,
     spent: &mut impl FnMut() -> Duration,
     decide: &mut impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
@@ -310,7 +333,7 @@ pub(super) fn read(
         let left = budget.saturating_sub(spent());
         let state = (&mut probes, &mut extra, &mut lines);
         let read = read_into(ctx, &m, &to, state, (mode, left));
-        if !goes_on(ctx, &mut m, (read, &to), (&probes, &extra), live_over) {
+        if !goes_on(ctx, &mut m, (read, &to), (&probes, &extra), live_now) {
             m.fresh_lines = lines;
             break;
         }

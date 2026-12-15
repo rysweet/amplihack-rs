@@ -24,10 +24,13 @@
   can still run, the cycle enters no credit login it did not read, whether it
   holds a kept reading of it or none, and whether or not the login's own read
   was the one that answered 429: it stays, and a later cycle that can read
-  the login makes the move. A live credit login can still run unless it is
-  blocked, since a full session or week window does not stop a credit login;
-  a live plan login can still run unless it is blocked or its session or
-  all-models week is at 100%. When the live login cannot still run, the move
+  the login makes the move. A login the cycle read counts as read even when
+  the read showed no figures. A live login whose sign-in has ended, or that
+  is excluded, cannot still run. Otherwise a live credit login can still run
+  unless it is blocked, since a full session or week window does not stop a
+  credit login; a live plan login can still run unless it is blocked or its
+  session or all-models week is at 100%. One model's week at 100% does not
+  stop a live plan login, and nor does a read of it that failed. When the live login cannot still run, the move
   stands on the kept reading, its entry call decides, and the swap line marks
   the target unconfirmed. Such a stay records the cycle as a stay on credits
   when the live login is a credit login, and as no overflow move otherwise.

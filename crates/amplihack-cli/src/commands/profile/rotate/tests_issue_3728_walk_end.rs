@@ -76,7 +76,12 @@ fn after_a_refused_read_a_carried_credit_login_is_not_read_and_the_cycle_stays()
 
 /// The test call of [`call`], except that the call on the live login, which
 /// checks whether its block has ended, is declined, so the block holds.
-fn call_blocked_live(c: &Ctx, who: &ProfileName, live: bool, timeout: Duration) -> CallAnswer {
+pub(super) fn call_blocked_live(
+    c: &Ctx,
+    who: &ProfileName,
+    live: bool,
+    timeout: Duration,
+) -> CallAnswer {
     if live {
         return CallAnswer::Declined;
     }
@@ -107,8 +112,8 @@ fn with_the_live_credit_login_blocked_a_refused_cycle_moves_onto_the_kept_readin
             let log = f.log();
             assert_eq!(outcome, CycleOutcome::Swapped, "{kept}: {log}");
             assert!(f.live_is("damson"), "{kept}: {log}");
-            assert_eq!(swaps().last(), Some(&Reason::OverflowIn), "{kept}");
-            assert_eq!(reads("damson"), 0, "{kept}: no read after the 429");
+            assert_eq!(swaps(), [Reason::OverflowIn], "{kept}: the walk's decision");
+            assert_eq!((reads("work"), reads("spare"), reads("damson")), (1, 1, 0));
             assert_eq!(calls(), ["damson"], "the call before the move (#3627)");
             let swap = lines_with(&log, "swap work->damson");
             assert_eq!(swap.len(), 1, "{log}");

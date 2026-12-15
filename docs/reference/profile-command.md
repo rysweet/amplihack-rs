@@ -1548,18 +1548,22 @@ cycle's other reads, and is covered in the same way. A read that says
 nothing about the login, HTTP 429 included, leaves it with no reading for
 the rest of the cycle, logged as `reread: <name> failed; treated as
 unknown`. It stays a target, as any credit login whose read failed does,
-and the entry call decides (issue #3778). Once a usage read of the cycle
+and the entry call decides (issue #3778), except after a 429 while the live
+login can still run, as the rest of this paragraph sets out. Once a usage read of the cycle
 has answered HTTP 429, this read is not made (issue #3734), logged as
 `reread: <name> not read after HTTP 429`. While the live login can still
 run the cycle then stays, and a later cycle that can read the credit login
 makes the move. The same holds, after such a 429, for a credit login the
 cycle did not read and has no kept reading of, and for one whose own read
 was the one that answered 429: it is not entered on its call while the live
-login can still run. A live credit login can still run unless it is
-blocked: a full session or week window is not a limit on it, only a
-declined call is. A live plan login can still run unless it is blocked or
-its session or all-models week is at 100%; one model's week at 100% does
-not stop it. When the live login cannot still run, the move stands on the
+login can still run. A credit login the cycle read counts as read even when
+the read showed no figures, and is not held. A live login whose sign-in has
+ended, or that is on the `exclude` list, cannot still run. Otherwise a live
+credit login can still run unless it is blocked: a full session or week
+window is not a limit on it, only a declined call is. A live plan login can
+still run unless it is blocked or its session or all-models week is at
+100%; one model's week at 100% does not stop it, and nor does a read of it
+that failed, which is no evidence that it cannot serve. When the live login cannot still run, the move stands on the
 credit login's kept reading, the entry call decides, and the swap line
 marks the target ` unconfirmed (not read after HTTP 429, reading <n>s
 old)`. A credit login whose kept reading is at or above `--session-at`,
@@ -1570,8 +1574,10 @@ limit reached; treated as unknown`. The check under the lock takes no
 reading, so a credit login not read in the cycle has no reading there
 either. It stays a target there too, and the
 [entry call](#entering-a-credit-login), made before the move, decides
-whether it is entered. An accepted call says nothing about the login's
-session.
+whether it is entered, except that after a 429 of the cycle the same stay
+applies there: while the live login can still run, no credit login the
+cycle did not read is entered. An accepted call says nothing about the
+login's session.
 
 An `overflow-out` move off the API key onto a credit login is chosen by
 reading, and the confirmation reads that login and decides again as it does
@@ -7750,7 +7756,11 @@ of it, at or above `--session-at`) also takes a target only when its
 session is below the live login's, whatever either login's week. It applies
 while the live login can still run: its probe read it, it is not an
 overflow profile, it has no active recorded block, and its session and
-all-models week are below 100%. A live login at 93% never moves to a login
+all-models week are below 100%. The hold after HTTP 429 (issue #3734, see
+the read of a credit login before an `overflow-in` move) does not ask that
+its probe read it: there a live plan login whose own read failed still
+counts as able to run, since a failed read is no evidence that it cannot
+serve. A live login at 93% never moves to a login
 at 95%, and a login at 97% never moves back to one at 94%. A swap the week
 alone makes due is exempt, and moves to any target that meets rule 1 and
 the week rules (`--week-at`, `--target-week-max`).
@@ -13643,6 +13653,8 @@ run and prints their `reread:` lines; see
 | `reread: <name> live <stored direct reading\|direct re-read> <figures> observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned, written as in the `swap` line (`s=<n>% w=<n>%` rounded down, `exhausted s=<n>% w=<n>%` for a full reading, `failed`, or `unknown, still running`), and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the active login has a standing block. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
 | `reread: <name> limit reached; treated as unknown` | The cycle has already used its one target confirmation. Selection is reconsidered, but another target waits for a later cycle. |
+| `reread: <name> not read after HTTP 429; treated as unknown` | Issue #3734. A usage read of the cycle answered HTTP 429, so the confirmation did not read this plan login again. It is unknown for the cycle. |
+| `reread: <name> not read after HTTP 429` | Issue #3734. A usage read of the cycle answered HTTP 429, so the credit login was not read before an `overflow-in` move. While the live login can still run the cycle stays; otherwise the move stands on its kept reading and the entry call decides. |
 | `reread: <name> time limit reached; treated as unknown` | The existing target probe deadline left no time for confirmation. The target remains unconfirmed and no swap is made. The live re-read has a separate existing budget. |
 | `damp: <name> swapped away exhausted; no later reading shows room` | `<name>` is in the ledger's `swapped_away`, and its re-read shows it still at or above `--session-at` or `--week-at`, or exhausted. It stays damped. See [Swap-back damping](#swap-back-damping). |
 | `damp: <name> later reading shows room; swap-back allowed` | A reading of `<name>` taken after the rotator swapped away from it shows room, so its `swapped_away` entry was removed. Written in the [record step](#rotate-cycle), after the cycle's `swap`, stay or ALERT line, and never by `--dry-run`. |

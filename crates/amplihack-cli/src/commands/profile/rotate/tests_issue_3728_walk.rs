@@ -47,6 +47,9 @@ mod due_swap;
 mod end;
 #[path = "tests_issue_3808_expiry.rs"]
 mod expiry;
+/// Issue #3734: which live logins can still run for the hold after HTTP 429.
+#[path = "tests_issue_3734_hold.rs"]
+mod hold;
 /// Issue #3808: lifetime preference through the real walk and cycle.
 #[path = "tests_issue_3808_selection.rs"]
 mod lifetime;
@@ -189,7 +192,8 @@ fn read(
         Live::Done => (Probed::platform(), None),
         // The API key, which is never read.
         Live::Platform => (Probed::platform(), None),
-        _ => panic!("the live login is a profile or the API key in these tests"),
+        // An excluded login, which is never read (issue #2218).
+        Live::Excluded => (Probed::excluded(), None),
     };
     let (mut others, mut labels) = (Vec::new(), Vec::new());
     for who in candidates {

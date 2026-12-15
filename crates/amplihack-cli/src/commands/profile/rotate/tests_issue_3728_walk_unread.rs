@@ -280,13 +280,22 @@ fn a_test_call_is_given_only_the_time_left_before_the_deadline() {
 /// login and decides an `overflow-in` move onto the credit login `damson`,
 /// which it leaves unread: with a kept reading when `kept`, else with none.
 fn unread_credit(kept: bool, live_session: f64) -> (Fleet, CycleOutcome, String) {
+    unread_credit_with(kept, |_, _, t| set("work", rd(t, live_session, 20.0)))
+}
+
+/// [`unread_credit`] with the live plan login `work` set up by `live`, which
+/// gets the fleet, the watch and the time of the cycle.
+pub(super) fn unread_credit_with(
+    kept: bool,
+    live: impl FnOnce(&Fleet, &mut Ctx, i64),
+) -> (Fleet, CycleOutcome, String) {
     let f = fleet(&["aspen", "damson"], &[]);
     let mut out = (CycleOutcome::Stayed, String::new());
     private_run(&f, |t| {
         let mut c = watch(&f);
         c.settings = reporter_deployed();
         f.mark_overflow("damson");
-        set("work", rd(t, live_session, 20.0));
+        live(&f, &mut c, t);
         keep(&mut c, "spare", rd(t - 60, 50.0, 100.0), t - 60);
         set("spare", rd(t, 50.0, 100.0));
         refuse("aspen");
