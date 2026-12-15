@@ -544,6 +544,9 @@ an `error` row. No `claude` is started.
 
 The rotator's sign-in-end read starts no `auth status` for such a login and
 keeps no end for it. `profile usage --spend` runs no spend probe for it.
+The rotator's accepted-call and model calls (`claude -p`) are not started
+for it either: the call gets no answer, so a block or model record on a
+credit login stands and an entry check does not enter it.
 
 On macOS, Claude Code keeps its login in the Keychain, so a profile with no
 `.credentials.json` may still be signed in. There, `no credentials file`

@@ -31,9 +31,11 @@
 //! when that read fails, the row is the direct read's own error, not
 //! `not_logged_in`, since the token may still work. After a rejected
 //! refresh of an access token that has not expired, a failed read with that
-//! token is likewise an error row and starts no `claude`. The row is
-//! `not_logged_in` from the direct read, shown as `not signed in (<reason>)`, and no `claude` is
-//! looked up or started; `claude` would find the same empty login. An HTTP 429
+//! token is likewise an error row and starts no `claude`.
+//!
+//! A final direct read that found no login to use is `not_logged_in`,
+//! shown as `not signed in (<reason>)`, and no `claude` is looked up or
+//! started; `claude` would find the same empty login. An HTTP 429
 //! skips `/usage`. Without a usable server deadline the ordered mode can
 //! still try the `get_usage` control request once. A future deadline from
 //! the server also suppresses that request for the same login, including in

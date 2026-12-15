@@ -6,7 +6,7 @@ use super::super::name::ProfileName;
 use super::super::run;
 use super::super::store::ProfileStore;
 use super::super::usage_cmd::{ENV_CREDENTIAL_VARS, RunFault, run_for_stdout};
-use super::super::usage_direct::{self, Endpoints};
+use super::super::usage_direct;
 use super::{ARGS, Claude, Marker, Place, SignInEnd, login_file, parse_end};
 use crate::binary_finder::BinaryInfo;
 use serde::{Deserialize, Serialize};
@@ -141,12 +141,6 @@ impl Read {
     }
 }
 
-/// The usage read's clock, so the ended-login check here and in the usage
-/// read agree.
-fn usage_now_ms() -> i64 {
-    Endpoints::from_env().0.usage_now_ms()
-}
-
 pub(super) fn read_with(
     claude: &Claude,
     store: &ProfileStore,
@@ -165,10 +159,7 @@ pub(super) fn read_with(
     // past its recorded time limit tries a refresh of its own once its
     // access token is due for one, fails and empties the login file.
     // Nothing runs for it and nothing is kept: its end stays unknown.
-    if file
-        .parent()
-        .is_some_and(|dir| usage_direct::refresh_ended(dir, usage_now_ms()))
-    {
+    if file.parent().is_some_and(usage_direct::refresh_ended_now) {
         return Read::NOTHING;
     }
     let binary = match claude {

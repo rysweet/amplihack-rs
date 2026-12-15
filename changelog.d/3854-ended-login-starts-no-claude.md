@@ -2,8 +2,9 @@
 
 #### Fixed
 
-- `profile usage`, the rotator's sign-in-end read and the `--spend` probe no
-  longer start a `claude` for a login whose refresh token is past its
+- `profile usage`, the rotator's sign-in-end read, its accepted-call and
+  model calls, and the `--spend` probe no longer start a `claude` for a
+  login whose refresh token is past its
   recorded `refreshTokenExpiresAt`, whatever time its access token has left.
   Such a `claude` tried a refresh of its own once its access token was due,
   failed, and emptied the login file. In every mode the row comes from the

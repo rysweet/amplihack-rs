@@ -571,6 +571,13 @@ pub(super) fn refresh_ended(creds_dir: &Path, now_ms: i64) -> bool {
     load(creds_dir).is_ok_and(|creds| creds.refresh_ended(now_ms))
 }
 
+/// Issue #3854: [`refresh_ended`] by the usage clock, for a caller that
+/// starts `claude` with no usage read of its own, so its check and the
+/// usage read's agree.
+pub(super) fn refresh_ended_now(creds_dir: &Path) -> bool {
+    refresh_ended(creds_dir, Endpoints::from_env().0.usage_now_ms())
+}
+
 /// A token field of `claudeAiOauth`: absent (missing, `null` or `""`), a
 /// value present but rejected (not a string, or refused by [`Token::parse`]),
 /// or a usable token.

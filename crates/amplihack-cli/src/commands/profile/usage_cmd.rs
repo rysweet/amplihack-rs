@@ -1689,7 +1689,10 @@ impl RowReader {
         let creds_dir = if live {
             self.home.as_ref().map(|h| h.join(".claude"))
         } else if matches!(self.env.mode, ProbeMode::Auto | ProbeMode::Text) {
-            // Never read: the named modes go straight to `claude`.
+            // The named modes go straight to `claude`, which checks the
+            // directory itself. Issue #3854: only a login whose refresh
+            // token is past its limit is read here instead, from the
+            // unchecked path, since no `claude` may start for it.
             Some(self.store.root().join(name.as_str()))
         } else {
             match self.store.verify_profile_dir(name) {
@@ -2323,6 +2326,19 @@ pub(super) fn call_reply(
     model: Option<&str>,
     timeout: Duration,
 ) -> CallReply {
+    // Issue #3854: no `claude -p` for a login whose refresh token is past
+    // its recorded time limit. It would try a refresh of its own once its
+    // access token is due for one, fail and empty the login file. No answer
+    // comes from the login, so its block or record stands and an entry
+    // check does not enter it.
+    let dir = if live {
+        home_dir().map(|h| h.join(".claude"))
+    } else {
+        Some(store.root().join(name.as_str()))
+    };
+    if dir.is_some_and(|d| super::usage_direct::refresh_ended_now(&d)) {
+        return CallReply::Unanswered(CallFault::RefreshEnded);
+    }
     let Ok(binary) = run::resolve_claude_binary() else {
         return CallReply::Unanswered(CallFault::NoClaude);
     };
@@ -2454,6 +2470,9 @@ pub(crate) enum CallFault {
     Deadline,
     /// The probe was cancelled while the run was going.
     Cancelled,
+    /// Issue #3854: the login's refresh token is past its recorded time
+    /// limit, so no call was started.
+    RefreshEnded,
 }
 
 impl CallFault {
@@ -2467,6 +2486,7 @@ impl CallFault {
             Self::WaitFailed => "claude could not be waited for",
             Self::Deadline => "the call did not end within the probe deadline",
             Self::Cancelled => "the call was cancelled",
+            Self::RefreshEnded => "its refresh token is past its time limit",
         }
     }
 
@@ -3275,8 +3295,8 @@ fn recorded_report(
 /// direct read (`usage_source::not_signed_in`), which the first test
 /// counts. After a rejected refresh of an access token that had not
 /// expired, a failed read with that token is an error row with its own
-/// reason, which counts only as that reason does. The second test matches
-/// no row the usage read now gives.
+/// reason, which counts only as that reason does. The second test is kept
+/// for any row that still carries the rejection as its direct failure.
 ///
 /// Nothing else counts: not `refresh failed` (a `429`, a redirect, or a
 /// request that never reached the server, such as a failed DNS lookup or
