@@ -11,6 +11,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Issue #3931: `recipe await`, pausing a run on an event with no process left.
+pub mod await_answer;
 /// Issue #1606: `recipe run --detach`.
 pub mod detach;
 /// Issue #3129: `recipe guidance show|wait`, reading and waiting for guidance.

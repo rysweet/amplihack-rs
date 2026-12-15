@@ -664,12 +664,21 @@ pub enum RecipeCommands {
     /// One line per run: kind, age, owner, question and run id, separated by
     /// tabs. A waiting run is listed while it is live and its turn tool waits
     /// for guidance; a run with open decisions until guidance answers it or
-    /// its pull request is merged or closed.
+    /// its pull request is merged or closed; a paused run (`recipe await`)
+    /// while its pause record exists, with or without a process.
     Waiting {
         /// Print a JSON array instead of lines
         #[arg(long)]
         json: bool,
     },
+    /// Pause this recipe run until an event happens, leaving no process
+    ///
+    /// Checks the event once. Already happened: prints
+    /// {"event":"occurred","result":...} and exits 0. Otherwise writes
+    /// <run folder>/await.json, prints {"event":"paused",...} and exits 86.
+    /// `recipe resume` starts the run again. See
+    /// docs/reference/await-answer.md.
+    Await(AwaitArgs),
     /// Internal: the process `recipe run --detach` starts in its tmux pane.
     #[command(name = "detached-child", hide = true)]
     DetachedChild {
@@ -718,6 +727,50 @@ pub enum RecipeCommands {
         #[arg(long)]
         no_context: bool,
     },
+}
+
+/// `amplihack recipe await` (issue #3931).
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct AwaitArgs {
+    /// question, answer, pr-merge, check, or the name of a configured
+    /// source ([await.sources.<name>] in the user config)
+    #[arg(long = "kind", value_name = "KIND")]
+    pub kind: String,
+    /// The event's parameters, one JSON object
+    #[arg(long = "params", value_name = "JSON")]
+    pub params: Option<String>,
+    /// The run folder, whose name is the run id; default AMPLIHACK_RUN_DIR
+    #[arg(long = "run-dir", value_name = "PATH")]
+    pub run_dir: Option<String>,
+    /// The recipe `recipe resume` starts again
+    #[arg(long = "recipe", value_name = "RECIPE")]
+    pub recipe: Option<String>,
+    /// The step that resumes the work
+    #[arg(long = "step", value_name = "STEP")]
+    pub step: Option<String>,
+    /// The pull request URL the pause is about
+    #[arg(long = "target", value_name = "URL")]
+    pub target: Option<String>,
+    /// Who answers
+    #[arg(long = "owner", value_name = "OWNER")]
+    pub owner: Option<String>,
+    /// The question asked
+    #[arg(long = "question", value_name = "TEXT")]
+    pub question: Option<String>,
+    /// A file holding the recipe context to save, one JSON object; keys
+    /// that name a secret are left out
+    #[arg(long = "context-file", value_name = "PATH")]
+    pub context_file: Option<PathBuf>,
+    /// The working directory `recipe resume` starts the recipe in
+    #[arg(long = "working-dir", value_name = "PATH")]
+    pub working_dir: Option<String>,
+    /// The drive's state folder
+    #[arg(long = "autodrive-state-dir", value_name = "PATH")]
+    pub autodrive_state_dir: Option<String>,
+    /// The guidance entry a question's answer must be newer than; default
+    /// the newest entry now
+    #[arg(long = "guidance-mark", value_name = "ENTRY")]
+    pub guidance_mark: Option<String>,
 }
 
 /// The pull request whose guidance folder `recipe guidance` reads after the

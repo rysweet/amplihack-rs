@@ -1,0 +1,201 @@
+//! Issue #3931: the pause record, `<run folder>/await.json`, and the saved
+//! context beside it, `<run folder>/await-context.json`.
+//!
+//! Both are written atomically with mode 0600 and never through a symlink.
+//! A record is read only when it is a regular file owned by this user, not
+//! writable or readable by anyone else, at most [`MAX_RECORD_BYTES`], of
+//! [`VERSION`], with kind `paused` and a valid run id. Anything else is
+//! refused with a reason, never trusted.
+
+use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::commands::cleanup::run_dir::{read_capped_nofollow_with_metadata, write_atomic_0600};
+use crate::commands::recipe::run_id::validate_run_id;
+
+/// The record file in a run folder.
+pub(crate) const AWAIT_FILE: &str = "await.json";
+/// The saved recipe context in a run folder.
+pub(crate) const AWAIT_CONTEXT_FILE: &str = "await-context.json";
+/// The record format this binary writes and accepts.
+pub(crate) const VERSION: u32 = 1;
+/// The largest record read, in bytes.
+pub(crate) const MAX_RECORD_BYTES: u64 = 64 * 1024;
+/// The largest saved context read, in bytes.
+pub(crate) const MAX_CONTEXT_BYTES: u64 = 1024 * 1024;
+/// The record's `kind`.
+pub(crate) const KIND_PAUSED: &str = "paused";
+
+/// The event a paused run waits for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EventSpec {
+    pub kind: String,
+    pub params: Value,
+}
+
+/// What `recipe resume` needs to start the same run again.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Resume {
+    /// The recipe the top-level `recipe run` ran, as it was given.
+    pub recipe: String,
+    /// Always [`AWAIT_CONTEXT_FILE`], inside the run folder.
+    pub context_file: String,
+    /// The working directory of that `recipe run`.
+    pub working_dir: String,
+    /// The drive's state folder, empty for other recipes.
+    pub autodrive_state_dir: String,
+    /// The newest guidance entry when the run paused, or empty.
+    pub guidance_mark: String,
+}
+
+/// The pause record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AwaitRecord {
+    pub version: u32,
+    pub kind: String,
+    pub run_id: String,
+    pub recipe: String,
+    /// The step that resumes the work.
+    pub step: String,
+    pub event: EventSpec,
+    pub resume: Resume,
+    /// The pull request URL, or empty.
+    pub target: String,
+    pub owner: String,
+    pub question: String,
+    /// For display only. Nothing compares it with the clock to decide.
+    pub paused_at: String,
+}
+
+/// Why a record was refused.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum RecordError {
+    #[error("{0}: no pause record")]
+    Missing(PathBuf),
+    #[error("{0}: refused: {1}")]
+    Refused(PathBuf, &'static str),
+    #[error("{0}: cannot read: {1}")]
+    Io(PathBuf, std::io::Error),
+}
+
+/// The effective user id of this process.
+pub(crate) fn current_euid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Writes `record` to `<run_dir>/await.json`.
+pub(crate) fn write_record(run_dir: &Path, record: &AwaitRecord) -> Result<PathBuf> {
+    if !validate_run_id(&record.run_id) {
+        bail!("invalid recipe run id {:?}", record.run_id);
+    }
+    check_run_dir(run_dir)?;
+    let mut bytes = serde_json::to_vec_pretty(record).context("cannot encode the pause record")?;
+    bytes.push(b'\n');
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        bail!("the pause record is larger than {MAX_RECORD_BYTES} bytes");
+    }
+    let path = run_dir.join(AWAIT_FILE);
+    write_atomic_0600(&path, &bytes)?;
+    Ok(path)
+}
+
+/// The run folder must be a real folder of this user.
+pub(crate) fn check_run_dir(run_dir: &Path) -> Result<()> {
+    let meta = std::fs::symlink_metadata(run_dir)
+        .with_context(|| format!("cannot check run folder {}", run_dir.display()))?;
+    if !meta.file_type().is_dir() {
+        bail!(
+            "refusing run folder {}: not a real folder",
+            run_dir.display()
+        );
+    }
+    if meta.uid() != current_euid() {
+        bail!(
+            "refusing run folder {}: owned by another user",
+            run_dir.display()
+        );
+    }
+    Ok(())
+}
+
+/// Reads and checks a pause record at `path`.
+pub(crate) fn read_record(path: &Path) -> Result<AwaitRecord, RecordError> {
+    let refused = |why| RecordError::Refused(path.to_path_buf(), why);
+    let (bytes, meta) = match read_capped_nofollow_with_metadata(path, MAX_RECORD_BYTES) {
+        Ok(read) => read,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return Err(RecordError::Missing(path.to_path_buf()));
+        }
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(refused("a symlink")),
+        Err(e) if e.kind() == ErrorKind::InvalidInput => return Err(refused("not a regular file")),
+        Err(e) if e.kind() == ErrorKind::InvalidData => return Err(refused("too large")),
+        Err(e) => return Err(RecordError::Io(path.to_path_buf(), e)),
+    };
+    if meta.uid() != current_euid() {
+        return Err(refused("owned by another user"));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(refused("readable or writable by others"));
+    }
+    let record: AwaitRecord =
+        serde_json::from_slice(&bytes).map_err(|_| refused("not a pause record"))?;
+    if record.version != VERSION {
+        return Err(refused("another record version"));
+    }
+    if record.kind != KIND_PAUSED {
+        return Err(refused("not a paused record"));
+    }
+    if !validate_run_id(&record.run_id) {
+        return Err(refused("an invalid run id"));
+    }
+    if !record.resume.context_file.is_empty() && record.resume.context_file != AWAIT_CONTEXT_FILE {
+        return Err(refused("a context file outside the run folder"));
+    }
+    if !record.event.params.is_object() {
+        return Err(refused("event params that are not a JSON object"));
+    }
+    Ok(record)
+}
+
+/// Whether a context key names a secret, which is never saved.
+pub(crate) fn is_secret_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    [
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "API_KEY",
+        "PRIVATE_KEY",
+    ]
+    .iter()
+    .any(|word| upper.contains(word))
+}
+
+/// Writes the context to `<run_dir>/await-context.json`, without any key
+/// that names a secret. Values are kept as they are.
+pub(crate) fn write_context(run_dir: &Path, context: &Map<String, Value>) -> Result<PathBuf> {
+    check_run_dir(run_dir)?;
+    let kept: Map<String, Value> = context
+        .iter()
+        .filter(|(key, _)| !is_secret_key(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let bytes = serde_json::to_vec(&kept).context("cannot encode the saved context")?;
+    if bytes.len() as u64 > MAX_CONTEXT_BYTES {
+        bail!("the saved context is larger than {MAX_CONTEXT_BYTES} bytes");
+    }
+    let path = run_dir.join(AWAIT_CONTEXT_FILE);
+    write_atomic_0600(&path, &bytes)?;
+    Ok(path)
+}

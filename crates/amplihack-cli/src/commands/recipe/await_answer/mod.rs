@@ -1,0 +1,173 @@
+//! Issue #3931: pausing a recipe run on an event, with no process left.
+//!
+//! `amplihack recipe await --kind K --params JSON ...` checks the event once.
+//! When it has already happened, it prints
+//! `{"event":"occurred","result":...}` and exits 0, so the step goes on.
+//! Otherwise it writes the pause record, `<run folder>/await.json`
+//! ([`record`]), prints `{"event":"paused",...}` and exits [`PAUSED_EXIT`].
+//! Every layer above (the goal loop, the drive recipe, `recipe run`) passes
+//! that code up as a pause, not a failure, and ends. Nothing waits: no
+//! sleep, timer or interval exists in this path. `recipe resume` checks the
+//! event once more when something outside calls it.
+//!
+//! The contract is docs/reference/await-answer.md.
+
+pub(crate) mod event;
+pub(crate) mod record;
+pub(crate) mod sources;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Map, Value, json};
+
+use crate::cli_subcommands::AwaitArgs;
+use crate::command_error::exit_error;
+use crate::commands::cleanup::run_dir::now_rfc3339;
+use crate::run_guidance::sanitize::sanitize_line;
+use event::{CheckCtx, Outcome, check_once, guidance_mark_now, validate};
+use record::{AWAIT_CONTEXT_FILE, AwaitRecord, EventSpec, KIND_PAUSED, Resume, VERSION};
+
+/// The exit code of a paused run. 75, 79 and 81 are taken; 86 is not.
+pub const PAUSED_EXIT: i32 = 86;
+/// The run folder of the current run.
+pub(crate) const RUN_DIR_ENV: &str = "AMPLIHACK_RUN_DIR";
+/// The largest `--params` accepted, in bytes.
+const MAX_PARAMS_BYTES: usize = 32 * 1024;
+
+/// `amplihack recipe await`.
+pub fn run_await(args: AwaitArgs) -> Result<()> {
+    match pause(&args) {
+        Ok(0) => Ok(()),
+        Ok(code) => Err(exit_error(code)),
+        Err(error) => {
+            eprintln!("{}", sanitize_line(&format!("recipe await: {error:#}")));
+            Err(exit_error(1))
+        }
+    }
+}
+
+fn env_or(flag: &Option<String>, var: &str) -> String {
+    flag.clone()
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var(var).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_default()
+}
+
+/// The event params: `--params`, with the question flags filled in for a
+/// `question`.
+fn params_of(args: &AwaitArgs) -> Result<Value> {
+    let raw = args.params.as_deref().unwrap_or("{}");
+    if raw.len() > MAX_PARAMS_BYTES {
+        bail!("--params is larger than {MAX_PARAMS_BYTES} bytes");
+    }
+    let mut params: Value = serde_json::from_str(raw).context("--params is not JSON")?;
+    let Some(map) = params.as_object_mut() else {
+        bail!("--params must be a JSON object");
+    };
+    if args.kind == "question" {
+        for (key, value) in [
+            ("question", &args.question),
+            ("owner", &args.owner),
+            ("target", &args.target),
+        ] {
+            if let Some(value) = value.as_ref().filter(|v| !v.is_empty()) {
+                map.entry(key).or_insert_with(|| json!(value));
+            }
+        }
+    }
+    Ok(params)
+}
+
+/// The context to save: the object in `--context-file`, or none.
+fn context_of(path: Option<&Path>) -> Result<Option<Map<String, Value>>> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let bytes =
+        crate::commands::cleanup::run_dir::read_capped_nofollow(path, record::MAX_CONTEXT_BYTES)
+            .with_context(|| format!("cannot read --context-file {}", path.display()))?;
+    match serde_json::from_slice(&bytes) {
+        Ok(Value::Object(map)) => Ok(Some(map)),
+        _ => bail!("--context-file must hold one JSON object"),
+    }
+}
+
+/// Checks once, then pauses. Returns the exit code.
+fn pause(args: &AwaitArgs) -> Result<i32> {
+    if !event::valid_kind_name(&args.kind) {
+        bail!("unknown event kind {:?}", args.kind);
+    }
+    let params = params_of(args)?;
+    validate(&args.kind, &params)?;
+    let run_dir = PathBuf::from(env_or(&args.run_dir, RUN_DIR_ENV));
+    if run_dir.as_os_str().is_empty() || !run_dir.is_absolute() {
+        bail!("no run folder: give --run-dir or run inside a recipe run ({RUN_DIR_ENV})");
+    }
+    // The run id is the run folder's name, as `recipe run` made it, so
+    // `recipe resume <run_id>` and `recipe waiting` find the same folder.
+    let run_id = run_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let guidance_mark = match &args.guidance_mark {
+        Some(mark) => mark.clone(),
+        None => guidance_mark_now(&params, &run_dir),
+    };
+    let ctx = CheckCtx {
+        run_dir: &run_dir,
+        guidance_mark: &guidance_mark,
+    };
+    if let Outcome::Occurred(result) = check_once(&args.kind, &params, &ctx)? {
+        println!("{}", json!({"event": "occurred", "result": result}));
+        return Ok(0);
+    }
+    let context = context_of(args.context_file.as_deref())?;
+    if let Some(context) = &context {
+        record::write_context(&run_dir, context)?;
+    }
+    let text = |v: &Option<String>| v.clone().unwrap_or_default();
+    let record = AwaitRecord {
+        version: VERSION,
+        kind: KIND_PAUSED.to_string(),
+        run_id: run_id.clone(),
+        recipe: text(&args.recipe),
+        step: text(&args.step),
+        event: EventSpec {
+            kind: args.kind.clone(),
+            params,
+        },
+        resume: Resume {
+            recipe: text(&args.recipe),
+            context_file: if context.is_some() {
+                AWAIT_CONTEXT_FILE.to_string()
+            } else {
+                String::new()
+            },
+            working_dir: text(&args.working_dir),
+            autodrive_state_dir: text(&args.autodrive_state_dir),
+            guidance_mark,
+        },
+        target: text(&args.target),
+        owner: text(&args.owner),
+        question: text(&args.question),
+        paused_at: now_rfc3339(),
+    };
+    let path = record::write_record(&run_dir, &record)?;
+    println!(
+        "{}",
+        json!({
+            "event": "paused",
+            "kind": args.kind,
+            "run_id": run_id,
+            "record": path.display().to_string(),
+            "exit": PAUSED_EXIT,
+        })
+    );
+    Ok(PAUSED_EXIT)
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;
