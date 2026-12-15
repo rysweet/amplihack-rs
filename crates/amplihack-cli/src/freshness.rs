@@ -327,6 +327,12 @@ pub(crate) fn recipe_runner_binary_present() -> bool {
 
 /// Compatibility is a side-effect-free producer contract, not version equality.
 pub(crate) fn probe_recipe_runner() -> Result<()> {
+    probe_recipe_runner_until(crate::runner_probe::Until::Deadline)
+}
+
+/// [`probe_recipe_runner`], waiting for the runner's capability answer until
+/// `until` ends the wait. A recipe run passes its own stop (issue #3914).
+pub(crate) fn probe_recipe_runner_until(until: crate::runner_probe::Until<'_>) -> Result<()> {
     if !codex_selected() {
         return crate::rust_toolchain::find_recipe_runner()
             .context("recipe-runner-rs not found")
@@ -349,7 +355,7 @@ pub(crate) fn probe_recipe_runner() -> Result<()> {
         }
     }
     let path = crate::rust_toolchain::find_recipe_runner().context("recipe-runner-rs not found")?;
-    crate::runner_validation::probe(&path, "codex").map_err(|e| {
+    crate::runner_validation::probe_until(&path, "codex", until).map_err(|e| {
         crate::runner_validation::context_with_cause(
             e,
             "recipe-runner-rs requires a valid capability report with codex_exec; fix the override or install the pinned runner",

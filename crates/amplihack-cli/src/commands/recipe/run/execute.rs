@@ -785,19 +785,36 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // parent already gone sets the stop here, before the runner is spawned.
     super::parent_watch::start();
 
-    let binary = super::binary::find_recipe_runner_binary()?
-        .canonicalize()
-        .context("resolve recipe runner before changing its launch directory")?;
-    // Issue #3580: decided once, before anything of this run exists.
-    let run_binary = super::run_binary::resolve();
     // The trusted launch copy below does not change a recipe's `name:`, so
     // the name read from the requested recipe is the pinned copy's name too.
     let recipe_name = recipe_name_for_correlation(recipe_path);
+    // Issue #3914: both capability probes end when the runner answers or
+    // this run is stopped, as the wait for the runner itself does, never
+    // after a fixed time that a loaded host can pass.
+    let stopped = || super::stop_signal::pending().is_some();
+    let probe_stop = |runner: &Path| {
+        super::stop_signal::stopped_during_probe(&recipe_name, working_dir, runner, &guard.tree_id)
+    };
+    let binary = super::binary::find_recipe_runner_binary_until(
+        crate::runner_probe::Until::Stopped(&stopped),
+        &probe_stop,
+    )?
+    .canonicalize()
+    .context("resolve recipe runner before changing its launch directory")?;
+    // Issue #3580: decided once, before anything of this run exists.
+    let run_binary = super::run_binary::resolve();
     // Issue #2582: the report is kept, so the context transport can check
     // for `context_file_v1` without a second probe.
-    let runner_report = match crate::runner_validation::probe(&binary, &agent_binary.binary) {
+    let runner_report = match crate::runner_validation::probe_until(
+        &binary,
+        &agent_binary.binary,
+        crate::runner_probe::Until::Stopped(&stopped),
+    ) {
         Ok(report) => report,
         Err(error) => {
+            if let Some(stop) = probe_stop(&binary) {
+                return Err(stop);
+            }
             let correlation = RecipeRunCorrelation::new(
                 recipe_name.clone(),
                 working_dir,
@@ -2284,7 +2301,7 @@ pub(super) fn pass_context(
 // failing run told the operator *less* than a succeeding one -- exactly
 // backwards. This attaches the same correlation detail the success path
 // already returns.
-fn fail_with_final_record(
+pub(super) fn fail_with_final_record(
     correlation: &RecipeRunCorrelation,
     status: RecipeRunFinalStatus,
     child_pid: Option<u32>,
@@ -2298,7 +2315,7 @@ fn fail_with_final_record(
 
 /// Issue #1976: the final record and `orphaned.json` of an orphan stop. The
 /// existing teardown runs unchanged around it.
-fn record_orphan(
+pub(super) fn record_orphan(
     correlation: &RecipeRunCorrelation,
     child_pid: Option<u32>,
     tree_id: &str,

@@ -1,5 +1,6 @@
-//! Issue #3884: whether amplihack adds Claude Code's account-move approvals
-//! to `~/.claude.json` (`swap_finish::account_moves`), set by
+//! Issues #3884 and #3916: whether amplihack adds Claude Code's account-move
+//! approvals to the `.claude.json` of `$HOME` and of each profile's config
+//! folder (`swap_finish::account_moves`), set by
 //! `--approve-account-moves` or `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES`.
 //!
 //! The flag, then its variable, then on. `0` and `off` turn the write off,
@@ -13,8 +14,9 @@
 //! `Settings::to_args` passes it to the background `watch` as the flag:
 //! `daemon::spawn` gives that process no `AMPLIHACK_ROTATE*` variable, so
 //! the process that performs the swap reads the setting, not its own
-//! environment. An accepted `profile login` is no rotator and reads the
-//! variable itself ([`from_env`]).
+//! environment. An accepted `profile login`, `profile add` and a `profile
+//! switch` that moves a login are no rotator and read the variable
+//! themselves ([`from_env`]).
 
 use super::shown;
 use std::ffi::OsString;
