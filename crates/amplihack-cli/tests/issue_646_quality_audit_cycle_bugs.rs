@@ -472,3 +472,42 @@ fn run_recursive_cycle_has_trap_cleanup() {
         "run-recursive-cycle must have 'trap ... EXIT' for temp file cleanup."
     );
 }
+
+/// Runs the `recurse-decision` command with its context filled in and
+/// returns the exit status.
+fn run_recurse_decision(cycle: &str, min: &str, max: &str) -> std::process::ExitStatus {
+    let recipe = load_recipe();
+    let cmd = find_step(&recipe, "recurse-decision")
+        .get("command")
+        .and_then(Value::as_str)
+        .expect("recurse-decision must have a command field")
+        .replace("{{cycle_number}}", cycle)
+        .replace("{{min_cycles}}", min)
+        .replace("{{max_cycles}}", max)
+        .replace("{{validated_findings}}", "{\"validated\":[]}")
+        .replace("{{fix_verification}}", "");
+    std::process::Command::new("bash")
+        .arg("-c")
+        .arg(cmd)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("run bash")
+}
+
+/// `max_cycles` is the only bound on the nested recursion (#3869), so a value
+/// the numeric tests cannot read must fail the step instead of recursing.
+#[test]
+fn recurse_decision_fails_on_a_max_cycles_that_is_not_a_number() {
+    assert!(run_recurse_decision("6", "3", "6").success());
+    for bad in ["", "six", "-1", "6.0"] {
+        assert!(
+            !run_recurse_decision("6", "3", bad).success(),
+            "max_cycles {bad:?} must fail the step"
+        );
+        assert!(
+            !run_recurse_decision(bad, "3", "6").success(),
+            "cycle_number {bad:?} must fail the step"
+        );
+    }
+}
