@@ -8,22 +8,30 @@
 //! recipe run now waits for the runner's answer until the run is stopped, as
 //! it waits for the runner itself.
 //!
-//! The first two tests call the probe directly. The probe's deadline reads
-//! elapsed time through a test hook that can add an hour to it, so the tests
-//! show which wait reads the clock without waiting for one. The last runs
-//! the real `amplihack recipe run` (its `test-support` build, whose probe
-//! clock reads an hour ahead) against a stub runner whose capability answer
-//! never comes, and stops it with a signal: a run whose probe had a deadline
-//! would already have failed on it.
+//! The first three tests call the probe directly. The probe's deadline
+//! reads elapsed time through a test hook that can add an hour to it, so the
+//! tests show which wait reads the clock without waiting for one. The
+//! process test runs the real `amplihack recipe run`, under Claude and under
+//! Codex, against a stub runner whose capability answer never comes, and
+//! stops it with a signal: a run whose probe had a deadline would already
+//! have failed on it.
+//!
+//! The process test needs the `test-support` build of `amplihack`, the one
+//! `amplihack_bin()` gives when `AMPLIHACK_TEST_BINARY` is unset. Only that
+//! build reads `AMPLIHACK_TEST_PROBE_CLOCK_SKEW_SECS`, so only with it does a
+//! probe deadline put back at either call site fail the test. With another
+//! binary the test still passes on a fixed product.
 
 #![cfg(target_os = "linux")]
 
 use crate::support::amplihack_bin::amplihack_bin;
 use crate::support::events::{await_line, mkfifo, open_ready};
 use crate::support::exec_stub::write_executable;
-use crate::support::runner_probe::{self, Until};
+use crate::support::profile_rotate::pidfd_open;
+use crate::support::runner_probe::{self, Ended, Until};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Stdio;
@@ -76,10 +84,11 @@ fn the_start_up_probe_keeps_its_deadline() {
     let dir = tempfile::tempdir().unwrap();
     // Never released: the deadline, an hour past, is all that can end it.
     let (probe, _go) = gated_probe(dir.path());
-    let result = runner_probe::testing::with_elapsed_skew(Duration::from_secs(3600), || {
+    let error = runner_probe::testing::with_elapsed_skew(Duration::from_secs(3600), || {
         runner_probe::capture_until(&probe, Until::Deadline)
-    });
-    assert!(result.is_err());
+    })
+    .expect_err("an unanswered probe ends at its deadline");
+    assert_eq!(error.downcast_ref::<Ended>(), Some(&Ended::Deadline));
 }
 
 #[test]
@@ -87,7 +96,42 @@ fn a_probe_ends_when_its_caller_is_stopped() {
     let dir = tempfile::tempdir().unwrap();
     // Never released: the stop is all that can end it.
     let (probe, _go) = gated_probe(dir.path());
-    assert!(runner_probe::capture_until(&probe, Until::Stopped(&|| true)).is_err());
+    let error = runner_probe::capture_until(&probe, Until::Stopped(&|| true))
+        .expect_err("a stopped caller ends the probe");
+    assert_eq!(error.downcast_ref::<Ended>(), Some(&Ended::Stopped));
+}
+
+#[test]
+fn the_clock_skew_knob_reads_whole_seconds_from_1_to_3600_and_nothing_else() {
+    assert_eq!(runner_probe::clock_skew(None), Duration::ZERO, "unset");
+    for valid in ["1", "3600", "0042"] {
+        let secs = valid.parse().unwrap();
+        assert_eq!(
+            runner_probe::clock_skew(Some(valid)),
+            Duration::from_secs(secs),
+            "{valid:?}"
+        );
+    }
+    for invalid in [
+        "",
+        "0",
+        "3601",
+        "+5",
+        "-5",
+        " 5",
+        "5 ",
+        "5s",
+        "1.5",
+        "\u{0665}",
+        "18446744073709551616",
+        "99999999999999999999999",
+    ] {
+        assert_eq!(
+            runner_probe::clock_skew(Some(invalid)),
+            Duration::ZERO,
+            "{invalid:?}"
+        );
+    }
 }
 
 /// The stub runner: on `--capabilities` it says `probing` on `$READY` and
@@ -116,6 +160,14 @@ steps:
 
 #[test]
 fn a_recipe_run_stopped_while_its_runner_probe_waits_ends_with_the_signal() {
+    // Under Codex the run asks the runner twice: once to check that it can
+    // run Codex steps, then for the report it keeps. Claude skips the first.
+    for agent in ["claude", "codex"] {
+        stop_a_run_while_its_probe_waits(agent);
+    }
+}
+
+fn stop_a_run_while_its_probe_waits(agent: &str) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let (home, tools) = (root.join("home"), root.join("tools"));
@@ -147,7 +199,7 @@ fn a_recipe_run_stopped_while_its_runner_probe_waits_ends_with_the_signal() {
         .env("READY", &ready)
         .env("HOLD", &hold)
         .env("AMPLIHACK_TEST_PROBE_CLOCK_SKEW_SECS", "3600")
-        .env("AMPLIHACK_AGENT_BINARY", "claude")
+        .env("AMPLIHACK_AGENT_BINARY", agent)
         .env("AMPLIHACK_HOME", home.join(".amplihack"))
         .env("AMPLIHACK_NONINTERACTIVE", "1")
         .env("AMPLIHACK_NO_FRESHNESS_CHECK", "1")
@@ -159,7 +211,9 @@ fn a_recipe_run_stopped_while_its_runner_probe_waits_ends_with_the_signal() {
         .stderr(fs::File::create(&log).unwrap())
         .spawn()
         .expect("start amplihack recipe run");
-    let pid = child.id() as libc::pid_t;
+    // Opened before another thread can reap the child, so the signal below
+    // reaches this process or none, never a process that reused its id.
+    let pidfd = pidfd_open(child.id() as i32).expect("a pidfd for the run");
     // A run that ends before its probe starts says so on the same FIFO, so
     // the wait below always ends.
     let (done_tx, done_rx) = mpsc::channel();
@@ -185,19 +239,27 @@ fn a_recipe_run_stopped_while_its_runner_probe_waits_ends_with_the_signal() {
     assert_eq!(
         line,
         "probing",
-        "the run must reach its probe:\n{}",
+        "{agent}: the run must reach its probe:\n{}",
         fs::read_to_string(&log).unwrap_or_default()
     );
-    // SAFETY: `pid` is the child spawned above, not yet reaped: the waiter
-    // reaps it only after it exits, and it cannot exit before this signal
-    // while its probe waits on a FIFO that nothing writes.
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    // SAFETY: pidfd_send_signal takes a pidfd this test owns, a signal
+    // number, a null info pointer and zero flags.
+    let sent = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            libc::SIGTERM,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    };
+    assert_eq!(sent, 0, "{agent}: {}", std::io::Error::last_os_error());
     let status = done_rx.recv().expect("the waiter reports the exit");
     waiter.join().unwrap();
     assert_eq!(
         status.code(),
         Some(128 + libc::SIGTERM),
-        "a stop during the probe ends the run with the signal's status:\n{}",
+        "{agent}: a stop during the probe ends the run with the signal's status:\n{}",
         fs::read_to_string(&log).unwrap_or_default()
     );
 }

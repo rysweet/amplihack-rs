@@ -102,3 +102,29 @@ fn a_named_step_fd_that_cannot_be_armed_is_refused() {
 fn no_named_step_fd_is_not_a_refusal() {
     assert!(matches!(arm_with(None, None, os("1"), |_| true), Ok(None)));
 }
+
+/// A cycle of a stepped rotator (`wait_all`) has no deadline, so its reads
+/// end only when they end; any other cycle keeps the interval's deadline.
+#[test]
+fn a_stepped_cycle_has_no_deadline_and_any_other_cycle_has_one() {
+    use crate::commands::profile::rotate::cycle::Ctx;
+    use crate::commands::profile::rotate::measure::cycle_deadline;
+    use crate::commands::profile::rotate::{TuneFlags, settings};
+    use crate::commands::profile::store::ProfileStore;
+    let tmp = tempfile::tempdir().unwrap();
+    let s = settings::resolve(&TuneFlags::default(), None, &|_| None).unwrap();
+    let interval = std::time::Duration::from_secs(s.interval);
+    let mut ctx = Ctx::new(
+        ProfileStore::new(tmp.path().join("root")),
+        tmp.path().join("home"),
+        s,
+    );
+    let start = std::time::Instant::now();
+    assert!(!ctx.wait_all, "a new context is not stepped");
+    assert_eq!(
+        ctx.cycle_deadline(start),
+        Some(cycle_deadline(start, interval))
+    );
+    ctx.wait_all = true;
+    assert_eq!(ctx.cycle_deadline(start), None);
+}

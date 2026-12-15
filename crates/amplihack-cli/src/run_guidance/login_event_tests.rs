@@ -17,9 +17,10 @@ fn window(used: f64, resets_at: Option<i64>) -> Window {
 /// Arms a wait on `auth.json` in `dir`.
 ///
 /// Issue #3914: no test here decides its result with a receive timeout.
-/// Each queues the events it means before calling `step` or `wait`, so the
-/// wait's end depends on those events alone however loaded the host is;
-/// the one that waits for a reset waits on the wait's own deadline.
+/// Each queues the events it means before calling `step`, so the wait's
+/// end depends on those events alone however loaded the host is, and a
+/// broken rule fails an assertion instead of blocking; the one that waits
+/// for a reset calls `wait` and waits on the wait's own deadline.
 fn armed(dir: &Path, reset: Option<i64>) -> LimitWait {
     arm_limit_wait(dir, "auth.json", reset, me()).expect("the wait arms")
 }
@@ -28,9 +29,9 @@ fn armed(dir: &Path, reset: Option<i64>) -> LimitWait {
 fn a_changed_login_ends_the_wait() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("auth.json"), b"first").expect("write");
-    let wait = armed(dir.path(), None);
+    let mut wait = armed(dir.path(), None);
     std::fs::write(dir.path().join("auth.json"), b"second").expect("write");
-    assert_eq!(wait.wait(), Ok(LimitEnd::LoginChanged));
+    assert_eq!(wait.step(), Ok(Some(LimitEnd::LoginChanged)));
 }
 
 #[test]
@@ -44,19 +45,21 @@ fn a_write_of_the_same_login_or_another_file_leaves_the_wait() {
     // finds the same login and the wait goes on.
     assert_eq!(wait.step(), Ok(None));
     std::fs::write(dir.path().join("auth.json"), b"other").expect("write");
-    assert_eq!(wait.wait(), Ok(LimitEnd::LoginChanged));
+    assert_eq!(wait.step(), Ok(Some(LimitEnd::LoginChanged)));
 }
 
 #[test]
 fn a_login_made_in_a_folder_that_did_not_exist_ends_the_wait() {
     let root = tempfile::tempdir().expect("tempdir");
     let dir = root.path().join(".codex");
-    let wait = arm_limit_wait(&dir, "auth.json", None, me()).expect("the wait arms");
+    let mut wait = arm_limit_wait(&dir, "auth.json", None, me()).expect("the wait arms");
     std::fs::create_dir(&dir).expect("mkdir");
     std::fs::write(dir.join("auth.json"), b"login").expect("write");
-    // Both events are queued before the wait starts, so its end depends on
-    // them alone.
-    assert_eq!(wait.wait(), Ok(LimitEnd::LoginChanged));
+    // Both events are queued before the first wake, so its end depends on
+    // them alone. The rule that a wait on a folder above moves to the login
+    // folder is tested by
+    // `a_wait_on_a_folder_above_moves_to_the_login_folder_when_it_appears`.
+    assert_eq!(wait.step(), Ok(Some(LimitEnd::LoginChanged)));
 }
 
 #[test]
@@ -78,11 +81,11 @@ fn a_login_folder_made_while_the_watch_is_set_up_is_watched() {
     let dir = root.path().join(".codex");
     let made = dir.clone();
     let mut make = move || std::fs::create_dir_all(&made).expect("mkdir");
-    let wait = arm_with(&dir, "auth.json", None, me(), &mut make).expect("the wait arms");
+    let mut wait = arm_with(&dir, "auth.json", None, me(), &mut make).expect("the wait arms");
     let real = std::fs::canonicalize(&dir).expect("canonical");
     assert_eq!(wait.watched(), real.as_path());
     std::fs::write(dir.join("auth.json"), b"login").expect("write");
-    assert_eq!(wait.wait(), Ok(LimitEnd::LoginChanged));
+    assert_eq!(wait.step(), Ok(Some(LimitEnd::LoginChanged)));
 }
 
 #[test]

@@ -1,4 +1,5 @@
-//! Bounded, read-only capability subprocess with owned process-group cleanup.
+//! Read-only capability subprocess with bounded output and owned
+//! process-group cleanup.
 use anyhow::{Context, Result, ensure};
 use std::{
     io::{self, Read},
@@ -103,8 +104,9 @@ use pipe::Pipe;
 /// When a capture stops waiting for a probe that has not ended.
 #[derive(Clone, Copy)]
 pub(crate) enum Until<'a> {
-    /// Ten seconds after the probe started. The start-up freshness check
-    /// uses it, where a runner that never answers must not hold every command.
+    /// Ten seconds after the probe started. Every probe outside a recipe
+    /// run uses it, such as the start-up freshness check and `amplihack
+    /// install`, where a runner that never answers must not hold the command.
     Deadline,
     /// Only when `stopped` returns true, for a caller that is itself stopped
     /// by an event (a signal, its parent's exit). Elapsed time never ends
@@ -112,6 +114,24 @@ pub(crate) enum Until<'a> {
     /// waits for the runner's answer as it waits for the runner itself.
     Stopped(&'a dyn Fn() -> bool),
 }
+/// Why a capture stopped waiting for a probe that had not ended. It is the
+/// root of the capture's error, so a caller can tell the two apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// [`Until::Deadline`] passed.
+    Deadline,
+    /// [`Until::Stopped`] reported a stop.
+    Stopped,
+}
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Ended::Deadline => "capability probe exceeded deadline",
+            Ended::Stopped => "capability probe stopped with its caller",
+        })
+    }
+}
+impl std::error::Error for Ended {}
 #[cfg(any(unix, windows))]
 pub(crate) fn capture_until(binary: &Path, until: Until<'_>) -> Result<Output> {
     let mut command = Command::new(binary);
@@ -155,14 +175,14 @@ pub(crate) fn capture_until(binary: &Path, until: Until<'_>) -> Result<Output> {
                     stderr: stderr.bytes,
                 });
             }
-            match until {
-                Until::Deadline => ensure!(
-                    elapsed(started) < Duration::from_secs(10),
-                    "capability probe exceeded deadline"
-                ),
-                Until::Stopped(stopped) => {
-                    ensure!(!stopped(), "capability probe stopped with its caller")
+            let ended = match until {
+                Until::Deadline => {
+                    (elapsed(started) >= Duration::from_secs(10)).then_some(Ended::Deadline)
                 }
+                Until::Stopped(stopped) => stopped().then_some(Ended::Stopped),
+            };
+            if let Some(ended) = ended {
+                return Err(anyhow::Error::new(ended));
             }
             thread::sleep(Duration::from_millis(10));
         }
@@ -192,17 +212,27 @@ fn elapsed(started: Instant) -> Duration {
     #[cfg(test)]
     let elapsed = elapsed + testing::elapsed_skew();
     #[cfg(feature = "test-support")]
-    let elapsed = elapsed
-        + std::env::var(CLOCK_SKEW_ENV)
-            .ok()
-            .and_then(|secs| secs.parse().ok())
-            .map_or(Duration::ZERO, Duration::from_secs);
+    let elapsed = elapsed + clock_skew(std::env::var(CLOCK_SKEW_ENV).ok().as_deref());
     elapsed
 }
 /// Whole seconds the `test-support` build adds to every elapsed time the
 /// probe's deadline reads (issue #3914).
 #[cfg(all(any(unix, windows), feature = "test-support"))]
 const CLOCK_SKEW_ENV: &str = "AMPLIHACK_TEST_PROBE_CLOCK_SKEW_SECS";
+/// The skew a value of [`CLOCK_SKEW_ENV`] gives: whole seconds from 1 to
+/// 3600 in ASCII digits, checked before parsing, and none for anything else
+/// (unset, empty, a sign, a space, `0`, a larger value). It never panics.
+/// This is the rule of `crate::debug_knob::secs_or`, written here because
+/// this file is also compiled into the test crate, which has no
+/// `debug_knob`.
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+pub(crate) fn clock_skew(raw: Option<&str>) -> Duration {
+    raw.filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|s| (1..=3600).contains(s))
+        .map_or(Duration::ZERO, Duration::from_secs)
+}
 
 #[cfg(test)]
 #[path = "runner_probe/testing.rs"]

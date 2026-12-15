@@ -215,6 +215,7 @@ fn a_rotator_whose_step_pipes_cannot_be_armed_says_why_and_ends() {
     cmd.env(STEP_FD_ENV, "0");
     let out = output_within("`profile rotate start` with a bad step fd", &mut cmd);
     steps.started();
+    assert_no_secrets(&out);
     assert!(
         out.status.success(),
         "`profile rotate start` failed: {}\nstderr: {}",
@@ -224,6 +225,9 @@ fn a_rotator_whose_step_pipes_cannot_be_armed_says_why_and_ends() {
     steps.left_without_a_cycle();
     let log = f.log();
     assert!(!log.lines().any(|l| l.contains(" cycle ")), "{log}");
+    // The rotator says why it ended: a `stop:` line. Only the kind of line
+    // is checked, not its wording.
+    assert!(log.lines().any(|l| l.contains(" stop:")), "{log}");
 }
 
 #[test]
