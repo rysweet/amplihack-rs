@@ -93,9 +93,11 @@ fn near(s: &Settings) -> [(&'static str, f64, f64); 4] {
     ]
 }
 
-/// The plan logins with a free session and their weeks at 98 to 100%,
-/// above the ceiling.
-const SPENT: [(&str, f64, f64); 2] = [("spent-a", 10.0, 98.0), ("spent-b", 0.0, 100.0)];
+/// The plan logins with their weeks at 98 to 100%, above the ceiling.
+/// Issue #3860: `spent-a` has no session room (94% is above `--session-at`
+/// less `--margin` at both settings), so it is not weekly room; with a free
+/// session it would come before the credit login (`tests_issue_3860_cycle`).
+const SPENT: [(&str, f64, f64); 2] = [("spent-a", 94.0, 98.0), ("spent-b", 0.0, 100.0)];
 
 /// The stored logins: the plan logins above and `credit`.
 const FLEET: [&str; 7] = [
