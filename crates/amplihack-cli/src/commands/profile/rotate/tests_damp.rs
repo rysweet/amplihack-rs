@@ -47,6 +47,7 @@ fn settings() -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        approve_account_moves: true,
     }
 }
 
