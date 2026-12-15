@@ -2,12 +2,9 @@
 //! keeps work that is not safe elsewhere, and closes the run record.
 
 use super::*;
-use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = amplihack_git::command_in(dir)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
         .args(args)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -92,9 +89,7 @@ fn request<'a>(f: &'a Fixture, outcome: &'a str) -> CloseRequest<'a> {
 }
 
 fn branch_exists(main: &Path, branch: &str) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(main)
+    amplihack_git::command_in(main)
         .args([
             "rev-parse",
             "--verify",
