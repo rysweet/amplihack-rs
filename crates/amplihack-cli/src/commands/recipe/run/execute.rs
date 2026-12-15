@@ -1373,6 +1373,11 @@ pub(super) fn execute_recipe_via_rust_fresh(
             {
                 return AttemptOutcome::Final(Err(error));
             }
+            // Issue #3931: a resumed run's pause record goes once this
+            // attempt is in run.json, and before any step can pause again.
+            if let Some(dir) = run_location.as_deref() {
+                crate::commands::recipe::await_answer::resume::consume_record(dir);
+            }
             let mut command = match build_command(correlation.run_id()) {
                 Ok(built) => built,
                 // Failing to BUILD the invocation (temp file, project graph db)
@@ -1427,6 +1432,22 @@ pub(super) fn execute_recipe_via_rust_fresh(
                     .is_some()
             {
                 return AttemptOutcome::Final(attempt_result);
+            }
+            // Issue #3931: a step paused the run (`recipe await` wrote the
+            // pause record and exited 86). A pause is not a fault: it is
+            // not classified or retried, and no further step starts.
+            if attempt_result.is_ok()
+                && run_dir
+                    .as_deref()
+                    .is_some_and(crate::commands::recipe::await_answer::resume::paused_in)
+            {
+                *last_verdict.borrow_mut() = None;
+                return AttemptOutcome::Final(attempt_result.map(|mut run_result| {
+                    run_result
+                        .extra
+                        .insert(PAUSED_RESULT_KEY.into(), JsonValue::Bool(true));
+                    run_result
+                }));
             }
             // #3427: a build that delivered nothing, in a run whose runner
             // otherwise succeeded, is a reported outcome, not a fault: it is
@@ -1634,6 +1655,14 @@ pub(super) fn release_in_order(
     result
 }
 
+/// Issue #3931: the result key that marks a run a step paused.
+pub(super) const PAUSED_RESULT_KEY: &str = "paused";
+
+/// Whether a step of the run paused it (issue #3931).
+pub(super) fn was_paused(result: &RecipeRunResult) -> bool {
+    !result.success && result.extra.get(PAUSED_RESULT_KEY) == Some(&JsonValue::Bool(true))
+}
+
 /// The recovery outcome for a finished run (#2334): `None` for a run stopped
 /// by a signal, which stays resumable.
 fn admission_outcome(
@@ -1643,6 +1672,8 @@ fn admission_outcome(
     use recipe_runner_rs::recovery::model::Outcome;
     match final_result {
         Ok(result) if result.success => Some(Outcome::Success),
+        // Issue #3931: a paused run stays open, like a stopped one.
+        Ok(result) if was_paused(result) => None,
         Ok(_) if last_verdict.is_some_and(|v| v.class == super::FailureClass::UsageLimit) => {
             Some(Outcome::UsageLimit)
         }
@@ -1699,6 +1730,8 @@ fn finish_workspace(
         Ok(run_result) => (
             if run_result.success {
                 Outcome::Success
+            } else if was_paused(run_result) {
+                Outcome::Paused
             } else {
                 Outcome::Failure
             },

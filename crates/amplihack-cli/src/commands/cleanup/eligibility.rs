@@ -110,8 +110,13 @@ pub(crate) fn is_valid_branch(s: &str) -> bool {
 
 /// Whether a run is active: its pid is alive with the recorded start ticks.
 /// A finalised run (with `ended_at`) is never active. When `/proc` cannot
-/// tell, the run is treated as active.
+/// tell, the run is treated as active. Issue #3931: a paused run is active
+/// too: it has no process, but `recipe resume` starts it again in its folder,
+/// so no sweep removes what it owns.
 pub(crate) fn run_is_active(report: &RunReport) -> bool {
+    if report.outcome == "paused" {
+        return true;
+    }
     if report.ended_at.as_deref().is_some_and(|s| !s.is_empty()) {
         return false;
     }

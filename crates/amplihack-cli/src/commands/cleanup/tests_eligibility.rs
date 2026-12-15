@@ -143,3 +143,28 @@ fn ids_and_branches_are_validated() {
         assert!(!is_valid_branch(bad), "{bad:?}");
     }
 }
+
+/// Issue #3931: a paused run has ended its process, but `recipe resume`
+/// starts it again in its folder, so it counts as active and no sweep
+/// removes what it owns. The same report as a finished failure does not.
+#[test]
+fn a_paused_run_is_active_and_a_finished_one_is_not() {
+    let report = |outcome: &str| RunReport {
+        schema_version: 1,
+        run_id: "r".into(),
+        recipe: "demo".into(),
+        pid: 0,
+        pid_start_ticks: None,
+        cwd: String::new(),
+        started_at: String::new(),
+        ended_at: Some("2026-01-01T00:00:00Z".into()),
+        outcome: outcome.into(),
+        attempts: Vec::new(),
+        steps: Vec::new(),
+        log_path: None,
+        reason: None,
+        undelivered: None,
+    };
+    assert!(run_is_active(&report("paused")));
+    assert!(!run_is_active(&report("failure")));
+}

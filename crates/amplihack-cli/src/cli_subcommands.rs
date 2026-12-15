@@ -679,6 +679,20 @@ pub enum RecipeCommands {
     /// `recipe resume` starts the run again. See
     /// docs/reference/await-answer.md.
     Await(AwaitArgs),
+    /// Start a paused run again once its event has happened
+    ///
+    /// Checks the event of the run's pause record once. Not yet: exits 86
+    /// and starts nothing. Happened: starts the recorded recipe again in the
+    /// same run folder, under the same run id, with the saved context and
+    /// await_result. Refused while an attempt of the run is alive. See
+    /// docs/reference/await-answer.md.
+    Resume {
+        /// A run id, or the absolute path of a run's await.json
+        target: String,
+        /// Print the event check as one JSON object
+        #[arg(long)]
+        json: bool,
+    },
     /// Internal: the process `recipe run --detach` starts in its tmux pane.
     #[command(name = "detached-child", hide = true)]
     DetachedChild {

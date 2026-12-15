@@ -698,6 +698,9 @@ pub(crate) enum Outcome {
     Success,
     Failure,
     Interrupted,
+    /// Issue #3931: a step paused the run on an event (`recipe await`).
+    /// `recipe resume` starts it again in this folder.
+    Paused,
 }
 
 impl Outcome {
@@ -706,6 +709,7 @@ impl Outcome {
             Self::Success => "success",
             Self::Failure => "failure",
             Self::Interrupted => "interrupted",
+            Self::Paused => "paused",
         }
     }
 }
@@ -921,7 +925,12 @@ impl RunWorkspace {
     pub(crate) fn begin_durable(recipe: &str, cwd: &Path) -> Result<Self> {
         let root = super::work_root::resolve_from_env()?;
         open_work_root(&root.path)?;
-        let (scope, guard) = RunScope::begin(root, recipe, cwd)?;
+        // Issue #3931: `recipe resume` pins the run folder of the paused run
+        // in this process; nothing else, and no environment variable, can.
+        let (scope, guard) = match crate::commands::recipe::await_answer::resume::pinned_run_id() {
+            Some(run_id) => RunScope::reopen(root, run_id, cwd)?,
+            None => RunScope::begin(root, recipe, cwd)?,
+        };
         Ok(Self::Scoped {
             scope: Box::new(scope),
             guard,
@@ -1095,3 +1104,6 @@ impl RunWorkspace {
 #[cfg(test)]
 #[path = "tests_run_dir.rs"]
 mod tests;
+
+#[path = "run_dir_reopen.rs"]
+mod reopen;

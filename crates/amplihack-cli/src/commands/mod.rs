@@ -829,6 +829,9 @@ fn dispatch_recipe(command: RecipeCommands) -> Result<()> {
         RecipeCommands::Stop { target } => recipe::stop::run_stop(&target),
         RecipeCommands::Waiting { json } => recipe::waiting::run_waiting(json),
         RecipeCommands::Await(args) => recipe::await_answer::run_await(args),
+        RecipeCommands::Resume { target, json } => {
+            recipe::await_answer::resume::run_resume(&target, json)
+        }
         RecipeCommands::DetachedChild { log, spec } => {
             let code = recipe::detach::run_detached_child(&spec, &log)?;
             if code == 0 {

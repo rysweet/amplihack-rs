@@ -1,0 +1,279 @@
+//! Issue #3931: `amplihack recipe resume <run_id | record path> [--json]`.
+//!
+//! It reads the pause record with every check of [`record::read_record`],
+//! refuses while an attempt of the run is alive, and checks the event once.
+//! Not yet: it exits [`PAUSED_EXIT`], leaves the record as it is and starts
+//! nothing. Occurred: it starts the recorded recipe again through the normal
+//! `recipe run` path, in the same run folder and so under the same run id,
+//! with the saved context and `await_result`. The record is removed once the
+//! new attempt is recorded in `run.json` ([`consume_record`]).
+//!
+//! The run folder is pinned only here, in this process ([`pinned_run_id`]).
+//! No environment variable or context key can pin it, so nothing else can
+//! start a run in another run's folder.
+//!
+//! Stored context never grants merge authority: for a drive recipe the
+//! resumed run is always started with `no_merge=true`, and every key the
+//! runner writes for itself is left out.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Map, Value, json};
+
+use super::PAUSED_EXIT;
+use super::event::{CheckCtx, Outcome, check_once};
+use super::record::{AWAIT_CONTEXT_FILE, AWAIT_FILE, AwaitRecord, MAX_CONTEXT_BYTES, read_record};
+use crate::command_error::{exit_code, exit_error};
+use crate::commands::cleanup::run_dir::{RunReport, pid_start_ticks, read_capped_nofollow};
+use crate::commands::recipe::run_id::validate_run_id;
+use crate::run_guidance::sanitize::sanitize_line;
+
+static PINNED_RUN_ID: OnceLock<String> = OnceLock::new();
+static RECORD_CONSUMED: AtomicBool = AtomicBool::new(false);
+
+/// The run id `recipe resume` pinned in this process, or `None`.
+pub(crate) fn pinned_run_id() -> Option<&'static str> {
+    PINNED_RUN_ID.get().map(String::as_str)
+}
+
+/// Removes the pause record and the saved context of the resumed run, once,
+/// after the relaunched attempt is recorded. A no-op in any other run.
+pub(crate) fn consume_record(run_dir: &Path) {
+    let Some(run_id) = pinned_run_id() else {
+        return;
+    };
+    if run_dir.file_name().and_then(|n| n.to_str()) != Some(run_id)
+        || RECORD_CONSUMED.swap(true, Ordering::SeqCst)
+    {
+        return;
+    }
+    for name in [AWAIT_FILE, AWAIT_CONTEXT_FILE] {
+        if let Err(error) = std::fs::remove_file(run_dir.join(name))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!(
+                "{}",
+                sanitize_line(&format!("recipe resume: cannot remove {name}: {error}"))
+            );
+        }
+    }
+}
+
+/// Whether the run folder holds a pause record: a step of this attempt
+/// paused the run.
+pub(crate) fn paused_in(run_dir: &Path) -> bool {
+    std::fs::symlink_metadata(run_dir.join(AWAIT_FILE)).is_ok_and(|m| m.file_type().is_file())
+}
+
+/// `amplihack recipe resume`.
+pub fn run_resume(target: &str, json_out: bool) -> Result<()> {
+    match resume(target, json_out) {
+        Ok(()) => Ok(()),
+        Err(error) if exit_code(&error).is_some() => Err(error),
+        Err(error) => {
+            eprintln!("{}", sanitize_line(&format!("recipe resume: {error:#}")));
+            Err(exit_error(1))
+        }
+    }
+}
+
+/// The run folder and record path named by `target`: a run id under the
+/// work root, or the path of an `await.json`.
+fn locate(target: &str) -> Result<(PathBuf, PathBuf)> {
+    if target.contains('/') {
+        let path = PathBuf::from(target);
+        if !path.is_absolute() || path.file_name().and_then(|n| n.to_str()) != Some(AWAIT_FILE) {
+            bail!("a record path must be the absolute path of an {AWAIT_FILE}");
+        }
+        let run_dir = path.parent().context("record path has no folder")?;
+        return Ok((run_dir.to_path_buf(), path));
+    }
+    if !validate_run_id(target) {
+        bail!("invalid recipe run id");
+    }
+    let root = crate::commands::cleanup::work_root::resolve_from_env()?;
+    let run_dir = root.runs_dir().join(target);
+    let record = run_dir.join(AWAIT_FILE);
+    Ok((run_dir, record))
+}
+
+/// Whether an attempt of the run in `run_dir` is alive: a process record
+/// whose runner has its recorded start ticks, or an unfinished `run.json`
+/// whose process has them.
+fn attempt_alive(run_dir: &Path) -> bool {
+    if super::super::live_runs::is_live(run_dir, None) {
+        return true;
+    }
+    let Ok(report) = RunReport::read(run_dir) else {
+        return false;
+    };
+    report.ended_at.is_none()
+        && report.pid != 0
+        && report.pid_start_ticks.is_some()
+        && pid_start_ticks(report.pid) == report.pid_start_ticks
+}
+
+/// Context keys the runner writes for itself, or that carry authority, so a
+/// saved copy is never handed back to a run.
+fn kept_key(key: &str) -> bool {
+    !(key.starts_with("autodrive_")
+        || key == "no_merge"
+        || key.to_ascii_uppercase().starts_with("AMPLIHACK_")
+        || super::super::run::removed_keys::REMOVED_CONTEXT_KEYS
+            .iter()
+            .any(|(removed, _)| *removed == key)
+        || super::record::is_secret_key(key)
+        || key.is_empty()
+        || key.contains('='))
+}
+
+/// The saved context, read with the same checks as the record.
+fn saved_context(run_dir: &Path, record: &AwaitRecord) -> Result<Map<String, Value>> {
+    if record.resume.context_file.is_empty() {
+        return Ok(Map::new());
+    }
+    let path = run_dir.join(AWAIT_CONTEXT_FILE);
+    let bytes = read_capped_nofollow(&path, MAX_CONTEXT_BYTES)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    match serde_json::from_slice(&bytes) {
+        Ok(Value::Object(map)) => Ok(map),
+        _ => bail!("{} is not one JSON object", path.display()),
+    }
+}
+
+fn as_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// The `key=value` context of the resumed run.
+pub(crate) fn resume_context(
+    saved: &Map<String, Value>,
+    record: &AwaitRecord,
+    result: &Value,
+    drive: bool,
+) -> Vec<String> {
+    let mut args: Vec<String> = saved
+        .iter()
+        .filter(|(key, _)| kept_key(key) && key.as_str() != "await_result")
+        .map(|(key, value)| format!("{key}={}", as_text(value)))
+        .collect();
+    if drive {
+        // Narrowing only: a dry run stays a dry run, and no resumed drive
+        // ever carries merge authority.
+        if saved.get("autodrive_dry_run").map(as_text).as_deref() == Some("true") {
+            args.push("autodrive_dry_run=true".to_string());
+        }
+        args.push("no_merge=true".to_string());
+        if !record.resume.autodrive_state_dir.is_empty() {
+            args.push(format!(
+                "autodrive_state_dir={}",
+                record.resume.autodrive_state_dir
+            ));
+        }
+    }
+    args.push(format!("await_result={result}"));
+    args
+}
+
+/// Whether the recipe is one of the drive recipes that carry merge
+/// authority.
+fn is_drive(recipe: &str, working_dir: &Path) -> Result<bool> {
+    let bundle_root = super::super::resolve::select_bundle_root(working_dir)?;
+    let path = super::super::resolve::resolve_recipe_path_with_bundle(
+        recipe,
+        working_dir,
+        bundle_root.as_deref(),
+    )?;
+    let doc = super::super::parse_recipe_from_path(&path)?;
+    Ok(crate::commands::orch::autodrive::trusted::applies(
+        &doc.name,
+    ))
+}
+
+fn report(json_out: bool, value: Value, line: String) {
+    if json_out {
+        println!("{value}");
+    } else {
+        println!("{}", sanitize_line(&line));
+    }
+}
+
+fn resume(target: &str, json_out: bool) -> Result<()> {
+    let (run_dir, record_path) = locate(target)?;
+    let record = read_record(&record_path).map_err(anyhow::Error::from)?;
+    let run_id = run_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_string();
+    if record.run_id != run_id {
+        bail!("the record names run {:?}, not its folder", record.run_id);
+    }
+    super::record::check_run_dir(&run_dir)?;
+    if attempt_alive(&run_dir) {
+        bail!("run {run_id} has a live attempt; it is not paused");
+    }
+    let ctx = CheckCtx {
+        run_dir: &run_dir,
+        guidance_mark: &record.resume.guidance_mark,
+    };
+    let result = match check_once(&record.event.kind, &record.event.params, &ctx)? {
+        Outcome::NotYet => {
+            report(
+                json_out,
+                json!({"event": "not-yet", "run_id": run_id, "kind": record.event.kind,
+                       "exit": PAUSED_EXIT}),
+                format!(
+                    "run {run_id}: {} has not happened; still paused",
+                    record.event.kind
+                ),
+            );
+            return Err(exit_error(PAUSED_EXIT));
+        }
+        Outcome::Occurred(result) => result,
+    };
+    if record.resume.recipe.is_empty() {
+        bail!("the record names no recipe to resume");
+    }
+    let working_dir = match record.resume.working_dir.as_str() {
+        "" => std::env::current_dir().context("no working directory")?,
+        dir => PathBuf::from(dir),
+    };
+    let saved = saved_context(&run_dir, &record)?;
+    let drive = is_drive(&record.resume.recipe, &working_dir)?;
+    let context = resume_context(&saved, &record, &result, drive);
+    report(
+        json_out,
+        json!({"event": "occurred", "run_id": run_id, "kind": record.event.kind,
+               "result": result, "recipe": record.resume.recipe}),
+        format!(
+            "run {run_id}: {} happened; resuming {}",
+            record.event.kind, record.resume.recipe
+        ),
+    );
+    if PINNED_RUN_ID.set(run_id).is_err() {
+        bail!("a run is already pinned in this process");
+    }
+    super::super::run_recipe_fresh(
+        &record.resume.recipe,
+        &context,
+        false,
+        false,
+        "table",
+        Some(&working_dir.to_string_lossy()),
+        None,
+        &crate::commands::governor::GovernorArgs::default(),
+        false,
+    )
+}
+
+#[cfg(test)]
+#[path = "resume_tests.rs"]
+mod tests;

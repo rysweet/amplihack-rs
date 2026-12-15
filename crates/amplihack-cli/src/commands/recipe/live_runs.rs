@@ -371,7 +371,7 @@ pub(crate) fn run_end(guidance_dir: &Path) -> Option<RunEnd> {
 
 /// Whether the run in `run_dir` is running now. See the module docs.
 #[cfg(target_os = "linux")]
-fn is_live(run_dir: &Path, pointer_run_id: Option<&str>) -> bool {
+pub(super) fn is_live(run_dir: &Path, pointer_run_id: Option<&str>) -> bool {
     use crate::commands::cleanup::run_dir::{RunReport, pid_start_ticks};
     let report = RunReport::read(run_dir).ok();
     if report.as_ref().is_some_and(|r| r.ended_at.is_some()) {
@@ -400,6 +400,6 @@ fn is_live(run_dir: &Path, pointer_run_id: Option<&str>) -> bool {
 /// no run is known to be live, and the pull request folder is written as
 /// before.
 #[cfg(not(target_os = "linux"))]
-fn is_live(_run_dir: &Path, _pointer_run_id: Option<&str>) -> bool {
+pub(super) fn is_live(_run_dir: &Path, _pointer_run_id: Option<&str>) -> bool {
     false
 }

@@ -416,6 +416,11 @@ fn run_recipe_with_options(
 
     if result.success {
         Ok(())
+    } else if execute::was_paused(&result) {
+        // Issue #3931: a pause, not a failure. `recipe resume` goes on.
+        Err(exit_error(
+            crate::commands::recipe::await_answer::PAUSED_EXIT,
+        ))
     } else {
         failure_class::emit_final_failure_class_marker(&result);
         Err(exit_error(termination::failed_run_exit_code(&result)))

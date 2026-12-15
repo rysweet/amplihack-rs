@@ -14,6 +14,7 @@
 
 pub(crate) mod event;
 pub(crate) mod record;
+pub(crate) mod resume;
 pub(crate) mod sources;
 
 use std::path::{Path, PathBuf};
