@@ -2046,7 +2046,9 @@ another organization, gets no pair.
 
 No run has yet shown that a session already running reads pairs written
 after it started. Until one does, expect a standing session to stop at the
-menu after a move as before, and the hook to handle it as described above.
+menu after a move as before. The limit-resume hook described above types
+nothing on that menu. The `move-resume` hook answers it, within the limits
+in [Login-move resume](../reference/profile-command.md#login-move-resume).
 
 It is on by default. To turn it off, set the variable to `0` in the shell
 that starts the rotator and in the one where you run `profile login`, then
