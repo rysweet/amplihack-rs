@@ -221,7 +221,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         ..
     } = m;
     ctx.note_why(saw.why.as_ref()); // Issue #1906: for behaviour tests only.
-    let spent = &saw.extra.spent; // Issue #3717.
+    let (spent, kept_above) = (&saw.extra.spent, &saw.extra.kept_above[..]); // #3717, #3860.
     let probes = probed.as_ref();
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, &saw.extra, measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
@@ -386,7 +386,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     drop(lock);
     // Issue #1797: one usage-history line per measured cycle, after the lock.
     if let Some(p) = &probed {
-        history::record(ctx.store.root(), &mut out, &first, p, spent, measured_at);
+        let root = ctx.store.root();
+        history::record(root, &mut out, &first, p, spent, kept_above, measured_at);
     }
     for p in swapped.iter().flatten() {
         shared_dirs::ensure_for(&ctx.store, p);
