@@ -2,11 +2,9 @@
 //! (moved from `observe.rs` for the line budget). Issue #2910: decided with
 //! the cycle's [`Extra`] (probe labels and last good readings), on the one
 //! target rule, and with what the cycle saw of each login kept in
-//! [`Measurement::seen`] for its lines. Each pass loads the rotate ledger.
-//! The cycle shares one snapshot of persisted model usage across passes.
-//! History is read once a cycle at the edge (`Extra::for_cycle`). The
-//! entry point for tests, `decide_measured`, is in `observe.rs` (issue #3867,
-//! for the line budget).
+//! [`Measurement::seen`] for its lines. Each pass loads the rotate ledger;
+//! passes share one snapshot of model usage, history is read at the edge
+//! (`Extra::for_cycle`), and `decide_measured` is in `observe.rs` (#3867).
 
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
@@ -135,8 +133,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         decided.reading
     };
     let room = target::live_room(&decided.reading, live_blocked);
-    // Issue #3885: the fallback and #3860 report judge it uncounted.
-    let uncounted_room = target::live_room(&j.uncounted, live_blocked);
+    let uncounted_room = target::live_room(&j.uncounted, live_blocked); // #3885: fallback, #3860.
     // Relief crosses only with no room, week use at --week-at (#3368),
     // or a failed probe after damping. Session pressure alone and upgrades
     // never cross. The outlook cannot hasten a failed-probe crossing.
@@ -153,8 +150,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         }
     };
     let may_cross = crosses(&live_reading, room);
-    // Issue #3885: per-token logins and the #3862 pointer cross only where
-    // the reading with no named week counted may.
+    // Issue #3885: per-token logins and the #3862 pointer cross as the uncounted reading may.
     let uncounted = if live_blocked { NO_ROOM } else { j.uncounted };
     let paid_cross = may_cross && crosses(&uncounted, uncounted_room);
     // Issue #3627: a spend-limit reading leaves out a plan login or the API
@@ -166,11 +162,14 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let source = snap.source_org(); // #3867, #3885: the logins a move crosses to.
     let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
-    // Issue #3885: no way back, while the live plan login is itself room, onto
-    // a login it would leave again; a per-token login crosses by `paid_cross`.
+    // Issue #3885: no way back onto a login it would leave again while the live
+    // login is room or a login above the ceiling holds the per-token tiers.
     let live_m = live_name.map(|n| Measured::new(n.clone(), &decided));
     let own = live_m.is_some_and(|m| near::live_is_room(s, &near::named_apart(s, &m)));
-    let counts = |c: &Measured| plan_live && own && week::counts_on(s, c, limits, t);
+    let tiers = overflow.iter().any(|e| !blocked(&e.name)); // Off a live plan login.
+    let plan = |c: &Measured| plan_live && !is_overflow(&c.name) && !blocked(&c.name);
+    let back = week::way_back(s, &measured, (own, tiers), plan, (limits, t));
+    let counts = |c: &Measured| back.contains(&c.name);
     let paid_far = |c: &Measured| is_overflow(&c.name) && !paid_cross && far(c);
     let eligible = |due: &[String]| -> Vec<bool> {
         let spent = |c: &Measured| (c.spend_limit && !credit(&c.name)) || week::sideways(s, due, c);
@@ -180,7 +179,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             .map(|c| !out(c) && !extra.keeps_out(&c.name))
             .collect()
     };
-    // An unreadable ledger already failed closed; only a missing ledger has no blocks.
     let swapped_at = ledger.as_ref().and_then(|l| l.swapped_at);
     let platform_block = ledger.as_ref().and_then(|l| l.platform_block.clone());
     let mut blocks = ledger
@@ -188,15 +186,17 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .map(|l| l.overflow_blocked.clone())
         .unwrap_or_default();
     // Issues #3627, #3768: a credit login kept out this cycle (`Extra::kept_out`)
-    // has no room for the rest of the cycle. In memory only: the ledger is
-    // not changed.
+    // has no room for the rest of the cycle, in memory only.
+    let none = || OverflowBlock::spend_limit_until(t, t.saturating_add(1));
     for n in extra.kept_out() {
-        let none = OverflowBlock::spend_limit_until(t, t.saturating_add(1));
-        blocks.entry(n.to_string()).or_insert(none);
+        blocks.entry(n.to_string()).or_insert_with(none);
     }
+    // Issue #3885: for the overflow rule, a login with no way back has no room.
+    let mut rule_blocks = blocks.clone();
+    back.iter()
+        .for_each(|n| _ = rule_blocks.entry(n.to_string()).or_insert_with(none));
     let (unmeasured_plan, refused) = (snap.unmeasured_plan(), snap.refused_plan());
-    // Every rule runs on the live reading as measured, at no less than its
-    // highest figure in the window (#3181).
+    // Every rule runs on the live reading at no less than its window high (#3181).
     let regains_first = extra.regains_first.clone(); // #3860: `fresh_regain::kept`.
     let input = OverflowInput {
         settings: s,
@@ -206,7 +206,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         unmeasured_plan: &unmeasured_plan,
         refused: &refused,
         overflow: &overflow,
-        blocks: &blocks,
+        blocks: &rule_blocks,
         platform_block: platform_block.as_ref(),
         live_projected: ctx.live_outlook.as_ref().and_then(|o| {
             let mine = live_over && live_name == Some(&o.name) && !snap.platform_live();
@@ -334,7 +334,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .and_then(active_block);
     (seen.may_cross, seen.credit_fallback) = (may_cross, fb); // Issue #3867.
     let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.
-    seen.credit_pointable = pointable(ctx, snap, facts, paid_cross, &decision)?; // #3885
+    let fresh = week::fresh_apart(&probe, &uncounted, snap.platform_live()); // #3885
+    seen.credit_pointable = pointable(ctx, snap, facts, paid_cross, &decision)?.filter(|_| !fresh);
     // Issues #3663, #3728: what ended the hold for a swap inside it.
     let facts = Facts {
         ledger: ledger.as_ref(),
@@ -379,7 +380,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         });
     }
     let others = probes.iter().map(|(n, p)| (n.clone(), p.reading)).collect();
-    // `probed` is always `Some` here: `Room::of` treats `None` (test stubs only) as clean.
     Ok(Measurement {
         live: probe.reading,
         others,

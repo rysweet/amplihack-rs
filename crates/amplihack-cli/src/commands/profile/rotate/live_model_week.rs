@@ -27,13 +27,17 @@
 //!   never moves the host onto the fallback where that reading has room.
 //!   Per-token logins and the #3862 pointer cross organisations only where
 //!   that reading may (`observe_decide`), and the `--overflow-wait` test
-//!   reads the live login's regain time on its session and all-models week
-//!   (`overflow_above::named_apart`).
-//! - While the live plan login is itself room for the overflow rule, a plan
-//!   login on which a named week would count once it is live ([`counts_on`])
-//!   is no target, so the rotator does not move back onto a login it would
-//!   leave again for the same model. A live login that is not room may still
-//!   take one ahead of overflow (#3706, #3714).
+//!   reads every plan login's regain time, the live one's included, on its
+//!   session and all-models week (`overflow_above::named_apart`).
+//!   The #3733 pointer's room test reads the same reading
+//!   ([`fresh_apart`]), so a named week alone writes no pointer.
+//! - While the live plan login is itself room for the overflow rule, or a
+//!   plan login above the ceiling holds the per-token tiers
+//!   (`Rooms::above`), a plan login on which a named week would count once
+//!   it is live ([`counts_on`]) is no target, so the rotator does not move
+//!   onto a login it would leave again for the same model, and goes to the
+//!   login above the ceiling directly. Otherwise a live login that is not
+//!   room may still take one ahead of overflow (#3706, #3714).
 //! - When the session or all-models week needs a swap on its own, the
 //!   counted model does not narrow the targets ([`sideways`] gets no
 //!   models). The live login is judged on its reading as measured, so it
@@ -62,9 +66,11 @@
 //! A live credit login, one with a standing block and a failed reading are
 //! left as they are. No clock and no I/O.
 
+use super::super::capacity::Room;
 use super::super::decide::{Decision, Measured, Probed, Reading, needs_swap};
 use super::super::ledger::model_limit::{self, ModelLimits};
 use super::super::log::msg;
+use super::super::overflow::near::above_room;
 use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
@@ -213,6 +219,45 @@ fn counted(
     }
     out.into_iter()
         .map(|(_, label, recorded)| (label, recorded))
+        .collect()
+}
+
+/// Issue #3885: whether the live login `probe`, read as `uncounted` (no
+/// named model week counted, `Judged::uncounted`), has the room a fresh
+/// reading below 100% shows (`Room::Fresh`). The #3733 pointer is written
+/// only where it has not, so a named week alone writes no pointer.
+pub(super) fn fresh_apart(probe: &Probed, uncounted: &Reading, platform: bool) -> bool {
+    let apart = Probed {
+        reading: *uncounted,
+        ..probe.clone()
+    };
+    Room::of(Some(&apart), uncounted, platform) == Room::Fresh
+}
+
+/// Issue #3885: the plan logins of `measured` (those `plan` accepts) on
+/// which a named week would count once live ([`counts_on`]), with no way
+/// back while the live plan login is itself room (`own`), or while a plan
+/// login above the ceiling (`overflow_near::above_room`) with no such week
+/// holds the per-token tiers (`tiers`: a credit login or the API key is
+/// there to hold). They are no target, and the overflow rule reads them as
+/// having no room, so `model_way` does not take them and the host goes to
+/// the login above the ceiling directly. Empty otherwise.
+pub(super) fn way_back(
+    s: &Settings,
+    measured: &[Measured],
+    (own, tiers): (bool, bool),
+    plan: impl Fn(&Measured) -> bool,
+    (limits, t): (Option<&ModelLimits>, i64),
+) -> Vec<ProfileName> {
+    let on = |c: &Measured| plan(c) && counts_on(s, c, limits, t);
+    let above = |c: &Measured| plan(c) && !on(c) && above_room(s, c);
+    if !own && !(tiers && measured.iter().any(above)) {
+        return Vec::new();
+    }
+    measured
+        .iter()
+        .filter(|c| on(c))
+        .map(|c| c.name.clone())
         .collect()
 }
 

@@ -7603,7 +7603,7 @@ hold:
 - every other pass ended in the ALERT: none made a move, onto a credit
   login or the API key included. Off a live plan login on which a named
   model's week counts (issue #3885), a stay that the #3689 rule made in
-  place of a move counts as that ALERT. A plan login at or below the ceiling
+  place of a move or of the ALERT counts as that ALERT. A plan login at or below the ceiling
   that is room for the overflow decision still keeps that stay in place, even
   one the #3689 rule does not take because its all-models week is at or
   above `--week-at`.
@@ -10068,10 +10068,10 @@ session and all-models week alone:
   test of whether the live login is eligible: at or above `--session-at`
   with an eligible all-models week, it keeps the API key, and a credit login
   whose session is at or above `--session-at`, unused as it would with no
-  model week spent. The time at which the live login regains room, which the
-  `--overflow-wait` test reads, is taken from its session and all-models
-  week alone as well, so a named model's reset neither starts nor ends that
-  wait (issue #3885). It may move to a plan login whose session and all-models
+  model week spent. The time at which each plan login, the live one
+  included, regains room, which the `--overflow-wait` test reads, is taken
+  from its session and all-models week alone as well, so a named model's
+  reset neither starts nor ends that wait (issue #3885). It may move to a plan login whose session and all-models
   week are below `--session-at` and `--week-at` and which has no per-model
   week at or above `--week-at`. When the model week alone would have moved it
   onto overflow, the rotate log has one line, `overflow: not entered for
@@ -10106,14 +10106,17 @@ judged as follows:
   decision (issue #3860). A plan login whose all-models week is at or above
   `--week-at` and at or below `--target-week-max` is not taken for the move,
   as before this change; while one is room for the overflow decision, the
-  watch stays and no login above the ceiling is taken either. While the live
-  plan login is itself room for the overflow decision, judged on its session
-  and all-models week, a plan login on which a named model's week would
-  count once it is live, by the same two cases, is no target: the rotator
-  does not move back onto a login it would leave again for the same model.
-  After a move onto a login above the ceiling, that login keeps its own room
-  and the next cycle stays. A live login that is not itself room may still
-  move onto such a login ahead of overflow, as before (issues #3706, #3714). The live login has no room for
+  watch stays and no login above the ceiling is taken either. A plan login
+  on which a named model's week would count once it is live, by the same two
+  cases, is no target while the live plan login is itself room for the
+  overflow decision, judged on its session and all-models week, or while a
+  plan login above the ceiling that is weekly room holds the credit logins
+  and the API key off. The rotator then does not move onto a login it would
+  leave again for the same model: off a live login past `--session-at` it
+  goes to the login above the ceiling directly, and after a move onto a
+  login above the ceiling, that login keeps its own room and the next cycle
+  stays. Otherwise a live login that is not itself room may still move onto
+  such a login ahead of overflow, as before (issues #3706, #3714). The live login has no room for
   that model: it is judged on its reading as measured, whose week is at or
   above `--week-at`, so the move may cross organisations as off any live
   login spent on its week (issue #3368). A record that does not
@@ -10137,9 +10140,11 @@ judged as follows:
   login has no room on its session and all-models week alone, so a counted
   week never moves the host onto it unless it would be taken with no record
   and no `--models`: a session at or above `--session-at` and below 100%,
-  with an all-models week below 100%, takes no fallback. The API key, a
-  credit login and the fallback are entered only where the session and
-  all-models week alone would enter them, as with no model week spent.
+  with an all-models week below 100%, takes no fallback. The default pointer
+  of issue #3733 reads the live login's room the same way, so a named week
+  alone writes no pointer. The API key, a credit login and the fallback are
+  entered only where the session and all-models week alone would enter
+  them, as with no model week spent.
 - When a week of a model the flag does not name makes the move due on its
   own, the counted model ranks plan logins with room for it first. It
   removes no login from the pool: a plan login with room only for the
