@@ -5,10 +5,12 @@
 //! with `not-interactive`, with nothing armed, waited on or recorded. A
 //! stop on an outgoing login, a session not on `~/.claude`, a stop with no
 //! stop time, a stop that is not a limit and `stop_hook_active` hand
-//! nothing on in either case. A print-mode session that runs as a step
-//! under amplihack's supervisor hands nothing on either: its launcher
-//! records the limit by the step's own rules (#3702, #3817). Uses the
-//! event-scripted fake.
+//! nothing on in either case. A stop on an outgoing login hands nothing on
+//! in print mode when the guard cannot read the session's last resume
+//! either: the print-mode hand-off runs before that failure is acted on. A
+//! print-mode session that runs as a step under amplihack's supervisor
+//! hands nothing on either: its launcher records the limit by the step's
+//! own rules (#3702, #3817). Uses the event-scripted fake.
 use super::*;
 use amplihack_hooks::limit_resume::NOTE_NOT_STARTED;
 use amplihack_hooks::limit_resume::decide::stop_text;
@@ -265,4 +267,70 @@ fn a_run_that_waits_and_then_meets_a_duplicate_hands_on_once() {
     assert_eq!(d.notes.len(), 1, "notes: {:?}", d.notes);
     assert_eq!(d.arms, 1);
     assert_eq!(d.key_attempts, 0);
+}
+
+/// A print-mode session that stopped on `work`, after which a swap to
+/// `spare`, noted before the hook started, made `spare` live. The guard
+/// cannot read the session's last resume.
+fn print_mode_on_outgoing_with_guard_fault() -> Fake {
+    let mut d = Fake {
+        cycle: Some(ledger("spare")),
+        stop: Some(START - 300),
+        swap: Some(record_at(1, -60, 12, 40)),
+        ..print_mode()
+    };
+    d.guard.fail_resumes = true;
+    d
+}
+
+#[test]
+fn a_guard_fault_does_not_hide_a_print_mode_stop_on_the_outgoing_login() {
+    // The print-mode hand-off runs before a failed guard read is acted on.
+    // With a stop time the outgoing-login rule needs no past resume, so
+    // the stop is still keyed on `work` and nothing is written against
+    // `spare`, the login the rotator moved to. A hand-off that would fail
+    // shows that none is even tried.
+    let mut d = Fake {
+        note_fails: Some(NOTE_NOT_STARTED),
+        ..print_mode_on_outgoing_with_guard_fault()
+    };
+    let out = run_with(&limit_input("s", STOP), &mut d);
+    assert_limit_ended_at_once(out, &d);
+    assert!(d.notes.is_empty(), "notes: {:?}", d.notes);
+    assert!(
+        !d.guard.order.iter().any(|o| o == "note"),
+        "no hand-off tried"
+    );
+    let outgoing = event_key("s", Some("rate_limit"), None, Some(STOP), Some("work"));
+    assert!(
+        outgoing.starts_with(&d.last_log().event),
+        "the event is keyed on the outgoing login"
+    );
+}
+
+#[test]
+fn a_guard_fault_keeps_the_outgoing_key_when_the_session_waits() {
+    // The same stop in a session that waits ends as `guard-failed`, as
+    // before, and its line names the event by the outgoing login too.
+    let mut d = Fake {
+        interactive: true,
+        ..print_mode_on_outgoing_with_guard_fault()
+    };
+    let out = run_with(&limit_input("s", STOP), &mut d);
+    assert_eq!(out, Outcome::GuardFailed);
+    assert!(d.notes.is_empty(), "notes: {:?}", d.notes);
+    assert_ended_without_waiting(&d);
+    let outgoing = event_key("s", Some("rate_limit"), None, Some(STOP), Some("work"));
+    assert!(outgoing.starts_with(&d.last_log().event));
+}
+
+#[test]
+fn a_guard_fault_still_hands_on_a_print_mode_stop_on_the_live_login() {
+    // No swap after the stop: the session stopped on the live login, and
+    // the rule needs nothing the failed read would have given.
+    let mut d = print_mode();
+    d.guard.fail_resumes = true;
+    let out = run_with(&limit_input("s", STOP), &mut d);
+    assert_limit_ended_at_once(out, &d);
+    assert_eq!(d.notes, [("work".to_string(), stop_text(Some(STOP), None))]);
 }

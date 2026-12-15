@@ -16,7 +16,10 @@
   model, `note-limit` logs one rotate-log line saying the block stands, as
   it does for any stop handed on while one stands. A hand-off that cannot
   be started is logged as `limit-note-failed` before the run's own line.
-  The resume decisions are unchanged.
+  A print-mode stop on a login a swap had already left is not handed on
+  even when the guard cannot read the session's last resume: with the
+  stop time known, that rule does not need it. The resume decisions are
+  unchanged.
 - A print-mode session that runs as an attempt of a supervised recipe step
   hands nothing on. The supervisor records that step's limit itself, by
   the step's own model: a spend limit naming no model, met on a plan login
@@ -24,8 +27,12 @@
   (#3817), and a spend limit stating a window gets a block of that window's
   kind (#3702). `note-limit` cannot read the step's model and would have
   written a spend block on the whole login. The launcher starts each
-  supervised attempt's Claude with `AMPLIHACK_STEP_SUPERVISED=1`, and the
-  hook reads it; every other `amplihack` launch removes it, so a launch
-  nested inside a supervised step does not inherit it.
+  supervised attempt's Claude with `AMPLIHACK_STEP_SUPERVISED` set to its
+  own process id, and the hook counts the session as supervised only when
+  its Claude process is a child of that launch. A `claude` started from
+  inside the step inherits the variable but has another parent, so its
+  print-mode stop, which the supervisor never sees, is still handed on.
+  Every other `amplihack` launch removes the variable, so a launch nested
+  inside a supervised step does not inherit it.
 
 Fixes [#3896](https://github.com/rysweet/amplihack-rs/issues/3896).

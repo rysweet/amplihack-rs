@@ -428,12 +428,25 @@ fn a_launch_that_is_already_supervised_never_waits() {
     );
     assert!(wait_lines(&out).is_empty(), "{:?}", wait_lines(&out));
     // Issue #3896: the attempt tells its Claude session that it is
-    // supervised.
-    assert_eq!(f.call("0", 1)["STEP_SUPERVISED"], "1");
+    // supervised, by naming itself, the session's parent.
+    assert_names_its_launcher(&f.call("0", 1), "call 1");
+}
+
+/// Issue #3896: the call's `AMPLIHACK_STEP_SUPERVISED` names the launch
+/// that started it (its parent), so a `claude` started from inside the
+/// step, which inherits the variable, is not taken for the attempt.
+fn assert_names_its_launcher(call: &std::collections::BTreeMap<String, String>, what: &str) {
+    let launcher = &call["LAUNCHER"];
+    assert!(
+        launcher.parse::<u32>().is_ok_and(|pid| pid > 1),
+        "{what}: {call:?}"
+    );
+    assert_eq!(&call["STEP_SUPERVISED"], launcher, "{what}: {call:?}");
 }
 
 /// Issue #3896: each attempt of a `$HOME/.claude` step that the wait
-/// supervises tells its Claude session so, by `AMPLIHACK_STEP_SUPERVISED`.
+/// supervises tells its Claude session so, by `AMPLIHACK_STEP_SUPERVISED`
+/// set to the attempt launch's own pid.
 /// The `limit-resume` hook then hands no print-mode limit stop on for it:
 /// the supervisor records the step's limit by the step's own rules (#3702,
 /// #3817), and a second writer without them would block the whole login.
@@ -448,7 +461,7 @@ fn issue_3896_every_attempt_of_a_supervised_home_step_is_marked() {
     for n in [1, 2] {
         let call = f.call("0", n);
         assert_eq!(call["CLAUDE_CONFIG_DIR"], "<unset>", "call {n}");
-        assert_eq!(call["STEP_SUPERVISED"], "1", "call {n}");
+        assert_names_its_launcher(&call, &format!("call {n}"));
     }
 }
 

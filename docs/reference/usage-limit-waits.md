@@ -195,8 +195,9 @@ seen and for a print-mode session too, which it then leaves without a wait
 [Resume decision](./profile-command.md#resume-decision).
 
 A supervised step is left to the supervisor alone. Each supervised attempt
-starts Claude with `AMPLIHACK_STEP_SUPERVISED=1`, and the hook hands no
-print-mode stop on from a session that carries it. The supervisor knows
+starts Claude with `AMPLIHACK_STEP_SUPERVISED` set to the attempt launch's
+own process id, and the hook hands no print-mode stop on from a session
+whose Claude process is a child of that launch. The supervisor knows
 the step's `--model` and the hook does not, so only the supervisor can
 apply the step's own rules: a spend limit that names no model, met on a
 plan login by a step on one model, is recorded as a limit on that model
@@ -206,8 +207,16 @@ spend block for either, and the rotator would move off a login that still
 serves every other model. An `amplihack` launch that is not itself a
 supervised attempt removes the variable, so a step nested inside a
 supervised one does not inherit it. A `claude` started directly from inside
-a supervised step does inherit it, and the hook hands nothing on for its
-print-mode stop.
+a supervised step (by a tool call, or by a program that runs `claude`
+itself) does inherit it, but its parent is a shell, Claude Code or that
+program, not the launch the variable names. The supervisor never sees that
+session's output, so the hook is its one witness and hands its print-mode
+stop on.
+
+A launch whose `claude` is a wrapper that starts Claude Code as a child,
+rather than replacing itself with it, puts the wrapper between the launch
+and Claude Code. The hook then does not count the session as the attempt,
+and hands its print-mode stop on as well as the supervisor recording it.
 
 ```json
 "overflow_blocked": {

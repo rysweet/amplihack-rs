@@ -34,7 +34,8 @@ pub const WEEKLY_TEXT: &str =
 /// - counts its calls per `$STEP` in `$RECORD_DIR/count.<step>`;
 /// - records argv, `pwd -P`, `HOME`, `CLAUDE_CONFIG_DIR`, the inherited
 ///   profile, `AMPLIHACK_STEP_SUPERVISED` (as `STEP_SUPERVISED`, issue
-///   #3896) and whether it read stdin in `call.<step>.<n>`, and copies all
+///   #3896), its parent's pid (as `LAUNCHER`) and whether it read stdin in
+///   `call.<step>.<n>`, and copies all
 ///   of stdin to `stdin.<step>.<n>` (not read with `$SKIP_STDIN`, nor on its
 ///   first `$SKIP_STDIN_CALLS` calls in a step). The stub
 ///   calls no digest tool: `sha256sum` is not on this `PATH` on every host,
@@ -65,6 +66,7 @@ if [ -n "$SKIP_STDIN" ] || [ "$n" -le "${SKIP_STDIN_CALLS:-0}" ]; then sum=skipp
   printf 'CLAUDE_CONFIG_DIR=%s\n' "${CLAUDE_CONFIG_DIR-<unset>}"
   printf 'PROFILE=%s\n' "${AMPLIHACK_CLAUDE_PROFILE-<unset>}"
   printf 'STEP_SUPERVISED=%s\n' "${AMPLIHACK_STEP_SUPERVISED-<unset>}"
+  printf 'LAUNCHER=%s\n' "$PPID"
   printf 'STDIN=%s\n' "$sum"
 } > "$RECORD_DIR/call.$step.$n"
 limit="${LIMIT_CALLS:-0}"

@@ -29,11 +29,16 @@
 //! named live at the start and not on one a swap had already left, in a
 //! session on `~/.claude`. A session that waits hands the stop on after its
 //! watches are armed and before the first read. Issue #3896: a print-mode
-//! session hands it on before it ends with `not-interactive`, unless it is
-//! a step under amplihack's supervisor ([`Deps::session_supervised`]), and
-//! a delivery the guard reads as a duplicate hands it on before it ends as
-//! `duplicate`, since the first delivery may have been handled by a release
-//! that handed nothing on. A supervised step's launcher records the step's
+//! session hands it on before it ends with `not-interactive`, unless its
+//! Claude process is the one a step supervisor's attempt started
+//! ([`Deps::session_supervised`]; a `claude` started from inside that step
+//! is not), and a delivery the guard reads as a duplicate hands it on
+//! before it ends as `duplicate`, since the first delivery may have been
+//! handled by a release that handed nothing on. The outgoing-login part of
+//! the rule reads no
+//! guard state when the stop time is known, so the print-mode hand-off,
+//! which runs before any guard failure is acted on, applies it in full. A
+//! supervised step's launcher records the step's
 //! limit itself, by rules the hook cannot apply because it does not know
 //! the step's model: a spend limit that names no model, met by a step on
 //! one model on a plan login, is recorded as a limit on that model with no
@@ -102,7 +107,7 @@ use amplihack_utils::organisation_affinity::Affinity;
 use amplihack_utils::rotator_status::swap_record::{
     self, Judgement, SWAP_FILE, SwapRecord, judge_model_at, rotate_dir, stopped_on_outgoing,
 };
-use amplihack_utils::rotator_status::{self, CycleStatus, MAX_WAIT};
+use amplihack_utils::rotator_status::{self, CycleStatus, MAX_WAIT, note_limit};
 use amplihack_utils::secure_files::{euid, read_bounded};
 use decide::{Facts, Gate, event_key, gate, is_limit, session_id_ok, session_key};
 use guard::{CommitError, FsGuard, GuardStore};
@@ -382,12 +387,16 @@ pub trait Deps {
         true
     }
     /// Issue #3896: whether the session runs as an attempt under amplihack's
-    /// step supervisor, which marks it with
+    /// step supervisor. The attempt's launch sets
     /// [`STEP_SUPERVISED_ENV`](amplihack_utils::rotator_status::note_limit::STEP_SUPERVISED_ENV)
-    /// set and not empty. The supervisor records that step's limit stops by
-    /// the step's own rules (#3702, #3817), so a print-mode stop in such a
-    /// session is not handed on as well. Read only for a session that is
-    /// not interactive. The default, for stand-ins, is no.
+    /// to its own process id, and the session is supervised only when its
+    /// Claude process is that launch's child
+    /// ([`print_mode::session_launched_by`]): a `claude` started from inside
+    /// the step inherits the variable but is not the attempt, and the
+    /// supervisor never sees its stop. The supervisor records its attempt's
+    /// limit stops by the step's own rules (#3702, #3817), so a print-mode
+    /// stop in that session is not handed on as well. Read only for a
+    /// session that is not interactive. The default, for stand-ins, is no.
     fn session_supervised(&mut self) -> bool {
         false
     }
@@ -739,11 +748,23 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // stop time the bound is `stop - 1`, which depends on neither this
     // hook's start nor past resumes, so every delivery of the same stop gets
     // the same key and a repeat is a duplicate (see `stopped_on_outgoing`).
-    let key_login = match (&snapshot, &resumed) {
-        (Some(r), Ok(resumed_at)) if stopped_on_outgoing(r, start, stop, *resumed_at) => {
-            Some(r.from_login.as_str())
-        }
-        _ => live_at_start,
+    //
+    // Issue #3896: with a stop time that rule reads no past resume, so a
+    // failed read of the last resume leaves the login as it is. The
+    // print-mode hand-off runs before that failure ends the run as
+    // `guard-failed`, and must still see a stop on the outgoing login as
+    // one. Without a stop time the rule needs the last resume; a failed
+    // read keys on the live login, and no stop without a stop time is
+    // handed on.
+    let outgoing = snapshot.as_ref().is_some_and(|r| match (stop, &resumed) {
+        (Some(_), _) => stopped_on_outgoing(r, start, stop, None),
+        (None, Ok(resumed_at)) => stopped_on_outgoing(r, start, None, *resumed_at),
+        (None, Err(_)) => false,
+    });
+    let key_login = if outgoing {
+        snapshot.as_ref().map(|r| r.from_login.as_str())
+    } else {
+        live_at_start
     };
     let event = event_key(session_id, error, details, message, key_login);
     // Evidence for every line logged after the session record is read
@@ -1253,9 +1274,10 @@ struct SystemDeps {
     /// in the hook's environment but not in the Claude process's
     /// `/proc/<pid>/environ`.
     entrypoint: Option<std::ffi::OsString>,
-    /// Issue #3896: the hook's own `$AMPLIHACK_STEP_SUPERVISED` was set and
-    /// not empty when it started ([`Deps::session_supervised`]).
-    supervised: bool,
+    /// Issue #3896: the launch named by the hook's own
+    /// `$AMPLIHACK_STEP_SUPERVISED` when it started, if it names one
+    /// ([`Deps::session_supervised`]).
+    supervisor: Option<u32>,
 }
 
 impl Deps for SystemDeps {
@@ -1322,7 +1344,14 @@ impl Deps for SystemDeps {
     }
 
     fn session_supervised(&mut self) -> bool {
-        self.supervised
+        self.supervisor.is_some_and(|launcher| {
+            print_mode::session_launched_by(
+                &keys::ProcFs,
+                self.parent,
+                amplihack_utils::secure_files::euid(),
+                launcher,
+            )
+        })
     }
 
     fn session_on_home(&mut self) -> bool {
@@ -1465,9 +1494,8 @@ fn system_deps(name: &str) -> Option<SystemDeps> {
             std::env::var_os("HOME").as_deref().map(Path::new),
         ),
         entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
-        supervised: std::env::var_os(
-            amplihack_utils::rotator_status::note_limit::STEP_SUPERVISED_ENV,
-        )
-        .is_some_and(|v| !v.is_empty()),
+        supervisor: std::env::var_os(note_limit::STEP_SUPERVISED_ENV)
+            .as_deref()
+            .and_then(note_limit::step_supervisor),
     })
 }
