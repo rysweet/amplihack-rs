@@ -189,3 +189,11 @@ pub fn confirmation_spent(_f: &Facts) -> Step {
 #[cfg(test)]
 #[path = "tests_issue_2910_unknown.rs"]
 mod tests_issue_2910_unknown;
+
+impl super::target_seen::Extra {
+    /// Issue #3734: a usage read of the cycle was refused ([`refused_read`]);
+    /// none follows but the live step's stale re-read (`live_fresh`). In memory only.
+    pub fn refused(&self) -> bool {
+        self.live_label.is_some_and(refused_read) || self.labels.values().any(|l| refused_read(*l))
+    }
+}

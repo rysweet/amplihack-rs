@@ -55,6 +55,21 @@ mod lifetime;
 /// Issue #3799: a per-model week on the live login and the walk.
 #[path = "tests_issue_3799_cycle.rs"]
 mod model_week;
+/// Issue #3885: a step limit record or a listed model on the live login.
+#[path = "tests_issue_3885_cycle.rs"]
+mod model_week_counted;
+/// Issue #3885, review round 5: no double move, and the overflow wait.
+#[path = "tests_issue_3885_round5.rs"]
+mod model_week_round5;
+/// Issue #3885, review round 6: the way back, and passed and named resets.
+#[path = "tests_issue_3885_round6.rs"]
+mod model_week_round6;
+/// Issue #3885, review rounds 3 and 4: credits, the API key, the fallback.
+#[path = "tests_issue_3885_rounds.rs"]
+mod model_week_rounds;
+/// Issue #3885, review round 1: thresholds, ranking and the record cases.
+#[path = "tests_issue_3885_rulings.rs"]
+mod model_week_rulings;
 /// Issue #3695: the shared exclude file in the cycle and in the walk.
 #[path = "tests_issue_3695_cycle.rs"]
 mod shared_exclude;

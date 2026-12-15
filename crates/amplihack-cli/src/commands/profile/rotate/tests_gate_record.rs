@@ -415,6 +415,7 @@ fn rotator_spends(s: &Settings, live: f64, spare: f64, resets_in: i64) -> bool {
         unmeasured_plan: &[],
         live_projected: None,
         regains_first: None,
+        live_counted: false,
         swapped_at: None,
         now: NOW,
     });
@@ -530,6 +531,7 @@ fn rotator_returns(s: &Settings, session: f64, week: f64) -> bool {
         unmeasured_plan: &[],
         live_projected: None,
         regains_first: None,
+        live_counted: false,
         swapped_at: None,
         now: NOW,
     });
