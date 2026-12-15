@@ -13,8 +13,11 @@
   `not signed in (no oauth token)`. Only a login file with a `claudeAiOauth`
   object, read from the file with no Keychain lookup, gives a listed login a
   sign-in state: a listed API-key profile (`{}`) and a listed login with no
-  credentials file stay `excluded`. The `not_refreshed` key is
-  unchanged, and the row is still never recorded, counted or raised to a
+  credentials file stay `excluded`. Such a row now reads
+  `excluded (not probed)` and has no `not_refreshed` key, where it read
+  `excluded (<cause>; not refreshed)` with that key before. The
+  `not_refreshed` key stays on a listed login with a `claudeAiOauth`
+  object, and the row is still never recorded, counted or raised to a
   floor, and still sorts last.
 - A login that is not listed, whose row has source `direct` because its
   direct read stopped at an expired token that amplihack may not refresh in
