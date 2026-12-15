@@ -253,6 +253,68 @@ fn a_credit_fallback_naming_no_profile_starts_no_rotator() {
     assert!(f.rotate_err().contains("AMPLIHACK_ROTATE_CREDIT_FALLBACK"));
 }
 
+/// Issue #3884: the argv the stand-in spawner's rotator would run with,
+/// from an autostart whose launch environment holds `env`.
+pub(super) fn autostarted_argv(env: Vec<(&'static str, &'static str)>) -> Vec<String> {
+    let f = fx();
+    let (o, _) = f.run_with(Opts {
+        env,
+        ..Opts::default()
+    });
+    assert_eq!(o, Outcome::Started(FAKE_PID));
+    let (s, _) = f.seen.lock().unwrap()[0].clone();
+    super::daemon::spawned_args(&s)
+}
+
+/// The settings the background `watch` started with `args` resolves: its
+/// flags alone, since `daemon::spawn` gives it no `AMPLIHACK_ROTATE*`
+/// variable.
+pub(super) fn spawned_settings(args: &[String]) -> Settings {
+    let argv = std::iter::once("amplihack".to_string()).chain(args.iter().cloned());
+    let cli = crate::Cli::try_parse_from(argv)
+        .unwrap_or_else(|e| panic!("spawned argv {args:?} does not parse: {e}"));
+    let crate::Commands::Profile(crate::commands::profile::ProfileCommands::Rotate(r)) =
+        cli.command
+    else {
+        panic!("spawned argv {args:?} is not `profile rotate`");
+    };
+    let Some(super::RotateAction::Watch(w)) = r.action else {
+        panic!("spawned argv {args:?} is not `watch`");
+    };
+    super::settings::resolve(&w.tune, w.interval.as_deref(), &|_| None).unwrap()
+}
+
+/// Issue #3884, ruling 1 on review round 1 of #3891: a rotator autostart
+/// starts takes the account-move approval setting from the launch's
+/// environment, and its background `watch` gets it as the flag, so the
+/// process that performs the swap reads it with no variable of its own.
+#[test]
+fn an_autostarted_rotator_gets_the_account_move_setting_as_a_flag() {
+    let (flag, var) = super::settings::approve_moves::FLAG;
+    for (value, on) in [
+        ("0", false),
+        ("off", false),
+        ("no", false),
+        ("1", true),
+        ("on", true),
+        ("", true),
+    ] {
+        let args = autostarted_argv(vec![(var, value)]);
+        let i = args.iter().position(|a| a == flag);
+        let want = if on { "1" } else { "0" };
+        assert_eq!(
+            i.map(|i| args[i + 1].as_str()),
+            Some(want),
+            "{value:?}: {args:?}"
+        );
+        assert_eq!(
+            spawned_settings(&args).approve_account_moves,
+            on,
+            "{value:?}: {args:?}"
+        );
+    }
+}
+
 #[test]
 fn nothing_running_starts_one_rotator_and_prints_one_line() {
     let f = fx();

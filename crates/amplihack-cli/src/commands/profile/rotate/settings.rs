@@ -17,6 +17,8 @@ pub(super) mod credit_fallback;
 #[path = "credit_fallback_hook.rs"]
 pub(super) mod credit_fallback_hook;
 pub use credit_fallback::CreditFallback;
+#[path = "approve_moves.rs"]
+pub(super) mod approve_moves;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -57,6 +59,8 @@ pub struct Settings {
     /// Issue #3867: the profile the host takes, even with its reading full,
     /// when no plan login has room (`--credit-fallback`). None by default.
     pub credit_fallback: CreditFallback,
+    /// Issue #3884: whether a rotator move adds Claude Code's account-move approvals (on by default).
+    pub approve_account_moves: bool,
 }
 
 /// One setting: its flag, its variable, its default and its range.
@@ -230,6 +234,7 @@ pub fn resolve(
             .resolve(tune.sign_in_end_alert_days.as_deref(), env)?,
         models: HostModels::resolve(tune.models.as_deref(), env)?,
         credit_fallback: CreditFallback::resolve(tune.credit_fallback.as_deref(), env)?,
+        approve_account_moves: approve_moves::resolve(tune.approve_account_moves.as_deref(), env),
     })
 }
 
@@ -295,6 +300,7 @@ impl Settings {
             (TARGET_WEEK_MAX.flag, u64::from(self.target_week_max)),
             (super::sign_in_end::MARGIN.0, self.sign_in_end_margin),
             (SIGN_IN_END_ALERT_DAYS.flag, self.sign_in_end_alert_days),
+            (approve_moves::FLAG.0, u64::from(self.approve_account_moves)),
         ] {
             args.push(flag.to_string());
             args.push(v.to_string());
