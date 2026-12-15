@@ -46,16 +46,18 @@ fn a_login_above_the_ceiling_is_taken_before_one_left_again_for_the_model() {
 }
 
 /// Round 5's ruling 2 with `--models fable` and no record: the live login at
-/// 8% and 23% with its listed Fable week at 99%, between `--week-at` and
-/// 100%, and `aspen` at an all-models week of 98% with room for Fable. The
-/// first cycle moves onto `aspen`. In the second, `aspen` is due on its own
-/// all-models week, and `work`, where the listed Fable week would count
-/// again, is no target for the ordinary target rule: the second cycle keeps
-/// `aspen`. With and without a credit login marked; no move onto `work` or
-/// the credit login and no test call.
+/// 8% and 23% with its listed Fable week between `--week-at` and 100%, and
+/// `aspen` at an all-models week of 98% with room for Fable. The first cycle
+/// moves onto `aspen`. In the second, `aspen` is due on its own all-models
+/// week, and `work`, where the listed Fable week would count again, is no
+/// target: the second cycle keeps `aspen`. With a credit login marked, at
+/// `--week-at 98` with the listed week at 99%, `model_way` would take
+/// `work`. With none, at `--week-at 90` with it at 92%, below
+/// `--target-week-max 95`, the ordinary target rule would (round 6). No move
+/// onto `work` or the credit login and no test call.
 #[test]
 fn a_listed_week_leaves_no_way_back_onto_the_login_it_left() {
-    for marked in [false, true] {
+    for (marked, week_at, listed) in [(false, 90, 92.0), (true, 98, 99.0)] {
         let names: &[&str] = if marked {
             &["aspen", "damson"]
         } else {
@@ -67,8 +69,9 @@ fn a_listed_week_leaves_no_way_back_onto_the_login_it_left() {
                 f.mark_overflow("damson");
             }
             let mut c = watch_3885(&f, true);
+            c.settings.week_at = week_at;
             c.settings.target_week_max = 95;
-            set("work", fable(t, 8.0, 23.0, Some(99.0)));
+            set("work", fable(t, 8.0, 23.0, Some(listed)));
             set("aspen", fable(t, 0.0, 98.0, Some(40.0)));
             set("spare", fable(t, 0.0, 100.0, Some(100.0)));
             set("damson", fable(t, 0.0, 10.0, None));
@@ -87,6 +90,14 @@ fn a_listed_week_leaves_no_way_back_onto_the_login_it_left() {
     }
 }
 
+/// `p` with its session window resetting at `at`.
+pub(super) fn session_reset(mut p: Probed, at: i64) -> Probed {
+    if let Some(w) = p.windows.session.as_mut() {
+        w.resets_at = Some(at);
+    }
+    p
+}
+
 /// Round 5's ruling 3: `--overflow-wait 1800`, a credit login marked. The
 /// live login is at 96% of its session, resetting in three hours. `aspen`
 /// is at 96% of its session, resetting in ten minutes, with all-models room
@@ -101,12 +112,6 @@ fn a_named_reset_on_another_plan_login_does_not_end_the_overflow_wait() {
         f.mark_overflow("damson");
         let mut c = watch_3885(&f, false);
         c.settings.overflow_wait = 1800;
-        let session_reset = |mut p: Probed, at: i64| {
-            if let Some(w) = p.windows.session.as_mut() {
-                w.resets_at = Some(at);
-            }
-            p
-        };
         set(
             "work",
             session_reset(fable(t, 96.0, 50.0, None), t + 3 * 3600),
@@ -120,6 +125,9 @@ fn a_named_reset_on_another_plan_login_does_not_end_the_overflow_wait() {
         cycle(&mut c, t, Mode::Watch);
         let log = f.log();
         assert!(f.live_is("work"), "{log}");
+        // Round 6: the ALERT names the login the cycle waits for.
+        let alert = log.lines().find(|l| l.contains("ALERT"));
+        assert!(alert.is_some_and(|l| l.contains("aspen")), "{log}");
         assert_eq!(swaps_to("damson"), 0, "{log}");
         assert!(calls().is_empty(), "{log}");
     });

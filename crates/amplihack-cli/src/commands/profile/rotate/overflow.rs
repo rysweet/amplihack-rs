@@ -136,6 +136,10 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             c
         })
         .collect();
+    // Issue #3885: when every spent model week of a plan login is named, it
+    // regains room on its session and all-models week, so a named model's
+    // reset neither starts nor ends a wait, and hides no passed reset.
+    let plan_apart: Vec<Measured> = plan.iter().map(|c| near::named_apart(s, c)).collect();
     // Issue #3736: the plan-room guard (`near::guard`), and what it held back.
     let not_run = live_over || i.live_name.is_some_and(|n| active(i.blocks, n, i.now));
     let (mut targets, mut session_line) = near::guard(s, i.live, not_run, &plan);
@@ -191,7 +195,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         .filter(|n| !is_overflow(n))
         .cloned()
         .collect();
-    let passed = capacity::passed(s, &plan, i.now);
+    let passed = capacity::passed(s, (&plan, &plan_apart), i.now);
     let unknown_plan: Vec<ProfileName> = unblocked(i.unmeasured_plan, i.blocks, i.now)
         .cloned()
         .chain(
@@ -206,7 +210,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let overflow_held = if live_over || next_in(false).is_none() {
         Vec::new()
     } else {
-        capacity::holders(s, &plan, &unknown_plan, i.now, next_in(true).is_none())
+        let read = (&plan[..], &plan_apart[..]);
+        capacity::holders(s, read, &unknown_plan, i.now, next_in(true).is_none())
     };
     let verdict = |decision, tag, next_plan_reset| Verdict {
         decision,
@@ -305,15 +310,12 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // `not_logged_in`, `unparsed`, `spend_limit`, or `ok` with no week
         // figure does not. Issue #3558: nor is a login whose stored reset has
         // passed known, the live one included; the cycle reads the others again.
-        // Issue #3885: every plan login, the live one included, regains room
-        // on its session and all-models week when every spent model week is
-        // named, so a named model's reset neither starts nor ends the wait.
+        // Issue #3885: the live login regains room as `plan_apart` does.
         let apart = near::named_apart(s, &live_m);
         let unknown = plan.iter().any(|c| c.unknown)
             || !declined.is_empty()
             || !passed.is_empty()
             || capacity::reset_passed(s, &apart.reading, &apart.windows, i.now);
-        let plan_apart: Vec<Measured> = plan.iter().map(|c| near::named_apart(s, c)).collect();
         let pool = std::iter::once(&apart)
             .chain(&plan_apart)
             .map(|c| (&c.reading, &c.windows));
@@ -347,7 +349,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let held = near::last_way_off(s, &targets).is_some(); // `near_out` implies it.
     let serve = |live| near::serve_way(s, (&ways, &targets), (live, i.regains_first));
     let off = |(d, way)| out(d).serving(way);
-    let earliest = earliest_plan_reset(s, plan.iter().map(|c| (&c.reading, &c.windows)), i.now);
+    let pool = plan_apart.iter().map(|c| (&c.reading, &c.windows));
+    let earliest = earliest_plan_reset(s, pool, i.now);
     if live_platform {
         // On the API key: a cheaper credit login, else `last`; blocked, `serve_way`, else ALERT.
         if let Some(to) = next_by_line(true, (platform_blocked && held) || near_out.is_some()) {

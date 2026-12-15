@@ -360,7 +360,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         }
     };
     super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
-    credit_pointer::end(ctx, outcome)?; // Issue #3733: at the next move.
+    credit_pointer::end(ctx, outcome, saw.live_fresh)?; // Issue #3733: at the next move.
     let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
     let others = saw.recorded(&others); // #2820: a target taken on no fresh reading reads unread.
     record::record(

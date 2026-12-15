@@ -1,6 +1,7 @@
-//! Issue #3885, review round 5: the #3733 pointer and a named model's week.
-//! The pointer's room test reads the live login with no named week counted
-//! (`Judged::uncounted`), as the credit fallback hook does.
+//! Issue #3885, review rounds 5 and 6: the #3733 pointer and a named model's
+//! week. The pointer is written, crosses and ends on the live login read with
+//! no named week counted (`Judged::uncounted`), as the credit fallback hook
+//! reads it.
 //!
 //! Built on the stand-in `/proc` of `tests_issue_3495_cycle` (the parent
 //! module) and the fleet of `tests_issue_2910_fixture`, as the #3733 tests
@@ -9,12 +10,13 @@
 use super::*;
 use crate::commands::profile::rotate::cycle::{CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    clock, reporter, run_tuned,
+    clock, reporter, run_tuned, set_clock,
 };
 use crate::commands::profile::rotate::decide::{Probed, Reading, Win, Windows};
-use crate::commands::profile::rotate::settings::ModelSet;
+use crate::commands::profile::rotate::settings::{HostModels, ModelSet};
 use crate::commands::profile::usage_parse::UsageWindow;
 use crate::commands::profile::{ProfileName, pointer};
+use amplihack_utils::limit_model::LimitModel;
 
 /// A reading of the session at `session`% and the all-models week at 30%,
 /// with a Fable week at 100%. The reading counts the Fable week, as a probe
@@ -84,17 +86,30 @@ fn plain(full: bool) -> Probed {
 /// One cycle with `work` live as `live`, `spare` full and `credit-a` with
 /// room, and `--overflow-ignores-model-week fable`.
 fn cycle_named(f: &Fleet, live: Probed) -> CycleOutcome {
+    cycle_with(f, live, false)
+}
+
+/// [`cycle_named`], with `--models fable` when `listed`.
+fn cycle_with(f: &Fleet, live: Probed, listed: bool) -> CycleOutcome {
     let table = [("spare", plain(true)), ("credit-a", plain(false))];
     run_tuned(f, reporter(), live, &table, &[], Mode::Watch, &|ctx| {
         ctx.scan = scan_system;
         ctx.settings.overflow_ignores_model_week = ModelSet::of(&["fable"]);
+        if listed {
+            ctx.settings.models = HostModels::of(&[LimitModel::Fable]);
+        }
     })
 }
 
 /// `work` live with no block, `spare`, and `credit-a` marked, with a session
 /// running from its own folder.
 fn host() -> (Fleet, Table) {
-    let f = fleet(&["credit-a"], &[]);
+    host_in(&[])
+}
+
+/// [`host`], with the organisations `orgs`.
+fn host_in(orgs: &[(&str, &str)]) -> (Fleet, Table) {
+    let f = fleet(&["credit-a"], orgs);
     f.mark_overflow("credit-a");
     let t = Table::new();
     t.process(&f, PID, "claude", &["claude", "--resume"], "credit-a");
@@ -121,6 +136,47 @@ fn a_named_week_alone_writes_no_pointer() {
     let _proc = override_proc_root(&t.root);
     cycle_named(&f, fable_spent(90.0));
     let log = f.log();
+    assert_eq!(pointed(&f), None, "{log}");
+    assert_eq!(marker(&f), None, "{log}");
+    assert!(f.live_is("work"), "{log}");
+}
+
+/// Round 6's ruling 1, the crossing: the live session at 90% and all-models
+/// week at 30%, on a reading carried from an earlier cycle, so it is not
+/// fresh room. `--models` counts its spent Fable week, so a plan move may
+/// cross, but session pressure alone may not. The in-use credit login gets
+/// the pointer in the live login's organisation and none in another.
+#[test]
+fn a_counted_week_points_at_no_credit_login_in_another_organisation() {
+    for (org, points) in [("org-a", true), ("org-b", false)] {
+        let (f, t) = host_in(&[("work", "org-a"), ("credit-a", org)]);
+        let _proc = override_proc_root(&t.root);
+        let mut live = fable_spent(90.0);
+        live.carried = true;
+        cycle_with(&f, live, true);
+        let log = f.log();
+        let want = points.then(|| ProfileName::parse("credit-a").unwrap());
+        assert_eq!(pointed(&f), want, "{org}: {log}");
+        assert_eq!(marker(&f), want, "{org}: {log}");
+        assert!(f.live_is("work"), "{org}: {log}");
+    }
+}
+
+/// Round 6's ruling 4: the pointer is written with the live session at 100%.
+/// Then the session resets, with the all-models week in room and the named
+/// Fable week still at 100%. The live login has room on its session and
+/// all-models week, so the pointer and its record end.
+#[test]
+fn a_named_week_alone_keeps_no_pointer() {
+    let (f, t) = host();
+    let _proc = override_proc_root(&t.root);
+    cycle_named(&f, fable_spent(100.0));
+    let log = f.log();
+    assert!(pointed(&f).is_some(), "{log}");
+    set_clock(clock() + 86_400 + 60);
+    let outcome = cycle_named(&f, fable_spent(10.0));
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::StayedUnread, "{log}");
     assert_eq!(pointed(&f), None, "{log}");
     assert_eq!(marker(&f), None, "{log}");
     assert!(f.live_is("work"), "{log}");

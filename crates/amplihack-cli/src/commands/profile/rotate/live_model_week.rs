@@ -29,15 +29,18 @@
 //!   that reading may (`observe_decide`), and the `--overflow-wait` test
 //!   reads every plan login's regain time, the live one's included, on its
 //!   session and all-models week (`overflow_above::named_apart`).
-//!   The #3733 pointer's room test reads the same reading
-//!   ([`fresh_apart`]), so a named week alone writes no pointer.
-//! - While the live plan login is itself room for the overflow rule, or a
-//!   plan login above the ceiling holds the per-token tiers
-//!   (`Rooms::above`), a plan login on which a named week would count once
-//!   it is live ([`counts_on`]) is no target, so the rotator does not move
-//!   onto a login it would leave again for the same model, and goes to the
-//!   login above the ceiling directly. Otherwise a live login that is not
-//!   room may still take one ahead of overflow (#3706, #3714).
+//!   The #3733 pointer is written and ended on the same reading
+//!   ([`fresh_apart`]), so a named week alone neither writes nor keeps one.
+//! - A plan login on which a named week would count once it is live
+//!   ([`counts_on`]) is no target while the live plan login is itself room
+//!   for the overflow rule, so the rotator does not move onto a login it
+//!   would leave again for the same model. Off a live login that is not
+//!   room, with a credit login or the API key marked and free of a block, it
+//!   is kept out only when the decision without it takes a plan login above
+//!   the ceiling in the same cycle (`above_ceiling::last_resort`), and the
+//!   host moves there directly. When that login cannot be taken this cycle,
+//!   for example because it is in another organisation and the live login may
+//!   not cross, it stays a target ahead of overflow (#3706, #3714).
 //! - When the session or all-models week needs a swap on its own, the
 //!   counted model does not narrow the targets ([`sideways`] gets no
 //!   models). The live login is judged on its reading as measured, so it
@@ -70,7 +73,6 @@ use super::super::capacity::Room;
 use super::super::decide::{Decision, Measured, Probed, Reading, needs_swap};
 use super::super::ledger::model_limit::{self, ModelLimits};
 use super::super::log::msg;
-use super::super::overflow::near::above_room;
 use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
@@ -225,7 +227,8 @@ fn counted(
 /// Issue #3885: whether the live login `probe`, read as `uncounted` (no
 /// named model week counted, `Judged::uncounted`), has the room a fresh
 /// reading below 100% shows (`Room::Fresh`). The #3733 pointer is written
-/// only where it has not, so a named week alone writes no pointer.
+/// only where it has not, and ends where it has (`Seen::live_fresh`), so a
+/// named week alone neither writes nor keeps a pointer.
 pub(super) fn fresh_apart(probe: &Probed, uncounted: &Reading, platform: bool) -> bool {
     let apart = Probed {
         reading: *uncounted,
@@ -235,28 +238,17 @@ pub(super) fn fresh_apart(probe: &Probed, uncounted: &Reading, platform: bool) -
 }
 
 /// Issue #3885: the plan logins of `measured` (those `plan` accepts) on
-/// which a named week would count once live ([`counts_on`]), with no way
-/// back while the live plan login is itself room (`own`), or while a plan
-/// login above the ceiling (`overflow_near::above_room`) with no such week
-/// holds the per-token tiers (`tiers`: a credit login or the API key is
-/// there to hold). They are no target, and the overflow rule reads them as
-/// having no room, so `model_way` does not take them and the host goes to
-/// the login above the ceiling directly. Empty otherwise.
+/// which a named week would count once live ([`counts_on`]). When they are
+/// kept out of the decision is `observe_passes::Passes::decide`.
 pub(super) fn way_back(
     s: &Settings,
     measured: &[Measured],
-    (own, tiers): (bool, bool),
     plan: impl Fn(&Measured) -> bool,
     (limits, t): (Option<&ModelLimits>, i64),
 ) -> Vec<ProfileName> {
-    let on = |c: &Measured| plan(c) && counts_on(s, c, limits, t);
-    let above = |c: &Measured| plan(c) && !on(c) && above_room(s, c);
-    if !own && !(tiers && measured.iter().any(above)) {
-        return Vec::new();
-    }
     measured
         .iter()
-        .filter(|c| on(c))
+        .filter(|c| plan(c) && counts_on(s, c, limits, t))
         .map(|c| c.name.clone())
         .collect()
 }
@@ -264,7 +256,9 @@ pub(super) fn way_back(
 /// Issue #3885: whether a named week of the plan login `c` would count once
 /// it is live ([`counted`], on its windows and its own records): a move onto
 /// it would be due again for that model. The decision keeps it out while the
-/// live plan login is itself room (`observe_decide`).
+/// live plan login is itself room, or, with a credit login or the API key
+/// marked and free of a block, when it takes a plan login above the ceiling
+/// in the same cycle instead (`observe_passes::Passes::decide`).
 pub(super) fn counts_on(s: &Settings, c: &Measured, limits: Option<&ModelLimits>, t: i64) -> bool {
     !counted(s, &c.windows.week_models, Some(&c.name), limits, t).is_empty()
 }

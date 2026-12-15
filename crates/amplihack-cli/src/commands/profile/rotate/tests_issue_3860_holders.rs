@@ -54,12 +54,12 @@ fn a_login_above_the_ceiling_holds_credits_as_weekly_room_not_as_a_target() {
     let s = settings();
     let above = [login("spare", 10.0, 97.0)];
     assert_eq!(
-        holders(&s, &above, &[], NOW, false),
+        holders(&s, (&above, &above), &[], NOW, false),
         vec![(n("spare"), Hold::AboveCeiling)]
     );
     let under = [login("spare", 10.0, 50.0)];
     assert_eq!(
-        holders(&s, &under, &[], NOW, false),
+        holders(&s, (&under, &under), &[], NOW, false),
         vec![(n("spare"), Hold::Target)],
         "a login under the ceiling is a usable target, as before"
     );

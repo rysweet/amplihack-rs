@@ -165,7 +165,10 @@ type Probes = Vec<(ProfileName, Probed)>;
 /// keeps, and the login counts as confirmed, so the confirmation takes that
 /// reading if the login becomes the target. One with a model's week at
 /// `--week-at` is rejected as the confirmation rejects a target (#3347), so
-/// it is not a target and is not read a second time. These reads share the
+/// it is not a target and is not read a second time. Issue #3885: not when
+/// every such week is a model `--overflow-ignores-model-week` names: the
+/// decision made again judges the login on its session and all-models week,
+/// and a rejection would stop it holding a move onto credits. These reads share the
 /// confirmation's time limit and are not counted in `MAX_REREADS_PER_CYCLE`.
 pub(super) fn passed(
     ctx: &Ctx,
@@ -207,7 +210,7 @@ pub(super) fn passed(
             if let Some(l) = label {
                 extra.labels.insert(to.clone(), l);
             }
-        } else if model_rejects(ctx, &m, &to, &p) {
+        } else if !named_only(ctx, &p) && model_rejects(ctx, &m, &to, &p) {
             let s = &ctx.settings;
             lines.push(reject(&to, &Why::ModelWeek(s.week_at), s.target_week_max));
             extra.rejected.insert(to.clone());
@@ -309,13 +312,17 @@ pub(super) fn probe_full(ctx: &Ctx, p: &Probed) -> bool {
 /// those moves are judged on the session and the all-models week, and the
 /// decision made again on the fresh reading judges them.
 pub(super) fn model_rejects(ctx: &Ctx, m: &Measurement, to: &ProfileName, p: &Probed) -> bool {
-    let s = &ctx.settings;
-    let ignored = p
-        .windows
-        .ignored_model(s.week_at, s.overflow_ignores_model_week);
     let taken = m.seen.model_way.as_ref().is_some_and(|(n, _)| n == to);
     let judged = taken || matches!(m.tag, Some(Tag::On | Tag::Out));
-    probe_full(ctx, p) && !(ignored.is_some() && judged)
+    probe_full(ctx, p) && !(named_only(ctx, p) && judged)
+}
+
+/// Whether `p` has a spent model week and every one is of a model
+/// `--overflow-ignores-model-week` names.
+fn named_only(ctx: &Ctx, p: &Probed) -> bool {
+    let s = &ctx.settings;
+    let named = s.overflow_ignores_model_week;
+    p.windows.ignored_model(s.week_at, named).is_some()
 }
 
 /// [`target_confirm::after_unknown`] for a confirming read of `to` that came

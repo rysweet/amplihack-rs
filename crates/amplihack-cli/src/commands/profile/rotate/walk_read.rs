@@ -55,10 +55,11 @@
 //!   did not confirm (one at or above `--session-at`): off the API key a
 //!   credit login below `--session-at` comes before such a plan login, and
 //!   any credit login before a stay on the key.
-//!
-//! It reads the credit logins by tier, so a decision it ends on has read
-//! every credit login ahead of the one it takes, and the API key only
-//! after all of them. A walk that ends early is the exception below.
+//! Issue #3885: also from an ALERT that a credit login's reading may turn
+//! into a move above `--target-week-max` (`Seen::credit_wait`). It reads
+//! the credit logins by tier, so a decision it ends on has read every credit
+//! login ahead of the one it takes, and the API key only after all of them.
+//! A walk that ends early is the exception below.
 //!
 //! When the decision moves to a plan login whose read failed, the swap is
 //! not due, no test call was made on it in the cycle, and the reading the
@@ -296,12 +297,13 @@ fn confirms(
 /// Whether the decision `m` turns on the credit logins the walk has not
 /// read (module documentation): a move onto the API key; and, with the API
 /// key live, a stay or an ALERT, or a move to a plan login when the last
-/// candidate read was not `confirmed`. A move onto a credit login is
-/// [`settle`]'s to judge, as is any decision off another live login.
+/// candidate read was not `confirmed`; and `Seen::credit_wait` (#3885). A move
+/// onto a credit login is [`settle`]'s to judge, as is any other decision.
 fn waits_for_credit(snap: &Snap, m: &Measurement, confirmed: bool) -> bool {
     let key = snap.platform();
     let credit = |n: &ProfileName| snap.decision_overflow().iter().any(|e| &e.name == n);
     match &m.decision {
+        _ if m.seen.credit_wait => true,
         Decision::Swap { to, .. } if key == Some(to) => true,
         Decision::Swap { to, .. } => snap.platform_live() && !confirmed && !credit(to),
         Decision::Stay | Decision::Alert => snap.platform_live(),

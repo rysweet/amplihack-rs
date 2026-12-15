@@ -122,17 +122,17 @@ fn holders_name_a_login_short_of_the_margin_only_for_the_api_key() {
     let s = settings();
     let plan = [login("spare", 93.0)];
     assert!(
-        holders(&s, &plan, &[], NOW, false).is_empty(),
+        holders(&s, (&plan, &plan), &[], NOW, false).is_empty(),
         "no hold on a credit tier"
     );
     assert_eq!(
-        holders(&s, &plan, &[], NOW, true),
+        holders(&s, (&plan, &plan), &[], NOW, true),
         vec![(n("spare"), Hold::Target)],
         "the API-key hold is unchanged"
     );
     let plan = [login("spare", 92.0)];
     assert_eq!(
-        holders(&s, &plan, &[], NOW, false),
+        holders(&s, (&plan, &plan), &[], NOW, false),
         vec![(n("spare"), Hold::Target)],
         "92% holds the credit tier"
     );
