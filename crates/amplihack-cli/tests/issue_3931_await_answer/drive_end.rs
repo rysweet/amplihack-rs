@@ -1,0 +1,163 @@
+//! A drive ends only at merge-and-cleanup, close or the merge-ready
+//! hand-off. These run the real drive recipe with the goal-loop harness: a
+//! stand-in `gh`, a stub agent and a local origin. The reading creates the
+//! pull request's worktree and records it in the drive's run folder, as it
+//! does for a real drive. Results are read from the run's own records.
+
+#![cfg(target_os = "linux")]
+
+use crate::issue_3129_goal_loop::support::{Harness, MERGE_WHEN_GREEN, PR_BRANCH, describe, git};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// A harness whose main checkout is on `main`, so the drive's reading makes
+/// (and owns) the pull request's worktree. The origin accepts the deletion
+/// of a merged head branch, as GitHub does.
+fn harness() -> Harness {
+    let h = Harness::new();
+    git(&h.repo, &["checkout", "-q", "main"]);
+    git(&h.origin, &["config", "receive.denyDeletes", "false"]);
+    h
+}
+
+fn read_json(path: &Path) -> Value {
+    let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&raw).unwrap()
+}
+
+/// The drive's own run folder: the one whose run.json names the drive.
+fn drive_run_dir(h: &Harness, recipe: &str) -> PathBuf {
+    let runs = h.work.join("runs");
+    let found: Vec<PathBuf> = fs::read_dir(&runs)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.join("run.json").is_file() && read_json(&p.join("run.json"))["recipe"] == recipe
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "one {recipe} run folder: {found:?}");
+    found.into_iter().next().unwrap()
+}
+
+/// The worktree the drive recorded in its owned-paths.
+fn owned_worktree(run_dir: &Path) -> PathBuf {
+    let owned = fs::read_to_string(run_dir.join("owned-paths")).expect("owned-paths");
+    let line = owned
+        .lines()
+        .find(|l| l.starts_with("worktree\t"))
+        .expect("an owned worktree");
+    let fields: Vec<&str> = line.split('\t').collect();
+    assert_eq!(fields.get(2).copied(), Some(PR_BRANCH), "{line}");
+    PathBuf::from(fields[1])
+}
+
+fn local_branch(h: &Harness, branch: &str) -> bool {
+    amplihack_git::command_in(&h.repo)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/heads/{branch}"))
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+fn remote_branch(h: &Harness, branch: &str) -> bool {
+    amplihack_git::command_in(&h.origin)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("refs/heads/{branch}"))
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+/// The newest closed entry of the run's cleanup record.
+fn closed(run_dir: &Path) -> Value {
+    let record = read_json(&run_dir.join("cleanup-record.json"));
+    record["sweeps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|s| s["closed"].is_object())
+        .cloned()
+        .expect("a closed entry")
+}
+
+#[test]
+fn a_merged_drive_removes_its_worktree_and_branches_and_closes_its_run() {
+    let h = harness();
+    h.policy(MERGE_WHEN_GREEN);
+    let out = h.drive("auto-drive-to-merge", &["no_merge=false"]);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(h.loop_end()["end"], "merged");
+    assert_eq!(h.merge_calls().len(), 1, "{:?}", h.calls());
+
+    let run = drive_run_dir(&h, "auto-drive-to-merge");
+    let wt = owned_worktree(&run);
+    assert!(!wt.exists(), "the run's worktree is removed");
+    assert!(!local_branch(&h, PR_BRANCH), "the local branch is removed");
+    assert!(
+        !remote_branch(&h, PR_BRANCH),
+        "the merged head branch is removed"
+    );
+    let entry = closed(&run);
+    assert_eq!(entry["closed"]["outcome"], "merged");
+    assert_eq!(entry["skipped"].as_array().unwrap().len(), 0, "{entry}");
+    assert_eq!(read_json(&run.join("run.json"))["outcome"], "merged");
+    assert!(!run.join("await.json").exists());
+}
+
+#[test]
+fn a_drive_whose_pull_request_is_closed_cleans_up_and_closes_its_run() {
+    let h = harness();
+    // The pull request is closed on GitHub while the run drives it.
+    h.policy(
+        r#"
+touch "$GH_STATE/closed"
+echo '{"action":"continue","args":{},"why":"The pull request was closed by its owner."}'
+"#,
+    );
+    let out = h.drive("auto-drive-to-merge", &["no_merge=false"]);
+    // A closed pull request is not a completed drive (#2663), so the run
+    // exits 1. It is still closed and cleaned up, not left open.
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert_eq!(h.loop_end()["end"], "closed", "{}", h.loop_end());
+    assert!(h.merge_calls().is_empty());
+
+    let run = drive_run_dir(&h, "auto-drive-to-merge");
+    assert!(!owned_worktree(&run).exists());
+    assert!(!local_branch(&h, PR_BRANCH));
+    assert!(!remote_branch(&h, PR_BRANCH));
+    assert_eq!(closed(&run)["closed"]["outcome"], "closed");
+    assert_eq!(read_json(&run.join("run.json"))["outcome"], "closed");
+}
+
+#[test]
+fn a_no_merge_drive_ends_at_the_merge_ready_hand_off_and_removes_nothing() {
+    let h = harness();
+    h.policy(
+        r#"
+echo '{"action":"ready","args":{"text":"The pull request is ready. Merging is off for this run."},"why":"Merging is off."}'
+"#,
+    );
+    let out = h.drive("auto-drive-to-merge", &["no_merge=true"]);
+    assert!(out.status.success(), "{}", describe(&out));
+    let end = h.loop_end();
+    assert_eq!(end["end"], "ready", "{end}");
+    assert!(end.get("paused").is_none(), "no await-answer: {end}");
+    assert!(h.merge_calls().is_empty(), "{:?}", h.calls());
+
+    let run = drive_run_dir(&h, "auto-drive-to-merge");
+    let wt = owned_worktree(&run);
+    assert!(wt.is_dir(), "the hand-off keeps the worktree");
+    assert!(local_branch(&h, PR_BRANCH));
+    assert!(remote_branch(&h, PR_BRANCH));
+    let entry = closed(&run);
+    assert_eq!(entry["closed"]["outcome"], "handoff");
+    assert_eq!(entry["removed"].as_array().unwrap().len(), 0);
+    assert_eq!(read_json(&run.join("run.json"))["outcome"], "handoff");
+    assert!(!run.join("await.json").exists());
+}

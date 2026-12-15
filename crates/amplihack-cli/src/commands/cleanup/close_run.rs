@@ -112,6 +112,55 @@ fn git_ok(dir: &Path, args: &[&str], timeout: Duration) -> Result<()> {
     Ok(())
 }
 
+/// The folder, relative to a worktree, where the agent launcher writes its
+/// own session files.
+const RUNTIME_DIR: &str = ".claude/runtime/";
+
+/// The untracked paths `git status` lists in `dir`, or `None` when Git
+/// cannot answer or any change is not an untracked file.
+fn untracked_only(dir: &Path) -> Option<Vec<String>> {
+    let mut command = hardened_git();
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["status", "--porcelain=v1", "-z", "-uall"]);
+    let output = crate::util::run_output_with_timeout(command, GIT_TIMEOUT).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    text.split('\0')
+        .filter(|e| !e.is_empty())
+        .map(|e| e.strip_prefix("?? ").map(str::to_string))
+        .collect()
+}
+
+/// Removes the launcher's untracked session files from a worktree when they
+/// are its only change, so that an otherwise clean worktree is removed
+/// without `--force`. Anything else in the status leaves every file where
+/// it is, and the caller's dirty check then keeps the worktree.
+pub(super) fn clear_runtime_files(dir: &Path) {
+    let Some(paths) = untracked_only(dir) else {
+        return;
+    };
+    if paths.is_empty()
+        || !paths
+            .iter()
+            .all(|p| p.starts_with(RUNTIME_DIR) && !p.split('/').any(|c| c == ".."))
+    {
+        return;
+    }
+    for p in &paths {
+        let path = dir.join(p);
+        // remove_file does not follow a final symlink. Git lists files under
+        // a symlinked folder as the folder itself, which is outside the
+        // runtime prefix and so was refused above.
+        if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_dir()) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 fn item(kind: &str, path: &str, reason: Option<String>) -> RecordItem {
     RecordItem {
         kind: kind.to_string(),
@@ -146,6 +195,7 @@ fn close_worktree(
         {
             return keep(skipped, format!("it no longer has {branch} checked out"));
         }
+        clear_runtime_files(&owned.path);
         if git_has_dirty_state(&owned.path) {
             return keep(skipped, "it has uncommitted changes".into());
         }

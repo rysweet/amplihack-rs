@@ -893,10 +893,14 @@ impl RunWorkspace {
                 .to_string();
                 // Issue #3931: a run that closed itself (`recipe close-run`
                 // from its merge-cleanup step) and then succeeded keeps the
-                // outcome it recorded: merged, closed or handoff.
+                // outcome it recorded: merged, closed or handoff. A drive
+                // whose pull request was closed ends as a failure (#2663),
+                // and its record still says closed; its exit code is
+                // unchanged.
                 if runtime.is_ok()
-                    && outcome == Outcome::Success
                     && let Some(closed) = super::sweep::close_run::closed_outcome(&scope.run_dir)
+                    && (outcome == Outcome::Success
+                        || (outcome == Outcome::Failure && closed == "closed"))
                 {
                     scope.report.outcome = closed;
                 }

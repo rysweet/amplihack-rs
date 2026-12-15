@@ -145,6 +145,41 @@ fn a_worktree_with_uncommitted_changes_is_kept() {
 }
 
 #[test]
+fn launcher_session_files_alone_do_not_keep_a_worktree() {
+    let f = fixture("feat/r", true);
+    fs::create_dir_all(f.worktree.join(".claude/runtime")).unwrap();
+    fs::write(f.worktree.join(".claude/runtime/sessions.jsonl"), "{}").unwrap();
+    close_run(&request(&f, "merged")).unwrap();
+    assert!(!f.worktree.exists());
+    assert!(!branch_exists(&f.main, "feat/r"));
+}
+
+#[test]
+fn launcher_session_files_beside_other_work_keep_everything() {
+    let f = fixture("feat/w", true);
+    fs::create_dir_all(f.worktree.join(".claude/runtime")).unwrap();
+    let session = f.worktree.join(".claude/runtime/sessions.jsonl");
+    fs::write(&session, "{}").unwrap();
+    fs::write(f.worktree.join("notes.txt"), "x").unwrap();
+    close_run(&request(&f, "merged")).unwrap();
+    assert!(f.worktree.exists());
+    assert!(session.exists(), "nothing is removed from a kept worktree");
+}
+
+#[test]
+fn a_symlinked_runtime_folder_is_not_followed() {
+    let f = fixture("feat/l", true);
+    let outside = f.main.parent().unwrap().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), "x").unwrap();
+    fs::create_dir_all(f.worktree.join(".claude")).unwrap();
+    std::os::unix::fs::symlink(&outside, f.worktree.join(".claude/runtime")).unwrap();
+    close_run(&request(&f, "merged")).unwrap();
+    assert!(outside.join("keep.txt").exists());
+    assert!(f.worktree.exists());
+}
+
+#[test]
 fn handoff_removes_nothing_and_closes_the_record() {
     let f = fixture("feat/h", true);
     let entry = close_run(&request(&f, "handoff")).unwrap();
