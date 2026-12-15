@@ -3,7 +3,7 @@
 //! A set value, valid or malformed, gives exactly one line naming the
 //! variable across everything the run writes, attached or `--detach`, and the
 //! run goes on: tmux and the runner are called and the run ends with the
-//! runner's success. Unset, no line names it.
+//! runner's success, read from the `success` field of its JSON result. Unset, no line names it.
 //!
 //! The real `amplihack` binary runs with a temp `HOME`, a runner stub that
 //! logs its call and succeeds at once, and a tmux stub that runs the pane's
@@ -84,6 +84,7 @@ impl Fx {
         c.args(["recipe", "run"])
             .arg(self.root.join("recipe.yaml"))
             .arg(mode)
+            .args(["--format", "json"])
             .arg("-w")
             .arg(&self.root)
             .current_dir(&self.root)
@@ -132,6 +133,21 @@ impl Fx {
     }
 }
 
+/// The `success` field of the run's JSON result for this fixture's recipe,
+/// found anywhere in `text`.
+fn result_success(text: &str) -> Option<bool> {
+    text.match_indices('{').find_map(|(at, _)| {
+        let value = serde_json::Deserializer::from_str(&text[at..])
+            .into_iter::<serde_json::Value>()
+            .next()?
+            .ok()?;
+        if value.get("recipe_name")?.as_str()? != "issue-3869" {
+            return None;
+        }
+        value.get("success")?.as_bool()
+    })
+}
+
 /// Runs once and returns the number of lines naming the variable across
 /// stderr, stdout and every detached run's log, after checking that the run
 /// succeeded and called the runner (and tmux, for `--detach`).
@@ -149,13 +165,19 @@ fn lines_naming_the_variable(mode: &str, value: Option<&str>) -> usize {
         !fx.log("runner").is_empty(),
         "the runner was not called: {why}"
     );
-    if mode == "--detach" {
+    // The result is on stdout for an attached run and in the run's log for a
+    // detached one.
+    let result = if mode == "--detach" {
         assert!(!fx.log("tmux").is_empty(), "tmux was not called: {why}");
-        assert!(
-            logs.contains("issue-3869"),
-            "the detached run did not end with the runner's result: {why}"
-        );
-    }
+        result_success(&logs)
+    } else {
+        result_success(&stdout)
+    };
+    assert_eq!(
+        result,
+        Some(true),
+        "the run did not end with the runner's success: {why}"
+    );
     all.lines().filter(|line| line.contains(VAR)).count()
 }
 

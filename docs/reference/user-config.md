@@ -421,7 +421,9 @@ flag to turn a configured `true` off for one run. Use
 
 ### recipe.step_timeout
 
-A per-step timeout ceiling, in seconds, for every step of `recipe run`. The
+A value, in seconds, exported to the recipe runner. It has no effect (issue
+#3869): the runner only records it, no step has a time limit, and when any of
+the three below is set `recipe run` prints one warning line at start. The
 first of these wins:
 
 1. `--step-timeout <SECONDS>`. It is exported to the runner as

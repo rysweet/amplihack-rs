@@ -49,22 +49,6 @@ use crate::user_config::safe::read_bounded;
 /// environment rather than the caller's.
 const TMUX_VARS: &[&str] = &["TMUX", "TMUX_PANE"];
 
-/// How long the pane has to start the run before the launch counts as
-/// failed. Tests shorten it with [`START_TIMEOUT_ENV`].
-const START_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// Test-only override of [`START_TIMEOUT`], in seconds.
-const START_TIMEOUT_ENV: &str = "AMPLIHACK_TEST_DETACH_START_SECS";
-
-fn start_timeout() -> Duration {
-    std::env::var(START_TIMEOUT_ENV)
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        // An hour at most, so an absurd value cannot overflow the deadline.
-        .map(|secs| Duration::from_secs(secs.min(3600)))
-        .unwrap_or(START_TIMEOUT)
-}
-
 /// The first line a pane writes once the run is running.
 const STARTED: &str = "amplihack: detached run started";
 
@@ -205,7 +189,7 @@ pub(crate) fn launch(request: Launch<'_>) -> Result<()> {
         );
     }
 
-    match wait_for_start(&log, start_timeout()) {
+    match wait_for_start(&log, &session) {
         Start::Started => {
             // The run owns the context file now, and removes it when it ends.
             secrets.keep_context = true;
@@ -220,10 +204,9 @@ pub(crate) fn launch(request: Launch<'_>) -> Result<()> {
                 crate::commands::recipe::run::stop_signal::StoppedBySignal(signal),
             ));
         }
-        Start::TimedOut(after) => {
-            kill_session(&session);
+        Start::SessionEnded => {
             bail!(
-                "the run in tmux session {session} did not start within {after:?}; see {}",
+                "tmux session {session} ended before the run started; see {}",
                 log.display()
             );
         }
@@ -241,7 +224,7 @@ pub(crate) fn launch(request: Launch<'_>) -> Result<()> {
 
 /// The spec and context files of a launch. Both hold secrets (the caller's
 /// environment, the task text), so dropping this removes them on every way
-/// out of [`launch`]: an error, a signal, a timeout. Only a run that started
+/// out of [`launch`]: an error, a signal, a session that ended. Only a run that started
 /// keeps the context file, which it removes itself.
 struct SecretFiles {
     spec: PathBuf,
@@ -263,7 +246,8 @@ enum Start {
     Started,
     Failed(String),
     Stopped(i32),
-    TimedOut(Duration),
+    /// The tmux session no longer exists and its log has neither line.
+    SessionEnded,
 }
 
 /// What the log says about the start, decided by whichever of the `started`
@@ -282,17 +266,22 @@ fn start_in(log: &str) -> Option<Start> {
 }
 
 /// Wait for the pane's `started` line or its start-up error in `log`.
-fn wait_for_start(log: &Path, timeout: Duration) -> Start {
-    let deadline = std::time::Instant::now() + timeout;
+///
+/// Issue #3869: only an event ends the wait, never a duration: one of those
+/// two lines, a stop signal, or `session` no longer existing. The log is read
+/// once more after the session is found gone, so a run that wrote its line
+/// and ended between two reads still counts by its line.
+fn wait_for_start(log: &Path, session: &str) -> Start {
+    let read = || start_in(&fs::read_to_string(log).unwrap_or_default());
     loop {
-        if let Some(start) = start_in(&fs::read_to_string(log).unwrap_or_default()) {
+        if let Some(start) = read() {
             return start;
         }
         if let Some(signal) = crate::commands::recipe::run::stop_signal::pending() {
             return Start::Stopped(signal);
         }
-        if std::time::Instant::now() >= deadline {
-            return Start::TimedOut(timeout);
+        if !session_exists(session) {
+            return read().unwrap_or(Start::SessionEnded);
         }
         std::thread::sleep(Duration::from_millis(50));
     }

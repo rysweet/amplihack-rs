@@ -111,10 +111,6 @@ impl Fx {
             .env("AMPLIHACK_SKIP_POWER_STEERING", "1")
             .env("AMPLIHACK_SKIP_REFLECTION", "1")
             .env("AMPLIHACK_AGENT_BINARY", "claude")
-            // Issue #1973: the pane gets the wait ceiling to start the run on
-            // a loaded host. Set before the per-call slice, so a test that
-            // sets its own value (the start-timeout test) still wins.
-            .env("AMPLIHACK_TEST_DETACH_START_SECS", "600")
             .stdin(Stdio::null());
         for (k, v) in env {
             c.env(k, v);
@@ -596,18 +592,22 @@ fn detach_without_tmux_fails_and_leaves_nothing_behind() {
     assert!(fx.leftovers(".context.json").is_empty());
 }
 
-/// A tmux that accepts `new-session` but never starts the pane.
+/// A tmux whose session ends before its pane starts the run: `new-session`
+/// succeeds, and `has-session` then finds no session.
 const SILENT_TMUX: &str = r#"#!/bin/sh
 case "$*" in --capabilities) printf '%b\n' '\173"schema_version":1,"version":"fixture","capabilities":["codex_exec","durable_recovery_v1"]\175'; exit 0 ;; esac
 case "$1" in
   -V) echo "tmux 3.4" ;;
   new-session|kill-session) exit 0 ;;
+  has-session) exit 1 ;;
   *) exit 1 ;;
 esac
 "#;
 
-/// The spec holds the caller's environment: when the pane never picks it up,
-/// the launch fails and removes it (and the context file).
+/// The spec holds the caller's environment: when the session ends before the
+/// pane picks it up, the launch fails, names the log and removes the spec (and
+/// the context file). Issue #3869: the session's end decides this, not a
+/// duration.
 #[test]
 fn a_spec_the_pane_never_reads_is_removed() {
     let fx = Fx::new();
@@ -619,10 +619,12 @@ fn a_spec_the_pane_never_reads_is_removed() {
         "secret_context=hunter2".into(),
     ]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = fx.run(&args, &[("AMPLIHACK_TEST_DETACH_START_SECS", "1")]);
+    let out = fx.run(&args, &[]);
     assert!(!out.status.success());
+    let logs = fx.leftovers(".log");
+    assert_eq!(logs.len(), 1, "{logs:?}");
     assert!(
-        text(&out.stderr).contains("did not start"),
+        text(&out.stderr).contains(&logs[0]),
         "{}",
         text(&out.stderr)
     );
@@ -733,14 +735,16 @@ wait
 
 /// Issue #3869 moved this check off the removed time limit: a stopped run
 /// sends the runner TERM before KILL, so the runner's own TERM handler runs.
-/// A teardown that sent KILL first would leave no marker.
+/// A teardown that sent KILL first would leave no marker. The grace is the
+/// suite's 600-second wait ceiling, so a loaded host cannot send KILL before
+/// the handler has written its marker; the runner exits as soon as it has.
 #[test]
 fn a_stop_sends_the_runner_term_before_kill() {
     let fx = Fx::with_runner(TERM_TRAP_RUNNER);
     let args = fx.recipe_run_args();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut amp = fx
-        .cmd(&args, &[])
+        .cmd(&args, &[("AMPLIHACK_TEARDOWN_GRACE_SECS", "600")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

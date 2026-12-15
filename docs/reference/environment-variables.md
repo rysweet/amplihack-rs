@@ -461,20 +461,20 @@ and [Recipe Runner Logging](./recipe-runner-logging.md) for full details.
 **Set by:** `amplihack recipe run --step-timeout <SECONDS>`, or from [`recipe.step_timeout`](./user-config.md#recipestep_timeout) in the config files
 **Config key:** `recipe.step_timeout`
 
-A per-step timeout hint exported to the recipe runner and every step it starts. A value of `"0"` asks for no step timeout. `recipe-runner-rs` does not yet enforce it: the runner enforces only each step's own YAML `timeout:` field, and reads this variable for nothing else (the `--step-timeout` help says the same). A subprocess may honour it; a usage-limit wait does not (below).
+A value exported to the recipe runner and every step it starts. It has no effect (issue #3869): the runner only records it, and when it is set `amplihack recipe run` prints one warning line at start. No step has a time limit: the runner is started with `--timeout-action report`, so a step's own YAML `timeout:` only prints one line when the step passes it. A subprocess may honour it; a usage-limit wait does not (below).
 
-This variable is present in the child environment when the user passes `--step-timeout`, when it is already set in the caller's environment (passed on unchanged), or when `recipe.step_timeout` is configured, in that order of precedence. When none applies, YAML-defined `timeout_seconds` values apply as-is (though the default-workflow agent steps no longer define `timeout_seconds`).
+This variable is present in the child environment when the user passes `--step-timeout`, when it is already set in the caller's environment (passed on unchanged), or when `recipe.step_timeout` is configured, in that order of precedence. When none applies, the variable is not set.
 
 ```sh
-# Ask for a 10-minute step timeout
+# Passes 600 on; it limits nothing and prints one warning line
 amplihack recipe run recipe.yaml --step-timeout 600
 # Child process sees: AMPLIHACK_STEP_TIMEOUT=600
 
-# Ask for no step timeout
+# Passes 0 on; it also prints the warning
 amplihack recipe run recipe.yaml --step-timeout 0
 # Child process sees: AMPLIHACK_STEP_TIMEOUT=0
 
-# No override — YAML timeouts apply (agent steps have none by default)
+# No value: no warning
 amplihack recipe run recipe.yaml
 # AMPLIHACK_STEP_TIMEOUT is NOT set in child environment
 ```

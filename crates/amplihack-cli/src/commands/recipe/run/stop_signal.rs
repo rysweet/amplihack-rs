@@ -1,13 +1,14 @@
 //! Issue #1606: a signal to `recipe run` stops the whole recipe tree.
 //!
-//! The runner is started in its own session (`setsid`, so a timeout can
+//! The runner is started in its own session (`setsid`, so a stop can
 //! signal its whole process group). That also puts it out of reach of every
 //! signal aimed at `recipe run`: `tmux kill-session` (SIGHUP), closing the
 //! terminal (SIGHUP), Ctrl-C (SIGINT, delivered to the terminal's foreground
 //! group only) and `kill` (SIGTERM). Before this module `recipe run` died of
 //! the signal and left the runner and its agent children running under
 //! PID 1. Now the signal is recorded, and the wait loop tears the runner's
-//! group down the way a timeout does, then exits with `128 + signal`.
+//! group down (SIGTERM, the teardown grace, then SIGKILL), then exits with
+//! `128 + signal`.
 
 use std::fmt;
 use std::sync::Arc;

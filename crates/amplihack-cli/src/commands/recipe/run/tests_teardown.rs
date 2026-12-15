@@ -287,13 +287,12 @@ fn test_failure_path_reaps_orphaned_descendants() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let _fixture_environment = fixture_environment();
     let temp = tempfile::tempdir().expect("failed to create temp dir");
-    // The runner starts an orphan and then FAILS (exit 1), not a timeout.
+    // The runner starts an orphan and then FAILS (exit 1).
     let probe = OrphanProbe::new(temp.path());
 
     let mut env = EnvGuard::capture(&[]);
     env.assign(RUNNER_PATH_ENV, &probe.runner);
     env.assign(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-    // Ensure a fast failure is not misread as a timeout.
 
     let mut execution = probe.execute(temp.path());
     let orphan = KillOnDrop(probe.orphan());

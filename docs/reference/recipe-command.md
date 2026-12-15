@@ -231,23 +231,20 @@ a private repository. See [execution locations](recipe-checkout-isolation.md#exe
 | `--governor-wait <DURATION>` | `AMPLIHACK_GOVERNOR_WAIT`, then `governor.wait_secs`, else `10m` | Longest time to wait for the [capacity governor](./capacity-governor.md) to admit the run. `0` means do not wait |
 | `--governor-class <CLASS>` | inferred, else `ordinary` | Priority class for admission: `coordination`, `recovery`, `review` or `ordinary`. See [Reserves and classes](./capacity-governor.md#reserves-and-classes) |
 | `--workstream <ID>` | `AMPLIHACK_WORKSTREAM`, then the issue or run id | Workstream the run is counted against for [fair queueing](./capacity-governor.md#fair-queue) |
-| `--step-timeout <SECONDS>` | `AMPLIHACK_STEP_TIMEOUT`, then [`recipe.step_timeout`](./user-config.md#recipestep_timeout), else none | Apply a global per-step timeout ceiling to **every** step in the recipe. Useful for CI guard rails. `0` disables all step timeouts. When omitted, agent steps run without a per-step timeout and bash steps use the YAML-defined `timeout_seconds` only when present |
+| `--step-timeout <SECONDS>` | `AMPLIHACK_STEP_TIMEOUT`, then [`recipe.step_timeout`](./user-config.md#recipestep_timeout), else none | Has no effect (issue #3869). When any of the three is set, `recipe run` prints one warning line at start. The value is still passed to the runner, which only records it. No step has a time limit, with or without this flag |
 
 When the [capacity governor](./capacity-governor.md) is turned on (it ships off; see [Kill switch and governor keys](./capacity-governor.md#kill-switch-and-governor-keys)), then after the pre-flight checks and before `recipe-runner-rs` starts, `recipe run` (but not `--dry-run`) asks it for a slot and holds it until the recipe returns. Before the slot is recorded, the run's `AMPLIHACK_TREE_ID` is settled (inherited, or generated once) and the environment built for agent steps reuses it, so agent steps run under that slot. If the governor makes the run wait, a reason line goes to stderr; if the wait runs out or the run is refused, the runner is not started and the command exits with 80. With `--detach`, the governor flags are passed on to the run in the tmux session, and that run asks the governor; the detaching command itself holds no slot.
 
-Before spawning `recipe-runner-rs`, the Rust CLI always injects `AMPLIHACK_HOME` and, when available, `AMPLIHACK_ASSET_RESOLVER` into the child environment. That gives recipes a stable native way to resolve `amplifier-bundle/...` assets without assuming the Python package layout. Additionally, when `--step-timeout` is provided, the CLI sets [`AMPLIHACK_STEP_TIMEOUT`](./environment-variables.md#amplihack_step_timeout) in the child environment so `recipe-runner-rs` can read and apply the override. Without the flag, an `AMPLIHACK_STEP_TIMEOUT` already in the environment is passed on unchanged, and otherwise a configured `recipe.step_timeout` is exported.
+Before spawning `recipe-runner-rs`, the Rust CLI always injects `AMPLIHACK_HOME` and, when available, `AMPLIHACK_ASSET_RESOLVER` into the child environment. That gives recipes a stable native way to resolve `amplifier-bundle/...` assets without assuming the Python package layout. When `--step-timeout` is provided, the CLI sets [`AMPLIHACK_STEP_TIMEOUT`](./environment-variables.md#amplihack_step_timeout) in the child environment. Without the flag, an `AMPLIHACK_STEP_TIMEOUT` already in the environment is passed on unchanged, and otherwise a configured `recipe.step_timeout` is exported. The runner only records the value and limits nothing (issue #3869). The CLI also starts the runner with `--timeout-action report`, so a step's own `timeout:` prints one line when the step passes it, and nothing is killed.
 
-> **No per-step timeouts on agent steps by default.** As of the resolution
-> of [issue #439](https://github.com/rysweet/amplihack-rs/issues/439), the
+> **No time limit on any step.** As of the resolution of
+> [issue #439](https://github.com/rysweet/amplihack-rs/issues/439), the
 > bundled recipes under `amplifier-bundle/recipes/*.yaml` no longer set
-> `timeout:` / `timeout_seconds:` on agent steps. Models routinely think
-> longer than any reasonable per-step timeout, and aborting them
-> mid-thought corrupts orchestrator state. Agent steps now run to
-> completion. To impose a hard ceiling (e.g., for CI), pass
-> `--step-timeout <SECONDS>`. Bash steps may still carry a
-> `timeout_seconds` value, but only when they call external network
-> services (`gh api`, `curl`, `git fetch`, etc.) where a stuck socket
-> could hang indefinitely; in that case the floor is **1800s**.
+> `timeout:` / `timeout_seconds:` on agent steps. Since issue #3869,
+> `amplihack recipe run` sets no time limit on a run or a step: a `timeout:`
+> that any recipe sets only prints one line when the step passes it, and
+> `--step-timeout` has no effect. To end a run, use `amplihack recipe stop`
+> or a signal.
 
 ```sh
 # Dry run — inspect the plan before executing
@@ -260,15 +257,6 @@ amplihack recipe run ~/.amplihack/.claude/recipes/default-workflow.yaml \
   -c task_description="Fix the failing pagination tests" \
   -c repo_path=/home/user/src/myproject
 
-# Override every step with a 30-minute ceiling (CI guard rail)
-amplihack recipe run ~/.amplihack/.claude/recipes/default-workflow.yaml \
-  -c task_description="Large refactoring task" \
-  --step-timeout 1800
-
-# Disable all step timeouts (default behavior for agent steps; explicit here)
-amplihack recipe run ~/.amplihack/.claude/recipes/default-workflow.yaml \
-  -c task_description="Complex migration requiring extended agent time" \
-  --step-timeout 0
 
 # Output results as JSON
 amplihack recipe run ~/.amplihack/.claude/recipes/verification.yaml \
@@ -320,7 +308,7 @@ A SIGHUP, SIGINT or SIGTERM to `recipe run` (closing the terminal, Ctrl-C,
 `tmux kill-session`, `kill`) stops the whole run, whenever it arrives: during
 setup, while a step runs, or during retry backoff, which it cuts short. The
 runner's process group gets SIGTERM, then SIGKILL after the teardown grace
-(`AMPLIHACK_TEARDOWN_GRACE_SECS`, default 5 s), as on a timeout. On Linux every
+(`AMPLIHACK_TEARDOWN_GRACE_SECS`, default 5 s). On Linux every
 descendant found under the runner beforehand (by parent and process group, so
 one that started its own session too) is then terminated the same way.
 `recipe run` exits with `128 + signal` (129 for SIGHUP, 130 for Ctrl-C). The
@@ -414,8 +402,9 @@ log: /home/alice/.amplihack/recipe-logs/amp-smart-orchestrator-myapp-20261020-10
   resolve it, and handed over tagged; every agent session marker the tmux
   server holds is removed. The environment travels in a 0600 file in the log
   directory that the pane reads and deletes at once, never on a command line.
-  If the pane has not read it within 15 s, or the launch is interrupted, the
-  file is deleted and the launch fails. The run also gets your shell's
+  If the tmux session ends before the pane has read it, or the launch is
+  interrupted, the file is deleted and the launch fails. Only those events
+  end the wait for the start (issue #3869): there is no time limit on it. The run also gets your shell's
   file-creation mask (umask), not the tmux server's, through the same file,
   so the files it creates have the modes a foreground run would give them: a
   run launched from a shell with umask `022` keeps `022` even when the tmux
@@ -759,7 +748,7 @@ A recipe is a YAML file. The top-level document must be a mapping.
 | `condition`   | string  | no       | Expression; step is skipped when false |
 | `output`      | string  | no       | Variable name to store step output |
 | `parse_json`  | bool    | no       | Parse step output as JSON |
-| `timeout`     | integer | no       | Step timeout in seconds. **Discouraged on `agent` steps** — agent reasoning is variable and per-step timeouts cause spurious mid-thought aborts (see [issue #439](https://github.com/rysweet/amplihack-rs/issues/439)). Permitted on `bash` steps that perform external network I/O (`gh`, `curl`, `git fetch`); use a generous floor of **1800s** to guard against stuck sockets, not to bound work. Omit otherwise. |
+| `timeout`     | integer | no       | Step timeout in seconds. Since issue #3869 it ends nothing: `amplihack recipe run` starts the runner with `--timeout-action report`, so when a step passes this many seconds the runner prints one line and the step keeps running. Omit it. |
 | `working_dir` | string  | no       | Working directory override for this step |
 | `model`       | string  | no       | For an `agent` step, the [model tier](./model-tiers.md) the step needs (`fast`, `standard` or `strong`), which amplihack turns into a model, and on Codex a reasoning effort, for the CLI it launches. A value that is not one of the three words is treated as a concrete model id and passed through as typed. |
 | `recipe`      | string  | no       | Sub-recipe path (for `recipe` steps) |
@@ -953,7 +942,7 @@ Recipe execution can fail at multiple levels. For diagnosis:
 | Failure | Symptom | See |
 |---|---|---|
 | Runner binary missing | `recipe-runner-rs: command not found` | [Recipe search path](#recipe-search-path) and [Binary Resolution](./binary-resolution.md) |
-| Step timeout | Bash step killed after `timeout_seconds` (network-I/O steps only; agent steps no longer carry per-step timeouts) | [Recipe Executor Environment](./recipe-executor-environment.md) |
+| Step timeout | None. A step's `timeout:` prints one line when the step passes it; nothing is killed (issue #3869) | [Recipe Executor Environment](./recipe-executor-environment.md) |
 | Routing gap (no step runs) | Empty result after execution phase | [Smart-Orchestrator Recovery](../concepts/smart-orchestrator-recovery.md) |
 | Duplicate issues filed | Repeated `gh issue create` on retries | [Issue Deduplication](./issue-dedup.md) |
 | Condition parse error | `condition` field uses unsupported expression | [Agentic Step Patterns](../concepts/agentic-step-patterns.md) |

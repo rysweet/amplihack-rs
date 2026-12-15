@@ -774,6 +774,14 @@ fn dispatch_recipe(command: RecipeCommands) -> Result<()> {
             // Issue #3869: the runner limit variable has no effect. One line
             // says so, here, for attached runs and the --detach parent alike.
             recipe::warn_if_runner_limit_set(&mut std::io::stderr());
+            // Issue #3869: nor do the step-timeout flag, variable and key.
+            recipe::warn_if_step_timeout_set(
+                step_timeout,
+                recipe::validate_path(working_dir.as_deref().unwrap_or("."), false)
+                    .ok()
+                    .as_deref(),
+                &mut std::io::stderr(),
+            );
             // Issue #1606: --detach / --no-detach, else `recipe.detach` for
             // the directory the steps run in.
             let detach = detach

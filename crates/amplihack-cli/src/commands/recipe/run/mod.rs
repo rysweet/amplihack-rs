@@ -31,6 +31,9 @@ pub(crate) mod removed_keys;
 /// Issue #1267 — bounded mechanical retry for transient transport faults.
 mod retry;
 mod run_binary;
+/// Issue #3869: the runner's stdout, read with no time limit.
+#[cfg(unix)]
+mod stdout_drain;
 /// Issue #1619 — an instance overrides the model tier of one named step.
 pub(crate) mod step_tiers;
 /// Issue #1606: SIGHUP/SIGINT/SIGTERM stop the whole recipe tree.
@@ -39,7 +42,7 @@ pub(crate) mod stop_signal;
 mod termination;
 
 pub use context_sources::resolve_context_args;
-pub(crate) use execute::warn_if_runner_limit_set;
+pub(crate) use execute::{warn_if_runner_limit_set, warn_if_step_timeout_set};
 /// Issue #1569: the auto-switch rerun supervisor uses the same classifier, so
 /// it and the runner never disagree about what a usage limit is.
 pub(crate) use failure_class::{FailureClass, classify_failure_text};
@@ -276,7 +279,7 @@ fn run_recipe_with_options(
     // Issue #1606: --step-timeout, then an inherited AMPLIHACK_STEP_TIMEOUT
     // (passed through untouched, as before), then `recipe.step_timeout`.
     let step_timeout = step_timeout.or_else(|| {
-        let inherited = std::env::var_os("AMPLIHACK_STEP_TIMEOUT").is_some_and(|v| !v.is_empty());
+        let inherited = std::env::var_os(execute::STEP_TIMEOUT_ENV).is_some_and(|v| !v.is_empty());
         if inherited {
             None
         } else {

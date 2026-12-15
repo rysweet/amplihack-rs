@@ -1100,7 +1100,14 @@ pub(super) fn execute_recipe_via_rust_fresh(
             .arg("--output-format")
             .arg("json")
             .arg("-C")
-            .arg(working_dir);
+            .arg(working_dir)
+            // Issue #3869: a step's `timeout:` ends nothing. With `report` the
+            // runner prints one line when a step passes its limit and keeps
+            // waiting; its default would kill the step and fail it. Every
+            // runner that passes the capability probe (`durable_recovery_v1`)
+            // accepts this flag, which the runner added first.
+            .arg("--timeout-action")
+            .arg("report");
 
         if fresh {
             command.arg("--fresh");
@@ -1242,10 +1249,11 @@ pub(super) fn execute_recipe_via_rust_fresh(
             None => env_builder,
         };
         // Issue #439: propagate --step-timeout as AMPLIHACK_STEP_TIMEOUT env var.
-        // When Some(n), the child process sees AMPLIHACK_STEP_TIMEOUT=n (0 = disable).
-        // When None, the env var is not injected (parent-inherited values flow through).
+        // When None, the env var is not injected (parent-inherited values flow
+        // through). Issue #3869: the runner only records the value; it limits
+        // nothing, and the start warning says so.
         let env_builder = match step_timeout {
-            Some(seconds) => env_builder.set("AMPLIHACK_STEP_TIMEOUT", seconds.to_string()),
+            Some(seconds) => env_builder.set(STEP_TIMEOUT_ENV, seconds.to_string()),
             None => env_builder,
         };
 
@@ -1818,16 +1826,35 @@ fn spawn_with_streaming_stderr(
         let _ = stderr_done_tx.send(());
     });
 
-    let mut stdout_handle = child.stdout.take().expect("piped stdout");
-    use std::io::Read;
-    let (stdout_tx, stdout_rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut stdout_buf = String::new();
-        let result = stdout_handle
-            .read_to_string(&mut stdout_buf)
-            .map(|_| stdout_buf);
-        let _ = stdout_tx.send(result);
-    });
+    let stdout_handle = child.stdout.take().expect("piped stdout");
+    // Issue #3869: read until the runner is reaped, then take what the pipe
+    // holds, with no time limit and no wait for other holders to close it.
+    #[cfg(unix)]
+    let stdout_reader = super::stdout_drain::StdoutReader::spawn(stdout_handle)
+        .context("failed to start reading recipe-runner-rs stdout")
+        .map_err(|error| {
+            fail_with_final_record(
+                &correlation,
+                RecipeRunFinalStatus::Failure,
+                child_pid,
+                None,
+                error,
+            )
+        })?;
+    #[cfg(not(unix))]
+    let stdout_rx = {
+        use std::io::Read;
+        let mut stdout_handle = stdout_handle;
+        let (stdout_tx, stdout_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut stdout_buf = String::new();
+            let result = stdout_handle
+                .read_to_string(&mut stdout_buf)
+                .map(|_| stdout_buf);
+            let _ = stdout_tx.send(result);
+        });
+        stdout_rx
+    };
 
     // One clock for this attempt's polling and every teardown grace below:
     // `terminate_recipe_runner`, `sweep_runner_tree` and
@@ -1950,14 +1977,18 @@ fn spawn_with_streaming_stderr(
     #[cfg(unix)]
     reap_recipe_runner_group(child.id(), &runner);
 
-    let stdout_buf = stdout_rx
+    #[cfg(unix)]
+    let stdout_read: anyhow::Result<std::io::Result<String>> = Ok(stdout_reader.finish());
+    #[cfg(not(unix))]
+    let stdout_read = stdout_rx
         .recv_timeout(RECIPE_RUNNER_PIPE_DRAIN_TIMEOUT)
         .with_context(|| {
             format!(
                 "recipe-runner-rs stdout did not close within {:?} after process exit",
                 RECIPE_RUNNER_PIPE_DRAIN_TIMEOUT
             )
-        })
+        });
+    let stdout_buf = stdout_read
         .and_then(|read| read.context("failed to read recipe-runner-rs stdout"))
         .map_err(|error| {
             fail_with_final_record(
@@ -2055,8 +2086,8 @@ fn arm_runner(command: &mut Command) {
         #[cfg(target_os = "linux")]
         let parent = std::process::id() as libc::pid_t;
         // SAFETY: `pre_exec` runs after fork and before exec. `setsid`,
-        // `prctl` and `getppid` are async-signal-safe. `setsid` lets timeout
-        // cleanup terminate the recipe tree.
+        // `prctl` and `getppid` are async-signal-safe. `setsid` lets the
+        // teardown after a stop terminate the recipe tree.
         unsafe {
             command.pre_exec(move || {
                 if libc::setsid() == -1 {
@@ -2367,13 +2398,42 @@ pub(super) fn meaningful_stderr_tail_with_prior_drops(
 
 /// Issue #3869: `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` has no effect. When
 /// it is present (any value, empty or not UTF-8 included), writes one line to
-/// `out` that names it and says so. The run goes on with no limit.
+/// `out` that names it and says so. `amplihack recipe run` sets no time limit
+/// on a run or a step.
 pub(crate) fn warn_if_runner_limit_set(out: &mut dyn std::io::Write) {
     if std::env::var_os(RECIPE_RUNNER_TIMEOUT_ENV).is_some() {
         let _ = writeln!(
             out,
             "amplihack: warning: {RECIPE_RUNNER_TIMEOUT_ENV} has no effect and is ignored; \
-             recipe runs have no time limit (issue #3869)"
+             amplihack recipe run sets no time limit on a run or a step (issue #3869)"
+        );
+    }
+}
+
+/// The variable `--step-timeout` sets for the runner.
+pub(crate) const STEP_TIMEOUT_ENV: &str = "AMPLIHACK_STEP_TIMEOUT";
+
+/// Issue #3869: `--step-timeout`, `AMPLIHACK_STEP_TIMEOUT` and
+/// `recipe.step_timeout` have no effect: the runner only records the value,
+/// and it is started with `--timeout-action report`. When any of them is set
+/// (`flag`, a non-empty variable, or the key in the configuration that applies
+/// to `working`), writes one line to `out` that says so.
+pub(crate) fn warn_if_step_timeout_set(
+    flag: Option<u64>,
+    working: Option<&Path>,
+    out: &mut dyn std::io::Write,
+) {
+    let set = flag.is_some()
+        || std::env::var_os(STEP_TIMEOUT_ENV).is_some_and(|value| !value.is_empty())
+        || working
+            .and_then(crate::user_config::recipe_step_timeout)
+            .is_some();
+    if set {
+        let _ = writeln!(
+            out,
+            "amplihack: warning: --step-timeout, {STEP_TIMEOUT_ENV} and recipe.step_timeout \
+             have no effect; amplihack recipe run sets no time limit on a run or a step \
+             (issue #3869)"
         );
     }
 }
@@ -2504,14 +2564,15 @@ fn terminate_recipe_runner(child: &mut Child, runner: &RunnerClock) -> Result<()
             Ok(None) => Err(kill_error),
             Err(wait_error) => Err(wait_error),
         })
-        .with_context(|| format!("failed to terminate timed-out recipe-runner-rs pid {pid}"))?;
+        .with_context(|| format!("failed to terminate stopped recipe-runner-rs pid {pid}"))?;
     child
         .wait()
-        .with_context(|| format!("failed to wait for timed-out recipe-runner-rs pid {pid}"))?;
+        .with_context(|| format!("failed to wait for stopped recipe-runner-rs pid {pid}"))?;
     Ok(())
 }
 
-/// Apply the configured timeout teardown policy with injectable clock and
+/// Apply the configured teardown policy (SIGTERM, the grace, then SIGKILL)
+/// for a stopped runner, with injectable clock and
 /// process operations, so tests observe signals without real-time races.
 #[cfg(unix)]
 pub(super) fn terminate_recipe_runner_with(
