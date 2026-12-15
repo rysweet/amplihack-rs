@@ -693,6 +693,30 @@ pub enum RecipeCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Close a run once its pull request is merged or closed, or as a hand-off
+    ///
+    /// merged and closed remove the worktrees and branches the run owns (the
+    /// remote head branch only when --pr is verified in that state with that
+    /// head). Every outcome records the close in cleanup-record.json,
+    /// removes the pause record and closes run.json. Refused while another
+    /// attempt of the run is alive. See docs/reference/await-answer.md.
+    #[command(name = "close-run")]
+    CloseRun {
+        /// The run id
+        run_id: String,
+        /// merged, closed or handoff
+        #[arg(long = "outcome", value_name = "OUTCOME")]
+        outcome: String,
+        /// The run's pull request: a URL, or a number with --repo
+        #[arg(long = "pr", value_name = "PR")]
+        pr: Option<String>,
+        /// owner/repo of a numeric --pr
+        #[arg(long = "repo", value_name = "OWNER/REPO")]
+        repo: Option<String>,
+        /// Print the record entry as one JSON object
+        #[arg(long)]
+        json: bool,
+    },
     /// Internal: the process `recipe run --detach` starts in its tmux pane.
     #[command(name = "detached-child", hide = true)]
     DetachedChild {

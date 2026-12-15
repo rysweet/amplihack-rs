@@ -201,6 +201,8 @@ impl Item {
     }
 }
 
+#[path = "close_run.rs"]
+pub(crate) mod close_run;
 #[path = "execute.rs"]
 mod execute;
 #[path = "target_remove.rs"]
@@ -2225,6 +2227,9 @@ struct RecordSweep {
     cleaned_at: String,
     removed: Vec<RecordItem>,
     skipped: Vec<RecordItem>,
+    /// Issue #3931: set on the entry `recipe close-run` appends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed: Option<close_run::Closed>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -2314,6 +2319,7 @@ fn write_record(run_dir: &Path, id: &str, list: &[&Entry]) -> Result<()> {
             .filter(|e| matches!(e.action, Action::Skipped | Action::Failed))
             .map(|e| item(e, true))
             .collect(),
+        closed: None,
     });
     let mut bytes = serde_json::to_vec_pretty(&record)?;
     bytes.push(b'\n');

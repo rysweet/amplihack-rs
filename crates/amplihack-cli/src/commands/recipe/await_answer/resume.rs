@@ -103,7 +103,7 @@ fn locate(target: &str) -> Result<(PathBuf, PathBuf)> {
 /// Whether an attempt of the run in `run_dir` is alive: a process record
 /// whose runner has its recorded start ticks, or an unfinished `run.json`
 /// whose process has them.
-fn attempt_alive(run_dir: &Path) -> bool {
+pub(crate) fn attempt_alive(run_dir: &Path) -> bool {
     if super::super::live_runs::is_live(run_dir, None) {
         return true;
     }

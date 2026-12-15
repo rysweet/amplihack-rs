@@ -20,9 +20,10 @@
 #                                  (the loop's finish) prints the exit the
 #                                  driver ends with. An open-PR end becomes a
 #                                  `question` pause (86). 79 and 75 keep their
-#                                  code and leave a record. merged, closed,
-#                                  paused, a goal's own final word and a
-#                                  merge-ready hand-off are left as they are.
+#                                  code and leave a record. merged and closed
+#                                  run close-run (merge-cleanup); a ready that
+#                                  cannot merge closes as a hand-off. paused
+#                                  and a goal's own final word stand.
 #   goal_pause_wait_owner <td> <owner> <question> <target> <mark>
 #                                  (the turn's wait-owner) pauses on a
 #                                  `question` instead of a blocking wait when
@@ -94,6 +95,27 @@ goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scra
   return "$rc"
 }
 
+# The merge-cleanup stage (#3931): `amplihack recipe close-run` for the run
+# this loop is a step of. It records what it did in loop-end.json under
+# `closed`. A loop with no run folder (a test, a bare call) closes nothing.
+goal_close_run() { # <merged|closed|handoff> <state> <td>
+  local outcome="$1" state="$2" td="$3" d="${AMPLIHACK_RUN_DIR:-}" target out rc
+  case "$d" in /*) ;; *) return 0 ;; esac
+  d="${d%/}"
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] && [ -f "$d/run.json" ] || return 0
+  target="$(goal_pause_target "$td")"
+  out="$(mktemp "$state/.close.XXXXXX")" || return 0
+  "${AMPLIHACK_BIN:-amplihack}" recipe close-run "${d##*/}" --outcome "$outcome" ${target:+--pr "$target"} --json > "$out" 2> "$out.err"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    jq -c --arg o "$outcome" --slurpfile e "$out" '. + {closed:{outcome:$o, removed:($e[0].entry.removed // [] | length), kept:($e[0].entry.skipped // [] | length)}}' \
+      "$state/loop-end.json" > "$state/.loop-end.closed" 2>/dev/null && mv -f -- "$state/.loop-end.closed" "$state/loop-end.json"
+    printf 'auto-drive goal loop: the run closed as %s (cleanup-record.json in its run folder)\n' "$outcome" >&2
+  else
+    printf 'auto-drive goal loop: WARNING: recipe close-run %s failed (exit %s: %s)\n' "$outcome" "$rc" "$(tr -d '\n\r' < "$out.err" | head -c 300)" >&2
+  fi
+  rm -f -- "$out" "$out.err"
+}
+
 goal_pause_end() {
   local rc="$1" state="$2" td="$3" mark="$4" merge_allowed="$5" end detail qo owner question target arc
   [ -n "$state" ] && [ -f "$state/loop-end.json" ] && [ ! -L "$state/loop-end.json" ] || { printf '%s\n' "$rc"; return 0; }
@@ -106,8 +128,13 @@ goal_pause_end() {
   # build goal's ready, or a no-merge ready, is the merge-ready hand-off.
   case "$end" in
     handoff|stopped|failed|usage_limit|refused|orphaned) ;;
-    ready) [ "$merge_allowed" = true ] && case " ${ACTIONS:-} " in *" merge "*) true ;; *) false ;; esac \
-             || { printf '%s\n' "$rc"; return 0; } ;;
+    # merged and closed run the merge-cleanup stage: worktree, branch and
+    # run record closed. A ready that cannot merge is the merge-ready
+    # hand-off: recorded and closed, with nothing removed.
+    merged|closed) goal_close_run "$end" "$state" "$td"; printf '%s\n' "$rc"; return 0 ;;
+    ready) if [ "$merge_allowed" != true ] || case " ${ACTIONS:-} " in *" merge "*) false ;; *) true ;; esac; then
+             goal_close_run handoff "$state" "$td"; printf '%s\n' "$rc"; return 0
+           fi ;;
     *) printf '%s\n' "$rc"; return 0 ;;
   esac
   goal_pause_run_dir >/dev/null || { printf '%s\n' "$rc"; return 0; }

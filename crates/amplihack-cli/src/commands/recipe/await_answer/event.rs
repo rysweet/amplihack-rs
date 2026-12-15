@@ -267,7 +267,7 @@ fn repo_of(params: &Value) -> Result<String> {
         .with_context(|| format!("repo must be <owner>/<name>, not {repo:?}"))
 }
 
-fn repo_and_number(params: &Value) -> Result<(String, u64)> {
+pub(crate) fn repo_and_number(params: &Value) -> Result<(String, u64)> {
     let repo = repo_of(params)?;
     let pr = match params.get("pr") {
         Some(Value::Number(n)) => n.as_u64(),
@@ -363,7 +363,7 @@ fn check_run(params: &Value) -> Result<Outcome> {
 
 /// Runs `gh` once and reads its stdout as one or more JSON values (a
 /// paginated `gh api` prints one per page).
-fn gh_json_pages(args: &[&str]) -> Result<Vec<Value>> {
+pub(crate) fn gh_json_pages(args: &[&str]) -> Result<Vec<Value>> {
     let mut child = Command::new("gh")
         .args(args)
         .stdin(Stdio::null())

@@ -12,6 +12,7 @@
 //!
 //! The contract is docs/reference/await-answer.md.
 
+pub(crate) mod close;
 pub(crate) mod event;
 pub(crate) mod record;
 pub(crate) mod resume;

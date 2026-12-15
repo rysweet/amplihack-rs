@@ -891,6 +891,15 @@ impl RunWorkspace {
                 }
                 .as_str()
                 .to_string();
+                // Issue #3931: a run that closed itself (`recipe close-run`
+                // from its merge-cleanup step) and then succeeded keeps the
+                // outcome it recorded: merged, closed or handoff.
+                if runtime.is_ok()
+                    && outcome == Outcome::Success
+                    && let Some(closed) = super::sweep::close_run::closed_outcome(&scope.run_dir)
+                {
+                    scope.report.outcome = closed;
+                }
                 scope.report.steps = steps;
                 scope.report.log_path = log_path;
                 let report = scope.write_report();

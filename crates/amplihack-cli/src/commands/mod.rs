@@ -832,6 +832,19 @@ fn dispatch_recipe(command: RecipeCommands) -> Result<()> {
         RecipeCommands::Resume { target, json } => {
             recipe::await_answer::resume::run_resume(&target, json)
         }
+        RecipeCommands::CloseRun {
+            run_id,
+            outcome,
+            pr,
+            repo,
+            json,
+        } => recipe::await_answer::close::run_close_run(
+            &run_id,
+            &outcome,
+            pr.as_deref(),
+            repo.as_deref(),
+            json,
+        ),
         RecipeCommands::DetachedChild { log, spec } => {
             let code = recipe::detach::run_detached_child(&spec, &log)?;
             if code == 0 {
