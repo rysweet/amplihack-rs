@@ -284,7 +284,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
                 t,
                 ctx.identity_reader(),
                 Some(&first),
-                swap::Mover::rotator(saw.may_cross),
+                swap::Mover::rotator(saw.may_cross, ctx.settings.approve_account_moves),
                 ctx.exchange.as_ref(),
             ) {
                 Ok(from) => from,

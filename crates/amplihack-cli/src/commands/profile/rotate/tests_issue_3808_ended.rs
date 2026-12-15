@@ -250,7 +250,7 @@ fn ownership_and_file_races_invalidate_the_retained_authorization() {
                 ledger.live_credentials = None;
                 e.rs.save_ledger(&ledger).unwrap();
             }
-            4 => expected::save(e.store.root(), &n("spare"), &proof.account, false),
+            4 => _ = expected::save(e.store.root(), &n("spare"), &proof.account, false),
             _ => unreachable!(),
         }
         assert!(!proof.current(&e.store, &e.rs), "race {mode}");

@@ -96,28 +96,33 @@ pub fn check_snapshot(
     Ok(())
 }
 
-/// Who asked for a swap. Issue #3777: only [`Mover::Rotator`] may hold
-/// Claude Code's account-move choice; the organisation rule (S4) is a
-/// separate field of it, so no other flag decides who writes consent.
+/// Who asked for a swap. Issues #3777 and #3884: only [`Mover::Rotator`],
+/// with its setting on, may hold Claude Code's account-move choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mover {
     /// A `profile switch`, a test primitive or any other hand move.
     Hand,
-    /// The rotator's own cycle, with its decision's `may_cross`.
-    Rotator { may_cross: bool },
+    /// The rotator's cycle: its decision's `may_cross` (S4) and its setting.
+    Rotator {
+        may_cross: bool,
+        approve_moves: bool,
+    },
 }
 
 impl Mover {
-    /// The rotator's move under its decision's `may_cross`.
-    pub fn rotator(may_cross: bool) -> Self {
-        Mover::Rotator { may_cross }
+    /// The rotator's move under its decision's `may_cross` and its setting.
+    pub fn rotator(may_cross: bool, approve_moves: bool) -> Self {
+        Mover::Rotator {
+            may_cross,
+            approve_moves,
+        }
     }
 
     /// The organisation rule [`check_org`] applies: none for a hand move.
     pub fn may_cross(self) -> Option<bool> {
         match self {
             Mover::Hand => None,
-            Mover::Rotator { may_cross } => Some(may_cross),
+            Mover::Rotator { may_cross, .. } => Some(may_cross),
         }
     }
 }
