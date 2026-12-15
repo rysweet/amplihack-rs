@@ -1219,6 +1219,13 @@ would otherwise make it swap on every cycle. So a failed live probe leads to
 a swap only on the **third failure in a row**. Until then the rotator stays
 and logs why.
 
+A live read that answers HTTP 429, or that is declined under the retry
+deadline an earlier 429 set, is not counted as a failure and never leads to
+this swap, however many come in a row. The rotator stays and logs
+`stay: live read answered HTTP 429, not counted as a failed probe`. A
+recorded block, such as a step's limit stop, still moves it. See
+[Rotate failed live probes](../reference/profile-command.md#rotate-failed-live-probes).
+
 The post-swap hold (`--hold`) does not keep a live login whose probe has
 failed three times in a row: the hold is for logins that can both run, and
 the failures are the event that ends it. No timer is added or shortened.
@@ -1240,6 +1247,7 @@ and the third failure comes inside the hold:
 
 The count is kept by the running `watch` process. It goes back to zero when
 the live login is measured, after any swap, and when the rotator restarts.
+A 429 read leaves it as it was, neither raised nor reset.
 The one-shot `amplihack profile rotate` counts every failure as the first, so
 it never swaps because of a failed probe alone. The rotator swaps for this
 reason at most once every three cycles.
