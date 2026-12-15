@@ -323,8 +323,9 @@ pub struct Move<'a> {
 /// cycle's snapshot): the [`known_keys`], the incoming login's own, and the
 /// outgoing login's when it was no API key, whatever their kind or
 /// organization. An account without a uuid or an organization gives no key.
-/// `None` when the root cannot be read, with one warning and one line in the
-/// rotate log of `rs`. The caller asks only when [`approves`] the move.
+/// `None` when fewer than two keys make no pair, or the root cannot be read,
+/// with one warning and one line in the rotate log of `rs`. The caller asks
+/// only when [`approves`] the move.
 pub fn hold(rs: &RotateState, store: &ProfileStore, s: &Snap, m: Move<'_>) -> Option<Hold> {
     let mut keys = known_keys(store).map_err(|e| skipped(rs, e)).ok()?;
     keys.extend(m.incoming.and_then(login_key));
@@ -333,7 +334,7 @@ pub fn hold(rs: &RotateState, store: &ProfileStore, s: &Snap, m: Move<'_>) -> Op
     }
     keys.sort();
     keys.dedup();
-    Some(Hold { keys })
+    (keys.len() > 1).then_some(Hold { keys })
 }
 
 #[cfg(test)]

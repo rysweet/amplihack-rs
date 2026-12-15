@@ -109,12 +109,16 @@ pub fn at_sign_in(store: &ProfileStore, home: &Path, account: &Account) {
 
 /// After `profile add` and a hand `profile switch` that moved a login:
 /// writes every folder with `home` as `$HOME` when the setting's variable
-/// leaves it on. No `home` writes nothing.
+/// leaves it on. No `home`, or a store with no state folder yet, writes
+/// nothing and creates nothing.
 pub fn after_command(store: &ProfileStore, home: Option<&Path>) {
     if !enabled() {
         return;
     }
-    if let Some(home) = home {
+    // A store with no state folder holds no record yet; the lock would make
+    // one, and nothing outside the rotator may create it (issue #1618).
+    let used = State::new(store.root()).is_ok_and(|s| s.exists());
+    if let Some(home) = home.filter(|_| used) {
         sync_locked(&RotateState::new(store.root()), store, home);
     }
 }
