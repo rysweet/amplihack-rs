@@ -45,6 +45,7 @@ fn settings(wait: u64) -> Settings {
         sign_in_end_margin: 7200,
         sign_in_end_alert_days: 3,
         models: Default::default(),
+        credit_fallback: Default::default(),
     }
 }
 

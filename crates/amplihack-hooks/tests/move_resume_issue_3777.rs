@@ -818,6 +818,26 @@ fn qualifies_needs_a_rotator_plan_move_onto_the_live_login() {
     assert!(!qualifies(&same, Some(&c), START - 300, None, START));
 }
 
+/// Issue #3867: a move onto the rotator's credit fallback for want of plan
+/// room is a move between plan logins, recorded with the fallback's
+/// overflow tier; a move onto a marked overflow profile is not.
+#[test]
+fn qualifies_takes_a_move_onto_the_credit_fallback_but_not_onto_overflow() {
+    use amplihack_utils::rotator_status::swap_record::CREDIT_FALLBACK_TIER;
+    let c = cycle("stayed", "work");
+    let onto = |tier| SwapRecord {
+        overflow: Some(OverflowTarget {
+            tier,
+            spend_block: false,
+        }),
+        ..moved(4, 120)
+    };
+    let fallback = onto(CREDIT_FALLBACK_TIER);
+    assert!(fallback.has_room());
+    assert!(qualifies(&fallback, Some(&c), START - 300, None, START));
+    assert!(!qualifies(&onto(2), Some(&c), START - 300, None, START));
+}
+
 // ── One waiting hook per session ────────────────────────────────────────────
 
 #[test]

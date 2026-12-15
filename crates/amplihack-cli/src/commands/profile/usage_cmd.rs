@@ -296,6 +296,8 @@ pub(super) struct Row {
     /// Issue #3813: the profile is in the auto-switch `exclude` list. Its
     /// usage may have been read with its stored token; see [`Self::is_excluded`].
     pub(super) excluded: bool,
+    /// Issue #3867: the rotator's credit fallback (`--credit-fallback`).
+    pub(super) credit_fallback: bool,
 }
 
 impl Row {
@@ -1051,6 +1053,8 @@ struct Marks {
     lease: Option<auto_switch::LeaseView>,
     overflow: Vec<ProfileName>,
     blocked: std::collections::BTreeMap<String, i64>,
+    /// Issue #3867: the credit fallback, as `rotate status` shows it.
+    credit_fallback: Option<ProfileName>,
 }
 
 fn read_marks(store: &ProfileStore) -> Marks {
@@ -1069,7 +1073,20 @@ fn read_marks(store: &ProfileStore) -> Marks {
         lease,
         overflow,
         blocked,
+        credit_fallback: credit_fallback(store),
     }
+}
+
+/// Issue #3867: the running rotator's credit fallback, else the variable's.
+#[cfg(unix)]
+fn credit_fallback(store: &ProfileStore) -> Option<ProfileName> {
+    super::rotate::credit_fallback(store.root())
+}
+
+/// No rotator runs off Unix.
+#[cfg(not(unix))]
+fn credit_fallback(_: &ProfileStore) -> Option<ProfileName> {
+    None
 }
 
 /// The active spend blocks, by profile name.
@@ -1180,6 +1197,7 @@ impl ApiKeys {
                     sign_in_end_cause: None,
                     sign_in_ended: false,
                     excluded: false,
+                    credit_fallback: false,
                 }
             })
             .collect()
@@ -1200,6 +1218,7 @@ fn build_rows(
         lease,
         overflow,
         blocked,
+        credit_fallback,
     } = marks;
     profiles
         .iter()
@@ -1236,6 +1255,7 @@ fn build_rows(
                 sign_in_end_cause: None,
                 sign_in_ended: false,
                 excluded: excluded(name),
+                credit_fallback: credit_fallback.as_ref() == Some(name),
             }
         })
         .collect()
@@ -2712,6 +2732,9 @@ pub(super) fn marks_parts(row: &Row, with_live: bool) -> Vec<String> {
         (false, Some(t)) => parts.push(format!("blocked until {}", utc_time(t))),
         (false, None) => {}
     }
+    if row.credit_fallback {
+        parts.push("credit fallback".to_string()); // Issue #3867.
+    }
     if row.source == Some(Source::Fallback) {
         parts.push("(fallback)".to_string());
     }
@@ -2964,6 +2987,8 @@ struct JsonRow<'a> {
     live_in: Option<&'static str>,
     overflow: bool,
     overflow_blocked_until: Option<i64>,
+    /// Issue #3867: the rotator's credit fallback.
+    credit_fallback: bool,
     kind: &'static str,
     /// Issue #3750: the sign-in end time in UTC, or `unknown`.
     sign_in_ends: String,
@@ -3064,6 +3089,7 @@ fn json_rows(rows: &[Row]) -> Vec<JsonRow<'_>> {
             live_in: r.live_in.then_some(default_live::LABEL),
             overflow: r.overflow,
             overflow_blocked_until: r.overflow_blocked_until,
+            credit_fallback: r.credit_fallback,
             kind: if r.api_key { "api-key" } else { "subscription" },
             sign_in_ends: sign_in_end_text(r.sign_in_ends),
             sign_in_end_cause: r.sign_in_end_cause,

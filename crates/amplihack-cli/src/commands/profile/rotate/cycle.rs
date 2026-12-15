@@ -21,6 +21,7 @@ use super::pin::{self, Gate as PinGate}; // the switch-hold gate
 pub use super::prelude::prototype_guard;
 use super::prelude::{Prelude, locked_prelude};
 use super::revalidate::{self, Verdict};
+use super::settings::credit_fallback_hook::stay_room as credit_stay_room;
 use super::swap::{self, Source};
 use super::{dry_run::dry_run, held::held_cycle, identify::LiveId};
 use super::{history, spend_blocks::window_reset::lift_locked};
@@ -200,21 +201,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             first = *fresh;
             *super::spend_blocks::credit_entry::hold(ctx, &first, m)
         }
-        Verdict::Skip(why) => {
-            out.emit(t, &msg::changed(&why));
-            let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
-            // A record written while this cycle measured unlocked (a `profile
-            // switch`, or another cycle) is newer than anything this cycle
-            // knows. Overwriting it with `skipped` would lose a switch's
-            // record, and the held cycles after it would then write a bare
-            // `held`, so the limit-resume hook would never wake sessions
-            // stopped before the switch (#1691).
-            if !outcome::newer_than(l.last_cycle.as_ref(), m.measured_at) {
-                let at = Some(m.measured_at);
-                save(ctx, &mut l, CycleOutcome::Skipped, t, at, None, None)?;
-            }
-            return Ok(CycleOutcome::Skipped);
-        }
+        Verdict::Skip(why) => return record::skipped(ctx, &mut out, &why, m.measured_at, t),
     };
     let (_, others_shown) = shown(&m, first.live_excluded, (ctx.now)());
     let unread = overflow_record::unmeasured(&first, &m.seen, &m.unknown_plan); // Issue #3728.
@@ -238,10 +225,17 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     let probes = probed.as_ref();
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, &saw.extra, measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
+    // Issue #3867: the fallback's line and room, for the decision the cycle ends with.
+    let fb = saw
+        .credit_fallback
+        .settle(&ctx.settings, live_name(&first.live), &decision);
+    fb.line.iter().for_each(|line| out.emit(t, line));
     let room = if first.ended_owner.is_some() {
         // Usage can still answer for an ended login. It cannot establish
         // capacity or turn the no-target recovery ALERT into an advisory.
         Room::Unread
+    } else if fb.on_credit {
+        credit_stay_room(&l, live_name(&first.live), t) // #3867: on credits
     } else {
         Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked)
     };
@@ -384,6 +378,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             tag,
             swapped: swapped.as_ref(),
             swapped_at,
+            on_credit: fb.on_credit && outcome != CycleOutcome::Alerted,
         },
     )?;
     // Issue #1634: link the session dirs of both profiles swapped, after the
