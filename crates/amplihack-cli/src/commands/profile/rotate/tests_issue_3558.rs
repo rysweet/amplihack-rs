@@ -142,6 +142,7 @@ impl Case {
             platform_block: None,
             live_projected: None,
             regains_first: None,
+            live_counted: false,
             swapped_at: None,
             now: NOW,
         })

@@ -7617,7 +7617,12 @@ hold:
   [overflow decision](#overflow-decision) (session room and no model week at
   or above `--week-at`), even one the [hold](#rotate-hold) keeps out;
 - every other pass ended in the ALERT: none made a move, onto a credit
-  login or the API key included.
+  login or the API key included. Off a live plan login on which a named
+  model's week counts (issue #3885), a stay that the #3689 rule made in
+  place of a move or of the ALERT counts as that ALERT. A plan login at or below the ceiling
+  that is room for the overflow decision still keeps that stay in place, even
+  one the #3689 rule does not take because its all-models week is at or
+  above `--week-at`.
 
 A candidate meets every part of the eligible rule except the ceiling: both
 windows below 100%, session room, no recorded block, no `spend_limit`
@@ -10105,7 +10110,28 @@ model weeks at or above `--week-at` is a named model; it is then judged on its
 session and all-models week alone:
 
 - A live plan login whose session and all-models week leave it room stays on
-  its plan login. It may move to a plan login whose session and all-models
+  its plan login. They leave it room when they need no swap by `--session-at`
+  and `--week-at`, or when the session is below `--session-at` and the
+  all-models week is at or below `--target-week-max` (issue #3885). A
+  reading that fails both enters overflow only where its session and
+  all-models week alone would: a live all-models week above
+  `--target-week-max` and below 100%, with the session below `--session-at`,
+  is weekly room that keeps the host off credit logins (issue #3860), and
+  that test also reads the session and all-models week alone. So does the
+  test of whether the live login is eligible: at or above `--session-at`
+  with an eligible all-models week, it keeps the API key, and a credit login
+  whose session is at or above `--session-at`, unused as it would with no
+  model week spent. The time at which each plan login, the live one
+  included, regains room is taken from its session and all-models week
+  alone as well (issue #3885). That time is read for the `--overflow-wait`
+  test off a live plan login and off a credit login that cannot spend, for
+  the test of whether a stored reset has passed, which makes a plan login
+  unknown and reads it again, and for the logins the ALERT names as
+  regaining room within the wait. So a named model's reset neither starts
+  nor ends that wait, and never hides a session reset that has passed. A
+  plan login read again for a passed reset is not rejected for a named
+  model's week: the decision made again judges it on its session and
+  all-models week. It may move to a plan login whose session and all-models
   week are below `--session-at` and `--week-at` and which has no per-model
   week at or above `--week-at`. When the model week alone would have moved it
   onto overflow, the rotate log has one line, `overflow: not entered for
@@ -10123,8 +10149,98 @@ session and all-models week alone:
   not reject it for a named model's week.
 
 A step's standing [record of a limit on one model](#a-limit-on-one-model)
-is read as that model's spent week by these rules, named or not (issue
-#3706).
+is read as that model's spent week by these rules (issue #3706). On the
+live plan login, a named model's week still counts in two cases (issue
+#3885): a standing record for that model, when `--models` is unset or names
+the model, and a spent week of a model `--models` names. Such a week is
+judged as follows:
+
+- When the live login's session and all-models week need no swap, by
+  `--session-at` and `--week-at`, the counted week makes a move due. The
+  move goes only to a plan login whose session and all-models week have room
+  and whose per-model weeks are all below `--week-at`. With none, the watch
+  stays. No credit login, pay-per-token login or `--credit-fallback` profile
+  is taken for it. A plan login above `--target-week-max` that is
+  [weekly room above the ceiling](#weekly-room-above-the-ceiling) and has
+  room for that model is plan capacity, and the move takes it when no
+  eligible plan login at or below the ceiling is room for the overflow
+  decision (issue #3860). A plan login whose all-models week is at or above
+  `--week-at` and at or below `--target-week-max` is not taken for the move,
+  as before this change; while one is room for the overflow decision, the
+  watch stays and no login above the ceiling is taken either. A plan login
+  on which a named model's week would count once it is live, by the same two
+  cases, is no target while the live plan login is itself room for the
+  overflow decision, judged on its session and all-models week. After a
+  move onto a login above the ceiling, that login keeps its own room and the
+  next cycle stays. Off a live login that is not itself room, with a credit
+  login or the API key marked and free of a block, such a login is kept out
+  only where the decision without it moves onto a plan login above the
+  ceiling in the same cycle, as described in
+  [weekly room above the ceiling](#weekly-room-above-the-ceiling): off a
+  live login past `--session-at`, the host goes to the login above the
+  ceiling directly and is not moved twice. Where that login cannot be taken
+  in the same cycle, for example because it is in another organisation and
+  the live login may not cross, or the `--overflow-wait` gate has not
+  passed, such a login stays a target ahead of overflow, as before (issues
+  #3706, #3714). A watch cycle that has read no credit login yet reads the
+  credit logins before it decides between the two. The live login has no room for
+  that model: it is judged on its reading as measured, whose week is at or
+  above `--week-at`, so the move may cross organisations as off any live
+  login spent on its week (issue #3368). A record that does not
+  stand, and a named week with neither case, make no move due on their own.
+- When the session or all-models week needs a swap on its own, the counted
+  week is not what narrows the targets. The live login cannot serve that
+  model, so it is read as having no room, as on a host without the flag: the
+  move onto a plan login needs no margin and may cross organisations. That
+  reading is for plan targets only. A credit login, the API key and the
+  default pointer of issue #3862 are reached in another organisation only
+  where the session and all-models week alone may cross, so session
+  pressure alone never crosses to them. While the session is
+  below `--session-at` and the all-models week is at or below
+  `--target-week-max`, the rule above still keeps the host off credit
+  logins, pay-per-token logins and the `--credit-fallback` profile, and it
+  keeps only a move onto a plan login with no per-model week at or above
+  `--week-at`, as for any named model's week (issue #3689). Above
+  `--target-week-max` with the session below `--session-at` and both windows
+  below 100%, the live login is weekly room (issue #3860) and stays off
+  those too. The `--credit-fallback` profile is taken only when the live
+  login has no room on its session and all-models week alone, so a counted
+  week never moves the host onto it unless it would be taken with no record
+  and no `--models`: a session at or above `--session-at` and below 100%,
+  with an all-models week below 100%, takes no fallback. The default pointer
+  of issue #3733 reads the live login's room the same way, so a named week
+  alone writes no pointer, and a pointer the rotator wrote ends at a cycle
+  in which the live login has that room, even with a named week at 100%.
+  A live login under any standing block, a credit login included, never has
+  that room, whatever its windows read, so the pointer is written and kept
+  for it as before.
+  The pointer crosses organisations only where the session and all-models
+  week alone may cross: the organisation of the credit login a session runs
+  in is read from its folder's `.claude.json`, with no request. That check
+  holds on every host, with or without the flag: where session pressure
+  alone may not cross, no pointer names a credit login in another
+  organisation. The API key, a credit login and the fallback are
+  entered only where the session and all-models week alone would enter
+  them, as with no model week spent.
+- When a week of a model the flag does not name makes the move due on its
+  own, the counted model ranks plan logins with room for it first. It
+  removes no login from the pool: a plan login with room only for the
+  unnamed model is still taken where it would be without the record. Room
+  for the counted model ranks ahead of the `--session-at` line and of more
+  room: a login with room for it is taken before one with more room or a
+  lower session whose week for it is spent, since a move onto a login that
+  cannot run that model's work does not serve the host. The first pick is
+  made by the rotator's own target rules for the move being made, the
+  [session room](#session-room) and margin rules of issue #1906 included, so
+  it never takes a login those rules would not take. Ranking never changes
+  the [organisation pool](#rotate-target-choice): the first pick is taken
+  only when it is in the organisation group the move without the ranking
+  would use, so a counted model that only ranks never makes the move cross
+  to another organisation, or leave the live login's organisation, where
+  that move would not.
+
+The move's `swap` line is followed by a line naming the counted model; see
+[Rotate log](#rotate-log).
 
 Name a model only when sessions on that model can wait for its week to
 reset: on a host whose supervising sessions run on that model, keeping the
@@ -10951,8 +11067,11 @@ stands:
   `until`, beside the weeks the probe read. Every rule that reads a spent
   model week reads it: a live login with the record is moved off, to a
   login with room for that model first; a target with the record
-  [ranks](#ranking) behind every target with room for that model; and
-  `--overflow-ignores-model-week` applies to it as to a spent week.
+  [ranks](#ranking) behind every target with room for that model. On a
+  login other than the live plan login, `--overflow-ignores-model-week`
+  applies to it as to a spent week. On the live plan login it counts despite
+  the flag when `--models` is unset or names the model (issue #3885; see
+  [Rotate overflow](#rotate-overflow)).
 - When the probe already shows that model's week at 100% or more, nothing
   is added. A failed, unknown or still-running probe is left as it is, so a
   record never turns a reading the rotator could not take into one with no
@@ -13581,6 +13700,7 @@ run and prints their `reread:` lines; see
 | `auto-switch: profile <name> was passed over: it has no login file and the macOS Keychain could not be read (<cause>)` | macOS only. This cycle's [capacity file](#capacity-writers) write left overflow profile `<name>` out because its [Keychain could not be read](#keychain-unreadable). Written once while that lasts, and again when the Keychain is unreadable again after a cycle in which it answered, or after the rotator restarts. An excluded profile gets no line. The cycle goes on. |
 | `overflow: on <name>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written after an `overflow-in` swap. When eligible plan logins at or above `--session-at` were passed over, it reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`, and so does the `overflow: staying on` line. When plan logins were counted as not measured, both lines end with `; <N> not measured (<name> (<why>), ...)` (issue #3689). `<why>` is the candidate skip, such as `session running by process <pid> (<exe>)`, `leased`, `hosting`, `parked`, `no account` or `directory refused`; `reset passed, not read again`; or the label of a failed read, such as `HTTP 429`. The cycle makes no test call on such a login, so no call's answer is named (issue #3848). The `per-token` line names them in the same way. |
 | `overflow: staying on <name>; <why>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written in every cycle that stays on overflow profile `<name>`. `<why>` is `below its thresholds`, or `at a threshold, no login with room` when the login's session or a week is at a threshold or its projected session reaches `--session-at` and no login can take its place. After `overflow-in` the `overflow: on` line is written instead (issue #3728). |
+| `move due: the <model> (step limit recorded\|listed in --models) week counts although --overflow-ignores-model-week names it` | Written after the `swap` line of a move off the live plan login that a week of `<model>` made due although `--overflow-ignores-model-week` names the model: a standing step limit record for it, or `--models` naming it. Names no login. A preview writes it after its `would swap` line (issue #3885). See [Rotate overflow](#rotate-overflow). |
 | `overflow: not entered for <name>; only its <model> week is at or above --week-at, its all-models week and session have room` | The live plan login's week for `<model>`, a model `--overflow-ignores-model-week` names, alone would have moved it onto a marked overflow profile, and the rule declined it: its session and all-models week leave it room. Written in each such cycle, which stays on the plan login (issue #3689). See [Rotate overflow](#rotate-overflow). |
 | `overflow: off <name>; back on plan profile <name>` | Written after an `overflow-out` swap. |
 | `ALERT: overflow profile <name> hit its spend limit; blocked until <time>` | A [spend block](#overflow-spend-limit-block) was recorded. Written once per block. |
@@ -13598,7 +13718,7 @@ run and prints their `reread:` lines; see
 | `damp: <name> later reading shows room; swap-back allowed` | A reading of `<name>` taken after the rotator swapped away from it shows room, so its `swapped_away` entry was removed. Written in the [record step](#rotate-cycle), after the cycle's `swap`, stay or ALERT line, and never by `--dry-run`. |
 | `ALERT: no profile has capacity live=<name> s=<n>% w=<n>% (candidates: <counts>)` / `ALERT: no capacity known live=<name> s=<n>% w=<n>% (candidates: <counts>)` | No login is eligible and the live login is past a threshold or has no room. The first wording is written only when every other plan login is known, by a fresh or last good reading, to have a window at 100%, a spend limit or an active block; a login the cycle skipped before probing it is never read, so it keeps the second wording. The second is written in every other case. `<counts>` lists, in this order and leaving out any zero count, `<N> unknown (<label>)` for each [label](#rotate-unknown-readings) in the order `HTTP 429`, `transport`, `identity unavailable`, `timeout`, `still running`, `probe error`; `<N> not read (<reason>)` for each plan login skipped before any probe, in the wording of that login's `skip:` line (written when the set of skipped logins changes, so often in an earlier cycle); `<N> failed`; `<N> blocked until <time>`, the earliest block end as UTC to the minute; `<N> exhausted`; `<N> above week ceiling <n>%`; and `unknown (timeout)` when the confirmation deadline left a target unread. With nothing to count it is `candidates: none`. The line holds no profile names. The ALERT kind stays `no-capacity`, and the key is `no-capacity` for the first wording and `no-capacity/known` for the second, so a change of wording writes a new line and a change in the counts does not. `--dry-run` prints it as `would alert: no profile has capacity live=<name> s=<n>% w=<n>% (candidates: <counts>)`, or `would alert: no capacity known ...`, without the `ALERT: ` prefix. See [Rotate no target](#rotate-no-target). |
 | `ALERT: credit logins unavailable (session running): <profiles>; staying on <name> (candidates: <counts>)` | Written in place of the two lines above when a session runs on a credit login, no other ALERT applies and the rotator does not point new launches at that login (next line). `<profiles>` lists the credit logins with a running session, and `<counts>` is as above. Such a credit login is not a target: after a swap, the session and the live login would both use the same login, and either could refresh its token. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-session`. In the same case, the `API key not used`, `overflow marked but held` and `the API key is blocked` ALERTs end with `; credit logins unavailable (session running): <profiles>`. |
-| `ALERT: new launches use credit login <credit> through the default pointer, since a session runs in its folder; <name> stays in ~/.claude` | Written in place of the line above when the live login `<name>` has no room, exactly one usable credit login is kept out only by a session running in its folder, and the overflow rule would move onto it were it free (issue #3733). The rotator writes the default pointer naming `<credit>` and a record that it wrote it; no login file moves. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-pointed`. The pointer is cleared at the rotator's next move. |
+| `ALERT: new launches use credit login <credit> through the default pointer, since a session runs in its folder; <name> stays in ~/.claude` | Written in place of the line above when the live login `<name>` has no room, exactly one usable credit login is kept out only by a session running in its folder, and the overflow rule would move onto it were it free (issue #3733). The rotator writes the default pointer naming `<credit>` and a record that it wrote it; no login file moves. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-pointed`. The pointer is cleared at the rotator's next move, and at any cycle in which the live login has fresh room on its session and all-models week, read with no week of a model that `--overflow-ignores-model-week` names counted and under no standing block, on any host and whatever the cycle decides, a refused swap included (issue #3885). |
 | `stay: live room <R>, best other login has room <M>, a move needs <N>` | The live login has room, a login is eligible, and none has the `N = R + max(--margin, 1)` room that a move needs. When only a login in another organisation has room, `best other login has room <M>` reads `only a login in another organisation has room`. When the live probe read nothing usable, `<R>` is `unknown` and `<N>` is `--margin`. Written once per key `no-capacity/stay`, advisory when the live reading qualifies (see [Rotate advisory alert](#rotate-advisory-alert)). It is not an ALERT. `--dry-run` prints `would stay (live room <R>, ...)`. |
 | `stay: held after last swap (<S>s of <H>s): <name> is at s=<n>%, at or above --session-at` | The [hold](#rotate-hold) kept the rotator on the live login, which has room, instead of moving to `<name>`. Written once per key `no-capacity/held`, advisory when the live reading qualifies. |
 | `stay: no candidate confirmed by a fresh reading` | Every qualifying login was rejected at [confirmation](#rotate-confirmation), at least one of them unknown or superseded, whatever room the live login has. When every rejection showed no room, the no-target line is written instead. Written once per key `no-capacity/unconfirmed`, advisory or hard as the [advisory rule](#rotate-advisory-alert) says. |
