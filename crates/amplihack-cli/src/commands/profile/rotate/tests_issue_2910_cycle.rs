@@ -326,14 +326,30 @@ fn s1_the_same_login_is_taken_the_moment_the_live_login_has_no_room() {
 
 // --- AC3: the week ceiling in a cycle ----------------------------------------------------------
 
+/// Issue #3860: a login at 98% of its week is taken only as the last resort
+/// off a spent live login, and its swap line says so. Without session room
+/// it is not taken, and the summary counts it above the ceiling.
 #[test]
-fn ac3_a_login_at_98_percent_of_its_week_is_never_chosen_and_the_summary_counts_it() {
+fn ac3_a_login_at_98_percent_of_its_week_is_only_a_last_resort_and_the_summary_counts_it() {
     let f = fleet(&["third"], &[]);
     let out = run(
         &f,
         reporter(),
         exh(100.0, 20.0),
         &[("third", rd(10.0, 98.0, None))],
+        &[],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("third"), "{log}");
+    assert_eq!(log.matches(&above_ceiling("third")).count(), 1, "{log}");
+
+    let f = fleet(&["third"], &[]);
+    let out = run(
+        &f,
+        reporter(),
+        exh(100.0, 20.0),
+        &[("third", rd(84.0, 98.0, None))],
         &[],
     );
     let log = f.log();
@@ -377,13 +393,27 @@ fn ac3_the_ceiling_is_the_setting() {
         &[("third", rd(10.0, 85.0, None))],
         &[],
     );
-    assert_eq!(out, CycleOutcome::Alerted, "{}", f.log());
-    assert!(f.log().contains("1 above week ceiling 80%"), "{}", f.log());
+    // Issue #3860: at the default ceiling of 95 this would be an ordinary
+    // move. At 80 the login is above the ceiling, so it is taken only as the
+    // last resort off the spent live login, and its swap line says so.
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("third"), "{log}");
+    assert_eq!(log.matches(&above_ceiling("third")).count(), 1, "{log}");
 }
 
-/// Off an overflow profile onto a plan login: the ceiling applies there too.
+/// The swap line's suffix for a move onto `who` above the ceiling (#3860).
+fn above_ceiling(who: &str) -> String {
+    use crate::commands::profile::rotate::decide::target_msg::ceiling::suffix;
+    suffix(Some(&name(who)), &name(who))
+}
+
+/// Off an overflow profile onto a plan login. Issue #3860: a login at 98% of
+/// its week with session room is weekly room, so the rotator leaves credits
+/// for it, after every login under the ceiling, and its swap line says so.
+/// Without session room it is not taken.
 #[test]
-fn ac3_leaving_an_overflow_login_never_picks_a_week_of_98() {
+fn ac3_leaving_an_overflow_login_picks_a_week_of_98_only_with_session_room() {
     let f = fleet(&[], &[]);
     f.mark_overflow("work");
     // `work` is the overflow login, healthy. `spare` is the only plan login.
@@ -392,6 +422,20 @@ fn ac3_leaving_an_overflow_login_never_picks_a_week_of_98() {
         reporter(),
         rd(10.0, 10.0, None),
         &[("spare", rd(10.0, 98.0, None))],
+        &[],
+    );
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    assert_eq!(log.matches(&above_ceiling("spare")).count(), 1, "{log}");
+
+    let f = fleet(&[], &[]);
+    f.mark_overflow("work");
+    let out = run(
+        &f,
+        reporter(),
+        rd(10.0, 10.0, None),
+        &[("spare", rd(84.0, 98.0, None))],
         &[],
     );
     assert!(f.live_is("work"), "{out:?}\n{}", f.log());

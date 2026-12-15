@@ -140,6 +140,7 @@ impl Case {
             blocks: &self.blocks,
             platform_block: None,
             live_projected: None,
+            regains_first: None,
             swapped_at: None,
             now: NOW,
         })

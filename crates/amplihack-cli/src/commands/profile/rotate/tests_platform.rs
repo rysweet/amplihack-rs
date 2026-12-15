@@ -216,6 +216,7 @@ impl Case {
             platform_block: self.platform_block.as_ref(),
             unmeasured_plan: &[],
             live_projected: None,
+            regains_first: None,
             swapped_at: self.swapped_at,
             now: NOW,
         })

@@ -350,6 +350,7 @@ fn decide_on_unmarked(
         unmeasured_plan: &[],
         refused: &[],
         live_projected: None,
+        regains_first: None,
         swapped_at: Some(NOW - 60),
         now: NOW,
     })

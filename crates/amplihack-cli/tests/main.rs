@@ -557,6 +557,8 @@ mod issue_3763_rerun_notes;
 mod issue_3768_model_wait;
 #[path = "issue_3813_excluded_usage.rs"]
 mod issue_3813_excluded_usage;
+#[path = "issue_3854_ended_login.rs"]
+mod issue_3854_ended_login;
 #[path = "issue_3867_credit_fallback_status.rs"]
 mod issue_3867_credit_fallback_status;
 #[path = "issue_439_no_per_step_timeout.rs"]
@@ -799,3 +801,9 @@ mod issue_3769_credit_switch;
 // as a limit on that model and writes no block.
 #[path = "issue_3817_spend_model_limit.rs"]
 mod issue_3817_spend_model_limit;
+
+// Issue #3860: a spent live login moves to the login above the week ceiling
+// with session room and the most room, before a credit login, when no plan
+// login under the ceiling has session room.
+#[path = "issue_3860_above_ceiling.rs"]
+mod issue_3860_above_ceiling;

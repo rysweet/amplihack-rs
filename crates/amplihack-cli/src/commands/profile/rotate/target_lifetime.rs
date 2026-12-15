@@ -33,7 +33,11 @@ fn prefer(snap: &Snap, names: &mut Vec<ProfileName>, now: i64) {
 pub(super) fn decide(snap: &Snap, input: &OverflowInput<'_>, allowed: &[ProfileName]) -> Verdict {
     let verdict = decide_restricted(input, Some(allowed));
     let paid = |n: &ProfileName| input.overflow.iter().any(|e| &e.name == n);
-    if !matches!(&verdict.decision, Decision::Swap { to, .. } if !paid(to)) {
+    // Issue #3860: a move onto a login above the ceiling takes the one with
+    // the most room, so no lifetime preference applies to it.
+    if !matches!(&verdict.decision, Decision::Swap { to, .. } if !paid(to))
+        || verdict.above_ceiling.is_some()
+    {
         return verdict;
     }
     let mut plan: Vec<ProfileName> = allowed.iter().filter(|n| !paid(n)).cloned().collect();

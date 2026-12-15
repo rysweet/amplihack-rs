@@ -17,6 +17,7 @@
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Win, Windows};
+use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
 use super::super::overflow_blocks;
 use super::super::swap::{Source, swap};
@@ -24,18 +25,34 @@ use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits,
 use super::super::tests_swap::{ino_at, login, private};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
-use std::sync::Mutex;
+use crate::commands::profile::name::ProfileName;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 /// Tier 1 of the overflow order.
 pub(super) const TIER1: &str = "first-credits";
-/// When the plan login and tier 1's windows reset, from the cycle's start.
+/// How long after the first fixture reading of the test process the windows
+/// of [`probed`] reset. The time is fixed then and serves every later
+/// reading of the process ([`reset_at`]), so a test that starts later sees
+/// its windows reset sooner than this after its own start.
 pub(super) const RESET_IN: i64 = 4 * 3600;
 
 /// The decision of the test that records it, so that it can assert a stay.
 static STAY_DECISION: Mutex<Option<Decision>> = Mutex::new(None);
 
+/// When the windows of [`probed`] reset: [`RESET_IN`] after the first time a
+/// fixture reading is built, then fixed. Every read of a test, the
+/// confirming read included, returns the same times whatever second it runs
+/// in (issue #3860, PR #3864). The readings are built in plain `fn`s, which
+/// the cycle calls with no state of the test, so the time is kept here.
+fn reset_at() -> i64 {
+    static AT: OnceLock<i64> = OnceLock::new();
+    *AT.get_or_init(|| now() + RESET_IN)
+}
+
 pub(super) fn probed(reading: Reading, session: f64, week: f64) -> Probed {
-    let reset = Some(now() + RESET_IN);
+    let reset = Some(reset_at());
     Probed {
         reading,
         windows: Windows {
@@ -124,14 +141,16 @@ fn tier1_below_kept(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError>
 /// The fixture with tier 1 added, marked as `overflow`, and made live by the
 /// real swap off the plan login.
 pub(super) fn tier1_live(overflow: &str) -> (Fx, Ctx) {
-    let f = fx_credits();
-    f.store.add(&n(TIER1)).unwrap();
     let account = serde_json::json!({"oauthAccount": {
         "accountUuid": "u-first", "emailAddress": "first@example.com"}});
-    private(
-        &f.root.join(TIER1).join(".claude.json"),
-        &account.to_string(),
-    );
+    tier1_live_as(overflow, &account.to_string())
+}
+
+/// [`tier1_live`], with tier 1's `.claude.json` holding `account`.
+fn tier1_live_as(overflow: &str, account: &str) -> (Fx, Ctx) {
+    let f = fx_credits();
+    f.store.add(&n(TIER1)).unwrap();
+    private(&f.root.join(TIER1).join(".claude.json"), account);
     login(&f.root.join(TIER1).join(CREDS));
     private(
         &f.root.join(".auto-switch"),
@@ -223,6 +242,176 @@ fn a_blocked_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regain
     assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
     assert_eq!(f.home_login(), work, "the plan login is live: {log:?}");
     assert!(listed(&f, TIER1).is_some(), "tier 1 is listed as blocked");
+}
+
+/// The confirming read of the plan login that regains first gives its reset
+/// times a second later than the first read did, so the other plan login now
+/// regains first. The move still goes ahead: the confirming read checks that
+/// the target's reading is fresh and that it still gives a regain time,
+/// whichever window keeps it full, and the cycle's first reads fixed the
+/// order (issue #3860, PR #3864).
+fn plan_out_a_second_later() -> Probed {
+    a_second_later(plan_out())
+}
+
+/// `p` with each reset time a second later.
+fn a_second_later(mut p: Probed) -> Probed {
+    for w in [p.windows.session.as_mut(), p.windows.week.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        w.resets_at = w.resets_at.map(|r| r + 1);
+    }
+    p
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_move_to_the_plan_login_that_regains_first_survives_a_confirming_read_a_second_later() {
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
+    seed_step_block(&f, TIER1);
+    let work = live_login(&f, WORK);
+    c.reread = Some(|_, _, _| (plan_out_a_second_later(), None));
+    swapped_earlier(&f);
+    let (got, log) = run(&f, &mut c, tier1_full_alone);
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(f.home_login(), work, "the plan login is live: {log:?}");
+}
+
+/// A plan login whose week is at 100%, with session room.
+fn week_out() -> Probed {
+    let reading = Reading::Measured {
+        session: 10.0,
+        week: 100.0,
+    };
+    probed(reading, 10.0, 100.0)
+}
+
+/// Tier 1 full; both plan logins with their week at 100% and session room.
+fn tier1_full_weeks_out(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    assert_eq!(live_name(&snap.live), Some(&n(TIER1)), "tier 1 is live");
+    let others = vec![(n(WORK), week_out()), (n(CREDITS), week_out())];
+    decide_measured(ctx, snap, full(), others, now())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_move_to_a_plan_login_its_week_keeps_full_survives_a_confirming_read_a_second_later() {
+    // Issue #3860 (PR #3864, review round 9): the week, not the session,
+    // keeps both plan logins full. The first reads take `work`, the first of
+    // the two that regain together; its confirming read gives the week's
+    // reset a second later, so `team-credits` now regains first. The order
+    // of the first reads holds whichever window keeps the target full.
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
+    seed_step_block(&f, TIER1);
+    let work = live_login(&f, WORK);
+    c.reread = Some(|_, _, _| (a_second_later(week_out()), None));
+    swapped_earlier(&f);
+    let (got, log) = run(&f, &mut c, tier1_full_weeks_out);
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    assert_eq!(f.home_login(), work, "the plan login is live: {log:?}");
+}
+
+/// Issue #3860 (PR #3864, review of 8b763a06): the source's organisation,
+/// and another one.
+const SOURCE_ORG: &str = "org-source";
+const OTHER_ORG: &str = "org-other";
+
+/// A `.claude.json` for the fixture's account `uuid` and `email` in `org`.
+fn account_in(uuid: &str, email: &str, org: &str) -> String {
+    serde_json::json!({"oauthAccount": {
+        "accountUuid": uuid, "emailAddress": email, "organizationUuid": org}})
+    .to_string()
+}
+
+/// Two plan logins added for the organisation case: neither has been live,
+/// so no account is recorded for either.
+const NORTH: &str = "north";
+const SOUTH: &str = "south";
+
+/// `who`'s `.claude.json` holds its account in `org`, and its login is
+/// written again, since the fixture's login carries the account it finds
+/// there.
+fn in_org(root: &Path, who: &str, org: &str) {
+    let account = account_in(&format!("u-{who}"), &format!("{who}@example.com"), org);
+    private(&root.join(who).join(".claude.json"), &account);
+    login(&root.join(who).join(CREDS));
+}
+
+/// `p` with no reset time on either window.
+fn no_reset(mut p: Probed) -> Probed {
+    for w in [p.windows.session.as_mut(), p.windows.week.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        w.resets_at = None;
+    }
+    p
+}
+
+/// Tier 1 full; `north` and `south` out of room and regaining together;
+/// `work` and `team-credits` out of room with no known reset, so the move to
+/// the plan login that regains first never takes them.
+fn tier1_full_north_first(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    assert_eq!(live_name(&snap.live), Some(&n(TIER1)), "tier 1 is live");
+    let others = vec![
+        (n(NORTH), plan_out()),
+        (n(SOUTH), plan_out()),
+        (n(WORK), no_reset(plan_out())),
+        (n(CREDITS), no_reset(plan_out())),
+    ];
+    decide_measured(ctx, snap, full(), others, now())
+}
+
+/// The confirming read finds the target as measured. Meanwhile `south`, a
+/// plan login that is not the target, is read in the source's organisation.
+fn south_joins_the_source(ctx: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    in_org(ctx.store.root(), SOUTH, SOURCE_ORG);
+    (plan_out(), None)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_kept_regain_order_never_makes_a_crossing_a_same_organisation_login_now_avoids() {
+    // Tier 1 is in the source's organisation; `north` and `south` are in
+    // another, so the first reads make the crossing onto `north`, the first
+    // of the two that regain together. Under the lock `south` is in the
+    // source's organisation. The order kept from the first reads does not
+    // carry the move across organisations past it: `north` does not become
+    // live. The change under the lock is an affinity change, so the cycle
+    // skips and tier 1 stays live.
+    let tier1 = account_in("u-first", "first@example.com", SOURCE_ORG);
+    let (f, mut c) = tier1_live_as(&format!("{TIER1}:1"), &tier1);
+    let tier1 = f.home_login();
+    for who in [NORTH, SOUTH] {
+        f.store.add(&n(who)).unwrap();
+        in_org(&f.root, who, OTHER_ORG);
+    }
+    seed_step_block(&f, TIER1);
+    let north = live_login(&f, NORTH);
+    c.reread = Some(south_joins_the_source);
+    swapped_earlier(&f);
+    let (got, log) = run(&f, &mut c, tier1_full_north_first);
+    assert_eq!(got, CycleOutcome::Skipped, "{log:?}");
+    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
+    assert_ne!(f.home_login(), north, "no crossing onto north: {log:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_target_with_no_known_regain_on_its_confirming_read_is_not_taken() {
+    // A plan login with no known reset is not chosen by the move to the one
+    // that regains first, and its confirming read does not keep it either:
+    // `work`, read with no reset time, is rejected and tier 1 stays live
+    // until a later cycle reads the plan logins again.
+    let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
+    seed_step_block(&f, TIER1);
+    let tier1 = f.home_login();
+    c.reread = Some(|_, _, _| (no_reset(plan_out()), None));
+    swapped_earlier(&f);
+    let (got, log) = run(&f, &mut c, tier1_full_alone);
+    assert_eq!(got, CycleOutcome::StayedUnread, "{log:?}");
+    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
 }
 
 #[cfg(target_os = "linux")]
