@@ -56,6 +56,7 @@ fn settings(session_at: u8, week_at: u8, margin: u8, upgrade_margin: u8, hold: u
         models: Default::default(),
         credit_fallback: Default::default(),
         shared_live: Default::default(),
+        approve_account_moves: true,
     }
 }
 

@@ -349,6 +349,7 @@ pub(in crate::commands::profile::rotate) fn reporter() -> Settings {
         models: Default::default(),
         credit_fallback: Default::default(),
         shared_live: Default::default(),
+        approve_account_moves: true,
     }
 }
 

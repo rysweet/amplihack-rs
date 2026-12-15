@@ -59,6 +59,7 @@ fn settings(session_at: u8) -> Settings {
         models: Default::default(),
         credit_fallback: Default::default(),
         shared_live: Default::default(),
+        approve_account_moves: true,
     }
 }
 
