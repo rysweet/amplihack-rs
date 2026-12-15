@@ -21,8 +21,9 @@ use super::pin::{self, Gate as PinGate}; // the switch-hold gate
 pub use super::prelude::prototype_guard;
 use super::prelude::{Prelude, locked_prelude};
 use super::revalidate::{self, Verdict};
+use super::settings::credit_fallback_hook::stay_room as credit_stay_room;
 use super::swap::{self, Source};
-use super::{dry_run::dry_run, held::held_cycle, identify::LiveId};
+use super::{credit_pointer, dry_run::dry_run, held::held_cycle, identify::LiveId};
 use super::{history, spend_blocks::window_reset::lift_locked};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::{config::hold_shared_reads, kit::now};
@@ -200,21 +201,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             first = *fresh;
             *super::spend_blocks::credit_entry::hold(ctx, &first, m)
         }
-        Verdict::Skip(why) => {
-            out.emit(t, &msg::changed(&why));
-            let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
-            // A record written while this cycle measured unlocked (a `profile
-            // switch`, or another cycle) is newer than anything this cycle
-            // knows. Overwriting it with `skipped` would lose a switch's
-            // record, and the held cycles after it would then write a bare
-            // `held`, so the limit-resume hook would never wake sessions
-            // stopped before the switch (#1691).
-            if !outcome::newer_than(l.last_cycle.as_ref(), m.measured_at) {
-                let at = Some(m.measured_at);
-                save(ctx, &mut l, CycleOutcome::Skipped, t, at, None, None)?;
-            }
-            return Ok(CycleOutcome::Skipped);
-        }
+        Verdict::Skip(why) => return record::skipped(ctx, &mut out, &why, m.measured_at, t),
     };
     let (_, others_shown) = shown(&m, first.live_excluded, (ctx.now)());
     let unread = overflow_record::unmeasured(&first, &m.seen, &m.unknown_plan); // Issue #3728.
@@ -234,14 +221,21 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         ..
     } = m;
     ctx.note_why(saw.why.as_ref()); // Issue #1906: for behaviour tests only.
-    let spent = &saw.extra.spent; // Issue #3717.
+    let (spent, kept_above) = (&saw.extra.spent, &saw.extra.kept_above[..]); // #3717, #3860.
     let probes = probed.as_ref();
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, &saw.extra, measured_at, t)?;
     let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
+    // Issue #3867: the fallback's line and room, for the decision the cycle ends with.
+    let fb = saw
+        .credit_fallback
+        .settle(&ctx.settings, live_name(&first.live), &decision);
+    fb.line.iter().for_each(|line| out.emit(t, line));
     let room = if first.ended_owner.is_some() {
         // Usage can still answer for an ended login. It cannot establish
         // capacity or turn the no-target recovery ALERT into an advisory.
         Room::Unread
+    } else if fb.on_credit {
+        credit_stay_room(&l, live_name(&first.live), t) // #3867: on credits
     } else {
         Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked)
     };
@@ -350,22 +344,22 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
                 out.emit(t, line);
             }
             note_live(&mut l, &first, t);
-            // Issue #1907: capacity only on a fresh reading below 100%.
-            room.stay(&mut l)
+            room.stay(&mut l) // Issue #1907: capacity only on a fresh reading below 100%.
         }
         Decision::Alert => {
             if unproven.is_none() {
                 note_live(&mut l, &first, t);
             }
+            let (s, held) = (&ctx.settings, (&key_held[..], &overflow_held[..]));
             let reason = || platform_block_reason(ctx);
-            let s = &ctx.settings;
-            let held = (&key_held[..], &overflow_held[..]);
             let line = target_msg::alert_line(&first, tag, &live, held, &saw, s, reason);
+            let line = credit_pointer::point(ctx, &first, (&saw, room), &l, line)?;
             let key = alert_key(line.key_kind, live_name(&first.live));
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)
         }
     };
     super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
+    credit_pointer::end(ctx, outcome)?; // Issue #3733: at the next move.
     let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
     let others = saw.recorded(&others); // #2820: a target taken on no fresh reading reads unread.
     record::record(
@@ -384,6 +378,7 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             tag,
             swapped: swapped.as_ref(),
             swapped_at,
+            on_credit: fb.on_credit && outcome != CycleOutcome::Alerted,
         },
     )?;
     // Issue #1634: link the session dirs of both profiles swapped, after the
@@ -391,7 +386,8 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
     drop(lock);
     // Issue #1797: one usage-history line per measured cycle, after the lock.
     if let Some(p) = &probed {
-        history::record(ctx.store.root(), &mut out, &first, p, spent, measured_at);
+        let root = ctx.store.root();
+        history::record(root, &mut out, &first, p, spent, kept_above, measured_at);
     }
     for p in swapped.iter().flatten() {
         shared_dirs::ensure_for(&ctx.store, p);

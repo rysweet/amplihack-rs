@@ -139,6 +139,7 @@ dependencies = [
  "amplihack-builders",
  "amplihack-git",
  "amplihack-hive",
+ "amplihack-hooks",
  "amplihack-launcher",
  "amplihack-memory",
  "amplihack-orchestration",

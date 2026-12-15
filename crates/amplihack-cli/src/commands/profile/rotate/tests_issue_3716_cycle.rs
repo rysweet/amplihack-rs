@@ -308,7 +308,9 @@ fn the_live_login_is_read_in_every_cycle_when_its_week_is_spent() {
     let f = fleet(&[], &[]);
     private_run(&f, |t0| {
         set("work", week_at(100.0, t0 + 3 * DAY));
-        set("spare", week_at(99.0, t0 + 3 * DAY));
+        // Issue #3860: at 100%, not above the ceiling with room, which the
+        // last resort would take off the spent live login.
+        set("spare", week_at(100.0, t0 + 3 * DAY));
         let mut c = watch(&f, reporter());
         for (i, event) in [false, false, true, false].into_iter().enumerate() {
             cycle(&mut c, t0 + STEP * i as i64, event);

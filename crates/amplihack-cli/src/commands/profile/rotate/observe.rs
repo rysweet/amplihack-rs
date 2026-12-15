@@ -201,9 +201,23 @@ impl Snap {
 pub(super) mod affinity;
 #[path = "observe_decide.rs"]
 mod decided;
-#[cfg(test)]
-pub(super) use decided::decide_measured;
 pub(super) use decided::decide_with;
+
+/// Step 5 of a cycle: the overflow-aware decision on this cycle's probes,
+/// the live profile's and each candidate's, measured from `measured_at`,
+/// with nothing substituted. Tests that stub probing call this, so they run
+/// the real decision.
+#[cfg(test)]
+pub(in crate::commands::profile::rotate) fn decide_measured(
+    ctx: &Ctx,
+    snap: &Snap,
+    probe: Probed,
+    probes: Vec<(ProfileName, Probed)>,
+    measured_at: i64,
+) -> Result<Measurement, crate::commands::profile::ProfileError> {
+    let extra = super::decide::target_seen::Extra::default();
+    decide_with(ctx, snap, probe, probes, measured_at, &extra)
+}
 #[path = "observe_snapshot.rs"]
 mod take;
 pub use take::snapshot;

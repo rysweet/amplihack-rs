@@ -35,6 +35,11 @@ pub struct OverflowInput<'a> {
     /// Issue #3728: the live login's session use projected one interval
     /// ahead (#2211), set only for a live credit login; `credit::trigger`.
     pub live_projected: Option<f64>,
+    /// Issue #3860: the plan login the cycle's confirming read kept as the
+    /// one that regains first (`fresh_regain::kept`). The move to the plan
+    /// login that regains first takes it while it is among that move's
+    /// targets with a known regain time ([`super::capacity::first_to_regain`]).
+    pub regains_first: Option<&'a ProfileName>,
     pub swapped_at: Option<i64>,
     pub now: i64,
 }
@@ -70,6 +75,9 @@ impl Tag {
 pub enum Hold {
     /// It is a usable target now (`target::fit` accepts it).
     Target,
+    /// Issue #3860: it is weekly room above `--target-week-max`
+    /// (`near::above_room`), which this cycle may not take.
+    AboveCeiling,
     /// It regains capacity within `--overflow-wait`: a reset after now (a
     /// reset that has passed is [`Self::NotMeasured`], issue #3558).
     ResetsInWait,
@@ -125,12 +133,46 @@ pub struct Verdict {
     /// took a plan login without session room by the margin; `None`
     /// otherwise, a move onto a login with session room included.
     pub serve_way: Option<ServeWay>,
+    /// Issue #3860: the plan login above `--target-week-max` a move took as
+    /// weekly room (`overflow_near::above_room`): off a live plan login that
+    /// is spent or due to move (`affinity::above_ceiling`) or off overflow (`overflow_near::way_off`),
+    /// for its swap line; `None` otherwise.
+    pub above_ceiling: Option<ProfileName>,
+    /// Issue #3860: weekly room above the ceiling (`overflow_near::Rooms`)
+    /// alone held a per-token move off a live plan login that the wait gate
+    /// would make this cycle, with every plan login known. Only then does a
+    /// live login that is not spent move onto a login above the ceiling
+    /// (`affinity::above_ceiling`).
+    pub above_held: bool,
+    /// Issue #3860, review round 7: the live plan login is itself weekly room
+    /// above the ceiling and kept the work against a move onto a login past
+    /// `--session-at` or a model week at `--week-at` (`overflow_near::keep_live`).
+    /// The cycle's no-move reason then names that cause.
+    pub live_kept: bool,
 }
 
 impl Verdict {
     /// This verdict with [`Self::serve_way`] set to `way` (issue #3758).
     pub(super) fn serving(self, serve_way: Option<ServeWay>) -> Self {
         Self { serve_way, ..self }
+    }
+
+    /// This verdict with [`Self::above_held`] set (issue #3860).
+    pub(super) fn held_above(self, above_held: bool) -> Self {
+        Self { above_held, ..self }
+    }
+
+    /// This verdict with [`Self::live_kept`] set (issue #3860).
+    pub(super) fn kept_live(self, live_kept: bool) -> Self {
+        Self { live_kept, ..self }
+    }
+
+    /// This verdict with [`Self::above_ceiling`] set (issue #3860).
+    pub(super) fn above(self, above_ceiling: Option<ProfileName>) -> Self {
+        Self {
+            above_ceiling,
+            ..self
+        }
     }
 }
 

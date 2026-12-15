@@ -36,6 +36,9 @@ pub(in crate::commands::profile::rotate) mod stored_full;
 #[path = "target_basis.rs"]
 mod basis;
 pub use basis::Basis;
+#[path = "target_reading_used.rs"]
+mod used;
+pub use used::reading_used;
 
 /// The cycle's extra inputs to the decision.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -110,6 +113,11 @@ pub struct Extra {
     /// reads it.
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
+    /// Issue #3860: the candidates taken from a kept reading for a week above
+    /// the ceiling alone (`spent_read::kept_above`), for the history line.
+    pub(in crate::commands::profile::rotate) kept_above: Vec<ProfileName>,
+    /// Issue #3860: the confirmed login that regains first (`fresh_regain.rs`).
+    pub(in crate::commands::profile::rotate) regains_first: Option<ProfileName>,
 }
 
 impl Extra {
@@ -219,6 +227,9 @@ pub struct Seen {
     /// Issue #3758: why a move off a login that cannot serve took a plan login
     /// without session room (`overflow::Verdict::serve_way`), for its swap line.
     pub serve_way: Option<ServeWay>,
+    /// Issue #3860: the login above the ceiling a move took as weekly room
+    /// (`overflow::Verdict::above_ceiling`), for its swap line.
+    pub above_ceiling: Option<ProfileName>,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,
     /// Issue #3728: the live login is a blocked credit login
@@ -232,6 +243,12 @@ pub struct Seen {
     pub session_line: Vec<ProfileName>,
     /// Issue #3799: the decision judged the live login (`live_model_week`); `walk_due` follows.
     pub live_judged: bool,
+    /// Issue #3733: the one credit login kept out only by its running session
+    /// that the overflow rule would take were it free (`credit_pointer::pointable`).
+    pub credit_pointable: Option<ProfileName>,
+    /// Issue #3867: what the credit fallback's hook gave: its log line, and
+    /// whether the host is on it for want of plan room.
+    pub credit_fallback: super::super::settings::credit_fallback_hook::Outcome,
 }
 
 impl Seen {
@@ -279,22 +296,6 @@ impl Seen {
             .map(|(n, r)| (n.clone(), used(n, *r)))
             .collect()
     }
-}
-
-/// The reading the decision uses for `name`: the probe's, or the last good
-/// reading standing in for it. A probe dated before a reading already held
-/// for the login (a passive reading older than the watch's kept one) is
-/// superseded and reads as nothing (issue #3105).
-pub fn reading_used(extra: &Extra, name: &ProfileName, p: &Probed) -> Reading {
-    if extra.rejected.contains(name) {
-        return Reading::Failed;
-    }
-    if p.observed_at
-        .is_some_and(|at| extra.older_by(name, at).is_some())
-    {
-        return Reading::Failed;
-    }
-    extra.substitute(name, p).map_or(p.reading, |lg| lg.reading)
 }
 
 /// The cycle's [`Seen`] for the plan candidates in `probes` and the plan

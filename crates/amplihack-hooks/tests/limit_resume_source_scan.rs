@@ -4,7 +4,9 @@
 //!
 //! Issue #2085: the hook waits on events, never on a timer, so no source it
 //! runs sleeps. It starts one program, `tmux`, from `keys.rs` only, with a
-//! fixed argv and no shell, and it never opens a login file.
+//! fixed argv and no shell, and it never opens a login file. Issue #3392:
+//! the hand-off to `amplihack profile note-limit` lives outside these
+//! directories, in `src/limit_note.rs`.
 //!
 //! The hook turns a panic into a silent exit 0 with `catch_unwind`, which
 //! only works while release builds unwind.

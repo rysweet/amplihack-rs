@@ -5,7 +5,7 @@
 use super::*;
 use crate::commands::profile::auto_switch::kit::Liveness;
 use crate::commands::profile::rotate::alert::alert_key;
-use crate::commands::profile::rotate::decide::target_msg::KEY_CREDIT_SESSION;
+use crate::commands::profile::rotate::credit_pointer::KEY_CREDIT_POINTED;
 use crate::commands::profile::rotate::fresh::live::{Basis, Outlook};
 use std::path::Path;
 
@@ -61,10 +61,11 @@ fn occupied_credit_without_a_passed_reset_preserves_the_live_login_and_block() {
     assert!(reads().is_empty(), "{log}");
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
     assert_live_block(&f);
-    // The stored alert is the credit-session kind for the live login, so the
-    // record shows the credit login as held by a session.
+    // Issue #3733: the only usable credit login is held by a session, so new
+    // launches use it through the default pointer; the stored alert is that
+    // kind, for the live login.
     let ledger = f.e.rs.load_ledger().unwrap().unwrap();
-    let key = alert_key(KEY_CREDIT_SESSION, Some(&name("work")));
+    let key = alert_key(KEY_CREDIT_POINTED, Some(&name("work")));
     assert_eq!(ledger.alert.as_deref(), Some(key.as_str()), "{log}");
 }
 

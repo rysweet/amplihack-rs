@@ -1256,6 +1256,7 @@ fn credits_off_rows_show_n_a_and_start_no_claude() {
             [
                 "account",
                 "api_key_blocked",
+                "credit_fallback",
                 "default",
                 "error",
                 "kind",

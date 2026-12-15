@@ -73,6 +73,34 @@ pub fn stop_model(message: Option<&str>, details: Option<&str>) -> Option<LimitM
         .or_else(|| details.and_then(LimitModel::of))
 }
 
+/// Issue #3392: the stop text handed to the rotator: the last assistant
+/// message, or the error details when there is none. The command judges
+/// only its last non-empty line, as a step's model output is judged.
+pub fn stop_text(message: Option<&str>, details: Option<&str>) -> String {
+    message.or(details).unwrap_or_default().to_string()
+}
+
+/// Issue #3392: whether a session whose `CLAUDE_CONFIG_DIR` is
+/// `config_dir` uses the login in `home/.claude`, the one the rotator
+/// moves: the variable unset or empty, or naming that directory. A profile
+/// directory holds its own login, which the rotator does not move. A path
+/// that differs in spelling, such as one through a symlink, matches when
+/// both resolve to the same directory, as the status line's rule does.
+pub fn home_session(config_dir: Option<&std::ffi::OsStr>, home: Option<&std::path::Path>) -> bool {
+    match config_dir.filter(|d| !d.is_empty()) {
+        None => true,
+        Some(dir) => home.is_some_and(|h| {
+            let dir = std::path::Path::new(dir);
+            let claude = h.join(".claude");
+            dir == claude
+                || matches!(
+                    (dir.canonicalize(), claude.canonicalize()),
+                    (Ok(a), Ok(b)) if a == b
+                )
+        }),
+    }
+}
+
 /// The limit event: SHA-256 (lowercase hex) of the session id, `error`,
 /// `error_details`, `last_assistant_message` and `live`, the login the
 /// session stopped on: the outgoing login (`from_login`) of a swap the hook

@@ -316,11 +316,9 @@ pub fn run(root: &Path, docker_flag: bool, d: Deps<'_>) -> Outcome {
     if let Some(o) = blocked() {
         return o;
     }
-    let s = match settings::resolve(&TuneFlags::default(), None, d.env) {
-        Ok(s) => s,
-        Err(e) => return failed(&rs, &e),
-    };
-    let (pid, warnings) = match launch_core(&rs, root, d.home, &s, d.spawn) {
+    let store = ProfileStore::new(root.to_path_buf()); // #3867: the fallback's store check
+    let s = settings::resolve_for(&store, &TuneFlags::default(), None, d.env);
+    let (pid, warnings) = match s.and_then(|s| launch_core(&rs, root, d.home, &s, d.spawn)) {
         Ok(started) => started,
         Err(e) => return failed(&rs, &e),
     };

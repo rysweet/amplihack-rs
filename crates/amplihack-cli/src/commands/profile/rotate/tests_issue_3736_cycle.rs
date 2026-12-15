@@ -328,6 +328,7 @@ fn on_credit_verdict(live: &Probed, credit_2: Option<Probed>, projected: Option<
         blocks: &BTreeMap::new(),
         platform_block: None,
         live_projected: projected,
+        regains_first: None,
         swapped_at: None,
         now: t,
     })

@@ -43,7 +43,7 @@ amplihack profile auto-switch install
 amplihack profile auto-switch repair
 amplihack profile overflow add|remove|clear <name>
 amplihack profile overflow list
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE]
 amplihack profile rotate start|watch [<tuning flags>] [--interval SECS]
 amplihack profile rotate watch [<tuning flags>] [--interval SECS] --supervised[=UNIT]
 amplihack profile rotate stop|status
@@ -151,6 +151,7 @@ Every row records which step gave it as its [source](#reading-source):
 |---------|-------|
 | In the auto-switch `exclude` list | Direct only, with the access token stored for the login: at most one usage request, no refresh, no identity request, no passive reading and no fallback, in every probe mode. An expired or missing token sends nothing. Only `profile usage` reads it; the rotator and every other reader do not. See [Excluded profiles](#excluded-profiles). This wins over every row below. |
 | [API-key profile](#api-key-usage) | None. It is not probed, as before. |
+| The rotator's live login, in `profile rotate`, its `--dry-run` and every watch cycle | Direct, then the fallback; never passive (issue #3392). A stored reading is the server's figure when it was taken, up to 300 seconds ago, and misses any use since then by another host on the same login, so the live figure is read from the usage endpoint in every cycle. A saved 429 retry deadline still declines the read locally, with nothing sent. Candidates keep the passive step, and so does `profile usage`. No read of the live row is answered with a [cached reading](#cached-readings), whether a profile holds the login or not. |
 | Marked as [overflow](#rotate-overflow) | Fallback only, as `/usage` text. The spend limit is visible only in `/usage`, so the [spend-limit block](#overflow-spend-limit-block) keeps working. Source `fallback`. Under `AMPLIHACK_PROFILE_USAGE_PROBE=direct` the row is not probed and reads `error`; see [Probe method](#probe-method). |
 | A direct answer shows usage credits turned on (`extra_usage` is not absent, `null` or `{"is_enabled": false}`) | The windows and state come from the direct answer. Source `direct`. Spend `not_probed`, unless `--spend` asks for one `/usage` text probe, under the normal per-probe timeout (`--timeout-secs`, 120 s by default), that reads only the spend status; see [Usage credits on](#usage-credits-on). If neither window in the answer is usable, the direct read fails with `usage credits on` and the profile goes to the fallback. |
 | A direct read finds no login: `no oauth token` or `no refresh token` (Unix), or, on Linux only, `no credentials file` in a directory that exists | Passive, then direct. The row is `not_logged_in` with source `direct`, and no `claude` is started. See [Logins with no token](#logins-with-no-token). |
@@ -198,6 +199,18 @@ limit at `0` this step is skipped and a request is always sent. The
 rotator's confirming re-read and live re-read ([Re-reads](#re-reads))
 always use `0`, so they always send a request, and their answer is the one
 later callers are given.
+
+The live login's row skips this step in every reader, `profile usage` and
+the rotator alike, whether a profile holds the login or not (issue #3392).
+Another host may be using the same login, so a kept answer can miss its
+use. Only this step is skipped. The rotator's live row is read from the
+endpoint in every cycle, as the table above says, so the figure the
+rotator decides on is always fresh. The live row of `profile usage` keeps
+its passive step, so it can still show a stored reading within the age
+bound. One display also remains: when the read of a row fails, the live
+row included, `profile usage` shows the kept reading's windows beside the
+failure, labelled `cached=<n>s` with the reading's age. That labelled
+display is not the row's reading, and no reader decides on it.
 
 A cached row has source `cached` and the reading time of the original
 request. It is not recorded again in `usage.json` or the
@@ -444,6 +457,7 @@ when the endpoint settings are unusable, and never `transport`.
 | `unreadable credentials` | The file is there but is not a login this read recognises: it is not JSON (a format change, or a file caught mid-write), is not a JSON object, is a non-empty object with no `claudeAiOauth` (an API-key login, or a renamed key), has a `claudeAiOauth` that is not an object, or has an `accessToken` that is not a string or is over 4096 bytes or holds whitespace or a non-printable byte. Also given for an expired token whose `refreshToken` is there but rejected the same way. |
 | `no refresh token` | The token has expired (`expiresAt` is at or before now), and the file has no `claudeAiOauth.refreshToken` (missing, `null` or empty). A refresh token that is there but rejected (not a string, over 4096 bytes or holding whitespace) gives `unreadable credentials` instead. Checked before any request, whether or not amplihack may [refresh](#token-refresh) in this directory. No request is sent. A missing or non-numeric `expiresAt` does not count as expired. |
 | `token expired` | The token has expired, the file has a refresh token, and amplihack may not [refresh](#token-refresh) it in this directory, so `claude` is left to refresh it. |
+| `sign-in ended` | `claudeAiOauth.refreshTokenExpiresAt` (epoch milliseconds, or seconds for a value below 10^11) is at or before now, so the refresh token is past its time limit and only a fresh sign-in can renew the login, and the access token has expired (no request is sent) or the usage endpoint refused it with `401` (no refresh is sent). A missing, non-integer or non-positive `refreshTokenExpiresAt` records no limit. |
 | `http 401`, `http 403`, `http 429` | The endpoint answered with that status (a `401` after any allowed refresh). |
 | `http 3xx`, `http 4xx`, `http 5xx` | Any other status of that class. |
 | `timeout` | A timeout or the deadline was reached. |
@@ -453,7 +467,7 @@ when the endpoint settings are unusable, and never `transport`.
 | `refresh busy` | The token needs a refresh, but the refresh lock is held or a swap is in progress. |
 | `refresh refused` | The checks before a refresh failed (see [Token refresh](#token-refresh)). |
 | `refresh failed` | A token that is still valid needed a refresh (it is due within the refresh margin, or the endpoint answered `401`) and the file has no usable refresh token; or the refresh request did not reach the token server (a DNS lookup that failed or ran out of time, or a failed connection or TLS handshake), or the server turned it away with a `3xx` or a `4xx` status other than `400` and `401` (a `429`, for example). When a refresh request was sent, the old refresh token is still on file. |
-| `refresh rejected (http 400)` | The token server answered the refresh request with `400`, the status [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) gives a rejected grant (`invalid_grant`, which includes a login past its time limit) or a malformed request. The old refresh token is still on file. Unlike `refresh failed`, this is the server's answer about the login; see [Failed probes and old readings](#failed-probes-and-old-readings). |
+| `refresh rejected (http 400)` | The token server answered the refresh request with `400`, the status [RFC 6749 section 5.2](https://www.rfc-editor.org/rfc/rfc6749#section-5.2) gives a rejected grant (`invalid_grant`, which includes a login past its time limit) or a malformed request. The old refresh token is still on file. Unlike `refresh failed`, this is the server's answer about the login; see [Failed probes and old readings](#failed-probes-and-old-readings). Given only for a token that has expired or that the endpoint answered `401`: a token that has not expired, refreshed because it was due within the margin, is used to read usage instead. When the credentials file holds a different access token by the time the answer arrives (another writer renewed the login), the newer token is read instead. |
 | `refresh rejected (http 401)` | As `refresh rejected (http 400)`, for a `401`, the status RFC 6749 section 5.2 gives a client the server did not accept (`invalid_client`). A server may also give it for a login past its time limit. |
 | `refresh not saved` | The refresh request may have reached the token server, but its new login was not written: the answer was a `5xx` or a `2xx` other than `200`, the answer did not arrive before the deadline, the connection failed after the request was sent, a `200` answer was not usable, or the write failed. |
 
@@ -486,25 +500,53 @@ use either. For these, the direct read's result is final: amplihack does
 not look for `claude` or start it, and the row is ready as soon as the
 credentials file has been checked. This holds in the default order and
 under `AMPLIHACK_PROFILE_USAGE_PROBE=direct`; `auto` and `text` do no direct
-read and are unchanged.
+read and are unchanged, except for [ended refresh tokens](#ended-refresh-tokens).
 
 | Reason | Final when |
 |--------|------------|
 | `no oauth token` | Always, on Unix. The file is `{}`, or its `claudeAiOauth` has no `accessToken` or an empty one. |
 | `no refresh token` | Always, on Unix. The token has expired and there is nothing to refresh it with; `claude` would fail the same way. |
+| `sign-in ended` | Always, on Unix. Its refresh token is past its recorded time limit, and its access token has expired or the usage endpoint refused it. |
+| `refresh rejected (http 400)`, `refresh rejected (http 401)` | Always, on Unix. The token server rejected the refresh of an expired or refused token; a `claude` started for the login would try the same refresh, fail, and empty its credentials file. |
 | `no credentials file` | On Linux only, and only when the directory read is a real directory (checked with `lstat`, so not a symlink). A symlinked directory, and the live login when `$HOME` is not set, still go to the fallback. |
 
 Every other reason still goes to the fallback, including
 `credentials refused` (the file exists but is a symlink, has loose
 permissions or could not be read: a login may be there), `token expired`
 (the token has expired but has a refresh token, and `claude` can refresh
-it), `refresh refused`, `refresh failed`, `refresh rejected (http 400)`, `refresh rejected (http 401)`, `refresh busy`,
+it), `refresh refused`, `refresh failed`, `refresh busy`,
 `refresh not saved`, `unreadable credentials` (the file did not parse or held a token the read rejects: a statement about this read, not about the login), `timeout`, `transport`, `unparseable`,
 `usage credits on` and every `http` status: these can be passing
 conditions, or ones `claude` can still get past. Only the reason is used to
 decide; the token is never read again or shown. Checking for a missing
 file reads only the directory's own metadata; nothing inside it is opened
 or listed.
+
+##### Ended refresh tokens
+
+A login whose `refreshTokenExpiresAt` has passed can only be renewed by a
+fresh sign-in. A `claude` started for it refreshes its access token once that
+token is due for a refresh, fails, and empties the credentials file. So in
+every mode, including `auto`, `text` and an overflow profile, no `claude` is
+started for such a login, whatever time its access token has left. Its row
+comes from the direct read, which never sends its refresh token:
+
+| Access token | Row |
+|--------------|-----|
+| Expired | `not signed in (sign-in ended)` |
+| Refused by the usage endpoint with `401` | `not signed in (sign-in ended)` |
+| Not expired, or no `expiresAt` | Read directly with the stored token. When that read fails, the row is `error` with the direct read's reason, not `not signed in`: the token may still work. |
+
+The same holds after the token server rejects a refresh (400 or 401) of an
+access token that has not expired: usage is read with that token, a `401`
+for it gives `not signed in` with the rejection, and any other failure is
+an `error` row. No `claude` is started.
+
+The rotator's sign-in-end read starts no `auth status` for such a login and
+keeps no end for it. `profile usage --spend` runs no spend probe for it.
+The rotator's accepted-call and model calls (`claude -p`) are not started
+for it either: the call gets no answer, so a block or model record on a
+credit login stands and an entry check does not enter it.
 
 On macOS, Claude Code keeps its login in the Keychain, so a profile with no
 `.credentials.json` may still be signed in. There, `no credentials file`
@@ -1691,8 +1733,10 @@ hold at the cycle's clock:
 
 A week at exactly `--target-week-max` is not spent. The
 [target rule](#rotate-target-choice) can still choose such a login, so it is
-read. A login above the ceiling or at 100% cannot be chosen, so no read of it
-can change the decision before a window resets. Nor can a read of a plan
+read. A login at 100% cannot be chosen, and one above the ceiling only as
+[weekly room above the ceiling](#weekly-room-above-the-ceiling), on this
+reading. Its use only rises until a window resets, so no read of it can make
+it a better target before then. Nor can a read of a plan
 login whose session is at or above `--session-at`: its use only rises until
 the session resets. As with any kept reading,
 the [confirmation](#rotate-confirmation) reads the login again before a swap
@@ -1738,7 +1782,14 @@ the all-models week it then still holds, and the
 no headroom until that time. A plan login skipped only because its session
 is at or above `--session-at` is not spent: its week can have room, so its
 kept reading is written as any other kept reading, as a reading while it is
-at most 300 seconds old and as unknown after that.
+at most 300 seconds old and as unknown after that. Nor is one skipped only
+for an all-models week above `--target-week-max` and below 100% (issue
+#3860): it may be
+[weekly room above the ceiling](#weekly-room-above-the-ceiling). Each watch
+cycle that keeps its reading writes that reading in the cycle's own line,
+with the time it was taken, for as long as the reading stands (until one of
+its windows resets). The capacity line therefore counts the login from the
+newest line, not from an older one. Only a week at 100% is spent.
 
 The rotator wakes on a block whoever records it, whatever `reason` the block
 carries. Today the writers of a block are the rotator itself, the API-key
@@ -2602,6 +2653,7 @@ The [spend status](#spend-status) plays no part in the order.
 | `overflow` | The profile is marked as [credit-backed overflow](#rotate-overflow) in `<root>/.auto-switch`. |
 | `overflow, blocked until <time>` | As `overflow`, and the rotator has [blocked](#overflow-spend-limit-block) it after a spend limit until `<time>` (UTC, `YYYY-MM-DDTHH:MM:SSZ`). |
 | `blocked until <time>` | The profile is not marked as overflow, and a step has [blocked](#a-spend-limit-blocks-the-login-the-step-ran-under) it after a spend-limit failure until `<time>`, in the same format. |
+| `credit fallback` | The profile is the rotator's [credit fallback](#rotate-credit-fallback). |
 
 Several marks are separated by a space (`* live in ~/.claude`,
 `overflow (fallback)`); none prints `-`. This is the `MARKS` column of
@@ -3297,6 +3349,7 @@ With one profile:
     "live_in": null,
     "overflow": false,
     "overflow_blocked_until": null,
+    "credit_fallback": false,
     "state": "ok",
     "source": "direct",
     "spend": "n/a",
@@ -3340,6 +3393,7 @@ Each row has these keys:
 | `live_in` | string or `null` | `"~/.claude"` when this profile's login is [live in `~/.claude`](#logins-in-claude) and its numbers were read from there; otherwise `null`. The key is always present, and at most one row has a non-null value. The value is always the literal `~/.claude`, never the expanded home path. |
 | `overflow` | bool | Whether the profile is marked as [credit-backed overflow](#rotate-overflow). Always present. |
 | `overflow_blocked_until` | integer or `null` | Unix epoch seconds until which this profile is [blocked](#overflow-spend-limit-block) after a spend limit, whether by the rotator for an overflow profile or by a [step](#a-spend-limit-blocks-the-login-the-step-ran-under) for any login; `null` when it has no active block. Always present. |
+| `credit_fallback` | bool | Whether the profile is the rotator's [credit fallback](#rotate-credit-fallback). Always present. |
 | `state` | string | One of the [states](#states). `"excluded"` for a profile in the auto-switch `exclude` list; such a row has `account` `null`, and its figures only when its stored token was read. See [Excluded profiles](#excluded-profiles). |
 | `source` | string or `null` | How the row was read: `"passive"`, `"cached"`, `"direct"` or `"fallback"`; see [Reading source](#reading-source). A row that failed on every step has the source of its last attempt. `null` for a row that was never probed, such as an [API-key](#api-key-usage) row or a `profile directory refused` row. Always present, immediately after `state`. |
 | `spend` | string | The [spend status](#spend-status): `"n/a"`, `"ok"`, `"limit_reached"`, `"unknown"` or `"not_probed"`. Always present, immediately after `source`. `"unknown"` means a probe was asked for or needed and gave no reading; `"not_probed"` means usage credits are on and no spend probe was asked for (no `--spend`). Neither says anything about the spend limit. `"n/a"` does not mean that usage credits are off. Scripts should treat a value they do not know as `"unknown"`. |
@@ -3808,6 +3862,7 @@ shown and no Codex accounts:
       "live_in": null,
       "overflow": false,
       "overflow_blocked_until": null,
+      "credit_fallback": false,
       "state": "ok",
       "session": {
         "label": "session",
@@ -3910,7 +3965,7 @@ one line per measured cycle to `<root>/.auto-switch.d/usage-history.jsonl`
 | `observed_at` | When the figures were observed, UTC. For a fresh probe with no separate timestamp, this is the batch time. Older points may omit this field. |
 | `observed_ago` | Seconds from the observation to the line's `at`, written in place of `observed_at` for a point observed at or before the line's time. |
 | `unknown` | Names of the logins the writer tried and could not read, did not read, or whose reading was a [stale reading](#stale-readings), sorted. Absent when there are none. Never counted as a figure of this line; a name that also has a reading or a `spent` mark is ignored here on read. The [capacity line](#capacity-line) counts such a login from an earlier line. |
-| `spent` | Written only by the rotator. Login name to `{"reset_in": <seconds>, "w_after": <percentage>}`, for each login a cycle did not read because the reading its watch keeps shows a week spent until a stated reset (see [Rotate wake](#rotate-wake)). A login the cycle did not read only because its session is at or above `--session-at` is not listed here. `reset_in` is the whole seconds from `at` to the time no spending window of that reading is left, the latest stated reset among them, and is above `0`. `w_after` is the all-models week percentage still used at that time, a whole number `0`–`100`: `0` when the reading's all-models week resets by then, its figure when that week resets later, and `100` when the reading has no all-models week or no stated reset for it. A login here is under neither `profiles` nor `unknown`. Absent when there are none. A value that cannot be read, a `reset_in` of `0` or less, or a `w_after` above `100` drops that login only, and a name that also has a reading keeps the reading. Only the [capacity line](#capacity-line) reads this key. |
+| `spent` | Written only by the rotator. Login name to `{"reset_in": <seconds>, "w_after": <percentage>}`, for each login a cycle did not read because the reading its watch keeps shows a week spent until a stated reset (see [Rotate wake](#rotate-wake)). A login the cycle did not read only because its session is at or above `--session-at`, or only because its all-models week is above `--target-week-max` and below 100%, is not listed here. `reset_in` is the whole seconds from `at` to the time no spending window of that reading is left, the latest stated reset among them, and is above `0`. `w_after` is the all-models week percentage still used at that time, a whole number `0`–`100`: `0` when the reading's all-models week resets by then, its figure when that week resets later, and `100` when the reading has no all-models week or no stated reset for it. A login here is under neither `profiles` nor `unknown`. Absent when there are none. A value that cannot be read, a `reset_in` of `0` or less, or a `w_after` above `100` drops that login only, and a name that also has a reading keeps the reading. Only the [capacity line](#capacity-line) reads this key. |
 
 ##### Reading times in the history
 
@@ -5129,6 +5184,17 @@ Recipe launches marked by `AMPLIHACK_RECIPE_RUN_ID` skip step 3. With no
 explicit profile they use the inherited `CLAUDE_CONFIG_DIR`, or the live
 host login in `$HOME/.claude` when the variable is unset. This also applies
 when usage-limit waiting is disabled.
+
+The one exception is a pointer the rotator wrote, naming a credit login in
+use (see [the rotator's credit pointer](../howto/claude-profile-rotation.md)):
+a recipe launch takes it at step 3. Any launch, inside a recipe run or not,
+takes it only when it inherits no `CLAUDE_CONFIG_DIR`, one naming
+`$HOME/.claude`, or one a launch on the pointer set
+(`AMPLIHACK_CREDIT_POINTER_DIR`). A launch that inherits any other
+`CLAUDE_CONFIG_DIR` keeps that folder and resolves no profile. When the
+profile-kind check, the auto-switch lease check or the check before the
+spawn refuses the pointer's profile, the launch prints one `warning:` line
+on stderr and runs with no profile, as if there were no pointer.
 
 When a profile resolves, three variables are set on the child `Command` only
 (never `set_var`), and only for Claude-compatible binaries. This applies to
@@ -6766,9 +6832,9 @@ that moves old session logs out of `~/.claude/projects`.
 ### Rotate commands
 
 ```
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]]
-amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--interval SECS]
-amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--interval SECS] [--supervised[=UNIT]]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE]
+amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--interval SECS]
+amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--interval SECS] [--supervised[=UNIT]]
 amplihack profile rotate stop
 amplihack profile rotate status
 amplihack profile rotate autostart [on|off]
@@ -6920,7 +6986,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 |------|----------|---------|-------|
 | `--session-at N` | `AMPLIHACK_ROTATE_SESSION_AT` | `85` | `1`-`100` (%) |
 | `--week-at N` | `AMPLIHACK_ROTATE_WEEK_AT` | `90` | `1`-`100` (%) |
-| `--target-week-max N` | `AMPLIHACK_ROTATE_TARGET_WEEK_MAX` | `95` | `1`-`100` (%); a login whose week use is above N is never a move target; see [Rotate target choice](#rotate-target-choice) |
+| `--target-week-max N` | `AMPLIHACK_ROTATE_TARGET_WEEK_MAX` | `95` | `1`-`100` (%); a login whose week use is above N is a move target only as [weekly room above the ceiling](#weekly-room-above-the-ceiling): with session room and both windows below 100%, after every login under N and before a credit login; see [Rotate target choice](#rotate-target-choice) |
 | `--margin N` | `AMPLIHACK_ROTATE_MARGIN` | `5` | `0`-`100` (points) |
 | `--upgrade-margin N` | `AMPLIHACK_ROTATE_UPGRADE_MARGIN` | `30` | `0`-`100` (points) |
 | `--hold SECS` | `AMPLIHACK_ROTATE_HOLD` | `3600` | `0` or more (seconds); `0` disables the hold; see [Rotate hold](#rotate-hold) |
@@ -6930,6 +6996,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
 `--interval` is the longest the rotator waits between cycles. A
@@ -7330,7 +7397,9 @@ pass:
   infinite or negative: it has no usable reading.
 - A candidate that is exhausted, has a recorded block or is above
   `--target-week-max` is not chosen. It is counted as exhausted, blocked or
-  above the ceiling, as the [no-target line](#rotate-no-target) says.
+  above the ceiling, as the [no-target line](#rotate-no-target) says. The
+  one exception is [weekly room above the ceiling](#weekly-room-above-the-ceiling),
+  which comes after every login under the ceiling and before credits.
 - A probe that was rate-limited (HTTP 429), failed in transport, could not
   read the account identity, timed out, could not start `claude`, read its
   output or wait for it, or was still running is *unknown*, not exhausted:
@@ -7411,7 +7480,9 @@ A login is a move target only if all of these hold:
 3. Both windows are below 100%. A login with a window at 100% has no room.
 4. Its week use is at or below `--target-week-max` (95% unless configured).
    The test is on the figure as read: 95 is eligible, and 95.4 and 98 are
-   not. The ceiling applies in every pass, plan-room included.
+   not. The ceiling applies in every pass, plan-room included. Only
+   [weekly room above the ceiling](#weekly-room-above-the-ceiling), after
+   every login under the ceiling, sets it aside.
 5. It has no active recorded block of any kind (a spend limit, a session
    limit or a weekly limit, from the rotator or from a
    [limit event](#overflow-spend-limit-block)) and no `spend_limit` reading.
@@ -7434,6 +7505,116 @@ spend-limit probe carry no figures and never move the newest time forward.
 In particular a login at or above
 `--session-at` is eligible; whether the rotator moves to it is decided by the
 next part and by the [hold](#rotate-hold).
+
+##### Weekly room above the ceiling
+
+Issue #3860. Credits are the fallback only when all weekly plan capacity is
+used. A plan login above `--target-week-max` that still has
+[session room](#session-room) by rule 1 and both windows below 100% is
+weekly capacity, so it comes before a credit login. The order, first to
+last, is:
+
+1. a plan login at or below the ceiling with session room, by every
+   existing pass;
+2. a plan login above the ceiling with session room and both windows below
+   100%: the one with the most room now in the
+   [ranking](#rotate-target-choice);
+3. a credit login, then the API key, as the
+   [overflow rules](#overflow-decision) choose them;
+4. the [credit fallback](#rotate-credit-fallback), when one is named, only
+   after all of those: a login of kind 2 that the cycle would take (below)
+   is room, so it keeps the fallback out. A login above the ceiling that the
+   cycle will not take, such as one with a model week at or above
+   `--week-at`, does not.
+
+A plan login at or below the ceiling without session room still comes after
+a credit login, as [before](#plan-logins-near-their-session-limit), and so
+after a login of kind 2.
+
+Off a live plan login, the cycle takes a login of kind 2 when all of these
+hold:
+
+- the live login is a plan login, not a credit login or the API key;
+- it is due to move as measured and does not hold the credit move on its
+  own account: it has no room (a window at 100%, a `spend_limit` reading or
+  an active recorded block), or its session is at or above `--session-at`
+  (or a week is past `--week-at`) and it is not itself room for the
+  [overflow decision](#overflow-decision) as described below. A projected or substituted session figure does
+  not count, even at 100%;
+- no eligible plan login at or below the ceiling is room for the
+  [overflow decision](#overflow-decision) (session room and no model week at
+  or above `--week-at`), even one the [hold](#rotate-hold) keeps out;
+- every other pass ended in the ALERT: none made a move, onto a credit
+  login or the API key included.
+
+A candidate meets every part of the eligible rule except the ceiling: both
+windows below 100%, session room, no recorded block, no `spend_limit`
+reading, and no model week at or above `--week-at`. That is the test by
+which such a login holds the move onto credits (below), so the cycle takes
+only a login that would hold it. A login above the ceiling with a model week
+at or above `--week-at` is not taken, with a credit login or without one,
+and it does not keep the [credit fallback](#rotate-credit-fallback) out. The [organisation pool](#rotate-target-choice)
+applies as for any move, and the live login is never a candidate.
+
+Off a credit login or the API key, a login of kind 2 is a way off after
+every plan login at or below the ceiling, as `overflow-out`. It is taken only
+when no plan login at or below the ceiling is room in any organisation, so
+such a login in another organisation still comes first.
+
+The [overflow decision](#overflow-decision) agrees with this choice. A plan
+login of kind 2 holds the move onto credits and onto the API key, as a plan
+login under the ceiling with session room does, but only after the plan
+room and model rules made no move. So does a live plan login above the
+ceiling whose windows are below 100%, whose session is below `--session-at`
+and which has no model week at or above `--week-at`: the rotator stays on it
+and does not move it onto credits, then takes a login of kind 2 once it is
+spent or its session reaches `--session-at`. A login with a model week at
+or above `--week-at` holds nothing.
+
+Off a live login that is not spent, a login of kind 2 is taken only when the
+[overflow decision](#overflow-decision) would have moved onto a credit login
+or the API key this cycle but for weekly room above the ceiling: one of them
+is usable, every plan login is known, and the `--overflow-wait` gate passed.
+That credit move must also be one the
+[organisation pool](#rotate-target-choice) reaches: a credit login or API key
+in the live login's organisation or one whose organisation is not known, or
+one in another organisation only when the live login may cross. A credit
+login the live login may not cross to makes no move this cycle, so it holds
+nothing. Otherwise the live login keeps its own room until it is spent, as
+before.
+
+So whenever a login of kind 2 in the live login's organisation, or one whose
+organisation is not known, is what holds a move onto credits that the gate
+would make, the same cycle takes it. A login of kind 2 in another organisation holds the move
+onto credits as one under the ceiling there does: while the live login has
+room and may not cross, the cycle stays on it, and once the live login is
+spent the cycle crosses to that login. For example,
+with `--session-at 85`, a live plan login under the ceiling at 86% session,
+a login above the ceiling at 10% session and 97% week, and a usable credit
+login, the cycle moves to the login above the ceiling, before the live
+login reaches 100%. With no login of kind 2 it moves to the credit login,
+as before.
+
+A live login that is itself room does not move to a login above the
+ceiling: one under the ceiling with its session below `--session-at`, or
+one above the ceiling with its session below `--session-at` and both
+windows below 100%. While such a live login above the ceiling is what holds
+a move onto credits, it also does not move onto a plan login at or above
+`--session-at` or with a model week at or above `--week-at`: it stays, so
+two logins do not swap back and forth on each cycle. The stay note of that
+cycle gives this cause: the live login is above the week ceiling, gives its
+room, and holds the move onto credits, and the logins with more room are at
+or above `--session-at` or have a model week at or above `--week-at`. Nor does one whose session is only
+[projected](#rotate-live-reading-freshness) to reach 100% within an
+interval: the decision on the projected figure never makes this move. The
+swap is confirmed, damped and recorded as any other, and a dry run reports
+the same target. It is recorded as `reason=threshold`, not `plan-room`, so
+it is a due swap: when the target's confirming read fails, the gate may take
+it on a recent reading under the [confirmation](#rotate-confirmation) rules,
+as it does for a move onto a login under the ceiling. Its one `swap` line ends with a note that the target is
+above the week ceiling and was taken because no plan login under it could
+take the work. No timer, retry or setting is involved: the next cycle
+decides again on its own readings.
 
 ##### Qualifying
 
@@ -8006,7 +8187,7 @@ The reasons in a `reject:` line are fixed text:
 |--------|---------|
 | `model week at or above <n>% on a fresh reading` | A directly observed model week is at or above `--week-at`. |
 | `no room on a fresh reading` | A window is at 100%. |
-| `week above ceiling <n>% on a fresh reading` | The week is above `--target-week-max`. |
+| `week above ceiling <n>% on a fresh reading` | The week is above `--target-week-max`. Never given for a target taken as [weekly room above the ceiling](#weekly-room-above-the-ceiling): when a fresh reading moves the decision off such a target, the line gives the cause it shows, such as no room, and there is no line when it lost only its session room. |
 | `spend limit on a fresh reading` | The reading is a spend limit. |
 | `no usable reading` | The reading has no figures, or a figure that is `NaN`, infinite or negative. |
 | `reading unknown (<label>)` | The confirmation was unknown, with its probe label. |
@@ -9382,9 +9563,9 @@ a reading the rotator kept from an earlier cycle, an event cycle's kept
 reading or a spent login's (see [Rotate wake](#rotate-wake)), with the age of
 that reading. The `swap` line's target figures never carry it, and the ALERT
 lines are not annotated: the `cycle` line of the same cycle already gives
-the figures and their age. Because a passive live reading is the
-usual case in production, most `cycle` lines for the live login will carry
-`cached=` once this step is in place. Match `cycle live=` lines by prefix
+the figures and their age. Since issue #3392 the rotator never
+takes a passive reading for its live login, so the live login's `cycle`
+line carries `cached=` only for a reading held from an earlier cycle. Match `cycle live=` lines by prefix
 rather than by exact text. The annotation holds fixed text and one
 whole number, and never a token, path or account identifier.
 
@@ -9859,8 +10040,9 @@ every plan login, the live one included, is enough for a credit profile once
 the other conditions above hold.
 When a marked overflow profile stays unused, the ALERT line says
 `overflow marked but held` and names each plan login that holds it with its
-reason: a usable target now, capacity within `--overflow-wait`, or not
-measured. A login whose stored reset has passed, and which could not be read
+reason: a usable target now, weekly room above the ceiling (a login of
+[kind 2](#weekly-room-above-the-ceiling), which the cycle takes only as
+described there), capacity within `--overflow-wait`, or not measured. A login whose stored reset has passed, and which could not be read
 again, is named as not measured, never as capacity within the wait. It uses
 the [plan-room swap](#rotate-plan-room-swap) when that
 login is eligible and qualifies, and otherwise stays and writes the
@@ -10088,10 +10270,11 @@ does it consider overflow:
 |-----------|---------|
 | Live probe failed | As without overflow. A failed live probe never moves work onto credits. |
 | A plan login, the live one included, has room below 100% on both windows and its session below `--session-at` | No overflow. The [plan-room swap](#rotate-plan-room-swap) moves to the first-ranked target, or the cycle stays with a stay note or the [no-target line](#rotate-no-target) when no login qualifies or the only candidates are above `--target-week-max`. Neither credits nor the API key are used while such a login exists. |
+| No plan login has that room, and a plan login above `--target-week-max` has session room and both windows below 100%, or the live plan login is above it with both windows below 100%, its session below `--session-at` and no model week at or above `--week-at` (issue #3860) | No overflow. The cycle takes the login above the ceiling with the most room off a live plan login that is spent or at or above `--session-at`, or stays on a live login that is itself room. See [Weekly room above the ceiling](#weekly-room-above-the-ceiling). |
 | Every plan login with room, the live one included, is at or above `--session-at` | A credit profile is used by the rows below, as when no plan login has room. The API key is not. When no credit move can be made, the plan-room or threshold swap onto the first-ranked login stands, or the cycle stays as above. See [Plan logins near their session limit](#plan-logins-near-their-session-limit). |
 | A plan candidate's probe in this cycle was [unknown](#rotate-unknown-readings) (rate-limited, failed in transport, identity unavailable, timed out, still running, or `claude` could not be started, written to, read or waited for, or the profile directory was refused just before the spawn), whatever its last good reading shows | As without overflow: the ALERT, or the swap onto the plan candidate that qualifies. That login might have capacity, so such a probe never moves work onto credits or the API key, with or without a last good reading. It is probed again on the next cycle. The [plan-room swap](#rotate-plan-room-swap) is not held when the live login has no room: it costs nothing. |
 | A plan candidate's probe was unknown, and its last good reading shows room | The same as the row above, with a second reason: the login counts as a plan login with room. The [plan-room swap](#rotate-plan-room-swap) can rank it, but swaps to it only after a fresh reading confirms it. |
-| A plan candidate's probe failed or was unknown, it has no active block, and its newest [stored reading](#a-rejected-plan-login-counted-full) shows its session at or above `--session-at`, or its all-models week at 100% or more or above `--target-week-max`, with a stated reset still ahead | The login counts as measured and full: it does not hold a credit tier or the API-key tier, and its stated reset counts towards the [earliest plan reset](#earliest-plan-reset). The `per-token` line, and an `API key not used` or `overflow marked but held` ALERT, end with `; counted full from a stored reading: <names>`. |
+| A plan candidate's probe failed or was unknown, it has no active block, and its newest [stored reading](#a-rejected-plan-login-counted-full) shows its session at or above `--session-at`, or its all-models week at 100% or more, with a stated reset still ahead | The login counts as measured and full: it does not hold a credit tier or the API-key tier, and its stated reset counts towards the [earliest plan reset](#earliest-plan-reset). The `per-token` line, and an `API key not used` or `overflow marked but held` ALERT, end with `; counted full from a stored reading: <names>`. |
 | A plan profile is skipped as [`directory refused`](#rotate-candidates) | As without overflow. Its login cannot be checked and might have capacity. The skip, and so the hold, comes back on every cycle until the directory is fixed. |
 | An [unmeasured plan login](#rotate-plan-room-swap), and the only usable overflow profile is the API key | No move onto the key. `ALERT: API key not used` names the logins. |
 | No plan login has room, `earliest plan reset - now > overflow-wait`, and an overflow candidate is eligible | Swap to the first eligible one by tier whose session is below `--session-at`, `reason=overflow-in`. A credit login at or above `--session-at` is taken only when no plan login, the live one included, is eligible and no credit login is below the line, as a plan login at or above the line is taken only when nothing below it has room; that swap line ends with `; no login below --session-at had room; credit target at or above --session-at`. A candidate's session is judged on its reading, not projected; a credit login whose figures come from a reading the rotator kept is read first, and judged on that read (see [Rotate wake](#rotate-wake)). A credit login whose reading in use shows a per-model week at or above `--week-at`, model-limit records included, is not eligible unless every such model is named in `--overflow-ignores-model-week`, as for plan targets. The order is credit tiers 1 to 9, then the marked API-key profile at tier 10 if its [login check](#api-key-login-check) passes; the API key states no session and comes after every credit login. The `--hold` does not apply. |
@@ -10146,7 +10329,11 @@ login, the login's newest point in the usage history, and its entry in
 the newest of them counts, by when it was observed. It counts the login full
 when the reset it states for a window is later than the cycle's clock and
 that window leaves no room: the session at or above `--session-at`, or the
-all-models week at 100% or more or above `--target-week-max`. The usage history
+all-models week at 100% or more. A week above `--target-week-max` and below
+100% does not count (issue #3860): such a login may be
+[weekly room above the ceiling](#weekly-room-above-the-ceiling), which comes
+before credits, so it holds the move as an unknown login under the ceiling
+does. The usage history
 states no session reset, so only its week can count, and in a usage-limit
 failure only the week counts, because its five-hour window was set from a
 step's message. A model's own week does not count. No age limit applies:
@@ -10160,7 +10347,7 @@ the login again. A login with no stored reading, one whose newest stored
 reading shows both windows below 100%, and one whose full window's reset has
 passed or is not stated stay unknown and hold the move. So does one whose
 newest stored reading shows its session below `--session-at` and its week
-at or below the ceiling.
+below 100%.
 
 An unknown plan probe stops only a move from a plan login onto an overflow
 profile. It does not stop these moves:
@@ -10176,7 +10363,7 @@ While the live login is an overflow profile, these rules apply in order:
 | Condition | Outcome |
 |-----------|---------|
 | A plan candidate is eligible under the [target rule](#rotate-target-choice) and has [session room](#session-room): its session at or below `--session-at` minus `--margin` | Swap to the plan login the [ranking](#rotate-target-choice) puts first, `reason=overflow-out`: the most room, then the lowest week use, then the name. The live login counts as having no room, so every such login qualifies. `--hold` and `--upgrade-margin` do not apply, and `--margin` applies only through session room (issue #1906). A login above `--target-week-max`, with a recorded block, or above `--session-at` minus `--margin` is not chosen here. |
-| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login with session room, else to the API key under the wait rule when no plan login is eligible, else (issue #3758) to the first-ranked eligible plan login below 100% of both windows without session room, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset or with a recorded block is not chosen by that last step. The swap line names the fallback taken. The API-key profile keeps its own rules. |
+| The live profile has an active block, or the live API-key profile reads `spend_limit` | [Block](#overflow-spend-limit-block) the live API-key profile on that reading, then swap to the next eligible credit candidate if the wait rule above still applies, else to the first-ranked eligible plan login with session room, else to the API key under the wait rule when no plan login is eligible, else (issue #3758) to the first-ranked eligible plan login below 100% of both windows without session room, else to the plan login that regains capacity first (the earliest known reset of the window that keeps it full; a tie goes to the first candidate), else ALERT `no-capacity`. A plan login with no known reset or with a recorded block is not chosen by that last step. The cycle's first reads fix which plan login regains first: the confirming read of that move checks that the target's reading is fresh and that it still gives a regain time, whichever window keeps the login full (the session, the all-models week or a model's week), and does not make the order again, so a reset time read a second later does not turn the move into a stay. It makes no session test, since the move is reached only when no login of the organisation pool has room. The swap line names the fallback taken. The API-key profile keeps its own rules. |
 | Live probe failed | [Failed-probe rules](#rotate-failed-live-probes), with plan candidates as the only targets; otherwise stay on credits. |
 | The live credit login's session is at or above `--session-at`, its all-models week at or above `--week-at`, a per-model week at or above `--week-at` for a model `--overflow-ignores-model-week` does not name, or its [projected session](#projected-swap) reaches `--session-at` | Swap to the next credit login by tier whose session is below `--session-at` and whose per-model weeks pass the rule above, `reason=overflow-in`. Failing that, stay on credits: a plan login at or above `--session-at` is never taken off a live credit login that can still run. A week at a threshold, all-models or per-model, never makes a credit login one that cannot run; only a declined call does, through the block row above. A plan login below `--session-at` is taken before either, by the first row. |
 | Otherwise | Stay on credits. |
@@ -11189,6 +11376,112 @@ The fix is the private-group case of the [rule above](#login-directory-rule).
 The acceptance dry run on host-a (#1962 item 5) is tracked in issue #1988.
 Host-a stays on 1.2.97 until that run names the live login with no identity
 alert.
+
+### Rotate credit fallback
+
+`--credit-fallback PROFILE` (or `AMPLIHACK_ROTATE_CREDIT_FALLBACK`) names
+one profile the rotator takes when no plan login has room. Unset by default,
+which leaves every rule as it was. A rotator, a one-shot cycle or an
+autostart launch whose setting names no profile in the store does not
+start: the error names the flag or the variable the name came from, and a
+command exits 1. An autostart launch writes the error to `rotate.err` and
+starts no rotator.
+
+- The named profile stays an ordinary plan candidate. It is ranked like any
+  other login, and naming it marks nothing as overflow. While any plan login
+  qualifies under the [decision rule](#rotate-decision-rule), the cycle
+  decides exactly as it would without the setting.
+- The order is: plan logins under `--target-week-max`, then plan logins
+  above it that still have session room, then credits. The rotator moves
+  onto the named profile, with reason `credit-fallback` and even when its
+  usage reading is full, only when all of these hold:
+  - the cycle ends in an ALERT (no plan login qualifies and no
+    [overflow](#rotate-overflow) move was chosen),
+  - the live login has no room now (a full window, or a standing block),
+    and
+  - no other plan login has room. A plan login has room when the cycle's
+    own target rules would take it, apart from the week ceiling: its
+    session is below `--session-at` and at or below `--session-at` minus
+    `--margin`, no window is at 100%, it has no standing block and no rule
+    keeps it out this cycle. A plan login above the ceiling has room only
+    when the cycle would take it above the ceiling
+    ([weekly room above the ceiling](#weekly-room-above-the-ceiling)): it
+    also has no model week at or above `--week-at`. With the defaults, a
+    plan login at 90% of its session has no room, one at 97% of its week
+    with session room has room, and one at 97% of its week with session
+    room and a model week at 91% has none. While the host is on the
+    fallback, such a login leaves it on credits.
+
+  An ALERT alone is not enough. The decision also ends in an ALERT when the
+  live login is past a threshold but still has room and no login clears the
+  relief floor. The fallback is not taken then: plan room exists, and a move
+  onto credits would be undone by the next cycle's relief move.
+
+  A plan login is known to have no room only from a reading taken in this
+  cycle, or from a stored window whose own reset is still ahead. A reading
+  taken in this cycle with no figures (signed out, not parsed, or no week
+  figure) is no room, as the overflow rules treat it. A plan login the
+  cycle did not read at all (a session using its directory, a lease, a
+  login that is hosting or parked, one with no account record, or one
+  whose directory could not be used) does not keep the profile out; the
+  line names it. A plan
+  login whose probe failed has unknown room otherwise, even when its last
+  good reading was full, and unknown room keeps the fallback out, as does a
+  failed probe on the live login (the
+  [failed-probe damping](#rotate-reading-freshness-and-swap-back-damping)
+  decides that case).
+- The [freshness gate](#rotate-reading-freshness-and-swap-back-damping)
+  does not reject the move for the fallback's reading. Every other swap
+  check still applies: the home key, ownership, account blocks, sign-in and
+  identity.
+- The named profile is not taken when it has an active spend-limit or
+  credit-limit [block](#overflow-spend-limit-block), when its probe reports
+  the spend limit this cycle, when another rule keeps it out this cycle
+  (a declined call or a model it cannot serve), or when the
+  [organisation rule](#rotate-decision-rule) would not let the move cross.
+  The ALERT stands. A session or week block does not keep it out: a step
+  hitting its window is the usual way the fallback fills, and credits are
+  what carry it on. Nor does a failed probe on the named profile, since it
+  is taken whatever its reading. Nothing moves when the live login is an
+  overflow profile, and a named profile that is itself marked overflow is
+  left to the overflow rules and the overflow gate.
+- While the host is on the named profile for want of plan room, it is on
+  credits, as on a marked credit login. The move, and each later cycle that
+  stays there, record its room as whether an active spend-limit or
+  credit-limit block stands on it, not from its plan figures: the ledger's
+  `last_cycle.live_room` and the swap record (`overflow` with tier `0`) say
+  it has room unless such a block stands. A stay there is `stayed`, not a
+  no-capacity ALERT. So a step waiting on a usage limit runs again after the
+  move, and the limit-resume hook resumes the sessions it waits for. The
+  move is also a move between plan logins, as the swap's account-move
+  approval treats it: the swap record carries `rotator_plan_move`, so the
+  [login-move resume](#login-move-resume) hook continues sessions that show
+  the account-change menu after it.
+- A live named profile whose sign-in has ended is left to the cycle's own
+  decision: its ALERT stands.
+- No rule is needed to leave it. The first cycle in which a plan login has
+  room makes the ordinary relief move there.
+- Every cycle with the setting writes one line about the named profile to
+  the rotate log, whatever it decides: that it is taken, that it is not
+  taken and why, or that the host is on it and why. On every ALERT the line
+  says why the profile was not taken; when it is not a candidate this
+  cycle (for example, its login needs a sign-in), the line gives the reason
+  it was skipped. The line, and whether the host is on credits, follow the
+  decision the cycle ends with, after damping, the live re-read, the entry
+  calls and revalidation: a move onto the profile that ends as a stay is
+  logged and recorded as a stay on the live login.
+- Overflow marks, `--overflow-wait` and auto-switch are unchanged. Because
+  the fallback acts only on an ALERT, an overflow move that would be made
+  without the setting is still made.
+
+`rotate status` prints the profile as `credit fallback:`, and `profile
+usage` marks its row `credit fallback`. While a rotator runs, both take the
+name only from its record (`rotator.json`): a running rotator that records
+no fallback, including one that predates the field, shows `-`, whatever the
+reader's shell exports, and one whose record cannot be read shows `unknown`
+in `rotate status` and no mark in `profile usage`. When no rotator runs,
+both read `AMPLIHACK_ROTATE_CREDIT_FALLBACK`, the setting a rotator started
+from that shell would take.
 
 ### Rotate live profile
 
@@ -13003,7 +13296,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
 | `autostart` | The [autostart](#rotate-autostart) setting: `on` or `off` and a newline. Missing means on. |
-| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins, `rotator_plan_move` (`true`; left out otherwise, and read by the [login-move resume](#login-move-resume) hook). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
+| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile or the credit fallback taken for want of plan room, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins (the credit fallback taken for want of plan room counts as a plan login), `rotator_plan_move` (`true`; left out otherwise, and read by the [login-move resume](#login-move-resume) hook). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |
@@ -13174,7 +13467,7 @@ run and prints their `reread:` lines; see
 | Message | Meaning |
 |---------|---------|
 | `cycle live=<name\|-> <name>:s=<n>%,w=<n>% ...` | One per cycle: every measured profile, live first, then by name. Percentages are rounded down and come from the windows read. The line is written after the [live reading freshness](#freshest-live-reading) step, so the live entry shows the figures the cycle decided on, and carries `,cached=<n>s` (whole seconds) when those figures were read before this cycle's measurement began, for example `work:s=5%,w=95%,cached=612s`. Candidate entries show their figures as measured when the probe succeeds. A candidate whose figures come from a reading the rotator kept from an earlier cycle (an event cycle's kept reading, or a spent login's; see [Rotate wake](#rotate-wake)) carries `,cached=<n>s`, the age of that reading, for example `alder:s=0%,w=99%,cached=3600s above ceiling 95%`. An exhausted profile (`session_exhausted` or `weekly_exhausted`) shows the figures read, with the window that ran out never below `100%`, for example `team:s=100%,w=55%` or `team:s=30%,w=100%`; see [Exhausted figures](#rotate-exhausted-figures). `w=?` means no weekly window was read. A profile whose probe did not read it shows `<name>:unknown, <label>` when the cause is one of the [labelled kinds](#rotate-unknown-readings) (`HTTP 429`, `transport`, `timeout`, `still running`, `probe error`; a login whose identity could not be read is not probed, so it is not on this line and is counted in the [no-target line](#rotate-no-target)), and `<name>:failed` for every other cause, never a percentage: its usage is unknown, and it is probed again on the next cycle. For a labelled failure, a last good reading up to 300 seconds old adds its figures and age, for example `login-al:unknown, HTTP 429, last s=78%,w=92%,cached=41s`. For the live login, the last reading the [live reading freshness](#freshest-live-reading) step accepted shows the same way at any age, until a newer reading replaces it or its session or weekly window has closed (issue #3702). A restarted rotator, which holds no such reading, shows the live login's newest usage-history entry the same way while it is less than five hours old. The `swap` line shows the live login the same way, so a swap made while the live reading is unknown says so and gives the last reading's age. A profile whose read had not finished when the cycle stopped waiting shows `<name>:unknown, still running`; its result is used by the next cycle. `spend_limit`, `not_logged_in` and `unparsed` without a failure label also show `<name>:failed`. A measured profile that the [target rule](#rotate-target-choice) leaves out carries its reason after its figures: `above ceiling <n>%` when its week is above `--target-week-max`, or `blocked until <YYYY-MM-DDTHH:MMZ> (<kind>)` while it has a recorded block, where `<kind>` is the block's fixed label (`spend limit`, `session limit`, `week limit`, `credit limit`, `API key exhausted`, `API key revoked`, `API key rate limited`, or `a recorded limit` for any other recorded kind), for example `y:s=10%,w=40% blocked until 2026-11-26T00:00Z (week limit)`. A profile with [no session limit](#no-session-limit) shows `s=0%`. A skipped profile is not listed. A live profile in the auto-switch `exclude` list shows `<name>:excluded (not probed)`; see [Rotate excluded live profile](#rotate-excluded-live-profile). A login no profile owns is shown as `-`. An API-key profile is never probed. A marked one shows as `<name>:per-token`, live or not. An unmarked one is listed, as `<name>:per-token`, only while it is live; otherwise it is not listed. |
-| `swap <from>-><to> live s=<n>% w=<n>% target s=<n>% w=<n>% reason=threshold\|projected\|upgrade\|failed-probe\|plan-room\|overflow-in\|overflow-out` | A completed swap. The readings are formatted as in the `cycle` line, with a space in place of the comma, so an exhausted target can show `target s=100% w=55%`. The live figures carry ` cached=<n>s` under the same rule as the `cycle` line, for example `live s=5% w=95% cached=612s`; the target figures never do. For an adopted login, `<from>` is the new profile's name. A failed live probe shows `live failed`, one still running shows `live unknown, still running`, and an excluded live profile shows `live excluded (not probed)`. `reason=failed-probe` is a swap made after three consecutive failed live probes; see [Failed live probes](#rotate-failed-live-probes). `reason=projected` is a swap made because the live login's [projected session use](#projected-swap) reached `--session-at`, or because its last known reading was near `--session-at` when the live read failed or was stale and the stale reading would not itself have needed a swap (see [Failed or stale reading near the threshold](#failed-or-stale-reading-near-the-threshold)); the `live` figures are those the cycle decided on, as described in [Freshest live reading](#freshest-live-reading). A cycle that decides on a held reading at or above `--session-at` needs a swap on the reading itself, so it is labelled `reason=threshold`, not `reason=projected`. `reason=threshold` means the target is below both `--session-at` and `--week-at`; `reason=plan-room` is a [plan-room swap](#rotate-plan-room-swap), onto a target that has room but is at or above one of them. A `swap` line reports an ` unconfirmed (<label or limit>, reading <n>s old)` suffix when a due swap was made on a recent reading without a fresh one, where `<n>` is that reading's age in seconds; see [Rotate confirmation](#rotate-confirmation). `overflow-in` and `overflow-out` are swaps onto and off an [overflow](#rotate-overflow) profile. A swap onto a plan login at or above `--session-at`, off a live plan login with an active block or with `reason=overflow-out`, ends with `; no credit login was usable; plan target at or above --session-at` when no credit login was eligible and unblocked. When one was, and an overflow rule such as `--overflow-wait` kept the rotator off it, the line ends with `; credit move deferred by overflow policy; plan target at or above --session-at`. Either ending is followed by `; credit logins unavailable (session running): <profiles>` when a session runs on a credit login. A swap onto a credit login at or above `--session-at`, taken because no login below it had room, ends with `; no login below --session-at had room; credit target at or above --session-at` (issue #3728). A swap onto a plan login taken ahead of overflow under `--overflow-ignores-model-week` ends with `; taken ahead of overflow: its session and all-models week have room, its <model> week is at or above --week-at, so <model> sessions there will meet their limit` (issue #3689). |
+| `swap <from>-><to> live s=<n>% w=<n>% target s=<n>% w=<n>% reason=threshold\|projected\|upgrade\|failed-probe\|plan-room\|overflow-in\|overflow-out` | A completed swap. The readings are formatted as in the `cycle` line, with a space in place of the comma, so an exhausted target can show `target s=100% w=55%`. The live figures carry ` cached=<n>s` under the same rule as the `cycle` line, for example `live s=5% w=95% cached=612s`; the target figures never do. For an adopted login, `<from>` is the new profile's name. A failed live probe shows `live failed`, one still running shows `live unknown, still running`, and an excluded live profile shows `live excluded (not probed)`. `reason=failed-probe` is a swap made after three consecutive failed live probes; see [Failed live probes](#rotate-failed-live-probes). `reason=projected` is a swap made because the live login's [projected session use](#projected-swap) reached `--session-at`, or because its last known reading was near `--session-at` when the live read failed or was stale and the stale reading would not itself have needed a swap (see [Failed or stale reading near the threshold](#failed-or-stale-reading-near-the-threshold)); the `live` figures are those the cycle decided on, as described in [Freshest live reading](#freshest-live-reading). A cycle that decides on a held reading at or above `--session-at` needs a swap on the reading itself, so it is labelled `reason=threshold`, not `reason=projected`. `reason=threshold` means the target is below both `--session-at` and `--week-at`, or is [weekly room above the ceiling](#weekly-room-above-the-ceiling); `reason=plan-room` is a [plan-room swap](#rotate-plan-room-swap), onto a target that has room but is at or above one of them. A `swap` line reports an ` unconfirmed (<label or limit>, reading <n>s old)` suffix when a due swap was made on a recent reading without a fresh one, where `<n>` is that reading's age in seconds; see [Rotate confirmation](#rotate-confirmation). `overflow-in` and `overflow-out` are swaps onto and off an [overflow](#rotate-overflow) profile. A swap onto a plan login at or above `--session-at`, off a live plan login with an active block or with `reason=overflow-out`, ends with `; no credit login was usable; plan target at or above --session-at` when no credit login was eligible and unblocked. When one was, and an overflow rule such as `--overflow-wait` kept the rotator off it, the line ends with `; credit move deferred by overflow policy; plan target at or above --session-at`. Either ending is followed by `; credit logins unavailable (session running): <profiles>` when a session runs on a credit login. A swap onto a credit login at or above `--session-at`, taken because no login below it had room, ends with `; no login below --session-at had room; credit target at or above --session-at` (issue #3728). A swap onto a plan login taken ahead of overflow under `--overflow-ignores-model-week` ends with `; taken ahead of overflow: its session and all-models week have room, its <model> week is at or above --week-at, so <model> sessions there will meet their limit` (issue #3689). |
 | `per-token <name>: no measured plan login below 100%, 0 not measured; <gate>; marked overflow tier <N>; <check>` | Written before the `swap` line of every move onto a per-token profile, credit or API key, by the rotator or by auto-switch. Auto-switch writes it before it swaps a session's login or starts a launch or a rerun on the profile, also prints it on stderr, and ends the line with `; auto-switch from <profile>`; the rotate log is created if no rotator has run. `<gate>` is `earliest reset <time> beyond overflow_wait`, with `--overflow-unknown-reset 1` `reset unknown`, or `leaving the API key, credits cost less` for a move off the API key, which passes no gate. `<N>` is the profile's [tier](#overflow-tiers), `10` for an API-key profile. `0 not measured` gives the count of plan logins the decision counted as not measured; when there are any, it reads `<N> not measured (<names>)` (issue #3689). `<check>` is `login check passed (<detail>)` for an API-key profile, with `<detail>` from [API-key login check](#api-key-login-check), or `probe ok, no spend limit` for a credit profile the rotator probed. Auto-switch runs no probe, so for a credit profile `<check>` is `no spend block`. When the rotator [counted a plan login full](#a-rejected-plan-login-counted-full) from a stored reading, its line ends with `; counted full from a stored reading: <names>`, and so do its `API key not used` and `overflow marked but held` ALERTs. When the rotator moved onto credits past eligible plan logins at or above `--session-at` ([Plan logins near their session limit](#plan-logins-near-their-session-limit)), its line reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`. The line never holds a key value. |
 | `key_check_refused <name>: <reason>` | The [API-key login check](#api-key-login-check) failed for the target `<name>`; no swap was made. |
 | `ALERT: home_key (<detail>): <effect>` | A key is in `~/.claude.json` or `~/.claude/settings.json` while a plan login is live, so sessions bill per token. Written once, and again if the setting changes; see [API-key login check](#api-key-login-check). The cycle carries on. |
@@ -13199,7 +13492,8 @@ run and prints their `reread:` lines; see
 | `damp: <name> swapped away exhausted; no later reading shows room` | `<name>` is in the ledger's `swapped_away`, and its re-read shows it still at or above `--session-at` or `--week-at`, or exhausted. It stays damped. See [Swap-back damping](#swap-back-damping). |
 | `damp: <name> later reading shows room; swap-back allowed` | A reading of `<name>` taken after the rotator swapped away from it shows room, so its `swapped_away` entry was removed. Written in the [record step](#rotate-cycle), after the cycle's `swap`, stay or ALERT line, and never by `--dry-run`. |
 | `ALERT: no profile has capacity live=<name> s=<n>% w=<n>% (candidates: <counts>)` / `ALERT: no capacity known live=<name> s=<n>% w=<n>% (candidates: <counts>)` | No login is eligible and the live login is past a threshold or has no room. The first wording is written only when every other plan login is known, by a fresh or last good reading, to have a window at 100%, a spend limit or an active block; a login the cycle skipped before probing it is never read, so it keeps the second wording. The second is written in every other case. `<counts>` lists, in this order and leaving out any zero count, `<N> unknown (<label>)` for each [label](#rotate-unknown-readings) in the order `HTTP 429`, `transport`, `identity unavailable`, `timeout`, `still running`, `probe error`; `<N> not read (<reason>)` for each plan login skipped before any probe, in the wording of that login's `skip:` line (written when the set of skipped logins changes, so often in an earlier cycle); `<N> failed`; `<N> blocked until <time>`, the earliest block end as UTC to the minute; `<N> exhausted`; `<N> above week ceiling <n>%`; and `unknown (timeout)` when the confirmation deadline left a target unread. With nothing to count it is `candidates: none`. The line holds no profile names. The ALERT kind stays `no-capacity`, and the key is `no-capacity` for the first wording and `no-capacity/known` for the second, so a change of wording writes a new line and a change in the counts does not. `--dry-run` prints it as `would alert: no profile has capacity live=<name> s=<n>% w=<n>% (candidates: <counts>)`, or `would alert: no capacity known ...`, without the `ALERT: ` prefix. See [Rotate no target](#rotate-no-target). |
-| `ALERT: credit logins unavailable (session running): <profiles>; staying on <name> (candidates: <counts>)` | Written in place of the two lines above when a session runs on a credit login and no other ALERT applies. `<profiles>` lists the credit logins with a running session, and `<counts>` is as above. Such a credit login is not a target: after a swap, the session and the live login would both use the same login, and either could refresh its token. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-session`. In the same case, the `API key not used`, `overflow marked but held` and `the API key is blocked` ALERTs end with `; credit logins unavailable (session running): <profiles>`. |
+| `ALERT: credit logins unavailable (session running): <profiles>; staying on <name> (candidates: <counts>)` | Written in place of the two lines above when a session runs on a credit login, no other ALERT applies and the rotator does not point new launches at that login (next line). `<profiles>` lists the credit logins with a running session, and `<counts>` is as above. Such a credit login is not a target: after a swap, the session and the live login would both use the same login, and either could refresh its token. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-session`. In the same case, the `API key not used`, `overflow marked but held` and `the API key is blocked` ALERTs end with `; credit logins unavailable (session running): <profiles>`. |
+| `ALERT: new launches use credit login <credit> through the default pointer, since a session runs in its folder; <name> stays in ~/.claude` | Written in place of the line above when the live login `<name>` has no room, exactly one usable credit login is kept out only by a session running in its folder, and the overflow rule would move onto it were it free (issue #3733). The rotator writes the default pointer naming `<credit>` and a record that it wrote it; no login file moves. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-pointed`. The pointer is cleared at the rotator's next move. |
 | `stay: live room <R>, best other login has room <M>, a move needs <N>` | The live login has room, a login is eligible, and none has the `N = R + max(--margin, 1)` room that a move needs. When only a login in another organisation has room, `best other login has room <M>` reads `only a login in another organisation has room`. When the live probe read nothing usable, `<R>` is `unknown` and `<N>` is `--margin`. Written once per key `no-capacity/stay`, advisory when the live reading qualifies (see [Rotate advisory alert](#rotate-advisory-alert)). It is not an ALERT. `--dry-run` prints `would stay (live room <R>, ...)`. |
 | `stay: held after last swap (<S>s of <H>s): <name> is at s=<n>%, at or above --session-at` | The [hold](#rotate-hold) kept the rotator on the live login, which has room, instead of moving to `<name>`. Written once per key `no-capacity/held`, advisory when the live reading qualifies. |
 | `stay: no candidate confirmed by a fresh reading` | Every qualifying login was rejected at [confirmation](#rotate-confirmation), at least one of them unknown or superseded, whatever room the live login has. When every rejection showed no room, the no-target line is written instead. Written once per key `no-capacity/unconfirmed`, advisory or hard as the [advisory rule](#rotate-advisory-alert) says. |
@@ -13566,8 +13860,10 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 | `model limit` | Zero or more, after `on overflow`: one line for each [record of a limit on one model](#a-limit-on-one-model) standing now, as `model limit: <login> <model> until <time>`, with ` (credit)` after the login for a [credit login's record](#a-limit-on-one-model-on-a-credit-login). Records that have ended are left out. Read from the same ledger read as `overflow`; none when it cannot be read. |
 | `api key` | The first API-key profile, followed by ` (blocked until <time>, <reason>)` while the ledger records an active API-key block; `-` when there is no API-key profile. Printed between `overflow` and `on overflow`. |
 | `on overflow` | `yes (<name>, held by switch)` when a [pin](#rotate-pin) names the live overflow profile: a `profile switch` onto it is a choice to spend, and the rotator does not move off it until `profile switch --none` (see [Pin and overflow](#pin-and-overflow)). Otherwise `yes (<name>)` when the profile identified as live in `~/.claude` by account is an overflow profile and the ledger's `last_cycle.overflow` is `in` or `on`, which means the rotator found no plan capacity in its last cycle. `no (<name> is overflow; plan capacity remains)` when the live profile is an overflow profile but the last cycle carries no such tag, for example after the login was put in `~/.claude` by hand. `no` when it is a plan profile, `-` when the live profile cannot be identified. `status` runs no probe; the ledger is its only evidence. |
+| `credit fallback` | Printed after `on overflow`: the [credit fallback](#rotate-credit-fallback) name, followed by ` (live)` when the ledger records it as the live profile; `-` when none is set. While a rotator runs, taken only from its record (`rotator.json`), so a running rotator that records none shows `-`, and one whose record cannot be read shows `unknown`; when no rotator runs, taken from `AMPLIHACK_ROTATE_CREDIT_FALLBACK`. |
 | `no session window` | Printed only when the list is not empty: the profiles whose current auto-switch [reading](#readings) has `seven_day` and no `five_hour`, sorted by name and separated by `, `. These profiles are ranked on their week. The line does not say `no session limit`: a stored reading also loses its `five_hour` when a session window was not recorded (see the known limitations under [No session limit](#no-session-limit)). Only profiles that exist now are listed. The line comes after `on overflow` and after the `~/.claude is on API key profile ...` line when that is printed, and before `default` and `hold`. It is read from `usage.json` without a lock; if the file is missing, unreadable or unsafe, the line is left out and nothing is printed to stderr. |
 | `default` | Printed only when the [default pointer](#clearing-the-default) names an overflow profile: `<name> (overflow; launches use it directly)`. |
+| `credit pointer` | Printed only when the rotator wrote the default pointer and the pointer still names the login its record names (issue #3733): `<name> (written by the rotator; ends at its next move)`. A record that cannot be read prints `record unreadable (<error>)`. |
 | `log` | The log path. |
 | `note` | Zero or one. The current [hand-change note](#hand-change-notes), without its `note: ` prefix. |
 | `alert` | Zero or more. A current [hand-change](#rotate-hand-change-recovery) ALERT or `fix` line. |
@@ -13599,7 +13895,7 @@ for `claude`. The `capacity:` line comes from the
 the auto-switch config alone, and follows `last cycle:`:
 
 ```
-capacity: headroom X login-weeks of N (P%), usable U of N logins[, M unknown][, K from older readings (oldest <age> old)], runway ~H h (as of <time>, <age> ago[, <writer>])
+capacity: headroom X login-weeks of N (P%), usable U of N logins[, M unknown][, K from older readings (oldest <age> old) | , oldest reading <age> old], runway ~H h (as of <time>, <age> ago[, <writer>])
 ```
 
 For example, on a host with 48 logins whose last rotator cycle read 12,
@@ -13634,19 +13930,27 @@ login named counts as follows:
 usable count are worked out from them as in the summary. A spent login is in
 `N` and in the weight total with no headroom and is not usable. The rotator
 marks a login spent when the reading it keeps shows the all-models week at
-100% or above `--target-week-max`, or a per-model week at 100% for a model
-not named in `--overflow-ignores-model-week` (see [Rotate wake](#rotate-wake)),
-so a login can count here with no headroom while its all-models week still
-has room. With `--target-week-max 80`, for example, a login whose week is
-at 81% counts with no headroom on this line, while `profile usage` shows
-19 points of headroom for it. When its mark runs out within 24 hours, the
+100%, or a per-model week at 100% for a model not named in
+`--overflow-ignores-model-week` (see [Rotate wake](#rotate-wake)). A login
+whose all-models week is above `--target-week-max` and below 100% is not
+marked spent: it counts from the reading the rotator keeps for it, with the
+headroom that reading shows. With `--target-week-max 80`, for example, a
+login whose week is at 90% counts with 10 points of headroom on this line,
+as `profile usage` shows for it. A login whose per-model week is at 100%
+can still count with no headroom while its all-models week has room. When its mark runs out within 24 hours, the
 runway adds back at that time its weight times the part of its all-models
 week then free, `(100 - w_after) / 100`. `, M unknown` follows the usable
 count when step 4 found logins; they are in no figure and are never counted
 as 0% or 100%. `, K from older readings (oldest <age> old)` follows when
-step 3 counted `K` logins. The age is that of the oldest reading step 3
-used, from its `observed_at` (or its line's `at`), or the entry's `at` for a
-mark. No age limit applies: a reading of any age in the history counts, and
+step 3 counted `K` logins. The age is that of the oldest reading counted:
+one step 3 used, from its `observed_at` (or its line's `at`), or the entry's
+`at` for a mark, or a kept reading in the newest entry, whichever is older.
+A kept reading is one the newest entry holds from before its own read: its
+`observed_at` is more than 300 seconds before the entry's `at`, as for the
+reading the rotator keeps for a plan login above `--target-week-max` (issue
+#3860, see [Rotate wake](#rotate-wake)). When step 3 counted no login and the
+newest entry holds a kept reading, `, oldest reading <age> old` follows in
+its place, with the age of the oldest kept reading. No age limit applies: a reading of any age in the history counts, and
 the line says how old the oldest is. How far back the history reaches is set
 by its [size bound](#usage-history). It holds six hours of lines of 29 logins,
 and fewer hours when lines name more logins.
@@ -14342,7 +14646,7 @@ The checks run in this order. The first one that fails decides the outcome.
 | 5 | The session's record of earlier resumes is read, and its count is kept for the log. No count refuses a resume. A record that cannot be parsed is treated as no earlier resumes, and one `session-record-reset` line is logged. | Exit `0`, outcome `guard-failed` if `resume/` or one of its subdirectories is unsafe. |
 | 6 | The rotator is running: `<root>/.auto-switch.d/rotate/rotate.pid` names a running `amplihack profile rotate watch` process of yours (checked in `/proc`; skipped where there is none), and the ledger, if present, can be read by the trust rules in [Rotator capacity rule](#rotator-capacity-rule). | Exit `0` without waiting, outcome `rotator-down`. |
 | 7 | `resume/` and `resume/prompted/` exist or can be created safely, so a prompt during the wait can be recorded; prompt markers older than 7 days and 1 hour are removed. | Exit `0`, outcome `guard-failed`. |
-| 8 | The hook keeps the swap record it noted in step 3 (or that there was none), sets up the [event wait](#event-wait), and reads the swap record once. Then it waits for a record that passes [Capacity for a resume](#capacity-for-a-resume), for at most 7 days from its start. A record that fails is logged (`swap-stale` or `swap-no-room`) and the wait goes on. | Exit `0`, outcome `watch-lost` if the wait cannot be set up or a watch is lost; `moved-on` if you sent a prompt in that session and its proved pane, read once, shows none of the [resume screen](#resume-screen) phrases (`detail=limit-screen-gone`; a limit screen keeps the wait, because the marker can wake the hook before Claude Code draws `send a prompt to continue`, #3771), or the pane cannot be proved or read (`detail` is the refusal reason, `no-tmux-pane` or `screen-unreadable`); `session-gone` if the session exited; `no-capacity-timeout` at the 7-day deadline; `guard-failed` if a prompt marker cannot be read safely. |
+| 8 | The hook keeps the swap record it noted in step 3 (or that there was none), sets up the [event wait](#event-wait), and reads the swap record once. Then it waits for a record that passes [Capacity for a resume](#capacity-for-a-resume), for at most 7 days from its start. A record that fails is logged (`swap-stale` or `swap-no-room`) and the wait goes on. Between setting up the wait and that first read, a stop on the `live` profile of step 3 is handed to the rotator once (issue #3392), when the transcript gives the stop time, the session did not stop on an outgoing login and its `CLAUDE_CONFIG_DIR` is unset, empty, `$HOME/.claude` or a path that resolves to the same directory (a symlink to it, for example): the hook runs `amplihack profile note-limit -- <live>` with the stop text on standard input, which records the limit in the rotate ledger as a recipe step's limit is recorded, so the rotator moves at once. With no stop time nothing is handed over: a swap just before the hook started could then be taken for one after the stop, and the limit recorded for the login the rotator moved to. The stop text is the session's last message, or the error details when there is none. The command judges only its last non-empty line, as a step's model output is judged, so a limit line the model quotes earlier in its message records nothing. A stop on one model's limit (`You've hit your Opus limit`, for example) writes no block: it is recorded for the login and that model, as a step's is, and the login stays free for every other model. The text is never logged. The hook treats a stop as a limit from its error code alone, and the command reads the text, so the two can disagree: a text with no limit message the command recognises, or a root with no rotate ledger, records nothing, and the rotator moves only at its next reading. The hook starts the command in its own process group and does not wait for it, so a command that never ends cannot hold the resume back. A command that cannot be started, because the `amplihack` binary is not found or the file holding the stop text cannot be created, is logged as `limit-note-failed` with `detail=note-not-started`, and the wait goes on. The command records its own outcome in the rotate log, beside the rotator's own lines: the ledger writer's result for a recognised limit (a block written, a block that already stands, a ledger gone before a block is written, a block or model record handed to a busy rotator, a model record written, or no block for a stop that states no reset), or one line for a stop text with no limit message, a login that is not a profile name or input it cannot read. As for a step, two model-record outcomes add no line: a model record that already stands for that login and model is kept as it is, and a ledger gone before a model record is written records nothing. With no rotate ledger it writes no rotate log (issue #3663). | Exit `0`, outcome `watch-lost` if the wait cannot be set up or a watch is lost; `moved-on` if you sent a prompt in that session and its proved pane, read once, shows none of the [resume screen](#resume-screen) phrases (`detail=limit-screen-gone`; a limit screen keeps the wait, because the marker can wake the hook before Claude Code draws `send a prompt to continue`, #3771), or the pane cannot be proved or read (`detail` is the refusal reason, `no-tmux-pane` or `screen-unreadable`); `session-gone` if the session exited; `no-capacity-timeout` at the 7-day deadline; `guard-failed` if a prompt marker cannot be read safely. |
 | 9 | Auto-switch is still on, no prompt was sent in the session since the hook started, and the hook has a pane (the named pane, or the single pane on the session's terminal, see [Resume keys](#resume-keys)) that [passes its check](#resume-keys) and is [showing a screen the keys answer](#resume-screen); otherwise the wake is used instead, with outcome `not-resumed`, `pane-unverified` or `screen-unrecognised`, and the hook reads the event marker and the session's last resume once more, without the lock and writing nothing (`duplicate` if either applies; `guard-failed` is logged and the wake still given if the read fails). On the keys path, under the resume lock, steps 4 and 5 still pass, the session has no resume after this hook's start, the event marker is created and the session record is updated and synced to disk. | Exit `0`, outcome `disabled` if auto-switch was turned off; `moved-on` if a prompt was sent and the proved pane, read once, shows no stop line (`send a prompt to continue`, the spend-limit line or a per-model stop line such as `You've hit your Opus limit`, #3784) and not `What do you want to do?`, with no conversation turn below it (`detail=stop-line-absent`), or the pane cannot be proved or read (`detail` as in step 8); `duplicate` if another hook resumed this event or this session first; `guard-failed` if the lock is not taken within 5 seconds or any write fails. |
 | 10 | With a pane: send the [resume keys](#resume-keys). | Exit `0`, outcome `resume-keys-failed`, with the number of keys sent. The hook releases the marker and its session time under the lock, so the event stays armed, and does not exit `2`. If the release fails, `guard-failed` is logged first and the event stays used. |
 | 11 | No further check | Exit `0`, outcome `resumed-keys`, when keys were sent; exit `2` with the resume message when there was no keys path: outcome `not-resumed` with `detail=no-tmux-pane` for no pane named or found, `pane-unverified` for a pane that was not proved to be this session's terminal, `screen-unrecognised` for a proved pane that was not showing a screen the keys answer. |
@@ -14577,7 +14881,7 @@ rename, so a reader never sees a partial file.
 | `swapped_at` | Epoch seconds when the swap finished, taken after the login was moved, not when the cycle started. |
 | `reading.session`, `reading.week` | The new login's session and weekly use from this cycle's measured reading, rounded up to a whole percent and clamped to 0–255. |
 | `reading.measured_at` | Epoch seconds when that reading was taken. |
-| `overflow` | Present only when the new login is a marked [overflow profile](#rotate-overflow): an object with `tier`, its tier in `overflow=` (1 to 9 for a credit profile, 10 for the API-key profile), and `spend_block`, `true` when a spend block in the ledger, or the [API-key block](#api-key-block) for the API-key profile, stood on it when the record was written. Left out for a plan login. |
+| `overflow` | Present only when the new login is a marked [overflow profile](#rotate-overflow), or the [credit fallback](#rotate-credit-fallback) taken for want of plan room: an object with `tier`, its tier in `overflow=` (1 to 9 for a credit profile, 10 for the API-key profile, 0 for the credit fallback), and `spend_block`, `true` when a spend block in the ledger, or the [API-key block](#api-key-block) for the API-key profile, stood on it when the record was written; for the credit fallback, only an active spend-limit or credit-limit block counts. Left out for a plan login. |
 | `no_room_models` | Present only when the new login has no room for one or more models at the swap (issue #3706): the sorted model nouns (`Fable`, `Opus`, `Sonnet`) for which its probe in the cycle read a week labelled with that model at or above `--week-at` with its reset ahead, or for which a step's [record of a limit on one model](#a-limit-on-one-model) stands. Read by the limit-resume hook for a session stopped by one model's limit; a reader without the field judges the record on its figures alone. |
 
 A swap onto a marked overflow profile looks like this:
@@ -14738,10 +15042,13 @@ A move qualifies only when all of these hold, read together:
 - the record carries `rotator_plan_move`, which only the rotator's own
   cycle writes, and only for a move between plan logins: a `profile
   switch`, a move onto or off an overflow login and a move involving an
-  API-key login leave it out, so none of them qualifies;
-- the record has no overflow, and the ledger still shows the record's
-  `live_login` live, not on an overflow profile and not as an API-key
-  login.
+  API-key login leave it out, so none of them qualifies. A move onto the
+  [credit fallback](#rotate-credit-fallback) for want of plan room is a
+  move between plan logins, as the swap's account-move approval treats it,
+  and carries it;
+- the record has no overflow, or only the credit fallback's (tier `0`),
+  and the ledger still shows the record's `live_login` live, not on an
+  overflow profile and not as an API-key login.
 
   The ledger's last cycle is not asked whether it was a `swapped` cycle.
   The rotator rewrites the last cycle every interval (600 seconds by
@@ -15377,6 +15684,7 @@ outcome or the exit code, and it is never silent:
 | `panicked` | `0` | The hook panicked. One attempt is made to log this line; if the log cannot be reached, only the stderr line records it. |
 | `duplicate` | `0` | This limit event, or this session since the hook started, was already resumed with keys. Also given instead of a wake when that is found just before the wake. |
 | `session-record-reset` | `0` | The session's record of earlier resumes could not be parsed. It was treated as no earlier resumes; the next resume with keys rewrites it, and until then each run logs this line. The run goes on, and its own line follows. Logged once per run, with no record contents. |
+| `limit-note-failed` | `0` | Logged only (issue #3392): `amplihack profile note-limit` could not be started, because the binary was not found or the file holding the stop text could not be created, so the limit stop was not handed to the rotator. `detail` is `note-not-started`, the only detail. The hook does not wait for a command that started; the command logs its own outcome in the rotate log, and exits `3` for a stop text with no usage-limit message and `4` for a profile root with no rotate ledger. The wait goes on, and the rotator still moves at its next reading. |
 | `stop-hook-active` | `0` | Claude Code reported a stop hook already running. |
 | `session-gone` | `0` | The Claude Code session that started the hook exited during the wait. |
 | `rotator-down` | `0` | When the hook started, no rotator was running, or its ledger could not be read (for example a newer version). The hook did not wait. |
@@ -16059,6 +16367,7 @@ probe or an agent; nothing is read on an interval. See
 | `block lifted` | login-change, for a spend limit met on a credit login by a `$HOME/.claude` step or a step under an inherited credit profile | the block that limit wrote on the credit login, read standing during the wait, ended before its own `until`: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (see [Login-change wait](#login-change-wait)) | yes, on the login now live, or under the inherited profile |
 | `login full` | reset, capacity, on a `$HOME/.claude` step with a rotate ledger | the login changed to another login the readable rotate ledger records with no room (issue #3754); see [Waking only on room](#waking-only-on-room) | no; a wait for that login starts at once |
 | `inherited deadline` | reset, capacity, on a `$HOME/.claude` step, for the wait that follows `login full` | that wait reached the deadline it kept from the wait it replaced, and nothing recorded room on the login now live (issue #3757); a kept `bound=earliest_reset+margin` deadline ends `reset reached` instead; see [Waking only on room](#waking-only-on-room) | yes, once; this is not a signal to try again, so a limit on that retry is not logged `reentered` |
+| `credit pointer` | all, on a `$HOME/.claude` step | the rotator wrote the default pointer naming an in-use credit login, and the pointer did not name that login when the step's attempt was launched (issue #3733); see [usage-limit waits](./usage-limit-waits.md) | yes, on that credit login, since the retry resolves its launch again |
 | `block ended` | login-change, as for `block lifted` | the block read standing during the wait reached its own `until` with no call on the login accepted, read at the rotator's next write to the ledger; the rotator makes no more calls for a block that has ended, so the wait does not outlive it | yes, on the login now live, or under the inherited profile |
 | `record ended` | reset, capacity, for a limit on one model met on a credit login by a `$HOME/.claude` step or a step under an inherited profile | the login's [record of the limit on that model](#a-limit-on-one-model-on-a-credit-login), read standing during the wait or left standing by the step's own write, no longer stands: a call naming the model on the login was accepted, or the record reached its `until` (issue #3768). On a `$HOME/.claude` step while a rotator is rotating logins, `login changed` and `rotator capacity` end such a wait only for a live login that holds no standing record for the model | yes, on the login now live, or under the inherited profile |
 
