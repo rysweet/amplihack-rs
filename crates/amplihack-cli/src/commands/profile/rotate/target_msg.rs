@@ -100,6 +100,7 @@ pub fn stay_note(m: &NoMove, s: &Settings) -> Option<String> {
             pct(*session)
         )),
         NoMove::Unconfirmed => Some("stay: no candidate confirmed by a fresh reading".to_string()),
+        NoMove::LiveAboveRoom { room } => Some(ceiling::live_stay(*room)),
         NoMove::NoSessionRoom { next_reset } => {
             let next = next_reset.map_or_else(
                 || "next session reset unknown".to_string(),
@@ -244,7 +245,7 @@ fn alert_body(
             NoMove::Held { .. } => KEY_HELD,
             NoMove::Unconfirmed => KEY_UNCONFIRMED,
             NoMove::NoSessionRoom { .. } => KEY_SESSION_ROOM,
-            NoMove::LessRoom { .. } | NoMove::NoTarget => KEY_STAY,
+            NoMove::LessRoom { .. } | NoMove::NoTarget | NoMove::LiveAboveRoom { .. } => KEY_STAY,
         };
         return Line {
             kind: NO_CAPACITY,

@@ -3,7 +3,9 @@
 //! the ceiling with session room can take the work: off a live plan login
 //! that is spent or due to move (`affinity::above_ceiling`) or off overflow
 //! (`overflow_near::way_off`).
-//! The text is fixed apart from the profile name.
+//! Review round 7: the stay note of a live login that is itself weekly room
+//! above the ceiling ([`live_stay`]). The text is fixed apart from the
+//! profile name and the room figure.
 
 use crate::commands::profile::name::ProfileName;
 
@@ -17,5 +19,16 @@ pub fn suffix(recorded: Option<&ProfileName>, to: &ProfileName) -> String {
     }
     format!(
         "; {to} is above the week ceiling, taken because no plan login under it could take the work"
+    )
+}
+
+/// The stay note of a cycle that kept a live plan login that is itself
+/// weekly room above the ceiling (`target::NoMove::LiveAboveRoom`), with its
+/// room now, or `unknown` when it was not measured.
+pub fn live_stay(room: Option<u8>) -> String {
+    let room = room.map_or_else(|| "unknown".to_string(), |r| r.to_string());
+    format!(
+        "stay: live login is above the week ceiling with room {room} and holds the move onto credits; \
+         the logins with more room are at or above --session-at or have a model week at or above --week-at"
     )
 }

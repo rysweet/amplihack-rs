@@ -166,7 +166,7 @@ fn the_stay_on_a_live_login_that_is_its_own_room_gives_its_cause() {
     assert!(f.live_is("spare"), "{log}");
     let why = why().unwrap_or_else(|| panic!("a no-move reason: {log}"));
     assert!(
-        !matches!(why, NoMove::LessRoom { .. } | NoMove::NoTarget),
+        matches!(why, NoMove::LiveAboveRoom { room: Some(_) }),
         "{why:?}: {log}"
     );
     assert!(stay_note(&why, &credit_settings()).is_some(), "{why:?}");

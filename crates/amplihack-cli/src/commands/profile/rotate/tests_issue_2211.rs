@@ -490,6 +490,7 @@ fn verdict(decision: Decision) -> Verdict {
         serve_way: None,
         above_ceiling: None,
         above_held: false,
+        live_kept: false,
     }
 }
 

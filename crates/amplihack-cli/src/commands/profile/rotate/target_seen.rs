@@ -110,6 +110,9 @@ pub struct Extra {
     /// reads it.
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
+    /// Issue #3860: the candidates taken from a kept reading for a week above
+    /// the ceiling alone (`spent_read::kept_above`), for the history line.
+    pub(in crate::commands::profile::rotate) kept_above: Vec<ProfileName>,
 }
 
 impl Extra {

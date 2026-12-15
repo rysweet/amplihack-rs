@@ -43,8 +43,11 @@
 //! therefore apply the same test. Off a live login that is not spent, the
 //! overflow rule must also have made a per-token move this cycle but for
 //! that room (`Verdict::above_held`: a credit login or the API key, every
-//! plan login known, and the `--overflow-wait` gate passed). Otherwise the
-//! live login keeps its own room, as before. The organisation pool
+//! plan login known, and the `--overflow-wait` gate passed), onto a login
+//! the organisation pool reaches: one in the live login's organisation, one
+//! whose organisation is unknown, or one in another organisation only when
+//! the live login may cross. Otherwise the live login keeps its own room, as
+//! before. The organisation pool
 //! applies as for any move, and the ranking is [`order`] on the room now. A
 //! login in another organisation therefore holds the credit move off a live
 //! login that has room, as one under the ceiling there does, and is taken
@@ -56,7 +59,7 @@
 use super::super::super::decide::target::{self, LiveRoom, fit, order};
 use super::super::super::decide::{Decision, Measured, Reading, Reason, relief_reason};
 use super::super::super::overflow::near::{above_room, live_is_room, plan_room};
-use super::super::super::overflow::{OverflowInput, Verdict};
+use super::super::super::overflow::{OverflowInput, Verdict, decide_restricted};
 use super::super::super::settings::Settings;
 use super::super::Snap;
 use super::affinity_pool;
@@ -84,8 +87,9 @@ pub(in crate::commands::profile::rotate) fn last_resort(
     }
     // Off a live login that still has room, only when weekly room above the
     // ceiling alone held a per-token move the wait gate makes this cycle
-    // (`Verdict::above_held`): else the live login keeps its own room.
-    if !spent && !verdict.above_held {
+    // (`Verdict::above_held`) onto a login the organisation pool reaches
+    // ([`held_in_pool`]): else the live login keeps its own room.
+    if !spent && !(verdict.above_held && held_in_pool(snap, input, may_cross)) {
         return verdict;
     }
     let blocked = |n: &ProfileName| target::standing_block(input.blocks, n, input.now).is_some();
@@ -138,6 +142,31 @@ pub(in crate::commands::profile::rotate) fn last_resort(
         above_ceiling: Some(to),
         ..verdict
     }
+}
+
+/// Review round 7: whether a per-token move that weekly room above the
+/// ceiling alone held (`Verdict::above_held`) could be made this cycle within
+/// the organisation pool. Each overflow login is asked as the pool asks a
+/// candidate, offered alone (`decide_restricted`), and the pool then keeps
+/// the live login's organisation first and crosses only when `may_cross`.
+/// So a credit login the live login may not cross to holds no move onto a
+/// login above the ceiling, as it makes no credit move.
+fn held_in_pool(snap: &Snap, input: &OverflowInput<'_>, may_cross: bool) -> bool {
+    let held: Vec<Candidate<'_>> = input
+        .overflow
+        .iter()
+        .map(|e| {
+            let alone = [e.name.clone()];
+            let capacity = decide_restricted(input, Some(&alone)).above_held;
+            Candidate {
+                org: snap.org_of(&e.name),
+                eligible: capacity,
+                capacity,
+                room: false,
+            }
+        })
+        .collect();
+    !affinity_pool::pool(snap.source_org(), may_cross, &held).is_empty()
 }
 
 /// Whether the live login is a plan login with no room: a standing block on

@@ -158,6 +158,9 @@ fn restricted(
     // Issue #3558: the logins to read again are the ones the move onto
     // credits waits on, which the pool does not change.
     verdict.passed = unrestricted.passed;
+    // Issue #3860: a stay on the live login's own room above the ceiling
+    // empties the pool; the ALERT keeps that cause for its note.
+    verdict.live_kept = unrestricted.live_kept;
     verdict
 }
 

@@ -356,21 +356,13 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             Some(o) if !alert_before => o.reading(),
             _ => live_reading,
         };
-        let mut why = target::no_move(s, &why_live, &movable, swapped_at, t);
-        // S1: only a login in another organisation could take the session, and a live login with
-        // room never crosses. A stay, not the no-target line: nothing the rotator may move to has
-        // the room, and the note says that rather than giving it a figure.
-        if let (NoMove::NoTarget, LiveRoom::Room(r)) = (&why, room)
-            && seen.logins.values().any(|st| st.fit.is_ok())
-        {
-            why = NoMove::LessRoom {
-                most: None,
-                room: Some(r),
-                needs: target::relief_floor(room, s.margin),
-            };
-        }
+        let fits = seen.logins.values().any(|st| st.fit.is_ok());
+        let why = target::no_move(s, &why_live, &movable, swapped_at, t).elsewhere(room, s, fits);
         let live = (&why_live, &decided, on_overflow, live_blocked); // Issue #1906.
-        seen.why = Some(session_room::stay(s, live, &movable, t, why));
+        seen.why = Some(match verdict.live_kept {
+            true => NoMove::live_above(room), // Issue #3860: the live login's own room.
+            false => session_room::stay(s, live, &movable, t, why),
+        });
     }
     let others = probes.iter().map(|(n, p)| (n.clone(), p.reading)).collect();
     // `probed` is always `Some` here: `Room::of` treats `None` (test stubs only) as clean.

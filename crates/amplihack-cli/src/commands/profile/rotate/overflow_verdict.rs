@@ -139,6 +139,11 @@ pub struct Verdict {
     /// live login that is not spent move onto a login above the ceiling
     /// (`affinity::above_ceiling`).
     pub above_held: bool,
+    /// Issue #3860, review round 7: the live plan login is itself weekly room
+    /// above the ceiling and kept the work against a move onto a login past
+    /// `--session-at` or a model week at `--week-at` (`overflow_near::keep_live`).
+    /// The cycle's no-move reason then names that cause.
+    pub live_kept: bool,
 }
 
 impl Verdict {
@@ -150,6 +155,11 @@ impl Verdict {
     /// This verdict with [`Self::above_held`] set (issue #3860).
     pub(super) fn held_above(self, above_held: bool) -> Self {
         Self { above_held, ..self }
+    }
+
+    /// This verdict with [`Self::live_kept`] set (issue #3860).
+    pub(super) fn kept_live(self, live_kept: bool) -> Self {
+        Self { live_kept, ..self }
     }
 
     /// This verdict with [`Self::above_ceiling`] set (issue #3860).

@@ -45,7 +45,10 @@
 //! cycle's stored reading, and `rotate status` counts it from that reading.
 //! Issue #3860: nor is a login taken only for an all-models week above
 //! `--target-week-max` and below 100%, which may be weekly room above the
-//! ceiling; only a week at 100% gets the mark.
+//! ceiling; only a week at 100% gets the mark. Each cycle that keeps such a
+//! reading records it in its own history line, at the time it was taken
+//! ([`kept_above`]), so `rotate status` counts the login from that line and
+//! not from an older one.
 //!
 //! No timer, retry, poll or setting ends the skip. The first cycle whose
 //! clock is at or after the reset of the reading's session or all-models
@@ -167,6 +170,24 @@ pub(super) fn marks(
     spent
         .iter()
         .filter_map(|(name, p)| Some((name.clone(), mark(p, s, now)?)))
+        .collect()
+}
+
+/// Issue #3860, review round 7: the logins of `spent` kept for an all-models
+/// week above `--target-week-max` and below 100% alone: a spending window
+/// under this module's rule ([`spent_until`]) and no [`mark`]. Such a login
+/// may be weekly room above the ceiling, so the usage history records it
+/// from its kept reading in the cycle's own line (`history::record`), and
+/// `rotate status` counts it from that line.
+pub(super) fn kept_above(
+    spent: &[(ProfileName, Probed)],
+    s: &Settings,
+    now: i64,
+) -> Vec<ProfileName> {
+    spent
+        .iter()
+        .filter(|(_, p)| spent_until(p, s, now).is_some() && mark(p, s, now).is_none())
+        .map(|(name, _)| name.clone())
         .collect()
 }
 

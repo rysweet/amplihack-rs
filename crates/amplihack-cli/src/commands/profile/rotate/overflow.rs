@@ -82,7 +82,7 @@ pub(super) mod credit;
 pub(in crate::commands::profile::rotate) mod near;
 #[path = "overflow_verdict.rs"]
 mod verdict;
-use blocked_room::{active, no_room, unblocked};
+use blocked_room::{active, key_blocks, no_room, unblocked};
 #[cfg(test)]
 pub use capacity::regains;
 pub use capacity::{earliest_plan_reset, gate, reset_passed};
@@ -146,27 +146,8 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     // Issue #3627: a spend-limit reading counts only on the API-key profile.
     // On a credit login it is not a limit: only a declined call is.
     let spent = |c: &ProfileName, spend_limit: bool| spend_limit && Some(c) == platform;
-    // Spend-limit evidence on the API-key profile, live or candidate,
-    // blocks it once.
-    let mut new_blocks = Vec::new();
-    if let Some(live) = i.live_name
-        && live_over
-        && !active(i.blocks, live, i.now)
-        && spent(live, i.live.spend_limit)
-    {
-        new_blocks.push(live.clone());
-    }
-    for &o in &order {
-        if Some(o) == i.live_name || active(i.blocks, o, i.now) {
-            continue;
-        }
-        if i.candidates
-            .iter()
-            .any(|c| &c.name == o && spent(o, c.spend_limit))
-        {
-            new_blocks.push(o.clone());
-        }
-    }
+    // Spend-limit evidence on the API-key profile, live or candidate, blocks it once.
+    let new_blocks = key_blocks(i, &order, platform, live_over);
     let blocked = |n: &ProfileName| {
         active(i.blocks, n, i.now)
             || new_blocks.contains(n)
@@ -249,6 +230,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         serve_way: None,
         above_ceiling: None,
         above_held: false,
+        live_kept: false,
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -334,8 +316,9 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         }
         if rooms.near || rooms.above {
             // The API key; #3860: every tier, `above_held` if the gate moves.
-            let d = near::keep_live(rooms, d, tiers); // The live login's own room.
-            return reread(verdict(d, None, None).held_above(rooms.above && paid.is_some()));
+            let kept = near::keep_live(rooms, d.clone(), tiers); // The live login's own room.
+            let v = verdict(kept.clone(), None, None).held_above(rooms.above && paid.is_some());
+            return reread(v.kept_live(kept != d));
         }
         return reread(no_move(d, earliest));
     }

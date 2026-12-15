@@ -1743,8 +1743,11 @@ kept reading is written as any other kept reading, as a reading while it is
 at most 300 seconds old and as unknown after that. Nor is one skipped only
 for an all-models week above `--target-week-max` and below 100% (issue
 #3860): it may be
-[weekly room above the ceiling](#weekly-room-above-the-ceiling), so its kept
-reading is written in the same way. Only a week at 100% is spent.
+[weekly room above the ceiling](#weekly-room-above-the-ceiling). Each watch
+cycle that keeps its reading writes that reading in the cycle's own line,
+with the time it was taken, for as long as the reading stands (until one of
+its windows resets). The capacity line therefore counts the login from the
+newest line, not from an older one. Only a week at 100% is spent.
 
 The rotator wakes on a block whoever records it, whatever `reason` the block
 carries. Today the writers of a block are the rotator itself, the API-key
@@ -7516,7 +7519,13 @@ Off a live login that is not spent, a login of kind 2 is taken only when the
 [overflow decision](#overflow-decision) would have moved onto a credit login
 or the API key this cycle but for weekly room above the ceiling: one of them
 is usable, every plan login is known, and the `--overflow-wait` gate passed.
-Otherwise the live login keeps its own room until it is spent, as before.
+That credit move must also be one the
+[organisation pool](#rotate-target-choice) reaches: a credit login or API key
+in the live login's organisation or one whose organisation is not known, or
+one in another organisation only when the live login may cross. A credit
+login the live login may not cross to makes no move this cycle, so it holds
+nothing. Otherwise the live login keeps its own room until it is spent, as
+before.
 
 So whenever a login of kind 2 in the live login's organisation, or one whose
 organisation is not known, is what holds a move onto credits that the gate
@@ -7536,7 +7545,10 @@ one above the ceiling with its session below `--session-at` and both
 windows below 100%. While such a live login above the ceiling is what holds
 a move onto credits, it also does not move onto a plan login at or above
 `--session-at` or with a model week at or above `--week-at`: it stays, so
-two logins do not swap back and forth on each cycle. Nor does one whose session is only
+two logins do not swap back and forth on each cycle. The stay note of that
+cycle gives this cause: the live login is above the week ceiling, gives its
+room, and holds the move onto credits, and the logins with more room are at
+or above `--session-at` or have a model week at or above `--week-at`. Nor does one whose session is only
 [projected](#rotate-live-reading-freshness) to reach 100% within an
 interval: the decision on the projected figure never makes this move. The
 swap is confirmed, damped and recorded as any other, and a dry run reports

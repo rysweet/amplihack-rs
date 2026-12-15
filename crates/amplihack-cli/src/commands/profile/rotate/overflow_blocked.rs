@@ -5,6 +5,7 @@
 use super::super::decide::target::standing_block;
 use super::super::decide::{Reading, Windows};
 use super::super::ledger::OverflowBlock;
+use super::OverflowInput;
 use crate::commands::profile::name::ProfileName;
 use std::collections::BTreeMap;
 
@@ -57,4 +58,37 @@ pub(crate) fn unblocked<'a>(
     now: i64,
 ) -> impl Iterator<Item = &'a ProfileName> {
     names.iter().filter(move |n| !active(blocks, n, now))
+}
+
+/// The spend blocks the overflow decision adds this cycle (issue #3627): a
+/// spend-limit reading counts only on the API-key profile `platform`, live
+/// (`live_over`) or a candidate in `order`, and only when no block stands
+/// on it already.
+pub(crate) fn key_blocks(
+    i: &OverflowInput<'_>,
+    order: &[&ProfileName],
+    platform: Option<&ProfileName>,
+    live_over: bool,
+) -> Vec<ProfileName> {
+    let spent = |c: &ProfileName, spend_limit: bool| spend_limit && Some(c) == platform;
+    let mut blocks = Vec::new();
+    if let Some(live) = i.live_name
+        && live_over
+        && !active(i.blocks, live, i.now)
+        && spent(live, i.live.spend_limit)
+    {
+        blocks.push(live.clone());
+    }
+    for &o in order {
+        if Some(o) == i.live_name || active(i.blocks, o, i.now) {
+            continue;
+        }
+        if i.candidates
+            .iter()
+            .any(|c| &c.name == o && spent(o, c.spend_limit))
+        {
+            blocks.push(o.clone());
+        }
+    }
+    blocks
 }
