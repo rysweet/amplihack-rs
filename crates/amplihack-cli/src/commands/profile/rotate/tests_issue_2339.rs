@@ -7,6 +7,7 @@ use super::super::inflight::InFlight;
 use super::super::ledger::RotateState;
 use super::super::self_record;
 use super::{BinaryLine, Step, decide, holds_own_pid, installed_link, status_line, tracked_path};
+use amplihack_utils::rotator_status::{DaemonState, daemon_state};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -121,8 +122,11 @@ impl Host {
         )
     }
 
+    /// The `binary:` line for the state read from the fake `/proc`, as
+    /// `status` reads it.
     pub(super) fn status(&self) -> BinaryLine {
-        status_line(&self.rs, Some(&self.home), &self.proc_root)
+        let state = daemon_state(&self.rs.pid, &self.proc_root, None);
+        status_line(state, &self.rs, Some(&self.home), &self.proc_root)
     }
 }
 
@@ -269,8 +273,9 @@ fn no_proc_tracks_nothing_and_never_re_executes() {
     let link = h.link();
     let step = decide(Some(&link), &gone, || true, &AtomicBool::new(false));
     assert_eq!(step, Step::Stay);
+    let state = daemon_state(&h.rs.pid, &gone, None);
     assert_eq!(
-        status_line(&h.rs, Some(&h.home), &gone),
+        status_line(state, &h.rs, Some(&h.home), &gone),
         BinaryLine::Unknown
     );
 }
@@ -373,9 +378,9 @@ fn status_tells_a_rotator_started_from_another_build_to_restart() {
 }
 
 /// With the link missing or not executable, status compares with nothing
-/// and reports `replaced`, never `current` against its own binary.
+/// and never reports `current` against its own binary.
 #[test]
-fn status_counts_a_missing_installed_binary_as_replaced() {
+fn status_never_counts_a_missing_installed_binary_as_current() {
     let h = Host::new();
     let link = h.link();
     self_record::write(&h.rs, PID, 5, Some(&link)).unwrap();
@@ -387,4 +392,42 @@ fn status_counts_a_missing_installed_binary_as_replaced() {
     assert_eq!(h.status(), missing);
     h.install(0o644);
     assert_eq!(h.status(), missing);
+}
+
+/// The `binary:` line takes the state `status` found: a rotator it reports
+/// stale (its `argv[0]` has another file name, say) is not running here
+/// either, though the pid file names a live process on another binary.
+#[test]
+fn the_binary_line_agrees_with_the_state_status_found() {
+    let h = Host::new();
+    self_record::write(&h.rs, PID, 5, Some(&h.link())).unwrap();
+    h.install(0o755);
+    let line = |state| status_line(state, &h.rs, Some(&h.home), &h.proc_root);
+    assert_eq!(line(DaemonState::Stale), BinaryLine::NotRunning);
+    assert_eq!(line(DaemonState::Stopped), BinaryLine::NotRunning);
+    assert_eq!(line(DaemonState::Running(PID)), BinaryLine::Switches(PID));
+}
+
+/// Each case of a rotator on another binary has its own word, so a
+/// rotator that never tracked the link is not called replaced.
+#[test]
+fn each_other_binary_case_has_its_own_word() {
+    let word = |l: BinaryLine| {
+        let text = l.to_string();
+        text.split(';').next().unwrap().to_string()
+    };
+    let words = [
+        word(BinaryLine::Switches(PID)),
+        word(BinaryLine::Restart(PID)),
+        word(BinaryLine::NoInstalled {
+            pid: PID,
+            link: None,
+        }),
+        word(BinaryLine::Current),
+    ];
+    for (i, a) in words.iter().enumerate() {
+        for b in &words[i + 1..] {
+            assert_ne!(a, b);
+        }
+    }
 }

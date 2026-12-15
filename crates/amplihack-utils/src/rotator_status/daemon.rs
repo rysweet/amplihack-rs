@@ -161,7 +161,21 @@ pub fn rotator_binary(
     proc_root: &Path,
     installed: Option<&Path>,
 ) -> RotatorBinary {
-    match daemon_state(pid_file, proc_root, None) {
+    rotator_binary_in(
+        daemon_state(pid_file, proc_root, None),
+        proc_root,
+        installed,
+    )
+}
+
+/// [`rotator_binary`] for a `state` the caller already read, so that the
+/// `binary:` line agrees with the `rotate:` and `pid:` lines beside it.
+pub fn rotator_binary_in(
+    state: DaemonState,
+    proc_root: &Path,
+    installed: Option<&Path>,
+) -> RotatorBinary {
+    match state {
         DaemonState::Running(pid) if runs_another(proc_root, pid, installed) => {
             RotatorBinary::Replaced(pid)
         }

@@ -6,7 +6,8 @@
 //! - [`auto_switch_on`], [`parse_toggle`]: the auto-switch toggle (`gate.rs`).
 //! - [`read_cycle`]: the rotate ledger's last cycle (`ledger.rs`).
 //! - [`rotator_down`], [`daemon_state`]: whether the rotator runs (`daemon.rs`).
-//! - [`rotator_binary`]: whether it runs the installed binary (issue #2339).
+//! - [`rotator_binary`], [`rotator_binary_in`]: whether it runs the installed
+//!   binary (issue #2339).
 //! - [`swap_record`]: the record the rotator writes after a swap (issue #2085).
 //! - [`note_limit`]: the argv and exit statuses of `profile note-limit`
 //!   (issue #3392).
@@ -24,7 +25,7 @@ pub mod swap_record;
 #[cfg(unix)]
 pub use daemon::{
     DaemonState, RotatorBinary, daemon_state, foreign_rotator, is_rotator, parse_pid, pid_path,
-    rotator_binary, rotator_down, rotator_down_at, running_on_host,
+    rotator_binary, rotator_binary_in, rotator_down, rotator_down_at, running_on_host,
 };
 pub use gate::{
     DEFAULT_THRESHOLD, DEFAULT_TIER, EnvToggle, MAX_TIER, MAX_TOGGLE_BYTES, TOGGLE_ENV,

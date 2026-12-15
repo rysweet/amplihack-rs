@@ -5,7 +5,9 @@
 
 #![cfg(unix)]
 
-use amplihack_utils::rotator_status::{RotatorBinary, pid_path, rotator_binary};
+use amplihack_utils::rotator_status::{
+    DaemonState, RotatorBinary, pid_path, rotator_binary, rotator_binary_in,
+};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -106,4 +108,20 @@ fn no_running_rotator_is_not_running() {
     assert_eq!(at, RotatorBinary::NotRunning);
     fs::remove_file(&f.pid_file).unwrap();
     assert_eq!(f.check(), RotatorBinary::NotRunning);
+}
+
+/// The state the caller read governs: a rotator `status` found stale is
+/// not running for the `binary:` line either, though the pid file names a
+/// live process on another binary.
+#[test]
+fn the_callers_state_decides_whether_a_rotator_runs() {
+    let f = fixture();
+    f.install();
+    let installed = Some(f.installed.as_path());
+    let stale = rotator_binary_in(DaemonState::Stale, &f.proc_root, installed);
+    assert_eq!(stale, RotatorBinary::NotRunning);
+    let running = rotator_binary_in(DaemonState::Running(PID), &f.proc_root, installed);
+    assert_eq!(running, RotatorBinary::Replaced(PID));
+    let unknown = rotator_binary_in(DaemonState::Unverifiable, &f.proc_root, installed);
+    assert_eq!(unknown, RotatorBinary::Unknown);
 }

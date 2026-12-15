@@ -84,7 +84,7 @@ use super::cycle::Ctx;
 use super::daemon::log_line;
 use super::ledger::RotateState;
 use crate::commands::profile::auto_switch::kit::read_bounded_nofollow;
-use amplihack_utils::rotator_status::{RotatorBinary, rotator_binary};
+use amplihack_utils::rotator_status::{DaemonState, RotatorBinary, rotator_binary_in};
 use handover::exec;
 pub(super) use handover::watch_unless_check;
 use std::ffi::OsString;
@@ -296,19 +296,23 @@ fn note(step: &Step) -> &'static str {
 }
 
 /// The `binary:` line of `rotate status`, as a state; [`std::fmt::Display`]
-/// gives the text.
+/// gives the text. Each word is true of its case: `replaced` only for a
+/// rotator that tracked the link and saw it change, `differs` for one that
+/// runs another binary for any reason, `none installed` when there is no
+/// executable binary to compare with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum BinaryLine {
     NotRunning,
     Current,
-    /// Replaced, and no executable binary is at the published link.
+    /// No executable binary is at the published link.
     NoInstalled {
         pid: u32,
         link: Option<PathBuf>,
     },
     /// Replaced, and the rotator follows the link: it switches by itself.
     Switches(u32),
-    /// Replaced, and the rotator does not follow the link: restart it.
+    /// Another binary, and the rotator does not follow the link (started
+    /// from another build, or its check or exec failed): restart it.
     Restart(u32),
     /// No `/proc` to compare with (macOS).
     Unknown,
@@ -325,7 +329,7 @@ impl std::fmt::Display for BinaryLine {
                     .map_or("~/.local/bin/amplihack".into(), |p| p.display().to_string());
                 write!(
                     f,
-                    "binary: replaced; there is no executable installed binary at {shown}; \
+                    "binary: none installed; there is no executable binary at {shown}; \
                      the rotator (pid {pid}) keeps its binary"
                 )
             }
@@ -335,8 +339,8 @@ impl std::fmt::Display for BinaryLine {
             ),
             Self::Restart(pid) => write!(
                 f,
-                "binary: replaced; the rotator (pid {pid}) runs another binary and does not switch \
-                 by itself; restart it: {RESTART}"
+                "binary: differs; the rotator (pid {pid}) runs another binary than the installed one \
+                 and does not switch by itself; restart it: {RESTART}"
             ),
             Self::Unknown => write!(
                 f,
@@ -347,13 +351,19 @@ impl std::fmt::Display for BinaryLine {
     }
 }
 
-/// The `binary:` line of `rotate status`. The installed binary is the
-/// published link, and only when it is executable; there is no fallback to
-/// the binary running `status`, so a missing link reads as replaced.
-pub(super) fn status_line(rs: &RotateState, home: Option<&Path>, proc_root: &Path) -> BinaryLine {
+/// The `binary:` line of `rotate status` for the `state` that `status`
+/// found, so it agrees with the `rotate:` and `pid:` lines. The installed
+/// binary is the published link, and only when it is executable; there is
+/// no fallback to the binary running `status`.
+pub(super) fn status_line(
+    state: DaemonState,
+    rs: &RotateState,
+    home: Option<&Path>,
+    proc_root: &Path,
+) -> BinaryLine {
     let link = home.map(installed_link);
     let installed = link.as_deref().filter(|p| usable(p).is_some());
-    match rotator_binary(&rs.pid, proc_root, installed) {
+    match rotator_binary_in(state, proc_root, installed) {
         RotatorBinary::NotRunning => BinaryLine::NotRunning,
         RotatorBinary::Current => BinaryLine::Current,
         RotatorBinary::Replaced(pid) => match installed {
