@@ -14,6 +14,9 @@
 #   4 hook_repair_run push stops before pushing when a hook is missing
 #   5 a checkpoint commit through commit_with_pre_commit_guard runs pre-commit
 #   6 a repository with no .pre-commit-config.yaml is left alone
+#   7 each plain recipe push line (step-20b, step-18c, consensus step9 and
+#     step12, the crusty round) pushes with the hooks, stops without one, and
+#     stops loudly when workflow_repo_hooks.sh itself is absent
 #
 # An optional argument runs one case by number.
 set -euo pipefail
@@ -266,6 +269,78 @@ case_6() {
     [[ ! -e "$hooks/pre-commit" && ! -e "$hooks/pre-push" ]] || die "hooks were installed without a config"
 }
 
+# push_line <recipe>: the shipped push line, found by its #2626 marker.
+push_line() {
+    local line
+    line="$(grep -F '#2626: no push without the hooks' "$SOURCE/amplifier-bundle/recipes/$1.yaml")"
+    [[ -n "$line" && "$(printf '%s\n' "$line" | wc -l)" -eq 1 ]] || die "$1: expected one #2626 push line"
+    line="${line#"${line%%[![:space:]]*}"}"
+    printf '%s\n' "${line//'{{autodrive_launch_tools}}'/\$TOOLS_DIR}"
+}
+
+# run_push_line <recipe> <tools-dir>: runs the line in $WT with the variable
+# each recipe resolves its tools directory into, then the push that follows it
+# in the recipe where the line itself only gates. Prints the exit status.
+run_push_line() {
+    local recipe="$1" line tail='' rc=0
+    line="$(push_line "$recipe")" || return 1
+    case "$recipe" in
+        workflow-finalize) tail='"${push_cmd[@]}"' ;;
+        workflow-pr-review) tail='git push -q origin "HEAD:refs/heads/$BRANCH"' ;;
+        consensus-*) tail='exit "$push_rc"' ;;
+    esac
+    (
+        cd "$WT"
+        export TOOLS_DIR="$2" WT_TOOL="$2/worktree_setup_path.sh" S="$2/workflow_stage_changes.sh" H="$2"
+        export BRANCH current_branch="$BRANCH" remote_branch='' FIRST_PUSH_BRANCH="$BRANCH"
+        redact_to_stderr() { "$@" >&2; }; export -f redact_to_stderr
+        git config "branch.$BRANCH.remote" origin
+        git config "branch.$BRANCH.merge" "refs/heads/$BRANCH"
+        # The line ends in a comment, so what follows goes on the next line.
+        bash -c "set -u; $line"$'\n'"$tail"
+    ) > /dev/null 2> "$CASE_ROOT/$recipe.err" || rc=$?
+    echo "$rc"
+}
+
+case_7_site() {
+    local recipe="$1" hooks before rc
+    fixture "push-$recipe"
+    run_setup default
+    edit_and_stage "$WT" one; git -C "$WT" commit -q -m one
+    hooks="$(git -C "$WT" rev-parse --path-format=absolute --git-path hooks)"
+
+    # The helper is absent: no push, and a message naming the missing file.
+    before="$(remote_ref "$BRANCH")"
+    mkdir -p "$CASE_ROOT/empty-tools"
+    rc="$(run_push_line "$recipe" "$CASE_ROOT/empty-tools")"
+    [[ "$rc" != 0 ]] || die "$recipe: pushed although workflow_repo_hooks.sh is absent"
+    grep -q "workflow_repo_hooks.sh" "$CASE_ROOT/$recipe.err" \
+        || { cat "$CASE_ROOT/$recipe.err" >&2; die "$recipe: a missing helper was not reported"; }
+    [[ "$(remote_ref "$BRANCH")" == "$before" ]] || die "$recipe: the remote ref changed without the helper"
+
+    # The pre-push hook is missing: no push, and the helper's ERROR.
+    mv "$hooks/pre-push" "$CASE_ROOT/pre-push.saved"; : > "$MARKERS"
+    rc="$(run_push_line "$recipe" "$TOOLS")"
+    [[ "$rc" != 0 ]] || die "$recipe: pushed without the pre-push hook"
+    grep -q "ERROR: not pushing: the pre-push hook is missing" "$CASE_ROOT/$recipe.err" \
+        || { cat "$CASE_ROOT/$recipe.err" >&2; die "$recipe: stderr does not name the missing hook"; }
+    [[ "$(remote_ref "$BRANCH")" == "$before" ]] || die "$recipe: the remote ref changed without the hook"
+    [[ ! -s "$MARKERS" ]] || die "$recipe: a hook ran although the push was stopped first"
+
+    # Both hooks in place: the push goes through and runs pre-push.
+    mv "$CASE_ROOT/pre-push.saved" "$hooks/pre-push"; : > "$MARKERS"
+    rc="$(run_push_line "$recipe" "$TOOLS")"
+    [[ "$rc" == 0 ]] || { cat "$CASE_ROOT/$recipe.err" >&2; die "$recipe: the push failed with both hooks"; }
+    [[ "$(markers)" == pre-push ]] || die "$recipe: the push ran no pre-push hook (markers: '$(markers)')"
+    [[ "$(remote_ref "$BRANCH")" == "$(git -C "$WT" rev-parse HEAD)" ]] || die "$recipe: the push did not publish HEAD"
+}
+case_7() {
+    local r
+    for r in workflow-finalize workflow-pr-review consensus-publish consensus-pr-feedback autodrive-crusty-round; do
+        case_7_site "$r"
+    done
+}
+
 run_case() {
     echo "--- case $1"
     # Not inside `if`: there set -e would be ignored and a failed check would pass.
@@ -277,7 +352,7 @@ run_case() {
 if (($#)); then
     for c in "$@"; do run_case "$c"; done
 else
-    for c in 1 2 3 4 5 6; do run_case "$c"; done
+    for c in 1 2 3 4 5 6 7; do run_case "$c"; done
 fi
 if ((FAILURES)); then echo "$FAILURES case(s) failed" >&2; exit 1; fi
 echo "All issue #2626 cases passed"

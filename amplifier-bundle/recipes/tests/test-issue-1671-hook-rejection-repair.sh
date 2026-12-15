@@ -51,6 +51,9 @@ while IFS= read -r git_variable; do
     case "${git_variable}" in GIT_CONFIG_KEY_*|GIT_CONFIG_VALUE_*) unset "${git_variable}" ;; esac
 done < <(compgen -e)
 unset git_variable
+# The steps search AMPLIHACK_BUNDLE_ROOT before AMPLIHACK_HOME, so one inherited
+# from a run would test that run's bundle instead of this tree (#2626).
+unset AMPLIHACK_BUNDLE_ROOT
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
