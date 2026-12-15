@@ -30,6 +30,7 @@ steps:
     type: "bash"
     command: |
       set -uo pipefail
+      export GIT_PAGER=cat PAGER=cat
       kind="${RECIPE_VAR_event_kind:-question}"
       params="${RECIPE_VAR_event_params:-}"
       [ -n "$params" ] || params='{}'
@@ -39,8 +40,12 @@ steps:
       case "$target:${RECIPE_VAR_pr_number:-}" in
         :[1-9]*)
           case "${RECIPE_VAR_pr_number}" in *[!0-9]*) ;; *)
-            slug="$(git remote get-url origin 2>/dev/null | sed -nE 's#/$##; s#\.git$##; s#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$#\2#p')"
-            [ -z "$slug" ] || target="https://github.com/${slug}/pull/${RECIPE_VAR_pr_number}" ;;
+            if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+              slug="$(git remote get-url origin 2>/dev/null | sed -nE 's#/$##; s#\.git$##; s#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)$#\2#p')"
+              [ -z "$slug" ] || target="https://github.com/${slug}/pull/${RECIPE_VAR_pr_number}"
+            else
+              echo "[skip] not a git repo: pr_number ${RECIPE_VAR_pr_number} gives no target" >&2
+            fi ;;
           esac ;;
       esac
       set -- amplihack recipe await --kind "$kind" --params "$params"
