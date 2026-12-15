@@ -122,6 +122,6 @@ pub(super) fn run_in_mode(
         args,
         amplihack_utils::launch_target::OverrideOrigin::User,
         Some(amplihack_utils::litellm_proxy::CliTarget::Claude),
-        Some(dir),
+        Some(super::LaunchDir::pinned(dir)),
     )
 }
