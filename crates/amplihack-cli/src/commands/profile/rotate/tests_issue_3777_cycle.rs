@@ -1,9 +1,9 @@
-//! Issue #3777: with `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES=1`, a rotator
-//! move between plan logins writes Claude Code's "don't ask again" choice
-//! for that move in `~/.claude.json`. Whether a session then goes on with no
-//! account-change menu has not been shown. Without the variable nothing is
-//! written. A hand switch and a move onto an overflow login write no such
-//! choice.
+//! Issue #3777: a rotator move between plan logins writes Claude Code's
+//! "don't ask again" choice for that move in `~/.claude.json`. Issue #3884
+//! turned it on by default, with the rotator's `approve_account_moves`
+//! setting as the off switch, and writes both directions of every pair
+//! among the plan logins recorded in the incoming login's organization. A
+//! hand switch and a move onto an overflow login write no such choice.
 //!
 //! The real `run_cycle` runs on the #1804 fixture: a private HOME and
 //! profile root under the test's temporary folder. `first` is a third plan
@@ -16,7 +16,7 @@ use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading};
 use super::super::observe::{Measurement, Snap, decide_measured};
 use super::super::swap::{Source, swap};
-use super::super::swap_finish::account_moves::{APPROVED_MOVES, OPT_IN_VAR};
+use super::super::swap_finish::account_moves::{APPROVED_MOVES, SETTING_VAR};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{login, private};
 use super::tests_issue_3504_cycle::{live_login, probed, swapped_earlier};
@@ -29,8 +29,8 @@ use crate::test_support::{EnvGuard, env_lock};
 use std::sync::Mutex;
 use std::time::Duration;
 
-const FIRST: &str = "first";
-const ORG: &str = "org-1";
+pub(super) const FIRST: &str = "first";
+pub(super) const ORG: &str = "org-1";
 
 static LIVE: Mutex<Option<Probed>> = Mutex::new(None);
 static OTHERS: Mutex<Vec<(ProfileName, Probed)>> = Mutex::new(Vec::new());
@@ -53,20 +53,14 @@ fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel
     (p.expect("a target the decision read"), None)
 }
 
-/// The fixture's private environment, with the approval write turned on.
-fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
-    let mut g = private_env_without_opt_in(f, c);
-    g.assign(OPT_IN_VAR, "1");
-    g
-}
-
-/// As [`private_env`], with [`OPT_IN_VAR`] unset: the default.
-fn private_env_without_opt_in(f: &Fx, c: &Ctx) -> EnvGuard {
+/// The fixture's private environment, with [`SETTING_VAR`] unset. The
+/// cycle reads its own settings, not this variable.
+pub(super) fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
     let mut g = EnvGuard::set([
         ("HOME", c.home.to_str().unwrap()),
         ("AMPLIHACK_CLAUDE_PROFILE_ROOT", f.root.to_str().unwrap()),
     ]);
-    g.clear(OPT_IN_VAR);
+    g.clear(SETTING_VAR);
     for var in ["AMPLIHACK_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"] {
         g.clear(var);
     }
@@ -95,7 +89,7 @@ fn key(from: &str, to: &str) -> String {
 }
 
 /// The approved moves in the fixture's `~/.claude.json`.
-fn approved(c: &Ctx) -> Vec<String> {
+pub(super) fn approved(c: &Ctx) -> Vec<String> {
     let raw = std::fs::read(c.home.join(".claude.json")).unwrap();
     let v: serde_json::Value = serde_json::from_slice(&raw).unwrap();
     let mut keys: Vec<String> = v
@@ -108,7 +102,7 @@ fn approved(c: &Ctx) -> Vec<String> {
 }
 
 /// `first` live by a hand swap from `work`, with `overflow` as the marks.
-fn fleet(overflow: &str) -> (Fx, Ctx) {
+pub(super) fn fleet(overflow: &str) -> (Fx, Ctx) {
     let f = fx_credits();
     f.store.add(&n(FIRST)).unwrap();
     stored(&f, FIRST);
@@ -130,7 +124,12 @@ fn fleet(overflow: &str) -> (Fx, Ctx) {
     (f, c)
 }
 
-fn cycle(f: &Fx, c: &mut Ctx, live: Probed, others: Vec<(ProfileName, Probed)>) -> CycleOutcome {
+pub(super) fn cycle(
+    f: &Fx,
+    c: &mut Ctx,
+    live: Probed,
+    others: Vec<(ProfileName, Probed)>,
+) -> CycleOutcome {
     *DECIDED.lock().unwrap() = None;
     *LIVE.lock().unwrap() = Some(live);
     *OTHERS.lock().unwrap() = others;
@@ -143,11 +142,11 @@ fn cycle(f: &Fx, c: &mut Ctx, live: Probed, others: Vec<(ProfileName, Probed)>) 
     run_cycle(c, Mode::Watch).unwrap()
 }
 
-fn at(session: f64, week: f64) -> Probed {
+pub(super) fn at(session: f64, week: f64) -> Probed {
     probed(Reading::Measured { session, week }, session, week)
 }
 
-fn full() -> Probed {
+pub(super) fn full() -> Probed {
     probed(Reading::EXHAUSTED, 100.0, 10.0)
 }
 
@@ -170,7 +169,7 @@ fn a_hand_switch_holds_no_choice_and_a_rotator_move_between_plan_logins_does() {
     );
     assert_eq!(got, CycleOutcome::Swapped);
     assert_eq!(f.home_login(), target, "{CREDITS} is live");
-    assert_eq!(approved(&c), vec![key(FIRST, CREDITS)]);
+    assert_eq!(approved(&c), vec![key(FIRST, CREDITS), key(CREDITS, FIRST)]);
     assert!(
         swap_record(&f).rotator_plan_move,
         "the record says the rotator moved between plan logins"
@@ -178,10 +177,11 @@ fn a_hand_switch_holds_no_choice_and_a_rotator_move_between_plan_logins_does() {
 }
 
 #[test]
-fn without_the_opt_in_a_rotator_move_between_plan_logins_writes_and_logs_nothing() {
+fn with_the_off_switch_a_rotator_move_between_plan_logins_writes_and_logs_nothing() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet("api-key");
-    let _env = private_env_without_opt_in(&f, &c);
+    let _env = private_env(&f, &c);
+    c.settings.approve_account_moves = false;
     let target = live_login(&f, CREDITS);
     let others = vec![(n(WORK), full()), (n(CREDITS), at(10.0, 10.0))];
     assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
@@ -189,10 +189,10 @@ fn without_the_opt_in_a_rotator_move_between_plan_logins_writes_and_logs_nothing
     assert_eq!(approved(&c), Vec::<String>::new());
     assert!(
         swap_record(&f).rotator_plan_move,
-        "the record does not depend on the opt-in"
+        "the record does not depend on the setting"
     );
     assert!(
-        !rotate_log(&f).contains("approvedAccountMoves"),
+        !rotate_log(&f).contains(APPROVED_MOVES),
         "{}",
         rotate_log(&f)
     );
@@ -220,7 +220,7 @@ fn a_rotator_move_onto_an_overflow_login_holds_no_choice() {
 }
 
 /// The swap record the cycle wrote, for the `move-resume` hook.
-fn swap_record(f: &Fx) -> amplihack_utils::rotator_status::swap_record::SwapRecord {
+pub(super) fn swap_record(f: &Fx) -> amplihack_utils::rotator_status::swap_record::SwapRecord {
     let raw = std::fs::read(f.rs.dir.join("swap.json")).expect("the cycle wrote a swap record");
     serde_json::from_slice(&raw).unwrap()
 }
@@ -242,24 +242,38 @@ fn recorded(f: &Fx, name: &str) {
 }
 
 #[test]
-fn a_held_move_is_logged_by_profile_name_and_a_hand_switch_logs_none() {
+fn a_held_move_is_logged_as_counts_and_a_hand_switch_logs_none() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet("api-key");
     let _env = private_env(&f, &c);
     assert!(
-        !rotate_log(&f).contains("approvedAccountMoves"),
+        !rotate_log(&f).contains(APPROVED_MOVES),
         "the hand switch logs no approval"
     );
     let others = vec![(n(WORK), full()), (n(CREDITS), at(10.0, 10.0))];
     assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
+    assert_eq!(count_lines(&f), vec![vec![2, 0]]);
     let log = rotate_log(&f);
-    let line = format!("wrote Claude Code's account-move approval: {FIRST} -> {CREDITS}");
-    assert!(log.contains(&line), "{log}");
     assert!(!log.contains("login:u-"), "no account id is logged: {log}");
 }
 
+/// The numbers on each rotate log line that names [`APPROVED_MOVES`],
+/// after the line's time.
+pub(super) fn count_lines(f: &Fx) -> Vec<Vec<usize>> {
+    f.logged()
+        .iter()
+        .filter(|l| l.contains(APPROVED_MOVES))
+        .map(|l| {
+            l.split(|c: char| !c.is_ascii_digit())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.parse().unwrap())
+                .collect()
+        })
+        .collect()
+}
+
 #[test]
-fn only_pairs_from_recorded_plan_logins_are_carried_onto_the_incoming_login() {
+fn every_pair_among_recorded_plan_logins_is_added_and_no_other_pair_is_touched() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet("api-key");
     let _env = private_env(&f, &c);
@@ -276,21 +290,23 @@ fn only_pairs_from_recorded_plan_logins_are_carried_onto_the_incoming_login() {
     let others = vec![(n(WORK), full()), (n(CREDITS), at(10.0, 10.0))];
     assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);
     let got = approved(&c);
-    assert!(got.contains(&key(FIRST, CREDITS)), "{got:?}");
-    assert!(
-        got.contains(&key(WORK, CREDITS)),
-        "a plan start is carried: {got:?}"
-    );
+    for (from, to) in [
+        (WORK, FIRST),
+        (FIRST, WORK),
+        (WORK, CREDITS),
+        (CREDITS, WORK),
+        (FIRST, CREDITS),
+        (CREDITS, FIRST),
+    ] {
+        assert!(got.contains(&key(from, to)), "{from}>{to}: {got:?}");
+    }
     assert!(got.contains(&stranger), "an existing pair is kept: {got:?}");
+    assert_eq!(got.len(), 7, "{got:?}");
     assert!(
         !got.iter().any(
             |k| k.starts_with("login:u-stranger") && k.ends_with(&format!("u-{CREDITS}:{ORG}"))
         ),
-        "a start that is not a recorded plan login is not carried: {got:?}"
+        "a login that no plan profile records gets no new pair: {got:?}"
     );
-    assert!(
-        rotate_log(&f).contains("(2 new pair(s) in approvedAccountMoves; not re-read)"),
-        "{}",
-        rotate_log(&f)
-    );
+    assert_eq!(count_lines(&f), vec![vec![5, 1]], "{}", rotate_log(&f));
 }
