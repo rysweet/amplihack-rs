@@ -11,7 +11,6 @@
 
 use super::super::alert::NO_CAPACITY;
 use super::super::damp::hold_end;
-use super::super::fresh::MAX_REREADS_PER_CYCLE;
 use super::super::identify::LiveId;
 use super::super::log::msg::pct;
 use super::super::log::{Shown, msg};
@@ -34,7 +33,7 @@ pub(in crate::commands::profile::rotate) use tally::tally;
 pub(in crate::commands::profile::rotate) mod ceiling;
 #[path = "target_msg_reject.rs"]
 mod reject;
-pub use reject::{blocked, reject, unconfirmed};
+pub use reject::{blocked, reject};
 
 /// The ALERT key kind of the no-target line when no login has capacity.
 pub const KEY_NO_CAPACITY: &str = NO_CAPACITY;
@@ -147,13 +146,7 @@ fn counts(seen: &Seen) -> (String, bool) {
     push(t.blocked, format!("blocked until {when}"));
     push(t.exhausted, "exhausted".to_string());
     push(t.above, format!("above week ceiling {}%", seen.week_max));
-    push(
-        t.not_tried,
-        format!("not tried (re-read limit {MAX_REREADS_PER_CYCLE})"),
-    );
-    let known = t.unknown.is_empty()
-        && t.not_read.is_empty()
-        && t.failed + t.above + t.not_tried + t.other == 0;
+    let known = t.unknown.is_empty() && t.not_read.is_empty() && t.failed + t.above + t.other == 0;
     let text = if parts.is_empty() {
         "none".to_string()
     } else {
@@ -317,11 +310,14 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
 /// prefixes it with `would `, so the two cannot drift apart. A swap is made
 /// on a fresh reading (issue #3105). A failed-probe swap during the hold, and
 /// a swap after a failed live re-read (issue #3489), also log the high-use
-/// evidence. Issue #2820: a move off a live login with a standing block onto
-/// a target accepted unread ends with the [`unconfirmed`] suffix and which
-/// block the live login has and until when. Issue #3601: a fallback onto a
-/// plan login at or above `--session-at` adds [`credit::fallback`]. Issue
-/// #3689: a target taken ahead of overflow adds `msg::model_way`.
+/// evidence. Issue #2820, kept for a live login that cannot run (#3848
+/// ruling): a target taken on the reading the decision used, with no
+/// candidate confirmed, ends with ` unconfirmed (<why>, reading <n>s old)`
+/// and, for a live login with a standing block, which block and until when.
+/// Issue
+/// #3601: a fallback onto a plan login at or above `--session-at` adds
+/// [`credit::fallback`]. Issue #3689: a target taken ahead of overflow adds
+/// `msg::model_way`.
 pub fn swap_line(
     seen: &Seen,
     from: &ProfileName,
@@ -342,7 +338,7 @@ pub fn swap_line(
     }
     line.push_str(&hold_end::suffix(seen.hold_ended.as_ref(), from));
     if let Some((_, why)) = seen.unconfirmed.as_ref().filter(|(n, _)| n == to) {
-        line.push_str(&unconfirmed(*why));
+        line.push_str(&format!(" unconfirmed ({})", why.text()));
         if let Some((until, kind)) = seen.live_blocked {
             let until = utc_minute(until);
             line.push_str(&format!("; live {from} has no room: {kind} until {until}"));
@@ -361,8 +357,8 @@ pub fn line_reading(seen: &Seen, to: &ProfileName, p: &super::Probed) -> Reading
 
 /// The target figures of a `swap` line: a target chosen on its last good
 /// reading shows that reading, its age and, issue #3734, when it was taken
-/// (UTC); one accepted unread at a limit (#2820) shows its figures and how
-/// old they are; any other shows its figures as read, with no `cycle`-line
+/// (UTC); one taken unread at a limit (#2820) shows its figures and how old
+/// they are; any other shows its figures as read, with no `cycle`-line
 /// reason. Only [`swap_line`] builds the line.
 fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
     match seen.logins.get(to).map(|st| &st.basis) {
@@ -373,6 +369,7 @@ fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
             ..Shown::from_reading(*reading)
         },
         _ => {
+            // A target left unread at a limit (#2820) says how old its figures are.
             let note = match &seen.unconfirmed {
                 Some((n, Unconfirmed::NotTried { age, .. })) if n == to => {
                     Some(format!("read {}m ago", minutes(*age)))

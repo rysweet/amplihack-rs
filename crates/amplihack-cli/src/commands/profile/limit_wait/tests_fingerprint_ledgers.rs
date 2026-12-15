@@ -336,8 +336,8 @@ fn live_room_is_none_for_a_wrong_version_or_an_oversize_ledger() {
         &rotate_ledger(e.store.root()),
         &format!(
             r#"{{"version":1,"pad":"{}","last_cycle":{{"at":1,"outcome":"stayed","live_room":true}}}}"#,
-            "x".repeat(70 * 1024)
+            "x".repeat(amplihack_utils::rotator_status::MAX_LEDGER_BYTES as usize + 1)
         ),
     );
-    assert_eq!(live_room(&home), None, "over 64 KiB");
+    assert_eq!(live_room(&home), None, "over the ledger reader's limit");
 }

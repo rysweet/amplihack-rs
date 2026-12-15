@@ -181,21 +181,22 @@ fn a_projected_move_onto_a_credit_login_read_below_the_line_by_the_gate_is_made(
 /// answers HTTP 429, which ends the walk. `alder` and `birch` are carried on
 /// their kept readings, taken after their windows' resets. The cycle
 /// decides to leave overflow for `alder`. Issue #3734: after the 429 the
-/// gate does not read `alder`; its one test call on it is accepted, so the
-/// cycle moves to `alder` with reason `overflow-out`. The `wake:` line names
-/// the HTTP 429 that ended the walk.
+/// gate does not read `alder`. Issue #3848: a target is taken only on a
+/// read made for the swap, so the cycle stays on the overflow login, with
+/// no test call. The `wake:` line names the HTTP 429 that ended the walk.
 #[test]
-fn a_refused_first_read_leaves_overflow_on_the_gate_test_call() {
+fn a_refused_first_read_does_not_leave_overflow_on_a_kept_reading() {
     let f = fleet(&["alder", "aspen", "birch"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
         second_event(&f, &mut c, t);
         keep(&mut c, "aspen", rd(t - 4_000, 100.0, 30.0), t - 4_000);
         refuse("aspen");
-        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
-        assert!(f.live_is("alder"));
+        assert_ne!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+        assert!(f.live_is("work"));
+        // The decision chose `alder`; the gate rejected it.
         assert_eq!(swaps().last(), Some(&Reason::OverflowOut));
-        assert_eq!(calls(), ["alder"], "the gate's one test call");
+        assert!(calls().is_empty(), "{:?}", calls());
         assert_eq!((reads("work"), reads("aspen"), reads("alder")), (1, 1, 0));
         assert_eq!((reads("birch"), reads("spare")), (0, 0));
         let log = f.log();

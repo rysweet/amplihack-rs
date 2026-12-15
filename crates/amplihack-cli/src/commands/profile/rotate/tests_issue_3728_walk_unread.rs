@@ -214,9 +214,10 @@ fn only_a_cycle_woken_by_the_interval_reads_the_logins_with_no_bound_account() {
 }
 
 /// A stop requested during the walk's first read: the read of `alder`
-/// answers HTTP 429 and its kept reading shows room, so the decision moves
-/// to it, a move that needs a test call. No call is started, by the walk or
-/// by the freshness gate after it, and the cycle stops without a swap.
+/// answers HTTP 429 and its kept reading shows room. No test call is
+/// started, by the walk or by the freshness gate after it (issue #3848: the
+/// walk makes none on a candidate whose read failed), and the cycle stops
+/// without a swap.
 #[test]
 fn no_test_call_is_started_after_a_stop_request() {
     let f = fleet(&["alder", "birch"], &[]);
@@ -231,44 +232,21 @@ fn no_test_call_is_started_after_a_stop_request() {
     });
 }
 
-/// The walk's test call on `alder` (the second event of the issue) is given
-/// what is left before the cycle's deadline, not the probe timeout: with
-/// `--interval 5` the deadline is three seconds after the walk began.
+/// Issue #3848: with `--interval 5` the walk, which once gave its test call
+/// on `alder` the time left before the cycle's deadline, makes no call at
+/// all: `alder`'s read answered HTTP 429, so no answer could let the cycle
+/// move onto it. No call is given any time.
 #[test]
-fn the_walks_test_call_is_given_the_time_left_before_the_deadline() {
+fn the_walk_gives_no_time_to_a_call_on_a_candidate_whose_read_failed() {
     let f = fleet(&["alder", "birch"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
         c.settings.interval = 5;
         second_event(&f, &mut c, t);
-        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
-        assert_eq!(calls(), ["alder"], "one test call");
-        let given = GIVEN.with(|g| g.borrow().clone());
-        let quiet = crate::commands::profile::rotate::measure::timeout_quiet();
-        assert!(quiet > Duration::from_secs(3), "{quiet:?}");
-        assert_eq!(given.len(), 1, "{given:?}");
-        assert!(given[0] > Duration::ZERO, "{given:?}");
-        assert!(given[0] <= Duration::from_secs(3), "{given:?}");
-    });
-}
-
-/// The time the walk may give a test call: what is left before the cycle's
-/// deadline, the probe timeout at most; none once the deadline has passed
-/// or a stop is requested.
-#[test]
-fn a_test_call_is_given_only_the_time_left_before_the_deadline() {
-    let f = fleet(&[], &[]);
-    private_run(&f, |_| {
-        let mut c = watch(&f);
-        let now = Instant::now();
-        let quiet = crate::commands::profile::rotate::measure::timeout_quiet();
-        let time = |c: &Ctx, deadline| super::super::call_time(c, deadline, now);
-        assert_eq!(time(&c, now), None, "the deadline has passed");
-        let soon = now + Duration::from_secs(5);
-        assert_eq!(time(&c, soon), Some(Duration::from_secs(5)));
-        assert_eq!(time(&c, now + quiet * 2), Some(quiet));
-        c.stop = Some(Arc::new(AtomicBool::new(true)));
-        assert_eq!(time(&c, soon), None, "a stop was requested");
+        assert_ne!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+        assert!(f.live_is("work"));
+        assert!(calls().is_empty(), "{:?}", calls());
+        assert!(GIVEN.with(|g| g.borrow().is_empty()));
     });
 }
 

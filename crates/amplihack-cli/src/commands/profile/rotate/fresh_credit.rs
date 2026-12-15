@@ -25,14 +25,15 @@
 //! chosen by reading, and again whenever a decision it makes again moves
 //! onto such a login. A read that says nothing, HTTP 429 included, leaves
 //! the login with no reading for the rest of the cycle (`reread: <name>
-//! failed; treated as unknown`). Issue #3778: it stays a target, as any
-//! credit login whose read failed does, and the entry call decides. So does
-//! a login that cannot be read: under the lock (`Reread::Never`), with no
-//! reader, or with nothing left of the time limit (`reread: <name> time
-//! limit reached; treated as unknown`). On a stop request no read is made
-//! and the cycle stays. After a read of the cycle answered HTTP 429, the
-//! gate's own read included, such a login is entered only when the live
-//! login cannot still run (issue #3734, below).
+//! failed; treated as unknown`). So does a read answered with a stored
+//! (passive or cached) reading, which is no read made (issue #3848). Issue
+//! #3778: it stays a target, as any credit login whose read failed does,
+//! and the entry call decides. So does a login that cannot be read: under
+//! the lock (`Reread::Never`), with no reader, or with nothing left of the
+//! time limit (`reread: <name> time limit reached; treated as unknown`). On
+//! a stop request no read is made and the cycle stays. After a read of the
+//! cycle answered HTTP 429, the gate's own read included, such a login is
+//! entered only when the live login cannot still run (issue #3734, below).
 //!
 //! Issue #3734: once a usage read of the cycle was refused (HTTP 429), the
 //! login is not read (`reread: <name> not read after HTTP 429`), and while
@@ -121,7 +122,8 @@ pub(in crate::commands::profile::rotate) fn gated<'a>(
 }
 
 /// The credit login that an `overflow-in` decision in `m` moves onto on a
-/// carried reading.
+/// carried reading, or on a passive or cached one, which is treated as
+/// carried: it is read first (issue #3848).
 pub(super) fn carried(m: &Measurement) -> Option<ProfileName> {
     let Decision::Swap {
         reason: Reason::OverflowIn,
@@ -133,7 +135,7 @@ pub(super) fn carried(m: &Measurement) -> Option<ProfileName> {
     let (_, probes) = m.probed.as_ref()?;
     probes
         .iter()
-        .any(|(n, p)| n == to && p.carried)
+        .any(|(n, p)| n == to && (p.carried || p.passive))
         .then(|| to.clone())
 }
 
@@ -181,6 +183,10 @@ pub(super) fn read_into(
             if let Some(l) = label {
                 extra.labels.insert(to.clone(), l);
             }
+            // Issue #3848: a reading served from store is no read made, so
+            // it is a failed read and a move onto the login never stands on
+            // it. Tested on the reader's answer: `fresh_probe` clears the flag.
+            let p = if p.passive { Probed::failed() } else { p };
             fresh_probe(ctx, to, &probes[i].1, p, m, false, lines)
         }
         // Under the lock, or with no reader: no read is made.
@@ -271,8 +277,9 @@ pub(super) fn after_refusal(
 
 /// Issue #3734: makes `m` a stay when a read of the cycle was refused, the
 /// live login can still run and the decision moves onto a credit login of
-/// `credit` that the cycle did not read: one on a kept reading, or one whose
-/// read said nothing (`unknown`), its own refused read included. A login the
+/// `credit` that the cycle did not read: one on a kept or stored reading
+/// (issue #3848: a stored reading is no read made), or one whose read said
+/// nothing (`unknown`), its own refused read included. A login the
 /// cycle read counts as read even when the read showed no figures, as
 /// `credit_fallback_hook::read_now` counts it. Otherwise leaves `m` as it is.
 pub(super) fn hold_unread(
@@ -287,7 +294,7 @@ pub(super) fn hold_unread(
     let unread = m.probed.as_ref().is_some_and(|(_, probes)| {
         probes
             .iter()
-            .any(|(n, p)| n == to && (p.carried || p.unknown))
+            .any(|(n, p)| n == to && (p.carried || p.passive || p.unknown))
     });
     if credit.contains(to) && unread && m.seen.extra.refused() && live_can_run(m, live) {
         stay(ctx, m, live);

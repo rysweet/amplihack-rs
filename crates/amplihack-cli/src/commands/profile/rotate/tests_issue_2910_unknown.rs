@@ -2,8 +2,8 @@
 //! confirmation of the target before a swap, and what an unknown reading
 //! does. Wired from `target_confirm.rs`. Issue #3105 withdraws D7: no target
 //! is taken without a fresh reading on the live login's room alone. Issue
-//! #2820's one exception, a live login with a standing recorded block and a
-//! target whose reading is recent, is tested at the end of the first part.
+//! #3848 withdraws issue #2820's due-swap exception too: no target is taken
+//! without a successful read made in this cycle.
 //!
 //! The first part tests the pure step. For one stale candidate about to be
 //! chosen, `next` says what to do from the facts of the cycle (a candidate
@@ -11,15 +11,9 @@
 //!
 //! | The stale candidate | Step |
 //! |---------------------|------|
-//! | its probe failed this cycle, live login blocked, reading recent, a label | `AcceptUnconfirmed(label)` |
-//! | this cycle's three re-reads are used, live login blocked, reading recent | `AcceptStale(Count)` |
-//! | this cycle's three re-reads are used | `NotTried(Count)` |
 //! | its probe failed this cycle | `Reject(Unknown(label))`, or `Reject(Unfit(NoReading))` with no label |
-//! | the cycle can read no more, live login blocked, reading recent | `AcceptStale(Time)` |
 //! | the cycle can read no more | `NotTried(Time)` |
 //! | it can be read | `ReadAgain` |
-//!
-//! A rejection made without a read counts against the cap of three (E5).
 //!
 //! The second part runs real cycles with a counting re-read hook (AC5) on the
 //! shared fixture (`tests_issue_2910_fixture`).
@@ -27,16 +21,12 @@
 //! The API these tests exercise (in `target_confirm.rs`):
 //!
 //! ```text
-//! struct Facts { failed_now: bool, attempts: usize, can_read: bool,
-//!                swap_due: bool, model_full: bool, model_known: bool,
-//!                label: Option<ProbeLabel>, recent: bool,
-//!                above_live: bool }
-//! enum Limit { Confirmation, Count, Time }
+//! struct Facts { failed_now: bool, can_read: bool, label: Option<ProbeLabel>, refused: bool }
+//! enum Limit { Confirmation, Time, Refused }
 //! enum Why { Unknown(ProbeLabel), Unfit(Unfit), Older(u64) }
-//! enum Step { AcceptUnconfirmed(ProbeLabel), AcceptStale(Limit),
-//!             ReadAgain, Reject(Why), NotTried(Limit) }
+//! enum Step { ReadAgain, Reject(Why), NotTried(Limit) }
 //! next(f: &Facts) -> Step
-//! after_unknown(label: ProbeLabel, f: &Facts) -> Step
+//! confirmation_spent(f: &Facts) -> Step
 //! ```
 //!
 //! The re-read hook takes the new signature
@@ -51,7 +41,7 @@ use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, alerts, clock, expired, fleet, lines_with, name, reporter, run, run_full, stub, unread,
 };
-use crate::commands::profile::rotate::fresh::{MAX_REREADS_PER_CYCLE, RereadFn};
+use crate::commands::profile::rotate::fresh::RereadFn;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap};
 use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
@@ -66,14 +56,8 @@ use ProbeLabel::{Http429, Transport};
 fn facts() -> Facts {
     Facts {
         failed_now: false,
-        attempts: 0,
         can_read: true,
-        swap_due: false,
-        model_full: false,
-        model_known: true,
         label: None,
-        recent: false,
-        above_live: false,
         refused: false,
     }
 }
@@ -81,25 +65,6 @@ fn facts() -> Facts {
 #[test]
 fn a_stale_candidate_that_can_be_read_is_read_again() {
     assert_eq!(next(&facts()), Step::ReadAgain);
-    let f = Facts {
-        attempts: MAX_REREADS_PER_CYCLE - 1,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::ReadAgain, "the third read is still allowed");
-}
-
-#[test]
-fn once_three_reads_are_used_the_candidate_is_not_tried() {
-    let f = Facts {
-        attempts: MAX_REREADS_PER_CYCLE,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
-    let f = Facts {
-        attempts: 40,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
 }
 
 #[test]
@@ -109,16 +74,6 @@ fn a_stale_candidate_the_cycle_cannot_read_is_not_tried_for_time() {
         ..facts()
     };
     assert_eq!(next(&f), Step::NotTried(Limit::Time));
-}
-
-#[test]
-fn the_count_limit_comes_before_the_time_limit() {
-    let f = Facts {
-        attempts: MAX_REREADS_PER_CYCLE,
-        can_read: false,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
 }
 
 /// A probe that already failed this cycle is not probed again in the same
@@ -147,136 +102,43 @@ fn a_candidate_whose_probe_failed_this_cycle_is_never_read_again() {
     assert_eq!(next(&f), Step::Reject(Why::Unfit(Unfit::NoReading)));
 }
 
+/// Issue #3848: the decision's one confirmation is spent, so the next
+/// target is unknown for the cycle, which is a stay.
 #[test]
-fn a_rejection_without_a_read_still_counts_against_the_limit() {
-    // At the cap, a failed candidate is not tried rather than rejected, so the
-    // cycle writes at most three `reject:` lines.
-    let f = Facts {
-        failed_now: true,
-        attempts: MAX_REREADS_PER_CYCLE,
-        label: Some(Http429),
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
-}
-
-/// Issue #3105 (was D7 at the cap): a target whose probe failed this cycle
-/// is never taken without a fresh reading. Below the cap it is rejected and
-/// at the cap it is not tried; in neither case is it swapped to. The step
-/// has no input for the live login's room: only a standing block on the
-/// live login changes it (issue #2820, tested below), never a full window.
-#[test]
-fn at_the_cap_a_failed_target_is_not_tried_and_never_accepted() {
-    for attempts in [MAX_REREADS_PER_CYCLE, MAX_REREADS_PER_CYCLE + 1, 40] {
-        for can_read in [true, false] {
-            for label in [Some(Http429), None] {
-                let f = Facts {
-                    failed_now: true,
-                    attempts,
-                    can_read,
-                    swap_due: false,
-                    model_full: false,
-                    model_known: true,
-                    label,
-                    recent: false,
-                    above_live: false,
-                    refused: false,
-                };
-                assert_eq!(next(&f), Step::NotTried(Limit::Count), "{f:?}");
-            }
-        }
-    }
-    let f = Facts {
-        attempts: MAX_REREADS_PER_CYCLE,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
-}
-
-// --- Issue #2820: a blocked live login is left on a recent reading -----------------------
-
-/// Issue #2820: with a standing block on the live login and a recent reading
-/// for the target, the target is taken on that reading without a fresh one:
-/// a failed probe with a label is accepted before the cap, and a target the
-/// cap or the time limit left unread is accepted at the limit. Any one of
-/// the three facts missing leaves issue #3105's rule as it is.
-#[test]
-fn a_blocked_live_login_takes_a_target_on_its_recent_reading() {
-    let blocked = Facts {
-        swap_due: true,
-        recent: true,
-        ..facts()
-    };
-    for label in [Http429, Transport] {
-        for attempts in [0, MAX_REREADS_PER_CYCLE, 40] {
-            let f = Facts {
-                failed_now: true,
-                attempts,
-                label: Some(label),
-                ..blocked
-            };
-            assert_eq!(next(&f), Step::AcceptUnconfirmed(label), "{f:?}");
-        }
-    }
-    let f = Facts {
-        attempts: MAX_REREADS_PER_CYCLE,
-        ..blocked
-    };
-    assert_eq!(next(&f), Step::AcceptStale(Limit::Count));
-    let f = Facts {
-        can_read: false,
-        ..blocked
-    };
-    assert_eq!(next(&f), Step::AcceptStale(Limit::Time));
-    // A target that can still be read is read: the move is on a fresh
-    // reading whenever one can be had.
-    assert_eq!(next(&blocked), Step::ReadAgain);
-    // A failed probe with no label has no last good reading to stand on.
-    let f = Facts {
-        failed_now: true,
-        ..blocked
-    };
-    assert_eq!(next(&f), Step::Reject(Why::Unfit(Unfit::NoReading)));
-    // A confirming read that came back unknown.
-    assert_eq!(
-        after_unknown(Http429, &blocked),
-        Step::AcceptUnconfirmed(Http429)
-    );
-}
-
-/// Issues #2820, #3105 and #3691 together: when the swap is not due (an
-/// upgrade or a plan-room move), or without a recent reading, nothing is
-/// taken without a fresh reading.
-#[test]
-fn without_a_due_swap_or_a_recent_reading_nothing_is_taken_unread() {
-    for (swap_due, recent) in [(false, true), (true, false), (false, false)] {
-        let base = Facts {
-            swap_due,
-            recent,
-            ..facts()
-        };
-        let f = Facts {
+fn issue_3848_a_spent_confirmation_leaves_the_next_target_unread() {
+    for f in [
+        facts(),
+        Facts {
             failed_now: true,
             label: Some(Http429),
-            ..base
-        };
-        assert_eq!(next(&f), Step::Reject(Why::Unknown(Http429)), "{f:?}");
-        let f = Facts {
-            attempts: MAX_REREADS_PER_CYCLE,
-            ..base
-        };
-        assert_eq!(next(&f), Step::NotTried(Limit::Count), "{f:?}");
-        let f = Facts {
-            can_read: false,
-            ..base
-        };
-        assert_eq!(next(&f), Step::NotTried(Limit::Time), "{f:?}");
-        assert_eq!(
-            after_unknown(Transport, &base),
-            Step::Reject(Why::Unknown(Transport)),
-            "{base:?}"
-        );
+            ..facts()
+        },
+    ] {
+        assert_eq!(confirmation_spent(&f), Step::NotTried(Limit::Confirmation));
     }
+}
+
+/// Issue #3734: once a read of the cycle was refused, a target the gate
+/// would read is unknown for the cycle with no read, whatever time is left.
+/// A target whose own probe failed is still rejected without a read, so a
+/// candidate already confirmed by a read in the cycle is reached.
+#[test]
+fn issue_3734_after_a_refusal_no_target_is_read() {
+    for can_read in [true, false] {
+        let f = Facts {
+            can_read,
+            refused: true,
+            ..facts()
+        };
+        assert_eq!(next(&f), Step::NotTried(Limit::Refused), "{f:?}");
+    }
+    let f = Facts {
+        failed_now: true,
+        label: Some(Http429),
+        refused: true,
+        ..facts()
+    };
+    assert_eq!(next(&f), Step::Reject(Why::Unknown(Http429)));
 }
 
 // --- Re-read hooks: each test has its own statics (tests run in parallel) -------------------
@@ -897,106 +759,4 @@ fn a2_an_empty_extra_changes_nothing() {
     );
     assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
     assert!(f.live_is("top"));
-}
-
-#[test]
-fn issue_3301_stored_full_model_excludes_every_blocked_login_recovery_path() {
-    use super::confirmation_spent;
-    let f = Facts {
-        failed_now: true,
-        swap_due: true,
-        model_full: true,
-        recent: true,
-        label: Some(Http429),
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::Reject(Why::Unknown(Http429)));
-    assert_eq!(
-        after_unknown(Http429, &f),
-        Step::Reject(Why::Unknown(Http429))
-    );
-    assert_eq!(confirmation_spent(&f), Step::NotTried(Limit::Confirmation));
-    for limited in [
-        Facts {
-            can_read: false,
-            failed_now: false,
-            ..f
-        },
-        Facts {
-            attempts: MAX_REREADS_PER_CYCLE,
-            ..f
-        },
-    ] {
-        assert!(!matches!(
-            next(&limited),
-            Step::AcceptStale(_) | Step::AcceptUnconfirmed(_)
-        ));
-    }
-    let usable = Facts {
-        model_full: false,
-        ..f
-    };
-    assert_eq!(
-        after_unknown(Http429, &usable),
-        Step::AcceptUnconfirmed(Http429)
-    );
-    assert_eq!(
-        confirmation_spent(&usable),
-        Step::AcceptStale(Limit::Confirmation)
-    );
-}
-
-/// Issue #3347: with no per-model week known for its current week, a target
-/// is unknown on every blocked-login recovery path, as for any other unknown
-/// read: rejected, or not tried at a limit, and never accepted unread.
-#[test]
-fn issue_3347_no_known_model_week_excludes_every_blocked_login_recovery_path() {
-    use super::confirmation_spent;
-    let f = Facts {
-        failed_now: true,
-        swap_due: true,
-        model_known: false,
-        recent: true,
-        label: Some(Http429),
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::Reject(Why::Unknown(Http429)));
-    assert_eq!(
-        after_unknown(Transport, &f),
-        Step::Reject(Why::Unknown(Transport))
-    );
-    assert_eq!(
-        next(&Facts { label: None, ..f }),
-        Step::Reject(Why::Unfit(Unfit::NoReading))
-    );
-    assert_eq!(confirmation_spent(&f), Step::NotTried(Limit::Confirmation));
-    let unread = Facts {
-        failed_now: false,
-        ..f
-    };
-    assert_eq!(
-        next(&Facts {
-            can_read: false,
-            ..unread
-        }),
-        Step::NotTried(Limit::Time)
-    );
-    assert_eq!(
-        next(&Facts {
-            attempts: MAX_REREADS_PER_CYCLE,
-            ..unread
-        }),
-        Step::NotTried(Limit::Count)
-    );
-    // The rule of #2820 is otherwise unchanged: a known week below the
-    // threshold is still taken unread.
-    let known = Facts {
-        model_known: true,
-        ..f
-    };
-    assert_eq!(next(&known), Step::AcceptUnconfirmed(Http429));
-    assert_eq!(
-        after_unknown(Transport, &known),
-        Step::AcceptUnconfirmed(Transport)
-    );
 }

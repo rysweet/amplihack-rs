@@ -182,6 +182,21 @@ pub(crate) fn credit_fallback_with(
     }
 }
 
+/// Issue #3157: the `shared live dir:` value: the running rotator's folder
+/// from its start-up record, `off` when it records none, `unknown` when its
+/// record cannot be read, and `-` when no rotator runs.
+pub(crate) fn shared_live_line(root: &Path, state: DaemonState) -> String {
+    let DaemonState::Running(pid) = state else {
+        return "-".into();
+    };
+    let record = super::super::self_record::load(&RotateState::new(root));
+    match record.ok().flatten().filter(|r| r.pid == pid) {
+        Some(r) => (r.shared_live_dir.as_deref())
+            .map_or_else(|| "off".into(), |d| sanitize_display(d, false)),
+        None => "unknown".into(),
+    }
+}
+
 /// The variable [`credit_fallback`] reads when no rotator runs.
 const FALLBACK_VAR: &str = "AMPLIHACK_ROTATE_CREDIT_FALLBACK";
 
@@ -196,3 +211,7 @@ pub(crate) fn credit_fallback_line(fallback: &Fallback, live: Option<&str>) -> S
         Fallback::Unknown => "unknown".into(),
     }
 }
+
+#[cfg(test)]
+#[path = "tests_issue_3157_status.rs"]
+mod tests_issue_3157_status;

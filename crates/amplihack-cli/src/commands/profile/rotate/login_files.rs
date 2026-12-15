@@ -26,8 +26,8 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// The most profiles the record holds, as for `lost_login`.
-pub const MAX_LOGIN_FILES: usize = super::hand_fields::MAX_LOST_LOGIN;
+/// The most profiles the record holds: the rotator's profile limit (#3887).
+pub const MAX_LOGIN_FILES: usize = super::plan_room::no_room::MAX_PROFILES;
 
 /// One profile's login file as a cycle found it. Holds no content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +78,29 @@ pub fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<LoginFiles, D::Error> 
         Value::Object(stored) => sort(stored).0,
         _ => LoginFiles::new(),
     })
+}
+
+/// Issue #3887: loads the stored names of the profiles left out of the
+/// record. Keeps the valid, unique profile names in stored order, at most
+/// [`MAX_LOGIN_FILES`], and drops the rest without refusing the ledger: the
+/// worst a lost name causes is the left-out line written once more.
+pub fn lenient_left_out<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let Value::Array(stored) = Value::deserialize(d)? else {
+        return Ok(Vec::new());
+    };
+    let mut kept: Vec<String> = Vec::new();
+    for name in stored.into_iter().filter_map(|v| match v {
+        Value::String(name) => Some(name),
+        _ => None,
+    }) {
+        if kept.len() < MAX_LOGIN_FILES
+            && ProfileName::parse(&name).is_ok()
+            && !kept.contains(&name)
+        {
+            kept.push(name);
+        }
+    }
+    Ok(kept)
 }
 
 /// The line for a stored record with entries [`lenient`] dropped, read from
@@ -134,13 +157,15 @@ fn read_one(dir: &Path, live: bool, swapped_at: Option<i64>) -> Option<LoginFile
     })
 }
 
-/// Every stored profile's login file in its current place, at most
-/// [`MAX_LOGIN_FILES`], and how many more were left out. Excluded and
-/// local-only profiles are read too: only metadata and key presence are.
-fn read_all(ctx: &Ctx, ledger: &RotateLedger) -> (LoginFiles, usize) {
-    let Ok(names) = ctx.store.list() else {
-        return (LoginFiles::new(), 0);
+/// Every stored profile's login file in its current place: the first
+/// [`MAX_LOGIN_FILES`] readable ones in sorted order, and the sorted names
+/// of the readable ones left out. Excluded and local-only profiles are read
+/// too: only metadata and key presence are.
+fn read_all(ctx: &Ctx, ledger: &RotateLedger) -> (LoginFiles, Vec<String>) {
+    let Ok(mut names) = ctx.store.list() else {
+        return (LoginFiles::new(), Vec::new());
     };
+    names.sort();
     let home = ctx.home.join(".claude");
     let files: Vec<_> = names
         .into_iter()
@@ -154,8 +179,9 @@ fn read_all(ctx: &Ctx, ledger: &RotateLedger) -> (LoginFiles, usize) {
             read_one(&dir, live, ledger.swapped_at).map(|file| (name, file))
         })
         .collect();
-    let left_out = files.len().saturating_sub(MAX_LOGIN_FILES);
-    (files.into_iter().take(MAX_LOGIN_FILES).collect(), left_out)
+    let mut files = files.into_iter();
+    let kept = files.by_ref().take(MAX_LOGIN_FILES).collect();
+    (kept, files.map(|(name, _)| name).collect())
 }
 
 /// Whether a swap journal, the rotator's or auto-switch's, is present.
@@ -202,8 +228,9 @@ pub fn changed_alert(name: &str, previous: &LoginFile, current: &LoginFile) -> S
 /// refreshed, recovered or moved: one ALERT for each login changed outside
 /// amplihack since the last record, then the record is brought up to date.
 /// An unreadable or missing ledger checks and records nothing. Entries the
-/// stored record dropped on load, and profiles past [`MAX_LOGIN_FILES`], are
-/// each logged in one line.
+/// stored record dropped on load are logged in one line. Profiles past
+/// [`MAX_LOGIN_FILES`] are named in one line when their set changes
+/// ([`left_out_changed`]).
 pub fn check(ctx: &Ctx, out: &mut Sink) {
     let Ok(Some(mut ledger)) = ctx.rs.load_ledger() else {
         return;
@@ -214,9 +241,15 @@ pub fn check(ctx: &Ctx, out: &mut Sink) {
     }
     let journal = journal_present(ctx);
     let (current, left_out) = read_all(ctx, &ledger);
-    if left_out > 0 {
-        out.emit(now(), &left_out_line(left_out));
-    }
+    // A swap under way saves no record, so the set could not be saved and
+    // its line would repeat; the next cycle without a journal writes it.
+    let stored_left_out = (!journal).then(|| {
+        let (stored, line) = left_out_changed(&ledger.login_files_left_out, &left_out);
+        if let Some(line) = line {
+            out.emit(now(), &line);
+        }
+        stored
+    });
     for (name, previous, now_file) in
         changed_outside(&ledger.login_files, &current, ledger.swapped_at, journal)
     {
@@ -224,16 +257,41 @@ pub fn check(ctx: &Ctx, out: &mut Sink) {
     }
     // A swap under way is finished by recovery; `settle` records after it.
     // A dropped entry is saved away now, so its line is not written again.
-    if !journal {
-        record(ctx, &mut ledger, current, dropped.is_some(), out);
+    if let Some(stored) = stored_left_out {
+        record(
+            ctx,
+            &mut ledger,
+            current,
+            Some(stored),
+            dropped.is_some(),
+            out,
+        );
     }
 }
 
-/// The line for a cycle with more stored profiles than the record holds.
-fn left_out_line(left_out: usize) -> String {
+/// Issue #3887: the left-out set to store for this cycle's `left_out`, the
+/// first [`MAX_LOGIN_FILES`] of it, and the line naming them when that
+/// differs from `stored` and is not empty. The same set writes no line
+/// again; an emptied set is stored with no line.
+pub fn left_out_changed(stored: &[String], left_out: &[String]) -> (Vec<String>, Option<String>) {
+    let kept: Vec<String> = left_out.iter().take(MAX_LOGIN_FILES).cloned().collect();
+    let line = (kept != stored && !kept.is_empty()).then(|| left_out_line(&kept, left_out.len()));
+    (kept, line)
+}
+
+/// The line naming the profiles past the record's cap: `named`, and a count
+/// of any more beyond them, out of `total`.
+fn left_out_line(named: &[String], total: usize) -> String {
+    let more = total.saturating_sub(named.len());
+    let beyond = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
     format!(
-        "skip: login file record: {left_out} profiles left out; it holds at most \
-         {MAX_LOGIN_FILES}, and a login of theirs that changes gives no ALERT"
+        "skip: login file record: {total} profiles left out ({}{beyond}); it holds at most \
+         {MAX_LOGIN_FILES}, and a login of theirs that changes gives no ALERT",
+        named.join(", ")
     )
 }
 
@@ -248,7 +306,8 @@ pub fn settle(ctx: &Ctx, out: &mut Sink) {
         return;
     }
     let (current, _) = read_all(ctx, &ledger);
-    record(ctx, &mut ledger, current, false, out);
+    // The left-out set is `check`'s alone; it is kept as stored.
+    record(ctx, &mut ledger, current, None, false, out);
 }
 
 /// The line written when the record could not be saved: the next cycle
@@ -258,20 +317,24 @@ pub fn not_saved(e: &impl std::fmt::Display) -> String {
     format!("skip: login file record not saved; a login-changed ALERT may repeat ({e})")
 }
 
-/// Saves `current` as the record when it differs from the ledger's, or
-/// always with `rewrite`, which clears dropped entries from the file. A save
-/// that fails is logged with [`not_saved`].
+/// Saves `current` as the record, and `left_out` as the left-out set when
+/// given, when either differs from the ledger's, or always with `rewrite`,
+/// which clears dropped entries from the file. A save that fails is logged
+/// with [`not_saved`].
 fn record(
     ctx: &Ctx,
     ledger: &mut RotateLedger,
     current: LoginFiles,
+    left_out: Option<Vec<String>>,
     rewrite: bool,
     out: &mut Sink,
 ) {
-    if !rewrite && ledger.login_files == current {
+    let left_out = left_out.unwrap_or_else(|| ledger.login_files_left_out.clone());
+    if !rewrite && ledger.login_files == current && ledger.login_files_left_out == left_out {
         return;
     }
     ledger.login_files = current;
+    ledger.login_files_left_out = left_out;
     if let Err(e) = ctx.rs.save_ledger(ledger) {
         out.emit(now(), &not_saved(&e));
     }
@@ -280,3 +343,7 @@ fn record(
 #[cfg(all(test, unix))]
 #[path = "tests_issue_3748_cycle.rs"]
 mod tests_issue_3748_cycle;
+
+#[cfg(all(test, unix))]
+#[path = "tests_issue_3887.rs"]
+mod tests_issue_3887;
