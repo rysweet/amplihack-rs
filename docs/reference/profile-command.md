@@ -14625,80 +14625,98 @@ signed in, with the options `Continue, and don't ask again` and `Exit
 Claude Code`. Until someone answers, it says that the session belongs to
 another account and that nothing was sent. Claude Code keeps the answer
 `Continue, and don't ask again` in `approvedAccountMoves` in
-`~/.claude.json`, one key for each pair of logins:
+`~/.claude.json`, one key for each ordered pair of logins:
 `login:<account uuid>:<organization uuid>>login:<account uuid>:<organization uuid>`,
 with the value `true` (issue #3777).
 
-This write is off by default. It runs only when
-`AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is `1` in the rotator's
-environment; unset, empty or any other value, the rotator adds nothing to
-`approvedAccountMoves` and logs no approval line. The rotator reads the
-variable at each swap and inherits it from the shell that starts it, so it
-has to be set there (for `rotate start`, or for the launch that autostarts
-the rotator). It is off by default because the three things it rests on
-are unproven: the key format is inferred from the binary's strings, no run
-has shown that a session reads the pair, and a pair once written is never
-removed (below).
+amplihack gives that answer in advance for moves among the plan logins of
+one organization (issue #3884). It is on by default.
+`AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES=0` turns it off; unset, empty or
+any other value leaves it on. The variable is read at each rotator swap
+and at each accepted `profile login`, from the environment of the process
+that runs it. For the rotator it has to be set in the shell that starts it
+(for `rotate start`, or for the launch that autostarts the rotator). With
+`0`, nothing is added to `~/.claude.json`, no backup is kept and no line
+is logged. Turning it off removes no pair already written.
 
-With the variable set, the rotator holds that answer for its own moves
-between plan logins. When a cycle's swap writes the incoming
-`oauthAccount` to `~/.claude.json`, the same write adds the pair from the
-outgoing login to the incoming one. For
-each pair already approved that ends at the outgoing login and starts at a
-plan login (a profile with an expected record that is not marked for
-overflow, ignored or an unmarked API-key profile), it also adds the pair
-from that start to the incoming login, so a session the rotator has moved
-more than once is covered as well. A pair that starts anywhere else, such
-as an overflow login a person approved by hand in Claude Code, is kept but
-never carried on. Nothing is typed into any pane.
+Two things write the pairs:
 
-Each swap that adds a pair writes one line to the rotate log, naming the
-two profiles and the number of pairs written, for example
-`wrote Claude Code's account-move approval: first -> work (1 new pair(s) in approvedAccountMoves; not re-read)`.
-No account or organization id is logged. The line records the write and
-nothing after it. Claude Code rewrites `~/.claude.json` itself, and a
-running session that saves the copy it loaded at start can drop the pair,
-as it can drop the `oauthAccount` the same write puts there. The rotator
-does not read the file again: a read straight after its own write would
-show only that write, not what a session saves later.
+- the rotator's own move onto a plan login, in the same write that puts
+  the incoming `oauthAccount` in `~/.claude.json`;
+- an accepted `amplihack profile login` of a plan profile, once the
+  account the profile now holds is recorded. It writes only into a
+  `~/.claude.json` that exists and holds a JSON object, never the
+  profile's own `.claude.json`, and only when a pair is missing. A write
+  that fails prints one warning, and the login stands.
 
-What this has not shown: that a running session reads
-`approvedAccountMoves` again before it checks its owner, rather than using
-the configuration it loaded at start, and that a held pair stops the
-`nothing was sent` refusal as well as the menu. The key format is the one
-Claude Code writes when a person answers the menu; that it is the format
-the check reads has been seen in the binary's strings, not in a run. A
-session the held pair does not reach is answered in its pane by the
-[login-move resume](#login-move-resume) hook.
+Each adds both directions of every pair among the plan logins signed in to
+the target's organization: the incoming login's at a move, the new
+login's at `profile login`. A plan login here is a profile that is not
+marked for overflow at any tier and is not an API-key profile, with an
+expected record (written by an accepted `profile login`) that names an
+account uuid in that organization. At a move, the incoming account and,
+when it is a plan login of the same organization, the outgoing account
+count as well, record or not. So a session started on any plan login of
+the organization goes on as the incoming login with no menu. With `N` such
+logins, the organization has `N × (N − 1)` pairs once one write has run.
 
 Nothing is written for:
 
-- any move, when `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is not `1`;
-- a `profile switch` or any other hand move;
-- a move onto or off a login marked for overflow, including the API-key
-  profile, or off a live API key;
-- a login without both an account uuid and an organization uuid, or with
-  `:` or `>` in either;
-- a recovery of an interrupted swap.
+- a login in another organization;
+- a credit login or an API-key login. A move onto either writes no pair
+  and keeps the account menu, which the
+  [login-move resume](#login-move-resume) hook answers. A move off a
+  credit login or a live API key onto a plan login writes the pairs of the
+  plan logins only;
+- a `profile switch` or any other hand move, a recovery of an interrupted
+  swap, and the adoption of a login that no profile holds;
+- `profile add`;
+- a record or account without both an account uuid and an organization
+  uuid, or with `:`, `>` or `@` in either, so an e-mail address is never
+  written.
 
-Existing pairs, including ones a person approved in Claude Code, are kept
-as they are, and a pair set to `false` is not carried on. A value of
-`approvedAccountMoves` that is not an object is left alone and nothing is
-added.
+When `.auto-switch` or its kinds cannot be read, or the profile root
+cannot be listed, nothing is written: a pair once written is never
+removed, so a mark that cannot be read must not let one in.
 
-Pairs are never removed. Every pair the rotator adds runs from one plan
-login to another, so with `N` distinct plan logins the rotator adds at most
-`N × (N − 1)` keys in all; after that, swaps add nothing. Pairs naming a
-login that has since been removed stay as well. They are not pruned,
-because a pair the rotator wrote cannot be told apart from the same pair a
-person approved in Claude Code.
+Claude Code reads and rewrites `~/.claude.json` often. Each write reads
+the file again once the pairs are known (at most 32 MiB, never through a
+symlink), merges into what it read and replaces the file atomically,
+keeping its mode. No other key is changed. A pair already there keeps its
+value, whether `true`, `false` or anything else, and nothing is removed. A
+value of `approvedAccountMoves` that is not an object is left alone and no
+pair is added. The rotator writes under the rotate lock and Claude's
+refresh locks. `profile login` writes under the state lock it already
+holds, the lock the rotator's swap takes too. There is no wait, retry or
+timer.
 
-Whether the held pairs take effect has not been shown. The owner asked for
-a run showing a session going on after a move with no menu and no
-`nothing was sent`. That needs real logins moved for an experiment, which
-the owner declined, so no such run exists. Until one does, the
-[login-move resume](#login-move-resume) hook is the route that acts on a
-stalled session, within the limits stated there.
+Before a write that adds a pair to an existing file, the bytes read are
+kept as that day's backup, at
+`<root>/.auto-switch.d/rotate/claude-json-backups/<YYYY-MM-DD>.json`
+(mode `0600` in a `0700` folder; the date is the UTC day). The first
+backup of a day is kept and later writes that day keep none. Backups are
+never pruned. When the backup cannot be kept, the write adds no pair and
+prints one warning; at a rotator move the incoming `oauthAccount` is still
+written.
+
+Each write that carries pairs logs one rotate log line with two counts,
+pairs added and pairs already present, for example
+`approvedAccountMoves: 3 pair(s) added, 3 already present`. At a rotator
+move the line is logged even when nothing was missing. At `profile login`,
+a sign-in that finds nothing missing writes nothing and logs nothing. No
+profile name, e-mail address or id is logged.
+
+Pairs are never removed, and pairs naming a login since removed stay. They
+are not pruned, because a pair written here cannot be told apart from the
+same pair a person approved in Claude Code.
+
+What has not been shown in a run: that a running session reads
+`approvedAccountMoves` again before it checks its owner, rather than
+using the configuration it loaded at start. A running session that saves
+the copy it loaded can also drop pairs written since; the next move or
+`profile login` writes them again. A session the pairs do not reach is
+answered in its pane by the [login-move resume](#login-move-resume) hook,
+within the limits stated there.
 
 #### Login-move resume
 

@@ -1350,8 +1350,8 @@ confirm screen after the menu, and a menu whose cursor is on another option
 all wait for a person. On the refusal path the hook removes only the first
 wait, at `nothing was sent`, unless Claude Code honours an
 `approvedAccountMoves` pair and shows no menu, which has not been shown.
-The rotator writes such pairs only when
-`AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is `1`.
+The rotator and `profile login` write such pairs unless
+`AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is `0`.
 
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with

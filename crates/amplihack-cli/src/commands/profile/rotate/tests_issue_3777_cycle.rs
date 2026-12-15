@@ -176,7 +176,7 @@ fn a_hand_switch_holds_no_choice_and_a_rotator_move_between_plan_logins_does() {
     );
     assert_eq!(got, CycleOutcome::Swapped);
     assert_eq!(f.home_login(), target, "{CREDITS} is live");
-    assert_eq!(approved(&c), vec![key(CREDITS, FIRST), key(FIRST, CREDITS)]);
+    assert_eq!(approved(&c), vec![key(FIRST, CREDITS), key(CREDITS, FIRST)]);
     assert!(
         swap_record(&f).rotator_plan_move,
         "the record says the rotator moved between plan logins"

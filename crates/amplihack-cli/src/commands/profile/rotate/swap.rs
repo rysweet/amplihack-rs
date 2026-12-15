@@ -291,7 +291,7 @@ pub(super) fn swap_with(
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
     // Issues #3777 and #3884: only the rotator's own move onto a plan login
     // approves Claude Code's account moves among that organization's logins.
-    let rotator = matches!(mover, Mover::Rotator { .. }) && !platform;
+    let rotator = basis.filter(|_| matches!(mover, Mover::Rotator { .. }) && !platform);
     let moved = account_moves::Move {
         from: &from,
         to,
@@ -299,9 +299,7 @@ pub(super) fn swap_with(
         incoming: incoming.account(),
         key_out: platform_out,
     };
-    let hold = basis
-        .filter(|_| rotator)
-        .and_then(|s| account_moves::hold(store, home, s, moved));
+    let hold = rotator.and_then(|s| account_moves::hold(store, home, s, moved));
     finish(rs, home, &j, &incoming, live_login_at, hold)?;
     drop_locks(store, rs, home, &mut j)?;
     rs.delete_journal()?;

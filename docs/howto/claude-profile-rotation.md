@@ -2022,6 +2022,31 @@ mentions a usage limit matches, and a future wording that uses none of these
 phrases does not. A refused screen leaves the session exactly where the exit
 `2` wake leaves it.
 
+### Account moves approved in advance
+
+The account-change menu above appears only for a move Claude Code has not
+been told to accept. amplihack tells it in advance for moves among the
+plan logins of one organization. When the rotator moves the live login
+onto a plan login, and when `amplihack profile login` signs a plan profile
+in, it adds the missing pairs to `approvedAccountMoves` in
+`~/.claude.json`, keeps one backup of that file a day and logs one line of
+counts in the rotate log. A move onto a credit or API-key login, or into
+another organization, still brings up the menu, and the hook handles it as
+described above.
+
+It is on by default. To turn it off, set the variable to `0` in the shell
+that starts the rotator and in the one where you run `profile login`, then
+restart the rotator:
+
+```sh
+export AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES=0
+amplihack profile rotate stop && amplihack profile rotate start
+```
+
+Turning it off removes no pair already written. The details, including
+where the backups go, are in
+[Account moves held for Claude Code](../reference/profile-command.md#account-moves-held-for-claude-code).
+
 ### The keys it sends
 
 For a session in a tmux pane proved to be its own terminal, and showing a
