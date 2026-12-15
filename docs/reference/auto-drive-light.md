@@ -35,6 +35,9 @@ information, never a reason to end the run.
 
 - A fault in `light-eligibility` after the pull request is known pauses the
   run on a question for the operator (exit 86) instead of failing the step.
+- Any other step that fails while the pull request is open, such as
+  `light-resolve-pr`, pauses the run the same way. See
+  [A step that fails before the goal loop ends](./await-answer.md#a-step-that-fails-before-the-goal-loop-ends).
 
 Merge authority, guidance, hand-off, the pause and merge-cleanup ends ([Await-Answer](./await-answer.md)) and the reported outcomes are the same as
 for the other drive. The build stage and hook repair still use their current

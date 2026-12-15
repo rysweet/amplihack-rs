@@ -23,6 +23,7 @@ notifier.
 - [amplihack recipe resume](#amplihack-recipe-resume)
 - [amplihack recipe close-run](#amplihack-recipe-close-run)
 - [How the drive recipes use it](#how-the-drive-recipes-use-it)
+- [A step that fails before the goal loop ends](#a-step-that-fails-before-the-goal-loop-ends)
 - [Known limits](#known-limits)
 - [Related](#related)
 
@@ -287,12 +288,37 @@ so a bare call or a test of the loop keeps its old behaviour. The
 In `auto-drive-light`, a fault in `light-eligibility` after the pull request is
 known pauses on a `question` for the operator instead of failing the step.
 
+### A step that fails before the goal loop ends
+
+The recipe runner starts no step after a failed one, so a drive recipe cannot
+route the failure of one of its own steps. `recipe run` does it instead, once
+the last attempt of a top-level drive (`auto-drive-to-merge` or
+`auto-drive-light`) has ended:
+
+- The run failed, did not pause, and the goal loop left no end of its own in
+  the run's state folder. An end of the goal loop is routed by the table
+  above.
+- The run names a pull request. `recipe run` looks, in order, at the
+  operator's `pr_url` or `pr_number`, the `pr.json` of a build in the run
+  folder (`build-goal/build.*/pr.json`), the `build_result`, `light_pr_url`
+  and `build_preflight` outputs, and the goal loop's last reading.
+- `gh pr view` does not report that pull request `MERGED` or `CLOSED`. A
+  state that cannot be read counts as open.
+
+Then the run pauses on a `question` for the operator. The question names the
+failed step, the pull request and the start of the failure. The run exits 86,
+and `run.json` records `paused`. When a step ended in exit 79 or 75, the record
+is written and the code is kept. A dry run never pauses this way.
+
+`recipe resume` starts the same run again once the operator has answered.
+Durable recovery replays the steps that completed and runs the failed step
+again. This covers, for example, `autodrive-build.yaml#step-03-resolve-pr`
+and `auto-drive-light.yaml#light-resolve-pr`.
+
 ## Known limits
 
-- A failure of an agent step after the pull request exists
-  (`autodrive-build.yaml#step-03-resolve-pr`, `auto-drive-light.yaml#light-resolve-pr`)
-  still ends the run. The recipe runner gives a recipe no step that runs after
-  a failed agent step.
+- A drive that fails before it names any pull request ends as a failure. No
+  pull request is left open by it.
 - The turn agent of a drive has no `await` action of its own. It pauses through
   `wait-owner` or an end. `pr-merge`, `check` and `answer` pauses come from a
   recipe step or a direct `recipe await` call.

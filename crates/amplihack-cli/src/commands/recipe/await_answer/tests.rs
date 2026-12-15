@@ -28,7 +28,10 @@ fn a_pause_writes_a_private_record_and_returns_86() {
     let (_tmp, run) = private_dir();
     let missing = run.join("answer.txt");
     let params = json!({"path": missing.display().to_string()}).to_string();
-    assert_eq!(pause(&args("answer", &params, &run)).unwrap(), PAUSED_EXIT);
+    assert_eq!(
+        pause(&args("answer", &params, &run)).unwrap().0,
+        PAUSED_EXIT
+    );
     let path = run.join(AWAIT_FILE);
     let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
@@ -45,14 +48,14 @@ fn an_event_that_already_happened_does_not_pause() {
     let answer = run.join("answer.txt");
     std::fs::write(&answer, "yes").unwrap();
     let params = json!({"path": answer.display().to_string()}).to_string();
-    assert_eq!(pause(&args("answer", &params, &run)).unwrap(), 0);
+    assert_eq!(pause(&args("answer", &params, &run)).unwrap().0, 0);
     assert!(!run.join(AWAIT_FILE).exists());
 }
 
 #[test]
 fn a_question_takes_its_params_from_the_flags() {
     let (_tmp, run) = private_dir();
-    assert_eq!(pause(&args("question", "{}", &run)).unwrap(), PAUSED_EXIT);
+    assert_eq!(pause(&args("question", "{}", &run)).unwrap().0, PAUSED_EXIT);
     let record = read_record(&run.join(AWAIT_FILE)).unwrap();
     assert_eq!(record.event.params["owner"], "maintainer");
     assert_eq!(record.event.params["question"], "Which way?");

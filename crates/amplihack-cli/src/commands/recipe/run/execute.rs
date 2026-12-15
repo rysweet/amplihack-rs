@@ -1568,6 +1568,25 @@ pub(super) fn execute_recipe_via_rust_fresh(
                 // data in the run result whatever the invocation.
                 if trusted::is_top_level_drive(&invocation_name) {
                     apply_autodrive_outcome(&mut run_result, &outcome);
+                    // Issue #3931: a step failed before the goal loop left an
+                    // end of its own. An open pull request is not left behind.
+                    if !dry_run
+                        && !run_result.success
+                        && !was_paused(&run_result)
+                        && outcome.get("loop_end").is_none_or(JsonValue::is_null)
+                        && pause_failed_drive(
+                            run_location.as_deref(),
+                            explicit_inputs,
+                            &run_result,
+                            working_dir,
+                            auth.state_dir(),
+                        )
+                        && !ended_terminal(&run_result)
+                    {
+                        run_result
+                            .extra
+                            .insert(PAUSED_RESULT_KEY.into(), JsonValue::Bool(true));
+                    }
                 }
                 run_result
                     .extra
@@ -1686,6 +1705,55 @@ pub(super) fn ended_terminal(result: &RecipeRunResult) -> bool {
         .step_results
         .iter()
         .any(|step| matches!(step.termination_exit_code(), Some(79 | 75)))
+}
+
+/// Pauses a failed drive whose pull request is open (issue #3931). A pause
+/// that cannot be written is reported, and the failure stands.
+fn pause_failed_drive(
+    run_dir: Option<&Path>,
+    inputs: &BTreeMap<String, String>,
+    result: &RecipeRunResult,
+    working_dir: &Path,
+    state_dir: Option<&Path>,
+) -> bool {
+    use crate::commands::recipe::await_answer::failed_drive::{FailedDrive, pause_failed_drive};
+    let Some(run_dir) = run_dir else {
+        return false;
+    };
+    let failed = result
+        .step_results
+        .iter()
+        .rev()
+        .find(|step| !step.error.is_empty());
+    let drive = FailedDrive {
+        run_dir,
+        inputs,
+        context: &result.context,
+        working_dir,
+        state_dir,
+        step: failed.map_or("", |step| step.step_id.as_str()),
+        failure: failed.map_or("the goal loop left no end", |step| step.error.as_str()),
+    };
+    match pause_failed_drive(&drive) {
+        Ok(paused) => {
+            if paused {
+                eprintln!(
+                    "INFO: the drive failed with its pull request open; the run left a pause \
+                     record, and `amplihack recipe resume` starts it again [#3931]"
+                );
+            }
+            paused
+        }
+        Err(error) => {
+            eprintln!(
+                "{}",
+                crate::run_guidance::sanitize::sanitize_line(&format!(
+                    "WARNING: the failed drive could not pause: {error:#}"
+                ))
+            );
+            false
+        }
+    }
 }
 
 /// Whether a step of the run paused it (issue #3931).

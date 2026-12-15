@@ -121,7 +121,9 @@ is given with `amplihack recipe guide`. When the pull request is merged or
 closed, the merge-cleanup stage (`amplihack recipe close-run`) removes the
 run's worktree and branch and closes its run record. With `no_merge=true` the
 run ends at the merge-ready hand-off, recorded as `handoff`, and nothing is
-removed. See [Await-Answer](./await-answer.md).
+removed. A build-stage step that fails while the pull request is open, such
+as `step-03-resolve-pr`, pauses the run the same way. See
+[Await-Answer](./await-answer.md).
 
 ## Minor review findings
 

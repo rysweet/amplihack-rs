@@ -14,6 +14,7 @@
 
 pub(crate) mod close;
 pub(crate) mod event;
+pub(crate) mod failed_drive;
 pub(crate) mod record;
 pub(crate) mod resume;
 pub(crate) mod sources;
@@ -40,8 +41,14 @@ const MAX_PARAMS_BYTES: usize = 32 * 1024;
 /// `amplihack recipe await`.
 pub fn run_await(args: AwaitArgs) -> Result<()> {
     match pause(&args) {
-        Ok(0) => Ok(()),
-        Ok(code) => Err(exit_error(code)),
+        Ok((code, line)) => {
+            println!("{line}");
+            if code == 0 {
+                Ok(())
+            } else {
+                Err(exit_error(code))
+            }
+        }
         Err(error) => {
             eprintln!("{}", sanitize_line(&format!("recipe await: {error:#}")));
             Err(exit_error(1))
@@ -115,8 +122,8 @@ fn context_of(path: Option<&Path>) -> Result<Option<Map<String, Value>>> {
     }
 }
 
-/// Checks once, then pauses. Returns the exit code.
-fn pause(args: &AwaitArgs) -> Result<i32> {
+/// Checks once, then pauses. Returns the exit code and the one line to print.
+fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     if !event::valid_kind_name(&args.kind) {
         bail!("unknown event kind {:?}", args.kind);
     }
@@ -142,8 +149,7 @@ fn pause(args: &AwaitArgs) -> Result<i32> {
         guidance_mark: &guidance_mark,
     };
     if let Outcome::Occurred(result) = check_once(&args.kind, &params, &ctx)? {
-        println!("{}", json!({"event": "occurred", "result": result}));
-        return Ok(0);
+        return Ok((0, json!({"event": "occurred", "result": result})));
     }
     // What the step did not name comes from the run folder itself: the
     // recipe and working folder from run.json, the inputs from
@@ -192,17 +198,16 @@ fn pause(args: &AwaitArgs) -> Result<i32> {
         paused_at: now_rfc3339(),
     };
     let path = record::write_record(&run_dir, &record)?;
-    println!(
-        "{}",
+    Ok((
+        PAUSED_EXIT,
         json!({
             "event": "paused",
             "kind": args.kind,
             "run_id": run_id,
             "record": path.display().to_string(),
             "exit": PAUSED_EXIT,
-        })
-    );
-    Ok(PAUSED_EXIT)
+        }),
+    ))
 }
 
 #[cfg(test)]
