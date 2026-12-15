@@ -3,7 +3,8 @@
 //! reads or chooses that login.
 //!
 //! Each test runs the real binary on the rotate `Fixture` (private HOME and
-//! profile root, asserted isolated) in the default probe mode. A loopback
+//! profile root, asserted isolated) in the default probe mode, except one
+//! (issue #3849) that runs in the `direct` mode. A loopback
 //! stand-in serves the usage, identity and token URLs and records each
 //! request: method, path, the profile whose access token was the bearer and
 //! the profile whose refresh token a token request sent. Every login holds
@@ -403,7 +404,9 @@ fn an_excluded_login_with_an_expired_token_is_not_refreshed_and_nothing_is_sent(
     let rows: serde_json::Value =
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", describe(&out)));
     let r = row(&rows, X);
-    assert_eq!(r["state"], "excluded", "{r}");
+    // Issue #3849: an expired stored sign-in is named as the sign-in, not
+    // as the exclude list.
+    assert_eq!(r["state"], "sign-in expired", "{r}");
     assert!(r["not_refreshed"].is_string(), "{r}");
     for key in ["session", "week_all", "error"] {
         assert!(r[key].is_null(), "{key}: {r}");
@@ -412,6 +415,95 @@ fn an_excluded_login_with_an_expired_token_is_not_refreshed_and_nothing_is_sent(
     assert!(s.requests().is_empty(), "{:?}", s.requests());
     assert_eq!(stamp(&f.slot(X)), before, "the login file is unchanged");
     assert_eq!(claude_starts(&f), "", "no claude started");
+}
+
+/// Issue #3849: `work` is not listed and is live, so its login is read in
+/// `~/.claude`, where amplihack never refreshes it. In the `direct` probe
+/// mode nothing falls back, so with an expired token on disk the row is
+/// named by its sign-in, keeps its `error` value, and nothing is sent.
+#[test]
+fn an_unlisted_login_with_an_expired_token_is_named_by_its_sign_in_in_direct_mode() {
+    let (f, s) = fixture(&[("work", 30, 40), (X, 96, 98), ("extra", 50, 50)]);
+    let an_hour_ago = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    sentinel_login(&f.home_login(), "work", an_hour_ago);
+    let before = stamp(&f.home_login());
+    let mut c = f.cmd(&["profile", "usage", "work", "--json"]);
+    c.env("AMPLIHACK_PROFILE_USAGE_API_BASE", &s.base)
+        .env(
+            "AMPLIHACK_PROFILE_USAGE_TOKEN_URL",
+            format!("{}/v1/oauth/token", s.base),
+        )
+        .env("AMPLIHACK_PROFILE_USAGE_PROBE", "direct");
+    let out = output_within("`amplihack profile usage work --json`", &mut c);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert!(
+        !text(&out.stdout).contains("SENTINEL"),
+        "{}",
+        describe(&out)
+    );
+    let rows: serde_json::Value =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", describe(&out)));
+    let r = row(&rows, "work");
+    assert_eq!(r["state"], "sign-in expired", "{r}");
+    assert_eq!(r["source"], "direct", "{r}");
+    assert!(r["error"].is_string(), "{r}");
+    assert!(r["session"].is_null(), "{r}");
+    assert!(s.for_profile("work").is_empty(), "{:?}", s.requests());
+    assert_eq!(
+        stamp(&f.home_login()),
+        before,
+        "the login file is unchanged"
+    );
+    assert_eq!(claude_starts(&f), "", "no claude started");
+}
+
+/// Issue #3849: an API-key profile's login file is `{}`. It has no sign-in
+/// to renew, so when listed it stays `excluded`, and nothing is sent.
+#[test]
+fn an_excluded_api_key_profile_stays_excluded_and_nothing_is_sent() {
+    let (f, s) = fixture(&[("work", 30, 40), (X, 96, 98), ("extra", 50, 50)]);
+    private_file(&f.slot(X), "{}");
+    let out = run(&f, &s, &["profile", "usage", X, "--json"]);
+    assert!(out.status.success(), "{}", describe(&out));
+    let rows: serde_json::Value =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", describe(&out)));
+    let r = row(&rows, X);
+    assert_eq!(r["state"], "excluded", "{r}");
+    assert!(r["not_refreshed"].is_null(), "{r}");
+    assert!(s.requests().is_empty(), "{:?}", s.requests());
+    assert_eq!(claude_starts(&f), "", "no claude started");
+}
+
+/// Issue #3849: in the default probe order an unlisted login whose direct
+/// read stopped on an expired token falls back to `claude`. When that
+/// fallback times out, the row keeps the state the fallback read gave: the
+/// unlisted rule applies only to a row whose source is `direct`.
+#[test]
+fn an_unlisted_expired_login_whose_fallback_times_out_keeps_the_fallback_state() {
+    let (f, s) = fixture(&[("work", 30, 40), (X, 96, 98), ("extra", 50, 50)]);
+    let an_hour_ago = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    sentinel_login(&f.home_login(), "work", an_hour_ago);
+    // The version check is answered; every read hangs past the timeout.
+    write_executable(
+        &f.tools.join("claude"),
+        "#!/bin/sh\n\
+         [ \"$1\" = --version ] && exec \"$(dirname \"$0\")/claude.real\" \"$@\"\n\
+         printf '%s %s\\n' \"${CLAUDE_CONFIG_DIR-<unset>}\" \"$*\" >> \"$RECORD_DIR/claude-starts\"\n\
+         exec sleep 30\n",
+        0o755,
+    );
+    let out = run(
+        &f,
+        &s,
+        &["profile", "usage", "work", "--json", "--timeout-secs", "1"],
+    );
+    assert!(out.status.success(), "{}", describe(&out));
+    let rows: serde_json::Value =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", describe(&out)));
+    let r = row(&rows, "work");
+    assert_eq!(r["source"], "fallback", "{r}");
+    assert_eq!(r["state"], "timeout", "{r}");
+    assert_ne!(claude_starts(&f), "", "the fallback started claude");
 }
 
 #[test]
