@@ -24,14 +24,16 @@
 //! chosen by reading, and again whenever a decision it makes again moves
 //! onto such a login. A read that says nothing, HTTP 429 included, leaves
 //! the login with no reading for the rest of the cycle (`reread: <name>
-//! failed; treated as unknown`). Issue #3778: it stays a target, as any
-//! credit login whose read failed does, and the entry call decides. So does
-//! a login that cannot be read: under the lock (`Reread::Never`), with no
-//! reader, or with nothing left of the time limit (`reread: <name> time
-//! limit reached; treated as unknown`). On a stop request no read is made
-//! and the cycle stays. Each read replaces a carried reading with one of the
-//! cycle, so the gate reads each credit login at most once. The API key is
-//! never read: its reading is the synthetic one, which is never carried.
+//! failed; treated as unknown`). So does a read answered with a stored
+//! (passive or cached) reading, which is no read made (issue #3848). Issue
+//! #3778: it stays a target, as any credit login whose read failed does,
+//! and the entry call decides. So does a login that cannot be read: under
+//! the lock (`Reread::Never`), with no reader, or with nothing left of the
+//! time limit (`reread: <name> time limit reached; treated as unknown`). On
+//! a stop request no read is made and the cycle stays. Each read replaces a
+//! carried reading with one of the cycle, so the gate reads each credit
+//! login at most once. The API key is never read: its reading is the
+//! synthetic one, which is never carried.
 //!
 //! Issue #3778: a move onto a credit login chosen by reading (an
 //! `overflow-out` move off the API key) is confirmed by the gate like any
@@ -94,7 +96,8 @@ pub(in crate::commands::profile::rotate) fn gated<'a>(
 }
 
 /// The credit login that an `overflow-in` decision in `m` moves onto on a
-/// carried reading.
+/// carried reading, or on a passive or cached one, which is treated as
+/// carried: it is read first (issue #3848).
 pub(super) fn carried(m: &Measurement) -> Option<ProfileName> {
     let Decision::Swap {
         reason: Reason::OverflowIn,
@@ -106,7 +109,7 @@ pub(super) fn carried(m: &Measurement) -> Option<ProfileName> {
     let (_, probes) = m.probed.as_ref()?;
     probes
         .iter()
-        .any(|(n, p)| n == to && p.carried)
+        .any(|(n, p)| n == to && (p.carried || p.passive))
         .then(|| to.clone())
 }
 
@@ -137,6 +140,10 @@ pub(super) fn read_into(
             if let Some(l) = label {
                 extra.labels.insert(to.clone(), l);
             }
+            // Issue #3848: a reading served from store is no read made, so
+            // it is a failed read and a move onto the login never stands on
+            // it. Tested on the reader's answer: `fresh_probe` clears the flag.
+            let p = if p.passive { Probed::failed() } else { p };
             fresh_probe(ctx, to, &probes[i].1, p, m, false, lines)
         }
         // Under the lock, or with no reader: no read is made.

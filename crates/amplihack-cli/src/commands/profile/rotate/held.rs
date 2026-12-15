@@ -54,6 +54,7 @@ pub(super) fn held_cycle(
         // The switch's record stands for the whole hold: it is what lets
         // the limit-resume hook wake sessions stopped before the switch.
         ctx.rs.save_ledger(&l)?;
+        super::prelude::shared_live::stage(ctx, l.live.as_deref(), t); // #3157
     } else {
         // Nothing was measured, so no `measured_at` (#1659), no room
         // reading (#2857), and `held` is not capacity: a hold with no
@@ -61,7 +62,7 @@ pub(super) fn held_cycle(
         // wakes no session.
         save(ctx, &mut l, CycleOutcome::Held, t, None, None, None)?;
     }
-    drop(lock);
+    super::prelude::shared_live::release(ctx, lock); // #3157: the record at once
     // Read with the lock released, then revalidate the cached file markers
     // under the lock so first discovery can alert in this held cycle.
     if super::sign_in_end::read_for_next(ctx, out, first) {

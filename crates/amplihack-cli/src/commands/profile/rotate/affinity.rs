@@ -140,12 +140,17 @@ fn restricted(
     }
     let allowed: Vec<ProfileName> = pool.into_iter().map(|i| measured[i].name.clone()).collect();
     let mut verdict = super::super::target_lifetime::decide(snap, input, &allowed);
-    // An upgrade is a preference and never makes a confirmed crossing.
+    // An upgrade is a preference and never makes a confirmed crossing. Nor
+    // does it move onto a login live in another rotator while the live
+    // login has room (issue #3157): that login is not left out, and a move
+    // the live login needs still takes it when no other has room.
+    let live_elsewhere =
+        |to: &ProfileName| measured.iter().any(|m| &m.name == to && m.live_elsewhere);
     if let Decision::Swap {
         to,
         reason: Reason::Upgrade,
     } = &verdict.decision
-        && !preference_permitted(snap.source_org(), snap.org_of(to))
+        && (!preference_permitted(snap.source_org(), snap.org_of(to)) || live_elsewhere(to))
     {
         verdict.decision = Decision::Stay;
     }

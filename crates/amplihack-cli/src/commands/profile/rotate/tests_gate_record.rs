@@ -58,6 +58,7 @@ fn settings(overflow_wait: u64, unknown_reset: bool) -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        shared_live: Default::default(),
         approve_account_moves: true,
     }
 }
@@ -391,6 +392,7 @@ fn measured(name: &str, p: &Probed) -> Measured {
         windows: p.windows.clone(),
         spend_limit: false,
         unknown: false,
+        live_elsewhere: false,
     }
 }
 

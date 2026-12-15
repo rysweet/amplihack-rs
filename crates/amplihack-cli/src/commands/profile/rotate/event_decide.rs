@@ -18,7 +18,7 @@
 
 use super::super::super::decide::Probed;
 use super::super::super::decide::target_seen::{Extra, stored_full};
-use super::super::super::fresh::read_at;
+use super::super::super::fresh::made_read;
 use super::super::super::log::wake_msg::{self, Unread};
 use super::super::super::measure::Gathered;
 use super::super::super::observe::{Measurement, Snap, decide_with};
@@ -40,6 +40,8 @@ pub(super) struct Cycle<'a> {
     pub calls: &'a Calls,
     pub at: i64,
     pub spent: BTreeMap<ProfileName, Spent>,
+    /// Issue #3157: the logins other rotators record as live.
+    pub live_elsewhere: BTreeSet<ProfileName>,
     /// Issue #3860: the candidates kept for a week above the ceiling alone.
     pub kept_above: Vec<ProfileName>,
 }
@@ -47,11 +49,6 @@ pub(super) struct Cycle<'a> {
 /// Issue #3728: what a watch cycle's walk of the candidates adds.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Walked {
-    /// The candidates the walk made a test call on, and whether it was
-    /// accepted.
-    pub tested: BTreeMap<ProfileName, bool>,
-    /// The candidates whose test call was not accepted: no target this cycle.
-    pub rejected: BTreeSet<ProfileName>,
     /// The candidates left unread with no kept reading that could stand.
     pub unread: usize,
     /// Why the walk read no further while candidates were left; `None` when
@@ -72,8 +69,10 @@ pub(super) fn on(
 ) -> Result<Measurement, ProfileError> {
     let (probe, live_label, read_probes, labels) = g;
     // Issue #3728: a candidate the walk read is not read again by the gate.
+    // Issue #3848: only a read made counts; a walk read served a stored
+    // (passive or cached) reading leaves the target to the gate's read.
     let read_now: Vec<ProfileName> = (read_probes.iter())
-        .filter(|(_, p)| walked.is_some() && read_at(p, c.at).is_some())
+        .filter(|(_, p)| walked.is_some() && made_read(p, c.at))
         .map(|(n, _)| n.clone())
         .collect();
     let of = c.own + c.to_probe.len();
@@ -114,8 +113,8 @@ pub(super) fn on(
         points.retain(|n, lg| !ctx.stored.reset_since(n, lg.at, c.at)); // Issue #3728.
     }
     extra.live_label = live_label;
-    extra.live_last_good = ctx.live_last_good(snap, &probe, c.at);
     extra.spent = c.spent.clone();
+    extra.live_elsewhere = c.live_elsewhere.clone();
     extra.kept_above = c.kept_above.clone();
     // Issue #3538: the stored readings of the plan logins whose probe failed.
     let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
@@ -132,10 +131,6 @@ pub(super) fn on(
     extra.accepted = c.calls.accepted.clone();
     extra.model_accepted = c.calls.models.clone();
     extra.confirmed.extend(read_now);
-    if let Some(w) = walked {
-        extra.tested = w.tested.clone();
-        extra.rejected.extend(w.rejected.iter().cloned());
-    }
     let mut m = decide_with(ctx, snap, probe, probes, c.at, &extra)?;
     // Written after the cycle line, before the freshness gate's lines.
     m.fresh_lines.extend(line);

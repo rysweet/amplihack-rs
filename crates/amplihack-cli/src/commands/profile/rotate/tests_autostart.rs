@@ -253,6 +253,46 @@ fn a_credit_fallback_naming_no_profile_starts_no_rotator() {
     assert!(f.rotate_err().contains("AMPLIHACK_ROTATE_CREDIT_FALLBACK"));
 }
 
+/// Issue #3157, ruling 1: a rotator autostart starts takes the shared
+/// directory from the launch's environment, as it takes its other settings,
+/// and its background `watch` gets it as the flag.
+#[test]
+fn an_autostarted_rotator_gets_the_shared_live_dir_as_a_flag() {
+    let f = fx();
+    let var = super::prelude::shared_live::VAR;
+    let (o, _) = f.run_with(Opts {
+        env: vec![(var, "/srv/shared-live")],
+        ..Opts::default()
+    });
+    assert_eq!(o, Outcome::Started(FAKE_PID));
+    let (s, _) = f.seen.lock().unwrap()[0];
+    let args = super::daemon::spawned_args(&s);
+    let flag = super::prelude::shared_live::FLAG;
+    let i = args.iter().position(|a| a == flag);
+    assert_eq!(
+        i.map(|i| args[i + 1].as_str()),
+        Some("/srv/shared-live"),
+        "{args:?}"
+    );
+}
+
+/// Issue #3157, ruling 1: a relative directory in the launch's environment
+/// starts no rotator. The launch goes on, and the error `start` gives is
+/// written to `rotate.err` only.
+#[test]
+fn a_relative_shared_live_dir_starts_no_rotator() {
+    let f = fx();
+    let var = super::prelude::shared_live::VAR;
+    let (o, err) = f.run_with(Opts {
+        env: vec![(var, "relative")],
+        ..Opts::default()
+    });
+    assert_eq!(o, Outcome::Failed);
+    assert_eq!(f.spawned(), 0);
+    assert!(f.rotate_err().contains(var), "{}", f.rotate_err());
+    assert_eq!(err, "", "nothing on the launch's stderr");
+}
+
 /// Issue #3884: the argv the stand-in spawner's rotator would run with,
 /// from an autostart whose launch environment holds `env`.
 pub(super) fn autostarted_argv(env: Vec<(&'static str, &'static str)>) -> Vec<String> {

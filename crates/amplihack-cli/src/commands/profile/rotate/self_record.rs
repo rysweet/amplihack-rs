@@ -42,6 +42,10 @@ pub struct SelfRecord {
     /// and `profile usage`. None when it has none or is older.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credit_fallback: Option<String>,
+    /// Issue #3157: the rotator's `--shared-live-dir`, for `rotate status`.
+    /// None when the setting is off or the rotator is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_live_dir: Option<String>,
 }
 
 impl SelfRecord {
@@ -53,6 +57,7 @@ impl SelfRecord {
             capabilities: vec![SWITCH_HOLD.to_string()],
             margin: Some(margin),
             credit_fallback: None,
+            shared_live_dir: None,
         }
     }
 }
@@ -66,10 +71,16 @@ pub fn write(rs: &RotateState, pid: u32, margin: u8) -> Result<(), ProfileError>
     rs.write(FILE, &bytes)
 }
 
-/// [`write`] with the rotator's `--credit-fallback`, if any (issue #3867).
+/// [`write`] with the rotator's `--credit-fallback` (issue #3867) and
+/// `--shared-live-dir` (issue #3157), if any.
 pub fn write_with(rs: &RotateState, pid: u32, s: &Settings) -> Result<(), ProfileError> {
+    let dir = s
+        .shared_live
+        .dir()
+        .map(|d| d.to_string_lossy().into_owned());
     let r = SelfRecord {
         credit_fallback: s.credit_fallback.name().map(str::to_string),
+        shared_live_dir: dir,
         ..SelfRecord::new(pid, s.margin)
     };
     let bytes = serde_json::to_vec_pretty(&r)
