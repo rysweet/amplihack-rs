@@ -31,6 +31,7 @@
 //! blocked reading the done pipe, and only that exit gives it end of file,
 //! so it panics with the log line as evidence instead of waiting forever.
 
+use super::super::super::ledger::RotateState;
 use super::super::super::lifetime::{TEST_GUARD_ENV, armed_fd, inherited_fifo};
 use std::ffi::OsStr;
 use std::fs::File;
@@ -45,6 +46,26 @@ pub(super) const STEP_FD_ENV: &str = "AMPLIHACK_TEST_ROTATOR_STEP_FD";
 
 /// Names the inherited write end of the done pipe.
 pub(super) const DONE_FD_ENV: &str = "AMPLIHACK_TEST_ROTATOR_DONE_FD";
+
+impl super::Waker {
+    /// Whether a test steps this rotator: each wait is for its step, and
+    /// each cycle waits for every read, as an `--interval` cycle reads.
+    ///
+    /// A test that named step pipes that could not be armed is blocked on
+    /// the done pipe. Running on `--interval` would never write to it, so
+    /// this logs why as a `stop:` line and sets `stop`: the rotator leaves
+    /// before its first cycle and the test reads end of file.
+    pub fn start_steps(&self, rs: &RotateState, stop: &AtomicBool) -> bool {
+        match &self.step {
+            Ok(step) => step.is_some(),
+            Err(why) => {
+                super::super::log_line(rs, &format!("stop: test step pipes not armed: {why}"));
+                stop.store(true, Ordering::SeqCst);
+                false
+            }
+        }
+    }
+}
 
 /// The two pipes of a stepped rotator.
 pub(super) struct Step {

@@ -21,6 +21,10 @@ Fixes [#3914](https://github.com/rysweet/amplihack-rs/issues/3914).
   another; this is why the merge-authority goal-loop test found no turn-001
   decision. A run stopped while it waits for the answer ends with the
   signal's status. The start-up freshness check keeps its ten-second limit.
+- The rotate test of a switch release with a free lock no longer needs the
+  switch and the release to fall in the same second. Both write the
+  `switch_reread` mark at their own second, so the test now allows that mark
+  to move forward and checks that nothing else in the ledger changes.
 
 #### Changed
 
