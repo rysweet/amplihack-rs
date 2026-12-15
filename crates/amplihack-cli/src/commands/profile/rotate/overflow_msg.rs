@@ -11,7 +11,8 @@ use crate::commands::recipe::run::limit_patterns::LimitKind;
 mod names;
 use names::unread_names;
 pub use names::{
-    PlanNames, Unmeasured, model_declined, model_way, not_measured, serve_way, stay_on_credit,
+    PlanNames, Unmeasured, model_counted, model_declined, model_way, not_measured, serve_way,
+    stay_on_credit,
 };
 
 /// After `profile switch` onto API-key profile `name` (issue #1700).

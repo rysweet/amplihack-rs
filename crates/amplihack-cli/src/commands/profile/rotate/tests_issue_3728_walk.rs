@@ -53,6 +53,9 @@ mod lifetime;
 /// Issue #3799: a per-model week on the live login and the walk.
 #[path = "tests_issue_3799_cycle.rs"]
 mod model_week;
+/// Issue #3885: a step limit record or a listed model on the live login.
+#[path = "tests_issue_3885_cycle.rs"]
+mod model_week_counted;
 /// Issue #3695: the shared exclude file in the cycle and in the walk.
 #[path = "tests_issue_3695_cycle.rs"]
 mod shared_exclude;

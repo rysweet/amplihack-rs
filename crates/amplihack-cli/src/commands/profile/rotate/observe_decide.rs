@@ -133,7 +133,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let overflow = snap.decision_overflow();
     let is_overflow = |n: &ProfileName| overflow.iter().any(|e| &e.name == n);
     let plan_live = live_name.is_some_and(|n| !is_overflow(n) && !blocked(n));
-    let (decided, due_models, removed) = week::judge(s, raw, plan_live); // Issue #3799.
+    let limits = ledger.as_ref().map(|l| &l.model_limits);
+    let j = week::judge(s, raw, plan_live, live_name, limits, t); // Issues #3799, #3885.
+    let (decided, due_models, removed) = (j.probe, j.due_models, j.removed);
     // Issue #3538: a plan candidate whose probe failed, with no active
     // block, that its newest stored reading shows full until a reset still
     // ahead counts as measured and full.
@@ -279,6 +281,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let declined = verdict.model_declined.or(removed.filter(stay)); // #3689, #3799.
     let note = note
         .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
+        .or_else(|| j.note.filter(|_| matches!(decision, Decision::Swap { .. })))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
     let decision = relief_reason(s, decision, &measured);
@@ -336,7 +339,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     (seen.passed, seen.session_line) = (verdict.passed, verdict.session_line); // #3558, #3736.
     (seen.live_spent, seen.move_due) = (verdict.live_spent, verdict.move_due);
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
-    (seen.serve_way, seen.live_judged) = (verdict.serve_way.clone(), plan_live); // #3758, #3799.
+    (seen.serve_way, seen.live_judged) = (verdict.serve_way.clone(), plan_live && j.on_aggregate);
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the

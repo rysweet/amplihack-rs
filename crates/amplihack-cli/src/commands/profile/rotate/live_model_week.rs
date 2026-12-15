@@ -10,38 +10,138 @@
 //!   ([`sideways`]). This holds without the flag, and with it for a model
 //!   it does not name.
 //!
+//! - Issue #3885: a spent week of a named model still counts on the live
+//!   plan login when a step limit record (#3706) for that model stands on
+//!   it, or when `--models` (#3818) names the model ([`counted`]). The login
+//!   is then judged on its reading as measured, and the move goes only to a
+//!   plan login with room for that model ([`sideways`]). The flag still
+//!   keeps credit logins out: the rules for credits read it as it is.
+//!
 //! A live credit login, one with a standing block and a failed reading are
 //! left as they are. No clock and no I/O.
 
 use super::super::decide::{Measured, Probed, Reading, needs_swap};
+use super::super::ledger::model_limit::{self, ModelLimits};
+use super::super::log::msg;
 use super::super::settings::Settings;
+use crate::commands::profile::name::ProfileName;
+use amplihack_utils::limit_model::LimitModel;
 
-/// The live probe `p` as the decision judges it; the models whose spent
-/// weeks alone make a swap off it due (none when its aggregate reading needs
-/// a swap too, or when its reading failed); and the label of the named spent
-/// model when judging removed the swap its reading needed, for issue #3689's
-/// note. The caller gives that note only where #3689 gives it: a credit
-/// login was there to take (`credit_available`) and the cycle stays. `plan` is a live plan login with no standing block.
-pub(super) fn judge(s: &Settings, p: Probed, plan: bool) -> (Probed, Vec<String>, Option<String>) {
+/// The decision's view of the live login, from [`judge`].
+pub(super) struct Judged {
+    /// The live probe as the decision judges it.
+    pub probe: Probed,
+    /// The models whose spent weeks alone make a swap off it due, for
+    /// [`sideways`].
+    pub due_models: Vec<String>,
+    /// The label of the named spent model when judging removed the swap its
+    /// reading needed, for issue #3689's note.
+    pub removed: Option<String>,
+    /// Whether it was judged on its session and all-models week
+    /// (`Seen::live_judged`), so the walk agrees without a copy of the rule.
+    pub on_aggregate: bool,
+    /// Issue #3885: the note for a move due because of [`counted`] models.
+    pub note: Option<String>,
+}
+
+/// The live probe `p` as the decision judges it. `plan` is a live plan
+/// login with no standing block, `live` its name and `limits` the step
+/// limit records, judged at `t`. The caller gives the `removed` note only
+/// where #3689 gives it: a credit login was there to take and the cycle
+/// stays.
+pub(super) fn judge(
+    s: &Settings,
+    p: Probed,
+    plan: bool,
+    live: Option<&ProfileName>,
+    limits: Option<&ModelLimits>,
+    t: i64,
+) -> Judged {
+    let judged = |probe, due_models, removed, on_aggregate, note| Judged {
+        probe,
+        due_models,
+        removed,
+        on_aggregate,
+        note,
+    };
     if !plan {
-        return (p, Vec::new(), None);
+        return judged(p, Vec::new(), None, true, None);
     }
     let named = s.overflow_ignores_model_week;
+    let counted = counted(s, &p, live, limits, t);
+    if p.reading != Reading::Failed && !counted.is_empty() {
+        let mut models: Vec<String> = p
+            .windows
+            .due_models(s.week_at, named)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        models.extend(counted.iter().map(|(m, _)| m.clone()));
+        let note = msg::model_counted(&counted);
+        return judged(p, models, None, false, Some(note));
+    }
     let reading = p.windows.judged_live(p.reading, s.week_at, named);
     let removed = needs_swap(s, &p.reading) && !needs_swap(s, &reading);
-    let judged = Probed { reading, ..p };
-    let model = judged.windows.ignored_model(s.week_at, named);
+    let probe = Probed { reading, ..p };
+    let model = probe.windows.ignored_model(s.week_at, named);
     let removed = model.filter(|_| removed).map(str::to_owned);
     let due = reading != Reading::Failed
         && needs_swap(s, &reading)
-        && !needs_swap(s, &judged.aggregate_reading());
-    let models = judged.windows.due_models(s.week_at, named);
+        && !needs_swap(s, &probe.aggregate_reading());
+    let models = probe.windows.due_models(s.week_at, named);
     let models = models
         .into_iter()
         .filter(|_| due)
         .map(str::to_owned)
         .collect();
-    (judged, models, removed)
+    judged(probe, models, removed, true, None)
+}
+
+/// Issue #3885: the labels of the live login's per-model weeks at or above
+/// `week_at` that `--overflow-ignores-model-week` names and that count
+/// despite it, each with whether a record made it count. A week counts when
+/// a step limit record for its model stands on the login, judged on its
+/// measured weeks, and `--models` is empty or names the model (as
+/// `ModelLimits::counted` does), or when `--models` names the model. A
+/// label no model reads as never counts. Each model is given once.
+fn counted(
+    s: &Settings,
+    p: &Probed,
+    live: Option<&ProfileName>,
+    limits: Option<&ModelLimits>,
+    t: i64,
+) -> Vec<(String, bool)> {
+    let weeks = &p.windows.week_models;
+    let stands = |m: LimitModel| {
+        let (Some(live), Some(limits)) = (live, limits) else {
+            return false;
+        };
+        let live = live.as_str();
+        let measured = model_limit::measured(limits, live, weeks);
+        let host = s.models.is_empty() || s.models.contains(m);
+        host && limits
+            .get(live, m)
+            .is_some_and(|r| r.stands(m, t, &measured))
+    };
+    let mut out: Vec<(LimitModel, String, bool)> = Vec::new();
+    for w in weeks
+        .iter()
+        .filter(|w| w.used_percentage >= f64::from(s.week_at))
+    {
+        let Some(m) = LimitModel::parse(&w.label) else {
+            continue;
+        };
+        if !s.overflow_ignores_model_week.contains(&w.label) || out.iter().any(|(o, ..)| *o == m) {
+            continue;
+        }
+        let recorded = stands(m);
+        if recorded || s.models.contains(m) {
+            out.push((m, w.label.clone(), recorded));
+        }
+    }
+    out.into_iter()
+        .map(|(_, label, recorded)| (label, recorded))
+        .collect()
 }
 
 /// Whether the target `c` is spent on a week of one of the `due` models: no
