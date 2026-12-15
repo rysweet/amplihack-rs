@@ -56,9 +56,10 @@
 //! ([`Facts::on_record`]). On a due swap it is taken on that reading. On a
 //! swap that is not due, the gate first makes one test call on it
 //! (`fresh_post_reset::with_call`), and only an accepted call lets it be
-//! taken ([`Facts::swap_due`]); a call that is not accepted, or that cannot
-//! be made, leaves it unknown, so the decision stays or moves to the next
-//! candidate, as for any target whose read failed. Once any usage read of
+//! taken ([`Facts::swap_due`]). A call that cannot be made leaves it unknown,
+//! as for any target whose read failed. A call that is not accepted leaves it
+//! unknown and counts as the gate's attempt (`fresh.rs`), so the cycle stays
+//! rather than try the next candidate unread. Once any usage read of
 //! the cycle was refused ([`Facts::refused`]), the gate reads no target
 //! again in that cycle: a target it would have read is taken on the reading
 //! it holds under the same guards and the same call

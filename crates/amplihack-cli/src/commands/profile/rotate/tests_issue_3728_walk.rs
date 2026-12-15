@@ -319,6 +319,13 @@ fn swaps() -> Vec<Reason> {
     })
 }
 
+/// The overflow tag the ledger recorded for the last cycle (`in`, `out` or
+/// `on`), `None` when it recorded none.
+fn recorded_tag(f: &Fleet) -> Option<String> {
+    let l = f.e.rs.load_ledger().unwrap().unwrap();
+    l.last_cycle.and_then(|c| c.overflow)
+}
+
 /// A watch on `f`: one context for every cycle, with the stand-in gate
 /// read and test call.
 fn watch(f: &Fleet) -> Ctx {

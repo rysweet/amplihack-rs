@@ -1547,10 +1547,16 @@ the rest of the cycle, logged as `reread: <name> failed; treated as
 unknown`. It stays a target, as any credit login whose read failed does,
 and the entry call decides (issue #3778). Once a usage read of the cycle
 has answered HTTP 429, this read is not made (issue #3734), logged as
-`reread: <name> not read after HTTP 429; treated as unknown`. While the
-live login can still run the cycle then stays, and a later cycle that can
-read the credit login makes the move. When the live login cannot still run
-(it is blocked, or its reading is exhausted), the move stands on the
+`reread: <name> not read after HTTP 429`. While the live login can still
+run the cycle then stays, and a later cycle that can read the credit login
+makes the move. The same holds, after such a 429, for a credit login the
+cycle did not read and has no kept reading of, and for one whose own read
+was the one that answered 429: it is not entered on its call while the live
+login can still run. A live credit login can still run unless it is
+blocked: a full session or week window is not a limit on it, only a
+declined call is. A live plan login can still run unless it is blocked or
+its session or all-models week is at 100%; one model's week at 100% does
+not stop it. When the live login cannot still run, the move stands on the
 credit login's kept reading, the entry call decides, and the swap line
 marks the target ` unconfirmed (not read after HTTP 429, reading <n>s
 old)`. A credit login whose kept reading is at or above `--session-at`,
@@ -1677,6 +1683,8 @@ logins it did not reach are counted only on its `wake: read` line, as
 ([#3782](https://github.com/rysweet/amplihack-rs/issues/3782)).
 Such a credit login stays a target, as a credit login whose read failed
 does, and the entry call decides before the API key is tried (issue #3778).
+When the cycle stopped after a read that answered HTTP 429 and the live
+login can still run, it is not entered: the cycle stays (issue #3734).
 The `no-capacity/unconfirmed` stay note is for a target the confirmation
 rejected, and here no target was chosen. When the cycle stopped because
 its decision was settled (a confirmed candidate, or a decision that needed
@@ -8216,8 +8224,10 @@ HTTP 429, reading <n>s old)`), or is unknown for the cycle (`reread: <name> not
 read after HTTP 429; treated as unknown`). The read of a credit login before
 an `overflow-in` move and the read of a plan login whose stored reset has
 passed are skipped the same way. After the skipped credit read the cycle
-stays while the live login can still run; when it cannot, the move onto the
-credit login stands on its kept reading and its entry call decides (see
+stays while the live login can still run, and so it does before entering
+any credit login the cycle did not read; when the live login cannot still
+run, the move onto the credit login stands on its kept reading and its
+entry call decides (see
 [Rotate wake](#rotate-wake)). The rule lasts for the cycle
 only, in memory; the next cycle reads as usual. The live login's own read is
 made first and is never decided on a last good reading. The one exception

@@ -133,9 +133,11 @@ pub(super) fn settle_timed(
     mut decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
 ) -> Result<Measurement, ProfileError> {
     m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
-    m = credit::read(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3728.
+    let live_over = credit::live_over(snap);
+    m = credit::read(ctx, m, (mode, live_over), budget, &mut spent, &mut decide)?; // #3728.
     let credit = credit::logins(snap);
     if gated(&m, &credit).is_none() {
+        credit::hold_unread(ctx, &mut m, &credit, live_over); // #3734
         return Ok(m);
     }
     // A stub that built the measurement by hand kept no probes, so there is
@@ -375,7 +377,7 @@ pub(super) fn settle_timed(
             let left = budget.saturating_sub(spent());
             let state = (&mut probes, &mut extra, &mut lines);
             let read = credit::read_into(ctx, &m, &c, state, (mode, left));
-            if !credit::goes_on(ctx, &mut m, read, &c, (&probes, &mut extra)) {
+            if !credit::goes_on(ctx, &mut m, (read, &c), (&probes, &extra), live_over) {
                 unconfirmed = m.seen.unconfirmed.clone().or(unconfirmed); // #3734
                 break;
             }
@@ -392,5 +394,6 @@ pub(super) fn settle_timed(
     m.seen.not_tried = not_tried;
     m.seen.unconfirmed = unconfirmed;
     m.fresh_lines = lines;
+    credit::hold_unread(ctx, &mut m, &credit, live_over); // #3734
     Ok(m)
 }

@@ -432,7 +432,9 @@ fn near_table() -> Vec<(&'static str, Probed)> {
 
 /// (e) The overflow-in move is chosen on a credit login's kept reading, so
 /// the cycle would read the credit login before the move. After another
-/// login's read answered HTTP 429 it does not.
+/// login's read answered HTTP 429 it does not. The live plan login `work` is
+/// at 100% of its session, so it cannot still run, and the move stands on
+/// the kept reading.
 #[test]
 fn after_a_429_the_credit_login_is_not_read_before_an_overflow_in_move() {
     let kept = Probed {
@@ -446,12 +448,13 @@ fn after_a_429_the_credit_login_is_not_read_before_an_overflow_in_move() {
         let mut table = near_table();
         table.push(("credit", kept.clone()));
         let out = cycle_named(&f, &table, label);
-        (out, reads_of("credit"), f.log())
+        (out, reads_of("credit"), f.live_is("credit"), f.log())
     };
-    let (_, control, log) = run(ProbeLabel::Transport);
+    let (_, control, _, log) = run(ProbeLabel::Transport);
     assert_eq!(control, 1, "without a 429 the credit login is read: {log}");
-    let (_, reads, log) = run(ProbeLabel::Http429);
+    let (out, reads, moved, log) = run(ProbeLabel::Http429);
     assert_eq!(reads, 0, "{log}");
+    assert_eq!((out, moved), (CycleOutcome::Swapped, true), "{log}");
 }
 
 /// (f) `p6`'s stored reading shows its session full with a reset that has
