@@ -209,9 +209,15 @@ fn spawn_via(
     // are started by absolute path.
     let empty_path = e.sandbox.root().join("empty-path");
     private_dir(&empty_path);
+    // Issue #3392: the hook hands a limit stop on the live login to
+    // `amplihack profile note-limit`. Point that lookup at a path that does
+    // not exist, so the hook never runs the workspace's own `amplihack`
+    // (the sibling of this binary in `target/`) against the sandbox.
+    let no_amplihack = e.sandbox.root().join("no-amplihack");
     cmd.env("HOME", &e.home)
         .env("PATH", &empty_path)
         .env("AMPLIHACK_CLAUDE_PROFILE_ROOT", &e.root)
+        .env("AMPLIHACK_AMPLIHACK_BINARY_PATH", &no_amplihack)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -428,8 +434,10 @@ fn a_second_run_on_the_same_event_after_a_wake_wakes_again_and_records_nothing()
     let log = resume_log(&e);
     assert_eq!(log.matches("outcome=not-resumed").count(), 2, "{log}");
     assert!(!log.contains("outcome=duplicate"), "{log}");
+    // Only the resume lines: a limit hand-off line (#3392) names the event too.
     let events: Vec<&str> = log
         .lines()
+        .filter(|l| l.contains(" outcome=not-resumed "))
         .filter_map(|l| l.split(' ').find(|w| w.starts_with("event=")))
         .collect();
     assert_eq!(events.len(), 2, "{log}");
