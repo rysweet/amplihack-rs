@@ -82,7 +82,7 @@ fn the_polling_rows_are_gone() {
 
 /// Every outcome the hook logs, for the documentation checks below. Since
 /// #3172 every call leaves a line, so the gate outcomes are here too.
-const OUTCOMES: [Outcome; 22] = [
+const OUTCOMES: [Outcome; 23] = [
     Outcome::NotResumed,
     Outcome::ResumedKeys,
     Outcome::ResumeKeysFailed,
@@ -91,6 +91,7 @@ const OUTCOMES: [Outcome; 22] = [
     Outcome::WatchLost,
     Outcome::SwapStale,
     Outcome::SwapNoRoom,
+    Outcome::KeysSent,
     Outcome::NoCapacityTimeout,
     Outcome::MovedOn,
     Outcome::Duplicate,
@@ -227,12 +228,19 @@ fn the_error_field_and_the_write_failure_marker_are_documented() {
 #[test]
 fn every_detail_the_move_path_logs_is_documented() {
     use amplihack_hooks::limit_resume::move_resume::{
-        INOTIFY_LOW, INOTIFY_UNKNOWN, MENU_ANSWERED, MOVE_DEFERRED, NOT_INTERACTIVE, SUPERSEDED,
+        CONFIRM_ANSWERED, CONFIRM_MOVED, COPY_UNLINKED, DEFERRAL_DROPPED, DRAWS_SPENT, INOTIFY_LOW,
+        INOTIFY_UNKNOWN, MENU_ANSWERED, MENU_MOVED, MOVE_DEFERRED, NOT_INTERACTIVE, SUPERSEDED,
     };
     use amplihack_hooks::limit_resume::move_screen::MOVE_REASONS;
     for word in MOVE_REASONS.iter().chain([
         &MENU_ANSWERED,
+        &MENU_MOVED,
+        &CONFIRM_ANSWERED,
+        &CONFIRM_MOVED,
         &MOVE_DEFERRED,
+        &DRAWS_SPENT,
+        &COPY_UNLINKED,
+        &DEFERRAL_DROPPED,
         &SUPERSEDED,
         &INOTIFY_LOW,
         &INOTIFY_UNKNOWN,

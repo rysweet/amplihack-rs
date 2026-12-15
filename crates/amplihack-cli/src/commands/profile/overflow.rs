@@ -37,7 +37,8 @@ pub struct OverflowEntry {
 }
 
 /// The API-key tier (issue #1700): after every `overflow=` tier (1 to 9).
-pub const PLATFORM_TIER: u8 = 10;
+/// The same constant the swap record's readers use (issue #3851).
+pub const PLATFORM_TIER: u8 = amplihack_utils::rotator_status::swap_record::API_KEY_TIER;
 
 impl OverflowEntry {
     pub fn new(name: ProfileName, tier: u8) -> Self {
