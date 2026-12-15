@@ -21,8 +21,8 @@
 #                                  driver ends with. An open-PR end becomes a
 #                                  `question` pause (86). 79 and 75 keep their
 #                                  code and leave a record. merged, closed,
-#                                  paused and a no-merge ready are left as they
-#                                  are.
+#                                  paused, a goal's own final word and a
+#                                  merge-ready hand-off are left as they are.
 #   goal_pause_wait_owner <td> <owner> <question> <target> <mark>
 #                                  (the turn's wait-owner) pauses on a
 #                                  `question` instead of a blocking wait when
@@ -100,9 +100,15 @@ goal_pause_end() {
   end="$(jq -r '.end // empty | strings' "$state/loop-end.json" 2>/dev/null)"
   # An end that already paused (a wait-owner turn, say) is not paused again.
   ! jq -e '.paused | type == "object"' "$state/loop-end.json" >/dev/null 2>&1 || { printf '%s\n' "$rc"; return 0; }
+  # Only the shared ends that leave the pull request open pause. A word of
+  # the goal's own (from its final reading) is the goal's end and stands.
+  # `ready` pauses only where the goal can merge and merging is allowed: a
+  # build goal's ready, or a no-merge ready, is the merge-ready hand-off.
   case "$end" in
-    merged|closed|paused|"") printf '%s\n' "$rc"; return 0 ;;
-    ready) [ "$merge_allowed" = true ] || { printf '%s\n' "$rc"; return 0; } ;;
+    handoff|stopped|failed|usage_limit|refused|orphaned) ;;
+    ready) [ "$merge_allowed" = true ] && case " ${ACTIONS:-} " in *" merge "*) true ;; *) false ;; esac \
+             || { printf '%s\n' "$rc"; return 0; } ;;
+    *) printf '%s\n' "$rc"; return 0 ;;
   esac
   goal_pause_run_dir >/dev/null || { printf '%s\n' "$rc"; return 0; }
   detail="$(jq -r '.detail // empty | strings' "$state/loop-end.json" 2>/dev/null)"

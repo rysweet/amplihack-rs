@@ -22,6 +22,8 @@ steps:
       set -eu
       printf '%s' "$AMPLIHACK_RUN_DIR" > "$AMPLIHACK_TRANSITION_RECORDS/run-dir"
       printf '%s' "$AMPLIHACK_BUNDLE_ROOT" > "$AMPLIHACK_TRANSITION_RECORDS/selected"
+      # A run without its saved inputs cannot pause (#3931): the turn blocks.
+      rm -f -- "$AMPLIHACK_RUN_DIR/resume-context.json"
       AMPLIHACK_BIN="$AMPLIHACK_TRANSITION_WAIT" bash "$AMPLIHACK_BUNDLE_ROOT/amplifier-bundle/tools/autodrive_goal_turn.sh" wait-owner "$AMPLIHACK_TRANSITION_TURN"
   - id: direct
     type: bash

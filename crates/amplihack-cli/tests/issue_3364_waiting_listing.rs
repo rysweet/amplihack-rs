@@ -46,8 +46,11 @@ exec "$AMP_BIN" "$@"
 "#;
 
 /// The turn tool with the turn's environment. `$1` names the instance.
+/// Without the run's saved inputs the run cannot pause (#3931), so the
+/// wait-owner turn takes the blocking owner wait these tests cover.
 const TURN: &str = r#"
 turn() {
+  rm -f -- "$AMPLIHACK_RUN_DIR/resume-context.json"
   INSTANCE="$1" AUTODRIVE_STATE_DIR="$ASTATE" AMPLIHACK_BIN="$WAIT_BIN" AMPLIHACK_RECIPE_LOG="$RUN_LOG" \
     bash "$TURN_TOOL" wait-owner "$ASTATE/turns/001" > "$RECORD_DIR/turn.out.$1" 2> "$RECORD_DIR/turn.err.$1"
   echo $? > "$RECORD_DIR/turn.rc.$1"
