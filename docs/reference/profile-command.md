@@ -14854,7 +14854,8 @@ rename, so a reader never sees a partial file.
   "live_login": "spare",
   "from_login": "work",
   "swapped_at": 1762654215,
-  "reading": { "session": 12, "week": 31, "measured_at": 1762654190 }
+  "reading": { "session": 12, "week": 31, "measured_at": 1762654190 },
+  "rotator_plan_move": true
 }
 ```
 
@@ -14880,7 +14881,8 @@ A swap onto a marked overflow profile looks like this:
   "from_login": "work",
   "swapped_at": 1762654215,
   "reading": { "session": 0, "week": 100, "measured_at": 1762654190 },
-  "overflow": { "tier": 2, "spend_block": false }
+  "overflow": { "tier": 2, "spend_block": false },
+  "rotator_credit_move": true
 }
 ```
 
@@ -15166,15 +15168,21 @@ move no longer qualifies (a hand `profile switch`, or a move onto an
 API-key login, since the deferral) it logs `not-resumed` with
 `deferral-dropped`. Either way it sends no keys. When a newer hook took
 the record first, this one ends as `moved-on` with `superseded` and the
-newer one answers the move. Before the next prompt's marker the session sits at its input prompt for
+newer one answers the move. Each time the watch starts, at the deferral
+and at the prompt, it reads the pane once, for a screen drawn before the
+watch was on. A menu whose cursor is not yet proved, most often the frame
+that brought it up caught part-drawn, does not end the watch: it reads
+on, within the same budget, for a frame with the cursor proved.
+Before the next prompt's marker the session sits at its input prompt for
 as long as the person takes, and each keystroke, resize or status-line
 redraw is a draw. A capture that positively shows that input screen
-(`at-prompt` below) is read and not counted, so a menu drawn before the
-marker is read however much was typed first. Any other capture before the
-marker counts: a turn that runs with no prompt typed, whether or not its
-working line shows `esc to interrupt` (`turn-running` or
-`screen-unknown`), and an unreadable pane. Once 32 have counted, later draws wake the hook but are not
-read until that prompt. From the prompt the watch reads at most 32 more
+(`at-prompt` below) counts against a budget of its own, 1,024 draws, set
+above any typed prompt, so a menu drawn before the marker is read however
+much was typed first. Any other capture before the marker counts against
+32: a turn that runs with no prompt typed, whether or not its working
+line shows `esc to interrupt` (`turn-running` or `screen-unknown`), and
+an unreadable pane. Once either budget is spent, later draws wake the
+hook but are not read until that prompt. From the prompt the watch reads at most 32 more
 draws, whatever they show. A turn that runs draws all the time, so when none of
 the draws after the prompt shows a move screen the watch ends
 (`moved-on`, `draws-spent`), and a second prompt also ends it
@@ -15279,10 +15287,12 @@ its exit or 7 days. A hook that defers a move waits past the next prompt
 too, until its watch ends. Each rotator swap wakes all of them to
 read the swap record, and a swap that qualifies costs each a pane check and
 one capture, then one capture for each draw its walk reads, at most 32. A
-deferred move's watch reads, before the next prompt, one capture for each
-draw that shows the idle input screen (`at-prompt`: one per keystroke
-while that prompt is typed, with no fixed number) and at most 32 other
-draws, and after the prompt at most 32 more. Before this hook, a waiting process existed only after a
+deferred move's watch reads one capture when it starts, at the deferral
+and again at the next prompt. Before the prompt it reads at most 1,024
+draws that show the idle input screen (`at-prompt`: one or two per
+keystroke while that prompt is typed, or a status line redrawn on an
+interval) and at most 32 other draws, and after the prompt at most 32
+more. Before this hook, a waiting process existed only after a
 `StopFailure` with `rate_limit`.
 
 Each waiting hook holds one inotify instance, and the kernel limits
@@ -15752,7 +15762,7 @@ after `cycle` appear only when they apply:
 | `swap_seq` | The `seq` of the swap record the decision was about. |
 | `swap_live` | That record's `live_login`. |
 | `pane` | The first 12 hex digits of the SHA-256 of the pane id, when keys were sent or tried, or a pane was proved or refused. The log does not say whether the pane came from the environment or from the lookup by terminal. |
-| `keys_sent` | How many of the four keys were sent (0–4). |
+| `keys_sent` | How many keys were sent. On the limit path, how many of its four keys (0–4). On the move path, every key the walk has sent so far, at most 10 on a full walk: the four resume keys, at most three moves and Enter on the menu, and Up and Enter on the confirmation (see [Login-move resume](#login-move-resume)). |
 | `resumes` | How many key resumes the session's record already held in the last 24 hours when the record was read, in step 5. It does not count the resume this line is about, so the first resume of a session logs `resumes=0`. A record that could not be parsed reads as `0`. Evidence for an operator; nothing branches on it. |
 | `error` | Always last, on every line. The payload's `error` value reduced to lowercase ASCII, with every character outside `a-z` and `_` written as `_`, at most 32 characters. An absent or non-string value gives `error=`. The value always matches `^[a-z_]*$`; `error_details` and message text are never read into the line. |
 | `detail` | Why there was no keys path, or why a watch or key failed: `session-gone` (the session exited, or was suspended while keys were sent), or the name of the I/O error kind, such as `NotFound` or `PermissionDenied`. For `not-resumed`, the one fixed word `no-tmux-pane` (no pane was named or found), or on the move path the words given under [Login-move resume](#login-move-resume) and the I/O error kind of a pane watch refused at a deferral. For `pane-unverified`, one of `bad-pane-id`, `no-tty-ancestor`, `walk-limit`, `unreadable-proc`, `tty-mismatch` or `not-foreground`. For `screen-unrecognised`, `screen-unreadable`, `screen-unknown`, `account-change-menu` or `turn-in-view`. The value is always one of these fixed words, never text taken from the pane, `tmux`, `/proc` or the environment. |

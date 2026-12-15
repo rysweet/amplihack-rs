@@ -97,10 +97,15 @@
 //! prompt's marker is written (an order read from the bundled script, not
 //! observed), and walks the first move screen that shows, so a menu that
 //! comes up for that prompt with no turn ending is answered (maintainer
-//! comment on #3850), and it takes the deferral. Before the prompt it
-//! reads every draw that shows the session at its input prompt without
-//! counting it, so typing cannot spend the budget, and counts any other
-//! draw, to at most [`MAX_DRAWS`]; from the prompt it reads at most
+//! comment on #3850), and it takes the deferral. Each time the watch
+//! starts it reads the pane once, for a screen drawn before the watch was
+//! on. A menu whose cursor is not yet proved does not end the watch: it
+//! reads on, within the same budget, for a frame with the cursor proved.
+//! Before the prompt it counts draws that show the session at its input
+//! prompt against their own budget of [`MAX_PROMPT_DRAWS`], so typing
+//! cannot spend the other budget, and counts any other draw, to at most
+//! [`MAX_DRAWS`]; once either is spent it reads no draw until the
+//! prompt. From the prompt it reads at most
 //! [`MAX_DRAWS`] more, and ends (`moved-on`, [`DRAWS_SPENT`]) when none after the prompt shows a
 //! move screen, as a turn that runs draws all the time; a second prompt
 //! also ends it (`moved-on`). A newer rotator move while it waits replaces
@@ -185,16 +190,22 @@ pub const MAX_STEPS: usize = 8;
 /// way); a pane whose draws go on without the expected screen, such as a
 /// turn that runs, is left after this many.
 ///
-/// Every draw counts except one kind: before the next prompt's marker, a
-/// deferred move's watch reads without counting a capture that positively
-/// shows the session idle at its input prompt
-/// ([`super::move_screen::AT_PROMPT`]). Those draws come from the person
-/// typing, so their number follows the keystrokes and has no fixed bound;
-/// any capture that is not positively that screen, a running turn among
-/// them, counts. So a walk reads at most this many captures, and a
-/// deferred watch at most twice this many plus one per draw of the idle
-/// input screen before the marker.
+/// Every draw counts here except one kind: before the next prompt's
+/// marker, a deferred move's watch counts a capture that positively shows
+/// the session idle at its input prompt ([`super::move_screen::AT_PROMPT`])
+/// against [`MAX_PROMPT_DRAWS`] instead. Any capture that is not positively
+/// that screen, a running turn among them, counts here. So a walk reads at
+/// most this many captures, and a deferred watch at most twice this many
+/// plus [`MAX_PROMPT_DRAWS`], with one more read each time its watch
+/// starts.
 pub const MAX_DRAWS: usize = 32;
+/// Most draws of the idle input screen ([`super::move_screen::AT_PROMPT`])
+/// a deferred move's watch reads before the next prompt's marker. Those
+/// draws come from the person typing, one or two per keystroke, so this is
+/// set above any typed prompt; an idle screen that redraws by itself (a
+/// status line on an interval, say) also stops being read once it is
+/// spent. After it, draws are not read until the marker.
+pub const MAX_PROMPT_DRAWS: usize = 1024;
 /// `detail` of `moved-on` for a deferred move's watch that read
 /// [`MAX_DRAWS`] draws after the session's next prompt and saw no move
 /// screen: the session went on, and its next hook takes the deferral.
@@ -410,9 +421,15 @@ fn step(screen: MoveScreen, expect: Expect) -> Step {
     }
 }
 
-/// Whether `screen` is one of the screens a move brings up.
-fn is_move_screen(screen: MoveScreen) -> bool {
-    !matches!(screen, MoveScreen::Unrecognised(_))
+/// Whether `screen` ends a deferred move's watch: one of the screens a
+/// move brings up, except a menu whose cursor is not yet proved. That is
+/// most often the draw that brought the menu up, caught part-drawn, so the
+/// watch reads on, within its budget, for a frame with the cursor proved.
+fn ends_watch(screen: MoveScreen) -> bool {
+    !matches!(
+        screen,
+        MoveScreen::Unrecognised(_) | MoveScreen::MenuSelectionUnproven
+    )
 }
 
 /// The `detail` for a walk that cannot go on, because the pane's draws
@@ -747,14 +764,14 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
         // typed, for as long as the person takes, and every keystroke is a
         // draw: a capture that positively shows that screen ([`AT_PROMPT`]:
         // the input line under its rule, with a finished reply above and no
-        // working line between) is read and not counted, so the menu is
-        // read however much was typed before it. Every other capture before
-        // the marker counts: a turn running with no prompt typed, whether
-        // or not its working line shows `esc to interrupt`
-        // ([`TURN_RUNNING`] or [`SCREEN_UNKNOWN`]), and an unreadable pane.
-        // Once
-        // [`MAX_DRAWS`] have, later draws wake the hook but are not read
-        // until the prompt. From the marker every draw counts, to at most
+        // working line between) counts against [`MAX_PROMPT_DRAWS`], set
+        // above any typed prompt, so the menu is read after a prompt of any
+        // length. Every other capture before the marker counts against
+        // [`MAX_DRAWS`]: a turn running with no prompt typed, whether or not
+        // its working line shows `esc to interrupt` ([`TURN_RUNNING`] or
+        // [`SCREEN_UNKNOWN`]), and an unreadable pane. Once either budget
+        // is spent, later draws wake the hook but are not read until the
+        // prompt. From the marker every draw counts, to at most
         // [`MAX_DRAWS`]. A second prompt ends the watch (the first was
         // taken, so no menu held the session). The deferral stays recorded
         // until a move screen shows, so the session's next hook still takes
@@ -782,7 +799,13 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
                 false
             }
         };
-        loop {
+        // A draw between the capture above and the watch is not reported,
+        // so the pane is read once more now the watch is on.
+        if watching {
+            screen = deps.move_screen(&pane);
+        }
+        let mut prompt_draws = 0usize;
+        while !ends_watch(screen) {
             match deps.wait_event(deadline) {
                 Event::Prompted => match deps.guard().prompted_at(&session) {
                     Ok(Some(t)) if t > start => match first_prompt {
@@ -828,11 +851,13 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
                     }
                 },
                 Event::Redrawn if watching && first_prompt.is_none() => {
-                    if draws >= MAX_DRAWS {
+                    if draws >= MAX_DRAWS || prompt_draws >= MAX_PROMPT_DRAWS {
                         continue;
                     }
                     screen = deps.move_screen(&pane);
-                    if screen != MoveScreen::Unrecognised(AT_PROMPT) {
+                    if screen == MoveScreen::Unrecognised(AT_PROMPT) {
+                        prompt_draws += 1;
+                    } else {
                         draws += 1;
                     }
                 }
@@ -903,9 +928,6 @@ fn decide<D: Deps + ?Sized>(input: &HookInput, deps: &mut D, failed: &LogFailed)
                     let now = deps.now();
                     return end(deps, now, outcome);
                 }
-            }
-            if is_move_screen(screen) {
-                break;
             }
         }
         let r = Some(&rec);

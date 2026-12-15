@@ -31,8 +31,8 @@ use amplihack_hooks::limit_resume::keys::{
 use amplihack_hooks::limit_resume::log::{LogEntry, LogWriteFailure};
 use amplihack_hooks::limit_resume::move_resume::{
     CONFIRM_ANSWERED, CONFIRM_MOVED, DEFERRAL_DROPPED, DRAWS_SPENT, INOTIFY_LOW, INOTIFY_RESERVE,
-    INOTIFY_UNKNOWN, MAX_DRAWS, MENU_ANSWERED, MENU_MOVED, MOVE_DEFERRED, NOT_INTERACTIVE,
-    SUPERSEDED, qualifies, run_with_io,
+    INOTIFY_UNKNOWN, MAX_DRAWS, MAX_PROMPT_DRAWS, MENU_ANSWERED, MENU_MOVED, MOVE_DEFERRED,
+    NOT_INTERACTIVE, SUPERSEDED, qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
     AT_PROMPT, CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN, TURN_RUNNING, classify,
@@ -248,6 +248,12 @@ struct Fake {
     /// When set, the next `Superseded` event comes from a copy to a new
     /// conversation id, which moves this session's waiter name to that id.
     copy_at_superseded: bool,
+    /// When set, a watched pane with no scripted event left draws again
+    /// only after keys were sent since the last wait: nothing else on
+    /// screen changes, so no draw comes by itself.
+    quiet_until_keys: bool,
+    /// Keys sent at the last `wait_event` call.
+    keys_at_last_wait: usize,
 }
 
 /// More draws than any budget of one hook reads.
@@ -295,6 +301,8 @@ impl Fake {
             guard_take_at_prompt: false,
             idle_draws: 0,
             copy_at_superseded: false,
+            quiet_until_keys: false,
+            keys_at_last_wait: 0,
         }
     }
     fn screens(mut self, s: &[&str]) -> Self {
@@ -357,9 +365,14 @@ impl Deps for Fake {
         self.now += 60;
         // A watched pane draws again after keys; once the scripted screens
         // run out it draws nothing the hook reads (an empty capture).
+        let keyed = self.keys.len() > self.keys_at_last_wait;
+        self.keys_at_last_wait = self.keys.len();
         let e = match self.events.pop_front() {
             Some(e) => e,
-            None if self.watching && self.idle_draws < IDLE_DRAWS => {
+            None if self.watching
+                && self.idle_draws < IDLE_DRAWS
+                && (keyed || !self.quiet_until_keys) =>
+            {
                 self.idle_draws += 1;
                 Event::Redrawn
             }
@@ -1501,7 +1514,9 @@ fn an_unknown_screen_in_the_walk_gets_no_keys() {
 /// same hook answers it without waiting for a turn to end.
 #[test]
 fn a_deferred_move_is_answered_when_the_menu_shows_at_the_next_turn() {
+    // The capture at the deferral, then the read as the watch starts.
     let screens = [
+        IDLE.to_string(),
         IDLE.to_string(),
         account_menu(0, true),
         account_menu(1, true),
@@ -1680,7 +1695,7 @@ fn a_cursor_where_the_hooks_keys_did_not_put_it_gets_no_enter() {
 /// left for the session's next hook.
 #[test]
 fn a_deferred_moves_watch_reads_a_bounded_number_of_draws() {
-    let mut screens = vec![IDLE.to_string()];
+    let mut screens = vec![IDLE.to_string(), IDLE.to_string()];
     screens.extend(std::iter::repeat_n(RUNNING.to_string(), 4 * MAX_DRAWS));
     let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
     let mut d = Fake::new(None)
@@ -1701,8 +1716,9 @@ fn a_deferred_moves_watch_reads_a_bounded_number_of_draws() {
             (Outcome::MovedOn, Some(DRAWS_SPENT.to_string())),
         ]
     );
-    // The idle capture, the one at the prompt, and MAX_DRAWS draws.
-    assert_eq!(d.captures as usize, 2 + MAX_DRAWS);
+    // The idle capture, the read as the watch starts, the one at the
+    // prompt, and MAX_DRAWS draws.
+    assert_eq!(d.captures as usize, 3 + MAX_DRAWS);
     assert_eq!(d.guard.deferred, Some(START + 30), "left for the next hook");
     assert_eq!(d.unwatched, 1, "the pane watch ends with the hook");
 }
@@ -1712,7 +1728,7 @@ fn a_deferred_moves_watch_reads_a_bounded_number_of_draws() {
 /// once, and the deferral is left for the session's next hook.
 #[test]
 fn a_second_prompt_ends_a_deferred_moves_watch() {
-    let screens = [IDLE, RUNNING, RUNNING];
+    let screens = [IDLE, IDLE, RUNNING, RUNNING];
     let mut d = Fake::new(None).screens(&screens).events(&[
         Event::Swap,
         Event::Prompted,
@@ -1735,7 +1751,10 @@ fn a_second_prompt_ends_a_deferred_moves_watch() {
             (Outcome::MovedOn, None),
         ]
     );
-    assert_eq!(d.captures, 3, "the idle capture, the prompt's, one draw");
+    assert_eq!(
+        d.captures, 4,
+        "the idle capture, the watch start's, the prompt's, one draw"
+    );
     assert_eq!(d.guard.deferred, Some(START + 30));
 }
 
@@ -1745,7 +1764,8 @@ fn a_second_prompt_ends_a_deferred_moves_watch() {
 /// The deferred-move scenario: the hook defers a rotator move at START+30,
 /// then the session's next prompt (START+480) brings up the account menu.
 fn deferred_to_menu(menu_screens: &[String]) -> Fake {
-    let mut screens = vec![IDLE.to_string()];
+    // The capture at the deferral, then the read as the watch starts.
+    let mut screens = vec![IDLE.to_string(), IDLE.to_string()];
     screens.extend(menu_screens.iter().cloned());
     let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
     let mut d = Fake::new(None)
@@ -2073,8 +2093,9 @@ fn spinner_frames_without_the_running_phrase_spend_the_budget() {
     });
     run(&mut d);
     assert!(d.keys.is_empty());
-    // The idle capture at the deferral, then MAX_DRAWS spinner frames.
-    assert_eq!(d.captures as usize, 1 + MAX_DRAWS);
+    // The idle capture at the deferral, the read as the watch starts, then
+    // MAX_DRAWS spinner frames.
+    assert_eq!(d.captures as usize, 2 + MAX_DRAWS);
     assert_eq!(
         d.lines.first(),
         Some(&(Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())))
@@ -2110,9 +2131,9 @@ fn draws_before_the_prompt_marker_have_their_own_budget() {
             (Outcome::MovedOn, Some(DRAWS_SPENT.to_string())),
         ]
     );
-    // The idle capture, MAX_DRAWS before the prompt, the prompt's own
-    // capture and MAX_DRAWS after it.
-    assert_eq!(d.captures as usize, 2 + 2 * MAX_DRAWS);
+    // The idle capture, the read as the watch starts, MAX_DRAWS before the
+    // prompt, the prompt's own capture and MAX_DRAWS after it.
+    assert_eq!(d.captures as usize, 3 + 2 * MAX_DRAWS);
     assert_eq!(d.guard.deferred, Some(START + 30), "left for the next hook");
 }
 
@@ -2169,4 +2190,138 @@ fn a_waiter_whose_name_was_moved_by_a_copy_ends_as_superseded() {
         d.lines,
         vec![(Outcome::MovedOn, Some(SUPERSEDED.to_string()))]
     );
+}
+
+// ── Round 2 rulings on the deferred wait ───────────────────────────────────
+
+/// Ruling 1: an idle input screen that redraws by itself (a status line on
+/// an interval) before the prompt marker. Its draws are read up to
+/// MAX_PROMPT_DRAWS, later ones are not read, and the marker reads again:
+/// the menu that shows for that prompt is answered.
+#[test]
+fn idle_screen_draws_past_their_budget_are_not_read_until_the_marker() {
+    let mut screens = vec![IDLE.to_string(); 2 + MAX_PROMPT_DRAWS];
+    screens.extend([
+        account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
+        account_menu(3, true),
+        confirmation(false, true, false),
+    ]);
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut events = vec![Event::Swap];
+    events.extend(std::iter::repeat_n(Event::Redrawn, MAX_PROMPT_DRAWS + 50));
+    events.push(Event::Prompted);
+    let mut d = Fake::new(None).screens(&screens).events(&events);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    d.next_prompt = Some(START + 90_000);
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    // The capture at the deferral, the read as the watch starts, then
+    // MAX_PROMPT_DRAWS idle draws; the 50 after them are not read. The
+    // marker's read and the walk's draws read the five move screens.
+    assert_eq!(d.captures as usize, 2 + MAX_PROMPT_DRAWS + 5);
+    assert_eq!(
+        d.keys,
+        vec![Key::Down, Key::Down, Key::Down, Key::Enter, Key::Enter]
+    );
+    assert_eq!(
+        d.lines.last(),
+        Some(&(Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string())))
+    );
+    assert_eq!(d.guard.deferred, None, "the answered deferral is taken");
+}
+
+/// Ruling 1: with no marker, an idle screen that goes on redrawing is read
+/// at most MAX_PROMPT_DRAWS times, and the deferral is left for the next
+/// hook.
+#[test]
+fn an_idle_screen_that_keeps_redrawing_stops_being_read() {
+    let screens = vec![IDLE.to_string(); 4 * MAX_PROMPT_DRAWS];
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut events = vec![Event::Swap];
+    events.extend(std::iter::repeat_n(Event::Redrawn, 3 * MAX_PROMPT_DRAWS));
+    let mut d = Fake::new(None).screens(&screens).events(&events);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    run(&mut d);
+    assert!(d.keys.is_empty());
+    assert_eq!(d.captures as usize, 2 + MAX_PROMPT_DRAWS);
+    assert_eq!(d.guard.deferred, Some(START + 30), "left for the next hook");
+}
+
+/// Ruling 3: the menu is drawn between the capture at the deferral and the
+/// start of the pane watch, and the pane draws nothing more until keys
+/// reach it. The read as the watch starts sees the menu, and the move is
+/// answered with no prompt marker and no draw after the watch began.
+#[test]
+fn a_menu_drawn_before_the_watch_starts_is_answered() {
+    let screens = [
+        IDLE.to_string(),
+        account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
+        account_menu(3, true),
+        confirmation(false, true, false),
+    ];
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut d = Fake::new(None).screens(&screens).events(&[Event::Swap]);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    d.quiet_until_keys = true;
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        d.keys,
+        vec![Key::Down, Key::Down, Key::Down, Key::Enter, Key::Enter]
+    );
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string()))
+        ]
+    );
+    assert_eq!(d.guard.deferred, None, "the answered deferral is taken");
+}
+
+/// Ruling 4: the first frame of the menu in the deferred watch is caught
+/// part-drawn, with no cursor line yet. The watch reads on, and the next
+/// frame, with the cursor proved, is walked.
+#[test]
+fn a_part_drawn_first_menu_frame_does_not_end_the_deferred_watch() {
+    let part = account_menu(usize::MAX, true);
+    assert_eq!(classify(part.as_bytes()), MoveScreen::MenuSelectionUnproven);
+    let mut d = deferred_to_menu(&[
+        part,
+        account_menu(0, true),
+        account_menu(1, true),
+        account_menu(2, true),
+        account_menu(3, true),
+        confirmation(false, true, false),
+    ]);
+    let (code, err) = run(&mut d);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(
+        d.keys,
+        vec![Key::Down, Key::Down, Key::Down, Key::Enter, Key::Enter]
+    );
+    assert_eq!(
+        d.lines,
+        vec![
+            (Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())),
+            (Outcome::ResumedKeys, Some(CONFIRM_ANSWERED.to_string()))
+        ]
+    );
+    assert_eq!(d.guard.deferred, None, "the answered deferral is taken");
 }

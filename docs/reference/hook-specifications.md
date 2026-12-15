@@ -1372,10 +1372,12 @@ session's waiter under `resume/waiting/`, and an older hook that sees its
 name replaced or gone ends as `moved-on` with `superseded`. Each rotator swap wakes every such
 process to read the swap record; a swap that qualifies also costs each one
 a pane check and one `tmux capture-pane`, then one capture for each draw
-its walk reads, at most 32. A deferred move's watch reads one capture for
-each draw of the idle input screen (`at-prompt`) before the next prompt
-(one per keystroke while that prompt is typed), at most 32 other draws
-before it, and 32 more after it, and holds the pane's one `pipe-pane` pipe
+its walk reads, at most 32. A deferred move's watch reads one capture when
+it starts, at the deferral and again at the next prompt. Before that
+prompt it reads at most 1,024 draws of the idle input screen
+(`at-prompt`: one or two per keystroke while the prompt is typed, or a
+status line redrawn on an interval) and at most 32 other draws, and after
+it 32 more. It holds the pane's one `pipe-pane` pipe
 from the deferral until the watch ends. A hook killed before it ends its
 watch leaves its `resume/pane-draws-<pid>` named pipe; the next hook to
 start removes every such pipe whose process id no longer runs. Nothing runs on a timer.
