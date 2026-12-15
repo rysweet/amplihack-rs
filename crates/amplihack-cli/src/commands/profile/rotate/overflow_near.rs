@@ -145,8 +145,10 @@ fn plan_capacity(s: &Settings, c: &Measured) -> bool {
 /// Issue #3689: the decision for a live plan login whose every per-model
 /// week at or above `--week-at` is a named model, while its session and
 /// all-models week need no swap (`needs_swap` on its aggregate reading,
-/// the test `live_model_week::judge` uses, issue #3885); `None` for any
-/// other live login (always when no model is named). Such a login never enters
+/// the test `live_model_week::judge` uses, issue #3885) or its [`aggregate`]
+/// reading is eligible and below `--session-at` (`room_below_at`); `None`
+/// for any other live login (always when no model is named), so only a
+/// reading that fails both tests may enter overflow. Such a login never enters
 /// overflow. `d` stands when it is a stay, or a swap to a plan login
 /// that passes [`plan_capacity`] and has no model week at or above
 /// `--week-at`; otherwise the login stays. The label is the spent model's
@@ -162,7 +164,9 @@ pub(super) fn model_only(
     let model = live
         .windows
         .ignored_model(s.week_at, s.overflow_ignores_model_week)?;
-    if live.reading == Reading::Failed || needs_swap(s, &live.aggregate_reading()) {
+    let name = ProfileName::parse("live").expect("a fixed valid profile name");
+    let room = target::room_below_at(&aggregate(&Measured::new(name, live)), s);
+    if live.reading == Reading::Failed || (needs_swap(s, &live.aggregate_reading()) && !room) {
         return None;
     }
     let kept = match d {

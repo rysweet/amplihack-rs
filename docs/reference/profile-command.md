@@ -9844,7 +9844,11 @@ model weeks at or above `--week-at` is a named model; it is then judged on its
 session and all-models week alone:
 
 - A live plan login whose session and all-models week leave it room stays on
-  its plan login. It may move to a plan login whose session and all-models
+  its plan login. They leave it room when they need no swap by `--session-at`
+  and `--week-at`, or when the session is below `--session-at` and the
+  all-models week is at or below `--target-week-max` (issue #3885). Only a
+  reading that fails both may enter overflow, and then it is the session or
+  all-models week that enters it, not the named model's week. It may move to a plan login whose session and all-models
   week are below `--session-at` and `--week-at` and which has no per-model
   week at or above `--week-at`. When the model week alone would have moved it
   onto overflow, the rotate log has one line, `overflow: not entered for
@@ -9872,16 +9876,27 @@ judged as follows:
   move goes only to a plan login whose session and all-models week have room
   and whose per-model weeks are all below `--week-at`. With none, the watch
   stays. No credit login, pay-per-token login or `--credit-fallback` profile
-  is taken for it, whatever `--target-week-max` is. A record that does not
+  is taken for it. A record that does not
   stand, and a named week with neither case, make no move due on their own.
 - When the session or all-models week needs a swap on its own, the counted
   week does not narrow the targets. The live login cannot serve that model,
   so it is read as having no room, as on a host without the flag: the move
-  needs no margin and may cross organisations.
+  needs no margin and may cross organisations. While the session is below
+  `--session-at` and the all-models week is at or below `--target-week-max`,
+  the rule above still keeps the host off credit logins, pay-per-token logins
+  and the `--credit-fallback` profile. Above both, the aggregate reading
+  itself may enter overflow, as it would with no model week spent.
 - When a week of a model the flag does not name makes the move due on its
   own, the counted model ranks plan logins with room for it first. It
   removes no login from the pool: a plan login with room only for the
-  unnamed model is still taken where it would be without the record.
+  unnamed model is still taken where it would be without the record. Room
+  for the counted model ranks ahead of the `--session-at` line and of more
+  room: a login with room for it is taken before one with more room or a
+  lower session whose week for it is spent, since a move onto a login that
+  cannot run that model's work does not serve the host. The first pick is
+  made by the rotator's own target rules for the move being made, the
+  [session room](#session-room) and margin rules of issue #1906 included, so
+  it never takes a login those rules would not take.
 
 The move's `swap` line is followed by a line naming the counted model; see
 [Rotate log](#rotate-log).

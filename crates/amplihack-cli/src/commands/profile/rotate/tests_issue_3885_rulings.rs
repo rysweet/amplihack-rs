@@ -14,17 +14,22 @@ use crate::commands::profile::rotate::settings::{CreditFallback, HostModels, Mod
 use crate::commands::profile::usage_parse::UsageWindow;
 use amplihack_utils::limit_model::LimitModel;
 
-/// [`fable`] with an Opus week at `opus` percent as well.
-fn with_opus(mut p: Probed, t: i64, opus: f64) -> Probed {
+/// `p` with a week of `label` at `used` percent as well.
+fn with_week(mut p: Probed, t: i64, label: &str, used: f64) -> Probed {
     p.windows.week_models.push(UsageWindow {
-        label: "Opus".into(),
-        used_percentage: opus,
+        label: label.into(),
+        used_percentage: used,
         resets_at: Some(t + 2 * DAY),
         resets_text: None,
         observed_at: None,
     });
     p.reading = p.with_model_weeks(p.aggregate_reading());
     p
+}
+
+/// [`fable`] with an Opus week at `opus` percent as well.
+fn with_opus(p: Probed, t: i64, opus: f64) -> Probed {
+    with_week(p, t, "Opus", opus)
 }
 
 /// T3 at `--week-at 98 --target-week-max 95`, with the live all-models week
@@ -118,30 +123,74 @@ fn a_counted_model_ranks_targets_and_removes_none_beside_an_unnamed_week() {
     });
 }
 
-/// Beside the same Opus week, `birch` has room for Opus and Fable and
-/// `aspen` for Opus only, at a lower all-models week. The counted Fable
-/// week ranks `birch` first.
+/// Beside the same Opus week, at `--week-at 90 --margin 3`, both plan
+/// targets have room for Opus and one other model week spent. `aspen` has
+/// its Fable week at `--week-at` and more room by the ranking. `birch` has
+/// room for Fable, its Sonnet week at 92% and a session of `birch_session`.
+/// A credit login is marked. Room for the counted Fable week ranks first:
+/// with `birch` at 92%, which the session rules of #1906 take, `birch` is
+/// taken, though the ranking alone takes `aspen`. At 93%, which those rules
+/// do not take, `aspen` is taken. The credit login is never taken and no
+/// test call is made.
 #[test]
 fn a_counted_model_ranks_a_target_with_room_for_it_first() {
-    let f = fleet(&["aspen", "birch"], &[]);
-    private_run(&f, |t| {
-        fable_record(&f, "work", t);
-        let mut c = watch_3885(&f, false);
-        set("work", with_opus(fable(t, 8.0, 23.0, None), t, 100.0));
-        set(
-            "aspen",
-            with_opus(fable(t, 0.0, 10.0, Some(100.0)), t, 20.0),
-        );
-        set("birch", with_opus(fable(t, 0.0, 30.0, Some(40.0)), t, 20.0));
-        set(
-            "spare",
-            with_opus(fable(t, 0.0, 20.0, Some(100.0)), t, 100.0),
-        );
-        let outcome = cycle(&mut c, t, Mode::Watch);
-        let log = f.log();
-        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
-        assert!(f.live_is("birch"), "{log}");
-    });
+    for (birch_session, want) in [(92.0, "birch"), (93.0, "aspen")] {
+        let f = fleet(&["aspen", "birch", "damson"], &[]);
+        private_run(&f, |t| {
+            f.mark_overflow("damson");
+            fable_record(&f, "work", t);
+            let mut c = watch_3885(&f, false);
+            (c.settings.week_at, c.settings.margin) = (90, 3);
+            set("work", with_opus(fable(t, 8.0, 23.0, None), t, 100.0));
+            set("aspen", with_opus(fable(t, 0.0, 10.0, Some(90.0)), t, 20.0));
+            let birch = with_opus(fable(t, birch_session, 30.0, Some(40.0)), t, 20.0);
+            set("birch", with_week(birch, t, "Sonnet", 92.0));
+            set(
+                "spare",
+                with_opus(fable(t, 0.0, 20.0, Some(100.0)), t, 100.0),
+            );
+            set("damson", fable(t, 0.0, 10.0, Some(40.0)));
+            let outcome = cycle(&mut c, t, Mode::Watch);
+            let log = f.log();
+            assert_eq!(outcome, CycleOutcome::Swapped, "{birch_session}: {log}");
+            assert!(f.live_is(want), "{birch_session}: {log}");
+            assert_eq!(swaps_to("damson"), 0, "{birch_session}: {log}");
+            assert!(calls().is_empty(), "{birch_session}: {log}");
+        });
+    }
+}
+
+/// Review round 2, major 1: at `--week-at 90 --target-week-max 95`, the
+/// live all-models week at 93% and its Fable week spent, with a credit
+/// login marked that has room. The all-models week needs a swap by
+/// `--week-at` but has room by `--target-week-max`, so the named week may
+/// not tip the host onto credits: with no record and with a standing Fable
+/// record, each once with a plan login the #3689 way would take and once
+/// with none. No move onto the credit login and no test call.
+#[test]
+fn a_named_week_takes_no_credit_login_between_the_week_thresholds() {
+    for (recorded, with_way) in [(false, true), (false, false), (true, true), (true, false)] {
+        let f = fleet(&["aspen", "damson"], &[]);
+        private_run(&f, |t| {
+            f.mark_overflow("damson");
+            if recorded {
+                fable_record(&f, "work", t);
+            }
+            let mut c = watch_3885(&f, false);
+            (c.settings.week_at, c.settings.target_week_max) = (90, 95);
+            let week = if with_way { 20.0 } else { 97.0 };
+            set("work", fable(t, 18.0, 93.0, Some(100.0)));
+            set("aspen", fable(t, 0.0, week, Some(100.0)));
+            set("spare", fable(t, 0.0, week, Some(100.0)));
+            set("damson", fable(t, 0.0, 10.0, None));
+            cycle(&mut c, t, Mode::Watch);
+            let log = f.log();
+            let case = format!("{recorded} {with_way}");
+            assert!(!f.live_is("damson"), "{case}: {log}");
+            assert_eq!(swaps_to("damson"), 0, "{case}: {log}");
+            assert!(calls().is_empty(), "{case}: {log}");
+        });
+    }
 }
 
 /// A standing Fable record, with `--models opus`, which does not name

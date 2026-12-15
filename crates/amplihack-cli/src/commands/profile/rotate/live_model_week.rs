@@ -17,14 +17,17 @@
 //!   plan login with room for that model ([`sideways`]). The flag still
 //!   keeps credit logins out: `overflow_near::model_only` applies whenever
 //!   the session and all-models week need no swap, by the same test as
-//!   here, whatever `--target-week-max` is.
+//!   here, or have room by `--target-week-max`. Only an aggregate reading
+//!   that fails both may enter overflow.
 //! - When the session or all-models week needs a swap on its own, the
 //!   targets are not narrowed by any model week. The live login is judged
 //!   on its reading as measured, so it has no room, as on a host without
 //!   the flag: the move needs no margin and may cross organisations.
 //! - When a week of a model the flag does not name makes the move due on
 //!   its own, a counted model ranks plan logins with room for it first
-//!   (`Judged::prefer`) and removes none from the pool.
+//!   (`Judged::prefer`) and removes none from the pool. The first pick is
+//!   the decision's own, so it takes only a target the target rules take
+//!   for that move, the session room rules of #1906 included.
 //!
 //! A live credit login, one with a standing block and a failed reading are
 //! left as they are. No clock and no I/O.

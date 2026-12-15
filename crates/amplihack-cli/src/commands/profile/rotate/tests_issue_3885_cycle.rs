@@ -72,12 +72,11 @@ pub(super) fn fable_record(f: &Fleet, who: &str, t: i64) {
     f.e.rs.save_ledger(&l).unwrap();
 }
 
-/// Whether a line of `log` names `model` and no login of `logins`: the
-/// line saying why the move was due, apart from the swap and cycle lines,
-/// which name logins.
-pub(super) fn names_model_apart(log: &str, model: &str, logins: &[&str]) -> bool {
-    log.lines()
-        .any(|l| l.contains(model) && !logins.iter().any(|who| l.contains(who)))
+/// The line written right after the `swap` line of `log`, if any.
+pub(super) fn after_swap(log: &str) -> Option<&str> {
+    let mut lines = log.lines();
+    lines.find(|l| l.contains(" swap "))?;
+    lines.next()
 }
 
 /// The swap decisions the cycles made onto `who`.
@@ -114,11 +113,9 @@ fn a_standing_record_for_a_named_model_makes_a_move_due() {
             // The decision did not judge the live login on its aggregate
             // alone, and the walk agrees that the move is due.
             assert_eq!(judged(), vec![(false, true)], "{log}");
-            // A line names the counted model as why the move was due.
-            assert!(
-                names_model_apart(&log, "Fable", &["work", "aspen", "spare"]),
-                "{log}"
-            );
+            // The line right after the swap line names the counted model.
+            let next = after_swap(&log).unwrap_or_default();
+            assert!(next.contains("Fable"), "{measured:?}: {log}");
         });
     }
 }
@@ -162,8 +159,10 @@ fn a_spent_week_of_a_listed_model_makes_a_move_due_despite_the_flag() {
         assert_eq!((swaps_to("birch"), swaps_to("spare")), (0, 0), "{log}");
         assert!(calls().is_empty(), "{log}");
         assert_eq!(judged(), vec![(false, true)], "{log}");
-        let logins = ["work", "aspen", "birch", "spare"];
-        assert!(names_model_apart(&log, "Fable", &logins), "{log}");
+        assert!(
+            after_swap(&log).unwrap_or_default().contains("Fable"),
+            "{log}"
+        );
     });
 }
 
@@ -214,5 +213,10 @@ fn a_session_move_is_not_narrowed_by_a_counted_model_week() {
         assert!(f.live_is("aspen") || f.live_is("spare"), "{log}");
         assert_eq!(swaps_to("damson"), 0, "{log}");
         assert!(calls().is_empty(), "{log}");
+        // No model counted for this move, so no line naming one follows it.
+        assert!(
+            !after_swap(&log).unwrap_or_default().contains("Fable"),
+            "{log}"
+        );
     });
 }
