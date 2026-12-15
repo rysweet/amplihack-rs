@@ -35,8 +35,8 @@ use amplihack_utils::limit_model::LimitModel;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The most records a ledger holds, across every login. With the 256 blocks
-/// beside them the ledger stays within its 64 KiB.
+/// The most records a ledger holds, across every login. They are counted
+/// in the ledger's size limit, `MAX_STATE` in `ledger_bound.rs` (#3887).
 pub const MAX_MODEL_LIMITS: usize = 64;
 /// The longest a record lasts: per-model limits are weekly windows, and a
 /// forged message must not hold a login without room for longer.

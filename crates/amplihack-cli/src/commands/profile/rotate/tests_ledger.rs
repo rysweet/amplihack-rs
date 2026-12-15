@@ -24,6 +24,7 @@ use super::ledger::{
     active_blocks, for_older_readers, prune_blocks, spend_reset,
 };
 use super::overflow_record::block_spend_limited;
+use super::plan_room::no_room::MAX_PROFILES;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use std::fs;
@@ -207,9 +208,9 @@ fn an_over_long_or_controlled_account_is_refused() {
 }
 
 #[test]
-fn files_over_64_kib_are_refused() {
+fn files_over_the_state_limit_are_refused() {
     let r = root();
-    let pad = " ".repeat(64 * 1024);
+    let pad = " ".repeat(super::ledger::bound::MAX_STATE as usize);
     fs::write(&r.rs.ledger, format!(r#"{{"version":1{pad}}}"#)).unwrap();
     inconsistent(r.rs.load_ledger());
 }
@@ -823,8 +824,8 @@ fn the_overflow_field_follows_outcome_in_the_ledger_bytes() {
 //
 // Contract: `RotateLedger.guidance: Option<Vec<String>>` (at most 16 lines,
 // each at most 1024 bytes, no control or bidirectional-override
-// characters) and `RotateLedger.lost_login: Vec<String>` (at most 64
-// distinct valid profile names). Both are omitted when empty, checked on
+// characters) and `RotateLedger.lost_login: Vec<String>` (at most
+// `MAX_PROFILES` distinct valid profile names since #3887). Both are omitted when empty, checked on
 // load (a failure is `RotateInconsistent`) and left out for older readers.
 
 fn with_handfix() -> RotateLedger {
@@ -894,11 +895,12 @@ fn guidance_at_the_limits_loads() {
     let r = root();
     let mut v = serde_json::to_value(ledger()).unwrap();
     v["guidance"] = serde_json::json!(vec!["x".repeat(1024); 16]);
-    v["lost_login"] = serde_json::json!((0..64).map(|i| format!("p{i}")).collect::<Vec<_>>());
+    let names: Vec<String> = (0..MAX_PROFILES).map(|i| format!("p{i}")).collect();
+    v["lost_login"] = serde_json::json!(names);
     write_json(&r, &v);
     let l = r.rs.load_ledger().unwrap().unwrap();
     assert_eq!(l.guidance.unwrap().len(), 16);
-    assert_eq!(l.lost_login.len(), 64);
+    assert_eq!(l.lost_login.len(), MAX_PROFILES);
 }
 
 #[test]
@@ -918,7 +920,11 @@ fn guidance_or_lost_login_outside_the_limits_fails_closed() {
         ("lost_login", serde_json::json!([""])),
         (
             "lost_login",
-            serde_json::json!((0..65).map(|i| format!("p{i}")).collect::<Vec<_>>()),
+            serde_json::json!(
+                (0..=MAX_PROFILES)
+                    .map(|i| format!("p{i}"))
+                    .collect::<Vec<_>>()
+            ),
         ),
     ];
     for (key, value) in cases {

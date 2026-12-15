@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 /// Limits on the hand-change fields (issue #1693).
 pub const MAX_GUIDANCE_LINES: usize = 16;
 pub const MAX_GUIDANCE_LINE: usize = 1024;
-pub const MAX_LOST_LOGIN: usize = 64;
+/// Issue #3887: one entry for every stored profile, up to the rotator's limit.
+pub const MAX_LOST_LOGIN: usize = super::plan_room::no_room::MAX_PROFILES;
 /// How long, in seconds, `~/.claude.json` may have no readable account before
 /// the `home-unreadable` ALERT stops saying "the next cycle reads it again"
 /// and names a fix. Claude rewrites the file often, so one failed read is

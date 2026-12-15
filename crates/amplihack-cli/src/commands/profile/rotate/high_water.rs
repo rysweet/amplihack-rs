@@ -18,7 +18,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 /// The most logins the map keeps; those whose windows reset last go first.
-const MAX_ENTRIES: usize = 16;
+pub(crate) const MAX_ENTRIES: usize = 16;
 /// The furthest ahead a kept reset may be: the weekly window and a day.
 const MAX_AHEAD_SECS: i64 = 8 * 86_400;
 
