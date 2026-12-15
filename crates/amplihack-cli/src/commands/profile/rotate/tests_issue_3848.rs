@@ -524,6 +524,9 @@ fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it
                 );
                 let why = Unconfirmed::Unknown { label, age: 0 };
                 assert_eq!(m.seen.unconfirmed, Some((name("rr"), why)), "{case}");
+                // Issue #3734: the restored move keeps the 429 as a refusal.
+                let refused = bad == Answer::Http429;
+                assert_eq!(m.seen.extra.refused(), refused, "{case}");
                 // The confirming read's rejection of `rr` is dropped (minor 5).
                 let rejected = reject(&name("rr"), &Why::Unknown(label), 95);
                 assert!(
@@ -537,6 +540,46 @@ fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it
             }
         }
     }
+}
+
+/// Round 6, finding 26: a confirming read of `rr` that answers 429, with
+/// the live login unable to run, restores the move onto `rr`. An entry call
+/// on `rr` that answers with a limit then decides again without `rr`
+/// (`model_entry::refuse`). That pass makes no read: `bb` is not read.
+#[test]
+fn a_restored_move_refused_by_its_entry_call_makes_no_read_after_the_429() {
+    use crate::commands::profile::rotate::log::Sink;
+    use crate::commands::profile::rotate::spend_blocks::model_entry;
+    use crate::commands::profile::usage_cmd::CallReply;
+    use amplihack_utils::limit_model::LimitModel;
+    reset_reader();
+    let f = fleet(&["rr", "bb"], &[]);
+    answer("rr", Answer::Http429);
+    answer("bb", Answer::Read(rd(30.0, 30.0, None)));
+    let probes = vec![
+        (name("rr"), rd(10.0, 10.0, None)),
+        (name("bb"), rd(30.0, 30.0, None)),
+    ];
+    let m = gate_on(&f, cannot_run(), false, (probes, Vec::new()), "rr", |_| {});
+    assert_eq!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
+    assert!(
+        m.seen.extra.refused(),
+        "the restored move keeps the refusal"
+    );
+    let mut ctx = ctx_with(&f.e, stub);
+    ctx.now = clock;
+    ctx.reread = Some(stand_in);
+    let snap = snapshot(&ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
+    let limit = CallReply::Limit {
+        spend: true,
+        reset: Some(clock() + 3600),
+    };
+    let mut out = Sink::new(None, false, false);
+    let to = (name("rr"), LimitModel::Fable);
+    let m = model_entry::answer(&ctx, &snap, m, to, limit, &mut out).unwrap();
+    assert_eq!(calls("rr"), 1, "rr is read once, for the swap");
+    assert_eq!(calls("bb"), 0, "no read after the 429: {:?}", m.decision);
+    assert!(m.seen.extra.refused());
 }
 
 /// The 14 December case, with the live login of rotator A unable to run:

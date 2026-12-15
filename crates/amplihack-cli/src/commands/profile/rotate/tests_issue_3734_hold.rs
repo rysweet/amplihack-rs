@@ -192,3 +192,33 @@ fn an_excluded_live_plan_login_cannot_run_so_the_unread_credit_login_is_entered_
         moves(kept, out);
     }
 }
+
+/// Round 6, finding 29: the live login `work` is a credit login with a
+/// standing block, so it cannot run. The plan login `alder` answers HTTP 429
+/// and has a reading kept from four minutes before with room; `birch` would
+/// answer with room. The cycle moves onto `alder` on its kept reading, as
+/// it would for a live plan login that cannot run, and makes no read after
+/// the 429: `birch` is not read.
+#[test]
+fn a_blocked_live_credit_login_takes_the_unconfirmed_move_after_a_429() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.call_check = Some(super::end::call_blocked_live);
+        f.mark_overflow("work");
+        f.block("work", SPEND_LIMIT, t + 3600);
+        set("work", rd(t, 40.0, 20.0));
+        refuse("alder");
+        refuse("spare");
+        set("birch", rd(t, 10.0, 20.0));
+        f.history("alder", 240, 0, 13);
+        keep(&mut c, "alder", rd(t - 240, 0.0, 13.0), t - 240);
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("alder"), "{log}");
+        assert_eq!((reads("work"), reads("alder")), (1, 1), "{log}");
+        assert_eq!((reads("birch"), reads("spare")), (0, 0), "{log}");
+        assert!(calls().is_empty(), "no call on a plan login: {log}");
+    });
+}

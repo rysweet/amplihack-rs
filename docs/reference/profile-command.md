@@ -8346,8 +8346,8 @@ is not woken onto it until a cycle reads it with room. A read the gate made
 of another candidate after it kept the move stays as read, and no `reject:`
 line is written for the login moved onto. Revalidation under the lock takes
 the same move again without a read. A
-live credit login is not covered: a move off it keeps the rules of issue
-#3728.
+live credit login keeps the rules of issue #3728 for a move off it, except
+in a cycle whose reads a 429 ended (below).
 
 This move comes before the [credit fallback](#rotate-credit-fallback) (#3873).
 The credit fallback applies only when there is no candidate at all: when
@@ -8364,8 +8364,11 @@ ends the cycle's reads, the gate's confirming read included. The gate
 reads no target again: a target it would have read is unknown for the cycle
 (`reread: <name> not read after HTTP 429; treated as unknown`). While the
 live login can still run, that is a stay unless another candidate is
-already confirmed by a read in the cycle; when it cannot run, the move
-above is made on the reading the decision used (`unconfirmed (not read
+already confirmed by a read in the cycle. Whenever the live login cannot
+run, a credit login included, the move above is made on the reading the
+decision used. A live credit login cannot run when it has a standing
+block, and it then takes the move as a live plan login that cannot
+run does, with no read after the 429 (`unconfirmed (not read
 after HTTP 429, reading <n>s old)`). The read of a credit login before an
 `overflow-in` move and the read of a plan login whose stored reset has
 passed are skipped the same way. After the skipped credit read the cycle

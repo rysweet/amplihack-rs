@@ -184,8 +184,7 @@ pub(super) fn settle_timed(
         }
         // An earlier gate of this cycle took `to` unconfirmed (#2820).
         if let Some(why) = extra.unconfirmed.get(&to).copied()
-            && !live_credit
-            && reread::cannot_run(&m)
+            && unconfirmed::stuck(&m, live_credit, extra.refused())
         {
             m.seen.unconfirmed = Some((to, why));
             break;

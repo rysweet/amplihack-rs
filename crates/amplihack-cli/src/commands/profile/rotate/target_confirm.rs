@@ -63,6 +63,7 @@
 
 use super::super::measure::ProbeLabel;
 use super::target::Unfit;
+use crate::commands::profile::name::ProfileName;
 
 /// What the gate knows about the chosen target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +195,22 @@ impl super::target_seen::Extra {
     /// Issue #3734: a usage read of the cycle was refused ([`refused_read`]);
     /// none follows but the live step's stale re-read (`live_fresh`). In memory only.
     pub fn refused(&self) -> bool {
-        self.live_label.is_some_and(refused_read) || self.labels.values().any(|l| refused_read(*l))
+        self.live_label.is_some_and(refused_read) || self.refusals().next().is_some()
+    }
+
+    /// The logins whose read in the cycle was refused, with the label. A
+    /// move restored on a refused read (`unconfirmed`) counts, so neither a
+    /// restore nor a discarded pass loses the refusal (round 6, 26 and 27).
+    pub fn refusals(&self) -> impl Iterator<Item = (&ProfileName, ProbeLabel)> {
+        let labels = self.labels.iter().map(|(n, l)| (n, *l));
+        let kept = self.unconfirmed.iter().filter_map(|(n, u)| match *u {
+            Unconfirmed::Unknown { label, .. } => Some((n, label)),
+            Unconfirmed::NotTried {
+                limit: Limit::Refused,
+                ..
+            } => Some((n, ProbeLabel::NotReadRefused)),
+            Unconfirmed::NotTried { .. } => None,
+        });
+        labels.chain(kept).filter(|(_, l)| refused_read(*l))
     }
 }

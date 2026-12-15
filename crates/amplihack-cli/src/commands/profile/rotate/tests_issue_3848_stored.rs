@@ -183,6 +183,30 @@ fn a_stored_walk_reading_of_a_credit_login_does_not_end_the_walk() {
     });
 }
 
+/// Finding 4, on a cycle with no 429: the walk's read of the credit login
+/// `damson` is served a stored reading, and the gate's read of it before
+/// the move is answered with a stored reading too. That is no read made,
+/// so it is a failed read, and `damson` keeps no reading for the rest of the
+/// cycle. It stays a target and its accepted entry call decides (#3778), so
+/// the move is made, but not on the stored figures: the swap record shows
+/// both figures unknown (100), not the stored reading's room.
+#[test]
+fn a_stored_answer_to_the_read_before_a_credit_move_is_a_failed_read() {
+    let f = fleet(&["damson"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        credit_move(&f, &mut c, t, stored_reread);
+        credit_tiers(&f, &[("damson", 2)]);
+        set("damson", stored(rd(t - 30, 20.0, 30.0), t - 30));
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("damson"), "{}", f.log());
+        assert_eq!(gate_reads(), ["damson"], "one read before the move");
+        assert_eq!(calls(), ["damson"], "the entry call decides");
+        assert_eq!(recorded(&f), (100, 100), "no figure from the stored answer");
+    });
+}
+
 /// Finding 4, with a 429 earlier in the cycle: `spare`'s read answers 429,
 /// which ends the walk before the credit login `damson`. After that 429 the
 /// cycle makes no further usage read (#3734), so the gate does not read
