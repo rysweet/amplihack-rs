@@ -106,3 +106,35 @@ fn a_watch_walk_not_due_reads_a_login_live_elsewhere_after_one_with_less_room() 
     );
     assert!(a.live_is("bb"), "{}", log_of(&a.e));
 }
+
+/// Issue #3860 with ruling 12. The live login is spent, `spare` too, and
+/// `aa` and `bb` are above `--target-week-max` (95) with session room, so
+/// the move is onto weekly room above the ceiling. `aa` has more room, but
+/// the first rotator records it as live, so the second takes `bb`. Without
+/// the record it takes `aa`. With `aa` under the ceiling and live in the
+/// first rotator, the second still takes `aa` before `bb` above it: the
+/// record applies within each kind of #3860's order and does not reorder
+/// the kinds.
+#[test]
+fn above_the_ceiling_a_login_live_elsewhere_ranks_after_one_with_less_room() {
+    let second = |record: bool, aa: Probed| {
+        let (a, b) = pair();
+        let dir = shared();
+        if record {
+            b_goes_live_on_aa(&b, dir.path());
+        }
+        table(rd(100.0, 50.0, None));
+        set("aa", aa);
+        set("bb", rd(40.0, 97.0, None));
+        set("spare", rd(100.0, 100.0, None));
+        let out = cycle(&a, Some(dir.path()));
+        assert_eq!(out, CycleOutcome::Swapped, "{}", log_of(&a.e));
+        a
+    };
+    let a = second(true, rd(10.0, 97.0, None));
+    assert!(a.live_is("bb"), "{}", log_of(&a.e));
+    let a = second(false, rd(10.0, 97.0, None));
+    assert!(a.live_is("aa"), "{}", log_of(&a.e));
+    let a = second(true, rd(10.0, 20.0, None));
+    assert!(a.live_is("aa"), "{}", log_of(&a.e));
+}

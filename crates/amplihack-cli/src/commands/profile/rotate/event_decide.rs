@@ -42,6 +42,8 @@ pub(super) struct Cycle<'a> {
     pub spent: BTreeMap<ProfileName, Spent>,
     /// Issue #3157: the logins other rotators record as live.
     pub live_elsewhere: BTreeSet<ProfileName>,
+    /// Issue #3860: the candidates kept for a week above the ceiling alone.
+    pub kept_above: Vec<ProfileName>,
 }
 
 /// Issue #3728: what a watch cycle's walk of the candidates adds.
@@ -113,6 +115,7 @@ pub(super) fn on(
     extra.live_label = live_label;
     extra.spent = c.spent.clone();
     extra.live_elsewhere = c.live_elsewhere.clone();
+    extra.kept_above = c.kept_above.clone();
     // Issue #3538: the stored readings of the plan logins whose probe failed.
     let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
     let (root, overflow) = (ctx.store.root(), snap.decision_overflow());

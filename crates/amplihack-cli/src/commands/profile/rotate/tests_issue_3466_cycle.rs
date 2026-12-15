@@ -49,7 +49,10 @@ fn logins_the_target_rule_would_not_pick_do_not_hold_overflow_closed() {
     f.mark_overflow("credits");
     f.block("blocked", "spend_limit", clock() + 3 * DAY);
     let t = clock();
-    let ceiling = || probe(0.0, 98.0, Some(t + 600), Some(t + 5 * DAY));
+    // Issue #3860: above the ceiling and without session room, so the
+    // target rule would not pick it. With session room it is weekly room
+    // and is taken before credits (`tests_issue_3860_cycle`).
+    let ceiling = || probe(90.0, 98.0, Some(t + 600), Some(t + 5 * DAY));
     let blocked = || probe(10.0, 10.0, None, None);
     let credits = || probe(0.0, 0.0, None, None);
 
@@ -85,7 +88,7 @@ fn logins_the_target_rule_would_not_pick_do_not_hold_overflow_closed() {
     let table = [
         (
             "ceiling",
-            probe(0.0, 98.0, Some(t2 + 600), Some(t2 + 5 * DAY)),
+            probe(90.0, 98.0, Some(t2 + 600), Some(t2 + 5 * DAY)),
         ),
         ("blocked", blocked()),
         ("full", probe(100.0, 40.0, far, far)),

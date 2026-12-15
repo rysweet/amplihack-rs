@@ -1,12 +1,15 @@
 //! Issue #3157, rulings 10 and 12: the record of each rotator's live login
-//! in the two target rules of `overflow_near.rs`. Wired from there.
+//! in two target rules of the overflow rule: `model_way` in
+//! `overflow_near.rs`, and `first_to_regain` in `overflow_capacity.rs`,
+//! where #3860 moved it. Wired from `overflow_near.rs`.
 //!
 //! `model_way` chooses among plan logins that all have room, so one live in
 //! another rotator ranks after every other. `first_to_regain` chooses among
 //! logins none of which has room, so the record decides only a tie of
 //! regain time. Pure: no file, clock or reader is used.
 
-use super::{first_to_regain, model_way};
+use super::super::capacity::first_to_regain;
+use super::model_way;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::decide::{Decision, Measured, Probed, Win};
 use crate::commands::profile::rotate::settings::{self, ModelSet, Settings};
@@ -83,7 +86,7 @@ fn first_to_regain_gives_a_tie_to_a_login_not_live_elsewhere() {
             login("aa", &spent_until(aa_reset), true),
             login("bb", &spent_until(1_000), false),
         ];
-        target(first_to_regain(&s, &targets))
+        target(first_to_regain(&s, &targets, None))
     };
     assert_eq!(first(1_000).as_deref(), Some("bb"));
     assert_eq!(first(900).as_deref(), Some("aa"));

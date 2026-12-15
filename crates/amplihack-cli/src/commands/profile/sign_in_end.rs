@@ -1,9 +1,11 @@
 //! Issue #3750: each Claude login's sign-in end time, the time
 //! `claude auth status` reports as `loginExpiresAt`.
 //!
-//! The stored login (`claudeAiOauth` in `.credentials.json`) has no field
-//! for it: its `expiresAt` is the access token's expiry, which a refresh
-//! moves, so it is never used. The time is read from `claude auth status`,
+//! The stored login's `expiresAt` (`claudeAiOauth` in `.credentials.json`)
+//! is the access token's expiry, which a refresh moves, so it is never
+//! used, and its `refreshTokenExpiresAt` is not used as the end either
+//! (issue #3854 uses it only to start no `claude` for a login past it). The
+//! time is read from `claude auth status`,
 //! run for the profile's folder (or with `CLAUDE_CONFIG_DIR` removed for the
 //! login live in `~/.claude`), with no other argument, under the probe
 //! sandbox and the probe timeout, and without the credential variables.

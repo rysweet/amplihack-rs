@@ -17,7 +17,7 @@
 //! overflow when that reset is within `--overflow-wait`, and a passed
 //! session reset makes it unknown and read again.
 use super::super::decide::session_room;
-use super::super::decide::{Measured, Reading, Windows};
+use super::super::decide::{Decision, Measured, Reading, Reason, Windows};
 use super::super::settings::Settings;
 use super::{Hold, near};
 use crate::commands::profile::name::ProfileName;
@@ -67,16 +67,51 @@ pub fn reset_passed(s: &Settings, r: &Reading, w: &Windows, now: i64) -> bool {
 }
 
 /// Issue #3558: the plan logins of `plan` with a reading, not room now
-/// (`near::plan_room`, which needs the session room of issue #3765), whose
+/// (`near::weekly_room`, which needs the session room of issue #3765, under
+/// the ceiling or, issue #3860, above it), whose
 /// stored reset has passed ([`reset_passed`]), in the order given. The
 /// decision counts each as unknown.
 pub fn passed(s: &Settings, plan: &[Measured], now: i64) -> Vec<ProfileName> {
     plan.iter()
         .filter(|c| !c.unknown && c.reading != Reading::Failed)
-        .filter(|c| !near::plan_room(s, c))
+        .filter(|c| !near::weekly_room(s, c))
         .filter(|c| reset_passed(s, &c.reading, &c.windows, now))
         .map(|c| c.name.clone())
         .collect()
+}
+
+/// Issue #3568: the way off a login that cannot serve when
+/// `near::last_way_off` finds no eligible plan login: the plan login of
+/// `targets` that regains capacity first ([`regains`]). Logins with no known
+/// regain time, a blocked one included, are left out, and a tie goes to one
+/// not live in another rotator (issue #3157: none here has room, so the
+/// record decides only a tie), then to the first in `targets`. `None` when
+/// no regain time is known.
+///
+/// Issue #3860: `kept` is the login the cycle's confirming read kept as the
+/// one that regains first (`fresh_regain::kept`). The cycle's first reads
+/// fixed that order, so it is taken while it is among `targets` with a known
+/// regain time, whatever a later read says of the others' reset times.
+/// `targets` is the organisation pool the decision built now (`affinity`),
+/// so a kept login outside that pool is not taken, and the order is made
+/// again from `targets`.
+pub(super) fn first_to_regain(
+    s: &Settings,
+    targets: &[Measured],
+    kept: Option<&ProfileName>,
+) -> Option<Decision> {
+    let known: Vec<(i64, &Measured)> = targets
+        .iter()
+        .filter_map(|c| regains(s, &c.reading, &c.windows).map(|t| (t, c)))
+        .collect();
+    let (_, c) = known
+        .iter()
+        .find(|(_, c)| kept == Some(&c.name))
+        .or_else(|| known.iter().min_by_key(|(t, c)| (*t, c.live_elsewhere)))?;
+    Some(Decision::Swap {
+        to: c.name.clone(),
+        reason: Reason::OverflowOut,
+    })
 }
 
 /// The earliest known time any of `pool` regains capacity after `now`.
@@ -108,10 +143,11 @@ pub fn gate(s: &Settings) -> Gate {
 }
 
 /// The plan logins that keep a usable marked overflow profile unused: a
-/// usable target now (`near::plan_room`: eligible, with the session room a
-/// swap target needs; issues #3538 and #3765), one that regains capacity
+/// usable target now (`near::weekly_room`: eligible, with the session room a
+/// swap target needs; issues #3538 and #3765; issue #3860: above the ceiling
+/// too, below 100%), one that regains capacity
 /// within `--overflow-wait` ([`regains`], which counts the margin band as
-/// without room), or one whose state is unknown. A login above the week ceiling or with a recorded block
+/// without room), or one whose state is unknown. A login with a recorded block
 /// is not room and holds nothing by itself. Issue #3765: nor is one short of
 /// `--session-at` minus `--margin`, which no swap can take. An eligible login
 /// without session room holds only the API key: it is a usable target when `key_only`, the API key
@@ -136,6 +172,8 @@ pub fn holders(
             let near_target = key_only && near::fits(s, c);
             if near_target || near::plan_room(s, c) {
                 Some((c.name.clone(), Hold::Target))
+            } else if near::above_room(s, c) {
+                Some((c.name.clone(), Hold::AboveCeiling)) // Issue #3860.
             } else {
                 soon(c).then(|| (c.name.clone(), Hold::ResetsInWait))
             }
@@ -154,3 +192,6 @@ mod tests_issue_3558_cycle;
 #[cfg(test)]
 #[path = "tests_issue_3765.rs"]
 mod tests_issue_3765;
+#[cfg(test)]
+#[path = "tests_issue_3860_holders.rs"]
+mod tests_issue_3860_holders;

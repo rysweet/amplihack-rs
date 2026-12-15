@@ -29,6 +29,8 @@ mod credit;
 #[path = "target_msg_tally.rs"]
 mod tally;
 pub(in crate::commands::profile::rotate) use tally::tally;
+#[path = "target_msg_ceiling.rs"]
+pub(in crate::commands::profile::rotate) mod ceiling;
 #[path = "target_msg_reject.rs"]
 mod reject;
 pub use reject::{blocked, reject};
@@ -97,6 +99,7 @@ pub fn stay_note(m: &NoMove, s: &Settings) -> Option<String> {
             pct(*session)
         )),
         NoMove::Unconfirmed => Some("stay: no candidate confirmed by a fresh reading".to_string()),
+        NoMove::LiveAboveRoom { room } => Some(ceiling::live_stay(*room)),
         NoMove::NoSessionRoom { next_reset } => {
             let next = next_reset.map_or_else(
                 || "next session reset unknown".to_string(),
@@ -235,7 +238,7 @@ fn alert_body(
             NoMove::Held { .. } => KEY_HELD,
             NoMove::Unconfirmed => KEY_UNCONFIRMED,
             NoMove::NoSessionRoom { .. } => KEY_SESSION_ROOM,
-            NoMove::LessRoom { .. } | NoMove::NoTarget => KEY_STAY,
+            NoMove::LessRoom { .. } | NoMove::NoTarget | NoMove::LiveAboveRoom { .. } => KEY_STAY,
         };
         return Line {
             kind: NO_CAPACITY,
@@ -317,6 +320,7 @@ pub fn swap_line(
     line.push_str(&credit);
     line.push_str(&msg::model_way(seen.model_way.as_ref(), to));
     line.push_str(&msg::serve_way(seen.serve_way.as_ref(), to)); // #3758.
+    line.push_str(&ceiling::suffix(seen.above_ceiling.as_ref(), to)); // #3860.
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }

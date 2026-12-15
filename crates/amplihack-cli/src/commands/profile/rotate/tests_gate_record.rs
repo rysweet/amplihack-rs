@@ -413,6 +413,7 @@ fn rotator_spends(s: &Settings, live: f64, spare: f64, resets_in: i64) -> bool {
         platform_block: None,
         unmeasured_plan: &[],
         live_projected: None,
+        regains_first: None,
         swapped_at: None,
         now: NOW,
     });
@@ -527,6 +528,7 @@ fn rotator_returns(s: &Settings, session: f64, week: f64) -> bool {
         platform_block: None,
         unmeasured_plan: &[],
         live_projected: None,
+        regains_first: None,
         swapped_at: None,
         now: NOW,
     });
@@ -599,6 +601,9 @@ fn auto_switch_returns(threshold: u8, g: Gate, session: f64, week: f64) -> bool 
 /// maintainer's ruling of 11 December 01:37Z) narrowed it once more: every
 /// move onto a plan login needs a session at or below `--session-at` minus
 /// `--margin`, so 84.9% is no longer a way back under `--session-at 85`.
+/// Issue #3860 widened it within auto-switch's rule: a login above the week
+/// ceiling with session room and both windows below 100% is weekly room, a
+/// way back after every login under the ceiling.
 #[test]
 fn the_rotator_moves_back_only_where_auto_switch_does_for_any_auto_switch_threshold() {
     let s = settings(1800, false);
@@ -617,7 +622,7 @@ fn the_rotator_moves_back_only_where_auto_switch_does_for_any_auto_switch_thresh
             (85.0, 10.0),
             (87.0, 95.0),
             // Either side of the week ceiling (95, inclusive): auto-switch
-            // still takes these, the rotator takes only the first.
+            // takes these, and since #3860 so does the rotator, below 100%.
             (0.0, 95.0),
             (0.0, 95.5),
             (0.0, 97.0),
@@ -639,11 +644,9 @@ fn the_rotator_moves_back_only_where_auto_switch_does_for_any_auto_switch_thresh
             let room = f64::from(s.session_at.saturating_sub(s.margin));
             assert_eq!(
                 r,
-                session < f64::from(s.session_at)
-                    && session <= room
-                    && week <= f64::from(s.target_week_max),
-                "threshold {threshold}, plan {session}/{week}: the rotator needs the week \
-                 ceiling and session room (#1906) too"
+                session < f64::from(s.session_at) && session <= room && week < 100.0,
+                "threshold {threshold}, plan {session}/{week}: the rotator needs session \
+                 room (#1906) and, above the ceiling, a week below 100% (#3860)"
             );
         }
     }

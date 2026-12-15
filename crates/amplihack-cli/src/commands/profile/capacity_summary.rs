@@ -40,7 +40,9 @@
 
 use super::capacity_weight::Weights;
 use super::usage_cmd::{sanitize_display, utc_time as iso};
-use super::usage_history::{Entry, Point, SAME_WEEK_SLACK, Snapshot, Spent, Writer, stale};
+use super::usage_history::{
+    Entry, Point, SAME_WEEK_SLACK, Snapshot, Spent, Writer, recent_enough, stale,
+};
 use serde::{Serialize, Serializer};
 use std::collections::BTreeMap;
 
@@ -567,7 +569,8 @@ struct Counted {
     current: Snapshot,
     /// How many logins were counted from an earlier entry.
     older: usize,
-    /// When the oldest of those readings was taken.
+    /// When the oldest of those readings was taken, or of a reading the
+    /// newest entry holds from before its own read ([`kept_oldest`]).
     oldest: Option<i64>,
     /// Whether any login counted from an earlier entry had headroom.
     older_room: bool,
@@ -577,8 +580,24 @@ struct Counted {
     unread_unknown: bool,
 }
 
+/// Issue #3860, review round 8: when the oldest reading `newest` holds from
+/// before its own read was taken: a point whose `observed_at` is more than
+/// `usage_history::READING_MAX_AGE` before the entry, such as the reading a
+/// watch keeps for a login above the ceiling (`history::kept_points`).
+/// `None` when every point was read at the entry's time.
+fn kept_oldest(newest: &Entry) -> Option<i64> {
+    (newest.profiles.values())
+        .filter_map(|p| {
+            p.observed_at
+                .filter(|_| !recent_enough(p.observed_at, newest.at))
+        })
+        .min()
+}
+
 /// Counts each login `newest` names: from its point or spent mark in
 /// `newest`, else from [`older_reading`] in `earlier`, else as unknown.
+/// The oldest reading counted is that of an earlier entry or one `newest`
+/// holds from before its read ([`kept_oldest`]).
 fn counted(newest: &Entry, earlier: &[Entry]) -> Counted {
     let mut c = Counted {
         current: Snapshot {
@@ -588,7 +607,7 @@ fn counted(newest: &Entry, earlier: &[Entry]) -> Counted {
             spent: newest.spent.clone(),
         },
         older: 0,
-        oldest: None,
+        oldest: kept_oldest(newest),
         older_room: false,
         unread_unknown: false,
     };
@@ -631,7 +650,8 @@ pub(super) struct Status {
     pub(super) summary: Summary,
     /// How many logins were counted from an earlier entry.
     pub(super) older: usize,
-    /// When the oldest of those readings was taken.
+    /// When the oldest of those readings was taken, or of a reading the
+    /// newest entry holds from before its own read.
     pub(super) oldest: Option<i64>,
     /// Where the runway comes from.
     pub(super) runway: Runway,
@@ -660,7 +680,9 @@ pub(super) enum Runway {
 /// an earlier entry, with that reading's figures, or as spent from an
 /// earlier mark still running; with neither it is unknown, in no figure.
 /// The line says how many logins came from an earlier entry and how old the
-/// oldest such reading is.
+/// oldest such reading is. Issue #3860: a reading `newest` holds from before
+/// its own read, which a watch writes for a login above the ceiling, counts
+/// from `newest`; the line gives its age when it is the oldest reading.
 ///
 /// The runway comes from these counted figures unless a login counted from
 /// an earlier entry had room in that reading, or `newest` is a rotator line
@@ -751,7 +773,8 @@ impl Status {
     /// The figures the line shows, for tests that check figures rather than
     /// wording: `n`, `headroom` (login-weeks), `usable` and `unknown` of
     /// every login counted; `older` and the time of the `oldest` reading
-    /// counted from an earlier entry; `runway_from`, `"counted"` or the time
+    /// counted from an earlier entry or held by the newest entry from before
+    /// its read; `runway_from`, `"counted"` or the time
     /// of the entry the runway comes from, `null` when none; and from the
     /// summary the runway comes from, the `rate`, `runway_h` (with the
     /// renewals), `beyond_24h` and, only when beyond 24 h, the `lowest`
@@ -942,7 +965,8 @@ impl Summary {
     /// with its age at `now` and the summary's own runway. `by` names the
     /// writer; a line with no known writer names none. `older` is how many
     /// logins were counted from an earlier entry and the age at `now` of the
-    /// oldest such reading (issue #3717).
+    /// oldest such reading (issue #3717); with none so counted, the age of
+    /// the oldest reading the entry holds from before its read (#3860).
     pub(super) fn status_line(
         &self,
         at: i64,
@@ -975,7 +999,8 @@ impl Summary {
                 Some((k, age)) if k > 0 => {
                     format!(", {k} from older readings (oldest {} old)", age_text(age))
                 }
-                _ => String::new(),
+                Some((_, age)) => format!(", oldest reading {} old", age_text(age)),
+                None => String::new(),
             },
             runway,
             iso(at),

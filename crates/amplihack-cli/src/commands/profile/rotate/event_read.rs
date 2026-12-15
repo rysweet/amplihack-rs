@@ -226,8 +226,11 @@ impl Stored {
     ///
     /// It comes back marked `carried`, so it has no reading time in this
     /// cycle and the freshness gate reads the login again before any swap to
-    /// it. `observed_at` is when it was taken, so the usage history dates it
-    /// by its real age and never as a reading of this cycle.
+    /// it. `observed_at` is when it was taken. The usage history leaves it out
+    /// of the cycle's line, except a reading kept for a week above the
+    /// ceiling (`history::kept_points`), which the line holds with that
+    /// `observed_at`; readers that decide on its age go by that time
+    /// (issue #3860).
     pub fn usable(&self, name: &ProfileName, now: i64, max_age: i64) -> Option<Probed> {
         let (at, p) = self.probes.get(name)?;
         let age = now.checked_sub(*at)?;
@@ -336,6 +339,7 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
         at: measured_at,
         spent: spent::marks(&spent, &ctx.settings, measured_at), // Issue #3717.
         live_elsewhere: super::super::prelude::shared_live::read(ctx), // Issue #3157.
+        kept_above: spent::kept_above(&spent, &ctx.settings, measured_at), // Issue #3860.
     };
     if ctx.watch && !ctx.read_only {
         return walk::measure(ctx, snap, read, live, &c, (to_read, spent), &unbound);
