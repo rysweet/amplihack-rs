@@ -4,10 +4,13 @@
 
 - A rotator could swap onto a login on a stored reading after another host
   had spent that login. The live login was at its threshold, so the swap was
-  due. The target's read in the cycle, or its confirming read, answered 429
-  or failed, and the due-swap exception of #2820, #3691, #3707, #3724 and
-  #3725 then took the target on the stored figure the decision had ranked
-  on. The confirming read was made. Its failure was overridden
+  due. The cause was found from the code alone; the host's rotate log was
+  not read. Two cases lead there, and this change closes both. In the first,
+  the target's read in the cycle answered 429 or failed, and the due-swap
+  exception of #2820, #3691, #3707, #3724 and #3725 took the target on the
+  stored figure the decision had ranked on before any confirming read was
+  made. In the second, the confirming read was made and answered 429 or
+  failed, and the same exception overrode that failure
   ([#3848](https://github.com/rysweet/amplihack-rs/issues/3848)).
 - A swap target is now taken only on a successful read made in the cycle
   that makes the swap. In a one-shot `rotate` that is a confirming read

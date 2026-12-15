@@ -29,9 +29,7 @@
 //!   whatever either week; one the week alone makes due is exempt. With no
 //!   target, the cycle stays ([`NoMove::NoSessionRoom`]) or overflow rules
 //!   apply.
-//! - Ranked ([`order`]): room in every per-model week first (issue #3689),
-//!   then session below `--session-at`, then the larger room now, then the
-//!   lower week, then the name in byte order.
+//! - Ranked ([`order`]): see its comment.
 
 use super::super::ledger::OverflowBlock;
 use super::super::settings::Settings;
@@ -229,16 +227,18 @@ fn week_of(m: &Measured) -> f64 {
     }
 }
 
-/// The ranking of two eligible logins with room now `ra` and `rb` (F3): room in
-/// every per-model week first (#3689: no model week at or above `--week-at`),
-/// then session below `--session-at`, then more room, then the lower week, then
-/// one no other rotator records as live (#3157), then the name in byte order. A
-/// login without model room stays ranked, behind every login with it.
+/// The ranking of two eligible logins with room now (F3): a login with room (no
+/// model week at or above `--week-at`, #3689, session below `--session-at`) live in
+/// no other rotator, then one live in another (#3157); then model room, session
+/// below, more room, lower week, not live elsewhere, name in byte order.
 pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Ordering {
     let model_full = |m: &Measured| m.windows.model_week_reached(s.week_at);
     let tier = |m: &Measured| past_at(m, s.session_at);
-    model_full(a.0)
-        .cmp(&model_full(b.0))
+    let room = |m: &Measured| !model_full(m) && !tier(m);
+    let group = |m: &Measured| (!room(m), room(m) && m.live_elsewhere);
+    group(a.0)
+        .cmp(&group(b.0))
+        .then_with(|| model_full(a.0).cmp(&model_full(b.0)))
         .then_with(|| tier(a.0).cmp(&tier(b.0)))
         .then_with(|| b.1.cmp(&a.1))
         .then_with(|| week_of(a.0).total_cmp(&week_of(b.0)))

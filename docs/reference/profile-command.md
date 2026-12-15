@@ -1540,6 +1540,12 @@ rotator kept:
 4. plan logins whose kept reading stands without that room, in name order;
 5. credit logins by tier.
 
+With [`--shared-live-dir`](#rotate-commands) set, a plan login another
+rotator records as live is read after every other plan login, those of (4)
+included, in the same order among themselves (issue #3157). A walk that
+stops at its first confirmed candidate takes such a login only when no other
+plan login it reads has room.
+
 A plan login whose kept reading shows its session at or above `--session-at`
 until a stated reset is not read before that reset, as for a
 [spent week](#rotate-wake) below.
@@ -6930,7 +6936,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
-| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there after each cycle, in a file of its own, and reads the others' files once a cycle before it decides. A login live in another rotator ranks after any otherwise equal candidate and is never left out. A missing directory, an unreadable file or malformed content counts as not live elsewhere. An empty or relative value produces an error naming the flag or variable and exits 1. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
+| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there after each cycle, once the rotate lock is released, in a file of its own, and reads the others' files once a cycle before it decides. A login live in another rotator ranks after every candidate with room and is never left out: it is taken only when no other candidate has room ([Ranking](#ranking)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, in `--dry-run` too. An empty or relative value produces an error naming the flag or variable and exits 1, from `start` and from an autostart launch alike. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
@@ -7541,15 +7547,31 @@ Qualifying logins are ranked by the room they can use now, not by week use
 alone. Organisation preference comes first (see below), then these keys in
 order:
 
-1. model room: a login with no per-model week at or above `--week-at`
+1. live elsewhere (only with [`--shared-live-dir`](#rotate-commands) set,
+   issue #3157): a login with room (model room and session use below
+   `--session-at`) that no other rotator records as live ranks before one
+   with room that another rotator records as live, and both rank before a
+   login without room. A login live elsewhere is never left out: it is the
+   target when no other login has room;
+2. model room: a login with no per-model week at or above `--week-at`
    ranks before one with such a week (issue #3689). A login without model
    room stays in the ranking and is the target only when no login has
    model room;
-2. tier: a login with session use below `--session-at` ranks before one at
+3. tier: a login with session use below `--session-at` ranks before one at
    or above it;
-3. room, `floor(100 - max(session, week))`, larger first;
-4. week use, lower first;
-5. name, ascending by byte value.
+4. room, `floor(100 - max(session, week))`, larger first;
+5. week use, lower first;
+6. live elsewhere again, for two logins without room: one no other rotator
+   records as live first;
+7. name, ascending by byte value.
+
+The same rule holds where a target is chosen outside this ranking. Of the
+plan logins taken ahead of overflow under
+[`--overflow-ignores-model-week`](#rotate-overflow), all of which have room, one live elsewhere ranks after every other. A [sign-in
+end](#rotate-sign-in-end) move and the lifetime preference take one only
+when no other qualifying login is left. The way off a login that cannot
+serve takes the login that regains capacity first; none there has room, so
+the record decides only a tie of regain time.
 
 A login's per-model weeks come from its probe and from its stored reading,
 the reading `amplihack profile usage` shows. A stored model week with no
@@ -7908,7 +7930,7 @@ does not start another candidate's probe.
 | A model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
 | Session or all-models limits make the target ineligible, or its standing block prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
 | Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. The reading the decision ranked on never stands in for the confirming read (issue #3848). |
-| The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read does not use the decision's one confirmation, so the next candidate selected can still be confirmed by a read (issue #3848). |
+| The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read neither counts against the cap of three re-reads nor uses the decision's one confirmation, so the next candidate selected keeps its confirming read however many were rejected before it (issue #3848). |
 | The cycle's re-reads or its time are used up, or the decision has used its one confirmation | The target is unknown for this cycle. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
@@ -7930,6 +7952,12 @@ cycle, or stays on its current login. No further candidate is read after a
 confirming read, so the one confirmation per decision holds. A stay for this reason
 is the `stay: no candidate confirmed by a fresh reading` line, keyed
 `no-capacity/unconfirmed`.
+
+In a one-shot `rotate`, a cycle's probes rank the candidates but confirm
+none, so a confirming read that succeeds but shows the target without room
+rejects it and the rotator stays, although the other candidates were read
+earlier in the same cycle. This is accepted: it follows from the one
+confirming read per decision, and the next cycle reads again.
 
 Issue #3848 withdraws the due-swap exception of issues #2820, #3691,
 #3707, #3724 and #3725. That exception took a target on the stored
@@ -9790,8 +9818,9 @@ session and all-models week alone:
   and session have room`.
 - When a move is due and no plan login is room, a plan login whose session
   and all-models week are below `--session-at` and `--week-at` is taken ahead
-  of a marked overflow profile. The one with the lowest all-models week wins.
-  Its `swap` line ends with `; taken ahead of overflow: ...` and names the
+  of a marked overflow profile. The one with the lowest all-models week wins;
+  with `--shared-live-dir` set, one no other rotator records as live wins
+  first (issue #3157). Its `swap` line ends with `; taken ahead of overflow: ...` and names the
   model whose sessions there will meet their limit. Overflow is entered only
   when no plan login has that room.
 - Moving back off overflow uses the same test: a plan login whose session and
@@ -13318,7 +13347,7 @@ run and prints their `reread:` lines; see
 | `wake: ledger changed` / `wake: reset due` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: interval` is written only when the previous wake had another reason. |
 | `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event or a reset, or for a login whose week is spent until a stated reset; written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after a read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. Written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
-| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
+| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `stop: signal received; cycle abandoned` | `watch` stopped during measurement or before the swap; nothing was moved. After the stop request the cycle writes only its `wake: read` line, which counts the logins not read after the stop request, and then this line: no cycle line and no decision line (#3782). A stop during measurement or the live login's re-read comes before the cycle line, so none is written. A stop during a target's re-read or a credit login's entry call comes after it, so the cycle line written before the request stands, and no line follows it but these two. |
 | `idle: auto-switch is off` | `watch` with auto-switch turned off; written once per change. |

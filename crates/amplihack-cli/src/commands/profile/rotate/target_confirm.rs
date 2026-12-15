@@ -31,12 +31,12 @@
 //! | it can be read | [`Step::ReadAgain`] |
 //!
 //! A probe that failed this cycle is never read again in it: there is
-//! nothing to read, only to decide. A rejection made without a read counts
-//! against the cap of [`MAX_REREADS_PER_CYCLE`], so a cycle writes at most
-//! three such `reject:` lines (E5). It does not use the decision's one
-//! confirmation: only a read made does, so the next candidate can still be
-//! confirmed by a read (issue #3848). [`confirmation_spent`] applies once a
-//! read has been made. No retry loop, backoff or timer is
+//! nothing to read, only to decide. A rejection made without a read neither
+//! counts against the cap of [`MAX_REREADS_PER_CYCLE`], which counts reads
+//! made, nor uses the decision's one confirmation, so the next candidate
+//! keeps its confirming read (issue #3848). Such rejections are bounded by
+//! the candidates: none is rejected twice in a cycle. [`confirmation_spent`]
+//! applies once a read has been made. No retry loop, backoff or timer is
 //! added: the gate's existing cap and shared time budget bound the step.
 
 use super::super::fresh::MAX_REREADS_PER_CYCLE;
@@ -50,7 +50,7 @@ pub struct Facts {
     /// earlier cycle). A read still running does not count (issue #3691):
     /// the gate joins it, or reads the target again.
     pub failed_now: bool,
-    /// Re-reads made, and rejections made without a read, in this cycle.
+    /// Re-reads made in this cycle; a rejection without a read is not one.
     pub attempts: usize,
     /// The gate's shared time budget still has time for a read.
     pub can_read: bool,

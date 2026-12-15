@@ -94,7 +94,8 @@ pub(in crate::commands::profile::rotate) fn gated<'a>(
 }
 
 /// The credit login that an `overflow-in` decision in `m` moves onto on a
-/// carried reading.
+/// carried reading, or on a passive or cached one, which is treated as
+/// carried: it is read first (issue #3848).
 pub(super) fn carried(m: &Measurement) -> Option<ProfileName> {
     let Decision::Swap {
         reason: Reason::OverflowIn,
@@ -106,7 +107,7 @@ pub(super) fn carried(m: &Measurement) -> Option<ProfileName> {
     let (_, probes) = m.probed.as_ref()?;
     probes
         .iter()
-        .any(|(n, p)| n == to && p.carried)
+        .any(|(n, p)| n == to && (p.carried || p.passive))
         .then(|| to.clone())
 }
 
@@ -137,7 +138,10 @@ pub(super) fn read_into(
             if let Some(l) = label {
                 extra.labels.insert(to.clone(), l);
             }
-            fresh_probe(ctx, to, &probes[i].1, p, m, false, lines)
+            let p = fresh_probe(ctx, to, &probes[i].1, p, m, false, lines);
+            // Issue #3848: a reading served from store is no read made, so
+            // a move onto the login never stands on it.
+            if p.passive { Probed::failed() } else { p }
         }
         // Under the lock, or with no reader: no read is made.
         None => Probed::failed(),

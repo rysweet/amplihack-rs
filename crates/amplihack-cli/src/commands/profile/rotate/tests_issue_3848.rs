@@ -199,6 +199,17 @@ fn gate_with(
     probes: Vec<(ProfileName, Probed)>,
     labels: Vec<(ProfileName, ProbeLabel)>,
 ) -> Measurement {
+    gate_first(f, bb_confirmed, probes, labels, "rr")
+}
+
+/// [`gate_with`], where the decision must choose `first` first.
+fn gate_first(
+    f: &Fleet,
+    bb_confirmed: bool,
+    probes: Vec<(ProfileName, Probed)>,
+    labels: Vec<(ProfileName, ProbeLabel)>,
+    first: &str,
+) -> Measurement {
     let mut ctx = ctx_with(&f.e, stub);
     ctx.now = clock;
     ctx.reread = Some(stand_in);
@@ -217,8 +228,8 @@ fn gate_with(
     }
     let m = decide_with(&ctx, &snap, at_threshold(), probes, at, &extra).unwrap();
     assert!(
-        matches!(&m.decision, Decision::Swap { to, .. } if to == &name("rr")),
-        "the decision chooses rr first: {:?}",
+        matches!(&m.decision, Decision::Swap { to, .. } if to == &name(first)),
+        "the decision chooses {first} first: {:?}",
         m.decision
     );
     fresh::settle_timed(
@@ -372,6 +383,35 @@ fn a_failed_probe_then_a_429_confirming_read_stays() {
     assert_eq!(swap_target(&m), None, "{:?}", m.decision);
     assert_eq!(calls("rr"), 0);
     assert_eq!(calls("bb"), 1, "one confirming read per decision");
+}
+
+/// Ruling 6: three targets rejected without a read, each ranked first on a
+/// recent stored reading after its probe answered 429 in the cycle, do not
+/// use up the cap of three confirming reads. The fourth, `bb`, read in the
+/// cycle with less room, keeps its confirming read and is taken on it.
+#[test]
+fn three_rejections_without_a_read_leave_the_next_its_confirming_read() {
+    reset_reader();
+    let failed = ["r1", "r2", "r3"];
+    let f = fleet(&["r1", "r2", "r3", "bb"], &[]);
+    for who in failed {
+        stored_low(&f, who, 60);
+        answer(who, Answer::Http429);
+    }
+    answer("bb", Answer::Read(rd(60.0, 70.0, None)));
+    let mut probes: Vec<_> = failed.iter().map(|w| (name(w), unread())).collect();
+    probes.push((name("bb"), rd(60.0, 70.0, None)));
+    let labels = failed
+        .iter()
+        .map(|w| (name(w), ProbeLabel::Http429))
+        .collect();
+    let m = gate_first(&f, false, probes, labels, "r1");
+    for who in failed {
+        assert!(m.seen.extra.rejected.contains(&name(who)), "{who}");
+        assert_eq!(calls(who), 0, "{who} is not read again");
+    }
+    assert_eq!(calls("bb"), 1, "bb gets the one confirming read");
+    assert_eq!(swap_target(&m), Some(&name("bb")), "{:?}", m.decision);
 }
 
 // --- The approving figure -----------------------------------------------------------

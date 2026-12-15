@@ -198,7 +198,6 @@ pub(super) type Spawner = dyn Fn(&RotateState, &Settings, &Path) -> Result<u32, 
 pub(super) fn spawned_args(s: &Settings) -> Vec<String> {
     let mut args: Vec<String> = ["profile", "rotate", "watch"].map(String::from).into();
     args.extend(s.to_args(true));
-    args.extend(super::prelude::shared_live::spawn_args()); // Issue #3157.
     args.push("--spawned".into());
     args
 }

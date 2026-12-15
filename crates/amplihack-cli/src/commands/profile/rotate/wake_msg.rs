@@ -131,8 +131,9 @@ pub enum Won {
     Room,
     /// By the lower week, at equal room.
     Week,
-    /// Issue #3157: by not being recorded as live in another rotator, at
-    /// equal room and week.
+    /// Issue #3157: by not being recorded as live in another rotator. Of
+    /// two logins with room this comes first; otherwise at equal room and
+    /// week.
     NotLiveElsewhere,
     /// By name order, at equal room and week.
     Name,
@@ -150,9 +151,7 @@ impl Won {
             Self::SessionBelow => "the target ranks first by a session below --session-at",
             Self::Room => "the target ranks first by the most room",
             Self::Week => "the target ranks first by the lower week at equal room",
-            Self::NotLiveElsewhere => {
-                "the target ranks first by not being live in another rotator at equal room and week"
-            }
+            Self::NotLiveElsewhere => "the target ranks first by not being live in another rotator",
             Self::Name => "the target ranks first by name at equal room and week",
             Self::Other => "the target was chosen by a rule other than the room ranking",
         }

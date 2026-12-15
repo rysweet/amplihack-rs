@@ -119,7 +119,7 @@
 //! `rotate` and `--dry-run` read every login.
 
 use super::super::super::decide::{Decision, Measured, Probed, Reason};
-use super::super::super::fresh::{self, made_read, read_at};
+use super::super::super::fresh::{self, made_read};
 use super::super::super::log::wake_msg::Unread;
 use super::super::super::measure::{Gathered, Live, cycle_deadline};
 use super::super::super::observe::{Measurement, Snap};
@@ -323,9 +323,10 @@ fn probe_of<'a>(m: &'a Measurement, to: &ProfileName) -> Option<&'a Probed> {
     probes.iter().find(|(n, _)| n == to).map(|(_, p)| p)
 }
 
-/// Whether `to` was read in the cycle of `m`.
+/// Whether `to` was read in the cycle of `m` by a read made, not served a
+/// passive or cached reading ([`made_read`], issue #3848).
 fn read_now(m: &Measurement, to: &ProfileName) -> bool {
-    probe_of(m, to).is_some_and(|p| read_at(p, m.measured_at).is_some())
+    probe_of(m, to).is_some_and(|p| made_read(p, m.measured_at))
 }
 
 /// Issue #1906: a walk whose swap was due. Issue #3728: why a walk ends.

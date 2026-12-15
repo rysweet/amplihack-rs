@@ -169,9 +169,9 @@ pub(super) fn settle_timed(
     let mut not_tried = BTreeSet::new();
     let (mut attempts, mut rejected_unknown) = (0, false);
     // Issue #3848: the decision's one confirming read. Only a read made
-    // spends it. A target rejected without a read (its probe failed in this
-    // cycle) counts against the cycle's cap through `attempts`, but leaves
-    // the confirmation to the next candidate.
+    // spends it, and only reads made count in `attempts` against the cap. A
+    // target rejected without a read (its probe failed in this cycle) uses
+    // neither, so the next candidate keeps its confirming read.
     let mut confirmed_read = false;
     let max_handled = 2 * probes.len();
     let mut handled = 0;
@@ -227,7 +227,6 @@ pub(super) fn settle_timed(
         };
         match step {
             Step::Reject(why) => {
-                attempts += 1;
                 rejected_unknown |= matches!(why, Why::Unknown(_));
                 lines.push(reject(&to, &why, week_max));
                 extra.rejected.insert(to.clone());
@@ -266,7 +265,7 @@ pub(super) fn settle_timed(
                 );
                 // Issue #3105: a read that says nothing, or is older than
                 // one held, is never swapped on; one with no label failed
-                // for a reason about the login (S2). #2820: see `after_unknown`.
+                // for a reason about the login (S2).
                 let older = p.observed_at.and_then(|at| extra.older_by(&to, at));
                 let model_full = reread::model_rejects(ctx, &m, &to, &p);
                 let fresh = !stale(read_at(&p, m.measured_at), live_at, after, (ctx.now)());

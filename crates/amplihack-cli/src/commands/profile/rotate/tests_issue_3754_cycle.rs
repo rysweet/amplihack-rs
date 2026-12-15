@@ -183,7 +183,6 @@ fn live_room(f: &Fx, tag: Tag, swapped: bool, l: &RotateLedger) -> Option<bool> 
         first: &snap,
         live: &full_week,
         others: &others,
-        used: &others,
         probed: None,
         measured_at: t,
         t,

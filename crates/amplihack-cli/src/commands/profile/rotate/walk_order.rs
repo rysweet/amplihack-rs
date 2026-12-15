@@ -14,12 +14,12 @@
 //!    kept reading stands without room below the lines, in name order;
 //! 4. credit logins by tier.
 //!
-//! Issue #3157: within (1), (3) and the logins of (3) without room, "name
-//! order" puts a login another rotator records as live (`shared_live`)
-//! after every other login of that part, and (2) ranks it with that record,
-//! as the decision does. So a walk that stops at its first confirmed
-//! candidate, when the move is not due, reads an equal login live nowhere
-//! else first and takes it.
+//! Issue #3157: a plan login another rotator records as live
+//! (`shared_live`) is read after every other plan login, those of (3)
+//! without room included, in the same order among themselves. So a walk
+//! that stops at its first confirmed candidate, when the move is not due,
+//! takes a login live in another rotator only when no other plan login it
+//! reads has room, as the decision ranks it (`target::order`).
 //!
 //! A plan login whose kept reading shows its session at or above
 //! `--session-at`, or a week spent, until a stated reset is not read at all
@@ -82,11 +82,6 @@ pub(super) fn order(
         .into_iter()
         .map(|(n, _)| n.clone());
     let ranked: Vec<ProfileName> = ranked.collect();
-    let (reset, unknown, without) = (
-        last_elsewhere(reset, elsewhere),
-        last_elsewhere(unknown, elsewhere),
-        last_elsewhere(without, elsewhere),
-    );
     let mut plan: Vec<ProfileName> = reset
         .into_iter()
         .chain(ranked)
@@ -96,19 +91,13 @@ pub(super) fn order(
     // A watch can stop at its first qualifying target. Read the known
     // longest-lived logins first even before it has kept usage readings.
     // Equal lifetimes keep the established traversal and capacity order.
+    // Issue #3157: a login live in another rotator comes after all others.
     plan.sort_by_key(|n| {
-        std::cmp::Reverse(crate::commands::profile::rotate::target_lifetime::end(
-            snap, n, at,
-        ))
+        let end = crate::commands::profile::rotate::target_lifetime::end(snap, n, at);
+        (elsewhere.contains(n), std::cmp::Reverse(end))
     });
     plan.extend(credit);
     plan
-}
-
-/// `names`, in their order, with those in `elsewhere` moved after the rest.
-fn last_elsewhere(names: Vec<ProfileName>, elsewhere: &BTreeSet<ProfileName>) -> Vec<ProfileName> {
-    let (later, first): (Vec<_>, Vec<_>) = names.into_iter().partition(|n| elsewhere.contains(n));
-    first.into_iter().chain(later).collect()
 }
 
 /// Whether the kept reading `p` states a session, all-models or per-model

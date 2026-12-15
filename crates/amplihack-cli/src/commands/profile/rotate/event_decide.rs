@@ -111,7 +111,6 @@ pub(super) fn on(
         points.retain(|n, lg| !ctx.stored.reset_since(n, lg.at, c.at)); // Issue #3728.
     }
     extra.live_label = live_label;
-    extra.live_last_good = ctx.live_last_good(snap, &probe, c.at);
     extra.spent = c.spent.clone();
     extra.live_elsewhere = c.live_elsewhere.clone();
     // Issue #3538: the stored readings of the plan logins whose probe failed.

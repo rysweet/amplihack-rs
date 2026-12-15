@@ -16,6 +16,7 @@ pub use host_models::HostModels;
 pub(super) mod credit_fallback;
 #[path = "credit_fallback_hook.rs"]
 pub(super) mod credit_fallback_hook;
+pub use super::prelude::shared_live::SharedLive;
 pub use credit_fallback::CreditFallback;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,9 @@ pub struct Settings {
     /// Issue #3867: the profile the host takes, even with its reading full,
     /// when no plan login has room (`--credit-fallback`). None by default.
     pub credit_fallback: CreditFallback,
+    /// Issue #3157: the shared directory of each rotator's live login
+    /// (`--shared-live-dir`). Off by default: nothing is read or written.
+    pub shared_live: SharedLive,
 }
 
 /// One setting: its flag, its variable, its default and its range.
@@ -230,6 +234,7 @@ pub fn resolve(
             .resolve(tune.sign_in_end_alert_days.as_deref(), env)?,
         models: HostModels::resolve(tune.models.as_deref(), env)?,
         credit_fallback: CreditFallback::resolve(tune.credit_fallback.as_deref(), env)?,
+        shared_live: SharedLive::resolve(tune.shared_live_dir.as_deref(), env)?,
     })
 }
 
@@ -311,6 +316,7 @@ impl Settings {
             args.push(credit_fallback::FLAG.0.to_string());
             args.push(name.to_string());
         }
+        args.extend(self.shared_live.args());
         if with_interval {
             args.push(INTERVAL.flag.to_string());
             args.push(self.interval.to_string());

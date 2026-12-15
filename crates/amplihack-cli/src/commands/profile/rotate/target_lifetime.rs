@@ -18,9 +18,21 @@ pub(super) fn end(snap: &Snap, name: &ProfileName, now: i64) -> Option<i64> {
         .filter(|e| *e > now)
 }
 
-/// Keep only the best lifetime among already qualifying targets. With no
-/// known future end, all fallback targets retain their existing ranking.
-fn prefer(snap: &Snap, names: &mut Vec<ProfileName>, now: i64) {
+/// Whether `candidates` mark `name` as live in another rotator (#3157).
+fn elsewhere(candidates: &[Measured], name: &ProfileName) -> bool {
+    candidates
+        .iter()
+        .any(|c| &c.name == name && c.live_elsewhere)
+}
+
+/// Keep only the best lifetime among already qualifying targets, after
+/// leaving out those live in another rotator while any other qualifies
+/// (#3157). With no known future end, all fallback targets retain their
+/// existing ranking.
+fn prefer(snap: &Snap, candidates: &[Measured], names: &mut Vec<ProfileName>, now: i64) {
+    if names.iter().any(|n| !elsewhere(candidates, n)) {
+        names.retain(|n| !elsewhere(candidates, n));
+    }
     if let Some(best) = names.iter().filter_map(|n| end(snap, n, now)).max() {
         names.retain(|n| end(snap, n, now) == Some(best));
     }
@@ -37,7 +49,7 @@ pub(super) fn decide(snap: &Snap, input: &OverflowInput<'_>, allowed: &[ProfileN
         return verdict;
     }
     let mut plan: Vec<ProfileName> = allowed.iter().filter(|n| !paid(n)).cloned().collect();
-    prefer(snap, &mut plan, input.now);
+    prefer(snap, input.candidates, &mut plan, input.now);
     let preferred = decide_restricted(input, Some(&plan));
     // Restricting a pool must never turn a plan preference into an ALERT or
     // a billed move. Keep the original verdict if a shared rule prevents it.
@@ -58,6 +70,11 @@ pub(super) fn ranked<'a>(
     now: i64,
 ) -> Vec<(&'a ProfileName, u8)> {
     let mut ranked = target::ranked(s, candidates, floor);
-    ranked.sort_by_key(|(n, _)| std::cmp::Reverse(end(snap, n, now)));
+    ranked.sort_by_key(|(n, _)| {
+        (
+            elsewhere(candidates, n),
+            std::cmp::Reverse(end(snap, n, now)),
+        )
+    });
     ranked
 }

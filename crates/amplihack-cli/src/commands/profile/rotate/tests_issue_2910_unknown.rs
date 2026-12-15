@@ -16,7 +16,8 @@
 //! | the cycle can read no more | `NotTried(Time)` |
 //! | it can be read | `ReadAgain` |
 //!
-//! A rejection made without a read counts against the cap of three (E5).
+//! The cap of three counts reads made; a rejection without a read is not
+//! one (issue #3848).
 //!
 //! The second part runs real cycles with a counting re-read hook (AC5) on the
 //! shared fixture (`tests_issue_2910_fixture`).
@@ -136,9 +137,9 @@ fn a_candidate_whose_probe_failed_this_cycle_is_never_read_again() {
 }
 
 #[test]
-fn a_rejection_without_a_read_still_counts_against_the_limit() {
-    // At the cap, a failed candidate is not tried rather than rejected, so the
-    // cycle writes at most three `reject:` lines.
+fn once_three_reads_are_made_a_failed_candidate_is_not_tried() {
+    // At the cap of reads made, a failed candidate is not tried rather than
+    // rejected.
     let f = Facts {
         failed_now: true,
         attempts: MAX_REREADS_PER_CYCLE,

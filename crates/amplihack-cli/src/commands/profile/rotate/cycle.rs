@@ -58,10 +58,17 @@ pub(super) fn save(
     live_room: Option<bool>,
 ) -> Result<(), ProfileError> {
     overflow_record::record(&ctx.rs, l, o.as_str(), t, measured_at, tag, live_room)
-        .inspect(|()| super::prelude::shared_live::record(ctx, l.live.as_deref(), t)) // #3157
+        .inspect(|()| super::prelude::shared_live::stage(ctx, l.live.as_deref(), t)) // #3157
 }
 
+/// One cycle, then the shared live record it left, once the lock is released (#3157).
 pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> {
+    let out = cycle_steps(ctx, mode);
+    super::prelude::shared_live::flush(ctx);
+    out
+}
+
+fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> {
     let _shared = hold_shared_reads(); // #3695: one read of the shared exclude file per cycle
     // Issue #1962: set for each run, so a real cycle never inherits it.
     (ctx.read_only, ctx.watch) = (mode == Mode::DryRun, mode == Mode::Watch);
@@ -361,7 +368,6 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
         }
     };
     super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
-    let used = others.clone(); // #3848: a swap target is always read for the swap.
     record::record(
         ctx,
         &mut out,
@@ -371,7 +377,6 @@ pub fn run_cycle(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError
             first: &first,
             live: &live,
             others: &others,
-            used: &used,
             probed: probed.as_ref(),
             measured_at,
             t,

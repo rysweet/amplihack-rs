@@ -1586,30 +1586,50 @@ root first, or use the variable. The full rules are in
 
 Rotators on several hosts can serve the same logins. Two hosts on one login
 spend it about twice as fast. Give every rotator the same shared directory,
-and each one ranks a login that another rotator is live on after any
-otherwise equal candidate:
+and each one ranks a login that another rotator is live on after every
+candidate that has room:
 
 ```sh
 amplihack profile rotate start --shared-live-dir /srv/rotate-live
 ```
 
 `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` sets the same directory when the flag is
-not given; an empty value counts as unset. `start` passes the directory to
-the background `watch` as a flag. The path must be absolute.
+not given; an empty value counts as unset. The path must be absolute. `start`
+passes the directory to the background `watch` as a flag, and so does a
+rotator that autostart starts, which takes it from the launch's environment
+as it takes its other settings. An empty flag or a relative path stops
+`start`, and an autostart launch, with an error naming the flag or variable.
 
-After each cycle a rotator writes its live login to one file of its own in
-the directory, named by a hash of its profile root and its host, as
-`{"version":1,"live":"<profile>","at":<epoch>}`. Once a cycle, before it
-decides, it reads the other files. The record only breaks ties: a login live
-elsewhere is still chosen when it is the only candidate or the best one. A
-missing directory, an unreadable file or malformed content counts as not
-live elsewhere, and a failed write is logged and never stops rotation.
-Records do not expire: no rotator reads `at`, which is there for you. A
-rotator that crashes, or moves to another profile root, leaves its file,
-and that file keeps its login ranked after equal candidates on every other
-rotator until you delete it. Delete such a file by hand; issue #3858
-tracks an expiry. `--dry-run` writes nothing. Without the setting,
-nothing is read or written and the ranking is unchanged.
+After each cycle, once the rotate lock is released, a rotator writes its
+live login to one file of its own in the directory, named by a hash of its
+profile root and its host, as `{"version":1,"live":"<profile>","at":<epoch>}`.
+A cycle held by a `profile switch` pin writes it too. Once a cycle, before it
+decides, it reads the other files. A login live elsewhere ranks after every
+candidate with room, in the background watch's read order and in every way a
+target is chosen, and is taken only when no other candidate has room. It is
+never left out. A missing directory, an unreadable file or malformed content
+counts as not live elsewhere, with one `skip:` line in the rotate log naming
+the folder or file and the reason, and a failed write is logged and never
+stops rotation. Records do not expire: no rotator reads `at`, which is there
+for you. A rotator that crashes, or moves to another profile root, leaves its
+file, and that file keeps its login ranked after every login with room on
+every other rotator until you delete it. Delete such a file by hand; issue
+#3858 tracks an expiry. `--dry-run` writes nothing and prints its `skip:`
+lines. Without the setting, nothing is read or written and the ranking is
+unchanged.
+
+The shared directory must meet three conditions:
+
+- A login carries the same profile name on every host. Records hold profile
+  names and are matched by name, so a login named differently on two hosts
+  is not seen as the same login.
+- Only the users that run the rotators can write to the directory. A record
+  is written through a temporary file with a predictable name, which follows
+  a symbolic link.
+- No two rotators share both a profile root path and a host name. The file
+  name is a hash of the two, so two such rotators would write one file and
+  each take the other's record for its own. A rotator that cannot read its
+  host name writes no record and logs one line saying so.
 
 ## Read the log
 

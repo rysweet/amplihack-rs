@@ -20,7 +20,8 @@
 //!
 //! The assertions are on cycle outcomes, the live login and the records in
 //! the shared directory, and on log text only for the due walk's reason,
-//! compared with `Won::words`.
+//! compared with `Won::words`, and for a record set aside, compared with
+//! `shared_live::skip_line`.
 
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -28,7 +29,7 @@ use crate::commands::profile::rotate::cycle::event_read::measure_and_decide_by;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
-    Fleet, clock, fleet, reporter, set_clock,
+    Fleet, clock, fleet, name, reporter, set_clock,
 };
 use crate::commands::profile::rotate::log::wake_msg::Won;
 use crate::commands::profile::rotate::measure::{Gathered, Live, ProbeLabel};
@@ -43,7 +44,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::shared_live;
+use super::shared_live::{self, SharedLive, Skip};
+use crate::commands::profile::rotate::switch::{Switched, switch_live};
+use crate::commands::profile::rotate::{TuneFlags, daemon, settings};
+use crate::commands::profile::sign_in_end::Claude;
 
 thread_local! {
     /// What each login gives when it is read.
@@ -123,7 +127,7 @@ fn cycle_in(f: &Fleet, shared: Option<&Path>, watch: bool) -> CycleOutcome {
     c.settings = reporter();
     c.now = clock;
     c.reread = Some(reread);
-    c.shared_live = shared.map(Path::to_path_buf);
+    c.settings.shared_live = SharedLive::of(shared);
     c.watch = watch;
     set_clock(clock() + 60);
     run_cycle(&mut c, Mode::Watch).expect("the cycle runs")
@@ -210,6 +214,7 @@ fn each_rotator_records_its_live_login_in_its_own_file() {
     // Each rotator reads the other's login and not its own.
     let names = |own: &str| -> Vec<String> {
         shared_live::read_dir(dir.path(), own)
+            .0
             .into_iter()
             .map(|n| n.as_str().to_string())
             .collect()
@@ -278,12 +283,14 @@ fn a_watch_walk_not_due_takes_the_first_by_name_without_the_record() {
 }
 
 /// The background watch, due: its walk reads every plan login and ranks
-/// them with the record.
+/// them with the record. `spare` has no room, so `aa` is the next after
+/// `bb` and the record is why `bb` won.
 #[test]
 fn a_watch_walk_due_ranks_the_login_live_elsewhere_second() {
     let (a, b) = pair();
     let dir = shared();
     b_goes_live_on_aa(&b, dir.path());
+    set("spare", rd(100.0, 100.0, None));
     assert_eq!(
         watch_cycle(&a, Some(dir.path())),
         CycleOutcome::Swapped,
@@ -314,13 +321,35 @@ fn a_login_live_elsewhere_is_chosen_when_it_is_the_only_candidate() {
     assert!(a.live_is("aa"), "{}", log_of(&a.e));
 }
 
+/// Ruling 12: `aa` has the most room and is live in the first rotator, so
+/// the second takes `bb`, which has less room but room.
 #[test]
-fn a_login_live_elsewhere_is_chosen_when_it_is_the_best_candidate() {
+fn a_login_live_elsewhere_ranks_after_a_login_with_less_room() {
+    let (a, b) = pair();
+    let dir = shared();
+    table(at_threshold());
+    set("bb", rd(50.0, 40.0, None));
+    assert_eq!(cycle(&b, Some(dir.path())), CycleOutcome::Swapped);
+    assert!(b.live_is("aa"), "{}", log_of(&b.e));
+    assert_eq!(
+        cycle(&a, Some(dir.path())),
+        CycleOutcome::Swapped,
+        "{}",
+        log_of(&a.e)
+    );
+    assert!(a.live_is("bb"), "{}", log_of(&a.e));
+}
+
+/// Ruling 12: when `aa`, live in the first rotator, is the only login with
+/// room (`bb`'s session is past `--session-at` and `spare` is full), the
+/// second rotator takes it.
+#[test]
+fn a_login_live_elsewhere_is_taken_when_no_other_has_room() {
     let (a, b) = pair();
     let dir = shared();
     b_goes_live_on_aa(&b, dir.path());
-    // `bb` now has less room than `aa`.
-    set("bb", rd(50.0, 20.0, None));
+    set("bb", rd(90.0, 20.0, None));
+    set("spare", rd(100.0, 100.0, None));
     assert_eq!(
         cycle(&a, Some(dir.path())),
         CycleOutcome::Swapped,
@@ -328,6 +357,33 @@ fn a_login_live_elsewhere_is_chosen_when_it_is_the_best_candidate() {
         log_of(&a.e)
     );
     assert!(a.live_is("aa"), "{}", log_of(&a.e));
+}
+
+/// Ruling 4: a cycle held by a `profile switch` pin writes the record too,
+/// naming the login the switch made live.
+#[test]
+fn a_held_cycle_after_a_switch_records_the_switched_login() {
+    let (a, _) = pair();
+    let dir = shared();
+    table(with_room());
+    assert_eq!(cycle(&a, Some(dir.path())), CycleOutcome::Stayed);
+    assert_eq!(records(dir.path())[&own(&a)]["live"], "work");
+    {
+        let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let _g = EnvGuard::set([
+            ("HOME", a.e.home.to_str().unwrap()),
+            ("AMPLIHACK_CLAUDE_PROFILE_ROOT", a.e.root.to_str().unwrap()),
+        ]);
+        let got = switch_live(&a.e.store, &a.e.home, &name("bb"), Claude::CacheOnly);
+        assert!(matches!(got, Ok(Ok(Switched::Moved { .. }))), "{got:?}");
+    }
+    assert_eq!(
+        cycle(&a, Some(dir.path())),
+        CycleOutcome::Held,
+        "{}",
+        log_of(&a.e)
+    );
+    assert_eq!(records(dir.path())[&own(&a)]["live"], "bb");
 }
 
 #[test]
@@ -398,6 +454,57 @@ fn an_unreadable_shared_directory_counts_as_not_live_elsewhere() {
         std::fs::read(&path).unwrap(),
         b"kept",
         "the file is left alone"
+    );
+}
+
+/// Ruling 3: a record of another version is set aside with a `skip:` line
+/// naming its file and the reason, and counts as not live elsewhere.
+#[test]
+fn a_record_of_another_version_is_set_aside_with_a_skip_line() {
+    let dir = shared();
+    let body = r#"{"version":2,"live":"aa","at":1}"#;
+    std::fs::write(dir.path().join("other.json"), body).unwrap();
+    let (a, _) = pair();
+    table(at_threshold());
+    assert_eq!(cycle(&a, Some(dir.path())), CycleOutcome::Swapped);
+    let log = log_of(&a.e);
+    assert!(a.live_is("aa"), "{log}");
+    let line = shared_live::skip_line("other.json", &Skip::Version);
+    assert_eq!(log.matches(&line).count(), 1, "{log}");
+}
+
+/// Ruling 3: each record set aside is named with its reason; a writer's
+/// temporary file and a file not ending in `.json` are not records.
+#[test]
+fn each_record_set_aside_is_named_with_its_reason() {
+    let dir = shared();
+    let put = |n: &str, b: &[u8]| std::fs::write(dir.path().join(n), b).unwrap();
+    put("json.json", b"{not json");
+    put("version.json", br#"{"version":2,"live":"aa","at":1}"#);
+    put("profile.json", br#"{"version":1,"live":"../aa","at":1}"#);
+    put("long.json", "x".repeat(5000).as_bytes());
+    put("utf8.json", &[b'{', 0xff, b'}']);
+    put("good.json", br#"{"version":1,"live":"bb","at":1}"#);
+    put(".good.json.1.tmp", b"{");
+    put("notes.txt", b"{");
+    let (live, mut skips) = shared_live::read_dir(dir.path(), "own.json");
+    let live: Vec<&str> = live.iter().map(ProfileName::as_str).collect();
+    assert_eq!(live, ["bb"]);
+    skips.sort_by(|x, y| x.0.cmp(&y.0));
+    let want = [
+        ("json.json", Skip::NotJson),
+        ("long.json", Skip::TooLong),
+        ("profile.json", Skip::Profile),
+        ("utf8.json", Skip::NotUtf8),
+        ("version.json", Skip::Version),
+    ];
+    let want: Vec<(String, Skip)> = want.into_iter().map(|(n, w)| (n.into(), w)).collect();
+    assert_eq!(skips, want);
+    let (live, skips) = shared_live::read_dir(&dir.path().join("good.json"), "own.json");
+    assert!(live.is_empty());
+    assert!(
+        matches!(skips.as_slice(), [(_, Skip::NotListed(_))]),
+        "{skips:?}"
     );
 }
 
@@ -474,9 +581,19 @@ fn an_empty_or_relative_setting_is_a_config_error() {
     }
 }
 
+/// Ruling 1: `start` resolves the directory with the other settings and
+/// passes it to the background `watch` as the flag; off, it passes none.
 #[test]
-fn the_background_watch_gets_the_directory_as_an_explicit_flag() {
-    assert!(shared_live::args(None).is_empty());
-    let got = shared_live::args(Some(Path::new("/s")));
-    assert_eq!(got, [shared_live::FLAG.to_string(), "/s".to_string()]);
+fn start_passes_the_directory_to_the_background_watch_as_a_flag() {
+    let tune = TuneFlags {
+        shared_live_dir: Some("/s".into()),
+        ..TuneFlags::default()
+    };
+    let s = settings::resolve(&tune, None, &env_of(None)).unwrap();
+    let args = daemon::spawned_args(&s);
+    let i = args.iter().position(|a| a == shared_live::FLAG);
+    assert_eq!(i.map(|i| args[i + 1].as_str()), Some("/s"), "{args:?}");
+    let off = settings::resolve(&TuneFlags::default(), None, &env_of(None)).unwrap();
+    let args = daemon::spawned_args(&off);
+    assert!(!args.iter().any(|a| a == shared_live::FLAG), "{args:?}");
 }

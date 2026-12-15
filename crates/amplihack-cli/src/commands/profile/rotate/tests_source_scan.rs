@@ -202,7 +202,7 @@ fn the_pin_gate_runs_before_claude_is_looked_for() {
     // Issue #1844: `claude` is looked up lazily inside measuring, so the
     // gate must come before `measure_and_decide`, and the cycle itself never
     // looks it up.
-    let cycle = body_of(&source("cycle.rs"), "run_cycle");
+    let cycle = body_of(&source("cycle.rs"), "cycle_steps");
     assert!(!cycle.contains("resolve_claude_binary"), "run_cycle");
     assert_before(&cycle, "pin::gate", "measure_and_decide", "run_cycle");
     let dry = body_of(&source("dry_run.rs"), "dry_run");
@@ -212,7 +212,7 @@ fn the_pin_gate_runs_before_claude_is_looked_for() {
 
 #[test]
 fn run_cycle_shares_the_locked_prelude_with_switch() {
-    let cycle = body_of(&source("cycle.rs"), "run_cycle");
+    let cycle = body_of(&source("cycle.rs"), "cycle_steps");
     assert!(
         cycle.contains("locked_prelude"),
         "run_cycle uses the prelude"
@@ -364,8 +364,8 @@ fn a_held_cycle_records_no_measurement() {
     // D3/#1659: `measured_at` is `None` on the held path, so the limit-resume
     // hook never wakes sessions on a login nobody measured. The prefix also
     // matches the five-argument `record` of #1695 (`.., t, None, None)`).
-    // The held path is `held::held_cycle`, called by `run_cycle`.
-    assert!(squeezed(&body_of(&source("cycle.rs"), "run_cycle")).contains("held_cycle("));
+    // The held path is `held::held_cycle`, called by `run_cycle`'s steps.
+    assert!(squeezed(&body_of(&source("cycle.rs"), "cycle_steps")).contains("held_cycle("));
     let held = squeezed(&body_of(&source("held.rs"), "held_cycle"));
     assert!(
         held.contains("CycleOutcome::Held,t,None"),
