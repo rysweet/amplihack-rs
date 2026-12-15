@@ -328,6 +328,7 @@ EOF
         fi
         own_worktree adopt "$found" "$head"
         unlock_worktrees
+        install_repo_hooks "$script_dir" "$found"
         printf '%s\n' "$found"
         return 0
     fi
@@ -356,12 +357,20 @@ EOF
     verify_worktree "$found" "$head" "$common" || refuse "the new worktree failed verification"
     own_worktree record "$found" "$head"
     unlock_worktrees
+    install_repo_hooks "$script_dir" "$found"
     printf '%s\n' "$found"
 }
 
 # own_worktree <record|adopt> <path> <branch> — issue #1808: record a new
 # worktree so cleanup may remove it later, or adopt a reused one so it stays
 # owned by this run while it is active. A failure is only a warning.
+# install_repo_hooks <tools-dir> <worktree>: the repository's pre-commit and
+# pre-push hooks before the round's first commit (#2626). Never refuses: a
+# missing hook is reported on stderr and stops the round's push instead.
+install_repo_hooks() {
+    [ ! -f "$1/workflow_repo_hooks.sh" ] || bash "$1/workflow_repo_hooks.sh" install "$2" >&2 || true
+}
+
 own_worktree() {
     local recorder
     recorder="$(dirname -- "${BASH_SOURCE[0]}")/amplihack_run_owned.sh"

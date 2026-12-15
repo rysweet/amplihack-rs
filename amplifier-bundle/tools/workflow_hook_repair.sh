@@ -27,7 +27,9 @@
 # needs nothing the bare command did not.
 #
 # Return codes: 0 ok, the command's own rc when the failure was not a hook
-# rejection, 1 stuck / evaluator_done_unresolved / refused / usage_limit, 79 terminal, 2
+# rejection, 1 stuck / evaluator_done_unresolved / refused / usage_limit /
+# hooks-missing (a push from a checkout without the repository's hooks,
+# #2626), 79 terminal, 2
 # usage. HOOK_REPAIR_STATUS, HOOK_REPAIR_HOOK_IDS, HOOK_REPAIR_REASON,
 # HOOK_REPAIR_ROUNDS and HOOK_REPAIR_EVIDENCE_DIR are set on every return.
 # Nothing is written to stdout, no trap is installed, and all loop state is
@@ -40,6 +42,11 @@ HOOK_REPAIR_TAIL_BYTES=16384
 # The bundle this file was loaded from; recipes are taken from it, never from
 # the worktree under repair (#1543).
 HOOK_REPAIR_TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+# repo_hooks_install and repo_hooks_require_for_push (#2626). Without them a
+# push is not attempted: see the hooks-missing status in hook_repair_run.
+# shellcheck source=workflow_repo_hooks.sh
+. "${HOOK_REPAIR_TOOLS_DIR}/workflow_repo_hooks.sh" \
+  || echo "ERROR: workflow_hook_repair.sh: ${HOOK_REPAIR_TOOLS_DIR}/workflow_repo_hooks.sh did not load; recipe-owned pushes will stop (#2626)." >&2
 
 # Credential-like key names, case-insensitive without relying on sed's I flag.
 HOOK_REPAIR_SECRET_KEY='([Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Aa][Cc][Cc][Ee][Ss][Ss][_-]?[Kk][Ee][Yy]|[Pp][Rr][Ii][Vv][Aa][Tt][Ee][_-]?[Kk][Ee][Yy]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll])'
@@ -469,6 +476,7 @@ hook_repair_result_line() {
 hook_repair_step15_reason() {
   case "${HOOK_REPAIR_STATUS:-}" in
     terminal) printf 'orchestration-unavailable' ;;
+    hooks-missing) printf 'hooks-missing:%s:%s' "$1" "${HOOK_REPAIR_HOOK_IDS:-unknown}" ;;
     stuck|refused|evaluator_done_unresolved|usage_limit)
       printf 'hook-rejected-%s:%s:%s' "$HOOK_REPAIR_STATUS" "$1" "${HOOK_REPAIR_HOOK_IDS:-unknown}" ;;
     *) return 1 ;;
@@ -587,6 +595,21 @@ hook_repair_run() {
   bin="${AMPLIHACK_BIN:-amplihack}"
   round_recipe="${HOOK_REPAIR_ROUND_RECIPE:-${HOOK_REPAIR_TOOLS_DIR%/*}/recipes/hook-rejection-repair.yaml}"
   health_recipe="${HOOK_REPAIR_HEALTH_RECIPE:-${HOOK_REPAIR_TOOLS_DIR%/*}/recipes/loop-health-evaluator.yaml}"
+
+  # --- the repository's hooks (#2626) ----------------------------------------
+  # A commit first gets the hooks the checkout lacks, so its pre-commit hook
+  # runs. A push never installs: with a hook missing it stops before pushing.
+  if [ "$op" = "commit" ]; then
+    if declare -F repo_hooks_install >/dev/null; then repo_hooks_install "$wt"; fi
+  elif ! declare -F repo_hooks_require_for_push >/dev/null; then
+    echo "ERROR: hook_repair_run: cannot check the repository's hooks before ${step} pushes, because workflow_repo_hooks.sh did not load; not pushing (#2626)." >&2
+    HOOK_REPAIR_STATUS="hooks-missing"; HOOK_REPAIR_REASON="workflow_repo_hooks.sh did not load"
+    return 1
+  elif ! repo_hooks_require_for_push "$wt"; then
+    HOOK_REPAIR_STATUS="hooks-missing"; HOOK_REPAIR_HOOK_IDS="${REPO_HOOKS_MISSING// /,}"
+    HOOK_REPAIR_REASON="the ${REPO_HOOKS_MISSING} hook is missing in ${REPO_HOOKS_DIR}"
+    return 1
+  fi
 
   # --- first attempt ----------------------------------------------------------
   # Its output is kept in the git directory, which a commit or push needs to

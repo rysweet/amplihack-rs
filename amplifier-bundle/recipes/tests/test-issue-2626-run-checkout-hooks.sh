@@ -1,0 +1,283 @@
+#!/usr/bin/env bash
+# Issue #2626: a run's checkout runs the repository's hooks from its first
+# commit and its first push.
+#
+# Each case makes a fresh clone of a local bare remote whose repository has a
+# .pre-commit-config.yaml and its own check script. A stand-in `pre-commit` on
+# PATH answers `install --hook-type ...` by writing hook scripts that run that
+# check script, which records the stage in a marker file and fails while a
+# FAIL file exists. The shipped recipe setup steps and helpers run unchanged.
+#
+#   1 the first commit after step-04 setup in a fresh clone runs pre-commit
+#   2 the first push from that worktree runs pre-push
+#   3 a worktree made by consensus setup runs both hooks
+#   4 hook_repair_run push stops before pushing when a hook is missing
+#   5 a checkpoint commit through commit_with_pre_commit_guard runs pre-commit
+#   6 a repository with no .pre-commit-config.yaml is left alone
+#
+# An optional argument runs one case by number.
+set -euo pipefail
+if [[ ${ISSUE_2626_ISOLATED:-0} != 1 ]]; then
+    exec env -i PATH=/usr/bin:/bin TMPDIR="${TMPDIR:-/tmp}" \
+        ISSUE_2626_ISOLATED=1 bash "$0" "$@"
+fi
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SOURCE="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+TEST_TMP="$(mktemp -d "${TMPDIR:-/tmp}/issue-2626.XXXXXX")"
+TEST_TMP="$(cd "$TEST_TMP" && pwd -P)"
+trap 'rm -rf -- "$TEST_TMP"' EXIT
+export HOME="$TEST_TMP/home" XDG_CONFIG_HOME="$TEST_TMP/config"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
+export AMPLIHACK_GIT_AUTHOR_NAME=Test AMPLIHACK_GIT_AUTHOR_EMAIL=test@example.com
+export AMPLIHACK_GIT_COMMITTER_NAME=Test AMPLIHACK_GIT_COMMITTER_EMAIL=test@example.com
+export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
+mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$TEST_TMP/bin" "$TEST_TMP/bundle/amplifier-bundle/tools"
+TOOLS="$TEST_TMP/bundle/amplifier-bundle/tools"
+for name in workflow_worktree_sweep workflow_worktree_deconflict workflow_pr_branch \
+    workflow_caller_branch_alias workflow_alias_reuse workflow_repo_hooks; do
+    cp "$SOURCE/amplifier-bundle/tools/$name.sh" "$TOOLS/"
+done
+export PATH="$TEST_TMP/bin:$PATH"
+
+# The stand-in pre-commit: `install --hook-type <t>...` writes one hook per
+# type into git's hooks directory. Each hook runs the repository's check.sh.
+cat > "$TEST_TMP/bin/pre-commit" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "${PRE_COMMIT_LOG:?}"
+[[ ${1:-} == install ]] || { echo "stub pre-commit: only install is supported" >&2; exit 2; }
+shift; types=()
+while (($#)); do
+    case "$1" in --hook-type|-t) types+=("$2"); shift 2 ;; *) shift ;; esac
+done
+((${#types[@]})) || types=(pre-commit)
+dir="$(git rev-parse --path-format=absolute --git-path hooks)"
+mkdir -p "$dir"
+for t in "${types[@]}"; do
+    printf '#!/usr/bin/env bash\nexec "$(git rev-parse --show-toplevel)/check.sh" %s\n' "$t" > "$dir/$t"
+    chmod +x "$dir/$t"
+    echo "pre-commit installed at $dir/$t"
+done
+STUB
+chmod +x "$TEST_TMP/bin/pre-commit"
+
+# Extract the shipped setup commands as the 1930 test does.
+awk '/^    command: \|/ {body=1;next} body && /^    [A-Za-z_-]+:/ {exit}
+     body {sub(/^      /, ""); print}' \
+    "$SOURCE/amplifier-bundle/recipes/workflow-worktree.yaml" > "$TEST_TMP/default.sh"
+awk '/^      ```bash/ {body=1;next} body && /^      ```/ {exit}
+     body {sub(/^      /, ""); print}' \
+    "$SOURCE/amplifier-bundle/recipes/consensus-issue-worktree.yaml" > "$TEST_TMP/consensus.sh"
+[[ -s "$TEST_TMP/default.sh" && -s "$TEST_TMP/consensus.sh" ]]
+bash -n "$TEST_TMP/default.sh" "$TEST_TMP/consensus.sh"
+
+FAILURES=0
+die() { echo "ASSERTION FAILED: $*" >&2; return 1; }
+markers() { cat "$MARKERS" 2>/dev/null || true; }
+remote_ref() { git --git-dir="$REMOTE" rev-parse -q --verify "refs/heads/$1" 2>/dev/null || echo none; }
+
+# fixture <name> [plain]: a bare remote seeded with the repository, and a
+# fresh clone of it at $CLONE with no hooks. `plain` leaves out the
+# .pre-commit-config.yaml.
+fixture() {
+    CASE_ROOT="$TEST_TMP/$1"; mkdir -p "$CASE_ROOT"
+    export MARKERS="$CASE_ROOT/markers" FAIL_FILE="$CASE_ROOT/FAIL" PRE_COMMIT_LOG="$CASE_ROOT/pre-commit.log"
+    : > "$MARKERS"; : > "$PRE_COMMIT_LOG"
+    REMOTE="$CASE_ROOT/remote.git"; local seed="$CASE_ROOT/seed"
+    git init -q --bare -b main "$REMOTE"
+    git init -q -b main "$seed"
+    printf 'base\n' > "$seed/base.txt"
+    if [[ ${2:-} != plain ]]; then
+        printf 'repos: []\n' > "$seed/.pre-commit-config.yaml"
+        cat > "$seed/check.sh" <<'CHECK'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >> "${MARKERS:?}"
+if [[ -e ${FAIL_FILE:?} ]]; then echo "fixture check: $1 failed" >&2; exit 1; fi
+CHECK
+        chmod +x "$seed/check.sh"
+    fi
+    git -C "$seed" add -A
+    git -C "$seed" commit -qm base
+    git -C "$seed" remote add origin "$REMOTE"
+    git -C "$seed" push -q origin main
+    CLONE="$CASE_ROOT/clone"
+    git clone -q "$REMOTE" "$CLONE"
+    git -C "$CLONE" remote set-head origin main
+    local h; for h in pre-commit pre-push; do
+        [[ ! -e "$CLONE/.git/hooks/$h" ]] || die "fixture: a fresh clone already has $h"
+    done
+    export AMPLIHACK_HOME="$TEST_TMP/bundle" AMPLIHACK_RUNTIME_ROOT="$CASE_ROOT/runtime"
+    export AMPLIHACK_STATE_DIR="$CASE_ROOT/state" AMPLIHACK_WORKTREE_BASE_REF=origin/main
+    export REPO_PATH="$CLONE" WORKTREE_DIR='' EXISTING_BRANCH='' PR_NUMBER=''
+    export TASK_DESCRIPTION='run checkout hooks' ISSUE_NUMBER=2626 BRANCH_PREFIX=fix
+}
+
+# run_setup <default|consensus>: the shipped setup in the fresh clone; sets WT and BRANCH.
+run_setup() {
+    (cd "$CLONE" && bash -euo pipefail "$TEST_TMP/$1.sh") \
+        > "$CASE_ROOT/setup.json" 2> "$CASE_ROOT/setup.err" \
+        || { cat "$CASE_ROOT/setup.err" >&2; die "$1 setup did not finish"; }
+    WT="$(jq -r .worktree_path "$CASE_ROOT/setup.json")"
+    BRANCH="$(jq -r .branch_name "$CASE_ROOT/setup.json")"
+    [[ -d "$WT" && "$WT" != "$CLONE" ]] || die "$1 setup made no linked worktree"
+}
+
+edit_and_stage() {
+    printf '%s\n' "$2" >> "$1/work.txt"
+    git -C "$1" add work.txt
+}
+
+# expect_commit_runs_hook <checkout>: a failing pre-commit blocks the first
+# commit, then a passing one lets it through; both runs are recorded.
+expect_commit_runs_hook() {
+    local co="$1" head
+    head="$(git -C "$co" rev-parse HEAD)"
+    edit_and_stage "$co" first
+    touch "$FAIL_FILE"; : > "$MARKERS"
+    if git -C "$co" commit -qm first 2> "$CASE_ROOT/commit.err"; then die "a failing pre-commit hook did not block the first commit"; fi
+    [[ "$(markers)" == pre-commit ]] || die "the first commit ran no pre-commit hook (markers: '$(markers)')"
+    [[ "$(git -C "$co" rev-parse HEAD)" == "$head" ]] || die "the blocked commit moved HEAD"
+    rm -f "$FAIL_FILE"; : > "$MARKERS"
+    git -C "$co" commit -qm first || die "the commit failed with a passing hook"
+    [[ "$(markers)" == pre-commit ]] || die "the passing commit ran no pre-commit hook"
+}
+
+# expect_push_runs_hook <checkout> <branch>: a failing pre-push blocks the
+# first push with the remote ref unchanged; a passing one publishes.
+expect_push_runs_hook() {
+    local co="$1" br="$2" before
+    before="$(remote_ref "$br")"
+    touch "$FAIL_FILE"; : > "$MARKERS"
+    if git -C "$co" push -q origin "HEAD:refs/heads/$br" 2> "$CASE_ROOT/push.err"; then die "a failing pre-push hook did not block the first push"; fi
+    [[ "$(markers)" == pre-push ]] || die "the first push ran no pre-push hook (markers: '$(markers)')"
+    [[ "$(remote_ref "$br")" == "$before" ]] || die "the blocked push changed the remote ref"
+    rm -f "$FAIL_FILE"; : > "$MARKERS"
+    git -C "$co" push -q origin "HEAD:refs/heads/$br" || die "the push failed with a passing hook"
+    [[ "$(markers)" == pre-push ]] || die "the passing push ran no pre-push hook"
+    [[ "$(remote_ref "$br")" == "$(git -C "$co" rev-parse HEAD)" ]] || die "the push did not publish HEAD"
+}
+
+case_1() {
+    fixture first-commit
+    run_setup default
+    grep -q "INFO: installed the repository's pre-commit and pre-push hooks" "$CASE_ROOT/setup.err" \
+        || die "step-04 did not report installing the hooks"
+    expect_commit_runs_hook "$WT"
+    # The clone shares the hooks directory, so its own first commit runs them too.
+    expect_commit_runs_hook "$CLONE"
+}
+
+case_2() {
+    fixture first-push
+    run_setup default
+    edit_and_stage "$WT" one; git -C "$WT" commit -qm one
+    expect_push_runs_hook "$WT" "$BRANCH"
+}
+
+case_3() {
+    fixture consensus-worktree
+    run_setup consensus
+    expect_commit_runs_hook "$WT"
+    expect_push_runs_hook "$WT" "$BRANCH"
+}
+
+# case_4_variant <hook>: with <hook> removed after setup, a recipe-owned push stops.
+case_4_variant() {
+    local gone="$1" rc=0 before hooks
+    fixture "missing-$gone"
+    run_setup default
+    edit_and_stage "$WT" one; git -C "$WT" commit -q -m one
+    hooks="$(git -C "$WT" rev-parse --path-format=absolute --git-path hooks)"
+    rm -f "$hooks/$gone"; : > "$PRE_COMMIT_LOG"; : > "$MARKERS"
+    before="$(remote_ref "$BRANCH")"
+    (
+        cd "$WT"
+        . "$SOURCE/amplifier-bundle/tools/workflow_hook_repair.sh"
+        hook_repair_run push step-15-commit-push --fix-message "fix: hooks" \
+            -- git push -q origin "HEAD:refs/heads/$BRANCH" || rc=$?
+        printf '%s %s %s\n' "$rc" "$HOOK_REPAIR_STATUS" "$(hook_repair_step15_reason push)"
+    ) > "$CASE_ROOT/push.out" 2> "$CASE_ROOT/push.err"
+    read -r rc status reason < "$CASE_ROOT/push.out"
+    [[ "$rc" != 0 ]] || die "hook_repair_run pushed without the $gone hook"
+    [[ "$status" == hooks-missing ]] || die "status is '$status', not hooks-missing"
+    [[ "$reason" == "hooks-missing:push:$gone" ]] || die "step-15 reason is '$reason'"
+    grep -q "ERROR: not pushing: the $gone hook is missing" "$CASE_ROOT/push.err" \
+        || { cat "$CASE_ROOT/push.err" >&2; die "stderr does not name the missing $gone hook"; }
+    [[ "$(remote_ref "$BRANCH")" == "$before" ]] || die "the remote ref changed"
+    [[ ! -s "$PRE_COMMIT_LOG" && ! -e "$hooks/$gone" ]] || die "the push path installed hooks silently"
+    [[ ! -s "$MARKERS" ]] || die "a hook ran although the push was stopped first"
+}
+case_4() { case_4_variant pre-push; case_4_variant pre-commit; }
+
+# run_guarded <checkout> <op...>: the checkpoint commit helpers as the recipes load them.
+run_guarded() {
+    local co="$1"; shift
+    (
+        cd "$co"
+        . "$SOURCE/amplifier-bundle/tools/git-identity.sh"
+        . "$SOURCE/amplifier-bundle/tools/workflow_hook_repair.sh"
+        . "$SOURCE/amplifier-bundle/tools/workflow_checkpoint_commit.sh"
+        "$@"
+    )
+}
+
+case_5() {
+    local head
+    fixture checkpoint
+    # No setup step: the checkpoint is the first thing to touch the clone.
+    head="$(git -C "$CLONE" rev-parse HEAD)"
+    edit_and_stage "$CLONE" checkpoint
+    touch "$FAIL_FILE"; : > "$MARKERS"
+    if run_guarded "$CLONE" commit_with_pre_commit_guard -q -m "wip: checkpoint" 2> "$CASE_ROOT/guard.err"; then
+        die "a failing pre-commit hook did not stop the checkpoint commit"
+    fi
+    [[ "$(markers)" == pre-commit ]] || die "the checkpoint commit ran no pre-commit hook"
+    [[ "$(git -C "$CLONE" rev-parse HEAD)" == "$head" ]] || die "the stopped checkpoint moved HEAD"
+    rm -f "$FAIL_FILE"; : > "$MARKERS"
+    run_guarded "$CLONE" commit_with_pre_commit_guard -q -m "wip: checkpoint" 2> "$CASE_ROOT/guard.err" \
+        || { cat "$CASE_ROOT/guard.err" >&2; die "the checkpoint commit failed with a passing hook"; }
+    [[ "$(markers)" == pre-commit ]] || die "the passing checkpoint ran no pre-commit hook"
+
+    # The same through hook_repair_run commit, in another fresh clone.
+    fixture checkpoint-repair
+    edit_and_stage "$CLONE" checkpoint
+    run_guarded "$CLONE" hook_repair_run commit checkpoint-after-implementation \
+        -- commit_with_pre_commit_guard -q -m "wip: checkpoint" 2> "$CASE_ROOT/guard.err" \
+        || { cat "$CASE_ROOT/guard.err" >&2; die "hook_repair_run commit failed"; }
+    [[ "$(markers)" == pre-commit ]] || die "hook_repair_run commit ran no pre-commit hook"
+}
+
+case_6() {
+    local hooks
+    fixture no-config plain
+    run_setup default
+    hooks="$(git -C "$WT" rev-parse --path-format=absolute --git-path hooks)"
+    edit_and_stage "$WT" plain
+    run_guarded "$WT" commit_with_pre_commit_guard -q -m plain 2> "$CASE_ROOT/guard.err" \
+        || { cat "$CASE_ROOT/guard.err" >&2; die "a plain commit failed"; }
+    (
+        cd "$WT"
+        . "$SOURCE/amplifier-bundle/tools/workflow_hook_repair.sh"
+        hook_repair_run push step-15-commit-push --fix-message "fix: hooks" \
+            -- git push -q origin "HEAD:refs/heads/$BRANCH"
+    ) 2> "$CASE_ROOT/push.err" || { cat "$CASE_ROOT/push.err" >&2; die "a repository without a config was stopped"; }
+    [[ "$(remote_ref "$BRANCH")" == "$(git -C "$WT" rev-parse HEAD)" ]] || die "the push did not publish"
+    [[ ! -s "$PRE_COMMIT_LOG" ]] || die "pre-commit install ran in a repository without a config"
+    [[ ! -e "$hooks/pre-commit" && ! -e "$hooks/pre-push" ]] || die "hooks were installed without a config"
+}
+
+run_case() {
+    echo "--- case $1"
+    # Not inside `if`: there set -e would be ignored and a failed check would pass.
+    local rc
+    set +e; ( set -e; "case_$1" ); rc=$?; set -e
+    if ((rc == 0)); then echo "PASS case $1"; else echo "FAIL case $1"; FAILURES=$((FAILURES + 1)); fi
+}
+
+if (($#)); then
+    for c in "$@"; do run_case "$c"; done
+else
+    for c in 1 2 3 4 5 6; do run_case "$c"; done
+fi
+if ((FAILURES)); then echo "$FAILURES case(s) failed" >&2; exit 1; fi
+echo "All issue #2626 cases passed"
