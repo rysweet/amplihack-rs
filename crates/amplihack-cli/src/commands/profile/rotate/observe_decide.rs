@@ -4,16 +4,20 @@
 //! target rule, and with what the cycle saw of each login kept in
 //! [`Measurement::seen`] for its lines. Each pass loads the rotate ledger.
 //! The cycle shares one snapshot of persisted model usage across passes.
-//! History is read once a cycle at the edge (`Extra::for_cycle`).
+//! History is read once a cycle at the edge (`Extra::for_cycle`). The
+//! entry point for tests, `decide_measured`, is in `observe.rs` (issue #3867,
+//! for the line budget).
 
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
 use super::super::damp::{damp, high_use, is_failed_probe_swap, keep_for_home_key, next_failed};
 use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap, session_room};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
+use super::super::decide::{relief_reason, session_room};
 use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag};
+use super::super::settings::credit_fallback_hook as fallback;
 use super::super::spend_blocks::call_check::lift_accepted;
 use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
@@ -25,21 +29,6 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
 use amplihack_utils::organisation_affinity::{Affinity, Need};
-
-/// Step 5 of a cycle: the overflow-aware decision on this cycle's probes,
-/// the live profile's and each candidate's, measured from `measured_at`,
-/// with nothing substituted. Tests that stub probing call this, so they run
-/// the real decision.
-#[cfg(test)]
-pub(in crate::commands::profile::rotate) fn decide_measured(
-    ctx: &Ctx,
-    snap: &Snap,
-    probe: Probed,
-    probes: Vec<(ProfileName, Probed)>,
-    measured_at: i64,
-) -> Result<Measurement, ProfileError> {
-    decide_with(ctx, snap, probe, probes, measured_at, &Extra::default())
-}
 
 /// The reading of a login with an active recorded block: no room (issue
 /// #2890, `overflow_blocked::no_room`).
@@ -234,10 +223,31 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .filter(|o| !snap.platform_live() && !live_over && live_name == Some(&o.name));
     let verdict = sign_in_end::live_due(snap, &input, verdict, &measured, &eligible); // #3750
     let alert_before = verdict.decision == Decision::Alert;
-    let verdict = match outlook {
+    let mut verdict = match outlook {
         None => verdict,
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
+    let source = snap.source_org(); // #3867: the credit fallback, on an ALERT with no plan room.
+    let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
+    let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
+    let read_now = |n: &ProfileName| probes.iter().any(|(m, p)| m == n && fallback::read_now(p));
+    let unread: Vec<ProfileName> = unmeasured_plan.iter().chain(&refused).cloned().collect();
+    let cy = fallback::Cycle {
+        live: live_name,
+        live_marked: on_overflow || live_over,
+        live_room: room,
+        live_spend_limit: probe.spend_limit,
+        live_ended: snap.ended_owner.is_some(),
+        unread: &unread,
+        skips: &snap.skips,
+        measured: &measured,
+        overflow: &is_overflow,
+        block: &active_block,
+        kept_out: &out,
+        read_now: &read_now,
+        now: t,
+    };
+    let fb = fallback::apply(&mut verdict.decision, s, &cy);
     // A spend limit on a live overflow profile is handled by its block, so
     // it does not count towards the failed live probes.
     let failed = if live_over && probe.spend_limit {
@@ -270,19 +280,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
-    let decision = match decision {
-        Decision::Swap {
-            to,
-            reason: Reason::Threshold,
-        } => {
-            let reason = measured
-                .iter()
-                .find(|c| c.name == to)
-                .map_or(Reason::Threshold, |c| target::swap_reason(s, &c.reading));
-            Decision::Swap { to, reason }
-        }
-        d => d,
-    };
+    let decision = relief_reason(s, decision, &measured);
     // A damped move off credits is a stay on them.
     let tag = match (&decision, verdict.tag) {
         (Decision::Stay, Some(Tag::Out)) => Some(Tag::On),
@@ -322,7 +320,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     seen.live_blocked = live_name
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);
-    seen.may_cross = may_cross;
+    (seen.may_cross, seen.credit_fallback) = (may_cross, fb); // Issue #3867.
     let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.
     seen.credit_pointable = pointable(ctx, snap, facts, may_cross, &decision)?;
     // Issues #3663, #3728: what ended the hold for a swap inside it.
@@ -344,14 +342,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the
         // live figures the ALERT came from.
-        let source = snap.source_org();
-        let reachable = |c: &&Measured| {
-            may_cross || Affinity::between(source, snap.org_of(&c.name)) != Affinity::Crossing
-        };
         let movable: Vec<Measured> = measured
             .iter()
             .filter(|c| !is_overflow(&c.name))
-            .filter(reachable)
+            .filter(|c| may_cross || !far(c))
             .map(|c| Measured {
                 reading: if blocked(&c.name) { NO_ROOM } else { c.reading },
                 ..c.clone()

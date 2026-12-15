@@ -85,6 +85,9 @@ pub struct TuneFlags {
     /// Models this host's sessions use (Fable, Opus, Sonnet), comma-separated: a call naming the model checks a login whose reading shows no week for it before a move onto it, and a login's record of a limit on another model does not keep it out (default: none)
     #[arg(long, value_name = "MODEL[,MODEL]")]
     pub models: Option<String>,
+    /// Profile to take, even with its usage reading full, when no plan login has room; it leaves as soon as one has (default: none)
+    #[arg(long, value_name = "PROFILE")]
+    pub credit_fallback: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, clap::Args)]

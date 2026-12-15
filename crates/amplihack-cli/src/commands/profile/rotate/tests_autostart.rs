@@ -239,6 +239,20 @@ fn run_at(
 
 // --- Starting ------------------------------------------------------------
 
+/// Issue #3867, review round 2 of #3873, ruling 12: a credit fallback that
+/// names no profile in the store fails the launch; no rotator is started.
+#[test]
+fn a_credit_fallback_naming_no_profile_starts_no_rotator() {
+    let f = fx();
+    let (o, _) = f.run_with(Opts {
+        env: vec![("AMPLIHACK_ROTATE_CREDIT_FALLBACK", "missing")],
+        ..Opts::default()
+    });
+    assert_eq!(o, Outcome::Failed);
+    assert_eq!(f.spawned(), 0);
+    assert!(f.rotate_err().contains("AMPLIHACK_ROTATE_CREDIT_FALLBACK"));
+}
+
 #[test]
 fn nothing_running_starts_one_rotator_and_prints_one_line() {
     let f = fx();

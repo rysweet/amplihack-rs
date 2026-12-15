@@ -235,6 +235,9 @@ pub struct Seen {
     /// Issue #3733: the one credit login kept out only by its running session
     /// that the overflow rule would take were it free (`credit_pointer::pointable`).
     pub credit_pointable: Option<ProfileName>,
+    /// Issue #3867: what the credit fallback's hook gave: its log line, and
+    /// whether the host is on it for want of plan room.
+    pub credit_fallback: super::super::settings::credit_fallback_hook::Outcome,
 }
 
 impl Seen {
