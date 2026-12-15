@@ -801,3 +801,9 @@ mod issue_3769_credit_switch;
 // as a limit on that model and writes no block.
 #[path = "issue_3817_spend_model_limit.rs"]
 mod issue_3817_spend_model_limit;
+
+// Issue #3860: a spent live login moves to the login above the week ceiling
+// with session room and the most room, before a credit login, when no plan
+// login under the ceiling has session room.
+#[path = "issue_3860_above_ceiling.rs"]
+mod issue_3860_above_ceiling;
