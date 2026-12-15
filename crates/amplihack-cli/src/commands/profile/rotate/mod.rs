@@ -135,7 +135,7 @@ mod swap_check;
 #[cfg(unix)]
 mod swap_expect;
 #[cfg(unix)]
-mod swap_finish;
+pub(super) mod swap_finish;
 #[cfg(unix)]
 mod swap_outgoing;
 #[cfg(unix)]

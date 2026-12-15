@@ -119,17 +119,18 @@ pub fn mismatched(state: &State, name: &ProfileName, account: &Account) -> Optio
 
 /// Records `account` for `name` in the state under `root`, printing a
 /// warning when it cannot be saved. With `keep`, an existing record is left
-/// in place.
-pub fn save(root: &Path, name: &ProfileName, account: &Account, keep: bool) {
+/// in place. `true` when the record was saved or, with `keep`, kept.
+pub fn save(root: &Path, name: &ProfileName, account: &Account, keep: bool) -> bool {
     let saved = State::new(root).and_then(|state| {
         if keep && recorded(&state, name).is_some() {
             return Ok(());
         }
         record(&state, name, account)
     });
-    if let Err(e) = saved {
+    if let Err(e) = &saved {
         eprintln!("warning: the recorded account for profile '{name}' was not saved: {e}");
     }
+    saved.is_ok()
 }
 
 /// Removes the record for `name` in the state under `root`, printing a

@@ -2031,6 +2031,44 @@ mentions a usage limit matches, and a future wording that uses none of these
 phrases does not. A refused screen leaves the session exactly where the exit
 `2` wake leaves it.
 
+### Account moves approved in advance
+
+When a person answers the account-change menu above with `Continue, and
+don't ask again`, Claude Code records that pair of logins in
+`approvedAccountMoves` in `~/.claude.json`. amplihack writes those pairs in
+advance for moves among the plan logins of one organization. When the
+rotator moves the live login onto a plan login, and when
+`amplihack profile login` signs a plan profile in, it adds the missing
+pairs, keeps a backup of the file on each day it adds a pair (the seven
+newest days are kept) and logs one line in the rotate log: the counts, or
+why no pair was added. A move onto a credit or API-key login, or into
+another organization, gets no pair. A move that adopts a live login no
+profile holds pairs the adopted login like any other plan login of the
+incoming organization.
+
+No run has yet shown that a session already running reads pairs written
+after it started. Until one does, expect a standing session to stop at the
+menu after a move as before. The limit-resume hook described above types
+nothing on that menu. The `move-resume` hook answers it, within the limits
+in [Login-move resume](../reference/profile-command.md#login-move-resume).
+
+It is on by default. To turn it off, set the variable to `0` or `off` in
+the shell that starts the rotator and in the one where you run
+`profile login`, then start the rotator again. `rotate start` passes the
+setting to the background rotator as `--approve-account-moves`, and a
+launch that autostarts the rotator does the same with the variable it
+sees:
+
+```sh
+export AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES=off
+amplihack profile rotate stop && amplihack profile rotate start
+```
+
+`1` or `on` turns it back on. Any other value counts as off and prints one
+warning. Turning it off removes no pair already written. The details, including
+where the backups go, are in
+[Account moves held for Claude Code](../reference/profile-command.md#account-moves-held-for-claude-code).
+
 ### The keys it sends
 
 For a session in a tmux pane proved to be its own terminal, and showing a
