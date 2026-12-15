@@ -82,6 +82,11 @@ pub(super) struct Fake {
     pub(super) ended_from: Option<i64>,
     /// The virtual second of each reading of that block.
     pub(super) lift_probes: Vec<i64>,
+    /// Virtual second from which the rotator's credit pointer names a login
+    /// the attempt's launch did not resolve (issue #3733).
+    pub(super) pointed_from: Option<i64>,
+    /// The virtual second of each reading of that pointer.
+    pub(super) pointer_probes: Vec<i64>,
 }
 
 impl Fake {
@@ -109,6 +114,8 @@ impl Fake {
             lifted_from: None,
             ended_from: None,
             lift_probes: Vec::new(),
+            pointed_from: None,
+            pointer_probes: Vec::new(),
         }
     }
 
@@ -128,6 +135,7 @@ impl Fake {
         at.extend(self.change_room_from);
         at.extend(self.lifted_from);
         at.extend(self.ended_from);
+        at.extend(self.pointed_from);
         at.extend(self.writes.iter().copied());
         at
     }
@@ -231,6 +239,11 @@ impl WaitDeps for Fake {
         } else {
             None
         }
+    }
+
+    fn credit_pointed(&mut self) -> bool {
+        self.pointer_probes.push(self.elapsed());
+        self.pointed_from.is_some_and(|t| self.elapsed() >= t)
     }
 
     fn log(&mut self, line: &str) {
