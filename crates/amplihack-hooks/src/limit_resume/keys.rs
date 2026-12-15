@@ -975,7 +975,7 @@ fn is_exit_menu_line(line: &str) -> bool {
 
 /// Whether a trimmed line is a horizontal rule, such as the one Claude Code
 /// draws above its input line.
-fn is_rule(trimmed: &str) -> bool {
+pub(crate) fn is_rule(trimmed: &str) -> bool {
     !trimmed.is_empty()
         && trimmed
             .chars()

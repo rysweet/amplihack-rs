@@ -1234,6 +1234,46 @@ fn prepare_creates_the_layout_and_refuses_unsafe_paths() {
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
 
+/// Crusty turn-011, concern 3: a pane-watch pipe whose hook was killed
+/// before its `Drop` ran is removed by the next hook's `prepare`, once no
+/// process with its id runs. A pipe of a running process, a regular file
+/// with a pipe's name and a pipe with any other name are left alone.
+#[test]
+fn prepare_removes_pane_watch_pipes_whose_process_is_gone() {
+    use amplihack_hooks::limit_resume::pane_watch::PIPE_PREFIX;
+    let r = root();
+    FsGuard::new(r.path()).prepare(NOW).unwrap();
+    let dir = resume_dir(r.path());
+    // A process id that ran and has been reaped, so nothing runs under it.
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let gone = child.id();
+    child.wait().unwrap();
+    let mkfifo = |name: &str| {
+        let path = dir.join(name);
+        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path; mode 0600.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        path
+    };
+    let orphan = mkfifo(&format!("{PIPE_PREFIX}{gone}"));
+    let live = mkfifo(&format!("{PIPE_PREFIX}{}", std::process::id()));
+    let other = mkfifo(&format!("{PIPE_PREFIX}{gone}x"));
+    let plain = dir.join(format!("{PIPE_PREFIX}{}", gone.wrapping_add(1_000_000)));
+    fs::write(&plain, b"").unwrap();
+
+    FsGuard::new(r.path()).prepare(NOW).unwrap();
+    assert!(
+        fs::symlink_metadata(&orphan).is_err(),
+        "the orphan pipe is removed"
+    );
+    assert!(
+        fs::symlink_metadata(&live).is_ok(),
+        "a running hook's pipe stays"
+    );
+    assert!(fs::symlink_metadata(&other).is_ok(), "another name stays");
+    assert!(fs::symlink_metadata(&plain).is_ok(), "a regular file stays");
+}
+
 #[test]
 fn old_prompt_markers_are_pruned_on_prepare_and_commit() {
     assert_eq!(PROMPTED_RETENTION_SECS, 7 * 24 * 3600 + 3600);

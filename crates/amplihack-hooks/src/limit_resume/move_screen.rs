@@ -65,16 +65,26 @@ pub const SELECTION_UNPROVEN: &str = "selection-unproven";
 pub const CONFIRM_UNPROVEN: &str = "confirm-unproven";
 
 /// `detail` for a screen that shows none of the move screens and a turn
-/// still running ([`RUNNING_TEXT`]). Any other screen with none of them is
-/// [`keys::SCREEN_UNKNOWN`]: the session at its input prompt, idle or with
-/// a prompt being typed.
+/// still running ([`RUNNING_TEXT`]).
 pub const TURN_RUNNING: &str = "turn-running";
+/// `detail` for a screen that shows none of the move screens and is
+/// positively the session at its input prompt, idle or with a prompt being
+/// typed ([`at_input_prompt`]). Any other screen with none of them is
+/// [`keys::SCREEN_UNKNOWN`], which includes a running turn whose working
+/// line does not show [`RUNNING_TEXT`] (cut off in a narrow pane, or
+/// reworded by a release).
+pub const AT_PROMPT: &str = "at-prompt";
 /// The text of the line Claude Code draws while a turn runs, lowercased.
 pub const RUNNING_TEXT: &str = "esc to interrupt";
 
 /// Every `detail` word the move path adds to `screen-unrecognised`, beside
 /// [`keys::SCREEN_UNREADABLE`] and [`keys::SCREEN_UNKNOWN`].
-pub const MOVE_REASONS: [&str; 3] = [SELECTION_UNPROVEN, CONFIRM_UNPROVEN, TURN_RUNNING];
+pub const MOVE_REASONS: [&str; 4] = [
+    SELECTION_UNPROVEN,
+    CONFIRM_UNPROVEN,
+    TURN_RUNNING,
+    AT_PROMPT,
+];
 
 /// Longest capture looked at, as for the limit path's screen check.
 const MAX_CAPTURE_BYTES: usize = 64 * 1024;
@@ -315,6 +325,50 @@ fn confirm(lines: &[Line]) -> Option<MoveScreen> {
     }
 }
 
+/// Whether lowercased screen `lines` positively show the session at its
+/// input prompt with no turn running, which is how
+/// [`AT_PROMPT`] is told from [`keys::SCREEN_UNKNOWN`].
+///
+/// Three things must all be on screen; a screen missing any of them is not
+/// this one, so a frame that cannot be read as idle is never taken for it:
+///
+/// * a horizontal rule (the top of Claude Code's input box),
+/// * the input line under it: the next line with text starts with `>` or
+///   `❯`, inside box sides or not, with or without a draft typed, and
+/// * a finished reply above the rule: going up from the rule past blank
+///   and indented lines (a reply's continuation lines, `⎿` tool output, a
+///   tip or a task list), the first line that starts in the first column
+///   is a reply bullet (`●` or `⏺`).
+///
+/// A running turn draws its working line (a spinner glyph and a verb, then
+/// timer, tokens and `esc to interrupt`) in the first column between the
+/// reply and the input box. That line is not a reply bullet, so the screen
+/// is not this one, whatever the line says and however much of it the pane
+/// is wide enough to show. A turn just submitted, with no reply drawn yet,
+/// has the submitted prompt (`> …`) there instead, and is not this one
+/// either.
+pub fn at_input_prompt(lines: &[&str]) -> bool {
+    let box_side = |c: char| c.is_whitespace() || matches!(c, '│' | '┃' | '|');
+    let input_under = |rule: usize| {
+        lines[rule + 1..]
+            .iter()
+            .map(|l| l.trim_matches(box_side))
+            .find(|t| !t.is_empty())
+            .is_some_and(|t| t.starts_with(['>', '❯']))
+    };
+    let Some(rule) = (0..lines.len())
+        .rev()
+        .find(|&i| keys::is_rule(lines[i].trim()) && input_under(i))
+    else {
+        return false;
+    };
+    lines[..rule]
+        .iter()
+        .rev()
+        .find(|l| !l.trim().is_empty() && !l.starts_with(char::is_whitespace))
+        .is_some_and(|l| l.starts_with(['●', '⏺']))
+}
+
 /// The verdict on text tmux printed for a pane after a move, with or
 /// without its escape sequences: the one place these screens are matched.
 /// A selection is looked for only among the lines of the menu itself, so a
@@ -335,6 +389,8 @@ pub fn classify(capture: &[u8]) -> MoveScreen {
     let plain: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
     let none = if plain.iter().any(|l| l.contains(RUNNING_TEXT)) {
         MoveScreen::Unrecognised(TURN_RUNNING)
+    } else if at_input_prompt(&plain) {
+        MoveScreen::Unrecognised(AT_PROMPT)
     } else {
         MoveScreen::Unrecognised(SCREEN_UNKNOWN)
     };

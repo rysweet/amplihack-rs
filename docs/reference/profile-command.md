@@ -14926,7 +14926,14 @@ pipe it closes that pipe and still exits 0.) The run also sets the pane
 option `@amplihack-pane-watch` to the hook's process id. When the hook
 ends, a second `if-shell` run closes the pane's pipe only while the pane
 has one and that option still names the hook, and the named pipe is
-removed. A program that replaces the pane's pipe while the hook watches
+removed. A hook that is killed first (the hook timeout, or a group
+`SIGKILL` as the session ends) cannot do either: the pane's copy closes
+itself at the pane's next output, once the named pipe has no reader, and
+the next hook of the same user to start removes every
+`resume/pane-draws-<pid>` named pipe whose process id no longer runs. The
+pane keeps the `@amplihack-pane-watch` option naming the dead hook; it is
+read only to close a pipe that option names, and the next watch of that
+pane sets it again. A program that replaces the pane's pipe while the hook watches
 (a `pipe-pane` without `-o`) is not seen, and its pipe is closed when the
 hook ends. A pane that already logs through `pipe-pane`, such as one
 under the tmux-logging plugin, is never watched: its screens after the
@@ -14990,11 +14997,12 @@ API-key login, since the deferral) it logs `not-resumed` with
 the record first, this one ends as `moved-on` with `superseded` and the
 newer one answers the move. Before the next prompt's marker the session sits at its input prompt for
 as long as the person takes, and each keystroke, resize or status-line
-redraw is a draw. A capture that shows that input screen (`screen-unknown`
-above) is read and not counted, so a menu drawn before the marker is read
-however much was typed first. Any other capture before the marker (a turn
-that runs with no prompt typed, `turn-running`, or an unreadable pane)
-counts, and once 32 have counted, later draws wake the hook but are not
+redraw is a draw. A capture that positively shows that input screen
+(`at-prompt` below) is read and not counted, so a menu drawn before the
+marker is read however much was typed first. Any other capture before the
+marker counts: a turn that runs with no prompt typed, whether or not its
+working line shows `esc to interrupt` (`turn-running` or
+`screen-unknown`), and an unreadable pane. Once 32 have counted, later draws wake the hook but are not
 read until that prompt. From the prompt the watch reads at most 32 more
 draws, whatever they show. A turn that runs draws all the time, so when none of
 the draws after the prompt shows a move screen the watch ends
@@ -15019,8 +15027,9 @@ read that the move no longer qualifies (another login is live, or a newer
 swap record replaced it), it logs `not-resumed` with `deferral-dropped`
 and then waits as for any turn, so a deferral never ends without a line.
 A move is deferred once: when the hook that took it finds none of the
-move screens either, it logs `screen-unrecognised` with `screen-unknown`
-and the move is not offered again. An untaken record is pruned with the
+move screens either, it logs `screen-unrecognised` with that screen's
+`detail` (`at-prompt`, `turn-running` or `screen-unknown`) and the move is
+not offered again. An untaken record is pruned with the
 prompt markers.
 
 At most one hook per session waits. Before it arms its watches, each hook
@@ -15080,11 +15089,17 @@ the resume keys. So a walk that still waits for a draw shows in
 resume keys. A walk that ends while it waits (`session-gone`,
 `watch-lost` or `no-capacity-timeout`) carries the `detail` of the last
 step it sent: `menu-moved`, `menu-answered` or `confirm-moved`. `screen-unrecognised` exits `0` here and carries
-one of `selection-unproven`, `confirm-unproven`, `screen-unknown`,
-`turn-running` or `screen-unreadable`. `turn-running` is a screen that
-shows none of the move screens and the line of a running turn
-(`esc to interrupt`); `screen-unknown` is any other such screen, which is
-the session at its input prompt, idle or with a prompt being typed.
+one of `selection-unproven`, `confirm-unproven`, `at-prompt`,
+`turn-running`, `screen-unknown` or `screen-unreadable`. Each of the last
+four is a screen that shows none of the move screens. `turn-running` shows
+the line of a running turn (`esc to interrupt`). `at-prompt` is the
+session idle at its input prompt, with or without a prompt being typed,
+and only when the screen proves it: a horizontal rule with the `>` input
+line under it, and above the rule, past blank and indented lines, a reply
+line (`●` or `⏺`) as the nearest line that starts in the first column. A
+running turn's working line sits there instead, so a turn whose working
+line is cut off or worded otherwise is not `at-prompt`. `screen-unknown`
+is any other such screen.
 
 Cost: every session in which auto-switch is on keeps one waiting hook
 process, with its watches and pidfd, from the end of each turn until the
@@ -15093,8 +15108,10 @@ its exit or 7 days. A hook that defers a move waits past the next prompt
 too, until its watch ends. Each rotator swap wakes all of them to
 read the swap record, and a swap that qualifies costs each a pane check and
 one capture, then one capture for each draw its walk reads, at most 32. A
-deferred move's watch reads at most 32 draws from the deferral and 32
-more after the next prompt. Before this hook, a waiting process existed only after a
+deferred move's watch reads, before the next prompt, one capture for each
+draw that shows the idle input screen (`at-prompt`: one per keystroke
+while that prompt is typed, with no fixed number) and at most 32 other
+draws, and after the prompt at most 32 more. Before this hook, a waiting process existed only after a
 `StopFailure` with `rate_limit`.
 
 Each waiting hook holds one inotify instance, and the kernel limits

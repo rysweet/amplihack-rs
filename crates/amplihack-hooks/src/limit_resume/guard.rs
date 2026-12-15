@@ -41,6 +41,7 @@
 //! foreign-owned or group/other-accessible path is refused, never chmod-ed
 //! or followed. Only hashes and integers are written.
 
+use super::pane_watch::PIPE_PREFIX;
 use amplihack_utils::clock::{Clock, SystemClock};
 use amplihack_utils::rotator_status::MAX_WAIT;
 use amplihack_utils::secure_files::{
@@ -50,7 +51,7 @@ use amplihack_utils::secure_files::{
 };
 use std::fs;
 use std::io;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -370,6 +371,46 @@ impl FsGuard {
     }
 }
 
+/// Removes from `dir` every named pipe of this user called
+/// [`PIPE_PREFIX`] and a process id when no process with that id is running
+/// (`kill(pid, 0)` answers `ESRCH`). A pane watch removes its own pipe when
+/// it ends ([`super::pane_watch::PaneWatch`]'s `Drop`); a hook killed
+/// first leaves it, and this is what clears it. A pipe whose process id is
+/// running is kept, whoever runs under that id now: a hook that later gets
+/// the same id replaces it when it starts a watch. Anything that is not a
+/// named pipe of this user with that exact name is left alone. Nothing here
+/// fails the hook.
+fn prune_orphan_pipes(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(PIPE_PREFIX))
+            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|id| id.parse::<libc::pid_t>().ok())
+            .filter(|&pid| pid > 0)
+        else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(m) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !m.file_type().is_fifo() || !owned_by_euid(&m) {
+            continue;
+        }
+        // SAFETY: signal 0 sends nothing; it only asks whether `pid` exists.
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 /// A session record must be a regular file of this user, with no group or
 /// other bits and exactly one link.
 fn private_record(m: &fs::Metadata) -> bool {
@@ -499,6 +540,11 @@ impl GuardStore for FsGuard {
         // A copy no hook in its pane followed is pruned the same way.
         if let Some(copied) = self.existing_subdir("copied")? {
             self.prune(&copied, now, PROMPTED_RETENTION_SECS);
+        }
+        // A pane-watch pipe whose hook was killed before it could remove it
+        // (hook timeout, or a group SIGKILL as the session ends).
+        if let Some(resume) = self.existing_resume_dir()? {
+            prune_orphan_pipes(&resume);
         }
         Ok(())
     }

@@ -35,7 +35,7 @@ use amplihack_hooks::limit_resume::move_resume::{
     SUPERSEDED, qualifies, run_with_io,
 };
 use amplihack_hooks::limit_resume::move_screen::{
-    CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN, TURN_RUNNING, classify,
+    AT_PROMPT, CONFIRM_UNPROVEN, Choice, MoveScreen, SELECTION_UNPROVEN, TURN_RUNNING, classify,
 };
 use amplihack_hooks::limit_resume::{Deps, Event, Outcome};
 use amplihack_utils::rotator_status::CycleStatus;
@@ -89,6 +89,22 @@ control, if it's on, can upload the history, even if you type nothing.
 const RUNNING: &str = "\
 > continue
 ● Working on the parser (esc to interrupt)
+";
+
+/// A turn running with Claude Code's input box under it, drawn in a pane
+/// too narrow for the end of the working line: the spinner, the verb and
+/// the timer show, `esc to interrupt` does not. A tip hangs under the
+/// working line. `{frame}` is the spinner glyph of the frame.
+const SPINNER_CUT: &str = "\
+> refactor the parser
+● Reading the parser module.
+{frame} Cogitating… (12s · ↑ 3.1k tok
+  ⎿  Tip: press shift+tab to cycle modes
+
+────────────────────────────────────────
+>
+────────────────────────────────────────
+  ? for shortcuts
 ";
 
 /// A session idle at its prompt after a finished turn.
@@ -513,7 +529,7 @@ fn screens_are_matched_by_text() {
     );
     assert_eq!(
         classify(IDLE.as_bytes()),
-        MoveScreen::Unrecognised(SCREEN_UNKNOWN)
+        MoveScreen::Unrecognised(AT_PROMPT)
     );
     assert_eq!(
         classify(RUNNING.as_bytes()),
@@ -811,10 +827,7 @@ fn a_deferred_move_is_not_deferred_again() {
     assert!(d.keys.is_empty());
     assert_eq!(
         d.lines,
-        vec![(
-            Outcome::ScreenUnrecognised,
-            Some(SCREEN_UNKNOWN.to_string())
-        )]
+        vec![(Outcome::ScreenUnrecognised, Some(AT_PROMPT.to_string()))]
     );
     assert_eq!(d.guard.deferred, None);
 }
@@ -1943,7 +1956,7 @@ fn a_menu_after_more_typing_draws_than_the_budget_is_answered() {
     for frame in &screens[..=typed] {
         assert_eq!(
             classify(frame.as_bytes()),
-            MoveScreen::Unrecognised(SCREEN_UNKNOWN)
+            MoveScreen::Unrecognised(AT_PROMPT)
         );
     }
     let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
@@ -1993,6 +2006,78 @@ fn a_deferral_whose_pane_cannot_be_watched_says_why() {
             (Outcome::NotResumed, Some("AlreadyExists".to_string())),
             (Outcome::MovedOn, Some("AlreadyExists".to_string())),
         ]
+    );
+    assert_eq!(d.guard.deferred, Some(START + 30), "left for the next hook");
+}
+
+/// Crusty turn-011, concern 1: only a capture that positively shows the
+/// idle input screen is `at-prompt`. A running turn whose working line
+/// lacks `esc to interrupt` (cut off by a narrow pane, or reworded) is not,
+/// and neither is a prompt just submitted with nothing drawn under it, nor
+/// a screen with no input line under its rule. A boxed input line with a
+/// draft, under a finished reply with continuation lines, is.
+#[test]
+fn only_a_positively_idle_input_screen_is_at_prompt() {
+    for glyph in ["✻", "✶", "·", "*", "⠋"] {
+        assert_eq!(
+            classify(SPINNER_CUT.replace("{frame}", glyph).as_bytes()),
+            MoveScreen::Unrecognised(SCREEN_UNKNOWN),
+            "{glyph}"
+        );
+    }
+    let submitted = "● Done.\n> next thing\n\n────────\n>\n";
+    assert_eq!(
+        classify(submitted.as_bytes()),
+        MoveScreen::Unrecognised(SCREEN_UNKNOWN)
+    );
+    let no_input = "● Done.\n────────\n  ? for shortcuts\n";
+    assert_eq!(
+        classify(no_input.as_bytes()),
+        MoveScreen::Unrecognised(SCREEN_UNKNOWN)
+    );
+    let boxed =
+        "⏺ Done: the parser\n  reads nested lists.\n\n╭──────╮\n│ > fix the te │\n╰──────╯\n";
+    assert_eq!(
+        classify(boxed.as_bytes()),
+        MoveScreen::Unrecognised(AT_PROMPT)
+    );
+}
+
+/// Crusty turn-011, concern 1: before the prompt marker, a turn runs whose
+/// working line has no `esc to interrupt`. Its spinner frames are not the
+/// idle input screen, so each one counts: after MAX_DRAWS of them the watch
+/// reads no more draws until a prompt, and a menu drawn later is not read
+/// by this hook (the deferral is left for the next one).
+#[test]
+fn spinner_frames_without_the_running_phrase_spend_the_budget() {
+    let glyphs = ["✻", "✶", "✳", "✢", "·"];
+    let mut screens = vec![IDLE.to_string()];
+    for i in 0..4 * MAX_DRAWS {
+        screens.push(SPINNER_CUT.replace("{frame}", glyphs[i % glyphs.len()]));
+    }
+    screens.push(account_menu(0, true));
+    for frame in &screens[1..] {
+        assert_ne!(
+            classify(frame.as_bytes()),
+            MoveScreen::Unrecognised(AT_PROMPT)
+        );
+    }
+    let screens: Vec<&str> = screens.iter().map(String::as_str).collect();
+    let mut events = vec![Event::Swap];
+    events.extend(std::iter::repeat_n(Event::Redrawn, 4 * MAX_DRAWS + 1));
+    let mut d = Fake::new(None).screens(&screens).events(&events);
+    d.cycle = Some(cycle("swapped", "work"));
+    d.swaps.push_back(SwapRecord {
+        swapped_at: START + 30,
+        ..moved(5, 0)
+    });
+    run(&mut d);
+    assert!(d.keys.is_empty());
+    // The idle capture at the deferral, then MAX_DRAWS spinner frames.
+    assert_eq!(d.captures as usize, 1 + MAX_DRAWS);
+    assert_eq!(
+        d.lines.first(),
+        Some(&(Outcome::NotResumed, Some(MOVE_DEFERRED.to_string())))
     );
     assert_eq!(d.guard.deferred, Some(START + 30), "left for the next hook");
 }
