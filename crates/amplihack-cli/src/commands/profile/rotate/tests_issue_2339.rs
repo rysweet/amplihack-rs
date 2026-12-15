@@ -292,6 +292,32 @@ fn in_flight_reads_are_idle_only_once_none_runs() {
     assert_eq!(reads.collect(), vec![(1, 7)], "the result is kept");
 }
 
+/// I9: a read dropped as stale still counts until its thread ends, since
+/// it may still refresh a token; its late result is not used.
+#[test]
+fn a_dropped_read_counts_until_its_thread_ends() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut reads: InFlight<u8, u8> = InFlight::with_cancel(Duration::ZERO, cancel);
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    reads.start_all(vec![(1, Box::new(move || rx.recv().map_or(0, |()| 7)))], 1);
+    let later = || Instant::now() + Duration::from_secs(1);
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut dropped = Vec::new();
+    while dropped.is_empty() && Instant::now() < end {
+        dropped = reads.drop_stale(later());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(dropped, [1], "dropped once working");
+    assert!(!reads.busy(&1), "a new read of the key may start");
+    assert!(!reads.idle(), "its thread still runs");
+    tx.send(()).unwrap();
+    while !reads.idle() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(reads.idle());
+    assert!(reads.collect().is_empty(), "the late result is not used");
+}
+
 #[test]
 fn a_pid_file_holding_this_process_is_a_continuation() {
     let root = tempfile::tempdir().unwrap();

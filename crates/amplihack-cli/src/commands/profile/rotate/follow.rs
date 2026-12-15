@@ -65,7 +65,8 @@
 //!   image with SIGPIPE still ignored ([`exec`] undoes std's reset). A
 //!   restart starts following again.
 //! - I9: no read and no token refresh is in flight at the exec; otherwise
-//!   the exec waits for the next cycle.
+//!   the exec waits for the next cycle. A read dropped as stale counts
+//!   until its thread ends, since it may still start a refresh.
 //! - I10: a watch that is not `--spawned` and finds its own pid in
 //!   `rotate.pid` is continuing after a re-exec: it does not take the lock,
 //!   claim the pid file or rewrite the owner marker ([`claims_start`]). A
