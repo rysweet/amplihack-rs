@@ -241,7 +241,8 @@ pub fn run_launch(
 }
 
 /// [`run_launch`] with an optional Claude login-profile directory, exported to
-/// the child as `CLAUDE_CONFIG_DIR` (Claude-compatible tools only).
+/// the child as `CLAUDE_CONFIG_DIR` (Claude-compatible tools only). Whether it
+/// came from the rotator's credit pointer travels with it (issue #3733).
 #[allow(clippy::too_many_arguments)]
 pub fn run_launch_profiled(
     tool: &str,
@@ -257,7 +258,7 @@ pub fn run_launch_profiled(
     extra_args: Vec<String>,
     override_origin: OverrideOrigin,
     proxy_target: Option<amplihack_utils::litellm_proxy::CliTarget>,
-    claude_config_dir: Option<PathBuf>,
+    launch_dir: Option<crate::commands::profile::LaunchDir>,
 ) -> Result<()> {
     run_launch_core(
         tool,
@@ -273,7 +274,7 @@ pub fn run_launch_profiled(
         extra_args,
         override_origin,
         proxy_target,
-        claude_config_dir,
+        launch_dir,
         amplihack_utils::root_sandbox::detect,
     )
 }
@@ -332,9 +333,11 @@ fn run_launch_core(
     extra_args: Vec<String>,
     override_origin: OverrideOrigin,
     proxy_target: Option<amplihack_utils::litellm_proxy::CliTarget>,
-    claude_config_dir: Option<PathBuf>,
+    launch_dir: Option<crate::commands::profile::LaunchDir>,
     root_sandbox_decision: fn() -> amplihack_utils::root_sandbox::SkipPermissionsEnv,
 ) -> Result<()> {
+    let from_credit_pointer = launch_dir.as_ref().is_some_and(|d| d.from_credit_pointer);
+    let claude_config_dir = launch_dir.map(|d| d.dir);
     validate_launch_prompt_delivery(tool)?;
     // Issue #1619, launch order step 0: a recipe agent step declares a model
     // tier (`fast`, `standard`, `strong`), which the recipe runner puts on
@@ -865,6 +868,7 @@ fn run_launch_core(
             contract_file.as_deref(),
             hook_settings,
             recipe_step,
+            from_credit_pointer,
         )?;
         cmd.current_dir(&execution_dir);
         // Issue #2030, step 6: a rewritten `-p <text>` reaches the child on a
@@ -919,10 +923,29 @@ fn run_launch_core(
         // and why each candidate was rejected — say that instead.
         // Issue #1569: the hold keeps auto-switch swaps out of the profile
         // until the child exists and liveness scans can see it.
-        let launch_hold = claude_config_dir
+        let launch_hold = match claude_config_dir
             .as_deref()
             .map(crate::commands::profile::verify_launch_profile_dir)
-            .transpose()?;
+            .transpose()
+        {
+            // Issue #3733: a folder from the rotator's credit pointer that the
+            // check before the spawn refuses is dropped, and the step runs
+            // with no profile, as it did before the pointer existed.
+            Err(e) if from_credit_pointer => {
+                let name = claude_config_dir
+                    .as_deref()
+                    .and_then(|d| d.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                eprintln!(
+                    "{}",
+                    crate::commands::profile::credit_pointer_refused_note(&name, &e)
+                );
+                crate::commands::profile::drop_credit_pointer_dir(&mut cmd);
+                None
+            }
+            held => held?,
+        };
         let spawned = ManagedChild::spawn(cmd);
         drop(launch_hold);
         let mut child = match spawned {

@@ -539,15 +539,22 @@ amplihack: nothing records when this limit lifts, so this step waits with no dea
 | The login in the step's directory changes | `login changed` | the step runs again on the login now live |
 | The block on the credit login the step started on ends before its own end: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (a credit login's spend-limit wait only) | `block lifted` | the step runs again on the login now live, or under its inherited profile |
 | The block on the credit login the step started on reaches its own end with no call on the login accepted, read at the rotator's next write to the ledger (a credit login's spend-limit wait only) | `block ended` | the step runs again on the login now live, or under its inherited profile |
+| The rotator points new launches at an in-use credit login through the default pointer, and the pointer did not name that login when the step's attempt was launched (a step on `$HOME/.claude`; see [#3733](https://github.com/rysweet/amplihack-rs/issues/3733)) | `credit pointer` | the step runs again on that credit login, since the retry resolves its launch again; the login in `~/.claude` stays as it was |
 | The login in `~/.claude` changes to a login the rotator records with no room (a step on `$HOME/.claude` with a rotate ledger) | `login full` | no retry: a wait for that login starts at once ([A swap onto a full login](#a-swap-onto-a-full-login)) |
 | A stop signal | `signal` | the step ends |
 | The process that started the step exits | `session ended` | the step ends |
 
-A login-change wait takes only the last five: no capacity reading ends it
+A login-change wait takes only `login changed`, `block lifted`,
+`block ended`, `credit pointer`, `login full`, `signal` and
+`session ended`: no capacity reading ends it
 ([Login-change wait](./profile-command.md#login-change-wait)). Of those,
 `block lifted` and `block ended` end only a credit login's spend-limit wait.
 A login change in the same write as the block's end names the end
-`login changed`. A retry after `block ended` does not claim the login takes
+`login changed`. A login change, or another login's room, seen in the same
+pass as the credit pointer names the end too; `credit pointer` comes before
+`login full`, so a step is moved to the credit login rather than made to
+wait for a full one. A step whose attempt already ran on the credit pointer
+and met a limit there is not ended `credit pointer` by the same pointer. A retry after `block ended` does not claim the login takes
 calls again, because no call on it was accepted.
 
 One rotator write can both change the login and record room. Such a write

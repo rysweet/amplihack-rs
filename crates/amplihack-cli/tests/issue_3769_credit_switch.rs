@@ -142,13 +142,18 @@ fn the_rotator_does_not_move_onto_a_credit_login_with_a_session() {
     let session = Session::start(&f, "spare");
     let before = f.logins();
 
-    let out = f.run(&["profile", "rotate"]);
+    // No reading here states a reset, so the overflow rule takes a credit
+    // login only with `--overflow-unknown-reset 1`; the pointer follows that
+    // same rule (#3733).
+    let out = f.run(&["profile", "rotate", "--overflow-unknown-reset", "1"]);
     // The cycle reached the target choice and skipped `spare` for its
-    // session, rather than stopping earlier for some other reason.
-    let log = f.log();
-    assert!(
-        log.contains("credit logins unavailable (session running): spare"),
-        "no session-running skip for spare in the rotate log:\n{log}\nstderr: {}",
+    // session, rather than stopping earlier for some other reason: with the
+    // live login spent, it points new launches at `spare` instead (#3733).
+    assert_eq!(
+        default_of(&f).as_deref(),
+        Some("spare\n"),
+        "the cycle did not reach the credit choice:\n{}\nstderr: {}",
+        f.log(),
         text(&out.stderr)
     );
     assert_eq!(f.logins(), before, "the rotator moved a login");
