@@ -6,7 +6,11 @@
 //! run's own with `AMPLIHACK_CLEANUP_PRIVATE_TARGET_DIR=1`, `target/` at the
 //! root of each linked worktree the run owns or was launched in, and each
 //! folder inside the run's own folder that holds Cargo's `CACHEDIR.TAG`, such
-//! as the build goal's `cargo-target` (issue #3491). The worktree itself is
+//! as the build goal's `cargo-target` (issue #3491), and each pre-commit hook
+//! target the run recorded in its `owned-paths` as `created` (issue #3871),
+//! when it sits directly in one of the hook's own roots under the hook's own
+//! name, no other active run records it and no live process uses it. A
+//! `reused` target is never a candidate. The worktree itself is
 //! never removed, a main checkout is never touched, and the rest of the run
 //! folder stays.
 //!
@@ -16,9 +20,11 @@
 //! never panics and never changes the run's result, its exit status or its
 //! standard output.
 
-use super::run_dir::{OwnedKind, read_owned_paths};
+use super::procs::ProcScan;
+use super::run_dir::{OwnedKind, TargetOrigin, read_owned_paths};
 use super::target_remove::{self, Refusal};
-use super::targets::{is_cargo_target, tagged_targets_in};
+use super::targets::{is_cargo_target, is_hook_target_name, tagged_targets_in};
+use super::work_root::WorkRoot;
 use super::{human_size, sweep};
 use crate::user_config::safe::display_safe;
 use amplihack_types::is_git_checkout;
@@ -119,6 +125,50 @@ fn end_of_run_with(end: &RunEnd, launch: &Launch, out: &mut dyn Write) {
     // a valid `CACHEDIR.TAG` are found; the rest of the run folder stays.
     for tagged in tagged_targets_in(&end.run_dir) {
         handle(&tagged, &ctx, &mut seen, &mut removed, out);
+    }
+
+    // Pre-commit hook targets this run created (issue #3871). The hook
+    // records each one before cargo runs, so a run that ends with its
+    // worktree kept would otherwise leave it behind until some later event.
+    let created = created_hook_targets(&end.run_dir);
+    if !created.is_empty() {
+        let roots = hook_roots(&end.work_root);
+        let work_root = WorkRoot {
+            path: end.work_root.clone(),
+            explicit: true,
+        };
+        let run_id = end
+            .run_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        // One look at the process table for the whole run end.
+        let procs = ProcScan::take();
+        for target in created {
+            if !in_hook_root(&target, &roots) {
+                // Not where or what the hook makes: never this run's to
+                // remove. Say so once, so the folder is not left without a
+                // trace (the temporary-folder fallback, or a build target
+                // root that is no longer usable).
+                if fs::symlink_metadata(&target).is_ok() && seen.insert(target.clone()) {
+                    let reason = "it is not in a pre-commit hook build folder";
+                    let _ = out.write_all(warning_line(&target, reason).as_bytes());
+                }
+                continue;
+            }
+            let keep = sweep::recorded_by_another_live_run(&work_root, &target, run_id)
+                .or_else(|| procs.keep_reason(&target).map(str::to_string));
+            match keep {
+                Some(reason) => {
+                    if fs::symlink_metadata(&target).is_ok() && seen.insert(target.clone()) {
+                        let _ = out.write_all(warning_line(&target, &reason).as_bytes());
+                    }
+                }
+                None => {
+                    handle(&target, &ctx, &mut seen, &mut removed, out);
+                }
+            }
+        }
     }
 
     if removed.len() > 1 {
@@ -383,6 +433,55 @@ fn owned_worktrees(run_dir: &Path) -> Vec<PathBuf> {
         .filter(|owned| owned.kind == OwnedKind::Worktree)
         .map(|owned| owned.path)
         .collect()
+}
+
+/// The hook targets this run recorded as `created` in its `owned-paths`.
+///
+/// That file is untrusted, like every entry read by [`owned_worktrees`]: a
+/// `reused` entry and a legacy target line with no origin are never
+/// returned, and each path returned must still pass [`in_hook_root`] and
+/// the whole guard chain.
+fn created_hook_targets(run_dir: &Path) -> Vec<PathBuf> {
+    read_owned_paths(run_dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|owned| owned.kind == OwnedKind::Target)
+        .filter(|owned| {
+            owned
+                .target
+                .as_ref()
+                .is_some_and(|record| record.origin == TargetOrigin::Created)
+        })
+        .map(|owned| owned.path)
+        .collect()
+}
+
+/// The folders the pre-commit hook creates its targets in, resolved: the
+/// work root's `targets`, the hook's cache folder and a usable
+/// `AMPLIHACK_BUILD_TARGET_ROOT`. The hook's last fallback, the temporary
+/// folder, is left out: it is shared, and other users' links live there.
+fn hook_roots(work_root: &Path) -> Vec<PathBuf> {
+    [
+        Some(work_root.join("targets")),
+        super::hook_cache_base(),
+        super::build_target_root(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|root| fs::canonicalize(root).ok())
+    .collect()
+}
+
+/// Whether `target` sits directly in one of `roots` under the hook's own
+/// name. The parent is resolved; the target itself is not followed.
+fn in_hook_root(target: &Path, roots: &[PathBuf]) -> bool {
+    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+        return false;
+    };
+    if !name.to_str().is_some_and(is_hook_target_name) {
+        return false;
+    }
+    fs::canonicalize(parent).is_ok_and(|parent| roots.contains(&parent))
 }
 
 /// Whether `dir` is a linked worktree: its `.git` is a regular file naming

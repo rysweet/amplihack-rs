@@ -184,6 +184,41 @@ pub(crate) fn hook_cache_base() -> Option<PathBuf> {
     base.is_absolute().then(|| base.join("amplihack"))
 }
 
+/// The setting that names the folder the pre-commit hook creates build
+/// folders in, ahead of the work root and the cache folder (issue #3871).
+pub(crate) const BUILD_TARGET_ROOT_ENV: &str = "AMPLIHACK_BUILD_TARGET_ROOT";
+
+/// `AMPLIHACK_BUILD_TARGET_ROOT`, when the hook would use it.
+///
+/// A mirror of `work_root_usable` in `scripts/git-hook-cargo.sh`, so this
+/// accepts exactly the folders the hook builds in: a non-empty absolute
+/// path to an existing folder that is not a link, owned by this user, not
+/// writable by group or others, and resolving to neither `/` nor `$HOME`.
+/// `work_root::validate` is not used: it refuses roots under `/tmp` that the
+/// hook accepts.
+pub(crate) fn build_target_root() -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let root = PathBuf::from(std::env::var_os(BUILD_TARGET_ROOT_ENV).filter(|v| !v.is_empty())?);
+    if !root.is_absolute() {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(&root).ok()?;
+    if !meta.file_type().is_dir() || meta.uid() != sweep::euid() || meta.mode() & 0o022 != 0 {
+        return None;
+    }
+    let resolved = std::fs::canonicalize(&root).ok()?;
+    if resolved == Path::new("/") {
+        return None;
+    }
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .and_then(|home| std::fs::canonicalize(home).ok());
+    if home.is_some_and(|home| home == resolved) {
+        return None;
+    }
+    Some(root)
+}
+
 struct LogRoots {
     recipe: Option<PathBuf>,
     codex: Option<PathBuf>,
@@ -301,6 +336,7 @@ fn run_cleanup(args: &CleanupArgs) -> Result<bool> {
         codex_sessions_dir: roots.codex.clone(),
         claude_projects_dir: roots.claude.clone(),
         hook_cache_base: hook_cache_base(),
+        build_target_root: build_target_root(),
     };
 
     let lock = if args.apply {
@@ -369,6 +405,7 @@ fn run_worktree_target(args: &CleanupArgs, checkout: &Path) -> Result<bool> {
         codex_sessions_dir: None,
         claude_projects_dir: None,
         hook_cache_base: hook_cache_base(),
+        build_target_root: build_target_root(),
     };
     let entries = sweep::worktree_target_sweep(&settings, checkout);
     match args.format {

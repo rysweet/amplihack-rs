@@ -15,6 +15,7 @@
 //! pid, counts as not honouring the hold, so the warning stays.
 
 use super::ledger::RotateState;
+use super::settings::Settings;
 use crate::commands::profile::ProfileError;
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +38,10 @@ pub struct SelfRecord {
     /// `AMPLIHACK_ROTATE_MARGIN` or its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub margin: Option<u8>,
+    /// Issue #3867: the rotator's `--credit-fallback`, for `rotate status`
+    /// and `profile usage`. None when it has none or is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit_fallback: Option<String>,
 }
 
 impl SelfRecord {
@@ -47,14 +52,27 @@ impl SelfRecord {
             amplihack: crate::VERSION.to_string(),
             capabilities: vec![SWITCH_HOLD.to_string()],
             margin: Some(margin),
+            credit_fallback: None,
         }
     }
 }
 
 /// Writes the record for the rotator `pid`, which is this process, running
-/// with `--margin margin`.
+/// with `--margin margin`. The daemon writes through [`write_with`].
+#[cfg(test)]
 pub fn write(rs: &RotateState, pid: u32, margin: u8) -> Result<(), ProfileError> {
     let bytes = serde_json::to_vec_pretty(&SelfRecord::new(pid, margin))
+        .map_err(|e| ProfileError::RotateInconsistent(e.to_string()))?;
+    rs.write(FILE, &bytes)
+}
+
+/// [`write`] with the rotator's `--credit-fallback`, if any (issue #3867).
+pub fn write_with(rs: &RotateState, pid: u32, s: &Settings) -> Result<(), ProfileError> {
+    let r = SelfRecord {
+        credit_fallback: s.credit_fallback.name().map(str::to_string),
+        ..SelfRecord::new(pid, s.margin)
+    };
+    let bytes = serde_json::to_vec_pretty(&r)
         .map_err(|e| ProfileError::RotateInconsistent(e.to_string()))?;
     rs.write(FILE, &bytes)
 }

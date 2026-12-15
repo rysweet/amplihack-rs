@@ -12,7 +12,11 @@ const TAG_SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
 
 /// Runs `git-hook-cargo.sh sh -c 'echo $CARGO_TARGET_DIR'` in the fixture
 /// repo with `vars` set, and returns the target folder it chose.
-fn hook_target(fx: &Fx, vars: &[(&str, &Path)], strs: &[(&str, &str)]) -> (PathBuf, Output) {
+pub(super) fn hook_target(
+    fx: &Fx,
+    vars: &[(&str, &Path)],
+    strs: &[(&str, &str)],
+) -> (PathBuf, Output) {
     hook_target_in(fx, &fx.repo, vars, strs)
 }
 
@@ -37,7 +41,8 @@ fn hook_target_in(
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("AMPLIHACK_WORK_ROOT")
         .env_remove("AMPLIHACK_RUN_ID")
-        .env_remove("AMPLIHACK_RUN_DIR");
+        .env_remove("AMPLIHACK_RUN_DIR")
+        .env_remove("AMPLIHACK_BUILD_TARGET_ROOT");
     for (k, v) in vars {
         c.env(k, v);
     }

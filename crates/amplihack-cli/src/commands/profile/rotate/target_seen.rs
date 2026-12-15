@@ -241,6 +241,9 @@ pub struct Seen {
     pub session_line: Vec<ProfileName>,
     /// Issue #3799: the decision judged the live login (`live_model_week`); `walk_due` follows.
     pub live_judged: bool,
+    /// Issue #3867: what the credit fallback's hook gave: its log line, and
+    /// whether the host is on it for want of plan room.
+    pub credit_fallback: super::super::settings::credit_fallback_hook::Outcome,
 }
 
 impl Seen {
