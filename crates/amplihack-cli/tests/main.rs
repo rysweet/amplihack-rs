@@ -440,6 +440,8 @@ mod issue_3696_exclude;
 mod issue_3700_release_changelog;
 #[path = "issue_3700_release_check_staged.rs"]
 mod issue_3700_release_check_staged;
+#[path = "issue_3733_recipe_credit.rs"]
+mod issue_3733_recipe_credit;
 // Local-model launches of `amplihack codex`: the generated Codex home and
 // AMPLIHACK_HOOK_TEXT=none for the child.
 #[path = "codex_local_model_launch/mod.rs"]
@@ -555,6 +557,10 @@ mod issue_3763_rerun_notes;
 mod issue_3768_model_wait;
 #[path = "issue_3813_excluded_usage.rs"]
 mod issue_3813_excluded_usage;
+#[path = "issue_3854_ended_login.rs"]
+mod issue_3854_ended_login;
+#[path = "issue_3867_credit_fallback_status.rs"]
+mod issue_3867_credit_fallback_status;
 #[path = "issue_439_no_per_step_timeout.rs"]
 mod issue_439_no_per_step_timeout;
 #[path = "issue_507_routing_question_passthrough.rs"]
@@ -597,6 +603,8 @@ mod profile_rotate_issue_1886;
 mod profile_usage_direct;
 // Issue #3486: a login the rotator has just read directly is read passively
 // by `profile usage`, with no request.
+#[path = "issue_3392_shared_login.rs"]
+mod issue_3392_shared_login;
 #[path = "issue_3486_rotator_readings_stand_in.rs"]
 mod issue_3486_rotator_readings_stand_in;
 #[path = "remote_cli_contract.rs"]
@@ -793,3 +801,9 @@ mod issue_3769_credit_switch;
 // as a limit on that model and writes no block.
 #[path = "issue_3817_spend_model_limit.rs"]
 mod issue_3817_spend_model_limit;
+
+// Issue #3860: a spent live login moves to the login above the week ceiling
+// with session room and the most room, before a credit login, when no plan
+// login under the ceiling has session room.
+#[path = "issue_3860_above_ceiling.rs"]
+mod issue_3860_above_ceiling;

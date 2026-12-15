@@ -14,9 +14,28 @@
 //!
 //! Issue #2271: in `unset` and `direct`, a direct read that finds no login
 //! to use is final ([`not_signed_in`]): `no oauth token`, `no refresh token`,
-//! and on Linux `no credentials file`. The row is `not_logged_in` from the
-//! direct read, shown as `not signed in (<reason>)`, and no `claude` is
-//! looked up or started; `claude` would find the same empty login. An HTTP 429
+//! and on Linux `no credentials file`. Issue #3854: so are `sign-in ended`
+//! (an expired token whose refresh token is past its recorded
+//! `refreshTokenExpiresAt`) and a refresh the token server rejected with 400
+//! or 401 for an expired access token or one the endpoint refused, unless
+//! the login file holds a different access token by then. A rejected
+//! refresh of an access token that has not expired reads usage with it.
+//!
+//! Issue #3854: in every mode, no `claude` is looked up or started for a
+//! login whose refresh token is past that time ([`refresh_ended`]): such a
+//! `claude` would try a refresh of its own once its access token is due for
+//! one, fail and empty the login file. The row comes from the direct read
+//! instead, which sends no refresh for it. An expired access token, or one
+//! the usage endpoint refused with `401`, gives
+//! `not signed in (sign-in ended)`. One that has not expired reads usage;
+//! when that read fails, the row is the direct read's own error, not
+//! `not_logged_in`, since the token may still work. After a rejected
+//! refresh of an access token that has not expired, a failed read with that
+//! token is likewise an error row and starts no `claude`.
+//!
+//! A final direct read that found no login to use is `not_logged_in`,
+//! shown as `not signed in (<reason>)`, and no `claude` is looked up or
+//! started; `claude` would find the same empty login. An HTTP 429
 //! skips `/usage`. Without a usable server deadline the ordered mode can
 //! still try the `get_usage` control request once. A future deadline from
 //! the server also suppresses that request for the same login, including in
@@ -140,6 +159,10 @@ pub(super) struct SourceEnv {
     /// is then not served: it holds no `extra_usage` shape, and the spend
     /// probe runs only for a direct row that has one.
     pub(super) spend_probe: bool,
+    /// Issue #3392: whether the login's kept endpoint reading (issue #3726)
+    /// may be served. Off for the live login's row, whose figure another
+    /// host may be raising, so that row is always read from the endpoint.
+    pub(super) kept: bool,
     #[cfg(unix)]
     pub(super) endpoints: Endpoints,
     /// The per-request and per-probe deadline.
@@ -166,6 +189,7 @@ impl SourceEnv {
             mode,
             passive_max_age,
             spend_probe: false,
+            kept: true,
             #[cfg(unix)]
             endpoints,
             timeout,
@@ -217,6 +241,9 @@ pub(super) fn read_from(
     now: i64,
     fallback: impl FnOnce(ProbeMode) -> Probe,
 ) -> Probe {
+    // Issue #3854: a login whose refresh token is past its recorded time
+    // limit gets no `claude`. Its row comes from the direct read alone.
+    let ended = refresh_ended(env, plan);
     let fall = |mode: ProbeMode, failure: Option<&'static str>| {
         let mut p = fallback(mode);
         p.source = Some(Source::Fallback);
@@ -234,30 +261,45 @@ pub(super) fn read_from(
         }
         p
     };
-    match env.mode {
-        ProbeMode::Auto | ProbeMode::Text | ProbeMode::ControlOnly => {
-            return declined(env, plan, root, retry_parent).unwrap_or_else(|| fall(env.mode, None));
-        }
-        ProbeMode::Ordered | ProbeMode::Direct => {}
-    }
     let direct_only = env.mode == ProbeMode::Direct;
-    if plan.overflow {
-        if direct_only {
-            return Probe::direct_error(OVERFLOW_NEEDS_TEXT);
+    // The modes, and the overflow profile outside `direct`, that read with
+    // `claude` first.
+    let claude_first = matches!(
+        env.mode,
+        ProbeMode::Auto | ProbeMode::Text | ProbeMode::ControlOnly
+    ) || (plan.overflow && !direct_only);
+    if claude_first {
+        if let Some(p) = declined(env, plan, root, retry_parent) {
+            return p;
         }
-        return declined(env, plan, root, retry_parent)
-            .unwrap_or_else(|| fall(ProbeMode::Text, None));
+        if !ended {
+            let mode = if plan.overflow && env.mode == ProbeMode::Ordered {
+                ProbeMode::Text
+            } else {
+                env.mode
+            };
+            return fall(mode, None);
+        }
+    } else if plan.overflow {
+        return Probe::direct_error(OVERFLOW_NEEDS_TEXT);
     }
     match read_without_claude(env, plan, root, retry_parent, now) {
         Ok(p) => p,
-        Err((why, _, _)) if not_signed_in(why, plan) => Probe::not_signed_in(why),
-        Err((why, until, held)) if direct_only || until.is_some() || retry_state_failed(why) => {
-            let mut p = Probe::direct_error(why);
-            p.retry_until_ms = until;
-            p.retry_held = held;
+        Err(miss) if not_signed_in(miss.why, plan) => Probe::not_signed_in(miss.why),
+        Err(miss)
+            if direct_only
+                || ended
+                || miss.refresh_rejected
+                || miss.until.is_some()
+                || retry_state_failed(miss.why) =>
+        {
+            let mut p = Probe::direct_error(miss.why);
+            p.retry_until_ms = miss.until;
+            p.retry_held = miss.held;
             p
         }
-        Err((why, _, _)) => {
+        Err(miss) => {
+            let why = miss.why;
             let mode = if rate_limited(why) {
                 ProbeMode::ControlOnly
             } else if credits_on(why) {
@@ -268,6 +310,16 @@ pub(super) fn read_from(
             fall(mode, Some(why))
         }
     }
+}
+
+/// A direct read that gave no row: its reason, the retry deadline it
+/// carries, whether it was declined under a saved one, and (issue #3854)
+/// whether the token server rejected the login's refresh during it.
+struct Miss {
+    why: &'static str,
+    until: Option<i64>,
+    held: bool,
+    refresh_rejected: bool,
 }
 
 #[cfg(unix)]
@@ -308,6 +360,19 @@ pub(super) fn declined(
 #[cfg(not(unix))]
 pub(super) fn declined(_: &SourceEnv, _: &Plan, _: &Path, _: &Path) -> Option<Probe> {
     None
+}
+
+/// Issue #3854: whether the login read for `plan` records a refresh token
+/// past its time limit by the usage clock, so that no `claude` may be
+/// started for it ([`usage_direct::refresh_ended`]).
+#[cfg(unix)]
+pub(super) fn refresh_ended(env: &SourceEnv, plan: &Plan) -> bool {
+    usage_direct::refresh_ended(&plan.creds_dir, env.endpoints.usage_now_ms())
+}
+
+#[cfg(not(unix))]
+pub(super) fn refresh_ended(_: &SourceEnv, _: &Plan) -> bool {
+    false
 }
 
 #[cfg(unix)]
@@ -355,7 +420,12 @@ fn credits_on(_why: &str) -> bool {
 
 /// Issue #2271: a direct-read failure that `claude` could not do better on,
 /// because the login has nothing to use: no token (`no oauth token`), or an
-/// expired token and no refresh token (`no refresh token`). On Linux a
+/// expired token and no refresh token (`no refresh token`). Issue #3854:
+/// every reason [`usage_direct::reason::needs_sign_in`] names counts too: a
+/// refresh token past its recorded time limit (`sign-in ended`) and a
+/// refresh the token server rejected with 400 or 401. A `claude` started
+/// for such a login would try the same refresh, fail and empty the login
+/// file. On Linux a
 /// missing credentials file (`no credentials file`) counts too, but only in
 /// a directory that exists as one (not a symlink, and not the stand-in path
 /// for a missing `$HOME`); elsewhere a keychain may hold the login, so it
@@ -367,7 +437,7 @@ fn credits_on(_why: &str) -> bool {
 fn not_signed_in(why: &'static str, plan: &Plan) -> bool {
     use usage_direct::reason;
     match why {
-        reason::NO_TOKEN | reason::NO_REFRESH_TOKEN => true,
+        _ if reason::needs_sign_in(why) => true,
         #[cfg(target_os = "linux")]
         reason::NO_FILE => std::fs::symlink_metadata(&plan.creds_dir).is_ok_and(|m| m.is_dir()),
         _ => false,
@@ -388,7 +458,7 @@ fn read_without_claude(
     root: &Path,
     retry_parent: &Path,
     now: i64,
-) -> Result<Probe, (&'static str, Option<i64>, bool)> {
+) -> Result<Probe, Miss> {
     if let Some(name) = &plan.passive
         && let Some(report) = super::usage_passive::fresh(root, name, env.passive_max_age, now)
     {
@@ -418,13 +488,19 @@ fn read_without_claude(
     };
     usage_direct::read(&env.endpoints, &req, location)
         .map(Probe::direct)
-        .map_err(|failure| (failure.why, failure.retry_until_ms, failure.held))
+        .map_err(|failure| Miss {
+            why: failure.why,
+            until: failure.retry_until_ms,
+            held: failure.held,
+            refresh_rejected: failure.refresh_rejected,
+        })
 }
 
 /// Issue #3726: the login's last reading from the usage endpoint, when one
 /// is kept for its current token, its request was at most
 /// `env.passive_max_age` seconds ago, and none of its windows has reset since.
-/// A `passive_max_age` of 0 asks for a fresh read, so nothing is served. The
+/// A `passive_max_age` of 0 asks for a fresh read, so nothing is served, and
+/// nothing is served when `env.kept` is off (the live login's row). The
 /// report keeps the time of the request in `observed_at`.
 ///
 /// The record keeps only whether usage credits were on, not the redacted
@@ -438,7 +514,7 @@ fn cached(
     plan: &Plan,
     location: super::usage_retry::Location<'_>,
 ) -> Option<Probe> {
-    if env.passive_max_age == 0 {
+    if env.passive_max_age == 0 || !env.kept {
         return None;
     }
     let (report, credits) =
@@ -476,8 +552,13 @@ fn read_without_claude(
     _root: &Path,
     _retry_parent: &Path,
     _now: i64,
-) -> Result<Probe, (&'static str, Option<i64>, bool)> {
-    Err(("unsupported platform", None, false))
+) -> Result<Probe, Miss> {
+    Err(Miss {
+        why: "unsupported platform",
+        until: None,
+        held: false,
+        refresh_rejected: false,
+    })
 }
 
 // ---------------------------------------------------------------------------

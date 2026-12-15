@@ -11,6 +11,12 @@ use std::ffi::OsString;
 #[path = "host_models.rs"]
 pub(super) mod host_models;
 pub use host_models::HostModels;
+/// Issue #3867: the profile taken when no plan login has room.
+#[path = "credit_fallback.rs"]
+pub(super) mod credit_fallback;
+#[path = "credit_fallback_hook.rs"]
+pub(super) mod credit_fallback_hook;
+pub use credit_fallback::CreditFallback;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -48,6 +54,9 @@ pub struct Settings {
     /// Issue #3818: the models this host's sessions use (`--models`). Empty
     /// by default, which leaves every rule as it was.
     pub models: HostModels,
+    /// Issue #3867: the profile the host takes, even with its reading full,
+    /// when no plan login has room (`--credit-fallback`). None by default.
+    pub credit_fallback: CreditFallback,
 }
 
 /// One setting: its flag, its variable, its default and its range.
@@ -177,6 +186,19 @@ impl Spec {
     }
 }
 
+/// [`resolve`] for a rotator or one-shot cycle on `store`: an error, too,
+/// when `--credit-fallback` names no profile in it (issue #3867).
+pub fn resolve_for(
+    store: &crate::commands::profile::store::ProfileStore,
+    tune: &TuneFlags,
+    interval: Option<&str>,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<Settings, ProfileError> {
+    let s = resolve(tune, interval, env)?;
+    s.credit_fallback.check(store)?;
+    Ok(s)
+}
+
 /// The settings for this run. `interval` is the `--interval` flag of `start`
 /// and `watch`; the one-shot form has none and gets the default.
 pub fn resolve(
@@ -207,6 +229,7 @@ pub fn resolve(
         sign_in_end_alert_days: SIGN_IN_END_ALERT_DAYS
             .resolve(tune.sign_in_end_alert_days.as_deref(), env)?,
         models: HostModels::resolve(tune.models.as_deref(), env)?,
+        credit_fallback: CreditFallback::resolve(tune.credit_fallback.as_deref(), env)?,
     })
 }
 
@@ -283,6 +306,10 @@ impl Settings {
         if !self.models.is_empty() {
             args.push(host_models::MODELS.0.to_string());
             args.push(self.models.to_string());
+        }
+        if let Some(name) = self.credit_fallback.name() {
+            args.push(credit_fallback::FLAG.0.to_string());
+            args.push(name.to_string());
         }
         if with_interval {
             args.push(INTERVAL.flag.to_string());

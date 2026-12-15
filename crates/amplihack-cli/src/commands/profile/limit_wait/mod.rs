@@ -137,6 +137,8 @@ mod tests_spend_reset;
 #[cfg(test)]
 mod tests_wait;
 #[cfg(test)]
+mod tests_wait_credit_pointer;
+#[cfg(test)]
 mod tests_wait_ends;
 #[cfg(test)]
 mod tests_wait_lift;
@@ -211,6 +213,9 @@ struct RealDeps<'a> {
     /// The login key read before the attempt was launched, the anchor for
     /// [`WaitDeps::login_changed`] (issue #2731).
     attempt_login: &'a Option<(Source, String)>,
+    /// Issue #3733: the rotator's credit pointer read before the attempt was
+    /// launched, the anchor for [`WaitDeps::credit_pointed`].
+    attempt_pointed: &'a Option<ProfileName>,
     /// The wait being made, for the room gate (issue #2857): a login-change
     /// wait is exempt, and [`change_may_end`] reads that from the plan.
     plan: &'a plan::Plan,
@@ -298,6 +303,13 @@ impl WaitDeps for RealDeps<'_> {
         self.model_record.as_mut().is_some_and(ModelRecord::ended)
     }
 
+    fn credit_pointed(&mut self) -> bool {
+        // Issue #3768: a one-model record that holds the wait holds this end
+        // too, as it holds the rotator's capacity.
+        pointed_since(self.attempt_pointed, self.watch.credit_pointer())
+            && !record_holds(self.watch, self.model_record.as_ref())
+    }
+
     fn log(&mut self, line: &str) {
         eprintln!("{line}");
     }
@@ -359,6 +371,21 @@ pub(crate) struct Waiter {
     /// limit is compared with this one only when both came from the same
     /// file (`changed`).
     attempt_login: Option<(Source, String)>,
+    /// Issue #3733: the rotator's credit pointer
+    /// ([`fingerprint::Watch::credit_pointer`]) read before the attempt now
+    /// running was launched, when the attempt's own launch resolved it too.
+    /// The wait ends `credit pointer` only on a pointer this does not name,
+    /// so an attempt that ran on the credit login and met its limit there is
+    /// not sent back to it.
+    ///
+    /// When the supervisor launched the attempt under no profile, the
+    /// attempt's own launch resolves this pointer (`launch_profile_dir`) and
+    /// runs in the credit login's folder, so the attempt is that login's:
+    /// [`Waiter::attempt_profile`] names it, and a limit the attempt meets is
+    /// booked on it ([`Waiter::refused_profile`]), not on the spent login in
+    /// `~/.claude`. A spend block there is what tells the rotator the credit
+    /// login no longer answers (`rotate::credit_pointer`).
+    attempt_pointed: Option<ProfileName>,
     /// Issue #3755: the same key read before the attempt started, under
     /// [`Waiter::ledger_root`], the root this step writes its limit block
     /// to. `None` when that is the store root, or when it has no readable
@@ -373,8 +400,9 @@ pub(crate) struct Waiter {
     attempt_started: Option<(i64, Option<PathBuf>)>,
     /// The name of the login the attempt now running was launched on (issue
     /// #2967): the profile the supervisor launched it under, else the
-    /// inherited profile, else the rotator's live login for a
-    /// `$HOME/.claude` step. It is the wait's mark and the `account=` of
+    /// inherited profile, else, for a `$HOME/.claude` step, the credit login
+    /// of the rotator's pointer when the launch took it (issue #3733), else
+    /// the rotator's live login. It is the wait's mark and the `account=` of
     /// its recipe-log lines. `None` only where no name can be read: a host
     /// with no profile store, or a `$CLAUDE_CONFIG_DIR` step.
     attempt_name: Option<String>,
@@ -462,6 +490,7 @@ impl Waiter {
             settings,
             marks: Marks::new(),
             attempt_login: None,
+            attempt_pointed: None,
             block_login: None,
             attempt_started: None,
             attempt_name: None,
@@ -596,12 +625,17 @@ impl Waiter {
     /// Issue #3755: a `$HOME/.claude` step also reads the key under
     /// [`Waiter::ledger_root`] when that is not its store root, so a limit
     /// is blocked on the login the running rotator recorded as live, in the
-    /// ledger the block is written to. It is read here, before the launch;
+    /// ledger the block is written to.
+    ///
+    /// Issue #3733: a `$HOME/.claude` step whose attempt the launch puts on
+    /// the rotator's credit pointer is marked with the credit login, read
+    /// here as the launch reads it (`attempt_pointed`). It is read here, before the launch;
     /// a swap made while the attempt runs is detected at the limit by
     /// [`Waiter::refused_profile`], which then books no block (issue #3783).
     pub(crate) fn note_attempt_login(&mut self, profile: Option<&ProfileName>) {
         let started_at = super::fsx::now();
         self.attempt_login = self.watch.login();
+        self.attempt_pointed = self.watch.credit_pointer();
         self.block_login = None;
         let mut start_root = self.store_root().map(std::path::Path::to_path_buf);
         if let Some(root) = self.split_ledger_root() {
@@ -695,6 +729,12 @@ impl Waiter {
         if let Some(p) = self.watch.inherited_profile() {
             return Some(p);
         }
+        // Issue #3733: the launch put the attempt in the folder of the
+        // rotator's credit pointer, so it ran on that login, not on the one
+        // in `~/.claude`.
+        if let Some(p) = &self.attempt_pointed {
+            return Some(p.clone());
+        }
         self.start_key()
             .and_then(|(_, name)| ProfileName::parse(name).ok())
     }
@@ -724,12 +764,18 @@ impl Waiter {
     /// moved into `~/.claude`, so when the login moved while the attempt ran
     /// (`rotate::step_block::login_moved`), or cannot be read at the limit,
     /// the limit is not booked to the start login: it is `Err(began)`.
+    ///
+    /// Issue #3733: an attempt launched on the rotator's credit pointer
+    /// (`attempt_pointed`) ran in the credit login's own folder, which no
+    /// swap touches while a session runs there, so its limit is that
+    /// login's, whatever `~/.claude` holds or does meanwhile.
     pub(crate) fn refused_profile(
         &self,
         profile: Option<&ProfileName>,
     ) -> Option<Result<ProfileName, ProfileName>> {
         if profile.is_none()
             && self.watch.inherited_profile().is_none()
+            && self.attempt_pointed.is_none()
             && self.block_login.is_none()
             && self.split_ledger_root().is_some()
         {
@@ -738,7 +784,10 @@ impl Waiter {
         // `attempt_profile` already falls back to `start_key`, the key read
         // under the ledger root when there was one (issue #3755).
         let began = self.attempt_profile(profile)?;
-        if profile.is_some() || self.watch.inherited_profile().is_some() {
+        if profile.is_some()
+            || self.watch.inherited_profile().is_some()
+            || self.attempt_pointed.is_some()
+        {
             return Some(Ok(began));
         }
         let Ok(login) = rotate::step_block::refused_login(self.start_key()) else {
@@ -1126,6 +1175,7 @@ impl Waiter {
                         parent: self.parent,
                         probe,
                         attempt_login: &self.attempt_login,
+                        attempt_pointed: &self.attempt_pointed,
                         plan: &p,
                         credit_block,
                         model_record: model_record.clone(),
@@ -1178,6 +1228,7 @@ impl Waiter {
                 | End::BlockLifted
                 | End::BlockEnded
                 | End::RecordEnded
+                | End::CreditPointer
                 | End::LoginFull => {
                     if let Some(finish) = self.prompt_for_the_retry(replay, p.reset) {
                         return finish;
@@ -1364,6 +1415,14 @@ fn changed(was: &Option<(Source, String)>, now: Option<(Source, String)>) -> boo
     )
 }
 
+/// Issue #3733: whether the rotator's credit pointer `now` names a login,
+/// and not the one `was`, read before the attempt, named. Fails closed: no
+/// pointer now is no change, and a pointer the attempt already saw is the
+/// one its launch resolved, so a limit there is not a reason to retry there.
+fn pointed_since(was: &Option<ProfileName>, now: Option<ProfileName>) -> bool {
+    now.is_some_and(|n| was.as_ref() != Some(&n))
+}
+
 /// Writes `e` to the step's stderr and, for a wait's `start` and `end`, to
 /// the run's recipe log (issue #2731). `account` is the login the wait is
 /// for; it reaches the recipe log only, never stderr.
@@ -1400,7 +1459,11 @@ pub(crate) fn supervise_unprofiled(
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
-    let (home, config_dir) = (path("HOME"), path("CLAUDE_CONFIG_DIR"));
+    // Issue #3733: a folder inherited from a launch on the rotator's credit
+    // pointer is not the step's choice; the wait follows `~/.claude`.
+    let config_dir =
+        path("CLAUDE_CONFIG_DIR").filter(|_| !super::inherited_config_dir_from_credit_pointer());
+    let home = path("HOME");
     let watch = Watch::new(store, default, config_dir.as_deref(), home.as_deref());
     // Only `$HOME/.claude` can get another login: an explicit directory or a
     // `.default` profile is the login the launch chose (#1801).

@@ -4,42 +4,31 @@
 //! target rule, and with what the cycle saw of each login kept in
 //! [`Measurement::seen`] for its lines. Each pass loads the rotate ledger.
 //! The cycle shares one snapshot of persisted model usage across passes.
-//! History is read once a cycle at the edge (`Extra::for_cycle`).
+//! History is read once a cycle at the edge (`Extra::for_cycle`). The
+//! entry point for tests, `decide_measured`, is in `observe.rs` (issue #3867,
+//! for the line budget).
 
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
 use super::super::damp::{damp, high_use, is_failed_probe_swap, keep_for_home_key, next_failed};
+use super::super::decide::session_room;
 use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap, session_room};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
 use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag};
+use super::super::settings::credit_fallback_hook as fallback;
 use super::super::spend_blocks::call_check::lift_accepted;
 use super::super::spend_blocks::window_reset::{
     credit_logins, lift, lift_contradicted, lift_plan, readings,
 };
 use super::super::spend_blocks::{OverflowBlock, kind_label};
-use super::super::{key_check, sign_in_end};
+use super::super::{credit_pointer::pointable, key_check, sign_in_end};
 use super::{Measurement, Snap, affinity, live_model_week as week};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
 use amplihack_utils::organisation_affinity::{Affinity, Need};
-
-/// Step 5 of a cycle: the overflow-aware decision on this cycle's probes,
-/// the live profile's and each candidate's, measured from `measured_at`,
-/// with nothing substituted. Tests that stub probing call this, so they run
-/// the real decision.
-#[cfg(test)]
-pub(in crate::commands::profile::rotate) fn decide_measured(
-    ctx: &Ctx,
-    snap: &Snap,
-    probe: Probed,
-    probes: Vec<(ProfileName, Probed)>,
-    measured_at: i64,
-) -> Result<Measurement, ProfileError> {
-    decide_with(ctx, snap, probe, probes, measured_at, &Extra::default())
-}
 
 /// The reading of a login with an active recorded block: no room (issue
 /// #2890, `overflow_blocked::no_room`).
@@ -104,8 +93,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         // Issue #3568: a step's block on a credit login whose call was accepted.
         lift_accepted(&mut l.overflow_blocked, &extra.accepted, &credit, t);
     }
-    // Issue #3181: a measured reading below the highest one taken in its
-    // window is decided on at that highest figure; the probes stay as read.
+    // Issue #3181: a reading below the window's highest is decided at that highest; probes stay.
     let high = ledger.as_ref().map(|l| &l.high_water);
     let floor = |n: &ProfileName, p: Probed| match high {
         Some(h) => h.floor(n.as_str(), &p, t),
@@ -205,6 +193,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let (unmeasured_plan, refused) = (snap.unmeasured_plan(), snap.refused_plan());
     // Every rule runs on the live reading as measured, at no less than its
     // highest figure in the window (#3181).
+    let regains_first = extra.regains_first.clone(); // #3860: `fresh_regain::kept`.
     let input = OverflowInput {
         settings: s,
         live_name,
@@ -219,6 +208,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             let mine = live_over && live_name == Some(&o.name) && !snap.platform_live();
             (mine && o.basis == super::super::fresh::live::Basis::Projected).then_some(o.session)
         }),
+        regains_first: regains_first.as_ref(),
         swapped_at,
         now: t,
     };
@@ -235,10 +225,31 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .filter(|o| !snap.platform_live() && !live_over && live_name == Some(&o.name));
     let verdict = sign_in_end::live_due(snap, &input, verdict, &measured, &eligible); // #3750
     let alert_before = verdict.decision == Decision::Alert;
-    let verdict = match outlook {
+    let mut verdict = match outlook {
         None => verdict,
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
+    let source = snap.source_org(); // #3867: the credit fallback, on an ALERT with no plan room.
+    let far = |c: &Measured| Affinity::between(source, snap.org_of(&c.name)) == Affinity::Crossing;
+    let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
+    let read_now = |n: &ProfileName| probes.iter().any(|(m, p)| m == n && fallback::read_now(p));
+    let unread: Vec<ProfileName> = unmeasured_plan.iter().chain(&refused).cloned().collect();
+    let cy = fallback::Cycle {
+        live: live_name,
+        live_marked: on_overflow || live_over,
+        live_room: room,
+        live_spend_limit: probe.spend_limit,
+        live_ended: snap.ended_owner.is_some(),
+        unread: &unread,
+        skips: &snap.skips,
+        measured: &measured,
+        overflow: &is_overflow,
+        block: &active_block,
+        kept_out: &out,
+        read_now: &read_now,
+        now: t,
+    };
+    let fb = fallback::apply(&mut verdict.decision, s, &cy);
     // A spend limit on a live overflow profile is handled by its block, so
     // it does not count towards the failed live probes.
     let failed = if live_over && probe.spend_limit {
@@ -259,9 +270,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         s,
         |swapped_at| high_use::known_high(&ctx.live_series, high?, live_name?, swapped_at, t, s),
     );
-    // Only here is the file read: a swap on this ground is rare. The strict
-    // reader, not `key_check::home_key`: a key Claude may not read must not
-    // keep a dead login live, and the swap it would have stopped is harmless.
+    // Only here is the file read (a rare ground). The strict reader, not `key_check::home_key`:
+    // a key Claude may not read must not keep a dead login live; the swap it would stop is harmless.
     let home_key = (is_failed_probe_swap(&decision, &live_reading) && !snap.platform_live())
         .then(|| key_check::reachable(&ctx.home).ok())
         .flatten();
@@ -272,19 +282,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
-    let decision = match decision {
-        Decision::Swap {
-            to,
-            reason: Reason::Threshold,
-        } => {
-            let reason = measured
-                .iter()
-                .find(|c| c.name == to)
-                .map_or(Reason::Threshold, |c| target::swap_reason(s, &c.reading));
-            Decision::Swap { to, reason }
-        }
-        d => d,
-    };
+    let decision =
+        affinity::above_ceiling::relief(s, decision, &measured, verdict.above_ceiling.as_ref());
     // A damped move off credits is a stay on them.
     let tag = match (&decision, verdict.tag) {
         (Decision::Stay, Some(Tag::Out)) => Some(Tag::On),
@@ -324,7 +323,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     seen.live_blocked = live_name
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);
-    seen.may_cross = may_cross;
+    (seen.may_cross, seen.credit_fallback) = (may_cross, fb); // Issue #3867.
+    let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.
+    seen.credit_pointable = pointable(ctx, snap, facts, may_cross, &decision)?;
     // Issues #3663, #3728: what ended the hold for a swap inside it.
     let facts = Facts {
         ledger: ledger.as_ref(),
@@ -340,18 +341,15 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     (seen.live_spent, seen.move_due) = (verdict.live_spent, verdict.move_due);
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
     (seen.serve_way, seen.live_judged) = (verdict.serve_way.clone(), plan_live); // #3758, #3799.
+    seen.above_ceiling = verdict.above_ceiling.clone(); // #3860.
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the
         // live figures the ALERT came from.
-        let source = snap.source_org();
-        let reachable = |c: &&Measured| {
-            may_cross || Affinity::between(source, snap.org_of(&c.name)) != Affinity::Crossing
-        };
         let movable: Vec<Measured> = measured
             .iter()
             .filter(|c| !is_overflow(&c.name))
-            .filter(reachable)
+            .filter(|c| may_cross || !far(c))
             .map(|c| Measured {
                 reading: if blocked(&c.name) { NO_ROOM } else { c.reading },
                 ..c.clone()
@@ -361,25 +359,16 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             Some(o) if !alert_before => o.reading(),
             _ => live_reading,
         };
-        let mut why = target::no_move(s, &why_live, &movable, swapped_at, t);
-        // S1: only a login in another organisation could take the session, and a live login with
-        // room never crosses. A stay, not the no-target line: nothing the rotator may move to has
-        // the room, and the note says that rather than giving it a figure.
-        if let (NoMove::NoTarget, LiveRoom::Room(r)) = (&why, room)
-            && seen.logins.values().any(|st| st.fit.is_ok())
-        {
-            why = NoMove::LessRoom {
-                most: None,
-                room: Some(r),
-                needs: target::relief_floor(room, s.margin),
-            };
-        }
+        let fits = seen.logins.values().any(|st| st.fit.is_ok());
+        let why = target::no_move(s, &why_live, &movable, swapped_at, t).elsewhere(room, s, fits);
         let live = (&why_live, &decided, on_overflow, live_blocked); // Issue #1906.
-        seen.why = Some(session_room::stay(s, live, &movable, t, why));
+        seen.why = Some(match verdict.live_kept {
+            true => NoMove::live_above(room), // Issue #3860: the live login's own room.
+            false => session_room::stay(s, live, &movable, t, why),
+        });
     }
     let others = probes.iter().map(|(n, p)| (n.clone(), p.reading)).collect();
-    // `probed` is always `Some` here: `Room::of` treats `None` (test stubs
-    // only) as clean.
+    // `probed` is always `Some` here: `Room::of` treats `None` (test stubs only) as clean.
     Ok(Measurement {
         live: probe.reading,
         others,

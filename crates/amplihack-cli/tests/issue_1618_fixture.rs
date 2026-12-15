@@ -42,8 +42,9 @@ pub const WEEKLY_TEXT: &str =
 ///   [`Fixture::call`] hashes the copy and reports it under `STDIN`;
 /// - prints `attempt <n> output` on stdout, then `$STDOUT_TEXT` if set;
 /// - for its first `$LIMIT_CALLS` calls (default 0) in step `$LIMIT_STEP`
-///   (any step when unset), and only under profile `$LIMIT_PROFILE` when that
-///   is set, prints `$LIMIT_MESSAGE_<profile>` (or, when that is unset,
+///   (any step when unset), only under profile `$LIMIT_PROFILE` when that
+///   is set, and only in the folder `$LIMIT_CONFIG_DIR` when that is set
+///   (an unset `CLAUDE_CONFIG_DIR` is `$HOME/.claude`), prints `$LIMIT_MESSAGE_<profile>` (or, when that is unset,
 ///   `$LIMIT_MESSAGE`) on stderr and exits `$LIMIT_EXIT` (default 1);
 /// - otherwise exits 0.
 const STUB_CLAUDE: &str = r#"#!/bin/sh
@@ -67,6 +68,7 @@ if [ -n "$SKIP_STDIN" ] || [ "$n" -le "${SKIP_STDIN_CALLS:-0}" ]; then sum=skipp
 limit="${LIMIT_CALLS:-0}"
 if [ -n "$LIMIT_STEP" ] && [ "$LIMIT_STEP" != "$step" ]; then limit=0; fi
 if [ -n "$LIMIT_PROFILE" ] && [ "$LIMIT_PROFILE" != "${AMPLIHACK_CLAUDE_PROFILE-}" ]; then limit=0; fi
+if [ -n "$LIMIT_CONFIG_DIR" ] && [ "$LIMIT_CONFIG_DIR" != "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ]; then limit=0; fi
 echo "attempt $n output"
 if [ -n "$STDOUT_TEXT" ]; then printf '%s\n' "$STDOUT_TEXT"; fi
 if [ "$n" -le "$limit" ]; then

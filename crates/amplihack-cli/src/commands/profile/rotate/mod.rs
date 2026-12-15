@@ -21,6 +21,8 @@ mod control;
 #[cfg(unix)]
 pub(super) mod cred_identity;
 #[cfg(unix)]
+pub(super) mod credit_pointer;
+#[cfg(unix)]
 mod cycle;
 #[cfg(unix)]
 pub(super) mod daemon;
@@ -229,13 +231,13 @@ use super::{name::ProfileName, root_config::RootSource, store::ProfileStore};
 
 // Issue #1797: `Probes` is what the usage history records from a cycle.
 #[cfg(unix)]
-pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*};
+pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*, log::timestamp};
 #[cfg(unix)]
 pub(super) use self::{identify::is_live, observe::Probes, platform_block::platform_live_line};
 #[cfg(unix)]
-pub(crate) use {autostart::autostart_on_launch, older_readers::warn_foreign_rotator};
+pub(super) use control::{clear_overflow_block, credit_fallback, overflow_blocks};
 #[cfg(unix)]
-pub(super) use {control::clear_overflow_block, control::overflow_blocks, log::timestamp};
+pub(crate) use {autostart::autostart_on_launch, older_readers::warn_foreign_rotator};
 
 #[cfg(all(test, unix))]
 pub(super) use gate_record::effective_at as overflow_gate_at;
@@ -278,15 +280,13 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
         let home = settings::home_dir();
         match args.action {
             None => {
-                let s = settings::resolve(&args.tune, None, &env)?;
+                let s = settings::resolve_for(store, &args.tune, None, &env)?;
                 let mode = if args.dry_run {
                     cycle::Mode::DryRun
                 } else {
+                    warn_foreign_rotator(Some(store.root()));
                     cycle::Mode::OneShot
                 };
-                if mode == cycle::Mode::OneShot {
-                    warn_foreign_rotator(Some(store.root()));
-                }
                 let mut ctx = cycle::Ctx::new(store.clone(), home?, s).with_rereads();
                 hook_heal::after_cycle(cycle::run_cycle(&mut ctx, mode)?, &ctx);
             }
@@ -295,12 +295,12 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
                     let why = "--supervised applies to rotate watch only";
                     return Err(super::ProfileError::RotateRefused(why.into()).into());
                 }
-                let s = settings::resolve(&w.tune, w.interval.as_deref(), &env)?;
+                let s = settings::resolve_for(store, &w.tune, w.interval.as_deref(), &env)?;
                 daemon::start(store, &home?, &s)?;
             }
             Some(RotateAction::Watch(w)) => {
                 owner::check_flag(&w.supervised)?;
-                let s = settings::resolve(&w.tune, w.interval.as_deref(), &env)?;
+                let s = settings::resolve_for(store, &w.tune, w.interval.as_deref(), &env)?;
                 daemon::watch(store, home?, s, w.spawned, w.supervised.clone())?;
             }
             Some(RotateAction::Stop) => control::stop(store, home.as_deref().ok())?,
