@@ -211,3 +211,48 @@ fn a_host_without_the_flag_points_at_no_credit_login_in_another_organisation() {
         assert!(f.live_is("work"), "{org}: {log}");
     }
 }
+
+/// Round 7's ruling 1, the credit-login twin of the #3733 blocked-login
+/// test: `work` is a live credit login with a spend block, `spare` full
+/// and blocked, so no plan login has room and no plan reset is known
+/// (`--overflow-unknown-reset` lets the overflow rule go on), and the other
+/// credit login, `credit-a`, in use. A live login under a
+/// standing block has no room whatever its windows read, so the pointer is
+/// written at a session of 97%, and one written at 100% stays once the
+/// session resets to 97%.
+#[test]
+fn a_blocked_live_credit_login_below_100_keeps_the_pointer() {
+    for first in [None, Some(100.0)] {
+        let (f, t) = host();
+        let _proc = override_proc_root(&t.root);
+        f.mark_overflow("work");
+        f.block("work", "spend_limit", clock() + 3 * 86_400);
+        f.block("spare", "spend_limit", clock() + 3 * 86_400);
+        let cycle = |session: f64| {
+            let mut live = plain(session >= 100.0);
+            if session < 100.0 {
+                live.reading = Reading::Measured {
+                    session,
+                    week: 30.0,
+                };
+                live.windows.session.as_mut().unwrap().used = session;
+            }
+            let table = [("spare", plain(true)), ("credit-a", plain(false))];
+            run_tuned(&f, reporter(), live, &table, &[], Mode::Watch, &|ctx| {
+                ctx.scan = scan_system;
+                ctx.settings.overflow_unknown_reset = true;
+            })
+        };
+        if let Some(s) = first {
+            cycle(s);
+            assert!(pointed(&f).is_some(), "{first:?}: {}", f.log());
+            set_clock(clock() + 86_400 + 60);
+        }
+        cycle(97.0);
+        let log = f.log();
+        let want = Some(ProfileName::parse("credit-a").unwrap());
+        assert_eq!(pointed(&f), want, "{first:?}: {log}");
+        assert_eq!(marker(&f), want, "{first:?}: {log}");
+        assert!(f.live_is("work"), "{first:?}: {log}");
+    }
+}

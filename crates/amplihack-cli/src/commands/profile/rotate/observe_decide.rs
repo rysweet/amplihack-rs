@@ -328,7 +328,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .and_then(active_block);
     (seen.may_cross, seen.credit_fallback) = (may_cross, fb); // Issue #3867.
     let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.
-    seen.live_fresh = week::fresh_apart(&probe, &uncounted, snap.platform_live()); // #3885
+    // #3885: a live login under any standing block is never fresh room.
+    let free = live_name.is_none_or(|n| !blocked(n));
+    seen.live_fresh = free && week::fresh_apart(&probe, &uncounted, snap.platform_live());
     let to = pointable(ctx, snap, facts, paid_cross, &decision)?;
     seen.credit_pointable = to.filter(|_| !seen.live_fresh);
     // Issues #3663, #3728: what ended the hold for a swap inside it.
