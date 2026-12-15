@@ -9,7 +9,10 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const VERSION: u64 = 1;
-const MAX_LEDGER_BYTES: u64 = 64 * 1024;
+/// The largest ledger read. It must hold any ledger the rotator writes:
+/// amplihack-cli checks at compile time that the rotator's own limit, worked
+/// out from the ledger's fields at their caps, is within it (issue #3887).
+pub const MAX_LEDGER_BYTES: u64 = 1024 * 1024;
 /// A cycle time this far past `now` is accepted as clock skew; later ones
 /// are ignored.
 pub(crate) const MAX_SKEW_SECS: i64 = 300;
@@ -144,7 +147,7 @@ pub fn ledger_path(root: &Path) -> PathBuf {
         .join("ledger.json")
 }
 
-/// Parses ledger bytes. `None` for anything over 64 KiB, anything that is
+/// Parses ledger bytes. `None` for anything over [`MAX_LEDGER_BYTES`], anything that is
 /// not a JSON object, or a `version` other than the integer 1.
 ///
 /// `at` and `measured_at` are kept only when `0 < t <= now + 300`; `live`
@@ -202,7 +205,7 @@ pub fn parse_cycle(raw: &[u8], now: i64) -> Option<CycleStatus> {
 pub enum Ledger {
     Missing,
     /// Present but not a private regular file of the current user, larger
-    /// than 64 KiB, not JSON, or at a version other than 1.
+    /// than [`MAX_LEDGER_BYTES`], not JSON, or at a version other than 1.
     Unreadable,
     Read(CycleStatus),
 }

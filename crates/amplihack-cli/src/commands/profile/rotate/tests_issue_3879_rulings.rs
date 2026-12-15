@@ -11,7 +11,9 @@
 //!   the end times and a stand-in clock is read. With no target the sign-in
 //!   end move may take, the third 429 read in a row moves the host.
 //! - Crusty round 3: a threshold swap on a measured live reading whose
-//!   sign-in is ending keeps `reason=threshold`, which is due.
+//!   sign-in is ending keeps `reason=threshold`, which is due. Since #3848 a
+//!   target whose confirming read fails is rejected while the live login can
+//!   still run, so the host stays.
 //!
 //! The tests assert outcomes, decisions and which login is live. None
 //! checks wording.
@@ -184,10 +186,9 @@ fn measure_full(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 
 /// Crusty round 3, concern 1: a measured live login over `--session-at`
 /// whose sign-in ends within the margin keeps its `reason=threshold` swap,
-/// which is due. The target's confirming read answers 429, so the gate takes
-/// it on its recent reading and the host moves, as on main. Were the swap
-/// relabelled `sign-in-end`, it would not be due and the target would be
-/// rejected.
+/// which is due, where a `sign-in-end` swap would not be. The target's
+/// confirming read answers 429 and the live login can still run, so the gate
+/// rejects the target and the host stays (issue #3848).
 #[test]
 fn a_measured_threshold_swap_on_an_ending_sign_in_stays_due() {
     NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
@@ -211,8 +212,8 @@ fn a_measured_threshold_swap_on_an_ending_sign_in_stays_due() {
     assert_eq!(first, Some(want));
     let live = e.rs.load_ledger().unwrap().unwrap().live;
     let log = std::fs::read_to_string(&e.rs.log).unwrap_or_default();
-    assert_eq!(got, CycleOutcome::Swapped, "{log}");
-    assert_eq!(live.as_deref(), Some("spare"), "{log}");
+    assert_ne!(got, CycleOutcome::Swapped, "{log}");
+    assert_ne!(live.as_deref(), Some("spare"), "{log}");
 }
 
 /// Puts the account of `dir`'s login in `org`, and writes its login again,

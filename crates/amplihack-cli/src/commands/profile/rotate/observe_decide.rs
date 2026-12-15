@@ -107,7 +107,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
                 reading: reading_used(&extra, name, p),
                 ..p.clone()
             };
-            Measured::new(name.clone(), &floor(name, used))
+            Measured::new(name.clone(), &floor(name, used)).elsewhere(&extra.live_elsewhere)
         })
         .collect();
     // The standing recorded block on a login (issue #3105's one test): its own, or the API key's.
@@ -223,8 +223,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .live_outlook
         .as_ref()
         .filter(|o| !snap.platform_live() && !live_over && live_name == Some(&o.name));
-    // #3750, #3879: on a failed live read the outlook goes first, so a swap made `projected`
-    // stays due; on a measured one the sign-in end move does, as on main. Neither makes an ALERT.
+    // #3750, #3879: a failed live read takes the outlook first, keeping its `projected` swap.
     let due = |v| sign_in_end::live_due(snap, &input, v, &live_reading, &measured, &eligible);
     let failed_read = live_reading == Reading::Failed;
     let verdict = if failed_read { verdict } else { due(verdict) };
@@ -329,8 +328,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     {
         seen.failed_probe_use = Some(e);
     }
-    // Issue #2820: a live plan login with a standing block may be left for
-    // a target with a recent reading that could not be read again.
+    // Issue #2820, kept by the #3848 ruling: a live plan login with a
+    // standing block cannot run, so when no candidate is confirmed it may be
+    // left for one whose read failed, on a recent reading (`fresh_unconfirmed`).
     seen.live_blocked = live_name
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);

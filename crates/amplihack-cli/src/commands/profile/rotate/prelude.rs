@@ -25,9 +25,15 @@ use std::path::Path;
 
 #[path = "live_refresh.rs"]
 pub(super) mod live_refresh;
+/// Issue #3157: the shared record of each rotator's live login.
+#[path = "shared_live.rs"]
+pub(super) mod shared_live;
 #[cfg(test)]
 #[path = "tests_issue_2820_cycle.rs"]
 mod tests_issue_2820_cycle;
+#[cfg(test)]
+#[path = "tests_issue_3157.rs"]
+mod tests_issue_3157;
 #[cfg(test)]
 #[path = "tests_issue_3495_cycle.rs"]
 mod tests_issue_3495_cycle;
@@ -49,6 +55,9 @@ mod tests_issue_3707;
 #[cfg(test)]
 #[path = "tests_issue_3724_cycle.rs"]
 mod tests_issue_3724_cycle;
+#[cfg(test)]
+#[path = "tests_issue_3848.rs"]
+mod tests_issue_3848;
 #[cfg(test)]
 #[path = "tests_issue_3879_cycle.rs"]
 mod tests_issue_3879_cycle;

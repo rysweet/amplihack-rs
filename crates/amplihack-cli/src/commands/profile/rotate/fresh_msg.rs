@@ -80,11 +80,6 @@ pub fn kept_live(name: &ProfileName) -> String {
     format!("reread: {name} live re-read failed; live login kept")
 }
 
-/// `reread: <name> limit reached; treated as unknown`.
-pub fn limit(name: &ProfileName) -> String {
-    format!("reread: {name} limit reached; treated as unknown")
-}
-
 /// `reread: <name> time limit reached; treated as unknown`: the gate's one
 /// time limit for all its re-reads is spent.
 pub fn time_limit(name: &ProfileName) -> String {

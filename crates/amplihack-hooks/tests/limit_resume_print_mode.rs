@@ -7,10 +7,14 @@
 //! entry point is the hook's own `CLAUDE_CODE_ENTRYPOINT`, passed in, so a
 //! Claude process started without it but running with `sdk-cli` is still
 //! seen as a print step.
+//!
+//! Issue #3896: `print_mode::session_launched_by`, which counts a session
+//! as a supervised step attempt only when its Claude process is a child of
+//! the launch named by `AMPLIHACK_STEP_SUPERVISED`, against the same trees.
 
 use amplihack_hooks::limit_resume::keys::{MAX_ANCESTRY, ProcEntry, ProcView};
 use amplihack_hooks::limit_resume::print_mode::{
-    SessionView, claude_ancestor, session_interactive,
+    SessionView, claude_ancestor, session_interactive, session_launched_by,
 };
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -171,4 +175,87 @@ fn a_looping_or_overlong_chain_is_not_interactive() {
     }
     long = long.with(100 + depth, 1, ME, Some(b"claude\n"), Some(b"claude\0"));
     assert_eq!(claude_ancestor(&long, 100, ME), None);
+}
+
+/// The supervised attempt's `amplihack` launch.
+const LAUNCHER: u32 = 40;
+
+/// The hook's shell, pid 100, under a print-mode `claude` at pid 50, which
+/// the launch at [`LAUNCHER`] started.
+fn attempt() -> Tree {
+    Tree::default()
+        .with(100, 50, ME, Some(b"sh\n"), Some(b"/bin/sh\0-c\0hook\0"))
+        .with(50, LAUNCHER, ME, Some(b"claude\n"), Some(b"claude\0-p\0"))
+        .with(
+            LAUNCHER,
+            1,
+            ME,
+            Some(b"amplihack\n"),
+            Some(b"amplihack\0claude\0"),
+        )
+}
+
+#[test]
+fn the_attempt_the_launch_started_is_supervised() {
+    let tree = attempt();
+    assert!(session_launched_by(&tree, 100, ME, LAUNCHER));
+    assert!(!session_launched_by(&tree, 100, ME, LAUNCHER + 1));
+}
+
+#[test]
+fn a_claude_started_inside_the_attempt_is_not_supervised() {
+    // A tool call's shell (pid 60) under the attempt's Claude runs `claude
+    // -p` (pid 70), whose hook has the shell at pid 100 as its parent. It
+    // inherits the marker naming the launch, but its own parent is the tool
+    // call's shell.
+    let through_a_shell = attempt()
+        .with(
+            60,
+            50,
+            ME,
+            Some(b"bash\n"),
+            Some(b"bash\0-c\0claude -p x\0"),
+        )
+        .with(70, 60, ME, Some(b"claude\n"), Some(b"claude\0-p\0x\0"))
+        .with(100, 70, ME, Some(b"sh\n"), Some(b"/bin/sh\0-c\0hook\0"));
+    assert_eq!(claude_ancestor(&through_a_shell, 100, ME), Some(70));
+    assert!(!session_launched_by(&through_a_shell, 100, ME, LAUNCHER));
+
+    // A shell that execs `claude` leaves the attempt's Claude as its
+    // parent, which is still not the launch.
+    let exec_from_claude = attempt()
+        .with(70, 50, ME, Some(b"claude\n"), Some(b"claude\0-p\0x\0"))
+        .with(100, 70, ME, Some(b"sh\n"), Some(b"/bin/sh\0-c\0hook\0"));
+    assert!(!session_launched_by(&exec_from_claude, 100, ME, LAUNCHER));
+
+    // A program the attempt runs that spawns a bare `claude` itself.
+    let from_a_program = attempt()
+        .with(60, 50, ME, Some(b"orchestrate\n"), Some(b"orchestrate\0"))
+        .with(70, 60, ME, Some(b"claude\n"), Some(b"claude\0-p\0x\0"))
+        .with(100, 70, ME, Some(b"sh\n"), Some(b"/bin/sh\0-c\0hook\0"));
+    assert!(!session_launched_by(&from_a_program, 100, ME, LAUNCHER));
+}
+
+#[test]
+fn a_session_with_no_claude_process_found_is_not_supervised() {
+    let tree = Tree::default()
+        .with(
+            100,
+            LAUNCHER,
+            ME,
+            Some(b"sh\n"),
+            Some(b"/bin/sh\0-c\0hook\0"),
+        )
+        .with(LAUNCHER, 1, ME, Some(b"amplihack\n"), Some(b"amplihack\0"));
+    assert_eq!(claude_ancestor(&tree, 100, ME), None);
+    assert!(!session_launched_by(&tree, 100, ME, LAUNCHER));
+}
+
+#[test]
+fn pid_one_and_zero_never_name_a_launch() {
+    let tree = Tree::default()
+        .with(100, 50, ME, Some(b"sh\n"), Some(b"/bin/sh\0-c\0hook\0"))
+        .with(50, 1, ME, Some(b"claude\n"), Some(b"claude\0-p\0"));
+    assert!(!session_launched_by(&tree, 100, ME, 1));
+    assert!(!session_launched_by(&tree, 100, ME, 0));
 }

@@ -1,8 +1,7 @@
 //! Issue #1870: the freshness gate and swap-back damping, unit level.
 //!
 //! Contract (`rotate::fresh`, `rotate::swap_back`, `rotate::fresh_msg`):
-//! - `fresh::MAX_READING_AGE_SECS: i64 = 300` and
-//!   `fresh::MAX_REREADS_PER_CYCLE: usize = 3`.
+//! - `fresh::MAX_READING_AGE_SECS: i64 = 300`.
 //! - `fresh::RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLabel>)`, and
 //!   `fresh::Reread::{Allowed, Never}`.
 //! - `fresh::read_at(&Probed, measured_at) -> Option<i64>`: `None` for a
@@ -25,7 +24,7 @@
 //! - `RotateLedger::swapped_away: BTreeMap<String, i64>`, omitted when
 //!   empty, filtered by `swap_back::valid` on load and cleared by
 //!   `for_older_readers(.., true)`.
-//! - `fresh_msg::{stale, failed, limit, time_limit, still_damped, lifted}`: the six
+//! - `fresh_msg::{stale, failed, time_limit, still_damped, lifted}`: the five
 //!   fixed log lines of D11.
 //!
 //! No test here runs `claude`, reads a login, or touches the network, a
@@ -34,7 +33,7 @@
 
 use super::cycle::{Ctx, MeasureFn};
 use super::decide::{Decision, Probed, Reading, Reason, Win, Windows};
-use super::fresh::{self, MAX_READING_AGE_SECS, MAX_REREADS_PER_CYCLE, Reread, RereadFn};
+use super::fresh::{self, MAX_READING_AGE_SECS, Reread, RereadFn};
 use super::fresh_msg;
 use super::ledger::{RotateLedger, for_older_readers};
 use super::log::Shown;
@@ -69,6 +68,7 @@ fn settings() -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        shared_live: Default::default(),
         approve_account_moves: true,
     }
 }
@@ -136,7 +136,6 @@ fn the_age_limit_is_300_seconds_and_matches_the_passive_and_history_limits() {
             <= crate::commands::profile::probe_limits::DEFAULT_PASSIVE_MAX_AGE_SECS,
         "a passive reading accepted by default is never too old on age alone"
     );
-    assert_eq!(MAX_REREADS_PER_CYCLE, 3);
 }
 
 #[test]
@@ -262,10 +261,6 @@ fn the_reread_lines_hold_only_the_name_and_whole_percentages() {
     assert_eq!(
         fresh_msg::failed(&g),
         "reread: login-ag failed; treated as unknown"
-    );
-    assert_eq!(
-        fresh_msg::limit(&g),
-        "reread: login-ag limit reached; treated as unknown"
     );
     assert_eq!(
         fresh_msg::time_limit(&g),
@@ -471,9 +466,9 @@ fn only_production_call_sites_wire_the_direct_reread() {
         code_has("cycle_ctx.rs", "fresh::reread_as_configured)"),
         "Ctx::with_rereads no longer wires fresh::reread_as_configured"
     );
-    // One-shot and --dry-run (mod.rs) and watch (daemon.rs). A switch
-    // decides nothing, so it has no re-read.
-    for file in ["mod.rs", "daemon.rs"] {
+    // One-shot and --dry-run (mod.rs) and watch (its start, daemon_start.rs).
+    // A switch decides nothing, so it has no re-read.
+    for file in ["mod.rs", "daemon_start.rs"] {
         assert!(
             code_has(file, ".with_rereads()"),
             "rotate/{file} no longer wires the configured re-reads"
@@ -713,21 +708,15 @@ fn a_rejected_target_is_not_chosen_again_on_its_stale_reading() {
     assert!(got.seen.extra.confirmed.is_empty());
 }
 
-/// Issue #2820: a target an earlier gate of the cycle accepted without a
-/// fresh reading is accepted again only while the swap is due and a
-/// per-model week of the target is known (issues #3347 and #3691). Here the
-/// live login is at its threshold with no block, so the swap is due, but no
-/// per-model week of `spare` is known: the gate rejects `spare`, and the
-/// decision does not come back to it.
+/// Issue #3848: under the lock, a target on a stored reading is never taken,
+/// though the live login is at its threshold and the swap is due.
 #[test]
-fn an_earlier_unconfirmed_target_without_known_model_weeks_is_not_taken_again() {
-    use crate::commands::profile::rotate::decide::target_confirm::Unconfirmed;
-    use crate::commands::profile::rotate::measure::ProbeLabel;
+fn under_the_lock_a_due_swap_is_not_taken_on_a_stored_reading() {
     let e = env();
     let c = gate_ctx(&e, None);
     let s = snap(&c);
     let at = now();
-    let mut m = decide_measured(
+    let m = decide_measured(
         &c,
         &s,
         rd(86.0, 65.0, None),
@@ -741,13 +730,6 @@ fn an_earlier_unconfirmed_target_without_known_model_weeks_is_not_taken_again() 
         m.decision
     );
     assert_eq!(m.seen.live_blocked, None, "the live login has no block");
-    m.seen.extra.unconfirmed.insert(
-        n("spare"),
-        Unconfirmed::Unknown {
-            label: ProbeLabel::Http429,
-            age: 600,
-        },
-    );
     let got = fresh::settle(
         &c,
         &s,
@@ -762,7 +744,6 @@ fn an_earlier_unconfirmed_target_without_known_model_weeks_is_not_taken_again() 
         "{:?}",
         got.decision
     );
-    assert_eq!(got.seen.unconfirmed, None, "{:?}", got.fresh_lines);
     assert_eq!(got.decision, Decision::Stay);
     assert!(got.seen.extra.confirmed.is_empty());
 }

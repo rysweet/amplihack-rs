@@ -16,11 +16,11 @@
 //! retry or poll. Wired from `tests.rs`.
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
-use super::super::decide::Probed;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, clock, fleet, reporter, set_clock,
 };
+use super::super::decide::{Decision, Probed, Reason};
 use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_with};
 use super::super::settings::Settings;
@@ -184,15 +184,27 @@ fn a_swap_off_an_unknown_live_login_takes_the_login_below_the_line() {
     });
 }
 
+thread_local! {
+    /// The snapshot the last measurement of this thread was given.
+    static SNAP: RefCell<Option<Snap>> = RefCell::default();
+}
+
+fn measure_kept(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    SNAP.with(|s| *s.borrow_mut() = Some(snap.clone()));
+    measure(ctx, snap)
+}
+
 /// Issue #3879, review round 3: a live login last read at 94% whose sign-in
 /// end then comes within the margin, and whose next live read answers 429.
-/// The swap on the last known reading is `reason=projected`, which is due,
-/// so the gate takes `late` on its recent reading although its confirming
-/// read fails, and the host moves. Were the sign-in end move applied first,
-/// the swap would not be due and `late` would be rejected, so the host would
-/// stay on a login near its session threshold whose sign-in is ending.
+/// On the cycle's outlook (the last known reading near `--session-at`), the
+/// swap off it is `reason=projected`, which is due: the outlook is applied
+/// before the sign-in end move, which leaves a projected swap as it is.
+/// Applied the other way round, the swap would be `reason=sign-in-end`,
+/// which is not due. The target's confirming read fails while the live login
+/// can still run, so the gate rejects the target and the host stays (issue
+/// #3848).
 #[test]
-fn a_projected_swap_on_an_ending_sign_in_stays_due_when_the_target_read_fails() {
+fn a_failed_read_near_the_threshold_on_an_ending_sign_in_keeps_the_projected_swap() {
     use crate::commands::profile::sign_in_end::utc;
     use crate::commands::profile::tests_sign_in_end::StandIn;
     exercise(|f, ctx, start| {
@@ -205,16 +217,24 @@ fn a_projected_swap_on_an_ending_sign_in_stays_due_when_the_target_read_fails() 
         }
         ctx.sign_in_claude = s.claude();
         ctx.settings.sign_in_end_margin = margin as u64;
+        ctx.measure = Some(measure_kept);
         let rows = table(start, 94.0);
         let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
         assert_eq!(first, CycleOutcome::Stayed, "{}", f.log());
         ctx.reread = Some(|_, _, _| (Probed::failed(), Some(ProbeLabel::Http429)));
-        // No test call, so a swap that is not due cannot take `late` after
-        // its windows' resets either.
         ctx.call_check = None;
         let t = start + INTERVAL;
         let got = cycle(ctx, t, Probed::failed(), &rows, true);
-        assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("late"), "{}", f.log());
+        assert_ne!(got, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+        // The cycle's decision on its outlook, as its freshness step made it.
+        assert!(ctx.live_outlook.is_some(), "{}", f.log());
+        let snap = SNAP.with(|s| s.borrow().clone()).expect("a measured cycle");
+        let again = measure(ctx, &snap).unwrap().decision;
+        let want = Decision::Swap {
+            to: ProfileName::parse("late").unwrap(),
+            reason: Reason::Projected,
+        };
+        assert_eq!(again, want, "{}", f.log());
     });
 }

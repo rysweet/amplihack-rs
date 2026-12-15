@@ -132,7 +132,6 @@ pub(in crate::commands::profile::rotate) fn stub(
         crate::commands::profile::rotate::spend_blocks::call_check::for_cycle(ctx, snap).accepted;
     let live_probe = sc.live.clone().expect("a live probe");
     // Issue #3724: the live login's last good reading, as the cycle sets it.
-    extra.live_last_good = ctx.live_last_good(snap, &live_probe, at);
     extra.live_label = sc.live_label;
     decide_with(ctx, snap, live_probe, probes, at, &extra)
 }
@@ -359,6 +358,7 @@ pub(in crate::commands::profile::rotate) fn reporter() -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        shared_live: Default::default(),
         approve_account_moves: true,
     }
 }
