@@ -1,14 +1,22 @@
 //! Issue #3694: `memory compact` gives back the space of removed records and
 //! keeps a copy of the store first. Every store lives in a temporary folder
-//! and is reached by its path, not through the environment.
+//! and is reached by its path.
+//!
+//! Each test that builds a store holds the crate's env lock through
+//! `GraphEnv`, with the buffer pool setting cleared, because
+//! `graph_store_status` reads that setting from the process environment and
+//! another test may have set it (#3831).
 
 use super::GraphDbHandle;
+use super::handle::GRAPH_DB_BUFFER_POOL_ENV;
 use super::queries::delete_graph_session_with_conn;
 use super::seed::{SeedLearning, seed_graph_learnings};
-use super::store_size_tests::{grow_store, leftovers, semantic_contents};
+use super::store_size_tests::{GraphEnv, grow_store, leftovers, semantic_contents};
 use crate::cli_memory::compact::{compact_graph_store, compact_graph_store_with};
 use crate::cli_memory::store_status::{existing_sidecars, graph_store_status};
+use crate::test_support::env_lock;
 use anyhow::{Context, Result};
+use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -16,6 +24,7 @@ use std::time::SystemTime;
 
 #[test]
 fn compaction_gives_back_the_space_of_removed_records() -> Result<()> {
+    let _env = GraphEnv::new();
     let dir = tempfile::tempdir()?;
     let store = dir.path().join("memory_graph.db");
     let sessions = grow_store(&store, 12, 20_000)?;
@@ -67,6 +76,7 @@ fn compaction_gives_back_the_space_of_removed_records() -> Result<()> {
 
 #[test]
 fn compaction_with_the_backup_path_taken_fails_and_keeps_the_store() -> Result<()> {
+    let _env = GraphEnv::new();
     let dir = tempfile::tempdir()?;
     let store = dir.path().join("memory_graph.db");
     grow_store(&store, 3, 100)?;
@@ -88,6 +98,7 @@ fn compaction_with_the_backup_path_taken_fails_and_keeps_the_store() -> Result<(
 
 #[test]
 fn compaction_keeps_multi_line_quoted_text_and_the_code_graph() -> Result<()> {
+    let _env = GraphEnv::new();
     let dir = tempfile::tempdir()?;
     let store = dir.path().join("memory_graph.db");
     let content = "Agent general: line one\nline \"two\", 'three'; a\\b, \u{e9} \u{4e2d}\r\n|end|";
@@ -136,6 +147,7 @@ fn compaction_keeps_multi_line_quoted_text_and_the_code_graph() -> Result<()> {
 #[cfg(unix)]
 #[test]
 fn compaction_keeps_the_store_private_and_makes_a_private_backup() -> Result<()> {
+    let _env = GraphEnv::new();
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir()?;
     let store = dir.path().join("memory_graph.db");
@@ -212,6 +224,7 @@ fn stat(path: &Path) -> Result<(u64, SystemTime)> {
 #[cfg(unix)]
 #[test]
 fn a_session_cannot_open_the_store_for_writing_while_compaction_holds_it() -> Result<()> {
+    let _env = GraphEnv::new();
     let dir = tempfile::tempdir()?;
     let scratch = tempfile::tempdir()?;
     let store = dir.path().join("memory_graph.db");
@@ -253,4 +266,45 @@ fn a_session_cannot_open_the_store_for_writing_while_compaction_holds_it() -> Re
     assert!(written.records > after.records, "{written:?}");
     assert!(written.relationships > after.relationships, "{written:?}");
     Ok(())
+}
+
+/// Puts the buffer pool setting back under the env lock when dropped, also
+/// when the test panics.
+struct RestoreBufferPool(Option<OsString>);
+
+impl Drop for RestoreBufferPool {
+    fn drop(&mut self) {
+        let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        // SAFETY: edition 2024 requires unsafe; tests serialise via the env lock.
+        unsafe {
+            match self.0.take() {
+                Some(value) => std::env::set_var(GRAPH_DB_BUFFER_POOL_ENV, value),
+                None => std::env::remove_var(GRAPH_DB_BUFFER_POOL_ENV),
+            }
+        }
+    }
+}
+
+/// Issue #3831: a compaction test passes while another test's invalid buffer
+/// pool setting is in the process environment.
+///
+/// The setting is made under the env lock and left in place when the lock is
+/// released, as another test's setting would be. Any other holder of the lock
+/// in between restores it on release, so the compaction test always meets it
+/// unless it takes the lock and clears the setting itself. While this runs,
+/// other tests can see the setting too. That is harmless because every test
+/// that reads it takes the lock and clears it.
+#[test]
+fn compaction_tests_do_not_see_a_buffer_pool_setting_left_by_another_test() {
+    let _restore = {
+        let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let previous = std::env::var_os(GRAPH_DB_BUFFER_POOL_ENV);
+        // SAFETY: edition 2024 requires unsafe; tests serialise via the env lock.
+        unsafe { std::env::set_var(GRAPH_DB_BUFFER_POOL_ENV, "1GiB") };
+        RestoreBufferPool(previous)
+    };
+
+    let result = compaction_keeps_multi_line_quoted_text_and_the_code_graph();
+
+    assert!(result.is_ok(), "{result:?}");
 }
