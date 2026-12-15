@@ -144,16 +144,22 @@ fn backups(f: &Fx) -> usize {
     std::fs::read_dir(f.rs.dir.join(BACKUPS)).map_or(0, Iterator::count)
 }
 
-/// Asserts the move onto `team-credits` happened and added exactly the
-/// pairs among `team-credits` and `third`, none naming `outgoing`.
-fn only_the_incoming_organization(f: &Fx, c: &Ctx, outgoing: &str) {
+/// Issue #3916: asserts the move onto `team-credits` happened and added
+/// exactly the pairs among `team-credits`, `third` and the outgoing account
+/// `outgoing` in `org`, whatever its kind or organization.
+fn paired_with_the_outgoing(f: &Fx, c: &Ctx, outgoing: &str, org: &str) {
     assert_eq!(live(f).as_deref(), Some(CREDITS), "{:?}", f.logged());
     assert_eq!(home_account(c), serde_json::json!(format!("u-{CREDITS}")));
-    let got = approved(c);
-    assert_eq!(got, pairs_among(&[CREDITS, THIRD]));
-    let id = format!("u-{outgoing}:");
-    assert!(!got.iter().any(|k| k.contains(&id)), "{outgoing}: {got:?}");
-    assert_eq!(count_lines(f), vec![vec![2, 0]]);
+    let keys = [key(CREDITS, ORG), key(THIRD, ORG), key(outgoing, org)];
+    let mut want: Vec<String> = keys
+        .iter()
+        .flat_map(|a| keys.iter().map(move |b| (a, b)))
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| format!("{a}>{b}"))
+        .collect();
+    want.sort();
+    assert_eq!(approved(c), want);
+    assert_eq!(count_lines(f), vec![vec![6, 0]]);
 }
 
 #[test]
@@ -175,7 +181,7 @@ fn a_rotator_started_with_the_setting_off_adds_no_pair() {
 }
 
 #[test]
-fn a_move_off_a_login_in_another_organization_pairs_no_key_of_it() {
+fn a_move_off_a_login_in_another_organization_pairs_it_too() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet_in(OTHER_ORG, KEY);
     let _env = private_env(&f, &c);
@@ -184,11 +190,11 @@ fn a_move_off_a_login_in_another_organization_pairs_no_key_of_it() {
         cycle(&f, &mut c, full(), onto_credits()),
         CycleOutcome::Swapped
     );
-    only_the_incoming_organization(&f, &c, FIRST);
+    paired_with_the_outgoing(&f, &c, FIRST, OTHER_ORG);
 }
 
 #[test]
-fn a_move_off_a_credit_login_pairs_no_key_of_it() {
+fn a_move_off_a_credit_login_pairs_it_too() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet_in(ORG, &format!("{FIRST}:1,{KEY}"));
     let _env = private_env(&f, &c);
@@ -197,7 +203,7 @@ fn a_move_off_a_credit_login_pairs_no_key_of_it() {
         cycle(&f, &mut c, full(), onto_credits()),
         CycleOutcome::Swapped
     );
-    only_the_incoming_organization(&f, &c, FIRST);
+    paired_with_the_outgoing(&f, &c, FIRST, ORG);
 }
 
 #[test]

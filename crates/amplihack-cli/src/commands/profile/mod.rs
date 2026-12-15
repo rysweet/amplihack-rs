@@ -693,6 +693,11 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
             println!("created profile {name} at {}", dir.display());
             println!("next: amplihack profile login {name}");
             root_cmd::record_after_add(&store);
+            // Issue #3916: approve the account moves in every config folder.
+            rotate::swap_finish::account_moves::after_command(
+                &store,
+                usage_cmd::home_dir().as_deref(),
+            );
         }
         ProfileCommands::List => {
             println!("{}", root_cmd::root_line(store.root(), source));

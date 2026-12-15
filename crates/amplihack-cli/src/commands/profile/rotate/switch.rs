@@ -133,7 +133,10 @@ pub(crate) fn switch_live(
     // No re-read hook: the freshness gate (#1870) applies only to decisions.
     let mut ctx = Ctx::new(store.clone(), home.to_path_buf(), s);
     ctx.sign_in_claude = claude;
-    switch_in(ctx, name)
+    let done = switch_in(ctx, name);
+    let moved = matches!(done, Ok(Ok(Switched::Moved { .. }))); // Issue #3916.
+    super::swap::account_moves::after_command(store, moved.then_some(home));
+    done
 }
 
 /// [`switch_live`] on a context the caller built; tests set `ctx.scan`.

@@ -1,22 +1,24 @@
-//! Issue #3884: an accepted `profile login` of a plan profile adds to
-//! `$HOME/.claude.json` both directions of every pair among the plan
-//! profiles recorded in the new login's organization, under the state lock
-//! the command holds. A credit or API-key profile, or the setting at `0`,
-//! leaves the file as it was. A write that fails leaves it as it was, the
-//! login stands and the rotate log says why. When the marks or the file
-//! cannot be read, the file is left as it was and the rotate log says why.
+//! Issues #3884 and #3916: an accepted `profile login` adds to
+//! `$HOME/.claude.json` and to each profile's `.claude.json` both
+//! directions of every pair among the known accounts, under the state lock
+//! the command holds: every profile's recorded account, whatever its kind
+//! or organization, and the accounts the config files name. The setting at
+//! `0` leaves every file as it was. A write that fails leaves that file as
+//! it was, the login stands, the rotate log says why and the other folders
+//! are still written.
 //!
 //! `login_checked` runs with a closure in place of the `claude` child that
 //! writes the files Claude would write, as in `tests_login_check.rs`. Every
 //! account is `u-<name>`. The profiles `work` and `other` are recorded in
-//! `org-x`, `away` in `org-y`, and `fresh` has never signed in.
+//! `org-x`, `away` in `org-y`, and `fresh` has never signed in. `$HOME`'s
+//! file names `u-home` in `org-x`.
 
 use super::auto_switch::kit::{State, euid};
 use super::login_check::login_checked;
 use super::name::ProfileName;
 use super::rotate::identify::Account;
 use super::rotate::swap_finish::account_moves::{
-    APPROVED_MOVES, BEFORE_REREAD, SETTING_VAR, Skip, skip_line,
+    APPROVED_MOVES, BEFORE_REREAD, SETTING_VAR, Skip, skip_line, skip_line_in,
 };
 use super::store::ProfileStore;
 use crate::test_support::{EnvGuard, env_lock};
@@ -49,9 +51,17 @@ fn block(name: &str, org: &str) -> serde_json::Value {
     })
 }
 
+/// The key of `u-<name>`: `away` is in [`Y`], every other account in [`X`].
 fn key(name: &str) -> String {
-    format!("login:u-{name}:{X}")
+    let org = if name == "away" { Y } else { X };
+    format!("login:u-{name}:{org}")
 }
+
+/// Every account the fixture knows once `fresh` signed in.
+const ALL: [&str; 5] = ["away", FRESH, "home", "other", "work"];
+
+/// The profiles whose folders hold a `.claude.json` once `fresh` signed in.
+const PROFILES: [&str; 4] = ["away", FRESH, "other", "work"];
 
 struct Env {
     _tmp: tempfile::TempDir,
@@ -130,17 +140,18 @@ impl Env {
     }
 
     fn moves(&self) -> Vec<String> {
-        let mut keys: Vec<String> = self.home_json()[APPROVED_MOVES]
-            .as_object()
-            .map(|m| m.keys().cloned().collect())
-            .unwrap_or_default();
-        keys.sort();
-        keys
+        moves_in(&self.home)
     }
 
+    /// The `$HOME` backups: the files directly in the backups folder.
     fn backups(&self) -> Vec<Vec<u8>> {
         fs::read_dir(self.store.root().join(BACKUPS))
-            .map(|r| r.map(|e| fs::read(e.unwrap().path()).unwrap()).collect())
+            .map(|r| {
+                r.map(|e| e.unwrap().path())
+                    .filter(|p| p.is_file())
+                    .map(|p| fs::read(p).unwrap())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -172,7 +183,19 @@ impl Env {
     }
 }
 
-/// Every ordered pair among `names`, all in [`X`], sorted.
+/// The sorted approved moves in `dir`'s `.claude.json`.
+fn moves_in(dir: &Path) -> Vec<String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join(".claude.json")).unwrap()).unwrap();
+    let mut keys: Vec<String> = v[APPROVED_MOVES]
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    keys.sort();
+    keys
+}
+
+/// Every ordered pair among `names`, sorted.
 fn pairs_among(names: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = names
         .iter()
@@ -197,30 +220,25 @@ fn setting(value: Option<&str>) -> (EnvGuard, std::sync::MutexGuard<'static, ()>
 }
 
 #[test]
-fn an_accepted_plan_login_adds_the_missing_pairs_of_its_organization() {
+fn an_accepted_login_adds_every_pair_of_every_known_account_to_every_folder() {
     let _env = setting(None);
     let e = env();
     let before = e.home_bytes();
     e.sign_in(FRESH, X);
-    assert_eq!(e.moves(), pairs_among(&["work", "other", FRESH]));
+    assert_eq!(e.moves(), pairs_among(&ALL));
+    for p in PROFILES {
+        assert_eq!(moves_in(&e.dir(p)), pairs_among(&ALL), "{p}");
+    }
     let got = e.home_json();
     let was: serde_json::Value = serde_json::from_slice(&before).unwrap();
     assert_eq!(got["oauthAccount"], was["oauthAccount"], "the live account");
     assert_eq!(got["numStartups"], serde_json::json!(1), "other keys kept");
-    assert!(
-        !e.moves().iter().any(|k| k.contains("u-away")),
-        "{:?}",
-        e.moves()
-    );
-    let own: serde_json::Value =
-        serde_json::from_slice(&fs::read(e.dir(FRESH).join(".claude.json")).unwrap()).unwrap();
-    assert!(own.get(APPROVED_MOVES).is_none(), "the profile's own file");
     assert_eq!(e.backups(), vec![before]);
-    assert_eq!(e.count_lines(), vec![vec![6, 0]]);
+    assert_eq!(e.count_lines(), vec![vec![20, 0]; 5], "one line a folder");
 }
 
 #[test]
-fn a_credit_or_api_key_profile_or_the_off_switch_leaves_the_file_as_it_was() {
+fn a_credit_or_api_key_profile_is_paired_and_the_off_switch_writes_nothing() {
     for (marks, value) in [
         (format!("enabled=off\noverflow={FRESH}:1\n"), None),
         (format!("enabled=off\nkind={FRESH}:platform\n"), None),
@@ -232,10 +250,17 @@ fn a_credit_or_api_key_profile_or_the_off_switch_leaves_the_file_as_it_was() {
             e.marks(&marks);
         }
         let before = e.home_bytes();
+        let work = fs::read(e.dir("work").join(".claude.json")).unwrap();
         e.sign_in(FRESH, X);
-        assert_eq!(e.home_bytes(), before, "{marks:?} {value:?}");
-        assert!(e.backups().is_empty());
-        assert_eq!(e.count_lines(), Vec::<Vec<usize>>::new());
+        if value.is_some() {
+            assert_eq!(e.home_bytes(), before, "{value:?}");
+            assert_eq!(fs::read(e.dir("work").join(".claude.json")).unwrap(), work);
+            assert!(e.backups().is_empty());
+            assert_eq!(e.count_lines(), Vec::<Vec<usize>>::new());
+        } else {
+            assert_eq!(e.moves(), pairs_among(&ALL), "{marks:?}");
+            assert_eq!(moves_in(&e.dir("work")), pairs_among(&ALL), "{marks:?}");
+        }
     }
 }
 
@@ -256,7 +281,10 @@ fn a_write_that_fails_leaves_the_file_whole_and_the_login_stands() {
         e.dir(FRESH).join(CREDS).exists(),
         "the new login is in place"
     );
-    assert_eq!(e.approval_lines(), vec![skip_line(Skip::Write)]);
+    assert_eq!(e.approval_lines()[0], skip_line(Skip::Write));
+    for p in PROFILES {
+        assert_eq!(moves_in(&e.dir(p)), pairs_among(&ALL), "{p} still written");
+    }
 }
 
 #[test]
@@ -267,33 +295,42 @@ fn two_sign_in_writes_on_one_day_leave_one_backup() {
     e.sign_in(FRESH, X);
     e.store.add(&n("newer")).unwrap();
     e.sign_in("newer", X);
-    assert_eq!(e.moves(), pairs_among(&["work", "other", FRESH, "newer"]));
+    let mut all = ALL.to_vec();
+    all.push("newer");
+    assert_eq!(e.moves(), pairs_among(&all));
     assert_eq!(e.backups(), vec![before], "the first bytes of the day");
-    assert_eq!(e.count_lines(), vec![vec![6, 0], vec![6, 6]]);
+    let mut want = vec![vec![20, 0]; 5];
+    // `$HOME`, `away` and `fresh`, then `newer`'s own new file, then the rest.
+    want.extend([vec![10, 20], vec![10, 20], vec![10, 20], vec![30, 0]]);
+    want.extend([vec![10, 20], vec![10, 20]]);
+    assert_eq!(e.count_lines(), want);
 }
 
+/// The second sign-in of `fresh` replaces its `.claude.json`, so only that
+/// folder lacks pairs; the others have none missing and are left as they
+/// were, with no line.
 #[test]
-fn a_sign_in_with_no_pair_missing_writes_nothing() {
+fn a_sign_in_writes_only_the_folders_that_lack_a_pair() {
     let _env = setting(None);
     let e = env();
     e.sign_in(FRESH, X);
     let after = e.home_bytes();
     e.sign_in(FRESH, X);
     assert_eq!(e.home_bytes(), after);
-    assert_eq!(e.count_lines(), vec![vec![6, 0]], "no line for no write");
+    assert_eq!(moves_in(&e.dir(FRESH)), pairs_among(&ALL));
+    assert_eq!(
+        e.count_lines(),
+        vec![vec![20, 0]; 6],
+        "one line for the one write"
+    );
 }
 
 /// Spoils one input of a sign-in's write in a fresh [`env`].
 type Spoil = fn(&Env);
 
 #[test]
-fn marks_or_a_file_that_cannot_be_read_write_nothing_and_log_why() {
-    let cases: [(&str, Spoil, Skip); 3] = [
-        (
-            "marks",
-            |e| e.marks("enabled=off\nkind=work:no-such-kind\n"),
-            Skip::Marks,
-        ),
+fn a_home_file_that_cannot_be_read_writes_nothing_there_and_logs_why() {
+    let cases: [(&str, Spoil, Skip); 2] = [
         (
             "not JSON",
             |e| private(&e.home.join(".claude.json"), "not JSON"),
@@ -317,12 +354,28 @@ fn marks_or_a_file_that_cannot_be_read_write_nothing_and_log_why() {
         e.sign_in(FRESH, X);
         assert_eq!(e.home_bytes(), before, "{what}");
         assert!(e.backups().is_empty(), "{what}");
-        assert_eq!(e.approval_lines(), vec![skip_line(want)], "{what}");
+        assert_eq!(e.approval_lines()[0], skip_line(want), "{what}");
+        assert_eq!(e.approval_lines().len(), 1 + PROFILES.len(), "{what}");
+        assert!(
+            !moves_in(&e.dir("work")).is_empty(),
+            "{what}: others written"
+        );
         assert!(
             e.dir(FRESH).join(CREDS).exists(),
             "{what}: the login stands"
         );
     }
+}
+
+/// Issue #3916: `.auto-switch` holds kinds and marks, which no longer
+/// limit the pairs, so one that cannot be read stops no write.
+#[test]
+fn marks_that_cannot_be_read_stop_no_write() {
+    let _env = setting(None);
+    let e = env();
+    e.marks("enabled=off\nkind=work:no-such-kind\n");
+    e.sign_in(FRESH, X);
+    assert_eq!(e.moves(), pairs_among(&ALL));
 }
 
 /// Another writer of `$HOME/.claude.json`, after the day's backup and
@@ -353,13 +406,13 @@ fn the_backup_is_kept_before_the_read_the_sign_in_merges_into() {
     e.sign_in(FRESH, X);
     let got = e.home_json();
     assert_eq!(got["writtenMeanwhile"], serde_json::json!(42), "kept");
-    assert_eq!(e.moves(), pairs_among(&["work", "other", FRESH]));
+    assert_eq!(e.moves(), pairs_among(&ALL));
     assert_eq!(
         e.backups(),
         vec![before],
         "the bytes before the other write"
     );
-    assert_eq!(e.count_lines(), vec![vec![6, 0]]);
+    assert_eq!(e.count_lines(), vec![vec![20, 0]; 5]);
 }
 
 /// Ruling 2 on review round 1 of #3891: `0` and `off` turn the write off
@@ -380,11 +433,7 @@ fn the_setting_takes_two_spellings_each_way_and_counts_others_as_off() {
         let before = e.home_bytes();
         e.sign_in(FRESH, X);
         if on {
-            assert_eq!(
-                e.moves(),
-                pairs_among(&["work", "other", FRESH]),
-                "{value:?}"
-            );
+            assert_eq!(e.moves(), pairs_among(&ALL), "{value:?}");
         } else {
             assert_eq!(e.home_bytes(), before, "{value:?}");
             assert_eq!(e.count_lines(), Vec::<Vec<usize>>::new(), "{value:?}");
@@ -405,7 +454,9 @@ fn a_backup_that_cannot_be_kept_adds_no_pair_at_sign_in() {
     let before = e.home_bytes();
     e.sign_in(FRESH, X);
     assert_eq!(e.home_bytes(), before);
-    assert_eq!(e.approval_lines(), vec![skip_line(Skip::Backup)]);
+    let mut want = vec![skip_line(Skip::Backup)];
+    want.extend(PROFILES.map(|p| skip_line_in(Some(&n(p)), Skip::Backup)));
+    assert_eq!(e.approval_lines(), want);
     assert!(e.dir(FRESH).join(CREDS).exists(), "the login stands");
 }
 
@@ -425,7 +476,7 @@ fn a_root_that_cannot_be_listed_adds_no_pair() {
     let account = Account::from_block(&block("work", X)).unwrap();
     let root = e.store.root().to_path_buf();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o300)).unwrap();
-    super::rotate::swap_finish::account_moves::at_sign_in(&e.store, &e.home, &n("work"), &account);
+    super::rotate::swap_finish::account_moves::at_sign_in(&e.store, &e.home, &account);
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(e.home_bytes(), before);
     assert_eq!(e.approval_lines(), vec![skip_line(Skip::Root)]);
