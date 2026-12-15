@@ -102,6 +102,7 @@ fn row(name: &str, rep: UsageReport) -> Row {
         sign_in_end_cause: None,
         sign_in_ended: false,
         excluded: false,
+        credit_fallback: false,
     }
 }
 

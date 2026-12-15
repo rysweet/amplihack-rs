@@ -54,6 +54,7 @@ fn settings(session_at: u8, week_at: u8, margin: u8, upgrade_margin: u8, hold: u
         sign_in_end_margin: 7200,
         sign_in_end_alert_days: 3,
         models: Default::default(),
+        credit_fallback: Default::default(),
     }
 }
 

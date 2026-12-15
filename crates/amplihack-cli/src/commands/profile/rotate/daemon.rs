@@ -294,7 +294,7 @@ pub fn watch(
     }
     // Missing records make `profile switch` warn (#3677) and close overflow.
     let mut follow = super::follow::Follow::start(&home);
-    if let Err(e) = super::self_record::write(&rs, std::process::id(), s.margin, follow.tracked()) {
+    if let Err(e) = super::self_record::write_with(&rs, std::process::id(), &s, follow.tracked()) {
         let why = format!("skip: rotator record not written, profile switch will warn ({e})");
         log_line(&rs, &why);
     }

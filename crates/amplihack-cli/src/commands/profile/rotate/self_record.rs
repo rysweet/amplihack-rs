@@ -15,6 +15,7 @@
 //! pid, counts as not honouring the hold, so the warning stays.
 
 use super::ledger::RotateState;
+use super::settings::Settings;
 use crate::commands::profile::ProfileError;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -45,6 +46,10 @@ pub struct SelfRecord {
     /// set with [`FOLLOWS_INSTALL`]. Removed after a failed exec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<PathBuf>,
+    /// Issue #3867: the rotator's `--credit-fallback`, for `rotate status`
+    /// and `profile usage`. None when it has none or is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit_fallback: Option<String>,
 }
 
 impl SelfRecord {
@@ -62,12 +67,15 @@ impl SelfRecord {
             capabilities,
             margin: Some(margin),
             follows: follows.map(Path::to_path_buf),
+            credit_fallback: None,
         }
     }
 }
 
 /// Writes the record for the rotator `pid`, which is this process, running
 /// with `--margin margin`, and re-executing `follows` when it is replaced.
+/// The daemon writes through [`write_with`].
+#[cfg(test)]
 pub fn write(
     rs: &RotateState,
     pid: u32,
@@ -75,6 +83,20 @@ pub fn write(
     follows: Option<&Path>,
 ) -> Result<(), ProfileError> {
     store(rs, &SelfRecord::new(pid, margin, follows))
+}
+
+/// [`write`] with the rotator's `--credit-fallback`, if any (issue #3867).
+pub fn write_with(
+    rs: &RotateState,
+    pid: u32,
+    s: &Settings,
+    follows: Option<&Path>,
+) -> Result<(), ProfileError> {
+    let r = SelfRecord {
+        credit_fallback: s.credit_fallback.name().map(str::to_string),
+        ..SelfRecord::new(pid, s.margin, follows)
+    };
+    store(rs, &r)
 }
 
 fn store(rs: &RotateState, r: &SelfRecord) -> Result<(), ProfileError> {

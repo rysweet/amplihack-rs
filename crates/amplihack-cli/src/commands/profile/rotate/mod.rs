@@ -230,17 +230,17 @@ use super::{name::ProfileName, root_config::RootSource, store::ProfileStore};
 
 // Issue #1797: `Probes` is what the usage history records from a cycle.
 #[cfg(unix)]
-pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*};
+pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*, log::timestamp};
 #[cfg(unix)]
 pub(super) use self::{identify::is_live, observe::Probes, platform_block::platform_live_line};
+#[cfg(unix)]
+pub(super) use control::{clear_overflow_block, credit_fallback, overflow_blocks};
 #[cfg(all(test, unix))]
 pub(super) use gate_record::effective_at as overflow_gate_at;
 #[cfg(unix)]
 pub(super) use gate_record::{GateSource, effective as overflow_gate, line as overflow_gate_line};
 #[cfg(unix)]
 pub(crate) use {autostart::autostart_on_launch, older_readers::warn_foreign_rotator};
-#[cfg(unix)]
-pub(super) use {control::clear_overflow_block, control::overflow_blocks, log::timestamp};
 
 /// Warn when the running rotator has not recorded switch-hold support (#3677).
 #[cfg(unix)]
@@ -278,7 +278,7 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
         let home = settings::home_dir();
         match args.action {
             None => {
-                let s = settings::resolve(&args.tune, None, &env)?;
+                let s = settings::resolve_for(store, &args.tune, None, &env)?;
                 let mode = if args.dry_run {
                     cycle::Mode::DryRun
                 } else {
@@ -295,12 +295,12 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
                     let why = "--supervised applies to rotate watch only";
                     return Err(super::ProfileError::RotateRefused(why.into()).into());
                 }
-                let s = settings::resolve(&w.tune, w.interval.as_deref(), &env)?;
+                let s = settings::resolve_for(store, &w.tune, w.interval.as_deref(), &env)?;
                 daemon::start(store, &home?, &s)?;
             }
             Some(RotateAction::Watch(w)) => {
                 owner::check_flag(&w.supervised)?;
-                let s = settings::resolve(&w.tune, w.interval.as_deref(), &env)?;
+                let s = settings::resolve_for(store, &w.tune, w.interval.as_deref(), &env)?;
                 daemon::watch(store, home?, s, w.spawned, w.supervised.clone())?;
             }
             Some(RotateAction::Stop) => control::stop(store, home.as_deref().ok())?,
