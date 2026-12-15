@@ -9861,8 +9861,30 @@ session and all-models week alone:
   not reject it for a named model's week.
 
 A step's standing [record of a limit on one model](#a-limit-on-one-model)
-is read as that model's spent week by these rules, named or not (issue
-#3706).
+is read as that model's spent week by these rules (issue #3706). On the
+live plan login, a named model's week still counts in two cases (issue
+#3885): a standing record for that model, when `--models` is unset or names
+the model, and a spent week of a model `--models` names. Such a week is
+judged as follows:
+
+- When the live login's session and all-models week need no swap, by
+  `--session-at` and `--week-at`, the counted week makes a move due. The
+  move goes only to a plan login whose session and all-models week have room
+  and whose per-model weeks are all below `--week-at`. With none, the watch
+  stays. No credit login, pay-per-token login or `--credit-fallback` profile
+  is taken for it, whatever `--target-week-max` is. A record that does not
+  stand, and a named week with neither case, make no move due on their own.
+- When the session or all-models week needs a swap on its own, the counted
+  week does not narrow the targets. The live login cannot serve that model,
+  so it is read as having no room, as on a host without the flag: the move
+  needs no margin and may cross organisations.
+- When a week of a model the flag does not name makes the move due on its
+  own, the counted model ranks plan logins with room for it first. It
+  removes no login from the pool: a plan login with room only for the
+  unnamed model is still taken where it would be without the record.
+
+The move's `swap` line is followed by a line naming the counted model; see
+[Rotate log](#rotate-log).
 
 Name a model only when sessions on that model can wait for its week to
 reset: on a host whose supervising sessions run on that model, keeping the
@@ -10683,8 +10705,11 @@ stands:
   `until`, beside the weeks the probe read. Every rule that reads a spent
   model week reads it: a live login with the record is moved off, to a
   login with room for that model first; a target with the record
-  [ranks](#ranking) behind every target with room for that model; and
-  `--overflow-ignores-model-week` applies to it as to a spent week.
+  [ranks](#ranking) behind every target with room for that model. On a
+  login other than the live plan login, `--overflow-ignores-model-week`
+  applies to it as to a spent week. On the live plan login it counts despite
+  the flag when `--models` is unset or names the model (issue #3885; see
+  [Rotate overflow](#rotate-overflow)).
 - When the probe already shows that model's week at 100% or more, nothing
   is added. A failed, unknown or still-running probe is left as it is, so a
   record never turns a reading the rotator could not take into one with no
@@ -13297,6 +13322,7 @@ run and prints their `reread:` lines; see
 | `auto-switch: profile <name> was passed over: it has no login file and the macOS Keychain could not be read (<cause>)` | macOS only. This cycle's [capacity file](#capacity-writers) write left overflow profile `<name>` out because its [Keychain could not be read](#keychain-unreadable). Written once while that lasts, and again when the Keychain is unreadable again after a cycle in which it answered, or after the rotator restarts. An excluded profile gets no line. The cycle goes on. |
 | `overflow: on <name>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written after an `overflow-in` swap. When eligible plan logins at or above `--session-at` were passed over, it reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`, and so does the `overflow: staying on` line. When plan logins were counted as not measured, both lines end with `; <N> not measured (<name> (<why>), ...)` (issue #3689). `<why>` is the candidate skip, such as `session running by process <pid> (<exe>)`, `leased`, `hosting`, `parked`, `no account` or `directory refused`; `reset passed, not read again`; or the label of a failed read, such as `HTTP 429`, with `test call accepted` or `test call not accepted` when the cycle made one (issue #3728). The `per-token` line names them in the same way. |
 | `overflow: staying on <name>; <why>; no measured plan login below 100%, next plan reset <time\|unknown>` | Written in every cycle that stays on overflow profile `<name>`. `<why>` is `below its thresholds`, or `at a threshold, no login with room` when the login's session or a week is at a threshold or its projected session reaches `--session-at` and no login can take its place. After `overflow-in` the `overflow: on` line is written instead (issue #3728). |
+| `move due: the <model> (step limit recorded\|listed in --models) week counts although --overflow-ignores-model-week names it` | Written after the `swap` line of a move off the live plan login that a week of `<model>` made due although `--overflow-ignores-model-week` names the model: a standing step limit record for it, or `--models` naming it. Names no login. A preview writes it after its `would swap` line (issue #3885). See [Rotate overflow](#rotate-overflow). |
 | `overflow: not entered for <name>; only its <model> week is at or above --week-at, its all-models week and session have room` | The live plan login's week for `<model>`, a model `--overflow-ignores-model-week` names, alone would have moved it onto a marked overflow profile, and the rule declined it: its session and all-models week leave it room. Written in each such cycle, which stays on the plan login (issue #3689). See [Rotate overflow](#rotate-overflow). |
 | `overflow: off <name>; back on plan profile <name>` | Written after an `overflow-out` swap. |
 | `ALERT: overflow profile <name> hit its spend limit; blocked until <time>` | A [spend block](#overflow-spend-limit-block) was recorded. Written once per block. |

@@ -171,13 +171,11 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             .iter()
             .any(|e| &e.name == n && e.tier != PLATFORM_TIER)
     };
-    let eligible: Vec<bool> = measured
-        .iter()
-        .map(|c| {
-            let spent = (c.spend_limit && !credit(&c.name)) || week::sideways(s, &due_models, c);
-            !spent && !blocked(&c.name) && !extra.keeps_out(&c.name)
-        })
-        .collect();
+    let eligible = |due: &[String]| -> Vec<bool> {
+        let spent = |c: &Measured| (c.spend_limit && !credit(&c.name)) || week::sideways(s, due, c);
+        let ok = |c: &Measured| !spent(c) && !blocked(&c.name) && !extra.keeps_out(&c.name);
+        measured.iter().map(ok).collect()
+    };
     // An unreadable ledger already failed closed; only a missing ledger has no blocks.
     let swapped_at = ledger.as_ref().and_then(|l| l.swapped_at);
     let platform_block = ledger.as_ref().and_then(|l| l.platform_block.clone());
@@ -212,7 +210,12 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         swapped_at,
         now: t,
     };
-    let verdict = affinity::decide(snap, &input, &measured, &eligible, may_cross);
+    let decide = |e: &[bool]| affinity::decide(snap, &input, &measured, e, may_cross);
+    let plan_move = |v: &super::super::overflow::Verdict| match &v.decision {
+        Decision::Swap { to, .. } => !is_overflow(to),
+        _ => false,
+    };
+    let (verdict, eligible) = week::ranked((&due_models, &j.prefer), eligible, decide, plan_move);
     // Issue #2211: this cycle's outlook, for this live plan login only. A
     // projected or substituted figure never makes a confirmed crossing
     // (`affinity::with_outlook`), and `live::with_outlook` takes from it only
@@ -280,7 +283,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let declined = verdict.model_declined.or(removed.filter(stay)); // #3689, #3799.
     let note = note
         .or_else(|| declined.map(|m| msg::model_declined(live_name, &m)))
-        .or_else(|| j.note.filter(|_| matches!(decision, Decision::Swap { .. })))
         .or_else(|| sign_in_end::no_target(snap, s, t, &decision));
     // D15: a relief move onto a login past a threshold is a plan-room swap.
     let decision = relief_reason(s, decision, &measured);
@@ -341,6 +343,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     (seen.live_spent, seen.move_due) = (verdict.live_spent, verdict.move_due);
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
     (seen.serve_way, seen.live_judged) = (verdict.serve_way.clone(), plan_live && j.on_aggregate);
+    seen.model_counted = j.note.filter(|_| matches!(decision, Decision::Swap { .. })); // #3885
     if decision == Decision::Alert {
         // Why no move: on the logins the rotator may move to (plan logins it
         // may reach by organisation, a blocked one with no room), and on the

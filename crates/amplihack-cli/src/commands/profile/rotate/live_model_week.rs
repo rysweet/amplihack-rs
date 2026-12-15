@@ -15,9 +15,16 @@
 //!   it, or when `--models` (#3818) names the model ([`counted`]). The login
 //!   is then judged on its reading as measured, and the move goes only to a
 //!   plan login with room for that model ([`sideways`]). The flag still
-//!   keeps credit logins out: the rules for credits read it as it is.
-//!   When the session or all-models week needs a swap on its own, the
-//!   targets are not narrowed by any model week, as before.
+//!   keeps credit logins out: `overflow_near::model_only` applies whenever
+//!   the session and all-models week need no swap, by the same test as
+//!   here, whatever `--target-week-max` is.
+//! - When the session or all-models week needs a swap on its own, the
+//!   targets are not narrowed by any model week. The live login is judged
+//!   on its reading as measured, so it has no room, as on a host without
+//!   the flag: the move needs no margin and may cross organisations.
+//! - When a week of a model the flag does not name makes the move due on
+//!   its own, a counted model ranks plan logins with room for it first
+//!   (`Judged::prefer`) and removes none from the pool.
 //!
 //! A live credit login, one with a standing block and a failed reading are
 //! left as they are. No clock and no I/O.
@@ -45,6 +52,10 @@ pub(super) struct Judged {
     pub on_aggregate: bool,
     /// Issue #3885: the note for a move due because of [`counted`] models.
     pub note: Option<String>,
+    /// Issue #3885: the counted models that rank targets with room for them
+    /// first, when a week of a model the flag does not name makes the move
+    /// due on its own; [`sideways`] reads them for the first pass only.
+    pub prefer: Vec<String>,
 }
 
 /// The live probe `p` as the decision judges it. `plan` is a live plan
@@ -66,6 +77,7 @@ pub(super) fn judge(
         removed,
         on_aggregate,
         note,
+        prefer: Vec::new(),
     };
     if !plan {
         return judged(p, Vec::new(), None, true, None);
@@ -79,15 +91,23 @@ pub(super) fn judge(
         if needs_swap(s, &p.aggregate_reading()) {
             return judged(p, Vec::new(), None, false, None);
         }
-        let mut models: Vec<String> = p
+        let unnamed: Vec<String> = p
             .windows
             .due_models(s.week_at, named)
             .into_iter()
             .map(str::to_owned)
             .collect();
-        models.extend(counted.iter().map(|(m, _)| m.clone()));
-        let note = msg::model_counted(&counted);
-        return judged(p, models, None, false, Some(note));
+        let labels = counted.iter().map(|(m, _)| m.clone()).collect();
+        // Rank, do not remove: an unnamed model's week makes the move due
+        // on its own, so the counted models only order the targets, and no
+        // note names them as its cause.
+        if !unnamed.is_empty() {
+            let mut j = judged(p, unnamed, None, false, None);
+            j.prefer = labels;
+            return j;
+        }
+        let note = Some(msg::model_counted(&counted));
+        return judged(p, labels, None, false, note);
     }
     let reading = p.windows.judged_live(p.reading, s.week_at, named);
     let removed = needs_swap(s, &p.reading) && !needs_swap(s, &reading);
@@ -162,4 +182,27 @@ pub(super) fn sideways(s: &Settings, due: &[String], c: &Measured) -> bool {
         .week_models
         .iter()
         .any(|w| w.used_percentage >= at && due.iter().any(|m| m.eq_ignore_ascii_case(&w.label)))
+}
+
+/// Issue #3885: the decision `decide` makes with the targets ranked by the
+/// `prefer` models: first with the logins spent on a `prefer` or a `due`
+/// model left out, taken when `plan_move` holds for it; otherwise with only
+/// the `due` models' left out. With the eligibility it was made on, from
+/// `eligible`.
+pub(super) fn ranked<V>(
+    (due, prefer): (&[String], &[String]),
+    eligible: impl Fn(&[String]) -> Vec<bool>,
+    decide: impl Fn(&[bool]) -> V,
+    plan_move: impl Fn(&V) -> bool,
+) -> (V, Vec<bool>) {
+    if !prefer.is_empty() {
+        let both: Vec<String> = due.iter().chain(prefer).cloned().collect();
+        let first = eligible(&both);
+        let v = decide(&first);
+        if plan_move(&v) {
+            return (v, first);
+        }
+    }
+    let all = eligible(due);
+    (decide(&all), all)
 }

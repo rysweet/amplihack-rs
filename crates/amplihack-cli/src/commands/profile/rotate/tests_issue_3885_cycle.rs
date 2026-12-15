@@ -22,7 +22,7 @@ use amplihack_utils::limit_model::LimitModel;
 
 /// A watch with no hold or margin, `--week-at 98` and
 /// `--overflow-ignores-model-week fable`; `listed` sets `--models fable`.
-fn watch_3885(f: &Fleet, listed: bool) -> Ctx {
+pub(super) fn watch_3885(f: &Fleet, listed: bool) -> Ctx {
     let mut c = watch(f);
     c.settings = Settings {
         session_at: 95,
@@ -41,7 +41,7 @@ fn watch_3885(f: &Fleet, listed: bool) -> Ctx {
 }
 
 /// [`rd`] with a Fable week at `fable` percent, or none.
-fn fable(t: i64, session: f64, week: f64, fable: Option<f64>) -> Probed {
+pub(super) fn fable(t: i64, session: f64, week: f64, fable: Option<f64>) -> Probed {
     let mut p = rd(t, session, week);
     p.windows.week_models = fable
         .map(|used| UsageWindow {
@@ -59,7 +59,7 @@ fn fable(t: i64, session: f64, week: f64, fable: Option<f64>) -> Probed {
 
 /// Writes a stated Fable record for `who`, met ten minutes before `t` and
 /// ending in three days, by the step's own insert rule.
-fn fable_record(f: &Fleet, who: &str, t: i64) {
+pub(super) fn fable_record(f: &Fleet, who: &str, t: i64) {
     let mut l = f.e.rs.load_ledger().unwrap().unwrap();
     let at = t - 600;
     let rec = ModelLimit {
@@ -72,8 +72,16 @@ fn fable_record(f: &Fleet, who: &str, t: i64) {
     f.e.rs.save_ledger(&l).unwrap();
 }
 
+/// Whether a line of `log` names `model` and no login of `logins`: the
+/// line saying why the move was due, apart from the swap and cycle lines,
+/// which name logins.
+pub(super) fn names_model_apart(log: &str, model: &str, logins: &[&str]) -> bool {
+    log.lines()
+        .any(|l| l.contains(model) && !logins.iter().any(|who| l.contains(who)))
+}
+
 /// The swap decisions the cycles made onto `who`.
-fn swaps_to(who: &str) -> usize {
+pub(super) fn swaps_to(who: &str) -> usize {
     DECIDED.with(|d| {
         let who = name(who);
         let d = d.borrow();
@@ -106,6 +114,11 @@ fn a_standing_record_for_a_named_model_makes_a_move_due() {
             // The decision did not judge the live login on its aggregate
             // alone, and the walk agrees that the move is due.
             assert_eq!(judged(), vec![(false, true)], "{log}");
+            // A line names the counted model as why the move was due.
+            assert!(
+                names_model_apart(&log, "Fable", &["work", "aspen", "spare"]),
+                "{log}"
+            );
         });
     }
 }
@@ -149,6 +162,8 @@ fn a_spent_week_of_a_listed_model_makes_a_move_due_despite_the_flag() {
         assert_eq!((swaps_to("birch"), swaps_to("spare")), (0, 0), "{log}");
         assert!(calls().is_empty(), "{log}");
         assert_eq!(judged(), vec![(false, true)], "{log}");
+        let logins = ["work", "aspen", "birch", "spare"];
+        assert!(names_model_apart(&log, "Fable", &logins), "{log}");
     });
 }
 
