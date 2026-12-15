@@ -113,6 +113,9 @@ amplihack-memory = { workspace = true, features = ["test-support"] }
 # REAL amplihack-signal resolver to prove the onboarding output is consumable by
 # the existing per-session channel without divergence.
 amplihack-signal = { path = "../amplihack-signal", features = ["signal"] }
+# Issue #3867: a rotator test reads its own swap record with the login-move
+# resume hook's own rule (`move_resume::qualifies`).
+amplihack-hooks = { workspace = true }
 
 [build-dependencies]
 # SEC-WS4-02: Explicit reference forces the Cargo resolver to apply the

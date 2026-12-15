@@ -557,6 +557,8 @@ mod issue_3768_model_wait;
 mod issue_3813_excluded_usage;
 #[path = "issue_3854_ended_login.rs"]
 mod issue_3854_ended_login;
+#[path = "issue_3867_credit_fallback_status.rs"]
+mod issue_3867_credit_fallback_status;
 #[path = "issue_439_no_per_step_timeout.rs"]
 mod issue_439_no_per_step_timeout;
 #[path = "issue_507_routing_question_passthrough.rs"]
