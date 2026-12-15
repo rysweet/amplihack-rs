@@ -38,6 +38,7 @@ fn earlier_swap(e: &Env, t: i64) -> SwapRecord {
         overflow: None,
         no_room_models: Vec::new(),
         rotator_plan_move: false,
+        rotator_credit_move: false,
     };
     e.rs.write("swap.json", &serde_json::to_vec(&r).unwrap())
         .unwrap();

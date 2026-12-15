@@ -115,6 +115,18 @@ pub(super) fn spend_blocked(l: &RotateLedger, to: &ProfileName, tier: u8, now: i
         || (tier == PLATFORM_TIER && platform_block::active(l, now).is_some())
 }
 
+/// Which rotator move a swap record says the cycle made (issues #3777 and
+/// #3851). A hand switch and an API-key move are [`RotatorMove::None`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RotatorMove {
+    /// Not a rotator move the `move-resume` hook acts on.
+    None,
+    /// Between two plan logins: `rotator_plan_move`.
+    Plan,
+    /// To or from a credit login: `rotator_credit_move`.
+    Credit,
+}
+
 /// Writes the record for a swap from `from` to `to` at `t`, whose target
 /// reading `reading` was measured from `measured_at`, with the figures from
 /// [`plan_figures`] and no probe windows: a figure that is not known and
@@ -146,7 +158,7 @@ pub(super) fn record_swap(
         false,
         None,
         Vec::new(),
-        false,
+        RotatorMove::None,
     )
 }
 
@@ -171,7 +183,7 @@ fn record_with_affinity(
     explicit: bool,
     overflow: Option<OverflowTarget>,
     no_room_models: Vec<String>,
-    rotator_plan_move: bool,
+    rotator_move: RotatorMove,
 ) -> Result<(), ProfileError> {
     let (session, week) = match overflow {
         Some(_) => overflow_figures(reading),
@@ -209,7 +221,8 @@ fn record_with_affinity(
         },
         overflow,
         no_room_models,
-        rotator_plan_move,
+        rotator_plan_move: rotator_move == RotatorMove::Plan,
+        rotator_credit_move: rotator_move == RotatorMove::Credit,
     };
     let bytes = serde_json::to_vec(&record)
         .map_err(|e| ProfileError::Io(std::io::Error::other(e.to_string())))?;
@@ -236,11 +249,10 @@ fn record_with_affinity(
 /// give a plan target's figures when its reading is not finite and measured
 /// (issue #3798).
 ///
-/// Issue #3777: `plan_move` is whether both logins are plan logins
-/// (`account_moves::plan_move`), written as `rotator_plan_move`. Only this
-/// writer, the rotator's own cycle, ever writes it `true`. Issue #3867: it is
-/// written for a move onto the credit fallback too (tier [`FALLBACK_TIER`]),
-/// which the swap's account-move approval also treats as between plan logins.
+/// Issues #3777, #3867 and #3851: `rotator_move`, decided by the cycle, is
+/// written as `rotator_plan_move` (plan logins, the credit fallback at tier
+/// [`FALLBACK_TIER`] among them) or `rotator_credit_move` (to or from a
+/// credit login, no API-key login). Only this writer ever writes either.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn after_swap(
     rs: &RotateState,
@@ -253,7 +265,7 @@ pub(super) fn after_swap(
     organisations: (Option<&str>, Option<&str>),
     tier: Option<u8>,
     models: (Option<&Windows>, u8),
-    plan_move: bool,
+    rotator_move: RotatorMove,
 ) {
     let ledger = match rs.load_ledger() {
         Ok(l) => l.filter(|l| l.live.as_deref() == Some(to.as_str())),
@@ -298,9 +310,7 @@ pub(super) fn after_swap(
         true,
         overflow,
         no_room,
-        // Issue #3867: the move onto the credit fallback is between plan
-        // logins, as `swap.rs` treats it, so the move-resume hook acts on it.
-        plan_move && overflow.is_none_or(|o| o.tier == FALLBACK_TIER),
+        rotator_move,
     ) {
         out.emit(now(), &format!("{NOT_WRITTEN}: {e}"));
     }
@@ -369,7 +379,20 @@ pub(super) fn after_switch(
     };
     let no_room = no_room_models(&l, to, None, week_at, t);
     if let Err(e) = record_with_affinity(
-        rs, out, from, to, &reading, None, t, t, None, None, false, overflow, no_room, false,
+        rs,
+        out,
+        from,
+        to,
+        &reading,
+        None,
+        t,
+        t,
+        None,
+        None,
+        false,
+        overflow,
+        no_room,
+        RotatorMove::None,
     ) {
         out.emit(now(), &format!("{NOT_WRITTEN}: {e}"));
     }

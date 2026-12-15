@@ -99,6 +99,7 @@ pub mod keys;
 pub mod log;
 pub mod move_resume;
 pub mod move_screen;
+pub mod pane_watch;
 pub mod print_mode;
 
 use amplihack_types::HookInput;
@@ -217,6 +218,11 @@ pub enum Outcome {
     /// Logged only: a new record onto a login with a full window; the wait
     /// goes on.
     SwapNoRoom,
+    /// Logged only (issue #3850): `move-resume` sent one step's keys and
+    /// waits for the pane's next draw. `keys_sent` counts every key sent
+    /// so far and `detail` names the step (none for the resume keys). The
+    /// walk's own line follows when it ends.
+    KeysSent,
     /// No swap record with room before `MAX_WAIT` passed.
     NoCapacityTimeout,
     /// The user sent a prompt in the session while the hook waited.
@@ -279,6 +285,7 @@ impl Outcome {
             Self::WatchLost => "watch-lost",
             Self::SwapStale => "swap-stale",
             Self::SwapNoRoom => "swap-no-room",
+            Self::KeysSent => "keys-sent",
             Self::NoCapacityTimeout => "no-capacity-timeout",
             Self::MovedOn => "moved-on",
             Self::Duplicate => "duplicate",
@@ -330,6 +337,9 @@ pub enum Event {
     WatchLost,
     /// The lifetime cap passed.
     Deadline,
+    /// The pane drew again (only after [`Deps::watch_pane`]): read its
+    /// screen once more (issue #3850).
+    Redrawn,
 }
 
 /// Everything `run_with` needs from the outside world.
@@ -452,6 +462,31 @@ pub trait Deps {
     /// no keys.
     fn move_screen(&mut self, _pane: &Pane) -> move_screen::MoveScreen {
         move_screen::MoveScreen::Unrecognised(keys::SCREEN_UNREADABLE)
+    }
+    /// Issue #3850: from now on, [`Deps::wait_event`] also ends with
+    /// [`Event::Redrawn`] when the proved `pane` draws (see
+    /// [`pane_watch`]). Called after a successful [`Deps::arm_move`]; an
+    /// error means the pane's draws cannot be waited on. The default, for
+    /// stand-ins that model no pane, cannot watch.
+    fn watch_pane(&mut self, _pane: &Pane) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+    /// Ends a watch [`Deps::watch_pane`] started; nothing when none runs.
+    fn unwatch_pane(&mut self) {}
+    /// Issue #3852: the link ([`keys::copy_link`]) of the pane the hook's
+    /// environment names, and only when `pane` is `None` or that same
+    /// pane. A copy is marked and followed under it. The default, for
+    /// stand-ins that model no pane, has none.
+    fn copy_link(&mut self, _pane: Option<&Pane>) -> Option<String> {
+        None
+    }
+    /// Issue #3852: `[process id, start time]` of each process above the
+    /// hook ([`keys::lineage`]). A copy is marked with the pane's holder
+    /// from this list and followed only by a hook whose list holds it. The
+    /// default, for stand-ins that model no processes, is empty, so no copy
+    /// is marked or followed.
+    fn lineage(&mut self) -> Vec<[u64; 2]> {
+        Vec::new()
     }
 }
 
@@ -976,8 +1011,9 @@ fn run_with_affinity<D: Deps + ?Sized>(
                 Ok(Some(why)) => return note(deps, now, Outcome::MovedOn, moved(why)),
                 Err(_) => return finish(deps, now, Outcome::GuardFailed),
             },
-            // Only `arm_move` watches the waiter markers.
-            Event::Superseded => {}
+            // Only `arm_move` watches the waiter markers, and only the move
+            // path watches the pane.
+            Event::Superseded | Event::Redrawn => {}
             Event::SessionGone => return finish(deps, now, Outcome::SessionGone),
             Event::WatchLost => return finish(deps, now, Outcome::WatchLost),
             Event::Deadline => return finish(deps, now, Outcome::NoCapacityTimeout),
@@ -1247,6 +1283,7 @@ impl SystemDeps {
             return Err(io::Error::other("the session has already exited"));
         }
         self.waiter = Some(waiter);
+        self.watches = watches;
         Ok(())
     }
 }
@@ -1264,8 +1301,15 @@ struct SystemDeps {
     /// session's terminal instead; either pane is proved to be this
     /// session's terminal before anything is typed.
     pane: Option<Pane>,
+    /// [`keys::copy_link`] of `$TMUX` and `$TMUX_PANE` when the hook started.
+    copy_link: Option<String>,
     /// Set by [`Deps::arm`].
     waiter: Option<Waiter>,
+    /// The watches [`Deps::arm`] set, kept so [`Deps::watch_pane`] can
+    /// add the pane's draws to the same wait.
+    watches: Vec<Watch>,
+    /// Set by [`Deps::watch_pane`].
+    pane_watch: Option<pane_watch::PaneWatch>,
     /// Issue #3392: the session's login is `~/.claude`
     /// ([`decide::home_session`]), read when the hook started.
     home_session: bool,
@@ -1382,6 +1426,12 @@ impl Deps for SystemDeps {
             // An overflow may have dropped a write of the record.
             Ok(Woke::File(_) | Woke::Overflow) => Event::Swap,
             Ok(Woke::ProcessGone) => Event::SessionGone,
+            // The pane's pipe is the waiter's interrupt descriptor, which
+            // ends a wait as a deadline does; before the deadline it is a
+            // draw.
+            Ok(Woke::Deadline) if self.pane_watch.is_some() && epoch_now() < deadline => {
+                Event::Redrawn
+            }
             Ok(Woke::Deadline) => Event::Deadline,
             Ok(Woke::Lost(_)) | Err(_) => Event::WatchLost,
         }
@@ -1410,6 +1460,38 @@ impl Deps for SystemDeps {
         keys::move_screen_of(pane)
     }
 
+    fn watch_pane(&mut self, pane: &Pane) -> io::Result<()> {
+        if self.waiter.is_none() {
+            return Err(io::Error::other("nothing is armed"));
+        }
+        let dir = self.guard.ensure_resume_dir()?;
+        let watch = pane_watch::PaneWatch::start(pane, &dir)?;
+        let waiter = Waiter::with_interrupt(&self.watches, self.parent, watch.fd())?;
+        // S5, as in `arm_with`: the new pidfd names the session only while
+        // it is still the parent.
+        if std::os::unix::process::parent_id() != self.parent {
+            return Err(io::Error::other("the session has already exited"));
+        }
+        self.waiter = Some(waiter);
+        self.pane_watch = Some(watch);
+        Ok(())
+    }
+
+    fn unwatch_pane(&mut self) {
+        self.pane_watch = None;
+    }
+
+    fn copy_link(&mut self, pane: Option<&Pane>) -> Option<String> {
+        if pane.is_some() && pane != self.pane.as_ref() {
+            return None;
+        }
+        self.copy_link.clone()
+    }
+
+    fn lineage(&mut self) -> Vec<[u64; 2]> {
+        keys::lineage()
+    }
+
     fn send_keys(&mut self, pane: &Pane, key: Key) -> io::Result<()> {
         keys::tmux_send(pane, key)
     }
@@ -1430,16 +1512,60 @@ impl Deps for SystemDeps {
 
 /// Notes a user prompt in `session_id` for a waiting `limit-resume` hook.
 /// Called by the `UserPromptSubmit` hook with the resolved profile root;
-/// silent, never fails, takes no lock, and writes nothing unless
-/// `<root>/.auto-switch.d/resume/` already exists and is private.
+/// silent and never fails. It takes the commit lock only to follow a copy
+/// marked for its own tmux pane by its own Claude Code process (issue
+/// #3852), and then tries for it once, without waiting
+/// ([`PROMPT_LOCK_TIMEOUT`] is zero). It writes
+/// nothing unless `<root>/.auto-switch.d/resume/` already exists and is
+/// private.
 pub fn record_prompt(root: &Path, session_id: Option<&str>) {
-    record_prompt_at(root, session_id, epoch_now());
+    let var = |k: &str| std::env::var(k).ok();
+    let link = keys::copy_link(var("TMUX").as_deref(), var("TMUX_PANE").as_deref());
+    let lineage = if link.is_some() {
+        keys::lineage()
+    } else {
+        Vec::new()
+    };
+    record_prompt_in_pane_at(root, session_id, link.as_deref(), &lineage, epoch_now());
 }
 
 /// [`record_prompt`] for a given profile root and time.
 pub fn record_prompt_at(root: &Path, session_id: Option<&str>, now: i64) {
+    record_prompt_in_pane_at(root, session_id, None, &[], now);
+}
+
+/// How long the `UserPromptSubmit` hook waits for the commit lock to follow
+/// a copy (issue #3852): not at all. The lock is tried once with `LOCK_NB`
+/// (a zero timeout makes [`amplihack_utils::secure_files::lock_exclusive_timeout`]
+/// try once and never sleep), so the prompt path has no timer, retry or
+/// sleep. Only the copied session's own prompt ever asks for the lock
+/// ([`GuardStore::follow_copy`] checks the marker's process before it
+/// locks), and the lock is otherwise held only for a commit's few file
+/// writes. When it is held, the prompt is still recorded and the session's
+/// next `move-resume` hook, which follows the copy at its start, moves the
+/// records instead.
+pub const PROMPT_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::ZERO;
+
+/// [`record_prompt_at`] in the tmux pane named by `link`
+/// ([`keys::copy_link`]), from a hook whose ancestors are `lineage`
+/// ([`keys::lineage`]). Issue #3852: when a move-resume hook copied a
+/// session run by one of those processes to a new conversation id in that
+/// pane, the records of that session first move to this one
+/// ([`GuardStore::follow_copy`]), so the prompt is weighed against them.
+pub fn record_prompt_in_pane_at(
+    root: &Path,
+    session_id: Option<&str>,
+    link: Option<&str>,
+    lineage: &[[u64; 2]],
+    now: i64,
+) {
     if let Some(id) = session_id.filter(|id| session_id_ok(Some(id))) {
-        let _ = FsGuard::new(root).record_prompt(&session_key(id), now);
+        let mut guard = FsGuard::with_lock_timeout(root, PROMPT_LOCK_TIMEOUT);
+        let session = session_key(id);
+        if let Some(link) = link {
+            let _ = guard.follow_copy(link, &session, lineage, now);
+        }
+        let _ = guard.record_prompt(&session, now);
     }
 }
 
@@ -1482,20 +1608,40 @@ fn system_deps(name: &str) -> Option<SystemDeps> {
         );
         return None;
     };
-    let var = |k: &str| std::env::var(k).ok();
-    Some(SystemDeps {
-        guard: FsGuard::new(&root),
-        root,
-        parent: std::os::unix::process::parent_id(),
-        pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
-        waiter: None,
-        home_session: decide::home_session(
-            std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
-            std::env::var_os("HOME").as_deref().map(Path::new),
-        ),
-        entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
-        supervisor: std::env::var_os(note_limit::STEP_SUPERVISED_ENV)
-            .as_deref()
-            .and_then(note_limit::step_supervisor),
-    })
+    Some(SystemDeps::at(&root))
+}
+
+/// The real environment for the profile root `root`: the one the hook
+/// subcommands run with, built from this process's `$TMUX`, `$TMUX_PANE`
+/// and `$CLAUDE_CODE_ENTRYPOINT`, with this process's parent as the
+/// session. Public so a test can drive the real pane watch
+/// ([`Deps::watch_pane`], [`Deps::wait_event`], [`Deps::unwatch_pane`])
+/// against a stand-in `tmux` in a child process with its own environment.
+pub fn system_deps_at(root: &Path) -> impl Deps + use<> {
+    SystemDeps::at(root)
+}
+
+impl SystemDeps {
+    /// See [`system_deps_at`].
+    fn at(root: &Path) -> Self {
+        let var = |k: &str| std::env::var(k).ok();
+        Self {
+            guard: FsGuard::new(root),
+            root: root.to_path_buf(),
+            parent: std::os::unix::process::parent_id(),
+            pane: Pane::parse(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
+            copy_link: keys::copy_link(var("TMUX").as_deref(), var("TMUX_PANE").as_deref()),
+            waiter: None,
+            watches: Vec::new(),
+            pane_watch: None,
+            home_session: decide::home_session(
+                std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
+                std::env::var_os("HOME").as_deref().map(Path::new),
+            ),
+            entrypoint: std::env::var_os("CLAUDE_CODE_ENTRYPOINT"),
+            supervisor: std::env::var_os(note_limit::STEP_SUPERVISED_ENV)
+                .as_deref()
+                .and_then(note_limit::step_supervisor),
+        }
+    }
 }
