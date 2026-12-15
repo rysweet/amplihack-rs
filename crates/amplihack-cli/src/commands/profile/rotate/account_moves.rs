@@ -18,12 +18,12 @@
 //! recorded in the target's organization ([`Plans`]). A login in another
 //! organization, a credit or API-key login and a record without both an
 //! account uuid and an organization get no key. A hand switch, a recovery
-//! and an adoption write nothing here. Each write reads the file again
-//! after the pairs are known, merges into that content, adds only missing
-//! keys and replaces the file atomically. Before a write that adds a pair
-//! to an existing file, the bytes read are kept as that day's backup
-//! ([`claude_json_backup`]). The rotate log gets one line of two counts per
-//! write ([`count_line`]), with no name or id.
+//! and an adoption write nothing here. The write itself, with its re-read,
+//! merge, daily backup ([`claude_json_backup`]) and atomic replace, is in
+//! `account_moves_write.rs`. The rotate log gets one line of two counts
+//! per write ([`count_line`]), with no name or id. A write that adds no
+//! pair because something it needs cannot be read is one warning and one
+//! rotate log line ([`Skip`]).
 //!
 //! Nothing here removes a key: one written here cannot be told apart from
 //! the same key a person approved in Claude Code. With `N` plan logins in
@@ -34,9 +34,7 @@ use super::super::identify::Account;
 use super::super::ledger::RotateState;
 use super::super::observe::Snap;
 use crate::commands::profile::auto_switch::config::{self, FileState};
-use crate::commands::profile::auto_switch::kit::{
-    CLAUDE_JSON, MAX_CLAUDE_JSON, State, now, read_bounded_nofollow, write_atomic_keep_mode,
-};
+use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::{expected, kind, overflow};
@@ -47,6 +45,13 @@ use std::path::Path;
 // of `tests_source_scan::rotate_files_stay_within_the_line_budget`.
 #[path = "claude_json_backup.rs"]
 pub(in crate::commands::profile) mod claude_json_backup;
+// Kept apart so this file has room under the same budget.
+#[path = "account_moves_write.rs"]
+mod write;
+
+#[cfg(test)]
+pub(in crate::commands::profile) use write::BEFORE_REREAD;
+pub use write::{HomeJson, at_sign_in, back_up, before_reread, merge, read_home};
 
 /// The key in `~/.claude.json` where Claude Code keeps the choice.
 pub const APPROVED_MOVES: &str = "approvedAccountMoves";
@@ -104,20 +109,21 @@ pub struct Plans {
 }
 
 impl Plans {
-    /// `None` when `.auto-switch` or its kinds cannot be trusted, or the
-    /// root cannot be listed: a key once written is never removed, so a
-    /// mark that cannot be read writes nothing.
-    pub fn load(store: &ProfileStore, home: &Path) -> Option<Self> {
+    /// [`Skip::Marks`] when `.auto-switch` or its kinds cannot be trusted,
+    /// and [`Skip::Root`] when the root cannot be listed or its state
+    /// opened: a key once written is never removed, so a mark that cannot
+    /// be read writes nothing. The caller reports it ([`skipped`]).
+    pub fn load(store: &ProfileStore, home: &Path) -> Result<Self, Skip> {
         let marks = match config::read(store.root()) {
             FileState::Valid(c) => c.overflow_order(),
             FileState::Missing => Vec::new(),
-            FileState::Corrupt => return None,
+            FileState::Corrupt => return Err(Skip::Marks),
         };
         let kinds = kind::Ctx::load(store, Some(home));
         if kinds.corrupt() {
-            return None;
+            return Err(Skip::Marks);
         }
-        let all = kinds.try_resolve_all(store)?;
+        let all = kinds.try_resolve_all(store).ok_or(Skip::Root)?;
         let keys = kind::platforms_of(&all);
         let (tiers, _) = overflow::tiers_of(marks, &keys);
         let names = all
@@ -125,8 +131,8 @@ impl Plans {
             .map(|(n, _)| n)
             .filter(|n| !keys.contains(n) && !tiers.iter().any(|e| &e.name == n))
             .collect();
-        let state = State::new(store.root()).ok()?;
-        Some(Self { names, state })
+        let state = State::new(store.root()).map_err(|_| Skip::Root)?;
+        Ok(Self { names, state })
     }
 
     pub fn contains(&self, n: &ProfileName) -> bool {
@@ -228,6 +234,43 @@ pub fn count_line(c: Counts) -> String {
     )
 }
 
+/// Why a write that would add pairs adds none. A key once written is
+/// never removed, so what cannot be read writes nothing, and says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Skip {
+    /// `.auto-switch`, which holds the overflow marks and the kinds, cannot
+    /// be trusted.
+    Marks,
+    /// The profile root cannot be listed, or its state opened.
+    Root,
+    /// `~/.claude.json` is not a readable regular file holding an object.
+    Home,
+    /// Its [`APPROVED_MOVES`] value is not an object.
+    Moves,
+    /// The day's backup of `~/.claude.json` could not be kept.
+    Backup,
+}
+
+/// The rotate log line for a write skipped for `s`: what could not be
+/// read, and no name or id.
+pub fn skip_line(s: Skip) -> String {
+    let why = match s {
+        Skip::Marks => ".auto-switch cannot be read",
+        Skip::Root => "the profile root cannot be read",
+        Skip::Home => "~/.claude.json is not a readable JSON object",
+        Skip::Moves => "its value in ~/.claude.json is not a JSON object",
+        Skip::Backup => "~/.claude.json could not be backed up",
+    };
+    format!("{APPROVED_MOVES}: no pair added, {why}")
+}
+
+/// One warning and one rotate log line for a write skipped for `s`.
+pub fn skipped(rs: &RotateState, s: Skip) {
+    let line = skip_line(s);
+    eprintln!("warning: {line}");
+    daemon::log_line(rs, &line);
+}
+
 /// The pairs one rotator move writes: the keys of the plan logins in the
 /// incoming login's organization.
 pub struct Hold {
@@ -256,14 +299,21 @@ pub struct Move<'a> {
 /// the outgoing login's when it is a plan login of that organization and
 /// was not an API key. `None` when the setting is off, the incoming
 /// profile is marked or no plan login, or its account has no uuid or
-/// organization that can be keyed.
-pub fn hold(store: &ProfileStore, home: &Path, s: &Snap, m: Move<'_>) -> Option<Hold> {
+/// organization that can be keyed. `None` too when [`Plans::load`]
+/// refuses, with one warning and one line in the rotate log of `rs`.
+pub fn hold(
+    rs: &RotateState,
+    store: &ProfileStore,
+    home: &Path,
+    s: &Snap,
+    m: Move<'_>,
+) -> Option<Hold> {
     if !enabled() || marked(s, m.to) {
         return None;
     }
     let incoming = m.incoming?;
     let (to_key, org) = (login_key(incoming)?, incoming.org()?);
-    let plans = Plans::load(store, home)?;
+    let plans = Plans::load(store, home).map_err(|e| skipped(rs, e)).ok()?;
     if !plans.contains(m.to) {
         return None;
     }
@@ -277,112 +327,6 @@ pub fn hold(store: &ProfileStore, home: &Path, s: &Snap, m: Move<'_>) -> Option<
     keys.sort();
     keys.dedup();
     Some(Hold { keys })
-}
-
-/// `~/.claude.json` as read for one write.
-pub enum HomeJson {
-    Missing,
-    /// Not a regular file of at most `MAX_CLAUDE_JSON` bytes holding a
-    /// JSON object, or not readable.
-    Unreadable,
-    /// The bytes read and the object parsed from them.
-    Found(Vec<u8>, Value),
-}
-
-/// Reads `home`'s `.claude.json` for one write: bounded, never through a
-/// symlink.
-pub fn read_home(home: &Path) -> HomeJson {
-    match read_bounded_nofollow(&home.join(CLAUDE_JSON), MAX_CLAUDE_JSON) {
-        Ok(None) => HomeJson::Missing,
-        Ok(Some((raw, _))) => match serde_json::from_slice::<Value>(&raw) {
-            Ok(v) if v.is_object() => HomeJson::Found(raw, v),
-            _ => HomeJson::Unreadable,
-        },
-        Err(_) => HomeJson::Unreadable,
-    }
-}
-
-/// Merges the pairs among `keys` into `v`, read from `raw` (`None` for a
-/// file that did not exist). When a pair is missing from an existing file,
-/// `raw` is first kept as the backup for the UTC day of `at`. `None`, with
-/// `v` unchanged, when `v` cannot take the pairs or the backup failed (one
-/// warning, naming no account).
-pub fn merge(
-    rs: &RotateState,
-    v: &mut Value,
-    raw: Option<&[u8]>,
-    keys: &[String],
-    at: i64,
-) -> Option<Counts> {
-    let lacking = !missing(v, keys)?.pairs.is_empty();
-    if let Some(raw) = raw.filter(|_| lacking)
-        && let Err(e) = claude_json_backup::keep(rs, raw, at)
-    {
-        eprintln!(
-            "warning: ~/.claude.json was not backed up ({e}); no account-move approval was added"
-        );
-        return None;
-    }
-    add_pairs(v, keys)
-}
-
-/// Issue #3884: after an accepted `profile login` of `name`, while that
-/// command holds the state lock, adds to `home`'s `.claude.json` the pairs
-/// among the plan logins recorded in the organization of `name`'s new
-/// record. Nothing is written when the setting is off, `name` is no plan
-/// login or its record cannot be keyed, the file is missing, unreadable or
-/// not an object, or no pair is missing. A write that fails is one warning:
-/// the login stands.
-pub fn at_sign_in(store: &ProfileStore, home: &Path, name: &ProfileName) {
-    if !enabled() {
-        return;
-    }
-    let Some(plans) = Plans::load(store, home) else {
-        return;
-    };
-    let Some(org) = plans.org_of(name) else {
-        return;
-    };
-    let keys = plans.keys_in(&org);
-    before_reread(home);
-    let HomeJson::Found(raw, mut v) = read_home(home) else {
-        return;
-    };
-    let rs = RotateState::new(store.root());
-    let Some(counts) = merge(&rs, &mut v, Some(&raw), &keys, now()) else {
-        return;
-    };
-    if counts.added == 0 {
-        return;
-    }
-    let written = serde_json::to_vec_pretty(&v)
-        .map_err(std::io::Error::other)
-        .and_then(|bytes| write_atomic_keep_mode(home, CLAUDE_JSON, &bytes));
-    match written {
-        Ok(()) => daemon::log_line(&rs, &count_line(counts)),
-        Err(e) => eprintln!(
-            "warning: Claude Code's account-move approvals were not added to ~/.claude.json: {e}"
-        ),
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Run on both paths once the pairs are known, just before
-    /// `~/.claude.json` is read again for the write, with `$HOME`. Unset
-    /// outside the test that sets it.
-    pub(in crate::commands::profile) static BEFORE_REREAD:
-        std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
-}
-
-/// Runs [`BEFORE_REREAD`] when a test set it; nothing otherwise.
-pub fn before_reread(home: &Path) {
-    #[cfg(test)]
-    if let Some(f) = BEFORE_REREAD.with(std::cell::Cell::get) {
-        f(home);
-    }
-    #[cfg(not(test))]
-    let _ = home;
 }
 
 #[cfg(test)]

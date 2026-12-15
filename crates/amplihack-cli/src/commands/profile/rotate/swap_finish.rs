@@ -95,9 +95,10 @@ pub(super) fn installed_at(home: &Path) -> Option<i64> {
 /// `s3`: replaces only `oauthAccount` in `$HOME/.claude.json`, keeping
 /// every other key and the file's mode. A missing file is created. With no
 /// block (an API-key profile without `oauthAccount`) the file is left
-/// byte for byte as it was. With `hold` (issue #3884) the file is read again
-/// after the pairs are known, the missing pairs go into the same write, and
-/// the counts are returned for the rotate log. `None` when the write carried
+/// byte for byte as it was. With `hold` (issue #3884) the day's backup is
+/// kept first when a pair is missing (`account_moves::back_up`), then the
+/// file is read again, the missing pairs go into the same write, and the
+/// counts are returned for the rotate log. `None` when the write carried
 /// no pairs or nothing was written.
 fn patch_home_account(
     rs: &RotateState,
@@ -105,10 +106,12 @@ fn patch_home_account(
     block: Option<&serde_json::Value>,
     hold: Option<&account_moves::Hold>,
 ) -> Result<Option<account_moves::Counts>, ProfileError> {
-    use account_moves::HomeJson;
+    use account_moves::{HomeJson, Skip};
     let Some(block) = block else {
         return Ok(None);
     };
+    let at = now();
+    let hold = hold.filter(|h| account_moves::back_up(rs, home, h.keys(), at));
     if hold.is_some() {
         account_moves::before_reread(home);
     }
@@ -119,11 +122,13 @@ fn patch_home_account(
         // during recovery, gets here.
         HomeJson::Unreadable => {
             eprintln!("warning: {HOME_JSON_UNREADABLE}; its account was not updated");
+            if hold.is_some() {
+                super::daemon::log_line(rs, &account_moves::skip_line(Skip::Home));
+            }
             return Ok(None);
         }
     };
-    let counts =
-        hold.and_then(|h| account_moves::merge(rs, &mut v, raw.as_deref(), h.keys(), now()));
+    let counts = hold.and_then(|h| account_moves::merge(rs, &mut v, raw.as_deref(), h.keys(), at));
     if v.get("oauthAccount") == Some(block) && counts.is_none_or(|c| c.added == 0) {
         return Ok(None);
     }

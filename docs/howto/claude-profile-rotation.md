@@ -2025,15 +2025,20 @@ phrases does not. A refused screen leaves the session exactly where the exit
 
 ### Account moves approved in advance
 
-The account-change menu above appears only for a move Claude Code has not
-been told to accept. amplihack tells it in advance for moves among the
-plan logins of one organization. When the rotator moves the live login
-onto a plan login, and when `amplihack profile login` signs a plan profile
-in, it adds the missing pairs to `approvedAccountMoves` in
-`~/.claude.json`, keeps one backup of that file a day and logs one line of
-counts in the rotate log. A move onto a credit or API-key login, or into
-another organization, still brings up the menu, and the hook handles it as
-described above.
+When a person answers the account-change menu above with `Continue, and
+don't ask again`, Claude Code records that pair of logins in
+`approvedAccountMoves` in `~/.claude.json`. amplihack writes those pairs in
+advance for moves among the plan logins of one organization. When the
+rotator moves the live login onto a plan login, and when
+`amplihack profile login` signs a plan profile in, it adds the missing
+pairs, keeps a backup of the file on each day it adds a pair (the seven
+newest days are kept) and logs one line in the rotate log: the counts, or
+why no pair was added. A move onto a credit or API-key login, or into
+another organization, gets no pair.
+
+No run has yet shown that a session already running reads pairs written
+after it started. Until one does, expect a standing session to stop at the
+menu after a move as before, and the hook to handle it as described above.
 
 It is on by default. To turn it off, set the variable to `0` in the shell
 that starts the rotator and in the one where you run `profile login`, then

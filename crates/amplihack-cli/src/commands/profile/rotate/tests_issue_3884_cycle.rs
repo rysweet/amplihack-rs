@@ -4,7 +4,7 @@
 //! the incoming login's organization. A login in another organization, a
 //! credit login and an API-key login get no key. Keys are only added, the
 //! latest file content is merged, and the rotate log gets one line of
-//! counts per write.
+//! counts per write, or one line saying why no pair was added.
 //!
 //! The real `run_cycle` runs on the #1804 fixture through the #3777
 //! helpers: `first` is live by a hand swap from `work`, and the cycle moves
@@ -17,7 +17,7 @@ use super::super::cycle::{Ctx, CycleOutcome};
 use super::super::decide::Probed;
 use super::super::swap::{Source, swap};
 use super::super::swap_finish::account_moves::claude_json_backup::DIR as BACKUPS;
-use super::super::swap_finish::account_moves::{APPROVED_MOVES, BEFORE_REREAD};
+use super::super::swap_finish::account_moves::{APPROVED_MOVES, BEFORE_REREAD, Skip, skip_line};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, n};
 use super::super::tests_swap::{login, private};
 use super::tests_issue_3777_cycle::{
@@ -203,7 +203,8 @@ thread_local! {
     static RAN: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Another writer of `~/.claude.json`, between the pair set and the re-read.
+/// Another writer of `~/.claude.json`, after the day's backup and before
+/// the re-read the merge uses.
 fn another_writer(home: &Path) {
     RAN.with(|r| r.set(r.get() + 1));
     let path = home.join(".claude.json");
@@ -230,7 +231,7 @@ impl Drop for Seam {
 }
 
 #[test]
-fn a_key_written_just_before_the_reread_survives_with_every_earlier_key() {
+fn a_key_written_after_the_backup_and_before_the_reread_survives_with_every_earlier_key() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet(KEY);
     let _env = private_env(&f, &c);
@@ -262,11 +263,45 @@ fn a_key_written_just_before_the_reread_survives_with_every_earlier_key() {
     let kept = backups(&f);
     assert_eq!(kept.len(), 1);
     let backed: serde_json::Value = serde_json::from_slice(&kept[0].1).unwrap();
-    assert_eq!(
-        backed["writtenMeanwhile"],
-        serde_json::json!(42),
-        "the backup is of the bytes the write merged into"
+    assert_eq!(backed["numStartups"], serde_json::json!(7));
+    assert_eq!(backed[APPROVED_MOVES], serde_json::json!({EARLIER: false}));
+    assert!(
+        backed.get("writtenMeanwhile").is_none(),
+        "the backup is kept before the read the merge uses: {backed}"
     );
+}
+
+/// The rotate log lines that name [`APPROVED_MOVES`], after their time.
+fn approval_lines(f: &Fx) -> Vec<String> {
+    f.logged()
+        .into_iter()
+        .filter(|l| l.contains(APPROVED_MOVES))
+        .collect()
+}
+
+#[test]
+fn a_move_onto_a_file_whose_approvals_are_not_an_object_logs_why_no_pair_was_added() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = fleet(KEY);
+    let _env = private_env(&f, &c);
+    let path = c.home.join(".claude.json");
+    let mut v = home_json(&c);
+    v[APPROVED_MOVES] = serde_json::json!(true);
+    private(&path, &v.to_string());
+    assert_eq!(
+        cycle(&f, &mut c, full(), onto_credits()),
+        CycleOutcome::Swapped
+    );
+    let got = home_json(&c);
+    assert_eq!(got[APPROVED_MOVES], serde_json::json!(true), "left alone");
+    let incoming = format!("u-{CREDITS}");
+    assert_eq!(
+        got["oauthAccount"]["accountUuid"],
+        serde_json::json!(incoming),
+        "the move itself is written"
+    );
+    assert_eq!(approval_lines(&f), vec![skip_line(Skip::Moves)]);
+    assert!(backups(&f).is_empty());
 }
 
 #[test]

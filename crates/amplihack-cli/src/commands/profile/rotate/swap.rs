@@ -299,7 +299,7 @@ pub(super) fn swap_with(
         incoming: incoming.account(),
         key_out: platform_out,
     };
-    let hold = rotator.and_then(|s| account_moves::hold(store, home, s, moved));
+    let hold = rotator.and_then(|s| account_moves::hold(rs, store, home, s, moved));
     finish(rs, home, &j, &incoming, live_login_at, hold)?;
     drop_locks(store, rs, home, &mut j)?;
     rs.delete_journal()?;

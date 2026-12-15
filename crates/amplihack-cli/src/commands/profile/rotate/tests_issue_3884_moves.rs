@@ -3,7 +3,7 @@
 //! line and the daily backup. Each test builds its input in memory or in a
 //! temporary folder and reads counts, keys and files back, never wording.
 
-use super::claude_json_backup::{self, DIR};
+use super::claude_json_backup::{self, DIR, KEEP};
 use super::{APPROVED_MOVES, Counts, add_pairs, count_line, key_of, login_key};
 use crate::commands::profile::rotate::identify::Account;
 use crate::commands::profile::rotate::ledger::RotateState;
@@ -248,4 +248,51 @@ fn a_backup_that_cannot_be_kept_is_reported() {
         "a folder others can read is refused"
     );
     assert!(backups(&rs).is_empty());
+}
+
+/// The backup file name for the UTC day `days` after [`DAY`].
+fn day_name(days: usize) -> String {
+    let at = DAY + i64::try_from(days).unwrap() * 86_400;
+    let day = chrono::DateTime::from_timestamp(at, 0).unwrap();
+    format!("{}.json", day.format("%Y-%m-%d"))
+}
+
+#[test]
+fn a_new_day_keeps_the_newest_backups_and_removes_older_ones() {
+    let (_tmp, rs) = rotate_state();
+    let days = KEEP + 3;
+    for d in 0..days {
+        let at = DAY + i64::try_from(d).unwrap() * 86_400;
+        claude_json_backup::keep(&rs, d.to_string().as_bytes(), at).unwrap();
+    }
+    let want: Vec<String> = (days - KEEP..days).map(day_name).collect();
+    assert_eq!(backups(&rs), want);
+    // A file not named as a date, and a link named as one, are left alone.
+    let dir = rs.dir.join(DIR);
+    fs::write(dir.join("notes.txt"), b"mine").unwrap();
+    std::os::unix::fs::symlink("notes.txt", dir.join("2000-01-01.json")).unwrap();
+    let at = DAY + i64::try_from(days).unwrap() * 86_400;
+    claude_json_backup::keep(&rs, b"next", at).unwrap();
+    let mut want: Vec<String> = (days + 1 - KEEP..=days).map(day_name).collect();
+    want.extend(["2000-01-01.json".to_string(), "notes.txt".to_string()]);
+    want.sort();
+    assert_eq!(backups(&rs), want);
+    // A second backup on the same day keeps no file and removes none.
+    claude_json_backup::keep(&rs, b"again", at).unwrap();
+    assert_eq!(backups(&rs), want);
+}
+
+#[test]
+fn the_backup_just_written_is_kept_even_when_later_days_fill_the_folder() {
+    let (_tmp, rs) = rotate_state();
+    for d in 1..=KEEP {
+        let at = DAY + i64::try_from(d).unwrap() * 86_400;
+        claude_json_backup::keep(&rs, b"later", at).unwrap();
+    }
+    claude_json_backup::keep(&rs, b"today", DAY).unwrap();
+    let names = backups(&rs);
+    assert_eq!(names.len(), KEEP);
+    assert!(names.contains(&day_name(0)), "{names:?}");
+    let today = rs.dir.join(DIR).join(day_name(0));
+    assert_eq!(fs::read(today).unwrap(), b"today");
 }

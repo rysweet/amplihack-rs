@@ -3,7 +3,8 @@
 //! profiles recorded in the new login's organization, under the state lock
 //! the command holds. A credit or API-key profile, or the setting at `0`,
 //! leaves the file as it was; a write that fails leaves it as it was and the
-//! login stands.
+//! login stands. When the marks or the file cannot be read, the file is left
+//! as it was and the rotate log says why.
 //!
 //! `login_checked` runs with a closure in place of the `claude` child that
 //! writes the files Claude would write, as in `tests_login_check.rs`. Every
@@ -14,7 +15,9 @@ use super::auto_switch::kit::{State, euid};
 use super::login_check::login_checked;
 use super::name::ProfileName;
 use super::rotate::identify::Account;
-use super::rotate::swap_finish::account_moves::{APPROVED_MOVES, SETTING_VAR};
+use super::rotate::swap_finish::account_moves::{
+    APPROVED_MOVES, BEFORE_REREAD, SETTING_VAR, Skip, skip_line,
+};
 use super::store::ProfileStore;
 use crate::test_support::{EnvGuard, env_lock};
 use std::fs;
@@ -141,14 +144,21 @@ impl Env {
             .unwrap_or_default()
     }
 
-    /// The numbers on each rotate log line that names [`APPROVED_MOVES`].
-    fn count_lines(&self) -> Vec<Vec<usize>> {
+    /// Each rotate log line that names [`APPROVED_MOVES`], after its time.
+    fn approval_lines(&self) -> Vec<String> {
         fs::read_to_string(self.store.root().join(LOG))
             .unwrap_or_default()
             .lines()
             .filter(|l| l.contains(APPROVED_MOVES))
-            .map(|l| {
-                let text = l.split_once(' ').map_or(l, |(_, t)| t);
+            .map(|l| l.split_once(' ').map_or(l, |(_, t)| t).to_string())
+            .collect()
+    }
+
+    /// The numbers on each rotate log line that names [`APPROVED_MOVES`].
+    fn count_lines(&self) -> Vec<Vec<usize>> {
+        self.approval_lines()
+            .iter()
+            .map(|text| {
                 text.split(|c: char| !c.is_ascii_digit())
                     .filter(|s| !s.is_empty())
                     .map(|s| s.parse().unwrap())
@@ -271,4 +281,83 @@ fn a_sign_in_with_no_pair_missing_writes_nothing() {
     e.sign_in(FRESH, X);
     assert_eq!(e.home_bytes(), after);
     assert_eq!(e.count_lines(), vec![vec![6, 0]], "no line for no write");
+}
+
+/// Spoils one input of a sign-in's write in a fresh [`env`].
+type Spoil = fn(&Env);
+
+#[test]
+fn marks_or_a_file_that_cannot_be_read_write_nothing_and_log_why() {
+    let cases: [(&str, Spoil, Skip); 3] = [
+        (
+            "marks",
+            |e| e.marks("enabled=off\nkind=work:no-such-kind\n"),
+            Skip::Marks,
+        ),
+        (
+            "not JSON",
+            |e| private(&e.home.join(".claude.json"), "not JSON"),
+            Skip::Home,
+        ),
+        (
+            "approvals not an object",
+            |e| {
+                let mut v = e.home_json();
+                v[APPROVED_MOVES] = serde_json::json!([1]);
+                private(&e.home.join(".claude.json"), &v.to_string());
+            },
+            Skip::Moves,
+        ),
+    ];
+    for (what, spoil, want) in cases {
+        let _env = setting(None);
+        let e = env();
+        spoil(&e);
+        let before = e.home_bytes();
+        e.sign_in(FRESH, X);
+        assert_eq!(e.home_bytes(), before, "{what}");
+        assert!(e.backups().is_empty(), "{what}");
+        assert_eq!(e.approval_lines(), vec![skip_line(want)], "{what}");
+        assert!(
+            e.dir(FRESH).join(CREDS).exists(),
+            "{what}: the login stands"
+        );
+    }
+}
+
+/// Another writer of `$HOME/.claude.json`, after the day's backup and
+/// before the re-read the merge uses.
+fn another_writer(home: &Path) {
+    let path = home.join(".claude.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    v["writtenMeanwhile"] = serde_json::json!(42);
+    private(&path, &v.to_string());
+}
+
+/// Clears [`BEFORE_REREAD`] when dropped, a failed test included.
+struct Seam;
+
+impl Drop for Seam {
+    fn drop(&mut self) {
+        BEFORE_REREAD.with(|s| s.set(None));
+    }
+}
+
+#[test]
+fn the_backup_is_kept_before_the_read_the_sign_in_merges_into() {
+    let _env = setting(None);
+    let e = env();
+    let before = e.home_bytes();
+    BEFORE_REREAD.with(|s| s.set(Some(another_writer)));
+    let _seam = Seam;
+    e.sign_in(FRESH, X);
+    let got = e.home_json();
+    assert_eq!(got["writtenMeanwhile"], serde_json::json!(42), "kept");
+    assert_eq!(e.moves(), pairs_among(&["work", "other", FRESH]));
+    assert_eq!(
+        e.backups(),
+        vec![before],
+        "the bytes before the other write"
+    );
+    assert_eq!(e.count_lines(), vec![vec![6, 0]]);
 }

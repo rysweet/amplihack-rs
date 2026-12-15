@@ -14763,9 +14763,11 @@ marked for overflow at any tier and is not an API-key profile, with an
 expected record (written by an accepted `profile login`) that names an
 account uuid in that organization. At a move, the incoming account and,
 when it is a plan login of the same organization, the outgoing account
-count as well, record or not. So a session started on any plan login of
-the organization goes on as the incoming login with no menu. With `N` such
-logins, the organization has `N × (N − 1)` pairs once one write has run.
+count as well, record or not. So whichever plan login of the organization
+a session started on, the file holds the pair from it to the incoming
+login. Whether that keeps the menu away from a session already running is
+not shown (see the end of this section). With `N` such logins, the
+organization has `N × (N − 1)` pairs once one write has run.
 
 Nothing is written for:
 
@@ -14782,29 +14784,40 @@ Nothing is written for:
   uuid, or with `:`, `>` or `@` in either, so an e-mail address is never
   written.
 
-When `.auto-switch` or its kinds cannot be read, or the profile root
-cannot be listed, nothing is written: a pair once written is never
-removed, so a mark that cannot be read must not let one in.
+Claude Code reads and rewrites `~/.claude.json` often, and `profile login`
+did not write that file before. Each write runs in this order:
 
-Claude Code reads and rewrites `~/.claude.json` often. Each write reads
-the file again once the pairs are known (at most 32 MiB, never through a
-symlink), merges into what it read and replaces the file atomically,
-keeping its mode. No other key is changed. A pair already there keeps its
-value, whether `true`, `false` or anything else, and nothing is removed. A
-value of `approvedAccountMoves` that is not an object is left alone and no
-pair is added. The rotator writes under the rotate lock and Claude's
-refresh locks. `profile login` writes under the state lock it already
-holds, the lock the rotator's swap takes too. There is no wait, retry or
-timer.
+1. Read the file (at most 32 MiB, never through a symlink). When it lacks
+   a pair, keep the day's backup (below).
+2. Read the file again.
+3. Add the missing pairs to what the second read found.
+4. Replace the file atomically, keeping its mode.
 
-Before a write that adds a pair to an existing file, the bytes read are
-kept as that day's backup, at
+No key is changed in what the second read found except the pairs added
+and, at a rotator move, `oauthAccount`. A pair already there keeps its
+value, whether `true`, `false` or anything else, and nothing is removed.
+A write by another process that lands after the second read and before
+the replace is lost, because the replace puts back what was read. That
+window holds the merge and the write, sync and rename of the new copy.
+The backup is written and synced before the second read, so it is not in
+the window, and a write that lands during the backup is kept. The rotator
+writes under the rotate lock and Claude's refresh locks. `profile login`
+writes under the state lock it already holds, the lock the rotator's swap
+takes too. Neither lock is one that Claude Code is known to take, so
+neither closes the window. There is no wait, retry or timer.
+
+When a pair is missing from an existing file, its bytes are kept as that
+day's backup, at
 `<root>/.auto-switch.d/rotate/claude-json-backups/<YYYY-MM-DD>.json`
 (mode `0600` in a `0700` folder; the date is the UTC day). The first
-backup of a day is kept and later writes that day keep none. Backups are
-never pruned. When the backup cannot be kept, the write adds no pair and
-prints one warning; at a rotator move the incoming `oauthAccount` is still
-written.
+backup of a day is kept and later writes that day keep none. Each time a
+new day's backup is written, the folder keeps the seven newest backups by
+date, the new one always among them, and older ones are removed. Only
+regular files named as a date are counted or removed, so a file you put
+there yourself stays. Each backup is a full copy of the file, up to the
+32 MiB read limit, so the folder holds at most seven such copies. A
+session that saves a copy it loaded earlier can drop pairs (below), so on
+a busy host a new backup can be kept most days.
 
 Each write that carries pairs logs one rotate log line with two counts,
 pairs added and pairs already present, for example
@@ -14813,13 +14826,36 @@ move the line is logged even when nothing was missing. At `profile login`,
 a sign-in that finds nothing missing writes nothing and logs nothing. No
 profile name, e-mail address or id is logged.
 
+A write that would add pairs adds none, with one warning (on stderr, or
+in `rotate.err` for a background rotator) and one rotate log line that
+starts `approvedAccountMoves: no pair added,` and says which of these it
+met:
+
+- `.auto-switch`, which holds the overflow marks and the kinds, cannot be
+  read or trusted;
+- the profile root cannot be read: it cannot be listed, or its state
+  cannot be opened;
+- `~/.claude.json` is not a readable regular file holding a JSON object.
+  At a rotator move the existing warning that its account was not updated
+  is printed too. At `profile login` a missing file writes nothing and
+  logs nothing;
+- the value of `approvedAccountMoves` is not an object. It is left alone,
+  and at a rotator move the incoming `oauthAccount` is still written;
+- the day's backup cannot be kept. The warning gives the error, and at a
+  rotator move the incoming `oauthAccount` is still written.
+
+No pair is added in these cases because a pair once written is never
+removed, so a mark or a file that cannot be read must not let one in.
+
 Pairs are never removed, and pairs naming a login since removed stay. They
 are not pruned, because a pair written here cannot be told apart from the
 same pair a person approved in Claude Code.
 
 What has not been shown in a run: that a running session reads
 `approvedAccountMoves` again before it checks its owner, rather than
-using the configuration it loaded at start. A running session that saves
+using the configuration it loaded at start. No pane capture yet shows a
+standing session taking its next turn with no menu after such a move,
+which is the check issue #3884 asks for. A running session that saves
 the copy it loaded can also drop pairs written since; the next move or
 `profile login` writes them again. A session the pairs do not reach is
 answered in its pane by the [login-move resume](#login-move-resume) hook,
