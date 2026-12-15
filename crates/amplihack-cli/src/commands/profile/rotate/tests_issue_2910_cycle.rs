@@ -929,7 +929,7 @@ fn s4_the_swap_refuses_a_crossing_the_decision_did_not_allow() {
                 budget: &budget,
             },
             None,
-            may_cross.map_or(Mover::Hand, |may_cross| Mover::Rotator { may_cross }),
+            may_cross.map_or(Mover::Hand, |may_cross| Mover::rotator(may_cross, true)),
             FakeExchange::working().as_ref(),
         );
         (f, spare, got)

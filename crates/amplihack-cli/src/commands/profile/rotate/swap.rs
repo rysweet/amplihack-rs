@@ -289,9 +289,9 @@ pub(super) fn swap_with(
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
     super::swap_authorize::check_record(store, to, incoming.account())
         .map_err(|_| ProfileError::RotateInconsistent(UNAVAILABLE.into()))?;
-    // Issues #3777 and #3884: only the rotator's own move onto a plan login
-    // approves Claude Code's account moves among that organization's logins.
-    let rotator = basis.filter(|_| matches!(mover, Mover::Rotator { .. }) && !platform);
+    // Issues #3777 and #3884: only the rotator's own move, with its setting on, onto
+    // a login `platform` (read before the move) found no API key approves moves.
+    let rotator = basis.filter(|_| account_moves::approves(mover) && !platform);
     let moved = account_moves::Move {
         from: &from,
         to,

@@ -361,3 +361,94 @@ fn the_backup_is_kept_before_the_read_the_sign_in_merges_into() {
     );
     assert_eq!(e.count_lines(), vec![vec![6, 0]]);
 }
+
+/// Ruling 2 on review round 1 of #3891: `0` and `off` turn the write off
+/// and `1` and `on` turn it on; an empty variable counts as unset, which is
+/// on; any other value counts as off.
+#[test]
+fn the_setting_takes_two_spellings_each_way_and_counts_others_as_off() {
+    for (value, on) in [
+        ("off", false),
+        ("no", false),
+        ("false", false),
+        ("1", true),
+        ("on", true),
+        ("", true),
+    ] {
+        let _env = setting(Some(value));
+        let e = env();
+        let before = e.home_bytes();
+        e.sign_in(FRESH, X);
+        if on {
+            assert_eq!(
+                e.moves(),
+                pairs_among(&["work", "other", FRESH]),
+                "{value:?}"
+            );
+        } else {
+            assert_eq!(e.home_bytes(), before, "{value:?}");
+            assert_eq!(e.count_lines(), Vec::<Vec<usize>>::new(), "{value:?}");
+        }
+    }
+}
+
+/// Ruling 8: a backups folder that is a file keeps no backup, so the
+/// sign-in adds no pair and the rotate log says why. The login stands.
+#[test]
+fn a_backup_that_cannot_be_kept_adds_no_pair_at_sign_in() {
+    let _env = setting(None);
+    let e = env();
+    super::rotate::ledger::RotateState::new(e.store.root())
+        .ensure()
+        .unwrap();
+    private(&e.store.root().join(BACKUPS), "a file where the backups go");
+    let before = e.home_bytes();
+    e.sign_in(FRESH, X);
+    assert_eq!(e.home_bytes(), before);
+    assert_eq!(e.approval_lines(), vec![skip_line(Skip::Backup)]);
+    assert!(e.dir(FRESH).join(CREDS).exists(), "the login stands");
+}
+
+/// Ruling 8: a profile root that cannot be listed adds no pair, and the
+/// rotate log says why.
+#[test]
+fn a_root_that_cannot_be_listed_adds_no_pair() {
+    if euid() == 0 {
+        return;
+    }
+    let _env = setting(None);
+    let e = env();
+    super::rotate::ledger::RotateState::new(e.store.root())
+        .ensure()
+        .unwrap();
+    let before = e.home_bytes();
+    let account = Account::from_block(&block("work", X)).unwrap();
+    let root = e.store.root().to_path_buf();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o300)).unwrap();
+    super::rotate::swap_finish::account_moves::at_sign_in(&e.store, &e.home, &n("work"), &account);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(e.home_bytes(), before);
+    assert_eq!(e.approval_lines(), vec![skip_line(Skip::Root)]);
+}
+
+/// Ruling 7: an accepted login whose new `.claude.json` names no account
+/// records nothing, so it adds no pair: not even for the account the
+/// profile's earlier record names.
+#[test]
+fn a_login_with_no_account_adds_no_pair_for_the_record_it_replaced() {
+    let _env = setting(None);
+    let e = env();
+    let before = e.home_bytes();
+    login_checked(&e.store, &n("work"), Some(&e.home), || {
+        private(&e.dir("work").join(".claude.json"), "{}");
+        private(
+            &e.dir("work").join(CREDS),
+            r#"{"claudeAiOauth":{"accessToken":"t"}}"#,
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(e.home_bytes(), before);
+    assert!(e.backups().is_empty());
+    assert_eq!(e.approval_lines(), Vec::<String>::new());
+}

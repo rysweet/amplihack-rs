@@ -43,7 +43,7 @@ amplihack profile auto-switch install
 amplihack profile auto-switch repair
 amplihack profile overflow add|remove|clear <name>
 amplihack profile overflow list
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--approve-account-moves on|off]
 amplihack profile rotate start|watch [<tuning flags>] [--interval SECS]
 amplihack profile rotate watch [<tuning flags>] [--interval SECS] --supervised[=UNIT]
 amplihack profile rotate stop|status
@@ -6794,9 +6794,9 @@ that moves old session logs out of `~/.claude/projects`.
 ### Rotate commands
 
 ```
-amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE]
-amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--interval SECS]
-amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--interval SECS] [--supervised[=UNIT]]
+amplihack profile rotate [--dry-run] [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--approve-account-moves on|off]
+amplihack profile rotate start  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--approve-account-moves on|off] [--interval SECS]
+amplihack profile rotate watch  [--session-at N] [--week-at N] [--margin N] [--upgrade-margin N] [--hold SECS] [--target-week-max N] [--overflow-wait SECS] [--overflow-unknown-reset 0|1] [--overflow-ignores-model-week MODEL[,MODEL]] [--sign-in-end-margin DURATION] [--sign-in-end-alert-days N] [--models MODEL[,MODEL]] [--credit-fallback PROFILE] [--approve-account-moves on|off] [--interval SECS] [--supervised[=UNIT]]
 amplihack profile rotate stop
 amplihack profile rotate status
 amplihack profile rotate autostart [on|off]
@@ -6959,6 +6959,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
+| `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether a rotator move onto a plan login adds Claude Code's account-move approvals among the plan logins of its organization to `~/.claude.json`. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
 `--interval` is the longest the rotator waits between cycles. A
@@ -14763,14 +14764,25 @@ another account and that nothing was sent. Claude Code keeps the answer
 with the value `true` (issue #3777).
 
 amplihack gives that answer in advance for moves among the plan logins of
-one organization (issue #3884). It is on by default.
-`AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES=0` turns it off; unset, empty or
-any other value leaves it on. The variable is read at each rotator swap
-and at each accepted `profile login`, from the environment of the process
-that runs it. For the rotator it has to be set in the shell that starts it
-(for `rotate start`, or for the launch that autostarts the rotator). With
-`0`, nothing is added to `~/.claude.json`, no backup is kept and no line
-is logged. Turning it off removes no pair already written.
+one organization (issue #3884). It is on by default. The setting is
+`--approve-account-moves on|off` (see [Rotate settings](#rotate-settings))
+or `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES`. `0` and `off` turn it off, and
+`1` and `on` turn it on. An empty variable counts as unset, which leaves it
+on. Any other value counts as off, with one warning that names the flag or
+variable, because a pair once written is never removed.
+
+The rotator takes the setting as it takes its other settings: the process
+that reads the environment resolves it, whether that is `rotate start`, the
+launch that autostarts the rotator, the one-shot `rotate` or `rotate
+watch`. A rotator started in the background gets it as the flag, because
+it gets no `AMPLIHACK_ROTATE*` variable (see [Rotate daemon](#rotate-daemon)),
+so the process that moves the login reads the setting it was started with.
+To change it, set the variable in the shell that runs `rotate start`, or
+for the launches that autostart the rotator, and start the rotator again.
+An accepted `profile login` reads the variable from its own environment.
+With the setting off, nothing is added to `~/.claude.json`, no backup is
+kept and no line is logged. Turning it off removes no pair already
+written.
 
 Two things write the pairs:
 
@@ -14787,14 +14799,33 @@ Each adds both directions of every pair among the plan logins signed in to
 the target's organization: the incoming login's at a move, the new
 login's at `profile login`. A plan login here is a profile that is not
 marked for overflow at any tier and is not an API-key profile, with an
-expected record (written by an accepted `profile login`) that names an
-account uuid in that organization. At a move, the incoming account and,
-when it is a plan login of the same organization, the outgoing account
-count as well, record or not. So whichever plan login of the organization
-a session started on, the file holds the pair from it to the incoming
-login. Whether that keeps the menu away from a session already running is
-not shown (see the end of this section). With `N` such logins, the
-organization has `N × (N − 1)` pairs once one write has run.
+expected record that names an account uuid in that organization. At a
+move, the incoming account and, when it is a plan login of the same
+organization, the outgoing account count as well, record or not. The
+incoming profile's kind is the one the swap read before the move, while
+its login file was still in its folder, so a subscription profile that
+also has an API-key setting gets its pairs. At `profile login` the account
+is the one the login was accepted with, and the pairs are written only
+once its record is saved. So whichever plan login of the organization a
+session started on, the file holds the pair from it to the incoming login.
+Whether that keeps the menu away from a session already running is not
+shown (see the end of this section). With `N` such logins, the
+organization has `N × (N − 1)` pairs once one write has run. Three things
+follow that the figure does not show:
+
+- The expected record is written by an accepted `profile login`, and also
+  by a seed (a rotate cycle's or `profile seed-record --write`), an
+  adoption and a swap from a profile that had no record (see
+  [Recorded account](#recorded-account)), so each of those makes a login
+  count here.
+- A profile in the auto-switch `exclude` list counts as a plan login here:
+  only an overflow mark or an API-key kind leaves a profile out.
+- The pairs take room. With 36-character ids a pair is about 170 bytes as
+  written, so the 3,080 pairs of 56 logins add about half a megabyte to a
+  file that every session parses and rewrites. The pairs of a login
+  removed later stay. Each of the seven daily backups (below) is a full
+  copy of the file with everything in it, `primaryApiKey` included where
+  the file holds one.
 
 Nothing is written for:
 
@@ -14804,12 +14835,17 @@ Nothing is written for:
   [login-move resume](#login-move-resume) hook answers. A move off a
   credit login or a live API key onto a plan login writes the pairs of the
   plan logins only;
-- a `profile switch` or any other hand move, a recovery of an interrupted
-  swap, and the adoption of a login that no profile holds;
+- a `profile switch` or any other hand move, and a recovery of an
+  interrupted swap;
 - `profile add`;
 - a record or account without both an account uuid and an organization
   uuid, or with `:`, `>` or `@` in either, so an e-mail address is never
   written.
+
+A rotator move whose live login no profile holds adopts that login into a
+new profile and writes as any other move. Once the adopted login is a plan
+profile of the incoming organization, it gets its pairs like any other
+plan profile.
 
 Claude Code reads and rewrites `~/.claude.json` often, and `profile login`
 did not write that file before. Each write runs in this order:
@@ -14836,8 +14872,12 @@ neither closes the window. There is no wait, retry or timer.
 When a pair is missing from an existing file, its bytes are kept as that
 day's backup, at
 `<root>/.auto-switch.d/rotate/claude-json-backups/<YYYY-MM-DD>.json`
-(mode `0600` in a `0700` folder; the date is the UTC day). The first
-backup of a day is kept and later writes that day keep none. Each time a
+(mode `0600` in a `0700` folder; the date is the UTC day). The bytes are
+written and synced under a temporary name in that folder, then moved to
+the dated name without replacing a file there, so a write cut short never
+stands as the day's backup; a temporary file such a write left is
+replaced by the next backup. The first backup of a day is kept and later
+writes that day keep none. Each time a
 new day's backup is written, the folder keeps the seven newest backups by
 date, the new one always among them, and older ones are removed. Only
 regular files named as a date are counted or removed, so a file you put

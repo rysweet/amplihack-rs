@@ -2,13 +2,17 @@
 //! that adds an approved account move to the file, as
 //! `<root>/.auto-switch.d/rotate/claude-json-backups/<YYYY-MM-DD>.json`.
 //! The date is the UTC day of the write. The first backup of a day is kept
-//! and never replaced. Each time a new day's backup is written, the folder
+//! and never replaced: it is written and synced under [`PART`] in the same
+//! folder, then moved to the dated name without replacing a file there, so
+//! the dated name only ever holds a whole copy. Each time a new day's backup
+//! is written, the folder
 //! keeps the [`KEEP`] newest by date, the new one always among them, and
 //! the older ones are removed. Only regular files named as a date are
 //! counted or removed.
 
 use super::super::super::ledger::RotateState;
 use crate::commands::profile::auto_switch::kit::ensure_private_dir;
+use crate::commands::profile::store::rename_noreplace;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -20,10 +24,17 @@ pub const DIR: &str = "claude-json-backups";
 /// How many daily backups the folder keeps.
 pub const KEEP: usize = 7;
 
+/// The name a backup is written under before it takes its dated name. Not
+/// a date, so [`prune`] never counts it. Both writers hold the state lock,
+/// so one name serves; one left by a process killed mid-write is replaced
+/// by the next backup.
+pub const PART: &str = ".backup.part";
+
 /// Keeps `bytes` as the backup for the UTC day of `at` in a private folder
-/// under `rs`, in a new private file opened without following a symlink.
-/// A backup already kept that day is left as it is, and that is not an
-/// error. Any other failure is: a file left half written is removed. A
+/// under `rs`. The bytes go to a new private file, [`PART`], opened without
+/// following a symlink and synced, which then takes the dated name without
+/// replacing one. A backup already kept that day is left as it is, and that
+/// is not an error. Any other failure is, and leaves no [`PART`] behind. A
 /// new backup then removes the ones older than the [`KEEP`] newest.
 pub fn keep(rs: &RotateState, bytes: &[u8], at: i64) -> io::Result<()> {
     rs.ensure().map_err(|e| io::Error::other(e.to_string()))?;
@@ -33,24 +44,41 @@ pub fn keep(rs: &RotateState, bytes: &[u8], at: i64) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("the time is out of range"))?
         .format("%Y-%m-%d");
     let path = dir.join(format!("{day}.json"));
-    let opened = OpenOptions::new()
+    if path.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    let part = dir.join(PART);
+    if let Err(e) = fs::remove_file(&part)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
+    if let Err(e) = write_part(&part, bytes) {
+        let _ = fs::remove_file(&part);
+        return Err(e);
+    }
+    match rename_noreplace(&part, &path) {
+        Ok(()) => prune(&dir, &path),
+        Err(e) => {
+            let _ = fs::remove_file(&part);
+            if e.kind() != io::ErrorKind::AlreadyExists {
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes and syncs `bytes` to `part`, a new private file opened without
+/// following a symlink.
+fn write_part(part: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&path);
-    let mut file = match opened {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(&path);
-        return Err(e);
-    }
-    prune(&dir, &path);
-    Ok(())
+        .open(part)?;
+    file.write_all(bytes).and_then(|()| file.sync_all())
 }
 
 /// Whether `name` is `<YYYY-MM-DD>.json` for a real date.

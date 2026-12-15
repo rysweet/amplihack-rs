@@ -453,15 +453,17 @@ fn no_login_file(
 /// any earlier record. Nothing is recorded without an account; a record
 /// that cannot be saved is a warning and the login stands.
 ///
-/// Issue #3884: then, with `signed_in.home`, the account moves among the
-/// plan profiles recorded in the new login's organization are approved in
+/// Issue #3884: then, once the new record is saved and with
+/// `signed_in.home`, the account moves among the plan profiles recorded in
+/// the accepted account's organization are approved in
 /// `$HOME/.claude.json`. That never fails or undoes the login.
 fn record_login(store: &ProfileStore, held: &Held, name: &ProfileName, signed_in: Signed<'_>) {
-    if let Some(account) = Account::of_dir(&held.dir) {
-        super::expected::save(store.root(), name, &account, false);
-    }
-    if let Some(home) = signed_in.home {
-        super::rotate::swap_finish::account_moves::at_sign_in(store, home, name);
+    let Some(account) = Account::of_dir(&held.dir) else {
+        return;
+    };
+    let saved = super::expected::save(store.root(), name, &account, false);
+    if let Some(home) = signed_in.home.filter(|_| saved) {
+        super::rotate::swap_finish::account_moves::at_sign_in(store, home, name, &account);
     }
 }
 

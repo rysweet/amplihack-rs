@@ -18,13 +18,14 @@
 use super::super::super::daemon;
 use super::super::super::ledger::RotateState;
 use super::{
-    Counts, Plans, Skip, add_pairs, claude_json_backup, count_line, enabled, missing, skip_line,
-    skipped,
+    Counts, Plans, Skip, add_pairs, claude_json_backup, count_line, enabled, login_key, missing,
+    skip_line, skipped,
 };
 use crate::commands::profile::auto_switch::kit::{
     CLAUDE_JSON, MAX_CLAUDE_JSON, now, read_bounded_nofollow, write_atomic_keep_mode,
 };
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::identify::Account;
 use crate::commands::profile::store::ProfileStore;
 use serde_json::Value;
 use std::path::Path;
@@ -106,15 +107,19 @@ pub fn merge(
     add_pairs(v, keys)
 }
 
-/// Issue #3884: after an accepted `profile login` of `name`, while that
-/// command holds the state lock, adds to `home`'s `.claude.json` the pairs
-/// among the plan logins recorded in the organization of `name`'s new
-/// record. Nothing is written when the setting is off, `name` is no plan
-/// login or its record cannot be keyed, the file is missing, or no pair is
+/// Issue #3884: after an accepted `profile login` of `name` to `account`,
+/// once `name`'s new record of `account` was saved and while that command
+/// holds the state lock, adds to `home`'s `.claude.json` the pairs among
+/// the plan logins recorded in `account`'s organization, `account` among
+/// them. Nothing is written when the setting is off, `name` is no plan
+/// login, `account` cannot be keyed, the file is missing, or no pair is
 /// missing. When the marks, the root or the file cannot be read, nothing
 /// is written, with one warning and one rotate log line ([`Skip`]). A write
 /// that fails is one warning and one rotate log line: the login stands.
-pub fn at_sign_in(store: &ProfileStore, home: &Path, name: &ProfileName) {
+pub fn at_sign_in(store: &ProfileStore, home: &Path, name: &ProfileName, account: &Account) {
+    let (Some(own), Some(org)) = (login_key(account), account.org()) else {
+        return;
+    };
     if !enabled() {
         return;
     }
@@ -123,10 +128,11 @@ pub fn at_sign_in(store: &ProfileStore, home: &Path, name: &ProfileName) {
         Ok(p) => p,
         Err(s) => return skipped(&rs, s),
     };
-    let Some(org) = plans.org_of(name) else {
+    if !plans.contains(name) {
         return;
-    };
-    let keys = plans.keys_in(&org);
+    }
+    let mut keys = plans.keys_in(org);
+    keys.push(own);
     let at = now();
     if !back_up(&rs, home, &keys, at) {
         return;

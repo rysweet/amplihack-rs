@@ -3,7 +3,7 @@
 //! line and the daily backup. Each test builds its input in memory or in a
 //! temporary folder and reads counts, keys and files back, never wording.
 
-use super::claude_json_backup::{self, DIR, KEEP};
+use super::claude_json_backup::{self, DIR, KEEP, PART};
 use super::{APPROVED_MOVES, Counts, add_pairs, count_line, key_of, login_key};
 use crate::commands::profile::rotate::identify::Account;
 use crate::commands::profile::rotate::ledger::RotateState;
@@ -231,6 +231,29 @@ fn an_existing_backup_is_never_replaced() {
     fs::write(dir.join("2027-01-15.json"), b"kept").unwrap();
     claude_json_backup::keep(&rs, b"new", DAY).unwrap();
     assert_eq!(fs::read(dir.join("2027-01-15.json")).unwrap(), b"kept");
+}
+
+/// Ruling 6 on review round 1 of #3891: a backup is written under
+/// [`PART`] and then takes its dated name, so the half-written file a
+/// process killed mid-write leaves is never the day's backup. The next
+/// backup replaces it, takes the dated name whole and leaves no part file.
+#[test]
+fn a_part_file_left_by_a_killed_write_is_never_the_days_backup() {
+    let (_tmp, rs) = rotate_state();
+    rs.ensure().unwrap();
+    let dir = rs.dir.join(DIR);
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(dir.join(PART), b"half").unwrap();
+    claude_json_backup::keep(&rs, b"whole content", DAY).unwrap();
+    assert_eq!(backups(&rs), vec!["2027-01-15.json".to_string()]);
+    let file = dir.join("2027-01-15.json");
+    assert_eq!(fs::read(&file).unwrap(), b"whole content");
+    assert_eq!(mode(&file), 0o600);
+    // A later write that day keeps the first backup and leaves no part.
+    claude_json_backup::keep(&rs, b"later", DAY + 60).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"whole content");
+    assert_eq!(backups(&rs), vec!["2027-01-15.json".to_string()]);
 }
 
 #[test]

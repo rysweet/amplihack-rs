@@ -9,9 +9,9 @@
 //! The real `run_cycle` runs on the #1804 fixture through the #3777
 //! helpers: `first` is live by a hand swap from `work`, and the cycle moves
 //! it onto `team-credits` unless a test says otherwise. Each login is
-//! `u-<name>`. `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` is unset unless a
-//! test sets it. No login is read, no `claude` starts and no request is
-//! made.
+//! `u-<name>`. The rotator's `approve_account_moves` setting is on unless a
+//! test turns it off. No login is read, no `claude` starts and no request
+//! is made.
 
 use super::super::cycle::{Ctx, CycleOutcome};
 use super::super::decide::Probed;
@@ -21,7 +21,7 @@ use super::super::swap_finish::account_moves::{APPROVED_MOVES, BEFORE_REREAD, Sk
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, n};
 use super::super::tests_swap::{login, private};
 use super::tests_issue_3777_cycle::{
-    FIRST, ORG, approved, at, count_lines, cycle, fleet, full, private_env, private_env_off,
+    FIRST, ORG, approved, at, count_lines, cycle, fleet, full, private_env,
 };
 use crate::commands::profile::auto_switch::kit::{State, now};
 use crate::commands::profile::rotate::identify::Account;
@@ -337,10 +337,11 @@ fn each_write_logs_one_line_of_counts_and_no_identifier() {
 }
 
 #[test]
-fn with_the_setting_at_0_no_pair_backup_or_line_is_written() {
+fn with_the_setting_off_no_pair_backup_or_line_is_written() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet(KEY);
-    let _env = private_env_off(&f, &c);
+    let _env = private_env(&f, &c);
+    c.settings.approve_account_moves = false;
     for name in [FIRST, CREDITS] {
         recorded(&f, name, ORG);
     }

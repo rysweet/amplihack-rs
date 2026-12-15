@@ -7,32 +7,40 @@
 //! now signed in, with the value `true`.
 //!
 //! The owner gave standing approval for that answer on moves among the
-//! plan logins of one organization. It is written unless [`SETTING_VAR`]
-//! is `0` ([`enabled`]), on two paths:
+//! plan logins of one organization. It is written unless the setting
+//! (`settings::approve_moves`) is off, on two paths:
 //! - the rotator's own move onto a plan login ([`hold`]), in the same write
-//!   that puts the incoming `oauthAccount` in place (`swap_finish::finish`);
+//!   that puts the incoming `oauthAccount` in place (`swap_finish::finish`),
+//!   when the rotator's `Settings::approve_account_moves` is on ([`approves`]);
 //! - an accepted `profile login` of a plan profile ([`at_sign_in`]), under
-//!   the state lock that command holds.
+//!   the state lock that command holds, when the setting's variable leaves
+//!   it on in that process ([`enabled`]).
 //!
 //! Each writes both directions of every pair among the plan logins
 //! recorded in the target's organization ([`Plans`]). A login in another
 //! organization, a credit or API-key login and a record without both an
-//! account uuid and an organization get no key. A hand switch, a recovery
-//! and an adoption write nothing here. The write itself, with its re-read,
-//! merge, daily backup ([`claude_json_backup`]) and atomic replace, is in
+//! account uuid and an organization get no key. A hand switch and a
+//! recovery write nothing here. A rotator move that adopts the live login
+//! writes as any other: once the adopted login is a plan profile of the
+//! incoming organization, it gets its pairs like any other plan profile.
+//! The write itself, with its re-read, merge, daily backup
+//! ([`claude_json_backup`]) and atomic replace, is in
 //! `account_moves_write.rs`. The rotate log gets one line of two counts
 //! per write ([`count_line`]), with no name or id. A write that adds no
 //! pair because something it needs cannot be read, kept or written is one
 //! warning and one rotate log line ([`Skip`]).
 //!
 //! Nothing here removes a key: one written here cannot be told apart from
-//! the same key a person approved in Claude Code. With `N` plan logins in
-//! one organization at most `N × (N − 1)` keys are added for it.
+//! the same key a person approved in Claude Code, and the pairs of a login
+//! removed later stay. With `N` plan logins in one organization at most
+//! `N × (N − 1)` keys are added for it.
 
 use super::super::daemon;
 use super::super::identify::Account;
 use super::super::ledger::RotateState;
 use super::super::observe::Snap;
+use super::super::settings::approve_moves;
+use super::super::swap_authorize::Mover;
 use crate::commands::profile::auto_switch::config::{self, FileState};
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
@@ -56,14 +64,27 @@ pub use write::{HomeJson, at_sign_in, back_up, before_reread, merge, read_home};
 /// The key in `~/.claude.json` where Claude Code keeps the choice.
 pub const APPROVED_MOVES: &str = "approvedAccountMoves";
 
-/// The setting that turns the write off. Only the value `0` turns it off;
-/// unset, empty or any other value leaves it on.
-pub const SETTING_VAR: &str = "AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES";
+/// The variable of the setting that turns the write off
+/// (`settings::approve_moves`).
+#[cfg(test)]
+pub const SETTING_VAR: &str = approve_moves::FLAG.1;
 
-/// Whether [`SETTING_VAR`] leaves the write on in this process. Read at
-/// each rotator swap and each accepted `profile login`.
+/// Whether the setting's variable leaves the write on in this process.
+/// Read at each accepted `profile login`; a rotator reads its `Settings`.
 pub fn enabled() -> bool {
-    std::env::var_os(SETTING_VAR).is_none_or(|v| v != "0")
+    approve_moves::from_env(&|k| std::env::var_os(k))
+}
+
+/// Whether the swap of `mover` may add pairs: a rotator move with its
+/// `Settings::approve_account_moves` on. A hand move never does.
+pub fn approves(mover: Mover) -> bool {
+    matches!(
+        mover,
+        Mover::Rotator {
+            approve_moves: true,
+            ..
+        }
+    )
 }
 
 /// How many pairs one merge added and how many were already there.
@@ -102,9 +123,12 @@ pub fn plan_move(s: &Snap, from: &ProfileName, to: &ProfileName) -> bool {
 
 /// The plan profiles of a store, read fresh: valid names that are no
 /// overflow entry of any tier (the API-key tier included) and no API-key
-/// profile, with the state that holds their records.
+/// profile, with the state that holds their records. A profile in the
+/// auto-switch `exclude` list is a plan profile here.
 pub struct Plans {
     names: Vec<ProfileName>,
+    /// Every profile `.auto-switch` marks for overflow, whatever its kind.
+    marked: Vec<ProfileName>,
     state: State,
 }
 
@@ -119,6 +143,7 @@ impl Plans {
             FileState::Missing => Vec::new(),
             FileState::Corrupt => return Err(Skip::Marks),
         };
+        let marked = marks.iter().map(|e| e.name.clone()).collect();
         let kinds = kind::Ctx::load(store, Some(home));
         if kinds.corrupt() {
             return Err(Skip::Marks);
@@ -132,11 +157,22 @@ impl Plans {
             .filter(|n| !keys.contains(n) && !tiers.iter().any(|e| &e.name == n))
             .collect();
         let state = State::new(store.root()).map_err(|_| Skip::Root)?;
-        Ok(Self { names, state })
+        Ok(Self {
+            names,
+            marked,
+            state,
+        })
     }
 
     pub fn contains(&self, n: &ProfileName) -> bool {
         self.names.contains(n)
+    }
+
+    /// Whether `.auto-switch` marks `n` for overflow. Unlike [`Self::contains`],
+    /// this reads no kind: the incoming profile's kind is the one the swap
+    /// read before the move, while its login file was still in its folder.
+    fn is_marked(&self, n: &ProfileName) -> bool {
+        self.marked.contains(n)
     }
 
     /// The sorted keys of the plan logins whose usable record names an
@@ -152,17 +188,6 @@ impl Plans {
         keys.sort();
         keys.dedup();
         keys
-    }
-
-    /// The organization of the record of plan login `n`, when the record
-    /// can be keyed.
-    fn org_of(&self, n: &ProfileName) -> Option<String> {
-        if !self.contains(n) {
-            return None;
-        }
-        let r = expected::lookup(&self.state, n).ok().flatten()?;
-        let org = r.org?;
-        key_of(&r.account, &org).map(|_| org)
     }
 }
 
@@ -286,7 +311,9 @@ impl Hold {
     }
 }
 
-/// One rotator move, as `swap_with` sees it once the logins moved.
+/// One rotator move, as `swap_with` sees it once the logins moved. The
+/// swap gives one only for an incoming profile that its kind, read before
+/// the move, did not find to be an API-key profile.
 pub struct Move<'a> {
     pub from: &'a ProfileName,
     pub to: &'a ProfileName,
@@ -300,10 +327,12 @@ pub struct Move<'a> {
 /// API key, seen in `s` (the cycle's snapshot): the keys of the plan logins
 /// recorded in the incoming organization, the incoming login's own, and
 /// the outgoing login's when it is a plan login of that organization and
-/// was not an API key. `None` when the setting is off, the incoming
-/// profile is marked or no plan login, or its account has no uuid or
-/// organization that can be keyed. `None` too when [`Plans::load`]
-/// refuses, with one warning and one line in the rotate log of `rs`.
+/// was not an API key. An adopted outgoing login counts as any other: its
+/// new profile holds it by now. `None` when the incoming profile is marked
+/// for overflow, in `s` or in `.auto-switch` read now, or its account has
+/// no uuid or organization that can be keyed. `None` too when
+/// [`Plans::load`] refuses, with one warning and one line in the rotate log
+/// of `rs`. The caller asks only when [`approves`] the move.
 pub fn hold(
     rs: &RotateState,
     store: &ProfileStore,
@@ -311,13 +340,13 @@ pub fn hold(
     s: &Snap,
     m: Move<'_>,
 ) -> Option<Hold> {
-    if !enabled() || marked(s, m.to) {
+    if marked(s, m.to) {
         return None;
     }
     let incoming = m.incoming?;
     let (to_key, org) = (login_key(incoming)?, incoming.org()?);
     let plans = Plans::load(store, home).map_err(|e| skipped(rs, e)).ok()?;
-    if !plans.contains(m.to) {
+    if plans.is_marked(m.to) {
         return None;
     }
     let mut keys = plans.keys_in(org);

@@ -1,9 +1,9 @@
 //! Issue #3777: a rotator move between plan logins writes Claude Code's
 //! "don't ask again" choice for that move in `~/.claude.json`. Issue #3884
-//! turned it on by default, with `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES=0`
-//! as the off switch, and writes both directions of every pair among the
-//! plan logins recorded in the incoming login's organization. A hand switch
-//! and a move onto an overflow login write no such choice.
+//! turned it on by default, with the rotator's `approve_account_moves`
+//! setting as the off switch, and writes both directions of every pair
+//! among the plan logins recorded in the incoming login's organization. A
+//! hand switch and a move onto an overflow login write no such choice.
 //!
 //! The real `run_cycle` runs on the #1804 fixture: a private HOME and
 //! profile root under the test's temporary folder. `first` is a third plan
@@ -53,8 +53,8 @@ fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel
     (p.expect("a target the decision read"), None)
 }
 
-/// The fixture's private environment, with [`SETTING_VAR`] unset: the
-/// default, which writes the approvals.
+/// The fixture's private environment, with [`SETTING_VAR`] unset. The
+/// cycle reads its own settings, not this variable.
 pub(super) fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
     let mut g = EnvGuard::set([
         ("HOME", c.home.to_str().unwrap()),
@@ -67,13 +67,6 @@ pub(super) fn private_env(f: &Fx, c: &Ctx) -> EnvGuard {
     for var in ENV_CREDENTIAL_VARS {
         g.clear(var);
     }
-    g
-}
-
-/// As [`private_env`], with the off switch: [`SETTING_VAR`] is `0`.
-pub(super) fn private_env_off(f: &Fx, c: &Ctx) -> EnvGuard {
-    let mut g = private_env(f, c);
-    g.assign(SETTING_VAR, "0");
     g
 }
 
@@ -187,7 +180,8 @@ fn a_hand_switch_holds_no_choice_and_a_rotator_move_between_plan_logins_does() {
 fn with_the_off_switch_a_rotator_move_between_plan_logins_writes_and_logs_nothing() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet("api-key");
-    let _env = private_env_off(&f, &c);
+    let _env = private_env(&f, &c);
+    c.settings.approve_account_moves = false;
     let target = live_login(&f, CREDITS);
     let others = vec![(n(WORK), full()), (n(CREDITS), at(10.0, 10.0))];
     assert_eq!(cycle(&f, &mut c, full(), others), CycleOutcome::Swapped);

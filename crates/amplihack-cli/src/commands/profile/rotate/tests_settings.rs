@@ -207,6 +207,8 @@ fn to_args_round_trips_through_resolve() {
             // Issue #3750: the margin in seconds and the alert days.
             "--sign-in-end-margin" => back.sign_in_end_margin = v,
             "--sign-in-end-alert-days" => back.sign_in_end_alert_days = v,
+            // Issue #3884: the account-move approval setting.
+            "--approve-account-moves" => back.approve_account_moves = v,
             "--interval" => interval = v,
             other => panic!("unexpected flag {other}"),
         }
@@ -480,5 +482,60 @@ fn an_empty_model_name_is_rejected_with_the_flag_named() {
             ..flags()
         };
         assert!(err(resolve(&f, None, &no_env())).contains("--overflow-ignores-model-week"));
+    }
+}
+
+/// Issue #3884, rulings 1 and 2 on review round 1 of #3891: the account-move
+/// approval setting is on unset and for an empty variable. `0` and `off`
+/// turn it off, `1` and `on` turn it on, and any other value counts as off.
+/// The flag beats the variable, and `to_args` hands the setting to the
+/// background `watch` as a flag it resolves back to the same value.
+#[test]
+fn the_account_move_setting_takes_two_spellings_each_way_and_counts_others_as_off() {
+    let (flag, var) = super::settings::approve_moves::FLAG;
+    assert!(
+        resolve(&flags(), None, &no_env())
+            .unwrap()
+            .approve_account_moves
+    );
+    for (value, on) in [
+        ("", true),
+        ("1", true),
+        ("on", true),
+        ("0", false),
+        ("off", false),
+        ("false", false),
+        ("no", false),
+        ("0 ", false),
+        ("ON", false),
+    ] {
+        let s = resolve(&flags(), None, &env_of(&[(var, value)])).unwrap();
+        assert_eq!(s.approve_account_moves, on, "{var}={value:?}");
+        if !value.is_empty() {
+            let f = TuneFlags {
+                approve_account_moves: Some(value.to_string()),
+                ..flags()
+            };
+            let s = resolve(&f, None, &no_env()).unwrap();
+            assert_eq!(s.approve_account_moves, on, "{flag} {value:?}");
+        }
+    }
+    let f = TuneFlags {
+        approve_account_moves: Some("on".into()),
+        ..flags()
+    };
+    let s = resolve(&f, None, &env_of(&[(var, "0")])).unwrap();
+    assert!(s.approve_account_moves, "the flag beats the variable");
+    for on in [true, false] {
+        let mut s = resolve(&flags(), None, &no_env()).unwrap();
+        s.approve_account_moves = on;
+        let args = s.to_args(true);
+        let i = args.iter().position(|a| a == flag).expect("the flag");
+        let back = TuneFlags {
+            approve_account_moves: Some(args[i + 1].clone()),
+            ..flags()
+        };
+        let got = resolve(&back, None, &no_env()).unwrap();
+        assert_eq!(got.approve_account_moves, on, "{args:?}");
     }
 }
