@@ -702,8 +702,9 @@ fn a_store_that_cannot_be_listed_keeps_every_cache_entry() {
 
 /// Issue #3854: a `claude` started for a login whose refresh token is past
 /// its recorded time limit tries a refresh of its own and can empty the
-/// login file. No `auth status` runs for such a login, parked or live, and
-/// nothing is kept for it; a time limit still ahead runs it as before.
+/// login file. No `auth status` runs for such a login, parked or live,
+/// whatever time its access token has left, and nothing is kept for it; a
+/// time limit still ahead runs it as before.
 #[test]
 fn no_auth_status_runs_for_a_login_whose_refresh_token_has_ended() {
     let (f, s) = (fixture(), StandIn::new());
@@ -743,23 +744,17 @@ fn no_auth_status_runs_for_a_login_whose_refresh_token_has_ended() {
     assert_eq!(end_of(&f, &s, "alpha", Place::Parked), Some(epoch(END)));
     assert_eq!(s.count("alpha"), 1, "a later time limit runs it");
 
-    // An access token with an hour to run is read without a refresh, so an
-    // ended refresh token does not stop `auth status` for it.
-    private(&live, &login_until(now_ms + 3_600_000, now_ms - 86_400_000));
-    assert_eq!(end_of(&f, &s, "gamma", Place::Live), Some(epoch(END)));
-    assert_eq!(s.count("live"), 1, "a usable access token runs it");
-
-    // Inside `REFRESH_MARGIN_SECS` of expiry `claude` would refresh the
-    // access token with the ended refresh token: nothing runs for it.
-    s.answer("beta", END);
+    // Whatever time the access token has left, inside `REFRESH_MARGIN_SECS`
+    // or an hour out, a `claude` would refresh it with the ended refresh
+    // token once due: nothing runs for it.
     let margin_ms = super::usage_direct::REFRESH_MARGIN_SECS * 1000;
-    let beta = f.store.root().join("beta/.credentials.json");
-    private(
-        &beta,
-        &login_until(now_ms + margin_ms / 2, now_ms - 86_400_000),
-    );
-    let before = fs::read(&beta).unwrap();
-    assert_eq!(end_of(&f, &s, "beta", Place::Parked), None);
-    assert_eq!(s.count("beta"), 0, "nothing ran inside the margin");
-    assert_eq!(fs::read(&beta).unwrap(), before);
+    for (name, access_ms) in [("beta", margin_ms / 2), ("gamma", 3_600_000)] {
+        s.answer(name, END);
+        let file = f.store.root().join(name).join(".credentials.json");
+        private(&file, &login_until(now_ms + access_ms, now_ms - 86_400_000));
+        let before = fs::read(&file).unwrap();
+        assert_eq!(end_of(&f, &s, name, Place::Parked), None, "{name}");
+        assert_eq!(s.count(name), 0, "{name}: nothing ran");
+        assert_eq!(fs::read(&file).unwrap(), before, "{name}");
+    }
 }

@@ -2021,153 +2021,69 @@ fn a_later_or_absent_time_limit_reads_as_before() {
     }
 }
 
-/// A refresh token past its limit says nothing while the access token has
-/// longer than `REFRESH_MARGIN_SECS` to run: neither the direct read nor
-/// `claude` refreshes it. Every mode reads it as it would any working login,
-/// and a direct read that fails on the network or a 5xx falls back to
-/// `claude` as before, with no `not signed in` row.
+/// A login whose refresh token is past its limit gets no `claude` in any
+/// mode, whatever time its access token has left: a `claude` would refresh
+/// it with the ended refresh token once due, by its own margin, and empty
+/// the login file. The row comes from the direct read with the stored
+/// token, with no refresh sent. A read that fails gives the direct read's
+/// own error, not `not_logged_in`: the token may still work.
 #[test]
-fn a_usable_access_token_reads_as_before_whatever_its_refresh_limit() {
-    let ended = Some(now() * 1000 - DAY_MS_3854);
-    for mode in [ProbeMode::Auto, ProbeMode::Text, ProbeMode::ControlOnly] {
-        for overflow in [false, true] {
-            let s = setup();
-            login_expiring(&s, 3_600_000, ended);
-            let fake = ok_server();
-            let fb = Fallback::new();
-            let plan = Plan {
-                overflow,
-                ..s.plan()
-            };
-            let p = read(&env_for(&fake, mode), &plan, &s.root, now(), |m| fb.run(m));
-            assert_eq!(fb.calls(), [mode], "{mode:?} {overflow}");
-            assert_eq!(p.source, Some(Source::Fallback), "{mode:?} {overflow}");
-            assert_ne!(p.report.state, UsageState::NotLoggedIn, "{p:?}");
-        }
-    }
-    for overflow in [false, true] {
-        let s = setup();
-        login_expiring(&s, 3_600_000, ended);
-        let fake = ok_server();
-        let fb = Fallback::new();
-        let plan = Plan {
-            overflow,
-            ..s.plan()
-        };
-        let p = read(
-            &env_for(&fake, ProbeMode::Ordered),
-            &plan,
-            &s.root,
-            now(),
-            |m| fb.run(m),
-        );
-        let want: &[ProbeMode] = if overflow { &[ProbeMode::Text] } else { &[] };
-        assert_eq!(fb.calls(), want, "{overflow}");
-        assert_ne!(p.report.state, UsageState::NotLoggedIn, "{p:?}");
-    }
-    for mode in [ProbeMode::Ordered, ProbeMode::Direct] {
-        let s = setup();
-        login_expiring(&s, 3_600_000, ended);
-        let fake = ok_server();
-        let fb = Fallback::new();
-        let p = read(&env_for(&fake, mode), &s.plan(), &s.root, now(), |m| {
-            fb.run(m)
-        });
-        assert!(fb.calls().is_empty(), "{mode:?}");
-        assert_eq!(p.source, Some(Source::Direct), "{mode:?}: {p:?}");
-        assert_eq!(session(&p), Some(100.0), "{mode:?}");
-    }
-    let s = setup();
-    login_expiring(&s, 3_600_000, ended);
-    let fake = failing_server();
-    let fb = Fallback::new();
-    let p = read(
-        &env_for(&fake, ProbeMode::Ordered),
-        &s.plan(),
-        &s.root,
-        now(),
-        |m| fb.run(m),
-    );
-    assert_eq!(fb.calls(), [ProbeMode::Auto]);
-    assert_eq!(p.source, Some(Source::Fallback));
-    assert_eq!(p.direct_failure, Some("http 5xx"));
-    assert_eq!(session(&p), Some(33.0));
-}
-
-/// An access token within `REFRESH_MARGIN_SECS` of expiry, whose refresh
-/// token is past its limit, still works, but a `claude` started for it would
-/// refresh it with the ended refresh token and empty the login file. No mode
-/// starts `claude` for it, and no mode reports it as not signed in: the
-/// modes that would start `claude` give a direct error row instead, and the
-/// direct read uses the stored token with no refresh sent.
-#[test]
-fn an_access_token_in_its_refresh_margin_starts_no_claude_and_is_not_signed_out() {
+fn no_claude_starts_for_a_login_past_its_refresh_limit_whatever_its_access_token_has_left() {
     let _serial = crate::test_support::refresh_count_lock();
     let ended = Some(now() * 1000 - DAY_MS_3854);
-    let in_margin = reason_margin_ms() / 2;
-    let assert_error_row = |p: &Probe, why: &'static str| {
-        assert_eq!(p.report.state, UsageState::Error, "{p:?}");
-        assert_eq!(p.error, Some(ErrorReason::Direct(why)), "{p:?}");
-        assert_eq!(p.source, Some(Source::Direct), "{p:?}");
-        assert!(!reason::needs_sign_in(why), "{why}");
-    };
-    for mode in [ProbeMode::Auto, ProbeMode::Text, ProbeMode::ControlOnly] {
+    let modes = [
+        ProbeMode::Ordered,
+        ProbeMode::Direct,
+        ProbeMode::Auto,
+        ProbeMode::Text,
+        ProbeMode::ControlOnly,
+    ];
+    for mode in modes {
         for overflow in [false, true] {
-            let s = setup();
-            login_expiring(&s, in_margin, ended);
-            let before = fs::read(s.dir().join(".credentials.json")).unwrap();
-            let fake = ok_server();
-            let fb = Fallback::new();
-            let plan = Plan {
-                overflow,
-                ..s.plan()
-            };
-            let p = read(&env_for(&fake, mode), &plan, &s.root, now(), |m| fb.run(m));
-            assert!(
-                fb.calls().is_empty(),
-                "{mode:?} {overflow}: {:?}",
-                fb.calls()
-            );
-            assert_error_row(&p, reason::SIGN_IN_ENDING);
-            assert!(fake.seen().is_empty(), "{mode:?} {overflow}");
-            assert_eq!(fs::read(s.dir().join(".credentials.json")).unwrap(), before);
+            if mode == ProbeMode::Direct && overflow {
+                continue; // an error row before any read, as before
+            }
+            for working in [true, false] {
+                let s = setup();
+                login_expiring(&s, 3_600_000, ended);
+                let before = fs::read(s.dir().join(".credentials.json")).unwrap();
+                let fake = if working {
+                    ok_server()
+                } else {
+                    failing_server()
+                };
+                let fb = Fallback::new();
+                let plan = Plan {
+                    overflow,
+                    ..s.plan()
+                };
+                let p = read(&env_for(&fake, mode), &plan, &s.root, now(), |m| fb.run(m));
+                let case = format!("{mode:?} {overflow} {working}");
+                assert!(fb.calls().is_empty(), "{case}: {:?}", fb.calls());
+                assert_eq!(p.source, Some(Source::Direct), "{case}: {p:?}");
+                assert_ne!(p.report.state, UsageState::NotLoggedIn, "{case}: {p:?}");
+                if working {
+                    assert_eq!(session(&p), Some(100.0), "{case}");
+                } else {
+                    assert_eq!(p.report.state, UsageState::Error, "{case}: {p:?}");
+                    assert_eq!(
+                        p.error,
+                        Some(ErrorReason::Direct(reason::HTTP_5XX)),
+                        "{case}"
+                    );
+                }
+                assert!(
+                    fake.seen().iter().all(|r| r.path != "/v1/oauth/token"),
+                    "{case}: no refresh sent"
+                );
+                assert_eq!(
+                    fs::read(s.dir().join(".credentials.json")).unwrap(),
+                    before,
+                    "{case}"
+                );
+            }
         }
     }
-    let s = setup();
-    login_expiring(&s, in_margin, ended);
-    let fake = ok_server();
-    let fb = Fallback::new();
-    let p = read(
-        &env_for(&fake, ProbeMode::Ordered),
-        &s.plan(),
-        &s.root,
-        now(),
-        |m| fb.run(m),
-    );
-    assert!(fb.calls().is_empty());
-    assert_eq!(p.source, Some(Source::Direct), "{p:?}");
-    assert_eq!(session(&p), Some(100.0));
-    assert!(
-        fake.seen().iter().all(|r| r.path != "/v1/oauth/token"),
-        "no refresh sent"
-    );
-
-    // A direct read that fails on a 5xx does not fall back either: the row
-    // carries the direct read's own failure.
-    let s = setup();
-    login_expiring(&s, in_margin, ended);
-    let fake = failing_server();
-    let fb = Fallback::new();
-    let p = read(
-        &env_for(&fake, ProbeMode::Ordered),
-        &s.plan(),
-        &s.root,
-        now(),
-        |m| fb.run(m),
-    );
-    assert!(fb.calls().is_empty(), "{:?}", fb.calls());
-    assert_error_row(&p, reason::HTTP_5XX);
-    assert!(fake.seen().iter().all(|r| r.path != "/v1/oauth/token"));
 }
 
 /// A refresh the token server rejects (400 or 401) while the access token,
@@ -2201,46 +2117,105 @@ fn a_rejected_refresh_of_a_working_access_token_reads_usage_with_it() {
     }
 }
 
+/// A refresh the token server rejects (400 or 401) while the access token,
+/// due within the margin, has not expired, and the read with that token then
+/// fails: the rejection is kept. A `401` for the token makes it final
+/// (`not_logged_in` with the rejection); any other failure is an error row
+/// with the read's own reason. No `claude` starts either way: it would send
+/// the same refresh token and empty the login file.
+#[test]
+fn a_rejected_refresh_then_a_failed_read_with_the_working_token_starts_no_claude() {
+    let _serial = crate::test_support::refresh_count_lock();
+    // Inside the margin, with time to spare before it expires.
+    let in_margin = reason_margin_ms() - 5_000;
+    for (code, rejected) in [
+        (400, reason::REFRESH_REJECTED),
+        (401, reason::REFRESH_UNAUTHORIZED),
+    ] {
+        for usage in [401, 500] {
+            for mode in [ProbeMode::Ordered, ProbeMode::Direct] {
+                let s = setup();
+                login_expiring(&s, in_margin, None);
+                let before = fs::read(s.dir().join(".credentials.json")).unwrap();
+                let fake = FakeHttp::start(move |s, _| {
+                    if s.path == "/v1/oauth/token" {
+                        Reply::json(code, &json!({"error": "invalid_grant"}))
+                    } else {
+                        Reply::json(usage, &json!({"error": "refused"}))
+                    }
+                });
+                let fb = Fallback::new();
+                let p = read(&env_for(&fake, mode), &s.plan(), &s.root, now(), |m| {
+                    fb.run(m)
+                });
+                let case = format!("{code} {usage} {mode:?}");
+                assert!(fb.calls().is_empty(), "{case}: {:?}", fb.calls());
+                if usage == 401 {
+                    assert_ended_row(&p, rejected);
+                } else {
+                    assert_eq!(p.report.state, UsageState::Error, "{case}: {p:?}");
+                    assert_eq!(
+                        p.error,
+                        Some(ErrorReason::Direct(reason::HTTP_5XX)),
+                        "{case}"
+                    );
+                    assert_eq!(p.source, Some(Source::Direct), "{case}");
+                }
+                let posts = fake
+                    .seen()
+                    .iter()
+                    .filter(|r| r.path == "/v1/oauth/token")
+                    .count();
+                assert_eq!(posts, 1, "{case}");
+                assert_eq!(
+                    fs::read(s.dir().join(".credentials.json")).unwrap(),
+                    before,
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
 /// The usage endpoint refuses an access token with an hour to run, and the
 /// login's refresh token is past its limit: no refresh is sent, no `claude`
-/// starts (it would try that refresh), and the row is the `401` as a direct
-/// error, not `not_logged_in`.
+/// starts (it would try that refresh), and the login has ended:
+/// `not signed in (sign-in ended)`, in every mode.
 #[test]
-fn a_usage_401_with_an_ended_refresh_token_sends_no_refresh_and_starts_no_claude() {
+fn a_usage_401_with_an_ended_refresh_token_ends_the_login_and_starts_no_claude() {
     let _serial = crate::test_support::refresh_count_lock();
-    let s = setup();
-    login_expiring(&s, 3_600_000, Some(now() * 1000 - DAY_MS_3854));
-    let before = fs::read(s.dir().join(".credentials.json")).unwrap();
-    let fake = FakeHttp::start(|s, _| {
-        if s.path == "/v1/oauth/token" {
-            Reply::json(
-                200,
-                &json!({"access_token": "FAKE-NEW-3854", "expires_in": 3600}),
-            )
-        } else {
-            Reply::json(401, &json!({"error": "expired"}))
-        }
-    });
-    let fb = Fallback::new();
-    let p = read(
-        &env_for(&fake, ProbeMode::Ordered),
-        &s.plan(),
-        &s.root,
-        now(),
-        |m| fb.run(m),
-    );
-    assert!(fb.calls().is_empty(), "{:?}", fb.calls());
-    assert!(
-        fake.seen().iter().all(|r| r.path != "/v1/oauth/token"),
-        "no refresh sent"
-    );
-    assert_eq!(p.report.state, UsageState::Error, "{p:?}");
-    assert_eq!(
-        p.error,
-        Some(ErrorReason::Direct(reason::HTTP_401)),
-        "{p:?}"
-    );
-    assert_eq!(fs::read(s.dir().join(".credentials.json")).unwrap(), before);
+    for mode in [
+        ProbeMode::Ordered,
+        ProbeMode::Direct,
+        ProbeMode::Auto,
+        ProbeMode::Text,
+        ProbeMode::ControlOnly,
+    ] {
+        let s = setup();
+        login_expiring(&s, 3_600_000, Some(now() * 1000 - DAY_MS_3854));
+        let before = fs::read(s.dir().join(".credentials.json")).unwrap();
+        let fake = FakeHttp::start(|s, _| {
+            if s.path == "/v1/oauth/token" {
+                Reply::json(
+                    200,
+                    &json!({"access_token": "FAKE-NEW-3854", "expires_in": 3600}),
+                )
+            } else {
+                Reply::json(401, &json!({"error": "expired"}))
+            }
+        });
+        let fb = Fallback::new();
+        let p = read(&env_for(&fake, mode), &s.plan(), &s.root, now(), |m| {
+            fb.run(m)
+        });
+        assert!(fb.calls().is_empty(), "{mode:?}: {:?}", fb.calls());
+        assert!(
+            fake.seen().iter().all(|r| r.path != "/v1/oauth/token"),
+            "{mode:?}: no refresh sent"
+        );
+        assert_ended_row(&p, reason::SIGN_IN_ENDED);
+        assert_eq!(fs::read(s.dir().join(".credentials.json")).unwrap(), before);
+    }
 }
 
 fn reason_margin_ms() -> i64 {

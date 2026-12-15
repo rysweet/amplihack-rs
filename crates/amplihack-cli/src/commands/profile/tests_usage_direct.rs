@@ -2660,12 +2660,16 @@ fn a_refused_file_is_refused_before_its_refresh_token_is_looked_at() {
 // Issue #3854: a login whose refresh token is past its recorded time limit
 // ---------------------------------------------------------------------------
 
-use super::usage_direct::{EndedRefresh, ended_refresh};
+use super::usage_direct::refresh_ended;
 
-/// The login in `dir` has ended: its refresh token is past its limit and its
-/// access token has expired.
-fn sign_in_ended(dir: &std::path::Path, now: i64) -> bool {
-    ended_refresh(dir, now) == Some(EndedRefresh::Ended)
+/// `run_with` with refreshes allowed, on a request clock of `now`.
+fn run_at(fake: &FakeHttp, l: &Login, now: i64) -> Result<Direct, &'static str> {
+    let journals = l.journals();
+    let req = Request {
+        now_ms: now,
+        ..request_guarded(l, &journals, true)
+    };
+    read_frozen(&endpoints(fake), &req)
 }
 
 /// `login_expiring_in(ms)` with `refreshTokenExpiresAt` set to `ends`
@@ -2704,7 +2708,7 @@ fn refresh_token_expires_at_is_read_in_seconds_or_milliseconds() {
     ];
     for (value, ended) in cases {
         let l = login_ending(-1000, Some(value.clone()));
-        assert_eq!(sign_in_ended(&l.dir, now), ended, "{value}");
+        assert_eq!(refresh_ended(&l.dir, now), ended, "{value}");
     }
     for value in [
         Value::Null,
@@ -2716,12 +2720,12 @@ fn refresh_token_expires_at_is_read_in_seconds_or_milliseconds() {
         json!({}),
     ] {
         let l = login_ending(-1000, Some(value.clone()));
-        assert!(!sign_in_ended(&l.dir, now), "{value}");
+        assert!(!refresh_ended(&l.dir, now), "{value}");
     }
     let l = login_ending(-1000, None);
-    assert!(!sign_in_ended(&l.dir, now));
+    assert!(!refresh_ended(&l.dir, now));
     fs::remove_file(l.path()).unwrap();
-    assert!(!sign_in_ended(&l.dir, now), "no file");
+    assert!(!refresh_ended(&l.dir, now), "no file");
 }
 
 #[test]
@@ -2846,40 +2850,42 @@ fn a_refresh_records_the_refresh_token_time_limit_only_when_given() {
     assert!((before + DAY_MS..=after + DAY_MS).contains(&ends), "{ends}");
 }
 
-/// The ended-login check keys on the access token too: a refresh token past
-/// its limit ends the login only when the access token is at or past its
-/// expiry. An access token that still works, even inside
-/// `REFRESH_MARGIN_SECS`, or one with no `expiresAt`, is not ended.
+/// The direct read ends a login whose refresh token is past its limit only
+/// when the access token is at or past its expiry, with nothing sent. An
+/// access token that has not expired, inside `REFRESH_MARGIN_SECS` or not,
+/// or one with no `expiresAt`, is read with, and no refresh is sent.
+/// `refresh_ended` holds for each, since a `claude` would refresh any of
+/// them once due; a limit still ahead, or none, is not ended.
 #[test]
 fn an_ended_refresh_token_ends_the_login_only_once_the_access_token_expires() {
-    let now = now_ms();
-    let ended = Some(json!(now - DAY_MS));
+    let _serial = crate::test_support::refresh_count_lock();
+    let fake = FakeHttp::start(|_, _| Reply::json(200, &body_100_55()));
+    let ended = Some(json!(now_ms() - DAY_MS));
     let margin_ms = REFRESH_MARGIN_SECS * 1000;
-    for (access_ms, want) in [
-        (-1000, EndedRefresh::Ended),
-        (margin_ms / 2, EndedRefresh::Due),
-        (margin_ms - 1000, EndedRefresh::Due),
-        (margin_ms + 60_000, EndedRefresh::Later),
-        (3_600_000, EndedRefresh::Later),
-    ] {
+    for access_ms in [-1000, 0, 1, margin_ms / 2, margin_ms + 60_000, 3_600_000] {
         let l = login_ending(access_ms, ended.clone());
-        assert_eq!(ended_refresh(&l.dir, now), Some(want), "{access_ms}");
-        assert_eq!(
-            sign_in_ended(&l.dir, now),
-            want == EndedRefresh::Ended,
-            "{access_ms}"
-        );
+        let at = l.doc()["claudeAiOauth"]["expiresAt"].as_i64().unwrap();
+        let now = at - access_ms;
+        assert!(refresh_ended(&l.dir, now), "{access_ms}");
+        let before = fs::read(l.path()).unwrap();
+        let gets_before = gets(&fake).len();
+        let read = run_at(&fake, &l, now);
+        if access_ms <= 0 {
+            assert_eq!(read.err(), Some(reason::SIGN_IN_ENDED), "{access_ms}");
+            assert_eq!(gets(&fake).len(), gets_before, "{access_ms}: nothing sent");
+        } else {
+            assert!(read.is_ok(), "{access_ms}: {read:?}");
+            assert_eq!(gets(&fake).len(), gets_before + 1, "{access_ms}");
+        }
+        assert_eq!(fs::read(l.path()).unwrap(), before, "{access_ms}");
     }
+    assert_eq!(posts(&fake), 0, "{:?}", fake.seen());
     // A limit still ahead, or none, is no ended refresh token at all.
-    for ends in [Some(json!(now + DAY_MS)), None] {
+    for ends in [Some(json!(now_ms() + DAY_MS)), None] {
         let l = login_ending(-1000, ends.clone());
-        assert_eq!(ended_refresh(&l.dir, now), None, "{ends:?}");
+        assert!(!refresh_ended(&l.dir, now_ms()), "{ends:?}");
     }
-    // At the exact expiry the access token no longer works.
-    let l = login_ending(1000, ended.clone());
-    let at = l.doc()["claudeAiOauth"]["expiresAt"].as_i64().unwrap();
-    assert!(sign_in_ended(&l.dir, at), "at expiresAt");
-    assert!(!sign_in_ended(&l.dir, at - 1), "just before expiresAt");
+    // No `expiresAt`: the access token is read with.
     let l = login_ending(-1000, ended);
     let mut doc = l.doc();
     doc["claudeAiOauth"]
@@ -2887,8 +2893,9 @@ fn an_ended_refresh_token_ends_the_login_only_once_the_access_token_expires() {
         .unwrap()
         .remove("expiresAt");
     fs::write(l.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
-    assert!(!sign_in_ended(&l.dir, now), "no expiresAt");
-    assert_eq!(ended_refresh(&l.dir, now), Some(EndedRefresh::Later));
+    assert!(refresh_ended(&l.dir, now_ms()), "no expiresAt");
+    assert!(run_with(&fake, &l, true).is_ok(), "no expiresAt");
+    assert_eq!(posts(&fake), 0, "{:?}", fake.seen());
 }
 
 /// A refresh the token server rejects while the stored access token has not
@@ -2920,8 +2927,39 @@ fn a_rejected_refresh_reads_with_an_access_token_that_still_works() {
     }
 }
 
+/// A refresh the token server rejects while the stored access token has not
+/// expired, followed by a `401` for that token from the usage endpoint: the
+/// rejection is the read's result, not the `401`. Any other failure of that
+/// read keeps its own reason. Nothing is written either way.
+#[test]
+fn a_rejected_refresh_then_a_refused_read_ends_with_the_rejection() {
+    for (code, rejected) in [
+        (400, reason::REFRESH_REJECTED),
+        (401, reason::REFRESH_UNAUTHORIZED),
+    ] {
+        for (usage, want) in [(401, rejected), (500, reason::HTTP_5XX)] {
+            let _serial = crate::test_support::refresh_count_lock();
+            let fake = FakeHttp::start(move |s, _| {
+                if s.path == TOKEN_PATH {
+                    Reply::json(code, &json!({"error": "invalid_grant"}))
+                } else {
+                    Reply::json(usage, &json!({"error": "refused"}))
+                }
+            });
+            let l = login_ending(REFRESH_MARGIN_SECS * 1000 / 2, None);
+            let at = l.doc()["claudeAiOauth"]["expiresAt"].as_i64().unwrap();
+            let before = fs::read(l.path()).unwrap();
+            let read = run_at(&fake, &l, at - REFRESH_MARGIN_SECS * 1000 / 2);
+            assert_eq!(read.err(), Some(want), "{code} {usage}");
+            assert_eq!(posts(&fake), 1, "{code} {usage}");
+            assert_eq!(fs::read(l.path()).unwrap(), before, "{code} {usage}");
+        }
+    }
+}
+
 /// After the usage endpoint refuses an access token with `401`, a refresh
-/// token past its recorded limit is not sent: the read ends with the `401`.
+/// token past its recorded limit is not sent, and nothing else can renew the
+/// login: the read ends with `sign-in ended`.
 #[test]
 fn an_ended_refresh_token_is_not_sent_after_a_usage_401() {
     let _serial = crate::test_support::refresh_count_lock();
@@ -2934,7 +2972,7 @@ fn an_ended_refresh_token_is_not_sent_after_a_usage_401() {
     });
     let l = login_ending(3_600_000, Some(json!(now_ms() - DAY_MS)));
     let before = fs::read(l.path()).unwrap();
-    assert_eq!(run_with(&fake, &l, true).err(), Some(reason::HTTP_401));
+    assert_eq!(run_with(&fake, &l, true).err(), Some(reason::SIGN_IN_ENDED));
     assert_eq!(posts(&fake), 0, "{:?}", fake.seen());
     assert_eq!(gets(&fake).len(), 1);
     assert_eq!(fs::read(l.path()).unwrap(), before);

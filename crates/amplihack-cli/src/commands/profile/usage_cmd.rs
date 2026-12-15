@@ -1747,6 +1747,11 @@ impl RowReader {
         if usage_source::declined(&self.env, &plan, self.store.root(), retry_parent).is_some() {
             return Spend::Unknown;
         }
+        // Issue #3854: no `claude` for a login whose refresh token is past
+        // its recorded time limit; it would empty the login file.
+        if usage_source::refresh_ended(&self.env, &plan) {
+            return Spend::Unknown;
+        }
         let Some(bin) = self.binary.get() else {
             return Spend::Unknown;
         };
@@ -3231,10 +3236,13 @@ fn recorded_report(
 /// such a login out of auto-switch until a later probe reads it.
 ///
 /// Issue #3854: the usage read no longer starts a `claude` fallback after a
-/// rejected grant. It gives the row as `not_logged_in` from the direct read
-/// (`usage_source::not_signed_in`), which the first test already counts.
-/// The second test remains for a row that carries the rejection as a plain
-/// direct error.
+/// rejected grant, so it no longer gives a row with the rejection as its
+/// `direct_failure`. A rejected grant is a `not_logged_in` row from the
+/// direct read (`usage_source::not_signed_in`), which the first test
+/// counts. After a rejected refresh of an access token that had not
+/// expired, a failed read with that token is an error row with its own
+/// reason, which counts only as that reason does. The second test matches
+/// no row the usage read now gives.
 ///
 /// Nothing else counts: not `refresh failed` (a `429`, a redirect, or a
 /// request that never reached the server, such as a failed DNS lookup or

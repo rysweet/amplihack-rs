@@ -13,10 +13,14 @@
 //! On a build that falls back to `claude` for such a login the wrapper is
 //! started for `spare`'s folder and the file changes, and these tests fail.
 //!
-//! The later tests check what is not ended: an access token that still
-//! works is read whatever its refresh limit, a rejected refresh is no verdict
-//! when another writer rotated the login during the POST, and a refresh that
-//! replaces the refresh token without a limit drops the old limit.
+//! The later tests check the other cases: an access token with time left
+//! on a login whose refresh token is past its limit is read directly under
+//! every probe method, never through `claude`; a rejected refresh of a
+//! working access token keeps the rejection when the read with that token
+//! fails; a rejected refresh is no verdict when another writer rotated the
+//! login during the POST; and a refresh that replaces the refresh token
+//! without a limit drops the old limit. Those tests fix the usage clock, so
+//! the access token's time left does not depend on how fast the run is.
 
 #![cfg(target_os = "linux")]
 
@@ -178,6 +182,31 @@ fn run(f: &Fixture, args: &[&str], token_url: Option<&str>) -> Output {
     output_within(&format!("`amplihack {}`", args.join(" ")), &mut c)
 }
 
+/// `profile usage --json` on a usage clock fixed at `now` (milliseconds),
+/// under the probe method `probe` (the default when `None`), with the token
+/// URL `token_url`.
+fn usage_at(f: &Fixture, now: i64, probe: Option<&str>, token_url: &str) -> Output {
+    let mut c = f.cmd(&["profile", "usage", "--json"]);
+    match probe {
+        Some(p) => c.env("AMPLIHACK_PROFILE_USAGE_PROBE", p),
+        None => c.env_remove("AMPLIHACK_PROFILE_USAGE_PROBE"),
+    };
+    c.env("AMPLIHACK_TEST_USAGE_NOW_MS", now.to_string())
+        .env("AMPLIHACK_PROFILE_USAGE_TOKEN_URL", token_url);
+    output_within("`amplihack profile usage --json`", &mut c)
+}
+
+/// An access token for `X`'s login that the fixture's usage endpoint
+/// refuses with 401.
+const REFUSED_TOKEN: &str = "refused-access-token-3854";
+
+/// Sets `X`'s access token to `token`, keeping every other field.
+fn set_access_token(f: &Fixture, token: &str) {
+    let mut login = read_login(f);
+    login["claudeAiOauth"]["accessToken"] = token.into();
+    write_login(f, &serde_json::to_vec(&login).unwrap());
+}
+
 fn describe(f: &Fixture, out: &Output) -> String {
     format!(
         "status {}\nstdout:\n{}\nstderr:\n{}\nstarts:\n{}\nlog:\n{}",
@@ -269,43 +298,67 @@ fn a_refresh_the_token_server_rejects_with_400_leaves_the_login_as_it_was() {
     assert!(server.posts() > 0, "the refresh reached the token URL");
 }
 
-/// A login whose refresh token is past its limit, with an access token that
-/// still works (inside the refresh margin, or an hour from expiry), is read
-/// with that token: not reported as signed out or ended, nothing refreshed,
-/// the file unchanged and no `claude` started for it.
+/// A login whose refresh token is past its limit gets no `claude` under the
+/// default probe method, `auto` or `text`, whatever time its access token
+/// has left (inside the refresh margin, or an hour). A `claude` would
+/// refresh it with the ended refresh token once due and empty the file.
+/// The row comes from the direct read with the stored token, with no
+/// refresh sent: `ok` when the usage endpoint answers, an `error` row (not
+/// signed out, the token may still work) when it fails with a 5xx. The usage
+/// clock is fixed, so the access token's time left does not depend on how
+/// fast the run is.
 #[test]
-fn profile_usage_reads_a_working_access_token_whatever_its_refresh_limit() {
-    for access_ms in [30_000, 3_600_000] {
-        let f = Fixture::new();
-        f.assert_isolated();
-        set_login(&f, now_ms() + access_ms, Some(now_ms() - DAY_MS));
-        wrap(&f);
-        f.usage_direct(X, 40, 20);
-        let server = Rejecting::new();
-        let row = usage_keeps_the_login(&f, Some(&server.url()));
-        assert_eq!(row["state"], OK, "{access_ms}: {row}");
-        assert!(row["error"].is_null(), "{access_ms}: {row}");
-        assert_eq!(server.posts(), 0, "{access_ms}: no refresh is sent");
-        assert!(f.direct_usage_requests(X) > 0, "{access_ms}");
+fn no_probe_method_starts_claude_for_a_login_past_its_refresh_limit() {
+    for probe in [None, Some("auto"), Some("text")] {
+        for (access_ms, answers) in [(30_000, true), (3_600_000, true), (3_600_000, false)] {
+            let case = format!("{probe:?} {access_ms} {answers}");
+            let f = Fixture::new();
+            f.assert_isolated();
+            let now = now_ms();
+            set_login(&f, now + access_ms, Some(now - DAY_MS));
+            wrap(&f);
+            if answers {
+                f.usage_direct(X, 40, 20);
+            }
+            let server = Rejecting::new();
+            let before = login_bytes(&f);
+            let out = usage_at(&f, now, probe, &server.url());
+            let row = usage_row(&f, &out);
+            assert_eq!(login_bytes(&f), before, "{case}: {}", describe(&f, &out));
+            assert_eq!(
+                starts_for_x(&f),
+                Vec::<String>::new(),
+                "{case}: {}",
+                describe(&f, &out)
+            );
+            assert_eq!(server.posts(), 0, "{case}: no refresh is sent");
+            assert_eq!(row["source"], "direct", "{case}: {row}");
+            if answers {
+                assert_eq!(row["state"], OK, "{case}: {row}");
+                assert!(row["error"].is_null(), "{case}: {row}");
+            } else {
+                assert_eq!(row["state"], "error", "{case}: {row}");
+            }
+            assert!(f.direct_usage_requests(X) > 0, "{case}");
+        }
     }
 }
 
-/// Under `AMPLIHACK_PROFILE_USAGE_PROBE=auto`, which reads only through
-/// `claude`, a login whose refresh token is past its limit and whose access
-/// token is inside the refresh margin starts no `claude`: one started for it
-/// would refresh with the ended refresh token and empty the file. The row
-/// is an error, neither `not_logged_in` nor `sign-in ended`, since the
-/// access token still works.
+/// The usage endpoint refuses (401) the access token of a login whose
+/// refresh token is past its limit, with an hour left on the token: nothing
+/// can renew it, so its row is `sign-in ended`. No refresh is sent, no
+/// `claude` starts and the file is unchanged.
 #[test]
-fn a_fallback_mode_starts_no_claude_inside_the_refresh_margin_of_an_ended_login() {
+fn a_refused_access_token_with_an_ended_refresh_token_is_sign_in_ended() {
     let f = Fixture::new();
     f.assert_isolated();
-    set_login(&f, now_ms() + 50_000, Some(now_ms() - DAY_MS));
+    let now = now_ms();
+    set_login(&f, now + 3_600_000, Some(now - DAY_MS));
+    set_access_token(&f, REFUSED_TOKEN);
     wrap(&f);
+    let server = Rejecting::new();
     let before = login_bytes(&f);
-    let mut c = f.cmd(&["profile", "usage", "--json"]);
-    c.env("AMPLIHACK_PROFILE_USAGE_PROBE", "auto");
-    let out = output_within("`amplihack profile usage --json`", &mut c);
+    let out = usage_at(&f, now, None, &server.url());
     let row = usage_row(&f, &out);
     assert_eq!(login_bytes(&f), before, "{}", describe(&f, &out));
     assert_eq!(
@@ -314,8 +367,9 @@ fn a_fallback_mode_starts_no_claude_inside_the_refresh_margin_of_an_ended_login(
         "{}",
         describe(&f, &out)
     );
+    assert_eq!(server.posts(), 0, "no refresh is sent");
     assert_eq!(row["source"], "direct", "{row}");
-    assert_eq!(row["state"], "error", "{row}");
+    assert_eq!(row["state"], SIGN_IN_ENDED, "{row}");
 }
 
 /// A refresh the token server rejects with 400 while the access token,
@@ -325,14 +379,59 @@ fn a_fallback_mode_starts_no_claude_inside_the_refresh_margin_of_an_ended_login(
 fn a_rejected_refresh_of_an_access_token_that_still_works_reads_with_it() {
     let f = Fixture::new();
     f.assert_isolated();
-    set_login(&f, now_ms() + 50_000, None);
+    let now = now_ms();
+    set_login(&f, now + 30_000, None);
     wrap(&f);
     f.usage_direct(X, 40, 20);
     let server = Rejecting::new();
-    let row = usage_keeps_the_login(&f, Some(&server.url()));
+    let before = login_bytes(&f);
+    let out = usage_at(&f, now, None, &server.url());
+    let row = usage_row(&f, &out);
+    assert_eq!(login_bytes(&f), before, "{}", describe(&f, &out));
+    assert_eq!(
+        starts_for_x(&f),
+        Vec::<String>::new(),
+        "{}",
+        describe(&f, &out)
+    );
     assert_eq!(row["state"], OK, "{row}");
     assert!(row["error"].is_null(), "{row}");
     assert!(server.posts() > 0, "the refresh reached the token URL");
+}
+
+/// A refresh the token server rejects with 400 while the access token,
+/// inside the refresh margin, has not expired, and the read with that token
+/// then fails: with a 5xx the row is a direct `error`, and with a 401 the
+/// login is signed out with the rejection. Either way no `claude` starts
+/// (it would send the same refresh token and empty the file) and the file
+/// is unchanged.
+#[test]
+fn a_rejected_refresh_then_a_failed_read_with_the_working_token_starts_no_claude() {
+    for refused in [false, true] {
+        let f = Fixture::new();
+        f.assert_isolated();
+        let now = now_ms();
+        set_login(&f, now + 30_000, None);
+        if refused {
+            set_access_token(&f, REFUSED_TOKEN);
+        }
+        wrap(&f);
+        let server = Rejecting::new();
+        let before = login_bytes(&f);
+        let out = usage_at(&f, now, None, &server.url());
+        let row = usage_row(&f, &out);
+        assert_eq!(login_bytes(&f), before, "{refused}: {}", describe(&f, &out));
+        assert_eq!(
+            starts_for_x(&f),
+            Vec::<String>::new(),
+            "{refused}: {}",
+            describe(&f, &out)
+        );
+        assert_eq!(server.posts(), 1, "{refused}: {}", describe(&f, &out));
+        assert_eq!(row["source"], "direct", "{refused}: {row}");
+        let want = if refused { NOT_LOGGED_IN } else { "error" };
+        assert_eq!(row["state"], want, "{refused}: {row}");
+    }
 }
 
 /// A refresh the token server rejects with 400 or 401 while another writer

@@ -21,17 +21,18 @@
 //! the login file holds a different access token by then. A rejected
 //! refresh of an access token that has not expired reads usage with it.
 //!
-//! Issue #3854: in every mode, no fallback runs for a login whose refresh
-//! token is past that time while `claude` would have to refresh it
-//! ([`ended_refresh_row`]). An expired access token gives
-//! `not signed in (sign-in ended)`. One within `REFRESH_MARGIN_SECS` of
-//! expiry (the window in which `claude` would refresh it), or one the usage
-//! endpoint refused with `401`, still may work, so the row is a plain
-//! direct error and not `not_logged_in`: the direct read's own failure, or
-//! `sign-in ending` when no direct read ran. An access token with longer to
-//! run reads as before in every mode, through the direct read or `claude`,
-//! since neither refreshes it. The row is `not_logged_in` from the
-//! direct read, shown as `not signed in (<reason>)`, and no `claude` is
+//! Issue #3854: in every mode, no `claude` is looked up or started for a
+//! login whose refresh token is past that time ([`refresh_ended`]): such a
+//! `claude` would try a refresh of its own once its access token is due for
+//! one, fail and empty the login file. The row comes from the direct read
+//! instead, which sends no refresh for it. An expired access token, or one
+//! the usage endpoint refused with `401`, gives
+//! `not signed in (sign-in ended)`. One that has not expired reads usage;
+//! when that read fails, the row is the direct read's own error, not
+//! `not_logged_in`, since the token may still work. After a rejected
+//! refresh of an access token that has not expired, a failed read with that
+//! token is likewise an error row and starts no `claude`. The row is
+//! `not_logged_in` from the direct read, shown as `not signed in (<reason>)`, and no `claude` is
 //! looked up or started; `claude` would find the same empty login. An HTTP 429
 //! skips `/usage`. Without a usable server deadline the ordered mode can
 //! still try the `get_usage` control request once. A future deadline from
@@ -233,14 +234,10 @@ pub(super) fn read_from(
     now: i64,
     fallback: impl FnOnce(ProbeMode) -> Probe,
 ) -> Probe {
+    // Issue #3854: a login whose refresh token is past its recorded time
+    // limit gets no `claude`. Its row comes from the direct read alone.
+    let ended = refresh_ended(env, plan);
     let fall = |mode: ProbeMode, failure: Option<&'static str>| {
-        // Issue #3854: a `claude` started for a login whose refresh token
-        // has passed its time limit tries a refresh of its own when its
-        // access token is due for one, fails and empties the login file. No
-        // `claude` is looked up or started for it then.
-        if let Some(p) = ended_refresh_row(env, plan, failure) {
-            return p;
-        }
         let mut p = fallback(mode);
         p.source = Some(Source::Fallback);
         p.direct_failure = failure;
@@ -257,30 +254,45 @@ pub(super) fn read_from(
         }
         p
     };
-    match env.mode {
-        ProbeMode::Auto | ProbeMode::Text | ProbeMode::ControlOnly => {
-            return declined(env, plan, root, retry_parent).unwrap_or_else(|| fall(env.mode, None));
-        }
-        ProbeMode::Ordered | ProbeMode::Direct => {}
-    }
     let direct_only = env.mode == ProbeMode::Direct;
-    if plan.overflow {
-        if direct_only {
-            return Probe::direct_error(OVERFLOW_NEEDS_TEXT);
+    // The modes, and the overflow profile outside `direct`, that read with
+    // `claude` first.
+    let claude_first = matches!(
+        env.mode,
+        ProbeMode::Auto | ProbeMode::Text | ProbeMode::ControlOnly
+    ) || (plan.overflow && !direct_only);
+    if claude_first {
+        if let Some(p) = declined(env, plan, root, retry_parent) {
+            return p;
         }
-        return declined(env, plan, root, retry_parent)
-            .unwrap_or_else(|| fall(ProbeMode::Text, None));
+        if !ended {
+            let mode = if plan.overflow && env.mode == ProbeMode::Ordered {
+                ProbeMode::Text
+            } else {
+                env.mode
+            };
+            return fall(mode, None);
+        }
+    } else if plan.overflow {
+        return Probe::direct_error(OVERFLOW_NEEDS_TEXT);
     }
     match read_without_claude(env, plan, root, retry_parent, now) {
         Ok(p) => p,
-        Err((why, _, _)) if not_signed_in(why, plan) => Probe::not_signed_in(why),
-        Err((why, until, held)) if direct_only || until.is_some() || retry_state_failed(why) => {
-            let mut p = Probe::direct_error(why);
-            p.retry_until_ms = until;
-            p.retry_held = held;
+        Err(miss) if not_signed_in(miss.why, plan) => Probe::not_signed_in(miss.why),
+        Err(miss)
+            if direct_only
+                || ended
+                || miss.refresh_rejected
+                || miss.until.is_some()
+                || retry_state_failed(miss.why) =>
+        {
+            let mut p = Probe::direct_error(miss.why);
+            p.retry_until_ms = miss.until;
+            p.retry_held = miss.held;
             p
         }
-        Err((why, _, _)) => {
+        Err(miss) => {
+            let why = miss.why;
             let mode = if rate_limited(why) {
                 ProbeMode::ControlOnly
             } else if credits_on(why) {
@@ -291,6 +303,16 @@ pub(super) fn read_from(
             fall(mode, Some(why))
         }
     }
+}
+
+/// A direct read that gave no row: its reason, the retry deadline it
+/// carries, whether it was declined under a saved one, and (issue #3854)
+/// whether the token server rejected the login's refresh during it.
+struct Miss {
+    why: &'static str,
+    until: Option<i64>,
+    held: bool,
+    refresh_rejected: bool,
 }
 
 #[cfg(unix)]
@@ -333,38 +355,17 @@ pub(super) fn declined(_: &SourceEnv, _: &Plan, _: &Path, _: &Path) -> Option<Pr
     None
 }
 
-/// Issue #3854: the row given in place of a fallback for the login read for
-/// `plan`, when its refresh token is past its recorded time limit (by the
-/// usage clock) and a `claude` would have to refresh it:
-///
-/// - its access token has expired: `not signed in (sign-in ended)`;
-/// - its access token is within `REFRESH_MARGIN_SECS` of expiry, or the
-///   direct read failed with `http 401`: a direct error row with the direct
-///   read's failure, or `sign-in ending` when there was none. The access
-///   token may still work, so the login is not reported as not signed in.
-///
-/// `None` lets the fallback run: the refresh token has no recorded limit or
-/// one still ahead, or the access token has longer to run and was not
-/// refused.
+/// Issue #3854: whether the login read for `plan` records a refresh token
+/// past its time limit by the usage clock, so that no `claude` may be
+/// started for it ([`usage_direct::refresh_ended`]).
 #[cfg(unix)]
-fn ended_refresh_row(env: &SourceEnv, plan: &Plan, failure: Option<&'static str>) -> Option<Probe> {
-    use usage_direct::{EndedRefresh, reason};
-    let ended = usage_direct::ended_refresh(&plan.creds_dir, env.endpoints.usage_now_ms())?;
-    match ended {
-        EndedRefresh::Ended => Some(Probe::not_signed_in(reason::SIGN_IN_ENDED)),
-        EndedRefresh::Due => Some(Probe::direct_error(
-            failure.unwrap_or(reason::SIGN_IN_ENDING),
-        )),
-        EndedRefresh::Later if failure == Some(reason::HTTP_401) => {
-            Some(Probe::direct_error(reason::HTTP_401))
-        }
-        EndedRefresh::Later => None,
-    }
+pub(super) fn refresh_ended(env: &SourceEnv, plan: &Plan) -> bool {
+    usage_direct::refresh_ended(&plan.creds_dir, env.endpoints.usage_now_ms())
 }
 
 #[cfg(not(unix))]
-fn ended_refresh_row(_: &SourceEnv, _: &Plan, _: Option<&'static str>) -> Option<Probe> {
-    None
+pub(super) fn refresh_ended(_: &SourceEnv, _: &Plan) -> bool {
+    false
 }
 
 #[cfg(unix)]
@@ -450,7 +451,7 @@ fn read_without_claude(
     root: &Path,
     retry_parent: &Path,
     now: i64,
-) -> Result<Probe, (&'static str, Option<i64>, bool)> {
+) -> Result<Probe, Miss> {
     if let Some(name) = &plan.passive
         && let Some(report) = super::usage_passive::fresh(root, name, env.passive_max_age, now)
     {
@@ -480,7 +481,12 @@ fn read_without_claude(
     };
     usage_direct::read(&env.endpoints, &req, location)
         .map(Probe::direct)
-        .map_err(|failure| (failure.why, failure.retry_until_ms, failure.held))
+        .map_err(|failure| Miss {
+            why: failure.why,
+            until: failure.retry_until_ms,
+            held: failure.held,
+            refresh_rejected: failure.refresh_rejected,
+        })
 }
 
 /// Issue #3726: the login's last reading from the usage endpoint, when one
@@ -538,8 +544,13 @@ fn read_without_claude(
     _root: &Path,
     _retry_parent: &Path,
     _now: i64,
-) -> Result<Probe, (&'static str, Option<i64>, bool)> {
-    Err(("unsupported platform", None, false))
+) -> Result<Probe, Miss> {
+    Err(Miss {
+        why: "unsupported platform",
+        until: None,
+        held: false,
+        refresh_rejected: false,
+    })
 }
 
 // ---------------------------------------------------------------------------
