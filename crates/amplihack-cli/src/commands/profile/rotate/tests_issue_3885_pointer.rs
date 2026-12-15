@@ -181,3 +181,33 @@ fn a_named_week_alone_keeps_no_pointer() {
     assert_eq!(marker(&f), None, "{log}");
     assert!(f.live_is("work"), "{log}");
 }
+
+/// The crossing check of round 4's ruling 1 holds on a host without the
+/// flag too: the live session at 90% and all-models week at 30%, no model
+/// week, on a carried reading, and neither `--overflow-ignores-model-week`
+/// nor `--models` set. Session pressure alone may not cross, so the in-use
+/// credit login gets the pointer in the live login's organisation and none
+/// in another.
+#[test]
+fn a_host_without_the_flag_points_at_no_credit_login_in_another_organisation() {
+    for (org, points) in [("org-a", true), ("org-b", false)] {
+        let (f, t) = host_in(&[("work", "org-a"), ("credit-a", org)]);
+        let _proc = override_proc_root(&t.root);
+        let mut live = fable_spent(90.0);
+        live.windows.week_models.clear();
+        live.reading = Reading::Measured {
+            session: 90.0,
+            week: 30.0,
+        };
+        live.carried = true;
+        let table = [("spare", plain(true)), ("credit-a", plain(false))];
+        run_tuned(&f, reporter(), live, &table, &[], Mode::Watch, &|ctx| {
+            ctx.scan = scan_system;
+        });
+        let log = f.log();
+        let want = points.then(|| ProfileName::parse("credit-a").unwrap());
+        assert_eq!(pointed(&f), want, "{org}: {log}");
+        assert_eq!(marker(&f), want, "{org}: {log}");
+        assert!(f.live_is("work"), "{org}: {log}");
+    }
+}
