@@ -31,6 +31,8 @@ mod tests_issue_3601_sessions;
 mod tests_issue_3728_call;
 #[path = "tests_issue_3733_cycle.rs"]
 mod tests_issue_3733_cycle;
+#[path = "tests_issue_3885_pointer.rs"]
+mod tests_issue_3885_pointer;
 
 /// The first pid of the stand-in processes: above the largest `pid_max`
 /// (2^22), so it is never this test's own process.

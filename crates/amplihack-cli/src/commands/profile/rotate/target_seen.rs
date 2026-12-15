@@ -237,9 +237,16 @@ pub struct Seen {
     pub session_line: Vec<ProfileName>,
     /// Issue #3799: the decision judged the live login (`live_model_week`); `walk_due` follows.
     pub live_judged: bool,
+    /// Issue #3885: the note naming the counted model a move was due for, for the swap line.
+    pub model_counted: Option<String>,
     /// Issue #3733: the one credit login kept out only by its running session
     /// that the overflow rule would take were it free (`credit_pointer::pointable`).
     pub credit_pointable: Option<ProfileName>,
+    /// Issue #3885: the live login has fresh room with no named week counted
+    /// (`live_model_week::fresh_apart`), which ends that pointer.
+    pub live_fresh: bool,
+    /// Issue #3885: the move turns on a credit login not read yet (`Passed::credit_wait`).
+    pub credit_wait: bool,
     /// Issue #3867: what the credit fallback's hook gave: its log line, and
     /// whether the host is on it for want of plan room.
     pub credit_fallback: super::super::settings::credit_fallback_hook::Outcome,

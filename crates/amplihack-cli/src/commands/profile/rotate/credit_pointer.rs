@@ -23,7 +23,8 @@
 //! is never taken for the rotator's, even when it names the same login.
 //!
 //! The arrangement ends at the rotator's next move: a swap, or a stay on a
-//! live login with room. Then the pointer is cleared if it still names that
+//! live login with room, read with no named model week counted (issue #3885).
+//! Then the pointer is cleared if it still names that
 //! login, and the record is cleared either way. It also ends in any alerting
 //! cycle in which that login stops being pointable, for example when it gets
 //! a block: a recipe step that meets a session, weekly or spend limit on the
@@ -53,6 +54,7 @@ use super::decide::target::standing_block;
 use super::decide::target_msg::Line;
 use super::decide::target_seen::Seen;
 use super::decide::{Decision, Measured, Probed};
+use super::identify::{Account, excluded_offline::local_account};
 use super::ledger::{RotateLedger, active_blocks};
 use super::observe::{Snap, affinity, live_name};
 use super::overflow::OverflowInput;
@@ -62,6 +64,7 @@ use super::switch_credit::{auto_switch_held, credit_session};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer::{self, rotator as writer};
+use amplihack_utils::organisation_affinity::Affinity;
 use std::path::Path;
 
 /// The ALERT key kind of the line that replaces the cycle's ALERT while new
@@ -104,6 +107,12 @@ fn sign_in_ending(s: &Settings, snap: &Snap, name: &ProfileName, now: i64) -> bo
 /// no auto-switch hold, its sign-in not ending), and the overflow rule, run
 /// again with that login as a candidate that read nothing, moves onto it.
 /// `None` otherwise, so two or more such logins give no pointer.
+///
+/// Issue #3885: the snapshot reads no account of a login a session runs in,
+/// so the replay cannot tell that it is in another organisation. Its own
+/// `.claude.json` says so here, with no request: a confirmed crossing that
+/// `may_cross` does not allow gives no pointer, as it makes no move. An
+/// organisation not stated there is not a crossing.
 pub(super) fn pointable(
     ctx: &Ctx,
     snap: &Snap,
@@ -138,7 +147,20 @@ pub(super) fn pointable(
         ..*input
     };
     let v = affinity::decide(snap, &free, &with, &ok, may_cross);
-    Ok(matches!(&v.decision, Decision::Swap { to: t, .. } if t == to).then(|| to.clone()))
+    let moves = matches!(&v.decision, Decision::Swap { to: t, .. } if t == to);
+    if !moves || (!may_cross && crossing(ctx, snap, to)) {
+        return Ok(None);
+    }
+    Ok(Some(to.clone()))
+}
+
+/// Whether the login in `to`'s folder is, by the folder's own account file,
+/// in another organisation than the live login.
+fn crossing(ctx: &Ctx, snap: &Snap, to: &ProfileName) -> bool {
+    let dir = ctx.store.verify_profile_dir(to).ok();
+    let account = dir.and_then(|d| local_account(&d));
+    let org = account.as_ref().and_then(Account::org);
+    Affinity::between(snap.source_org(), org) == Affinity::Crossing
 }
 
 /// The login [`pointable`] named, while the live login has no room by
@@ -147,7 +169,10 @@ pub(super) fn pointable(
 ///
 /// A live login read fresh below 100% has room ([`Room::Fresh`]): its ALERT
 /// is advisory and the cycle is a stay, which [`end`] treats as the next
-/// move, so no pointer is written for it.
+/// move, so no pointer is written for it. Issue #3885: `room` is the reading
+/// as measured. The same test on the reading with no named model week counted
+/// (`Seen::live_fresh`) has already been made: with that room the decision
+/// gives no login in `Seen::credit_pointable`.
 fn wanted(ctx: &Ctx, (seen, room): (&Seen, Room), l: &RotateLedger) -> Option<ProfileName> {
     let to = seen.credit_pointable.as_ref()?;
     let blocked = active_blocks(l, (ctx.now)()).contains_key(to.as_str());
@@ -201,10 +226,13 @@ pub(super) fn point(
 
 /// Ends the arrangement at the rotator's next move: a swap, or a stay on a
 /// live login with room. An advisory ALERT is such a stay ([`Room::alert`]);
-/// [`wanted`] never points in a cycle that ends in one. Clears the pointer
-/// only while it still names the recorded login, then the record.
-pub(super) fn end(ctx: &Ctx, outcome: CycleOutcome) -> Result<(), ProfileError> {
-    if !matches!(outcome, CycleOutcome::Swapped | CycleOutcome::Stayed) {
+/// [`wanted`] never points in a cycle that ends in one. Issue #3885: so does
+/// any cycle whose live login has that room with no named model week counted
+/// (`fresh`, `Seen::live_fresh`), though the week at 100% makes the stay
+/// [`CycleOutcome::StayedUnread`]. Clears the pointer only while it still
+/// names the recorded login, then the record.
+pub(super) fn end(ctx: &Ctx, outcome: CycleOutcome, fresh: bool) -> Result<(), ProfileError> {
+    if !fresh && !matches!(outcome, CycleOutcome::Swapped | CycleOutcome::Stayed) {
         return Ok(());
     }
     let root = ctx.store.root();

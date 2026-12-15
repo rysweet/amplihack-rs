@@ -70,13 +70,20 @@ pub fn reset_passed(s: &Settings, r: &Reading, w: &Windows, now: i64) -> bool {
 /// (`near::weekly_room`, which needs the session room of issue #3765, under
 /// the ceiling or, issue #3860, above it), whose
 /// stored reset has passed ([`reset_passed`]), in the order given. The
-/// decision counts each as unknown.
-pub fn passed(s: &Settings, plan: &[Measured], now: i64) -> Vec<ProfileName> {
+/// decision counts each as unknown. Issue #3885: the reset is read on the
+/// login's copy in `apart` (`near::named_apart`, in the order of `plan`), so
+/// a named model's later reset does not hide a session reset that passed.
+pub fn passed(
+    s: &Settings,
+    (plan, apart): (&[Measured], &[Measured]),
+    now: i64,
+) -> Vec<ProfileName> {
     plan.iter()
-        .filter(|c| !c.unknown && c.reading != Reading::Failed)
-        .filter(|c| !near::weekly_room(s, c))
-        .filter(|c| reset_passed(s, &c.reading, &c.windows, now))
-        .map(|c| c.name.clone())
+        .zip(apart)
+        .filter(|(c, _)| !c.unknown && c.reading != Reading::Failed)
+        .filter(|(c, _)| !near::weekly_room(s, c))
+        .filter(|(_, a)| reset_passed(s, &a.reading, &a.windows, now))
+        .map(|(c, _)| c.name.clone())
         .collect()
 }
 
@@ -152,10 +159,12 @@ pub fn gate(s: &Settings) -> Gate {
 /// `--session-at` minus `--margin`, which no swap can take. An eligible login
 /// without session room holds only the API key: it is a usable target when `key_only`, the API key
 /// being the one usable overflow profile. Issue #3558: a reset at or before
-/// `now` is never within the wait; a login with one is in `unknown`.
+/// `now` is never within the wait; a login with one is in `unknown`. Issue
+/// #3885: the regain time is read on the login's copy in `apart`, as the
+/// wait itself reads it, so the ALERT names the login the cycle waits for.
 pub fn holders(
     s: &Settings,
-    plan: &[Measured],
+    (plan, apart): (&[Measured], &[Measured]),
     unknown: &[ProfileName],
     now: i64,
     key_only: bool,
@@ -166,16 +175,17 @@ pub fn holders(
     };
     let mut held: Vec<(ProfileName, Hold)> = plan
         .iter()
-        .filter(|c| !c.unknown && c.reading != Reading::Failed)
-        .filter(|c| !unknown.contains(&c.name))
-        .filter_map(|c| {
+        .zip(apart)
+        .filter(|(c, _)| !c.unknown && c.reading != Reading::Failed)
+        .filter(|(c, _)| !unknown.contains(&c.name))
+        .filter_map(|(c, a)| {
             let near_target = key_only && near::fits(s, c);
             if near_target || near::plan_room(s, c) {
                 Some((c.name.clone(), Hold::Target))
             } else if near::above_room(s, c) {
                 Some((c.name.clone(), Hold::AboveCeiling)) // Issue #3860.
             } else {
-                soon(c).then(|| (c.name.clone(), Hold::ResetsInWait))
+                soon(a).then(|| (c.name.clone(), Hold::ResetsInWait))
             }
         })
         .collect();

@@ -57,15 +57,17 @@
 //! The rule reads the readings the decision already has and the settings;
 //! it reads no clock and does no I/O.
 
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason, session_room, target};
+use super::super::decide::{
+    Decision, Measured, Probed, Reading, Reason, needs_swap, session_room, target,
+};
 use super::super::settings::Settings;
 use super::verdict::{Fallback, ServeWay, Unserving};
 use crate::commands::profile::name::ProfileName;
 
 #[path = "overflow_above.rs"]
 mod above;
-pub(in crate::commands::profile::rotate) use above::above_room;
-pub(super) use above::{way_off, weekly_room};
+pub(in crate::commands::profile::rotate) use above::{above_room, named_apart};
+pub(super) use above::{keep_live, way_off, weekly_room};
 
 /// Whether any plan login, the live one included, is room for the overflow
 /// rule.
@@ -78,6 +80,8 @@ pub(super) struct Rooms {
     /// the API-key tier.
     pub below_at: bool,
     /// None is room, and one is eligible: it holds the API-key tier only.
+    /// The live login is eligible on its session and all-models week when
+    /// every spent model week of it is a named model (issue #3885).
     pub near: bool,
     /// Issue #3860: a plan login is weekly room above the ceiling
     /// ([`above_room`]), or the live login is above the ceiling and below
@@ -91,7 +95,12 @@ pub(super) struct Rooms {
 /// [`Rooms`] for the live login `live` and the plan candidates `plan`.
 pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
     let below_at = below_thresholds(s, live) || plan.iter().any(|c| plan_room(s, c));
-    let eligible = std::iter::once(live).chain(plan).any(|c| fits(s, c));
+    // Issue #3885: the live login's eligibility on the reading the live
+    // test of #3860 uses (`above::named_apart`), so a named model's week
+    // never makes the API key or a credit login past `--session-at` usable
+    // where its session and all-models week alone would hold them.
+    let apart = above::named_apart(s, live);
+    let eligible = std::iter::once(&apart).chain(plan).any(|c| fits(s, c));
     let live_above = above::live(s, live);
     Rooms {
         below_at,
@@ -99,21 +108,6 @@ pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
         above: live_above || plan.iter().any(|c| above_room(s, c)),
         live_above,
     }
-}
-
-/// Review round 6 item 2: the move `d` the overflow rule returns off a live
-/// plan login that holds the per-token tiers (`tiers`: a credit login or the
-/// API key, not blocked, in any organisation pool). When the hold is the live
-/// login's own weekly room above the ceiling (`Rooms::live_above`), `d` can
-/// only be a move onto a login at or above `--session-at` or with a model
-/// week at or above `--week-at` ([`onto_near`]): the live login stays.
-/// Without this the two would swap back and forth, each due on its own
-/// reading, where before issue #3860 the move went onto credits.
-pub(super) fn keep_live(rooms: Rooms, d: Decision, tiers: bool) -> Decision {
-    if tiers && rooms.live_above && matches!(d, Decision::Swap { .. }) {
-        return Decision::Stay;
-    }
-    d
 }
 
 /// Issue #3860: whether the live plan login `live` is itself room for the
@@ -187,9 +181,14 @@ fn plan_capacity(s: &Settings, c: &Measured) -> bool {
 }
 
 /// Issue #3689: the decision for a live plan login whose every per-model
-/// week at or above `--week-at` is a named model, while its [`aggregate`]
-/// reading is eligible and below `--session-at`; `None` for any other live
-/// login (always when no model is named). Such a login never enters
+/// week at or above `--week-at` is a named model, while its session and
+/// all-models week need no swap (`needs_swap` on its aggregate reading,
+/// the test `live_model_week::judge` uses, issue #3885) or its [`aggregate`]
+/// reading is eligible and below `--session-at` (`room_below_at`); `None`
+/// for any other live login (always when no model is named), so only a
+/// reading that fails both tests may enter overflow, and then only where
+/// `above::live`, which reads the same aggregate, finds no weekly room
+/// above the ceiling (issues #3860, #3885). Such a login never enters
 /// overflow. `d` stands when it is a stay, or a swap to a plan login
 /// that passes [`plan_capacity`] and has no model week at or above
 /// `--week-at`; otherwise the login stays. The label is the spent model's
@@ -206,9 +205,8 @@ pub(super) fn model_only(
         .windows
         .ignored_model(s.week_at, s.overflow_ignores_model_week)?;
     let name = ProfileName::parse("live").expect("a fixed valid profile name");
-    if live.reading == Reading::Failed
-        || !target::room_below_at(&aggregate(&Measured::new(name, live)), s)
-    {
+    let room = target::room_below_at(&aggregate(&Measured::new(name, live)), s);
+    if live.reading == Reading::Failed || (needs_swap(s, &live.aggregate_reading()) && !room) {
         return None;
     }
     let kept = match d {
