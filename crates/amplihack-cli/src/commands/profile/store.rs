@@ -329,6 +329,7 @@ impl ProfileStore {
         fs::remove_dir_all(dir)?;
         if was_default {
             pointer::clear(&self.root)?;
+            pointer::rotator::clear(&self.root)?; // Issue #3733.
         }
         Ok(())
     }

@@ -46,6 +46,16 @@
 //! during the wait, no longer stands ([`WaitDeps::record_ended`]). It is
 //! checked after everything else.
 //!
+//! Issue #3733: a `$HOME/.claude` step's wait also ends `credit pointer`
+//! when the rotator's default pointer names an in-use credit login that the
+//! pointer did not name when the attempt was launched
+//! ([`WaitDeps::credit_pointed`]). The rotator writes that pointer when the
+//! live login is spent and no swap can help, and the retry resolves its
+//! launch again, so it runs on the credit login. It is checked after the
+//! login change and other logins' capacity, so neither is renamed, and
+//! before a change to a full login, which would otherwise end the wait with
+//! no retry.
+//!
 //! Issue #3754: a change the room gate holds back because the rotator
 //! records the login now live with no room ends the wait `login full`
 //! ([`WaitDeps::login_full`]), after every check that could end it with a
@@ -162,6 +172,13 @@ pub(crate) trait WaitDeps {
     fn record_ended(&mut self) -> bool {
         false
     }
+    /// Issue #3733: the rotator's default pointer names an in-use credit
+    /// login now, and did not name it when the attempt was launched, so a
+    /// retry would resolve its launch to that login. False for every step
+    /// not on `$HOME/.claude`, and by default.
+    fn credit_pointed(&mut self) -> bool {
+        false
+    }
     fn log(&mut self, line: &str);
 }
 
@@ -217,6 +234,9 @@ pub(crate) enum End {
     /// the rotator records with no room. It earns no retry: the caller ends
     /// this wait and starts one for that login.
     LoginFull,
+    /// Issue #3733: the rotator pointed new launches at an in-use credit
+    /// login, so the retry resolves its launch to that login.
+    CreditPointer,
     SessionEnded,
     Signal(i32),
 }
@@ -233,6 +253,7 @@ impl End {
             End::BlockEnded => "block ended",
             End::RecordEnded => "record ended",
             End::LoginFull => "login full",
+            End::CreditPointer => "credit pointer",
             End::SessionEnded => "session ended",
             End::Signal(_) => "signal",
         }
@@ -259,12 +280,14 @@ impl End {
                 | End::OtherCapacity
                 | End::BlockLifted
                 | End::RecordEnded
+                | End::CreditPointer
         )
     }
 }
 
 /// Waits until `plan.until`, a login change, rotator capacity, another
-/// login's capacity, the end of a credit login's block (issue #3627), the
+/// login's capacity, the rotator's credit pointer (issue #3733), the end of
+/// a credit login's block (issue #3627), the
 /// end of the step's session or a stop signal. A plan
 /// with no `until` ends only on one of the others. Writes only `progress`
 /// lines; `start`, `end` and `resume` are the caller's.
@@ -364,6 +387,11 @@ fn read_files<D: WaitDeps>(
             return Some(login_change_end(capacity, start, deps));
         }
         full = full || deps.login_full();
+    }
+    // Issue #3733: before a change to a full login, which earns no retry,
+    // since the retry this earns runs on the credit login.
+    if deps.credit_pointed() {
+        return Some(End::CreditPointer);
     }
     if full {
         return Some(full_end(capacity, start, deps));
