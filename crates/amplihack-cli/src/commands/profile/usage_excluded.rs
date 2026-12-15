@@ -33,7 +33,6 @@
 
 use super::name::ProfileName;
 use super::usage_cmd::{EXCLUDED_CELL, ErrorReason, Probe, Row, RowReader};
-use super::usage_parse::UsageState;
 use super::usage_source::{Source, Spend};
 
 /// Issue #3849: the `STATE` of a login whose stored access token has expired
@@ -67,17 +66,28 @@ fn ended(cause: &str) -> bool {
     }
 }
 
+/// Issue #3849: whether `cause` names a stored sign-in that cannot be used
+/// as it is: an expired token, or a file with a `claudeAiOauth` object but
+/// no OAuth token. A missing file is not one: a Keychain may hold the login,
+/// so that row keeps `excluded`.
+fn unusable_cause(cause: &str) -> bool {
+    expired(cause) || ended(cause)
+}
+
 /// Issue #3849: the `STATE` for a stored sign-in that cannot be used as it
 /// is, by its `cause`, the state an unlisted login with the same file gets:
-/// [`SIGN_IN_EXPIRED`] for an expired token, `sign-in ended` for no OAuth
-/// token, else (no credentials file) `not_logged_in`.
+/// [`SIGN_IN_EXPIRED`] for an expired token, else [`SIGN_IN_ENDED`]. Only
+/// the two causes [`unusable_cause`] accepts reach it: a listed row is
+/// given a cause only through [`RowReader::stored_only`] and
+/// [`stored_cause`], which apply that filter, and an unlisted row only with
+/// an expired token ([`unusable_sign_in`]). A missing credentials file is
+/// never one of them, even when the file appears between two reads.
 pub(super) fn sign_in_state(cause: &str) -> &'static str {
+    debug_assert!(unusable_cause(cause), "{cause}");
     if expired(cause) {
         SIGN_IN_EXPIRED
-    } else if ended(cause) {
-        SIGN_IN_ENDED
     } else {
-        UsageState::NotLoggedIn.as_str()
+        SIGN_IN_ENDED
     }
 }
 
@@ -160,9 +170,12 @@ impl RowReader {
             usage_direct::read_stored(ep, &dir, self.env.timeout, ep.usage_now_ms(), location);
         let p = match read {
             Ok(d) => Probe::direct(d),
-            Err(Stored::NotRefreshed(cause)) if oauth_login(&dir) => Probe::not_refreshed(cause),
+            Err(Stored::NotRefreshed(cause)) if unusable_cause(cause) && oauth_login(&dir) => {
+                Probe::not_refreshed(cause)
+            }
             // An API-key profile, a missing file (a Keychain may hold the
-            // login) or one that cannot count as evidence: the row keeps
+            // login, and a file that appears after the read does not count)
+            // or one that cannot count as evidence: the row keeps
             // `excluded`.
             Err(Stored::NotRefreshed(_)) => Probe::excluded(),
             Err(Stored::Failed(f)) => {
@@ -185,11 +198,12 @@ impl RowReader {
 
 /// Issue #3849: why the login stored in `dir` cannot be used as it is, read
 /// from the file only, as [`RowReader::stored_only`] decides it: `None` when
-/// it can be, when the file cannot be used for another reason, or when the
-/// file holds no `claudeAiOauth` object.
+/// it can be, when the file cannot be used for another reason, when it is
+/// missing, or when it holds no `claudeAiOauth` object.
 #[cfg(unix)]
 pub(super) fn stored_cause(dir: &std::path::Path, now_ms: i64) -> Option<&'static str> {
-    super::usage_direct::stored_cause(dir, now_ms).filter(|_| oauth_login(dir))
+    super::usage_direct::stored_cause(dir, now_ms)
+        .filter(|cause| unusable_cause(cause) && oauth_login(dir))
 }
 
 /// Whether the login file in `dir` holds a `claudeAiOauth` object, read
