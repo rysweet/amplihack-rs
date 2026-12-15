@@ -1042,6 +1042,21 @@ fn uses_default_launch_profile() -> bool {
     !std::env::var_os("AMPLIHACK_RECIPE_RUN_ID").is_some_and(|id| !id.is_empty())
 }
 
+/// Issue #3733: what a launch with no `--profile` and no inherited profile
+/// does about the default pointer while the rotator wrote it.
+#[derive(Debug, PartialEq, Eq)]
+enum CreditPointer {
+    /// The rotator wrote no pointer, or it could not be read: the launch
+    /// resolves as it did before the credit pointer existed.
+    Absent,
+    /// The rotator's pointer is in place and this launch does not take it:
+    /// it keeps a `CLAUDE_CONFIG_DIR` of its own, or a check on the
+    /// pointer's login refused. The launch resolves no profile.
+    NotTaken,
+    /// The launch takes the pointer's login.
+    Taken(ProfileName),
+}
+
 /// Issue #3733: the default pointer's profile while the rotator wrote it,
 /// naming a credit login a running session keeps from a swap. A recipe launch
 /// takes it, though it skips a pointer a person set. The run's usage-limit
@@ -1053,29 +1068,99 @@ fn uses_default_launch_profile() -> bool {
 /// is not taken for the rotator's.
 ///
 /// A launch that inherits a `CLAUDE_CONFIG_DIR` a person or a pinned launch
-/// set keeps that folder: the pointer is taken only with no such folder, or
-/// with one a launch on the pointer set ([`CREDIT_POINTER_DIR_ENV`]). A
-/// profile store that cannot be opened is said in one line on stderr.
+/// set keeps that folder, inside a recipe run or not: the pointer is taken
+/// only with no such folder, with one naming `$HOME/.claude`
+/// ([`is_home_config_dir`], the rule the usage-limit wait follows), or with
+/// one a launch on the pointer set ([`CREDIT_POINTER_DIR_ENV`]). A profile
+/// store that cannot be opened is said in one line on stderr.
 #[cfg(unix)]
-fn rotator_credit_pointer() -> Option<ProfileName> {
-    let own_dir = std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|v| !v.is_empty());
-    if own_dir && !inherited_config_dir_from_credit_pointer() {
-        return None;
+fn rotator_credit_pointer(home: Option<&std::path::Path>) -> CreditPointer {
+    let own_dir = own_config_dir(home);
+    // Inside a recipe run a launch with a folder of its own never reads the pointer.
+    if own_dir && !uses_default_launch_profile() {
+        return CreditPointer::Absent;
     }
-    match ProfileStore::from_env() {
-        Ok(s) => rotate::credit_pointer::rotator_pointed(s.root()),
+    let store = match ProfileStore::from_env() {
+        Ok(s) => s,
         Err(e) => {
             eprintln!(
                 "warning: the profile store could not be opened to read the credit pointer ({e})"
             );
-            None
+            return CreditPointer::Absent;
         }
+    };
+    match rotate::credit_pointer::rotator_pointed(store.root()) {
+        None => CreditPointer::Absent,
+        Some(_) if own_dir => CreditPointer::NotTaken,
+        Some(name) => CreditPointer::Taken(name),
     }
 }
 
 #[cfg(not(unix))]
-fn rotator_credit_pointer() -> Option<ProfileName> {
-    None
+fn rotator_credit_pointer(_home: Option<&std::path::Path>) -> CreditPointer {
+    CreditPointer::Absent
+}
+
+/// Issue #3733: whether `config_dir` names the home configuration folder,
+/// `$HOME/.claude`. The launch and the usage-limit wait both read such a
+/// `CLAUDE_CONFIG_DIR` as no folder of the launch's own, so both put the
+/// step on the rotator's credit pointer and book its limit on that login.
+pub(crate) fn is_home_config_dir(
+    config_dir: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> bool {
+    home.is_some_and(|h| config_dir == h.join(".claude"))
+}
+
+/// Whether this launch inherits a `CLAUDE_CONFIG_DIR` of its own: set, not
+/// `$HOME/.claude` and not marked as the rotator's credit pointer.
+fn own_config_dir(home: Option<&std::path::Path>) -> bool {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .is_some_and(|d| !is_home_config_dir(std::path::Path::new(&d), home))
+        && !inherited_config_dir_from_credit_pointer()
+}
+
+/// Issue #3733: the checks a launch on the rotator's credit pointer passes
+/// before it starts: the folder resolves, the profile-kind check and the
+/// auto-switch lease check. The usage-limit wait asks the same question
+/// (`Watch::credit_pointer`), so a step these refuse runs with no profile
+/// and its limit is booked as the launch ran it.
+pub(crate) fn credit_pointer_checks(
+    store: &ProfileStore,
+    name: &ProfileName,
+    home: Option<&std::path::Path>,
+) -> Result<PathBuf, ProfileError> {
+    let dir = store.resolve(name)?;
+    #[cfg(unix)]
+    kind_guard(store, name, home, false)?;
+    #[cfg(not(unix))]
+    let _ = home;
+    auto_switch::guard(store, name, auto_switch::Action::Launch { join: false })?;
+    Ok(dir)
+}
+
+/// Issue #3733: takes the rotator's credit pointer folder back off a
+/// command built with it, leaving the child the `CLAUDE_CONFIG_DIR` it would
+/// have inherited with no profile: an unmarked one stays, a marked one goes.
+pub(crate) fn drop_credit_pointer_dir(cmd: &mut std::process::Command) {
+    cmd.env_remove(CREDIT_POINTER_DIR_ENV);
+    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) if !inherited_config_dir_from_credit_pointer() => {
+            cmd.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        _ => {
+            cmd.env_remove("CLAUDE_CONFIG_DIR");
+        }
+    }
+}
+
+/// The one line said when a check refuses the rotator's credit pointer.
+pub(crate) fn credit_pointer_refused_note(name: &str, e: &dyn std::fmt::Display) -> String {
+    format!(
+        "warning: the rotator's credit pointer names profile '{name}', which a check refused ({e}); \
+         launching without a profile"
+    )
 }
 
 /// Issue #3733: set on a launch whose `CLAUDE_CONFIG_DIR` is the folder of
@@ -1128,26 +1213,39 @@ pub fn launch_profile_dir(
     auto: bool,
 ) -> Result<Option<LaunchDir>> {
     let inherited = std::env::var_os(PROFILE_ENV).filter(|v| !v.is_empty());
-    let credit = (flag.is_none() && inherited.is_none())
-        .then(rotator_credit_pointer)
-        .flatten();
+    let home = usage_cmd::home_dir();
+    let credit = match (flag.is_none() && inherited.is_none())
+        .then(|| rotator_credit_pointer(home.as_deref()))
+    {
+        Some(CreditPointer::NotTaken) => return Ok(None),
+        Some(CreditPointer::Taken(name)) => Some(name),
+        Some(CreditPointer::Absent) | None => None,
+    };
     if flag.is_none() && inherited.is_none() && credit.is_none() && !uses_default_launch_profile() {
         return Ok(None);
     }
-    let from_credit = credit.is_some();
+    let from_credit = credit.as_ref().map(|n| n.as_str().to_string());
     let docker_env = !docker && docker_env_active();
     let dir = launch_profile_dir_from(
         flag,
         inherited.as_deref(),
         (docker, docker_env, auto),
-        usage_cmd::home_dir().as_deref(),
+        home.as_deref(),
         ProfileStore::from_env,
         credit,
-    )
-    .map_err(with_hint)?;
+    );
+    let dir = match (dir, from_credit.as_deref()) {
+        // A check refused the rotator's pointer: the launch runs as if
+        // there were none.
+        (Err(e), Some(name)) => {
+            eprintln!("{}", credit_pointer_refused_note(name, &e));
+            return Ok(None);
+        }
+        (dir, _) => dir.map_err(with_hint)?,
+    };
     Ok(dir.map(|dir| LaunchDir {
         dir,
-        from_credit_pointer: from_credit,
+        from_credit_pointer: from_credit.is_some(),
     }))
 }
 
@@ -1208,7 +1306,9 @@ fn launch_profile_dir_from(
         })
         .transpose()?;
     let store = open_store()?;
-    let resolved = match credit.filter(|_| flag.is_none() && inherited.is_none()) {
+    let credit = credit.filter(|_| flag.is_none() && inherited.is_none());
+    let from_credit = credit.is_some();
+    let resolved = match credit {
         Some(name) => {
             let dir = store.resolve(&name)?;
             Some((name, dir))
@@ -1236,6 +1336,10 @@ fn launch_profile_dir_from(
             eprintln!("{}", live_launch_note(name.as_str()));
             return Ok(None);
         }
+    }
+    if from_credit {
+        LAUNCH_MAY_JOIN.store(false, std::sync::atomic::Ordering::Relaxed);
+        return credit_pointer_checks(&store, &name, home).map(Some);
     }
     // Auto-switch (#1569): only an inherited profile is ever redirected or
     // allowed to join a hosted session; a flag or the pointer never is.

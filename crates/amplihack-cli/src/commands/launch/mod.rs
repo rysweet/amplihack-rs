@@ -923,10 +923,29 @@ fn run_launch_core(
         // and why each candidate was rejected — say that instead.
         // Issue #1569: the hold keeps auto-switch swaps out of the profile
         // until the child exists and liveness scans can see it.
-        let launch_hold = claude_config_dir
+        let launch_hold = match claude_config_dir
             .as_deref()
             .map(crate::commands::profile::verify_launch_profile_dir)
-            .transpose()?;
+            .transpose()
+        {
+            // Issue #3733: a folder from the rotator's credit pointer that the
+            // check before the spawn refuses is dropped, and the step runs
+            // with no profile, as it did before the pointer existed.
+            Err(e) if from_credit_pointer => {
+                let name = claude_config_dir
+                    .as_deref()
+                    .and_then(|d| d.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                eprintln!(
+                    "{}",
+                    crate::commands::profile::credit_pointer_refused_note(&name, &e)
+                );
+                crate::commands::profile::drop_credit_pointer_dir(&mut cmd);
+                None
+            }
+            held => held?,
+        };
         let spawned = ManagedChild::spawn(cmd);
         drop(launch_hold);
         let mut child = match spawned {

@@ -179,12 +179,8 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         println!("default: {d} (overflow; launches use it directly)");
     }
     // Issue #3733: the record that the rotator wrote the pointer, which then ends by itself.
-    match super::credit_pointer::recorded(store.root()) {
-        Ok(Some(n)) => {
-            println!("credit pointer: {n} (written by the rotator; ends at its next move)")
-        }
-        Ok(None) => {}
-        Err(e) => println!("credit pointer: record unreadable ({e})"),
+    if let Some(line) = super::credit_pointer::status_line(store.root()) {
+        println!("{line}");
     }
     // Issue #1691: a hold leaves the switch as the last cycle, so say it.
     match pin {

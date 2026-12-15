@@ -225,6 +225,16 @@ pub(in crate::commands::profile) fn rotator_pointed(root: &Path) -> Option<Profi
     ours_or_warn(root)
 }
 
+/// The `credit pointer:` line of `profile rotate status`, from [`recorded`].
+pub(in crate::commands::profile) fn status_line(root: &Path) -> Option<String> {
+    match recorded(root) {
+        Ok(n) => n.map(|n| {
+            format!("credit pointer: {n} (written by the rotator; ends at its next move)")
+        }),
+        Err(e) => Some(format!("credit pointer: record unreadable ({e})")),
+    }
+}
+
 /// The pointer's login when the writer record names it, for `profile rotate
 /// status`: whether the pointer it shows is the rotator's, which ends by
 /// itself. A record with no pointer, or naming another, is not reported.

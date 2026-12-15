@@ -18,9 +18,19 @@
   ([#3880](https://github.com/rysweet/amplihack-rs/issues/3880)).
 - Recipe steps take this pointer, but only while the rotator's record beside
   the pointer (a file only the rotator writes, not the shared ledger) says
-  the rotator wrote it, and only when they inherit no `CLAUDE_CONFIG_DIR`
-  set by a person or a pinned launch. A pointer a person set is still skipped by recipe
-  steps (#3406), and is never changed or cleared by the rotator. The
+  the rotator wrote it. A pointer a person set is still skipped by recipe
+  steps (#3406), and is never changed or cleared by the rotator.
+- A launch, inside a recipe run or not, that inherits a `CLAUDE_CONFIG_DIR`
+  set by a person or a pinned launch keeps that folder and does not take the
+  rotator's pointer. A `CLAUDE_CONFIG_DIR` naming `~/.claude` counts as no
+  folder of the launch's own, for the launch and for its usage-limit wait
+  alike, so such a step takes the pointer and its limit is booked on the
+  login it ran under.
+- When the profile-kind check, the auto-switch lease check or the check
+  before the spawn refuses the pointer's login, the launch says so in one
+  line on standard error and runs with no profile, as before the pointer
+  existed, instead of failing to start. Its usage-limit wait applies the
+  same checks, so a limit it meets is not booked on the credit login. The
   usage-limit wait of any launch on this pointer, interactive or recipe,
   watches `~/.claude`, not the credit login.
 - The rotator clears the pointer at its next move (a swap, or a stay on a

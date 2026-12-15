@@ -3044,9 +3044,18 @@ gets `AMPLIHACK_CREDIT_POINTER_DIR` naming the folder. A nested
 pointer is in place it runs on the credit login too; once the rotator has
 cleared it, the nested launch drops the inherited `CLAUDE_CONFIG_DIR` and runs
 on `~/.claude`. A `CLAUDE_CONFIG_DIR` set any other way is kept as before: a
-launch that inherits one, set by a person or by a pinned launch, does not
-take the rotator's pointer at all, and its usage-limit wait watches that
-folder.
+launch that inherits one, set by a person or by a pinned launch, inside a
+recipe run or not, does not take the rotator's pointer at all, and its
+usage-limit wait watches that folder. A `CLAUDE_CONFIG_DIR` naming
+`~/.claude` itself is no folder of the launch's own: the launch takes the
+pointer, and its wait books a limit on the credit login it ran on.
+
+A launch on the pointer passes the same checks as any profile launch: the
+profile-kind check, the auto-switch lease check and the check just before
+the spawn. When one of them refuses the credit login, the launch prints one
+`warning:` line and runs with no profile, on `~/.claude`, as it would with no
+pointer. Its usage-limit wait applies the same checks, so a limit met there
+is booked on the login in `~/.claude`.
 
 The arrangement ends at the rotator's next move: a swap, or a cycle that
 stays on a live login with room. The rotator then clears the pointer if it

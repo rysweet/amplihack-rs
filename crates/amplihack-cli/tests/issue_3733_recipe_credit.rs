@@ -14,7 +14,13 @@
 //! - a session, weekly or spend limit the step meets there is booked on the
 //!   credit login, not on the spent login in `~/.claude`, so the rotator
 //!   sees when the credit login stops answering;
-//! - a step that inherits a `CLAUDE_CONFIG_DIR` set by hand keeps it;
+//! - a step that inherits a `CLAUDE_CONFIG_DIR` set by hand keeps it, and so
+//!   does a launch outside a recipe run;
+//! - a `CLAUDE_CONFIG_DIR` naming `~/.claude` is no folder of the step's own:
+//!   the step takes the pointer, and the spent login's limit is not booked
+//!   on the credit login;
+//! - a check that refuses the pointer's login leaves the step to run with
+//!   no profile, as it did before the pointer existed;
 //! - the step's Claude is not pinned to the credit login
 //!   (`AMPLIHACK_CLAUDE_PROFILE` stays unset), and a launch nested in it
 //!   goes back to `~/.claude` once the rotator has cleared the pointer.
@@ -317,4 +323,94 @@ fn a_spend_limit_on_the_credit_pointer_blocks_the_credit_login() {
     );
     assert_eq!(before.blocked, ["Y"], "{}", describe(&out));
     assert_eq!(login_file(&f.profiles.join("Y")), credit);
+}
+
+/// Ruling 1 on review round 2: outside a recipe run, a launch that inherits
+/// a `CLAUDE_CONFIG_DIR` set by hand keeps it, and is not pinned to the
+/// credit login, while the rotator's pointer is in place.
+#[test]
+fn a_launch_outside_a_recipe_run_keeps_a_config_dir_a_person_set() {
+    let f = fixture();
+    rotator_pointed_at_credit(&f);
+    let own = f.profiles.join("Z");
+    let mut cmd = f.step();
+    cmd.env_remove("AMPLIHACK_CLAUDE_PROFILE")
+        .env_remove("AMPLIHACK_RECIPE_RUN_ID")
+        .env("AMPLIHACK_CLAUDE_AUTO_SWITCH", "0")
+        .env("LIMIT_CALLS", "0")
+        .env("CLAUDE_CONFIG_DIR", &own);
+
+    let out = f.run(&mut cmd);
+
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(
+        config_dir_of(&f, 1),
+        own.display().to_string(),
+        "{}",
+        describe(&out)
+    );
+    assert_eq!(f.call("0", 1)["PROFILE"], "<unset>", "{}", describe(&out));
+}
+
+/// Ruling 2 on review round 2: a step whose `CLAUDE_CONFIG_DIR` names
+/// `~/.claude` takes the pointer, as its wait expects. The stand-in meets
+/// a session limit only in `~/.claude`, where the spent login is; the step
+/// runs on the credit login instead and no block is written on it.
+#[test]
+fn a_config_dir_naming_the_home_folder_takes_the_pointer_and_books_nothing_on_the_credit_login() {
+    let f = fixture();
+    let out = f.run(&mut f.cmd(&["profile", "overflow", "add", "Y"]));
+    assert!(out.status.success(), "overflow add Y: {}", describe(&out));
+    rotator_pointed_at_credit(&f);
+    let home_config = f.home.join(".claude");
+    let mut cmd = recipe_step(&f);
+    cmd.env("CLAUDE_CONFIG_DIR", &home_config)
+        .env("LIMIT_CONFIG_DIR", &home_config)
+        .env("LIMIT_CALLS", "1")
+        .env("AMPLIHACK_USAGE_LIMIT_WAIT_TEST_SCALE", "20")
+        .env(
+            "LIMIT_MESSAGE",
+            "You've hit your session limit · resets 11am (America/Los_Angeles)",
+        );
+
+    let (out, before) = run_until_the_rotators_next_move(&f, &mut cmd);
+
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(
+        config_dir_of(&f, 1),
+        f.profiles.join("Y").display().to_string(),
+        "{}",
+        describe(&out)
+    );
+    assert!(
+        !before.blocked.contains(&"Y".to_string()),
+        "{}",
+        describe(&out)
+    );
+    assert!(
+        !blocked_logins(&f).contains(&"Y".to_string()),
+        "{}",
+        describe(&out)
+    );
+}
+
+/// Ruling 3 on review round 2: the pointer's login fails the profile-kind
+/// check (its login file is gone). The step runs with no profile, as on
+/// main, instead of failing to start.
+#[test]
+fn a_check_that_refuses_the_pointers_login_leaves_the_step_to_run_without_a_profile() {
+    let f = fixture();
+    rotator_pointed_at_credit(&f);
+    fs::remove_file(f.profiles.join("Y").join(".credentials.json")).unwrap();
+    let host = login_file(&f.home.join(".claude"));
+    let mut cmd = recipe_step(&f);
+    cmd.env("LIMIT_CALLS", "0");
+
+    let out = f.run(&mut cmd);
+
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(f.count("0"), 1, "{}", describe(&out));
+    assert_eq!(config_dir_of(&f, 1), "<unset>", "{}", describe(&out));
+    assert_eq!(f.call("0", 1)["PROFILE"], "<unset>");
+    assert_eq!(login_file(&f.home.join(".claude")), host);
 }
