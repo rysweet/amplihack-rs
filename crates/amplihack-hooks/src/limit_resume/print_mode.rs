@@ -21,6 +21,9 @@
 //! launcher removes it), so only the hook, which inherits the run-time
 //! value, sees it. Anything else counts as not interactive. Only `/proc`
 //! is read: nothing is spawned, and nothing waits or retries.
+//!
+//! Issue #3896: the same Claude process decides whether the session is the
+//! attempt a step supervisor's launch started ([`session_launched_by`]).
 
 use super::keys::{MAX_ANCESTRY, ProcFs, ProcView};
 use amplihack_utils::claude_names::is_claude;
@@ -63,6 +66,31 @@ pub fn session_interactive<V: SessionView + ?Sized>(
         return false;
     };
     interactive(&cmdline, entrypoint)
+}
+
+/// Issue #3896: whether the session whose hook has parent `parent` is the
+/// supervised attempt that the `amplihack` launch `launcher` started: its
+/// Claude process, found as for [`session_interactive`], is a child of
+/// `launcher`. The launcher names itself in `AMPLIHACK_STEP_SUPERVISED`
+/// ([`step_supervisor`](amplihack_utils::rotator_status::note_limit::step_supervisor)).
+/// A `claude` started from inside that session inherits the variable, but
+/// its parent is the shell of a tool call, Claude Code or the program that
+/// spawned it, so it is not the attempt. With no Claude process found, the
+/// session is not supervised.
+///
+/// A pid that is reused cannot pass. The launcher waits for its child, so
+/// while the session runs its Claude process's parent is the launcher; were
+/// the launcher gone, that process would have been reparented to a reaper.
+pub fn session_launched_by<V: SessionView + ?Sized>(
+    view: &V,
+    parent: u32,
+    euid: u32,
+    launcher: u32,
+) -> bool {
+    launcher > 1
+        && claude_ancestor(view, parent, euid)
+            .and_then(|pid| view.entry(pid))
+            .is_some_and(|claude| claude.ppid == launcher)
 }
 
 /// The nearest same-user process from `parent` upward that is Claude Code,
