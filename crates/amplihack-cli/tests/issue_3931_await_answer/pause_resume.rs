@@ -1,0 +1,171 @@
+//! Pause, then resume, on each built-in event kind and on a source added in
+//! configuration alone. Each test first resumes before the event, which
+//! leaves the record as it was and starts nothing, then makes the event
+//! happen by writing a file and resumes the same run to its end.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::fixture::Paused;
+use crate::support::recipe_guide::{PR_URL, private_file, show};
+
+fn paused(kind: &str, params: Value) -> Paused {
+    Paused::new(kind, &params.to_string())
+}
+
+#[test]
+fn answer_file_pauses_then_resumes_the_same_run() {
+    let p = Paused::new("answer", "{}");
+    let path = p.f.root.join("answer.txt");
+    let p = Paused {
+        params: json!({"path": path}).to_string(),
+        ..p
+    };
+    let dir = p.run_to_pause(&[]);
+    p.resume_not_yet(&dir);
+    private_file(&path, "yes, go on");
+    let result = p.resume_to_end(&dir);
+    assert_eq!(result["text"], "yes, go on");
+}
+
+#[test]
+fn answer_comment_pauses_then_resumes_on_a_newer_comment() {
+    let p = paused("answer", json!({"comment_on": PR_URL, "after": 100}));
+    p.gh(
+        "comments.json",
+        r#"[{"id":100,"body":"old","user":{"login":"a"}}]"#,
+    );
+    let dir = p.run_to_pause(&[]);
+    p.resume_not_yet(&dir);
+    p.gh(
+        "comments.json",
+        r#"[{"id":100,"body":"old","user":{"login":"a"}},{"id":101,"body":"merge it","user":{"login":"b"}}]"#,
+    );
+    let result = p.resume_to_end(&dir);
+    assert_eq!(result["comment_id"], 101);
+    assert_eq!(result["text"], "merge it");
+}
+
+#[test]
+fn pr_merge_pauses_then_resumes_when_the_other_pr_merges() {
+    let p = paused("pr-merge", json!({"repo": "o/r", "pr": 8}));
+    p.gh("pr.json", r#"{"state":"OPEN"}"#);
+    let dir = p.run_to_pause(&[]);
+    p.resume_not_yet(&dir);
+    p.gh("pr.json", r#"{"state":"MERGED"}"#);
+    let result = p.resume_to_end(&dir);
+    assert_eq!(result["outcome"], "merged");
+    assert_eq!(result["pr"], 8);
+}
+
+#[test]
+fn pr_merge_counts_a_close_as_resolved() {
+    let p = paused("pr-merge", json!({"repo": "o/r", "pr": 8}));
+    p.gh("pr.json", r#"{"state":"OPEN"}"#);
+    let dir = p.run_to_pause(&[]);
+    p.gh("pr.json", r#"{"state":"CLOSED"}"#);
+    assert_eq!(p.resume_to_end(&dir)["outcome"], "closed");
+}
+
+#[test]
+fn check_pauses_then_resumes_when_the_check_concludes() {
+    let p = paused(
+        "check",
+        json!({"repo": "o/r", "ref": "abc123", "name": "ci"}),
+    );
+    p.gh(
+        "check-runs.json",
+        r#"{"check_runs":[{"name":"ci","status":"in_progress","conclusion":null},{"name":"lint","status":"completed","conclusion":"success"}]}"#,
+    );
+    let dir = p.run_to_pause(&[]);
+    p.resume_not_yet(&dir);
+    p.gh(
+        "check-runs.json",
+        r#"{"check_runs":[{"name":"ci","status":"completed","conclusion":"failure"}]}"#,
+    );
+    let result = p.resume_to_end(&dir);
+    assert_eq!(result["checks"][0]["conclusion"], "failure");
+}
+
+#[test]
+fn question_pauses_then_resumes_on_new_guidance() {
+    let p = paused("question", json!({}));
+    let dir = p.run_to_pause(&[]);
+    let rec = p.record(&dir);
+    assert_eq!(rec["owner"], "the operator");
+    assert_eq!(rec["question"], "Go on?");
+    p.resume_not_yet(&dir);
+    let run_id = dir.file_name().unwrap().to_str().unwrap();
+    let o = p.f.guide_text(&[run_id], "Yes, go on.");
+    assert!(o.status.success(), "{}", show(&o));
+    let result = p.resume_to_end(&dir);
+    assert_eq!(result["kind"], "question");
+    assert!(result["entry"].as_str().unwrap().ends_with(".md"));
+}
+
+/// A source named only in the user config file. Its command gets the
+/// params on stdin and says "not yet" (exit 1) until a file exists.
+#[test]
+fn a_source_registered_only_in_config_pauses_and_resumes() {
+    let p = paused("chat", json!({"channel": "ops"}));
+    let source = p.f.tools.join("chat-source");
+    crate::support::exec_stub::write_executable(
+        &source,
+        r#"#!/bin/sh
+cat > "$RECORD_DIR/chat.stdin"
+[ -f "$RECORD_DIR/chat.answer" ] || exit 1
+printf '{"reply":"%s"}\n' "$(cat "$RECORD_DIR/chat.answer")"
+"#,
+        0o755,
+    );
+    private_file(
+        &p.f.home.join(".amplihack").join("config.toml"),
+        format!(
+            "[await.sources.chat]\ncommand = [{:?}]\n",
+            source.display().to_string()
+        ),
+    );
+    let dir = p.run_to_pause(&[]);
+    let stdin: Value = serde_json::from_str(&p.f.record("chat.stdin")).unwrap();
+    assert_eq!(stdin["channel"], "ops");
+    p.resume_not_yet(&dir);
+    private_file(&p.f.records.join("chat.answer"), "ship it");
+    assert_eq!(p.resume_to_end(&dir)["reply"], "ship it");
+}
+
+/// The saved inputs of the first attempt reach the resumed attempt.
+#[test]
+fn resume_hands_back_the_recorded_context() {
+    let p = Paused::new("answer", "{}");
+    let path = p.f.root.join("answer.txt");
+    let p = Paused {
+        params: json!({"path": path}).to_string(),
+        ..p
+    };
+    let dir = p.run_to_pause(&["-c", "task_description=carry me"]);
+    assert!(dir.join("await-context.json").is_file());
+    private_file(&path, "ok");
+    p.resume_to_end(&dir);
+    assert!(p.f.record("context.2").contains("carry me"));
+}
+
+fn is_under(path: &Path, dir: &Path) -> bool {
+    path.starts_with(dir)
+}
+
+#[test]
+fn an_unknown_source_fails_at_once_and_does_not_pause() {
+    let p = paused("nosuch", json!({}));
+    let o = p.run(&[]);
+    assert_ne!(
+        o.status.code(),
+        Some(super::fixture::PAUSED),
+        "{}",
+        show(&o)
+    );
+    assert!(!o.status.success());
+    let dir = p.run_dir(1);
+    assert!(is_under(&dir, &p.f.runs()));
+    assert!(p.record_bytes(&dir).is_none());
+}
