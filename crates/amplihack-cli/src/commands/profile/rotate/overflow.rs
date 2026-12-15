@@ -227,6 +227,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         above_ceiling: None,
         above_held: false,
         live_kept: false,
+        model_held: false,
     };
     // Read passed resets before an alert or fallback, even without usable
     // credit. Only a fresh reading establishes whether capacity has returned.
@@ -267,8 +268,12 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         // Issue #3689: a spent model week alone never enters overflow.
         if let Some((kept, model)) = near::model_only(s, &live, &targets, &d, onto_near) {
             let model_declined = model.filter(|_| next_in(false).is_some());
+            // Issue #3885: a counted stay may still take plan capacity above
+            // the ceiling (`Verdict::model_held`).
+            let model_held = i.live_counted && kept == Decision::Stay && d != Decision::Stay;
             return Verdict {
                 model_declined,
+                model_held,
                 ..verdict(kept, None, None)
             };
         }

@@ -38,12 +38,20 @@
 //!   its own, a counted model ranks plan logins with room for it first
 //!   (`Judged::prefer`) and removes none from the pool. The first pick is
 //!   the decision's own, so it takes only a target the target rules take
-//!   for that move, the session room rules of #1906 included.
+//!   for that move, the session room rules of #1906 included, and it is
+//!   taken only within the organisation group the second pass's move uses
+//!   ([`ranked`]): ranking never changes the pool.
+//! - When the counted model's week is what makes the move due, the live
+//!   login has no room for that model. It is judged on its reading as
+//!   measured, whose week is at or above `--week-at`, so the move may cross
+//!   organisations as off any live login spent on its week (#3368). A stay the #3689 rule
+//!   makes there may still take weekly room above the ceiling (#3860),
+//!   which is plan capacity: `Verdict::model_held`.
 //!
 //! A live credit login, one with a standing block and a failed reading are
 //! left as they are. No clock and no I/O.
 
-use super::super::decide::{Measured, Probed, Reading, needs_swap};
+use super::super::decide::{Decision, Measured, Probed, Reading, needs_swap};
 use super::super::ledger::model_limit::{self, ModelLimits};
 use super::super::log::msg;
 use super::super::settings::Settings;
@@ -208,25 +216,43 @@ pub(super) fn sideways(s: &Settings, due: &[String], c: &Measured) -> bool {
         .any(|w| w.used_percentage >= at && due.iter().any(|m| m.eq_ignore_ascii_case(&w.label)))
 }
 
+/// Issue #3885: whether the moves `a` and `b` reach the same organisation
+/// group, by `group` of each target: the pool test of [`ranked`]. A
+/// decision that is no move reaches none.
+pub(super) fn same_pool<G: PartialEq>(
+    a: &Decision,
+    b: &Decision,
+    group: impl Fn(&ProfileName) -> G,
+) -> bool {
+    match (a, b) {
+        (Decision::Swap { to: x, .. }, Decision::Swap { to: y, .. }) => group(x) == group(y),
+        _ => false,
+    }
+}
+
 /// Issue #3885: the decision `decide` makes with the targets ranked by the
 /// `prefer` models: first with the logins spent on a `prefer` or a `due`
-/// model left out, taken when `plan_move` holds for it; otherwise with only
-/// the `due` models' left out. With the eligibility it was made on, from
+/// model left out, taken when `plan_move` holds for it and `same_pool` says
+/// its move stays in the organisation pool of the second pass's move;
+/// otherwise with only the `due` models' left out. Ranking never changes
+/// the pool: a first pass that would reach another organisation group than
+/// the second pass is not taken. With the eligibility it was made on, from
 /// `eligible`.
 pub(super) fn ranked<V>(
     (due, prefer): (&[String], &[String]),
     eligible: impl Fn(&[String]) -> Vec<bool>,
     decide: impl Fn(&[bool]) -> V,
-    plan_move: impl Fn(&V) -> bool,
+    (plan_move, same_pool): (impl Fn(&V) -> bool, impl Fn(&V, &V) -> bool),
 ) -> (V, Vec<bool>) {
+    let all = eligible(due);
+    let second = decide(&all);
     if !prefer.is_empty() {
         let both: Vec<String> = due.iter().chain(prefer).cloned().collect();
         let first = eligible(&both);
         let v = decide(&first);
-        if plan_move(&v) {
+        if plan_move(&v) && same_pool(&v, &second) {
             return (v, first);
         }
     }
-    let all = eligible(due);
-    (decide(&all), all)
+    (second, all)
 }

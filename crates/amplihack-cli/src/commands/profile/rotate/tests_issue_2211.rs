@@ -491,6 +491,7 @@ fn verdict(decision: Decision) -> Verdict {
         above_ceiling: None,
         above_held: false,
         live_kept: false,
+        model_held: false,
     }
 }
 

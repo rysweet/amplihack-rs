@@ -10003,7 +10003,10 @@ session and all-models week alone:
   all-models week alone would: a live all-models week above
   `--target-week-max` and below 100%, with the session below `--session-at`,
   is weekly room that keeps the host off credit logins (issue #3860), and
-  that test also reads the session and all-models week alone. It may move to a plan login whose session and all-models
+  that test also reads the session and all-models week alone. So does the
+  test of whether the live login is eligible: at or above `--session-at`
+  with an eligible all-models week, it keeps the API key unused as it would
+  with no model week spent. It may move to a plan login whose session and all-models
   week are below `--session-at` and `--week-at` and which has no per-model
   week at or above `--week-at`. When the model week alone would have moved it
   onto overflow, the rotate log has one line, `overflow: not entered for
@@ -10031,12 +10034,19 @@ judged as follows:
   move goes only to a plan login whose session and all-models week have room
   and whose per-model weeks are all below `--week-at`. With none, the watch
   stays. No credit login, pay-per-token login or `--credit-fallback` profile
-  is taken for it. A record that does not
+  is taken for it. A plan login above `--target-week-max` that is
+  [weekly room above the ceiling](#weekly-room-above-the-ceiling) and has
+  room for that model is plan capacity, and the move takes it when no plan
+  login under the ceiling can (issue #3860). The live login has no room for
+  that model: it is judged on its reading as measured, whose week is at or
+  above `--week-at`, so the move may cross organisations as off any live
+  login spent on its week (issue #3368). A record that does not
   stand, and a named week with neither case, make no move due on their own.
 - When the session or all-models week needs a swap on its own, the counted
   week is not what narrows the targets. The live login cannot serve that
   model, so it is read as having no room, as on a host without the flag: the
-  move needs no margin and may cross organisations. While the session is
+  move onto a plan login needs no margin and may cross organisations. That
+  reading is for plan targets only. While the session is
   below `--session-at` and the all-models week is at or below
   `--target-week-max`, the rule above still keeps the host off credit
   logins, pay-per-token logins and the `--credit-fallback` profile, and it
@@ -10047,8 +10057,10 @@ judged as follows:
   those too. The `--credit-fallback` profile is taken only when the live
   login has no room on its session and all-models week alone, so a counted
   week never moves the host onto it unless it would be taken with no record
-  and no `--models`. Only an all-models week or session at 100%, or a session at or
-  above `--session-at`, may enter overflow, as with no model week spent.
+  and no `--models`: a session at or above `--session-at` and below 100%,
+  with an all-models week below 100%, takes no fallback. The API key, a
+  credit login and the fallback are entered only where the session and
+  all-models week alone would enter them, as with no model week spent.
 - When a week of a model the flag does not name makes the move due on its
   own, the counted model ranks plan logins with room for it first. It
   removes no login from the pool: a plan login with room only for the
@@ -10059,7 +10071,12 @@ judged as follows:
   cannot run that model's work does not serve the host. The first pick is
   made by the rotator's own target rules for the move being made, the
   [session room](#session-room) and margin rules of issue #1906 included, so
-  it never takes a login those rules would not take.
+  it never takes a login those rules would not take. Ranking never changes
+  the [organisation pool](#rotate-target-choice): the first pick is taken
+  only when it is in the organisation group the move without the ranking
+  would use, so a counted model that only ranks never makes the move cross
+  to another organisation, or leave the live login's organisation, where
+  that move would not.
 
 The move's `swap` line is followed by a line naming the counted model; see
 [Rotate log](#rotate-log).

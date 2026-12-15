@@ -350,6 +350,7 @@ fn decide_on_unmarked(
         refused: &[],
         live_projected: None,
         regains_first: None,
+        live_counted: false,
         swapped_at: Some(NOW - 60),
         now: NOW,
     })

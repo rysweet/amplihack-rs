@@ -16,7 +16,7 @@ use super::super::decide::target::{self, LiveRoom, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, needs_swap};
 use super::super::log::msg;
-use super::super::overflow::{OverflowInput, Tag};
+use super::super::overflow::{OverflowInput, Tag, Verdict};
 use super::super::settings::credit_fallback_hook as fallback;
 use super::super::spend_blocks::call_check::lift_accepted;
 use super::super::spend_blocks::window_reset::{
@@ -152,8 +152,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let need = Need::of(on_overflow, !on_overflow && needs_swap(s, &live_reading));
     let room = target::live_room(&decided.reading, live_blocked);
-    // Issue #3885: the credit fallback and the #3860 report judge the live
-    // room with no named week counted, as with no record and no `--models`.
+    // Issue #3885: the fallback and #3860 report judge it uncounted.
     let uncounted_room = target::live_room(&j.uncounted, live_blocked);
     // Relief crosses only with no room, week use at --week-at (#3368),
     // or a failed probe after damping. Session pressure alone and upgrades
@@ -212,15 +211,17 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             (mine && o.basis == super::super::fresh::live::Basis::Projected).then_some(o.session)
         }),
         regains_first: regains_first.as_ref(),
+        live_counted: !j.on_aggregate, // #3885: `judge` reads a counted week as measured.
         swapped_at,
         now: t,
     };
     let decide = |e: &[bool]| affinity::decide(snap, &input, &measured, e, may_cross);
-    let plan_move = |v: &super::super::overflow::Verdict| match &v.decision {
-        Decision::Swap { to, .. } => !is_overflow(to),
-        _ => false,
-    };
-    let (verdict, eligible) = week::ranked((&due_models, &j.prefer), eligible, decide, plan_move);
+    let plan_move =
+        |v: &Verdict| matches!(&v.decision, Decision::Swap { to, .. } if !is_overflow(to));
+    let group = |n: &ProfileName| Affinity::between(snap.source_org(), snap.org_of(n));
+    let pool = |a: &Verdict, b: &Verdict| week::same_pool(&a.decision, &b.decision, group); // #3885
+    let passes = (plan_move, pool);
+    let (verdict, eligible) = week::ranked((&due_models, &j.prefer), eligible, decide, passes);
     // Issue #2211: this cycle's outlook, for this live plan login only. A
     // projected or substituted figure never makes a confirmed crossing
     // (`affinity::with_outlook`), and `live::with_outlook` takes from it only

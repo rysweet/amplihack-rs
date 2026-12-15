@@ -72,10 +72,15 @@ pub(super) fn fable_record(f: &Fleet, who: &str, t: i64) {
     f.e.rs.save_ledger(&l).unwrap();
 }
 
-/// The line written right after the `swap` line of `log`, if any.
+/// The line written right after the `swap` line of `log`, if any. The swap
+/// line is the one whose text after the timestamp starts with `swap `, as
+/// the #2211 and #3181 tests find it, so `wake: swap due` is not taken.
 pub(super) fn after_swap(log: &str) -> Option<&str> {
     let mut lines = log.lines();
-    lines.find(|l| l.contains(" swap "))?;
+    lines.find(|l| {
+        l.split_once(' ')
+            .is_some_and(|(_, m)| m.starts_with("swap "))
+    })?;
     lines.next()
 }
 

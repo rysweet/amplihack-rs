@@ -80,6 +80,8 @@ pub(super) struct Rooms {
     /// the API-key tier.
     pub below_at: bool,
     /// None is room, and one is eligible: it holds the API-key tier only.
+    /// The live login is eligible on its session and all-models week when
+    /// every spent model week of it is a named model (issue #3885).
     pub near: bool,
     /// Issue #3860: a plan login is weekly room above the ceiling
     /// ([`above_room`]), or the live login is above the ceiling and below
@@ -93,7 +95,12 @@ pub(super) struct Rooms {
 /// [`Rooms`] for the live login `live` and the plan candidates `plan`.
 pub(super) fn rooms(s: &Settings, live: &Measured, plan: &[Measured]) -> Rooms {
     let below_at = below_thresholds(s, live) || plan.iter().any(|c| plan_room(s, c));
-    let eligible = std::iter::once(live).chain(plan).any(|c| fits(s, c));
+    // Issue #3885: the live login's eligibility on the reading the live
+    // test of #3860 uses (`above::named_apart`), so a named model's week
+    // never makes the API key or a credit login past `--session-at` usable
+    // where its session and all-models week alone would hold them.
+    let apart = above::named_apart(s, live);
+    let eligible = std::iter::once(&apart).chain(plan).any(|c| fits(s, c));
     let live_above = above::live(s, live);
     Rooms {
         below_at,

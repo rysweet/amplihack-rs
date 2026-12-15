@@ -112,7 +112,7 @@ pub(super) fn live(s: &Settings, live: &Measured) -> bool {
 /// per-model weeks at or above `--week-at` left out, when each of those is
 /// a named model (`Windows::ignored_model`); else `c` as it is. A reading
 /// whose aggregate is `Failed` is left as it is.
-fn named_apart(s: &Settings, c: &Measured) -> Measured {
+pub(super) fn named_apart(s: &Settings, c: &Measured) -> Measured {
     let named = s.overflow_ignores_model_week;
     let aggregate = c.windows.aggregate_reading(c.reading);
     if c.windows.ignored_model(s.week_at, named).is_none() || aggregate == Reading::Failed {
