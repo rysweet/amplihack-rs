@@ -4,8 +4,7 @@
 //! it. While [`every_outcome_logged`] runs, an outcome those writers give
 //! on stderr only (a block that already stands, a ledger gone before the
 //! load, a block or model record handed to a busy rotator) is written to
-//! the rotate log as well, so the command's every outcome leaves one line
-//! there. A step's own run is unchanged.
+//! the rotate log as well. A step's own run is unchanged.
 
 use super::super::ledger::RotateState;
 use super::report;
