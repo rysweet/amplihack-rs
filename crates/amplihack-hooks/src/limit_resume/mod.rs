@@ -33,8 +33,10 @@
 //! delivery the guard reads as a duplicate hands it on before it ends as
 //! `duplicate`, since the first delivery may have been handled by a release
 //! that handed nothing on. `note-limit` keeps a record or block that already
-//! stands as it is, so a repeat writes nothing new. The hand-off changes no
-//! resume decision.
+//! stands as it is, so a repeat adds no record and no block. For a limit
+//! that is not on one model, `note-limit` logs one rotate-log line saying
+//! the block stands, as it does for any stop handed on while one stands.
+//! The hand-off changes no resume decision.
 //!
 //! On a resume the hook re-checks the toggle and moved-on, takes a verdict
 //! on its tmux pane ([`keys::PaneCheck`]) and, for a proved pane, on what

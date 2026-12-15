@@ -12,8 +12,10 @@
   both ended before the hand-off, so a limit on one model met there left no
   model record, and the rotator kept a login whose week for that model was
   spent. `note-limit` keeps a record or block that already stands as it is,
-  so a repeat writes nothing new. A hand-off that cannot be started is
-  logged as `limit-note-failed` before the run's own line. The resume
-  decisions are unchanged.
+  so a repeat adds no record and no block. For a limit that is not on one
+  model, `note-limit` logs one rotate-log line saying the block stands, as
+  it does for any stop handed on while one stands. A hand-off that cannot
+  be started is logged as `limit-note-failed` before the run's own line.
+  The resume decisions are unchanged.
 
 Fixes [#3896](https://github.com/rysweet/amplihack-rs/issues/3896).
