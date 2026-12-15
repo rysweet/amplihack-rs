@@ -7481,7 +7481,7 @@ the [no-target line](#rotate-no-target) is written only when none does.
 | Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin on room applies, but off a live plan login a candidate needs [session room](#session-room): its session below `--session-at` by `--margin` (issue #1906). The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
 | Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`, and off a live plan login it needs [session room](#session-room) too: its session at or below `--session-at` minus `--margin` (issue #1906). The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
-| No threshold reached on the live reading, or a `reason=threshold` swap above, including the one a failed live probe gives, and the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin` | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: the stay or the threshold swap stands, and a stay has no no-capacity ALERT. |
+| No threshold reached on the live reading, or a `reason=threshold` swap above on a failed live probe, and the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin`. A threshold swap on a measured live reading, or off a login with a standing block, is not replaced: it stays `reason=threshold`, which is [due](#rotate-confirmation) | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: the stay or the threshold swap stands, and a stay has no no-capacity ALERT. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
 | No threshold reached, `now - swapped_at >= hold` (or no earlier swap), and the best candidate's room is more than the live login's and at least `upgrade-margin` more | Swap to it, `reason=upgrade`. Never in another organisation. |
 | Otherwise | Stay. |
@@ -7923,10 +7923,16 @@ refused with the same reason.
 
 A live plan login within the margin makes a swap due, with
 `reason=sign-in-end`, even below both thresholds. It also takes the place of
-a `reason=threshold` swap, including the one a failed live probe gives, so
-neither [failed-probe damping](#rotate-failed-live-probes) nor a run of
-HTTP 429 answers keeps the login past its end (issue
-[#3879](https://github.com/rysweet/amplihack-rs/issues/3879)). The target is the best
+the `reason=threshold` swap a failed live probe gives, so neither
+[failed-probe damping](#rotate-failed-live-probes) nor a run of HTTP 429
+answers keeps the login past its end (issue
+[#3879](https://github.com/rysweet/amplihack-rs/issues/3879)). Damping would
+have made that swap a stay or a `reason=failed-probe` swap, and neither is
+due. A `reason=threshold` swap on a measured live reading, or off a login
+with a standing block, is left as it is: it is due, so a target whose
+confirming read fails may still be taken on its recent reading
+([Rotate confirmation](#rotate-confirmation)), and its target must still have
+more room than the live login. The target is the best
 login the threshold rule ranks, in the live login's organisation, among the
 eligible logins with [session room](#session-room) under rule 1: a session
 below `--session-at` and at or below `--session-at` minus `--margin`. With

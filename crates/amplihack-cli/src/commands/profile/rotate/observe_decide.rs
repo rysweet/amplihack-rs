@@ -223,7 +223,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .live_outlook
         .as_ref()
         .filter(|o| !snap.platform_live() && !live_over && live_name == Some(&o.name));
-    let verdict = sign_in_end::live_due(snap, &input, verdict, &measured, &eligible); // #3750
+    let verdict = sign_in_end::live_due(snap, &input, verdict, &live_reading, &measured, &eligible); // #3750
     let alert_before = verdict.decision == Decision::Alert;
     let mut verdict = match outlook {
         None => verdict,

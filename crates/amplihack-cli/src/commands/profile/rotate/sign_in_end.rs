@@ -30,7 +30,7 @@
 
 use super::cycle::Ctx;
 use super::decide::target::{self, LiveRoom};
-use super::decide::{Decision, Measured, Reason, session_room};
+use super::decide::{Decision, Measured, Reading, Reason, session_room};
 use super::identify::Skip;
 use super::ledger::{MAX_BLOCKS, RotateLedger};
 use super::log::Sink;
@@ -236,11 +236,13 @@ pub(super) fn leave_out(
     });
 }
 
-/// A stay or a threshold swap of a live plan login whose end time is within
-/// the enabled margin becomes a swap to the top of the threshold ranking.
-/// Never across organisations. Any other verdict is returned as is. Elapsed
-/// ends are included, even when usage still answers. Issue #3879: so a run
-/// of 429 answers on a failed live read does not keep the login past its end.
+/// A stay of a live plan login whose end time is within the enabled margin,
+/// or (#3879) a threshold swap when `live`, the live reading the decision
+/// used, is [`Reading::Failed`], becomes a swap to the top of the threshold
+/// ranking. Damping would make that threshold swap a stay or a
+/// `failed-probe` swap, neither due. One on a measured or blocked reading is
+/// due (`target_due::due`) and is returned as is, as is any other verdict.
+/// Never across organisations. Elapsed ends are included.
 ///
 /// The targets are the eligible plan logins with session room under rule 1
 /// of [`session_room`] ([`session_room::with_room`]): a session below
@@ -257,11 +259,14 @@ pub(super) fn live_due(
     snap: &Snap,
     i: &OverflowInput<'_>,
     mut v: Verdict,
+    live: &Reading,
     measured: &[Measured],
     eligible: &[bool],
 ) -> Verdict {
     let s = i.settings;
-    let due = matches!(&v.decision, Decision::Swap { reason, .. } if *reason == Reason::Threshold);
+    let failed = *live == Reading::Failed;
+    let due = failed
+        && matches!(&v.decision, Decision::Swap { reason, .. } if *reason == Reason::Threshold);
     let Some(live) = i.live_name.filter(|_| due || v.decision == Decision::Stay) else {
         return v;
     };
