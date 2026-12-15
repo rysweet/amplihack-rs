@@ -11,5 +11,8 @@
 - Such a move goes only to a plan login whose week for that model is below
   `--week-at`. With none, the watch stays. The flag still keeps credit and
   pay-per-token logins out for a named model's week.
+- When the live login's session or all-models week needs a swap on its own,
+  the move is not narrowed by that model's week: it can still go to a plan
+  login whose week for the model is spent, as before.
 - The decision's note names the model and why its week counted.
   ([#3885](https://github.com/rysweet/amplihack-rs/issues/3885))

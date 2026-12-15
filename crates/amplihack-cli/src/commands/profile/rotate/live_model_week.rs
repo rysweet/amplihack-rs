@@ -16,6 +16,8 @@
 //!   is then judged on its reading as measured, and the move goes only to a
 //!   plan login with room for that model ([`sideways`]). The flag still
 //!   keeps credit logins out: the rules for credits read it as it is.
+//!   When the session or all-models week needs a swap on its own, the
+//!   targets are not narrowed by any model week, as before.
 //!
 //! A live credit login, one with a standing block and a failed reading are
 //! left as they are. No clock and no I/O.
@@ -32,7 +34,8 @@ pub(super) struct Judged {
     /// The live probe as the decision judges it.
     pub probe: Probed,
     /// The models whose spent weeks alone make a swap off it due, for
-    /// [`sideways`].
+    /// [`sideways`]; none when its session or all-models week needs a swap
+    /// on its own, or when its reading failed.
     pub due_models: Vec<String>,
     /// The label of the named spent model when judging removed the swap its
     /// reading needed, for issue #3689's note.
@@ -70,6 +73,12 @@ pub(super) fn judge(
     let named = s.overflow_ignores_model_week;
     let counted = counted(s, &p, live, limits, t);
     if p.reading != Reading::Failed && !counted.is_empty() {
+        // A session or all-models week that needs a swap on its own makes
+        // the move an aggregate one: no model narrows its targets and no
+        // model is named as its cause, as on the #3799 path below.
+        if needs_swap(s, &p.aggregate_reading()) {
+            return judged(p, Vec::new(), None, false, None);
+        }
         let mut models: Vec<String> = p
             .windows
             .due_models(s.week_at, named)

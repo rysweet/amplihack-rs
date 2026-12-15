@@ -153,24 +153,51 @@ fn a_spent_week_of_a_listed_model_makes_a_move_due_despite_the_flag() {
 }
 
 /// T3. A standing Fable record on the live login, every plan login with its
-/// Fable week at or above `--week-at`, and a credit login with room. The
-/// flag keeps the credit login out: no move, and no test call.
+/// Fable week at or above `--week-at`, and a credit login with room: once
+/// with no Fable week, once with its Fable week below `--week-at`. The flag
+/// keeps the credit login out either way: no move, and no test call.
 #[test]
 fn with_no_plan_login_with_room_for_the_model_no_credit_login_is_taken() {
+    for credit_fable in [None, Some(40.0)] {
+        let f = fleet(&["aspen", "damson"], &[]);
+        private_run(&f, |t| {
+            f.mark_overflow("damson");
+            fable_record(&f, "work", t);
+            let mut c = watch_3885(&f, false);
+            set("work", fable(t, 8.0, 23.0, None));
+            set("aspen", fable(t, 0.0, 20.0, Some(98.0)));
+            set("spare", fable(t, 0.0, 20.0, Some(100.0)));
+            set("damson", fable(t, 0.0, 10.0, credit_fable));
+            let outcome = cycle(&mut c, t, Mode::Watch);
+            let log = f.log();
+            assert_ne!(outcome, CycleOutcome::Swapped, "{credit_fable:?}: {log}");
+            assert!(f.live_is("work"), "{credit_fable:?}: {log}");
+            assert!(swaps().is_empty(), "{credit_fable:?}: {log}");
+            assert!(calls().is_empty(), "{credit_fable:?}: {log}");
+        });
+    }
+}
+
+/// T4. The live login's session is spent and a Fable record stands on it.
+/// The session alone makes the move due, so no model week narrows its
+/// targets, as before #3885: it goes to a plan login with session room even
+/// though its Fable week is spent, and not to the credit login.
+#[test]
+fn a_session_move_is_not_narrowed_by_a_counted_model_week() {
     let f = fleet(&["aspen", "damson"], &[]);
     private_run(&f, |t| {
         f.mark_overflow("damson");
         fable_record(&f, "work", t);
         let mut c = watch_3885(&f, false);
-        set("work", fable(t, 8.0, 23.0, None));
-        set("aspen", fable(t, 0.0, 20.0, Some(98.0)));
-        set("spare", fable(t, 0.0, 20.0, Some(100.0)));
-        set("damson", fable(t, 0.0, 10.0, None));
+        set("work", fable(t, 99.0, 23.0, None));
+        set("aspen", fable(t, 0.0, 20.0, Some(100.0)));
+        set("spare", fable(t, 60.0, 20.0, Some(100.0)));
+        set("damson", fable(t, 0.0, 10.0, Some(40.0)));
         let outcome = cycle(&mut c, t, Mode::Watch);
         let log = f.log();
-        assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
-        assert!(f.live_is("work"), "{log}");
-        assert!(swaps().is_empty(), "{log}");
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("aspen") || f.live_is("spare"), "{log}");
+        assert_eq!(swaps_to("damson"), 0, "{log}");
         assert!(calls().is_empty(), "{log}");
     });
 }
