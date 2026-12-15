@@ -254,6 +254,7 @@ pub(super) fn leftovers(dir: &Path, store: &Path) -> Vec<String> {
 
 #[test]
 fn status_of_an_absent_store_creates_nothing() -> Result<()> {
+    let _env = GraphEnv::new();
     let dir = tempfile::tempdir()?;
     let store = dir.path().join(".amplihack").join("memory_graph.db");
 
@@ -264,6 +265,7 @@ fn status_of_an_absent_store_creates_nothing() -> Result<()> {
 
 #[test]
 fn status_reports_the_main_file_bytes_and_counts_without_writing() -> Result<()> {
+    let _env = GraphEnv::new();
     let dir = tempfile::tempdir()?;
     let store = dir.path().join("memory_graph.db");
     grow_store(&store, 3, 100)?;

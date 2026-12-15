@@ -26,6 +26,8 @@ pub(crate) use lbug::{
     SystemConfig as GraphDbSystemConfig,
 };
 
+#[cfg(test)]
+pub(crate) use handle::GRAPH_DB_BUFFER_POOL_ENV;
 pub(crate) use handle::{GraphDbBackend, GraphDbHandle, learning_graph_db_config};
 // Only re-exported at this level for the gated `ffi_test_support` surface;
 // production code imports it directly from `queries`.
