@@ -192,3 +192,7 @@ mod tests_issue_3860_cycle;
 #[cfg(test)]
 #[path = "tests_issue_3860_band.rs"]
 mod tests_issue_3860_band;
+
+#[cfg(test)]
+#[path = "tests_issue_3860_round7.rs"]
+mod tests_issue_3860_round7;
