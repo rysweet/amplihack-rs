@@ -193,6 +193,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let (unmeasured_plan, refused) = (snap.unmeasured_plan(), snap.refused_plan());
     // Every rule runs on the live reading as measured, at no less than its
     // highest figure in the window (#3181).
+    let regains_first = extra.regains_first.clone(); // #3860: `fresh_regain::kept`.
     let input = OverflowInput {
         settings: s,
         live_name,
@@ -207,7 +208,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             let mine = live_over && live_name == Some(&o.name) && !snap.platform_live();
             (mine && o.basis == super::super::fresh::live::Basis::Projected).then_some(o.session)
         }),
-        regains_first: extra.regains_first.as_ref(), // #3860: `fresh_regain::kept`.
+        regains_first: regains_first.as_ref(),
         swapped_at,
         now: t,
     };
