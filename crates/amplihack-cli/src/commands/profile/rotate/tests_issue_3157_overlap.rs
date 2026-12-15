@@ -125,3 +125,53 @@ fn a_dry_run_names_a_record_set_aside_and_writes_nothing() {
     assert_eq!(contents(dir.path()), before, "a dry run writes no record");
     assert!(a.live_is("work"));
 }
+
+/// The live login's reading is an hour old, its re-read fails and nothing
+/// shows high use, so the live step keeps it for the cycle (#3458). The
+/// second rotator's record of `aa` appears during the first one's reads, so
+/// the first decides again on the new set. That happens before the live
+/// step, so the step's stay stands and the first rotator stays on `work`.
+/// Decided again after the step, the stale reading would bring back a swap.
+#[test]
+fn a_live_login_kept_after_a_failed_live_read_stays_when_the_set_changes() {
+    let (a, b) = pair();
+    let dir = shared();
+    b_goes_live_on_aa(&b, dir.path());
+    let rec = dir.path().join(own(&b));
+    let body = std::fs::read(&rec).unwrap();
+    std::fs::remove_file(&rec).unwrap();
+    let mut old = at_threshold();
+    old.observed_at = Some(clock() - 3_600);
+    set("work", old);
+    DURING_READ.with(|d| {
+        *d.borrow_mut() = Some(Box::new(move || std::fs::write(&rec, &body).unwrap()));
+    });
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, mut c) = ctx_env(&a, Some(dir.path()));
+    c.reread_live = Some(|_, _, _| (Probed::failed(), None));
+    set_clock(clock() + 60);
+    let out = run_cycle(&mut c, Mode::OneShot).expect("the cycle runs");
+    assert!(
+        DURING_READ.with(|d| d.borrow().is_none()),
+        "the record appeared during the first rotator's reads"
+    );
+    assert_eq!(out, CycleOutcome::Stayed, "{}", log_of(&a.e));
+    assert!(a.live_is("work"), "{}", log_of(&a.e));
+}
+
+/// An unreadable ledger when the watch starts names no login, so the
+/// rotator's record is left as it is, not removed.
+#[test]
+fn an_unreadable_ledger_at_watch_start_leaves_the_record() {
+    let (_, b) = pair();
+    let dir = shared();
+    b_goes_live_on_aa(&b, dir.path());
+    let ledger = b.e.store.root().join(".auto-switch.d/rotate/ledger.json");
+    assert!(ledger.is_file(), "{}", ledger.display());
+    std::fs::write(&ledger, b"{").unwrap();
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, on) = ctx_env(&b, Some(dir.path()));
+    shared_live::start(&on);
+    let recs = records(dir.path());
+    assert_eq!(recs.get(&own(&b)).map(|r| &r["live"]), Some(&"aa".into()));
+}

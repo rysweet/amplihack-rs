@@ -157,8 +157,8 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     if ctx.stopping() {
         return Ok(outcome::stopped(&mut out, &m)); // #3782: no cycle or decision line
     }
-    // Issues #2211, #1870: before `failed_live` moves on, so it is counted once.
-    let m = fresh::live::step(ctx, &first, m)?;
+    // #2211, #1870: before `failed_live` moves on; #3157: so a stay the step makes stands.
+    let m = fresh::live::step(ctx, &first, read_again(ctx, &first, m)?)?;
     if ctx.stopping() {
         return Ok(outcome::stopped(&mut out, &m)); // #3782: a stop in the live re-read
     }
@@ -169,7 +169,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     let line = msg::cycle(name, &live_shown, &others_shown, platform)
         + &super::sign_in_end::cycle_entries(&first); // Issue #3750.
     ctx.probe_whys.emit(&mut out, now(), (&first, &m), &line); // Issue #3778.
-    let m = fresh::gate(ctx, &first, read_again(ctx, &first, m)?, Reread::Allowed)?; // #3157
+    let m = fresh::gate(ctx, &first, m, Reread::Allowed)?;
     let m = super::spend_blocks::credit_entry::check(ctx, &first, m, &mut out)?; // #3627
     // Issue #2909: what a later event cycle may take figures from; #3706: as measured.
     let kept = super::observe::model_evidence::measured(ctx, &first, m.probed.as_ref());

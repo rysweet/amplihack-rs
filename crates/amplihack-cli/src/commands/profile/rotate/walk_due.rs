@@ -207,10 +207,10 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
         Reading::Exhausted { .. } | Reading::Failed => (true, f64::INFINITY),
     };
     let ((past_a, week_a), (past_b, week_b)) = (figures(a.0), figures(b.0));
-    // Issue #3157: of two logins with room, one live elsewhere ranks second.
-    let room = |m: &Measured, past: bool| !model_full(m) && !past;
+    // Issue #3157: of two logins with room (`Measured::with_room`), one live
+    // elsewhere ranks second.
     let elsewhere = a.0.live_elsewhere != b.0.live_elsewhere;
-    if elsewhere && room(a.0, past_a) && room(b.0, past_b) {
+    if elsewhere && a.0.with_room(s) && b.0.with_room(s) {
         Won::NotLiveElsewhere
     } else if model_full(a.0) != model_full(b.0) {
         Won::ModelRoom

@@ -15,10 +15,10 @@
 //! by a stable id of its profile root and the host it runs on, holding
 //! `{"version":1,"live":"<profile>","at":<epoch>}`. Before a cycle's usage
 //! reads it lists DIR, skips its own file and takes each other file's
-//! `live`. It lists DIR again after those reads, before the confirming read,
-//! and decides again when the set of logins live elsewhere changed
+//! `live`. It lists DIR again after those reads, before the live step and
+//! the confirming read, and decides again when the set changed
 //! ([`read_again`]). That narrows the span in which two rotators whose cycles
-//! overlap take the same login to the confirming read and the swap; an
+//! overlap take the same login to those two steps and the swap; an
 //! exclusive claim on a target is issue #3890's. A missing or unreadable
 //! directory, an unreadable file and malformed content all count as "not
 //! live elsewhere", each with a `skip:` line naming the folder or file and
@@ -192,8 +192,10 @@ pub fn start(ctx: &Ctx) {
     let shown =
         crate::commands::profile::usage_cmd::sanitize_display(&dir.to_string_lossy(), false);
     say(ctx, &format!("shared live: on, folder {shown}"));
-    let live = ctx.rs.load_ledger().ok().flatten().and_then(|l| l.live);
-    record(ctx, live.as_deref(), (ctx.now)());
+    // An unreadable ledger names no login: the record is left as it is.
+    if let Ok(l) = ctx.rs.load_ledger() {
+        record(ctx, l.and_then(|l| l.live).as_deref(), (ctx.now)());
+    }
 }
 
 /// When a cycle's ledger record is written: keeps this rotator's live login
@@ -391,7 +393,7 @@ impl Measured {
     }
 }
 
-/// Ruling B of round 11: the folder read again before the confirming read.
+/// Ruling B of round 11: the folder read again before the live step.
 #[path = "shared_live_again.rs"]
 mod again_read;
 pub use again_read::read_again;
