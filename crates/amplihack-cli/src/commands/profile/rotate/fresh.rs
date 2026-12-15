@@ -61,10 +61,9 @@ pub const MAX_READING_AGE_SECS: i64 = 300;
 /// The most re-reads one cycle makes to confirm a target (not #3558's).
 pub const MAX_REREADS_PER_CYCLE: usize = 3;
 
-/// Reads one candidate again, within the given deadline;
-/// [`reread_as_configured`] outside tests. The deadline is what is left of the
-/// gate's one time limit (see [`gate`]), never a fresh probe deadline per
-/// read. Issue #2910: with the label of a read that said nothing.
+/// Reads one candidate again within what is left of the gate's one time limit (see
+/// [`gate`]), never a fresh deadline per read; [`reread_as_configured`] outside tests.
+/// Issue #2910: with the label of a read that said nothing.
 pub type RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLabel>);
 
 /// Whether the gate may read a stale target again.
@@ -205,8 +204,7 @@ pub(super) fn settle_timed(
         let called = extra.tested.get(&to) == Some(&true);
         let due = reread::due(&m) || ((post || by_refusal) && called);
         let known = extra.unconfirmed.get(&to).copied();
-        // Issue #3734: no read follows a refusal in the cycle.
-        let refused = extra.refused();
+        let refused = extra.refused(); // Issue #3734: no read follows a refusal.
         if (attempts > 0 || mode == Reread::Never || ctx.reread.is_none())
             && (!due || !recent || !weeks.allow_unread() || done.contains(&to))
         {
@@ -299,7 +297,8 @@ pub(super) fn settle_timed(
                     probes[i].1 = Probed::failed();
                 }
                 Step::NotTried(Limit::Refused) => {
-                    // Issue #3734: no read after a refusal; unknown for the cycle.
+                    // Issue #3734: unknown for the cycle. A declined call ends the tries.
+                    attempts += usize::from(extra.tested.get(&to) == Some(&false));
                     lines.push(fresh_msg::refused(&to));
                     extra.labels.insert(to.clone(), ProbeLabel::NotReadRefused);
                     extra.rejected.insert(to.clone());
@@ -379,8 +378,9 @@ pub(super) fn settle_timed(
         while let Some(c) = credit::carried(&m) {
             let left = budget.saturating_sub(spent());
             let state = (&mut probes, &mut extra, &mut lines);
-            if !credit::read_into(ctx, &m, &c, state, (mode, left)) {
-                m.decision = Decision::Stay;
+            let read = credit::read_into(ctx, &m, &c, state, (mode, left));
+            if !credit::goes_on(ctx, &mut m, read, &c, (&probes, &mut extra)) {
+                unconfirmed = m.seen.unconfirmed.clone().or(unconfirmed); // #3734
                 break;
             }
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;

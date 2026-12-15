@@ -7,7 +7,9 @@
 //!   reach such a move: the walk returns it after a read answers HTTP 429,
 //!   and the live step decides it after the walk, on the live credit login's
 //!   projected session. Issue #3734: after a read of the cycle answered HTTP
-//!   429 no such read is made, and the call before the move decides.
+//!   429 no such read is made. While the live login can still run the cycle
+//!   stays; when it cannot, the move stands on the login's kept reading and
+//!   the call before the move decides.
 //! - The second event in the walk's own order: a login whose stated reset
 //!   has passed is read first and answers HTTP 429, so the login with the
 //!   most room is carried, and the move to it rests on the freshness gate's
@@ -38,11 +40,10 @@ fn credit_carried(c: &mut Ctx, t: i64, live_session: f64) {
 /// plan login `spare`, with no kept reading, answers HTTP 429, which ends the
 /// walk with an `overflow-in` move onto `damson`, which it did not read.
 /// Issue #3734: after the 429 the cycle makes no further usage read, so the
-/// gate does not read `damson`. It has no reading for the rest of the cycle,
-/// as a credit login whose read failed (issue #3778), and the call before
-/// the move decides: here it is accepted and the cycle moves.
+/// gate does not read `damson`, and `work` can still run, so the cycle stays
+/// with no call. A later cycle that can read `damson` makes the move.
 #[test]
-fn after_a_refused_read_a_carried_credit_login_is_not_read_and_its_call_decides() {
+fn after_a_refused_read_a_carried_credit_login_is_not_read_and_the_cycle_stays() {
     let f = fleet(&["damson"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
@@ -50,13 +51,35 @@ fn after_a_refused_read_a_carried_credit_login_is_not_read_and_its_call_decides(
         credit_carried(&mut c, t, 90.0);
         refuse("spare");
         let outcome = cycle(&mut c, t, Mode::Watch);
-        assert_eq!(outcome, CycleOutcome::Swapped);
-        assert!(f.live_is("damson"), "{outcome:?}");
+        assert_ne!(outcome, CycleOutcome::Swapped);
+        assert!(f.live_is("work"), "{outcome:?}");
         assert_eq!(swaps(), [Reason::OverflowIn], "the walk's decision");
         assert_eq!((reads("work"), reads("spare"), reads("damson")), (1, 1, 0));
-        assert_eq!(calls(), ["damson"], "the call before the move (#3627)");
+        assert!(calls().is_empty(), "no call before a move that is not made");
         let log = f.log();
         assert!(!lines_with(&log, "reread: damson").is_empty(), "{log}");
+    });
+}
+
+/// Issue #3734, with the live login spent: `work` reads 100% of its
+/// session, so it cannot still run. After `spare`'s 429 the gate does not
+/// read `damson`; the move stands on its kept reading, below `--session-at`,
+/// and the call before the move is accepted, so the cycle moves.
+#[test]
+fn with_the_live_login_spent_a_refused_cycle_moves_onto_the_kept_reading_on_its_call() {
+    let f = fleet(&["damson"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        credit(&f);
+        credit_carried(&mut c, t, 100.0);
+        refuse("spare");
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("damson"), "{log}");
+        assert_eq!(swaps(), [Reason::OverflowIn]);
+        assert_eq!((reads("work"), reads("spare"), reads("damson")), (1, 1, 0));
+        assert_eq!(calls(), ["damson"], "the call before the move (#3627)");
     });
 }
 
@@ -84,25 +107,6 @@ fn a_projected_move_off_a_credit_login_reads_the_credit_target_first() {
         assert_eq!((reads("work"), reads("spare")), (2, 1));
         assert_eq!(reads("damson"), 1, "read once, by the gate");
         assert!(calls().is_empty(), "no call before a move that is not made");
-    });
-}
-
-/// Point 12, with the credit login still below the line when the gate reads
-/// it: the cycle moves onto `damson` on that read.
-#[test]
-fn a_credit_login_read_below_the_line_by_the_gate_is_moved_onto() {
-    let f = fleet(&["damson"], &[]);
-    private_run(&f, |t| {
-        let mut c = watch(&f);
-        credit(&f);
-        credit_carried(&mut c, t, 90.0);
-        set("damson", rd(t, 30.0, 30.0));
-        refuse("spare");
-        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
-        assert!(f.live_is("damson"));
-        // Issue #3734: `spare`'s 429 ends the cycle's reads.
-        assert_eq!(reads("damson"), 0);
-        assert_eq!(calls(), ["damson"], "the call before the move (#3627)");
     });
 }
 

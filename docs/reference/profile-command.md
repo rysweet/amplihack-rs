@@ -1503,7 +1503,17 @@ cycle's other reads, and is covered in the same way. A read that says
 nothing about the login, HTTP 429 included, leaves it with no reading for
 the rest of the cycle, logged as `reread: <name> failed; treated as
 unknown`. It stays a target, as any credit login whose read failed does,
-and the entry call decides (issue #3778). When nothing is left of the time
+and the entry call decides (issue #3778). Once a usage read of the cycle
+has answered HTTP 429, this read is not made (issue #3734), logged as
+`reread: <name> not read after HTTP 429; treated as unknown`. While the
+live login can still run the cycle then stays, and a later cycle that can
+read the credit login makes the move. When the live login cannot still run
+(it is blocked, or its reading is exhausted), the move stands on the
+credit login's kept reading, the entry call decides, and the swap line
+marks the target ` unconfirmed (not read after HTTP 429, reading <n>s
+old)`. A credit login whose kept reading is at or above `--session-at`,
+taken because no login below it can be, keeps that swap line's words that
+no login below `--session-at` had room. When nothing is left of the time
 limit the login is treated the same way, logged as `reread: <name> time
 limit reached; treated as unknown`. The check under the lock takes no
 reading, so a credit login not read in the cycle has no reading there
@@ -1605,7 +1615,9 @@ passed)`, and the cycle reads the next candidate.
 A candidate the cycle did not reach is decided on the reading the rotator
 kept of it while every window that reading reports is still open. Such a
 plan login is read by the confirmation before any swap to it, and such a
-credit login before any `overflow-in` move onto it, as described above. A
+credit login before any `overflow-in` move onto it, as described above,
+except after a read of the cycle answered HTTP 429, when neither is read
+again and the rules above for that case apply. A
 candidate with no such reading is unknown when the cycle stopped reading
 for one of the three reasons above, labelled `not read after HTTP 429`,
 `not read by the cycle's deadline` or `not read after a stop request`, as a
@@ -7967,7 +7979,7 @@ does not start another candidate's probe.
 | Failed or unknown confirmation, on a due swap, with a recent usable target reading, the target's per-model weeks known and none at or above `--week-at` | Accept the target on that recent reading under issue #2820's recovery rule. The per-model weeks are known when a per-model week of the target's current week is in its probe or stored reading, or when a reading the rotator made of the target reported none. When the target's read in this cycle failed, a `watch` rotator's kept reading of the target counts as such a reading if it was taken no earlier than the reading the decision used. Otherwise the target is unknown and rejected. |
 | Failed or unknown confirmation, on a due swap, while the live login has no recorded block, with the target's reading showing more session or week use than the live login's reading, or than its last good reading when the live read also failed | Reject the target and reconsider selection. When every target shows more use, stay. |
 | The target's read in this cycle failed or was unknown, on a swap that is not due (`overflow-out`, plan-room, upgrade), and the reading the rotator kept of the target was taken after its windows' stated resets | One test call on the target: the call of the [accepted-call check](#the-accepted-call-check), at most once per login per cycle, never in a read-only run and never with no check installed. When the call is accepted, the target is taken on the reading the decision used under the due-swap guards below: at most five hours old, later than its last departure or damping, its per-model weeks known with none at or above `--week-at`, and no more use than a live login that can still run. A live credit login at a threshold can still run; a blocked one cannot. The swap line marks the target `unconfirmed (<label>, reading <n>s old)`. Any other answer rejects the target for the cycle. |
-| The target's read in this cycle, or its confirming read, answered HTTP 429 (`HTTP 429`, `HTTP 429 (usage retry deadline not saved)`, `HTTP 429 (usage retry deadline not passed)`, or `not read after HTTP 429`) | A 429 is not a reading (issue #3734). The target is judged on the reading the decision used, its last good reading for a failed probe, under the data guards of the due-swap rule: at most five hours old and later than its last departure or damping, its per-model weeks known with none at or above `--week-at`, and no more use than the live login. On a due swap (the live login is blocked or at a threshold) the target is taken on that reading with no call. On a swap that is not due (`overflow-out`, plan-room, upgrade), the gate first makes one test call on the target, as in the row above but with no need for a reading taken after its resets. An accepted call lets the target be taken; a call that is not accepted, or that cannot be made, rejects it for the cycle, and the decision stays or moves to the next candidate. A target that fails a guard is rejected as before. `HTTP 429 (usage retry deadline not passed)` sent no request, so it does not stop the cycle's further reads. |
+| The target's read in this cycle, or its confirming read, answered HTTP 429 (`HTTP 429`, `HTTP 429 (usage retry deadline not saved)`, `HTTP 429 (usage retry deadline not passed)`, or `not read after HTTP 429`) | A 429 is not a reading (issue #3734). The target is judged on the reading the decision used, its last good reading for a failed probe, under the data guards of the due-swap rule: at most five hours old and later than its last departure or damping, its per-model weeks known with none at or above `--week-at`, and no more use than the live login. On a due swap (the live login is blocked or at a threshold) the target is taken on that reading with no call. On a swap that is not due (`overflow-out`, plan-room, upgrade), the gate first makes one test call on the target, as in the row above but with no need for a reading taken after its resets. An accepted call lets the target be taken; a call that is not accepted, or that cannot be made, rejects it for the cycle. After a call that is not accepted the cycle stays, whether the target's own read answered HTTP 429 or the target was not read again after another login's 429; the next candidate gets no call of its own. A target that fails a guard is rejected as before. `HTTP 429 (usage retry deadline not passed)` sent no request, so it does not stop the cycle's further reads. |
 | Failed or unknown confirmation on a swap that is not due, with no accepted test call | Reject the target. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
@@ -8027,8 +8039,10 @@ accepted test call on a swap that is not due (`unconfirmed (not read after
 HTTP 429, reading <n>s old)`), or is unknown for the cycle (`reread: <name> not
 read after HTTP 429; treated as unknown`). The read of a credit login before
 an `overflow-in` move and the read of a plan login whose stored reset has
-passed are skipped the same way; the credit login is then left to its entry
-call, as a credit login whose read failed. The rule lasts for the cycle
+passed are skipped the same way. After the skipped credit read the cycle
+stays while the live login can still run; when it cannot, the move onto the
+credit login stands on its kept reading and its entry call decides (see
+[Rotate wake](#rotate-wake)). The rule lasts for the cycle
 only, in memory; the next cycle reads as usual. The live login's own read is
 made first and is never decided on a last good reading. The one exception
 to "no further usage read" is the live step's re-read of the live login

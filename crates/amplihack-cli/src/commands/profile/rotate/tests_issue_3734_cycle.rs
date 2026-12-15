@@ -160,6 +160,40 @@ fn a_not_due_move_takes_a_429_candidate_on_its_last_good_reading() {
             assert_eq!(calls, expected, "{label} {check:?}");
         }
     }
+    // A read withheld under the login's saved retry deadline follows an
+    // earlier 429 and is judged as one: the one call decides. It sent no
+    // request, so it does not end the cycle's reads: in test (b)'s cycle,
+    // `top` is still read.
+    for (label, s) in BOTH {
+        for accept in [true, false] {
+            let f = fleet(&["aa"], &[]);
+            f.history("aa", 120, 0, 0);
+            f.model_week("aa", 10.0);
+            let table = [("aa", unread())];
+            let held = [("aa", ProbeLabel::RetryHeld)];
+            let live = rd(60.0, 40.0, None);
+            let (out, reads, calls) =
+                cycle_called(&f, s(), live, &table, &held, counted_429, accept);
+            let log = f.log();
+            assert_eq!(
+                out == CycleOutcome::Swapped,
+                accept,
+                "{label} {accept}: {log}"
+            );
+            assert_eq!(f.live_is("aa"), accept, "{label} {accept}: {log}");
+            assert_eq!(
+                (reads, calls),
+                (0, vec!["aa".to_string()]),
+                "{label} {accept}"
+            );
+        }
+        let f = fleet(&["top", "lg"], &[]);
+        f.history("lg", 1800, 0, 45);
+        let table = [("top", rd(0.0, 40.0, Some(clock() - 60))), ("lg", unread())];
+        let held = [("lg", ProbeLabel::RetryHeld)];
+        let (_, reads) = cycle(&f, s(), rd(86.0, 65.0, None), &table, &held, counted_room);
+        assert_eq!(reads, 1, "{label}: a later read is still made: {}", f.log());
+    }
 }
 
 /// Review of #3734: the confirming re-read of a target answers HTTP 429 in
@@ -185,7 +219,43 @@ fn a_reread_that_answers_429_is_taken_only_after_an_accepted_call() {
             } else {
                 assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
                 assert!(f.live_is("work"), "{label}: {log}");
+                let passed_over = log.lines().any(|l| l.contains("reject: top"));
+                assert!(passed_over, "{label}: the first pass passes it over: {log}");
             }
+        }
+    }
+}
+
+/// Review of #3734: after a test call that is not accepted the cycle stays,
+/// however its target came to be unread: its own read answered HTTP 429, or
+/// it was not read again because another login's read did. The second
+/// candidate gets no call of its own.
+#[test]
+fn after_a_call_that_is_not_accepted_the_cycle_stays_with_two_candidates() {
+    for (label, s) in BOTH {
+        for own in [true, false] {
+            let f = fleet(&["aa", "bb", "lg"], &[]);
+            f.history("aa", 120, 0, 0);
+            f.history("lg", 1800, 0, 45);
+            f.model_week("aa", 10.0);
+            f.model_week("bb", 10.0);
+            let aa = if own {
+                unread()
+            } else {
+                rd(0.0, 20.0, Some(clock() - 60))
+            };
+            let bb = rd(0.0, 30.0, Some(clock() - 60));
+            let table = [("aa", aa), ("bb", bb), ("lg", unread())];
+            let first = if own { "aa" } else { "lg" };
+            let refused = [(first, ProbeLabel::Http429), ("lg", ProbeLabel::Http429)];
+            let live = rd(60.0, 40.0, None);
+            let (out, reads, calls) =
+                cycle_called(&f, s(), live, &table, &refused, counted_429, false);
+            let log = f.log();
+            assert_ne!(out, CycleOutcome::Swapped, "{label} own={own}: {log}");
+            assert!(f.live_is("work"), "{label} own={own}: {log}");
+            assert_eq!(reads, 0, "{label} own={own}: {log}");
+            assert_eq!(calls, ["aa"], "{label} own={own}: one call: {log}");
         }
     }
 }

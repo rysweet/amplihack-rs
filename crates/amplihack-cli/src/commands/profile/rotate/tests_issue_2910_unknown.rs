@@ -246,8 +246,7 @@ fn a_blocked_live_login_takes_a_target_on_its_recent_reading() {
 
 /// Issues #2820, #3105 and #3691 together: when the swap is not due (an
 /// upgrade or a plan-room move), or without a recent reading, nothing is
-/// taken without a fresh reading. Issue #3734: a refused read (HTTP 429) is
-/// the exception, covered below; these use a transport failure.
+/// taken without a fresh reading.
 #[test]
 fn without_a_due_swap_or_a_recent_reading_nothing_is_taken_unread() {
     for (swap_due, recent) in [(false, true), (true, false), (false, false)] {
@@ -258,10 +257,10 @@ fn without_a_due_swap_or_a_recent_reading_nothing_is_taken_unread() {
         };
         let f = Facts {
             failed_now: true,
-            label: Some(Transport),
+            label: Some(Http429),
             ..base
         };
-        assert_eq!(next(&f), Step::Reject(Why::Unknown(Transport)), "{f:?}");
+        assert_eq!(next(&f), Step::Reject(Why::Unknown(Http429)), "{f:?}");
         let f = Facts {
             attempts: MAX_REREADS_PER_CYCLE,
             ..base

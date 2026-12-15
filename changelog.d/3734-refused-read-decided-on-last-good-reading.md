@@ -9,8 +9,9 @@
   with none at or above `--week-at`, and it shows no more use than the live
   login. On a due swap it is taken on that reading. On a swap that is not
   due, one test call is made on it first, and it is taken only when that
-  call is accepted; otherwise the cycle stays or moves to the next
-  candidate. The same holds for a read held under the login's saved retry
+  call is accepted. After a call that is not accepted the cycle stays,
+  whether the target's own read answered 429 or it was not read again after
+  another login's 429. The same holds for a read held under the login's saved retry
   deadline after an earlier 429. Before, a swap that was not due rejected
   such a target with `reading unknown (HTTP 429)` and work stayed on overflow
   logins while plan logins had room. The live login is never decided on a
@@ -19,7 +20,12 @@
   usage read: no target confirmation, no read of a credit login before a move
   onto it, and no read of a plan login whose stored reset has passed. A target
   it would have read is taken on the reading it holds under the same checks
-  and the same test call, or is unknown for the cycle. The next cycle reads as usual. The one read
+  and the same test call, or is unknown for the cycle. A credit login an
+  `overflow-in` move would take on its kept reading is not moved onto
+  unread while the live login can still run: the cycle stays, and a later
+  cycle that can read it makes the move. When the live login cannot still
+  run, the move stands on the kept reading, its entry call decides, and the
+  swap line marks the target unconfirmed. The next cycle reads as usual. The one read
   still made is the live step's re-read of a stale live reading, since the
   live login is never decided on a last good reading; whether a 429 should
   stop it too is left open on #3734.
