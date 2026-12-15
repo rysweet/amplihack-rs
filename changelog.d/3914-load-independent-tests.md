@@ -1,6 +1,6 @@
-### Login-event and rotator tests no longer depend on host load
+### Login-event, rotator and goal-loop tests no longer depend on host load
 
-Part of [#3914](https://github.com/rysweet/amplihack-rs/issues/3914).
+Fixes [#3914](https://github.com/rysweet/amplihack-rs/issues/3914).
 
 #### Fixed
 
@@ -14,9 +14,15 @@ Part of [#3914](https://github.com/rysweet/amplihack-rs/issues/3914).
   test-only step pipe, armed only under the test home guard. A rotator told
   to be stepped that cannot arm its pipes logs why and exits, so the test
   fails with evidence instead of waiting with no bound.
+- `amplihack recipe run` waits for its runner's capability answer until the
+  run is stopped (a signal, or its parent's exit), not for ten seconds. On a
+  heavily loaded host a goal loop's turn run passed that limit and failed
+  before any step, so the loop wrote no decision for that turn and ran
+  another; this is why the merge-authority goal-loop test found no turn-001
+  decision. A run stopped while it waits for the answer ends with the
+  signal's status. The start-up freshness check keeps its ten-second limit.
 
 #### Changed
 
 - The merge-authority goal-loop tests report every turn's records when a
-  drive writes no turn decision. The load-only failure itself is not fixed
-  and is tracked in [#3921](https://github.com/rysweet/amplihack-rs/issues/3921).
+  drive writes no turn decision.

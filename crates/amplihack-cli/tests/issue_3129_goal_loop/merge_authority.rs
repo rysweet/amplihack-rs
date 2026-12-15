@@ -186,11 +186,13 @@ fn drive(adapter: &str, case: &str, extra: &[&str]) -> (Harness, Output) {
     // The loop's own records exist before any value in them is checked, so a
     // drive that did not produce them reports its diagnostics, not NotFound.
     //
-    // This reports the load-only failure of #3914 item 3; it does not fix
-    // it. `command.output()` above returns only after the drive has ended,
-    // so a missing record comes from the drive's own turns (a failed turn
-    // 001 that a later turn ran past is the suspected cause), not from the
-    // test reading early. The cause is tracked in #3921.
+    // `command.output()` above returns only after the drive has ended, so a
+    // missing record comes from the drive's own turns, not from the test
+    // reading early. Under heavy load (#3914 item 3) turn 001's run failed
+    // its runner capability probe on a ten-second limit before any step,
+    // and turn 002 ended the drive. That probe now waits until the run is
+    // stopped (`issue_3914_runner_probe`); this check keeps any other failed
+    // turn reported with its records.
     for record in [
         h.state.join("turns/001/decision.json"),
         h.state.join("loop-end.json"),

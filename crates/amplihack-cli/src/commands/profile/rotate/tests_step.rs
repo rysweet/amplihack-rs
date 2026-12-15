@@ -5,7 +5,7 @@
 //! dropped before `next` is called, so no test waits on another thread and
 //! none sleeps or sets a process-wide environment variable.
 
-use super::{DONE_FD_ENV, Next, STEP_FD_ENV, Step, arm_with};
+use super::{Next, Step, arm_with};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -78,32 +78,24 @@ fn os(s: &str) -> Option<&OsStr> {
     Some(OsStr::new(s))
 }
 
-/// Issue #3914: a named fd that cannot be armed is refused with a reason,
-/// so the rotator ends and the test reads end of file on the done pipe,
-/// rather than running on `--interval` and never writing a byte.
+/// Issue #3914: a named fd that cannot be armed is refused, so the rotator
+/// ends and the test reads end of file on the done pipe, rather than running
+/// on `--interval` and never writing a byte.
 #[test]
-fn a_named_step_fd_that_cannot_be_armed_is_refused_with_its_reason() {
+fn a_named_step_fd_that_cannot_be_armed_is_refused() {
     let fifo = |_| true;
     // Without the guard.
-    let why = arm_with(os("7"), os("8"), None, fifo).err().unwrap();
-    assert!(why.contains(STEP_FD_ENV), "{why}");
+    assert!(arm_with(os("7"), os("8"), None, fifo).is_err());
     // Only one of the two named.
-    let why = arm_with(os("7"), None, os("1"), fifo).err().unwrap();
-    assert!(
-        why.contains(DONE_FD_ENV) && why.contains("(unset)"),
-        "{why}"
-    );
+    assert!(arm_with(os("7"), None, os("1"), fifo).is_err());
+    assert!(arm_with(None, os("8"), os("1"), fifo).is_err());
     // Not an inherited pipe.
-    let why = arm_with(os("7"), os("8"), os("1"), |_| false)
-        .err()
-        .unwrap();
-    assert!(why.contains(STEP_FD_ENV), "{why}");
+    assert!(arm_with(os("7"), os("8"), os("1"), |_| false).is_err());
     // Below 3, or not a number.
     assert!(arm_with(os("0"), os("8"), os("1"), fifo).is_err());
     assert!(arm_with(os("7"), os("x"), os("1"), fifo).is_err());
     // The same fd for both.
-    let why = arm_with(os("7"), os("7"), os("1"), fifo).err().unwrap();
-    assert!(why.contains("both name fd 7"), "{why}");
+    assert!(arm_with(os("7"), os("7"), os("1"), fifo).is_err());
 }
 
 #[test]

@@ -40,7 +40,13 @@ network/update check or model invocation. A supported Codex report is:
 
 Property order and compatible additional fields are accepted. Duplicate property
 names, trailing data, invalid UTF-8, malformed JSON, wrong types, failed probes
-and unsupported schemas fail validation. Probes have bounded duration and output.
+and unsupported schemas fail validation. Probes have bounded output. The
+start-up freshness check ends its probe after ten seconds. The probe that
+`amplihack recipe run` takes before every run has no time limit: it ends when
+the runner answers or when the run is stopped (a stop signal, or the parent
+run's exit), as the wait for the runner itself does, and the run then exits
+with that stop's status. A loaded host therefore cannot fail a run at its
+probe (#3914).
 Unsupported Codex platforms advertise an empty array rather than claiming support.
 
 Python and Node are optional; semantic parsing uses existing native JSON support.

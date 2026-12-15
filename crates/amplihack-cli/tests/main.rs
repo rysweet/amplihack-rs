@@ -807,3 +807,8 @@ mod issue_3817_spend_model_limit;
 // login under the ceiling has session room.
 #[path = "issue_3860_above_ceiling.rs"]
 mod issue_3860_above_ceiling;
+
+// Issue #3914: a recipe run's runner capability probe waits until the run is
+// stopped, never for a fixed time, so a loaded host cannot fail a turn run.
+#[path = "issue_3914_runner_probe.rs"]
+mod issue_3914_runner_probe;

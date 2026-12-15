@@ -192,16 +192,19 @@ pub const STEP_FD_ENV: &str = "AMPLIHACK_TEST_ROTATOR_STEP_FD";
 pub const DONE_FD_ENV: &str = "AMPLIHACK_TEST_ROTATOR_DONE_FD";
 
 /// Issue #3914: drives a rotator one cycle at a time. The rotator's first
-/// cycle starts on its own; each later one starts on [`Steps::cycle`]. Each
-/// cycle waits for every read, so no cycle can end while a probe is held,
-/// and [`Steps::ended`] returns once a cycle has ended. Nothing here has a
-/// time limit: every ordering is a byte in a pipe or a pipe's end.
+/// cycle starts on its own; a later one would start only on a byte in the
+/// step pipe, which no test writes, so a stepped rotator runs exactly one
+/// cycle. That cycle waits for every read, so it cannot end while a probe
+/// is held, and [`Steps::ended`] returns once it has ended. Nothing here has
+/// a time limit: every ordering is a byte in a pipe or a pipe's end.
 ///
 /// Dropping it ends the step pipe, and the rotator then waits on its
 /// `--interval` again.
 pub struct Steps {
-    /// The step pipe's write end, kept by the test.
-    ask: PipeWriter,
+    /// The step pipe's write end. It is held open, never written, so the
+    /// rotator waits for a byte after its first cycle instead of reading end
+    /// of file and returning to its `--interval`.
+    _ask: PipeWriter,
     /// The done pipe's read end, kept by the test.
     said: PipeReader,
     /// The ends the rotator inherits, closed in the test by
@@ -215,7 +218,7 @@ impl Steps {
         let (trigger, ask) = std::io::pipe().expect("create the step pipe");
         let (said, done) = std::io::pipe().expect("create the done pipe");
         Self {
-            ask,
+            _ask: ask,
             said,
             theirs: Some((trigger, done)),
         }
@@ -248,14 +251,6 @@ impl Steps {
     /// that started the rotator has run.
     pub fn started(&mut self) {
         self.theirs = None;
-    }
-
-    /// Starts the rotator's next cycle.
-    pub fn cycle(&mut self) {
-        use std::io::Write;
-        self.ask
-            .write_all(&[1])
-            .expect("ask the rotator for a cycle");
     }
 
     /// Returns once the rotator's current cycle has ended. Panics when the

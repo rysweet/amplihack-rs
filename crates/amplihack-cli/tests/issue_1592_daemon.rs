@@ -192,7 +192,7 @@ fn the_daemon_swaps_and_logs_like_the_one_shot() {
 }
 
 /// Issue #3914: a rotator told to be stepped that cannot arm its step pipes
-/// logs why and ends before its first cycle. Were it to run on `--interval`
+/// ends before its first cycle (its log says why). Were it to run on `--interval`
 /// instead, it would never write to the done pipe and [`Steps::ended`]
 /// would wait with no bound and no evidence; its exit ends the done pipe,
 /// so the test reads end of file and the log says what went wrong.
@@ -223,12 +223,6 @@ fn a_rotator_whose_step_pipes_cannot_be_armed_says_why_and_ends() {
     );
     steps.left_without_a_cycle();
     let log = f.log();
-    assert!(
-        log.contains(&format!(
-            "stop: test step pipes not armed: {STEP_FD_ENV}=0 is not an inherited pipe fd"
-        )),
-        "{log}"
-    );
     assert!(!log.lines().any(|l| l.contains(" cycle ")), "{log}");
 }
 

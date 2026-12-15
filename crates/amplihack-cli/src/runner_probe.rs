@@ -100,8 +100,20 @@ mod pipe;
 mod pipe;
 #[cfg(any(unix, windows))]
 use pipe::Pipe;
+/// When a capture stops waiting for a probe that has not ended.
+#[derive(Clone, Copy)]
+pub(crate) enum Until<'a> {
+    /// Ten seconds after the probe started. The start-up freshness check
+    /// uses it, where a runner that never answers must not hold every command.
+    Deadline,
+    /// Only when `stopped` returns true, for a caller that is itself stopped
+    /// by an event (a signal, its parent's exit). Elapsed time never ends
+    /// this wait, so a slow host cannot fail the probe (#3914): a recipe run
+    /// waits for the runner's answer as it waits for the runner itself.
+    Stopped(&'a dyn Fn() -> bool),
+}
 #[cfg(any(unix, windows))]
-pub(crate) fn capture(binary: &Path) -> Result<Output> {
+pub(crate) fn capture_until(binary: &Path, until: Until<'_>) -> Result<Output> {
     let mut command = Command::new(binary);
     command
         .arg("--capabilities")
@@ -122,7 +134,7 @@ pub(crate) fn capture(binary: &Path) -> Result<Output> {
     let result = (|| {
         let mut stdout = Pipe::new(probe.child.stdout.take().context("probe stdout missing")?)?;
         let mut stderr = Pipe::new(probe.child.stderr.take().context("probe stderr missing")?)?;
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let started = Instant::now();
         loop {
             stdout.drain()?;
             stderr.drain()?;
@@ -143,10 +155,15 @@ pub(crate) fn capture(binary: &Path) -> Result<Output> {
                     stderr: stderr.bytes,
                 });
             }
-            ensure!(
-                Instant::now() < deadline,
-                "capability probe exceeded deadline"
-            );
+            match until {
+                Until::Deadline => ensure!(
+                    elapsed(started) < Duration::from_secs(10),
+                    "capability probe exceeded deadline"
+                ),
+                Until::Stopped(stopped) => {
+                    ensure!(!stopped(), "capability probe stopped with its caller")
+                }
+            }
             thread::sleep(Duration::from_millis(10));
         }
     })();
@@ -161,9 +178,31 @@ pub(crate) fn capture(binary: &Path) -> Result<Output> {
 }
 /// Reject platforms without a bounded pipe mechanism before starting a child.
 #[cfg(not(any(unix, windows)))]
-pub(crate) fn capture(_binary: &Path) -> Result<Output> {
+pub(crate) fn capture_until(_binary: &Path, _until: Until<'_>) -> Result<Output> {
     anyhow::bail!("bounded capability capture is unsupported on this platform")
 }
+/// The time since `started`, as the deadline sees it. Tests may add to it
+/// to show which waits read the clock: in-process through
+/// [`testing::with_elapsed_skew`], and in the `test-support` build of the
+/// binary through `AMPLIHACK_TEST_PROBE_CLOCK_SKEW_SECS`. Release builds
+/// read neither.
+#[cfg(any(unix, windows))]
+fn elapsed(started: Instant) -> Duration {
+    let elapsed = started.elapsed();
+    #[cfg(test)]
+    let elapsed = elapsed + testing::elapsed_skew();
+    #[cfg(feature = "test-support")]
+    let elapsed = elapsed
+        + std::env::var(CLOCK_SKEW_ENV)
+            .ok()
+            .and_then(|secs| secs.parse().ok())
+            .map_or(Duration::ZERO, Duration::from_secs);
+    elapsed
+}
+/// Whole seconds the `test-support` build adds to every elapsed time the
+/// probe's deadline reads (issue #3914).
+#[cfg(all(any(unix, windows), feature = "test-support"))]
+const CLOCK_SKEW_ENV: &str = "AMPLIHACK_TEST_PROBE_CLOCK_SKEW_SECS";
 
 #[cfg(test)]
 #[path = "runner_probe/testing.rs"]

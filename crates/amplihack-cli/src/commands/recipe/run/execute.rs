@@ -802,7 +802,17 @@ pub(super) fn execute_recipe_via_rust_fresh(
     let recipe_name = recipe_name_for_correlation(recipe_path);
     // Issue #2582: the report is kept, so the context transport can check
     // for `context_file_v1` without a second probe.
-    let runner_report = match crate::runner_validation::probe(&binary, &agent_binary.binary) {
+    //
+    // Issue #3914: the probe ends when the runner answers or when this run is
+    // stopped, as the wait for the runner itself does, never after a fixed
+    // time. On a heavily loaded host a ten-second limit failed a nested turn
+    // run before any step, and a goal loop then ran past that turn.
+    let stopped = || super::stop_signal::pending().is_some();
+    let runner_report = match crate::runner_validation::probe_until(
+        &binary,
+        &agent_binary.binary,
+        crate::runner_probe::Until::Stopped(&stopped),
+    ) {
         Ok(report) => report,
         Err(error) => {
             let correlation = RecipeRunCorrelation::new(
@@ -812,6 +822,17 @@ pub(super) fn execute_recipe_via_rust_fresh(
                 binary.as_path(),
             );
             correlation.emit_early();
+            // A stop during the probe ends the run as a stop at any later
+            // point does: with the signal's exit status (75 for an orphan).
+            if let Some(signal) = super::stop_signal::pending() {
+                return Err(fail_with_final_record(
+                    &correlation,
+                    RecipeRunFinalStatus::Failure,
+                    None,
+                    None,
+                    anyhow::Error::new(super::stop_signal::StoppedBySignal(signal)),
+                ));
+            }
             // The code first, unchanged, then why the probe failed (issue
             // #2931): a step name and an OS error, never runner output.
             eprintln!(
