@@ -122,7 +122,7 @@
 use super::super::super::decide::{Decision, Measured, Probed, Reason};
 use super::super::super::fresh::{self, made_read};
 use super::super::super::log::wake_msg::Unread;
-use super::super::super::measure::{Gathered, Live, cycle_deadline};
+use super::super::super::measure::{Gathered, Live};
 use super::super::super::observe::{Measurement, Snap};
 use super::super::super::overflow::{Tag, credit};
 use super::super::Ctx;
@@ -131,7 +131,7 @@ use super::{ReadFn, models_belong};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// What the walk does after a decision.
 enum Settle {
@@ -154,7 +154,7 @@ pub(super) fn measure(
     unbound: &[ProfileName],
 ) -> Result<Measurement, ProfileError> {
     let (at, start) = (c.at, Instant::now());
-    let deadline = cycle_deadline(start, Duration::from_secs(ctx.settings.interval));
+    let deadline = ctx.cycle_deadline(start);
     let walk = order::order(ctx, snap, to_read, at, &c.live_elsewhere); // #3157
     let (queue, mut carried) = order::event_split(ctx, snap, walk, at);
     carried.extend(spent);

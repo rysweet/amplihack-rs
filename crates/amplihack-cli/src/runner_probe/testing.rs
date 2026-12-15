@@ -19,6 +19,24 @@ pub fn with_cleanup_result_hook<R>(
     let _reset = Reset;
     run()
 }
+thread_local! { static SKEW: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) }; }
+/// Runs `run` with `skew` added to every elapsed time the probe's deadline
+/// reads on this thread, as though that much more time had passed.
+#[allow(dead_code)] // Used by the dedicated integration test source inclusion.
+pub fn with_elapsed_skew<R>(skew: Duration, run: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SKEW.with(|s| s.set(Duration::ZERO));
+        }
+    }
+    SKEW.with(|s| s.set(skew));
+    let _reset = Reset;
+    run()
+}
+pub(super) fn elapsed_skew() -> Duration {
+    SKEW.with(std::cell::Cell::get)
+}
 pub(super) fn check() -> Result<()> {
     HOOK.with(|h| match h.borrow_mut().as_mut() {
         Some(h) => h(),

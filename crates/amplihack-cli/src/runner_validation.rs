@@ -153,10 +153,19 @@ impl<'de> Deserialize<'de> for Report {
 }
 
 pub(crate) fn probe(binary: &Path, provider: &str) -> Result<Value> {
+    probe_until(binary, provider, crate::runner_probe::Until::Deadline)
+}
+
+/// [`probe`], waiting for the runner's answer until `until` ends the wait.
+pub(crate) fn probe_until(
+    binary: &Path,
+    provider: &str,
+    until: crate::runner_probe::Until<'_>,
+) -> Result<Value> {
     // The capture chain is static step text and operating-system errors
     // (`runner_probe.rs`), so it may be kept as the cause.
-    let output =
-        crate::runner_probe::capture(binary).map_err(|e| probe_failed(format!("{e:#}")))?;
+    let output = crate::runner_probe::capture_until(binary, until)
+        .map_err(|e| probe_failed(format!("{e:#}")))?;
     if !output.status.success() {
         return Err(probe_failed(exit_cause(output.status)));
     }

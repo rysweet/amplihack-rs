@@ -170,6 +170,40 @@ impl fmt::Display for StoppedBySignal {
 
 impl std::error::Error for StoppedBySignal {}
 
+/// Issue #3914: the error that ends a run stopped while it waited for its
+/// runner's capability answer, or `None` when no stop is pending. A stop
+/// during the probe ends the run as a stop at any later point does, with
+/// the signal's exit status, or 75 and `orphaned.json` for an orphan stop
+/// (issue #1976: a parent already gone sets that stop before the probe
+/// ends). The record is written from here, before the run folder exists.
+pub(super) fn stopped_during_probe(
+    recipe_name: &str,
+    working_dir: &std::path::Path,
+    runner: &std::path::Path,
+    tree_id: &str,
+) -> Option<anyhow::Error> {
+    let signal = pending()?;
+    let correlation = super::correlation::RecipeRunCorrelation::new(
+        recipe_name.to_string(),
+        working_dir,
+        &std::collections::BTreeMap::new(),
+        runner,
+    );
+    correlation.emit_early();
+    let stopped = anyhow::Error::new(StoppedBySignal(signal));
+    if signal == ORPHANED as i32 {
+        super::execute::record_orphan(&correlation, None, tree_id);
+        return Some(stopped);
+    }
+    Some(super::execute::fail_with_final_record(
+        &correlation,
+        super::correlation::RecipeRunFinalStatus::Failure,
+        None,
+        None,
+        stopped,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

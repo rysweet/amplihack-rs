@@ -22,7 +22,7 @@ fn timeout_and_cleanup_failure_are_both_reported_with_bounded_reader_release() {
             // then inject its reported failure. Never leave the real fixture running.
             let result = runner_probe::testing::with_cleanup_result_hook(
                 || anyhow::bail!("injected probe cleanup failure"),
-                || runner_probe::capture(&binary),
+                || runner_probe::capture_until(&binary, runner_probe::Until::Deadline),
             );
             let error = format!("{:#}", result.unwrap_err());
             assert!(error.contains("deadline"), "{error}");
@@ -54,7 +54,11 @@ fn actual_setup_read_termination_and_reap_failures_are_visible() {
                 // The invalid syscall arguments prevent the actual operation. The
                 // with_fault guard cleans the fixture AFTER observing capture's failure.
                 with_fault(fault, || {
-                    let error = format!("{:#}", runner_probe::capture(&binary).unwrap_err());
+                    let error = format!(
+                        "{:#}",
+                        runner_probe::capture_until(&binary, runner_probe::Until::Deadline)
+                            .unwrap_err()
+                    );
                     assert!(error.contains(expected), "{fault:?}: {error}");
                     #[cfg(target_os = "linux")]
                     assert_eq!(

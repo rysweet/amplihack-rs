@@ -39,7 +39,7 @@ use std::thread::{self, JoinHandle};
 pub(super) const LIFETIME_FD_ENV: &str = "AMPLIHACK_TEST_ROTATOR_LIFETIME_FD";
 
 /// Set to `1` by the test harness only; production never sets it.
-const TEST_GUARD_ENV: &str = "AMPLIHACK_TEST_HOME_GUARD";
+pub(super) const TEST_GUARD_ENV: &str = "AMPLIHACK_TEST_HOME_GUARD";
 
 /// Returns the fd to watch when every arming condition holds: the variable
 /// is UTF-8 that parses, untrimmed, as an `i32` of at least 3; the guard is
