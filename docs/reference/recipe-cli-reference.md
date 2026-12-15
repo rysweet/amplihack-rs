@@ -19,6 +19,7 @@ Command-line reference for `amplihack recipe`.
 - [amplihack recipe guide](#amplihack-recipe-guide)
 - [amplihack recipe guidance](#amplihack-recipe-guidance)
 - [amplihack recipe waiting](#amplihack-recipe-waiting)
+- [amplihack recipe await, resume and close-run](#amplihack-recipe-await-resume-and-close-run)
 - [amplihack recipe validate](#amplihack-recipe-validate)
 - [Recipe text encoding](#recipe-text-encoding)
 - [amplihack recipe show](#amplihack-recipe-show)
@@ -1598,11 +1599,13 @@ A run keeps each record in its own run folder, `AMPLIHACK_RUN_DIR`.
 | File | Written by | Fields | Listed while |
 | --- | --- | --- | --- |
 | `waiting.json` | The turn tool before an owner wait, the goal loop before a service or usage-limit wait ([Waits after a repeated pre-agent failure](autodrive-goal-loop.md#waits-after-a-repeated-pre-agent-failure)), or a goal reading before a guidance wait after GitHub declines a read with no retry deadline. Each writer removes its record when the wait returns. | `kind` (`waiting`), `run_id`, `target` (the guidance target, or empty), `turn` (empty for an issue claim check), `started_at` (RFC 3339, UTC). An owner wait adds `owner` and `question`. A service or usage-limit wait adds `class` (`service_connection` or `usage_limit`), `service` (`claude`, `codex` or `copilot`) and, for a usage limit, `account` (the last part of the harness's home folder path, or `default`), with no `owner` or `question`. A reading wait adds `class` (`github-rate-limit`) and `resource` (the declined GitHub resource, `core` or `graphql`), with an empty `owner` and a `question`. A record with no `class` lists as `owner`. | The run is live. A record left behind by a run that has ended is not listed. |
+| `await.json` | `amplihack recipe await`, when a step pauses the run on an event ([Await-Answer](await-answer.md#the-pause-record)). `recipe resume` and `recipe close-run` remove it. | `kind` (`paused`), `run_id`, `recipe`, `step`, `event` (`kind`, `params`), `resume`, `target`, `owner`, `question`, `paused_at` | The record exists, whether or not a process of the run is alive. A paused run has no process. |
 | `open-decisions.json` | The agent of `step-18b-implement-feedback` in `workflow-pr-review.yaml`, when a disagreement or design question stays open after its comments are posted. | `kind` (`open-decisions`), `run_id`, `target` (the pull request URL), `questions` (array), `where` (array of comment URLs), `created_at` (RFC 3339, UTC) | No guidance entry newer than `created_at` is in the run's guidance folder or the pull request's, and `gh pr view` does not report the pull request `MERGED` or `CLOSED`. |
 
 ### How runs are found
 
-Waiting records are read from the run folders the session pointers in the
+Pause records are read from the same run folders as open-decisions records,
+with no liveness check. Waiting records are read from the run folders the session pointers in the
 recipe log folder refer to, the way `amplihack recipe guide <PR URL>` finds live
 runs ([Live runs for a pull request](#live-runs-for-a-pull-request)), and only
 for a run that is live. Open-decisions records are read from those run folders
@@ -1613,8 +1616,8 @@ checks `recipe guide` applies to a recorded run folder, and is read once.
 ### Output
 
 One line per record, with six fields separated by tabs: the kind, the class
-(`owner`, `service_connection`, `usage_limit` or `github-rate-limit`; `-` for
-open decisions), the age (for example `2h13m`), the owner, the question and
+(`owner`, `service_connection`, `usage_limit` or `github-rate-limit`; for a
+paused run, the event kind; `-` for open decisions), the age (for example `2h13m`), the owner, the question and
 the run id. For open
 decisions the owner is `-` and the question is the first question and how many
 are open. For a service or usage-limit wait, the owner field shows the
@@ -1628,6 +1631,13 @@ waiting	owner	2h13m	the operator	Merge now, or wait for the second review?	5b9d0
 waiting	usage_limit	14m	codex (account work-b)	a login change or the limit's stated reset, guidance or the owner's stop	0c8e4a1d-3f6b-4d2a-9e57-b81f2a6c4d93
 ```
 
+A paused run lists with kind `paused`. Its question is the recorded question,
+or a short description of the event when the record has none.
+
+```text
+paused	pr-merge	3h02m	the maintainer	pull request owner/name#412 merged or closed	7d41c2aa-0b5e-4c1f-8f63-2a9e5d0c7b14
+```
+
 With `--json`, an array of objects with `kind`, `run_id`, `run_dir`, `target`
 and `age_seconds`, then, for a waiting run, `class`, `service`, `account`,
 `resource`, `owner`, `question`, `turn` and `started_at`. A record with no
@@ -1635,13 +1645,35 @@ and `age_seconds`, then, for a waiting run, `class`, `service`, `account`,
 absent or not strings. For service and usage-limit waits, `owner` and
 `question` are empty. Open decisions have `questions`, `where`, `created_at` and
 `pr_state` (`OPEN`, or `unknown` when `gh` could not report it, or `null` when
-the target is not a pull request URL). With nothing to list, nothing is
+the target is not a pull request URL). A paused run has `class` (the event kind), `recipe`,
+`step`, `owner`, `question` and `started_at` (the record's `paused_at`). With nothing to list, nothing is
 printed, or `[]` with `--json`.
 
 The exit code is 0 whenever the listing ran, and 2 for a usage error. A record
 that exists but cannot be read, and a pull request whose state `gh` cannot
 report, each give one warning line on stderr. The command calls `gh pr view`
 at most once for each pull request it lists.
+
+## amplihack recipe await, resume and close-run
+
+Pause a run on an event, start it again, and close it once its pull request
+is merged or closed (issue #3931). The full contract is
+[Await-Answer](./await-answer.md).
+
+```bash
+amplihack recipe await --kind KIND [--params JSON] [--owner OWNER] [--question TEXT] [--target URL] ...
+amplihack recipe resume <RUN_ID | RECORD_PATH> [--json]
+amplihack recipe close-run <RUN_ID> --outcome merged|closed|handoff [--pr URL] [--json]
+```
+
+`await` checks the event once. When it has happened it prints the result and
+exits 0; otherwise it writes `<run folder>/await.json` and exits 86, and the
+run ends paused with no process left. `resume` checks the event once more:
+not yet, it exits 86 and starts nothing; happened, it starts the recorded
+recipe again under the same run id with the saved context and
+`await_result`. `close-run` removes the worktrees and branches the run owns
+for `merged` and `closed`, records the close in `cleanup-record.json`, and
+closes the run record.
 
 ## amplihack recipe validate
 
@@ -1758,6 +1790,7 @@ See [Environment Variables](./environment-variables.md) for full details.
 | `2` | `recipe guide` and `recipe guidance` only: usage error, such as text given on the command line, both `-` and `--file`, empty, oversize or refused text, a malformed pull request URL, a bad `--pr` or `--since`, or a `recipe guide` call inside a recipe run without `--from-step`. See [Output and exit codes](#output-and-exit-codes) and [Guidance output and exit codes](#guidance-output-and-exit-codes). |
 | `3` | `recipe guidance wait` only: no wake FIFO could be armed, and the command was not started. |
 | `1` | Command failed, validation failed, recipe execution failed, runner missing, arguments were malformed, or a [removed context key](#removed-context-keys) was passed |
+| `86` | `recipe run`, `recipe await`, `recipe resume`: the run paused on an event and left a pause record. `amplihack recipe resume` starts it again. See [Await-Answer](./await-answer.md#exit-86). |
 | `75` | Nested run stopped because its parent `amplihack recipe run` exited. See [Nested runs and orphan stops](#nested-runs-and-orphan-stops). |
 | `128+n` | Run stopped by signal `n`, for example `130` for `SIGINT` and `143` for `SIGTERM` |
 
@@ -1774,6 +1807,7 @@ recipe failures and exits nonzero, currently `1`. See
 
 - [amplihack recipe Reference](./recipe-command.md) - Detailed command behavior
 - [Auto-Drive to Merge](./auto-drive-to-merge.md) - The drives that pull request guidance reaches
+- [Await-Answer](./await-answer.md) - Pausing a run on an event and resuming it
 - [Run a Recipe End-to-End](../howto/run-a-recipe.md) - Task-oriented usage
 - [Recipe Run Correlation Reference](./recipe-run-correlation.md) - Stable run IDs and log pointer events
 - [Recipe Runner Logging Reference](./recipe-runner-logging.md) - stderr progress, heartbeats, bounded snippets, and JSONL events

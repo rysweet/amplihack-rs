@@ -25,6 +25,7 @@ files.
   - [model.tier_map](#modeltier_map)
   - [Review keys](#review-keys)
   - [Governor keys](#governor-keys)
+  - [await.sources](#awaitsources)
   - [agent.standing](#agentstanding)
   - [sessions.daily_archive](#sessionsdaily_archive)
   - [sessions.archive_days and sessions.archive_dest](#sessionsarchive_days-and-sessionsarchive_dest)
@@ -618,6 +619,23 @@ amplihack config set governor.enabled true
 amplihack config set governor.max_concurrency 2
 amplihack config set governor.wait_secs 1800
 ```
+
+### await.sources
+
+Event sources that a paused recipe run can wait on, by name, beside the
+built-in kinds of [Await-Answer](./await-answer.md#configured-event-sources).
+Read only from the user file; in a project file the table is ignored with a
+diagnostic. It is not a key of `amplihack config`; edit the file.
+
+```toml
+[await.sources.chat]
+command = ["/usr/local/bin/chat-answer", "--channel", "ops"]
+```
+
+`command` is an argument list whose first element is an absolute path. It runs
+with no shell, once per check, with the event params as JSON on stdin. Exit 0
+means the event happened (stdout is the JSON result), exit 1 means not yet,
+and any other exit is an error.
 
 ### agent.standing
 

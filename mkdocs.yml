@@ -138,6 +138,7 @@ nav:
       - Recipe CLI Commands: howto/recipe-cli-commands.md
       - Clean Up After Recipe Runs: howto/clean-up-after-recipe-runs.md
       - Recipe CLI Reference: reference/recipe-cli-reference.md
+      - Await-Answer: reference/await-answer.md
       - Model Tiers:
           - How-To: howto/set-model-tiers.md
           - Reference: reference/model-tiers.md
