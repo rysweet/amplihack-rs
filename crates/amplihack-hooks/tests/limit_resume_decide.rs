@@ -271,6 +271,16 @@ struct Fake {
     stop_calls: Vec<(Option<PathBuf>, i64)>,
     /// What `session_interactive` reports (issue #3791).
     interactive: bool,
+    /// Issue #3392: what `session_on_home` reports.
+    home_session: bool,
+    /// Issue #3392: each `note_limit` call, as `(login, stop text)`.
+    notes: Vec<(String, String)>,
+    /// Issue #3392: the stand-in rotator. A `note_limit` call takes this
+    /// record and makes it the next scripted swap, as the rotator's watch
+    /// moves at once on a recorded block.
+    swap_on_note: Option<SwapRecord>,
+    /// Issue #3392: what a `note_limit` call fails with, when set.
+    note_fails: Option<&'static str>,
 }
 
 impl Fake {
@@ -308,6 +318,10 @@ impl Fake {
             stop: None,
             stop_calls: Vec::new(),
             interactive: true,
+            home_session: false,
+            notes: Vec::new(),
+            swap_on_note: None,
+            note_fails: None,
         }
     }
 
@@ -392,6 +406,20 @@ impl Deps for Fake {
     }
     fn session_interactive(&mut self) -> bool {
         self.interactive
+    }
+    fn session_on_home(&mut self) -> bool {
+        self.home_session
+    }
+    fn note_limit(&mut self, login: &str, stop: &str) -> Result<(), &'static str> {
+        self.guard.order.push("note".into());
+        self.notes.push((login.to_string(), stop.to_string()));
+        if let Some(why) = self.note_fails {
+            return Err(why);
+        }
+        if let Some(r) = self.swap_on_note.take() {
+            self.script.push_front(Act::Swap(r));
+        }
+        Ok(())
     }
     fn wait_event(&mut self, deadline: i64) -> Event {
         assert!(self.armed, "wait_event before a successful arm");
@@ -2631,6 +2659,10 @@ mod issue_2136_delivery;
 // Issue #3706: a stop on one model resumes only onto room for that model.
 #[path = "support/issue_3706_model.rs"]
 mod issue_3706_model;
+
+// Issue #3392: a limit stop on the live login is handed to the rotator.
+#[path = "support/issue_3392_limit_note.rs"]
+mod issue_3392_limit_note;
 
 // ── #3104: only a resume that reached the session is recorded ───────────────
 

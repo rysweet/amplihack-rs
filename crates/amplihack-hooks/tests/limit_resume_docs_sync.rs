@@ -82,7 +82,7 @@ fn the_polling_rows_are_gone() {
 
 /// Every outcome the hook logs, for the documentation checks below. Since
 /// #3172 every call leaves a line, so the gate outcomes are here too.
-const OUTCOMES: [Outcome; 21] = [
+const OUTCOMES: [Outcome; 22] = [
     Outcome::NotResumed,
     Outcome::ResumedKeys,
     Outcome::ResumeKeysFailed,
@@ -95,6 +95,7 @@ const OUTCOMES: [Outcome; 21] = [
     Outcome::MovedOn,
     Outcome::Duplicate,
     Outcome::SessionRecordReset,
+    Outcome::LimitNoteFailed,
     Outcome::StopHookActive,
     Outcome::SessionGone,
     Outcome::RotatorDown,
@@ -191,7 +192,12 @@ fn the_swap_record_schema_is_documented() {
 /// drift apart unnoticed.
 #[test]
 fn every_detail_the_hook_logs_is_documented() {
-    for reason in UNVERIFIED_REASONS.iter().chain(UNRECOGNISED_REASONS.iter()) {
+    use amplihack_hooks::limit_resume::LIMIT_NOTE_FAILURES;
+    for reason in UNVERIFIED_REASONS
+        .iter()
+        .chain(UNRECOGNISED_REASONS.iter())
+        .chain(LIMIT_NOTE_FAILURES.iter())
+    {
         let name = format!("`{reason}`");
         assert!(REFERENCE.contains(&name), "profile-command.md lacks {name}");
     }

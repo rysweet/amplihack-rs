@@ -8,6 +8,8 @@
 //! - [`rotator_down`], [`daemon_state`]: whether the rotator runs (`daemon.rs`).
 //! - [`rotator_binary`]: whether it runs the installed binary (issue #2339).
 //! - [`swap_record`]: the record the rotator writes after a swap (issue #2085).
+//! - [`note_limit`]: the argv and exit statuses of `profile note-limit`
+//!   (issue #3392).
 //!
 //! Nothing here creates, changes or locks a file.
 
@@ -15,6 +17,7 @@
 mod daemon;
 mod gate;
 mod ledger;
+pub mod note_limit;
 mod root;
 pub mod swap_record;
 
