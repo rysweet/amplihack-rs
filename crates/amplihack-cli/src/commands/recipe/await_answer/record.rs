@@ -222,3 +222,17 @@ pub(crate) fn write_resume_context(
     }
     write_atomic_0600(&run_dir.join(RESUME_CONTEXT_FILE), &bytes)
 }
+
+/// Removes `<run_dir>/resume-context.json`, when it is there.
+pub(crate) fn remove_resume_context(run_dir: &Path) {
+    if let Err(error) = std::fs::remove_file(run_dir.join(RESUME_CONTEXT_FILE))
+        && error.kind() != ErrorKind::NotFound
+    {
+        eprintln!(
+            "{}",
+            crate::run_guidance::sanitize::sanitize_line(&format!(
+                "amplihack: cannot remove {RESUME_CONTEXT_FILE}: {error}"
+            ))
+        );
+    }
+}

@@ -1862,6 +1862,14 @@ fn finish_workspace(
     {
         workspace.record_end_reason(reason, record);
     }
+    // Issue #3931: the run's saved inputs are needed only while it can
+    // pause. A pause copies them into its own record, so a run that did not
+    // pause leaves none behind.
+    if outcome != Outcome::Paused
+        && let Some(run_dir) = workspace.run_dir()
+    {
+        crate::commands::recipe::await_answer::record::remove_resume_context(run_dir);
+    }
     workspace.finish_checked(outcome, steps, log_path, !dry_run)
 }
 
