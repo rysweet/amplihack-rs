@@ -219,6 +219,7 @@ impl Case {
             unmeasured_plan: &[],
             live_projected: None,
             regains_first: None,
+            live_counted: false,
             swapped_at: self.swapped_at,
             now: NOW,
         })
