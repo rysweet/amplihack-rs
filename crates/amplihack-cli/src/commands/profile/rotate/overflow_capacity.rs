@@ -90,8 +90,10 @@ pub fn passed(
 /// Issue #3568: the way off a login that cannot serve when
 /// `near::last_way_off` finds no eligible plan login: the plan login of
 /// `targets` that regains capacity first ([`regains`]). Logins with no known
-/// regain time, a blocked one included, are left out, and a tie goes to the
-/// first in `targets`. `None` when no regain time is known.
+/// regain time, a blocked one included, are left out, and a tie goes to one
+/// not live in another rotator (issue #3157: none here has room, so the
+/// record decides only a tie), then to the first in `targets`. `None` when
+/// no regain time is known.
 ///
 /// Issue #3860: `kept` is the login the cycle's confirming read kept as the
 /// one that regains first (`fresh_regain::kept`). The cycle's first reads
@@ -112,7 +114,7 @@ pub(super) fn first_to_regain(
     let (_, c) = known
         .iter()
         .find(|(_, c)| kept == Some(&c.name))
-        .or_else(|| known.iter().min_by_key(|(t, _)| *t))?;
+        .or_else(|| known.iter().min_by_key(|(t, c)| (*t, c.live_elsewhere)))?;
     Some(Decision::Swap {
         to: c.name.clone(),
         reason: Reason::OverflowOut,

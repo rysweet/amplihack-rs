@@ -447,6 +447,7 @@ fn settings() -> Settings {
         sign_in_end_alert_days: 3,
         models: Default::default(),
         credit_fallback: Default::default(),
+        shared_live: Default::default(),
         approve_account_moves: true,
     }
 }
@@ -471,6 +472,7 @@ fn cand(name: &str, p: &Probed) -> Measured {
         windows: p.windows.clone(),
         spend_limit: p.spend_limit,
         unknown: p.unknown,
+        live_elsewhere: false,
     }
 }
 

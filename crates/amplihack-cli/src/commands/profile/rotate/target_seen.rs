@@ -56,20 +56,14 @@ pub struct Extra {
     /// Candidates rejected at confirmation for an unknown reading: their
     /// last good reading is no longer used in this cycle.
     pub rejected: BTreeSet<ProfileName>,
-    /// Issue #2820: candidates the gate accepted without a fresh reading
-    /// off a blocked live login, with why (the label of their unknown
-    /// reading, or the limit that left them unread), so a later gate of the
-    /// same cycle (under the lock, in revalidation) accepts them again
-    /// rather than reading while the live login is still blocked.
+    /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
+    /// the candidate the gate took on the reading the decision used after
+    /// its read failed, with why, so the gate under the lock (revalidation)
+    /// takes it again rather than staying.
     pub unconfirmed: BTreeMap<ProfileName, Unconfirmed>,
     /// Last good readings of the labelled candidates; `None` when the history
     /// was not read, so nothing is substituted.
     pub last_good: Option<BTreeMap<ProfileName, LastGood>>,
-    /// Issue #3724: the live login's last good reading, set only when its
-    /// probe in this cycle measured nothing (`last_good::live_last_good`).
-    /// An unconfirmed swap compares the target with it
-    /// (`fresh_reread::above_live`); the decision never uses it.
-    pub live_last_good: Option<LastGood>,
     /// The newest reading time already held for each candidate (issue
     /// #3105): its kept reading, or its history point if that is newer.
     pub newest: BTreeMap<ProfileName, i64>,
@@ -103,9 +97,6 @@ pub struct Extra {
     /// as [`declined`](Self::declined) is (`Extra::kept_out`).
     pub(in crate::commands::profile::rotate) model_entry:
         super::super::spend_blocks::model_entry::Entries,
-    /// Issue #3728: the plan logins a test call was made on this cycle, and
-    /// whether it was accepted (`fresh::post::test_call`).
-    pub tested: BTreeMap<ProfileName, bool>,
     /// Issue #3717: the candidates this cycle took from a kept reading that
     /// shows a week spent until a stated reset (`spent_read.rs`), with when
     /// no spending window of it is left and the week it then holds. The
@@ -113,6 +104,10 @@ pub struct Extra {
     /// reads it.
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
+    /// Issue #3157: the logins other rotators record as live, read once a
+    /// cycle (`shared_live::read`), and again for a swap (`read_again`); each
+    /// ranks after every other login of its kind with room.
+    pub live_elsewhere: BTreeSet<ProfileName>,
     /// Issue #3860: the candidates taken from a kept reading for a week above
     /// the ceiling alone (`spent_read::kept_above`), for the history line.
     pub(in crate::commands::profile::rotate) kept_above: Vec<ProfileName>,
@@ -205,14 +200,13 @@ pub struct Seen {
     pub may_cross: bool,
     /// Why an ALERT decision did not move.
     pub why: Option<NoMove>,
-    /// Issue #2820: the swap target accepted without a fresh reading, and why.
+    /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
+    /// the swap target taken on the reading the decision used, and why.
     pub unconfirmed: Option<(ProfileName, Unconfirmed)>,
     /// Issue #2820: the live plan login's standing recorded block (its own, or
-    /// the API key's), set by the caller. Only then may a target be accepted
-    /// unread; the swap line of such a move says which block and until when.
+    /// the API key's), set by the caller. It makes a swap due (`fresh::due`);
+    /// a target is still taken only on a read made for the swap (#3848).
     pub live_blocked: Option<Block>,
-    /// Candidates left untried at the re-read limit.
-    pub not_tried: BTreeSet<ProfileName>,
     /// Issue #3558: the plan logins whose stored reset has passed that the
     /// decision waits on (`overflow::Verdict::passed`), for the target
     /// confirmation to read again before it settles the decision.
@@ -264,20 +258,24 @@ impl Seen {
         self.live_spent || self.move_due
     }
 
-    /// The readings the cycle records: the capacity file, the no-room marks
-    /// and `live_room`. A swap target accepted without a fresh reading (issue
-    /// #2820) has no measured figures, whether its probe failed or the stale
-    /// reading it was chosen on stood, so it is recorded as read nothing: no
-    /// room claimed for the login now live, so a waiting step is not woken
-    /// onto it until a cycle reads it with room. The swap record is written
-    /// from the reading the decision used ([`Self::used`], issue #3728).
+    /// The readings the cycle records in the capacity file, the no-room
+    /// marks and `live_room`: `others`, with a swap target taken on no read
+    /// made for the swap (issue #2820) recorded as read nothing, so no room
+    /// is claimed for it until a cycle reads it with room. The swap record
+    /// is written from [`Self::used`] (issues #3702 and #3728).
     pub fn recorded(&self, others: &[(ProfileName, Reading)]) -> Vec<(ProfileName, Reading)> {
-        let unconfirmed = self.unconfirmed.as_ref().map(|(n, _)| n);
+        let unread = self.unconfirmed.as_ref().map(|(n, _)| n);
         others
             .iter()
             .map(|(n, r)| {
-                let unread = unconfirmed == Some(n);
-                (n.clone(), if unread { Reading::Failed } else { *r })
+                (
+                    n.clone(),
+                    if unread == Some(n) {
+                        Reading::Failed
+                    } else {
+                        *r
+                    },
+                )
             })
             .collect()
     }
@@ -285,7 +283,8 @@ impl Seen {
     /// Issue #3728, point 11: the readings the swap record is written from:
     /// `others`, with the reading the swap line shows for a target taken
     /// without a fresh reading (issue #3702, `target_msg::line_reading`), so
-    /// the record and the line agree. The probes are the cycle's
+    /// the record and the line agree and a move made on a stored reading
+    /// records the room it was made for. The probes are the cycle's
     /// (`Measurement::probed`); without them `others` stand.
     pub fn used(
         &self,

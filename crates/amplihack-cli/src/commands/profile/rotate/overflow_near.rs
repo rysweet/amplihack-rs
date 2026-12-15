@@ -242,9 +242,9 @@ pub(super) fn model_only(
 /// Issue #3689: the plan target a due move takes ahead of overflow when no
 /// plan login is room: a measured login whose every per-model week at or
 /// above `--week-at` is a named model (`Windows::ignored_model`) and whose
-/// [`aggregate`] reading passes [`plan_capacity`]. The one
-/// with the lowest all-models week wins, then the lower session, then the
-/// name. The swap keeps `d`'s reason, a threshold move when `d` is an
+/// [`aggregate`] reading passes [`plan_capacity`]. One no other rotator
+/// records as live wins (issue #3157), then the lowest all-models week, then
+/// the lower session, then the name. The swap keeps `d`'s reason, a threshold move when `d` is an
 /// ALERT. Issue #1906: only a target with session room off the live login
 /// (`live`, and whether it cannot run) is taken
 /// ([`session_room::targets`]), so a login at or above `--session-at` minus
@@ -278,7 +278,10 @@ pub(super) fn model_way(
         })
         .min_by(|(a, _), (b, _)| {
             let (fa, fb) = (figures(a), figures(b));
-            fa.0.total_cmp(&fb.0)
+            // Issue #3157: every target here has room, so one live in
+            // another rotator ranks after all the others.
+            (a.live_elsewhere.cmp(&b.live_elsewhere))
+                .then_with(|| fa.0.total_cmp(&fb.0))
                 .then_with(|| fa.1.total_cmp(&fb.1))
                 .then_with(|| a.name.as_str().cmp(b.name.as_str()))
         })
@@ -395,6 +398,9 @@ pub(super) fn serve_way(
     Some((d, Some(ServeWay { to, live, fallback })))
 }
 
+#[cfg(test)]
+#[path = "tests_issue_3157_near.rs"]
+mod tests_issue_3157_near;
 #[cfg(test)]
 #[path = "tests_issue_3538_threshold.rs"]
 mod tests_issue_3538_threshold;

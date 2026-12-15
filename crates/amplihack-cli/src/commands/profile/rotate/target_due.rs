@@ -4,11 +4,15 @@
 //! projected session use (`Reason::Projected`). An upgrade, a plan-room
 //! move, a failed-probe move and an overflow move are not due.
 //!
-//! The freshness gate (`fresh::settle_timed`) lets a due swap take a target
-//! whose confirming read is unknown on the reading the decision used, under
-//! issue #2820's bounds (`target_confirm::Facts::swap_due`).
+//! The watch walk (`walk_due`) uses this to decide whether to read
+//! candidates. It does not let the freshness gate take a target without a
+//! read made for the swap (issue #3848).
+//!
+//! [`cannot_run`] is narrower: the live login cannot run at all. Only then
+//! does the gate keep the #2820 move onto a target whose read failed, by
+//! the maintainer's ruling on #3848.
 
-use crate::commands::profile::rotate::decide::{Decision, Reason};
+use crate::commands::profile::rotate::decide::{Decision, Reading, Reason};
 use crate::commands::profile::rotate::observe::Measurement;
 
 /// Whether the swap `m` decided is due.
@@ -21,4 +25,19 @@ pub(in crate::commands::profile::rotate) fn due(m: &Measurement) -> bool {
                 ..
             }
         )
+}
+
+/// Whether the live login of `m` cannot run: it has a standing recorded
+/// block (`Seen::live_blocked`: its own or the API key's), or the reading
+/// the decision used shows a window at 100% (an exhausted reading, or a
+/// session or week figure of 100 or more). A login at its threshold below
+/// 100% can still run. The caller leaves out a live credit login, whose move
+/// off keeps the rules of issue #3728.
+pub(in crate::commands::profile::rotate) fn cannot_run(m: &Measurement) -> bool {
+    let full = match m.live {
+        Reading::Exhausted { .. } => true,
+        Reading::Measured { session, week } => session >= 100.0 || week >= 100.0,
+        Reading::Failed => false,
+    };
+    full || m.seen.live_blocked.is_some()
 }

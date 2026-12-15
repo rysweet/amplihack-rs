@@ -8,13 +8,14 @@
 //! - the login was skipped as a candidate: `session running`, `leased`,
 //!   `hosting`, `parked`, `no account` or `directory refused`. A `session
 //!   running` login is named with the process that holds it, when the
-//!   liveness scan recorded one (issue #3495). The rotator's own test call
+//!   liveness scan recorded one (issue #3495). The rotator's own calls
 //!   and usage reads carry the probe marker, which the scan skips (issue
 //!   #3601), so they never make a login `session running`;
 //! - its stated reset has passed and no read of it after the reset
 //!   succeeded in the cycle (`reset passed, not read again`);
-//! - its read said nothing: the read's label, such as `HTTP 429`, and the
-//!   answer of the cycle's test call on it, when one was made;
+//! - its read said nothing: the read's label, such as `HTTP 429`. Issue
+//!   #3848: the cycle makes no test call on such a login, so no call's
+//!   answer is named;
 //! - else `no reading`.
 
 use super::super::decide::target_seen::Seen;
@@ -45,16 +46,9 @@ fn why(snap: &Snap, seen: &Seen, name: &ProfileName) -> String {
     if seen.passed.contains(name) {
         return "reset passed, not read again".to_string();
     }
-    let label = seen.extra.labels.get(name).map(|l| l.as_str());
-    let call = seen.extra.tested.get(name).map(|accepted| match accepted {
-        true => "test call accepted",
-        false => "test call not accepted",
-    });
-    match (label, call) {
-        (Some(l), Some(c)) => format!("{l}, {c}"),
-        (Some(l), None) => l.to_string(),
-        (None, Some(c)) => format!("no reading, {c}"),
-        (None, None) => "no reading".to_string(),
+    match seen.extra.labels.get(name) {
+        Some(l) => l.as_str().to_string(),
+        None => "no reading".to_string(),
     }
 }
 

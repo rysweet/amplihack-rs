@@ -1,119 +1,69 @@
-//! The pre-swap confirmation step (issue #2910, D6): for a stale target a
-//! decision chose, whether it is read again, accepted without a fresh
-//! reading, or rejected so that the decision runs again and reaches the
-//! next-ranked login. Even a fresh target is confirmed once. Pure: the
-//! freshness gate (`fresh::settle`) gathers the facts,
-//! makes any read and writes the lines.
+//! The pre-swap confirmation step (issue #2910, D6): for a target a decision
+//! chose, whether it is read again, or rejected so that the decision runs
+//! again and reaches the next-ranked login. Even a fresh target is confirmed
+//! once. Pure: the freshness gate (`fresh::settle`) gathers the facts, makes
+//! any read and writes the lines.
 //!
-//! A target is swapped to only on a fresh reading (issue #3105, which
-//! withdraws #2910's D7): a target whose probe failed, or whose confirming
-//! read fails, comes back unknown or is older than a reading already held,
-//! is rejected. The one exception is issue #2820's, widened by issue #3691:
-//! when the swap is due ([`Facts::swap_due`]: the live login has a standing
-//! recorded block, or the decision moves it at its threshold or on its
-//! projection), staying on it is not better than moving, so a target with a
-//! recent reading
-//! ([`Facts::recent`]) is accepted on that reading without a fresh one,
-//! provided a per-model week of its current week is known
-//! ([`Facts::model_known`], issue #3347), or a reading the rotator made of it
-//! reported none (issue #3707; for a target whose read in the cycle failed,
-//! the watch's kept reading, issue #3724), and none reaches `--week-at`
-//! ([`Facts::model_full`]). A target with no known per-model week is
-//! unknown, as any other unknown read is, so a used-up model week the
-//! rotator never saw cannot be swapped onto. Issue #3691 replaces the #3105
-//! stay of a full live login with no block (issue #3130): that swap is due
-//! too. A swap that is not due (an upgrade, a plan-room move, a failed-probe
-//! or overflow move) gets no such acceptance.
+//! A target is swapped to only on a successful confirming read made for it
+//! in this cycle, or when it is already confirmed by such a read (issue
+//! #3105, which withdraws #2910's D7; issue #3848). A probe of the cycle
+//! that succeeded ranks the login but does not confirm it. A target whose
+//! probe failed in this cycle, or whose confirming read answers HTTP 429,
+//! fails, comes back unknown or is older than a reading already held, is
+//! rejected. A target the gate stops short of reading (its time is used
+//! up, or the decision has already used its one confirmation) is unknown
+//! for the cycle, which is a stay unless another candidate is already
+//! confirmed by a read in the cycle.
 //!
-//! The exception is not this module's invention. The 23 November report on
-//! #2820 asks for it ("when the live login is spend-blocked, staying on it
-//! is never better than moving to any measured login"), and point 3 of the
-//! owner's brief for the fix restates it for a spend- or usage-blocked live
-//! login. "Rotate confirmation" in docs/reference/profile-command.md quotes
-//! it and sets out how it is narrower than the D7 rule #3105 withdrew.
+//! Issue #3848 narrows the due-swap exception of issues #2820, #3691,
+//! #3707, #3724 and #3725 to a live login that cannot run: a target is not
+//! taken on the stored reading the decision used when the live login is
+//! only at its threshold. That stored reading may predate use of the login
+//! by another host, so a move on it can land on a login that is already
+//! spent. The ranking rule (a last good reading standing in for a failed
+//! probe, #2910 and #3734) is unchanged: it orders candidates, and the swap
+//! target is still read.
 //!
-//! | The stale target | Step |
-//! |------------------|------|
-//! | its probe failed this cycle, swap due, its reading recent | [`Step::AcceptUnconfirmed`] |
-//! | this cycle's re-reads are used up, swap due, its reading recent | [`Step::AcceptStale`] ([`Limit::Count`]) |
-//! | this cycle's re-reads are used up | [`Step::NotTried`] ([`Limit::Count`]) |
+//! A live login that cannot run keeps the #2820 rule, by the maintainer's
+//! ruling on #3848: it has a standing recorded block, or its reading shows
+//! a window at 100% (`cannot_run` in `target_due.rs`), and it is not a
+//! credit login. There a stay is a certain stop. When the gate ends with no
+//! move, or only the credit fallback's, and a candidate was rejected because
+//! its read failed, answered 429 or ran out of time, or was left unread at
+//! the one confirmation, the move onto the best such candidate, the first
+//! the decision chose, goes ahead on the recent reading the decision used
+//! (`fresh_unconfirmed.rs`). The swap line says it is [`Unconfirmed`], and
+//! the cycle records that login as read nothing, so no room is claimed for
+//! it. No read is added for this.
+//!
+//! | The chosen target | Step |
+//! |-------------------|------|
 //! | its probe failed this cycle | [`Step::Reject`] ([`Why::Unknown`], or [`Why::Unfit`] with no label) |
-//! | the cycle can read no more, swap due, its reading recent | [`Step::AcceptStale`] ([`Limit::Time`]) |
 //! | the cycle can read no more | [`Step::NotTried`] ([`Limit::Time`]) |
 //! | it can be read | [`Step::ReadAgain`] |
 //!
-//! Which target is chosen is the decision's, unchanged (issue #3105): a
-//! login with a standing block is never eligible, and a reading older than
-//! one already held is never ranked, so neither can be accepted here. The
-//! acceptance adds no read, cap, count or timer.
-//!
 //! A probe that failed this cycle is never read again in it: there is
-//! nothing to read, only to decide. A rejection made without a read counts
-//! against the cap of [`MAX_REREADS_PER_CYCLE`], so a cycle writes at most
-//! three such `reject:` lines (E5). An acceptance without a fresh reading
-//! makes no read and writes no `reject:` line, so the cap does not bound it.
-//! No retry loop, backoff or timer is added: the gate's existing cap and
-//! shared time budget bound the step.
+//! nothing to read, only to decide. A rejection made without a read does
+//! not use the decision's one confirmation, so the next candidate keeps its
+//! confirming read (issue #3848). Such rejections are bounded by the
+//! candidates: none is rejected twice in a cycle. [`confirmation_spent`]
+//! applies once a read has been made. No retry loop, backoff or timer is
+//! added: the one confirmation and the shared time budget bound the step.
 
-use super::super::fresh::MAX_REREADS_PER_CYCLE;
 use super::super::measure::ProbeLabel;
 use super::target::Unfit;
 
-/// What the gate knows about the chosen target, whose reading is stale by
-/// `fresh::stale` (no reading time, too old, older than the live reading, or
-/// not after a damped swap).
+/// What the gate knows about the chosen target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Facts {
     /// Its probe failed in this cycle (failed and not carried from an
     /// earlier cycle). A read still running does not count (issue #3691):
     /// the gate joins it, or reads the target again.
     pub failed_now: bool,
-    /// Re-reads made, and rejections made without a read, in this cycle.
-    pub attempts: usize,
     /// The gate's shared time budget still has time for a read.
     pub can_read: bool,
-    /// Issue #3691 (#2820): the swap is due (`fresh::due`): the live login
-    /// has a standing recorded block (`target::standing_block`, or the API
-    /// key's block), or the decision is a threshold or projected swap.
-    pub swap_due: bool,
-    /// A model week in the target's probe or stored reading reaches
-    /// `--week-at`. Such a target cannot use the due-swap recovery
-    /// exception.
-    pub model_full: bool,
-    /// Issue #3347: a per-model week of the target's current week is known,
-    /// from its probe or its stored reading (`fresh_reread::model_weeks`).
-    /// Issue #3707: so is the absence of one, when a reading the rotator made
-    /// of the target reported no per-model week. Issue #3724: for a target
-    /// whose read in this cycle failed, that reading may be the watch's kept
-    /// one, when it was taken no earlier than the reading the decision used.
-    /// Without either, a used-up
-    /// model week may be unseen, so the target cannot use the due-swap
-    /// recovery exception either.
-    pub model_known: bool,
     /// The label of the target's probe, when it was unknown.
     pub label: Option<ProbeLabel>,
-    /// Issue #2820: the reading the decision used for the target has a time
-    /// (`fresh_reread::taken_at`), at most `LAST_GOOD_MAX_AGE_SECS` old, and
-    /// later than when the target was last left or damped
-    /// (`fresh_reread::recent`).
-    pub recent: bool,
-    /// Issue #3724: the reading the decision used for the target shows more
-    /// session or week use than the live login's reading, and the live
-    /// login has no standing recorded block (`fresh_reread::above_live`).
-    /// Such a target cannot use the due-swap recovery exception: a move
-    /// onto it on an old reading may leave less room than staying.
-    pub above_live: bool,
-}
-
-impl Facts {
-    /// Issue #2820: the target may be taken on the reading the decision
-    /// used, without a fresh one: the swap is due (issue #3691), that
-    /// reading is recent, a per-model week is known with none at
-    /// `--week-at` (issue #3347), and that reading shows no more use than
-    /// the live login's (issue #3724).
-    fn may_take_unread(&self) -> bool {
-        self.swap_due && self.recent && self.model_known && !self.model_full && !self.above_live
-    }
 }
 
 /// Why the gate stopped short of a candidate.
@@ -121,8 +71,6 @@ impl Facts {
 pub enum Limit {
     /// The decision already used its one target confirmation probe.
     Confirmation,
-    /// The cycle's re-reads are used up.
-    Count,
     /// The gate's time budget is spent.
     Time,
 }
@@ -141,45 +89,19 @@ pub enum Why {
     Older(u64),
 }
 
-/// What the gate does with the chosen target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    /// Issue #2820: its probe failed while the swap is due, and
-    /// the reading the decision used (its last good one) is recent: swap on
-    /// that reading, without a fresh one, and say so on the swap line.
-    AcceptUnconfirmed(ProbeLabel),
-    /// Issue #2820: the gate stopped short of reading the target again (the
-    /// limit) while the swap is due, and its reading is recent:
-    /// swap on that reading, without a fresh one, and say so.
-    AcceptStale(Limit),
-    /// Read it again and decide on the new reading.
-    ReadAgain,
-    /// Reject it and decide again without it.
-    Reject(Why),
-    /// Make it unknown for this cycle without a read.
-    NotTried(Limit),
-}
-
-/// Why a swap target was accepted without a fresh reading, and how old the
-/// reading the decision used was when it was accepted (`age`, seconds;
-/// issue #3691). In memory only.
+/// Issue #2820, kept for a live login that cannot run (#3848 ruling): why
+/// a swap target was taken on the reading the decision used, with no
+/// candidate confirmed, and how old that reading was (`age`, seconds). In
+/// memory only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unconfirmed {
-    /// Its reading is unknown, with the probe's label.
+    /// Its read failed or answered 429, with the probe's label.
     Unknown { label: ProbeLabel, age: u64 },
     /// The gate stopped short of reading it (`limit`).
     NotTried { limit: Limit, age: u64 },
 }
 
 impl Unconfirmed {
-    /// The probe's label, for an unknown reading only.
-    pub fn label(&self) -> Option<ProbeLabel> {
-        match self {
-            Self::Unknown { label, .. } => Some(*label),
-            Self::NotTried { .. } => None,
-        }
-    }
-
     /// The text in ` unconfirmed (<text>)` on the swap line: the label or
     /// the limit, then `, reading <n>s old`.
     pub fn text(&self) -> String {
@@ -188,7 +110,6 @@ impl Unconfirmed {
             Self::NotTried { limit, age } => (
                 match limit {
                     Limit::Confirmation => "confirmation limit 1".to_string(),
-                    Limit::Count => format!("re-read limit {MAX_REREADS_PER_CYCLE}"),
                     Limit::Time => "time limit".to_string(),
                 },
                 age,
@@ -198,19 +119,19 @@ impl Unconfirmed {
     }
 }
 
-/// The step for one stale chosen target (D6, issue #3105, issue #2820).
+/// What the gate does with the chosen target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Read it again and decide on the new reading.
+    ReadAgain,
+    /// Reject it and decide again without it.
+    Reject(Why),
+    /// Make it unknown for this cycle without a read.
+    NotTried(Limit),
+}
+
+/// The step for one chosen target (D6, issue #3105, issue #3848).
 pub fn next(f: &Facts) -> Step {
-    // Issue #2820, before the cap: this acceptance reads nothing, so there
-    // is nothing for the cap to bound.
-    if f.failed_now
-        && f.may_take_unread()
-        && let Some(label) = f.label
-    {
-        return Step::AcceptUnconfirmed(label);
-    }
-    if f.attempts >= MAX_REREADS_PER_CYCLE {
-        return stopped_short(f, Limit::Count);
-    }
     if f.failed_now {
         return Step::Reject(match f.label {
             Some(label) => Why::Unknown(label),
@@ -220,39 +141,15 @@ pub fn next(f: &Facts) -> Step {
         });
     }
     if !f.can_read {
-        return stopped_short(f, Limit::Time);
+        return Step::NotTried(Limit::Time);
     }
     Step::ReadAgain
 }
 
-/// The decision has already used its single target confirmation probe.
-/// Only due-swap recovery can accept an alternative on recent figures.
-pub fn confirmation_spent(f: &Facts) -> Step {
-    stopped_short(f, Limit::Confirmation)
-}
-
-/// The step when the gate stops short of a read at `limit` (issue #2820):
-/// accepted on its reading when the swap is due and the reading
-/// is recent, else unknown for the cycle as before.
-fn stopped_short(f: &Facts, limit: Limit) -> Step {
-    if f.may_take_unread() {
-        Step::AcceptStale(limit)
-    } else {
-        Step::NotTried(limit)
-    }
-}
-
-/// The step for a target whose confirming re-read came back unknown with
-/// `label`: accepted on the reading the decision used when the swap is due
-/// and that reading is recent (issues #2820 and #3691), else rejected
-/// (issue #3105). A re-read older than one already held is always rejected
-/// by the gate before this is asked.
-pub fn after_unknown(label: ProbeLabel, f: &Facts) -> Step {
-    if f.may_take_unread() {
-        Step::AcceptUnconfirmed(label)
-    } else {
-        Step::Reject(Why::Unknown(label))
-    }
+/// The decision has already used its single target confirmation probe: the
+/// next target is unknown for the cycle.
+pub fn confirmation_spent(_f: &Facts) -> Step {
+    Step::NotTried(Limit::Confirmation)
 }
 
 #[cfg(test)]

@@ -30,7 +30,6 @@ use crate::commands::profile::rotate::observe::{Measurement, Snap, snapshot};
 use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
 use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
 use crate::test_support::{EnvGuard, env_lock};
-use amplihack_utils::rotator_status::swap_record::parse_swap;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -74,6 +73,9 @@ mod shared_exclude;
 /// Issue #3782: a cycle cut by a stop request writes no decision.
 #[path = "tests_issue_3782_cycle.rs"]
 mod stopped_cycle;
+/// Issue #3848: a stored walk reading never confirms a swap target.
+#[path = "tests_issue_3848_stored.rs"]
+mod stored_walk;
 /// The logins the walk did not reach, a read declined under a saved retry
 /// deadline, the API key after credit logins, and what a walk may start.
 #[path = "tests_issue_3728_walk_unread.rs"]
@@ -512,60 +514,41 @@ fn second_event(f: &Fleet, c: &mut Ctx, t: i64) {
     }
 }
 
-/// Scenario (e): the cycle leaves overflow for `alder` on its last good
-/// reading after one accepted test call, with reason `overflow-out`. It
-/// reads the live login and `alder` once each and calls `alder` once.
+/// Scenario (e), reversed by issue #3848: `alder`'s read answered HTTP 429,
+/// so its last good reading is never the figure a swap is made on. The walk
+/// makes no test call on it, whatever a call would answer ([`ACCEPT`]): the
+/// gate rejects `alder` without a read, so no answer could change the swap.
+/// The decision's one confirming read goes to `birch`, the next candidate;
+/// that read answers 429 as well. The cycle stays on the overflow login and
+/// writes no swap record. It reads the live login, `alder` and `birch` once
+/// each, and the stay line names `alder` with its read's label and no call.
 #[test]
-fn a_failed_read_and_an_accepted_test_call_leave_overflow_on_the_last_good_reading() {
-    let f = fleet(&["alder", "birch"], &[]);
-    private_run(&f, |t| {
-        let mut c = watch(&f);
-        second_event(&f, &mut c, t);
-        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
-        assert!(f.live_is("alder"));
-        assert_eq!(swaps().last(), Some(&Reason::OverflowOut));
-        assert_eq!(calls(), ["alder"], "one test call");
-        assert_eq!((reads("work"), reads("alder")), (1, 1));
-        assert_eq!((reads("birch"), reads("spare")), (0, 0));
-        // Point 11: the swap record is written from the reading the move used.
-        let raw = std::fs::read(f.e.rs.dir.join("swap.json")).expect("a swap record");
-        let record = parse_swap(&raw, t + 60).expect("the hook parses the swap record");
-        assert_eq!(record.live_login, "alder");
-    });
-}
-
-/// Point 6: a test call that is not accepted passes the candidate over for
-/// the cycle. Each candidate is called at most once, the cycle does not move
-/// to a plan login it could not confirm, and the stay line names `alder`
-/// with the call that was not accepted.
-#[test]
-fn a_test_call_that_is_not_accepted_passes_the_candidate_over() {
-    let f = fleet(&["alder", "birch"], &[]);
-    private_run(&f, |t| {
-        let mut c = watch(&f);
-        second_event(&f, &mut c, t);
-        ACCEPT.with(|a| *a.borrow_mut() = false);
-        let outcome = cycle(&mut c, t, Mode::Watch);
-        assert!(
-            matches!(outcome, CycleOutcome::Stayed | CycleOutcome::StayedUnread),
-            "{outcome:?}"
-        );
-        assert!(f.live_is("work"));
-        let made = calls();
-        assert_eq!(made.first().map(String::as_str), Some("alder"), "{made:?}");
-        let mut unique = made.clone();
-        unique.sort();
-        unique.dedup();
-        assert_eq!(made.len(), unique.len(), "at most one call per login");
-        assert!(["work", "alder", "birch"].iter().all(|w| reads(w) <= 1));
-        let log = f.log();
-        let stay = lines_with(&log, "overflow: staying on work");
-        assert!(
-            stay.iter()
-                .any(|l| l.contains("alder") && l.contains("not accepted")),
-            "{log}"
-        );
-    });
+fn a_failed_read_does_not_leave_overflow_on_the_last_good_reading_and_makes_no_call() {
+    for accept in [true, false] {
+        let f = fleet(&["alder", "birch"], &[]);
+        private_run(&f, |t| {
+            let mut c = watch(&f);
+            second_event(&f, &mut c, t);
+            ACCEPT.with(|a| *a.borrow_mut() = accept);
+            assert_ne!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+            assert!(f.live_is("work"));
+            assert!(calls().is_empty(), "accept={accept}: {:?}", calls());
+            // The decision chose `alder`; the gate rejected it without a read
+            // and confirmed `birch` once, which answered 429 (issue #3848).
+            assert_eq!(swaps().last(), Some(&Reason::OverflowOut));
+            assert_eq!((reads("work"), reads("alder")), (1, 1));
+            assert_eq!((reads("birch"), reads("spare")), (1, 0));
+            assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
+            let log = f.log();
+            let stay = lines_with(&log, "overflow: staying on work");
+            assert!(
+                stay.iter().any(|l| l.contains("alder")
+                    && l.contains(ProbeLabel::Http429.as_str())
+                    && !l.contains("test call")),
+                "accept={accept}: {log}"
+            );
+        });
+    }
 }
 
 /// A stay on a credit login below its thresholds needs no target. Once each
