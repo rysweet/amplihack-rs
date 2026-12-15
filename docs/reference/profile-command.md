@@ -6960,7 +6960,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
-| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and again after them, before the confirming read; when the logins live elsewhere changed, it decides again on the readings it has. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every candidate with room and is never left out: it is taken only when no other candidate has room ([Ranking](#ranking)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty or relative value produces an error naming the flag or variable and exits 1, from `start` and from an autostart launch alike. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
+| `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and again after them, before the confirming read; when the logins live elsewhere changed, it decides again on the readings it has. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every candidate with room and is never left out: it is taken only when no other candidate has room ([Ranking](#ranking)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
@@ -7967,8 +7967,8 @@ does not start another candidate's probe.
 | A model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
 | Session or all-models limits make the target ineligible, or its standing block prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
 | Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. While the live login can still run, the reading the decision ranked on never stands in for the confirming read (issue #3848). A live login that cannot run keeps the unconfirmed move described below. |
-| The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read neither counts against the cap of three re-reads nor uses the decision's one confirmation, so the next candidate selected keeps its confirming read however many were rejected before it (issue #3848). |
-| The cycle's re-reads or its time are used up, or the decision has used its one confirmation | The target is unknown for this cycle. |
+| The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read does not use the decision's one confirmation, so the next candidate selected keeps its confirming read however many were rejected before it (issue #3848). |
+| The confirmation's time limit is used up, or the decision has used its one confirmation | The target is unknown for this cycle. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
 | Selection proposes another target after the confirmation | Swap to it only when it is already confirmed by a read made in this cycle. Otherwise stay. |
@@ -8120,14 +8120,16 @@ ALERT: no capacity known live=<name> s=<n>% w=<n>% (candidates: <counts>)
 The first wording says that every other plan login is *known*, by a fresh or
 last good reading, to have a window at 100%, a spend limit or an active block;
 a spend limit is counted as `exhausted`. The second is
-used in every other case: when any login is unknown, not read, failed, above
-the ceiling or not tried, the rotator has not seen that no login has room.
+used in every other case: when any login is unknown, not read, failed or
+above the ceiling, the rotator has not seen that no login has room.
 `<counts>` lists these parts in this order, leaving out any that is zero:
 
 1. `<N> unknown (<label>)`, one part for each [label](#rotate-unknown-readings)
    in the order `HTTP 429`, `transport`, `identity unavailable`, `timeout`,
    `still running`, `probe error`, then the usage retry labels and the three
-   `not read ...` labels of a `watch` cycle that stopped reading early;
+   `not read ...` labels of a `watch` cycle that stopped reading early. A
+   candidate that the shared re-read time limit left unread is counted
+   here, as `unknown (timeout)`;
 2. `<N> not read (<reason>)`, one part for each reason a plan login was
    skipped before any probe, in the wording of the cycle's own `skip:` line:
    `directory refused`, `session running`, `leased`, `hosting` or `parked`.
@@ -8138,10 +8140,7 @@ the ceiling or not tried, the rotator has not seen that no login has room.
    no usable reading;
 4. `<N> blocked until <time>`, the earliest block end, UTC to the minute;
 5. `<N> exhausted`;
-6. `<N> above week ceiling <n>%`;
-7. `<N> not tried (re-read limit 3)`, the candidates that the cap of three
-   re-reads left unread. A candidate that the shared re-read time limit left
-   unread is counted in the first part, as `unknown (timeout)`.
+6. `<N> above week ceiling <n>%`.
 
 With nothing to count, `<counts>` is `none`. The line holds no profile
 names, and its ALERT key is `no-capacity` for the first wording and
@@ -13341,7 +13340,6 @@ run and prints their `reread:` lines; see
 | `stale live reading; re-read` | The live login's reading was [frozen, old or lagging](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |
 | `reread: <name> live <stored direct reading\|direct re-read> <figures> observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned, written as in the `swap` line (`s=<n>% w=<n>%` rounded down, `exhausted s=<n>% w=<n>%` for a full reading, `failed`, or `unknown, still running`), and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the active login has a standing block. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
-| `reread: <name> limit reached; treated as unknown` | The cycle has already used its one target confirmation. Selection is reconsidered, but another target waits for a later cycle. |
 | `reread: <name> time limit reached; treated as unknown` | The existing target probe deadline left no time for confirmation. The target remains unconfirmed and no swap is made. The live re-read has a separate existing budget. |
 | `damp: <name> swapped away exhausted; no later reading shows room` | `<name>` is in the ledger's `swapped_away`, and its re-read shows it still at or above `--session-at` or `--week-at`, or exhausted. It stays damped. See [Swap-back damping](#swap-back-damping). |
 | `damp: <name> later reading shows room; swap-back allowed` | A reading of `<name>` taken after the rotator swapped away from it shows room, so its `swapped_away` entry was removed. Written in the [record step](#rotate-cycle), after the cycle's `swap`, stay or ALERT line, and never by `--dry-run`. |

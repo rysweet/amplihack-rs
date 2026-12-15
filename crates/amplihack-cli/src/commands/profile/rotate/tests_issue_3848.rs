@@ -413,7 +413,7 @@ fn a_failed_probe_then_a_429_confirming_read_stays() {
 
 /// Ruling 6: three targets rejected without a read, each ranked first on a
 /// recent stored reading after its probe answered 429 in the cycle, do not
-/// use up the cap of three confirming reads. The fourth, `bb`, read in the
+/// use the decision's one confirming read. The fourth, `bb`, read in the
 /// cycle with less room, keeps its confirming read and is taken on it.
 #[test]
 fn three_rejections_without_a_read_leave_the_next_its_confirming_read() {

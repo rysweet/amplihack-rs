@@ -28,7 +28,6 @@ use super::measure::{self, ProbeLabel};
 use super::observe::{Measurement, Snap, decide_with};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
-use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 /// Issue #3728, point 12: an `overflow-in` target read in the cycle.
@@ -58,9 +57,6 @@ pub use reread::{reread_as_configured, reread_live_as_configured};
 /// age (`DEFAULT_PASSIVE_MAX_AGE_SECS`) and the usage history's limit, so a
 /// passive reading accepted by default is never too old on age alone.
 pub const MAX_READING_AGE_SECS: i64 = 300;
-
-/// The most re-reads one cycle makes to confirm a target (not #3558's).
-pub const MAX_REREADS_PER_CYCLE: usize = 3;
 
 /// Reads one candidate again, within the given deadline;
 /// [`reread_as_configured`] outside tests. The deadline is what is left of the
@@ -174,12 +170,10 @@ pub(super) fn settle_timed(
     let mut lines = std::mem::take(&mut m.fresh_lines);
     let mut extra = m.seen.extra.clone();
     let mut done: Vec<ProfileName> = Vec::new();
-    let mut not_tried = BTreeSet::new();
-    let (mut attempts, mut rejected_unknown) = (0, false);
+    let mut rejected_unknown = false;
     // Issue #3848: the decision's one confirming read. Only a read made
-    // spends it, and only reads made count in `attempts` against the cap. A
-    // target rejected without a read (its probe failed in this cycle) uses
-    // neither, so the next candidate keeps its confirming read.
+    // spends it. A target rejected without a read (its probe failed in this
+    // cycle) does not, so the next candidate keeps its confirming read.
     let mut confirmed_read = false;
     // The #2820 move kept for a live login that cannot run (#3848 ruling).
     let mut fallback = None;
@@ -234,7 +228,6 @@ pub(super) fn settle_timed(
         let remaining = budget.saturating_sub(spent());
         let facts = Facts {
             failed_now,
-            attempts,
             can_read: !remaining.is_zero(),
             label: extra.labels.get(&to).copied(),
         };
@@ -264,14 +257,6 @@ pub(super) fn settle_timed(
                 reread::stay_unconfirmed(ctx, &mut m);
                 break;
             }
-            Step::NotTried(limit @ Limit::Count) => {
-                let why = |age| Unconfirmed::NotTried { limit, age };
-                unconfirmed::note(&mut fallback, before, why);
-                lines.push(fresh_msg::limit(&to));
-                not_tried.insert(to.clone());
-                extra.rejected.insert(to.clone());
-                probes[i].1 = Probed::failed();
-            }
             Step::NotTried(Limit::Time) => {
                 // The gate's time budget is spent: unknown for this cycle.
                 let why = |age| Unconfirmed::NotTried {
@@ -285,7 +270,6 @@ pub(super) fn settle_timed(
                 probes[i].1 = Probed::failed();
             }
             Step::ReadAgain => {
-                attempts += 1;
                 confirmed_read = true;
                 let (p, label) = reread::join::read(ctx, &to, &probes[i].1, remaining);
                 let mut p = reread::fresh_probe(
@@ -365,7 +349,6 @@ pub(super) fn settle_timed(
         m.seen.why = Some(NoMove::after_rejection(m.seen.why.take()));
     }
     m.seen.extra = extra;
-    m.seen.not_tried = not_tried;
     m.fresh_lines = lines;
     Ok(m)
 }

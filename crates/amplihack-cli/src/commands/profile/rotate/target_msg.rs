@@ -11,7 +11,6 @@
 
 use super::super::alert::NO_CAPACITY;
 use super::super::damp::hold_end;
-use super::super::fresh::MAX_REREADS_PER_CYCLE;
 use super::super::identify::LiveId;
 use super::super::log::msg::pct;
 use super::super::log::{Shown, msg};
@@ -134,13 +133,7 @@ fn counts(seen: &Seen) -> (String, bool) {
     push(t.blocked, format!("blocked until {when}"));
     push(t.exhausted, "exhausted".to_string());
     push(t.above, format!("above week ceiling {}%", seen.week_max));
-    push(
-        t.not_tried,
-        format!("not tried (re-read limit {MAX_REREADS_PER_CYCLE})"),
-    );
-    let known = t.unknown.is_empty()
-        && t.not_read.is_empty()
-        && t.failed + t.above + t.not_tried + t.other == 0;
+    let known = t.unknown.is_empty() && t.not_read.is_empty() && t.failed + t.above + t.other == 0;
     let text = if parts.is_empty() {
         "none".to_string()
     } else {

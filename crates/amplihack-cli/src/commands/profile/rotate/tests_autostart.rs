@@ -277,18 +277,20 @@ fn an_autostarted_rotator_gets_the_shared_live_dir_as_a_flag() {
 }
 
 /// Issue #3157, ruling 1: a relative directory in the launch's environment
-/// fails the launch with the error `start` gives; no rotator is started.
+/// starts no rotator. The launch goes on, and the error `start` gives is
+/// written to `rotate.err` only.
 #[test]
 fn a_relative_shared_live_dir_starts_no_rotator() {
     let f = fx();
     let var = super::prelude::shared_live::VAR;
-    let (o, _) = f.run_with(Opts {
+    let (o, err) = f.run_with(Opts {
         env: vec![(var, "relative")],
         ..Opts::default()
     });
     assert_eq!(o, Outcome::Failed);
     assert_eq!(f.spawned(), 0);
     assert!(f.rotate_err().contains(var), "{}", f.rotate_err());
+    assert_eq!(err, "", "nothing on the launch's stderr");
 }
 
 #[test]

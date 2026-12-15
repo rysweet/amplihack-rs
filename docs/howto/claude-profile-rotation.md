@@ -1601,7 +1601,11 @@ not given; an empty value counts as unset. The path must be absolute. `start`
 passes the directory to the background `watch` as a flag, and so does a
 rotator that autostart starts, which takes it from the launch's environment
 as it takes its other settings. An empty flag or a relative path stops
-`start`, and an autostart launch, with an error naming the flag or variable.
+`start` with an error naming the flag or variable. An autostart launch
+whose environment holds a relative path goes on and exits as usual, but
+starts no rotator, and the error is written to `rotate.err` only. That host
+then has no rotation, and nothing on the terminal says so: check
+`rotate.err` for an `autostart: failed:` line.
 
 As soon as the rotate lock is released after each cycle, and once when the
 watch starts, a rotator writes its live login to one file of its own in the
@@ -2515,7 +2519,7 @@ There are two wordings, and they differ in what the rotator knows:
   recorded block.
 - `ALERT: no capacity known` says that the rotator could not show that, because
   some logins are unknown (a probe was rate-limited or failed), failed, above
-  the weekly ceiling, or were not tried this cycle.
+  the weekly ceiling, or were not read this cycle.
 
 Both end with the counts of what it found:
 

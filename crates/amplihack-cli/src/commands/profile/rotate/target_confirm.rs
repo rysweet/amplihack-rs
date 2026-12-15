@@ -10,10 +10,10 @@
 //! that succeeded ranks the login but does not confirm it. A target whose
 //! probe failed in this cycle, or whose confirming read answers HTTP 429,
 //! fails, comes back unknown or is older than a reading already held, is
-//! rejected. A target the gate stops short of reading (the cycle's re-reads
-//! or its time are used up, or the decision has already used its one
-//! confirmation) is unknown for the cycle, which is a stay unless another
-//! candidate is already confirmed by a read in the cycle.
+//! rejected. A target the gate stops short of reading (its time is used
+//! up, or the decision has already used its one confirmation) is unknown
+//! for the cycle, which is a stay unless another candidate is already
+//! confirmed by a read in the cycle.
 //!
 //! Issue #3848 narrows the due-swap exception of issues #2820, #3691,
 //! #3707, #3724 and #3725 to a live login that cannot run: a target is not
@@ -38,21 +38,18 @@
 //!
 //! | The chosen target | Step |
 //! |-------------------|------|
-//! | this cycle's re-reads are used up | [`Step::NotTried`] ([`Limit::Count`]) |
 //! | its probe failed this cycle | [`Step::Reject`] ([`Why::Unknown`], or [`Why::Unfit`] with no label) |
 //! | the cycle can read no more | [`Step::NotTried`] ([`Limit::Time`]) |
 //! | it can be read | [`Step::ReadAgain`] |
 //!
 //! A probe that failed this cycle is never read again in it: there is
-//! nothing to read, only to decide. A rejection made without a read neither
-//! counts against the cap of [`MAX_REREADS_PER_CYCLE`], which counts reads
-//! made, nor uses the decision's one confirmation, so the next candidate
-//! keeps its confirming read (issue #3848). Such rejections are bounded by
-//! the candidates: none is rejected twice in a cycle. [`confirmation_spent`]
+//! nothing to read, only to decide. A rejection made without a read does
+//! not use the decision's one confirmation, so the next candidate keeps its
+//! confirming read (issue #3848). Such rejections are bounded by the
+//! candidates: none is rejected twice in a cycle. [`confirmation_spent`]
 //! applies once a read has been made. No retry loop, backoff or timer is
-//! added: the gate's existing cap and shared time budget bound the step.
+//! added: the one confirmation and the shared time budget bound the step.
 
-use super::super::fresh::MAX_REREADS_PER_CYCLE;
 use super::super::measure::ProbeLabel;
 use super::target::Unfit;
 
@@ -63,8 +60,6 @@ pub struct Facts {
     /// earlier cycle). A read still running does not count (issue #3691):
     /// the gate joins it, or reads the target again.
     pub failed_now: bool,
-    /// Re-reads made in this cycle; a rejection without a read is not one.
-    pub attempts: usize,
     /// The gate's shared time budget still has time for a read.
     pub can_read: bool,
     /// The label of the target's probe, when it was unknown.
@@ -76,8 +71,6 @@ pub struct Facts {
 pub enum Limit {
     /// The decision already used its one target confirmation probe.
     Confirmation,
-    /// The cycle's re-reads are used up.
-    Count,
     /// The gate's time budget is spent.
     Time,
 }
@@ -117,7 +110,6 @@ impl Unconfirmed {
             Self::NotTried { limit, age } => (
                 match limit {
                     Limit::Confirmation => "confirmation limit 1".to_string(),
-                    Limit::Count => format!("re-read limit {MAX_REREADS_PER_CYCLE}"),
                     Limit::Time => "time limit".to_string(),
                 },
                 age,
@@ -140,9 +132,6 @@ pub enum Step {
 
 /// The step for one chosen target (D6, issue #3105, issue #3848).
 pub fn next(f: &Facts) -> Step {
-    if f.attempts >= MAX_REREADS_PER_CYCLE {
-        return Step::NotTried(Limit::Count);
-    }
     if f.failed_now {
         return Step::Reject(match f.label {
             Some(label) => Why::Unknown(label),

@@ -21,18 +21,13 @@ pub(in crate::commands::profile::rotate) struct Tally {
     pub earliest: Option<i64>,
     pub exhausted: usize,
     pub above: usize,
-    pub not_tried: usize,
     pub other: usize,
 }
 
 /// Counts the logins of `seen` for the no-target line.
 pub(in crate::commands::profile::rotate) fn tally(seen: &Seen) -> Tally {
     let mut t = Tally::default();
-    for (name, st) in &seen.logins {
-        if seen.not_tried.contains(name) {
-            t.not_tried += 1;
-            continue;
-        }
+    for st in seen.logins.values() {
         if let Some((until, _)) = st.block {
             t.blocked += 1;
             t.earliest = Some(t.earliest.map_or(until, |e| e.min(until)));

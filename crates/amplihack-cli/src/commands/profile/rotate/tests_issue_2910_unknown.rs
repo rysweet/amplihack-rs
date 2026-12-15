@@ -11,13 +11,9 @@
 //!
 //! | The stale candidate | Step |
 //! |---------------------|------|
-//! | this cycle's three re-reads are used | `NotTried(Count)` |
 //! | its probe failed this cycle | `Reject(Unknown(label))`, or `Reject(Unfit(NoReading))` with no label |
 //! | the cycle can read no more | `NotTried(Time)` |
 //! | it can be read | `ReadAgain` |
-//!
-//! The cap of three counts reads made; a rejection without a read is not
-//! one (issue #3848).
 //!
 //! The second part runs real cycles with a counting re-read hook (AC5) on the
 //! shared fixture (`tests_issue_2910_fixture`).
@@ -25,9 +21,8 @@
 //! The API these tests exercise (in `target_confirm.rs`):
 //!
 //! ```text
-//! struct Facts { failed_now: bool, attempts: usize, can_read: bool,
-//!                label: Option<ProbeLabel> }
-//! enum Limit { Confirmation, Count, Time }
+//! struct Facts { failed_now: bool, can_read: bool, label: Option<ProbeLabel> }
+//! enum Limit { Confirmation, Time }
 //! enum Why { Unknown(ProbeLabel), Unfit(Unfit), Older(u64) }
 //! enum Step { ReadAgain, Reject(Why), NotTried(Limit) }
 //! next(f: &Facts) -> Step
@@ -46,7 +41,7 @@ use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, alerts, clock, expired, fleet, lines_with, name, reporter, run, run_full, stub, unread,
 };
-use crate::commands::profile::rotate::fresh::{MAX_REREADS_PER_CYCLE, RereadFn};
+use crate::commands::profile::rotate::fresh::RereadFn;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap};
 use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
@@ -61,7 +56,6 @@ use ProbeLabel::{Http429, Transport};
 fn facts() -> Facts {
     Facts {
         failed_now: false,
-        attempts: 0,
         can_read: true,
         label: None,
     }
@@ -70,25 +64,6 @@ fn facts() -> Facts {
 #[test]
 fn a_stale_candidate_that_can_be_read_is_read_again() {
     assert_eq!(next(&facts()), Step::ReadAgain);
-    let f = Facts {
-        attempts: MAX_REREADS_PER_CYCLE - 1,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::ReadAgain, "the third read is still allowed");
-}
-
-#[test]
-fn once_three_reads_are_used_the_candidate_is_not_tried() {
-    let f = Facts {
-        attempts: MAX_REREADS_PER_CYCLE,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
-    let f = Facts {
-        attempts: 40,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
 }
 
 #[test]
@@ -98,16 +73,6 @@ fn a_stale_candidate_the_cycle_cannot_read_is_not_tried_for_time() {
         ..facts()
     };
     assert_eq!(next(&f), Step::NotTried(Limit::Time));
-}
-
-#[test]
-fn the_count_limit_comes_before_the_time_limit() {
-    let f = Facts {
-        attempts: MAX_REREADS_PER_CYCLE,
-        can_read: false,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
 }
 
 /// A probe that already failed this cycle is not probed again in the same
@@ -134,45 +99,6 @@ fn a_candidate_whose_probe_failed_this_cycle_is_never_read_again() {
         ..facts()
     };
     assert_eq!(next(&f), Step::Reject(Why::Unfit(Unfit::NoReading)));
-}
-
-#[test]
-fn once_three_reads_are_made_a_failed_candidate_is_not_tried() {
-    // At the cap of reads made, a failed candidate is not tried rather than
-    // rejected.
-    let f = Facts {
-        failed_now: true,
-        attempts: MAX_REREADS_PER_CYCLE,
-        label: Some(Http429),
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
-}
-
-/// Issue #3105 (was D7 at the cap): a target whose probe failed this cycle
-/// is never taken without a fresh reading. Below the cap it is rejected and
-/// at the cap it is not tried; in neither case is it swapped to. The step
-/// has no input for the live login's room or for a due swap (issue #3848).
-#[test]
-fn at_the_cap_a_failed_target_is_not_tried_and_never_accepted() {
-    for attempts in [MAX_REREADS_PER_CYCLE, MAX_REREADS_PER_CYCLE + 1, 40] {
-        for can_read in [true, false] {
-            for label in [Some(Http429), None] {
-                let f = Facts {
-                    failed_now: true,
-                    attempts,
-                    can_read,
-                    label,
-                };
-                assert_eq!(next(&f), Step::NotTried(Limit::Count), "{f:?}");
-            }
-        }
-    }
-    let f = Facts {
-        attempts: MAX_REREADS_PER_CYCLE,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::NotTried(Limit::Count));
 }
 
 /// Issue #3848: the decision's one confirmation is spent, so the next

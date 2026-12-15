@@ -198,8 +198,6 @@ pub struct Seen {
     /// the API key's), set by the caller. It makes a swap due (`fresh::due`);
     /// a target is still taken only on a read made for the swap (#3848).
     pub live_blocked: Option<Block>,
-    /// Candidates left untried at the re-read limit.
-    pub not_tried: BTreeSet<ProfileName>,
     /// Issue #3558: the plan logins whose stored reset has passed that the
     /// decision waits on (`overflow::Verdict::passed`), for the target
     /// confirmation to read again before it settles the decision.

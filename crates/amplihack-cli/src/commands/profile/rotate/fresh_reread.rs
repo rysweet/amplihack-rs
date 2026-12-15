@@ -163,7 +163,7 @@ type Probes = Vec<(ProfileName, Probed)>;
 /// reading if the login becomes the target. One with a model's week at
 /// `--week-at` is rejected as the confirmation rejects a target (#3347), so
 /// it is not a target and is not read a second time. These reads share the
-/// confirmation's time limit and are not counted in `MAX_REREADS_PER_CYCLE`.
+/// confirmation's time limit.
 pub(super) fn passed(
     ctx: &Ctx,
     mut m: Measurement,

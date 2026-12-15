@@ -44,6 +44,12 @@
   read, so the call's answer could not change the swap, and an accepted
   call used to end the cycle's reads early. The `overflow:` and `per-token`
   lines no longer append `test call accepted` or `test call not accepted`.
+- The cap of three re-reads per cycle is removed, with its
+  `reread: <name> limit reached; treated as unknown` line and the
+  `<N> not tried (re-read limit 3)` count of the no-target ALERT. A
+  rejection without a read no longer counts as a read, and the one
+  confirming read per decision ends the gate's reads, so the cap could not
+  be reached.
 - Reversed behaviour: after a 429, an accepted test call (#3728) no longer
   lets the rotator leave an overflow login on a last good reading, and,
   while the live login can still run, after the confirming read rejects the

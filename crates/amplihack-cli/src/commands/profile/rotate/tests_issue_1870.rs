@@ -1,8 +1,7 @@
 //! Issue #1870: the freshness gate and swap-back damping, unit level.
 //!
 //! Contract (`rotate::fresh`, `rotate::swap_back`, `rotate::fresh_msg`):
-//! - `fresh::MAX_READING_AGE_SECS: i64 = 300` and
-//!   `fresh::MAX_REREADS_PER_CYCLE: usize = 3`.
+//! - `fresh::MAX_READING_AGE_SECS: i64 = 300`.
 //! - `fresh::RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLabel>)`, and
 //!   `fresh::Reread::{Allowed, Never}`.
 //! - `fresh::read_at(&Probed, measured_at) -> Option<i64>`: `None` for a
@@ -25,7 +24,7 @@
 //! - `RotateLedger::swapped_away: BTreeMap<String, i64>`, omitted when
 //!   empty, filtered by `swap_back::valid` on load and cleared by
 //!   `for_older_readers(.., true)`.
-//! - `fresh_msg::{stale, failed, limit, time_limit, still_damped, lifted}`: the six
+//! - `fresh_msg::{stale, failed, time_limit, still_damped, lifted}`: the five
 //!   fixed log lines of D11.
 //!
 //! No test here runs `claude`, reads a login, or touches the network, a
@@ -34,7 +33,7 @@
 
 use super::cycle::{Ctx, MeasureFn};
 use super::decide::{Decision, Probed, Reading, Reason, Win, Windows};
-use super::fresh::{self, MAX_READING_AGE_SECS, MAX_REREADS_PER_CYCLE, Reread, RereadFn};
+use super::fresh::{self, MAX_READING_AGE_SECS, Reread, RereadFn};
 use super::fresh_msg;
 use super::ledger::{RotateLedger, for_older_readers};
 use super::log::Shown;
@@ -136,7 +135,6 @@ fn the_age_limit_is_300_seconds_and_matches_the_passive_and_history_limits() {
             <= crate::commands::profile::probe_limits::DEFAULT_PASSIVE_MAX_AGE_SECS,
         "a passive reading accepted by default is never too old on age alone"
     );
-    assert_eq!(MAX_REREADS_PER_CYCLE, 3);
 }
 
 #[test]
@@ -262,10 +260,6 @@ fn the_reread_lines_hold_only_the_name_and_whole_percentages() {
     assert_eq!(
         fresh_msg::failed(&g),
         "reread: login-ag failed; treated as unknown"
-    );
-    assert_eq!(
-        fresh_msg::limit(&g),
-        "reread: login-ag limit reached; treated as unknown"
     );
     assert_eq!(
         fresh_msg::time_limit(&g),
