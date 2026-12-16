@@ -130,6 +130,32 @@ fn an_end_whose_close_run_failed_is_not_completed() {
     }
 }
 
+/// Issue #3931: an open-PR end that could not pause (`pause_failed`), or
+/// whose answer came after the last reading (`guidance_waiting`), is not the
+/// end its word names: the report says which, with a note.
+#[test]
+fn an_open_pr_end_that_did_not_pause_says_why() {
+    for (key, entry) in [
+        (
+            "pause_failed",
+            json!({"end": "handoff", "exit": 2, "stderr_tail": "cannot write await.json"}),
+        ),
+        (
+            "guidance_waiting",
+            json!({"end": "handoff", "owner": "o", "question": "q", "result": {"answer": "go"}}),
+        ),
+    ] {
+        let w = world("true");
+        let mut record = json!({"end": "handoff", "run_id": w.auth.run_id(), "subject": "PR 7", "detail": "fixture"});
+        record[key] = entry;
+        w.put("loop-end.json", &record);
+        let r = w.report();
+        assert_eq!(reason(&r), key, "{r}");
+        assert_eq!(r["loop_end"], "handoff", "{r}");
+        assert!(r["note"].as_str().is_some_and(|n| n.contains(key)), "{r}");
+    }
+}
+
 #[test]
 fn merged_by_someone_else_is_completed_with_a_note_and_no_merge_field() {
     let w = world("false");

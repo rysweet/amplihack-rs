@@ -1014,6 +1014,8 @@ bound state folder, with a matching run ID.
 | `usage_limit` | A usage limit, with the operator's limit wait turned off, or in a `--once` turn |
 | `orphaned` | Unchanged |
 | `close_failed` | `recipe close-run` failed after a `merged`, `closed` or `ready` end; `loop-end.json` holds `close_failed` ([await-answer.md](await-answer.md#when-close-run-fails)) |
+| `pause_failed` | An end that leaves the PR open could not pause: `recipe await` failed, and `loop-end.json` holds `pause_failed` ([await-answer.md](await-answer.md#when-an-open-pr-end-does-not-pause)) |
+| `guidance_waiting` | An end that leaves the PR open found an answer no turn had read; `loop-end.json` holds it under `guidance_waiting` ([await-answer.md](await-answer.md#when-an-open-pr-end-does-not-pause)) |
 
 Only `completed` counts as success. A merge counts only when `loop-end.json`
 says `merged`, which only the driver writes, after its own reading of GitHub.

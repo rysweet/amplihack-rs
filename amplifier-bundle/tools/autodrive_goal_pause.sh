@@ -102,7 +102,8 @@ goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scra
   params="$(jq -cn --arg q "$question" --arg o "$owner" --arg t "$target" '{question:$q, owner:$o} + (if $t == "" then {} else {target:$t} end)')"
   out="$(mktemp "$dir/.await.XXXXXX")" || return 1
   goal_pause_await question "$params" "$owner" "$question" "$target" "$state" "$mark" "$out"; rc=$?
-  GOAL_PAUSE_ERR="$(tr -d '\n\r' < "$out.err" 2>/dev/null | head -c 300)"
+  # The tail: the reason `recipe await` failed comes last.
+  GOAL_PAUSE_ERR="$(tr '\n\r' '  ' < "$out.err" 2>/dev/null | tail -c 300)"
   GOAL_PAUSE_OUT="$(head -c 4096 "$out" 2>/dev/null)"
   rm -f -- "$out" "$out.err"
   return "$rc"
@@ -147,6 +148,25 @@ goal_pause_mark() { # <state>
     && mv -f -- "$1/.loop-end.paused" "$1/loop-end.json"
 }
 
+# Adds <key>: {end, exit, stderr_tail} or {end, owner, question, result} to
+# loop-end.json, so an end that could not pause, or whose answer had already
+# come, leaves evidence the report and the operator can read.
+goal_pause_record() { # <state> <key> <end> <arc> <owner> <question>
+  local state="$1" key="$2" end="$3" arc="$4" owner="$5" question="$6" entry
+  case "$key" in
+    pause_failed)
+      entry="$(jq -cn --arg e "$end" --argjson x "$arc" --arg t "${GOAL_PAUSE_ERR:-}" '{end:$e, exit:$x, stderr_tail:$t}')" ;;
+    guidance_waiting)
+      entry="$(jq -cn --arg e "$end" --arg o "$owner" --arg q "$question" --arg r "${GOAL_PAUSE_OUT:-}" \
+        '{end:$e, owner:$o, question:$q, result:(($r | try fromjson catch $r) | if type == "object" then (.result // .) else . end),
+          resume:"no pause record: read the answer, then start a new drive for the pull request"}')" ;;
+    *) return 1 ;;
+  esac
+  [ -n "$entry" ] || return 1
+  jq -c --arg k "$key" --argjson v "$entry" '. + {($k):$v}' "$state/loop-end.json" > "$state/.loop-end.$key" 2>/dev/null \
+    && mv -f -- "$state/.loop-end.$key" "$state/loop-end.json"
+}
+
 # An end whose merge-cleanup stage failed. The run did not reach its end, so
 # it does not end as one: it pauses on a `question` for the operator (86).
 # What close-run removed before it failed is in its stderr; the run record
@@ -165,6 +185,9 @@ goal_close_failed_end() { # <rc> <outcome> <state> <td> <mark>
     printf 'auto-drive goal loop: the run paused for %s: its %s end could not close it\n' "$GOAL_PAUSE_OWNER" "$outcome" >&2
     printf '%s\n' "$GOAL_PAUSE_EXIT"
   else
+    # close_failed is already in loop-end.json; a failed pause adds its own
+    # evidence beside it.
+    [ "$arc" -eq 0 ] || goal_pause_record "$state" pause_failed "$outcome" "$arc" "" ""
     printf 'auto-drive goal loop: WARNING: the failed close of the %s end could not pause (recipe await exit %s: %s); it ends with exit %s\n' \
       "$outcome" "$arc" "$GOAL_PAUSE_ERR" "$fallback" >&2
     printf '%s\n' "$fallback"
@@ -172,7 +195,7 @@ goal_close_failed_end() { # <rc> <outcome> <state> <td> <mark>
 }
 
 goal_pause_end() {
-  local rc="$1" state="$2" td="$3" mark="$4" merge_allowed="$5" end detail qo owner question target arc
+  local rc="$1" state="$2" td="$3" mark="$4" merge_allowed="$5" end detail qo owner question target arc fallback
   [ -n "$state" ] && [ -f "$state/loop-end.json" ] && [ ! -L "$state/loop-end.json" ] || { printf '%s\n' "$rc"; return 0; }
   end="$(jq -r '.end // empty | strings' "$state/loop-end.json" 2>/dev/null)"
   # An end that already paused (a wait-owner turn, say) is not paused again.
@@ -207,15 +230,24 @@ goal_pause_end() {
     printf 'auto-drive goal loop: the run paused for %s (%s): amplihack recipe resume starts it again\n' "$owner" "$end" >&2
     # 79 and 75 keep their code: the record lets `recipe resume` start the run again.
     case "$rc" in 79|75) printf '%s\n' "$rc" ;; *) printf '%s\n' "$GOAL_PAUSE_EXIT" ;; esac
-  elif [ "$arc" -eq 0 ]; then
-    # The answer is already there. The end stands; a resume is not needed.
-    printf 'auto-drive goal loop: the %s end has an answer already; it ends as it is\n' "$end" >&2
-    printf '%s\n' "$rc"
-  else
-    printf 'auto-drive goal loop: WARNING: the %s end could not pause (recipe await exit %s: %s); it ends as it is\n' \
-      "$end" "$arc" "$GOAL_PAUSE_ERR" >&2
-    printf '%s\n' "$rc"
+    return 0
   fi
+  # The run did not pause, and the pull request is still open. Neither case
+  # is a success: a 0 becomes 1, and loop-end.json says why.
+  fallback="$rc"; [ "$fallback" -ne 0 ] || fallback=1
+  if [ "$arc" -eq 0 ]; then
+    # The answer came after the loop's last reading, so no turn read it.
+    # loop-end.json keeps it (guidance_waiting) and the report's stop_reason
+    # is guidance_waiting, so the answer is not lost.
+    goal_pause_record "$state" guidance_waiting "$end" 0 "$owner" "$question"
+    printf 'auto-drive goal loop: the %s end has an answer no turn has read (guidance_waiting in loop-end.json); it ends with exit %s\n' \
+      "$end" "$fallback" >&2
+  else
+    goal_pause_record "$state" pause_failed "$end" "$arc" "$owner" "$question"
+    printf 'auto-drive goal loop: WARNING: the %s end could not pause (recipe await exit %s: %s; pause_failed in loop-end.json); it ends with exit %s\n' \
+      "$end" "$arc" "$GOAL_PAUSE_ERR" "$fallback" >&2
+  fi
+  printf '%s\n' "$fallback"
 }
 
 goal_pause_wait_owner() {

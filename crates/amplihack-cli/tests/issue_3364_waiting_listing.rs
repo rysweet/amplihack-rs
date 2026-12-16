@@ -118,8 +118,9 @@ impl Drive {
         let run_dir = self.f.runs().join(self.f.record("run_id.run").trim());
         let corr = self.f.record("corr_id.run");
         // #3939: the stand-in can block before `recipe run` has written the
-        // process record that makes the run live.
-        crate::support::process_record::wait_for(&run_dir, corr.trim());
+        // process record that makes the run live. If `recipe run` exits
+        // first, the wait panics rather than hangs.
+        crate::support::process_record::wait_for(&run_dir, corr.trim(), live.pid());
         let pointer = GuideFixture::pointer(corr.trim(), Some(&run_dir));
         self.f.session_log_from_pointer(SESSION, &pointer);
         (live, run_dir)
@@ -609,5 +610,23 @@ goal_read_guidance
             None => assert!(!path.exists()),
             Some(expected) => assert_eq!(read_json(&path), expected),
         }
+    }
+}
+
+/// A `recipe run` that exits before it writes its process record fails the
+/// wait at once; it does not leave the test blocked.
+#[test]
+#[should_panic(expected = "exited before it wrote")]
+fn the_process_record_wait_fails_when_the_run_exits_without_a_record() {
+    let run_dir = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let pid = child.id();
+    // Not reaped until the wait is over, so the pid cannot be reused.
+    let waited = std::panic::catch_unwind(|| {
+        crate::support::process_record::wait_for(run_dir.path(), "r", pid);
+    });
+    child.wait().unwrap();
+    if let Err(panic) = waited {
+        std::panic::resume_unwind(panic);
     }
 }

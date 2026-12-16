@@ -216,6 +216,13 @@ itself (`autodrive_*`, `AMPLIHACK_*`, removed keys) and `no_merge` are left
 out, and a resumed drive recipe is always started with `no_merge=true`. A dry
 run stays a dry run.
 
+So a drive started with merging on that pauses even once cannot merge after
+it resumes. Its `ready` end becomes the merge-ready hand-off (`close-run
+handoff`), and the merge and merge-cleanup stage is not reached in that run.
+To merge, the operator starts a new drive with merging on for the same pull
+request once the resumed run has handed off. `recipe resume` has no flag that
+grants merge authority again (see [Known limits](#known-limits)).
+
 With `--json` the event check is printed as one object:
 `{"event":"not-yet",...,"exit":86}` or
 `{"event":"occurred","run_id","kind","result","recipe"}`.
@@ -275,10 +282,29 @@ each end of the loop:
 | A `wait-owner` turn | A `question` pause instead of the blocking guidance wait | 86 |
 | `paused` (a step returned 86) | Passed up | 86 |
 | `merged`, `closed` or the hand-off, when `close-run` fails | `close_failed` is recorded and a `question` pause is written for the operator (see below) | 86, else non-zero |
+| An open-PR end whose `recipe await` fails | `pause_failed` is recorded; no pause record exists | the loop's own, or 1 for 0 |
+| An open-PR end whose question has an answer already | `guidance_waiting` is recorded with the answer; no pause record exists | the loop's own, or 1 for 0 |
 
-A `question` that has an answer already when the loop ends is not paused; the
-end stands. When `recipe await` itself fails, the end stands too, with a
-warning.
+### When an open-PR end does not pause
+
+An end that leaves the pull request open and does not pause is not a
+success, and `loop-end.json` says why:
+
+- `recipe await` failed (it could not write the pause record, say). The loop
+  adds `pause_failed`: `{"end": "handoff", "exit": 3, "stderr_tail": "..."}`,
+  where `stderr_tail` is the last 300 bytes of its standard error.
+  `recipe waiting` lists nothing for the run, because no record exists.
+- An answer came after the loop's last reading, so `recipe await` found the
+  event had already happened, and no turn has read the answer. The loop adds
+  `guidance_waiting`: `{"end", "owner", "question", "result"}`, where `result`
+  is the answer `recipe await` returned. No pause record is written, so
+  `recipe resume` does not apply: the operator reads the answer there and
+  starts a new drive for the pull request.
+
+In both cases the end word stays, the run ends with the loop's own code (1 in
+place of 0), and the report's `stop_reason` is `pause_failed` or
+`guidance_waiting`, with a note. A `close_failed` end that cannot pause also
+gets `pause_failed`; its `stop_reason` stays `close_failed`.
 
 ### When close-run fails
 
@@ -298,7 +324,7 @@ has closed the run. When `close-run` exits non-zero:
   pause record and closes `run.json` with the outcome.
 - Where the run cannot pause (the conditions below), or `recipe await` fails
   or already has an answer, the loop ends with its own non-zero code, or 1 in
-  place of 0.
+  place of 0. A failed `recipe await` also adds `pause_failed`.
 
 `close-run` may have removed some of what the run owns before it failed: its
 standard error says what. The run record stays open, and any worktree or
@@ -349,6 +375,13 @@ and `auto-drive-light.yaml#light-resolve-pr`.
   recipe step or a direct `recipe await` call.
 - `wait-checks`, the CI wait inside a turn, is unchanged. It is not a run end.
 - `recipe resume` has no `--detach` flag.
+- A resumed drive never merges. `recipe resume` always passes
+  `no_merge=true` and has no flag that grants merge authority again, so a
+  drive with merging on that pauses once ends at the merge-ready hand-off,
+  not at merge and cleanup. Merging then takes a new drive with merging on.
+  A resume flag gated on the captured invocation's authority is an open
+  decision, left out of this change on purpose: stored context must never
+  carry merge authority.
 
 ## Related
 

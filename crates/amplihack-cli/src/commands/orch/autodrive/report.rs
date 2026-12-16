@@ -154,14 +154,26 @@ pub(crate) fn report(
     // failed did not reach that end. The driver records the failure as
     // `close_failed` in loop-end.json, and the run is not a success, whatever
     // the end word says.
-    let stop_reason = if loop_end
-        .as_ref()
-        .is_some_and(|record| record.contains_key("close_failed"))
-    {
+    // An open-PR end that did not pause leaves `pause_failed` (recipe await
+    // failed, so no pause record exists) or `guidance_waiting` (an answer
+    // came after the last reading, and no turn read it). Neither is the end
+    // the word names, and neither is a success.
+    let has = |key: &str| loop_end.as_ref().is_some_and(|r| r.contains_key(key));
+    let stop_reason = if has("close_failed") {
         notes.push(format!(
             "{LOOP_END_RECORD}: close_failed; recipe close-run did not close the run"
         ));
         "close_failed"
+    } else if has("pause_failed") {
+        notes.push(format!(
+            "{LOOP_END_RECORD}: pause_failed; the run could not pause and left no pause record"
+        ));
+        "pause_failed"
+    } else if has("guidance_waiting") {
+        notes.push(format!(
+            "{LOOP_END_RECORD}: guidance_waiting; an answer came that no turn has read"
+        ));
+        "guidance_waiting"
     } else {
         stop_reason
     };

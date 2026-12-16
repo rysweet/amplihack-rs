@@ -9,3 +9,4 @@ mod fixture;
 mod lifecycle;
 mod pause_resume;
 mod static_routes;
+mod unpaused_end;
