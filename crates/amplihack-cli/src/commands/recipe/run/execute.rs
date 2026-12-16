@@ -1481,10 +1481,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
             // is for `recipe resume`, not a pause of this attempt.
             if attempt_result
                 .as_ref()
-                .is_ok_and(|result| !ended_terminal(result))
-                && run_dir
-                    .as_deref()
-                    .is_some_and(crate::commands::recipe::await_answer::resume::paused_in)
+                .is_ok_and(|result| attempt_paused(result, run_dir.as_deref()))
             {
                 *last_verdict.borrow_mut() = None;
                 return AttemptOutcome::Final(attempt_result.map(|mut run_result| {
@@ -1730,6 +1727,14 @@ pub(super) fn ended_terminal(result: &RecipeRunResult) -> bool {
         .step_results
         .iter()
         .any(|step| matches!(step.termination_exit_code(), Some(79 | 75)))
+}
+
+/// Whether a step of this attempt paused the run (issue #3931): the run
+/// folder holds a pause record, and no failed step ended in 79 or 75. The
+/// final log pointer and the run's outcome both follow it (issue #3951).
+fn attempt_paused(result: &RecipeRunResult, run_dir: Option<&Path>) -> bool {
+    !ended_terminal(result)
+        && run_dir.is_some_and(crate::commands::recipe::await_answer::resume::paused_in)
 }
 
 /// Pauses a failed drive whose pull request is open (issue #3931). A pause
@@ -2191,20 +2196,33 @@ fn spawn_with_streaming_stderr(
             // outcome as it is but still yields a reason for the pointer.
             let undelivered = super::delivery::apply_build_delivery(&mut result);
             let delivery = super::delivery::pointer_delivery(&result);
-            let final_status = if status.success() && result.success {
-                RecipeRunFinalStatus::Success
+            // Issue #3951: a pause is its own end. The runner reports the
+            // paused step as failed; `recipe run` exits 86.
+            let (final_status, exit_code) = if status.success() && result.success {
+                (RecipeRunFinalStatus::Success, status.code())
+            } else if !result.success && attempt_paused(&result, run_dir) {
+                (
+                    RecipeRunFinalStatus::Paused,
+                    Some(crate::commands::recipe::await_answer::PAUSED_EXIT),
+                )
             } else {
-                RecipeRunFinalStatus::Failure
+                (RecipeRunFinalStatus::Failure, status.code())
             };
             let summary = correlation.emit_final_with_reason(
                 final_status,
                 child_pid,
-                status.code(),
+                exit_code,
                 known_log_paths(Some(&result)),
                 undelivered.as_deref(),
                 delivery,
             );
-            result.run_id = Some(summary.run_id.clone());
+            // Issue #3951: the run folder id is the one `recipe resume`,
+            // `waiting` and `guide` take. The correlation id stays in the log
+            // pointer, and stands in for a run without a folder.
+            result.run_id = run_dir
+                .and_then(Path::file_name)
+                .map(|id| id.to_string_lossy().into_owned())
+                .or_else(|| Some(summary.run_id.clone()));
             result.log_pointer = Some(summary);
             Ok(result)
         }

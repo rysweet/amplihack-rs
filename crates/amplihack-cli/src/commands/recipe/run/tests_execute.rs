@@ -470,10 +470,17 @@ fn test_execute_recipe_via_rust_sets_stable_run_id_env_and_result_metadata() {
         .and_then(JsonValue::as_str)
         .expect("RecipeRunResult must expose additive run_id metadata");
     uuid::Uuid::parse_str(run_id).expect("run_id must be a UUID");
+    // Issue #3951: the result's run_id is the run folder id. The log
+    // pointer keeps the attempt's correlation id, which the steps see.
+    let pointer = result.log_pointer.as_ref().expect("a log pointer");
     assert_eq!(
         result.context.get("env_run_id").and_then(JsonValue::as_str),
-        Some(run_id),
-        "AMPLIHACK_RECIPE_RUN_ID must match the stable result run_id"
+        Some(pointer.run_id.as_str()),
+        "AMPLIHACK_RECIPE_RUN_ID must match the log pointer's run_id"
+    );
+    assert_ne!(
+        run_id, pointer.run_id,
+        "the run folder id is not the attempt's correlation id"
     );
 }
 

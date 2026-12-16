@@ -56,6 +56,9 @@ fn format_recipe_run_table(result: &RecipeRunResult, show_context: bool) -> Stri
         "Status: {}",
         if result.success {
             "✓ Success"
+        } else if super::execute::was_paused(result) {
+            // Issue #3951: exit 86 is a pause, not a failure.
+            "⏸ Paused"
         } else {
             "✗ Failed"
         }

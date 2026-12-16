@@ -5,4 +5,5 @@
 //! Run with `cargo test -p amplihack-cli --test cli_integration issue_3951`.
 
 mod killed_run;
+mod paused_status;
 mod two_pauses;
