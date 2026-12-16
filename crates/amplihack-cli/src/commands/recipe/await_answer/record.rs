@@ -31,9 +31,9 @@ pub(crate) const MAX_CONTEXT_BYTES: u64 = 1024 * 1024;
 /// The operator inputs of a run, saved by `recipe run` in its run folder so
 /// a step that pauses can hand them to `recipe await --context-file`.
 pub(crate) const RESUME_CONTEXT_FILE: &str = "resume-context.json";
-/// The recipe a run was started with, as the operator named it, saved
-/// beside [`RESUME_CONTEXT_FILE`] so `recipe resume` can start a run whose
-/// process died (it has no pause record to name the recipe).
+/// The path of the recipe file a run was started from, saved beside
+/// [`RESUME_CONTEXT_FILE`] so `recipe resume` starts the run from the same
+/// file. Absent when the run was started by name (issue #3951).
 pub(crate) const RESUME_RECIPE_FILE: &str = "resume-recipe";
 /// The record's `kind`.
 pub(crate) const KIND_PAUSED: &str = "paused";
@@ -233,10 +233,12 @@ pub(crate) fn write_context(run_dir: &Path, context: &Map<String, Value>) -> Res
 /// Writes the operator inputs of a run to `<run_dir>/resume-context.json`
 /// (0600, atomic), without any key that names a secret. A context larger
 /// than [`MAX_CONTEXT_BYTES`] is not saved, and the run cannot pause then.
+/// `recipe_file` goes to `resume-recipe`. Without one, a `resume-recipe` that
+/// an earlier attempt left is removed: this attempt runs the recipe by name.
 pub(crate) fn write_resume_context(
     run_dir: &Path,
     inputs: &std::collections::BTreeMap<String, String>,
-    recipe_path: &Path,
+    recipe_file: Option<&Path>,
 ) -> Result<()> {
     check_run_dir(run_dir)?;
     let kept: Map<String, Value> = inputs
@@ -248,15 +250,18 @@ pub(crate) fn write_resume_context(
     if bytes.len() as u64 > MAX_CONTEXT_BYTES {
         bail!("the run's inputs are larger than {MAX_CONTEXT_BYTES} bytes");
     }
-    // The recipe first: a resume-context.json without it would name no
-    // recipe a dead run could be started from.
-    let recipe = recipe_path
-        .canonicalize()
-        .unwrap_or_else(|_| recipe_path.to_path_buf());
-    write_atomic_0600(
-        &run_dir.join(RESUME_RECIPE_FILE),
-        recipe.as_os_str().as_encoded_bytes(),
-    )?;
+    // The recipe first: once resume-context.json is there the run can be
+    // resumed, and it must start from the right recipe.
+    let saved = run_dir.join(RESUME_RECIPE_FILE);
+    match recipe_file {
+        Some(file) => write_atomic_0600(&saved, file.as_os_str().as_encoded_bytes())?,
+        None => match std::fs::remove_file(&saved) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("cannot remove {}", saved.display()));
+            }
+            _ => {}
+        },
+    }
     write_atomic_0600(&run_dir.join(RESUME_CONTEXT_FILE), &bytes)
 }
 

@@ -522,8 +522,9 @@ env -u AMPLIHACK_NONINTERACTIVE \
 Stable correlation identity for one `amplihack recipe run` invocation. The CLI
 generates this UUID before spawning `recipe-runner-rs`, injects it into the child
 environment, writes it to early and final `amplihack.recipe.log_pointer` stderr
-events, and includes it in final JSON/YAML results as `run_id` when a result can
-be produced.
+events, and includes it in final JSON/YAML results as `log_pointer.run_id` when a
+result can be produced. The result's own `run_id` is the run folder id,
+`AMPLIHACK_RUN_ID`.
 
 ```sh
 amplihack recipe run default-workflow \
@@ -531,7 +532,7 @@ amplihack recipe run default-workflow \
   -c repo_path=. \
   --format json > result.json 2> progress.log
 
-jq -r '.run_id' result.json
+jq -r '.log_pointer.run_id' result.json
 grep '^amplihack\.recipe\.log_pointer ' progress.log
 ```
 

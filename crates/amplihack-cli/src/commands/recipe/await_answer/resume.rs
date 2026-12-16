@@ -256,6 +256,26 @@ fn dead_run_inputs(run_dir: &Path) -> Result<Map<String, Value>> {
     }
 }
 
+/// The recipe to start again (issue #3951): the file the run was started
+/// from, when it saved one, else `by_name`. A saved file that is gone is an
+/// error: a recipe found by name may be another one.
+fn recipe_to_start(run_dir: &Path, run_id: &str, by_name: &str) -> Result<String> {
+    let Some(path) = super::record::read_resume_recipe(run_dir)? else {
+        return Ok(by_name.to_string());
+    };
+    let shown = path.display();
+    match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => Ok(path.to_string_lossy().into_owned()),
+        Ok(_) => bail!("run {run_id} was started from {shown}, which is not a file now"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(
+            "run {run_id} was started from the recipe file {shown}, which no longer exists; \
+             nothing was started. Put the file back and resume again"
+        ),
+        Err(error) => Err(error)
+            .with_context(|| format!("cannot read the recipe file {shown} of run {run_id}")),
+    }
+}
+
 /// A run whose process died with no pause record: started again in its own
 /// folder from `run.json` (recipe, working folder) and `resume-context.json`
 /// (the operator's inputs), when `run.json` is unfinished and no attempt is
@@ -281,11 +301,7 @@ fn resume_dead(run_dir: &Path, run_id: String, json_out: bool) -> Result<()> {
         bail!("run.json of run {run_id} names no recipe to resume");
     }
     let saved = dead_run_inputs(run_dir)?;
-    // The recipe as it was started; run.json holds only its name.
-    let recipe = match super::record::read_resume_recipe(run_dir)? {
-        Some(path) => path.to_string_lossy().into_owned(),
-        None => report.recipe.clone(),
-    };
+    let recipe = recipe_to_start(run_dir, &run_id, &report.recipe)?;
     let working_dir = match report.cwd.as_str() {
         "" => std::env::current_dir().context("no working directory")?,
         dir => PathBuf::from(dir),
@@ -387,12 +403,21 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
     if record.resume.recipe.is_empty() {
         bail!("the record names no recipe to resume");
     }
+    // The saved file is the run's own recipe. A step may have named another
+    // one to resume (`recipe await --recipe`), which then stands.
+    let report = RunReport::read(&run_dir)
+        .with_context(|| format!("run {run_id} has no readable run.json"))?;
+    let recipe = if record.resume.recipe == report.recipe {
+        recipe_to_start(&run_dir, &run_id, &report.recipe)?
+    } else {
+        record.resume.recipe.clone()
+    };
     let working_dir = match record.resume.working_dir.as_str() {
         "" => std::env::current_dir().context("no working directory")?,
         dir => PathBuf::from(dir),
     };
     let saved = saved_context(&run_dir, &record)?;
-    let drive = is_drive(&record.resume.recipe, &working_dir)?;
+    let drive = is_drive(&recipe, &working_dir)?;
     let pr = super::failed_drive::pr_of_url(&record.target);
     let pause_for = record.identity();
     let await_result = super::occurred_value(&record.event.kind, result.clone(), pause_for.clone());
@@ -406,16 +431,16 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
     report_line(
         json_out,
         json!({"event": "occurred", "run_id": run_id, "kind": record.event.kind,
-               "result": result, "recipe": record.resume.recipe}),
+               "result": result, "recipe": recipe}),
         format!(
-            "run {run_id}: {} happened; resuming {}",
-            record.event.kind, record.resume.recipe
+            "run {run_id}: {} happened; resuming {recipe}",
+            record.event.kind
         ),
     );
     // Issue #3951: the answer is kept for the run, so this step returns it
     // in every later attempt and an earlier pause is not asked again.
     super::answered::append(&run_dir, &pause_for, &await_result)?;
-    start_again(run_id, &record.resume.recipe, &context, &working_dir)
+    start_again(run_id, &recipe, &context, &working_dir)
 }
 
 #[cfg(test)]

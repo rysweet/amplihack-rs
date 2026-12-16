@@ -366,8 +366,10 @@ fn run_recipe_with_options(
         }
         None => build_search_dirs(&validated_path, &abs_working_dir)?,
     };
+    let resume_file = super::resolve::resume_file(recipe_path, &validated_path, &recipe.name);
     let result = match execute::execute_recipe_via_rust_fresh(
         &validated_path,
+        resume_file.as_deref(),
         &merged_context,
         &context,
         dry_run,

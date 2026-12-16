@@ -115,10 +115,13 @@ Progress, heartbeats, correlation pointer lines, and failure diagnostics are
 written to `stderr`. The final result is written to `stdout` in the selected
 format. `--verbose` adds detail; basic progress does not require it.
 
-Every run receives a UUID `run_id`. The same value appears in early and final
-`amplihack.recipe.log_pointer` stderr lines, in the child environment as
-`AMPLIHACK_RECIPE_RUN_ID`, and in JSON/YAML final results as `run_id` when a
-result can be produced.
+The printed `Run ID:`, and `run_id` in JSON/YAML final results, is the run
+folder id. `recipe resume`, `recipe waiting` and `recipe guide` take it. Each
+attempt also has a correlation id. It is the `run_id` of the early and final
+`amplihack.recipe.log_pointer` stderr lines, `log_pointer.run_id` in the
+result, and `AMPLIHACK_RECIPE_RUN_ID` in the child environment. `recipe stop`
+takes that one. A run without a folder shows the correlation id in both
+places.
 
 `--progress` is intentionally unsupported. Passing it fails with an
 actionable message explaining that progress is already emitted to `stderr` by
@@ -282,7 +285,7 @@ what identifies the run across its attempts, and the `attempts[]` of the
 | Form | Example | Where the instruction is stored |
 | --- | --- | --- |
 | Detached session name (up to 85 characters) | `amp-smart-orchestrator-myapp-20261112-091200` | The folder of the run started in that session |
-| Run ID: folder name (`AMPLIHACK_RUN_ID`) or correlation ID (`run_id`, `AMPLIHACK_RECIPE_RUN_ID`, the ID `recipe stop` takes), including the ID of a later attempt of a run that retried | `5b9d0f6e-77a2-4f0b-b1c4-0e3a9d2c6f81` | That run's folder |
+| Run ID: folder name (`AMPLIHACK_RUN_ID`) or correlation ID (`run_id` of a log pointer line, `AMPLIHACK_RECIPE_RUN_ID`, the ID `recipe stop` takes), including the ID of a later attempt of a run that retried | `5b9d0f6e-77a2-4f0b-b1c4-0e3a9d2c6f81` | That run's folder |
 | Issue: `<number>`, `#<number>` or an issue URL | `2783`, `'#2783'`, `https://github.com/rysweet/amplihack-rs/issues/2783` | The folder of the run that recorded that issue |
 | Pull request URL | `https://github.com/rysweet/amplihack-rs/pull/2535` | The auto-drive state folder for that pull request |
 

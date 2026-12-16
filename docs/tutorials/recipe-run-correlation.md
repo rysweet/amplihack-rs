@@ -79,16 +79,17 @@ finishes. The final pointer tells you how the wrapper terminated.
 
 ## Step 3: Confirm the final result matches
 
-Read the result run ID:
+Read the attempt's correlation id from the result. (The result's own `run_id`
+is the run folder id, which `recipe resume` and `recipe guide` take.)
 
 ```bash
-jq -r '.run_id' /tmp/recipe-result.json
+jq -r '.log_pointer.run_id' /tmp/recipe-result.json
 ```
 
 Compare it with the pointer run IDs:
 
 ```bash
-jq -r '.run_id' /tmp/recipe-result.json
+jq -r '.log_pointer.run_id' /tmp/recipe-result.json
 
 grep '^amplihack\.recipe\.log_pointer ' /tmp/recipe-progress.log \
   | sed 's/^amplihack\.recipe\.log_pointer //' \

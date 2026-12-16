@@ -349,7 +349,7 @@ fi
 Correlate the final result with captured progress logs:
 
 ```sh
-run_id=$(jq -r '.run_id' result.json)
+run_id=$(jq -r '.log_pointer.run_id' result.json)
 grep "$run_id" recipe-progress.log
 ```
 

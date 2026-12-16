@@ -126,7 +126,8 @@ fn the_run_inputs_are_saved_private_and_without_secrets() {
     let mut inputs = std::collections::BTreeMap::new();
     inputs.insert("task_description".to_string(), "build it".to_string());
     inputs.insert("GH_TOKEN".to_string(), "x".to_string());
-    write_resume_context(&run, &inputs, Path::new("/bundle/recipes/build.yaml")).unwrap();
+    let file = Path::new("/bundle/recipes/build.yaml");
+    write_resume_context(&run, &inputs, Some(file)).unwrap();
     assert_eq!(
         read_resume_recipe(&run).unwrap().as_deref(),
         Some(Path::new("/bundle/recipes/build.yaml"))
@@ -137,6 +138,10 @@ fn the_run_inputs_are_saved_private_and_without_secrets() {
     let back: Map<String, Value> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(back.len(), 1);
     assert_eq!(back["task_description"], "build it");
+
+    // A later attempt started by name leaves no recipe file behind.
+    write_resume_context(&run, &inputs, None).unwrap();
+    assert_eq!(read_resume_recipe(&run).unwrap(), None);
 }
 
 fn sample(run_id: &str) -> AwaitRecord {

@@ -727,6 +727,7 @@ pub(super) fn execute_recipe_via_rust(
 ) -> Result<RecipeRunResult> {
     execute_recipe_via_rust_fresh(
         recipe_path,
+        Some(recipe_path),
         context,
         explicit_inputs,
         dry_run,
@@ -743,6 +744,9 @@ pub(super) fn execute_recipe_via_rust(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute_recipe_via_rust_fresh(
     recipe_path: &Path,
+    // Issue #3951: the file `recipe resume` starts this run from, or `None`
+    // when it finds the recipe by name.
+    resume_file: Option<&Path>,
     context: &BTreeMap<String, String>,
     explicit_inputs: &BTreeMap<String, String>,
     dry_run: bool,
@@ -755,10 +759,6 @@ pub(super) fn execute_recipe_via_rust_fresh(
     bundle_root: Option<&Path>,
 ) -> Result<RecipeRunResult> {
     use crate::commands::orch::autodrive::{authorization::InvocationAuthorization, trusted};
-    // Issue #3931: the recipe as the operator named it, before the trusted
-    // launch copy below replaces `recipe_path`, so `recipe resume` can start
-    // a run whose process died from the same recipe.
-    let requested_recipe_path = recipe_path.to_path_buf();
     let invocation_name = recipe_name_for_correlation(recipe_path);
     // #2329: authority is captured once, from the raw operator inputs of this
     // invocation, before defaults, recovery normalisation or admission. A
@@ -1069,7 +1069,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
             && let Err(error) = crate::commands::recipe::await_answer::record::write_resume_context(
                 run_dir,
                 explicit_inputs,
-                &requested_recipe_path,
+                resume_file,
             )
         {
             eprintln!(
@@ -1373,6 +1373,9 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // not decided in this file; see `retry.rs` and `loop-health-evaluator.yaml`.
     let limits = TransientRetryLimits::from_env();
     let last_verdict: RefCell<Option<FailureVerdict>> = RefCell::new(None);
+    // Issue #3951: a drive pauses after its last attempt ended. Its final log
+    // pointer is then written once more, under that attempt's id.
+    let last_correlation: RefCell<Option<RecipeRunCorrelation>> = RefCell::new(None);
 
     let (result, summary) = run_with_transient_retry(
         &limits,
@@ -1443,6 +1446,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
                 }
             }
             let mut stderr_tail = String::new();
+            *last_correlation.borrow_mut() = Some(correlation.clone());
             // Cloned so no RefCell borrow is held across the attempt.
             let run_dir = workspace.borrow().run_dir().map(Path::to_path_buf);
             let attempt_result = spawn_with_streaming_stderr(
@@ -1608,6 +1612,20 @@ pub(super) fn execute_recipe_via_rust_fresh(
                         run_result
                             .extra
                             .insert(PAUSED_RESULT_KEY.into(), JsonValue::Bool(true));
+                        // Issue #3951: the attempt's final log pointer said
+                        // failure before the pause was written. One more
+                        // final record says how the run ended.
+                        if let Some(correlation) = last_correlation.borrow().as_ref() {
+                            let ended = run_result.log_pointer.take();
+                            run_result.log_pointer = Some(correlation.emit_final_with_reason(
+                                RecipeRunFinalStatus::Paused,
+                                ended.as_ref().and_then(|p| p.child_pid),
+                                Some(crate::commands::recipe::await_answer::PAUSED_EXIT),
+                                known_log_paths(Some(&run_result)),
+                                ended.as_ref().and_then(|p| p.reason.as_deref()),
+                                ended.as_ref().and_then(|p| p.delivery.as_deref()),
+                            ));
+                        }
                     }
                 }
                 run_result

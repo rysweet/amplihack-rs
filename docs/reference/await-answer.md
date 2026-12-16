@@ -45,7 +45,13 @@ running it as a sub-recipe.
 | `autodrive_state_dir` | The drive's state folder, recorded for the resumed run | empty |
 
 When the event has already happened, the step succeeds and `await_result`
-holds what was found. Otherwise the step exits 86 and the run pauses.
+holds what was found, in the shape given under [Event kinds](#event-kinds).
+Otherwise the step exits 86 and the run pauses.
+
+A recipe may use it more than once. Each step waits for its own event: see
+[The answered-pause record](#the-answered-pause-record). Give each such step
+its own `resume_step`, which tells two pauses of the same kind and parameters
+apart.
 
 ```yaml
 - id: "wait-for-dependency"
@@ -54,6 +60,7 @@ holds what was found. Otherwise the step exits 86 and the run pauses.
   context:
     event_kind: "pr-merge"
     event_params: '{"repo":"owner/name","pr":412}'
+    resume_step: "wait-for-dependency"
     owner: "the maintainer"
 ```
 
@@ -62,7 +69,22 @@ holds what was found. Otherwise the step exits 86 and the run pauses.
 Each check runs once per call. A check that cannot run (a bad parameter, `gh`
 failing) is an error, never "not yet".
 
-| Kind | Parameters | Happened when | `await_result` |
+A step that reads `await_result` sees one JSON object, not the bare result:
+
+```json
+{
+  "event": "occurred",
+  "kind": "pr-merge",
+  "result": {"kind": "pr-merge", "outcome": "merged", "repo": "owner/name", "pr": 412},
+  "for": {"kind": "pr-merge", "step": "wait-for-dependency", "params": {"repo": "owner/name", "pr": 412}}
+}
+```
+
+`result` is what the last column of the table shows. `for` names the pause the
+value answers: its kind, its `--step` and its parameters as the step gave
+them, with `--question`, `--owner` and `--target` filled in for a `question`.
+
+| Kind | Parameters | Happened when | `result` |
 | --- | --- | --- | --- |
 | `question` | `question`, `owner`, `target`, `pr_end` (all optional) | A guidance entry newer than the recorded guidance mark is in the run's guidance folder or, when `target` is a pull request URL, that pull request's guidance folder. With `pr_end` (a pull request URL), also when `gh pr view` reports that pull request `MERGED` or `CLOSED`; guidance is read first. A `pr_end` that is not a pull request URL is refused at pause time. | `{"kind":"question","entry":<name>}` (with `pr_end` and `pr` added when the pull request is already merged or closed), or `{"kind":"question","pr_end":"merged"\|"closed","pr":<url>}` |
 | `answer` | `path` (absolute) | The file exists, is a regular file owned by this user and is not a symlink. A symlink, another user's file or a non-regular file is refused. | `{"kind":"answer","path","text"}`, text capped at 16 KiB |
@@ -121,6 +143,7 @@ amplihack recipe await --kind KIND [--params JSON] [--run-dir PATH]
   [--recipe RECIPE] [--step STEP] [--target URL] [--owner OWNER]
   [--question TEXT] [--context-file PATH] [--working-dir PATH]
   [--autodrive-state-dir PATH] [--guidance-mark ENTRY] [--pause-if-answered]
+  [--answered JSON]
 ```
 
 | Option | Meaning | Default |
@@ -136,10 +159,11 @@ amplihack recipe await --kind KIND [--params JSON] [--run-dir PATH]
 | `--autodrive-state-dir` | The drive's state folder | empty |
 | `--guidance-mark` | The guidance entry a `question`'s answer must be newer than | the newest entry now |
 | `--pause-if-answered` | Pause even when the event has already happened, so `recipe resume` starts the run again at once with the answer | off |
+| `--answered` | The `await_result` a resumed run was given. The step first looks for its own answer and, when it has one, prints it and exits 0 without checking the event. See [The answered-pause record](#the-answered-pause-record). | none |
 
 It checks the event once. When the event has happened, it prints
-`{"event":"occurred","result":...}` and exits 0. Otherwise it writes the
-pause record, prints
+`{"event":"occurred","kind","result","for"}` and exits 0. Otherwise it writes
+the pause record, prints
 `{"event":"paused","kind","run_id","record","occurred":false,"exit":86}` and
 exits 86. With `--pause-if-answered`, an event that has already happened is
 also recorded and exits 86, with `"occurred":true`: the record keeps the same
@@ -185,6 +209,28 @@ symlink, readable and writable by no one else, at most 64 KiB, of version 1,
 with kind `paused`, a valid run id, and no unknown field. Anything else is
 refused with a reason.
 
+### The answered-pause record
+
+`<run folder>/answered.json`, private and written like the pause record,
+keeps the answers of a run that pauses more than once. When `recipe resume`
+finds the event of a pause, it adds one entry: `for`, the pause's kind, step
+and parameters, and `value`, the `await_result` it gives the resumed run.
+
+A step called with `--answered` (the await-answer recipe passes it in every
+resumed run) then does the following, in order:
+
+1. It takes the entry whose `for` is its own kind, step and parameters and
+   that this attempt has not used yet, prints its `value` and exits 0. The
+   entry is marked used, so one answer is counted once in an attempt.
+2. When the file has no entry for it, it accepts the `--answered` value only
+   when that value's `for` is its own.
+3. Otherwise it checks its event as usual, and pauses when it has not
+   happened.
+
+Without `--answered` the file is not read. `recipe run` removes it when the
+run ends other than paused. A run whose process died adds no entry, because
+no event was found.
+
 ## Exit 86
 
 Exit 86 means "paused". Codes 75, 79 and 81 already have meanings. Every layer
@@ -194,8 +240,12 @@ passes 86 up as a pause, not a failure:
 - The step that ran it fails with 86. `recipe run` sees the record in its run
   folder, does not classify or retry the failure, starts no further step,
   closes `run.json` with outcome `paused`, removes its `procs/` record and
-  exits 86. `ended_at` is set to when this attempt stopped, so nothing reads
-  the attempt as alive or as a process that died. A paused run has not
+  exits 86. The table says `Status: ⏸ Paused`, and the final
+  [log pointer](./recipe-run-correlation.md#final-statuses) has `status`
+  `paused` and `exit_code` 86. The step itself is still listed as failed. The
+  printed `Run ID:` is the run folder id, which `recipe resume`,
+  `recipe waiting` and `recipe guide` take. `ended_at` is set to when this
+  attempt stopped, so nothing reads the attempt as alive or as a process that died. A paused run has not
   ended, though: every reader that asks whether the run ended checks the
   outcome first. Cleanup treats a `paused` run as active and removes nothing
   it owns, and the `recipe guidance` listing gives an entry of a paused run
@@ -231,11 +281,13 @@ pause record, the command:
    its `await.json` exists, whatever its `run.json` says.
 4. Checks the event once. Not yet: prints that the run is still paused, exits
    86, leaves the record as it is and starts nothing.
-5. Happened: starts the recorded recipe through the normal `recipe run` path,
-   in the recorded working folder and in the same run folder, so under the
-   same run id. The context is the saved context plus
-   `await_result=<result>`. The recipe starts again from its first step;
-   steps that completed in an earlier attempt run again (see
+5. Happened: adds the answer to the
+   [answered-pause record](#the-answered-pause-record) and starts the recorded
+   recipe ([which file](#which-recipe-is-started)) through the normal
+   `recipe run` path, in the recorded working folder and in the same run
+   folder, so under the same run id. The context is the saved context plus
+   `await_result`, in the shape given under [Event kinds](#event-kinds). The
+   recipe starts again from its first step; steps that completed in an earlier attempt run again (see
    [Steps run again on resume](#steps-run-again-on-resume)). A drive's goal
    loop continues from its state folder.
 
@@ -259,6 +311,22 @@ To merge, the operator starts a new drive with merging on for the same pull
 request once the resumed run has handed off. `recipe resume` has no flag that
 grants merge authority again (see [Known limits](#known-limits)).
 
+### Which recipe is started
+
+A run started by recipe name resumes by name, so it follows an upgrade of the
+installed bundle. A run started from a recipe file resumes from that file,
+wherever it is: `recipe run` saves the path as `resume-recipe` in the run
+folder. It also saves the path when the name given is not the recipe's own
+`name:`, because that name would not be found again.
+
+When the saved file no longer exists, `recipe resume` names it, exits 1 and
+starts nothing. It never runs another recipe of the same name instead. The run
+stays as it was, so it can be resumed once the file is back. An edited file is
+not detected: the run starts from the file as it is now.
+
+A step that gave `recipe await --recipe` another recipe than the run's own
+resumes that one, and the saved file is not used.
+
 ### A run whose process died
 
 A run whose process was killed mid-step (out of memory, `SIGKILL`, a reboot)
@@ -273,13 +341,16 @@ again too, when all of these hold:
   when it starts and removes only when the run ends without a pause. It must
   be a private regular file of this user.
 
-No event is checked; the claim of step 1 is still taken first. The recipe is the one the run was started with
-(`resume-recipe`, written beside `resume-context.json`; else the name in
-`run.json`), in the working folder `run.json` records, in the same run folder
-and under the same run id. The context is the saved inputs plus
-`await_result={"kind":"process-died","pid","started_at"}`, with the same
-rules as above: no stored key grants merge authority, and a drive is started
-with `no_merge=true`. The recipe starts again from its first step, as
+No event is checked; the claim of step 1 is still taken first. The recipe is
+the one the run was started with ([which file](#which-recipe-is-started)), in
+the working folder `run.json` records, in the same run folder and under the
+same run id. The dead attempt leaves its runtime folder behind, with its
+context file in it. The new attempt uses that folder again and removes the old
+context file first; a `context` that is a symlink or not a folder of this user
+is refused. The context is the saved inputs plus `await_result`, whose `kind`
+is `process-died` and whose `result` is
+`{"kind":"process-died","pid","started_at"}`, with the same rules as above: no
+stored key grants merge authority, and a drive is started with `no_merge=true`. The recipe starts again from its first step, as
 above.
 
 A supervisor that sees a run end without a record can therefore always call
@@ -463,6 +534,12 @@ failure run again, and then the failed step. This covers, for example,
 
 ### Steps run again on resume
 
+A resumed run starts from its first step. An earlier await-answer step runs
+again too, but it does not pause again: it returns the answer recorded for it
+in the [answered-pause record](#the-answered-pause-record), even when its event
+could no longer be seen (an answer file since removed, say). So a recipe with
+two pauses finishes once each event has happened.
+
 The recipe runner's durable recovery carries completed steps into a new
 attempt only when the recipe declares a version 1 `recovery` policy, the step
 asks to reuse its result, and every context key the step uses is in the
@@ -507,6 +584,11 @@ run a resume after it (issue #3944).
   to a `pr-merge` pause is left to the same follow-up.
 - `wait-checks`, the CI wait inside a turn, is unchanged. It is not a run end.
 - `recipe resume` has no `--detach` flag.
+- Two await-answer steps with the same kind, the same `resume_step` and the
+  same parameters are one pause by name. Recorded answers go to them in the
+  order the steps run, one each. The second step has no event of its own,
+  though: an `answer` file that satisfied the first also satisfies it when it
+  is checked. Give each step its own `resume_step` and its own event.
 - A resumed drive never merges, so issue #3931 outcome 2 (merge, then
   cleanup, as the last stage with merging on) is not met for a drive that
   has paused. `recipe resume` always passes `no_merge=true` and has no flag
