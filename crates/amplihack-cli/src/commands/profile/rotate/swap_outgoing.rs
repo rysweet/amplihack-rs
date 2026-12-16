@@ -43,7 +43,15 @@ impl Outgoing {
                     })
             }),
         };
-        match reader.bound(dir, platform && !recorded_oauth) {
+        // Issue #3945: a new swap renews an expired login once first; a
+        // failed renewal is the read's cause.
+        let platform = platform && !recorded_oauth;
+        let read = if matches!(proof, Proof::Live) {
+            reader.bound_renewed(dir, platform)
+        } else {
+            reader.bound(dir, platform)
+        };
+        match read {
             Ok(login) => Ok(Self::Usable(login)),
             Err(cause)
                 if matches!(proof, Proof::Live)

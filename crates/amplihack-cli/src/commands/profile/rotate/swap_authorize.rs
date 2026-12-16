@@ -235,6 +235,8 @@ pub fn authorize(
         }
     }
     let state = State::new(store.root()).map_err(|_| refused(UNAVAILABLE))?;
+    // Issue #3945: only a new swap renews an expired login before reading it.
+    let renew = matches!(proof, Proof::Live);
     let outgoing = Outgoing::read(store, rs, from, outgoing_dir, platform_out, reader, proof)?;
     if rs
         .load_ledger()?
@@ -245,9 +247,12 @@ pub fn authorize(
             "profile {to} needs sign-in; its preserved login is ineligible"
         )));
     }
-    let incoming = reader
-        .bound(incoming_dir, platform_in)
-        .map_err(read_refused)?;
+    let incoming = if renew {
+        reader.bound_renewed(incoming_dir, platform_in)
+    } else {
+        reader.bound(incoming_dir, platform_in)
+    }
+    .map_err(read_refused)?;
     if let Proof::Recovery(Some(prior)) = proof
         && !prior.names(outgoing.account(), incoming.account())
     {
@@ -265,6 +270,11 @@ pub fn authorize(
             "ended login recovery conflicts with the swap journal",
         ));
     }
+    // Issue #3945: a blocked claim scan is refused naming its profile.
+    let scan = |except: Option<&ProfileName>, a: &Account, ignored: Option<&Path>| {
+        identity_claims::scan_for_swap(store, &state, except, a, reader, ignored, renew)
+            .map_err(|blocked| refused(blocked.swap_line()))
+    };
     let mut records = Vec::new();
     let mut claims = Vec::new();
     let incoming_record = identity_claims::record(&state, to).map_err(refused)?;
@@ -291,15 +301,7 @@ pub fn authorize(
                 if ended && outgoing.account().is_some_and(|old| old.same(a)) {
                     return Err(refused("incoming login is the ended account"));
                 }
-                let scan = identity_claims::scan_except(
-                    store,
-                    &state,
-                    Some(to),
-                    a,
-                    reader,
-                    ended.then_some(outgoing_dir),
-                )
-                .map_err(read_refused)?;
+                let scan = scan(Some(to), a, ended.then_some(outgoing_dir))?;
                 if matches!(scan.claim, Claim::Claimed) {
                     return Err(refused(
                         "trusted login identity: incoming login is claimed by another profile",
@@ -332,15 +334,7 @@ pub fn authorize(
                             "trusted login identity: outgoing ownership is not established; run: amplihack profile seed-record {name}"
                         )));
                     }
-                    let scan = identity_claims::scan_except(
-                        store,
-                        &state,
-                        Some(name),
-                        a,
-                        reader,
-                        Some(outgoing_dir),
-                    )
-                    .map_err(read_refused)?;
+                    let scan = scan(Some(name), a, Some(outgoing_dir))?;
                     if matches!(scan.claim, Claim::Claimed) {
                         return Err(refused(
                             "trusted login identity: outgoing login is claimed by another profile",
@@ -354,9 +348,7 @@ pub fn authorize(
             pending
         }
         (Source::Adopt, Some(a)) => {
-            let scan =
-                identity_claims::scan_except(store, &state, None, a, reader, Some(outgoing_dir))
-                    .map_err(read_refused)?;
+            let scan = scan(None, a, Some(outgoing_dir))?;
             let claimed = matches!(scan.claim, Claim::Claimed);
             claims.push(scan);
             if claimed {
@@ -398,3 +390,7 @@ pub fn check_record(
     }
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+#[path = "tests_issue_3945_swap.rs"]
+mod tests_issue_3945_swap;

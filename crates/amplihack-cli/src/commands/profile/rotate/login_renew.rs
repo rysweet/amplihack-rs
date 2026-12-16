@@ -2,11 +2,11 @@
 //! identity is read, and the cycle context's access to the identity reader.
 
 use super::identity_read_timeout;
-use super::{Budget, Reader};
+use super::{Bound, Budget, Reader};
 use crate::commands::profile::auto_switch::kit::CREDS;
 use crate::commands::profile::rotate::identify::{Account, LoginKind, login_kind};
 use crate::commands::profile::rotate::prelude::live_refresh::RefreshFn;
-use crate::commands::profile::usage_direct::{Refused, Rejection};
+use crate::commands::profile::usage_direct::{Refused, Rejection, reason};
 use std::path::{Path, PathBuf};
 
 impl Reader<'_> {
@@ -66,6 +66,70 @@ impl Reader<'_> {
             .borrow_mut()
             .push((dir.to_path_buf(), failed));
         why.map_or(Ok(()), Err)
+    }
+}
+
+impl Reader<'_> {
+    /// Issue #3945: the one renewal a swap's own read makes of an expired
+    /// login, through the refresh the cycle set ([`Budget::set_refresh`]).
+    /// It is [`Self::renew_once`], so a folder this cycle already tried is
+    /// not refreshed again, and a cycle that set no refresh sends nothing.
+    fn swap_renewal(&self, dir: &Path) -> Result<(), &'static str> {
+        let Some((root, refresh)) = self.budget.refresh.borrow().clone() else {
+            return Ok(());
+        };
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.renew_once(dir, &root, refresh, now_ms)
+    }
+
+    /// Issue #3945: [`Self::bound`] for the outgoing or incoming login of a
+    /// swap, after at most one renewal of an expired token. A renewal that
+    /// fails ends the read with its reason.
+    pub fn bound_renewed(&self, dir: &Path, platform: bool) -> Result<Bound, &'static str> {
+        self.swap_renewal(dir)?;
+        self.bound(dir, platform)
+    }
+
+    /// Issue #3945: a swap's claim-scan read of another profile's login.
+    /// An expired OAuth login with a record (`recorded`) is not read or
+    /// refreshed: its record claims, and its file stays watched. One with no
+    /// record is renewed once, then read by [`Self::claim_bound`]. A renewal
+    /// the token server rejects claims nothing, as an ended sign-in does
+    /// (#3856); any other failed renewal ends the read with its reason. A
+    /// cycle that set no refresh reads as [`Self::claim_bound`] does.
+    pub fn claim_renewed(
+        &self,
+        dir: &Path,
+        platform: bool,
+        recorded: bool,
+    ) -> Result<Bound, &'static str> {
+        if self.budget.refresh.borrow().is_none() {
+            return self.claim_bound(dir, platform);
+        }
+        let expired = login_kind(&dir.join(CREDS)) == LoginKind::OAuth
+            && !self.budget.is_local_only(dir)
+            && crate::commands::profile::usage_direct::expired(
+                dir,
+                chrono::Utc::now().timestamp_millis(),
+            );
+        if expired && recorded {
+            return Bound::watched(dir);
+        }
+        match self.swap_renewal(dir) {
+            Ok(()) => self.claim_bound(dir, platform),
+            Err(why) if reason::refresh_rejected(why) => Bound::watched(dir),
+            Err(why) if reason::ended_login(why) => self.claim_bound(dir, platform),
+            Err(why) => Err(why),
+        }
+    }
+}
+
+impl Budget {
+    /// Issue #3945: lets a swap's own reads renew an expired login once,
+    /// through `refresh` with the profile `root`. A cycle that may write
+    /// logins sets it; until then, and in a read-only run, nothing is sent.
+    pub fn set_refresh(&self, root: &Path, refresh: RefreshFn) {
+        *self.refresh.borrow_mut() = Some((root.to_path_buf(), refresh));
     }
 }
 

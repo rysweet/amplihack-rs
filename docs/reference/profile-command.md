@@ -11652,6 +11652,17 @@ exhausted budget cannot prove absence. Missing records may follow the
 existing adoption/backfill rules only with trusted evidence. Existing
 unusable records block the affected authorization.
 
+A login whose access token is at or past its `expiresAt` is not a failed read
+in a new swap's scan (issue #3945). With a record, the record claims; the
+login is not read or refreshed, and its file is still watched for changes.
+Without a record, it is refreshed once, as
+[An expired live login](#an-expired-live-login) describes, and then read. A
+refresh the token server rejects claims nothing, as an ended sign-in does. Any
+other failed refresh stops the swap. A refusal from the scan names the profile:
+`trusted login identity unavailable for profile <name>: <cause>`, or
+`trusted login identity: expected record for profile <name> is unreadable; repair it before retrying`.
+Swap recovery and `--dry-run` refresh nothing.
+
 Immediately before exchange, both logins must still identify the full
 accounts in the accepted measurement snapshot. Logins and material ownership
 dependencies are validated under the state and refresh locks. Required
@@ -12572,6 +12583,12 @@ trusted login identity unavailable or changed; retry after checking profile veri
 Swap authorization's specific refusals also stay as they are, except that
 `trusted login identity: outgoing ownership is not established; run: amplihack profile seed-record <name>`
 now names the command.
+
+A new swap's own read of the outgoing or the incoming login first refreshes
+an expired token once, under that folder's `.oauth_refresh.lock`, and then
+reads the identity from the refreshed login (issue #3945). A folder the cycle
+already tried to refresh is not sent again. A refresh that fails gives its
+reason as the cause, and the swap is refused as before.
 
 ##### An expired live login
 

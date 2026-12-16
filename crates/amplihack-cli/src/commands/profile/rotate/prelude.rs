@@ -103,6 +103,12 @@ pub fn locked_prelude(
     hand_change: bool,
 ) -> Result<(Sink, Prelude), ProfileError> {
     ctx.identity_budget.reset();
+    // Issue #3945: a swap's own reads may renew an expired login once, as
+    // the snapshot's do; never in a read-only run.
+    if !ctx.read_only {
+        ctx.identity_budget
+            .set_refresh(ctx.store.root(), ctx.refresh);
+    }
     prototype_guard(ctx.store.root())?;
     ctx.rs.ensure()?;
     let log = open_or_warn(&ctx.rs.log, &ctx.rs.log1);

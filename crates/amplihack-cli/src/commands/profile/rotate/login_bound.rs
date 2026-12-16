@@ -67,3 +67,15 @@ impl Reader<'_> {
         self.bound(dir, false)?.account.ok_or(reason::NO_TOKEN)
     }
 }
+
+impl Bound {
+    /// Issue #3945: a login that claims no account, watched by
+    /// [`Bound::current`] so a change to it is still seen.
+    pub(super) fn watched(dir: &Path) -> Result<Self, &'static str> {
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            stamp: stamp(dir)?,
+            account: None,
+        })
+    }
+}

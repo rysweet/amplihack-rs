@@ -4,6 +4,10 @@
 //! A login with no oauth token, or whose sign-in ended, is not a failed read
 //! here: it can claim no account, so the scan goes on and keeps watching its
 //! file. Its record still claims (issue #3856).
+//! Issue #3945: in a live swap's scan an expired login is not a failed read
+//! either. Its record claims; with no record it is renewed once and read; a
+//! renewal the token server rejects claims nothing. Every refusal of that
+//! scan names the profile.
 //! The complete profile list, records, and file bindings are retained until
 //! the last authorization check.
 
@@ -65,6 +69,20 @@ impl Blocked {
             Self::Listing => UNAVAILABLE,
             Self::Profile(_, cause) => cause,
             Self::UnusableRecord(_) => RECORD_UNREADABLE,
+        }
+    }
+
+    /// Issue #3945: the refusal swap authorization reports, naming the
+    /// profile when one is known.
+    pub fn swap_line(&self) -> String {
+        match self {
+            Self::Listing => UNAVAILABLE.to_string(),
+            Self::Profile(name, cause) => {
+                format!("trusted login identity unavailable for profile {name}: {cause}")
+            }
+            Self::UnusableRecord(name) => format!(
+                "trusted login identity: expected record for profile {name} is unreadable; repair it before retrying"
+            ),
         }
     }
 
@@ -137,6 +155,7 @@ pub fn scan_for_seed(
         None,
         probe,
         Unread::RecordCounts,
+        false,
     )
 }
 
@@ -150,6 +169,32 @@ pub fn scan(
     reader: Reader<'_>,
 ) -> Result<Claims, &'static str> {
     scan_except(store, state, except, account, reader, None)
+}
+
+/// Issue #3945: the scan swap authorization runs. As [`scan_except`], but a
+/// blocked scan names its profile, and with `renew` (a live swap) an expired
+/// login is read through [`Reader::claim_renewed`].
+pub fn scan_for_swap(
+    store: &ProfileStore,
+    state: &State,
+    except: Option<&ProfileName>,
+    account: &Account,
+    reader: Reader<'_>,
+    ignored_login: Option<&std::path::Path>,
+    renew: bool,
+) -> Result<Claims, Blocked> {
+    let probe: MetadataProbe<'_> = &|p| std::fs::symlink_metadata(p);
+    walk(
+        store,
+        state,
+        except,
+        account,
+        reader,
+        ignored_login,
+        probe,
+        Unread::Refuse,
+        renew,
+    )
 }
 
 /// Scan claims, optionally excluding the outgoing login's current location.
@@ -184,6 +229,7 @@ fn scan_with(
         ignored_login,
         probe,
         Unread::Refuse,
+        false,
     )
     .map_err(|blocked| blocked.cause())
 }
@@ -198,6 +244,7 @@ fn walk(
     ignored_login: Option<&std::path::Path>,
     probe: MetadataProbe<'_>,
     policy: Unread,
+    renew: bool,
 ) -> Result<Claims, Blocked> {
     let mut names = store.list().map_err(|_| Blocked::Listing)?;
     names.sort();
@@ -228,7 +275,12 @@ fn walk(
                 Ok(false) => {
                     // A positively identified API-key login cannot own an OAuth account.
                     let platform = login_kind(&dir.join(CREDS)) == LoginKind::NoOAuth;
-                    match reader.claim_bound(&dir, platform) {
+                    let read = if renew {
+                        reader.claim_renewed(&dir, platform, rec.is_some())
+                    } else {
+                        reader.claim_bound(&dir, platform)
+                    };
+                    match read {
                         Ok(bound) => {
                             claimed |= bound.account().is_some_and(|a| a.same(account));
                             claims.bindings.push(bound);
