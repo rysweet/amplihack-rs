@@ -8,3 +8,4 @@ mod killed_run;
 mod paused_status;
 mod recipe_file;
 mod two_pauses;
+mod varying_question;

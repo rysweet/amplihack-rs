@@ -26,6 +26,28 @@ fn final_pointer(o: &std::process::Output) -> Value {
         .unwrap_or_else(|| panic!("no final log pointer: {}", show(o)))
 }
 
+/// `run_id` in the JSON and YAML results is the attempt's correlation id, and
+/// `run_folder_id` is the id `recipe resume` takes.
+#[test]
+fn the_json_and_yaml_results_hold_both_ids() {
+    for format in ["json", "yaml"] {
+        let p = Paused::new("answer", "{}");
+        let answer = p.f.root.join("answer.txt");
+        let p = Paused {
+            params: json!({"path": answer}).to_string(),
+            ..p
+        };
+        let o = p.run(&["--format", format]);
+        assert_eq!(o.status.code(), Some(PAUSED), "{}", show(&o));
+        let result: Value =
+            serde_yaml::from_str(&stdout(&o)).unwrap_or_else(|e| panic!("{e}: {}", show(&o)));
+        let dir = p.run_dir(1);
+        assert_eq!(result["run_folder_id"], run_id(&dir), "{result}");
+        assert_eq!(result["run_id"], final_pointer(&o)["run_id"], "{result}");
+        assert_ne!(result["run_id"], result["run_folder_id"], "{result}");
+    }
+}
+
 #[test]
 fn a_paused_run_reads_as_paused_and_prints_its_run_folder_id() {
     let p = Paused::new("answer", "{}");

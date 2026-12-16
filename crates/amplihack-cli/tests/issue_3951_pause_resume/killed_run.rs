@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::issue_3931_await_answer::fixture::Paused;
-use crate::support::recipe_guide::{show, stdout};
+use crate::support::recipe_guide::{private_file, show, stdout};
 
 fn run_id(dir: &Path) -> String {
     dir.file_name().unwrap().to_str().unwrap().to_string()
@@ -33,6 +33,16 @@ fn runtime_dirs(work_root: &Path, run_id: &str) -> Vec<PathBuf> {
 
 #[test]
 fn a_run_killed_with_its_context_folder_left_behind_resumes_to_success() {
+    killed_run_resumes(false);
+}
+
+/// The kill came between the write of `context.json.tmp` and its rename.
+#[test]
+fn a_run_killed_during_the_context_write_resumes_to_success() {
+    killed_run_resumes(true);
+}
+
+fn killed_run_resumes(during_the_write: bool) {
     let p = Paused::new("answer", "{}");
     let answer = p.f.root.join("answer.txt");
     let p = Paused {
@@ -52,6 +62,9 @@ fn a_run_killed_with_its_context_folder_left_behind_resumes_to_success() {
         "the killed attempt left its context folder in {}",
         runtime[0].display()
     );
+    if during_the_write {
+        private_file(&runtime[0].join("context/context.json.tmp"), "{");
+    }
 
     let o = p.resume(&id);
     assert!(o.status.success(), "{}", show(&o));

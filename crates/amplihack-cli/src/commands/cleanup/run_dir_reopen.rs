@@ -9,9 +9,10 @@
 //! is adopted when it is a private folder of this user, and made otherwise.
 //!
 //! Issue #3951: an adopted runtime folder may still hold the dead attempt's
-//! `context/context.json`. It is removed the way `ContextFile` removes it at
-//! the end of an attempt (the named file, then the folder, never
-//! `remove_dir_all`), so the new attempt can write its own. A `context` that
+//! `context/context.json`, or the `context.json.tmp` of a write the kill cut
+//! short. They are removed the way `ContextFile` removes the file at the end
+//! of an attempt (the named files, then the folder, never `remove_dir_all`),
+//! so the new attempt can write its own. A `context` that
 //! is a link or not a private folder of this user is refused by name.
 
 use super::{
@@ -28,6 +29,8 @@ use std::path::Path;
 /// (`recipe::run::context_transport`).
 const CONTEXT_DIR_NAME: &str = "context";
 const CONTEXT_FILE_NAME: &str = "context.json";
+/// The name `write_atomic_0600` gives the file before it renames it.
+const CONTEXT_TMP_NAME: &str = "context.json.tmp";
 
 /// Checks that `dir` is a real folder of this user that no one else can
 /// write.
@@ -48,7 +51,7 @@ fn check_private_dir(dir: &Path, what: &str) -> Result<()> {
 }
 
 /// Removes the context folder a killed attempt left in `runtime_dir`: the
-/// context file, then the folder. Nothing is followed through a link, and a
+/// context file and its unfinished copy, then the folder. Nothing is followed through a link, and a
 /// folder holding anything else is left in place with an error.
 fn clear_dead_context(runtime_dir: &Path) -> Result<()> {
     let dir = runtime_dir.join(CONTEXT_DIR_NAME);
@@ -59,15 +62,17 @@ fn clear_dead_context(runtime_dir: &Path) -> Result<()> {
             return Err(error).context(format!("cannot inspect {}", dir.display()));
         }
     }
-    let file = dir.join(CONTEXT_FILE_NAME);
-    match fs::remove_file(&file) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(error).context(format!(
-                "cannot remove the leftover context file {}",
-                file.display()
-            ));
+    for name in [CONTEXT_FILE_NAME, CONTEXT_TMP_NAME] {
+        let file = dir.join(name);
+        match fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).context(format!(
+                    "cannot remove the leftover context file {}",
+                    file.display()
+                ));
+            }
         }
     }
     fs::remove_dir(&dir).with_context(|| {
@@ -226,6 +231,16 @@ mod tests {
         });
         let (_scope, guard) = RunScope::reopen(root(work.path()), &run_id, work.path()).unwrap();
         assert_eq!(guard.path(), runtime);
+        assert!(!runtime.join(CONTEXT_DIR_NAME).exists());
+    }
+
+    #[test]
+    fn a_context_write_cut_short_by_the_kill_is_removed() {
+        let (work, run_id, runtime) = killed_with_context(|dir| {
+            private_folder(dir);
+            fs::write(dir.join(CONTEXT_TMP_NAME), "{").unwrap();
+        });
+        RunScope::reopen(root(work.path()), &run_id, work.path()).unwrap();
         assert!(!runtime.join(CONTEXT_DIR_NAME).exists());
     }
 

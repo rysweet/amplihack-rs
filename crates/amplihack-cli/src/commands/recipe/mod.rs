@@ -150,6 +150,14 @@ pub(crate) struct RecipeRunResult {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) run_id: Option<String>,
+    /// Issue #3951: the name of the run folder, which `recipe resume`,
+    /// `waiting` and `guide` take. `None` for a run without a folder.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) run_folder_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) log_pointer: Option<RecipeLogPointerSummary>,
     #[serde(default)]

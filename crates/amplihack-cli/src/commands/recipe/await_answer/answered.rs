@@ -1,9 +1,10 @@
 //! Issue #3951: the answered-pause record, `<run folder>/answered.json`.
 //!
 //! A run with two await-answer steps pauses twice. When `recipe resume`
-//! finds the event of a pause, it appends `{for, value}` here ([`append`]):
-//! `for` is the pause identity (`{kind, step, params}`) and `value` the
-//! `await_result` the resumed run is given. In every later attempt of the
+//! finds the event of a pause and the new attempt has started, `{for, value}`
+//! is appended here ([`append`]): `for` is the pause identity
+//! ([`super::record::pause_identity`]) and `value` the `await_result` the
+//! resumed run is given. An answer already recorded is not appended again. In every later attempt of the
 //! run, a step called with `--answered` takes the entry for its own
 //! identity ([`take`]), so an earlier step returns its recorded answer and
 //! does not pause again. An entry is used at most once per attempt
@@ -72,9 +73,16 @@ fn write(run_dir: &Path, entries: &[Entry]) -> Result<()> {
     write_atomic_0600(&run_dir.join(ANSWERED_FILE), &bytes)
 }
 
-/// Appends the answer of the pause `pause_for`.
+/// Appends the answer of the pause `pause_for`, unless the same answer of
+/// the same pause is recorded already.
 pub(crate) fn append(run_dir: &Path, pause_for: &Value, value: &Value) -> Result<()> {
     let mut entries = read(run_dir)?;
+    if entries
+        .iter()
+        .any(|entry| entry.pause_for == *pause_for && entry.value == *value)
+    {
+        return Ok(());
+    }
     entries.push(Entry {
         pause_for: pause_for.clone(),
         value: value.clone(),

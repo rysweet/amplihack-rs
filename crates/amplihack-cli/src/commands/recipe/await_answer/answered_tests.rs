@@ -12,7 +12,38 @@ fn private_dir() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn pause(step: &str) -> Value {
-    json!({"kind": "answer", "step": step, "params": {"path": "/a"}})
+    json!({"kind": "answer", "step": step})
+}
+
+#[test]
+fn a_pause_is_named_by_its_step_or_else_by_its_params() {
+    use super::super::record::pause_identity;
+    let first = json!({"question": "Attempt 1?", "owner": "a", "target": "t", "pr_end": "p"});
+    let second = json!({"question": "Attempt 2?", "pr_end": "q"});
+    let named = pause_identity("question", "ask", &first);
+    assert_eq!(named, json!({"kind": "question", "step": "ask"}));
+    assert_eq!(named, pause_identity("question", "ask", &second));
+    assert_ne!(named, pause_identity("question", "other", &first));
+    assert_ne!(named, pause_identity("answer", "ask", &first));
+
+    let unnamed = pause_identity("question", "", &first);
+    assert_eq!(
+        unnamed,
+        json!({"kind": "question", "params": {"pr_end": "p"}})
+    );
+    assert_ne!(unnamed, pause_identity("question", "", &second));
+}
+
+#[test]
+fn an_answer_already_recorded_is_not_appended_again() {
+    let (_tmp, run) = private_dir();
+    append(&run, &pause("first"), &json!("one")).unwrap();
+    take(&run, &pause("first"), "attempt-2").unwrap();
+    append(&run, &pause("first"), &json!("one")).unwrap();
+    assert_eq!(read(&run).unwrap().len(), 1);
+    append(&run, &pause("first"), &json!("two")).unwrap();
+    append(&run, &pause("second"), &json!("one")).unwrap();
+    assert_eq!(read(&run).unwrap().len(), 3);
 }
 
 #[test]

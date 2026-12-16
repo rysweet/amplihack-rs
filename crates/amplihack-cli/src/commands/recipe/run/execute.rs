@@ -1420,8 +1420,13 @@ pub(super) fn execute_recipe_via_rust_fresh(
             }
             // Issue #3931: a resumed run's pause record goes once this
             // attempt is in run.json, and before any step can pause again.
-            if let Some(dir) = run_location.as_deref() {
-                crate::commands::recipe::await_answer::resume::consume_record(dir);
+            // Its answer is recorded first; an answer that cannot be kept
+            // ends the attempt here, with the pause record still there.
+            if let Some(dir) = run_location.as_deref()
+                && let Err(error) =
+                    crate::commands::recipe::await_answer::resume::consume_record(dir)
+            {
+                return AttemptOutcome::Final(Err(error));
             }
             let mut command = match build_command(correlation.run_id()) {
                 Ok(built) => built,
@@ -2234,13 +2239,12 @@ fn spawn_with_streaming_stderr(
                 undelivered.as_deref(),
                 delivery,
             );
+            result.run_id = Some(summary.run_id.clone());
             // Issue #3951: the run folder id is the one `recipe resume`,
-            // `waiting` and `guide` take. The correlation id stays in the log
-            // pointer, and stands in for a run without a folder.
-            result.run_id = run_dir
+            // `waiting` and `guide` take. `run_id` stays the correlation id.
+            result.run_folder_id = run_dir
                 .and_then(Path::file_name)
-                .map(|id| id.to_string_lossy().into_owned())
-                .or_else(|| Some(summary.run_id.clone()));
+                .map(|id| id.to_string_lossy().into_owned());
             result.log_pointer = Some(summary);
             Ok(result)
         }

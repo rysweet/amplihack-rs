@@ -686,12 +686,12 @@ Progress includes:
 with an actionable message explaining that progress is already emitted to
 `stderr` by default and `--verbose` only increases diagnostic detail.
 
-Every attempt receives one UUID correlation id before the runner child starts.
-The wrapper injects it into the child environment as
-`AMPLIHACK_RECIPE_RUN_ID`, writes it as `run_id` to early and final stderr
-pointer events, and includes it in final JSON/YAML results as
-`log_pointer.run_id`. The result's own `run_id`, printed as `Run ID:`, is the
-run folder id, which `recipe resume`, `recipe waiting` and `recipe guide` take.
+Every run receives one UUID `run_id` before the runner child starts. The wrapper
+injects the same value into the child environment as
+`AMPLIHACK_RECIPE_RUN_ID`, writes it to early and final stderr pointer events,
+and includes it in final JSON/YAML results when a result can be produced. The
+results also hold `run_folder_id`, the run folder id, which the table prints as
+`Run ID:` and which `recipe resume`, `recipe waiting` and `recipe guide` take.
 
 Pointer lines use the stable prefix `amplihack.recipe.log_pointer ` followed by
 one JSON object:

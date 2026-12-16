@@ -41,7 +41,8 @@ last_updated: 2026-11-11
 | `error`            | `str \| None`      | Human-readable error message if `status` is `FAILURE`. `None` on success. |
 | `progress_summary` | `dict \| None`     | Optional live-progress summary: last phase/status, heartbeat count, and log path. |
 | `failure_context`  | `dict \| None`     | Optional actionable context for the first failing step.                    |
-| `run_id`           | `str \| None`      | The run folder id, also printed as `Run ID:`.                              |
+| `run_id`           | `str \| None`      | Stable UUID generated for this `amplihack recipe run` invocation.          |
+| `run_folder_id`    | `str \| None`      | The run folder id, printed as `Run ID:`. Absent for a run without a folder. |
 | `log_pointer`      | `dict \| None`     | Concise final pointer summary with status, worktree, child PID, runner path, and log paths. |
 | `recovery` | `dict \| None` | Recovery decision, source run, restored steps, and restart location. |
 
@@ -162,11 +163,7 @@ details at the top level.
 
 ### `run_id`
 
-`run_id` is the id of the run folder (`AMPLIHACK_RUN_ID`). It stays the same
-across retries and resumes, and `recipe resume`, `recipe waiting` and
-`recipe guide` take it. A run without a folder has the correlation id here.
-
-The correlation id of the attempt is `log_pointer.run_id`. It matches:
+`run_id` is the stable UUID for the whole recipe invocation. It matches:
 
 - `AMPLIHACK_RECIPE_RUN_ID` in the runner child environment
 - the `run_id` in early and final stderr pointer events
@@ -175,10 +172,23 @@ The correlation id of the attempt is `log_pointer.run_id`. It matches:
 
 ```json
 {
-  "run_id": "3f0c9a52-6d1e-4b8a-9f57-2c41d0e7a6b3"
+  "run_id": "5b60657b-76ef-4f49-8a22-8b89ed75f43e"
 }
 ```
 
+
+### `run_folder_id`
+
+`run_folder_id` is the name of the run folder (`AMPLIHACK_RUN_ID`). It stays the
+same across retries and resumes, and `recipe resume`, `recipe waiting` and
+`recipe guide` take it. The table prints it as `Run ID:`. A run without a
+folder (a dry run, say) has no `run_folder_id`, and its table prints `run_id`.
+
+```json
+{
+  "run_folder_id": "3f0c9a52-6d1e-4b8a-9f57-2c41d0e7a6b3"
+}
+```
 ### `log_pointer`
 
 `log_pointer` is the final pointer summary included in JSON/YAML results when a

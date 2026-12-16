@@ -80,18 +80,29 @@ pub(crate) struct AwaitRecord {
     pub question: String,
     /// For display only. Nothing compares it with the clock to decide.
     pub paused_at: String,
-    /// Issue #3951: the identity of this pause, `{kind, step, params}`
-    /// ([`pause_identity`]). A record written before it existed has none;
+    /// Issue #3951: the identity of this pause ([`pause_identity`]). A record written before it existed has none;
     /// [`AwaitRecord::identity`] derives it then.
     #[serde(default, rename = "for", skip_serializing_if = "Value::is_null")]
     pub pause_for: Value,
 }
 
-/// Issue #3951: what tells one await-answer step from another in a run:
-/// the event kind, the `--step` (may be empty) and the event params as the
-/// step gave them, before an answer mark is added.
+/// Issue #3951: what tells one await-answer step from another in a run. With
+/// a `--step` it is the event kind and that step alone, because a resumed run
+/// may compute other parameters. Without one it is the kind and the event
+/// params as the step gave them, before an answer mark is added. The
+/// `question`, `owner` and `target` text is never part of it: an earlier step
+/// may word it differently in each attempt.
 pub(crate) fn pause_identity(kind: &str, step: &str, params: &Value) -> Value {
-    serde_json::json!({"kind": kind, "step": step, "params": params})
+    if !step.is_empty() {
+        return serde_json::json!({"kind": kind, "step": step});
+    }
+    let mut params = params.clone();
+    if let Some(map) = params.as_object_mut() {
+        for text in ["question", "owner", "target"] {
+            map.remove(text);
+        }
+    }
+    serde_json::json!({"kind": kind, "params": params})
 }
 
 impl AwaitRecord {

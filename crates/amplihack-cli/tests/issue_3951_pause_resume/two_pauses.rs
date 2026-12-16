@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use crate::issue_3129_goal_loop::support::{Harness, PR_URL, describe};
 use crate::issue_3931_await_answer::fixture::PAUSED;
 
-/// The parent recipe: two await-answer steps, then a step that records the
-/// two results.
+/// The parent recipe: two await-answer steps, each followed by a step that
+/// keeps what it returned, then a step that writes both results.
 const TWO_PAUSES: &str = r#"name: "issue-3951-two-pauses"
 version: "1.0.0"
 context:
@@ -31,6 +31,7 @@ context:
   done_file: ""
   first_result: ""
   second_result: ""
+  await_result: ""
 steps:
   - id: "first"
     type: "recipe"
@@ -41,6 +42,10 @@ steps:
       question: "First question?"
       target: "{{target}}"
       resume_step: "first"
+  - id: "keep-first"
+    type: "bash"
+    command: |
+      printf '%s' "$RECIPE_VAR_await_result"
     output: "first_result"
   - id: "second"
     type: "recipe"
@@ -51,10 +56,16 @@ steps:
       question: "Second question?"
       target: "{{target}}"
       resume_step: "second"
+  - id: "keep-second"
+    type: "bash"
+    command: |
+      printf '%s' "$RECIPE_VAR_await_result"
     output: "second_result"
   - id: "done"
     type: "bash"
     command: |
+      printf '%s\n' "$RECIPE_VAR_first_result" > "$RECIPE_VAR_done_file.first"
+      printf '%s\n' "$RECIPE_VAR_second_result" > "$RECIPE_VAR_done_file.second"
       printf 'done\n' >> "$RECIPE_VAR_done_file"
 "#;
 
@@ -104,13 +115,14 @@ impl Two {
     }
 
     fn resume(&self, dir: &Path) -> Output {
+        self.resume_with(dir, &crate::issue_2539_step_recovery_fixture::real_runner())
+    }
+
+    fn resume_with(&self, dir: &Path, runner: &Path) -> Output {
         let id = dir.file_name().unwrap().to_str().unwrap();
         self.h
             .command(&["recipe", "resume", id, "--json"])
-            .env(
-                "RECIPE_RUNNER_RS_PATH",
-                crate::issue_2539_step_recovery_fixture::real_runner(),
-            )
+            .env("RECIPE_RUNNER_RS_PATH", runner)
             .output()
             .expect("amplihack recipe resume")
     }
@@ -126,6 +138,14 @@ impl Two {
         found.into_iter().next().unwrap()
     }
 
+    /// What the await step `name` returned, as the last step saw it.
+    fn result(&self, name: &str) -> Value {
+        read_json(&PathBuf::from(format!(
+            "{}.{name}",
+            self.done_file.display()
+        )))
+    }
+
     fn done(&self) -> usize {
         fs::read_to_string(&self.done_file)
             .map(|s| s.lines().count())
@@ -135,7 +155,7 @@ impl Two {
 
 fn read_json(path: &Path) -> Value {
     let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&raw).unwrap()
+    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{}: {e}: {raw}", path.display()))
 }
 
 fn attempts(dir: &Path) -> usize {
@@ -166,6 +186,19 @@ fn assert_not_yet(t: &Two, dir: &Path) {
     assert_eq!(fs::read(dir.join("await.json")).unwrap(), before);
     assert_eq!(attempts(dir), n, "nothing started");
     assert_eq!(t.done(), 0);
+}
+
+/// The await step `step` returned the answer of its own pause: for an
+/// `answer`, the text of its file; for a `question`, a guidance entry.
+fn assert_returned(t: &Two, step: &str, kind: &str, text: Option<&str>) {
+    let value = t.result(step);
+    assert_eq!(value["event"], "occurred", "{value}");
+    assert_eq!(value["kind"], kind, "{value}");
+    assert_eq!(value["for"]["step"], step, "{value}");
+    match text {
+        Some(text) => assert_eq!(value["result"]["text"], text, "{value}"),
+        None => assert!(value["result"]["entry"].is_string(), "{value}"),
+    }
 }
 
 /// Runs the parent recipe through both pauses. `event1` and `event2` make
@@ -224,6 +257,46 @@ fn two_answer_pauses_each_wait_for_their_own_file() {
         || fs::remove_file(&a).unwrap(),
         || answer_file(&b, "yes to b"),
     );
+    assert_returned(&t, "first", "answer", Some("yes to a"));
+    assert_returned(&t, "second", "answer", Some("yes to b"));
+}
+
+/// A resume whose start fails records no answer. The next resume records it
+/// once, so it answers one pause once.
+#[test]
+fn an_answer_is_recorded_once_when_the_first_start_fails() {
+    let t = Two::new();
+    let a = t.h.base.join("answer-a.txt");
+    let b = t.h.base.join("answer-b.txt");
+    let pa = json!({"path": a}).to_string();
+    let pb = json!({"path": b}).to_string();
+    let out = t.run(("answer", &pa), ("answer", &pb));
+    let dir = t.run_dir();
+    assert_paused_at(&t, &dir, &out, "first", "answer");
+    answer_file(&a, "yes to a");
+
+    // A runner that answers nothing: the start fails.
+    let broken = t.h.base.join("broken-runner");
+    fs::write(&broken, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&broken, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let n = attempts(&dir);
+    let out = t.resume_with(&dir, &broken);
+    assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+    assert_eq!(attempts(&dir), n, "no attempt started: {}", describe(&out));
+    assert!(dir.join("await.json").is_file(), "the run is still paused");
+    assert!(!dir.join("answered.json").exists(), "nothing is recorded");
+
+    let out = t.resume(&dir);
+    assert_paused_at(&t, &dir, &out, "second", "answer");
+    let answered = read_json(&dir.join("answered.json"));
+    let entries = answered.as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{answered}");
+    assert_eq!(entries[0]["value"]["result"]["text"], "yes to a");
+
+    answer_file(&b, "yes to b");
+    let out = t.resume(&dir);
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(t.done(), 1);
 }
 
 #[test]
@@ -242,6 +315,8 @@ fn an_answer_then_a_question_each_wait_for_their_own_event() {
             assert!(o.status.success(), "{}", describe(&o));
         },
     );
+    assert_returned(&t, "first", "answer", Some("yes to a"));
+    assert_returned(&t, "second", "question", None);
 }
 
 #[test]
@@ -260,4 +335,6 @@ fn a_question_then_an_answer_each_wait_for_their_own_event() {
         || {},
         || answer_file(&b, "yes to b"),
     );
+    assert_returned(&t, "first", "question", None);
+    assert_returned(&t, "second", "answer", Some("yes to b"));
 }

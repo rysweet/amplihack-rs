@@ -815,8 +815,8 @@ pub struct AwaitArgs {
     #[arg(long = "pause-if-answered")]
     pub pause_if_answered: bool,
     /// The `await_result` a resumed run was given. When this step's own pause
-    /// (kind, step and params) has its answer, the step succeeds with it and
-    /// asks nothing
+    /// (kind and step, or kind and params without a step) has its answer, the
+    /// step succeeds with it and asks nothing
     #[arg(long = "answered", value_name = "JSON")]
     pub answered: Option<String>,
 }

@@ -67,7 +67,7 @@ While the recipe runs, the terminal still shows progress. After it finishes,
 inspect the final result:
 
 ```sh
-jq '{recipe_name, success, run_id, duration_seconds}' /tmp/default-workflow-result.json
+jq '{recipe_name, success, duration_seconds}' /tmp/default-workflow-result.json
 ```
 
 Example output:
@@ -76,14 +76,12 @@ Example output:
 {
   "recipe_name": "default-workflow",
   "success": true,
-  "run_id": "3f0c9a52-6d1e-4b8a-9f57-2c41d0e7a6b3",
+  "run_id": "5b60657b-76ef-4f49-8a22-8b89ed75f43e",
   "duration_seconds": 842.3
 }
 ```
 
-This `run_id` is the run folder id, which `recipe resume` and `recipe guide`
-take. The `run_id` on the early and final stderr pointer lines is the
-attempt's correlation id, `log_pointer.run_id` in the result.
+The same `run_id` appears in the early and final stderr pointer lines.
 
 ## Recognize a healthy long-running step
 

@@ -79,9 +79,9 @@ variable before a run has no effect on where the runtime root goes. Setting
 
 ## Inspect the active runtime root
 
-The JSON result reports the run folder id as `run_id`, and the run folder has
-that name. While the run is going, its
-runtime root is under the run folder:
+The JSON result reports the attempt id as `run_id` and the run folder's name
+as `run_folder_id`. While the run is going, its runtime root is under the run
+folder:
 
 ```bash
 amplihack recipe run default-workflow \
@@ -90,7 +90,7 @@ amplihack recipe run default-workflow \
   --format json > result.json 2> progress.log
 
 WORK_ROOT="${AMPLIHACK_WORK_ROOT:-$HOME/.amplihack/work}"
-RUN_DIR="$WORK_ROOT/runs/$(jq -r '.run_id' result.json)"
+RUN_DIR="$WORK_ROOT/runs/$(jq -r '.run_folder_id' result.json)"
 ls "$RUN_DIR"
 # run.json  owned-paths
 ```

@@ -31,13 +31,14 @@ passes it to the runner as `AMPLIHACK_RECIPE_RUN_ID`; the runner side of this
 contract copies that environment value into JSONL events when structured logging
 is enabled. The wrapper does not rewrite JSONL files after the child exits.
 Nested recipe steps, shell steps, agents, structured logs, terminal logs, and
-`log_pointer.run_id` in the final JSON output can all use the same value to
-correlate output from one recipe run.
+final JSON output can all use the same value to correlate output from one recipe
+run.
 
-The printed `Run ID:` and the result's `run_id` are another value: the run
-folder id (`AMPLIHACK_RUN_ID`). It stays the same across retries and resumes,
-and `recipe resume`, `recipe waiting` and `recipe guide` take it. `recipe stop`
-takes the correlation id. For a run without a folder the two are the same.
+The printed `Run ID:` and the result's `run_folder_id` are another value: the
+run folder id (`AMPLIHACK_RUN_ID`). It stays the same across retries and
+resumes, and `recipe resume`, `recipe waiting` and `recipe guide` take it.
+`recipe stop` takes the correlation id. A run without a folder has no
+`run_folder_id`, and its table prints the correlation id.
 
 ## stderr log pointer lines
 
@@ -189,7 +190,8 @@ available:
 {
   "recipe_name": "default-workflow",
   "status": "SUCCESS",
-  "run_id": "3f0c9a52-6d1e-4b8a-9f57-2c41d0e7a6b3",
+  "run_id": "5b60657b-76ef-4f49-8a22-8b89ed75f43e",
+  "run_folder_id": "3f0c9a52-6d1e-4b8a-9f57-2c41d0e7a6b3",
   "log_pointer": {
     "run_id": "5b60657b-76ef-4f49-8a22-8b89ed75f43e",
     "recipe_name": "default-workflow",
@@ -207,8 +209,8 @@ available:
 }
 ```
 
-`run_id` is the run folder id, and `log_pointer.run_id` is the correlation id
-of the attempt. `log_pointer` is a concise
+`run_id` is the easiest field for scripts to consume. `run_folder_id` is the run
+folder id. `log_pointer` is a concise
 summary of the final pointer event. It intentionally omits large or sensitive
 fields from the full stderr event.
 
@@ -259,7 +261,7 @@ grep '^amplihack\.recipe\.log_pointer ' recipe-progress.log \
 Compare the early and final run IDs:
 
 ```bash
-jq -r '.log_pointer.run_id' result.json
+jq -r '.run_id' result.json
 
 grep '^amplihack\.recipe\.log_pointer ' recipe-progress.log \
   | sed 's/^amplihack\.recipe\.log_pointer //' \
@@ -270,7 +272,7 @@ grep '^amplihack\.recipe\.log_pointer ' recipe-progress.log \
 Find all CI log lines for a run:
 
 ```bash
-run_id=$(jq -r '.log_pointer.run_id' result.json)
+run_id=$(jq -r '.run_id' result.json)
 grep "$run_id" recipe-progress.log
 ```
 

@@ -50,8 +50,9 @@ Otherwise the step exits 86 and the run pauses.
 
 A recipe may use it more than once. Each step waits for its own event: see
 [The answered-pause record](#the-answered-pause-record). Give each such step
-its own `resume_step`, which tells two pauses of the same kind and parameters
-apart.
+its own `resume_step`. A step with a `resume_step` is named by its kind and
+that step, so its question or parameters may differ from one attempt to the
+next.
 
 ```yaml
 - id: "wait-for-dependency"
@@ -76,13 +77,16 @@ A step that reads `await_result` sees one JSON object, not the bare result:
   "event": "occurred",
   "kind": "pr-merge",
   "result": {"kind": "pr-merge", "outcome": "merged", "repo": "owner/name", "pr": 412},
-  "for": {"kind": "pr-merge", "step": "wait-for-dependency", "params": {"repo": "owner/name", "pr": 412}}
+  "for": {"kind": "pr-merge", "step": "wait-for-dependency"}
 }
 ```
 
 `result` is what the last column of the table shows. `for` names the pause the
-value answers: its kind, its `--step` and its parameters as the step gave
-them, with `--question`, `--owner` and `--target` filled in for a `question`.
+value answers. With a `--step` it is `{"kind", "step"}`: the kind and that
+step alone. Without one it is `{"kind", "params"}`: the kind and the
+parameters as the step gave them. The `question`, `owner` and `target` text is
+never part of it, so a question worded differently in a later attempt is still
+the same pause.
 
 | Kind | Parameters | Happened when | `result` |
 | --- | --- | --- | --- |
@@ -213,14 +217,18 @@ refused with a reason.
 
 `<run folder>/answered.json`, private and written like the pause record,
 keeps the answers of a run that pauses more than once. When `recipe resume`
-finds the event of a pause, it adds one entry: `for`, the pause's kind, step
-and parameters, and `value`, the `await_result` it gives the resumed run.
+finds the event of a pause, it adds one entry once the new attempt has started
+(it is in `run.json`): `for`, the pause's name as above, and `value`, the
+`await_result` it gives the resumed run. A start that fails adds nothing, and
+an entry the same as one already there is not added again. When the entry
+cannot be written, the attempt ends there, starts no step and leaves the pause
+record, so the run can be resumed again.
 
 A step called with `--answered` (the await-answer recipe passes it in every
 resumed run) then does the following, in order:
 
-1. It takes the entry whose `for` is its own kind, step and parameters and
-   that this attempt has not used yet, prints its `value` and exits 0. The
+1. It takes the entry whose `for` is its own and that this attempt has not
+   used yet, prints its `value` and exits 0. The
    entry is marked used, so one answer is counted once in an attempt.
 2. When the file has no entry for it, it accepts the `--answered` value only
    when that value's `for` is its own.
@@ -244,7 +252,8 @@ passes 86 up as a pause, not a failure:
   [log pointer](./recipe-run-correlation.md#final-statuses) has `status`
   `paused` and `exit_code` 86. The step itself is still listed as failed. The
   printed `Run ID:` is the run folder id, which `recipe resume`,
-  `recipe waiting` and `recipe guide` take. `ended_at` is set to when this
+  `recipe waiting` and `recipe guide` take, and `run_folder_id` in the JSON
+  and YAML results. Their `run_id` is the attempt's correlation id. `ended_at` is set to when this
   attempt stopped, so nothing reads the attempt as alive or as a process that died. A paused run has not
   ended, though: every reader that asks whether the run ended checks the
   outcome first. Cleanup treats a `paused` run as active and removes nothing
@@ -281,11 +290,12 @@ pause record, the command:
    its `await.json` exists, whatever its `run.json` says.
 4. Checks the event once. Not yet: prints that the run is still paused, exits
    86, leaves the record as it is and starts nothing.
-5. Happened: adds the answer to the
-   [answered-pause record](#the-answered-pause-record) and starts the recorded
+5. Happened: starts the recorded
    recipe ([which file](#which-recipe-is-started)) through the normal
    `recipe run` path, in the recorded working folder and in the same run
-   folder, so under the same run id. The context is the saved context plus
+   folder, so under the same run id. Once the new attempt is in `run.json`,
+   the answer is added to the
+   [answered-pause record](#the-answered-pause-record). The context is the saved context plus
    `await_result`, in the shape given under [Event kinds](#event-kinds). The
    recipe starts again from its first step; steps that completed in an earlier attempt run again (see
    [Steps run again on resume](#steps-run-again-on-resume)). A drive's goal
@@ -345,8 +355,8 @@ No event is checked; the claim of step 1 is still taken first. The recipe is
 the one the run was started with ([which file](#which-recipe-is-started)), in
 the working folder `run.json` records, in the same run folder and under the
 same run id. The dead attempt leaves its runtime folder behind, with its
-context file in it. The new attempt uses that folder again and removes the old
-context file first; a `context` that is a symlink or not a folder of this user
+context file in it, or the `context.json.tmp` of a write the kill cut short. The
+new attempt uses that folder again and removes both first; a `context` that is a symlink or not a folder of this user
 is refused. The context is the saved inputs plus `await_result`, whose `kind`
 is `process-died` and whose `result` is
 `{"kind":"process-died","pid","started_at"}`, with the same rules as above: no
@@ -584,11 +594,13 @@ run a resume after it (issue #3944).
   to a `pr-merge` pause is left to the same follow-up.
 - `wait-checks`, the CI wait inside a turn, is unchanged. It is not a run end.
 - `recipe resume` has no `--detach` flag.
-- Two await-answer steps with the same kind, the same `resume_step` and the
-  same parameters are one pause by name. Recorded answers go to them in the
+- Two await-answer steps with the same kind and the same `resume_step`, or
+  with no `resume_step` and the same kind and parameters, are one pause by
+  name. Recorded answers go to them in the
   order the steps run, one each. The second step has no event of its own,
   though: an `answer` file that satisfied the first also satisfies it when it
-  is checked. Give each step its own `resume_step` and its own event.
+  is checked. An answer the same as one already recorded for that name is
+  not recorded again. Give each step its own `resume_step` and its own event.
 - A resumed drive never merges, so issue #3931 outcome 2 (merge, then
   cleanup, as the last stage with merging on) is not met for a drive that
   has paused. `recipe resume` always passes `no_merge=true` and has no flag

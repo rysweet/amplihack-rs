@@ -115,13 +115,14 @@ Progress, heartbeats, correlation pointer lines, and failure diagnostics are
 written to `stderr`. The final result is written to `stdout` in the selected
 format. `--verbose` adds detail; basic progress does not require it.
 
-The printed `Run ID:`, and `run_id` in JSON/YAML final results, is the run
-folder id. `recipe resume`, `recipe waiting` and `recipe guide` take it. Each
-attempt also has a correlation id. It is the `run_id` of the early and final
-`amplihack.recipe.log_pointer` stderr lines, `log_pointer.run_id` in the
-result, and `AMPLIHACK_RECIPE_RUN_ID` in the child environment. `recipe stop`
-takes that one. A run without a folder shows the correlation id in both
-places.
+Every run receives a UUID `run_id`. The same value appears in early and final
+`amplihack.recipe.log_pointer` stderr lines, in the child environment as
+`AMPLIHACK_RECIPE_RUN_ID`, and in JSON/YAML final results as `run_id` when a
+result can be produced. `recipe stop` takes it.
+
+The printed `Run ID:`, and `run_folder_id` in JSON/YAML final results, is the
+run folder id. `recipe resume`, `recipe waiting` and `recipe guide` take it. A
+run without a folder has no `run_folder_id`, and its table prints `run_id`.
 
 `--progress` is intentionally unsupported. Passing it fails with an
 actionable message explaining that progress is already emitted to `stderr` by
