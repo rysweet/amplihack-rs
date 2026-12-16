@@ -3,8 +3,10 @@
 //! `amplihack recipe await --kind K --params JSON ...` checks the event once.
 //! When it has already happened, it prints
 //! `{"event":"occurred","kind":K,"result":...}` and exits 0, so the step goes on.
-//! A resumed run gets the same object as `await_result`, and a step given it
-//! back with `--answered` succeeds at once without asking again.
+//! A resumed run gets the same object as `await_result`. With `--answered`
+//! a step first takes its own recorded answer from the answered-pause
+//! record ([`answered`]); otherwise it accepts the `--answered` value only
+//! when its `for` is this step's pause identity (issue #3951).
 //! Otherwise it writes the pause record, `<run folder>/await.json`
 //! ([`record`]), prints `{"event":"paused",...}` and exits [`PAUSED_EXIT`].
 //! With `--pause-if-answered` it writes the record and exits
@@ -17,6 +19,7 @@
 //!
 //! The contract is docs/reference/await-answer.md.
 
+pub(crate) mod answered;
 pub(crate) mod close;
 pub(crate) mod event;
 pub(crate) mod failed_drive;
@@ -36,16 +39,21 @@ use crate::command_error::exit_error;
 use crate::commands::cleanup::run_dir::now_rfc3339;
 use crate::run_guidance::sanitize::sanitize_line;
 use event::{CheckCtx, Outcome, answer_mark_now, check_once, guidance_mark_now, validate};
-use record::{AWAIT_CONTEXT_FILE, AwaitRecord, EventSpec, KIND_PAUSED, Resume, VERSION};
+use record::{
+    AWAIT_CONTEXT_FILE, AwaitRecord, EventSpec, KIND_PAUSED, Resume, VERSION, pause_identity,
+};
 
 /// The exit code of a paused run. 75, 79 and 81 are taken; 86 is not.
 pub const PAUSED_EXIT: i32 = 86;
 
 /// The one shape of `await_result`: what a step prints when its event has
-/// happened, and what a resumed run is given.
-pub(crate) fn occurred_value(kind: &str, result: Value) -> Value {
-    json!({"event": "occurred", "kind": kind, "result": result})
+/// happened, and what a resumed run is given. `pause_for` is the pause
+/// identity of the step ([`record::pause_identity`]).
+pub(crate) fn occurred_value(kind: &str, result: Value, pause_for: Value) -> Value {
+    json!({"event": "occurred", "kind": kind, "result": result, "for": pause_for})
 }
+/// The correlation id of the current attempt, set by `recipe run`.
+const ATTEMPT_ENV: &str = "AMPLIHACK_RECIPE_RUN_ID";
 /// The run folder of the current run.
 pub(crate) const RUN_DIR_ENV: &str = "AMPLIHACK_RUN_DIR";
 /// The largest `--params` accepted, in bytes.
@@ -135,11 +143,32 @@ fn context_of(path: Option<&Path>) -> Result<Option<Map<String, Value>>> {
     }
 }
 
-/// The `--answered` value when it is the result of this event kind.
-fn answered_already(args: &AwaitArgs) -> Option<Value> {
-    let value: Value = serde_json::from_str(args.answered.as_deref()?.trim()).ok()?;
-    (value.get("event")?.as_str()? == "occurred" && value.get("kind")?.as_str()? == args.kind)
-        .then_some(value)
+/// Issue #3951: the answer this step already has in a resumed run, only
+/// with `--answered`. First the answered-pause record's entry for this
+/// pause not yet used in this attempt. When the record names this pause
+/// but every entry is used in this attempt, nothing: one answer is counted
+/// once. When it names it not at all, the `--answered` value, when its
+/// `for` is this pause.
+fn answered_already(args: &AwaitArgs, pause_for: &Value) -> Result<Option<Value>> {
+    let Some(given) = args.answered.as_deref() else {
+        return Ok(None);
+    };
+    let run_dir = PathBuf::from(env_or(&args.run_dir, RUN_DIR_ENV));
+    if run_dir.is_absolute() {
+        let attempt = std::env::var(ATTEMPT_ENV).unwrap_or_default();
+        match answered::take(&run_dir, pause_for, &attempt)? {
+            answered::Taken::Value(value) => return Ok(Some(value)),
+            answered::Taken::Spent => return Ok(None),
+            answered::Taken::None => {}
+        }
+    }
+    let Ok(value) = serde_json::from_str::<Value>(given.trim()) else {
+        return Ok(None);
+    };
+    let matches = value.get("event").and_then(Value::as_str) == Some("occurred")
+        && value.get("kind").and_then(Value::as_str) == Some(args.kind.as_str())
+        && value.get("for") == Some(pause_for);
+    Ok(matches.then_some(value))
 }
 
 /// Checks once, then pauses. Returns the exit code and the one line to print.
@@ -149,8 +178,10 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     }
     let params = params_of(args)?;
     validate(&args.kind, &params)?;
+    let step = args.step.clone().unwrap_or_default();
+    let pause_for = pause_identity(&args.kind, &step, &params);
     // A resumed run already holds the answer this step paused for.
-    if let Some(value) = answered_already(args) {
+    if let Some(value) = answered_already(args, &pause_for)? {
         return Ok((0, value));
     }
     // An `answer` on a pull request comment is marked now, so the run's own
@@ -183,7 +214,7 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     // so the run keeps its context instead of ending.
     let occurred = match check_once(&args.kind, &params, &ctx)? {
         Outcome::Occurred(result) if !args.pause_if_answered => {
-            return Ok((0, occurred_value(&args.kind, result)));
+            return Ok((0, occurred_value(&args.kind, result, pause_for)));
         }
         Outcome::Occurred(_) => true,
         Outcome::NotYet => false,
@@ -233,6 +264,7 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
         owner: text(&args.owner),
         question: text(&args.question),
         paused_at: now_rfc3339(),
+        pause_for,
     };
     let path = record::write_record(&run_dir, &record)?;
     Ok((

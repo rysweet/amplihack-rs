@@ -297,7 +297,11 @@ fn resume_dead(run_dir: &Path, run_id: String, json_out: bool) -> Result<()> {
         "started_at": report.started_at,
     });
     let pr = super::failed_drive::run_pr(run_dir);
-    let await_result = super::occurred_value("process-died", result.clone());
+    let await_result = super::occurred_value(
+        "process-died",
+        result.clone(),
+        super::record::pause_identity("process-died", "", &json!({})),
+    );
     let context = resume_context(&ResumeInputs {
         saved: &saved,
         autodrive_state_dir: "",
@@ -390,7 +394,8 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
     let saved = saved_context(&run_dir, &record)?;
     let drive = is_drive(&record.resume.recipe, &working_dir)?;
     let pr = super::failed_drive::pr_of_url(&record.target);
-    let await_result = super::occurred_value(&record.event.kind, result.clone());
+    let pause_for = record.identity();
+    let await_result = super::occurred_value(&record.event.kind, result.clone(), pause_for.clone());
     let context = resume_context(&ResumeInputs {
         saved: &saved,
         autodrive_state_dir: &record.resume.autodrive_state_dir,
@@ -407,6 +412,9 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
             record.event.kind, record.resume.recipe
         ),
     );
+    // Issue #3951: the answer is kept for the run, so this step returns it
+    // in every later attempt and an earlier pause is not asked again.
+    super::answered::append(&run_dir, &pause_for, &await_result)?;
     start_again(run_id, &record.resume.recipe, &context, &working_dir)
 }
 

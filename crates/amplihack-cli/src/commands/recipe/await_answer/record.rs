@@ -80,6 +80,29 @@ pub(crate) struct AwaitRecord {
     pub question: String,
     /// For display only. Nothing compares it with the clock to decide.
     pub paused_at: String,
+    /// Issue #3951: the identity of this pause, `{kind, step, params}`
+    /// ([`pause_identity`]). A record written before it existed has none;
+    /// [`AwaitRecord::identity`] derives it then.
+    #[serde(default, rename = "for", skip_serializing_if = "Value::is_null")]
+    pub pause_for: Value,
+}
+
+/// Issue #3951: what tells one await-answer step from another in a run:
+/// the event kind, the `--step` (may be empty) and the event params as the
+/// step gave them, before an answer mark is added.
+pub(crate) fn pause_identity(kind: &str, step: &str, params: &Value) -> Value {
+    serde_json::json!({"kind": kind, "step": step, "params": params})
+}
+
+impl AwaitRecord {
+    /// The identity of this pause: the stored one, or for an older record
+    /// one derived from its event and step.
+    pub(crate) fn identity(&self) -> Value {
+        if self.pause_for.is_object() {
+            return self.pause_for.clone();
+        }
+        pause_identity(&self.event.kind, &self.step, &self.event.params)
+    }
 }
 
 /// Why a record was refused.
@@ -261,10 +284,14 @@ pub(crate) fn read_resume_recipe(run_dir: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(recipe))
 }
 
-/// Removes `<run_dir>/resume-context.json` and `resume-recipe`, when they
-/// are there.
+/// Removes `<run_dir>/resume-context.json`, `resume-recipe` and the
+/// answered-pause record (issue #3951), when they are there.
 pub(crate) fn remove_resume_context(run_dir: &Path) {
-    for name in [RESUME_CONTEXT_FILE, RESUME_RECIPE_FILE] {
+    for name in [
+        RESUME_CONTEXT_FILE,
+        RESUME_RECIPE_FILE,
+        super::answered::ANSWERED_FILE,
+    ] {
         if let Err(error) = std::fs::remove_file(run_dir.join(name))
             && error.kind() != ErrorKind::NotFound
         {

@@ -25,6 +25,7 @@ fn record(run_id: &str, state_dir: &str) -> AwaitRecord {
         owner: String::new(),
         question: String::new(),
         paused_at: String::new(),
+        pause_for: Value::Null,
     }
 }
 
