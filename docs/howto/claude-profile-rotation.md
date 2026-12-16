@@ -823,7 +823,7 @@ the exact rules.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | Leave a login out of the choice of target from this long before its sign-in ends, and move off the live login then. A whole number with `s`, `m`, `h` or `d`; a bare number is seconds. `0` turns it off. See [Before a sign-in ends](#before-a-sign-in-ends). |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | Write an ALERT when a login's sign-in end comes within N days. `0` turns this ALERT off. |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | The models this host's sessions use (`Fable`, `Opus`, `Sonnet`). Before a move onto a login whose reading has no week for one, the rotator makes one call naming it; a record of a limit on a model not named does not keep a login out. |
-| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It stays an ordinary candidate otherwise, and the host leaves it as soon as a plan login has room; when the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row. See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It stays an ordinary candidate otherwise, and the host leaves it as soon as a plan login has room; when the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 that move is made unconfirmed on the target's last good reading, with no read (#3734). See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | Longest wait between cycles, for `start` and `watch` only. A limit record or a recorded reset runs a cycle sooner; see [Rotate wake](../reference/profile-command.md#rotate-wake). |
 
 A flag beats the variable, and the variable beats the default. For example, to
@@ -1238,7 +1238,9 @@ which records no plan block, and a login whose sign-in ends within
 `--sign-in-end-margin`. On those a 429 read counts as any failed probe, and
 a login whose sign-in is ending is left on the first such cycle when a
 target in its organisation has session room, and otherwise on the third
-failed read in a row. See
+failed read in a row. On both, after a live 429 the move is made unconfirmed
+on the target's last good reading, with no read (issue
+[#3734](https://github.com/rysweet/amplihack-rs/issues/3734)). See
 [Rotate failed live probes](../reference/profile-command.md#rotate-failed-live-probes).
 
 The post-swap hold (`--hold`) does not keep a live login whose probe has

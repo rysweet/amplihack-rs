@@ -18,7 +18,10 @@
 //! rotator never saw is not moved onto. After a 429 has ended the cycle's
 //! reads, a live credit login with a standing block cannot run either and
 //! takes the same move (round 6, finding 29). Otherwise a move off a live
-//! credit login keeps the rules of #3728.
+//! credit login keeps the rules of #3728. So does a live plan login on one of
+//! the two #3879 exemptions (the credit fallback, or a sign-in ending within
+//! the margin: `Seen::live_exempt`), by the maintainer's ruling on #3882: it
+//! has to be left, and after a 429 no read confirms its target (#3734).
 //!
 //! The move is the decision that chose the candidate, with the cycle's
 //! `Extra` as it was then, so the gate under the lock decides the same move
@@ -50,7 +53,8 @@ pub(super) struct Kept {
     extra: Extra,
     to: ProfileName,
     age: u64,
-    /// The live login is a credit login: the move needs a refused read.
+    /// The move needs a refused read: the live login is a credit login, or
+    /// a plan login on a #3879 exemption that could otherwise run.
     credit: bool,
 }
 
@@ -75,8 +79,9 @@ pub(super) fn before(
     (to, p): (&ProfileName, &Probed),
     left_or_damped: Option<i64>,
 ) -> Option<Kept> {
-    // A credit login's move waits for the refusal at [`settle`]: the
-    // candidate's own confirming read may be the cycle's first 429.
+    // A credit login's move, and an exempt plan login's (#3879), waits for
+    // the refusal at [`settle`]: the candidate's own confirming read may be
+    // the cycle's first 429.
     if noted.is_some() || !stuck(m, live_credit, true) {
         return None;
     }
@@ -91,7 +96,7 @@ pub(super) fn before(
         extra: extra.clone(),
         to: to.clone(),
         age: u64::try_from(t - at).unwrap_or(0),
-        credit: live_credit,
+        credit: live_credit || !cannot_run(m),
     })
 }
 
@@ -99,12 +104,14 @@ pub(super) fn before(
 /// a live credit login (`live_credit`) when it is blocked (`Seen::live_spent`),
 /// since a full window is no limit on it; a plan login as `cannot_run` says.
 /// A credit login takes the move only in a cycle whose reads a 429 ended
-/// ([`settle`], `refused`): otherwise it keeps the rules of #3728.
+/// ([`settle`], `refused`): otherwise it keeps the rules of #3728. So does a
+/// plan login on a #3879 exemption (`Seen::live_exempt`); with no 429 it
+/// keeps the rules of #3848.
 pub(super) fn stuck(m: &Measurement, live_credit: bool, refused: bool) -> bool {
     if live_credit {
         m.seen.live_spent && refused
     } else {
-        cannot_run(m)
+        cannot_run(m) || (m.seen.live_exempt && refused)
     }
 }
 

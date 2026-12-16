@@ -7,7 +7,7 @@
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
 use super::super::damp::{counted, damp, high_use, is_failed_probe_swap};
-use super::super::damp::{keep_for_home_key, keep_on_429};
+use super::super::damp::{keep_for_home_key, keep_on_429, must_leave};
 use super::super::decide::session_room;
 use super::super::decide::target::{self, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
@@ -249,11 +249,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         now: t,
     };
     let fb = fallback::apply(&mut verdict.decision, s, &cy);
-    // #3879 rulings: on the credit fallback, which records no plan block, or on a login whose
-    // sign-in ends within the margin at the cycle's time, a 429 read counts as any failed read.
+    // #3879 rulings: on the credit fallback, or a login whose sign-in is ending, a 429 counts.
     let ending = sign_in_end::live_ending(snap, s, measured_at);
     let exempt = live_name.is_some_and(|n| s.credit_fallback.is(n)) || ending;
-    let label = extra.live_label.filter(|_| !exempt);
+    let (label, live_label) = (extra.live_label.filter(|_| !exempt), extra.live_label);
     // A spend limit on a live overflow profile is handled by its block, so
     // it does not count towards the failed live probes; nor does a 429 (#3879).
     let failed = if live_over && probe.spend_limit {
@@ -328,7 +327,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     seen.live_blocked = live_name
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);
-    (seen.may_cross, seen.credit_fallback) = (may_cross, fb); // Issue #3867.
+    let leave = must_leave((exempt, ending), &probe.reading, live_label, &decision);
+    (seen.may_cross, seen.credit_fallback, seen.live_exempt) = (may_cross, fb, leave); // #3867.
     let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.
     // #3885: a live login under any standing block is never fresh room.
     let free = live_name.is_none_or(|n| !blocked(n));

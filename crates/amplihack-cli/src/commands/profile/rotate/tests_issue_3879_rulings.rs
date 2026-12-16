@@ -14,14 +14,24 @@
 //!   sign-in is ending keeps `reason=threshold`, which is due. Since #3848 a
 //!   target whose confirming read fails is rejected while the live login can
 //!   still run, so the host stays.
+//! - The maintainer's ruling on the read of #3882 with #3855: on either
+//!   exemption the live login has to be left, so after its 429 it counts as
+//!   one that cannot run. No read follows the 429, the confirming read
+//!   included (#3734), and the move is made unconfirmed on the target's last
+//!   good reading. The cycle then records the target as read nothing, so the
+//!   ledger claims no room on it (`live_room` is `Some(false)`). An ordinary
+//!   plan login whose read answers 429 stays, with no read.
 //!
-//! The tests assert outcomes, decisions and which login is live. None
+//! The tests assert outcomes, decisions, which login is live, how often the
+//! confirming-read stand-in ran and the room the ledger records. None
 //! checks wording.
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::damp::FAILED_PROBE_LIMIT;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reason};
+use super::super::fresh::RereadFn;
+use super::super::ledger::RotateState;
 use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
 use super::super::tests_issue_1804_cycle::{WORK, n};
@@ -36,10 +46,44 @@ use super::tests_issue_3867_cycle::{
 };
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
+use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::sign_in_end::utc;
 use crate::commands::profile::tests_sign_in_end::StandIn;
 use crate::test_support::env_lock;
+use amplihack_utils::rotator_status::parse_cycle;
 use std::cell::Cell;
+use std::time::Duration;
+
+thread_local! {
+    /// How often the confirming-read stand-in ran on this thread.
+    static READS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The confirming-read stand-in: counts its call and hands over `spare`
+/// with room, read now. A confirmed move would record that room.
+fn counted_read(ctx: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    READS.with(|r| r.set(r.get() + 1));
+    (rd(10.0, 10.0, Some((ctx.now)())), None)
+}
+
+/// Starts the count of confirming reads.
+fn counted() -> RereadFn {
+    READS.with(|r| r.set(0));
+    counted_read
+}
+
+fn reads() -> u32 {
+    READS.with(Cell::get)
+}
+
+/// Whether the ledger records room on the login live after the cycle, as a
+/// waiting step reads it.
+fn live_room(rs: &RotateState) -> Option<bool> {
+    let raw = std::fs::read(&rs.ledger).expect("the cycle wrote a ledger");
+    parse_cycle(&raw, now() + 1)
+        .expect("the ledger parses")
+        .live_room
+}
 
 /// An `Extra` whose live probe answered HTTP 429.
 fn live_429() -> Extra {
@@ -71,7 +115,8 @@ fn measure_429(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 
 /// Finding 1: the fallback is live with no block, a plan login has room,
 /// and three live reads answer 429. The first two cycles stay on the
-/// fallback; the third moves to the plan login.
+/// fallback; the third moves to the plan login, with no read after the 429,
+/// unconfirmed on its last good reading.
 #[test]
 fn on_the_fallback_a_run_of_429_reads_moves_to_a_plan_login_with_room() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
@@ -85,11 +130,7 @@ fn on_the_fallback_a_run_of_429_reads_moves_to_a_plan_login_with_room() {
     decided();
     assert_eq!(live_after(&f).as_deref(), Some(RESERVE));
     swapped_earlier(&f);
-    c.reread = Some(|ctx, who, _| {
-        let mut p = reading_of(who.as_str());
-        p.observed_at = Some((ctx.now)());
-        (p, None)
-    });
+    c.reread = Some(counted());
     let m: MeasureFn = measure_429;
     c.measure = Some(m);
     readings(&[
@@ -113,6 +154,8 @@ fn on_the_fallback_a_run_of_429_reads_moves_to_a_plan_login_with_room() {
         assert_eq!(decision, want, "{:?}", f.logged());
         assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
         assert_eq!(swapped_to(&f).as_deref(), Some(SPARE));
+        assert_eq!(reads(), 0, "{:?}", f.logged());
+        assert_eq!(live_room(&f.rs), Some(false), "{:?}", f.logged());
     }
 }
 
@@ -143,7 +186,7 @@ fn measure_ending(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 
 /// Minor 2: a live login whose sign-in ends within the margin, its live
 /// read answering 429, and a plan login with room: the first such cycle
-/// moves the host, before the end.
+/// moves the host, before the end, with no read after the 429, unconfirmed.
 #[test]
 fn a_login_whose_sign_in_ends_soon_is_left_while_its_reads_answer_429() {
     NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
@@ -156,11 +199,15 @@ fn a_login_whose_sign_in_ends_soon_is_left_while_its_reads_answer_429() {
     ctx.identity = tests_fixture_identity::read;
     ctx.sign_in_claude = s.claude();
     ctx.settings.upgrade_margin = 100;
+    ctx.reread = Some(counted());
     ctx.identity_budget.reset();
     let got = run_cycle(&mut ctx, Mode::Watch).unwrap();
     let live = e.rs.load_ledger().unwrap().unwrap().live;
-    assert_eq!(got, CycleOutcome::Swapped);
-    assert_eq!(live.as_deref(), Some("spare"));
+    let log = std::fs::read_to_string(&e.rs.log).unwrap_or_default();
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(live.as_deref(), Some("spare"), "{log}");
+    assert_eq!(reads(), 0, "{log}");
+    assert_eq!(live_room(&e.rs), Some(false), "{log}");
 }
 
 thread_local! {
@@ -229,8 +276,8 @@ fn in_org(dir: &std::path::Path, json: &std::path::Path, who: &str, org: &str) {
 /// margin, its live reads answering 429, and one target with room, in
 /// another organisation. The sign-in end move never crosses, so it finds no
 /// target; the third 429 read in a row makes the failed-probe move, which
-/// may. Without the `live_ending` exemption the 429 reads are not counted
-/// and the host stays past the end.
+/// may, with no read after the 429, unconfirmed. Without the `live_ending`
+/// exemption the 429 reads are not counted and the host stays past the end.
 #[test]
 fn a_login_whose_sign_in_ends_soon_with_no_sign_in_end_target_leaves_on_the_third_429() {
     NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
@@ -260,6 +307,7 @@ fn a_login_whose_sign_in_ends_soon_with_no_sign_in_end_target_leaves_on_the_thir
     ctx.identity = tests_fixture_identity::read;
     ctx.sign_in_claude = s.claude();
     ctx.settings.upgrade_margin = 100;
+    ctx.reread = Some(counted());
     for k in 1..=FAILED_PROBE_LIMIT {
         ctx.identity_budget.reset();
         let got = run_cycle(&mut ctx, Mode::Watch).unwrap();
@@ -272,5 +320,36 @@ fn a_login_whose_sign_in_ends_soon_with_no_sign_in_end_target_leaves_on_the_thir
         }
         assert_eq!(got, CycleOutcome::Swapped, "{log}");
         assert_eq!(live.as_deref(), Some("spare"), "{log}");
+        assert_eq!(reads(), 0, "{log}");
+        assert_eq!(live_room(&e.rs), Some(false), "{log}");
+    }
+}
+
+/// The ruling reaches only the two exemptions: a live plan login whose
+/// sign-in is far from its end, not the credit fallback, its live reads
+/// answering 429, and `spare` with room. Each cycle up to the failed-probe
+/// limit stays, makes no read after the 429 and counts no failed probe.
+#[test]
+fn an_ordinary_plan_login_whose_reads_answer_429_stays_with_no_read() {
+    NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
+    let (e, s) = (env(), StandIn::new());
+    s.answer("live", &utc(Some(clock() + 20 * DAY)));
+    s.answer("spare", &utc(Some(clock() + 20 * DAY)));
+    let mut ctx = ctx_with(&e, measure_ending);
+    ctx.pause = |_| {};
+    ctx.now = clock;
+    ctx.identity = tests_fixture_identity::read;
+    ctx.sign_in_claude = s.claude();
+    ctx.settings.upgrade_margin = 100;
+    ctx.reread = Some(counted());
+    for k in 1..=FAILED_PROBE_LIMIT {
+        ctx.identity_budget.reset();
+        let got = run_cycle(&mut ctx, Mode::Watch).unwrap();
+        let live = e.rs.load_ledger().unwrap().and_then(|l| l.live);
+        let log = std::fs::read_to_string(&e.rs.log).unwrap_or_default();
+        assert_ne!(got, CycleOutcome::Swapped, "k={k} {log}");
+        assert_ne!(live.as_deref(), Some("spare"), "k={k} {log}");
+        assert_eq!(reads(), 0, "k={k} {log}");
+        assert_eq!(ctx.failed_live, 0, "k={k} {log}");
     }
 }

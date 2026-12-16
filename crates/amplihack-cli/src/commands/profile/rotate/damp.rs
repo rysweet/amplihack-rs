@@ -85,6 +85,25 @@ pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
     }
 }
 
+/// Issue #3879, by the maintainer's ruling on #3882: the live login is on one
+/// of the two exemptions (`exempt`: the credit fallback, or `ending`, a
+/// sign-in ending within the margin), its read answered HTTP 429 ([`is_429`])
+/// and `d` is the move the exemption makes due: the failed-probe swap, or an
+/// ending sign-in's own move. Such a login has to be left, so after a 429 it
+/// counts as one that cannot run (`Seen::live_exempt`).
+pub fn must_leave(
+    (exempt, ending): (bool, bool),
+    live: &Reading,
+    label: Option<ProbeLabel>,
+    d: &Decision,
+) -> bool {
+    let Decision::Swap { reason, .. } = d else {
+        return false;
+    };
+    let due = *reason == Reason::FailedProbe || (ending && *reason == Reason::SignInEnd);
+    exempt && *live == Reading::Failed && is_429(label) && due
+}
+
 /// Issue #3879: `d` and `note` from [`damp`] on a cycle whose live read was
 /// labelled `label`, with `before` the decision passed to `damp` and `live`
 /// the live reading the decision used. When the read answered HTTP 429 and

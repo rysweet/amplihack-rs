@@ -8045,7 +8045,11 @@ A live plan login within the margin makes a swap due, with
 the `reason=threshold` swap a failed live probe gives, so neither
 [failed-probe damping](#rotate-failed-live-probes) nor a run of HTTP 429
 answers keeps the login past its end (issue
-[#3879](https://github.com/rysweet/amplihack-rs/issues/3879)). Damping would
+[#3879](https://github.com/rysweet/amplihack-rs/issues/3879)). After a live
+429 the move is made unconfirmed on the target's last good reading, with no
+read (issue [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)):
+such a login counts as one that cannot run (see
+[Rotate confirmation](#rotate-confirmation)). Damping would
 have made that swap a stay or a `reason=failed-probe` swap, and neither is
 due. On a failed live probe the
 [near-threshold rule](#failed-or-stale-reading-near-the-threshold) is applied
@@ -8382,7 +8386,12 @@ run, a credit login included, the move above is made on the reading the
 decision used. A live credit login cannot run when it has a standing
 block, and it then takes the move as a live plan login that cannot
 run does, with no read after the 429 (`unconfirmed (not read
-after HTTP 429, reading <n>s old)`). The read of a credit login before an
+after HTTP 429, reading <n>s old)`). So does a live plan login whose own
+read answered HTTP 429 on one of the two exceptions of issue
+[#3879](https://github.com/rysweet/amplihack-rs/issues/3879), the credit
+fallback on its failed-probe move and a login whose sign-in ends within the
+margin (see [Rotate failed live probes](#rotate-failed-live-probes)): it has
+to be left, so it counts as one that cannot run. The read of a credit login before an
 `overflow-in` move and the read of a plan login whose stored reset has
 passed are skipped the same way. After the skipped credit read the cycle
 stays while the live login can still run, and so it does before entering
@@ -8629,6 +8638,12 @@ login's organisation has session room, and otherwise on the third failure in
 a row. Inside the margin a run of 429 answers counts towards the failed-probe
 swap whether or not such a target exists. Whether the sign-in end is within
 the margin is judged once for each cycle, at the time the cycle measured.
+On both logins, after a live 429 the move is made unconfirmed on the
+target's last good reading, with no read (issue
+[#3734](https://github.com/rysweet/amplihack-rs/issues/3734)): a login that
+has to be left counts as one that cannot run (see
+[Rotate confirmation](#rotate-confirmation)). On any other live plan login a
+429 read leads to no such move, and the host stays with no read.
 
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
@@ -11841,7 +11856,9 @@ starts no rotator.
   room makes the ordinary relief move there. When the fallback's live read
   fails, the move waits for the third failed read in a row, as on any live
   login, and a read that answers HTTP 429 counts here
-  ([Rotate failed live probes](#rotate-failed-live-probes)).
+  ([Rotate failed live probes](#rotate-failed-live-probes)). After that
+  429 the move is made unconfirmed on the target's last good reading, with
+  no read (issue [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)).
 - Every cycle with the setting writes one line about the named profile to
   the rotate log, whatever it decides: that it is taken, that it is not
   taken and why, or that the host is on it and why. On every ALERT the line
