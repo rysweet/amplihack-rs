@@ -63,6 +63,8 @@ context:
   light_prereqs: ""
   autodrive_pr_input: ""
   light_pr_entry: ""
+  # #3931: the result a resumed run woke on (recipe resume sets it).
+  await_result: ""
   light_task_id: ""
   worktree_setup: ""
   light_base: ""

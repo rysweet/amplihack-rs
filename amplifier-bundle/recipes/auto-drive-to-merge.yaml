@@ -45,6 +45,8 @@ context:
   autodrive_minor_issues: ""
   autodrive_pr_input: ""
   autodrive_pr_entry: ""
+  # #3931: the result a resumed run woke on (recipe resume sets it).
+  await_result: ""
   # Retired (#3129): accepted for one release and ignored; the loop has no
   # round or time budget.
   autodrive_budget_loop_rounds: ""
