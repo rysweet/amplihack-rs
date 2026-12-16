@@ -97,7 +97,8 @@ fn drive() -> Drive {
 
 impl Drive {
     /// Starts `recipe run` with `body` and returns once it is blocked on
-    /// `release`, with the session log that names the run written.
+    /// `release`, its process record is written and the session log that
+    /// names the run is written.
     fn start(&self, body: &str, release: &Path, fifo_a: &Path) -> (fifo_release::Live, PathBuf) {
         let tool = turn_tool();
         let wait_bin = self.f.tools.join("wait-amplihack");
@@ -115,7 +116,11 @@ impl Drive {
         );
         let live = fifo_release::start(command, release, "amplihack recipe run");
         let run_dir = self.f.runs().join(self.f.record("run_id.run").trim());
-        let pointer = GuideFixture::pointer(self.f.record("corr_id.run").trim(), Some(&run_dir));
+        let corr = self.f.record("corr_id.run");
+        // #3939: the stand-in can block before `recipe run` has written the
+        // process record that makes the run live.
+        crate::support::process_record::wait_for(&run_dir, corr.trim());
+        let pointer = GuideFixture::pointer(corr.trim(), Some(&run_dir));
         self.f.session_log_from_pointer(SESSION, &pointer);
         (live, run_dir)
     }
