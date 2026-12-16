@@ -21,6 +21,9 @@
 //! | Copilot | no `-p`/`-i`, stdin may hold a prompt      | `StdinTrailer`                |
 //! | Copilot | no `-p`/`-i`, nothing on stdin             | `NoPromptOnStdin` drop        |
 //! | Copilot | `-i`, or no private file Copilot can open  | `LaunchFormUnsupported` drop  |
+//! | Gemini  | `-p <text>` or the runner's `-p` pointer   | `Prompt`, in a private copy   |
+//! | Gemini  | `-p` pointer, file not read                | `PromptFileNotCopied` drop    |
+//! | Gemini  | interactive                                | `LaunchFormUnsupported` drop  |
 //!
 //! Issue #3435: a `LaunchFormUnsupported` route is settled once the launch
 //! knows whether the step has a hook that gives a running step new guidance
@@ -131,6 +134,7 @@ pub(crate) fn agent_binary_for_tool(tool: &str) -> Option<AgentBinary> {
         "copilot" => Some(AgentBinary::Copilot),
         "codex" => Some(AgentBinary::Codex),
         "amplifier" => Some(AgentBinary::Amplifier),
+        "gemini" => Some(AgentBinary::Gemini),
         _ => None,
     }
 }
@@ -174,6 +178,13 @@ pub(crate) fn guidance_route(
                 if !codex_copilot_rewrite::copilot_has_prompt_flag(original_args) =>
             {
                 on_stdin(stdin_may_hold_prompt)
+            }
+            PromptBlock::Absent => unsupported,
+        },
+        Some(AgentBinary::Gemini) => match rewritten.prompt_block {
+            PromptBlock::Added => GuidanceRoute::Prompt,
+            PromptBlock::PromptFileNotCopied => {
+                GuidanceRoute::Undeliverable(DropReason::PromptFileNotCopied)
             }
             PromptBlock::Absent => unsupported,
         },
@@ -277,6 +288,13 @@ fn launch_form(tool: &str, args: &[String]) -> &'static str {
             }
         }
         Some(AgentBinary::Amplifier) => "amplifier",
+        Some(AgentBinary::Gemini) => {
+            if super::gemini_args::gemini_has_prompt_flag(args) {
+                "gemini -p <prompt file>"
+            } else {
+                "gemini, interactive"
+            }
+        }
         None => "other",
     }
 }

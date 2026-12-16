@@ -40,7 +40,7 @@
 //!
 //! ## Security
 //!
-//! * Allowlist is exactly `{claude, copilot, codex, amplifier}` — case-insensitive
+//! * Allowlist is exactly `{claude, copilot, codex, gemini, amplifier}` — case-insensitive
 //!   on input, lowercase on output.
 //! * Env-var input is length-capped (32 bytes) and rejects path separators,
 //!   control characters, and any name not in the allowlist.
@@ -64,7 +64,7 @@ use thiserror::Error;
 use tracing::{debug, warn};
 
 /// Allowlist of valid agent binary names. Keep alphabetical and lowercase.
-pub const ALLOWED_BINARIES: &[&str] = &["amplifier", "claude", "codex", "copilot"];
+pub const ALLOWED_BINARIES: &[&str] = &["amplifier", "claude", "codex", "copilot", "gemini"];
 
 /// Built-in default when no override is present and no launcher_context exists.
 pub const DEFAULT_BINARY: &str = "copilot";
@@ -830,6 +830,13 @@ pub const SESSION_MARKERS: &[(&str, &str)] = &[
     ("CLAUDECODE", "claude"),
     ("CLAUDE_CODE", "claude"),
     ("CLAUDE_CODE_SESSION_ID", "claude"),
+    // Issue #3819: the Gemini CLI exports GEMINI_CLI to the commands its shell
+    // tool runs, and gives its hook commands GEMINI_PROJECT_DIR together with
+    // CLAUDE_PROJECT_DIR as a compatibility alias. Both sit above that alias,
+    // so a Gemini hook resolves to gemini, and below CLAUDECODE, so a Claude
+    // Code session started from a Gemini shell is still claude.
+    ("GEMINI_CLI", "gemini"),
+    ("GEMINI_PROJECT_DIR", "gemini"),
     ("CLAUDE_PROJECT_DIR", "claude"),
     // Issue #1481: exported by Claude Code in every mode (cli, sdk, remote).
     // The dev-orchestrator skill used to tell callers to `env -u CLAUDECODE`,
@@ -859,12 +866,18 @@ pub const SESSION_MARKERS: &[(&str, &str)] = &[
 /// Unlike a process-ancestry walk this needs no `/proc`, so it behaves the
 /// same on every platform.
 fn session_marker() -> Option<SessionMarker> {
-    let live = SESSION_MARKERS.iter().find_map(|&(variable, binary)| {
-        std::env::var_os(variable)
-            .is_some_and(|v| !v.is_empty())
-            .then_some(SessionMarker { variable, binary })
-    });
+    let live =
+        first_live_marker(|variable| std::env::var_os(variable).is_some_and(|v| !v.is_empty()));
     rank_session_markers(live, inherited_session_described())
+}
+
+/// The first [`SESSION_MARKERS`] entry, in list order, that `is_set` says is
+/// set.
+fn first_live_marker(is_set: impl Fn(&str) -> bool) -> Option<SessionMarker> {
+    SESSION_MARKERS
+        .iter()
+        .find(|&&(variable, _)| is_set(variable))
+        .map(|&(variable, binary)| SessionMarker { variable, binary })
 }
 
 /// Why a launcher context found in `dir` cannot be trusted, or `None` when it
@@ -1089,7 +1102,7 @@ fn read_launcher_field(path: &Path, anchor: &Path) -> ContextRead {
     match validate_binary_name(&parsed.launcher) {
         Some(name) => ContextRead::Usable(name),
         None => ContextRead::Unusable(
-            "does not name amplifier, claude, codex or copilot as its launcher".to_string(),
+            "does not name amplifier, claude, codex, copilot or gemini as its launcher".to_string(),
         ),
     }
 }
@@ -1149,10 +1162,13 @@ mod tests {
     }
 
     #[test]
-    fn allowlist_is_exactly_the_four_known_binaries() {
+    fn allowlist_is_exactly_the_five_known_binaries() {
         let mut sorted = ALLOWED_BINARIES.to_vec();
         sorted.sort_unstable();
-        assert_eq!(sorted, vec!["amplifier", "claude", "codex", "copilot"]);
+        assert_eq!(
+            sorted,
+            vec!["amplifier", "claude", "codex", "copilot", "gemini"]
+        );
     }
 
     #[test]
@@ -1538,7 +1554,7 @@ mod tests {
         assert_eq!(
             read_raw(&format!(r#"{{"launcher":"vim","timestamp":"{now}"}}"#)),
             ContextRead::Unusable(
-                "does not name amplifier, claude, codex or copilot as its launcher".into()
+                "does not name amplifier, claude, codex, copilot or gemini as its launcher".into()
             )
         );
     }
@@ -1841,5 +1857,117 @@ mod tests {
         let lookup = lookup_persisted_launcher(root.path());
         assert!(lookup.found.is_none());
         assert!(lookup.unusable.is_empty(), "{:?}", lookup.unusable);
+    }
+
+    // ---------------------------------------------------------------------
+    // Issue #3819 -- gemini is an agent binary on a par with codex.
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn gemini_is_accepted_and_lowercased() {
+        assert_eq!(validate_binary_name("gemini").as_deref(), Some("gemini"));
+        assert_eq!(validate_binary_name(" Gemini ").as_deref(), Some("gemini"));
+        assert!(validate_binary_name("gemini-cli").is_none());
+    }
+
+    /// Each layer that can name a binary can name gemini, in the usual order.
+    #[test]
+    fn every_layer_can_name_gemini() {
+        let (name, source) = resolve_layers(Layers {
+            env: Some("gemini".into()),
+            marker: Some("claude".into()),
+            ..Layers::default()
+        });
+        assert_eq!((name.as_str(), source), ("gemini", ResolutionSource::Env));
+        let (name, source) = resolve_layers(Layers {
+            marker: Some("gemini".into()),
+            user_config: Some("codex".into()),
+            ..Layers::default()
+        });
+        assert_eq!(
+            (name.as_str(), source),
+            ("gemini", ResolutionSource::SessionMarker)
+        );
+        let (name, source) = resolve_layers(Layers {
+            user_config: Some("gemini".into()),
+            persisted: Some("copilot".into()),
+            ..Layers::default()
+        });
+        assert_eq!(
+            (name.as_str(), source),
+            ("gemini", ResolutionSource::UserConfig)
+        );
+    }
+
+    /// Gemini gives its shell children `GEMINI_CLI` and its hooks
+    /// `GEMINI_PROJECT_DIR` plus `CLAUDE_PROJECT_DIR`. A hook must find a
+    /// gemini marker before the Claude alias; a live Claude session still
+    /// answers first through `CLAUDECODE`.
+    #[test]
+    fn gemini_markers_sit_before_the_claude_project_dir_alias() {
+        let at = |name: &str| {
+            SESSION_MARKERS
+                .iter()
+                .position(|&(variable, _)| variable == name)
+                .unwrap_or_else(|| panic!("{name} is not a session marker"))
+        };
+        assert!(SESSION_MARKERS.contains(&("GEMINI_CLI", "gemini")));
+        assert!(SESSION_MARKERS.contains(&("GEMINI_PROJECT_DIR", "gemini")));
+        for gemini in ["GEMINI_CLI", "GEMINI_PROJECT_DIR"] {
+            assert!(at(gemini) < at("CLAUDE_PROJECT_DIR"), "{gemini}");
+            assert!(at(gemini) > at("CLAUDECODE"), "{gemini}");
+        }
+        let hook =
+            first_live_marker(|name| matches!(name, "GEMINI_PROJECT_DIR" | "CLAUDE_PROJECT_DIR"));
+        assert_eq!(hook.map(|m| m.binary), Some("gemini"));
+        let nested = first_live_marker(|name| matches!(name, "GEMINI_CLI" | "CLAUDECODE"));
+        assert_eq!(nested.map(|m| m.binary), Some("claude"));
+    }
+
+    /// A gemini launcher strips every other CLI's markers and keeps its own,
+    /// and every other launcher strips the gemini markers.
+    #[test]
+    fn launchers_strip_gemini_markers_like_any_other() {
+        let gemini: Vec<_> = other_clis_markers("gemini").collect();
+        assert!(gemini.contains(&"CLAUDECODE"), "{gemini:?}");
+        assert!(gemini.contains(&"CLAUDE_PROJECT_DIR"), "{gemini:?}");
+        assert!(gemini.contains(&"COPILOT_CLI"), "{gemini:?}");
+        assert!(!gemini.contains(&"GEMINI_CLI"), "{gemini:?}");
+        assert!(!gemini.contains(&"GEMINI_PROJECT_DIR"), "{gemini:?}");
+        for tool in ["claude", "copilot", "codex", "amplifier"] {
+            let others: Vec<_> = other_clis_markers(tool).collect();
+            assert!(others.contains(&"GEMINI_CLI"), "{tool}");
+            assert!(others.contains(&"GEMINI_PROJECT_DIR"), "{tool}");
+        }
+    }
+
+    /// `session:gemini` ranks with the gemini markers: after Claude's, ahead
+    /// of Copilot's.
+    #[test]
+    fn a_gemini_description_ranks_between_claude_and_copilot() {
+        let copilot_cli = SessionMarker {
+            variable: "COPILOT_CLI",
+            binary: "copilot",
+        };
+        assert_eq!(
+            rank_session_markers(Some(copilot_cli), Some(described("gemini"))),
+            Some(described("gemini"))
+        );
+        assert_eq!(
+            rank_session_markers(Some(CLAUDECODE), Some(described("gemini"))),
+            Some(CLAUDECODE)
+        );
+        let entrypoint = SessionMarker {
+            variable: "CLAUDE_CODE_ENTRYPOINT",
+            binary: "claude",
+        };
+        assert_eq!(
+            rank_session_markers(Some(entrypoint), Some(described("gemini"))),
+            Some(entrypoint)
+        );
+        assert_eq!(
+            export_tag("gemini", ResolutionSource::SessionMarker).as_deref(),
+            Some("session:gemini")
+        );
     }
 }

@@ -74,7 +74,9 @@ fn validate_gateway_auto_mode(tool: auto_mode::AutoModeTool, args: &[String]) ->
         auto_mode::AutoModeTool::RustyClawd => {
             amplihack_utils::litellm_proxy::CliTarget::RustyClawd
         }
-        auto_mode::AutoModeTool::Codex | auto_mode::AutoModeTool::Amplifier => {
+        auto_mode::AutoModeTool::Codex
+        | auto_mode::AutoModeTool::Amplifier
+        | auto_mode::AutoModeTool::Gemini => {
             anyhow::bail!(
                 "the external LiteLLM gateway supports auto mode only for Claude, GitHub Copilot CLI, and rustyclawd"
             );
@@ -458,6 +460,52 @@ pub fn dispatch(command: Commands) -> Result<()> {
             launch::run_launch(
                 "amplifier",
                 "amplifier",
+                docker,
+                false,
+                false,
+                true,
+                false,
+                no_reflection,
+                subprocess_safe,
+                None,
+                args,
+                // Issue #1276: not the rustyclawd path — nothing has set an override
+                // on amplihack's behalf, so any override in the environment is the
+                // user's instruction.
+                OverrideOrigin::User,
+                None,
+            )
+        }
+        Commands::Gemini {
+            no_reflection,
+            subprocess_safe,
+            docker,
+            append,
+            auto,
+            max_turns,
+            ui,
+            prompt_file,
+            args,
+        } => {
+            if let Some(instruction) = append {
+                reject_gateway_append()?;
+                return append::run_append(&instruction);
+            }
+            if auto {
+                validate_gateway_auto_mode(auto_mode::AutoModeTool::Gemini, &args)?;
+                return auto_mode::run_auto_mode(
+                    auto_mode::AutoModeTool::Gemini,
+                    max_turns,
+                    ui,
+                    args,
+                    None,
+                    None,
+                    prompt_file,
+                );
+            }
+            launch::run_launch(
+                "gemini",
+                "gemini",
                 docker,
                 false,
                 false,

@@ -22,6 +22,9 @@ mod command;
 mod context;
 /// Issue #2030 — the 0600 contract file and the Claude Code version gate.
 mod contract_file;
+/// Issue #3819: the runner's generic argv as Gemini CLI flags, with no
+/// prompt text in argv.
+pub(crate) mod gemini_args;
 pub(crate) mod hook_settings;
 // Issue #3162: where a launch puts operator guidance, and drop records.
 mod guidance_route;
@@ -54,6 +57,8 @@ mod tests_codex_exec_args;
 mod tests_command;
 #[cfg(test)]
 mod tests_env;
+#[cfg(test)]
+mod tests_gemini_args;
 #[cfg(test)]
 mod tests_issue_2030_contract;
 #[cfg(all(test, unix))]
@@ -470,6 +475,9 @@ fn run_launch_core(
             copilot_has_path_access(&extra_args, subprocess_safe),
             guidance.block(),
         )?,
+        Some(AgentBinary::Gemini) => {
+            gemini_args::rewrite_gemini_passthrough(&extra_args, guidance.block())?
+        }
         _ => passthrough_rewrite::Rewritten::unchanged(extra_args.clone()),
     };
     // Issue #3642: with the operator switch on, a marked `claude` step moves

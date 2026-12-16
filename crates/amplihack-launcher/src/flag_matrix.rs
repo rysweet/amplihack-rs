@@ -14,6 +14,7 @@ pub enum AgentBinary {
     Copilot,
     Codex,
     Amplifier,
+    Gemini,
 }
 
 impl AgentBinary {
@@ -24,6 +25,7 @@ impl AgentBinary {
             Self::Copilot => "copilot",
             Self::Codex => "codex",
             Self::Amplifier => "amplifier",
+            Self::Gemini => "gemini",
         }
     }
 }
@@ -163,6 +165,28 @@ pub fn flags_for(binary: AgentBinary) -> FlagSet {
             prompt_tempfile_flag: None,
             agent_binary_env: "AMPLIHACK_AGENT_BINARY",
         },
+        // Gemini CLI 0.74.0 (`gemini --help`, frozen in the launch fixtures):
+        // `--include-directories` stands in for `--add-dir`, `-m/--model`,
+        // `-r/--resume`, `-y`/`--approval-mode yolo` and `-p` for a headless
+        // run. amplihack sends the task prompt as a short pointer to a 0600
+        // file, as for Copilot, so no prompt text reaches argv (#2030).
+        AgentBinary::Gemini => FlagSet {
+            binary: AgentBinary::Gemini,
+            supports_append_prompt: false,
+            supports_add_dir: true,
+            supports_model: true,
+            supports_skip_permissions: false,
+            supports_resume: true,
+            supports_print: false,
+            supports_allow_all_tools: false,
+            supports_remote: false,
+            supports_prompt_argv: true,
+            supports_prompt_tempfile: false,
+            supports_prompt_stdin: false,
+            supports_prompt_file_reference: true,
+            prompt_tempfile_flag: None,
+            agent_binary_env: "AMPLIHACK_AGENT_BINARY",
+        },
     }
 }
 
@@ -260,6 +284,9 @@ fn note_for(binary: AgentBinary) -> String {
         AgentBinary::Amplifier => {
             "Amplifier has no prompt-file or stdin contract; task prompts are passed as a positional file reference".to_string()
         }
+        AgentBinary::Gemini => {
+            "task prompts go to `gemini -p` as a pointer to a 0600 file; no prompt text in argv".to_string()
+        }
     }
 }
 
@@ -297,6 +324,7 @@ pub const ALL_BINARIES: &[AgentBinary] = &[
     AgentBinary::Copilot,
     AgentBinary::Codex,
     AgentBinary::Amplifier,
+    AgentBinary::Gemini,
 ];
 
 // ---------------------------------------------------------------------------
@@ -394,6 +422,16 @@ mod tests {
             ),
             (
                 AgentBinary::Amplifier,
+                DeliveryCaps {
+                    supports_argv: true,
+                    supports_tempfile: false,
+                    supports_stdin: false,
+                    supports_file_reference: true,
+                    tempfile_flag: None,
+                },
+            ),
+            (
+                AgentBinary::Gemini,
                 DeliveryCaps {
                     supports_argv: true,
                     supports_tempfile: false,

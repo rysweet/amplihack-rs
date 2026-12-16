@@ -11,6 +11,7 @@ fn launcher_kind_for(tool: &str) -> Option<LauncherKind> {
         "copilot" => Some(LauncherKind::Copilot),
         "codex" => Some(LauncherKind::Codex),
         "amplifier" => Some(LauncherKind::Amplifier),
+        "gemini" => Some(LauncherKind::Gemini),
         _ => None,
     }
 }

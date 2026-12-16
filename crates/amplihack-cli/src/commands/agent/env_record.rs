@@ -22,7 +22,7 @@ pub const ALLOWLIST: &[&str] = &[
 ];
 
 const AGENT_BINARY: &str = "AMPLIHACK_AGENT_BINARY";
-const BINARY_RULE: &str = "value must be one of claude, copilot, codex or amplifier";
+const BINARY_RULE: &str = "value must be one of claude, copilot, codex, gemini or amplifier";
 
 pub fn allowed(name: &str) -> bool {
     ALLOWLIST.contains(&name)

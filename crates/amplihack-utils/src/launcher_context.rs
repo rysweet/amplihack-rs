@@ -18,6 +18,7 @@ pub enum LauncherKind {
     Copilot,
     Codex,
     Amplifier,
+    Gemini,
     Unknown,
 }
 
@@ -28,6 +29,7 @@ impl LauncherKind {
             Self::Copilot => "copilot",
             Self::Codex => "codex",
             Self::Amplifier => "amplifier",
+            Self::Gemini => "gemini",
             Self::Unknown => "unknown",
         }
     }

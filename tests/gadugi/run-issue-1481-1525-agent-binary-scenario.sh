@@ -185,7 +185,7 @@ expect inherited-guess 'copilot (default)' \
   "AMPLIHACK_AGENT_BINARY was inherited as a parent's default guess and no agent session marker was found" \
   AMPLIHACK_AGENT_BINARY=copilot AMPLIHACK_AGENT_BINARY_SOURCE=default:copilot -- agent-binary
 expect rejected-value 'copilot (default)' \
-  "AMPLIHACK_AGENT_BINARY is set but is not one of amplifier, claude, codex or copilot, and no agent session marker was found" \
+  "AMPLIHACK_AGENT_BINARY is set but is not one of amplifier, claude, codex, copilot or gemini, and no agent session marker was found" \
   'AMPLIHACK_AGENT_BINARY=evil;touch /tmp/x' -- agent-binary
 if grep -qF 'evil' "$WORK/case-rejected-value/stderr"; then
   flunk "rejected-value-not-echoed: the notice quotes the rejected value" "$WORK/case-rejected-value/stderr"

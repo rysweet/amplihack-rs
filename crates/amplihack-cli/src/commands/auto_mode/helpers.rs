@@ -420,6 +420,15 @@ fn build_tool_passthrough_prefix_args(
             args.push("exec".to_string());
             args.push("-".to_string());
         }
+        AutoModeTool::Gemini => {
+            // The same trust a Codex or Claude auto-mode turn gets. A caller's
+            // own approval choice is kept.
+            if !crate::commands::launch::gemini_args::has_approval_choice(&args) {
+                args.push("--approval-mode".to_string());
+                args.push("yolo".to_string());
+            }
+            args.push("-p".to_string());
+        }
         AutoModeTool::Amplifier => {}
     }
     args.into_iter().map(OsString::from).collect()
@@ -431,6 +440,7 @@ fn agent_binary_for_tool(tool: AutoModeTool) -> AgentBinary {
         AutoModeTool::Copilot => AgentBinary::Copilot,
         AutoModeTool::Codex => AgentBinary::Codex,
         AutoModeTool::Amplifier => AgentBinary::Amplifier,
+        AutoModeTool::Gemini => AgentBinary::Gemini,
     }
 }
 
