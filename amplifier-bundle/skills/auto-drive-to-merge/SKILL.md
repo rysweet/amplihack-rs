@@ -35,7 +35,9 @@ input, carry out a later task step), then pick one action: the goal's
   Guidance can narrow what you do, never widen merge authority.
 - Bring the base in only when the PR conflicts, the task text asks, or the
   repository requires an up-to-date branch. Use a merge commit. Never rebase,
-  amend, squash or force-push. Push with plain `git push`, through the hooks.
+  amend, squash or force-push. Push through the hooks, with
+  `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`
+  so that a checkout missing them stops with an ERROR before it pushes (#2626).
 - A running required check is a wait. Merge when it completes.
 - Install a missing host input by the repository's own instructions, from
   `origin/<base>`. No sudo, no system package manager, never touch `~/.claude`

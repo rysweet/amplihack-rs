@@ -51,6 +51,12 @@
 use std::path::Path;
 use std::process::Command;
 
+mod repo_hooks;
+pub use repo_hooks::{
+    REPO_HOOK_NAMES, REPO_HOOKS_INSTALL_CMD, RepoHooksOutcome, install_repo_hooks,
+    install_repo_hooks_with, missing_hooks,
+};
+
 /// Environment variables through which git tells a child process which
 /// repository to operate on.
 ///

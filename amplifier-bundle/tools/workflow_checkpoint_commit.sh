@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Workflow commit helpers; real pre-commit hooks remain authoritative.
 
-# Scoped checkpoint commit.
+# repo_hooks_install (#2626).
+# shellcheck source=workflow_repo_hooks.sh
+. "${BASH_SOURCE[0]%/*}/workflow_repo_hooks.sh" \
+  || echo "WARNING: workflow_checkpoint_commit.sh: workflow_repo_hooks.sh did not load; a checkout without the repository's hooks is not given them before a checkpoint commit (#2626)." >&2
+
+# Scoped checkpoint commit. A checkout that reached it without the
+# repository's hooks gets them first, so the commit runs its pre-commit hook
+# (#2626).
 commit_with_pre_commit_guard() {
   local pre_commit_hook
   amplihack_prepare_git_commit_identity || return 1
+  if declare -F repo_hooks_install >/dev/null; then repo_hooks_install; fi
   pre_commit_hook="$(git rev-parse --git-path hooks/pre-commit)"
   if [ -f "$pre_commit_hook" ] && [ ! -f .pre-commit-config.yaml ]; then
     PRE_COMMIT_ALLOW_NO_CONFIG=1 git commit "$@"

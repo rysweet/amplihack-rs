@@ -65,8 +65,12 @@ steps:
           echo "ERROR: git pull --no-rebase failed during consensus step12-push-updates (exit $pull_rc); nothing was pushed" >&2
           PUSH_REASON="push_failed"
         else
-          push_rc=0; redact_to_stderr git push ${FIRST_PUSH_BRANCH:+-u origin "HEAD:$FIRST_PUSH_BRANCH"} || push_rc=$?
-          if [ "$push_rc" -eq 0 ]; then
+          hooks_rc=0; bash "${S%/*}/workflow_repo_hooks.sh" require-for-push || hooks_rc=$?; push_rc=$hooks_rc; [ "$hooks_rc" -ne 0 ] || redact_to_stderr git push ${FIRST_PUSH_BRANCH:+-u origin "HEAD:$FIRST_PUSH_BRANCH"} || push_rc=$?  # #2626: no push without the hooks; a missing helper fails the push too
+          if [ "$hooks_rc" -ne 0 ]; then
+            echo "ERROR: consensus step12-push-updates made no push: the hooks check above stopped it (exit $hooks_rc)" >&2
+            PUSH_REASON="hooks_missing"
+            exit "$hooks_rc"  # #2626: the step fails, so the runner keeps the helper's message and the run ends here
+          elif [ "$push_rc" -eq 0 ]; then
             UPDATES_PUSHED=true
             PUSH_REASON="success"
           else

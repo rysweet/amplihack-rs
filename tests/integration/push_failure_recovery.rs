@@ -918,18 +918,18 @@ fn assert_no_force_remedy(line: &str) {
     );
 }
 
-/// The two halves of the repair commands, split on the non-shell separator
-/// ` then: ` and each read back by bash as words, in `scratch`. Reading a
-/// half evaluates only `set -- <half>`, so nothing in it runs.
+/// The three repair commands, split on the non-shell separator ` then: `
+/// and each read back by bash as words, in `scratch`. Reading a command
+/// evaluates only `set -- <command>`, so nothing in it runs.
 fn repair_words(cmd: &str, scratch: &Path) -> Vec<Vec<String>> {
-    let halves: Vec<&str> = cmd.split(" then: ").collect();
-    assert_eq!(halves.len(), 2, "two commands joined by ` then: `: {cmd}");
-    halves
+    let parts: Vec<&str> = cmd.split(" then: ").collect();
+    assert_eq!(parts.len(), 3, "three commands joined by ` then: `: {cmd}");
+    parts
         .iter()
-        .map(|half| {
+        .map(|part| {
             let out = Command::new("bash")
                 .current_dir(scratch)
-                .args(["-c", r#"eval "set -- $1"; printf '%s\0' "$@""#, "_", half])
+                .args(["-c", r#"eval "set -- $1"; printf '%s\0' "$@""#, "_", part])
                 .output()
                 .expect("bash");
             assert!(
@@ -1532,14 +1532,16 @@ fn step15_force_push_over_another_commit_fails_closed() {
         run.debug()
     );
     let (line, cmd) = repair_line(&run);
-    let halves: Vec<&str> = cmd.split(" then: ").collect();
+    let parts: Vec<&str> = cmd.split(" then: ").collect();
+    let check = repo_root().join("amplifier-bundle/tools/workflow_repo_hooks.sh");
     assert_eq!(
-        halves,
+        parts,
         vec![
             format!("git merge {overwritten}").as_str(),
+            format!("bash {} require-for-push", check.display()).as_str(),
             format!("git push origin HEAD:refs/heads/{BRANCH}").as_str(),
         ],
-        "the repair is a merge of the lost commit and a plain push: {line}"
+        "the repair is a merge of the lost commit, the hooks check and a plain push: {line}"
     );
     assert_no_force_remedy(&line);
     assert_eq!(
@@ -1585,8 +1587,8 @@ fn step15_untracked_count_past_snapshot_cap_is_flagged() {
 }
 
 /// S-A: git allows shell metacharacters in branch names, so the repair
-/// commands the gate prints quote each word. Each half, read back by bash on
-/// its own, gives the intended arguments and runs nothing; neither half is a
+/// commands the gate prints quote each word. Each command, read back by bash on
+/// its own, gives the intended arguments and runs nothing; none of them is a
 /// force push.
 #[test]
 fn step15_repair_commands_quote_branch_with_shell_metacharacters() {
@@ -1607,6 +1609,14 @@ fn step15_repair_commands_quote_branch_with_shell_metacharacters() {
         words,
         vec![
             vec!["git".to_string(), "merge".to_string(), overwritten.clone()],
+            vec![
+                "bash".to_string(),
+                repo_root()
+                    .join("amplifier-bundle/tools/workflow_repo_hooks.sh")
+                    .display()
+                    .to_string(),
+                "require-for-push".to_string(),
+            ],
             vec![
                 "git".to_string(),
                 "push".to_string(),
