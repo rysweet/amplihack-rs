@@ -124,3 +124,41 @@ scenarios:
           cmp "$fixture/published" "$fixture/merged"
           echo REPAIRED
         expected_output: REPAIRED
+  - name: interruption-after-publication
+    steps:
+      - type: command
+        command: |
+          set -eu
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          export fixture AMPLIHACK_AGENT_BINARY=claude
+          export ISSUE_DELIVERY_ADAPTER="$fixture/adapter" AMPLIHACK_LAUNCHER_BINARY="$fixture/agent"
+          cat >"$fixture/agent" <<'SH'
+          #!/bin/sh
+          set -eu
+          cat "$fixture/phase" >>"$fixture/posts"
+          echo '{"next":"done","why":"Checked the published change"}'
+          SH
+          cat >"$fixture/adapter" <<'SH'
+          #!/bin/sh
+          set -eu
+          case "$*" in
+            open)
+              if test -e "$fixture/posts"; then echo qa; else echo review; fi >"$fixture/phase"
+              jq -cn --arg n "$(cat "$fixture/phase")" '{next:$n,pr:7,head:"new"}' ;;
+            'record review') echo 'lost after publication' >&2; exit 1 ;;
+            'record qa') echo '{"next":"close"}' ;;
+            close) echo '{"outcome":"closed"}' ;;
+            *) exit 1 ;;
+          esac
+          SH
+          chmod +x "$fixture/agent" "$fixture/adapter"
+          deliver() {
+            amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --no-detach --fresh -c repo_path="$PWD" -c run_dir="$fixture"
+          }
+          if deliver; then exit 1; fi
+          test "$(cat "$fixture/posts")" = review
+          deliver
+          test "$(paste -sd, "$fixture/posts")" = review,qa
+          echo RECONCILED
+        expected_output: RECONCILED

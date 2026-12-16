@@ -80,3 +80,19 @@ After confirming the outcome the close adapter invokes
 `amplihack recipe close-run "$run_id" --outcome "$outcome" --json` with the
 verified PR and repository where applicable. Propagate errors. Keep its JSON
 receipt beside the journal and report any retained resources.
+
+## Pilot
+
+Enable this only for a named assignment with a dedicated checkout. The adapter
+validates the inputs and branch at open. Start with merge authority withheld and
+an isolated event source. Demonstrate recovery after publication, refusal of a
+moved head and one confirmed close. Compare with similar issues on the incumbent
+path by elapsed time, tokens per merge, interventions and missing evidence. Never
+assign one issue to both paths. To roll back, stop admitting new assignments,
+keep the current owner's record and let each in-flight run reconcile before a
+handover. Foreground execution lets the event handler receive exit 86, even
+when the inner runner displays a failed step. Use the native pause record.
+
+Keep state small by referencing long logs. Return the latest concrete finding
+and the changed evidence. If an approach failed and there is no new evidence,
+seek an alternative or wait for a named dependency. Never repeat blindly.

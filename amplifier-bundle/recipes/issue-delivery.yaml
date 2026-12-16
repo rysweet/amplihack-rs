@@ -215,8 +215,9 @@ steps:
     type: bash
     auto_stage: false
     command: |
-      printf "%s" "$RECIPE_VAR_state" | jq -e '.next == "close"' >/dev/null || exit 1
-      exec "$ISSUE_DELIVERY_ADAPTER" close
+      printf "%s" "$RECIPE_VAR_state" | jq -e '.next == "close"' >/dev/null || { echo "Cannot close unfinished delivery" >&2; exit 1; }
+      set -o pipefail
+      "$ISSUE_DELIVERY_ADAPTER" close | jq -ce 'select(type == "object" and length > 0)'
     output: receipt
 output:
   format: markdown
