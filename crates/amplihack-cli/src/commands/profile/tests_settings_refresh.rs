@@ -560,3 +560,37 @@ mod issue_1699 {
         assert_eq!(read(&store, "work")["statusLine"], status_line);
     }
 }
+
+/// Issue #3563: in a test build, a profile root outside every scratch base is
+/// refused, so an in-process install can never rewrite a real profile.
+#[test]
+fn a_test_build_refuses_a_profile_root_outside_the_scratch_bases() {
+    use super::settings_refresh::{outside_test_scratch, test_scratch_bases};
+    let d = tempfile::tempdir().unwrap();
+    let base = d.path().canonicalize().unwrap();
+    let root = base.join("profiles");
+    fs::create_dir_all(&root).unwrap();
+    assert_eq!(
+        outside_test_scratch(&root, std::slice::from_ref(&base)),
+        None
+    );
+    let reason = outside_test_scratch(&root, &[]).expect("a root under no base is refused");
+    assert!(
+        reason.contains("not under a temporary directory"),
+        "{reason}"
+    );
+    // A fixture's root sits under the bases the refresh itself uses.
+    assert_eq!(outside_test_scratch(&root, &test_scratch_bases()), None);
+    // The account's real profile roots are refused, unless the account's
+    // home is itself temporary (some CI runners).
+    if let Some(home) = amplihack_utils::secure_files::passwd_home() {
+        for real in [
+            home.join(".claude-profiles"),
+            home.join(".amplihack/claude-profiles"),
+        ] {
+            if outside_test_scratch(&home, &test_scratch_bases()).is_some() {
+                assert!(outside_test_scratch(&real, &test_scratch_bases()).is_some());
+            }
+        }
+    }
+}

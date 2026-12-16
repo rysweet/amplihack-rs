@@ -73,6 +73,15 @@ pub(crate) fn refresh_profile_settings(
         Ok(store) => store,
         Err(error) => return ProfileRefresh::failed(&error),
     };
+    // Issue #3563: in this crate's own test build, a profile root outside
+    // every scratch base is refused before any hooks path is judged. The
+    // #1699 guard fails the run only for settings that name something of the
+    // run, and an in-process install with the real HOME writes settings
+    // naming the real home's hooks binary, which names nothing of the run.
+    #[cfg(test)]
+    if let Some(reason) = outside_test_scratch(store.root(), &test_scratch_bases()) {
+        return refused_all(&store, &reason);
+    }
     let home = current_home();
     let account_home = passwd_home();
     match hook_path_refusal(
@@ -259,6 +268,37 @@ fn root_reason(error: &ProfileError) -> String {
         }
         _ => "the profile root could not be read".to_string(),
     }
+}
+
+/// The bases a test fixture's profile root may lie under: [`temp_bases`]
+/// and `/var/tmp`, the candidates `test_support::scratch_base` chooses from.
+#[cfg(test)]
+pub(crate) fn test_scratch_bases() -> Vec<PathBuf> {
+    let mut bases = temp_bases();
+    if let Ok(var_tmp) = Path::new("/var/tmp").canonicalize()
+        && !bases.contains(&var_tmp)
+    {
+        bases.push(var_tmp);
+    }
+    bases
+}
+
+/// Issue #3563: `Some` when `root` lies under none of `bases` (expected
+/// canonical). Test builds only: such a root is a real profile root, and a
+/// test must never write it, whatever hooks path it carries.
+#[cfg(test)]
+pub(crate) fn outside_test_scratch(root: &Path, bases: &[PathBuf]) -> Option<String> {
+    let root_path = resolved(root);
+    if root_path
+        .as_ref()
+        .is_some_and(|path| bases.iter().any(|base| path.starts_with(base)))
+    {
+        return None;
+    }
+    Some(format!(
+        "test build: profile root {} is not under a temporary directory",
+        root.display()
+    ))
 }
 
 /// Every profile's result when the hooks path is refused. Only stats
