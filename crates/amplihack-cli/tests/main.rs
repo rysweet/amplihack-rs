@@ -69,6 +69,9 @@ mod issue_3161_pr_url_live_run;
 mod issue_3364_waiting_listing;
 #[path = "issue_3931_await_answer/mod.rs"]
 mod issue_3931_await_answer;
+// #3951: pause and resume findings of the #3937 outside-in QA.
+#[path = "issue_3951_pause_resume/mod.rs"]
+mod issue_3951_pause_resume;
 // PR #3190 review: the #3161 drive cases and a run that ends unread, real runner.
 #[path = "issue_3161_pinned_runner_drive.rs"]
 mod issue_3161_pinned_runner_drive;

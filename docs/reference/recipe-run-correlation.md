@@ -34,6 +34,12 @@ Nested recipe steps, shell steps, agents, structured logs, terminal logs, and
 final JSON output can all use the same value to correlate output from one recipe
 run.
 
+The printed `Run ID:` and the result's `run_folder_id` are another value: the
+run folder id (`AMPLIHACK_RUN_ID`). It stays the same across retries and
+resumes, and `recipe resume`, `recipe waiting` and `recipe guide` take it.
+`recipe stop` takes the correlation id. A run without a folder has no
+`run_folder_id`, and its table prints the correlation id.
+
 ## stderr log pointer lines
 
 `amplihack recipe run` emits exactly two wrapper-owned pointer lines to
@@ -48,6 +54,11 @@ run.
    stop -- a parent that exited, which leaves `orphaned.json` beside the
    final record.
 2. A `final` pointer when the wrapper reaches a terminal status.
+
+One case writes a second `final` pointer with the same `run_id`: a drive that
+failed with its pull request open, and that `recipe run` then paused. The first
+says `failure`, as the attempt ended, and the second says `paused`, as the run
+ended. The last `final` pointer is the one that counts.
 
 An attempt abandoned on `SIGINT`, `SIGTERM` or `SIGHUP` before the runner is
 spawned is the one case that emits no pointer pair at all: the wrapper
@@ -103,7 +114,7 @@ additive; consumers must ignore fields they do not understand.
 | `agent_binary_source` | string | early, final | no | Resolver layer that chose `agent_binary`: `env`, `user_config`, `session_marker`, `launcher_context` or `default`. See [Active Agent Binary](./active-agent-binary.md#resolution-precedence). |
 | `amplihack_home` | string | early, final | no | `AMPLIHACK_HOME` handed to the runner. Omitted when no home resolved. |
 | `child_pid` | integer | final | no | Child `recipe-runner-rs` process ID when the child spawned. |
-| `exit_code` | integer | final | no | The runner child's own exit code when available, not the exit code of `amplihack recipe run`. A build that delivered nothing has `exit_code` `0` beside `status` `failure`: the runner exited cleanly and the wrapper then ended the run as failed, so `amplihack recipe run` itself exits non-zero. |
+| `exit_code` | integer | final | no | The runner child's own exit code when available, not the exit code of `amplihack recipe run`, except that it is `86` when `status` is `paused`. A build that delivered nothing has `exit_code` `0` beside `status` `failure`: the runner exited cleanly and the wrapper then ended the run as failed, so `amplihack recipe run` itself exits non-zero. |
 | `status` | string | final | yes | Lowercase terminal wrapper status. See [Final statuses](#final-statuses). |
 | `parent_pid` | integer | final | no | PID of the parent `amplihack recipe run` that exited. Present only when `status` is `orphaned`. |
 | `tree_id` | string | final | no | Value of `AMPLIHACK_TREE_ID` when set. Present only when `status` is `orphaned`. |
@@ -118,6 +129,7 @@ additive; consumers must ignore fields they do not understand.
 | --- | --- |
 | `success` | The child exited successfully and the final result was formatted. |
 | `failure` | The child spawned and exited nonzero, or exited zero with a build report that says the build delivered nothing (`reason` says why). |
+| `paused` | A step paused the run, or a failed drive was paused. `amplihack recipe run` exits 86, and `recipe resume` starts the run again. See [Await-Answer](./await-answer.md#exit-86). |
 | `spawn_failure` | The wrapper could not spawn `recipe-runner-rs`. |
 | `parse_failure` | The child exited but stdout could not be parsed as the expected recipe result. |
 | `orphaned` | A nested run stopped because its parent `amplihack recipe run` exited. The runner's process group was torn down and the wrapper exited `75`. See [Nested runs and orphan stops](./recipe-cli-reference.md#nested-runs-and-orphan-stops). |
@@ -179,6 +191,7 @@ available:
   "recipe_name": "default-workflow",
   "status": "SUCCESS",
   "run_id": "5b60657b-76ef-4f49-8a22-8b89ed75f43e",
+  "run_folder_id": "3f0c9a52-6d1e-4b8a-9f57-2c41d0e7a6b3",
   "log_pointer": {
     "run_id": "5b60657b-76ef-4f49-8a22-8b89ed75f43e",
     "recipe_name": "default-workflow",
@@ -196,15 +209,16 @@ available:
 }
 ```
 
-`run_id` is the easiest field for scripts to consume. `log_pointer` is a concise
+`run_id` is the easiest field for scripts to consume. `run_folder_id` is the run
+folder id. `log_pointer` is a concise
 summary of the final pointer event. It intentionally omits large or sensitive
 fields from the full stderr event.
 
-The default human output shows the run ID and a concise final pointer summary:
+The default human output shows the run folder id and a concise final pointer summary:
 
 ```text
 Recipe: default-workflow
-Run ID: 5b60657b-76ef-4f49-8a22-8b89ed75f43e
+Run ID: 3f0c9a52-6d1e-4b8a-9f57-2c41d0e7a6b3
 Status: ✓ Success
 Log pointer: status=success branch=main worktree=/home/user/src/myapp child_pid=41822
 ```

@@ -6,7 +6,8 @@
 //! nothing. Occurred: it starts the recorded recipe again through the normal
 //! `recipe run` path, in the same run folder and so under the same run id,
 //! with the saved context and `await_result`. The record is removed once the
-//! new attempt is recorded in `run.json` ([`consume_record`]).
+//! new attempt is recorded in `run.json` ([`consume_record`]), which first
+//! keeps the answer in the answered-pause record ([`super::answered`]).
 //!
 //! The run folder is pinned only here, in this process ([`pinned_run_id`]).
 //! No environment variable or context key can pin it, so nothing else can
@@ -62,22 +63,31 @@ static CLAIM: OnceLock<std::fs::File> = OnceLock::new();
 /// The lock file a resume claims in the run folder.
 pub(crate) const RESUME_LOCK_FILE: &str = "resume.lock";
 static RECORD_CONSUMED: AtomicBool = AtomicBool::new(false);
+/// The pause identity and `await_result` this resume answers, kept for
+/// [`consume_record`]. Unset for a run whose process died.
+static ANSWER: OnceLock<(Value, Value)> = OnceLock::new();
 
 /// The run id `recipe resume` pinned in this process, or `None`.
 pub(crate) fn pinned_run_id() -> Option<&'static str> {
     PINNED_RUN_ID.get().map(String::as_str)
 }
 
-/// Removes the pause record and the saved context of the resumed run, once,
-/// after the relaunched attempt is recorded. A no-op in any other run.
-pub(crate) fn consume_record(run_dir: &Path) {
+/// Records the answer of the resumed run (issue #3951), then removes its
+/// pause record and saved context, once, after the relaunched attempt is
+/// recorded. A no-op in any other run. When the answer cannot be recorded,
+/// the pause record stays, so the run can be resumed again.
+pub(crate) fn consume_record(run_dir: &Path) -> Result<()> {
     let Some(run_id) = pinned_run_id() else {
-        return;
+        return Ok(());
     };
     if run_dir.file_name().and_then(|n| n.to_str()) != Some(run_id)
         || RECORD_CONSUMED.swap(true, Ordering::SeqCst)
     {
-        return;
+        return Ok(());
+    }
+    if let Some((pause_for, value)) = ANSWER.get() {
+        super::answered::append(run_dir, pause_for, value)
+            .context("cannot record the answer of the pause")?;
     }
     for name in [AWAIT_FILE, AWAIT_CONTEXT_FILE] {
         if let Err(error) = std::fs::remove_file(run_dir.join(name))
@@ -89,6 +99,7 @@ pub(crate) fn consume_record(run_dir: &Path) {
             );
         }
     }
+    Ok(())
 }
 
 /// Whether the run folder holds a pause record: a step of this attempt
@@ -256,6 +267,26 @@ fn dead_run_inputs(run_dir: &Path) -> Result<Map<String, Value>> {
     }
 }
 
+/// The recipe to start again (issue #3951): the file the run was started
+/// from, when it saved one, else `by_name`. A saved file that is gone is an
+/// error: a recipe found by name may be another one.
+fn recipe_to_start(run_dir: &Path, run_id: &str, by_name: &str) -> Result<String> {
+    let Some(path) = super::record::read_resume_recipe(run_dir)? else {
+        return Ok(by_name.to_string());
+    };
+    let shown = path.display();
+    match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => Ok(path.to_string_lossy().into_owned()),
+        Ok(_) => bail!("run {run_id} was started from {shown}, which is not a file now"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!(
+            "run {run_id} was started from the recipe file {shown}, which no longer exists; \
+             nothing was started. Put the file back and resume again"
+        ),
+        Err(error) => Err(error)
+            .with_context(|| format!("cannot read the recipe file {shown} of run {run_id}")),
+    }
+}
+
 /// A run whose process died with no pause record: started again in its own
 /// folder from `run.json` (recipe, working folder) and `resume-context.json`
 /// (the operator's inputs), when `run.json` is unfinished and no attempt is
@@ -281,11 +312,7 @@ fn resume_dead(run_dir: &Path, run_id: String, json_out: bool) -> Result<()> {
         bail!("run.json of run {run_id} names no recipe to resume");
     }
     let saved = dead_run_inputs(run_dir)?;
-    // The recipe as it was started; run.json holds only its name.
-    let recipe = match super::record::read_resume_recipe(run_dir)? {
-        Some(path) => path.to_string_lossy().into_owned(),
-        None => report.recipe.clone(),
-    };
+    let recipe = recipe_to_start(run_dir, &run_id, &report.recipe)?;
     let working_dir = match report.cwd.as_str() {
         "" => std::env::current_dir().context("no working directory")?,
         dir => PathBuf::from(dir),
@@ -297,7 +324,11 @@ fn resume_dead(run_dir: &Path, run_id: String, json_out: bool) -> Result<()> {
         "started_at": report.started_at,
     });
     let pr = super::failed_drive::run_pr(run_dir);
-    let await_result = super::occurred_value("process-died", result.clone());
+    let await_result = super::occurred_value(
+        "process-died",
+        result.clone(),
+        super::record::pause_identity("process-died", "", &json!({})),
+    );
     let context = resume_context(&ResumeInputs {
         saved: &saved,
         autodrive_state_dir: "",
@@ -383,14 +414,24 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
     if record.resume.recipe.is_empty() {
         bail!("the record names no recipe to resume");
     }
+    // The saved file is the run's own recipe. A step may have named another
+    // one to resume (`recipe await --recipe`), which then stands.
+    let report = RunReport::read(&run_dir)
+        .with_context(|| format!("run {run_id} has no readable run.json"))?;
+    let recipe = if record.resume.recipe == report.recipe {
+        recipe_to_start(&run_dir, &run_id, &report.recipe)?
+    } else {
+        record.resume.recipe.clone()
+    };
     let working_dir = match record.resume.working_dir.as_str() {
         "" => std::env::current_dir().context("no working directory")?,
         dir => PathBuf::from(dir),
     };
     let saved = saved_context(&run_dir, &record)?;
-    let drive = is_drive(&record.resume.recipe, &working_dir)?;
+    let drive = is_drive(&recipe, &working_dir)?;
     let pr = super::failed_drive::pr_of_url(&record.target);
-    let await_result = super::occurred_value(&record.event.kind, result.clone());
+    let pause_for = record.identity();
+    let await_result = super::occurred_value(&record.event.kind, result.clone(), pause_for.clone());
     let context = resume_context(&ResumeInputs {
         saved: &saved,
         autodrive_state_dir: &record.resume.autodrive_state_dir,
@@ -401,13 +442,19 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
     report_line(
         json_out,
         json!({"event": "occurred", "run_id": run_id, "kind": record.event.kind,
-               "result": result, "recipe": record.resume.recipe}),
+               "result": result, "recipe": recipe}),
         format!(
-            "run {run_id}: {} happened; resuming {}",
-            record.event.kind, record.resume.recipe
+            "run {run_id}: {} happened; resuming {recipe}",
+            record.event.kind
         ),
     );
-    start_again(run_id, &record.resume.recipe, &context, &working_dir)
+    // Issue #3951: the answer is kept for the run once the new attempt has
+    // started, so this step returns it in every later attempt and an earlier
+    // pause is not asked again. A start that fails records nothing.
+    if ANSWER.set((pause_for, await_result)).is_err() {
+        bail!("a pause is already answered in this process");
+    }
+    start_again(run_id, &recipe, &context, &working_dir)
 }
 
 #[cfg(test)]

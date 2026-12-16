@@ -241,6 +241,21 @@ fn looks_like_recipe_path(input: &str) -> bool {
             .is_some_and(|value| RECIPE_FILE_EXTENSIONS.contains(&value))
 }
 
+/// The file `recipe resume` must start a run from, or `None` when the run's
+/// recorded recipe name finds the recipe again (issue #3951). A run started
+/// by name resumes by name, so it follows an upgrade of the bundle. A run
+/// started from a file resumes from that file, as the operator named it: an
+/// absolute path is kept as given. A name that is not the recipe's own
+/// `name:` would not be found again, so its file is kept too.
+pub(super) fn resume_file(input: &str, resolved: &Path, recipe_name: &str) -> Option<PathBuf> {
+    if !looks_like_recipe_path(input) && input == recipe_name {
+        return None;
+    }
+    let given = Path::new(input);
+    let file = if given.is_absolute() { given } else { resolved };
+    Some(std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf()))
+}
+
 pub(crate) fn resolve_recipe_path(input: &str, working_dir: impl AsRef<Path>) -> Result<PathBuf> {
     let selected = amplihack_utils::bundle_selection::selected_root()?;
     resolve_recipe_path_with_bundle(input, working_dir.as_ref(), selected.as_deref())

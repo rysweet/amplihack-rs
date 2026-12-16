@@ -106,9 +106,18 @@ done
 exit 0
 "#;
 
-/// The runner's answer to `--capabilities`, as in the #1570 tests.
+/// The runner's answer to `--capabilities`, as in the #1570 tests. With
+/// `RUNNER_CONTEXT_FILE` set it also reports `context_file_v1`, so the run's
+/// context reaches it through `--context-file` (issue #3951).
 pub const RUNNER_HEAD: &str = r#"#!/bin/sh
-case "$*" in --capabilities) printf '%b\n' '\173"schema_version":1,"version":"fixture","capabilities":["codex_exec","durable_recovery_v1"]\175'; exit 0 ;; esac
+case "$*" in --capabilities)
+  if [ -n "${RUNNER_CONTEXT_FILE:-}" ]; then
+    printf '%b\n' '\173"schema_version":1,"version":"fixture","capabilities":["codex_exec","durable_recovery_v1","context_file_v1"]\175'
+  else
+    printf '%b\n' '\173"schema_version":1,"version":"fixture","capabilities":["codex_exec","durable_recovery_v1"]\175'
+  fi
+  exit 0 ;;
+esac
 . "$FIXTURE_DIR/launch.env"
 tag="${RUN_TAG:-run}"
 printf '%s\n' "$AMPLIHACK_RUN_ID" > "$RECORD_DIR/run_id.$tag"

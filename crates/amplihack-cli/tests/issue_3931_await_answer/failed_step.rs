@@ -71,6 +71,15 @@ echo '{"action":"ready","args":{"text":"Ready. Merging is off."},"why":"Merging 
     // The agent fails, so the build stage's first agent step fails.
     let out = h.drive("auto-drive-to-merge", &["no_merge=true", PR_INPUT]);
     assert_eq!(out.status.code(), Some(86), "{}", describe(&out));
+    // Issue #3951: the last final log pointer says paused, as the exit does.
+    let pointer: Value = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .filter_map(|l| l.strip_prefix("amplihack.recipe.log_pointer "))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .rfind(|v| v["event"] == "final" && v["recipe_name"] == "auto-drive-to-merge")
+        .expect("a final log pointer");
+    assert_eq!(pointer["status"], "paused", "{pointer}");
+    assert_eq!(pointer["exit_code"], 86, "{pointer}");
 
     let dirs = run_dirs(&h, "auto-drive-to-merge");
     assert_eq!(dirs.len(), 1, "{dirs:?}");

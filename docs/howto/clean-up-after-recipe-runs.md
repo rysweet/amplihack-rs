@@ -129,7 +129,8 @@ The run id is not the same as the **attempt id**. The runner retries an
 attempt that fails with a transient fault, such as a 529 response or a reset
 connection, and gives each attempt its own UUID. The attempt id is what
 `AMPLIHACK_RECIPE_RUN_ID` holds and what `run_id` in the JSON result of
-`amplihack recipe run --format json` reports, as in earlier releases. A run
+`amplihack recipe run --format json` reports, as in earlier releases. The run
+id is `run_folder_id` in that result, and the printed `Run ID:`. A run
 with no retry has one attempt; `run.json` lists every attempt id of the run
 under `attempts[].correlation_id`.
 
@@ -234,13 +235,12 @@ interrupted. For cleanup, such a run is dated by the modification time of
 `run.json`, which the runner updates at the start of each attempt and each
 step.
 
-To find the run folder from the JSON result of `amplihack recipe run`, which
-reports the attempt id, search the run reports for that attempt:
+The JSON result of `amplihack recipe run` names the run folder as
+`run_folder_id`:
 
 ```bash
-ATTEMPT_ID="$(jq -r '.run_id' result.json)"
 WORK_ROOT="${AMPLIHACK_WORK_ROOT:-$HOME/.amplihack/work}"
-grep -l "\"$ATTEMPT_ID\"" "$WORK_ROOT"/runs/*/run.json | xargs -r dirname
+echo "$WORK_ROOT/runs/$(jq -r '.run_folder_id' result.json)"
 # /home/you/.amplihack/work/runs/3f0c9a52-6d1e-4b8a-9f57-2c41d0e7a6b3
 ```
 

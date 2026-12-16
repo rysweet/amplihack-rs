@@ -81,6 +81,8 @@ pub struct Paused {
     pub f: GuideFixture,
     pub kind: String,
     pub params: String,
+    /// More variables for `recipe run` and `recipe resume` (issue #3951).
+    pub extra_env: Vec<(String, String)>,
 }
 
 impl Paused {
@@ -93,15 +95,18 @@ impl Paused {
             f,
             kind: kind.to_string(),
             params: params.to_string(),
+            extra_env: Vec::new(),
         }
     }
 
     fn env(&self) -> Vec<(&str, String)> {
-        vec![
+        let mut env = vec![
             ("KIND", self.kind.clone()),
             ("PARAMS", self.params.clone()),
             ("RECIPE_PATH", self.f.recipe.display().to_string()),
-        ]
+        ];
+        env.extend(self.extra_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
+        env
     }
 
     /// `recipe run` whose process is killed (SIGKILL) during its first

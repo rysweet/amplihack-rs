@@ -475,6 +475,12 @@ fn test_execute_recipe_via_rust_sets_stable_run_id_env_and_result_metadata() {
         Some(run_id),
         "AMPLIHACK_RECIPE_RUN_ID must match the stable result run_id"
     );
+    // Issue #3951: the run folder id is a field of its own.
+    let folder = result_json
+        .get("run_folder_id")
+        .and_then(JsonValue::as_str)
+        .expect("a run with a folder names it");
+    assert_ne!(folder, run_id);
 }
 
 #[test]

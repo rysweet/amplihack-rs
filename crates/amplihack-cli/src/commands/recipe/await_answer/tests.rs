@@ -52,20 +52,35 @@ fn an_event_that_already_happened_does_not_pause() {
     assert!(!run.join(AWAIT_FILE).exists());
 }
 
-/// Finding 2: a resumed step given its own result back succeeds and
-/// writes no record; a result of another kind is not an answer.
+/// Issue #3951: a resumed step given its own result back succeeds and
+/// writes no record. A result of another kind, or of the same kind but for
+/// another pause, is not an answer.
 #[test]
 fn a_step_given_its_result_back_asks_nothing() {
     let (_tmp, run) = private_dir();
     let mut given = args("question", "{}", &run);
-    given.answered = Some(r#"{"event":"occurred","kind":"answer","result":{}}"#.to_string());
-    assert_eq!(pause(&given).unwrap().0, PAUSED_EXIT);
-    std::fs::remove_file(run.join(AWAIT_FILE)).unwrap();
-    let result = r#"{"event":"occurred","kind":"question","result":{"entry":"e1"}}"#;
+    let own = pause_identity(
+        "question",
+        "autodrive-loop",
+        &json!({"question": "Which way?", "owner": "maintainer"}),
+    );
+    let other = pause_identity("question", "other-step", &json!({"question": "Which way?"}));
+    for wrong in [
+        json!({"event": "occurred", "kind": "answer", "result": {}, "for": own}),
+        json!({"event": "occurred", "kind": "question", "result": {}, "for": other}),
+        json!({"event": "occurred", "kind": "question", "result": {}}),
+    ] {
+        given.answered = Some(wrong.to_string());
+        assert_eq!(pause(&given).unwrap().0, PAUSED_EXIT, "{wrong}");
+        assert_eq!(read_record(&run.join(AWAIT_FILE)).unwrap().pause_for, own);
+        std::fs::remove_file(run.join(AWAIT_FILE)).unwrap();
+    }
+    let result = json!({"event": "occurred", "kind": "question",
+                        "result": {"entry": "e1"}, "for": own});
     given.answered = Some(result.to_string());
     let (code, line) = pause(&given).unwrap();
     assert_eq!(code, 0);
-    assert_eq!(line, serde_json::from_str::<Value>(result).unwrap());
+    assert_eq!(line, result);
     assert!(!run.join(AWAIT_FILE).exists());
 }
 
@@ -111,7 +126,8 @@ fn the_run_inputs_are_saved_private_and_without_secrets() {
     let mut inputs = std::collections::BTreeMap::new();
     inputs.insert("task_description".to_string(), "build it".to_string());
     inputs.insert("GH_TOKEN".to_string(), "x".to_string());
-    write_resume_context(&run, &inputs, Path::new("/bundle/recipes/build.yaml")).unwrap();
+    let file = Path::new("/bundle/recipes/build.yaml");
+    write_resume_context(&run, &inputs, Some(file)).unwrap();
     assert_eq!(
         read_resume_recipe(&run).unwrap().as_deref(),
         Some(Path::new("/bundle/recipes/build.yaml"))
@@ -122,6 +138,10 @@ fn the_run_inputs_are_saved_private_and_without_secrets() {
     let back: Map<String, Value> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(back.len(), 1);
     assert_eq!(back["task_description"], "build it");
+
+    // A later attempt started by name leaves no recipe file behind.
+    write_resume_context(&run, &inputs, None).unwrap();
+    assert_eq!(read_resume_recipe(&run).unwrap(), None);
 }
 
 fn sample(run_id: &str) -> AwaitRecord {
@@ -140,6 +160,7 @@ fn sample(run_id: &str) -> AwaitRecord {
         owner: String::new(),
         question: String::new(),
         paused_at: now_rfc3339(),
+        pause_for: Value::Null,
     }
 }
 

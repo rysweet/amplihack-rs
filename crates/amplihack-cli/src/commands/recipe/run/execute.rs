@@ -727,6 +727,7 @@ pub(super) fn execute_recipe_via_rust(
 ) -> Result<RecipeRunResult> {
     execute_recipe_via_rust_fresh(
         recipe_path,
+        Some(recipe_path),
         context,
         explicit_inputs,
         dry_run,
@@ -743,6 +744,9 @@ pub(super) fn execute_recipe_via_rust(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute_recipe_via_rust_fresh(
     recipe_path: &Path,
+    // Issue #3951: the file `recipe resume` starts this run from, or `None`
+    // when it finds the recipe by name.
+    resume_file: Option<&Path>,
     context: &BTreeMap<String, String>,
     explicit_inputs: &BTreeMap<String, String>,
     dry_run: bool,
@@ -755,10 +759,6 @@ pub(super) fn execute_recipe_via_rust_fresh(
     bundle_root: Option<&Path>,
 ) -> Result<RecipeRunResult> {
     use crate::commands::orch::autodrive::{authorization::InvocationAuthorization, trusted};
-    // Issue #3931: the recipe as the operator named it, before the trusted
-    // launch copy below replaces `recipe_path`, so `recipe resume` can start
-    // a run whose process died from the same recipe.
-    let requested_recipe_path = recipe_path.to_path_buf();
     let invocation_name = recipe_name_for_correlation(recipe_path);
     // #2329: authority is captured once, from the raw operator inputs of this
     // invocation, before defaults, recovery normalisation or admission. A
@@ -1069,7 +1069,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
             && let Err(error) = crate::commands::recipe::await_answer::record::write_resume_context(
                 run_dir,
                 explicit_inputs,
-                &requested_recipe_path,
+                resume_file,
             )
         {
             eprintln!(
@@ -1373,6 +1373,9 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // not decided in this file; see `retry.rs` and `loop-health-evaluator.yaml`.
     let limits = TransientRetryLimits::from_env();
     let last_verdict: RefCell<Option<FailureVerdict>> = RefCell::new(None);
+    // Issue #3951: a drive pauses after its last attempt ended. Its final log
+    // pointer is then written once more, under that attempt's id.
+    let last_correlation: RefCell<Option<RecipeRunCorrelation>> = RefCell::new(None);
 
     let (result, summary) = run_with_transient_retry(
         &limits,
@@ -1417,8 +1420,13 @@ pub(super) fn execute_recipe_via_rust_fresh(
             }
             // Issue #3931: a resumed run's pause record goes once this
             // attempt is in run.json, and before any step can pause again.
-            if let Some(dir) = run_location.as_deref() {
-                crate::commands::recipe::await_answer::resume::consume_record(dir);
+            // Its answer is recorded first; an answer that cannot be kept
+            // ends the attempt here, with the pause record still there.
+            if let Some(dir) = run_location.as_deref()
+                && let Err(error) =
+                    crate::commands::recipe::await_answer::resume::consume_record(dir)
+            {
+                return AttemptOutcome::Final(Err(error));
             }
             let mut command = match build_command(correlation.run_id()) {
                 Ok(built) => built,
@@ -1443,6 +1451,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
                 }
             }
             let mut stderr_tail = String::new();
+            *last_correlation.borrow_mut() = Some(correlation.clone());
             // Cloned so no RefCell borrow is held across the attempt.
             let run_dir = workspace.borrow().run_dir().map(Path::to_path_buf);
             let attempt_result = spawn_with_streaming_stderr(
@@ -1481,10 +1490,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
             // is for `recipe resume`, not a pause of this attempt.
             if attempt_result
                 .as_ref()
-                .is_ok_and(|result| !ended_terminal(result))
-                && run_dir
-                    .as_deref()
-                    .is_some_and(crate::commands::recipe::await_answer::resume::paused_in)
+                .is_ok_and(|result| attempt_paused(result, run_dir.as_deref()))
             {
                 *last_verdict.borrow_mut() = None;
                 return AttemptOutcome::Final(attempt_result.map(|mut run_result| {
@@ -1611,6 +1617,20 @@ pub(super) fn execute_recipe_via_rust_fresh(
                         run_result
                             .extra
                             .insert(PAUSED_RESULT_KEY.into(), JsonValue::Bool(true));
+                        // Issue #3951: the attempt's final log pointer said
+                        // failure before the pause was written. One more
+                        // final record says how the run ended.
+                        if let Some(correlation) = last_correlation.borrow().as_ref() {
+                            let ended = run_result.log_pointer.take();
+                            run_result.log_pointer = Some(correlation.emit_final_with_reason(
+                                RecipeRunFinalStatus::Paused,
+                                ended.as_ref().and_then(|p| p.child_pid),
+                                Some(crate::commands::recipe::await_answer::PAUSED_EXIT),
+                                known_log_paths(Some(&run_result)),
+                                ended.as_ref().and_then(|p| p.reason.as_deref()),
+                                ended.as_ref().and_then(|p| p.delivery.as_deref()),
+                            ));
+                        }
                     }
                 }
                 run_result
@@ -1730,6 +1750,14 @@ pub(super) fn ended_terminal(result: &RecipeRunResult) -> bool {
         .step_results
         .iter()
         .any(|step| matches!(step.termination_exit_code(), Some(79 | 75)))
+}
+
+/// Whether a step of this attempt paused the run (issue #3931): the run
+/// folder holds a pause record, and no failed step ended in 79 or 75. The
+/// final log pointer and the run's outcome both follow it (issue #3951).
+fn attempt_paused(result: &RecipeRunResult, run_dir: Option<&Path>) -> bool {
+    !ended_terminal(result)
+        && run_dir.is_some_and(crate::commands::recipe::await_answer::resume::paused_in)
 }
 
 /// Pauses a failed drive whose pull request is open (issue #3931). A pause
@@ -2191,20 +2219,32 @@ fn spawn_with_streaming_stderr(
             // outcome as it is but still yields a reason for the pointer.
             let undelivered = super::delivery::apply_build_delivery(&mut result);
             let delivery = super::delivery::pointer_delivery(&result);
-            let final_status = if status.success() && result.success {
-                RecipeRunFinalStatus::Success
+            // Issue #3951: a pause is its own end. The runner reports the
+            // paused step as failed; `recipe run` exits 86.
+            let (final_status, exit_code) = if status.success() && result.success {
+                (RecipeRunFinalStatus::Success, status.code())
+            } else if !result.success && attempt_paused(&result, run_dir) {
+                (
+                    RecipeRunFinalStatus::Paused,
+                    Some(crate::commands::recipe::await_answer::PAUSED_EXIT),
+                )
             } else {
-                RecipeRunFinalStatus::Failure
+                (RecipeRunFinalStatus::Failure, status.code())
             };
             let summary = correlation.emit_final_with_reason(
                 final_status,
                 child_pid,
-                status.code(),
+                exit_code,
                 known_log_paths(Some(&result)),
                 undelivered.as_deref(),
                 delivery,
             );
             result.run_id = Some(summary.run_id.clone());
+            // Issue #3951: the run folder id is the one `recipe resume`,
+            // `waiting` and `guide` take. `run_id` stays the correlation id.
+            result.run_folder_id = run_dir
+                .and_then(Path::file_name)
+                .map(|id| id.to_string_lossy().into_owned());
             result.log_pointer = Some(summary);
             Ok(result)
         }

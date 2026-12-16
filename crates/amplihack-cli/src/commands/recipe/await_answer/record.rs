@@ -31,9 +31,9 @@ pub(crate) const MAX_CONTEXT_BYTES: u64 = 1024 * 1024;
 /// The operator inputs of a run, saved by `recipe run` in its run folder so
 /// a step that pauses can hand them to `recipe await --context-file`.
 pub(crate) const RESUME_CONTEXT_FILE: &str = "resume-context.json";
-/// The recipe a run was started with, as the operator named it, saved
-/// beside [`RESUME_CONTEXT_FILE`] so `recipe resume` can start a run whose
-/// process died (it has no pause record to name the recipe).
+/// The path of the recipe file a run was started from, saved beside
+/// [`RESUME_CONTEXT_FILE`] so `recipe resume` starts the run from the same
+/// file. Absent when the run was started by name (issue #3951).
 pub(crate) const RESUME_RECIPE_FILE: &str = "resume-recipe";
 /// The record's `kind`.
 pub(crate) const KIND_PAUSED: &str = "paused";
@@ -80,6 +80,40 @@ pub(crate) struct AwaitRecord {
     pub question: String,
     /// For display only. Nothing compares it with the clock to decide.
     pub paused_at: String,
+    /// Issue #3951: the identity of this pause ([`pause_identity`]). A record written before it existed has none;
+    /// [`AwaitRecord::identity`] derives it then.
+    #[serde(default, rename = "for", skip_serializing_if = "Value::is_null")]
+    pub pause_for: Value,
+}
+
+/// Issue #3951: what tells one await-answer step from another in a run. With
+/// a `--step` it is the event kind and that step alone, because a resumed run
+/// may compute other parameters. Without one it is the kind and the event
+/// params as the step gave them, before an answer mark is added. The
+/// `question`, `owner` and `target` text is never part of it: an earlier step
+/// may word it differently in each attempt.
+pub(crate) fn pause_identity(kind: &str, step: &str, params: &Value) -> Value {
+    if !step.is_empty() {
+        return serde_json::json!({"kind": kind, "step": step});
+    }
+    let mut params = params.clone();
+    if let Some(map) = params.as_object_mut() {
+        for text in ["question", "owner", "target"] {
+            map.remove(text);
+        }
+    }
+    serde_json::json!({"kind": kind, "params": params})
+}
+
+impl AwaitRecord {
+    /// The identity of this pause: the stored one, or for an older record
+    /// one derived from its event and step.
+    pub(crate) fn identity(&self) -> Value {
+        if self.pause_for.is_object() {
+            return self.pause_for.clone();
+        }
+        pause_identity(&self.event.kind, &self.step, &self.event.params)
+    }
 }
 
 /// Why a record was refused.
@@ -210,10 +244,12 @@ pub(crate) fn write_context(run_dir: &Path, context: &Map<String, Value>) -> Res
 /// Writes the operator inputs of a run to `<run_dir>/resume-context.json`
 /// (0600, atomic), without any key that names a secret. A context larger
 /// than [`MAX_CONTEXT_BYTES`] is not saved, and the run cannot pause then.
+/// `recipe_file` goes to `resume-recipe`. Without one, a `resume-recipe` that
+/// an earlier attempt left is removed: this attempt runs the recipe by name.
 pub(crate) fn write_resume_context(
     run_dir: &Path,
     inputs: &std::collections::BTreeMap<String, String>,
-    recipe_path: &Path,
+    recipe_file: Option<&Path>,
 ) -> Result<()> {
     check_run_dir(run_dir)?;
     let kept: Map<String, Value> = inputs
@@ -225,15 +261,18 @@ pub(crate) fn write_resume_context(
     if bytes.len() as u64 > MAX_CONTEXT_BYTES {
         bail!("the run's inputs are larger than {MAX_CONTEXT_BYTES} bytes");
     }
-    // The recipe first: a resume-context.json without it would name no
-    // recipe a dead run could be started from.
-    let recipe = recipe_path
-        .canonicalize()
-        .unwrap_or_else(|_| recipe_path.to_path_buf());
-    write_atomic_0600(
-        &run_dir.join(RESUME_RECIPE_FILE),
-        recipe.as_os_str().as_encoded_bytes(),
-    )?;
+    // The recipe first: once resume-context.json is there the run can be
+    // resumed, and it must start from the right recipe.
+    let saved = run_dir.join(RESUME_RECIPE_FILE);
+    match recipe_file {
+        Some(file) => write_atomic_0600(&saved, file.as_os_str().as_encoded_bytes())?,
+        None => match std::fs::remove_file(&saved) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("cannot remove {}", saved.display()));
+            }
+            _ => {}
+        },
+    }
     write_atomic_0600(&run_dir.join(RESUME_CONTEXT_FILE), &bytes)
 }
 
@@ -261,10 +300,14 @@ pub(crate) fn read_resume_recipe(run_dir: &Path) -> Result<Option<PathBuf>> {
     Ok(Some(recipe))
 }
 
-/// Removes `<run_dir>/resume-context.json` and `resume-recipe`, when they
-/// are there.
+/// Removes `<run_dir>/resume-context.json`, `resume-recipe` and the
+/// answered-pause record (issue #3951), when they are there.
 pub(crate) fn remove_resume_context(run_dir: &Path) {
-    for name in [RESUME_CONTEXT_FILE, RESUME_RECIPE_FILE] {
+    for name in [
+        RESUME_CONTEXT_FILE,
+        RESUME_RECIPE_FILE,
+        super::answered::ANSWERED_FILE,
+    ] {
         if let Err(error) = std::fs::remove_file(run_dir.join(name))
             && error.kind() != ErrorKind::NotFound
         {

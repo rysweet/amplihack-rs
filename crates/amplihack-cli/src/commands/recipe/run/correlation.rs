@@ -60,6 +60,8 @@ pub(super) struct RunSettings {
 pub(super) enum RecipeRunFinalStatus {
     Success,
     Failure,
+    /// Issue #3951: a step paused the run, which exits 86.
+    Paused,
     SpawnFailure,
     ParseFailure,
     /// Issue #1976: the parent `recipe run` exited and this nested run
@@ -82,6 +84,7 @@ impl RecipeRunFinalStatus {
         match self {
             Self::Success => "success",
             Self::Failure => "failure",
+            Self::Paused => "paused",
             Self::SpawnFailure => "spawn_failure",
             Self::ParseFailure => "parse_failure",
             Self::Orphaned => "orphaned",

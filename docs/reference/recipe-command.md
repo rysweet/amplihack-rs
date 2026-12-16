@@ -689,7 +689,9 @@ with an actionable message explaining that progress is already emitted to
 Every run receives one UUID `run_id` before the runner child starts. The wrapper
 injects the same value into the child environment as
 `AMPLIHACK_RECIPE_RUN_ID`, writes it to early and final stderr pointer events,
-and includes it in final JSON/YAML results when a result can be produced.
+and includes it in final JSON/YAML results when a result can be produced. The
+results also hold `run_folder_id`, the run folder id, which the table prints as
+`Run ID:` and which `recipe resume`, `recipe waiting` and `recipe guide` take.
 
 Pointer lines use the stable prefix `amplihack.recipe.log_pointer ` followed by
 one JSON object:
@@ -705,7 +707,7 @@ under and the resolver layer that chose it (`env`, `user_config`,
 `AMPLIHACK_HOME` handed to the runner.
 
 Final pointer `status` values are lowercase wrapper statuses: `success`,
-`failure`, `spawn_failure`, or `parse_failure`. Top-level recipe result statuses
+`failure`, `paused`, `spawn_failure`, `parse_failure`, or `orphaned`. Top-level recipe result statuses
 remain whatever the result schema emits, commonly uppercase values such as
 `SUCCESS`, `FAILURE`, or `PARTIAL`, or the boolean `success` field in older
 results. Do not compare pointer status values with top-level result status
@@ -758,7 +760,7 @@ A recipe is a YAML file. The top-level document must be a mapping.
 | `timeout`     | integer | no       | Step timeout in seconds. Since issue #3869 it ends nothing: `amplihack recipe run` starts the runner with `--timeout-action report`, so when a step passes this many seconds the runner prints one line and the step keeps running. For an agent step run by Codex, the runner prints one notice when the step starts instead. Omit it. |
 | `working_dir` | string  | no       | Working directory override for this step |
 | `model`       | string  | no       | For an `agent` step, the [model tier](./model-tiers.md) the step needs (`fast`, `standard` or `strong`), which amplihack turns into a model, and on Codex a reasoning effort, for the CLI it launches. A value that is not one of the three words is treated as a concrete model id and passed through as typed. |
-| `recipe`      | string  | no       | Sub-recipe path (for `recipe` steps) |
+| `recipe`      | string  | no       | Sub-recipe name, found through the recipe search path |
 | `context`     | map     | no       | Context overrides for a sub-recipe step |
 | `mode`        | string  | no       | Step execution mode |
 | `auto_stage`  | bool    | no       | Auto-stage git changes after step completes |

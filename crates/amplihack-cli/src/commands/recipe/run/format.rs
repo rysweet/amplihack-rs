@@ -49,13 +49,18 @@ pub(super) fn format_recipe_run_result(
 /// awk over this function's output and fails until they agree again.
 fn format_recipe_run_table(result: &RecipeRunResult, show_context: bool) -> String {
     let mut lines = vec![format!("Recipe: {}", result.recipe_name)];
-    if let Some(run_id) = &result.run_id {
+    // Issue #3951: the id an operator gives to `recipe resume`, `waiting` and
+    // `guide`. A run without a folder shows its correlation id.
+    if let Some(run_id) = result.run_folder_id.as_ref().or(result.run_id.as_ref()) {
         lines.push(format!("Run ID: {run_id}"));
     }
     lines.push(format!(
         "Status: {}",
         if result.success {
             "✓ Success"
+        } else if super::execute::was_paused(result) {
+            // Issue #3951: exit 86 is a pause, not a failure.
+            "⏸ Paused"
         } else {
             "✗ Failed"
         }

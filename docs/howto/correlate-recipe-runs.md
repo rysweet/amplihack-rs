@@ -50,6 +50,9 @@ Example:
 
 Use this value as the primary correlation key.
 
+The result's `run_folder_id`, printed as `Run ID:` in the table, is the run
+folder id. Use it with `recipe resume`, `recipe waiting` and `recipe guide`.
+
 If the wrapper cannot produce a final JSON/YAML result, read the run ID from the
 stderr pointer lines instead. This is required for `spawn_failure` and
 `parse_failure` terminal paths because stdout may be empty or invalid:
@@ -93,8 +96,9 @@ Expected shape:
 }
 ```
 
-There are exactly two wrapper pointer events per invocation: one `early` event
-and one `final` event. If a run fails before the child starts, the final event
+There are two wrapper pointer events per attempt: one `early` event and one
+`final` event. A failed drive that is then paused writes a second `final`
+event, and the last one counts. If a run fails before the child starts, the final event
 uses `status=spawn_failure` and omits `child_pid`.
 
 ## Match terminal logs to JSON output
