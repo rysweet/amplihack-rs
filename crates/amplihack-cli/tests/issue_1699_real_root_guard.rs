@@ -18,9 +18,11 @@
 //! - At exit a `libc::atexit` handler takes a second snapshot. If they differ
 //!   the changed paths are judged by [`split_by_origin`]. A change that
 //!   carries a mark of this run fails it, as issue #1699 asks: a
-//!   `settings.json` naming a path under this process's temp directory or
-//!   the cargo target directory of the running test binary, or naming the
-//!   fixtures' `/opt/amplihack-test/` path; any change to the rotator's
+//!   `settings.json` naming a path under this process's temp directory,
+//!   the cargo target directory of the running test binary or `/var/tmp`
+//!   (the scratch base `scratch_base()` picks when `TMPDIR` lies inside a
+//!   framework install), or naming the fixtures' `/opt/amplihack-test/`
+//!   path; any change to the rotator's
 //!   `.auto-switch.d/rotate/root`; and a removed or unreadable file. The
 //!   changed paths are printed and the process ends with `_exit(1)`.
 //! - A `settings.json` that names nothing of this run is printed as a
@@ -52,12 +54,23 @@
 //! upstream instead: in-process installs skip the profile refresh unless a
 //! test opts in, and in the test build `refresh_profile_settings` refuses
 //! any profile root outside the temporary directories
-//! (`src/commands/profile/settings_refresh.rs`).
+//! (`src/commands/profile/settings_refresh.rs`). A mark of this run
+//! matches only at the start of a path token: at the start of the text or
+//! after a character that cannot sit inside a path component (anything but
+//! a letter, a digit, `.`, `-`, `_` or `~`). So with `TMPDIR` unset,
+//! `/var/tmp/x` and `.../runtime/tmp/x` do not match `/tmp`. Any token that
+//! starts with `/tmp/` still fails the run then, whoever wrote it: a
+//! permission rule, an `env` value or a path. A `/var/tmp/` token fails
+//! through its own mark (below).
 //!
 //! The target-directory mark is only as private as `CARGO_TARGET_DIR`. When
 //! several checkouts share one target directory, a sibling checkout's write
 //! naming that directory fails this run although this run did not make it.
 //! Give each checkout its own target directory where that matters.
+//!
+//! The `/var/tmp` mark is shared by every run on the host: another run's
+//! write naming a path under `/var/tmp` fails this run too, as a write under
+//! `/tmp` does when `TMPDIR` is unset.
 
 #![allow(dead_code)]
 
@@ -85,7 +98,8 @@ struct Baseline {
     roots: Vec<PathBuf>,
     files: Snapshot,
     /// This run's path prefixes: its temp directory and, when that is known,
-    /// the test binary's target directories, as written and canonical. Empty
+    /// the test binary's target directories and `/var/tmp`, as written and
+    /// canonical. Empty
     /// when the temp directory is `/`.
     own_temp: Vec<String>,
     /// Every temp directory base (see `temp_bases`), canonical.
@@ -270,6 +284,15 @@ fn target_prefixes() -> Vec<String> {
     prefixes
 }
 
+/// The scratch base `scratch_base()` picks when `TMPDIR` lies inside a
+/// framework install, where the fixtures of both test binaries then live.
+const SCRATCH_BASE: &str = "/var/tmp";
+
+/// [`SCRATCH_BASE`], as written and canonical.
+fn scratch_prefixes() -> Vec<String> {
+    temp_prefixes(Path::new(SCRATCH_BASE))
+}
+
 /// Literal paths the tests' fixtures write into settings, which no real
 /// install names.
 const FIXTURE_MARKS: &[&str] = &["/opt/amplihack-test/"];
@@ -295,11 +318,26 @@ fn written_by_real_install(text: &str, replaced: &[String], bases: &[String]) ->
         && !bases.iter().any(|base| text.contains(&format!("{base}/")))
 }
 
-/// Whether `text` names anything under `own_temp`, as a whole path component.
+/// Whether `c` can sit inside a path component, so that a prefix after it
+/// is not the start of a path token.
+fn inside_path(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '~')
+}
+
+/// Whether `text` names anything under `own_temp`: a prefix that starts a
+/// path token and ends a whole path component.
 fn names_own_temp(text: &str, own_temp: &[String]) -> bool {
-    own_temp
-        .iter()
-        .any(|prefix| text.contains(&format!("{prefix}/")) || text.contains(&format!("{prefix}\"")))
+    own_temp.iter().any(|prefix| {
+        text.char_indices().any(|(at, _)| {
+            let rest = &text[at..];
+            rest.starts_with(prefix.as_str())
+                && (rest[prefix.len()..].starts_with('/') || rest[prefix.len()..].starts_with('"'))
+                && text[..at]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !inside_path(c))
+        })
+    })
 }
 
 /// `bases` as strings without a trailing slash; `/` is dropped.
@@ -325,8 +363,9 @@ fn base_strings(bases: &[PathBuf]) -> Vec<String> {
 ///   This binary's tests install only under temp homes, so they cannot
 ///   replace those binaries;
 /// - a `settings.json` fails when `own_temp` is empty, or when it names a
-///   path under one of `own_temp` (this run's temp and target directories,
-///   as a whole path component) or a [`FIXTURE_MARKS`] literal;
+///   path under one of `own_temp` (this run's temp and target directories
+///   and `/var/tmp`, starting a path token and ending a whole path
+///   component) or a [`FIXTURE_MARKS`] literal;
 /// - every other `settings.json` warns: it names nothing of this run.
 ///
 /// With `TMPDIR` unset `own_temp` is `/tmp` itself, so a hooks path under
@@ -491,9 +530,9 @@ fn arm() -> Option<&'static Baseline> {
         let files = snapshot(&roots);
         let mut own_temp = temp_prefixes(&std::env::temp_dir());
         // An empty temp list keeps failing every settings change, so the
-        // target marks are added only to a non-empty one.
+        // target and scratch-base marks are added only to a non-empty one.
         if !own_temp.is_empty() {
-            for prefix in target_prefixes() {
+            for prefix in target_prefixes().into_iter().chain(scratch_prefixes()) {
                 if !own_temp.contains(&prefix) {
                     own_temp.push(prefix);
                 }
@@ -534,6 +573,15 @@ static ARM_BEFORE_MAIN: extern "C" fn() = {
 #[test]
 fn real_profile_roots_unchanged_by_this_run() {
     let Some(baseline) = arm() else { return };
+    if !baseline.own_temp.is_empty() {
+        for prefix in target_prefixes().into_iter().chain(scratch_prefixes()) {
+            assert!(
+                baseline.own_temp.contains(&prefix),
+                "{prefix} missing from {:?}",
+                baseline.own_temp
+            );
+        }
+    }
     let changed = diff_snapshots(&baseline.files, &snapshot(&baseline.roots));
     let replaced = replaced_since(&baseline.installed);
     if let Some((text, fails)) = verdict(
@@ -813,6 +861,7 @@ mod fixture {
         let target = d.path().canonicalize().unwrap().join("target");
         let mut marks = t.own_temp.clone();
         marks.extend(temp_prefixes(&target));
+        marks.extend(scratch_prefixes());
         let path = root.join("a/settings.json");
         let status_line = format!(
             "{{\"statusLine\":{{\"type\":\"command\",\"command\":\"\\\"{}/debug/amplihack\\\" status\"}}}}",
@@ -823,6 +872,8 @@ mod fixture {
             status_line,
             "{\"command\":\"\\\"/opt/amplihack-test/bin/amplihack-hooks\\\" stop\"}".to_string(),
             hooks_at(&t.own.join("home")),
+            // A fixture home under the scratch base `/var/tmp`.
+            hooks_at(&Path::new(SCRATCH_BASE).join(".tmpAbC/home")),
         ] {
             fs::write(&path, &content).unwrap();
             assert_eq!(judge(&path, &marks, &t.bases, &[]), FAILS, "{content}");
@@ -890,6 +941,31 @@ mod fixture {
             split_by_origin(std::slice::from_ref(&path), &t.own_temp, &t.bases, &[]);
         assert!(own_changes.is_empty());
         assert_eq!(foreign, vec![path]);
+    }
+
+    #[test]
+    fn own_temp_must_start_a_path_token() {
+        // `TMPDIR` unset: the only temp mark is `/tmp`.
+        let (d, root) = root();
+        let t = temps(&d);
+        let own_temp = vec!["/tmp".to_string()];
+        let path = root.join("a/settings.json");
+        for content in [
+            "{\"env\":{\"X\":\"/var/tmp/x\"}}".to_string(),
+            "{\"env\":{\"X\":\"/home/user/.local/share/runtime/tmp/x\"}}".to_string(),
+        ] {
+            fs::write(&path, &content).unwrap();
+            assert_eq!(judge(&path, &own_temp, &t.bases, &[]), WARNS, "{content}");
+        }
+        // A path of this run under `/tmp` still fails, quoted or after a
+        // separator.
+        for content in [
+            hooks_at(Path::new("/tmp/.tmpXYZ/home")),
+            "{\"env\":{\"PATH\":\"/usr/bin:/tmp/.tmpXYZ/bin\"}}".to_string(),
+        ] {
+            fs::write(&path, &content).unwrap();
+            assert_eq!(judge(&path, &own_temp, &t.bases, &[]), FAILS, "{content}");
+        }
     }
 
     #[test]
