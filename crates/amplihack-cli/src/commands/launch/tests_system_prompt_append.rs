@@ -96,7 +96,10 @@ fn name_mapping_covers_the_claude_front_ends_and_nothing_else() {
         agent_binary_for_name("amplifier"),
         Some(AgentBinary::Amplifier)
     );
-    assert_eq!(agent_binary_for_name("gemini"), None);
+    // Issue #3819: gemini maps to its own binary. The flag matrix gives it no
+    // `--append-system-prompt-file`, so it still gets no contract flag.
+    assert_eq!(agent_binary_for_name("gemini"), Some(AgentBinary::Gemini));
+    assert_eq!(agent_binary_for_name("aider"), None);
     assert_eq!(agent_binary_for_name(""), None);
 }
 

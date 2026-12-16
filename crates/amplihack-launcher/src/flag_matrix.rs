@@ -606,7 +606,7 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn all_binaries_contains_three_variants() {
-        assert_eq!(ALL_BINARIES.len(), 4);
+    fn all_binaries_contains_every_variant() {
+        assert_eq!(ALL_BINARIES.len(), 5);
     }
 }
