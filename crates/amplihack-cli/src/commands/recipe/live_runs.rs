@@ -255,9 +255,15 @@ const GOAL_TURNS_TRIED: usize = 3;
 /// `None` when the folders are missing or untrusted, or the record names no
 /// valid pull request. `run_dir` must already have passed `accept_recorded`.
 pub(super) fn goal_pr(run_dir: &Path) -> Option<PrRef> {
-    let state = run_dir.join("autodrive-state");
+    state_goal_pr(&run_dir.join("autodrive-state"))
+}
+
+/// [`goal_pr`] for a drive state folder given by path: the one a run names
+/// in its `autodrive_state_dir` input when it is not the run folder's own.
+/// The folder must pass the same trust rule.
+pub(super) fn state_goal_pr(state: &Path) -> Option<PrRef> {
     let turns = state.join("turns");
-    for dir in [&state, &turns] {
+    for dir in [state, &turns] {
         if !matches!(dir_state(dir), Ok(DirState::Trusted)) {
             return None;
         }

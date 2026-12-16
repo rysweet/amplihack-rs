@@ -52,7 +52,7 @@ pub(super) struct PrHead {
 }
 
 fn read_pr(repo: &str, pr: u64) -> Result<PrHead> {
-    let pages = crate::commands::recipe::await_answer::event::gh_json_pages(&[
+    let pages = crate::commands::recipe::await_answer::gh::gh_json_pages(&[
         "pr",
         "view",
         &pr.to_string(),

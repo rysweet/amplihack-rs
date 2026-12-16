@@ -76,20 +76,19 @@ steps:
       # and a bare PR_NUMBER could be inherited from an enclosing run.
       printf '%s' "${RECIPE_VAR_pr_number:-}"
     output: "autodrive_pr_input"
-  # #3931: the end a resumed run woke on. A paused drive's question names its
-  # pull request in pr_end, so its await_result says when GitHub read that
-  # pull request merged or closed. CLOSED here is closed and unmerged. A run
-  # that did not wake on such an end gets an empty state and goes on.
+  # #3931: the state of a resumed run's pull request at entry. A woken
+  # question carries the end GitHub read; any other resume (an answer, or a
+  # dead run resumed as process-died) reads the named pull request once.
+  # CLOSED here is closed and unmerged. A fresh run reads nothing and gets
+  # an empty state (autodrive_pr_entry.sh).
   - id: "autodrive-pr-entry"
     type: "bash"
     parse_json: true
     command: |
-      J="$(printf '%s' "${RECIPE_VAR_await_result:-}" | jq -c '(if type == "string" then (fromjson? // .) else . end)
-        | if type == "object" and .event == "occurred" and .kind == "question" and (.result | type) == "object"
-             and .result.pr_end == "closed" and (.result.pr | type) == "string"
-          then {state:"CLOSED", url:.result.pr} else empty end' 2>/dev/null)"
-      [ -n "$J" ] || J='{"state":"","url":""}'
-      printf '%s\n' "$J"
+      T="${AMPLIHACK_HOME:-}/amplifier-bundle/tools/autodrive_pr_entry.sh"
+      case "$T" in /*) ;; *) echo "ERROR: autodrive-pr-entry: AMPLIHACK_HOME must be an absolute path" >&2; exit 2 ;; esac
+      [ -f "$T" ] && [ ! -L "$T" ] || { echo "ERROR: autodrive-pr-entry: autodrive_pr_entry.sh is missing from the launch bundle" >&2; exit 2; }
+      exec bash "$T"
     output: "autodrive_pr_entry"
   # #3931: a pull request closed by hand and unmerged ends the run: the
   # cleanup stage closes it as closed, and every later agent and
@@ -185,6 +184,13 @@ steps:
         amplihack orch helper step-recovery report --dir "$SRD" --remove-if-created-by auto-drive-to-merge >&2 || exit $?
       else
         echo "[step-recovery] recovery was disabled for this drive; see the step-recovery-init warning" >&2
+      fi
+      # A run closed at entry skipped the goal loop, so loop-end.json is an
+      # earlier attempt's; the closed exit is this run's end (#3931).
+      if [ "$(printf '%s' "${RECIPE_VAR_autodrive_pr_entry:-}" | jq -r '.state // empty' 2>/dev/null)" = CLOSED ]; then
+        C="$(printf '%s' "${RECIPE_VAR_closed_run_closed:-}" | jq -cs 'last' 2>/dev/null)"
+        jq -cn --argjson c "${C:-null}" '{loop_end:"closed", detail:"the pull request was closed unmerged before this run read it", closed_run:$c}'
+        exit 0
       fi
       E="${RECIPE_VAR_autodrive_state_dir:-}/loop-end.json"
       if [ -f "$E" ] && [ ! -L "$E" ]; then

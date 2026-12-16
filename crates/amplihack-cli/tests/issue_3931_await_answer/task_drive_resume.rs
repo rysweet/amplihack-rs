@@ -25,11 +25,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 /// The branch the build derives from the task when no branch is named.
-const DERIVED: &str = "feat/issue-463-build-the-widget-pr";
+pub(super) const DERIVED: &str = "feat/issue-463-build-the-widget-pr";
 
 /// The build turn's work: commit the change in the build's worktree and push
 /// it, as the builder does, before the build policy opens the pull request.
-const BUILD_WORK: &str = r#"
+pub(super) const BUILD_WORK: &str = r#"
 wt="$(jq -r '.goal.worktree // empty' "$TURN/reading.json")"
 if [ -n "$wt" ] && [ "$(git -C "$wt" rev-list --count origin/main..HEAD)" = 0 ]; then
   echo built > "$wt/widget-built.txt"
@@ -41,7 +41,7 @@ fi
 
 /// The merge loop's turn: hand the decision to the owner until the test
 /// marks it answered, then end at ready.
-const PR_TURN: &str = r#"
+pub(super) const PR_TURN: &str = r#"
 if [ -e "$STUB_LOG/answered" ]; then
   echo '{"action":"ready","args":{"text":"The pull request is ready."},"outcomes":[],"why":"The owner answered."}'
 else
@@ -59,7 +59,7 @@ fn command(h: &Harness, branch: &str, args: &[&str]) -> Command {
 }
 
 /// `recipe run <recipe>` from the task alone.
-fn start(h: &Harness, recipe: &str, branch: &str) -> Output {
+pub(super) fn start(h: &Harness, recipe: &str, branch: &str) -> Output {
     let task = format!("task_description={TASK}");
     let repo = format!("repo_path={}", h.repo.display());
     let state = format!("autodrive_state_dir={}", h.state.display());
@@ -87,7 +87,7 @@ fn start(h: &Harness, recipe: &str, branch: &str) -> Output {
 }
 
 /// `recipe resume <run_id> --json` with the real recipe runner.
-fn resume(h: &Harness, branch: &str, run: &Path) -> Output {
+pub(super) fn resume(h: &Harness, branch: &str, run: &Path) -> Output {
     let id = run.file_name().unwrap().to_str().unwrap();
     command(h, branch, &["recipe", "resume", id, "--json"])
         .env(
@@ -113,12 +113,12 @@ fn answer(h: &Harness, branch: &str, text: &str) {
     assert!(out.status.success(), "{}", describe(&out));
 }
 
-fn read_json(path: &Path) -> Value {
+pub(super) fn read_json(path: &Path) -> Value {
     let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&raw).unwrap()
 }
 
-fn drive_run_dir(h: &Harness, recipe: &str) -> PathBuf {
+pub(super) fn drive_run_dir(h: &Harness, recipe: &str) -> PathBuf {
     let found: Vec<PathBuf> = fs::read_dir(h.work.join("runs"))
         .unwrap()
         .flatten()
@@ -131,14 +131,14 @@ fn drive_run_dir(h: &Harness, recipe: &str) -> PathBuf {
     found.into_iter().next().unwrap()
 }
 
-fn pr_creates(h: &Harness) -> Vec<String> {
+pub(super) fn pr_creates(h: &Harness) -> Vec<String> {
     h.calls()
         .into_iter()
         .filter(|c| c.starts_with("pr create"))
         .collect()
 }
 
-fn build_loops(h: &Harness) -> usize {
+pub(super) fn build_loops(h: &Harness) -> usize {
     inputs(h)
         .iter()
         .filter(|l| l["goal"] == "autodrive_build_goal.sh")
@@ -187,14 +187,14 @@ fn a_resumed_task_started_drive_goes_on_with_its_pull_request_and_opens_no_secon
 }
 
 /// The branch a light build derives from the task.
-const QUICK: &str = "quick/issue-0-build-the-widget-pr";
+pub(super) const QUICK: &str = "quick/issue-0-build-the-widget-pr";
 
 /// A light build's own agent steps, from the state they find. In a quick/
 /// worktree with nothing changed, the implementation writes the change; with
 /// the change made, the QA judgement answers. Elsewhere, a pushed quick/
 /// branch with no pull request gets one, as the open step does; otherwise
 /// the resolve step reports the pull request on the run's branch.
-const LIGHT_REPLY: &str = r#"
+pub(super) const LIGHT_REPLY: &str = r#"
 inv="$(printf '%s\n' "$input" "$@" | sed -n 's/^Runner-captured invocation: //p' | sed -n 1p)"
 br="$(git symbolic-ref -q --short HEAD 2>/dev/null || true)"
 case "$br" in
@@ -281,7 +281,7 @@ fn a_resumed_task_started_light_drive_goes_on_with_its_pull_request_and_opens_no
     assert!(!run.join("await.json").exists());
 }
 
-fn merge_loops(h: &Harness) -> usize {
+pub(super) fn merge_loops(h: &Harness) -> usize {
     inputs(h)
         .iter()
         .filter(|l| l["goal"] == "autodrive_pr_goal.sh")
@@ -325,6 +325,11 @@ fn closed_by_hand(h: &Harness, recipe: &str, branch: &str) {
     assert_eq!(merge_loops(h), 1, "no goal-loop turn: {:?}", inputs(h));
     assert_eq!(read_json(&run.join("run.json"))["outcome"], "closed");
     assert!(!run.join("await.json").exists());
+    // The earlier attempt's loop-end.json says handoff; the report gives
+    // this run's closed exit.
+    assert_eq!(h.loop_end()["end"], "handoff", "{}", h.loop_end());
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(super::dead_drive_closed::summary_end(&stdout), "closed");
 }
 
 #[test]

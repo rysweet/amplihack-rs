@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use super::event::{CheckCtx, Outcome, check_once};
 use super::{PAUSED_EXIT, pause};
 use crate::cli_subcommands::AwaitArgs;
-use crate::commands::recipe::live_runs::{goal_pr, read_json_capped};
+use crate::commands::recipe::live_runs::{goal_pr, read_json_capped, state_goal_pr};
 use crate::run_guidance::env::pr_ref_from_context;
 use crate::run_guidance::fs_safety::{DirState, dir_state};
 use crate::run_guidance::pr_key::PrRef;
@@ -123,10 +123,13 @@ fn pr_in_output(output: &Value) -> Option<PrRef> {
     }
 }
 
-/// The pull request a run folder records: the build loop's, else the goal
-/// loop's reading. A resume of a dead run takes it from here.
-pub(crate) fn run_pr(run_dir: &Path) -> Option<PrRef> {
-    built_pr(run_dir).or_else(|| goal_pr(run_dir))
+/// The pull request a run records: the build loop's, else the goal loop's
+/// reading in the run folder or in the state folder the run's inputs name
+/// (`state_dir`, absolute). A resume of a dead run takes it from here.
+pub(crate) fn run_pr(run_dir: &Path, state_dir: Option<&Path>) -> Option<PrRef> {
+    built_pr(run_dir)
+        .or_else(|| goal_pr(run_dir))
+        .or_else(|| state_goal_pr(state_dir.filter(|d| d.is_absolute())?))
 }
 
 /// The newest `<run_dir>/build-goal/build.*/pr.json`, which the build loop

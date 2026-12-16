@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::recipe::await_answer::claim::{ClaimError, RESUME_LOCK_FILE, try_claim};
 use crate::commands::recipe::await_answer::record::{
     EventSpec, KIND_PAUSED, Resume, VERSION, write_record,
 };

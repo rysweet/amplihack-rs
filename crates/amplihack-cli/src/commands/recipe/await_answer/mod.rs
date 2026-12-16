@@ -17,10 +17,14 @@
 //!
 //! The contract is docs/reference/await-answer.md.
 
+mod answer;
+mod claim;
 pub(crate) mod close;
 pub(crate) mod event;
 pub(crate) mod failed_drive;
+pub(crate) mod gh;
 mod liveness;
+mod question;
 pub(crate) mod record;
 pub(crate) mod resume;
 pub(crate) mod resume_inputs;
@@ -35,7 +39,9 @@ use crate::cli_subcommands::AwaitArgs;
 use crate::command_error::exit_error;
 use crate::commands::cleanup::run_dir::now_rfc3339;
 use crate::run_guidance::sanitize::sanitize_line;
-use event::{CheckCtx, Outcome, answer_mark_now, check_once, guidance_mark_now, validate};
+use answer::answer_mark_now;
+use event::{CheckCtx, Outcome, check_once, validate};
+use question::guidance_mark_now;
 use record::{AWAIT_CONTEXT_FILE, AwaitRecord, EventSpec, KIND_PAUSED, Resume, VERSION};
 
 /// The exit code of a paused run. 75, 79 and 81 are taken; 86 is not.
