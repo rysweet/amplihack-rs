@@ -31,8 +31,9 @@ When `step-04-address-concerns` in
 head branch on the remote carries the commit the step just made. The step:
 
 1. commits normally, so the repository's hooks run;
-2. runs a plain `git push` with the run's own environment, so the hooks run
-   again on the push;
+2. runs `workflow_repo_hooks.sh require-for-push && git push` with the run's
+   own environment, so the push stops with an `ERROR:` when the `pre-commit`
+   or `pre-push` hook is missing, and the hooks run again on the push (#2626);
 3. reports the outcome. If the branch on the remote still lacks the commit, the
    report says so and quotes git's own message, with any token or password in
    a URL replaced by `***`. It does not claim success.
@@ -45,9 +46,9 @@ second measurement is added.
 
 | Concern | File | What it says |
 |---|---|---|
-| The round's outcome and the push | `autodrive-crusty-round.yaml`, `step-04-address-concerns` | The remote branch carries the commit when the step ends; the push is a plain command; a refused push is recovered, not abandoned |
+| The round's outcome and the push | `autodrive-crusty-round.yaml`, `step-04-address-concerns` | The remote branch carries the commit when the step ends; the push is `git push` behind the hooks check; a refused push is recovered, not abandoned |
 | The run's goal as the recovery agent reads it | `autodrive-crusty-loop.yaml`, `--goal` of `step-02-crusty-loop` | A clean review for the pull request, with the pull request head on GitHub carrying every commit the run made |
-| What recovery may push | `step-failure-recovery.yaml`, the `You must not:` list | A plain push of commits the run made, on the failed step's branch; every other GitHub write stays forbidden |
+| What recovery may push | `step-failure-recovery.yaml`, the `You must not:` list | A push of commits the run made, on the failed step's branch, behind the hooks check; every other GitHub write stays forbidden |
 
 No change was made to `autodrive_loop.sh`, the merge steps, follow-up filing
 or the completion dispatcher.

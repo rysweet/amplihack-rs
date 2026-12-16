@@ -217,8 +217,12 @@ fn fail(
     )
 }
 
+/// The third counted failure swaps onto `reserve` after reading it. When
+/// the live read answered HTTP 429, the cycle makes no further usage read
+/// (#3734), so `reserve` is not read, no target is confirmed and the cycle
+/// raises the ALERT on the live login.
 #[test]
-fn rising_use_swaps_on_the_third_counted_failure_after_cached_cycles() {
+fn rising_use_swaps_on_the_third_counted_failure_unless_the_read_answered_429() {
     for label in [
         None,
         Some(ProbeLabel::Http429),
@@ -238,6 +242,12 @@ fn rising_use_swaps_on_the_third_counted_failure_after_cached_cycles() {
                 if i < 2 {
                     assert_eq!(outcome, CycleOutcome::StayedUnread);
                     assert_eq!(ctx.failed_live, i as u32 + 1);
+                    assert!(calls.is_empty());
+                    assert!(f.live_is("target"));
+                } else if label == Some(ProbeLabel::Http429) {
+                    // Issue #3734: after a live read that answered HTTP 429
+                    // the cycle reads no target again.
+                    assert_eq!(outcome, CycleOutcome::Alerted);
                     assert!(calls.is_empty());
                     assert!(f.live_is("target"));
                 } else {

@@ -36,12 +36,13 @@ pub enum NoMove {
     /// Every qualifying login was rejected at confirmation, at least one of
     /// them because its reading was unknown or superseded (D10).
     Unconfirmed,
-    /// Issue #1906: a swap was due off a live login that can still run, and
-    /// every login with the room a move needs was held back for its session:
-    /// none is below `--session-at` by `--margin`. `next_reset` is the
-    /// earliest session reset after the cycle's clock across the live login
-    /// and the plan logins, `None` when none is known.
-    NoSessionRoom { next_reset: Option<i64> },
+    /// #1906: a swap was due off a live login that can still run, and each login with the room a
+    /// move needs was held back for its session. `next_reset`: the earliest session reset after
+    /// the cycle's clock, if known. `unknown` (#3734): plan logins whose room is not known.
+    NoSessionRoom {
+        next_reset: Option<i64>,
+        unknown: usize,
+    },
     /// Issue #3860, review round 7: the live plan login is itself weekly room
     /// above `--target-week-max` (`room` now, `None` when not measured), so
     /// it holds the move onto credits and stays rather than move onto a login

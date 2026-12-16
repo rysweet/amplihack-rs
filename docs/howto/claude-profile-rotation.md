@@ -823,7 +823,7 @@ the exact rules.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | Leave a login out of the choice of target from this long before its sign-in ends, and move off the live login then. A whole number with `s`, `m`, `h` or `d`; a bare number is seconds. `0` turns it off. See [Before a sign-in ends](#before-a-sign-in-ends). |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | Write an ALERT when a login's sign-in end comes within N days. `0` turns this ALERT off. |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | The models this host's sessions use (`Fable`, `Opus`, `Sonnet`). Before a move onto a login whose reading has no week for one, the rotator makes one call naming it; a record of a limit on a model not named does not keep a login out. |
-| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It stays an ordinary candidate otherwise, and the host leaves it as soon as a plan login has room. See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It stays an ordinary candidate otherwise, and the host leaves it as soon as a plan login has room; when the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 that move is made unconfirmed on the target's last good reading, with no read (#3734). See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | Longest wait between cycles, for `start` and `watch` only. A limit record or a recorded reset runs a cycle sooner; see [Rotate wake](../reference/profile-command.md#rotate-wake). |
 
 A flag beats the variable, and the variable beats the default. For example, to
@@ -1050,7 +1050,12 @@ The rotator acts on it:
   can activate an eligible login whose session is below `--session-at` and
   at or below `--session-at` minus `--margin`. Lifetime preference applies
   after the existing protections. With nowhere to go, the rotator keeps
-  the live file and reports `no eligible target`.
+  the live file and reports `no eligible target`. When the live usage read
+  fails, this move also replaces the threshold swap that the failed read
+  would give, so a run of failed reads does not hold the login past its
+  end. A swap the failed read makes on the last known reading near
+  `--session-at` keeps its `reason=projected`, and a threshold swap on a
+  usage reading that succeeded keeps its `reason=threshold`.
 - A known elapsed end remains inside an enabled margin even when usage
   still answers. An elapsed reported end is a scheduling fact. It does not
   prove ownership or authorize [ended-login recovery](#recover-an-ended-live-sign-in).
@@ -1223,6 +1228,21 @@ would otherwise make it swap on every cycle. So a failed live probe leads to
 a swap only on the **third failure in a row**. Until then the rotator stays
 and logs why.
 
+A live read that answers HTTP 429, or that is declined under the retry
+deadline an earlier 429 set, is not counted as a failure and never leads to
+this swap, however many come in a row. The rotator stays and logs
+`stay: live read answered HTTP 429, not counted as a failed probe`. A
+recorded block, such as a step's limit stop, still moves it. Two live logins
+are not given this exception: the credit fallback (`--credit-fallback`),
+which records no plan block, and a login whose sign-in ends within
+`--sign-in-end-margin`. On those a 429 read counts as any failed probe, and
+a login whose sign-in is ending is left on the first such cycle when a
+target in its organisation has session room, and otherwise on the third
+failed read in a row. On both, after a live 429 the move is made unconfirmed
+on the target's last good reading, with no read (issue
+[#3734](https://github.com/rysweet/amplihack-rs/issues/3734)). See
+[Rotate failed live probes](../reference/profile-command.md#rotate-failed-live-probes).
+
 The post-swap hold (`--hold`) does not keep a live login whose probe has
 failed three times in a row: the hold is for logins that can both run, and
 the failures are the event that ends it. No timer is added or shortened.
@@ -1244,6 +1264,7 @@ and the third failure comes inside the hold:
 
 The count is kept by the running `watch` process. It goes back to zero when
 the live login is measured, after any swap, and when the rotator restarts.
+A 429 read leaves it as it was, neither raised nor reset.
 The one-shot `amplihack profile rotate` counts every failure as the first, so
 it never swaps because of a failed probe alone. The rotator swaps for this
 reason at most once every three cycles.

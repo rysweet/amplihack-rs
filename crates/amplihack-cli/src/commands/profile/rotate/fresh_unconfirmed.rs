@@ -15,8 +15,14 @@
 //! back onto a login on a reading from before it left it; and the target's
 //! per-model weeks of its current week are known, with none at `--week-at`
 //! (issues #3347, #3706, #3707 and #3724), so a used-up model week the
-//! rotator never saw is not moved onto. A live credit login is left out, as
-//! the earlier rule left it out: a move off it keeps the rules of #3728.
+//! rotator never saw is not moved onto. After a 429 has ended the cycle's
+//! reads, a live credit login with a standing block cannot run either and
+//! takes the same move (round 6, finding 29). Otherwise a move off a live
+//! credit login keeps the rules of #3728. A live plan login that has to be
+//! left on one of the two #3879 exemptions (the credit fallback, or a sign-in
+//! ending within the margin: `Seen::live_exempt`) also takes this move after
+//! a 429, by the maintainer's ruling on #3882, since no read then confirms
+//! its target (#3734).
 //!
 //! The move is the decision that chose the candidate, with the cycle's
 //! `Extra` as it was then, so the gate under the lock decides the same move
@@ -48,6 +54,9 @@ pub(super) struct Kept {
     extra: Extra,
     to: ProfileName,
     age: u64,
+    /// The move needs a refused read: the live login is a credit login, or
+    /// a plan login on a #3879 exemption that could otherwise run.
+    credit: bool,
 }
 
 /// The move the gate falls back to, why it is unconfirmed, and where the
@@ -60,8 +69,8 @@ pub(super) struct Fallback {
 
 /// The decision `m` that chose `to`, whose probe is `p`, and the cycle's
 /// `extra` then, kept before `to` is handled. Only while no move has been
-/// noted, the live login is not a credit login (`live_credit`) and cannot
-/// run, and the reading the decision used for `to` may stand for the move
+/// noted and the live login cannot run ([`stuck`], `live_credit` saying
+/// whether it is a credit login), and the reading the decision used for `to` may stand for the move
 /// (module documentation). `left_or_damped` is when `to` was last left or
 /// damped.
 pub(super) fn before(
@@ -71,7 +80,10 @@ pub(super) fn before(
     (to, p): (&ProfileName, &Probed),
     left_or_damped: Option<i64>,
 ) -> Option<Kept> {
-    if noted.is_some() || live_credit || !cannot_run(m) {
+    // A credit login's move, and an exempt plan login's (#3879), waits for
+    // the refusal at [`settle`]: the candidate's own confirming read may be
+    // the cycle's first 429.
+    if noted.is_some() || !stuck(m, live_credit, true) {
         return None;
     }
     let t = (ctx.now)();
@@ -85,7 +97,23 @@ pub(super) fn before(
         extra: extra.clone(),
         to: to.clone(),
         age: u64::try_from(t - at).unwrap_or(0),
+        credit: live_credit || !cannot_run(m),
     })
+}
+
+/// Whether the live login of `m` cannot run, so a stay is a certain stop:
+/// a live credit login (`live_credit`) when it is blocked (`Seen::live_spent`),
+/// since a full window is no limit on it; a plan login as `cannot_run` says.
+/// A credit login takes the move only in a cycle whose reads a 429 ended
+/// ([`settle`], `refused`): otherwise it keeps the rules of #3728. A plan
+/// login that has to be left on a #3879 exemption (`Seen::live_exempt`) also
+/// counts only in such a cycle; with no 429 it keeps the rules of #3848.
+pub(super) fn stuck(m: &Measurement, live_credit: bool, refused: bool) -> bool {
+    if live_credit {
+        m.seen.live_spent && refused
+    } else {
+        cannot_run(m) || (m.seen.live_exempt && refused)
+    }
 }
 
 /// Notes the candidate [`before`] kept as the move to fall back on, with
@@ -122,7 +150,9 @@ pub(super) fn settle(
         Decision::Stay | Decision::Alert => false,
     };
     match noted {
-        Some(Fallback { kept, why, line }) if !stopping && !moves => {
+        Some(Fallback { kept, why, line })
+            if !stopping && !moves && (!kept.credit || extra.refused()) =>
+        {
             let (mut m, mut kept_extra, to) = (kept.m, kept.extra, kept.to);
             let other = |n: &ProfileName| *n != to;
             if let Some((_, restored)) = &mut m.probed {

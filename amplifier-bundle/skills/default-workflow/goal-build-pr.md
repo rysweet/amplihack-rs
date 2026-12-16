@@ -15,8 +15,12 @@ do. It never widens what a build may do.
 2. Each turn, read the fresh reading and choose one action. Work you do
    yourself in the worktree (`run.worktree.path`), such as editing code,
    running tests, `git commit` and `git push`, needs no action: do it, then
-   choose `continue`. Commit through the repository's hooks and push with plain
-   `git push`. Never use `--no-verify`, `--force`, rebase, amend or squash. A
+   choose `continue`. Commit through the repository's hooks. Push with
+   `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh"
+   require-for-push && git push`, never a bare `git push` (#2626): the check
+   stops the push when the pre-commit or pre-push hook is missing. Install the
+   hooks as its ERROR says, or hand off naming them; never push by another
+   route. Never use `--no-verify`, `--force`, rebase, amend or squash. A
    hook that fails is evidence: read its output, fix the cause, and commit
    again. After a full check fails (the pre-push hook, a local full test run
    or a CI job), rerun only the part that failed until it passes: the named
@@ -24,7 +28,7 @@ do. It never widens what a build may do.
    environment (the run's private HOME, with `AMPLIHACK_HOME` and
    `CODEX_HOME` unset). The narrow rerun is diagnosis, not a recorded check
    under item 8. Then run the full check once; for a push, that is the
-   pre-push hook run by plain `git push`. Write the part that failed, the
+   pre-push hook run by that push command. Write the part that failed, the
    narrow command and its result in `why`. A failure the narrow rerun cannot
    reproduce is reported as such and is not fixed blind.
 3. Where guidance and the task text differ, the later guidance governs. Read

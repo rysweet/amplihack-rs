@@ -1874,25 +1874,47 @@ pub(super) fn probe_profile(
     } else {
         run::build_profile_command
     };
-    let mode = if mode != ProbeMode::ControlOnly
-        && super::overflow::overflow_names(store.root()).contains(name)
-    {
-        ProbeMode::Text
-    } else {
-        mode
-    };
+    // Issue #3847: a login marked as overflow is a credit login, read by
+    // `/usage` alone and with its spend section; its output is kept until
+    // that section has been read.
+    let credit = mode != ProbeMode::ControlOnly
+        && super::overflow::overflow_names(store.root()).contains(name);
+    let mode = if credit { ProbeMode::Text } else { mode };
     match probe_with(
         |a| build(binary, store, name, a),
         mode,
         timeout,
         now,
-        keep_raw,
+        keep_raw || credit,
     ) {
+        Ok(p) if credit => credit_reading(p, now, keep_raw),
         Ok(p) => p,
         // Reported as its fixed reason (and a stderr warning); the detail
         // can name paths.
         Err(_) => Probe::failed(ErrorReason::ProfileRefused, None),
     }
+}
+
+/// Issue #3847: `p`, a credit login's `/usage` probe made with its output
+/// kept, read again by [`super::usage_parse::parse_credit_usage`] when the plain
+/// parser found nothing. Only a clean-exit `Unparsed` row with no usage line
+/// is read again; its spend follows the new state. The output is dropped
+/// unless `keep_raw`.
+fn credit_reading(mut p: Probe, now: i64, keep_raw: bool) -> Probe {
+    let r = &p.report;
+    let unread = p.error.is_none()
+        && r.state == UsageState::Unparsed
+        && r.session.is_none()
+        && r.week_all.is_none()
+        && r.week_models.is_empty();
+    if unread && let Some(raw) = &p.raw {
+        p.report = super::usage_parse::parse_credit_usage(&raw.stdout, &raw.stderr, now);
+        p.spend = Spend::of_text(&p);
+    }
+    if !keep_raw {
+        p.raw = None;
+    }
+    p
 }
 
 /// Probes the login in `~/.claude` with `CLAUDE_CONFIG_DIR` removed: the

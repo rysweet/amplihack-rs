@@ -74,3 +74,19 @@ pub fn gated_target(d: &Decision) -> Option<&ProfileName> {
         Decision::Stay | Decision::Alert => None,
     }
 }
+
+/// Whether the gate may read a stale target again.
+///
+/// The mode and `Ctx`'s `reread` hook are both needed: the hook says
+/// whether this context can read at all (`None` in `Ctx::new`, so tests
+/// never reach a live read), and the mode says whether this call may
+/// (revalidation runs under the lock on the same context). `Never` takes
+/// precedence: no read is made even with a hook. `Allowed` with no hook
+/// makes a stale target unknown, with no read and no log line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reread {
+    /// Unlocked: read it again.
+    Allowed,
+    /// Under the lock (revalidation): never read; a stale target is unknown.
+    Never,
+}

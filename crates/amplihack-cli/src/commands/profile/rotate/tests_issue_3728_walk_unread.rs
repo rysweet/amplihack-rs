@@ -88,26 +88,53 @@ fn the_api_key_waits_for_the_credit_logins_the_walk_has_not_read() {
 }
 
 /// The first cycle of the two tests below: the live plan login's week is
-/// at 96% and its session at 90% (issue #3860: not weekly room), `spare`
-/// has its week spent and the credit login `damson` answers
-/// HTTP 429. Issue #3778: an unread credit login stays a target, so its
-/// entry call is declined here, and the cycle moves onto the API key after
-/// reading `damson`. The watch keeps no reading of `damson`, and later
-/// calls on it are accepted.
-fn onto_the_key(f: &Fleet, c: &mut Ctx, t0: i64) {
+/// at 96% and its session at `live_session` percent (issue #3860: not weekly
+/// room), `spare` has its week spent and the credit login `damson` answers
+/// HTTP 429, the first read of the cycle to do so. The watch keeps no reading
+/// of `damson`, and calls on it are declined. Returns the outcome.
+fn first_refusal(f: &Fleet, c: &mut Ctx, t0: i64, live_session: f64) -> CycleOutcome {
     api_key(f, c);
     f.mark_overflow("damson");
-    set("work", rd(t0, 90.0, 96.0));
+    set("work", rd(t0, live_session, 96.0));
     set("spare", rd(t0, 50.0, 100.0));
     refuse("damson");
     ACCEPT.with(|a| *a.borrow_mut() = false);
-    assert_eq!(cycle(c, t0, Mode::Watch), CycleOutcome::Swapped);
+    let outcome = cycle(c, t0, Mode::Watch);
     ACCEPT.with(|a| *a.borrow_mut() = true);
+    assert_eq!(reads("damson"), 1, "read once, and refused");
+    outcome
+}
+
+/// Issue #3734: with `work` at 90% of its session it can still run, so after
+/// `damson`'s own refused read the cycle enters no unread credit login: it
+/// stays on `work` with no call. The next cycle reads `damson` again, finds
+/// it below the line and moves onto it on its accepted call.
+#[test]
+fn a_credit_login_whose_own_read_is_refused_first_is_not_entered_while_the_live_login_can_run() {
+    let f = fleet(&["damson"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        let outcome = first_refusal(&f, &mut c, t0, 90.0);
+        assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+        assert!(calls().is_empty(), "no entry call: {}", f.log());
+        let t1 = t0 + 60;
+        set("damson", rd(t1, 20.0, 30.0));
+        assert_eq!(cycle(&mut c, t1, Mode::Watch), CycleOutcome::Swapped);
+        assert!(f.live_is("damson"), "{}", f.log());
+        assert_eq!(reads("damson"), 2, "read again by the next cycle");
+    });
+}
+
+/// [`first_refusal`] with `work` at 100% of its session, so it cannot still
+/// run. Issue #3778: the unread `damson` stays a target, its entry call is
+/// declined, and the cycle moves onto the API key.
+fn onto_the_key(f: &Fleet, c: &mut Ctx, t0: i64) {
+    assert_eq!(first_refusal(f, c, t0, 100.0), CycleOutcome::Swapped);
     // `spare` is spent, so a swap that leaves `work` and `damson` is onto
     // the API key.
     assert!(!f.live_is("work") && !f.live_is("damson"), "{}", f.log());
     assert_eq!(calls(), ["damson"], "its entry call was made and declined");
-    assert_eq!(reads("damson"), 1, "read before the move onto the key");
 }
 
 /// With the API key live, the next cycle reads no plan login, each kept as
@@ -224,39 +251,73 @@ fn the_walk_gives_no_time_to_a_call_on_a_candidate_whose_read_failed() {
 }
 
 /// Issue #3778, second case: a swap is due and no plan login has room. The
-/// live `work` is at 96% of its session, `spare`'s kept reading shows its
-/// week spent, so the walk does not read it again, and the usage history
-/// shows `aspen`'s week spent. The walk's first candidate read, of `aspen`,
-/// answers HTTP 429, so the walk reads no credit login. The credit login
-/// `damson` is left unread: with no kept reading, or with its last reading
-/// standing in, which the gate's own read cannot replace. It stays a target
-/// and its accepted entry call decides, so the cycle moves onto it.
+/// live plan login `work` is at `live_session` percent of its session,
+/// `spare`'s kept reading shows its week spent, so the walk does not read it
+/// again, and the usage history shows `aspen`'s week spent. The walk's first
+/// candidate read, of `aspen`, answers HTTP 429, so the walk reads no credit
+/// login and decides an `overflow-in` move onto the credit login `damson`,
+/// which it leaves unread: with a kept reading when `kept`, else with none.
+fn unread_credit(kept: bool, live_session: f64) -> (Fleet, CycleOutcome, String) {
+    unread_credit_with(kept, |_, _, t| set("work", rd(t, live_session, 20.0)))
+}
+
+/// [`unread_credit`] with the live plan login `work` set up by `live`, which
+/// gets the fleet, the watch and the time of the cycle.
+pub(super) fn unread_credit_with(
+    kept: bool,
+    live: impl FnOnce(&Fleet, &mut Ctx, i64),
+) -> (Fleet, CycleOutcome, String) {
+    let f = fleet(&["aspen", "damson"], &[]);
+    let mut out = (CycleOutcome::Stayed, String::new());
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        f.mark_overflow("damson");
+        live(&f, &mut c, t);
+        keep(&mut c, "spare", rd(t - 60, 50.0, 100.0), t - 60);
+        set("spare", rd(t, 50.0, 100.0));
+        refuse("aspen");
+        f.history("aspen", 240, 50, 100);
+        refuse("damson");
+        if kept {
+            keep(&mut c, "damson", rd(t - 120, 20.0, 30.0), t - 120);
+        }
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert_eq!(swaps(), [Reason::OverflowIn], "kept={kept}");
+        assert_eq!((reads("aspen"), reads("spare")), (1, 0), "kept={kept}");
+        assert_eq!(reads("damson"), 0, "kept={kept}: no read after the 429");
+        out = (outcome, f.log());
+    });
+    (f, out.0, out.1)
+}
+
+/// Issue #3734: `work` is at 96% and can still run, so after the 429 the
+/// cycle enters no unread credit login, with a kept reading or none. It
+/// stays with no call, and records no overflow tag: the live login is a plan
+/// login. A later cycle reads `damson` again.
 #[test]
-fn an_unread_credit_login_after_a_refused_plan_read_is_entered_on_its_call() {
+fn after_a_refused_plan_read_no_unread_credit_login_is_entered_while_the_live_login_can_run() {
     for kept in [false, true] {
-        let f = fleet(&["aspen", "damson"], &[]);
-        private_run(&f, |t| {
-            let mut c = watch(&f);
-            c.settings = reporter_deployed();
-            f.mark_overflow("damson");
-            set("work", rd(t, 96.0, 20.0));
-            keep(&mut c, "spare", rd(t - 60, 50.0, 100.0), t - 60);
-            set("spare", rd(t, 50.0, 100.0));
-            refuse("aspen");
-            f.history("aspen", 240, 50, 100);
-            refuse("damson");
-            if kept {
-                keep(&mut c, "damson", rd(t - 120, 20.0, 30.0), t - 120);
-            }
-            let outcome = cycle(&mut c, t, Mode::Watch);
-            let log = f.log();
-            assert_eq!(outcome, CycleOutcome::Swapped, "kept={kept}: {log}");
-            assert!(f.live_is("damson"), "kept={kept}: {log}");
-            assert_eq!(swaps(), [Reason::OverflowIn], "kept={kept}");
-            assert_eq!(calls(), ["damson"], "kept={kept}: one entry call");
-            assert_eq!((reads("aspen"), reads("spare")), (1, 0), "kept={kept}");
-            let wake = lines_with(&log, "wake: read");
-            assert!(wake.iter().any(|l| l.contains("HTTP 429")), "{log}");
-        });
+        let (f, outcome, log) = unread_credit(kept, 96.0);
+        assert_ne!(outcome, CycleOutcome::Swapped, "kept={kept}: {log}");
+        assert!(f.live_is("work"), "kept={kept}: {log}");
+        assert!(calls().is_empty(), "kept={kept}: no entry call");
+        assert_eq!(recorded_tag(&f), None, "kept={kept}: no overflow move");
+        let wake = lines_with(&log, "wake: read");
+        assert!(wake.iter().any(|l| l.contains("HTTP 429")), "{log}");
+    }
+}
+
+/// Issue #3778's rule stands when the live login cannot still run: `work`
+/// reads 100% of its session, so after the 429 the unread `damson` is a
+/// target, its accepted entry call decides and the cycle moves onto it, with
+/// a kept reading or none.
+#[test]
+fn with_the_live_plan_login_exhausted_an_unread_credit_login_is_entered_on_its_call() {
+    for kept in [false, true] {
+        let (f, outcome, log) = unread_credit(kept, 100.0);
+        assert_eq!(outcome, CycleOutcome::Swapped, "kept={kept}: {log}");
+        assert!(f.live_is("damson"), "kept={kept}: {log}");
+        assert_eq!(calls(), ["damson"], "kept={kept}: one entry call");
     }
 }

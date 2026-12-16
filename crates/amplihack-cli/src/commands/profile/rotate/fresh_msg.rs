@@ -86,6 +86,21 @@ pub fn time_limit(name: &ProfileName) -> String {
     format!("reread: {name} time limit reached; treated as unknown")
 }
 
+/// Issue #3734: `reread: <name> not read after HTTP 429; treated as
+/// unknown`: a usage read of the cycle was refused, so no further read is
+/// made in it.
+pub fn refused(name: &ProfileName) -> String {
+    format!("reread: {name} not read after HTTP 429; treated as unknown")
+}
+
+/// Issue #3734: `reread: <name> not read after HTTP 429`: a usage read of
+/// the cycle was refused, so the credit login on a kept reading is not read.
+/// Its kept reading stands for a move off a live login that cannot still
+/// run, and a stay does not depend on it, so the line claims neither.
+pub fn refused_kept(name: &ProfileName) -> String {
+    format!("reread: {name} not read after HTTP 429")
+}
+
 /// `damp: <name> swapped away exhausted; no later reading shows room`.
 pub fn still_damped(name: &ProfileName) -> String {
     format!("damp: {name} swapped away exhausted; no later reading shows room")

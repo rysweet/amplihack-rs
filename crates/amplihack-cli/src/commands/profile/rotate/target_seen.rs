@@ -143,7 +143,7 @@ impl Extra {
         }
         Self {
             labels,
-            last_good,
+            last_good: last_good.map(|lg| super::last_good::drop_reset(root, lg, now)),
             newest,
             ..Self::default()
         }
@@ -247,6 +247,9 @@ pub struct Seen {
     pub live_fresh: bool,
     /// Issue #3885: the move turns on a credit login not read yet (`Passed::credit_wait`).
     pub credit_wait: bool,
+    /// Issue #3879: the live login is on an exemption and has to be left (`damp::must_leave`);
+    /// after a 429 it cannot run (`fresh_unconfirmed::stuck`).
+    pub live_exempt: bool,
     /// Issue #3867: what the credit fallback's hook gave: its log line, and
     /// whether the host is on it for want of plan room.
     pub credit_fallback: super::super::settings::credit_fallback_hook::Outcome,
@@ -326,6 +329,7 @@ pub fn build(
                 reading: lg.reading,
                 // A reading dated after `now` (a clock step back) is 0 old.
                 age: u64::try_from(now.saturating_sub(lg.at)).unwrap_or(0),
+                at: lg.at,
             },
             _ if p.reading != Reading::Failed || p.spend_limit => Basis::Probe,
             (_, Some(label)) => Basis::Unknown(label),

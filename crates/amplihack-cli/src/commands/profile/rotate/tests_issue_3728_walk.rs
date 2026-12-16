@@ -46,6 +46,9 @@ mod due_swap;
 mod end;
 #[path = "tests_issue_3808_expiry.rs"]
 mod expiry;
+/// Issue #3734: which live logins can still run for the hold after HTTP 429.
+#[path = "tests_issue_3734_hold.rs"]
+mod hold;
 /// Issue #3808: lifetime preference through the real walk and cycle.
 #[path = "tests_issue_3808_selection.rs"]
 mod lifetime;
@@ -206,7 +209,8 @@ fn read(
         Live::Done => (Probed::platform(), None),
         // The API key, which is never read.
         Live::Platform => (Probed::platform(), None),
-        _ => panic!("the live login is a profile or the API key in these tests"),
+        // An excluded login, which is never read (issue #2218).
+        Live::Excluded => (Probed::excluded(), None),
     };
     let (mut others, mut labels) = (Vec::new(), Vec::new());
     for who in candidates {
@@ -334,6 +338,13 @@ fn swaps() -> Vec<Reason> {
         });
         reasons.collect()
     })
+}
+
+/// The overflow tag the ledger recorded for the last cycle (`in`, `out` or
+/// `on`), `None` when it recorded none.
+fn recorded_tag(f: &Fleet) -> Option<String> {
+    let l = f.e.rs.load_ledger().unwrap().unwrap();
+    l.last_cycle.and_then(|c| c.overflow)
 }
 
 /// A watch on `f`: one context for every cycle, with the stand-in gate
@@ -518,10 +529,11 @@ fn second_event(f: &Fleet, c: &mut Ctx, t: i64) {
 /// so its last good reading is never the figure a swap is made on. The walk
 /// makes no test call on it, whatever a call would answer ([`ACCEPT`]): the
 /// gate rejects `alder` without a read, so no answer could change the swap.
-/// The decision's one confirming read goes to `birch`, the next candidate;
-/// that read answers 429 as well. The cycle stays on the overflow login and
-/// writes no swap record. It reads the live login, `alder` and `birch` once
-/// each, and the stay line names `alder` with its read's label and no call.
+/// After the 429 the cycle makes no further usage read (#3734), so `birch`,
+/// the next candidate, gets no confirming read. The cycle stays on the
+/// overflow login and writes no swap record. It reads the live login and
+/// `alder` once each and `birch` not at all, and the stay line names
+/// `alder` with its read's label and no call.
 #[test]
 fn a_failed_read_does_not_leave_overflow_on_the_last_good_reading_and_makes_no_call() {
     for accept in [true, false] {
@@ -534,10 +546,10 @@ fn a_failed_read_does_not_leave_overflow_on_the_last_good_reading_and_makes_no_c
             assert!(f.live_is("work"));
             assert!(calls().is_empty(), "accept={accept}: {:?}", calls());
             // The decision chose `alder`; the gate rejected it without a read
-            // and confirmed `birch` once, which answered 429 (issue #3848).
+            // (issue #3848) and, after the 429, read `birch` no more (#3734).
             assert_eq!(swaps().last(), Some(&Reason::OverflowOut));
             assert_eq!((reads("work"), reads("alder")), (1, 1));
-            assert_eq!((reads("birch"), reads("spare")), (1, 0));
+            assert_eq!((reads("birch"), reads("spare")), (0, 0));
             assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
             let log = f.log();
             let stay = lines_with(&log, "overflow: staying on work");
