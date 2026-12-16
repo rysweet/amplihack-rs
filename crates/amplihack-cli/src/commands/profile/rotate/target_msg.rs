@@ -45,6 +45,8 @@ pub const KEY_HELD: &str = "no-capacity/held";
 pub const KEY_UNCONFIRMED: &str = "no-capacity/unconfirmed";
 /// Issue #1906: the stay when no target has session room by the margin.
 pub const KEY_SESSION_ROOM: &str = "no-capacity/session-room";
+/// #3734: that stay with a target's room unknown, a kind of its own so its line is written afresh.
+pub const KEY_SESSION_ROOM_UNKNOWN: &str = "no-capacity/session-room-unknown";
 /// The key kind of the line for a marked overflow held by plan logins.
 pub const KEY_OVERFLOW_HELD: &str = "no-capacity/overflow-held";
 /// The key kind of the no-target line with a session on a credit login (#3601).
@@ -100,13 +102,21 @@ pub fn stay_note(m: &NoMove, s: &Settings) -> Option<String> {
         )),
         NoMove::Unconfirmed => Some("stay: no candidate confirmed by a fresh reading".to_string()),
         NoMove::LiveAboveRoom { room } => Some(ceiling::live_stay(*room)),
-        NoMove::NoSessionRoom { next_reset } => {
+        NoMove::NoSessionRoom {
+            next_reset,
+            unknown,
+        } => {
             let next = next_reset.map_or_else(
                 || "next session reset unknown".to_string(),
                 |t| format!("next session reset {}", utc_minute(t)),
             );
+            // Issue #3734: an unknown login may have room, so the note claims only the known ones.
+            let (who, unknown) = match unknown {
+                0 => ("no target", String::new()),
+                n => ("no known target", format!(", {n} unknown")),
+            };
             Some(format!(
-                "stay: no target has session room below --session-at {}% by --margin {}, {next}",
+                "stay: {who} has session room below --session-at {}% by --margin {}{unknown}, {next}",
                 s.session_at, s.margin
             ))
         }
@@ -237,7 +247,8 @@ fn alert_body(
         let key_kind = match why {
             NoMove::Held { .. } => KEY_HELD,
             NoMove::Unconfirmed => KEY_UNCONFIRMED,
-            NoMove::NoSessionRoom { .. } => KEY_SESSION_ROOM,
+            NoMove::NoSessionRoom { unknown: 0, .. } => KEY_SESSION_ROOM,
+            NoMove::NoSessionRoom { .. } => KEY_SESSION_ROOM_UNKNOWN,
             NoMove::LessRoom { .. } | NoMove::NoTarget | NoMove::LiveAboveRoom { .. } => KEY_STAY,
         };
         return Line {
@@ -271,6 +282,7 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
             label,
             reading,
             age,
+            ..
         } => {
             shown.label = Some(label.as_str());
             shown.note = Some(format!(
@@ -344,14 +356,16 @@ pub fn line_reading(seen: &Seen, to: &ProfileName, p: &super::Probed) -> Reading
 }
 
 /// The target figures of a `swap` line: a target chosen on its last good
-/// reading shows that reading and its age; one taken unread at a limit
-/// (#2820) shows its figures and how old they are; any other shows its
-/// figures as read, with no `cycle`-line reason. Only [`swap_line`] builds
-/// the line.
+/// reading shows that reading, its age and, issue #3734, when it was taken
+/// (UTC); one taken unread at a limit (#2820) shows its figures and how old
+/// they are; any other shows its figures as read, with no `cycle`-line
+/// reason. Only [`swap_line`] builds the line.
 fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
     match seen.logins.get(to).map(|st| &st.basis) {
-        Some(Basis::LastGood { reading, age, .. }) => Shown {
-            note: Some(format!("last {}m ago", minutes(*age))),
+        Some(Basis::LastGood {
+            reading, age, at, ..
+        }) => Shown {
+            note: format!("last {}m ago at {}", minutes(*age), utc_minute(*at)).into(),
             ..Shown::from_reading(*reading)
         },
         _ => {

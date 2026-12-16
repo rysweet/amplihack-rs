@@ -128,10 +128,13 @@ pub struct UsageReport {
     pub session: Option<UsageWindow>,
     pub week_all: Option<UsageWindow>,
     pub week_models: Vec<UsageWindow>,
-    /// `false` only when a reading showed no session window; `true`
-    /// otherwise, including rows that could not be read. When `false`,
-    /// `session` is `None`, `week_all` is `Some` and the state is `Ok` or
-    /// `WeeklyExhausted`.
+    /// `false` only when a plan reading showed no session window next to
+    /// its all-models week (issue #1818); `true` otherwise, including rows
+    /// that could not be read. When `false`, `session` is `None`, `week_all`
+    /// is `Some` and the state is `Ok` or `WeeklyExhausted`. Issue #3847: a
+    /// credit login's reading ([`parse_credit_usage`]) has no session or
+    /// week window at all and keeps `true`, since nothing showed that no
+    /// session limit applies; its `session` and `week_all` are both `None`.
     pub session_limit: bool,
     /// Issue #1797: when the reading was taken, epoch seconds, if that was
     /// before the read. Set only for a passive reading (issue #1844) or a
@@ -186,6 +189,30 @@ static LINE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("usage line regex")
 });
 
+/// Issue #3847: the heading of a credit login's spend section in `/usage`:
+/// `Extra usage` (Claude Code's panel) or `Usage credits`, at the start of a
+/// line after any bullet, box or escape characters.
+static CREDIT_HEADING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^[^a-z0-9$]*(?:extra usage|usage credits)\b").expect("credit heading regex")
+});
+
+/// Issue #3847: a spend figure, `$S / $L spent` or `$S of $L`, as an
+/// amount against a limit (captures 1 and 2).
+static CREDIT_AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:/|of)\s*\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)",
+    )
+    .expect("credit amount regex")
+});
+
+/// Issue #3847: a spend figure, `N% used` (capture 1).
+static CREDIT_PCT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)([0-9]+(?:\.[0-9]+)?)%\s*used").expect("credit percentage regex")
+});
+
+/// How many lines after a credit heading may hold its spend figure.
+const CREDIT_FIGURE_LINES: usize = 3;
+
 /// `[Mon D[, YYYY], ]H[:MM]am|pm (Zone)`.
 static RESET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -196,7 +223,8 @@ static RESET: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Reads `/usage` output. Usage lines come from stdout only; the phrases are
 /// looked for in both streams. The exit status is deliberately not an input:
-/// output that parses counts even after a non-zero exit.
+/// output that parses counts even after a non-zero exit. A credit login's
+/// spend section is not read here: see [`parse_credit_usage`].
 pub fn parse_usage(stdout: &str, stderr: &str, now: i64) -> UsageReport {
     let mut report = UsageReport::empty(UsageState::Unparsed);
     // Issue #1818: whether any session line showed a reset. Any line that
@@ -252,6 +280,71 @@ pub fn parse_usage(stdout: &str, stderr: &str, now: i64) -> UsageReport {
         UsageState::Unparsed
     };
     report
+}
+
+/// Issue #3847: reads the `/usage` output of a login marked as overflow (a
+/// credit login), which may show no session or week line, only its spend
+/// against a limit. Output [`parse_usage`] reads as `Unparsed` with no usage
+/// line at all, but with a spend section ([`credit_form`]), is `Ok`, or
+/// `SpendLimit` when its figure shows the limit reached, with no window and
+/// `session_limit` left `true`. Everything else is [`parse_usage`]'s answer.
+///
+/// Only a login marked as overflow is read this way. A plan login's output
+/// that lost its usage lines stays `Unparsed` even with an `Extra usage`
+/// panel, so a cut-short plan reading is never taken for room.
+///
+/// The spend-section form is unverified: no `/usage` text of a credit login
+/// has been captured. Issue #3865 holds that check: capture a real credit
+/// login's `/usage` text and confirm or correct this reader. The headings
+/// and figures follow the wording of Claude Code's extra-usage panel. Text
+/// in any other form stays `Unparsed`, as before this reader existed.
+pub fn parse_credit_usage(stdout: &str, stderr: &str, now: i64) -> UsageReport {
+    let mut report = parse_usage(stdout, stderr, now);
+    let any_line =
+        report.session.is_some() || report.week_all.is_some() || !report.week_models.is_empty();
+    if report.state != UsageState::Unparsed || any_line {
+        return report;
+    }
+    if let Some(used_up) = credit_form(stdout) {
+        report.state = if used_up {
+            UsageState::SpendLimit
+        } else {
+            UsageState::Ok
+        };
+    }
+    report
+}
+
+/// Issue #3847: a credit login's spend section in `stdout`, as Claude Code
+/// prints it for a login billed to usage credits: a [`CREDIT_HEADING`] line
+/// with a spend figure on it or on one of the next [`CREDIT_FIGURE_LINES`]
+/// lines, as an amount against a limit ([`CREDIT_AMOUNT`]) or a percentage
+/// used ([`CREDIT_PCT`]). `Some(true)` when the figure shows the limit
+/// reached, `Some(false)` when it shows room, `None` with no such section:
+/// a heading without a figure, such as `Extra usage not enabled`, is not a
+/// reading. A figure that does not fit is no figure.
+fn credit_form(stdout: &str) -> Option<bool> {
+    let lines: Vec<&str> = stdout.lines().collect();
+    let start = lines.iter().position(|l| CREDIT_HEADING.is_match(l))?;
+    lines
+        .iter()
+        .skip(start)
+        .take(CREDIT_FIGURE_LINES + 1)
+        .find_map(|l| credit_figure(l))
+}
+
+/// The spend figure on one line: whether it shows the limit reached.
+fn credit_figure(line: &str) -> Option<bool> {
+    let number = |m: Option<regex::Match<'_>>| -> Option<f64> {
+        let v: f64 = m?.as_str().replace(',', "").parse().ok()?;
+        v.is_finite().then_some(v)
+    };
+    if let Some(c) = CREDIT_AMOUNT.captures(line) {
+        let (spent, limit) = (number(c.get(1))?, number(c.get(2))?);
+        return (limit > 0.0).then_some(spent >= limit);
+    }
+    let pct = number(CREDIT_PCT.captures(line)?.get(1))?;
+    (pct <= MAX_PCT).then_some(pct >= 100.0)
 }
 
 /// One usage line, and whether it is a week line.

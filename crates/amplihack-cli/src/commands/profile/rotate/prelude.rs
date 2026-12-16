@@ -56,6 +56,9 @@ mod tests_issue_3707;
 #[path = "tests_issue_3724_cycle.rs"]
 mod tests_issue_3724_cycle;
 #[cfg(test)]
+#[path = "tests_issue_3734_cycle.rs"]
+mod tests_issue_3734_cycle;
+#[cfg(test)]
 #[path = "tests_issue_3848.rs"]
 mod tests_issue_3848;
 #[cfg(test)]

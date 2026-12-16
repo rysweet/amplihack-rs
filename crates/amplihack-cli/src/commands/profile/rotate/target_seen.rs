@@ -143,7 +143,7 @@ impl Extra {
         }
         Self {
             labels,
-            last_good,
+            last_good: last_good.map(|lg| super::last_good::drop_reset(root, lg, now)),
             newest,
             ..Self::default()
         }
@@ -326,6 +326,7 @@ pub fn build(
                 reading: lg.reading,
                 // A reading dated after `now` (a clock step back) is 0 old.
                 age: u64::try_from(now.saturating_sub(lg.at)).unwrap_or(0),
+                at: lg.at,
             },
             _ if p.reading != Reading::Failed || p.spend_limit => Basis::Probe,
             (_, Some(label)) => Basis::Unknown(label),

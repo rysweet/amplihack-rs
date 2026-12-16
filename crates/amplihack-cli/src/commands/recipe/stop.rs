@@ -284,7 +284,7 @@ pub(crate) fn sweep(tree: &Tree, grace: Duration) -> usize {
 
 /// [`sweep`] with `grace` measured on `clock`. `give_up` ends the wait at
 /// once and the survivors are killed. `recipe run` passes the clock its
-/// runner's timeout is measured on (see `RunnerClock` in `run/execute.rs`),
+/// runner's teardown grace is measured on (see `RunnerClock` in `run/execute.rs`),
 /// so a lib test's frozen virtual grace holds until the tree exits, and a
 /// cancelled test is not left waiting on it.
 pub(crate) fn sweep_on(

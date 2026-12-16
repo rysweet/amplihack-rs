@@ -1317,6 +1317,78 @@ fn an_overflow_profile_is_probed_with_usage_only() {
     assert_eq!(f.recorded("args-request.a"), None);
 }
 
+/// Issue #3847: a credit login's `/usage` text shows no session or week
+/// line, only its spend against a limit. A fresh read of it reports what
+/// the login has, not `unparsed`: its state, its spend, and no session or
+/// week figure.
+#[test]
+fn a_credit_login_read_by_usage_reports_its_state_not_unparsed() {
+    let f = Fixture::new(false);
+    f.ok(&["profile", "overflow", "add", "a"]);
+    for (text, state, spend) in [
+        ("Extra usage: $12.40 / $50.00 spent\n", "ok", "ok"),
+        ("Extra usage\n\n  25% used\n", "ok", "ok"),
+        (
+            "Extra usage: $50.00 / $50.00 spent\n",
+            "spend_limit",
+            "limit_reached",
+        ),
+    ] {
+        f.canned("a", &format!("{BANNER}\n\n{text}"));
+        let (rows, _) = f.json(&["profile", "usage", "--json", "a"]);
+        let r = &rows[0];
+        assert_eq!(r["overflow"], true, "{r}");
+        assert_eq!(r["source"], "fallback", "{r}");
+        assert_eq!(r["state"], state, "{text}: {r}");
+        assert_eq!(r["spend"], spend, "{text}: {r}");
+        assert!(r["session"].is_null(), "{r}");
+        assert!(r["week_all"].is_null(), "{r}");
+        assert!(r["error"].is_null(), "{r}");
+    }
+}
+
+/// Issue #3847: only a login marked as overflow is read for a spend
+/// section. A plan login whose `/usage` text shows an `Extra usage` figure
+/// and no usage line stays `unparsed`, so text that lost its usage lines is
+/// never taken for room.
+#[test]
+fn a_plan_login_with_only_an_extra_usage_figure_stays_unparsed() {
+    let f = Fixture::new(false);
+    for body in [
+        "Extra usage: $12.40 / $50.00 spent\n",
+        "Extra usage: $50.00 / $50.00 spent\n",
+    ] {
+        f.canned("a", &format!("{BANNER}\n\n{body}"));
+        let out = f
+            .cmd(&["profile", "usage", "--json", "a"])
+            .env(PROBE_ENV, "text")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rows[0]["overflow"], false, "{}", rows[0]);
+        assert_eq!(rows[0]["state"], "unparsed", "{body}: {}", rows[0]);
+    }
+}
+
+/// Issue #3847: text that does not parse stays `unparsed`, including text
+/// near the credit form that has no spend figure.
+#[test]
+fn text_near_the_credit_form_without_a_figure_stays_unparsed() {
+    let f = Fixture::new(false);
+    f.ok(&["profile", "overflow", "add", "a"]);
+    for text in [
+        "Extra usage not enabled\n",
+        "Extra usage\n\nTurn on extra usage to keep working\n",
+        "Spent $12.40 this month\n",
+        "Something else entirely\n",
+    ] {
+        f.canned("a", &format!("{BANNER}\n\n{text}"));
+        let (rows, _) = f.json(&["profile", "usage", "--json", "a"]);
+        assert_eq!(rows[0]["state"], "unparsed", "{text}: {}", rows[0]);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Issue #1813: the bar view is the default; `--table` keeps the old layout.
 // ---------------------------------------------------------------------------
