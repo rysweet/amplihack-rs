@@ -46,7 +46,18 @@
 //! Limits: another test binary's changes are not seen, a change made and
 //! reverted within one run is not seen, and when another process rewrites a
 //! file after this run did, only the later content is judged. A test that
-//! writes settings naming none of the marks above only warns.
+//! writes settings naming none of the marks above only warns: an in-process
+//! install test in the library binary, run with the real HOME, would write
+//! the real home's hooks path, which carries no mark. That path is closed
+//! upstream instead: in-process installs skip the profile refresh unless a
+//! test opts in, and in the test build `refresh_profile_settings` refuses
+//! any profile root outside the temporary directories
+//! (`src/commands/profile/settings_refresh.rs`).
+//!
+//! The target-directory mark is only as private as `CARGO_TARGET_DIR`. When
+//! several checkouts share one target directory, a sibling checkout's write
+//! naming that directory fails this run although this run did not make it.
+//! Give each checkout its own target directory where that matters.
 
 #![allow(dead_code)]
 
