@@ -143,3 +143,48 @@ fn a_failed_step_of_a_merged_pull_request_does_not_pause() {
         assert!(!run.join("await.json").exists());
     }
 }
+
+/// A failed-step pause names its pull request in `pr_end`, as the goal
+/// loop's pauses do. The owner merges it by hand and gives no guidance: the
+/// merge wakes the run, and the resumed run, whose build stage reads the
+/// pull request merged, closes the run as merged.
+#[test]
+fn a_failed_step_pause_wakes_when_its_pull_request_is_merged_by_hand() {
+    let h = failing_agent_harness();
+    // The drive's reading makes the pull request's worktree, and the origin
+    // accepts the deletion of a merged head branch, as GitHub does.
+    crate::issue_3129_goal_loop::support::git(&h.repo, &["checkout", "-q", "main"]);
+    crate::issue_3129_goal_loop::support::git(
+        &h.origin,
+        &["config", "receive.denyDeletes", "false"],
+    );
+    let out = h.drive("auto-drive-to-merge", &["no_merge=true", PR_INPUT]);
+    assert_eq!(out.status.code(), Some(86), "{}", describe(&out));
+    let dirs = run_dirs(&h, "auto-drive-to-merge");
+    assert_eq!(dirs.len(), 1, "{dirs:?}");
+    let run = &dirs[0];
+    let record = read_json(&run.join("await.json"));
+    assert_eq!(record["event"]["params"]["pr_end"], PR_URL, "{record}");
+    let run_id = run.file_name().unwrap().to_str().unwrap().to_string();
+
+    // The pull request is open and no guidance came: the run stays paused.
+    let early = resume(&h, &run_id);
+    assert_eq!(early.status.code(), Some(86), "{}", describe(&early));
+    assert!(run.join("await.json").is_file());
+
+    fs::write(h.gh.join("merged"), "").unwrap();
+    fs::remove_file(h.base.join("agent-fails")).unwrap();
+    fs::write(
+        h.base.join("default-reply.sh"),
+        super::drive_end::MERGED_AT_ENTRY,
+    )
+    .unwrap();
+    let resumed = resume(&h, &run_id);
+    assert!(resumed.status.success(), "{}", describe(&resumed));
+    let first: Value =
+        serde_json::from_slice(resumed.stdout.split(|b| *b == b'\n').next().unwrap())
+            .unwrap_or_else(|e| panic!("{e}: {}", describe(&resumed)));
+    assert_eq!(first["event"], "occurred", "{first}");
+    assert!(!run.join("await.json").exists());
+    assert_eq!(read_json(&run.join("run.json"))["outcome"], "merged");
+}

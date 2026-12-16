@@ -785,7 +785,10 @@ For the drive goal (`auto-drive-to-merge`, `auto-drive-light`) an end that
 leaves the pull request open does not leave it untracked (issue #3931).
 `handoff`, `failed` and `usage_limit` pause the run on a `question` for the
 named owner and exit 86; `refused` (79) keeps its code and also writes a pause
-record. `stopped` and `orphaned` (75) write no record and keep their code. `merged` and `closed` run the
+record. The agent's `stop` action also pauses on a `question` and exits 86. A
+signal stop (exit 129, 130 or 143) and `orphaned` (75) write no record and
+keep their code. A resumed run that woke because its pull request was
+closed and unmerged closes the run as `closed` before any agent step. `merged` and `closed` run the
 merge-cleanup stage (`amplihack recipe close-run`), and a `ready` with merging
 off closes the run as the merge-ready hand-off. A paused run holds no process;
 `amplihack recipe resume <run_id>` starts it again once the owner answers. See

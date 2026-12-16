@@ -19,6 +19,11 @@
 
 - A drive whose goal loop ends with its pull request open, or whose step fails
   while the pull request is open, pauses on a `question` for the operator.
+  Merging or closing that pull request by hand also wakes the run, and a
+  resumed run that woke on its pull request closed and unmerged closes the
+  run as `closed` before any agent step, so a resumed run opens no second pull
+  request. The agent's `stop` action pauses too; only a signal stop writes no
+  record.
 - When `close-run` fails, the goal loop records `close_failed` in
   `loop-end.json`, the report's `stop_reason` is `close_failed`, and the run
   pauses for the operator (or ends non-zero) instead of ending as a success.

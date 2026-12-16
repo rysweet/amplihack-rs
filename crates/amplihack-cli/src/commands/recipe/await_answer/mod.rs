@@ -174,6 +174,7 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     let ctx = CheckCtx {
         run_dir: &run_dir,
         guidance_mark: &guidance_mark,
+        pausing: true,
     };
     // With --pause-if-answered an event that has already happened still
     // pauses the run: the record is written, and `recipe resume` finds the

@@ -64,7 +64,7 @@ failing) is an error, never "not yet".
 
 | Kind | Parameters | Happened when | `await_result` |
 | --- | --- | --- | --- |
-| `question` | `question`, `owner`, `target`, `pr_end` (all optional) | A guidance entry newer than the recorded guidance mark is in the run's guidance folder or, when `target` is a pull request URL, that pull request's guidance folder. With `pr_end` (a pull request URL), also when `gh pr view` reports that pull request `MERGED` or `CLOSED`; guidance is read first. A `pr_end` that is not a pull request URL is refused at pause time. | `{"kind":"question","entry":<name>}`, or `{"kind":"question","pr_end":"merged"\|"closed","pr":<url>}` |
+| `question` | `question`, `owner`, `target`, `pr_end` (all optional) | A guidance entry newer than the recorded guidance mark is in the run's guidance folder or, when `target` is a pull request URL, that pull request's guidance folder. With `pr_end` (a pull request URL), also when `gh pr view` reports that pull request `MERGED` or `CLOSED`; guidance is read first. A `pr_end` that is not a pull request URL is refused at pause time. | `{"kind":"question","entry":<name>}` (with `pr_end` and `pr` added when the pull request is already merged or closed), or `{"kind":"question","pr_end":"merged"\|"closed","pr":<url>}` |
 | `answer` | `path` (absolute) | The file exists, is a regular file owned by this user and is not a symlink. A symlink, another user's file or a non-regular file is refused. | `{"kind":"answer","path","text"}`, text capped at 16 KiB |
 | `answer` | `comment_on` (pull request URL), `after` (comment id or RFC 3339 time, optional), `author` (GitHub login, optional) | A comment on that pull request has an id above `after`, or was created after it, and, with `author`, was written by that login (case-insensitive). With no `after`, `recipe await` sets it to the newest comment id on the pull request when the run pauses (0 when there is none), so the run's own comments, bot comments and any comment already there never answer it. An `after` that is not a comment id or an RFC 3339 time, or an `author` that is not a login, is refused at pause time. | `{"kind":"answer","comment_id","author","url","text"}` |
 | `pr-merge` | `repo` (`owner/name`), `pr` (number) | `gh pr view` reports `MERGED` or `CLOSED` | `{"kind":"pr-merge","outcome":"merged"\|"closed","repo","pr"}` |
@@ -75,7 +75,16 @@ written with `amplihack recipe guide <run_id | PR URL>`, and the resumed run
 reads it as any guidance entry.
 
 A drive's question names its pull request in `pr_end`, so the owner may also
-answer it by merging or closing the pull request by hand.
+answer it by merging or closing the pull request by hand. This holds for the
+goal loop's pauses, the pause `recipe run` writes for a failed step, and the
+`light-eligibility` fault. The question written when `close-run` fails has no
+`pr_end`: that pull request is already merged or closed, so only the
+operator's answer wakes it.
+
+When `recipe await` cannot read a `pr_end` pull request (`gh` fails), it
+treats that as not yet, says so on standard error and writes the record, so
+the run still pauses. In `recipe resume` the same failure is an error: the
+run stays paused and nothing starts.
 
 ## Configured event sources
 
@@ -336,12 +345,14 @@ each end of the loop:
 | `ready` with merging off or no merge action | `close-run handoff`: the merge-ready hand-off, nothing removed | the loop's own |
 | `handoff`, `failed`, `usage_limit` | A `question` pause for the named owner, with the turn's decision or question | 86 |
 | `refused` (79) | A `question` record is written; the code is kept | 79 |
-| `stopped` (a signal, or the owner's `stop`), `orphaned` (75) | No record is written: a stopped run is not listed by `recipe waiting`, and an orphaned run resumes by the dead-run path | the loop's own |
+| `stopped` by the agent's `stop` action (exit 0) | A `question` pause for the named owner, as for `handoff` | 86 |
+| `stopped` by a signal (exit 129, 130 or 143), `orphaned` (75) | No record is written: a run stopped by a signal is not listed by `recipe waiting`, and an orphaned run resumes by the dead-run path | the loop's own |
 | A `wait-owner` turn | A `question` pause instead of the blocking guidance wait | 86 |
 | `paused` (a step returned 86) | Passed up | 86 |
 | `merged`, `closed` or the hand-off, when `close-run` fails | `close_failed` is recorded and a `question` pause is written for the operator (see below) | 86, else non-zero |
 | An open-PR end whose question has an answer already | A `question` pause all the same (`--pause-if-answered`); `paused.answered` is `true`, and `recipe resume` starts the run again at once with the answer | 86 |
 | A pull request the build stage reads already merged (`merged_before_run`), as on a resume after the owner merged it by hand | The loop is skipped, and the recipe's own step runs `close-run merged` with the build stage's `pr_url` | 0, or close-run's exit |
+| A resumed run whose `await_result` says its pull request is closed and unmerged (`pr_end` is `closed`), as after the owner closed it by hand | The recipe's first steps (`autodrive-pr-entry` and `autodrive-close-closed`, or `light-pr-entry` and `light-close-closed`) run `close-run closed`, and every later agent, build and goal-loop step is skipped, so no second pull request is opened | 1 (a closed pull request is not a completed drive), or close-run's exit |
 | An open-PR end of a drive whose run folder cannot pause | `pause_failed` is recorded, with `exit: null` and the reason; no pause record exists | the loop's own, or 1 for 0 |
 | An open-PR end whose `recipe await` fails | `pause_failed` is recorded; no pause record exists | the loop's own, or 1 for 0 |
 

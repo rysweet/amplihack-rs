@@ -52,9 +52,10 @@ if [ -f "$STUB_LOG/light-reply.sh" ]; then . "$STUB_LOG/light-reply.sh"; exit 0;
 found=false; pr=""; state=NONE; url=""
 # With `named-only`, the pull request is found only when the prompt names
 # its number or its branch: a run that names neither gives the search nothing
-# to find it by.
+# to find it by. A closed, unmerged pull request does not count as
+# found, as the build prompt says.
 named() { [ ! -e "$STUB_LOG/named-only" ] || case "$input $*" in *"PR 7 "*|*"$GH_PR_BRANCH"*) ;; *) return 1 ;; esac; }
-if [ -e "$GH_STATE/created" ] && named "$@"; then found=true; pr=7; state=OPEN; url=https://github.com/o/r/pull/7; fi
+if [ -e "$GH_STATE/created" ] && [ ! -e "$GH_STATE/closed" ] && named "$@"; then found=true; pr=7; state=OPEN; url=https://github.com/o/r/pull/7; fi
 wt=$(git -C "$STUB_REPO" worktree list --porcelain | awk -v b="refs/heads/$GH_PR_BRANCH" '
   /^worktree / {p=substr($0,10)} $0 == "branch " b {print p}')
 [ -n "$wt" ] || wt="$STUB_REPO"

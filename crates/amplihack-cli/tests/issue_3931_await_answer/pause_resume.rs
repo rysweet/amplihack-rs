@@ -215,3 +215,40 @@ fn an_unknown_source_fails_at_once_and_does_not_pause() {
     assert!(is_under(&dir, &p.f.runs()));
     assert!(p.record_bytes(&dir).is_none());
 }
+
+/// A drive's question names its pull request in `pr_end`. When `gh` cannot
+/// read the pull request at pause time, that is "not yet": the run still
+/// writes its record and exits 86. In `recipe resume` the same failure is an
+/// error, and the run stays paused with nothing started.
+#[test]
+fn a_question_pause_whose_gh_fails_still_writes_its_record() {
+    // No gh/pr.json: the stand-in gh fails on `pr view`.
+    let p = paused("question", json!({"pr_end": PR_URL}));
+    let dir = p.run_to_pause(&[]);
+    assert!(p.f.record("gh.calls").contains("pr view"), "gh was asked");
+    assert_eq!(p.record(&dir)["event"]["params"]["pr_end"], PR_URL);
+
+    let before = p.record_bytes(&dir).unwrap();
+    let o = p.resume(dir.file_name().unwrap().to_str().unwrap());
+    assert_eq!(o.status.code(), Some(1), "{}", show(&o));
+    assert_eq!(p.record_bytes(&dir).unwrap(), before, "record unchanged");
+    assert_eq!(p.attempts(), 1, "nothing started");
+}
+
+/// An answer that comes for a pull request its owner has already closed
+/// says so: the result carries `pr_end`, so the resumed drive reads the
+/// close at entry and ends closed instead of building again.
+#[test]
+fn an_answer_for_a_closed_pull_request_carries_its_end() {
+    let p = paused("question", json!({"pr_end": PR_URL}));
+    p.gh("pr.json", r#"{"state":"OPEN"}"#);
+    let dir = p.run_to_pause(&[]);
+    p.gh("pr.json", r#"{"state":"CLOSED"}"#);
+    let run_id = dir.file_name().unwrap().to_str().unwrap();
+    let o = p.f.guide_text(&[run_id], "Leave it.");
+    assert!(o.status.success(), "{}", show(&o));
+    let result = p.resume_to_end(&dir);
+    assert!(result["entry"].as_str().unwrap().ends_with(".md"));
+    assert_eq!(result["pr_end"], "closed", "{result}");
+    assert_eq!(result["pr"], PR_URL, "{result}");
+}

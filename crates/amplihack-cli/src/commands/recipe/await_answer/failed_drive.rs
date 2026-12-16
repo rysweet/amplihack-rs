@@ -68,6 +68,9 @@ pub(crate) fn pause_failed_drive(drive: &FailedDrive<'_>) -> Result<bool> {
     );
     let (code, _) = pause(&AwaitArgs {
         kind: "question".to_string(),
+        // The pull request merged or closed by hand also answers it, as for
+        // the goal loop's pauses.
+        params: Some(json!({"pr_end": target}).to_string()),
         run_dir: Some(drive.run_dir.display().to_string()),
         step: Some(drive.step.to_string()),
         target: Some(target),
@@ -158,6 +161,7 @@ fn ended_on_github(pr: &PrRef, run_dir: &Path) -> bool {
     let ctx = CheckCtx {
         run_dir,
         guidance_mark: "",
+        pausing: false,
     };
     matches!(
         check_once("pr-merge", &params, &ctx),

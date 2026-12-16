@@ -363,6 +363,7 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
     let ctx = CheckCtx {
         run_dir: &run_dir,
         guidance_mark: &record.resume.guidance_mark,
+        pausing: false,
     };
     let result = match check_once(&record.event.kind, &record.event.params, &ctx)? {
         Outcome::NotYet => {

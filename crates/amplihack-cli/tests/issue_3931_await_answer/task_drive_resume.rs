@@ -280,3 +280,69 @@ fn a_resumed_task_started_light_drive_goes_on_with_its_pull_request_and_opens_no
     assert_eq!(quick_branches(&h), 1, "no second quick/ branch");
     assert!(!run.join("await.json").exists());
 }
+
+fn merge_loops(h: &Harness) -> usize {
+    inputs(h)
+        .iter()
+        .filter(|l| l["goal"] == "autodrive_pr_goal.sh")
+        .count()
+}
+
+/// A task-started run pauses on a question, and its owner closes the pull
+/// request by hand instead of answering. The close wakes the run, and the
+/// resumed run reads the pull request closed before any agent step: it
+/// closes the run as closed, runs no build or goal-loop turn and opens no
+/// second pull request.
+fn closed_by_hand(h: &Harness, recipe: &str, branch: &str) {
+    let out = start(h, recipe, branch);
+    assert_eq!(
+        out.status.code(),
+        Some(super::fixture::PAUSED),
+        "{}",
+        describe(&out)
+    );
+    assert_eq!(pr_creates(h).len(), 1, "{:?}", h.calls());
+    assert_eq!(merge_loops(h), 1, "{:?}", inputs(h));
+    let run = drive_run_dir(h, recipe);
+    let record = read_json(&run.join("await.json"));
+    assert_eq!(record["event"]["kind"], "question", "{record}");
+    assert_eq!(record["event"]["params"]["pr_end"], PR_URL, "{record}");
+
+    fs::write(h.gh.join("closed"), "").unwrap();
+    let o = resume(h, branch, &run);
+    // A closed pull request is not a completed drive (#2663).
+    assert_eq!(o.status.code(), Some(1), "{}", describe(&o));
+    let first: Value = serde_json::from_slice(o.stdout.split(|b| *b == b'\n').next().unwrap())
+        .unwrap_or_else(|e| panic!("{e}: {}", describe(&o)));
+    assert_eq!(first["event"], "occurred", "{first}");
+
+    assert_eq!(
+        pr_creates(h).len(),
+        1,
+        "no second pr create: {:?}",
+        h.calls()
+    );
+    assert_eq!(merge_loops(h), 1, "no goal-loop turn: {:?}", inputs(h));
+    assert_eq!(read_json(&run.join("run.json"))["outcome"], "closed");
+    assert!(!run.join("await.json").exists());
+}
+
+#[test]
+fn a_resumed_task_started_drive_whose_pull_request_was_closed_ends_closed() {
+    let h = task_harness(false);
+    h.policy(&format!("{BUILD_WORK}\n{POLICY}"));
+    fs::write(h.base.join("pr-turn.sh"), PR_TURN).unwrap();
+    fs::write(h.base.join("named-only"), "").unwrap();
+    closed_by_hand(&h, "auto-drive-to-merge", DERIVED);
+    assert_eq!(build_loops(&h), 1, "no second build: {:?}", inputs(&h));
+}
+
+#[test]
+fn a_resumed_task_started_light_drive_whose_pull_request_was_closed_ends_closed() {
+    let h = task_harness(false);
+    fs::write(h.base.join("pr-turn.sh"), PR_TURN).unwrap();
+    fs::write(h.base.join("light-reply.sh"), LIGHT_REPLY).unwrap();
+    git(&h.repo, &["config", "user.name", "Test"]);
+    git(&h.repo, &["config", "user.email", "test@example.com"]);
+    closed_by_hand(&h, "auto-drive-light", QUICK);
+}

@@ -38,6 +38,8 @@ const STEPS: &[&str] = &[
     "light-prereqs",
     "light-pr-input",
     "light-task-id",
+    "light-pr-entry",
+    "light-close-closed",
     "light-worktree",
     "light-base-pin",
     "light-implement",
@@ -67,7 +69,12 @@ const BUILD_STEPS: &[&str] = &[
 
 /// #3129: the goal loop runs on every PR that was not merged before the run;
 /// the eligibility measurement no longer decides what runs.
-const LOOP_COND: &str = "build_result.merged_before_run != 'true'";
+const LOOP_COND: &str =
+    "light_pr_entry.state != 'CLOSED' and build_result.merged_before_run != 'true'";
+
+/// #3931: a pull request read closed and unmerged at entry ends the run before
+/// any agent step, so the steps that otherwise always run skip on it.
+const OPEN_AT_ENTRY: &str = "light_pr_entry.state != 'CLOSED'";
 
 /// Never in a bash command of the recipe, nor anywhere in either tool.
 const PROHIBITED: &[&str] = &["--admin", "--no-verify", "SKIP=", "gh pr merge", "eval "];
@@ -308,11 +315,17 @@ fn always_steps_have_no_condition() {
         "light-prereqs",
         "light-pr-input",
         "light-task-id",
-        "light-resolve-pr",
-        "light-eligibility",
+        "light-pr-entry",
         "light-report",
     ] {
         assert_eq!(condition(&r, id), "", "{id} always runs");
+    }
+    for id in ["light-resolve-pr", "light-eligibility"] {
+        assert_eq!(
+            condition(&r, id),
+            OPEN_AT_ENTRY,
+            "{id} runs unless closed at entry"
+        );
     }
 }
 

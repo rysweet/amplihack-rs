@@ -227,7 +227,7 @@ fn closed_outcome_of(run_dir: &Path) -> Option<Value> {
 
 /// The build stage's reply for a pull request it reads merged at entry,
 /// bound to the invocation named in its prompt, as the real one is.
-const MERGED_AT_ENTRY: &str = r#"
+pub(super) const MERGED_AT_ENTRY: &str = r#"
 inv="$(printf '%s\n' "$input" "$@" | sed -n 's/^Runner-captured invocation: //p' | head -n 1)"
 o() { git --git-dir="$GH_ORIGIN" "$@"; }
 h="$(o rev-parse "refs/heads/$GH_PR_BRANCH")"; b="$(o rev-parse refs/heads/main)"; m="$(o merge-base "$h" "$b")"

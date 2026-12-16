@@ -94,6 +94,7 @@ fn a_question_is_answered_by_an_entry_after_the_mark() {
     let ctx = CheckCtx {
         run_dir: &run,
         guidance_mark: &mark,
+        pausing: false,
     };
     assert_eq!(
         check_once("question", &json!({}), &ctx).unwrap(),

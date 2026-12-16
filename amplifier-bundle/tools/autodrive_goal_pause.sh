@@ -129,12 +129,13 @@ goal_pause_target() { # <td> [<state>]
 
 # A `question` pause: the record, then 86. Any other exit of `recipe await`
 # is returned as it is. <if_answered> = 1 pauses also when the answer is
-# already there (see goal_pause_await).
-goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scratch dir> [<if_answered>]
-  local owner="$1" question="$2" target="$3" state="$4" mark="$5" dir="$6" if_answered="${7:-}" params out rc
+# already there (see goal_pause_await). <pr_end> = 0 leaves out pr_end, so
+# only the operator's answer wakes the run.
+goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scratch dir> [<if_answered>] [<pr_end>]
+  local owner="$1" question="$2" target="$3" state="$4" mark="$5" dir="$6" if_answered="${7:-}" pr_end="${8:-1}" params out rc
   # A drive's pull request merged or closed by hand also answers it (pr_end).
-  params="$(jq -cn --arg q "$question" --arg o "$owner" --arg t "$target" '{question:$q, owner:$o} + (if $t == "" then {} else {target:$t} end)
-    + (if ($t | test("^https://github\\.com/[^/]+/[^/]+/pull/[0-9]+/?$")) then {pr_end:$t} else {} end)')"
+  params="$(jq -cn --arg q "$question" --arg o "$owner" --arg t "$target" --arg e "$pr_end" '{question:$q, owner:$o} + (if $t == "" then {} else {target:$t} end)
+    + (if $e == "1" and ($t | test("^https://github\\.com/[^/]+/[^/]+/pull/[0-9]+/?$")) then {pr_end:$t} else {} end)')"
   out="$(mktemp "$dir/.await.XXXXXX")" || return 1
   goal_pause_await question "$params" "$owner" "$question" "$target" "$state" "$mark" "$out" "$if_answered"; rc=$?
   # The tail: the reason `recipe await` failed comes last.
@@ -237,7 +238,7 @@ goal_close_failed_end() { # <rc> <outcome> <state> <td> <mark>
   run_id="${AMPLIHACK_RUN_DIR%/}"; run_id="${run_id##*/}"
   question="The $outcome end of this run could not close it: recipe close-run failed (see close_failed in loop-end.json). The run record is still open, and its worktree or branch may still be there. Fix the cause and run: amplihack recipe close-run $run_id --outcome $outcome"
   target="$(goal_pause_target "$td" "$state")"
-  goal_pause_question_await "$GOAL_PAUSE_OWNER" "$question" "$target" "$state" "$mark" "$state" 1; arc=$?
+  goal_pause_question_await "$GOAL_PAUSE_OWNER" "$question" "$target" "$state" "$mark" "$state" 1 0; arc=$?
   if [ "$arc" -eq "$GOAL_PAUSE_EXIT" ]; then
     goal_pause_mark "$state"
     printf 'auto-drive goal loop: the run paused for %s: its %s end could not close it\n' "$GOAL_PAUSE_OWNER" "$outcome" >&2
@@ -264,10 +265,12 @@ goal_pause_end() {
   # build goal's ready, or a no-merge ready, is the merge-ready hand-off.
   case "$end" in
     handoff|failed|usage_limit|refused) ;;
-    # A signal stop is the operator's stop, and an orphaned loop lost the
-    # run above it: neither writes a record, so a stopped run is not listed
-    # as waiting and a dead run resumes by the dead-run path.
-    stopped|orphaned) printf '%s\n' "$rc"; return 0 ;;
+    # A signal stop (exit 129, 130 or 143) is the operator's stop, and an
+    # orphaned loop lost the run above it: neither writes a record, so a
+    # stopped run is not listed as waiting and a dead run resumes by the
+    # dead-run path. The agent's `stop` action (exit 0) pauses on a question.
+    stopped) case "$rc" in 129|130|143) printf '%s\n' "$rc"; return 0 ;; esac ;;
+    orphaned) printf '%s\n' "$rc"; return 0 ;;
     # merged and closed run the merge-cleanup stage: worktree, branch and
     # run record closed. A ready that cannot merge is the merge-ready
     # hand-off: recorded and closed, with nothing removed.

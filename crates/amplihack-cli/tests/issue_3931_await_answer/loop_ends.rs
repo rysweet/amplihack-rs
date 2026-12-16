@@ -235,3 +235,29 @@ fn a_merged_end_with_no_turn_closes_with_the_last_reading_pull_request() {
         "merged"
     );
 }
+
+/// The agent's `stop` action is not a signal stop: the pull request is
+/// still open, so the run pauses on a question for its owner.
+#[test]
+fn the_stop_action_pauses_the_run_on_a_question() {
+    let h = Harness::new();
+    h.policy(
+        r#"
+echo '{"action":"stop","args":{"owner":"the operator","text":"Stop here; the owner decides."},"why":"The owner asked the run to stop."}'
+"#,
+    );
+    let out = h.drive("auto-drive-to-merge", &["no_merge=true"]);
+    assert_eq!(
+        out.status.code(),
+        Some(super::fixture::PAUSED),
+        "{}",
+        describe(&out)
+    );
+    let end = h.loop_end();
+    assert_eq!(end["end"], "stopped", "{end}");
+    assert_eq!(end["paused"]["kind"], "question", "{end}");
+    let runs = run_dirs(&h, "auto-drive-to-merge");
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let record = read_json(&runs[0].join("await.json"));
+    assert_eq!(record["event"]["kind"], "question", "{record}");
+}
