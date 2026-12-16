@@ -28,7 +28,7 @@
 //! profile, which records no plan block, and on a login whose sign-in ends
 //! within the margin (`observe_decide`).
 
-use super::decide::{Decision, Reading, Reason, held};
+use super::decide::{Decision, Probed, Reading, Reason, held};
 use super::log::msg;
 use super::measure::ProbeLabel;
 use super::settings::Settings;
@@ -89,19 +89,27 @@ pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
 /// of the two exemptions (`exempt`: the credit fallback, or `ending`, a
 /// sign-in ending within the margin), its read answered HTTP 429 ([`is_429`])
 /// and `d` is the move the exemption makes due: the failed-probe swap, or an
-/// ending sign-in's own move. Such a login has to be left, so after a 429 it
-/// counts as one that cannot run (`Seen::live_exempt`).
+/// ending sign-in's own move. A `projected` swap, which the near-threshold
+/// rule makes in place of either (#2211), counts where they would: at once on
+/// an ending sign-in, and from the [`FAILED_PROBE_LIMIT`]th failed live probe
+/// in a row (`k`) on the credit fallback. Such a login has to be left, so
+/// after a 429 it counts as one that cannot run (`Seen::live_exempt`).
 pub fn must_leave(
-    (exempt, ending): (bool, bool),
-    live: &Reading,
+    (exempt, ending, k): (bool, bool, u32),
+    live: &Probed,
     label: Option<ProbeLabel>,
     d: &Decision,
 ) -> bool {
     let Decision::Swap { reason, .. } = d else {
         return false;
     };
-    let due = *reason == Reason::FailedProbe || (ending && *reason == Reason::SignInEnd);
-    exempt && *live == Reading::Failed && is_429(label) && due
+    let due = match reason {
+        Reason::FailedProbe => true,
+        Reason::SignInEnd => ending,
+        Reason::Projected => ending || k >= FAILED_PROBE_LIMIT,
+        _ => false,
+    };
+    exempt && live.reading == Reading::Failed && is_429(label) && due
 }
 
 /// Issue #3879: `d` and `note` from [`damp`] on a cycle whose live read was

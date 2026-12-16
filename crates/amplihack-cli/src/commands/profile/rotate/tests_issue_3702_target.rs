@@ -207,9 +207,9 @@ fn measure_kept(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 /// swap off it is `reason=projected`, which is due: the outlook is applied
 /// before the sign-in end move, which leaves a projected swap as it is.
 /// Applied the other way round, the swap would be `reason=sign-in-end`,
-/// which is not due. The target's confirming read fails while the live login
-/// can still run, so the gate rejects the target and the host stays (issue
-/// #3848).
+/// which is not due. A login whose sign-in is ending has to be left, so after
+/// its 429 the `projected` swap is made on the first such cycle, on the
+/// target's last good reading and with no read (issue #3734).
 #[test]
 fn a_failed_read_near_the_threshold_on_an_ending_sign_in_keeps_the_projected_swap() {
     use crate::commands::profile::sign_in_end::utc;
@@ -228,13 +228,16 @@ fn a_failed_read_near_the_threshold_on_an_ending_sign_in_keeps_the_projected_swa
         let rows = table(start, 94.0);
         let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
         assert_eq!(first, CycleOutcome::Stayed, "{}", f.log());
-        ctx.reread = Some(|_, _, _| (Probed::failed(), Some(ProbeLabel::Http429)));
-        ctx.call_check = None;
+        CONFIRMS.with(|n| n.set(0));
+        let before = ctx.rs.load_ledger().unwrap().expect("a ledger");
         let t = start + INTERVAL;
         let got = cycle(ctx, t, Probed::failed(), &rows, true);
-        assert_ne!(got, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("work"), "{}", f.log());
-        // The cycle's decision on its outlook, as its freshness step made it.
+        assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("late"), "{}", f.log());
+        assert_eq!(CONFIRMS.with(Cell::get), 0, "no read after the 429");
+        // The cycle's decision on its outlook, made again on the ledger the
+        // cycle started from.
+        ctx.rs.save_ledger(&before).unwrap();
         assert!(ctx.live_outlook.is_some(), "{}", f.log());
         let snap = SNAP.with(|s| s.borrow().clone()).expect("a measured cycle");
         let again = measure(ctx, &snap).unwrap().decision;

@@ -327,7 +327,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     seen.live_blocked = live_name
         .filter(|_| !on_overflow && live_blocked)
         .and_then(active_block);
-    let leave = must_leave((exempt, ending), &probe.reading, live_label, &decision);
+    let leave = must_leave((exempt, ending, failed), &probe, live_label, &decision);
     (seen.may_cross, seen.credit_fallback, seen.live_exempt) = (may_cross, fb, leave); // #3867.
     let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.
     // #3885: a live login under any standing block is never fresh room.

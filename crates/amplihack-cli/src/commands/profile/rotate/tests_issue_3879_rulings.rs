@@ -21,6 +21,11 @@
 //!   good reading. The cycle then records the target as read nothing, so the
 //!   ledger claims no room on it (`live_room` is `Some(false)`). An ordinary
 //!   plan login whose read answers 429 stays, with no read.
+//! - Crusty turn 4: a login last read near `--session-at` gets a `projected`
+//!   swap in place of those moves. On the fallback it is made on the third
+//!   429 in a row; on an ending sign-in, on the first
+//!   (`tests_issue_3702_target.rs`). A live read that was only declined, or
+//!   a 429 on the target's read alone, gives no unconfirmed move.
 //!
 //! The tests assert outcomes, decisions, which login is live, how often the
 //! confirming-read stand-in ran and the room the ledger records. None
@@ -155,6 +160,59 @@ fn on_the_fallback_a_run_of_429_reads_moves_to_a_plan_login_with_room() {
         assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
         assert_eq!(swapped_to(&f).as_deref(), Some(SPARE));
         assert_eq!(reads(), 0, "{:?}", f.logged());
+        assert_eq!(live_room(&f.rs), Some(false), "{:?}", f.logged());
+    }
+}
+
+/// Crusty turn 4: the fallback was read near `--session-at` while no plan
+/// login had room, then its reads answer 429 and a plan login regains room.
+/// The swap is `projected` from the first 429, since the last known session
+/// use is near the threshold. The first two cycles stay; the third moves to
+/// the plan login, with no read after the 429, unconfirmed.
+#[test]
+fn on_the_fallback_last_read_near_the_threshold_the_third_429_moves_the_host() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(Some(RESERVE));
+    let _env = private_env(&f, &c);
+    all_spent();
+    assert_eq!(
+        run_cycle(&mut c, Mode::Watch).unwrap(),
+        CycleOutcome::Swapped
+    );
+    assert_eq!(live_after(&f).as_deref(), Some(RESERVE));
+    swapped_earlier(&f);
+    let near = f64::from(c.settings.session_at) - 1.0;
+    readings(&[
+        (WORK, spent()),
+        (SPARE, spent()),
+        (RESERVE, new_window(room(near, 40.0))),
+    ]);
+    assert_ne!(
+        run_cycle(&mut c, Mode::Watch).unwrap(),
+        CycleOutcome::Swapped,
+        "{:?}",
+        f.logged()
+    );
+    assert_eq!(live_after(&f).as_deref(), Some(RESERVE));
+    c.reread = Some(counted());
+    let m: MeasureFn = measure_429;
+    c.measure = Some(m);
+    readings(&[
+        (WORK, spent()),
+        (SPARE, new_window(room(5.0, 40.0))),
+        (RESERVE, Probed::failed()),
+    ]);
+    for k in 1..=FAILED_PROBE_LIMIT {
+        let got = run_cycle(&mut c, Mode::Watch).unwrap();
+        assert!(c.live_outlook.is_some(), "k={k} {:?}", f.logged());
+        assert_eq!(reads(), 0, "k={k} {:?}", f.logged());
+        if k < FAILED_PROBE_LIMIT {
+            assert_ne!(got, CycleOutcome::Swapped, "k={k} {:?}", f.logged());
+            assert_eq!(live_after(&f).as_deref(), Some(RESERVE), "k={k}");
+            continue;
+        }
+        assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
+        assert_eq!(swapped_to(&f).as_deref(), Some(SPARE));
         assert_eq!(live_room(&f.rs), Some(false), "{:?}", f.logged());
     }
 }
@@ -326,30 +384,127 @@ fn a_login_whose_sign_in_ends_soon_with_no_sign_in_end_target_leaves_on_the_thir
 }
 
 /// The ruling reaches only the two exemptions: a live plan login whose
-/// sign-in is far from its end, not the credit fallback, its live reads
-/// answering 429, and `spare` with room. Each cycle up to the failed-probe
-/// limit stays, makes no read after the 429 and counts no failed probe.
+/// sign-in is far from its end, not the credit fallback, last read near
+/// `--session-at`, its next live reads answering 429, and `spare` with room.
+/// Each 429 cycle makes a `projected` swap due, which the gate judges and
+/// turns into the ALERT: no read, no move, and no failed probe counted.
 #[test]
 fn an_ordinary_plan_login_whose_reads_answer_429_stays_with_no_read() {
     NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
     let (e, s) = (env(), StandIn::new());
+    // No `$HOME` key, which would make the swap a stay before the gate. The
+    // login itself is left as it is, so its identity still matches.
+    let json = e.home.join(".claude.json");
+    let mut home: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    home.as_object_mut().unwrap().remove("primaryApiKey");
+    private(&json, &home.to_string());
     s.answer("live", &utc(Some(clock() + 20 * DAY)));
     s.answer("spare", &utc(Some(clock() + 20 * DAY)));
-    let mut ctx = ctx_with(&e, measure_ending);
+    let mut ctx = ctx_with(&e, |ctx, snap| {
+        let near = f64::from(ctx.settings.session_at) - 1.0;
+        let probes = probes_for(snap, &[("spare", rd(10.0, 10.0, None))]);
+        let live = rd(near, 10.0, None);
+        decide_with(ctx, snap, live, probes, (ctx.now)(), &Extra::default())
+    });
     ctx.pause = |_| {};
     ctx.now = clock;
     ctx.identity = tests_fixture_identity::read;
     ctx.sign_in_claude = s.claude();
     ctx.settings.upgrade_margin = 100;
     ctx.reread = Some(counted());
+    ctx.identity_budget.reset();
+    let first = run_cycle(&mut ctx, Mode::Watch).unwrap();
+    assert_eq!(first, CycleOutcome::Stayed);
+    let m: MeasureFn = measure_ending;
+    ctx.measure = Some(m);
     for k in 1..=FAILED_PROBE_LIMIT {
         ctx.identity_budget.reset();
         let got = run_cycle(&mut ctx, Mode::Watch).unwrap();
         let live = e.rs.load_ledger().unwrap().and_then(|l| l.live);
         let log = std::fs::read_to_string(&e.rs.log).unwrap_or_default();
-        assert_ne!(got, CycleOutcome::Swapped, "k={k} {log}");
+        assert!(ctx.live_outlook.is_some(), "k={k} {log}");
+        // The gate had a move to judge: a stay decided before it is `Stayed`.
+        assert_eq!(got, CycleOutcome::Alerted, "k={k} {log}");
         assert_ne!(live.as_deref(), Some("spare"), "k={k} {log}");
         assert_eq!(reads(), 0, "k={k} {log}");
         assert_eq!(ctx.failed_live, 0, "k={k} {log}");
     }
+}
+
+/// One watch cycle on a live login whose sign-in ends within the margin,
+/// measured by `measure`, with `reread` as the confirming read. The outcome,
+/// checked against the login live after it, and the log.
+fn ending_cycle(measure: MeasureFn, reread: RereadFn) -> (CycleOutcome, String) {
+    NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
+    let (e, s) = (env(), StandIn::new());
+    s.answer("live", &utc(Some(clock() + HOUR)));
+    s.answer("spare", &utc(Some(clock() + 20 * DAY)));
+    let mut ctx = ctx_with(&e, measure);
+    ctx.pause = |_| {};
+    ctx.now = clock;
+    ctx.identity = tests_fixture_identity::read;
+    ctx.sign_in_claude = s.claude();
+    ctx.settings.upgrade_margin = 100;
+    ctx.reread = Some(reread);
+    ctx.identity_budget.reset();
+    READS.with(|r| r.set(0));
+    let got = run_cycle(&mut ctx, Mode::Watch).unwrap();
+    let live = e.rs.load_ledger().unwrap().and_then(|l| l.live);
+    let log = std::fs::read_to_string(&e.rs.log).unwrap_or_default();
+    let moved = got == CycleOutcome::Swapped;
+    assert_eq!(moved, live.as_deref() == Some("spare"), "{log}");
+    (got, log)
+}
+
+/// A live read only declined under an earlier 429's retry deadline sent no
+/// request, so the target is read as usual. A confirming read that succeeds
+/// confirms the move; one that fails for another reason than a 429 leaves the
+/// host where it is, since no read of the cycle was refused.
+#[test]
+fn a_declined_live_read_on_an_ending_sign_in_still_reads_the_target() {
+    fn declined(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+        let probes = probes_for(snap, &[("spare", rd(10.0, 10.0, None))]);
+        let extra = Extra {
+            live_label: Some(ProbeLabel::RetryHeld),
+            ..Extra::default()
+        };
+        decide_with(ctx, snap, Probed::failed(), probes, (ctx.now)(), &extra)
+    }
+    let (got, log) = ending_cycle(declined, counted_read);
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(reads(), 1, "{log}");
+    let (got, log) = ending_cycle(declined, |ctx, who, left| {
+        counted_read(ctx, who, left);
+        (Probed::failed(), Some(ProbeLabel::Timeout))
+    });
+    assert_eq!(got, CycleOutcome::Alerted, "{log}");
+    assert_eq!(reads(), 1, "{log}");
+}
+
+/// A live login whose sign-in is ending and whose own read succeeded can
+/// still run: a 429 on the target's confirming read alone gives no
+/// unconfirmed move.
+#[test]
+fn a_429_on_the_targets_read_alone_gives_no_move_off_an_ending_sign_in() {
+    let (got, log) = ending_cycle(
+        |ctx, snap| {
+            let probes = probes_for(snap, &[("spare", rd(10.0, 10.0, None))]);
+            let live = rd(20.0, 10.0, None);
+            let m = decide_with(ctx, snap, live, probes, (ctx.now)(), &Extra::default())?;
+            FIRST.with(|f| *f.borrow_mut() = Some(m.decision.clone()));
+            Ok(m)
+        },
+        |ctx, who, left| {
+            counted_read(ctx, who, left);
+            (Probed::failed(), Some(ProbeLabel::Http429))
+        },
+    );
+    let want = Decision::Swap {
+        to: n("spare"),
+        reason: Reason::SignInEnd,
+    };
+    assert_eq!(FIRST.with(|f| f.borrow().clone()), Some(want), "{log}");
+    assert_eq!(got, CycleOutcome::Stayed, "{log}");
+    assert_eq!(reads(), 1, "{log}");
 }

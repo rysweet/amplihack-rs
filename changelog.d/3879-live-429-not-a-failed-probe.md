@@ -19,8 +19,12 @@ Fixes [#3879](https://github.com/rysweet/amplihack-rs/issues/3879).
   threshold swap a failed live probe gives. A threshold swap on a measured
   live reading, and a `projected` swap made on the last known reading near
   the session threshold, are unchanged and stay due.
-- On both of those logins, after a live 429 the move is made unconfirmed on
-  the target's last good reading, with no read
-  ([#3734](https://github.com/rysweet/amplihack-rs/issues/3734)): a login
-  that has to be left counts as one that cannot run. On any other live plan
-  login that can still run, a 429 read gives no unconfirmed move.
+- On both of those logins, after a live read that answered HTTP 429 in the
+  cycle, the move is made unconfirmed on the target's last good reading,
+  with no read ([#3734](https://github.com/rysweet/amplihack-rs/issues/3734)):
+  a login that has to be left counts as one that cannot run. That includes
+  the `projected` swap, on the fallback from the third failed read in a row
+  and on an ending sign-in at once. When the live read was only declined
+  under an earlier deadline, no request was sent and the target is read as
+  usual. On any other live plan login that can still run, a 429 read gives
+  no unconfirmed move.
