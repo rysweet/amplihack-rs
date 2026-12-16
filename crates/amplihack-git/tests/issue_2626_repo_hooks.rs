@@ -94,7 +94,7 @@ fn installs_both_hook_types_once() {
     }
     assert_eq!(
         fixture.calls().trim(),
-        "install --hook-type pre-commit --hook-type pre-push"
+        "install --allow-missing-config --hook-type pre-commit --hook-type pre-push"
     );
     assert!(hook(&hooks, "pre-commit").is_file());
     assert!(hook(&hooks, "pre-push").is_file());
