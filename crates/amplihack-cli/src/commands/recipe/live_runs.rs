@@ -372,7 +372,7 @@ pub(crate) fn run_end(guidance_dir: &Path) -> Option<RunEnd> {
 /// Whether the run in `run_dir` is running now. See the module docs.
 #[cfg(target_os = "linux")]
 pub(super) fn is_live(run_dir: &Path, pointer_run_id: Option<&str>) -> bool {
-    use crate::commands::cleanup::run_dir::{RunReport, pid_start_ticks};
+    use crate::commands::cleanup::run_dir::{RunReport, live_pid_start_ticks};
     let report = RunReport::read(run_dir).ok();
     if report.as_ref().is_some_and(|r| r.ended_at.is_some()) {
         return false;
@@ -391,7 +391,7 @@ pub(super) fn is_live(run_dir: &Path, pointer_run_id: Option<&str>) -> bool {
         };
         u32::try_from(record.runner.pid)
             .ok()
-            .and_then(pid_start_ticks)
+            .and_then(live_pid_start_ticks)
             .is_some_and(|ticks| ticks == record.runner.start_ticks)
     })
 }

@@ -94,7 +94,11 @@ fn the_run_inputs_are_saved_private_and_without_secrets() {
     let mut inputs = std::collections::BTreeMap::new();
     inputs.insert("task_description".to_string(), "build it".to_string());
     inputs.insert("GH_TOKEN".to_string(), "x".to_string());
-    write_resume_context(&run, &inputs).unwrap();
+    write_resume_context(&run, &inputs, Path::new("/bundle/recipes/build.yaml")).unwrap();
+    assert_eq!(
+        read_resume_recipe(&run).unwrap().as_deref(),
+        Some(Path::new("/bundle/recipes/build.yaml"))
+    );
     let path = run.join(RESUME_CONTEXT_FILE);
     let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
@@ -156,4 +160,41 @@ fn unsafe_records_are_refused() {
         read_record(&run.join("none.json")),
         Err(RecordError::Missing(_))
     ));
+}
+
+#[test]
+fn an_answer_already_there_still_pauses_with_pause_if_answered() {
+    let (_tmp, run) = private_dir();
+    let answer = run.join("answer.txt");
+    std::fs::write(&answer, "go on").unwrap();
+    let params = json!({"path": answer.display().to_string()}).to_string();
+    // Without the flag the step goes on and nothing is recorded.
+    let (code, line) = pause(&args("answer", &params, &run)).unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(line["event"], "occurred");
+    assert!(!run.join(AWAIT_FILE).exists());
+    // With it the run pauses, and the record says the event has happened.
+    let mut with_flag = args("answer", &params, &run);
+    with_flag.pause_if_answered = true;
+    let (code, line) = pause(&with_flag).unwrap();
+    assert_eq!(code, PAUSED_EXIT);
+    assert_eq!(line["event"], "paused");
+    assert_eq!(line["occurred"], true);
+    let record = read_record(&run.join(AWAIT_FILE)).unwrap();
+    assert_eq!(record.event.kind, "answer");
+}
+
+#[test]
+fn a_malformed_after_is_refused_at_pause_time() {
+    let (_tmp, run) = private_dir();
+    for after in [json!("yesterday"), json!(-1), json!(1.5), json!(true)] {
+        let params =
+            json!({"comment_on": "https://github.com/o/r/pull/1", "after": after}).to_string();
+        let error = pause(&args("answer", &params, &run)).unwrap_err();
+        assert!(format!("{error:#}").contains("after"), "{after}: {error:#}");
+        assert!(!run.join(AWAIT_FILE).exists(), "{after}");
+    }
+    let params =
+        json!({"comment_on": "https://github.com/o/r/pull/1", "author": "a b"}).to_string();
+    assert!(pause(&args("answer", &params, &run)).is_err());
 }

@@ -48,6 +48,52 @@ fn answer_comment_pauses_then_resumes_on_a_newer_comment() {
 }
 
 #[test]
+fn an_unmarked_comment_answer_ignores_existing_comments_and_other_authors() {
+    // No `after`: the pull request already holds the run's own comment and
+    // a bot's, and neither may answer. The pause marks the newest comment.
+    let p = paused(
+        "answer",
+        json!({"comment_on": PR_URL, "author": "maintainer"}),
+    );
+    p.gh(
+        "comments.json",
+        r#"[{"id":7,"body":"status","user":{"login":"maintainer"}},{"id":9,"body":"ci","user":{"login":"ci[bot]"}}]"#,
+    );
+    let dir = p.run_to_pause(&[]);
+    assert_eq!(p.record(&dir)["event"]["params"]["after"], 9);
+    // A newer comment by another author does not answer it.
+    p.gh(
+        "comments.json",
+        r#"[{"id":7,"body":"status","user":{"login":"maintainer"}},{"id":9,"body":"ci","user":{"login":"ci[bot]"}},{"id":10,"body":"done","user":{"login":"ci[bot]"}}]"#,
+    );
+    p.resume_not_yet(&dir);
+    p.gh(
+        "comments.json",
+        r#"[{"id":7,"body":"status","user":{"login":"maintainer"}},{"id":10,"body":"done","user":{"login":"ci[bot]"}},{"id":11,"body":"go","user":{"login":"Maintainer"}}]"#,
+    );
+    let result = p.resume_to_end(&dir);
+    assert_eq!(result["comment_id"], 11);
+    assert_eq!(result["text"], "go");
+}
+
+#[test]
+fn a_malformed_after_fails_at_once_and_does_not_pause() {
+    let p = paused(
+        "answer",
+        json!({"comment_on": PR_URL, "after": "last tuesday"}),
+    );
+    let o = p.run(&[]);
+    assert_ne!(
+        o.status.code(),
+        Some(super::fixture::PAUSED),
+        "{}",
+        show(&o)
+    );
+    assert_eq!(p.f.record("await.rc.1").trim(), "1", "{}", show(&o));
+    assert!(p.record_bytes(&p.run_dir(1)).is_none());
+}
+
+#[test]
 fn pr_merge_pauses_then_resumes_when_the_other_pr_merges() {
     let p = paused("pr-merge", json!({"repo": "o/r", "pr": 8}));
     p.gh("pr.json", r#"{"state":"OPEN"}"#);

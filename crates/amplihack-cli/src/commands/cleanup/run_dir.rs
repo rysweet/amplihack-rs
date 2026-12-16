@@ -402,6 +402,19 @@ pub(crate) fn pid_start_ticks(pid: u32) -> Option<u64> {
     parse_start_ticks(&stat)
 }
 
+/// The start ticks of `pid` while it is still running, or `None`: a process
+/// that has exited and not yet been reaped (state `Z` or `X`) has its
+/// `/proc` entry still, but is not alive (issue #3931: a run whose process
+/// died is resumable before its parent reaps it).
+pub(crate) fn live_pid_start_ticks(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let close = stat.rfind(')')?;
+    match stat[close + 1..].split_whitespace().next()? {
+        "Z" | "X" | "x" => None,
+        _ => parse_start_ticks(&stat),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OwnedKind {
     Worktree,

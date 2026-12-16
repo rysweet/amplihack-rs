@@ -84,6 +84,8 @@ pub(crate) fn validate(kind: &str, params: &Value) -> Result<()> {
                 Ok(())
             } else if !text("comment_on").is_empty() {
                 parse_pr_url(text("comment_on")).map_err(|e| anyhow::anyhow!("answer: {e}"))?;
+                validate_after(params.get("after"))?;
+                validate_author(params.get("author"))?;
                 Ok(())
             } else {
                 bail!("answer: give path or comment_on")
@@ -148,21 +150,104 @@ fn question(params: &Value, ctx: &CheckCtx<'_>) -> Outcome {
     }
 }
 
+/// `after` of an `answer` on a comment: absent, a comment id (a number or a
+/// string of digits) or an RFC 3339 time. Anything else would match no
+/// comment, and the run would wait for ever, so it is refused at pause time.
+fn validate_after(after: Option<&Value>) -> Result<()> {
+    match after {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Number(n)) if n.as_u64().is_some() => Ok(()),
+        Some(Value::String(s)) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s
+            .parse::<u64>()
+            .map(|_| ())
+            .map_err(|_| anyhow::anyhow!("answer: after {s:?} is not a comment id")),
+        Some(Value::String(s)) if chrono::DateTime::parse_from_rfc3339(s).is_ok() => Ok(()),
+        Some(other) => bail!("answer: after must be a comment id or an RFC 3339 time, not {other}"),
+    }
+}
+
+/// `author` of an `answer` on a comment: absent, or a GitHub login.
+fn validate_author(author: Option<&Value>) -> Result<()> {
+    match author {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::String(s))
+            if (1..=100).contains(&s.len())
+                && s.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'[' | b']')
+                }) =>
+        {
+            Ok(())
+        }
+        Some(other) => bail!("answer: author must be a GitHub login, not {other}"),
+    }
+}
+
+/// The comments on the pull request an `answer` names.
+fn pr_comments(comment_on: &str) -> Result<Vec<Value>> {
+    let pr = parse_pr_url(comment_on).map_err(|e| anyhow::anyhow!("answer: {e}"))?;
+    let endpoint = format!(
+        "repos/{}/{}/issues/{}/comments",
+        pr.owner, pr.repo, pr.number
+    );
+    let pages = gh_json_pages(&["api", "--paginate", &endpoint])?;
+    Ok(pages
+        .iter()
+        .filter_map(Value::as_array)
+        .flatten()
+        .cloned()
+        .collect())
+}
+
+/// The params of an `answer` pause with the comment mark taken now: an
+/// `answer` on `comment_on` with no `after` gets the newest comment id on
+/// the pull request (0 when it has none), so only a comment written after
+/// the pause answers it. The pull request always holds the run's own and
+/// bot comments, which must not count. Other params are returned as given.
+pub(crate) fn answer_mark_now(kind: &str, params: &Value) -> Result<Value> {
+    let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
+    let unmarked = matches!(params.get("after"), None | Some(Value::Null));
+    if kind != "answer" || !text("path").is_empty() || text("comment_on").is_empty() || !unmarked {
+        return Ok(params.clone());
+    }
+    let newest = pr_comments(text("comment_on"))?
+        .iter()
+        .filter_map(|c| c.get("id").and_then(Value::as_u64))
+        .max()
+        .unwrap_or(0);
+    let mut marked = params.clone();
+    if let Some(map) = marked.as_object_mut() {
+        map.insert("after".to_string(), json!(newest));
+    }
+    Ok(marked)
+}
+
+/// Whether `comment` was written by `author` (case-insensitive, as GitHub
+/// logins are). With no author, every comment counts.
+fn comment_by(comment: &Value, author: Option<&str>) -> bool {
+    match author {
+        None => true,
+        Some(author) => comment
+            .pointer("/user/login")
+            .and_then(Value::as_str)
+            .is_some_and(|login| login.eq_ignore_ascii_case(author)),
+    }
+}
+
 /// `answer`: a file present, or a new comment on a pull request.
 fn answer(params: &Value) -> Result<Outcome> {
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
     if !text("path").is_empty() {
         return answer_file(Path::new(text("path")));
     }
-    let pr = parse_pr_url(text("comment_on")).map_err(|e| anyhow::anyhow!("answer: {e}"))?;
+    validate_after(params.get("after"))?;
+    validate_author(params.get("author"))?;
     let after = params.get("after").cloned().unwrap_or(Value::Null);
-    let endpoint = format!(
-        "repos/{}/{}/issues/{}/comments",
-        pr.owner, pr.repo, pr.number
-    );
-    let pages = gh_json_pages(&["api", "--paginate", &endpoint])?;
-    for comment in pages.iter().filter_map(Value::as_array).flatten() {
-        if comment_is_after(comment, &after) {
+    let author = params
+        .get("author")
+        .and_then(Value::as_str)
+        .filter(|a| !a.is_empty());
+    for comment in &pr_comments(text("comment_on"))? {
+        if comment_is_after(comment, &after) && comment_by(comment, author) {
             let body = comment
                 .get("body")
                 .and_then(Value::as_str)
@@ -180,7 +265,9 @@ fn answer(params: &Value) -> Result<Outcome> {
 }
 
 /// Whether `comment` comes after `after`: a comment id (number) or an
-/// RFC 3339 time. With neither, every comment counts.
+/// RFC 3339 time. With neither, every comment counts; `recipe await` always
+/// sets a mark ([`answer_mark_now`]), so that is only a record written by
+/// hand.
 fn comment_is_after(comment: &Value, after: &Value) -> bool {
     match after {
         Value::Number(n) => comment

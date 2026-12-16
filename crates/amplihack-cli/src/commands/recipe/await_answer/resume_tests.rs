@@ -45,7 +45,12 @@ fn saved() -> Map<String, Value> {
 #[test]
 fn a_resumed_drive_never_carries_merge_authority() {
     let rec = record("r1", "/state");
-    let args = resume_context(&saved(), &rec, &json!({"ok": true}), true);
+    let args = resume_context(
+        &saved(),
+        &rec.resume.autodrive_state_dir,
+        &json!({"ok": true}),
+        true,
+    );
     assert!(args.contains(&"task_description=do the thing".to_string()));
     assert!(args.contains(&"pr_number=12".to_string()));
     assert!(args.contains(&"no_merge=true".to_string()));
@@ -66,7 +71,12 @@ fn a_resumed_drive_never_carries_merge_authority() {
 #[test]
 fn another_recipe_gets_its_context_and_the_result_only() {
     let rec = record("r1", "");
-    let args = resume_context(&saved(), &rec, &json!("yes"), false);
+    let args = resume_context(
+        &saved(),
+        &rec.resume.autodrive_state_dir,
+        &json!("yes"),
+        false,
+    );
     assert!(args.contains(&"task_description=do the thing".to_string()));
     assert!(args.contains(&r#"await_result="yes""#.to_string()));
     assert!(!args.iter().any(|a| a.starts_with("no_merge=")));
@@ -108,7 +118,7 @@ fn a_dead_unfinished_attempt_is_not_alive() {
     let pid = std::process::id();
     let report = json!({
         "schema_version": 1, "run_id": "x", "pid": pid,
-        "pid_start_ticks": pid_start_ticks(pid), "outcome": "interrupted",
+        "pid_start_ticks": crate::commands::cleanup::run_dir::pid_start_ticks(pid), "outcome": "interrupted",
     });
     std::fs::write(dir.path().join("run.json"), report.to_string()).unwrap();
     assert!(attempt_alive(dir.path()));

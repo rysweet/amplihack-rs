@@ -26,6 +26,18 @@ const RUNNER_BODY: &str = r#"
 n=$(( $(cat "$RECORD_DIR/attempts" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$RECORD_DIR/attempts"
 printf '%s\n' "$AMPLIHACK_RUN_DIR" > "$RECORD_DIR/run_dir.$n"
+if [ -n "${DIE_ON_FIRST:-}" ] && [ "$n" = 1 ]; then
+  # The drive's process dies mid-step. The runner's parent is `recipe run`:
+  # this keeps its stderr (the test's pipe) open, so the test sees this
+  # runner exit too, then kills `recipe run` before it can record an end.
+  case "$(tr '\0' ' ' < "/proc/$PPID/cmdline")" in
+    *" recipe run "*) ;;
+    *) echo "the runner's parent is not recipe run" > "$RECORD_DIR/die.err"; exit 1 ;;
+  esac
+  exec 9>"/proc/$PPID/fd/2"
+  kill -KILL "$PPID"
+  exit 0
+fi
 ctx=; prev=
 for a in "$@"; do [ "$prev" = "--context-file" ] && ctx=$a; prev=$a; done
 : > "$RECORD_DIR/context.$n"
@@ -90,6 +102,26 @@ impl Paused {
             ("PARAMS", self.params.clone()),
             ("RECIPE_PATH", self.f.recipe.display().to_string()),
         ]
+    }
+
+    /// `recipe run` whose process is killed (SIGKILL) during its first
+    /// step, so it records no end and writes no pause record. Returns the
+    /// run folder.
+    pub fn run_and_die(&self, args: &[&str]) -> PathBuf {
+        let mut env = self.env();
+        env.push(("DIE_ON_FIRST", "1".to_string()));
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let o = self.f.recipe_run(RUNNER_BODY, args, &env);
+        assert_eq!(
+            self.f.record_opt("die.err"),
+            None,
+            "the runner could not kill recipe run"
+        );
+        assert_eq!(o.status.code(), None, "recipe run was killed: {}", show(&o));
+        assert_eq!(self.attempts(), 1);
+        let dir = self.run_dir(1);
+        assert!(self.record_bytes(&dir).is_none(), "no pause record");
+        dir
     }
 
     /// `recipe run` of the fixture recipe, to its end.

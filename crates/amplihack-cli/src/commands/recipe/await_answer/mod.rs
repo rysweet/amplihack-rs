@@ -5,6 +5,9 @@
 //! `{"event":"occurred","result":...}` and exits 0, so the step goes on.
 //! Otherwise it writes the pause record, `<run folder>/await.json`
 //! ([`record`]), prints `{"event":"paused",...}` and exits [`PAUSED_EXIT`].
+//! With `--pause-if-answered` it writes the record and exits
+//! [`PAUSED_EXIT`] even when the event has already happened
+//! (`"occurred":true`), so `recipe resume` starts the run again at once.
 //! Every layer above (the goal loop, the drive recipe, `recipe run`) passes
 //! that code up as a pause, not a failure, and ends. Nothing waits: no
 //! sleep, timer or interval exists in this path. `recipe resume` checks the
@@ -28,7 +31,7 @@ use crate::cli_subcommands::AwaitArgs;
 use crate::command_error::exit_error;
 use crate::commands::cleanup::run_dir::now_rfc3339;
 use crate::run_guidance::sanitize::sanitize_line;
-use event::{CheckCtx, Outcome, check_once, guidance_mark_now, validate};
+use event::{CheckCtx, Outcome, answer_mark_now, check_once, guidance_mark_now, validate};
 use record::{AWAIT_CONTEXT_FILE, AwaitRecord, EventSpec, KIND_PAUSED, Resume, VERSION};
 
 /// The exit code of a paused run. 75, 79 and 81 are taken; 86 is not.
@@ -129,6 +132,9 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     }
     let params = params_of(args)?;
     validate(&args.kind, &params)?;
+    // An `answer` on a pull request comment is marked now, so the run's own
+    // comments and those already there do not answer it.
+    let params = answer_mark_now(&args.kind, &params)?;
     let run_dir = PathBuf::from(env_or(&args.run_dir, RUN_DIR_ENV));
     if run_dir.as_os_str().is_empty() || !run_dir.is_absolute() {
         bail!("no run folder: give --run-dir or run inside a recipe run ({RUN_DIR_ENV})");
@@ -148,9 +154,18 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
         run_dir: &run_dir,
         guidance_mark: &guidance_mark,
     };
-    if let Outcome::Occurred(result) = check_once(&args.kind, &params, &ctx)? {
-        return Ok((0, json!({"event": "occurred", "result": result})));
-    }
+    // With --pause-if-answered an event that has already happened still
+    // pauses the run: the record is written, and `recipe resume` finds the
+    // event at once and starts the same run again with the answer. A step
+    // that cannot read the answer itself (an end of the goal loop) uses it,
+    // so the run keeps its context instead of ending.
+    let occurred = match check_once(&args.kind, &params, &ctx)? {
+        Outcome::Occurred(result) if !args.pause_if_answered => {
+            return Ok((0, json!({"event": "occurred", "result": result})));
+        }
+        Outcome::Occurred(_) => true,
+        Outcome::NotYet => false,
+    };
     // What the step did not name comes from the run folder itself: the
     // recipe and working folder from run.json, the inputs from
     // resume-context.json (written by `recipe run`).
@@ -205,6 +220,7 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
             "kind": args.kind,
             "run_id": run_id,
             "record": path.display().to_string(),
+            "occurred": occurred,
             "exit": PAUSED_EXIT,
         }),
     ))

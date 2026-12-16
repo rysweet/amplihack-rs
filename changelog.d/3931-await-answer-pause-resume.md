@@ -6,7 +6,11 @@
   leaves no process behind. `amplihack recipe resume` starts the same run
   again once its event has happened. A resumed drive always runs with
   `no_merge=true`, so a drive that pauses once ends at the merge-ready
-  hand-off; merging then takes a new drive.
+  hand-off; merging then takes a new drive. `recipe resume` also starts again
+  a run whose process died mid-step with no pause record, when its `run.json`
+  is unfinished and it still holds `resume-context.json`.
+- `recipe await --pause-if-answered` pauses even when the answer is already
+  there, so `recipe resume` goes on at once.
 - `amplihack recipe close-run` is the merge-cleanup stage of a drive. It
   removes what the run owns after a merge or close, keeps any worktree with
   uncommitted or unpushed work, and records the outcome in `run.json`.
@@ -18,10 +22,14 @@
 - When `close-run` fails, the goal loop records `close_failed` in
   `loop-end.json`, the report's `stop_reason` is `close_failed`, and the run
   pauses for the operator (or ends non-zero) instead of ending as a success.
-- An open-PR end that does not pause records why in `loop-end.json`:
-  `pause_failed` when `recipe await` fails, `guidance_waiting` (with the
-  answer) when an answer came that no turn read. The report's `stop_reason`
-  names it, and the run does not end 0.
+- An open-PR end whose answer is already there pauses all the same, so the
+  run keeps its context. An open-PR end that does not pause records why in
+  `loop-end.json`: `pause_failed` when `recipe await` fails or the drive's run
+  folder cannot pause. The report's `stop_reason` names it, the run does not
+  end 0, and a failed write of that evidence is said on standard error.
+- An `answer` pause on a pull request comment with no `after` is marked at
+  the newest comment when the run pauses, and takes an optional `author`. A
+  malformed `after` is refused at pause time.
 
 See [docs/reference/await-answer.md](../docs/reference/await-answer.md).
 

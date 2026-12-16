@@ -810,6 +810,10 @@ pub struct AwaitArgs {
     /// the newest entry now
     #[arg(long = "guidance-mark", value_name = "ENTRY")]
     pub guidance_mark: Option<String>,
+    /// Write the pause record and exit 86 even when the event has already
+    /// happened, so `recipe resume` starts the run again at once
+    #[arg(long = "pause-if-answered")]
+    pub pause_if_answered: bool,
 }
 
 /// The pull request whose guidance folder `recipe guidance` reads after the

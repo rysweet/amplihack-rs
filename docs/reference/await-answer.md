@@ -66,7 +66,7 @@ failing) is an error, never "not yet".
 | --- | --- | --- | --- |
 | `question` | `question`, `owner`, `target` (all optional) | A guidance entry newer than the recorded guidance mark is in the run's guidance folder or, when `target` is a pull request URL, that pull request's guidance folder | `{"kind":"question","entry":<name>}` |
 | `answer` | `path` (absolute) | The file exists, is a regular file owned by this user and is not a symlink. A symlink, another user's file or a non-regular file is refused. | `{"kind":"answer","path","text"}`, text capped at 16 KiB |
-| `answer` | `comment_on` (pull request URL), `after` (comment id or RFC 3339 time, optional) | A comment on that pull request has an id above `after`, or was created after it. With no `after`, any comment counts. | `{"kind":"answer","comment_id","author","url","text"}` |
+| `answer` | `comment_on` (pull request URL), `after` (comment id or RFC 3339 time, optional), `author` (GitHub login, optional) | A comment on that pull request has an id above `after`, or was created after it, and, with `author`, was written by that login (case-insensitive). With no `after`, `recipe await` sets it to the newest comment id on the pull request when the run pauses (0 when there is none), so the run's own comments, bot comments and any comment already there never answer it. An `after` that is not a comment id or an RFC 3339 time, or an `author` that is not a login, is refused at pause time. | `{"kind":"answer","comment_id","author","url","text"}` |
 | `pr-merge` | `repo` (`owner/name`), `pr` (number) | `gh pr view` reports `MERGED` or `CLOSED` | `{"kind":"pr-merge","outcome":"merged"\|"closed","repo","pr"}` |
 | `check` | `repo`, `ref` (branch or SHA), `name` (optional) | Every check run on the ref (or every run with that name) has status `completed`, and there is at least one | `{"kind":"check","ref","checks":[{"name","conclusion"}]}` |
 
@@ -108,7 +108,7 @@ of pausing for ever.
 amplihack recipe await --kind KIND [--params JSON] [--run-dir PATH]
   [--recipe RECIPE] [--step STEP] [--target URL] [--owner OWNER]
   [--question TEXT] [--context-file PATH] [--working-dir PATH]
-  [--autodrive-state-dir PATH] [--guidance-mark ENTRY]
+  [--autodrive-state-dir PATH] [--guidance-mark ENTRY] [--pause-if-answered]
 ```
 
 | Option | Meaning | Default |
@@ -123,11 +123,15 @@ amplihack recipe await --kind KIND [--params JSON] [--run-dir PATH]
 | `--working-dir` | The folder `recipe resume` starts the recipe in | the `cwd` in `run.json` |
 | `--autodrive-state-dir` | The drive's state folder | empty |
 | `--guidance-mark` | The guidance entry a `question`'s answer must be newer than | the newest entry now |
+| `--pause-if-answered` | Pause even when the event has already happened, so `recipe resume` starts the run again at once with the answer | off |
 
 It checks the event once. When the event has happened, it prints
 `{"event":"occurred","result":...}` and exits 0. Otherwise it writes the
-pause record, prints `{"event":"paused","kind","run_id","record","exit":86}`
-and exits 86. A run folder that is missing or relative, an unknown kind, or
+pause record, prints
+`{"event":"paused","kind","run_id","record","occurred":false,"exit":86}` and
+exits 86. With `--pause-if-answered`, an event that has already happened is
+also recorded and exits 86, with `"occurred":true`: the record keeps the same
+mark, so `recipe resume` finds the event at once. A run folder that is missing or relative, an unknown kind, or
 params that do not suit the kind, exit 1 with nothing written.
 
 `recipe run` saves the run's operator inputs as `resume-context.json` in the
@@ -189,7 +193,8 @@ A step that ends in exit 79 or 75 keeps that code even when it left a record.
 amplihack recipe resume <RUN_ID | RECORD_PATH> [--json]
 ```
 
-`RECORD_PATH` is the absolute path of an `await.json`. The command:
+`RECORD_PATH` is the absolute path of an `await.json`. For a run with a
+pause record, the command:
 
 1. Reads the record with every check above and refuses a record whose
    `run_id` is not its folder's name.
@@ -223,9 +228,36 @@ To merge, the operator starts a new drive with merging on for the same pull
 request once the resumed run has handed off. `recipe resume` has no flag that
 grants merge authority again (see [Known limits](#known-limits)).
 
+### A run whose process died
+
+A run whose process was killed mid-step (out of memory, `SIGKILL`, a reboot)
+never paused, so it has no `await.json`. `recipe resume <RUN_ID>` starts it
+again too, when all of these hold:
+
+- `run.json` names the run and has no end time. A run that ended, whatever
+  its outcome, is refused: there is nothing to resume.
+- No attempt of the run is alive (step 2 above). A process that has exited
+  and is not yet reaped counts as dead.
+- The run folder still holds `resume-context.json`, which `recipe run` writes
+  when it starts and removes only when the run ends without a pause. It must
+  be a private regular file of this user.
+
+Nothing is checked first. The recipe is the one the run was started with
+(`resume-recipe`, written beside `resume-context.json`; else the name in
+`run.json`), in the working folder `run.json` records, in the same run folder
+and under the same run id. The context is the saved inputs plus
+`await_result={"kind":"process-died","pid","started_at"}`, with the same
+rules as above: no stored key grants merge authority, and a drive is started
+with `no_merge=true`. Durable recovery replays the steps that completed.
+
+A supervisor that sees a run end without a record can therefore always call
+`amplihack recipe resume <RUN_ID>`: it resumes a paused run once its event
+has happened, resumes a dead run at once, and refuses a live or ended one.
+
 With `--json` the event check is printed as one object:
-`{"event":"not-yet",...,"exit":86}` or
-`{"event":"occurred","run_id","kind","result","recipe"}`.
+`{"event":"not-yet",...,"exit":86}`,
+`{"event":"occurred","run_id","kind","result","recipe"}`, or, for a run
+whose process died, `{"event":"process-died","run_id","result","recipe"}`.
 
 | Exit | Meaning |
 | --- | --- |
@@ -282,8 +314,9 @@ each end of the loop:
 | A `wait-owner` turn | A `question` pause instead of the blocking guidance wait | 86 |
 | `paused` (a step returned 86) | Passed up | 86 |
 | `merged`, `closed` or the hand-off, when `close-run` fails | `close_failed` is recorded and a `question` pause is written for the operator (see below) | 86, else non-zero |
+| An open-PR end whose question has an answer already | A `question` pause all the same (`--pause-if-answered`); `paused.answered` is `true`, and `recipe resume` starts the run again at once with the answer | 86 |
+| An open-PR end of a drive whose run folder cannot pause | `pause_failed` is recorded, with `exit: null` and the reason; no pause record exists | the loop's own, or 1 for 0 |
 | An open-PR end whose `recipe await` fails | `pause_failed` is recorded; no pause record exists | the loop's own, or 1 for 0 |
-| An open-PR end whose question has an answer already | `guidance_waiting` is recorded with the answer; no pause record exists | the loop's own, or 1 for 0 |
 
 ### When an open-PR end does not pause
 
@@ -294,17 +327,26 @@ success, and `loop-end.json` says why:
   adds `pause_failed`: `{"end": "handoff", "exit": 3, "stderr_tail": "..."}`,
   where `stderr_tail` is the last 300 bytes of its standard error.
   `recipe waiting` lists nothing for the run, because no record exists.
-- An answer came after the loop's last reading, so `recipe await` found the
-  event had already happened, and no turn has read the answer. The loop adds
-  `guidance_waiting`: `{"end", "owner", "question", "result"}`, where `result`
-  is the answer `recipe await` returned. No pause record is written, so
-  `recipe resume` does not apply: the operator reads the answer there and
-  starts a new drive for the pull request.
+- The goal is the drive goal, but its run folder cannot pause (no
+  `resume-context.json`, because `recipe run` could not save the inputs, say).
+  `recipe await` is not run. The loop adds `pause_failed` with `exit: null`
+  and the reason in `stderr_tail`.
+- `recipe await` exited 0 on an answer that was already there. The loop
+  passes `--pause-if-answered`, so only an `amplihack` that does not pause on
+  it gets here. The loop adds `guidance_waiting`:
+  `{"end", "owner", "question", "result"}`, where `result` is the answer.
 
-In both cases the end word stays, the run ends with the loop's own code (1 in
+In each case the end word stays, the run ends with the loop's own code (1 in
 place of 0), and the report's `stop_reason` is `pause_failed` or
 `guidance_waiting`, with a note. A `close_failed` end that cannot pause also
-gets `pause_failed`; its `stop_reason` stays `close_failed`.
+gets `pause_failed`; its `stop_reason` stays `close_failed`. When this
+evidence (or `paused`, `closed` or `close_failed`) cannot be written to
+`loop-end.json`, the loop says so on standard error, naming the key and the
+evidence it would have held.
+
+An answer that came after the loop's last reading no longer ends the run: the
+end pauses as usual, and `recipe resume` finds the answer at once and starts
+the same run again with it, so the run keeps its context.
 
 ### When close-run fails
 
@@ -322,9 +364,9 @@ has closed the run. When `close-run` exits non-zero:
   (`amplihack recipe close-run <RUN_ID> --outcome <outcome>`). The run exits
   86 and `run.json` records `paused`. Running `close-run` by hand removes the
   pause record and closes `run.json` with the outcome.
-- Where the run cannot pause (the conditions below), or `recipe await` fails
-  or already has an answer, the loop ends with its own non-zero code, or 1 in
-  place of 0. A failed `recipe await` also adds `pause_failed`.
+- Where the run cannot pause (the conditions below), or `recipe await` fails,
+  the loop ends with its own non-zero code, or 1 in place of 0, and adds
+  `pause_failed`. An answer already there pauses all the same, as above.
 
 `close-run` may have removed some of what the run owns before it failed: its
 standard error says what. The run record stays open, and any worktree or
@@ -332,8 +374,9 @@ branch it did not reach is still there.
 
 The pause applies when the run can be resumed: the goal is the drive goal,
 `AMPLIHACK_RUN_DIR` is a private folder whose `run.json` names the recipe, and
-`resume-context.json` is in it. Otherwise the loop ends and waits as before,
-so a bare call or a test of the loop keeps its old behaviour. The
+`resume-context.json` is in it. For the drive goal, an end that cannot pause
+is recorded as `pause_failed` and never ends 0. A goal loop with no run
+folder at all (a bare call, a test of the loop) closes nothing. The
 `default-workflow` build loop shares the driver and keeps its own ends.
 
 In `auto-drive-light`, a fault in `light-eligibility` after the pull request is
@@ -372,16 +415,25 @@ and `auto-drive-light.yaml#light-resolve-pr`.
   pull request is left open by it.
 - The turn agent of a drive has no `await` action of its own. It pauses through
   `wait-owner` or an end. `pr-merge`, `check` and `answer` pauses come from a
-  recipe step or a direct `recipe await` call.
+  recipe step or a direct `recipe await` call. The shared turn-agent `await`
+  action promised in the design comment on #3931 is left to a follow-up.
+- A hand-off that waits on another pull request does not pause on
+  `pr-merge` by itself; it pauses on a `question` for the operator. Routing it
+  to a `pr-merge` pause is left to the same follow-up.
 - `wait-checks`, the CI wait inside a turn, is unchanged. It is not a run end.
 - `recipe resume` has no `--detach` flag.
-- A resumed drive never merges. `recipe resume` always passes
-  `no_merge=true` and has no flag that grants merge authority again, so a
-  drive with merging on that pauses once ends at the merge-ready hand-off,
-  not at merge and cleanup. Merging then takes a new drive with merging on.
-  A resume flag gated on the captured invocation's authority is an open
-  decision, left out of this change on purpose: stored context must never
-  carry merge authority.
+- A resumed drive never merges, so issue #3931 outcome 2 (merge, then
+  cleanup, as the last stage with merging on) is not met for a drive that
+  has paused. `recipe resume` always passes `no_merge=true` and has no flag
+  that grants merge authority again, so such a drive ends at the merge-ready
+  hand-off. Merging then takes a new drive with merging on for the same pull
+  request.
+  This needs a maintainer decision, which is not yet recorded. The way to
+  build it, if the decision is to build it, is to have the pause record name
+  the captured invocation record (`invocation.json` and its
+  `policy_provenance` hash) rather than any context, and to grant merge on
+  resume only when that record is intact, says `no_merge: false`, and was
+  captured for this run id. Stored context must never carry merge authority.
 
 ## Related
 

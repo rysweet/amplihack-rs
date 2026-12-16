@@ -755,6 +755,10 @@ pub(super) fn execute_recipe_via_rust_fresh(
     bundle_root: Option<&Path>,
 ) -> Result<RecipeRunResult> {
     use crate::commands::orch::autodrive::{authorization::InvocationAuthorization, trusted};
+    // Issue #3931: the recipe as the operator named it, before the trusted
+    // launch copy below replaces `recipe_path`, so `recipe resume` can start
+    // a run whose process died from the same recipe.
+    let requested_recipe_path = recipe_path.to_path_buf();
     let invocation_name = recipe_name_for_correlation(recipe_path);
     // #2329: authority is captured once, from the raw operator inputs of this
     // invocation, before defaults, recovery normalisation or admission. A
@@ -1065,6 +1069,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
             && let Err(error) = crate::commands::recipe::await_answer::record::write_resume_context(
                 run_dir,
                 explicit_inputs,
+                &requested_recipe_path,
             )
         {
             eprintln!(

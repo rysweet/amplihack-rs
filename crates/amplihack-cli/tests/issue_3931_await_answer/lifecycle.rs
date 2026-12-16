@@ -3,8 +3,8 @@
 //! The cost is shown by isolation and events, never by a clock: the run's
 //! process has exited, its process record is gone, no process names its run
 //! folder, and the fake agent's invocation log does not grow across a
-//! resume that finds no event. A run whose process died (its `run.json`
-//! unfinished, its pid gone) resumes in a new process under the same run id.
+//! resume that finds no event. A run whose process was killed mid-step,
+//! with no pause record, resumes in a new process under the same run id.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -88,7 +88,37 @@ fn a_paused_run_leaves_no_process_and_no_process_record() {
 }
 
 #[test]
-fn a_run_whose_process_died_resumes_in_a_new_process_with_its_run_id() {
+fn a_run_killed_mid_step_with_no_pause_record_resumes_with_its_run_id() {
+    let (p, _) = answer_fixture();
+    let dir = p.run_and_die(&["-c", "task_description=survive"]);
+    let run: Value = serde_json::from_slice(&fs::read(dir.join("run.json")).unwrap()).unwrap();
+    assert!(
+        run["ended_at"].is_null(),
+        "the killed run recorded no end: {run}"
+    );
+    assert!(dir.join("resume-context.json").is_file());
+    let o = p.resume(&run_id(&dir));
+    assert!(o.status.success(), "{}", show(&o));
+    let first: Value = serde_json::from_str(stdout(&o).lines().next().unwrap())
+        .unwrap_or_else(|e| panic!("{e}: {}", show(&o)));
+    assert_eq!(first["event"], "process-died", "{}", show(&o));
+    assert_eq!(first["run_id"].as_str(), Some(run_id(&dir).as_str()));
+    assert_eq!(p.attempts(), 2, "{}", show(&o));
+    assert_eq!(p.run_dir(2), dir, "the resumed attempt keeps its run id");
+    let context = p.f.record("context.2");
+    assert!(context.contains("survive"), "{context}");
+    assert!(context.contains("process-died"), "{context}");
+    let run: Value = serde_json::from_slice(&fs::read(dir.join("run.json")).unwrap()).unwrap();
+    assert_eq!(run["run_id"].as_str(), Some(run_id(&dir).as_str()));
+    assert_eq!(run["outcome"], "success");
+    // The run has ended now: a second resume finds nothing to resume.
+    let again = p.resume(&run_id(&dir));
+    assert_eq!(again.status.code(), Some(1), "{}", show(&again));
+    assert_eq!(p.attempts(), 2);
+}
+
+#[test]
+fn a_paused_run_whose_run_json_looks_unfinished_still_resumes_from_its_record() {
     let (p, path) = answer_fixture();
     let dir = p.run_to_pause(&["-c", "task_description=survive"]);
     // The process died before it could record its end: run.json is

@@ -12,6 +12,14 @@
 //! No environment variable or context key can pin it, so nothing else can
 //! start a run in another run's folder.
 //!
+//! A run whose process died before it could pause or end (killed, out of
+//! memory, a reboot) has no pause record. `recipe resume <run_id>` starts it
+//! again too ([`resume_dead`]) when its `run.json` is unfinished, no attempt
+//! is alive, and it still holds the `resume-context.json` `recipe run`
+//! writes when it starts and removes only when the run ends. Nothing is
+//! checked first: the resumed run gets
+//! `await_result={"kind":"process-died",...}`.
+//!
 //! Stored context never grants merge authority: for a drive recipe the
 //! resumed run is always started with `no_merge=true`, and every key the
 //! runner writes for itself is left out.
@@ -25,9 +33,14 @@ use serde_json::{Map, Value, json};
 
 use super::PAUSED_EXIT;
 use super::event::{CheckCtx, Outcome, check_once};
-use super::record::{AWAIT_CONTEXT_FILE, AWAIT_FILE, AwaitRecord, MAX_CONTEXT_BYTES, read_record};
+use super::record::{
+    AWAIT_CONTEXT_FILE, AWAIT_FILE, AwaitRecord, MAX_CONTEXT_BYTES, RESUME_CONTEXT_FILE,
+    RecordError, current_euid, read_record,
+};
 use crate::command_error::{exit_code, exit_error};
-use crate::commands::cleanup::run_dir::{RunReport, pid_start_ticks, read_capped_nofollow};
+use crate::commands::cleanup::run_dir::{
+    RunReport, live_pid_start_ticks, read_capped_nofollow, read_capped_nofollow_with_metadata,
+};
 use crate::commands::recipe::run_id::validate_run_id;
 use crate::run_guidance::sanitize::sanitize_line;
 
@@ -113,7 +126,7 @@ pub(crate) fn attempt_alive(run_dir: &Path) -> bool {
     report.ended_at.is_none()
         && report.pid != 0
         && report.pid_start_ticks.is_some()
-        && pid_start_ticks(report.pid) == report.pid_start_ticks
+        && live_pid_start_ticks(report.pid) == report.pid_start_ticks
 }
 
 /// Context keys the runner writes for itself, or that carry authority, so a
@@ -155,7 +168,7 @@ fn as_text(value: &Value) -> String {
 /// The `key=value` context of the resumed run.
 pub(crate) fn resume_context(
     saved: &Map<String, Value>,
-    record: &AwaitRecord,
+    autodrive_state_dir: &str,
     result: &Value,
     drive: bool,
 ) -> Vec<String> {
@@ -171,11 +184,8 @@ pub(crate) fn resume_context(
             args.push("autodrive_dry_run=true".to_string());
         }
         args.push("no_merge=true".to_string());
-        if !record.resume.autodrive_state_dir.is_empty() {
-            args.push(format!(
-                "autodrive_state_dir={}",
-                record.resume.autodrive_state_dir
-            ));
+        if !autodrive_state_dir.is_empty() {
+            args.push(format!("autodrive_state_dir={autodrive_state_dir}"));
         }
     }
     args.push(format!("await_result={result}"));
@@ -197,7 +207,7 @@ fn is_drive(recipe: &str, working_dir: &Path) -> Result<bool> {
     ))
 }
 
-fn report(json_out: bool, value: Value, line: String) {
+fn report_line(json_out: bool, value: Value, line: String) {
     if json_out {
         println!("{value}");
     } else {
@@ -205,9 +215,117 @@ fn report(json_out: bool, value: Value, line: String) {
     }
 }
 
+/// Reads `resume-context.json` of a dead run with the checks of a pause
+/// record: a regular file of this user, not a symlink, private, capped.
+fn dead_run_inputs(run_dir: &Path) -> Result<Map<String, Value>> {
+    use std::os::unix::fs::MetadataExt;
+    let path = run_dir.join(RESUME_CONTEXT_FILE);
+    let (bytes, meta) = match read_capped_nofollow_with_metadata(&path, MAX_CONTEXT_BYTES) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
+            "run {} has no {AWAIT_FILE} and no {RESUME_CONTEXT_FILE}; it was not paused and \
+             cannot be resumed",
+            run_dir.display()
+        ),
+        Err(e) => return Err(e).with_context(|| format!("refusing {}", path.display())),
+    };
+    if meta.uid() != current_euid() {
+        bail!("refusing {}: owned by another user", path.display());
+    }
+    if meta.mode() & 0o077 != 0 {
+        bail!(
+            "refusing {}: readable or writable by others",
+            path.display()
+        );
+    }
+    match serde_json::from_slice(&bytes) {
+        Ok(Value::Object(map)) => Ok(map),
+        _ => bail!("{} is not one JSON object", path.display()),
+    }
+}
+
+/// A run whose process died with no pause record: started again in its own
+/// folder from `run.json` (recipe, working folder) and `resume-context.json`
+/// (the operator's inputs), when `run.json` is unfinished and no attempt is
+/// alive. A run that ended, or that never saved its inputs, is refused.
+fn resume_dead(run_dir: &Path, run_id: String, json_out: bool) -> Result<()> {
+    super::record::check_run_dir(run_dir)?;
+    let report = RunReport::read(run_dir)
+        .with_context(|| format!("run {run_id} has no {AWAIT_FILE} and no readable run.json"))?;
+    if report.run_id != run_id {
+        bail!("run.json names run {:?}, not its folder", report.run_id);
+    }
+    if let Some(ended) = &report.ended_at {
+        bail!(
+            "run {run_id} ended at {ended} ({}) and is not paused; there is nothing to resume",
+            report.outcome
+        );
+    }
+    if attempt_alive(run_dir) {
+        bail!("run {run_id} has a live attempt; it is not paused");
+    }
+    if report.recipe.is_empty() {
+        bail!("run.json of run {run_id} names no recipe to resume");
+    }
+    let saved = dead_run_inputs(run_dir)?;
+    // The recipe as it was started; run.json holds only its name.
+    let recipe = match super::record::read_resume_recipe(run_dir)? {
+        Some(path) => path.to_string_lossy().into_owned(),
+        None => report.recipe.clone(),
+    };
+    let working_dir = match report.cwd.as_str() {
+        "" => std::env::current_dir().context("no working directory")?,
+        dir => PathBuf::from(dir),
+    };
+    let drive = is_drive(&recipe, &working_dir)?;
+    let result = json!({
+        "kind": "process-died",
+        "pid": report.pid,
+        "started_at": report.started_at,
+    });
+    let context = resume_context(&saved, "", &result, drive);
+    report_line(
+        json_out,
+        json!({"event": "process-died", "run_id": run_id, "result": result,
+               "recipe": recipe}),
+        format!("run {run_id}: its process died before it ended; resuming {recipe}"),
+    );
+    start_again(run_id, &recipe, &context, &working_dir)
+}
+
+/// Pins the run folder in this process and starts the recipe again there.
+fn start_again(run_id: String, recipe: &str, context: &[String], working_dir: &Path) -> Result<()> {
+    if PINNED_RUN_ID.set(run_id).is_err() {
+        bail!("a run is already pinned in this process");
+    }
+    super::super::run_recipe_fresh(
+        recipe,
+        context,
+        false,
+        false,
+        "table",
+        Some(&working_dir.to_string_lossy()),
+        None,
+        &crate::commands::governor::GovernorArgs::default(),
+        false,
+    )
+}
+
 fn resume(target: &str, json_out: bool) -> Result<()> {
     let (run_dir, record_path) = locate(target)?;
-    let record = read_record(&record_path).map_err(anyhow::Error::from)?;
+    let record = match read_record(&record_path) {
+        Ok(record) => record,
+        // No pause record: a run whose process died may still be resumed.
+        Err(RecordError::Missing(_)) if !target.contains('/') => {
+            let run_id = run_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_string();
+            return resume_dead(&run_dir, run_id, json_out);
+        }
+        Err(error) => return Err(anyhow::Error::from(error)),
+    };
     let run_id = run_dir
         .file_name()
         .and_then(|n| n.to_str())
@@ -226,7 +344,7 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
     };
     let result = match check_once(&record.event.kind, &record.event.params, &ctx)? {
         Outcome::NotYet => {
-            report(
+            report_line(
                 json_out,
                 json!({"event": "not-yet", "run_id": run_id, "kind": record.event.kind,
                        "exit": PAUSED_EXIT}),
@@ -248,8 +366,8 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
     };
     let saved = saved_context(&run_dir, &record)?;
     let drive = is_drive(&record.resume.recipe, &working_dir)?;
-    let context = resume_context(&saved, &record, &result, drive);
-    report(
+    let context = resume_context(&saved, &record.resume.autodrive_state_dir, &result, drive);
+    report_line(
         json_out,
         json!({"event": "occurred", "run_id": run_id, "kind": record.event.kind,
                "result": result, "recipe": record.resume.recipe}),
@@ -258,20 +376,7 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
             record.event.kind, record.resume.recipe
         ),
     );
-    if PINNED_RUN_ID.set(run_id).is_err() {
-        bail!("a run is already pinned in this process");
-    }
-    super::super::run_recipe_fresh(
-        &record.resume.recipe,
-        &context,
-        false,
-        false,
-        "table",
-        Some(&working_dir.to_string_lossy()),
-        None,
-        &crate::commands::governor::GovernorArgs::default(),
-        false,
-    )
+    start_again(run_id, &record.resume.recipe, &context, &working_dir)
 }
 
 #[cfg(test)]

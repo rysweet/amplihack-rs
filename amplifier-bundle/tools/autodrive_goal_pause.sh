@@ -12,15 +12,23 @@
 #                                  (autodrive_pr_goal.sh), AMPLIHACK_RUN_DIR is a private
 #                                  folder whose run.json names the recipe and
 #                                  which holds resume-context.json (written by
-#                                  the drive's resume-context step). Else 1.
-#   goal_pause_await <kind> <params> <owner> <question> <target> <state> <mark> <out>
+#                                  the drive's resume-context step). Else 1,
+#                                  with the reason in GOAL_PAUSE_ERR.
+#   goal_pause_await <kind> <params> <owner> <question> <target> <state> <mark> <out> [<if_answered>]
 #                                  runs `recipe await` once; its exit is the
 #                                  return (0 the event has happened, 86 paused,
 #                                  anything else an error). stdout goes to <out>.
+#                                  With <if_answered> = 1 it passes
+#                                  --pause-if-answered: an answer already
+#                                  there still pauses (86), and `recipe
+#                                  resume` starts the run again at once.
 #   goal_pause_end <rc> <state> <td> <mark> <merge_allowed>
 #                                  (the loop's finish) prints the exit the
 #                                  driver ends with. An open-PR end becomes a
-#                                  `question` pause (86). 79 and 75 keep their
+#                                  `question` pause (86), also when its answer
+#                                  is already there. A drive end that cannot
+#                                  pause is recorded as pause_failed and ends
+#                                  non-zero. 79 and 75 keep their
 #                                  code and leave a record. merged and closed
 #                                  run close-run (merge-cleanup); a ready that
 #                                  cannot merge closes as a hand-off. A failed
@@ -52,25 +60,33 @@ goal_pause_drive() {
 
 goal_pause_run_dir() {
   local d="${AMPLIHACK_RUN_DIR:-}" recipe
+  GOAL_PAUSE_ERR="the goal is not the drive goal"
   goal_pause_drive || return 1
+  GOAL_PAUSE_ERR="AMPLIHACK_RUN_DIR is not an absolute path"
   case "$d" in /*) ;; *) return 1 ;; esac
   d="${d%/}"
+  GOAL_PAUSE_ERR="the run folder $d is not a private folder of this user"
   [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 1
+  GOAL_PAUSE_ERR="the run folder holds no resume-context.json of this user (recipe run could not save the run's inputs)"
   [ -f "$d/resume-context.json" ] && [ ! -L "$d/resume-context.json" ] && [ -O "$d/resume-context.json" ] || return 1
+  GOAL_PAUSE_ERR="the run folder holds no run.json"
   [ -f "$d/run.json" ] && [ ! -L "$d/run.json" ] || return 1
   recipe="$(jq -r '.recipe // empty | strings' "$d/run.json" 2>/dev/null)"
+  GOAL_PAUSE_ERR="run.json names no recipe"
   [ -n "$recipe" ] || return 1
+  GOAL_PAUSE_ERR=""
   printf '%s\n' "$d"
 }
 
 goal_pause_await() {
-  local kind="$1" params="$2" owner="$3" question="$4" target="$5" state="$6" mark="$7" out="$8" d
+  local kind="$1" params="$2" owner="$3" question="$4" target="$5" state="$6" mark="$7" out="$8" if_answered="${9:-}" d
   d="$(goal_pause_run_dir)" || return 1
   case "$target" in https://*) ;; *) target="" ;; esac
   # The recipe, its working folder and its inputs come from the run folder.
   "${AMPLIHACK_BIN:-amplihack}" recipe await --kind "$kind" --params "$params" --run-dir "$d" --step goal-loop \
     ${state:+--autodrive-state-dir "$state"} ${target:+--target "$target"} ${owner:+--owner "$owner"} \
-    ${question:+--question "$question"} ${mark:+--guidance-mark "$mark"} > "$out" 2> "$out.err"
+    ${question:+--question "$question"} ${mark:+--guidance-mark "$mark"} \
+    ${if_answered:+--pause-if-answered} > "$out" 2> "$out.err"
 }
 
 # The question of an end: the turn's own args when the agent gave them, else
@@ -96,12 +112,13 @@ goal_pause_target() { # <td>
 }
 
 # A `question` pause: the record, then 86. Any other exit of `recipe await`
-# is returned as it is.
-goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scratch dir>
-  local owner="$1" question="$2" target="$3" state="$4" mark="$5" dir="$6" params out rc
+# is returned as it is. <if_answered> = 1 pauses also when the answer is
+# already there (see goal_pause_await).
+goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scratch dir> [<if_answered>]
+  local owner="$1" question="$2" target="$3" state="$4" mark="$5" dir="$6" if_answered="${7:-}" params out rc
   params="$(jq -cn --arg q "$question" --arg o "$owner" --arg t "$target" '{question:$q, owner:$o} + (if $t == "" then {} else {target:$t} end)')"
   out="$(mktemp "$dir/.await.XXXXXX")" || return 1
-  goal_pause_await question "$params" "$owner" "$question" "$target" "$state" "$mark" "$out"; rc=$?
+  goal_pause_await question "$params" "$owner" "$question" "$target" "$state" "$mark" "$out" "$if_answered"; rc=$?
   # The tail: the reason `recipe await` failed comes last.
   GOAL_PAUSE_ERR="$(tr '\n\r' '  ' < "$out.err" 2>/dev/null | tail -c 300)"
   GOAL_PAUSE_OUT="$(head -c 4096 "$out" 2>/dev/null)"
@@ -130,11 +147,13 @@ goal_close_run() { # <merged|closed|handoff> <state> <td>
   fi
   if [ "$rc" -eq 0 ]; then
     jq -c --arg o "$outcome" --slurpfile e "$out" '. + {closed:{outcome:$o, removed:($e[0].entry.removed // [] | length), kept:($e[0].entry.skipped // [] | length)}}' \
-      "$state/loop-end.json" > "$state/.loop-end.closed" 2>/dev/null && mv -f -- "$state/.loop-end.closed" "$state/loop-end.json"
+      "$state/loop-end.json" > "$state/.loop-end.closed" 2>/dev/null && mv -f -- "$state/.loop-end.closed" "$state/loop-end.json" \
+      || printf 'auto-drive goal loop: WARNING: could not add closed to %s/loop-end.json; the run did close\n' "$state" >&2
     printf 'auto-drive goal loop: the run closed as %s (cleanup-record.json in its run folder)\n' "$outcome" >&2
   else
     jq -c --arg o "$outcome" --argjson x "$rc" --arg e "$err" '. + {close_failed:{outcome:$o, exit:$x, stderr_tail:$e}}' \
-      "$state/loop-end.json" > "$state/.loop-end.close-failed" 2>/dev/null && mv -f -- "$state/.loop-end.close-failed" "$state/loop-end.json"
+      "$state/loop-end.json" > "$state/.loop-end.close-failed" 2>/dev/null && mv -f -- "$state/.loop-end.close-failed" "$state/loop-end.json" \
+      || printf 'auto-drive goal loop: WARNING: could not add close_failed to %s/loop-end.json\n' "$state" >&2
     printf 'auto-drive goal loop: ERROR: recipe close-run %s failed (exit %s: %s); the run did not close\n' "$outcome" "$rc" "$err" >&2
   fi
   [ -z "$out" ] || rm -f -- "$out" "$out.err"
@@ -142,17 +161,28 @@ goal_close_run() { # <merged|closed|handoff> <state> <td>
 }
 
 # Marks loop-end.json paused on a `question`. The end word stays: it says why
-# the run stopped. `paused` says that it is paused and how it resumes.
+# the run stopped. `paused` says that it is paused and how it resumes, and
+# `answered` that the answer was already there, so a resume goes on at once.
+# A failed write is said on stderr: the pause itself stands.
 goal_pause_mark() { # <state>
-  jq -c '. + {paused:{kind:"question", exit:86, resume:"amplihack recipe resume"}}' "$1/loop-end.json" > "$1/.loop-end.paused" \
-    && mv -f -- "$1/.loop-end.paused" "$1/loop-end.json"
+  local answered=false
+  [ "$(printf '%s' "${GOAL_PAUSE_OUT:-}" | jq -r '.occurred // false' 2>/dev/null)" = true ] && answered=true
+  if jq -c --argjson a "$answered" '. + {paused:{kind:"question", exit:86, answered:$a, resume:"amplihack recipe resume"}}' "$1/loop-end.json" > "$1/.loop-end.paused" 2>/dev/null \
+    && mv -f -- "$1/.loop-end.paused" "$1/loop-end.json"; then
+    return 0
+  fi
+  printf 'auto-drive goal loop: WARNING: the run paused, but paused could not be added to %s/loop-end.json\n' "$1" >&2
+  return 1
 }
 
 # Adds <key>: {end, exit, stderr_tail} or {end, owner, question, result} to
 # loop-end.json, so an end that could not pause, or whose answer had already
-# come, leaves evidence the report and the operator can read.
+# come, leaves evidence the report and the operator can read. <arc> is
+# `null` when `recipe await` never ran (the run folder cannot pause). A
+# write that fails is said on stderr, with the evidence it would have held,
+# and returns 1.
 goal_pause_record() { # <state> <key> <end> <arc> <owner> <question>
-  local state="$1" key="$2" end="$3" arc="$4" owner="$5" question="$6" entry
+  local state="$1" key="$2" end="$3" arc="$4" owner="$5" question="$6" entry=""
   case "$key" in
     pause_failed)
       entry="$(jq -cn --arg e "$end" --argjson x "$arc" --arg t "${GOAL_PAUSE_ERR:-}" '{end:$e, exit:$x, stderr_tail:$t}')" ;;
@@ -160,11 +190,17 @@ goal_pause_record() { # <state> <key> <end> <arc> <owner> <question>
       entry="$(jq -cn --arg e "$end" --arg o "$owner" --arg q "$question" --arg r "${GOAL_PAUSE_OUT:-}" \
         '{end:$e, owner:$o, question:$q, result:(($r | try fromjson catch $r) | if type == "object" then (.result // .) else . end),
           resume:"no pause record: read the answer, then start a new drive for the pull request"}')" ;;
-    *) return 1 ;;
+    *) entry="" ;;
   esac
-  [ -n "$entry" ] || return 1
-  jq -c --arg k "$key" --argjson v "$entry" '. + {($k):$v}' "$state/loop-end.json" > "$state/.loop-end.$key" 2>/dev/null \
-    && mv -f -- "$state/.loop-end.$key" "$state/loop-end.json"
+  if [ -n "$entry" ] \
+    && jq -c --arg k "$key" --argjson v "$entry" '. + {($k):$v}' "$state/loop-end.json" > "$state/.loop-end.$key" 2>/dev/null \
+    && mv -f -- "$state/.loop-end.$key" "$state/loop-end.json"; then
+    return 0
+  fi
+  rm -f -- "$state/.loop-end.$key"
+  printf 'auto-drive goal loop: ERROR: could not write %s to %s/loop-end.json; the report will not show it (%s end, recipe await exit %s: %s)\n' \
+    "$key" "$state" "$end" "$arc" "${GOAL_PAUSE_ERR:-}" >&2
+  return 1
 }
 
 # An end whose merge-cleanup stage failed. The run did not reach its end, so
@@ -175,11 +211,15 @@ goal_pause_record() { # <state> <key> <end> <arc> <owner> <question>
 goal_close_failed_end() { # <rc> <outcome> <state> <td> <mark>
   local rc="$1" outcome="$2" state="$3" td="$4" mark="$5" fallback="$1" run_id question target arc
   [ "$fallback" -ne 0 ] || fallback=1
-  goal_pause_run_dir >/dev/null || { printf '%s\n' "$fallback"; return 0; }
+  if ! goal_pause_run_dir >/dev/null; then
+    # close_failed is in loop-end.json already; say why it could not pause.
+    goal_pause_drive && goal_pause_record "$state" pause_failed "$outcome" null "" ""
+    printf '%s\n' "$fallback"; return 0
+  fi
   run_id="${AMPLIHACK_RUN_DIR%/}"; run_id="${run_id##*/}"
   question="The $outcome end of this run could not close it: recipe close-run failed (see close_failed in loop-end.json). The run record is still open, and its worktree or branch may still be there. Fix the cause and run: amplihack recipe close-run $run_id --outcome $outcome"
   target="$(goal_pause_target "$td")"
-  goal_pause_question_await "$GOAL_PAUSE_OWNER" "$question" "$target" "$state" "$mark" "$state"; arc=$?
+  goal_pause_question_await "$GOAL_PAUSE_OWNER" "$question" "$target" "$state" "$mark" "$state" 1; arc=$?
   if [ "$arc" -eq "$GOAL_PAUSE_EXIT" ]; then
     goal_pause_mark "$state"
     printf 'auto-drive goal loop: the run paused for %s: its %s end could not close it\n' "$GOAL_PAUSE_OWNER" "$outcome" >&2
@@ -220,25 +260,42 @@ goal_pause_end() {
            fi ;;
     *) printf '%s\n' "$rc"; return 0 ;;
   esac
-  goal_pause_run_dir >/dev/null || { printf '%s\n' "$rc"; return 0; }
+  # The fallback when the run does not pause: the pull request is still
+  # open, so that is not a success. A 0 becomes 1, and loop-end.json says why.
+  fallback="$rc"; [ "$fallback" -ne 0 ] || fallback=1
+  if ! goal_pause_run_dir >/dev/null; then
+    # The default-workflow build loop shares this driver and keeps its own
+    # ends (#3427). A drive end that cannot pause is no success.
+    goal_pause_drive || { printf '%s\n' "$rc"; return 0; }
+    goal_pause_record "$state" pause_failed "$end" null "" ""
+    printf 'auto-drive goal loop: ERROR: the %s end could not pause: %s (pause_failed in loop-end.json); it ends with exit %s\n' \
+      "$end" "$GOAL_PAUSE_ERR" "$fallback" >&2
+    printf '%s\n' "$fallback"; return 0
+  fi
   detail="$(jq -r '.detail // empty | strings' "$state/loop-end.json" 2>/dev/null)"
   qo="$(goal_pause_question "$td" "$detail")"; owner="${qo%%$'\t'*}"; question="${qo#*$'\t'}"
   target="$(goal_pause_target "$td")"
-  goal_pause_question_await "$owner" "$question" "$target" "$state" "$mark" "$state"; arc=$?
+  # The answer may already be there: it came after the loop's last reading,
+  # so no turn read it. The run pauses all the same (--pause-if-answered),
+  # and `recipe resume` starts it again at once with the answer, so the run
+  # keeps its context.
+  goal_pause_question_await "$owner" "$question" "$target" "$state" "$mark" "$state" 1; arc=$?
   if [ "$arc" -eq "$GOAL_PAUSE_EXIT" ]; then
     goal_pause_mark "$state"
-    printf 'auto-drive goal loop: the run paused for %s (%s): amplihack recipe resume starts it again\n' "$owner" "$end" >&2
+    if [ "$(printf '%s' "${GOAL_PAUSE_OUT:-}" | jq -r '.occurred // false' 2>/dev/null)" = true ]; then
+      printf 'auto-drive goal loop: the run paused for %s (%s); its answer is already there, so amplihack recipe resume starts it again now\n' "$owner" "$end" >&2
+    else
+      printf 'auto-drive goal loop: the run paused for %s (%s): amplihack recipe resume starts it again\n' "$owner" "$end" >&2
+    fi
     # 79 and 75 keep their code: the record lets `recipe resume` start the run again.
     case "$rc" in 79|75) printf '%s\n' "$rc" ;; *) printf '%s\n' "$GOAL_PAUSE_EXIT" ;; esac
     return 0
   fi
   # The run did not pause, and the pull request is still open. Neither case
   # is a success: a 0 becomes 1, and loop-end.json says why.
-  fallback="$rc"; [ "$fallback" -ne 0 ] || fallback=1
   if [ "$arc" -eq 0 ]; then
-    # The answer came after the loop's last reading, so no turn read it.
-    # loop-end.json keeps it (guidance_waiting) and the report's stop_reason
-    # is guidance_waiting, so the answer is not lost.
+    # Only an `amplihack` that ignores --pause-if-answered gets here: the
+    # answer is kept in loop-end.json (guidance_waiting), so it is not lost.
     goal_pause_record "$state" guidance_waiting "$end" 0 "$owner" "$question"
     printf 'auto-drive goal loop: the %s end has an answer no turn has read (guidance_waiting in loop-end.json); it ends with exit %s\n' \
       "$end" "$fallback" >&2

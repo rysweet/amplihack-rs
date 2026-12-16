@@ -12,6 +12,51 @@ fn comment_marks_compare_by_id_or_time() {
 }
 
 #[test]
+fn after_is_a_comment_id_or_an_rfc3339_time() {
+    for good in [
+        json!(0),
+        json!(12),
+        json!("12"),
+        json!("2026-12-15T10:00:00Z"),
+    ] {
+        assert!(validate_after(Some(&good)).is_ok(), "{good}");
+    }
+    assert!(validate_after(None).is_ok());
+    for bad in [
+        json!("yesterday"),
+        json!(""),
+        json!(-1),
+        json!(1.5),
+        json!(true),
+        json!({}),
+        json!("99999999999999999999999"),
+    ] {
+        assert!(validate_after(Some(&bad)).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn an_author_filter_matches_the_login_only() {
+    let c = json!({"id": 3, "user": {"login": "Maintainer"}});
+    assert!(comment_by(&c, None));
+    assert!(comment_by(&c, Some("maintainer")));
+    assert!(!comment_by(&c, Some("github-actions[bot]")));
+    assert!(!comment_by(&json!({"id": 4}), Some("maintainer")));
+    assert!(validate_author(Some(&json!("github-actions[bot]"))).is_ok());
+    assert!(validate_author(Some(&json!("a b"))).is_err());
+    assert!(validate_author(Some(&json!(""))).is_err());
+}
+
+#[test]
+fn a_path_answer_keeps_its_params_unmarked() {
+    let params = json!({"path": "/tmp/answer"});
+    assert_eq!(answer_mark_now("answer", &params).unwrap(), params);
+    let marked = json!({"comment_on": "https://github.com/o/r/pull/1", "after": 7});
+    assert_eq!(answer_mark_now("answer", &marked).unwrap(), marked);
+    assert_eq!(answer_mark_now("question", &json!({})).unwrap(), json!({}));
+}
+
+#[test]
 fn refs_and_repos_that_could_be_options_are_refused() {
     for r in ["-x", "../a", "/a", "a b", "", "a..b"] {
         assert!(git_ref(&json!({"ref": r})).is_err(), "{r:?}");

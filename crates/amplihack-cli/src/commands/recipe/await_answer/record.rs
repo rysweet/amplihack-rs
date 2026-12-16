@@ -31,6 +31,10 @@ pub(crate) const MAX_CONTEXT_BYTES: u64 = 1024 * 1024;
 /// The operator inputs of a run, saved by `recipe run` in its run folder so
 /// a step that pauses can hand them to `recipe await --context-file`.
 pub(crate) const RESUME_CONTEXT_FILE: &str = "resume-context.json";
+/// The recipe a run was started with, as the operator named it, saved
+/// beside [`RESUME_CONTEXT_FILE`] so `recipe resume` can start a run whose
+/// process died (it has no pause record to name the recipe).
+pub(crate) const RESUME_RECIPE_FILE: &str = "resume-recipe";
 /// The record's `kind`.
 pub(crate) const KIND_PAUSED: &str = "paused";
 
@@ -209,6 +213,7 @@ pub(crate) fn write_context(run_dir: &Path, context: &Map<String, Value>) -> Res
 pub(crate) fn write_resume_context(
     run_dir: &Path,
     inputs: &std::collections::BTreeMap<String, String>,
+    recipe_path: &Path,
 ) -> Result<()> {
     check_run_dir(run_dir)?;
     let kept: Map<String, Value> = inputs
@@ -220,19 +225,55 @@ pub(crate) fn write_resume_context(
     if bytes.len() as u64 > MAX_CONTEXT_BYTES {
         bail!("the run's inputs are larger than {MAX_CONTEXT_BYTES} bytes");
     }
+    // The recipe first: a resume-context.json without it would name no
+    // recipe a dead run could be started from.
+    let recipe = recipe_path
+        .canonicalize()
+        .unwrap_or_else(|_| recipe_path.to_path_buf());
+    write_atomic_0600(
+        &run_dir.join(RESUME_RECIPE_FILE),
+        recipe.as_os_str().as_encoded_bytes(),
+    )?;
     write_atomic_0600(&run_dir.join(RESUME_CONTEXT_FILE), &bytes)
 }
 
-/// Removes `<run_dir>/resume-context.json`, when it is there.
-pub(crate) fn remove_resume_context(run_dir: &Path) {
-    if let Err(error) = std::fs::remove_file(run_dir.join(RESUME_CONTEXT_FILE))
-        && error.kind() != ErrorKind::NotFound
-    {
-        eprintln!(
-            "{}",
-            crate::run_guidance::sanitize::sanitize_line(&format!(
-                "amplihack: cannot remove {RESUME_CONTEXT_FILE}: {error}"
-            ))
+/// The recipe path saved in `<run_dir>/resume-recipe`, read with the checks
+/// of a pause record, or `None` when there is none.
+pub(crate) fn read_resume_recipe(run_dir: &Path) -> Result<Option<PathBuf>> {
+    let path = run_dir.join(RESUME_RECIPE_FILE);
+    let (bytes, meta) = match read_capped_nofollow_with_metadata(&path, 4096) {
+        Ok(read) => read,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("refusing {}", path.display())),
+    };
+    if meta.uid() != current_euid() || meta.mode() & 0o077 != 0 {
+        bail!(
+            "refusing {}: not a private file of this user",
+            path.display()
         );
+    }
+    let recipe = PathBuf::from(std::ffi::OsString::from(
+        String::from_utf8(bytes).context("the saved recipe path is not UTF-8")?,
+    ));
+    if !recipe.is_absolute() {
+        bail!("refusing {}: not an absolute path", path.display());
+    }
+    Ok(Some(recipe))
+}
+
+/// Removes `<run_dir>/resume-context.json` and `resume-recipe`, when they
+/// are there.
+pub(crate) fn remove_resume_context(run_dir: &Path) {
+    for name in [RESUME_CONTEXT_FILE, RESUME_RECIPE_FILE] {
+        if let Err(error) = std::fs::remove_file(run_dir.join(name))
+            && error.kind() != ErrorKind::NotFound
+        {
+            eprintln!(
+                "{}",
+                crate::run_guidance::sanitize::sanitize_line(&format!(
+                    "amplihack: cannot remove {name}: {error}"
+                ))
+            );
+        }
     }
 }
