@@ -441,12 +441,22 @@ The recipe runner's durable recovery carries completed steps into a new
 attempt only when the recipe declares a version 1 `recovery` policy, the step
 asks to reuse its result, and every context key the step uses is in the
 policy's `persist.context`. The drive recipes (`auto-drive-to-merge`,
-`auto-drive-light`) declare no `recovery` policy, so a resumed drive replays
-nothing. This holds for every pause: one from `recipe await`, a failed-drive
+`auto-drive-light`) declare no `recovery` policy, so none of their own steps is
+replayed. This holds for every pause: one from `recipe await`, a failed-drive
 pause for any failure (a usage limit included), and a process that died. The
 added `await_result` key would also be outside any persisted context. A
-resumed run's first lines on standard error include `recipe recovery: fresh`,
-and every step runs again.
+resumed run's first lines on standard error include `recipe recovery: fresh`
+for the drive itself, and every drive step runs again.
+
+Child recipes are a separate case. `recipe resume` launches without
+`--fresh`, and a child recipe that declares its own policy is judged by that
+policy, as [Recipe recovery](recipe-recovery.md) describes. The build stage
+reaches `default-workflow`, `workflow-prep` and `workflow-design`, which all
+declare one. When such a child runs again in a resumed drive, it may restore
+those of its completed steps that its policy allows to be reused, and run the
+rest. Whether it does depends on that child's policy and saved state, not on
+the pause. The tests of this repository do not yet pin which child steps a
+resumed drive restores (issue #3944).
 
 The drive recipes are written for this. With `pr_url` or `pr_number` in the
 saved context, the build stage adopts that pull request and its branch
