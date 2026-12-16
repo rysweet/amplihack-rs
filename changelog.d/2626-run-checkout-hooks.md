@@ -15,11 +15,21 @@ Fixes [#2626](https://github.com/rysweet/amplihack-rs/issues/2626).
   checkout has a `.pre-commit-config.yaml` and lacks either hook. A bundle
   that lacks `workflow_repo_hooks.sh` fails the push instead of pushing
   unchecked.
-- The build loop's agent pushes with
-  `workflow_repo_hooks.sh require-for-push && git push`, so a worktree whose
-  hooks could not be installed stops with that `ERROR:` before it pushes.
-  `prepare-worktree` installs the hooks in the worktree it restores, adopts or
-  puts on a fresh branch, and refuses one that still lacks them.
+- The push recovery checks the hooks before its agent starts and ends with
+  the same `ERROR:` when either is missing, so it no longer makes the push
+  the stop prevented. The consensus push steps report `hooks_missing`, not a
+  failed push, when the check stops them.
+- Every agent prompt and message that tells an agent to push now gives the
+  checked command, `workflow_repo_hooks.sh require-for-push && git push`, and
+  its first-push form `... && git push -u origin HEAD`. The command stops
+  with that `ERROR:` when it is run; nothing makes an agent run it.
+- With `core.hooksPath` set, the `ERROR:` names the folder that must provide
+  the hook and no longer advises `pre-commit install`, which refuses to run
+  there. Every install passes `--allow-missing-config`, so a worktree on a
+  branch without the config can still push through the shared hooks.
+- The build loop's `prepare-worktree` installs the hooks in the worktree it
+  restores, adopts or puts on a fresh branch, and refuses one that still lacks
+  them.
 - Workflow and consensus worktree setup print a `WARNING:` naming
   `workflow_repo_hooks.sh` when their tools folder lacks it, instead of
   skipping the install silently.

@@ -322,7 +322,7 @@ fn prepare_worktree_refuses_a_worktree_whose_hooks_cannot_be_installed() {
     let summary = r["summary"].as_str().unwrap_or_default();
     assert!(
         summary.contains("hooks missing or not executable: pre-commit pre-push")
-            && summary.contains("pre-commit install --hook-type pre-commit --hook-type pre-push"),
+            && summary.contains("pre-commit install --allow-missing-config --hook-type pre-commit --hook-type pre-push"),
         "the refusal names the missing hooks: {r}"
     );
     assert!(!hooks.join("pre-push").exists());

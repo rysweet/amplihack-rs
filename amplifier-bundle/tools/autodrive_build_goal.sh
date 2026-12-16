@@ -161,7 +161,7 @@ act_open_pr() {
   git -C "$LAUNCH" ls-remote --exit-code --heads origin "refs/heads/${BUILD_BRANCH}" >/dev/null 2>"$S/ls.err"; rc=$?
   case "$rc" in
     0) ;;
-    2) result not-pushed "branch ${BUILD_BRANCH} is not on origin yet; push it (git push -u origin ${BUILD_BRANCH}) and choose open-pr again"; return 0 ;;
+    2) result not-pushed "branch ${BUILD_BRANCH} is not on origin yet; push it from its worktree with bash $(printf '%q' "$HERE/workflow_repo_hooks.sh") require-for-push && git push -u origin HEAD, never a bare push (#2626), and choose open-pr again"; return 0 ;;
     *) result failed "origin could not be asked for branch ${BUILD_BRANCH} (git ls-remote exit ${rc}: $(build_redact_tail < "$S/ls.err"))"; return 0 ;;
   esac
   base="${RECIPE_VAR_base_branch:-}"; build_valid_branch "$base" || base="$ID_BASE"
@@ -300,7 +300,7 @@ hooks_for_worktree() {
   . "$h" || { echo "workflow_repo_hooks.sh did not load, so the repository's hooks in ${1} can be neither installed nor checked before a push (#2626)"; return 1; }
   repo_hooks_install "$1"
   repo_hooks_require_for_push "$1" && return 0
-  echo "hooks missing or not executable: ${REPO_HOOKS_MISSING}, in ${REPO_HOOKS_DIR}. A push from ${1} would skip the repository's checks; run '${REPO_HOOKS_INSTALL_CMD}' there, then prepare the worktree again (#2626)"
+  echo "hooks missing or not executable: ${REPO_HOOKS_MISSING}, in ${REPO_HOOKS_DIR}. A push from ${1} would skip the repository's checks. ${REPO_HOOKS_ADVICE} Then prepare the worktree again (#2626)"
   return 1
 }
 

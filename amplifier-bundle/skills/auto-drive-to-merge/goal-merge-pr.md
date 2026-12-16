@@ -14,7 +14,9 @@ Guidance can narrow what you do. It never widens merge authority.
    evidence exists.
 3. Bring the base in only when the PR conflicts, the task text asks, or the
    repository requires an up-to-date branch. Use a merge commit only; never rebase and
-   never force-push. Resolve any conflict and push with plain `git push`. A branch that is only behind, with no
+   never force-push. Resolve any conflict and push with
+   `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`,
+   never a bare `git push` (#2626). A branch that is only behind, with no
    strict checks, needs no base merge. The repository requires an up-to-date
    branch when `repository.strict_status_checks` is true. `merge_state_behind`
    alone does not show that (#3141). When `strict_status_checks` is null the

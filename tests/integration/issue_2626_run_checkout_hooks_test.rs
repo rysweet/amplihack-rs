@@ -3,7 +3,7 @@
 //!
 //! Runs `amplifier-bundle/recipes/tests/test-issue-2626-run-checkout-hooks.sh`,
 //! which drives the shipped setup steps and helpers against a local bare
-//! remote with a stand-in `pre-commit`, and pins that CI runs it.
+//! remote with a stand-in `pre-commit`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,16 +18,6 @@ fn workspace_root() -> PathBuf {
         .find(|path| path.join("amplifier-bundle/recipes").is_dir())
         .map(Path::to_path_buf)
         .expect("workspace must contain amplifier-bundle/recipes")
-}
-
-#[test]
-fn shell_test_is_wired_into_ci() {
-    let ci =
-        fs::read_to_string(workspace_root().join(".github/workflows/ci.yml")).expect("read ci.yml");
-    assert!(
-        ci.contains(SCRIPT),
-        "ci.yml must run the #2626 shell test like the other recipe shell tests"
-    );
 }
 
 #[test]

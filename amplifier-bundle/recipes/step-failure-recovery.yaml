@@ -60,7 +60,14 @@ steps:
       file, regenerate an artefact. Then say exactly what you changed.
 
       Pushing is allowed within the limit below, so do not hand off on the
-      ground that pushing is forbidden here.
+      ground that pushing is forbidden here. Push only with
+      `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`,
+      or, for a branch with no upstream yet,
+      `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push -u origin HEAD`.
+      The check stops the push with an ERROR when the pre-commit or pre-push
+      hook is missing, or when the helper itself is missing (#2626). Then
+      push by no other route: install the hooks as the ERROR says and run the
+      same command again, or say which hooks are missing.
 
       You must not:
       - modify the main checkout, any validator or guard script, or the

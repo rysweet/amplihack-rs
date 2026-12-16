@@ -893,8 +893,10 @@ push when they are still missing.
 `repo_hooks_install [checkout]` does nothing when the checkout has no
 `.pre-commit-config.yaml`, or when `pre-commit` and `pre-push` are both
 executable in `git rev-parse --git-path hooks`. Otherwise it runs
-`pre-commit install --hook-type pre-commit --hook-type pre-push` and prints
-one `INFO:` line. It installs nothing over a configured `core.hooksPath`, and
+`pre-commit install --allow-missing-config --hook-type pre-commit --hook-type pre-push`
+and prints one `INFO:` line. `--allow-missing-config` is there because the
+hooks folder is shared by every worktree of a clone, and a worktree on a
+branch without the config must still push. It installs nothing over a configured `core.hooksPath`, and
 it does not install the `pre-commit` tool: both cases print a `WARNING:` and
 return 0.
 
@@ -910,7 +912,10 @@ It runs at these points:
 
 `repo_hooks_require_for_push` returns 1, after an `ERROR:` naming each missing
 hook, the hooks directory and the install command, when the checkout has a
-`.pre-commit-config.yaml` and either hook is missing. `hook_repair_run push`
+`.pre-commit-config.yaml` and either hook is missing. When `core.hooksPath`
+is set, the message names that folder as the one that must provide the hook
+and gives no install command, since `pre-commit install` refuses to run
+then. `hook_repair_run push`
 calls it before the first push attempt; on failure it pushes nothing, sets
 `HOOK_REPAIR_STATUS=hooks-missing` and step-15 reports
 `hooks-missing:push:<ids>`. The plain push steps in `workflow-pr-review.yaml`,
@@ -920,8 +925,17 @@ check just before `git push`. The push path never installs: it reports and
 stops. Those five steps run the helper without first testing that the file
 exists, so a bundle that lacks `workflow_repo_hooks.sh` fails the push with
 bash's "No such file or directory" rather than pushing unchecked. Only the
-install points skip a missing helper, since a missing install is reported
-again at push time.
+install points skip a missing helper, each with a `WARNING:`, since a
+missing install is reported again at push time.
+
+The consensus push steps set `push_reason` to `hooks_missing` when the check
+stops them, so their push recovery, which runs on `push_failed`, does not
+start. `push-failure-recovery.yaml` runs the same check in
+`push_recovery_snapshot`, before its agent starts, and ends the recovery with
+the helper's `ERROR:`; the push command its agent is given carries the check
+too. Every agent prompt that tells an agent to push gives
+`bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`,
+or `... && git push -u origin HEAD` for a branch with no upstream yet.
 
 The hooks directory is shared. In a linked worktree, `git rev-parse
 --git-path hooks` names the common `.git/hooks` of the clone the worktree
@@ -1020,8 +1034,8 @@ run of the helper resets the same path again and no commit can carry it.
 |---|---|
 | `amplifier-bundle/recipes/tests/test-issue-1671-hook-rejection-repair.sh` | staging and exclusions (including private `run/reports/` files, in temporary repositories), classification, id sanitising, redaction, verdict parsing, refusal cases, usage errors, result-line JSON, and the extracted checkpoint and step-15 bodies against a stub `AMPLIHACK_BIN` |
 | `tests/integration/issue_1671_hook_rejection_repair_test.rs` | runs the shell test from `cargo test` |
-| `amplifier-bundle/recipes/tests/test-issue-2626-run-checkout-hooks.sh` | a fresh clone's first commit and first push run the hooks, a failing hook blocks each, a consensus worktree runs both, `hook_repair_run push` stops on a missing hook, a checkpoint commit runs pre-commit, a repository without a config is left alone, and each of the five plain push lines pushes with both hooks, stops on a missing hook, and stops when the helper itself is absent |
-| `tests/integration/issue_2626_run_checkout_hooks_test.rs` | runs the #2626 shell test from `cargo test` and pins its CI step |
+| `amplifier-bundle/recipes/tests/test-issue-2626-run-checkout-hooks.sh` | a fresh clone's first commit and first push run the hooks, a failing hook blocks each, a consensus worktree runs both, `hook_repair_run push` stops on a missing hook, a checkpoint commit runs pre-commit, a repository without a config is left alone, and each of the five plain push lines pushes with both hooks, stops on a missing hook, and stops when the helper itself is absent; with the pre-push hook removed, step-15's push and then the push recovery leave the remote ref unchanged |
+| `tests/integration/issue_2626_run_checkout_hooks_test.rs` | runs the #2626 shell test from `cargo test` |
 | `crates/amplihack-git/tests/issue_2626_repo_hooks.rs`, `crates/amplihack-cli/src/commands/launch/tests_issue_2626_checkout_hooks.rs` | the Rust installer, and a `--checkout-repo` clone that has both hooks before its first commit |
 
 The stub agent is driven by `STUB_AGENT_ACTION`, a space-separated list of

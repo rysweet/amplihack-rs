@@ -345,7 +345,9 @@ printf 'c\n' > "$WT/file"
 git -C "$WT" commit -q -am C || harness_error "commit C failed"
 SHA_C="$(git -C "$WT" rev-parse HEAD)"
 export STUB_HEAD_OID="$SHA_B"
-stale_case T13c-ahead ahead "git -C $WT push origin feat/x"
+# #2626: the printed push goes behind the hooks check.
+HOOKS_HELPER="$(cd "$(dirname "$TOOL")" && pwd -P)/workflow_repo_hooks.sh"
+stale_case T13c-ahead ahead "bash $HOOKS_HELPER require-for-push $WT && git -C $WT push origin feat/x"
 # The preflights that printed this remedy are gone (#3129); the tool's own
 # remedy is what an operator is told.
 case "$(field "$TOOL_OUT" remedy)" in
@@ -354,7 +356,7 @@ case "$(field "$TOOL_OUT" remedy)" in
 esac
 # Local commit C and remote commit D both on top of B: diverged.
 export STUB_HEAD_OID="$SHA_D"
-stale_case T13c-diverged diverged "git -C $WT pull --no-rebase, then git -C $WT push origin feat/x"
+stale_case T13c-diverged diverged "git -C $WT pull --no-rebase, then bash $HOOKS_HELPER require-for-push $WT && git -C $WT push origin feat/x"
 case "$(field "$TOOL_OUT" remedy)" in
   *reset*discard*|*discard*) pass T13c-diverged-noreset "the diverged remedy merges and warns that a reset discards" ;;
   *) fail T13c-diverged-noreset "the diverged remedy must keep local commits: $(field "$TOOL_OUT" remedy)" ;;
@@ -379,8 +381,12 @@ git -C "$WT" commit -q -am C || harness_error "commit C failed"
 export STUB_HEAD_OID="$SHA_B"
 TOOL_OUT="$(cd "$WORK" && bash "$TOOL" --pr 7 --branch feat/x --repo "$MAIN" 2>"$WORK/tool.err")"
 check_eq T13d-ahead-rel "worktree_relation" ahead "$(field "$TOOL_OUT" worktree_relation)"
-check_eq T13d-ahead-argv "the ahead remedy parses to git -C <path> push origin feat/x" \
-  "$(printf '%s\n' git -C "$WT" push origin feat/x)" "$(remedy_argv "$(field "$TOOL_OUT" remedy)")"
+# #2626: the remedy is the hooks check, then the push; each part parses on its own.
+AHEAD_REMEDY="$(field "$TOOL_OUT" remedy)"
+check_eq T13d-ahead-check-argv "the ahead remedy's check parses to bash <helper> require-for-push <path>" \
+  "$(printf '%s\n' bash "$HOOKS_HELPER" require-for-push "$WT")" "$(remedy_argv "${AHEAD_REMEDY%% && *}")"
+check_eq T13d-ahead-argv "the ahead remedy's push parses to git -C <path> push origin feat/x" \
+  "$(printf '%s\n' git -C "$WT" push origin feat/x)" "$(remedy_argv "${AHEAD_REMEDY#* && }")"
 export STUB_HEAD_OID="$SHA_E"
 TOOL_OUT="$(cd "$WORK" && bash "$TOOL" --pr 7 --branch feat/x --repo "$MAIN" 2>"$WORK/tool.err")"
 check_eq T13d-diverged-rel "worktree_relation" diverged "$(field "$TOOL_OUT" worktree_relation)"

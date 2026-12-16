@@ -268,9 +268,13 @@ contract: exit 2 for a bad call, 75 and 79 passed up unchanged.
 | `wait` | pull request | Uses the [shared conditional REST wait](./autodrive-goal-loop.md#waiting) at the configured interval | `checks-complete` with `checks_state` of `passed`, `failed`, or `unverified`, `head-changed`, `guidance-arrived`, `wait-error` |
 | `prepare-worktree` | recorded branch | Restores a missing worktree, or adopts one, and links host inputs. With `args.fresh`, puts the run's worktree on a [fresh branch](#fresh-branch) from the base. Installs the repository's `pre-commit` and `pre-push` hooks in the worktree and fails, naming them, while either is still missing (#2626). Never uses `-f`, never resets | Reports whether the worktree is usable and which host inputs were linked, or the fresh branch and the base commit it starts at |
 
-How the agent commits and pushes: it runs `git commit` and `git push` in the
-worktree like any developer, through the repository's hooks and never with
-`--no-verify` or force. A hook failure is the command's output. The next turn
+How the agent commits and pushes: it runs `git commit` in the worktree like
+any developer, and pushes with
+`bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`,
+or `... require-for-push && git push -u origin HEAD` for a branch with no
+upstream yet (#2626). Both go through the repository's hooks, never with
+`--no-verify` or force. The check stops the push with an `ERROR:` when the
+`pre-commit` or `pre-push` hook is missing. A hook failure is the command's output. The next turn
 reads it as evidence and chooses what to do, for example installing a missing
 host input and committing again. No fixed step runs hook repair on the loop
 path. After a full check fails, whether the pre-push hook, a local full test

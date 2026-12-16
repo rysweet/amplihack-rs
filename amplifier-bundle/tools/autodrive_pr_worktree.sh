@@ -65,9 +65,11 @@
 # READ-ONLY INVARIANT (hard): the only writes are a fetch into the
 # remote-tracking ref (`refs/remotes/origin/<branch>`, no tags), a
 # fast-forward-only fetch into refs/heads/<branch> when that branch is checked
-# out nowhere, and `git worktree add` of a NEW worktree for the branch. Nothing
-# is ever forced, rewound, staged, committed, checked out in an existing tree,
-# pruned or deleted.
+# out nowhere, `git worktree add` of a NEW worktree for the branch, and the
+# repository's pre-commit and pre-push hook files written by
+# `workflow_repo_hooks.sh install` into the clone's shared hooks folder when
+# either is missing (#2626). Nothing is ever forced, rewound, staged,
+# committed, checked out in an existing tree, pruned or deleted.
 #
 # The main repository work tree comes from workflow_worktree_root.sh, so both
 # helpers agree on where `worktrees/` lives.
@@ -365,7 +367,11 @@ EOF
 # pre-push hooks before the round's first commit (#2626). Never refuses: a
 # missing hook is reported on stderr and stops the round's push instead.
 install_repo_hooks() {
-    [ ! -f "$1/workflow_repo_hooks.sh" ] || bash "$1/workflow_repo_hooks.sh" install "$2" >&2 || true
+    if [ ! -f "$1/workflow_repo_hooks.sh" ]; then
+        echo "WARNING: $1/workflow_repo_hooks.sh not found; the repository's hooks are not installed in $2 (#2626)" >&2
+        return 0
+    fi
+    bash "$1/workflow_repo_hooks.sh" install "$2" >&2 || true
 }
 
 # own_worktree <record|adopt> <path> <branch> — issue #1808: record a new

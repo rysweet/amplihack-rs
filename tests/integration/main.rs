@@ -487,7 +487,7 @@ mod issue_1671_hook_rejection_repair;
 
 // Issue #2626: a run's checkout runs the repository's pre-commit and pre-push
 // hooks from its first commit and its first push, and a recipe push stops
-// when either hook is missing. Runs the shell contract and pins its CI step.
+// when either hook is missing. Runs the shell contract.
 #[path = "issue_2626_run_checkout_hooks_test.rs"]
 mod issue_2626_run_checkout_hooks;
 

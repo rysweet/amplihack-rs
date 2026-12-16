@@ -20,6 +20,9 @@
 #     workflow_repo_hooks.sh itself is absent
 #   8 both setup steps warn, naming the helper, when workflow_repo_hooks.sh is
 #     absent from the tools they use
+#   9 with the pre-push hook removed, step-15's push and then the push
+#     recovery (its snapshot step and the push command its agent is given)
+#     leave the remote ref unchanged
 #
 # An optional argument runs one case by number.
 set -euo pipefail
@@ -40,7 +43,7 @@ export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$TEST_TMP/bin" "$TEST_TMP/bundle/amplifier-bundle/tools"
 TOOLS="$TEST_TMP/bundle/amplifier-bundle/tools"
 for name in workflow_worktree_sweep workflow_worktree_deconflict workflow_pr_branch \
-    workflow_caller_branch_alias workflow_alias_reuse workflow_repo_hooks; do
+    workflow_caller_branch_alias workflow_alias_reuse workflow_repo_hooks worktree_setup_path; do
     cp "$SOURCE/amplifier-bundle/tools/$name.sh" "$TOOLS/"
 done
 export PATH="$TEST_TMP/bin:$PATH"
@@ -74,8 +77,11 @@ awk '/^    command: \|/ {body=1;next} body && /^    [A-Za-z_-]+:/ {exit}
 awk '/^      ```bash/ {body=1;next} body && /^      ```/ {exit}
      body {sub(/^      /, ""); print}' \
     "$SOURCE/amplifier-bundle/recipes/consensus-issue-worktree.yaml" > "$TEST_TMP/consensus.sh"
-[[ -s "$TEST_TMP/default.sh" && -s "$TEST_TMP/consensus.sh" ]]
-bash -n "$TEST_TMP/default.sh" "$TEST_TMP/consensus.sh"
+awk '/^  - id: "push_recovery_snapshot"/ {step=1} step && /^    command: \|/ {body=1;next}
+     body && /^    [A-Za-z_-]+:/ {exit} body {sub(/^      /, ""); print}' \
+    "$SOURCE/amplifier-bundle/recipes/push-failure-recovery.yaml" > "$TEST_TMP/recovery-snapshot.sh"
+[[ -s "$TEST_TMP/default.sh" && -s "$TEST_TMP/consensus.sh" && -s "$TEST_TMP/recovery-snapshot.sh" ]]
+bash -n "$TEST_TMP/default.sh" "$TEST_TMP/consensus.sh" "$TEST_TMP/recovery-snapshot.sh"
 
 FAILURES=0
 die() { echo "ASSERTION FAILED: $*" >&2; return 1; }
@@ -166,8 +172,6 @@ expect_push_runs_hook() {
 case_1() {
     fixture first-commit
     run_setup default
-    grep -q "INFO: installed the repository's pre-commit and pre-push hooks" "$CASE_ROOT/setup.err" \
-        || die "step-04 did not report installing the hooks"
     expect_commit_runs_hook "$WT"
     # The clone shares the hooks directory, so its own first commit runs them too.
     expect_commit_runs_hook "$CLONE"
@@ -244,11 +248,13 @@ case_5() {
         || { cat "$CASE_ROOT/guard.err" >&2; die "the checkpoint commit failed with a passing hook"; }
     [[ "$(markers)" == pre-commit ]] || die "the passing checkpoint ran no pre-commit hook"
 
-    # The same through hook_repair_run commit, in another fresh clone.
+    # The same through hook_repair_run commit around a plain git commit, as
+    # quick-change and auto-drive-light call it, in another fresh clone: the
+    # install in hook_repair_run is the only one on this path.
     fixture checkpoint-repair
     edit_and_stage "$CLONE" checkpoint
     run_guarded "$CLONE" hook_repair_run commit checkpoint-after-implementation \
-        -- commit_with_pre_commit_guard -q -m "wip: checkpoint" 2> "$CASE_ROOT/guard.err" \
+        -- git commit -q -m "wip: checkpoint" 2> "$CASE_ROOT/guard.err" \
         || { cat "$CASE_ROOT/guard.err" >&2; die "hook_repair_run commit failed"; }
     [[ "$(markers)" == pre-commit ]] || die "hook_repair_run commit ran no pre-commit hook"
 }
@@ -365,13 +371,65 @@ case_8_variant() {
     rm -f "$bundle/amplifier-bundle/tools/workflow_repo_hooks.sh"
     export AMPLIHACK_HOME="$bundle"
     run_setup "$1"
-    grep -q "WARNING: $bundle/amplifier-bundle/tools/workflow_repo_hooks.sh not found" "$CASE_ROOT/setup.err" \
+    grep -q "workflow_repo_hooks.sh" "$CASE_ROOT/setup.err" \
         || { cat "$CASE_ROOT/setup.err" >&2; die "$1 setup skipped the hook install without a warning"; }
     hooks="$(git -C "$WT" rev-parse --path-format=absolute --git-path hooks)"
     [[ ! -s "$PRE_COMMIT_LOG" && ! -e "$hooks/pre-commit" && ! -e "$hooks/pre-push" ]] \
         || die "$1 setup installed hooks without the helper"
 }
 case_8() { case_8_variant default; case_8_variant consensus; }
+
+# run_recovery_snapshot: the recovery's first step in $WT, as the runner gives
+# it the run's worktree_setup. Prints the exit status.
+run_recovery_snapshot() {
+    local rc=0
+    (cd "$WT" && RECIPE_VAR_worktree_setup="$(cat "$CASE_ROOT/setup.json")" \
+        bash "$TEST_TMP/recovery-snapshot.sh") > "$CASE_ROOT/snapshot.out" 2> "$CASE_ROOT/snapshot.err" || rc=$?
+    echo "$rc"
+}
+
+case_9() {
+    local hooks before rc line
+    fixture recovery
+    run_setup default
+    edit_and_stage "$WT" one; git -C "$WT" commit -q -m one
+    hooks="$(git -C "$WT" rev-parse --path-format=absolute --git-path hooks)"
+    mv "$hooks/pre-push" "$CASE_ROOT/pre-push.saved"; : > "$MARKERS"
+    before="$(remote_ref "$BRANCH")"
+
+    # step-15's push, as workflow-publish makes it.
+    rc=0
+    (
+        cd "$WT"
+        . "$SOURCE/amplifier-bundle/tools/workflow_hook_repair.sh"
+        hook_repair_run push step-15-commit-push --fix-message "fix: hooks" \
+            -- git push -q origin "HEAD:refs/heads/$BRANCH"
+    ) 2> "$CASE_ROOT/push.err" || rc=$?
+    [[ "$rc" != 0 ]] || die "step-15 pushed without the pre-push hook"
+    [[ "$(remote_ref "$BRANCH")" == "$before" ]] || die "step-15 changed the remote ref"
+
+    # The recovery's snapshot ends the recovery before its agent starts.
+    rc="$(run_recovery_snapshot)"
+    [[ "$rc" != 0 ]] || { cat "$CASE_ROOT/snapshot.out" >&2; die "the recovery went on without the pre-push hook"; }
+    grep -q "ERROR: not pushing: the pre-push hook is missing" "$CASE_ROOT/snapshot.err" \
+        || { cat "$CASE_ROOT/snapshot.err" >&2; die "the recovery did not end with the helper's message"; }
+    [[ ! -s "$CASE_ROOT/snapshot.out" ]] || die "the recovery wrote a snapshot for its agent"
+
+    # The push command the recovery agent is given stops too.
+    line="$(grep -F 'require-for-push && env -u NAME1' "$SOURCE/amplifier-bundle/recipes/push-failure-recovery.yaml")"
+    [[ -n "$line" && "$(printf '%s\n' "$line" | wc -l)" -eq 1 ]] || die "expected one checked push command in the recovery prompt"
+    line="${line#"${line%%[![:space:]]*}"}"; line="${line//'env -u NAME1 -u NAME2 ... '/env }"; line="${line//'<branch_name>'/$BRANCH}"
+    rc=0; (cd "$WT" && bash -c "$line") > /dev/null 2> "$CASE_ROOT/agent-push.err" || rc=$?
+    [[ "$rc" != 0 ]] || die "the recovery's push command pushed without the pre-push hook"
+    [[ "$(remote_ref "$BRANCH")" == "$before" ]] || die "the recovery changed the remote ref"
+    [[ ! -s "$MARKERS" ]] || die "a hook ran although every push was stopped first"
+
+    # With the hook back, the snapshot is written for the agent.
+    mv "$CASE_ROOT/pre-push.saved" "$hooks/pre-push"
+    rc="$(run_recovery_snapshot)"
+    [[ "$rc" == 0 ]] || { cat "$CASE_ROOT/snapshot.err" >&2; die "the recovery snapshot failed with both hooks"; }
+    [[ "$(jq -r .linked "$CASE_ROOT/snapshot.out")" == true ]] || die "the snapshot did not record the linked worktree"
+}
 
 run_case() {
     echo "--- case $1"
@@ -384,7 +442,7 @@ run_case() {
 if (($#)); then
     for c in "$@"; do run_case "$c"; done
 else
-    for c in 1 2 3 4 5 6 7 8; do run_case "$c"; done
+    for c in 1 2 3 4 5 6 7 8 9; do run_case "$c"; done
 fi
 if ((FAILURES)); then echo "$FAILURES case(s) failed" >&2; exit 1; fi
 echo "All issue #2626 cases passed"

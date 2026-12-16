@@ -12,7 +12,8 @@
 //!   (which honours `core.hooksPath`): nothing to do;
 //! - `core.hooksPath` set: a warning, and nothing installed over it;
 //! - `pre-commit` not on PATH: a warning naming the install command;
-//! - otherwise `pre-commit install --hook-type pre-commit --hook-type pre-push`.
+//! - otherwise `pre-commit install --allow-missing-config --hook-type pre-commit
+//!   --hook-type pre-push`.
 //!
 //! It never fails the caller's clone, writes no git configuration and sets no
 //! hook-skipping variable. Messages go to stderr.
@@ -26,8 +27,11 @@ use crate::command_in;
 pub const REPO_HOOK_NAMES: [&str; 2] = ["pre-commit", "pre-push"];
 
 /// The command that installs both hook types.
+/// `--allow-missing-config` because the hooks folder is shared by every
+/// worktree of a clone, and a worktree on a branch without the config must
+/// still be able to push.
 pub const REPO_HOOKS_INSTALL_CMD: &str =
-    "pre-commit install --hook-type pre-commit --hook-type pre-push";
+    "pre-commit install --allow-missing-config --hook-type pre-commit --hook-type pre-push";
 
 const TOOL_INSTALL_CMD: &str = "python3 -m pip install --user pre-commit";
 
@@ -115,6 +119,7 @@ fn install_inner(checkout: &Path, configure: &dyn Fn(&mut Command)) -> RepoHooks
     install
         .args([
             "install",
+            "--allow-missing-config",
             "--hook-type",
             "pre-commit",
             "--hook-type",
