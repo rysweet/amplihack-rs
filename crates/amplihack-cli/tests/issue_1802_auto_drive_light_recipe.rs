@@ -50,6 +50,7 @@ const STEPS: &[&str] = &[
     "light-eligibility",
     "light-goal-pr",
     "light-loop",
+    "light-close-merged",
     "light-report",
 ];
 

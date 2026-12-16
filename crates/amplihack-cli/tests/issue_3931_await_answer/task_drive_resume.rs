@@ -232,13 +232,12 @@ esac
 "#;
 
 fn quick_branches(h: &Harness) -> usize {
-    let out = Command::new("git")
-        .arg("--git-dir")
-        .arg(&h.origin)
-        .args(["for-each-ref", "--format=%(refname)", "refs/heads/quick/"])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout).lines().count()
+    git(
+        &h.origin,
+        &["for-each-ref", "--format=%(refname)", "refs/heads/quick/"],
+    )
+    .lines()
+    .count()
 }
 
 #[test]
