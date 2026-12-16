@@ -47,6 +47,9 @@ case "$*" in
     *) exit 2 ;;
 esac
 SH
+# The real hook check: the crusty block runs it from the launch tools before
+# its push, and a missing helper fails the push (#2626).
+cp -- "${ROOT}/amplifier-bundle/tools/workflow_repo_hooks.sh" "${WORK}/tools/"
 chmod +x "${WORK}/tools/autodrive_worktree_guard.sh" "${WORK}/bin/amplihack"
 export PATH="${WORK}/bin:${PATH}"
 
