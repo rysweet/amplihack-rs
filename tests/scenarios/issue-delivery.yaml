@@ -80,6 +80,7 @@ scenarios:
           #!/bin/sh
           set -eu
           step=$(cat "$fixture/next")
+          if [ "$step" = review ]; then test "${AMPLIHACK_ISSUE_REVIEW:-}" = 1; else test -z "${AMPLIHACK_ISSUE_REVIEW:-}"; fi
           echo "$step $1 $*" >>"$fixture/sessions"
           action=done
           case "$step" in

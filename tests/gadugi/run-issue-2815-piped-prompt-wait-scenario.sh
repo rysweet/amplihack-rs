@@ -20,7 +20,7 @@
 # only. Nothing reaches a real account, a real agent or the network.
 #
 # The limit message carries its reset as an epoch a few seconds ahead, set
-# just before each case starts. That is a reset wait, which ends at its reset
+# when the stub reports the limit. That is a reset wait, which ends at its reset
 # plus the binary's two-minute margin, so each case spends about two minutes
 # in its wait and the whole scenario takes about eight. A reset already
 # behind the clock would not do: since issue #2911 that is a wait with no
@@ -128,7 +128,7 @@ mkdir -m 700 -- "$PROFILES" || { echo "FAIL: cannot create the profile root"; ec
 #   AMPLIHACK_CLAUDE_PROFILE_ROOT       an empty private profile root, never the user's
 #   CLAUDE_CONFIG_DIR                   a scratch Claude config, never ~/.claude
 #   AMPLIHACK_CLAUDE_BINARY_PATH        the stub agent
-#   RECORD_DIR, SUM_CMD, LIMIT_EPOCH,
+#   RECORD_DIR, SUM_CMD, RESET_AHEAD,
 #   SKIP_STDIN                          the stub's own inputs
 #   AMPLIHACK_NONINTERACTIVE            the shape a recipe step runs in
 #   AMPLIHACK_NO_FRESHNESS_CHECK,
@@ -151,7 +151,7 @@ scenario_env() {
     RECORD_DIR="$RECORDS" \
     SUM_CMD="$SUM_CMD" \
     SKIP_STDIN="${SKIP_STDIN:-}" \
-    LIMIT_EPOCH="$LIMIT_EPOCH" \
+    RESET_AHEAD="$RESET_AHEAD" \
     AMPLIHACK_NONINTERACTIVE=1 \
     AMPLIHACK_NO_FRESHNESS_CHECK=1 \
     AMPLIHACK_SKIP_AUTO_INSTALL=1 \
@@ -163,14 +163,10 @@ scenario_env() {
 }
 mkdir -p -- "$WORK/tmp" || { echo "FAIL: cannot create the scratch TMPDIR"; echo "SCENARIO_FAILED"; exit 1; }
 
-# The stated reset: RESET_AHEAD seconds after the moment `next_reset` is
-# called, which each case does just before it starts, so the reset is still
-# ahead when the limit is read. The wait ends at that reset plus the binary's
-# own margin (`plan::MARGIN`, 120 seconds), so one wait lasts WAIT_SECS.
+# Start the reset window when the stub reports the limit. Preparing a
+# checkout and starting the runner can take longer than the window.
 RESET_AHEAD=5
 WAIT_SECS=$(( RESET_AHEAD + 120 ))
-LIMIT_EPOCH=0
-next_reset() { LIMIT_EPOCH=$(( $(date +%s) + RESET_AHEAD )); }
 # A hang detector and nothing else: one wait plus generous room for the step's
 # own work. No check below reads the clock. Without it, case 1 hung CI's
 # "Install Smoke Test" job for hours when the wait stopped being instant,
@@ -209,7 +205,7 @@ fi
 } > "$RECORD_DIR/call.$step.$n"
 echo "attempt $n output"
 if [ "$n" -le "${LIMIT_CALLS:-1}" ]; then
-  printf 'Claude AI usage limit reached|%s\n' "$LIMIT_EPOCH" >&2
+  printf 'Claude AI usage limit reached|%s\n' "$(( $(date +%s) + RESET_AHEAD ))" >&2
   exit 1
 fi
 exit 0
@@ -241,7 +237,6 @@ WANT_SUM="$($SUM_CMD < "$WORK/prompt" | cut -d' ' -f1)"
 cd -- "$RUNDIR" || { echo "FAIL: cannot enter the working folder"; echo "SCENARIO_FAILED"; exit 1; }
 # The ceiling is a hang detector, as in cases 2 and 2b: the step waits one
 # WAIT_SECS and then succeeds, so anything near the ceiling is a hang.
-next_reset
 cat -- "$WORK/prompt" | scenario_env timeout "$CEILING" "$BIN" claude --subprocess-safe -- -p \
   >"$WORK/run.out" 2>"$WORK/run.err"
 RUN_RC=${PIPESTATUS[1]}
@@ -343,7 +338,6 @@ if mkfifo -- "$FIFO" 2>/dev/null && exec 9<>"$FIFO"; then
   # nothing naming the case that hung.
   # `env -i` resolves `timeout` with the scenario's own PATH, so the ceiling
   # is inside the isolated environment rather than outside it.
-  next_reset
   SKIP_STDIN=1 scenario_env timeout "$CEILING" "$BIN" claude --subprocess-safe -- -p step \
     <"$FIFO" >"$WORK/held.out" 2>"$WORK/held.err"
   HELD_RC=$?
@@ -388,7 +382,6 @@ if mkfifo -- "$FIFO2" 2>/dev/null && exec 8<>"$FIFO2"; then
   # keeps the scenario's own end of the FIFO out of the step, so the only
   # writer of the step's stdin is the scenario, which closes it below, after
   # the step has ended.
-  next_reset
   SKIP_STDIN=1 scenario_env timeout "$CEILING" "$BIN" claude --subprocess-safe -- -p \
     <"$FIFO2" >"$WORK/held2.out" 2>"$WORK/held2.err" 8>&-
   HELD2_RC=$?
@@ -488,7 +481,7 @@ RECIPE
       AMPLIHACK_CLAUDE_BINARY_PATH="$TOOLS/claude" \
       RECORD_DIR="$RECORDS" \
       SUM_CMD="$SUM_CMD" \
-      LIMIT_EPOCH="$LIMIT_EPOCH" \
+      RESET_AHEAD="$RESET_AHEAD" \
       AMPLIHACK_NONINTERACTIVE=1 \
       AMPLIHACK_NO_FRESHNESS_CHECK=1 \
       AMPLIHACK_SKIP_AUTO_INSTALL=1 \
@@ -512,7 +505,6 @@ if [ -z "$RUNNER" ] || [ ! -x "$RUNNER" ]; then
 elif [ -z "$GIT_BIN" ]; then
   recipe_skip "no git"
 else
-  next_reset
   run_recipe_case
   RECIPE_RC=$?
   R_CALLS="$(cat "$RECORDS/count.0" 2>/dev/null || echo 0)"

@@ -22,7 +22,10 @@ amplihack recipe run issue-delivery --no-detach --context-file "$assignment"
 The JSON file names repository (owner/name), issue_number (a string), base_branch,
 repo_path (absolute checkout), run_dir and owner. Optional instructions supply local
 evidence formats and writer conventions. Choose the smallest suitable author_model,
-qa_model and decision_model. Use Opus or Fable for review_model. Check that the
+qa_model and decision_model. Choose a supported independent reviewer for review_model.
+The run starts the reviewer on its own host. Its launcher sees AMPLIHACK_ISSUE_REVIEW=1
+only for that step. An installation can use it to select its configured provider.
+No separate review job or dedicated review runner is needed. Check that the
 crusty-old-engineer and qa-team skills and the await-answer recipe are installed.
 
 Read the run log and the adapter's record. A builder authors, then checks and publishes.
@@ -46,7 +49,7 @@ record of every observation, action, reason and pending event under run_dir.
 
 * `open` claims or reopens the assignment, reconciles the branch, PR and previous
   answers, and returns state. Include next, head, pr, evidence and prior findings.
-* `record author|check|review|qa|merge|decide` consumes RECIPE_VAR_state and
+* `record author|check|review|qa|merge|decide` consumes RECIPE_VAR_delivery_state and
   RECIPE_VAR_report. Validate next (done, repair, ask or wait) and a non-empty why.
   Check reports include head, ran and where. Merge reports include head. Verify
   evidence independently before advancing or applying an authorised, head-bound

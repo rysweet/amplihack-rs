@@ -2266,9 +2266,10 @@ mod tests {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../amplifier-bundle/skills");
         let mut sources = Vec::new();
         find_skill_dirs(&root, &mut sources).unwrap();
-        assert_eq!(sources.len(), 114);
+        assert_eq!(sources.len(), 115);
         let expected: BTreeSet<_> = sources.iter().map(|(name, _)| name.clone()).collect();
-        assert_eq!(expected.len(), 114);
+        assert_eq!(expected.len(), sources.len());
+        assert!(expected.contains("issue-delivery"));
         let staged = temp.path().join(".amplihack/.claude/skills");
         copy_dir_recursive(&root, &staged).unwrap();
         ensure_full_list_plugin().unwrap();
