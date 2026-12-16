@@ -4,7 +4,7 @@
 
 use serde_yaml::Value;
 
-use crate::support::auto_drive_light::{read, recipe};
+use crate::support::auto_drive_light::recipe;
 
 fn steps(r: &Value) -> Vec<Value> {
     r["steps"].as_sequence().cloned().unwrap_or_default()

@@ -11,5 +11,6 @@ mod lifecycle;
 mod loop_ends;
 mod pause_resume;
 mod pausing_exit;
+mod recipe_itself;
 mod static_routes;
 mod unpaused_end;
