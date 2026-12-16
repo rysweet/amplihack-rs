@@ -493,6 +493,21 @@ steps:
       autodrive_minor_findings: "{{autodrive_minor_findings}}"
       autodrive_minor_issues: "{{autodrive_minor_issues}}"
       plan_task_id: "{{light_task_id}}"
+  # #3931: a pull request already merged when the run reads it (a resumed
+  # run whose owner merged it by hand, say) skips the loop, so the
+  # merge-cleanup stage runs here: worktree, branch and run record closed.
+  - id: "light-close-merged"
+    type: "bash"
+    condition: "build_result.merged_before_run == 'true'"
+    command: |
+      d="${AMPLIHACK_RUN_DIR:-}"; d="${d%/}"
+      # With no run folder of this user (a bare call) there is nothing to close.
+      case "$d" in /*) ;; *) exit 0 ;; esac
+      [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] && [ -f "$d/run.json" ] || exit 0
+      U="$(printf '%s' "${RECIPE_VAR_build_result:-}" | amplihack orch helper extract-field --field pr_url --default '' 2>/dev/null)"
+      case "$U" in https://*) ;; *) U="" ;; esac
+      exec amplihack recipe close-run "${d##*/}" --outcome merged ${U:+--pr "$U"} --json
+    output: "merged_run_closed"
   - id: "light-report"
     type: "bash"
     command: |

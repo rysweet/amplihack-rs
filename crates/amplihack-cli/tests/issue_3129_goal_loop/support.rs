@@ -419,7 +419,10 @@ for d in $(ls -1d ${STUB_STATE_GLOB:-"$STUB_STATE_DIR"}/turns/*/ 2>/dev/null | s
   [ -f "$d/reading.json" ] && [ ! -f "$d/decision.json" ] && turn="${d%/}"
 done
 if [ -z "$turn" ]; then
-  if [ -f "$STUB_LOG/default-reply.json" ]; then cat "$STUB_LOG/default-reply.json"; else echo '{}'; fi
+  # A reply script reads the prompt ($input, "$@"), for a reply bound to
+  # this invocation.
+  if [ -f "$STUB_LOG/default-reply.sh" ]; then . "$STUB_LOG/default-reply.sh"
+  elif [ -f "$STUB_LOG/default-reply.json" ]; then cat "$STUB_LOG/default-reply.json"; else echo '{}'; fi
   exit 0
 fi
 printf '%s\n' "$turn" >> "$STUB_LOG/agent-turns.log"

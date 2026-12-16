@@ -166,3 +166,72 @@ fn an_orphaned_loop_writes_no_pause_record_and_keeps_its_exit() {
 fn a_signal_stop_writes_no_pause_record_and_keeps_its_exit() {
     assert_eq!(helper_end("stopped", "143"), ("143".to_string(), false));
 }
+
+/// The first final reading of a new loop process has no turn folder. A
+/// merged end then closes the run with the pull request of the state
+/// folder's last reading that names one, so close-run can verify it and
+/// remove the merged head branch.
+#[test]
+fn a_merged_end_with_no_turn_closes_with_the_last_reading_pull_request() {
+    let root = tempfile::tempdir().unwrap();
+    let run = root.path().join("runs").join("run-1");
+    let state = root.path().join("state");
+    for d in [&run, &state] {
+        fs::create_dir_all(d).unwrap();
+        fs::set_permissions(d, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::write(run.join("run.json"), r#"{"recipe":"auto-drive-to-merge"}"#).unwrap();
+    fs::write(state.join("loop-end.json"), r#"{"end":"merged"}"#).unwrap();
+    for (turn, reading) in [
+        (
+            "001",
+            r#"{"goal":{"pr":{"url":"https://github.com/o/r/pull/6"}}}"#,
+        ),
+        (
+            "002",
+            r#"{"goal":{"pr":{"url":"https://github.com/o/r/pull/7"}}}"#,
+        ),
+        ("003", r#"{"goal":{"pr":{"error":"unread"}}}"#),
+    ] {
+        let td = state.join("turns").join(turn);
+        fs::create_dir_all(&td).unwrap();
+        fs::write(td.join("reading.json"), reading).unwrap();
+    }
+    let args = root.path().join("close-args");
+    let bin = root.path().join("amplihack");
+    fs::write(
+        &bin,
+        format!(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > '{}'\necho '{{\"entry\":{{\"removed\":[],\"skipped\":[]}}}}'\n",
+            args.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let helper = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../amplifier-bundle/tools/autodrive_goal_pause.sh");
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(r#". "$1"; goal_pause_end 0 "$2" "" "" true"#)
+        .arg("bash")
+        .arg(helper)
+        .arg(&state)
+        .env("GOAL_TOOL", "/bundle/tools/autodrive_pr_goal.sh")
+        .env("AMPLIHACK_RUN_DIR", &run)
+        .env("AMPLIHACK_BIN", &bin)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0");
+    let args: Vec<String> = fs::read_to_string(&args)
+        .expect("close-run ran")
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let pr = args.iter().position(|a| a == "--pr").expect("--pr given");
+    assert_eq!(args[pr + 1], "https://github.com/o/r/pull/7", "{args:?}");
+    assert_eq!(
+        read_json(&state.join("loop-end.json"))["closed"]["outcome"],
+        "merged"
+    );
+}

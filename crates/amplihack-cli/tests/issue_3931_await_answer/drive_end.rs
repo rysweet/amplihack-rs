@@ -6,7 +6,9 @@
 
 #![cfg(target_os = "linux")]
 
-use crate::issue_3129_goal_loop::support::{Harness, MERGE_WHEN_GREEN, PR_BRANCH, describe, git};
+use crate::issue_3129_goal_loop::support::{
+    Harness, MERGE_WHEN_GREEN, PR_BRANCH, PR_URL, describe, git,
+};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -221,4 +223,98 @@ fn closed_outcome_of(run_dir: &Path) -> Option<Value> {
         .iter()
         .rev()
         .find_map(|s| s.get("closed").filter(|c| c.is_object()).cloned())
+}
+
+/// The build stage's reply for a pull request it reads merged at entry,
+/// bound to the invocation named in its prompt, as the real one is.
+const MERGED_AT_ENTRY: &str = r#"
+inv="$(printf '%s\n' "$input" "$@" | sed -n 's/^Runner-captured invocation: //p' | head -n 1)"
+o() { git --git-dir="$GH_ORIGIN" "$@"; }
+h="$(o rev-parse "refs/heads/$GH_PR_BRANCH")"; b="$(o rev-parse refs/heads/main)"; m="$(o merge-base "$h" "$b")"
+printf '%s' "$inv" | jq -c --arg h "$h" --arg b "$b" --arg m "$m" --arg br "$GH_PR_BRANCH" '
+  {pr:"7", pr_url:"https://github.com/o/r/pull/7", pr_state:"MERGED", merged_before_run:true, is_cross_repository:false,
+   entry_evidence:"gh pr view 7 reads MERGED",
+   binding:{run_id:.run_id, round_id:"entry", platform:"github", host:"github.com", repository:"o/r",
+     source_repository:"o/r", pr_number:7, pr_url:"https://github.com/o/r/pull/7", head_branch:$br,
+     base_branch:"main", head_sha:$h, base_sha:$b, merge_base_sha:$m,
+     policy_provenance:(.policy_provenance // "unbound")}}'
+"#;
+
+/// `amplihack recipe resume <run_id> --json` with the real recipe runner.
+fn resume(h: &Harness, run: &Path) -> std::process::Output {
+    let id = run.file_name().unwrap().to_str().unwrap();
+    h.command(&["recipe", "resume", id, "--json"])
+        .env(
+            "RECIPE_RUNNER_RS_PATH",
+            crate::issue_2539_step_recovery_fixture::real_runner(),
+        )
+        .output()
+        .expect("amplihack recipe resume")
+}
+
+/// The usual answer to "merge now?" is that the owner merges. A drive paused
+/// on a question wakes when its pull request is merged by hand, and the
+/// resumed run, whose build stage reads the pull request merged, closes the
+/// run: worktree and branches removed, run record closed as merged.
+#[test]
+fn a_question_pause_wakes_and_closes_when_its_pull_request_is_merged_by_hand() {
+    merged_by_hand("auto-drive-to-merge");
+}
+
+#[test]
+fn a_light_question_pause_wakes_and_closes_when_its_pull_request_is_merged_by_hand() {
+    merged_by_hand("auto-drive-light");
+}
+
+fn merged_by_hand(recipe: &str) {
+    let h = harness();
+    h.policy(
+        r#"
+echo '{"action":"handoff","args":{"owner":"the maintainer","decision":"Merge now?","text":"Merge now?"},"why":"The maintainer decides."}'
+"#,
+    );
+    let out = h.drive(recipe, &["no_merge=true"]);
+    assert_eq!(
+        out.status.code(),
+        Some(super::fixture::PAUSED),
+        "{}",
+        describe(&out)
+    );
+    let run = drive_run_dir(&h, recipe);
+    let record = read_json(&run.join("await.json"));
+    assert_eq!(record["event"]["kind"], "question", "{record}");
+    assert_eq!(record["event"]["params"]["pr_end"], PR_URL, "{record}");
+    let wt = owned_worktree(&run);
+    assert!(wt.is_dir());
+
+    // The pull request is open and no guidance came: the run stays paused.
+    let o = resume(&h, &run);
+    assert_eq!(
+        o.status.code(),
+        Some(super::fixture::PAUSED),
+        "{}",
+        describe(&o)
+    );
+    assert!(run.join("await.json").is_file());
+    assert!(wt.is_dir());
+
+    // The owner merges it by hand. The resumed run's build stage reads it
+    // merged, as the real one does from GitHub.
+    fs::write(h.gh.join("merged"), "").unwrap();
+    fs::write(h.base.join("default-reply.sh"), MERGED_AT_ENTRY).unwrap();
+    let o = resume(&h, &run);
+    assert!(o.status.success(), "{}", describe(&o));
+    let first: Value = serde_json::from_slice(o.stdout.split(|b| *b == b'\n').next().unwrap())
+        .unwrap_or_else(|e| panic!("{e}: {}", describe(&o)));
+    assert_eq!(first["event"], "occurred", "{first}");
+
+    assert!(!wt.exists(), "the run's worktree is removed");
+    assert!(!local_branch(&h, PR_BRANCH), "the local branch is removed");
+    assert!(
+        !remote_branch(&h, PR_BRANCH),
+        "the merged head branch is removed"
+    );
+    assert_eq!(closed(&run)["closed"]["outcome"], "merged");
+    assert_eq!(read_json(&run.join("run.json"))["outcome"], "merged");
+    assert!(!run.join("await.json").exists());
 }

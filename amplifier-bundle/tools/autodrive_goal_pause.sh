@@ -104,12 +104,27 @@ goal_pause_question() { # <td> <detail> -> owner<TAB>question
 }
 
 # The pull request (or guidance target) of a turn: its reading's guidance
-# target, else the pull request URL it read. Only an https URL is kept.
-goal_pause_target() { # <td>
+# target, else the pull request URL it read. Only an https URL is kept. When
+# the turn names none (the first final reading of a loop process has no turn
+# folder), the state folder's last reading that names one gives it.
+goal_pause_reading_target() { # <td>
   local td="$1" t=""
   [ -n "$td" ] && [ -f "$td/reading.json" ] && [ ! -L "$td/reading.json" ] \
     && t="$(jq -r '(.goal.guidance_target // .goal.pr.url // .goal.prs.own.url // empty) | strings' "$td/reading.json" 2>/dev/null | head -n 1)"
   case "$t" in https://*) printf '%s\n' "$t" ;; *) printf '\n' ;; esac
+}
+goal_pause_target() { # <td> [<state>]
+  local td="$1" state="${2:-}" t d last=""
+  t="$(goal_pause_reading_target "$td")"
+  if [ -z "$t" ] && [ -n "$state" ] && [ -d "$state/turns" ] && [ ! -L "$state/turns" ]; then
+    for d in "$state"/turns/*/; do
+      [ -d "$d" ] || continue
+      t="$(goal_pause_reading_target "${d%/}")"
+      [ -z "$t" ] || last="$t"
+    done
+    t="$last"
+  fi
+  printf '%s\n' "$t"
 }
 
 # A `question` pause: the record, then 86. Any other exit of `recipe await`
@@ -117,7 +132,9 @@ goal_pause_target() { # <td>
 # already there (see goal_pause_await).
 goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scratch dir> [<if_answered>]
   local owner="$1" question="$2" target="$3" state="$4" mark="$5" dir="$6" if_answered="${7:-}" params out rc
-  params="$(jq -cn --arg q "$question" --arg o "$owner" --arg t "$target" '{question:$q, owner:$o} + (if $t == "" then {} else {target:$t} end)')"
+  # A drive's pull request merged or closed by hand also answers it (pr_end).
+  params="$(jq -cn --arg q "$question" --arg o "$owner" --arg t "$target" '{question:$q, owner:$o} + (if $t == "" then {} else {target:$t} end)
+    + (if ($t | test("^https://github\\.com/[^/]+/[^/]+/pull/[0-9]+/?$")) then {pr_end:$t} else {} end)')"
   out="$(mktemp "$dir/.await.XXXXXX")" || return 1
   goal_pause_await question "$params" "$owner" "$question" "$target" "$state" "$mark" "$out" "$if_answered"; rc=$?
   # The tail: the reason `recipe await` failed comes last.
@@ -139,7 +156,7 @@ goal_close_run() { # <merged|closed|handoff> <state> <td>
   case "$d" in /*) ;; *) return 0 ;; esac
   d="${d%/}"
   [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] && [ -f "$d/run.json" ] || return 0
-  target="$(goal_pause_target "$td")"
+  target="$(goal_pause_target "$td" "$state")"
   out="$(mktemp "$state/.close.XXXXXX")" || { rc=1; err="cannot make a scratch file in the state folder"; }
   if [ -n "$out" ]; then
     "${AMPLIHACK_BIN:-amplihack}" recipe close-run "${d##*/}" --outcome "$outcome" ${target:+--pr "$target"} --json > "$out" 2> "$out.err"; rc=$?
@@ -219,7 +236,7 @@ goal_close_failed_end() { # <rc> <outcome> <state> <td> <mark>
   fi
   run_id="${AMPLIHACK_RUN_DIR%/}"; run_id="${run_id##*/}"
   question="The $outcome end of this run could not close it: recipe close-run failed (see close_failed in loop-end.json). The run record is still open, and its worktree or branch may still be there. Fix the cause and run: amplihack recipe close-run $run_id --outcome $outcome"
-  target="$(goal_pause_target "$td")"
+  target="$(goal_pause_target "$td" "$state")"
   goal_pause_question_await "$GOAL_PAUSE_OWNER" "$question" "$target" "$state" "$mark" "$state" 1; arc=$?
   if [ "$arc" -eq "$GOAL_PAUSE_EXIT" ]; then
     goal_pause_mark "$state"
@@ -279,7 +296,7 @@ goal_pause_end() {
   fi
   detail="$(jq -r '.detail // empty | strings' "$state/loop-end.json" 2>/dev/null)"
   qo="$(goal_pause_question "$td" "$detail")"; owner="${qo%%$'\t'*}"; question="${qo#*$'\t'}"
-  target="$(goal_pause_target "$td")"
+  target="$(goal_pause_target "$td" "$state")"
   # The answer may already be there: it came after the loop's last reading,
   # so no turn read it. The run pauses all the same (--pause-if-answered),
   # and `recipe resume` starts it again at once with the answer, so the run

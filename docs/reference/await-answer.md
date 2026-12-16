@@ -64,7 +64,7 @@ failing) is an error, never "not yet".
 
 | Kind | Parameters | Happened when | `await_result` |
 | --- | --- | --- | --- |
-| `question` | `question`, `owner`, `target` (all optional) | A guidance entry newer than the recorded guidance mark is in the run's guidance folder or, when `target` is a pull request URL, that pull request's guidance folder | `{"kind":"question","entry":<name>}` |
+| `question` | `question`, `owner`, `target`, `pr_end` (all optional) | A guidance entry newer than the recorded guidance mark is in the run's guidance folder or, when `target` is a pull request URL, that pull request's guidance folder. With `pr_end` (a pull request URL), also when `gh pr view` reports that pull request `MERGED` or `CLOSED`; guidance is read first. A `pr_end` that is not a pull request URL is refused at pause time. | `{"kind":"question","entry":<name>}`, or `{"kind":"question","pr_end":"merged"\|"closed","pr":<url>}` |
 | `answer` | `path` (absolute) | The file exists, is a regular file owned by this user and is not a symlink. A symlink, another user's file or a non-regular file is refused. | `{"kind":"answer","path","text"}`, text capped at 16 KiB |
 | `answer` | `comment_on` (pull request URL), `after` (comment id or RFC 3339 time, optional), `author` (GitHub login, optional) | A comment on that pull request has an id above `after`, or was created after it, and, with `author`, was written by that login (case-insensitive). With no `after`, `recipe await` sets it to the newest comment id on the pull request when the run pauses (0 when there is none), so the run's own comments, bot comments and any comment already there never answer it. An `after` that is not a comment id or an RFC 3339 time, or an `author` that is not a login, is refused at pause time. | `{"kind":"answer","comment_id","author","url","text"}` |
 | `pr-merge` | `repo` (`owner/name`), `pr` (number) | `gh pr view` reports `MERGED` or `CLOSED` | `{"kind":"pr-merge","outcome":"merged"\|"closed","repo","pr"}` |
@@ -73,6 +73,9 @@ failing) is an error, never "not yet".
 A `question` answered by guidance is the usual pause of a drive. The answer is
 written with `amplihack recipe guide <run_id | PR URL>`, and the resumed run
 reads it as any guidance entry.
+
+A drive's question names its pull request in `pr_end`, so the owner may also
+answer it by merging or closing the pull request by hand.
 
 ## Configured event sources
 
@@ -338,8 +341,14 @@ each end of the loop:
 | `paused` (a step returned 86) | Passed up | 86 |
 | `merged`, `closed` or the hand-off, when `close-run` fails | `close_failed` is recorded and a `question` pause is written for the operator (see below) | 86, else non-zero |
 | An open-PR end whose question has an answer already | A `question` pause all the same (`--pause-if-answered`); `paused.answered` is `true`, and `recipe resume` starts the run again at once with the answer | 86 |
+| A pull request the build stage reads already merged (`merged_before_run`), as on a resume after the owner merged it by hand | The loop is skipped, and the recipe's own step runs `close-run merged` with the build stage's `pr_url` | 0, or close-run's exit |
 | An open-PR end of a drive whose run folder cannot pause | `pause_failed` is recorded, with `exit: null` and the reason; no pause record exists | the loop's own, or 1 for 0 |
 | An open-PR end whose `recipe await` fails | `pause_failed` is recorded; no pause record exists | the loop's own, or 1 for 0 |
+
+The pull request a pause or `close-run` names (`target`, `pr_end`, `--pr`) is
+the ending turn's reading's. When that turn has none (the first final reading
+of a new loop process has no turn folder), it is the last reading in the state
+folder that names one.
 
 ### When an open-PR end does not pause
 

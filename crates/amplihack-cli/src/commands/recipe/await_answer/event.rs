@@ -60,7 +60,7 @@ pub(crate) fn check_once(kind: &str, params: &Value, ctx: &CheckCtx<'_>) -> Resu
         bail!("event params must be a JSON object");
     }
     match kind {
-        "question" => Ok(question(params, ctx)),
+        "question" => question(params, ctx),
         "answer" => answer(params),
         "pr-merge" => pr_merge(params),
         "check" => check_run(params),
@@ -74,7 +74,12 @@ pub(crate) fn check_once(kind: &str, params: &Value, ctx: &CheckCtx<'_>) -> Resu
 pub(crate) fn validate(kind: &str, params: &Value) -> Result<()> {
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
     match kind {
-        "question" => Ok(()),
+        "question" => match params.get("pr_end").and_then(Value::as_str) {
+            None | Some("") => Ok(()),
+            Some(url) => parse_pr_url(url)
+                .map(|_| ())
+                .map_err(|e| anyhow::anyhow!("question: pr_end: {e}")),
+        },
         "answer" => {
             if !text("path").is_empty() {
                 let path = Path::new(text("path"));
@@ -138,16 +143,31 @@ pub(crate) fn guidance_mark_now(params: &Value, run_dir: &Path) -> String {
     newest_entry(&question_dirs(params, run_dir))
 }
 
-/// `question`: a guidance entry newer than the mark.
-fn question(params: &Value, ctx: &CheckCtx<'_>) -> Outcome {
+/// `question`: a guidance entry newer than the mark or, when the params name
+/// `pr_end` (a drive's pull request), that pull request merged or closed:
+/// the owner may answer a drive by merging or closing it.
+fn question(params: &Value, ctx: &CheckCtx<'_>) -> Result<Outcome> {
     let dirs = question_dirs(params, ctx.run_dir);
-    match entries(&dirs)
+    if let Some(entry) = entries(&dirs)
         .filter(|name| name.as_str() > ctx.guidance_mark)
         .min()
     {
-        Some(entry) => Outcome::Occurred(json!({"kind": "question", "entry": entry})),
-        None => Outcome::NotYet,
+        return Ok(Outcome::Occurred(
+            json!({"kind": "question", "entry": entry}),
+        ));
     }
+    let url = params.get("pr_end").and_then(Value::as_str).unwrap_or("");
+    if url.is_empty() {
+        return Ok(Outcome::NotYet);
+    }
+    let pr = parse_pr_url(url).map_err(|e| anyhow::anyhow!("question: pr_end: {e}"))?;
+    let repo = format!("{}/{}", pr.owner, pr.repo);
+    Ok(match pr_merge(&json!({"repo": repo, "pr": pr.number}))? {
+        Outcome::Occurred(v) => {
+            Outcome::Occurred(json!({"kind": "question", "pr_end": v["outcome"], "pr": url}))
+        }
+        Outcome::NotYet => Outcome::NotYet,
+    })
 }
 
 /// `after` of an `answer` on a comment: absent, a comment id (a number or a
