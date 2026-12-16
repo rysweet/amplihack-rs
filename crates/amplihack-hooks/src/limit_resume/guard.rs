@@ -23,6 +23,17 @@
 //!                       naming the session's newest move-resume hook; an
 //!                       older hook that sees it replaced ends (issue
 //!                       #3777); kept as long as prompt markers
+//! copied/<sha256 hex>   three lines, a session key, epoch seconds, and
+//!                       the process id and start time of the Claude Code
+//!                       process holding the pane, written when a
+//!                       move-resume hook confirmed `Copy to <account> and
+//!                       continue` in the session's tmux pane (issue
+//!                       #3852); named by the pane's link
+//!                       ([`super::keys::copy_link`]) and taken by the next
+//!                       hook in that pane under another session id that
+//!                       runs under that same process, which moves the
+//!                       records above to its own id; kept as long as
+//!                       prompt markers
 //! resume.log            see log.rs
 //! ```
 //!
@@ -30,6 +41,7 @@
 //! foreign-owned or group/other-accessible path is refused, never chmod-ed
 //! or followed. Only hashes and integers are written.
 
+use super::pane_watch::PIPE_PREFIX;
 use amplihack_utils::clock::{Clock, SystemClock};
 use amplihack_utils::rotator_status::MAX_WAIT;
 use amplihack_utils::secure_files::{
@@ -39,7 +51,7 @@ use amplihack_utils::secure_files::{
 };
 use std::fs;
 use std::io;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,6 +65,11 @@ pub const PROMPTED_RETENTION_SECS: i64 = MAX_WAIT.as_secs() as i64 + 3600;
 const DAY_SECS: i64 = 86_400;
 const MAX_SESSION_BYTES: u64 = 4096;
 const MAX_PROMPTED_BYTES: u64 = 64;
+/// Longest copy marker read: a 64-digit key, a time, a process id and
+/// start time, and three newlines.
+const MAX_COPY_BYTES: u64 = 192;
+/// The records [`GuardStore::follow_copy`] moves to the new id, by folder.
+const FOLLOWED: [&str; 4] = ["sessions", "prompted", "deferred", "waiting"];
 
 /// Why a commit did not record a resume. There is no count among these:
 /// the per-event marker and the since-start rule are the only duplicate
@@ -140,6 +157,45 @@ pub trait GuardStore {
     /// restored. A marker that is not a regular file of this user, or a
     /// record that cannot be parsed, is an error and is left in place.
     fn release(&mut self, event: &str, session: &str, now: i64) -> io::Result<()>;
+    /// Issue #3852: remembers that `session`, in the tmux pane named by
+    /// `link` and run by the Claude Code process `holder` (`[process id,
+    /// start time]`, see [`super::keys::lineage`]), was copied to a new
+    /// conversation id at `now`, so that process's next hook under another
+    /// id takes over its records. Replaces any earlier copy for the pane.
+    /// The default, for stores that keep no records across ids, remembers
+    /// nothing.
+    fn mark_copy(
+        &mut self,
+        _link: &str,
+        _session: &str,
+        _holder: [u64; 2],
+        _now: i64,
+    ) -> io::Result<()> {
+        Ok(())
+    }
+    /// Issue #3852: when the pane named by `link` has a copy marked from
+    /// another session no older than the prompt markers' retention, and the
+    /// process that copy names is in `lineage` (the calling hook's own
+    /// ancestors, [`super::keys::lineage`]), moves that session's resume
+    /// record, prompt marker, deferred move and waiter name to `session`
+    /// and removes the copy, under the commit lock. Returns whether records
+    /// were moved.
+    ///
+    /// A copy marked from `session` itself, or naming a process that is not
+    /// an ancestor of the caller, is left in place and nothing is locked:
+    /// an unrelated `claude` started later in the same pane is another
+    /// process, so it never takes the old session's records, and only the
+    /// copied session's own hooks ever wait on the lock here. The default
+    /// moves nothing.
+    fn follow_copy(
+        &mut self,
+        _link: &str,
+        _session: &str,
+        _lineage: &[[u64; 2]],
+        _now: i64,
+    ) -> io::Result<bool> {
+        Ok(false)
+    }
 }
 
 /// The on-disk guard for a profile root. Creating one touches nothing.
@@ -315,6 +371,46 @@ impl FsGuard {
     }
 }
 
+/// Removes from `dir` every named pipe of this user called
+/// [`PIPE_PREFIX`] and a process id when no process with that id is running
+/// (`kill(pid, 0)` answers `ESRCH`). A pane watch removes its own pipe when
+/// it ends ([`super::pane_watch::PaneWatch`]'s `Drop`); a hook killed
+/// first leaves it, and this is what clears it. A pipe whose process id is
+/// running is kept, whoever runs under that id now: a hook that later gets
+/// the same id replaces it when it starts a watch. Anything that is not a
+/// named pipe of this user with that exact name is left alone. Nothing here
+/// fails the hook.
+fn prune_orphan_pipes(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(PIPE_PREFIX))
+            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|id| id.parse::<libc::pid_t>().ok())
+            .filter(|&pid| pid > 0)
+        else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(m) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !m.file_type().is_fifo() || !owned_by_euid(&m) {
+            continue;
+        }
+        // SAFETY: signal 0 sends nothing; it only asks whether `pid` exists.
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 /// A session record must be a regular file of this user, with no group or
 /// other bits and exactly one link.
 fn private_record(m: &fs::Metadata) -> bool {
@@ -440,6 +536,15 @@ impl GuardStore for FsGuard {
         // No waiter outlives MAX_WAIT, so an older name names no process.
         if let Some(waiting) = self.existing_subdir("waiting")? {
             self.prune(&waiting, now, PROMPTED_RETENTION_SECS);
+        }
+        // A copy no hook in its pane followed is pruned the same way.
+        if let Some(copied) = self.existing_subdir("copied")? {
+            self.prune(&copied, now, PROMPTED_RETENTION_SECS);
+        }
+        // A pane-watch pipe whose hook was killed before it could remove it
+        // (hook timeout, or a group SIGKILL as the session ends).
+        if let Some(resume) = self.existing_resume_dir()? {
+            prune_orphan_pipes(&resume);
         }
         Ok(())
     }
@@ -625,5 +730,157 @@ impl GuardStore for FsGuard {
         times.remove(at);
         let record: String = times.iter().map(|t| format!("{t}\n")).collect();
         write_private_atomic(&sessions, session, record.as_bytes())
+    }
+
+    fn mark_copy(
+        &mut self,
+        link: &str,
+        session: &str,
+        holder: [u64; 2],
+        now: i64,
+    ) -> io::Result<()> {
+        check_key(link)?;
+        check_key(session)?;
+        let copied = self.ensure_resume_dir()?.join("copied");
+        ensure_private_dir(&copied)?;
+        let [pid, born] = holder;
+        write_private_atomic(
+            &copied,
+            link,
+            format!("{session}\n{now}\n{pid} {born}\n").as_bytes(),
+        )
+    }
+
+    fn follow_copy(
+        &mut self,
+        link: &str,
+        session: &str,
+        lineage: &[[u64; 2]],
+        now: i64,
+    ) -> io::Result<bool> {
+        check_key(link)?;
+        check_key(session)?;
+        let Some(copied) = self.existing_subdir("copied")? else {
+            return Ok(false);
+        };
+        let marker = copied.join(link);
+        let Some((old, at, holder)) = read_copy_marker(&marker)? else {
+            return Ok(false);
+        };
+        // Checked before the lock: another session in the pane, or this
+        // one before the copy, never waits on it.
+        if old == session || !lineage.contains(&holder) {
+            return Ok(false);
+        }
+        let dir = self.resume_dir();
+        let _lock = lock_exclusive_timeout_with(
+            open_private_nofollow(&dir.join("lock"))?,
+            self.lock_timeout,
+            &*self.clock,
+        )?;
+        // Read again under the lock: another hook in the pane may have
+        // taken the copy first.
+        if read_copy_marker(&marker)? != Some((old.clone(), at, holder)) {
+            return Ok(false);
+        }
+        if now - at <= PROMPTED_RETENTION_SECS {
+            for sub in FOLLOWED {
+                if let Some(d) = self.existing_subdir(sub)? {
+                    self.follow_record(&d, sub, &old, session)?;
+                }
+            }
+        }
+        // `remove_file` unlinks the name and never follows it; the marker
+        // was proved a private file of this user by the read.
+        match fs::remove_file(&marker) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        fsync_dir(&copied)?;
+        Ok(now - at <= PROMPTED_RETENTION_SECS)
+    }
+}
+
+impl FsGuard {
+    /// Moves `<dir>/<old>` to `<dir>/<new>`. A resume record already kept
+    /// under the new id keeps its times and gains the old ones; any other
+    /// record already there is the newer and stays, and the old one goes.
+    fn follow_record(&self, dir: &Path, sub: &str, old: &str, new: &str) -> io::Result<()> {
+        let (from, to) = (dir.join(old), dir.join(new));
+        let m = match fs::symlink_metadata(&from) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+            Ok(m) => m,
+        };
+        if !m.is_file() || !private_record(&m) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "record is not a private file of the current user",
+            ));
+        }
+        let kept = match fs::symlink_metadata(&to) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e),
+            Ok(_) => true,
+        };
+        if !kept {
+            fs::rename(&from, &to)?;
+        } else if sub == "sessions" {
+            let mut times = match (self.read_session(&from)?, self.read_session(&to)?) {
+                (Some(Some(a)), Some(Some(b))) => [a, b].concat(),
+                (Some(Some(a)), _) => a,
+                (_, Some(Some(b))) => b,
+                _ => Vec::new(),
+            };
+            times.sort_unstable();
+            times.dedup();
+            let record: String = times.iter().map(|t| format!("{t}\n")).collect();
+            write_private_atomic(dir, new, record.as_bytes())?;
+            fs::remove_file(&from)?;
+        } else {
+            fs::remove_file(&from)?;
+        }
+        fsync_dir(dir)
+    }
+}
+
+/// Reads a copy marker: a session key, epoch seconds, then a process id and
+/// start time on one line. `Ok(None)` when it is missing; an error when it
+/// is not private or not in that form.
+fn read_copy_marker(file: &Path) -> io::Result<Option<(String, i64, [u64; 2])>> {
+    let Some((raw, meta)) = read_bounded_nofollow(file, MAX_COPY_BYTES)? else {
+        return Ok(None);
+    };
+    if !private_record(&meta) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "copy marker is not private",
+        ));
+    }
+    let text = std::str::from_utf8(&raw).ok();
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let parsed = text
+        .and_then(|t| t.strip_suffix('\n'))
+        .and_then(|t| {
+            let mut lines = t.split('\n');
+            let (key, at, holder) = (lines.next()?, lines.next()?, lines.next()?);
+            let (pid, born) = holder.split_once(' ')?;
+            let ok =
+                lines.next().is_none() && is_key(key) && digits(at) && digits(pid) && digits(born);
+            ok.then_some((key, at, pid, born))
+        })
+        .and_then(|(key, at, pid, born)| {
+            Some((
+                key.to_string(),
+                at.parse::<i64>().ok()?,
+                [pid.parse::<u64>().ok()?, born.parse::<u64>().ok()?],
+            ))
+        });
+    match parsed {
+        Some(p) => Ok(Some(p)),
+        None => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "copy marker is malformed",
+        )),
     }
 }

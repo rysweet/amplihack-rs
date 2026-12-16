@@ -111,10 +111,6 @@ impl Fx {
             .env("AMPLIHACK_SKIP_POWER_STEERING", "1")
             .env("AMPLIHACK_SKIP_REFLECTION", "1")
             .env("AMPLIHACK_AGENT_BINARY", "claude")
-            // Issue #1973: the pane gets the wait ceiling to start the run on
-            // a loaded host. Set before the per-call slice, so a test that
-            // sets its own value (the start-timeout test) still wins.
-            .env("AMPLIHACK_TEST_DETACH_START_SECS", "600")
             .stdin(Stdio::null());
         for (k, v) in env {
             c.env(k, v);
@@ -596,36 +592,118 @@ fn detach_without_tmux_fails_and_leaves_nothing_behind() {
     assert!(fx.leftovers(".context.json").is_empty());
 }
 
-/// A tmux that accepts `new-session` but never starts the pane.
-const SILENT_TMUX: &str = r#"#!/bin/sh
+/// A tmux that keeps a dead pane, as one with `remain-on-exit` set does.
+/// Each call's first argument goes to `tmux.calls`. `new-session` prints the
+/// process id of a pane process that has already exited without writing
+/// either line, and from then on `has-session` finds the session.
+const DEAD_PANE_TMUX: &str = r#"#!/bin/sh
 case "$*" in --capabilities) printf '%b\n' '\173"schema_version":1,"version":"fixture","capabilities":["codex_exec","durable_recovery_v1"]\175'; exit 0 ;; esac
+printf '%s\n' "$1" >> "$RECORD_DIR/tmux.calls"
 case "$1" in
   -V) echo "tmux 3.4" ;;
-  new-session|kill-session) exit 0 ;;
+  new-session) : > "$RECORD_DIR/session"; sh -c 'echo $$' ;;
+  has-session) test -e "$RECORD_DIR/session" ;;
+  kill-session) exit 0 ;;
   *) exit 1 ;;
 esac
 "#;
 
-/// The spec holds the caller's environment: when the pane never picks it up,
-/// the launch fails and removes it (and the context file).
-#[test]
-fn a_spec_the_pane_never_reads_is_removed() {
-    let fx = Fx::new();
-    crate::support::exec_stub::write_executable(&fx.tools.join("tmux"), SILENT_TMUX, 0o755);
+/// A tmux whose pane process stays blocked on the FIFO `$RECORD_DIR/hold`
+/// and never writes either line. Each call's first argument goes to
+/// `tmux.calls`.
+const HELD_PANE_TMUX: &str = r#"#!/bin/sh
+case "$*" in --capabilities) printf '%b\n' '\173"schema_version":1,"version":"fixture","capabilities":["codex_exec","durable_recovery_v1"]\175'; exit 0 ;; esac
+printf '%s\n' "$1" >> "$RECORD_DIR/tmux.calls"
+case "$1" in
+  -V) echo "tmux 3.4" ;;
+  new-session)
+    sh -c 'read x < "$RECORD_DIR/hold"' </dev/null >/dev/null 2>&1 &
+    echo $! ;;
+  has-session) exit 1 ;;
+  kill-session) exit 0 ;;
+  *) exit 1 ;;
+esac
+"#;
+
+/// The tmux subcommands the stand-in recorded, in order.
+fn tmux_calls(fx: &Fx) -> Vec<String> {
+    fs::read_to_string(fx.records.join("tmux.calls"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// The launch arguments with a secret context value.
+fn detach_args(fx: &Fx) -> Vec<String> {
     let mut args = fx.recipe_run_args();
     args.extend([
         "--detach".into(),
         "-c".into(),
         "secret_context=hunter2".into(),
     ]);
+    args
+}
+
+/// Issue #3869: the start wait ends when the pane's own process has gone,
+/// even when tmux keeps the dead pane's session. The launch fails, names the
+/// log and removes the spec (which holds the caller's environment) and the
+/// context file. Nothing ends the wait on a duration: tmux is not asked to
+/// end the session, and is not called at all after `new-session`.
+#[test]
+fn a_pane_that_exits_before_either_line_ends_the_start_wait() {
+    let fx = Fx::new();
+    crate::support::exec_stub::write_executable(&fx.tools.join("tmux"), DEAD_PANE_TMUX, 0o755);
+    let args = detach_args(&fx);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = fx.run(&args, &[("AMPLIHACK_TEST_DETACH_START_SECS", "1")]);
+    let out = fx.run(&args, &[]);
     assert!(!out.status.success());
+    let logs = fx.leftovers(".log");
+    assert_eq!(logs.len(), 1, "{logs:?}");
     assert!(
-        text(&out.stderr).contains("did not start"),
+        text(&out.stderr).contains(&logs[0]),
         "{}",
         text(&out.stderr)
     );
+    assert!(fx.leftovers(".spec.json").is_empty(), "spec left behind");
+    assert!(
+        fx.leftovers(".context.json").is_empty(),
+        "context left behind"
+    );
+    let calls = tmux_calls(&fx);
+    assert_eq!(
+        calls.last().map(String::as_str),
+        Some("new-session"),
+        "{calls:?}"
+    );
+    assert!(!calls.iter().any(|c| c == "kill-session"), "{calls:?}");
+}
+
+/// Issue #3869: a stop signal during the start wait ends the launch as
+/// stopped, ends the session and removes the spec and context files.
+#[test]
+fn a_stop_during_the_start_wait_ends_as_stopped() {
+    let fx = Fx::new();
+    crate::support::exec_stub::write_executable(&fx.tools.join("tmux"), HELD_PANE_TMUX, 0o755);
+    let hold = fx.records.join("hold");
+    crate::support::fifo_release::mkfifo(&hold);
+    let args = detach_args(&fx);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut cmd = fx.cmd(&args, &[]);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Returns once the pane process has opened the FIFO: the session exists.
+    let mut live = crate::support::fifo_release::start(cmd, &hold, "amplihack");
+    // SAFETY: signalling a child this test started.
+    unsafe { libc::kill(live.pid() as i32, libc::SIGINT) };
+    let out = live.finish();
+    assert_eq!(
+        out.status.code(),
+        Some(130),
+        "{}",
+        crate::support::fifo_release::describe(&out)
+    );
+    let calls = tmux_calls(&fx);
+    assert!(calls.iter().any(|c| c == "kill-session"), "{calls:?}");
     assert!(fx.leftovers(".spec.json").is_empty(), "spec left behind");
     assert!(
         fx.leftovers(".context.json").is_empty(),
@@ -719,6 +797,48 @@ fn a_stop_also_ends_a_descendant_that_left_the_group() {
         unsafe { libc::kill(escaped, libc::SIGKILL) };
     }
     result.unwrap();
+}
+
+/// Traps TERM: the trap records that it ran, then the runner exits.
+const TERM_TRAP_RUNNER: &str = r#"#!/bin/sh
+case "$*" in --capabilities) printf '%b\n' '\173"schema_version":1,"version":"fixture","capabilities":["codex_exec","durable_recovery_v1"]\175'; exit 0 ;; esac
+trap 'echo graceful > "$RECORD_DIR/graceful.tmp" && mv "$RECORD_DIR/graceful.tmp" "$RECORD_DIR/graceful.txt"; exit 0' TERM
+echo $$ > "$RECORD_DIR/runner.tmp" && mv "$RECORD_DIR/runner.tmp" "$RECORD_DIR/runner.pid"
+sleep 300 &
+echo $! > "$RECORD_DIR/child.tmp" && mv "$RECORD_DIR/child.tmp" "$RECORD_DIR/child.pid"
+wait
+"#;
+
+/// Issue #3869 moved this check off the removed time limit: a stopped run
+/// sends the runner TERM before KILL, so the runner's own TERM handler runs.
+/// A teardown that sent KILL first would leave no marker. The grace is the
+/// suite's 600-second wait ceiling, so a loaded host cannot send KILL before
+/// the handler has written its marker; the runner exits as soon as it has.
+#[test]
+fn a_stop_sends_the_runner_term_before_kill() {
+    let fx = Fx::with_runner(TERM_TRAP_RUNNER);
+    let args = fx.recipe_run_args();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut amp = fx
+        .cmd(&args, &[("AMPLIHACK_TEARDOWN_GRACE_SECS", "600")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let runner = fx.pid("runner.pid");
+    let child = fx.pid("child.pid");
+    // SAFETY: signalling a child this test started.
+    unsafe { libc::kill(amp.id() as i32, libc::SIGHUP) };
+    let status = wait_bounded(&mut amp);
+    assert_eq!(status.code(), Some(129), "{status:?}");
+    assert_gone(&[runner, child]);
+    assert_eq!(
+        fs::read_to_string(fx.records.join("graceful.txt"))
+            .ok()
+            .as_deref(),
+        Some("graceful\n"),
+        "the runner's TERM handler did not run before teardown ended it"
+    );
 }
 
 /// Reports success, then signals its parent (`recipe run`) and exits at once:

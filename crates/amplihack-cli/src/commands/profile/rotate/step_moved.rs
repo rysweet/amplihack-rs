@@ -77,6 +77,7 @@ mod tests {
             overflow: None,
             no_room_models: Vec::new(),
             rotator_plan_move: false,
+            rotator_credit_move: false,
         }
     }
 

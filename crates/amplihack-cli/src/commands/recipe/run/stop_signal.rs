@@ -1,13 +1,14 @@
 //! Issue #1606: a signal to `recipe run` stops the whole recipe tree.
 //!
-//! The runner is started in its own session (`setsid`, so a timeout can
+//! The runner is started in its own session (`setsid`, so a stop can
 //! signal its whole process group). That also puts it out of reach of every
 //! signal aimed at `recipe run`: `tmux kill-session` (SIGHUP), closing the
 //! terminal (SIGHUP), Ctrl-C (SIGINT, delivered to the terminal's foreground
 //! group only) and `kill` (SIGTERM). Before this module `recipe run` died of
 //! the signal and left the runner and its agent children running under
 //! PID 1. Now the signal is recorded, and the wait loop tears the runner's
-//! group down the way a timeout does, then exits with `128 + signal`.
+//! group down (SIGTERM, the teardown grace, then SIGKILL), then exits with
+//! `128 + signal`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -169,6 +170,40 @@ impl fmt::Display for StoppedBySignal {
 }
 
 impl std::error::Error for StoppedBySignal {}
+
+/// Issue #3914: the error that ends a run stopped while it waited for its
+/// runner's capability answer, or `None` when no stop is pending. A stop
+/// during the probe ends the run as a stop at any later point does, with
+/// the signal's exit status, or 75 and `orphaned.json` for an orphan stop
+/// (issue #1976: a parent already gone sets that stop before the probe
+/// ends). The record is written from here, before the run folder exists.
+pub(super) fn stopped_during_probe(
+    recipe_name: &str,
+    working_dir: &std::path::Path,
+    runner: &std::path::Path,
+    tree_id: &str,
+) -> Option<anyhow::Error> {
+    let signal = pending()?;
+    let correlation = super::correlation::RecipeRunCorrelation::new(
+        recipe_name.to_string(),
+        working_dir,
+        &std::collections::BTreeMap::new(),
+        runner,
+    );
+    correlation.emit_early();
+    let stopped = anyhow::Error::new(StoppedBySignal(signal));
+    if signal == ORPHANED as i32 {
+        super::execute::record_orphan(&correlation, None, tree_id);
+        return Some(stopped);
+    }
+    Some(super::execute::fail_with_final_record(
+        &correlation,
+        super::correlation::RecipeRunFinalStatus::Failure,
+        None,
+        None,
+        stopped,
+    ))
+}
 
 #[cfg(test)]
 mod tests {

@@ -197,12 +197,12 @@ Common causes:
 3. **Working directory mismatch** — the fix-agent modified files in a different
    directory than `repo_path`. Verify `repo_path` is correct.
 
-### Recursive cycle times out after 15 minutes
+### Recursive cycles take too long
 
-The `run-recursive-cycle` step wraps the subprocess invocation in
-`timeout 900` (15 minutes). If a cycle exceeds this limit:
+No time limit ends a cycle (issue #3869). The number of cycles is bounded by
+`max_cycles`. If the audit takes longer than you want:
 
-1. The subprocess receives SIGTERM and the recipe halts.
+1. Stop it with `amplihack recipe stop` or Ctrl-C.
 2. Check `eval_results/quality_audit/` for partial output from completed steps.
 3. Consider reducing `max_cycles` or narrowing `target_path` to a smaller scope.
 4. For large codebases, run separate audits per directory instead of one

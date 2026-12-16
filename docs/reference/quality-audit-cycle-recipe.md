@@ -244,16 +244,13 @@ variable to remain empty. Converting to a `type: bash` step that invokes
 `amplihack recipe run quality-audit-cycle` as a subprocess captures stdout
 directly into `output: "final_report"`.
 
-**Timeout guard:**
+**What bounds the recursion:**
 
-The subprocess call is wrapped in `timeout 900` (15 minutes) inside the bash
-script to prevent unbounded recursion hangs. This is a **shell-level** timeout,
-not a YAML-level `timeout:` field — the recipe does not use a YAML `timeout:`
-on this step, which would violate the issue #439 no-per-step-timeout policy
-(bash step YAML timeouts are restricted to network commands and must be ≥1800s).
-
-On timeout, the subprocess receives SIGTERM, which the recipe runner handles
-gracefully. The step exits non-zero and the recipe halts.
+No time limit ends the nested run (issue #3869). Each nested run is started
+with `cycle_number` one higher than its parent's, and `recurse-decision`
+returns `STOP` once `cycle_number` reaches `max_cycles` (default `6`). The
+recursion is therefore at most `max_cycles` runs deep. To stop a run sooner,
+use `amplihack recipe stop` or send it a signal.
 
 **cycle_history handling:**
 

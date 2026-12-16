@@ -324,6 +324,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             let context = (&first, &ctx.settings);
             let line = target_msg::swap_line(&saw, &from, &to, &live_shown, shown, reason, context);
             ctx.note_swap(&mut out, now(), &line, saw.hold_ended);
+            saw.model_counted.iter().for_each(|n| out.emit(now(), n)); // #3885
             if let Some(line) = amplihack_utils::organisation_affinity::Affinity::between(
                 first.source_org(),
                 first.org_of(&to),
@@ -362,7 +363,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
         }
     };
     super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
-    credit_pointer::end(ctx, outcome)?; // Issue #3733: at the next move.
+    credit_pointer::end(ctx, outcome, saw.live_fresh)?; // Issue #3733: at the next move.
     let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
     record::record(
         ctx,

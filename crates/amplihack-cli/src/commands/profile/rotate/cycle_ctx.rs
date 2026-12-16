@@ -109,6 +109,10 @@ pub struct Ctx {
     /// candidates in order only until one is confirmed (`walk_read`). Set
     /// by `run_cycle` for each run; the one-shot `rotate` reads every login.
     pub(in crate::commands::profile::rotate) watch: bool,
+    /// Issue #3914: a watch cycle a test steps waits for every read, with
+    /// no cycle deadline ([`Self::cycle_deadline`]). Only the watch loop
+    /// sets it, once, for a rotator a test armed to step.
+    pub(in crate::commands::profile::rotate) wait_all: bool,
     /// Issue #2909: the last reading this process took of each login.
     pub(in crate::commands::profile::rotate) stored: super::event_read::Stored,
     /// The clock of the decision; tests set a synthetic one.
@@ -132,6 +136,10 @@ pub struct Ctx {
     /// Issue #3778: why each login's last probe failed, noted by the reads
     /// and written to the rotate log for a credit login.
     pub(in crate::commands::profile::rotate) probe_whys: ProbeWhys,
+    /// Issue #3916: why each config folder last got no approved account
+    /// move, so a lasting cause is one line and not one every cycle.
+    pub(in crate::commands::profile::rotate) approval_skips:
+        super::super::swap::account_moves::SkipLog,
     /// Issue #3157: the shared live record a ledger write left to write
     /// once the rotate lock is released (`shared_live::stage`).
     pub(in crate::commands::profile::rotate) shared_pending:
@@ -191,6 +199,7 @@ impl Ctx {
             switch_read: None,
             event: false,
             watch: false,
+            wait_all: false,
             stored: super::event_read::Stored::default(),
             now: crate::commands::profile::auto_switch::kit::now,
             call_check: None,
@@ -198,6 +207,7 @@ impl Ctx {
             entry_check: None,
             sign_in_claude: crate::commands::profile::sign_in_end::Claude::CacheOnly,
             probe_whys: ProbeWhys::default(),
+            approval_skips: Default::default(),
             shared_pending: Default::default(),
         }
     }
@@ -213,6 +223,17 @@ impl Ctx {
         self.entry_check = Some(super::super::spend_blocks::model_entry::check);
         self.sign_in_claude = crate::commands::profile::sign_in_end::Claude::Host;
         self
+    }
+
+    /// When a watch cycle that began at `start` stops waiting for its reads
+    /// (`measure::cycle_deadline`); `None` for a stepped cycle, which waits
+    /// for every read (issue #3914).
+    pub(in crate::commands::profile::rotate) fn cycle_deadline(
+        &self,
+        start: std::time::Instant,
+    ) -> Option<std::time::Instant> {
+        let interval = std::time::Duration::from_secs(self.settings.interval);
+        (!self.wait_all).then(|| super::super::measure::cycle_deadline(start, interval))
     }
 
     /// The probe mode a read-only run forces, whatever the environment says.

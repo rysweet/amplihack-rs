@@ -1290,7 +1290,7 @@ Rust:
   its own.
 - A CI wait on a head with no checks continues until checks complete, the head
   changes, guidance arrives or the operator stops the run.
-- An operator who passes `--step-timeout` times out the whole loop step.
+- `--step-timeout` has no effect (#3869): no time limit ends a loop step.
 - A pending required check is reported by the merge action as `checks-not-green`.
 - Guidance newness is by entry name order. An entry stamped before the mark but
   published after it loses its `NEW` flag and its wake, but still reaches later

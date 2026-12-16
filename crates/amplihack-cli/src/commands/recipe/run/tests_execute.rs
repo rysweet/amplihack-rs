@@ -1705,7 +1705,7 @@ fn test_execute_recipe_via_rust_verbose_survives_non_utf8_stderr() {
     );
 }
 
-// Exercise cleanup with no runner time limit in force (issue #2022). A test
+// Exercise cleanup when the test cancels the run (issues #2022, #3869). A test
 // ceiling (or any intervening assertion panic) must kill the runner group
 // and join its worker before environment restoration and tempdir removal.
 #[test]
@@ -1722,7 +1722,6 @@ fn runner_worker_failure_kills_group_and_joins_before_fixture_teardown() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut fixture_env = fixture_environment();
-    fixture_env.clear("AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS");
     let temp = tempfile::tempdir().unwrap();
     let runner = temp.path().join("recipe-runner-rs");
     let ready = temp.path().join("ready");
@@ -1807,130 +1806,6 @@ fn runner_worker_failure_kills_group_and_joins_before_fixture_teardown() {
             "fixture is still owned during cleanup checks"
         );
     }
-}
-
-#[test]
-#[cfg(unix)]
-fn test_execute_recipe_via_rust_times_out_hung_runner() {
-    let _guard = crate::test_support::home_env_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut fixture_env = fixture_environment();
-    let temp = tempfile::tempdir().expect("failed to create temp dir");
-    let runner = temp.path().join("recipe-runner-rs");
-    // The runner blocks on a FIFO read: the supervisor writes only on drop,
-    // so only the 1 s product timeout can make the test pass, however slow the
-    // host is (#1998: a `sleep 5` could finish first on a loaded host).
-    let hold = temp.path().join("hold");
-    mkfifo(&hold);
-    crate::test_support::write_executable(
-        &runner,
-        &format!(
-            "#!/bin/sh\ncase \"$1\" in --capabilities) printf '%b\\n' '\\173\"schema_version\":1,\"version\":\"fixture\",\"capabilities\":[\"codex_exec\",\"durable_recovery_v1\"]\\175'; exit 0 ;; esac\nread _hold < '{}'\n",
-            hold.display()
-        ),
-    );
-
-    let recipe = temp.path().join("recipe.yaml");
-    std::fs::write(&recipe, "name: timeout-probe\nsteps: []\n").expect("failed to write recipe");
-
-    fixture_env.assign("RECIPE_RUNNER_RS_PATH", &runner);
-    fixture_env.assign("AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS", "1");
-
-    let mut worker = timeout_fixture_worker(&recipe, temp.path(), &hold);
-    let result = worker.wait();
-
-    let err = result.expect_err("hung recipe-runner must time out");
-    let msg = format!("{err:#}");
-    assert!(
-        msg.contains("timed out"),
-        "error should report timeout: {msg}"
-    );
-    // The parent timeout (1s, set above) firing is proven by the "timed out"
-    // error: the runner never ends on its own, so returning at all means the
-    // timeout path killed and reaped it. The independent CEILING above only
-    // fails hangs (#1998).
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn test_execute_recipe_via_rust_timeout_kills_runner_process_tree() {
-    let _guard = crate::test_support::home_env_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut fixture_env = fixture_environment();
-    let temp = tempfile::tempdir().expect("failed to create temp dir");
-    let runner = temp.path().join("recipe-runner-rs");
-    let marker = temp.path().join("orphan-marker");
-    let hold = temp.path().join("hold");
-    mkfifo(&hold);
-    let ready = temp.path().join("descendant-ready");
-    // The runner and its descendant write their pids, then both block on
-    // builtin FIFO reads. The supervisor writes only on drop, after the
-    // assertions (or on failure), so only the 1 s virtual product timeout
-    // ends the run (#1998: no sleeps).
-    crate::test_support::write_executable(
-        &runner,
-        &format!(
-            "#!/bin/sh\ncase \"$1\" in --capabilities) printf '%b\\n' '\\173\"schema_version\":1,\"version\":\"fixture\",\"capabilities\":[\"codex_exec\",\"durable_recovery_v1\"]\\175'; exit 0 ;; esac\n\
-             exec 3< '{hold}'\n\
-             (read _hold <&3; echo orphan > '{marker}') &\n\
-             {pids}echo ready > '{ready}'\n\
-             read _hold <&3\n",
-            hold = hold.display(),
-            pids = write_tree_pids(temp.path()),
-            ready = ready.display(),
-            marker = marker.display(),
-        ),
-    );
-
-    let recipe = temp.path().join("recipe.yaml");
-    std::fs::write(&recipe, "name: timeout-tree-probe\nsteps: []\n")
-        .expect("failed to write recipe");
-
-    fixture_env.assign("RECIPE_RUNNER_RS_PATH", &runner);
-    fixture_env.assign("AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS", "1");
-
-    let dir = temp.path().to_path_buf();
-    let mut worker = super::test_runner::RunnerWorker::spawn(Some((&hold, 2)), true, move || {
-        execute::execute_recipe_via_rust(&recipe, &BTreeMap::new(), false, true, &dir, &[], None)
-            .map(|_| ())
-            .map_err(|err| format!("{err:#}"))
-    });
-    // Virtual time stands still until the advance below, so the executor
-    // cannot time out before both pidfds are open.
-    crate::test_support::wait::wait_until("the runner descendant to start", || ready.exists());
-    let tree = runner_tree(temp.path());
-    worker.time_out_after_ready("the executor's first clock read", || true);
-    let result = worker.wait();
-
-    let err = result.expect_err("hung recipe-runner must time out");
-    assert!(format!("{err:#}").contains("timed out"), "{err:#}");
-    // A process of the tree that survived the kill fails this wait as hung
-    // at `CEILING`.
-    for (process, what) in tree.iter().zip(["the runner", "its descendant"]) {
-        crate::test_support::pidfd_wait::wait_pid_gone(&process.0, what);
-    }
-    assert!(
-        !marker.exists(),
-        "timeout cleanup must terminate recipe-runner descendants"
-    );
-}
-
-/// Keep the FIFO supervisor alive through the descendant assertions: releasing
-/// it earlier would hide a process-tree teardown regression.
-#[cfg(unix)]
-fn timeout_fixture_worker(
-    recipe: &Path,
-    dir: &Path,
-    hold: &Path,
-) -> crate::test_support::unix_process::FifoWorker<Result<(), String>> {
-    let (recipe, dir) = (recipe.to_path_buf(), dir.to_path_buf());
-    crate::test_support::unix_process::FifoWorker::spawn(hold, 2, move || {
-        execute::execute_recipe_via_rust(&recipe, &BTreeMap::new(), false, true, &dir, &[], None)
-            .map(|_| ())
-            .map_err(|err| format!("{err:#}"))
-    })
 }
 
 /// Shell lines for a runner fixture that record its own pid and the pid of

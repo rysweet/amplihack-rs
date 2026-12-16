@@ -22,7 +22,7 @@ use super::super::identify::LiveId;
 use super::super::ledger::{KEY_EXHAUSTED, OverflowBlock, RotateLedger, RotateState};
 use super::super::log::Sink;
 use super::super::observe::{Measurement, Snap, decide_measured};
-use super::super::swap_record::after_swap;
+use super::super::swap_record::{RotatorMove, after_swap};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{ino_at, login, private};
 use crate::commands::profile::ProfileError;
@@ -271,7 +271,7 @@ fn record_after(rs: &RotateState, to: &str, reading: Option<Reading>, tier: Opti
         (None, None),
         tier,
         (None, 90),
-        false,
+        RotatorMove::None,
     );
 }
 

@@ -475,16 +475,21 @@ fn release_with_the_lock_free_reopens_the_gate_and_moves_nothing() {
     let e = env();
     switch_to(&e, "spare");
     let live = ino_at(&e.live());
-    let ledger = fs::read(&e.rs.ledger).unwrap();
+    let mut before = json(&e.rs.ledger);
     assert!(release(&e.store).unwrap().pin);
     assert_eq!(pin::gate(&pin::read(&e.rs)), pin::Gate::Open);
     assert_eq!(pointer::read(&e.root).unwrap(), None);
     assert_eq!(ino_at(&e.live()), live, "release moves no login");
-    assert_eq!(
-        fs::read(&e.rs.ledger).unwrap(),
-        ledger,
-        "release writes no ledger entry"
-    );
+    // Issue #3914: the switch and the release each mark the live login for
+    // a fresh read at their own second (#3774). Under load those seconds can
+    // differ, so the mark may only move forward; nothing else may change.
+    let mut after = json(&e.rs.ledger);
+    let reread = |l: &mut serde_json::Value| {
+        let mark = l.as_object_mut().unwrap().remove("switch_reread");
+        mark.and_then(|m| m.as_i64()).expect("a switch_reread mark")
+    };
+    assert!(reread(&mut after) >= reread(&mut before));
+    assert_eq!(after, before, "release writes no ledger entry");
 }
 
 #[cfg(target_os = "linux")]

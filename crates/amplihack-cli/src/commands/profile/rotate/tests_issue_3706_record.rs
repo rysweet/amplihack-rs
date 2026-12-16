@@ -17,7 +17,7 @@ use super::super::super::log::Sink;
 use super::super::super::step_block::{
     handoff, no_store_model_line, note_model_limit, note_model_no_login, note_unattributed_model,
 };
-use super::super::super::swap_record::after_swap;
+use super::super::super::swap_record::{RotatorMove, after_swap};
 use super::super::{RotateLedger, RotateState, for_older_readers};
 use super::{MAX_MODEL_LIMITS, MODEL_LIMIT_SECS, ModelLimit, added, apply, insert, measured};
 use crate::commands::profile::auto_switch::kit::{State, now};
@@ -496,7 +496,7 @@ fn the_swap_record_lists_only_the_models_the_new_login_has_no_room_for() {
         (None, None),
         None,
         models,
-        false,
+        RotatorMove::None,
     );
     let raw = fs::read(r.rs.dir.join(SWAP_FILE)).unwrap();
     assert!(raw.len() < 4096);

@@ -15,7 +15,7 @@ use super::super::decide::{Reading, Win, Windows};
 use super::super::ledger::{RotateLedger, RotateState};
 use super::super::log::Sink;
 use super::super::settings::ModelSet;
-use super::super::swap_record::after_swap;
+use super::super::swap_record::{RotatorMove, after_swap};
 use super::tests_issue_3670::{SCENARIO, cycle, exercise, reading};
 use crate::commands::profile::name::ProfileName;
 use amplihack_utils::rotator_status::swap_record::{
@@ -51,6 +51,7 @@ fn previous_record(rs: &RotateState, at: i64) {
         overflow: None,
         no_room_models: Vec::new(),
         rotator_plan_move: false,
+        rotator_credit_move: false,
     };
     rs.write(SWAP_FILE, &serde_json::to_vec(&earlier).unwrap())
         .unwrap();
@@ -151,7 +152,7 @@ fn figures(reading: Option<Reading>, windows: &Windows) -> (u8, u8) {
         (None, None),
         None,
         (Some(windows), 98),
-        true,
+        RotatorMove::Plan,
     );
     let r = on_disk(&rs, T);
     assert!(r.rotator_plan_move);

@@ -844,7 +844,8 @@ seconds knobs read their value with `crate::debug_knob::secs`:
 | `AMPLIHACK_TEST_IDENTITY_BUDGET_SECS` | 30 s (`IDENTITY_BUDGET`) | `cred_identity::identity_budget()`, used by `Budget::available` in `login_identity.rs` | Total time a rotate cycle may spend on account identity reads. |
 | `AMPLIHACK_TEST_IDENTITY_READ_TIMEOUT_SECS` | 5 s (`IDENTITY_READ_TIMEOUT`) | `cred_identity::identity_read_timeout()`, used by `read_with` | Time one identity read may take. |
 | `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS` | 10 s (`tmux::CHILD_TIMEOUT`) | `agent::tmux::child_timeout()`, used for every tmux call, the `systemd-run` scope launch in `server.rs` and the git call in `dirty.rs` | Time each child process of `amplihack agent` may take. |
-| `AMPLIHACK_TEST_DETACH_START_SECS` | 15 s | `recipe run --detach` | How long the detach command waits for the pane to start the run. |
+| `AMPLIHACK_TEST_PROBE_CLOCK_SKEW_SECS` | unset (no skew) | `runner_probe::elapsed()`, in builds with the `test-support` feature rather than debug builds, because the test needs the probe file, which is also compiled into the test crate | Added to the elapsed time that the runner capability probe's ten-second deadline reads. It lengthens no window: a test sets it to an hour so that a deadline would end the probe at once, and a probe that has none is shown to wait for its event (#3914). |
+| `AMPLIHACK_TEST_ROTATOR_STEP_FD`, `AMPLIHACK_TEST_ROTATOR_DONE_FD` | unset (cycles start on `--interval`) | `profile rotate` watcher, `rotate/step.rs`, in every build but only under `AMPLIHACK_TEST_HOME_GUARD=1` and only for inherited FIFOs | fd numbers of the step and done pipes. The test starts each later cycle with a byte on the step pipe and waits for a byte on the done pipe when each cycle ends (#3914). |
 | `AMPLIHACK_TEST_PROBE_WAIT` | unset (3 s per candidate, 10 s in total) | `amplihack_utils::launch_target::probe_wait_mode()` | When `exit`, the `--version` probe waits for the candidate to exit. See [Wait for the version probe to exit](#wait-for-the-version-probe-to-exit). |
 
 The two identity knobs and `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS` come
@@ -1020,15 +1021,11 @@ Tests that also need the executor's clock use `test_runner::RunnerWorker`.
 It runs the work on a `FifoWorker`, so the FIFO release and the join are the
 same code, and installs a test-only control for the executor's wait: a
 cancel flag that drop sets before the FIFO is released, and, when asked for,
-virtual time. `time_out_after_ready(what, ready)` waits for the executor's
-first clock read and for `ready`, then moves virtual time on by the timeout
-the executor reads (`recipe_runner_timeout()`). The test sets
-`AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` to a positive number of seconds once,
-and the advance follows it. There is no default limit (issue #2022), so a
-test that calls it without setting the variable fails with a message that
-says so. A test that shows a run is not stopped by a clock advances virtual
-time by hand and then calls `wait_for_polls_after(what, n)`, which waits
-until the executor has polled the runner `n` more times.
+virtual time. No clock ends a run (issue #3869), so the only way a test
+ends a runner that does not exit is the cancel. A test that shows a run is
+not stopped by a clock advances virtual time by hand and then calls
+`wait_for_polls_after(what, n)`, which waits until the executor has polled
+the runner `n` more times.
 
 The executor reads that control through one value, `RunnerClock` in
 `run/execute.rs`, taken once per attempt. The runner is spawned as a plain

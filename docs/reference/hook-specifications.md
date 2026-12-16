@@ -1335,37 +1335,62 @@ raises for it, if any, is not known. Registered only where `limit-resume`
 is, with the same timeout. Full rules:
 [Login-move resume](profile-command.md#login-move-resume).
 
-The hook acts only on the rotator's own move between plan logins made
-inside the session's turn, or made while the session was idle and
-deferred by the hook of the turn before. It proves its pane as
-`limit-resume` does, reads it once, and takes at most one step: the
-`nothing was sent` line gets the resume keys, and the account-change menu
-gets Enter only while `Continue, and don't ask again` is the selected line.
-It then ends. No later step is taken, because no event between steps has
-been shown: a tmux `alert-activity` hook, tried with stand-in output, runs
-at most once for a window in a detached session and per screen only for
-the window a client is showing (see
-[Login-move resume](profile-command.md#login-move-resume)). The account-change menu that the resume keys bring up, the
-confirm screen after the menu, and a menu whose cursor is on another option
-all wait for a person. On the refusal path the hook removes only the first
-wait, at `nothing was sent`, unless Claude Code honours an
-`approvedAccountMoves` pair and shows no menu, which has not been shown.
+The hook acts only on the rotator's own move between plan logins, or to
+or from a credit login, made inside the session's turn, or made while the
+session was idle and deferred by the hook of the turn before. It proves
+its pane as `limit-resume` does and walks the screens the move brings up,
+one key per step: the resume keys at `nothing was sent`; one Down or Up
+at a time to `Continue, and don't ask again` when the account menu offers
+it, else to `Copy to <account> and continue`, then Enter; Up from `Go
+Back` and Enter on `Continue` in the confirmation screen. Each screen
+after the first is read after the pane draws again, which the hook learns
+from tmux's `pipe-pane` copy of the pane's output, with no timer or retry,
+and is acted on only when it shows what the keys already sent should have
+made it show; a capture from before the last key landed, or a part-drawn
+frame, waits for the next draw. `Exit Claude Code` and `Change login` are
+never chosen, Enter is sent only with the cursor proved on the chosen
+option after every earlier key landed, only Enter on `Continue` ends the
+walk as resumed, and one walk reads at most 32 draws. A deferring hook
+goes on waiting and walks the menu if it comes up. Before the session's
+next prompt it reads, without counting it, every draw that positively
+shows the idle input screen (`at-prompt`: the `>` input line under its
+rule, with a finished reply and no working line above), and at most 32
+other draws, a running turn's included whatever its working line says; after that prompt it reads at most 32 more (see
+[Login-move resume](profile-command.md#login-move-resume)).
+After a copy to a new conversation id, the next hook in the same tmux
+pane under the new id, run by the same Claude Code process, moves the old
+session's records to it (see the same section).
+
+Claude Code may show no account menu when `approvedAccountMoves` holds
+the pair for the move, which has not been shown; the hook then has only
+the `nothing was sent` line to answer.
 The rotator writes such pairs unless its `--approve-account-moves` setting
 is off, which `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` sets where the
-rotator starts, and `profile login` writes them only when that variable
-is unset, empty, `1` or `on` in its own environment: `0`, `off` and any
-other value turn it off.
+rotator starts. `profile login`, `profile add` and a `profile switch` that
+moves a login write them only when that variable is unset, empty, `1` or
+`on` in their own environment: `0`, `off` and any other value turn it
+off.
 
 Cost: because it is registered on `Stop`, every Claude Code session in
 which auto-switch is on keeps one waiting `amplihack-hooks` process, with
 its inotify watches and a pidfd, from the end of each turn until the next
-prompt, the end of the next turn, the session's exit or 7 days. The bound
+prompt, the end of the next turn, the session's exit or 7 days; a hook
+that defers a move waits past the next prompt until its watch ends. The bound
 of one per session holds for turns that start without a typed prompt too,
 such as one woken by `limit-resume`'s exit `2`: each hook names itself the
 session's waiter under `resume/waiting/`, and an older hook that sees its
-name replaced ends as `moved-on` with `superseded`. Each rotator swap wakes every such
+name replaced or gone ends as `moved-on` with `superseded`. Each rotator swap wakes every such
 process to read the swap record; a swap that qualifies also costs each one
-a pane check and one `tmux capture-pane`. Nothing runs on a timer.
+a pane check and one `tmux capture-pane`, then one capture for each draw
+its walk reads, at most 32. A deferred move's watch reads one capture when
+it starts, at the deferral and again at the next prompt. Before that
+prompt it reads at most 1,024 draws of the idle input screen
+(`at-prompt`: one or two per keystroke while the prompt is typed, or a
+status line redrawn on an interval) and at most 32 other draws, and after
+it 32 more. It holds the pane's one `pipe-pane` pipe
+from the deferral until the watch ends. A hook killed before it ends its
+watch leaves its `resume/pane-draws-<pid>` named pipe; the next hook to
+start removes every such pipe whose process id no longer runs. Nothing runs on a timer.
 
 Each waiting process opens its own inotify instance, which counts against
 `fs.inotify.max_user_instances` for the user (128 by default on many

@@ -165,12 +165,12 @@ mod issue_1976_orphaned_nested_run;
 mod issue_1976_real_runner_nested_run;
 #[path = "issue_1976_removed_should_publish.rs"]
 mod issue_1976_removed_should_publish;
-#[path = "issue_2022_runner_limit_before_detach.rs"]
-mod issue_2022_runner_limit_before_detach;
 #[path = "issue_2030_guards.rs"]
 mod issue_2030_guards;
 #[path = "issue_2030_no_prompt_in_argv.rs"]
 mod issue_2030_no_prompt_in_argv;
+#[path = "issue_3869_runner_limit_ignored.rs"]
+mod issue_3869_runner_limit_ignored;
 
 #[path = "active_agent_binary_default_test.rs"]
 mod active_agent_binary_default;
@@ -811,3 +811,8 @@ mod issue_3817_spend_model_limit;
 // login under the ceiling has session room.
 #[path = "issue_3860_above_ceiling.rs"]
 mod issue_3860_above_ceiling;
+
+// Issue #3914: a recipe run's runner capability probe waits until the run is
+// stopped, never for a fixed time, so a loaded host cannot fail a turn run.
+#[path = "issue_3914_runner_probe.rs"]
+mod issue_3914_runner_probe;
