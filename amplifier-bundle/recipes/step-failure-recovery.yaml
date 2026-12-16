@@ -67,7 +67,8 @@ steps:
       The check stops the push with an ERROR when the pre-commit or pre-push
       hook is missing, or when the helper itself is missing (#2626). Then
       push by no other route: install the hooks as the ERROR says and run the
-      same command again, or say which hooks are missing.
+      same command again, or say which hooks are missing. Run git with
+      `GIT_PAGER=cat` set, so no pager holds the step.
 
       You must not:
       - modify the main checkout, any validator or guard script, or the
