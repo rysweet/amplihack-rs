@@ -1,0 +1,184 @@
+name: issue-delivery
+description: Run from the repository root with the built amplihack on PATH. Each scenario uses the shipped runner.
+type: cli
+tags: [workflow, issue, recipe, recovery]
+scenarios:
+  - name: load-delivery-and-answer
+    steps:
+      - type: command
+        command: >-
+          amplihack recipe validate amplifier-bundle/recipes/issue-delivery.yaml &&
+          amplihack recipe validate amplifier-bundle/recipes/await-answer.yaml && echo VALID
+        expected_output: VALID
+  - name: no-hidden-default-drive
+    steps:
+      - type: command
+        command: |
+          set -eu
+          r=amplifier-bundle/recipes/issue-delivery.yaml
+          test -s amplifier-bundle/skills/issue-delivery/SKILL.md
+          test "$(awk '/^  - id:/ {print $3}' "$r" | paste -sd,)" = open,author,authored,check,checked,review,reviewed,qa,assured,ci,merge,merged,decide,decided,await,close
+          grep -q 'recipe: await-answer' "$r"
+          grep -q 'qa-team' "$r"
+          grep -q 'crusty-old-engineer' "$r"
+          if grep -E 'default-workflow|auto-drive-|sleep |--watch' "$r"; then exit 1; fi
+          echo ORDERED
+        expected_output: ORDERED
+  - name: absent-adapter-cannot-start-an-agent
+    steps:
+      - type: command
+        command: |
+          set -eu
+          log=$(mktemp)
+          trap 'rm -- "$log"' EXIT
+          if env -u ISSUE_DELIVERY_ADAPTER amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --no-detach >"$log" 2>&1; then exit 1; fi
+          grep -q "Set ISSUE_DELIVERY_ADAPTER" "$log"
+          echo REFUSED
+        expected_output: REFUSED
+  - name: resume-an-owner-answer-in-the-original-run
+    steps:
+      - type: command
+        command: |
+          set -eu
+          fixture=$(mktemp -d)
+          export fixture
+          trap 'rm -rf -- "$fixture"' EXIT
+          export ISSUE_DELIVERY_ADAPTER="$fixture/adapter" AMPLIHACK_LAUNCHER_BINARY=/bin/false
+          cat >"$fixture/adapter" <<'SH'
+          #!/bin/sh
+          set -eu
+          echo "$1 $AMPLIHACK_RUN_DIR" >>"$fixture/calls"
+          if [ "$1" = open ] && [ ! -e "$fixture/answer" ]; then
+            jq -cn --arg path "$fixture/answer" '{next:"await",question:"Which format?",params:({path:$path}|tojson)}'
+          else
+            grep -qx "Use CSV" "$fixture/answer"
+            echo '{"next":"close"}'
+          fi
+          SH
+          chmod +x "$fixture/adapter"
+          status=0
+          amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --no-detach -c owner=operator -c run_dir="$fixture" || status=$?
+          test "$status" = 86
+          run=$(cut -d' ' -f2 "$fixture/calls")
+          test -f "$run/await.json"
+          echo "Use CSV" >"$fixture/answer"
+          amplihack recipe resume "$run/await.json"
+          test "$(cut -d' ' -f1 "$fixture/calls" | paste -sd,)" = open,open,close
+          test "$(cut -d' ' -f2 "$fixture/calls" | sort -u)" = "$run"
+          echo RESUMED
+        expected_output: RESUMED
+  - name: repair-on-review-and-reconcile-a-published-head
+    steps:
+      - type: command
+        command: |
+          set -eu
+          fixture=$(mktemp -d)
+          export fixture AMPLIHACK_AGENT_BINARY=claude
+          trap 'rm -rf -- "$fixture"' EXIT
+          export ISSUE_DELIVERY_ADAPTER="$fixture/adapter" AMPLIHACK_LAUNCHER_BINARY="$fixture/agent"
+          cat >"$fixture/agent" <<'SH'
+          #!/bin/sh
+          set -eu
+          step=$(cat "$fixture/next")
+          if [ "$step" = review ]; then test "${AMPLIHACK_ISSUE_REVIEW:-}" = 1; else test -z "${AMPLIHACK_ISSUE_REVIEW:-}"; fi
+          echo "$step $1 $*" >>"$fixture/sessions"
+          action=done
+          case "$step" in
+            review) [ -e "$fixture/event" ] || action=repair ;;
+            decide) action=repair ;;
+          esac
+          jq -cn --arg a "$action" '{next:$a,resume:"author",why:"Handle empty input",head:"new",ran:"exercise",where:"local"}'
+          SH
+          cat >"$fixture/adapter" <<'SH'
+          #!/bin/sh
+          set -eu
+          echo "$AMPLIHACK_RUN_DIR" >"$fixture/run"
+          if [ "$1" = record ]; then
+            test "$(cat "$fixture/next")" = "$2"
+            echo "$RECIPE_VAR_report" | jq -e '.why and .next' >/dev/null
+          fi
+          case "$*" in
+            open) if [ -e "$fixture/event" ]; then next=$(jq -er .resume "$fixture/event"); else next=review; fi ;;
+            'record author') next=check ;;
+            'record check') echo new >>"$fixture/published"; next=review ;;
+            'record review') if [ -e "$fixture/event" ]; then next=qa; else next=decide; fi ;;
+            'record decide')
+              jq -cn --arg a "$fixture/event" --argjson r "$RECIPE_VAR_report" '{kind:"repair",answer:$a,report:$r}' >"$fixture/pending.json"
+              next=await ;;
+            'record qa') next=ci ;;
+            ci) next=merge ;;
+            'record merge') echo new >"$fixture/merged"; next=close ;;
+            close)
+              cmp "$fixture/published" "$fixture/merged"
+              exec amplihack recipe close-run "$(basename "$AMPLIHACK_RUN_DIR")" --outcome merged --json ;;
+            *) exit 1 ;;
+          esac
+          echo "$next" >"$fixture/next"
+          jq -cn --arg n "$next" --arg path "$fixture/event" '{next:$n,pr:7,head:"new",question:"Repair",params:({path:$path}|tojson)}'
+          SH
+          chmod +x "$fixture/agent" "$fixture/adapter"
+          status=0
+          amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --no-detach --fresh -c repo_path="$PWD" -c run_dir="$fixture" || status=$?
+          test "$status" = 86
+          test ! -e "$fixture/published"
+          handle_pause() {
+            pause="${1:-$(cat "$fixture/run")/await.json}"
+            request="$fixture/pending.json"
+            test "$(jq -r .kind "$request")" = repair
+            answer=$(jq -r .answer "$request")
+            test "$answer" = "$(jq -r .event.params.path "$pause")"
+            jq -ce '.report | [.head,.resume,.why]' "$request" >"$fixture/proposed"
+            if cmp -s "$fixture/proposed" "$fixture/last"; then return 86; fi
+            cp "$fixture/proposed" "$fixture/last"
+            jq -e .report "$request" >"$answer.tmp"
+            mv "$answer.tmp" "$answer"
+            amplihack recipe resume "$pause"
+          }
+          cp "$(cat "$fixture/run")/await.json" "$fixture/pause"
+          handle_pause
+          status=0
+          handle_pause "$fixture/pause" || status=$?
+          test "$status" = 86
+          test "$(cut -d' ' -f1 "$fixture/sessions" | paste -sd,)" = review,decide,author,check,review,qa,merge
+          grep -q '^review claude .*--model opus' "$fixture/sessions"
+          cmp "$fixture/published" "$fixture/merged"
+          echo REPAIRED
+        expected_output: REPAIRED
+  - name: interruption-after-publication
+    steps:
+      - type: command
+        command: |
+          set -eu
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          export fixture AMPLIHACK_AGENT_BINARY=claude
+          export ISSUE_DELIVERY_ADAPTER="$fixture/adapter" AMPLIHACK_LAUNCHER_BINARY="$fixture/agent"
+          cat >"$fixture/agent" <<'SH'
+          #!/bin/sh
+          set -eu
+          cat "$fixture/phase" >>"$fixture/posts"
+          echo '{"next":"done","why":"Checked the published change"}'
+          SH
+          cat >"$fixture/adapter" <<'SH'
+          #!/bin/sh
+          set -eu
+          case "$*" in
+            open)
+              if test -e "$fixture/posts"; then echo qa; else echo review; fi >"$fixture/phase"
+              jq -cn --arg n "$(cat "$fixture/phase")" '{next:$n,pr:7,head:"new"}' ;;
+            'record review') echo 'lost after publication' >&2; exit 1 ;;
+            'record qa') echo '{"next":"close"}' ;;
+            close) echo '{"outcome":"closed"}' ;;
+            *) exit 1 ;;
+          esac
+          SH
+          chmod +x "$fixture/agent" "$fixture/adapter"
+          deliver() {
+            amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --no-detach --fresh -c repo_path="$PWD" -c run_dir="$fixture"
+          }
+          if deliver; then exit 1; fi
+          test "$(cat "$fixture/posts")" = review
+          deliver
+          test "$(paste -sd, "$fixture/posts")" = review,qa
+          echo RECONCILED
+        expected_output: RECONCILED
