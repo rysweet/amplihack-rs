@@ -243,3 +243,92 @@ fn every_interrupted_ended_swap_placement_finishes_the_original_rename() {
         assert!(!e.rs.journal.exists());
     }
 }
+
+/// Issue #3945: a third profile, `third`, with its own login. When
+/// `expired`, its token is past `expiresAt`, and its record is kept.
+fn with_third(e: &Env, expired: bool) -> std::path::PathBuf {
+    e.store.add(&n("third")).unwrap();
+    let path = e.slot("third");
+    super::super::tests_swap::login(&path);
+    let account = tests_fixture_identity::read(&e.root.join("third")).unwrap();
+    crate::commands::profile::expected::save(e.store.root(), &n("third"), &account, false);
+    if expired {
+        let mut v: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        v["claudeAiOauth"]["expiresAt"] = (chrono::Utc::now().timestamp_millis() - 60_000).into();
+        private(&path, &v.to_string());
+    }
+    e.root.join("third")
+}
+
+/// Issue #3945: no login in these cases is refreshed.
+fn no_refresh(_: &Path, _: &Path) -> Result<bool, crate::commands::profile::usage_direct::Refused> {
+    panic!("a recorded or unexpired login was refreshed")
+}
+
+/// Issue #3945: [`ended_swap`] with the cycle's refresh set and a reader
+/// that refuses `third` with `third_cause`, or as expired when it is.
+fn ended_swap_scanning(
+    e: &Env,
+    third: &Path,
+    third_cause: Option<&'static str>,
+) -> Result<ProfileName, ProfileError> {
+    let dead = ino(&e.live());
+    let budget = Budget::new();
+    budget.set_refresh(&e.root, no_refresh);
+    let read = |dir: &Path| {
+        if ino(&dir.join(CREDS)) == dead {
+            return Err(reason::SIGN_IN_ENDED);
+        }
+        if dir == third {
+            if let Some(cause) = third_cause {
+                return Err(cause);
+            }
+            if crate::commands::profile::usage_direct::expired(
+                dir,
+                chrono::Utc::now().timestamp_millis(),
+            ) {
+                return Err(reason::EXPIRED);
+            }
+        }
+        tests_fixture_identity::read(dir)
+    };
+    swap_with(
+        &e.store,
+        &e.rs,
+        &e.home,
+        Source::Profile(n("spare")),
+        &n("work"),
+        1_760_000_100,
+        Reader {
+            read: &read,
+            budget: &budget,
+        },
+        None,
+        Mover::Hand,
+        &HostExchange,
+    )
+}
+
+#[test]
+fn ended_live_login_swap_goes_ahead_past_an_expired_recorded_profile() {
+    let e = installed();
+    let third = with_third(&e, true);
+    let dead_ino = ino(&e.live());
+    let result = ended_swap_scanning(&e, &third, None);
+    assert_eq!(result.unwrap(), n("spare"));
+    assert_eq!(ino(&e.slot("spare")), dead_ino);
+    assert_eq!(ino(&e.live()), e.l);
+}
+
+#[test]
+fn ended_live_login_scan_that_fails_names_the_profile() {
+    let e = installed();
+    let third = with_third(&e, false);
+    let dead = fs::read(e.live()).unwrap();
+    let error = ended_swap_scanning(&e, &third, Some(reason::TRANSPORT)).unwrap_err();
+    assert!(error.to_string().contains("third"), "{error}");
+    assert_eq!(fs::read(e.live()).unwrap(), dead);
+    assert!(!e.slot("spare").exists());
+    assert!(!e.rs.journal.exists());
+}
