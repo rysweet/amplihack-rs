@@ -43,7 +43,7 @@ scenarios:
           fixture=$(mktemp -d)
           export fixture
           trap 'rm -rf -- "$fixture"' EXIT
-          export ISSUE_DELIVERY_ADAPTER="$fixture/adapter"
+          export ISSUE_DELIVERY_ADAPTER="$fixture/adapter" AMPLIHACK_LAUNCHER_BINARY=/bin/false
           cat >"$fixture/adapter" <<'SH'
           #!/bin/sh
           set -eu
@@ -51,6 +51,7 @@ scenarios:
           if [ "$1" = open ] && [ ! -e "$fixture/answer" ]; then
             jq -cn --arg path "$fixture/answer" '{next:"await",question:"Which format?",params:({path:$path}|tojson)}'
           else
+            grep -qx "Use CSV" "$fixture/answer"
             echo '{"next":"close"}'
           fi
           SH
@@ -100,7 +101,9 @@ scenarios:
             'record author') next=check ;;
             'record check') echo new >>"$fixture/published"; next=review ;;
             'record review') if [ -e "$fixture/event" ]; then next=qa; else next=decide; fi ;;
-            'record decide') next=await ;;
+            'record decide')
+              jq -cn --arg a "$fixture/event" --argjson r "$RECIPE_VAR_report" '{kind:"repair",answer:$a,report:$r}' >"$fixture/pending.json"
+              next=await ;;
             'record qa') next=ci ;;
             ci) next=merge ;;
             'record merge') echo new >"$fixture/merged"; next=close ;;
@@ -117,8 +120,17 @@ scenarios:
           amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --no-detach --fresh -c repo_path="$PWD" -c run_dir="$fixture" || status=$?
           test "$status" = 86
           test ! -e "$fixture/published"
-          echo repair >"$fixture/event"
-          amplihack recipe resume "$(cat "$fixture/run")/await.json"
+          handle_pause() {
+            pause="$(cat "$fixture/run")/await.json"
+            request="$fixture/pending.json"
+            test "$(jq -r .kind "$request")" = repair
+            answer=$(jq -r .answer "$request")
+            test "$answer" = "$(jq -r .event.params.path "$pause")"
+            jq -e .report "$request" >"$answer.tmp"
+            mv "$answer.tmp" "$answer"
+            amplihack recipe resume "$pause"
+          }
+          handle_pause
           test "$(cut -d' ' -f1 "$fixture/sessions" | paste -sd,)" = review,decide,author,check,review,qa,merge
           grep -q '^review claude .*--model opus' "$fixture/sessions"
           cmp "$fixture/published" "$fixture/merged"

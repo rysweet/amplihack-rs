@@ -59,8 +59,13 @@ State.next follows author, check, review, qa, ci, merge, close. Skip completed
 steps. Use decide for a blocker or an earlier step that needs another turn. The
 decision agent can specify a correction, request a decision or identify an event.
 To go backwards return await, question and params (a JSON string containing path
-to a fresh absolute answer file). After the pause, a correction can supply its own
-wake event. Deliver external answers atomically. Scope them to that request.
+to a fresh absolute answer file). Before returning await, write pending.json in
+run_dir with kind (repair, ask or wait), answer (the same absolute path) and
+report (the decision including resume and why). The calling event handler owns
+the wake. On exit 86 it checks the native pause path against pending.json. For
+repair it immediately writes report atomically to answer and invokes resume.
+This is local work. No external event or person is involved. For ask and wait,
+the owner or dependency subscription supplies the corresponding answer. Scope them to that request.
 On resume honour the requested correction, retire stale evidence, and keep the
 reason visible. An answer never grants permission to merge.
 
@@ -85,7 +90,11 @@ receipt beside the journal and report any retained resources.
 
 Enable this only for a named assignment with a dedicated checkout. The adapter
 validates the inputs and branch at open. Start with merge authority withheld and
-an isolated event source. Demonstrate recovery after publication, refusal of a
+an isolated event source. Give agent sessions a writer unable to merge and use
+branch protection or separate credentials to reserve merging to the adapter.
+With permission withheld, return decide and wait for an authorisation event,
+then reconcile. End admission on an unauthorised or duplicate publication.
+Demonstrate recovery after publication, refusal of a
 moved head and one confirmed close. Compare with similar issues on the incumbent
 path by elapsed time, tokens per merge, interventions and missing evidence. Never
 assign one issue to both paths. To roll back, stop admitting new assignments,
