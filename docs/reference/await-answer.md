@@ -181,8 +181,13 @@ passes 86 up as a pause, not a failure:
 - `recipe await` exits 86 after writing the record.
 - The step that ran it fails with 86. `recipe run` sees the record in its run
   folder, does not classify or retry the failure, starts no further step,
-  closes `run.json` with outcome `paused` and no end time, removes its
-  `procs/` record and exits 86.
+  closes `run.json` with outcome `paused`, removes its `procs/` record and
+  exits 86. `ended_at` is set to when this attempt stopped, so nothing reads
+  the attempt as alive or as a process that died. A paused run has not
+  ended, though: every reader that asks whether the run ended checks the
+  outcome first. Cleanup treats a `paused` run as active and removes nothing
+  it owns, and the `recipe guidance` listing gives an entry of a paused run
+  no `run_ended`.
 - The drive goal loop ends at once with end word `paused` and exit 86.
 
 A step that ends in exit 79 or 75 keeps that code even when it left a record.
@@ -196,17 +201,26 @@ amplihack recipe resume <RUN_ID | RECORD_PATH> [--json]
 `RECORD_PATH` is the absolute path of an `await.json`. For a run with a
 pause record, the command:
 
-1. Reads the record with every check above and refuses a record whose
+1. Claims the run: it takes an exclusive, non-blocking lock on
+   `resume.lock` in the run folder and holds it until its process exits, so
+   through every check below and the whole resumed attempt. When another
+   `recipe resume` of the same run holds it, the command prints that the run
+   is already being resumed, starts nothing and exits 1. It reads the record
+   only after the claim, so a record a finished resume consumed is never
+   acted on.
+2. Reads the record with every check above and refuses a record whose
    `run_id` is not its folder's name.
-2. Refuses while an attempt of the run is alive: a live `procs/` record, or an
+3. Refuses while an attempt of the run is alive: a live `procs/` record, or an
    unfinished `run.json` whose process still has its recorded start ticks.
-3. Checks the event once. Not yet: prints that the run is still paused, exits
+4. Checks the event once. Not yet: prints that the run is still paused, exits
    86, leaves the record as it is and starts nothing.
-4. Happened: starts the recorded recipe through the normal `recipe run` path,
+5. Happened: starts the recorded recipe through the normal `recipe run` path,
    in the recorded working folder and in the same run folder, so under the
    same run id. The context is the saved context plus
-   `await_result=<result>`. The run's completed steps replay through durable
-   recovery, and a drive's goal loop continues from its state folder.
+   `await_result=<result>`. The recipe starts again from its first step;
+   steps that completed in an earlier attempt run again (see
+   [Steps run again on resume](#steps-run-again-on-resume)). A drive's goal
+   loop continues from its state folder.
 
 The run folder is pinned inside the `resume` process only. No environment
 variable or context key can pin it, so nothing else can start a run in
@@ -236,23 +250,26 @@ again too, when all of these hold:
 
 - `run.json` names the run and has no end time. A run that ended, whatever
   its outcome, is refused: there is nothing to resume.
-- No attempt of the run is alive (step 2 above). A process that has exited
+- No attempt of the run is alive (step 3 above). A process that has exited
   and is not yet reaped counts as dead.
 - The run folder still holds `resume-context.json`, which `recipe run` writes
   when it starts and removes only when the run ends without a pause. It must
   be a private regular file of this user.
 
-Nothing is checked first. The recipe is the one the run was started with
+No event is checked; the claim of step 1 is still taken first. The recipe is the one the run was started with
 (`resume-recipe`, written beside `resume-context.json`; else the name in
 `run.json`), in the working folder `run.json` records, in the same run folder
 and under the same run id. The context is the saved inputs plus
 `await_result={"kind":"process-died","pid","started_at"}`, with the same
 rules as above: no stored key grants merge authority, and a drive is started
-with `no_merge=true`. Durable recovery replays the steps that completed.
+with `no_merge=true`. The recipe starts again from its first step, as
+above.
 
 A supervisor that sees a run end without a record can therefore always call
 `amplihack recipe resume <RUN_ID>`: it resumes a paused run once its event
 has happened, resumes a dead run at once, and refuses a live or ended one.
+Several wakers, or a notifier that delivers more than once, may all call it:
+the claim lets exactly one of them start the run, and the rest exit 1.
 
 With `--json` the event check is printed as one object:
 `{"event":"not-yet",...,"exit":86}`,
@@ -263,7 +280,7 @@ whose process died, `{"event":"process-died","run_id","result","recipe"}`.
 | --- | --- |
 | `0` | The resumed run finished |
 | `86` | The event has not happened, or the resumed run paused again |
-| `1` | The record or run was refused, the check failed, or the resumed run failed |
+| `1` | The record or run was refused, another `recipe resume` of the run holds its claim, the check failed, or the resumed run failed |
 | other | The resumed run's own exit code |
 
 To run the resumed attempt in the background, start `recipe resume` in a
@@ -404,10 +421,31 @@ failed step, the pull request and the start of the failure. The run exits 86,
 and `run.json` records `paused`. When a step ended in exit 79 or 75, the record
 is written and the code is kept. A dry run never pauses this way.
 
+The failure keeps its classification. The run-level failure-class marker is
+still written to standard error, and a failure classified as a usage limit
+still finishes the recovery admission as `usage_limit`, as an unpaused one
+would. The question goes to a person all the same: the pull request is open,
+and a usage limit that outlasted the step's own usage-limit wait is not something
+the run can settle by itself. Any other failed-drive pause leaves the
+admission open, like a pause from `recipe await`.
+
 `recipe resume` starts the same run again once the operator has answered.
-Durable recovery replays the steps that completed and runs the failed step
-again. This covers, for example, `autodrive-build.yaml#step-03-resolve-pr`
-and `auto-drive-light.yaml#light-resolve-pr`.
+The drive starts from its first step, so the steps that completed before the
+failure run again, and then the failed step. This covers, for example,
+`autodrive-build.yaml#step-03-resolve-pr` and
+`auto-drive-light.yaml#light-resolve-pr`.
+
+### Steps run again on resume
+
+The recipe runner's durable recovery carries completed steps into a new
+attempt only from an attempt that ended on a usage limit. A pause is not
+one, and neither is a process that died, so a resumed run gets no replay:
+its first lines on standard error include `recipe recovery: fresh`, and
+every step runs again. The drive recipes are written for this. With
+`pr_url` or `pr_number` in the saved context, the build stage adopts that
+pull request and its branch instead of opening another, and the goal loop
+reads its state folder. A recipe of your own that pauses must make the steps
+before its pause safe to run twice, or put them after it.
 
 ## Known limits
 

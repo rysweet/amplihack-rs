@@ -1788,18 +1788,23 @@ pub(super) fn was_paused(result: &RecipeRunResult) -> bool {
 
 /// The recovery outcome for a finished run (#2334): `None` for a run stopped
 /// by a signal, which stays resumable.
-fn admission_outcome(
+///
+/// Issue #3931: a paused run stays open too, except that a drive which
+/// failed on a usage limit and then paused keeps `UsageLimit`. A pause from
+/// `recipe await` is never classified (its verdict is cleared), so only the
+/// failed-drive pause carries a verdict here.
+pub(super) fn admission_outcome(
     final_result: &Result<RecipeRunResult>,
     last_verdict: Option<&FailureVerdict>,
 ) -> Option<recipe_runner_rs::recovery::model::Outcome> {
     use recipe_runner_rs::recovery::model::Outcome;
     match final_result {
         Ok(result) if result.success => Some(Outcome::Success),
-        // Issue #3931: a paused run stays open, like a stopped one.
-        Ok(result) if was_paused(result) => None,
         Ok(_) if last_verdict.is_some_and(|v| v.class == super::FailureClass::UsageLimit) => {
             Some(Outcome::UsageLimit)
         }
+        // Issue #3931: any other paused run stays open, like a stopped one.
+        Ok(result) if was_paused(result) => None,
         Err(error)
             if error
                 .downcast_ref::<super::stop_signal::StoppedBySignal>()

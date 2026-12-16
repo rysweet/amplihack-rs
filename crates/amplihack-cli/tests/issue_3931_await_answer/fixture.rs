@@ -131,8 +131,8 @@ impl Paused {
         self.f.recipe_run(RUNNER_BODY, args, &env)
     }
 
-    /// `recipe resume <target> --json`, in a new process.
-    pub fn resume(&self, target: &str) -> Output {
+    /// The `recipe resume <target> --json` command, not yet started.
+    pub fn resume_command(&self, target: &str) -> std::process::Command {
         let mut c = self.f.amplihack(&["recipe", "resume", target, "--json"]);
         c.env(
             "RECIPE_RUNNER_RS_PATH",
@@ -142,7 +142,12 @@ impl Paused {
         for (k, v) in self.env() {
             c.env(k, v);
         }
-        self.f.run_with_stdin(c, None)
+        c
+    }
+
+    /// `recipe resume <target> --json`, in a new process.
+    pub fn resume(&self, target: &str) -> Output {
+        self.f.run_with_stdin(self.resume_command(target), None)
     }
 
     /// The run folder of attempt `n`.

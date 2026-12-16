@@ -101,6 +101,35 @@ echo '{"action":"ready","args":{"text":"Ready. Merging is off."},"why":"Merging 
     assert!(!run.join("await.json").exists());
     assert_eq!(h.loop_end()["end"], "ready", "{}", h.loop_end());
     assert_eq!(read_json(&run.join("run.json"))["outcome"], "handoff");
+
+    // What the reference says of a resume ("Steps run again on resume"):
+    // durable recovery carries nothing over from a paused attempt, so the
+    // resumed drive starts from its first step and a step that completed
+    // before the failure runs again. It adopts the named pull request
+    // rather than opening another.
+    let stderr = String::from_utf8_lossy(&resumed.stderr);
+    assert!(
+        stderr.contains("recipe recovery: fresh"),
+        "no replay: {}",
+        describe(&resumed)
+    );
+    let stdout = String::from_utf8_lossy(&resumed.stdout);
+    assert!(
+        stdout.contains("[completed] step-01-build-preflight"),
+        "the completed preflight ran again: {}",
+        describe(&resumed)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("step-01-build-preflight")
+            || String::from_utf8_lossy(&out.stderr).contains("step-01-build-preflight"),
+        "the first attempt ran the preflight too: {}",
+        describe(&out)
+    );
+    assert!(
+        !h.calls().iter().any(|c| c.starts_with("pr create")),
+        "no second pull request: {:?}",
+        h.calls()
+    );
 }
 
 #[test]

@@ -124,6 +124,10 @@ mod tests {
         let run_id = ended_run(work.path());
         let before = RunReport::read(&work.path().join("runs").join(&run_id)).unwrap();
         assert_eq!(before.outcome, "paused");
+        // The attempt's end, so nothing reads it as alive or as a process
+        // that died. The run has not ended: readers check `paused` first
+        // (`run_is_active`, `live_runs::run_end`; docs/reference/await-answer.md,
+        // "Exit 86").
         assert!(before.ended_at.is_some());
 
         let (scope, guard) = RunScope::reopen(root(work.path()), &run_id, work.path()).unwrap();

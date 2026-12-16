@@ -20,6 +20,15 @@
 //! checked first: the resumed run gets
 //! `await_result={"kind":"process-died",...}`.
 //!
+//! Starting a resume is a single claim: before it reads the record or checks
+//! anything, `recipe resume` takes an exclusive, non-blocking `flock` on
+//! `resume.lock` in the run folder ([`claim_run`]) and holds it until its
+//! process exits, so through the event check, the reopen of `run.json` and
+//! the whole resumed attempt. A second `recipe resume` of the same run, from
+//! another waker or a repeated notification, fails to take it and exits 1
+//! with "already being resumed"; it reads nothing and starts nothing. The
+//! kernel drops the lock when the holder exits, however it exits.
+//!
 //! Stored context never grants merge authority: for a drive recipe the
 //! resumed run is always started with `no_merge=true`, and every key the
 //! runner writes for itself is left out.
@@ -45,6 +54,11 @@ use crate::commands::recipe::run_id::validate_run_id;
 use crate::run_guidance::sanitize::sanitize_line;
 
 static PINNED_RUN_ID: OnceLock<String> = OnceLock::new();
+/// The claimed `resume.lock`, held open (and so locked) until the process
+/// exits.
+static CLAIM: OnceLock<std::fs::File> = OnceLock::new();
+/// The lock file a resume claims in the run folder.
+pub(crate) const RESUME_LOCK_FILE: &str = "resume.lock";
 static RECORD_CONSUMED: AtomicBool = AtomicBool::new(false);
 
 /// The run id `recipe resume` pinned in this process, or `None`.
@@ -79,6 +93,67 @@ pub(crate) fn consume_record(run_dir: &Path) {
 /// paused the run.
 pub(crate) fn paused_in(run_dir: &Path) -> bool {
     std::fs::symlink_metadata(run_dir.join(AWAIT_FILE)).is_ok_and(|m| m.file_type().is_file())
+}
+
+/// Why a resume could not claim its run.
+#[derive(Debug)]
+pub(crate) enum ClaimError {
+    /// Another process holds the claim.
+    Held,
+    Io(std::io::Error),
+}
+
+/// Takes `resume.lock` in `run_dir` without blocking: a regular file of
+/// this user, opened without following a link, created private.
+pub(crate) fn try_claim(run_dir: &Path) -> std::result::Result<std::fs::File, ClaimError> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let path = run_dir.join(RESUME_LOCK_FILE);
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+        .map_err(ClaimError::Io)?;
+    let meta = file.metadata().map_err(ClaimError::Io)?;
+    if !meta.file_type().is_file() || meta.uid() != current_euid() {
+        return Err(ClaimError::Io(std::io::Error::other(
+            "not a regular file of this user",
+        )));
+    }
+    match fs4::fs_std::FileExt::try_lock_exclusive(&file) {
+        Ok(true) => Ok(file),
+        Ok(false) => Err(ClaimError::Held),
+        Err(error) => Err(ClaimError::Io(error)),
+    }
+}
+
+/// Claims the run for this process until it exits (see the module docs).
+fn claim_run(run_dir: &Path, run_id: &str) -> Result<()> {
+    // One run per process: `resume` may already hold it on the way to
+    // `resume_dead`.
+    if CLAIM.get().is_some() {
+        return Ok(());
+    }
+    match try_claim(run_dir) {
+        Ok(file) => {
+            if CLAIM.set(file).is_err() {
+                bail!("a run is already claimed in this process");
+            }
+            Ok(())
+        }
+        Err(ClaimError::Held) => {
+            bail!("run {run_id} is already being resumed by another process; nothing was started")
+        }
+        Err(ClaimError::Io(error)) => Err(error).with_context(|| {
+            format!(
+                "cannot claim {} to resume run {run_id}",
+                run_dir.join(RESUME_LOCK_FILE).display()
+            )
+        }),
+    }
 }
 
 /// `amplihack recipe resume`.
@@ -250,6 +325,7 @@ fn dead_run_inputs(run_dir: &Path) -> Result<Map<String, Value>> {
 /// alive. A run that ended, or that never saved its inputs, is refused.
 fn resume_dead(run_dir: &Path, run_id: String, json_out: bool) -> Result<()> {
     super::record::check_run_dir(run_dir)?;
+    claim_run(run_dir, &run_id)?;
     let report = RunReport::read(run_dir)
         .with_context(|| format!("run {run_id} has no {AWAIT_FILE} and no readable run.json"))?;
     if report.run_id != run_id {
@@ -313,28 +389,29 @@ fn start_again(run_id: String, recipe: &str, context: &[String], working_dir: &P
 
 fn resume(target: &str, json_out: bool) -> Result<()> {
     let (run_dir, record_path) = locate(target)?;
-    let record = match read_record(&record_path) {
-        Ok(record) => record,
-        // No pause record: a run whose process died may still be resumed.
-        Err(RecordError::Missing(_)) if !target.contains('/') => {
-            let run_id = run_dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default()
-                .to_string();
-            return resume_dead(&run_dir, run_id, json_out);
-        }
-        Err(error) => return Err(anyhow::Error::from(error)),
-    };
     let run_id = run_dir
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_string();
+    // The claim comes first, so the record and every check below are read
+    // by the one process that may start the run. A folder that does not
+    // exist holds nothing to claim; the record read reports it missing.
+    if std::fs::symlink_metadata(&run_dir).is_ok() {
+        super::record::check_run_dir(&run_dir)?;
+        claim_run(&run_dir, &run_id)?;
+    }
+    let record = match read_record(&record_path) {
+        Ok(record) => record,
+        // No pause record: a run whose process died may still be resumed.
+        Err(RecordError::Missing(_)) if !target.contains('/') => {
+            return resume_dead(&run_dir, run_id, json_out);
+        }
+        Err(error) => return Err(anyhow::Error::from(error)),
+    };
     if record.run_id != run_id {
         bail!("the record names run {:?}, not its folder", record.run_id);
     }
-    super::record::check_run_dir(&run_dir)?;
     if attempt_alive(&run_dir) {
         bail!("run {run_id} has a live attempt; it is not paused");
     }

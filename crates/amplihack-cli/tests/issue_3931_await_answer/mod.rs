@@ -3,6 +3,7 @@
 //!
 //! Run with `cargo test -p amplihack-cli --test cli_integration issue_3931_await_answer::`.
 
+mod concurrent_resume;
 mod drive_end;
 mod failed_step;
 mod fixture;

@@ -373,6 +373,30 @@ fn an_unread_entry_of_a_run_that_recorded_its_end_says_the_run_ended() {
     );
 }
 
+/// Issue #3931: a paused run records when its attempt stopped, but it has
+/// not ended: `recipe resume` starts it again once the entry answers it.
+#[test]
+fn an_unread_entry_of_a_paused_run_does_not_say_the_run_ended() {
+    let (_t, root) = private_root();
+    let run = run_folder(
+        &root,
+        "r4",
+        r#"{"schema_version":1,"run_id":"r4","ended_at":"2026-11-24T18:59:41Z","outcome":"paused"}"#,
+    );
+    assert!(super::super::live_runs::run_end(&run).is_none());
+    let list = vec![Folder {
+        path: run.clone(),
+        check: DirCheck::Trusted,
+    }];
+    let entries = vec![entry(FIRST, &run, "alice", "go on")];
+    assert_eq!(
+        read_and_drop_lines(&list, &[], &entries),
+        [format!("entry {FIRST}: not yet read")]
+    );
+    let v = serde_json::to_value(show_json(&list, &[], &entries, "")).unwrap();
+    assert!(v["entries"][0].get("run_ended").is_none(), "{v}");
+}
+
 #[test]
 fn a_run_with_no_recorded_end_or_a_read_entry_adds_nothing() {
     let (_t, root) = private_root();

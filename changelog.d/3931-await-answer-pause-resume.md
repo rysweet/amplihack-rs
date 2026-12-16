@@ -30,6 +30,13 @@
 - An `answer` pause on a pull request comment with no `after` is marked at
   the newest comment when the run pauses, and takes an optional `author`. A
   malformed `after` is refused at pause time.
+- `recipe resume` claims the run (an exclusive lock on `resume.lock` in the
+  run folder) before it reads anything, and holds it through the resumed
+  attempt, so two wakers resuming one run start it once; the other exits 1.
+- A resumed run starts from its first step: durable recovery replays nothing
+  from a paused or dead attempt. A drive that fails on a usage limit and then
+  pauses keeps its usage-limit classification, and the `recipe guidance`
+  listing no longer reports a paused run as ended.
 
 See [docs/reference/await-answer.md](../docs/reference/await-answer.md).
 

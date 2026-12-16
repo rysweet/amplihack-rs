@@ -130,3 +130,31 @@ fn a_dead_unfinished_attempt_is_not_alive() {
     std::fs::write(dir.path().join("run.json"), report.to_string()).unwrap();
     assert!(!attempt_alive(dir.path()));
 }
+
+/// A second claim of a run folder fails while the first is held, and
+/// succeeds once the holder lets go. Two `open`s are two open file
+/// descriptions, so this is the same exclusion two processes get.
+#[test]
+fn a_held_claim_refuses_a_second_resume() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let first = try_claim(dir.path()).expect("first claim");
+    assert!(matches!(try_claim(dir.path()), Err(ClaimError::Held)));
+    let mode = std::fs::metadata(dir.path().join(RESUME_LOCK_FILE))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o077, 0, "the lock file is private: {mode:o}");
+    drop(first);
+    assert!(try_claim(dir.path()).is_ok(), "a released claim is free");
+}
+
+/// The lock file is opened without following a link.
+#[test]
+fn a_planted_link_is_not_claimed() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::write(&elsewhere, "").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.path().join(RESUME_LOCK_FILE)).unwrap();
+    assert!(matches!(try_claim(dir.path()), Err(ClaimError::Io(_))));
+}
