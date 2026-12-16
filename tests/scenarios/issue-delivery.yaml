@@ -1,0 +1,37 @@
+name: issue-delivery
+description: Run from the repository root with the built amplihack on PATH. Each scenario uses the shipped runner.
+type: cli
+tags: [workflow, issue, recipe, recovery]
+scenarios:
+  - name: load-delivery-and-answer
+    steps:
+      - type: command
+        command: >-
+          amplihack recipe validate amplifier-bundle/recipes/issue-delivery.yaml &&
+          amplihack recipe validate amplifier-bundle/recipes/await-answer.yaml && echo VALID
+        expected_output: VALID
+  - name: no-hidden-default-drive
+    steps:
+      - type: command
+        command: |
+          set -eu
+          r=amplifier-bundle/recipes/issue-delivery.yaml
+          test -s amplifier-bundle/skills/issue-delivery/SKILL.md
+          test "$(awk '/^  - id:/ {print $3}' "$r" | paste -sd,)" = open,author,authored,check,checked,review,reviewed,qa,assured,ci,merge,merged,decide,decided,await,close
+          grep -q 'recipe: await-answer' "$r"
+          grep -q 'qa-team' "$r"
+          grep -q 'crusty-old-engineer' "$r"
+          if grep -E 'default-workflow|auto-drive-|sleep |--watch' "$r"; then exit 1; fi
+          echo ORDERED
+        expected_output: ORDERED
+  - name: absent-adapter-cannot-start-an-agent
+    steps:
+      - type: command
+        command: |
+          set -eu
+          log=$(mktemp)
+          trap 'rm -- "$log"' EXIT
+          if env -u ISSUE_DELIVERY_ADAPTER amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --foreground >"$log" 2>&1; then exit 1; fi
+          grep -q ISSUE_DELIVERY_ADAPTER "$log"
+          echo REFUSED
+        expected_output: REFUSED
