@@ -44,10 +44,15 @@ impl BudgetDecline {
     }
 }
 
-/// Recognises the fixed identity-budget cause for reporting only.
+/// Recognises the fixed identity-budget cause for reporting only. Issue
+/// #3945: the cause alone is compared, so a refusal of the claim scan, which
+/// names its profile, is recognised as well.
 pub(super) fn is_budget_decline(error: &ProfileError) -> bool {
-    matches!(error, ProfileError::RotateRefused(cause)
-        if cause == &super::login_identity::unavailable_line(super::login_identity::BUDGET_SPENT))
+    matches!(error, ProfileError::RotateRefused(line)
+        if line
+            .strip_prefix("trusted login identity unavailable")
+            .and_then(|rest| rest.rsplit_once(": "))
+            .is_some_and(|(_, cause)| cause == super::login_identity::BUDGET_SPENT))
 }
 
 /// Reports the selected reason and target without changing the decline's

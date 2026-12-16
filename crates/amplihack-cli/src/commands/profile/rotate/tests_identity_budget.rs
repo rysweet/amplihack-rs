@@ -364,3 +364,91 @@ fn an_optional_upgrade_reports_the_budget_decline_without_an_alert() {
     assert!(saved.advisory_alert.is_none());
     assert_eq!(saved.last_cycle.unwrap().outcome, "alerted");
 }
+
+/// Issue #3945: an allowance spent after the swap's incoming read stops the
+/// claim scan, whose refusal names the profile. It is still reported as the
+/// budget decline note, not as an alert.
+#[test]
+fn a_budget_decline_in_the_claim_scan_stays_a_note() {
+    use crate::commands::profile::rotate::alert::{BudgetDecline, Severity};
+    use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
+    use crate::commands::profile::rotate::decide::Reason;
+    use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_measured};
+    use crate::commands::profile::rotate::tests_issue_1870::rd;
+    use crate::commands::profile::rotate::tests_revalidate_cause::{ctx_with, probes_for};
+    use crate::commands::profile::rotate::tests_swap::{CREDS, login, n};
+
+    thread_local! {
+        static MEASURED: Cell<bool> = const { Cell::new(false) };
+        static SPARE_READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn measure(
+        ctx: &Ctx,
+        snap: &Snap,
+    ) -> Result<Measurement, crate::commands::profile::ProfileError> {
+        MEASURED.set(true);
+        let probes = probes_for(
+            snap,
+            &[
+                ("spare", rd(0.0, 0.0, None)),
+                ("third", rd(40.0, 40.0, None)),
+            ],
+        );
+        let m = decide_measured(ctx, snap, rd(60.0, 14.0, None), probes, (ctx.now)())?;
+        assert_eq!(
+            m.decision,
+            crate::commands::profile::rotate::decide::Decision::Swap {
+                to: n("spare"),
+                reason: Reason::Upgrade,
+            }
+        );
+        Ok(m)
+    }
+
+    fn read(dir: &std::path::Path) -> Result<super::Account, &'static str> {
+        let account = tests_fixture_identity::read(dir);
+        if MEASURED.get() && dir.ends_with("spare") {
+            SPARE_READS.set(SPARE_READS.get() + 1);
+            // The second read of `spare` after measurement is the swap's
+            // incoming read; spend the allowance after it, so the next read
+            // is the claim scan's read of `third`.
+            if SPARE_READS.get() == 2 {
+                advance(identity_budget() * 2);
+            }
+        }
+        account
+    }
+
+    MEASURED.set(false);
+    SPARE_READS.set(0);
+    let e = env();
+    e.store.add(&n("third")).unwrap();
+    login(&e.root.join("third").join(CREDS));
+    let mut ctx = ctx_with(&e, measure);
+    ctx.identity_budget = budget();
+    ctx.identity = read;
+    ctx.settings.session_at = 70;
+    ctx.settings.margin = 5;
+    assert_eq!(
+        run_cycle(&mut ctx, Mode::Watch).unwrap(),
+        CycleOutcome::Alerted
+    );
+    assert_eq!(SPARE_READS.get(), 2, "the swap made its incoming read");
+    assert_eq!(
+        ctx.budget_declines,
+        [BudgetDecline {
+            severity: Severity::Note,
+            reason: Reason::Upgrade,
+            target: n("spare"),
+        }]
+    );
+    let log = std::fs::read_to_string(&e.rs.log).unwrap_or_default();
+    let notes: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("note: swap declined"))
+        .collect();
+    assert!(!notes.is_empty(), "{log}");
+    assert!(notes.iter().all(|l| l.contains("third")), "{log}");
+    e.assert_unchanged();
+}

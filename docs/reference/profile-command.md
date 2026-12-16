@@ -11653,15 +11653,20 @@ existing adoption/backfill rules only with trusted evidence. Existing
 unusable records block the affected authorization.
 
 A login whose access token is at or past its `expiresAt` is not a failed read
-in a new swap's scan (issue #3945). With a record, the record claims; the
+in a new swap's scan (issue #3945), including the scan a swap makes when the
+live login's sign-in has ended. With a record, the record claims; the
 login is not read or refreshed, and its file is still watched for changes.
 Without a record, it is refreshed once, as
 [An expired live login](#an-expired-live-login) describes, and then read. A
-refresh the token server rejects claims nothing, as an ended sign-in does. Any
-other failed refresh stops the swap. A refusal from the scan names the profile:
+refresh the token server rejects, or an expired login with no refresh token,
+claims nothing, as an ended sign-in does. Any other failed refresh stops the
+swap. A profile folder that is lent or hosts another profile's login is never
+refreshed here either: its expired login is read as it is and stops the swap.
+A refusal from the scan names the profile:
 `trusted login identity unavailable for profile <name>: <cause>`, or
 `trusted login identity: expected record for profile <name> is unreadable; repair it before retrying`.
-Swap recovery and `--dry-run` refresh nothing.
+Swap recovery and `--dry-run` refresh nothing, and a refusal from their scan
+names the profile in the same way.
 
 Immediately before exchange, both logins must still identify the full
 accounts in the accepted measurement snapshot. Logins and material ownership
@@ -12571,8 +12576,9 @@ These transitions are retained for the running rotator's lifetime. The
 
 `profile switch` refuses with the same text when the read of the login in
 `~/.claude` fails. Swap authorization does too, in `profile switch` and after
-`ALERT: swap refused: ` in a cycle, when a read of either login or a read in its
-scan of other profiles fails. Other identity refusals have no cause and keep their
+`ALERT: swap refused: ` in a cycle, when a read of either login fails. A failed
+read in its scan of other profiles gives the same text with `for profile <name>`
+after `unavailable`. Other identity refusals have no cause and keep their
 fixed text. These are a profile root that cannot be listed, a login or record that
 changed before the exchange, and a refresh lock that recovery does not recognize:
 

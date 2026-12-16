@@ -63,7 +63,8 @@ const RECORD_UNREADABLE: &str =
     "trusted login identity: expected record is unreadable; repair it before retrying";
 
 impl Blocked {
-    /// The fixed cause swap authorization reports.
+    /// The fixed cause, with no profile, of the unnamed test scan.
+    #[cfg(test)]
     fn cause(&self) -> &'static str {
         match self {
             Self::Listing => UNAVAILABLE,
@@ -198,6 +199,9 @@ pub fn scan_for_swap(
 }
 
 /// Scan claims, optionally excluding the outgoing login's current location.
+/// Issue #3945: swap authorization uses [`scan_for_swap`]; this unnamed form
+/// is left to the tests.
+#[cfg(test)]
 pub fn scan_except(
     store: &ProfileStore,
     state: &State,
@@ -211,6 +215,7 @@ pub fn scan_except(
     })
 }
 
+#[cfg(test)]
 fn scan_with(
     store: &ProfileStore,
     state: &State,

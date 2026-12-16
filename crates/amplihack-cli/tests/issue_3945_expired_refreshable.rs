@@ -41,18 +41,29 @@ fn unrecorded() -> (Fixture, Endpoint) {
 /// Keep the returned process table alive while commands run.
 #[cfg(target_os = "linux")]
 fn expired_spare() -> (Fixture, Endpoint, FakeProc) {
+    expired_spare_in("spare", true)
+}
+
+/// `spare`'s token is past `expiresAt`, holding a refresh token when
+/// `refreshable`. A session runs in `session`'s folder.
+#[cfg(target_os = "linux")]
+fn expired_spare_in(session: &str, refreshable: bool) -> (Fixture, Endpoint, FakeProc) {
     let (f, ep) = unrecorded();
     let path = f.slot("spare");
     assert!(path.starts_with(f.tmp.path()));
     let mut value: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     value["claudeAiOauth"]["expiresAt"] = (chrono::Utc::now().timestamp_millis() - 60_000).into();
+    if !refreshable {
+        let oauth = value["claudeAiOauth"].as_object_mut().unwrap();
+        assert!(oauth.remove("refreshToken").is_some());
+    }
     private_file(&path, &value.to_string());
     let fake = FakeProc::new();
     fake.process(FAKE_PID_BASE)
         .cmdline(&["claude"])
         .status('S')
-        .environ(&[("CLAUDE_CONFIG_DIR", f.root.join("spare").to_str().unwrap())]);
+        .environ(&[("CLAUDE_CONFIG_DIR", f.root.join(session).to_str().unwrap())]);
     f.with_proc(&fake);
     (f, ep, fake)
 }
@@ -101,6 +112,49 @@ fn claim_scan_read_that_stops_the_swap_names_its_profile() {
     let _ = run(&f, &ep, &["profile", "rotate"]);
     assert_eq!(f.logins(), before, "nothing moved");
     assert_eq!(f.ledger().unwrap()["live"], "work");
+    let log = f.log();
+    let refusals: Vec<&str> = log.lines().filter(|l| l.contains("swap refused")).collect();
+    assert!(!refusals.is_empty(), "{log}");
+    assert!(
+        refusals.iter().all(|l| l.contains("spare")),
+        "the refusal names the profile: {log}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn expired_login_with_no_refresh_token_in_the_claim_scan_claims_nothing() {
+    let (f, ep, _proc) = expired_spare_in("spare", false);
+    ep.refresh_allowed.store(true, Ordering::Relaxed);
+    let out = run(&f, &ep, &["profile", "switch", "extra"]);
+    assert_switched_to_extra(&f, &out);
+    assert_eq!(ep.refreshes.load(Ordering::Relaxed), 0, "nothing to send");
+}
+
+/// A folder the lease view bars from refresh is never refreshed by the claim
+/// scan: `work` hosts `spare`'s login, as in `issue_1753_expired_live`, and a
+/// session in `work` keeps the lease in force. The expired, unrecorded login
+/// in `spare` is read as it is and stops the swap, naming the profile.
+#[cfg(target_os = "linux")]
+#[test]
+fn leased_folder_in_the_claim_scan_is_not_refreshed_and_stops_the_swap_by_name() {
+    let (f, ep, _proc) = expired_spare_in("work", true);
+    ep.refresh_allowed.store(true, Ordering::Relaxed);
+    let now = chrono::Utc::now().timestamp();
+    private_file(
+        &f.root.join(".auto-switch.d/ledger.json"),
+        &serde_json::json!({"version": 1, "hosts": {"work": {"live": "spare",
+            "swapped_at": now - 60, "pre_swap_fingerprint": null}}})
+        .to_string(),
+    );
+    let before = f.logins();
+    let _ = run(&f, &ep, &["profile", "rotate"]);
+    assert_eq!(ep.refreshes.load(Ordering::Relaxed), 0, "no refresh sent");
+    assert_eq!(f.logins(), before, "nothing moved");
+    assert!(
+        expires_at(&f.slot("spare")) <= chrono::Utc::now().timestamp_millis(),
+        "spare's login is left as it was"
+    );
     let log = f.log();
     let refusals: Vec<&str> = log.lines().filter(|l| l.contains("swap refused")).collect();
     assert!(!refusals.is_empty(), "{log}");

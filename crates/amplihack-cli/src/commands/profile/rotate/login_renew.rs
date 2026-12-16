@@ -94,9 +94,12 @@ impl Reader<'_> {
     /// An expired OAuth login with a record (`recorded`) is not read or
     /// refreshed: its record claims, and its file stays watched. One with no
     /// record is renewed once, then read by [`Self::claim_bound`]. A renewal
-    /// the token server rejects claims nothing, as an ended sign-in does
-    /// (#3856); any other failed renewal ends the read with its reason. A
-    /// cycle that set no refresh reads as [`Self::claim_bound`] does.
+    /// the token server rejects, or an expired login with no refresh token,
+    /// claims nothing, as an ended sign-in does (#3856); any other failed
+    /// renewal ends the read with its reason. A folder the lease view bars
+    /// from refresh is never renewed: it is read as it is, so an expired
+    /// login there stops the swap and the refusal names it. A cycle that set
+    /// no refresh reads as [`Self::claim_bound`] does.
     pub fn claim_renewed(
         &self,
         dir: &Path,
@@ -115,12 +118,39 @@ impl Reader<'_> {
         if expired && recorded {
             return Bound::watched(dir);
         }
+        if expired && self.lease_barred(dir) {
+            return self.claim_bound(dir, platform);
+        }
         match self.swap_renewal(dir) {
             Ok(()) => self.claim_bound(dir, platform),
-            Err(why) if reason::refresh_rejected(why) => Bound::watched(dir),
+            Err(why) if reason::refresh_rejected(why) || why == reason::NO_REFRESH_TOKEN => {
+                Bound::watched(dir)
+            }
             Err(why) if reason::ended_login(why) => self.claim_bound(dir, platform),
             Err(why) => Err(why),
         }
+    }
+}
+
+impl Reader<'_> {
+    /// Issue #3945: whether the lease view bars `dir` from refresh, as it
+    /// bars the usage read (`no_refresh_dirs`): a folder that hosts another
+    /// profile's login or has lent its own. A lease view that cannot be read
+    /// bars every folder, as it does there.
+    fn lease_barred(&self, dir: &Path) -> bool {
+        let Some((root, _)) = self.budget.refresh.borrow().clone() else {
+            return true;
+        };
+        let Ok(view) = crate::commands::profile::auto_switch::lease_view(&root) else {
+            return true;
+        };
+        let Some(view) = view else {
+            return false;
+        };
+        view.hosts
+            .iter()
+            .filter(|(host, live)| host != live)
+            .any(|(host, live)| dir == root.join(host) || dir == root.join(live))
     }
 }
 
