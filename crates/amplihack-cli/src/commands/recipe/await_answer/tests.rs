@@ -52,6 +52,23 @@ fn an_event_that_already_happened_does_not_pause() {
     assert!(!run.join(AWAIT_FILE).exists());
 }
 
+/// Finding 2: a resumed step given its own result back succeeds and
+/// writes no record; a result of another kind is not an answer.
+#[test]
+fn a_step_given_its_result_back_asks_nothing() {
+    let (_tmp, run) = private_dir();
+    let mut given = args("question", "{}", &run);
+    given.answered = Some(r#"{"event":"occurred","kind":"answer","result":{}}"#.to_string());
+    assert_eq!(pause(&given).unwrap().0, PAUSED_EXIT);
+    std::fs::remove_file(run.join(AWAIT_FILE)).unwrap();
+    let result = r#"{"event":"occurred","kind":"question","result":{"entry":"e1"}}"#;
+    given.answered = Some(result.to_string());
+    let (code, line) = pause(&given).unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(line, serde_json::from_str::<Value>(result).unwrap());
+    assert!(!run.join(AWAIT_FILE).exists());
+}
+
 #[test]
 fn a_question_takes_its_params_from_the_flags() {
     let (_tmp, run) = private_dir();

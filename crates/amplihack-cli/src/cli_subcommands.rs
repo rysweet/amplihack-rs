@@ -814,6 +814,10 @@ pub struct AwaitArgs {
     /// happened, so `recipe resume` starts the run again at once
     #[arg(long = "pause-if-answered")]
     pub pause_if_answered: bool,
+    /// The `await_result` a resumed run was given. When it is the result of
+    /// this event kind, the step succeeds with it and asks nothing
+    #[arg(long = "answered", value_name = "JSON")]
+    pub answered: Option<String>,
 }
 
 /// The pull request whose guidance folder `recipe guidance` reads after the

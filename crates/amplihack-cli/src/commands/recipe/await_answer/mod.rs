@@ -2,7 +2,9 @@
 //!
 //! `amplihack recipe await --kind K --params JSON ...` checks the event once.
 //! When it has already happened, it prints
-//! `{"event":"occurred","result":...}` and exits 0, so the step goes on.
+//! `{"event":"occurred","kind":K,"result":...}` and exits 0, so the step goes on.
+//! A resumed run gets the same object as `await_result`, and a step given it
+//! back with `--answered` succeeds at once without asking again.
 //! Otherwise it writes the pause record, `<run folder>/await.json`
 //! ([`record`]), prints `{"event":"paused",...}` and exits [`PAUSED_EXIT`].
 //! With `--pause-if-answered` it writes the record and exits
@@ -20,6 +22,7 @@ pub(crate) mod event;
 pub(crate) mod failed_drive;
 pub(crate) mod record;
 pub(crate) mod resume;
+pub(crate) mod resume_inputs;
 pub(crate) mod sources;
 
 use std::path::{Path, PathBuf};
@@ -36,6 +39,12 @@ use record::{AWAIT_CONTEXT_FILE, AwaitRecord, EventSpec, KIND_PAUSED, Resume, VE
 
 /// The exit code of a paused run. 75, 79 and 81 are taken; 86 is not.
 pub const PAUSED_EXIT: i32 = 86;
+
+/// The one shape of `await_result`: what a step prints when its event has
+/// happened, and what a resumed run is given.
+pub(crate) fn occurred_value(kind: &str, result: Value) -> Value {
+    json!({"event": "occurred", "kind": kind, "result": result})
+}
 /// The run folder of the current run.
 pub(crate) const RUN_DIR_ENV: &str = "AMPLIHACK_RUN_DIR";
 /// The largest `--params` accepted, in bytes.
@@ -125,6 +134,13 @@ fn context_of(path: Option<&Path>) -> Result<Option<Map<String, Value>>> {
     }
 }
 
+/// The `--answered` value when it is the result of this event kind.
+fn answered_already(args: &AwaitArgs) -> Option<Value> {
+    let value: Value = serde_json::from_str(args.answered.as_deref()?.trim()).ok()?;
+    (value.get("event")?.as_str()? == "occurred" && value.get("kind")?.as_str()? == args.kind)
+        .then_some(value)
+}
+
 /// Checks once, then pauses. Returns the exit code and the one line to print.
 fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     if !event::valid_kind_name(&args.kind) {
@@ -132,6 +148,10 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     }
     let params = params_of(args)?;
     validate(&args.kind, &params)?;
+    // A resumed run already holds the answer this step paused for.
+    if let Some(value) = answered_already(args) {
+        return Ok((0, value));
+    }
     // An `answer` on a pull request comment is marked now, so the run's own
     // comments and those already there do not answer it.
     let params = answer_mark_now(&args.kind, &params)?;
@@ -161,7 +181,7 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     // so the run keeps its context instead of ending.
     let occurred = match check_once(&args.kind, &params, &ctx)? {
         Outcome::Occurred(result) if !args.pause_if_answered => {
-            return Ok((0, json!({"event": "occurred", "result": result})));
+            return Ok((0, occurred_value(&args.kind, result)));
         }
         Outcome::Occurred(_) => true,
         Outcome::NotYet => false,

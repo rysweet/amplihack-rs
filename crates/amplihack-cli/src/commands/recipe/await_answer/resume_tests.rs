@@ -28,61 +28,6 @@ fn record(run_id: &str, state_dir: &str) -> AwaitRecord {
     }
 }
 
-fn saved() -> Map<String, Value> {
-    serde_json::from_value(json!({
-        "task_description": "do the thing",
-        "pr_number": 12,
-        "no_merge": "false",
-        "autodrive_authorization": "{}",
-        "autodrive_dry_run": "true",
-        "AMPLIHACK_HOME": "/x",
-        "should_publish": "true",
-        "await_result": "stale",
-    }))
-    .unwrap()
-}
-
-#[test]
-fn a_resumed_drive_never_carries_merge_authority() {
-    let rec = record("r1", "/state");
-    let args = resume_context(
-        &saved(),
-        &rec.resume.autodrive_state_dir,
-        &json!({"ok": true}),
-        true,
-    );
-    assert!(args.contains(&"task_description=do the thing".to_string()));
-    assert!(args.contains(&"pr_number=12".to_string()));
-    assert!(args.contains(&"no_merge=true".to_string()));
-    assert!(args.contains(&"autodrive_dry_run=true".to_string()));
-    assert!(args.contains(&"autodrive_state_dir=/state".to_string()));
-    assert!(args.contains(&r#"await_result={"ok":true}"#.to_string()));
-    for refused in [
-        "no_merge=false",
-        "autodrive_authorization={}",
-        "AMPLIHACK_HOME=/x",
-        "should_publish=true",
-        "await_result=stale",
-    ] {
-        assert!(!args.contains(&refused.to_string()), "{refused} kept");
-    }
-}
-
-#[test]
-fn another_recipe_gets_its_context_and_the_result_only() {
-    let rec = record("r1", "");
-    let args = resume_context(
-        &saved(),
-        &rec.resume.autodrive_state_dir,
-        &json!("yes"),
-        false,
-    );
-    assert!(args.contains(&"task_description=do the thing".to_string()));
-    assert!(args.contains(&r#"await_result="yes""#.to_string()));
-    assert!(!args.iter().any(|a| a.starts_with("no_merge=")));
-    assert!(!args.iter().any(|a| a.starts_with("autodrive_")));
-}
-
 #[test]
 fn a_record_path_must_be_an_absolute_await_json() {
     assert!(locate("relative/await.json").is_err());

@@ -18,7 +18,7 @@
 //! is alive, and it still holds the `resume-context.json` `recipe run`
 //! writes when it starts and removes only when the run ends. Nothing is
 //! checked first: the resumed run gets
-//! `await_result={"kind":"process-died",...}`.
+//! `await_result={"event":"occurred","kind":"process-died","result":{...}}`.
 //!
 //! Starting a resume is a single claim: before it reads the record or checks
 //! anything, `recipe resume` takes an exclusive, non-blocking `flock` on
@@ -46,6 +46,7 @@ use super::record::{
     AWAIT_CONTEXT_FILE, AWAIT_FILE, AwaitRecord, MAX_CONTEXT_BYTES, RESUME_CONTEXT_FILE,
     RecordError, current_euid, read_record,
 };
+use super::resume_inputs::{ResumeInputs, resume_context};
 use crate::command_error::{exit_code, exit_error};
 use crate::commands::cleanup::run_dir::{
     RunReport, live_pid_start_ticks, read_capped_nofollow, read_capped_nofollow_with_metadata,
@@ -204,20 +205,6 @@ pub(crate) fn attempt_alive(run_dir: &Path) -> bool {
         && live_pid_start_ticks(report.pid) == report.pid_start_ticks
 }
 
-/// Context keys the runner writes for itself, or that carry authority, so a
-/// saved copy is never handed back to a run.
-fn kept_key(key: &str) -> bool {
-    !(key.starts_with("autodrive_")
-        || key == "no_merge"
-        || key.to_ascii_uppercase().starts_with("AMPLIHACK_")
-        || super::super::run::removed_keys::REMOVED_CONTEXT_KEYS
-            .iter()
-            .any(|(removed, _)| *removed == key)
-        || super::record::is_secret_key(key)
-        || key.is_empty()
-        || key.contains('='))
-}
-
 /// The saved context, read with the same checks as the record.
 fn saved_context(run_dir: &Path, record: &AwaitRecord) -> Result<Map<String, Value>> {
     if record.resume.context_file.is_empty() {
@@ -230,41 +217,6 @@ fn saved_context(run_dir: &Path, record: &AwaitRecord) -> Result<Map<String, Val
         Ok(Value::Object(map)) => Ok(map),
         _ => bail!("{} is not one JSON object", path.display()),
     }
-}
-
-fn as_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    }
-}
-
-/// The `key=value` context of the resumed run.
-pub(crate) fn resume_context(
-    saved: &Map<String, Value>,
-    autodrive_state_dir: &str,
-    result: &Value,
-    drive: bool,
-) -> Vec<String> {
-    let mut args: Vec<String> = saved
-        .iter()
-        .filter(|(key, _)| kept_key(key) && key.as_str() != "await_result")
-        .map(|(key, value)| format!("{key}={}", as_text(value)))
-        .collect();
-    if drive {
-        // Narrowing only: a dry run stays a dry run, and no resumed drive
-        // ever carries merge authority.
-        if saved.get("autodrive_dry_run").map(as_text).as_deref() == Some("true") {
-            args.push("autodrive_dry_run=true".to_string());
-        }
-        args.push("no_merge=true".to_string());
-        if !autodrive_state_dir.is_empty() {
-            args.push(format!("autodrive_state_dir={autodrive_state_dir}"));
-        }
-    }
-    args.push(format!("await_result={result}"));
-    args
 }
 
 /// Whether the recipe is one of the drive recipes that carry merge
@@ -359,7 +311,15 @@ fn resume_dead(run_dir: &Path, run_id: String, json_out: bool) -> Result<()> {
         "pid": report.pid,
         "started_at": report.started_at,
     });
-    let context = resume_context(&saved, "", &result, drive);
+    let pr = super::failed_drive::run_pr(run_dir);
+    let await_result = super::occurred_value("process-died", result.clone());
+    let context = resume_context(&ResumeInputs {
+        saved: &saved,
+        autodrive_state_dir: "",
+        result: &await_result,
+        drive,
+        pr: pr.as_ref(),
+    });
     report_line(
         json_out,
         json!({"event": "process-died", "run_id": run_id, "result": result,
@@ -443,7 +403,15 @@ fn resume(target: &str, json_out: bool) -> Result<()> {
     };
     let saved = saved_context(&run_dir, &record)?;
     let drive = is_drive(&record.resume.recipe, &working_dir)?;
-    let context = resume_context(&saved, &record.resume.autodrive_state_dir, &result, drive);
+    let pr = super::failed_drive::pr_of_url(&record.target);
+    let await_result = super::occurred_value(&record.event.kind, result.clone());
+    let context = resume_context(&ResumeInputs {
+        saved: &saved,
+        autodrive_state_dir: &record.resume.autodrive_state_dir,
+        result: &await_result,
+        drive,
+        pr: pr.as_ref(),
+    });
     report_line(
         json_out,
         json!({"event": "occurred", "run_id": run_id, "kind": record.event.kind,

@@ -100,7 +100,7 @@ fn known_pr(drive: &FailedDrive<'_>) -> Option<PrRef> {
         .or_else(|| goal_pr(drive.run_dir))
 }
 
-fn pr_of_url(url: &str) -> Option<PrRef> {
+pub(crate) fn pr_of_url(url: &str) -> Option<PrRef> {
     let context = BTreeMap::from([("pr_url".to_string(), url.trim().to_string())]);
     pr_ref_from_context(&context, Path::new("/"))
 }
@@ -118,6 +118,12 @@ fn pr_in_output(output: &Value) -> Option<PrRef> {
         Value::Object(map) => pr_of_url(map.get("pr_url")?.as_str()?),
         _ => None,
     }
+}
+
+/// The pull request a run folder records: the build loop's, else the goal
+/// loop's reading. A resume of a dead run takes it from here.
+pub(crate) fn run_pr(run_dir: &Path) -> Option<PrRef> {
+    built_pr(run_dir).or_else(|| goal_pr(run_dir))
 }
 
 /// The newest `<run_dir>/build-goal/build.*/pr.json`, which the build loop

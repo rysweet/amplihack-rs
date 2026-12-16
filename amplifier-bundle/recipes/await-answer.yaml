@@ -1,3 +1,6 @@
+      # A resumed run holds the result this step paused for in await_result;
+      # recipe await then succeeds with it and asks nothing again.
+      [ -z "${RECIPE_VAR_await_result:-}" ] || set -- "$@" --answered "$RECIPE_VAR_await_result"
 name: "await-answer"
 description: |
   Pause the run until an event happens (#3931). The one step runs
@@ -54,6 +57,9 @@ steps:
       [ -z "${RECIPE_VAR_owner:-}" ] || set -- "$@" --owner "$RECIPE_VAR_owner"
       [ -z "$target" ] || set -- "$@" --target "$target"
       [ -z "${RECIPE_VAR_autodrive_state_dir:-}" ] || set -- "$@" --autodrive-state-dir "$RECIPE_VAR_autodrive_state_dir"
+      # A resumed run holds the result this step paused for in await_result;
+      # recipe await then succeeds with it and asks nothing again.
+      [ -z "${RECIPE_VAR_await_result:-}" ] || set -- "$@" --answered "$RECIPE_VAR_await_result"
       # Exit 0: the event has happened and stdout holds the result. Exit 86:
       # the run is paused; recipe run passes 86 up and starts no other step.
       exec "$@"
