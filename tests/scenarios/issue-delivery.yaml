@@ -31,7 +31,37 @@ scenarios:
           set -eu
           log=$(mktemp)
           trap 'rm -- "$log"' EXIT
-          if env -u ISSUE_DELIVERY_ADAPTER amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --foreground >"$log" 2>&1; then exit 1; fi
+          if env -u ISSUE_DELIVERY_ADAPTER amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --no-detach >"$log" 2>&1; then exit 1; fi
           grep -q ISSUE_DELIVERY_ADAPTER "$log"
           echo REFUSED
         expected_output: REFUSED
+  - name: resume-an-owner-answer-in-the-original-run
+    steps:
+      - type: command
+        command: |
+          set -eu
+          export fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          export ISSUE_DELIVERY_ADAPTER="$fixture/adapter"
+          cat >"$fixture/adapter" <<'SH'
+          #!/bin/sh
+          set -eu
+          echo "$1 $AMPLIHACK_RUN_DIR" >>"$fixture/calls"
+          if [ "$1" = open ] && [ ! -e "$fixture/answer" ]; then
+            jq -cn --arg path "$fixture/answer" '{next:"await",question:"Which format?",params:({path:$path}|tojson)}'
+          else
+            echo '{"next":"close"}'
+          fi
+          SH
+          chmod +x "$fixture/adapter"
+          status=0
+          amplihack recipe run amplifier-bundle/recipes/issue-delivery.yaml --no-detach -c owner=operator -c run_dir="$fixture" || status=$?
+          test "$status" = 86
+          run=$(cut -d' ' -f2 "$fixture/calls")
+          test -f "$run/await.json"
+          echo "Use CSV" >"$fixture/answer"
+          amplihack recipe resume "$run/await.json"
+          test "$(cut -d' ' -f1 "$fixture/calls" | paste -sd,)" = open,open,close
+          test "$(cut -d' ' -f2 "$fixture/calls" | sort -u)" = "$run"
+          echo RESUMED
+        expected_output: RESUMED
