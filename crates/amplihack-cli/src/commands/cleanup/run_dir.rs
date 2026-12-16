@@ -402,6 +402,19 @@ pub(crate) fn pid_start_ticks(pid: u32) -> Option<u64> {
     parse_start_ticks(&stat)
 }
 
+/// The start ticks of `pid` while it is still running, or `None`: a process
+/// that has exited and not yet been reaped (state `Z` or `X`) has its
+/// `/proc` entry still, but is not alive (issue #3931: a run whose process
+/// died is resumable before its parent reaps it).
+pub(crate) fn live_pid_start_ticks(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let close = stat.rfind(')')?;
+    match stat[close + 1..].split_whitespace().next()? {
+        "Z" | "X" | "x" => None,
+        _ => parse_start_ticks(&stat),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OwnedKind {
     Worktree,
@@ -698,6 +711,9 @@ pub(crate) enum Outcome {
     Success,
     Failure,
     Interrupted,
+    /// Issue #3931: a step paused the run on an event (`recipe await`).
+    /// `recipe resume` starts it again in this folder.
+    Paused,
 }
 
 impl Outcome {
@@ -706,6 +722,7 @@ impl Outcome {
             Self::Success => "success",
             Self::Failure => "failure",
             Self::Interrupted => "interrupted",
+            Self::Paused => "paused",
         }
     }
 }
@@ -887,6 +904,19 @@ impl RunWorkspace {
                 }
                 .as_str()
                 .to_string();
+                // Issue #3931: a run that closed itself (`recipe close-run`
+                // from its merge-cleanup step) and then succeeded keeps the
+                // outcome it recorded: merged, closed or handoff. A drive
+                // whose pull request was closed ends as a failure (#2663),
+                // and its record still says closed; its exit code is
+                // unchanged.
+                if runtime.is_ok()
+                    && let Some(closed) = super::sweep::close_run::closed_outcome(&scope.run_dir)
+                    && (outcome == Outcome::Success
+                        || (outcome == Outcome::Failure && closed == "closed"))
+                {
+                    scope.report.outcome = closed;
+                }
                 scope.report.steps = steps;
                 scope.report.log_path = log_path;
                 let report = scope.write_report();
@@ -921,7 +951,12 @@ impl RunWorkspace {
     pub(crate) fn begin_durable(recipe: &str, cwd: &Path) -> Result<Self> {
         let root = super::work_root::resolve_from_env()?;
         open_work_root(&root.path)?;
-        let (scope, guard) = RunScope::begin(root, recipe, cwd)?;
+        // Issue #3931: `recipe resume` pins the run folder of the paused run
+        // in this process; nothing else, and no environment variable, can.
+        let (scope, guard) = match crate::commands::recipe::await_answer::resume::pinned_run_id() {
+            Some(run_id) => RunScope::reopen(root, run_id, cwd)?,
+            None => RunScope::begin(root, recipe, cwd)?,
+        };
         Ok(Self::Scoped {
             scope: Box::new(scope),
             guard,
@@ -1095,3 +1130,6 @@ impl RunWorkspace {
 #[cfg(test)]
 #[path = "tests_run_dir.rs"]
 mod tests;
+
+#[path = "run_dir_reopen.rs"]
+mod reopen;

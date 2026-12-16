@@ -7,7 +7,7 @@
 
 use super::Category;
 use super::archive::archive_file;
-use super::eligibility::{Verdict, is_valid_branch, is_valid_id, no_pr_verdict, run_is_active};
+use super::eligibility::{Verdict, is_valid_branch, is_valid_id, no_pr_verdict, run_dir_is_active};
 use super::pull_requests;
 use super::run_dir::{
     CLEANUP_RECORD, OWNED_PATHS, OwnedKind, OwnedPath, RUN_JSON, RUN_SCHEMA_VERSION, RunReport,
@@ -201,6 +201,8 @@ impl Item {
     }
 }
 
+#[path = "close_run.rs"]
+pub(crate) mod close_run;
 #[path = "execute.rs"]
 mod execute;
 #[path = "target_remove.rs"]
@@ -1243,7 +1245,7 @@ impl Collector<'_> {
                     continue;
                 }
             };
-            let active = run_is_active(&report);
+            let active = run_dir_is_active(&run.dir, &report);
 
             if want_tmp {
                 for dir in runtime_dirs.iter().filter(|d| is_real_dir(d)) {
@@ -2225,6 +2227,9 @@ struct RecordSweep {
     cleaned_at: String,
     removed: Vec<RecordItem>,
     skipped: Vec<RecordItem>,
+    /// Issue #3931: set on the entry `recipe close-run` appends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed: Option<close_run::Closed>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -2314,6 +2319,7 @@ fn write_record(run_dir: &Path, id: &str, list: &[&Entry]) -> Result<()> {
             .filter(|e| matches!(e.action, Action::Skipped | Action::Failed))
             .map(|e| item(e, true))
             .collect(),
+        closed: None,
     });
     let mut bytes = serde_json::to_vec_pretty(&record)?;
     bytes.push(b'\n');

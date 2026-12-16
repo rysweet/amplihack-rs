@@ -110,8 +110,13 @@ pub(crate) fn is_valid_branch(s: &str) -> bool {
 
 /// Whether a run is active: its pid is alive with the recorded start ticks.
 /// A finalised run (with `ended_at`) is never active. When `/proc` cannot
-/// tell, the run is treated as active.
+/// tell, the run is treated as active. Issue #3931: a paused run is active
+/// too: it has no process, but `recipe resume` starts it again in its folder,
+/// so no sweep removes what it owns.
 pub(crate) fn run_is_active(report: &RunReport) -> bool {
+    if report.outcome == "paused" {
+        return true;
+    }
     if report.ended_at.as_deref().is_some_and(|s| !s.is_empty()) {
         return false;
     }
@@ -131,6 +136,15 @@ pub(crate) fn run_is_active(report: &RunReport) -> bool {
         // Without both values a reused pid cannot be ruled out.
         _ => true,
     }
+}
+
+/// Issue #3931: whether the run in `run_dir` is active as [`run_is_active`]
+/// says, or holds a pause record. A resume rewrites `run.json` before its
+/// attempt is admitted and removes `await.json` only once that attempt is
+/// recorded, so while the record exists the run is paused whatever
+/// `run.json` says.
+pub(crate) fn run_dir_is_active(run_dir: &Path, report: &RunReport) -> bool {
+    crate::commands::recipe::await_answer::resume::paused_in(run_dir) || run_is_active(report)
 }
 
 #[cfg(test)]

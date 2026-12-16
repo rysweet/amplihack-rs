@@ -462,7 +462,7 @@ fn issue_1437_collector_and_loop_share_one_refusal_helper() {
     };
     assert!(
         code(&loop_sh).contains(
-            "for lib in autodrive_goal_lib.sh autodrive_refusal.sh autodrive_state.sh; do"
+            "for lib in autodrive_goal_lib.sh autodrive_refusal.sh autodrive_state.sh autodrive_goal_pause.sh; do"
         ) && code(&loop_sh).contains(". \"$LOOP_HOME/$lib\"")
     );
     assert!(!code(&loop_sh).contains("terminal_refusal() {"));

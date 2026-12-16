@@ -33,7 +33,13 @@ information, never a reason to end the run.
   The `light_eligibility` key is accepted and ignored.
 - The `autodrive_budget_*` keys are accepted and ignored.
 
-Merge authority, guidance, hand-off and the reported outcomes are the same as
+- A fault in `light-eligibility` after the pull request is known pauses the
+  run on a question for the operator (exit 86) instead of failing the step.
+- Any other step that fails while the pull request is open, such as
+  `light-resolve-pr`, pauses the run the same way. See
+  [A step that fails before the goal loop ends](./await-answer.md#a-step-that-fails-before-the-goal-loop-ends).
+
+Merge authority, guidance, hand-off, the pause and merge-cleanup ends ([Await-Answer](./await-answer.md)) and the reported outcomes are the same as
 for the other drive. The build stage and hook repair still use their current
 behaviour and are covered by a later change.
 
@@ -50,3 +56,4 @@ during `wait`. [CI check interval](./autodrive-goal-loop.md#ci-check-interval)
 
 - [Auto-drive Goal Loop](./autodrive-goal-loop.md)
 - [Auto Drive To Merge Reference](./auto-drive-to-merge.md)
+- [Await-Answer](./await-answer.md)

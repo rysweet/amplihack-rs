@@ -22,6 +22,7 @@ recipes/autodrive-crusty-round.yaml
 tools/autodrive_goal_loop.sh
 tools/autodrive_goal_turn.sh
 tools/autodrive_goal_lib.sh
+tools/autodrive_goal_pause.sh
 tools/autodrive_pr_goal.sh
 tools/autodrive_pr_reading.sh
 tools/workflow_github_repo.sh

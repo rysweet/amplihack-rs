@@ -61,7 +61,7 @@ const MERGE_RESULTS: [&str; 7] = [
 /// Each `end` word the driver writes and the `stop_reason` it gives. `ready`
 /// is not here: the captured invocation decides it. Any other word is
 /// `failed`.
-const END_REASONS: [(&str, &str); 8] = [
+const END_REASONS: [(&str, &str); 9] = [
     ("merged", "completed"),
     ("handoff", "handoff"),
     ("closed", "closed"),
@@ -70,6 +70,8 @@ const END_REASONS: [(&str, &str); 8] = [
     ("failed", "failed"),
     ("usage_limit", "usage_limit"),
     ("orphaned", "orphaned"),
+    // Issue #3931: the run paused; `recipe resume` starts it again.
+    ("paused", "paused"),
 ];
 
 /// The most steps a `merged` end can list for after the merge, and the most
@@ -147,6 +149,33 @@ pub(crate) fn report(
                 "failed"
             }
         },
+    };
+    // Issue #3931: an end whose merge-cleanup stage (`recipe close-run`)
+    // failed did not reach that end. The driver records the failure as
+    // `close_failed` in loop-end.json, and the run is not a success, whatever
+    // the end word says.
+    // An open-PR end that did not pause leaves `pause_failed` (recipe await
+    // failed, so no pause record exists) or `guidance_waiting` (an answer
+    // came after the last reading, and no turn read it). Neither is the end
+    // the word names, and neither is a success.
+    let has = |key: &str| loop_end.as_ref().is_some_and(|r| r.contains_key(key));
+    let stop_reason = if has("close_failed") {
+        notes.push(format!(
+            "{LOOP_END_RECORD}: close_failed; recipe close-run did not close the run"
+        ));
+        "close_failed"
+    } else if has("pause_failed") {
+        notes.push(format!(
+            "{LOOP_END_RECORD}: pause_failed; the run could not pause and left no pause record"
+        ));
+        "pause_failed"
+    } else if has("guidance_waiting") {
+        notes.push(format!(
+            "{LOOP_END_RECORD}: guidance_waiting; an answer came that no turn has read"
+        ));
+        "guidance_waiting"
+    } else {
+        stop_reason
     };
     if end == Some("merged") && !merged_by_action {
         notes.push(format!(

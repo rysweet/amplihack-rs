@@ -8,7 +8,7 @@
 set -uo pipefail
 LOOP_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || exit 2
 BUNDLE_ROOT="${LOOP_HOME%/tools}"
-for lib in autodrive_goal_lib.sh autodrive_refusal.sh autodrive_state.sh; do
+for lib in autodrive_goal_lib.sh autodrive_refusal.sh autodrive_state.sh autodrive_goal_pause.sh; do
   # shellcheck source=/dev/null
   . "$LOOP_HOME/$lib" || { echo "ERROR: autodrive_goal_loop.sh: $lib is missing beside it" >&2; exit 2; }
 done
@@ -23,8 +23,8 @@ PRE_AGENT_SIGNATURE=""
 
 say() { printf 'auto-drive goal loop: %s\n' "$*" >&2; }
 finish() { # finish <rc> [error]: the one stdout line, then exit
-  # A loop-end.json this driver did not write is never left for the report.
-  [ "$LOOP_END_WRITTEN" = true ] || [ -z "$STATE" ] || rm -f -- "$STATE/loop-end.json"
+  [ "$LOOP_END_WRITTEN" = true ] || [ -z "$STATE" ] || rm -f -- "$STATE/loop-end.json" # only this driver's own end is kept
+  [ "$LOOP_END_WRITTEN" != true ] || set -- "$(goal_pause_end "$1" "$STATE" "${TD:-}" "${NEWEST:-${MARK:-}}" "$MERGE_ALLOWED")" "${2:-}" # #3931
   if [ "$LOOP_END_WRITTEN" = true ] && [ -f "$STATE/loop-end.json" ]; then
     jq -c --argjson rc "$1" '. + {exit:$rc}' "$STATE/loop-end.json" 2>/dev/null || printf '{"exit":%s}\n' "$1"
   else
@@ -118,12 +118,6 @@ end_run() { # end_run <word> <detail> [extra object]
   say "the run ended: $1 ($(printf '%s' "$2" | goal_clean_line 300))"
 }
 stopped_by() { end_run stopped "the run was stopped by a signal (exit $1) at turn ${TURN}"; finish "$1"; }
-passed_up() { # passed_up <rc> <who>: 79 and 75 end the run at once, unchanged
-  case "$1" in
-    79) end_run refused "exit 79 from ${2}: a terminal policy refusal, never retried"; finish 79 ;;
-    75) end_run orphaned "exit 75 from ${2}: the recipe run above this loop exited"; finish 75 ;;
-  esac
-}
 
 AFTER_MERGE='[]'
 final_check() {
@@ -353,7 +347,10 @@ while :; do
       continue)
         jq -cn '{outcome:"continued", summary:"no mechanical action; the next turn reads the live state again"}' | goal_atomic_write "$TD/result.json" ;;
       wait-owner)
-        turn_call wait-owner "$TD"; passed_up "$?" "the wait-owner action" ;;
+        # #3931: a paused turn keeps its record, so the turn that reads the answer sees the question.
+        turn_call wait-owner "$TD"; rc=$?
+        [ "$rc" -ne 86 ] || turn_call record "$TD" || say "WARNING: the record of paused turn ${TURN} could not be written"
+        passed_up "$rc" "the wait-owner action" ;;
       handoff|ready|stop)
         turn_call end "$ACTION" "$TD"; passed_up "$?" "the ${ACTION} action" ;;
       *)

@@ -4373,3 +4373,50 @@ fn release_failures_are_chained_onto_the_runs_own_error() {
         "the run's own error stays the primary cause"
     );
 }
+
+// -------------------------------------------------------------------------
+// Issue #3931: the recovery outcome of a paused run
+// -------------------------------------------------------------------------
+
+fn paused_failure() -> RecipeRunResult {
+    let mut result = RecipeRunResult {
+        success: false,
+        ..RecipeRunResult::default()
+    };
+    result
+        .extra
+        .insert("paused".into(), serde_json::Value::Bool(true));
+    result
+}
+
+fn verdict_of(class: super::failure_class::FailureClass) -> super::failure_class::FailureVerdict {
+    super::failure_class::FailureVerdict {
+        class,
+        signal: None,
+        evidence: String::new(),
+        failed_steps: vec!["build".into()],
+        completed_steps: Vec::new(),
+        structural_refusal: false,
+    }
+}
+
+/// A drive that failed on a usage limit and then paused keeps `UsageLimit`
+/// as its recovery outcome; any other pause leaves the admission open.
+#[test]
+fn a_failed_drive_pause_keeps_its_usage_limit_outcome() {
+    use super::failure_class::FailureClass;
+    use recipe_runner_rs::recovery::model::Outcome;
+    let paused = Ok(paused_failure());
+    assert!(super::execute::was_paused(paused.as_ref().unwrap()));
+    assert_eq!(
+        super::execute::admission_outcome(&paused, Some(&verdict_of(FailureClass::UsageLimit))),
+        Some(Outcome::UsageLimit)
+    );
+    // A pause from `recipe await` has no verdict, and a failed-drive pause
+    // of another class asks a person: both stay open.
+    assert_eq!(super::execute::admission_outcome(&paused, None), None);
+    assert_eq!(
+        super::execute::admission_outcome(&paused, Some(&verdict_of(FailureClass::Work))),
+        None
+    );
+}

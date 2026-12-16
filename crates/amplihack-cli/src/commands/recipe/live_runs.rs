@@ -352,11 +352,19 @@ fn end_field(value: &str) -> String {
 /// end. Only an end the run wrote is reported, never one inferred from a
 /// process that has gone. `run.json` is read without following a link and
 /// up to its size cap, as everywhere else.
+///
+/// Issue #3931: a paused run has not ended. Its `run.json` records when the
+/// attempt that paused stopped (`ended_at`), with outcome `paused`, and
+/// `recipe resume` starts it again; it is reported as no end, so an owner
+/// is never told the run ended while it waits for their answer.
 pub(crate) fn run_end(guidance_dir: &Path) -> Option<RunEnd> {
     if Source::of(guidance_dir) != Source::Run {
         return None;
     }
     let report = RunReport::read(guidance_dir.parent()?).ok()?;
+    if report.outcome.trim() == "paused" {
+        return None;
+    }
     let at = report.ended_at.filter(|at| !at.trim().is_empty())?;
     let outcome = if report.outcome.trim().is_empty() {
         "not recorded".to_string()
@@ -371,8 +379,8 @@ pub(crate) fn run_end(guidance_dir: &Path) -> Option<RunEnd> {
 
 /// Whether the run in `run_dir` is running now. See the module docs.
 #[cfg(target_os = "linux")]
-fn is_live(run_dir: &Path, pointer_run_id: Option<&str>) -> bool {
-    use crate::commands::cleanup::run_dir::{RunReport, pid_start_ticks};
+pub(super) fn is_live(run_dir: &Path, pointer_run_id: Option<&str>) -> bool {
+    use crate::commands::cleanup::run_dir::{RunReport, live_pid_start_ticks};
     let report = RunReport::read(run_dir).ok();
     if report.as_ref().is_some_and(|r| r.ended_at.is_some()) {
         return false;
@@ -391,7 +399,7 @@ fn is_live(run_dir: &Path, pointer_run_id: Option<&str>) -> bool {
         };
         u32::try_from(record.runner.pid)
             .ok()
-            .and_then(pid_start_ticks)
+            .and_then(live_pid_start_ticks)
             .is_some_and(|ticks| ticks == record.runner.start_ticks)
     })
 }
@@ -400,6 +408,6 @@ fn is_live(run_dir: &Path, pointer_run_id: Option<&str>) -> bool {
 /// no run is known to be live, and the pull request folder is written as
 /// before.
 #[cfg(not(target_os = "linux"))]
-fn is_live(_run_dir: &Path, _pointer_run_id: Option<&str>) -> bool {
+pub(super) fn is_live(_run_dir: &Path, _pointer_run_id: Option<&str>) -> bool {
     false
 }

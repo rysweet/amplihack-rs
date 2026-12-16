@@ -665,9 +665,56 @@ pub enum RecipeCommands {
     /// One line per run: kind, age, owner, question and run id, separated by
     /// tabs. A waiting run is listed while it is live and its turn tool waits
     /// for guidance; a run with open decisions until guidance answers it or
-    /// its pull request is merged or closed.
+    /// its pull request is merged or closed; a paused run (`recipe await`)
+    /// while its pause record exists, with or without a process.
     Waiting {
         /// Print a JSON array instead of lines
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pause this recipe run until an event happens, leaving no process
+    ///
+    /// Checks the event once. Already happened: prints
+    /// {"event":"occurred","result":...} and exits 0. Otherwise writes
+    /// <run folder>/await.json, prints {"event":"paused",...} and exits 86.
+    /// `recipe resume` starts the run again. See
+    /// docs/reference/await-answer.md.
+    Await(AwaitArgs),
+    /// Start a paused run again once its event has happened
+    ///
+    /// Checks the event of the run's pause record once. Not yet: exits 86
+    /// and starts nothing. Happened: starts the recorded recipe again in the
+    /// same run folder, under the same run id, with the saved context and
+    /// await_result. Refused while an attempt of the run is alive. See
+    /// docs/reference/await-answer.md.
+    Resume {
+        /// A run id, or the absolute path of a run's await.json
+        target: String,
+        /// Print the event check as one JSON object
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close a run once its pull request is merged or closed, or as a hand-off
+    ///
+    /// merged and closed remove the worktrees and branches the run owns (the
+    /// remote head branch only when --pr is verified in that state with that
+    /// head). Every outcome records the close in cleanup-record.json,
+    /// removes the pause record and closes run.json. Refused while another
+    /// attempt of the run is alive. See docs/reference/await-answer.md.
+    #[command(name = "close-run")]
+    CloseRun {
+        /// The run id
+        run_id: String,
+        /// merged, closed or handoff
+        #[arg(long = "outcome", value_name = "OUTCOME")]
+        outcome: String,
+        /// The run's pull request: a URL, or a number with --repo
+        #[arg(long = "pr", value_name = "PR")]
+        pr: Option<String>,
+        /// owner/repo of a numeric --pr
+        #[arg(long = "repo", value_name = "OWNER/REPO")]
+        repo: Option<String>,
+        /// Print the record entry as one JSON object
         #[arg(long)]
         json: bool,
     },
@@ -719,6 +766,58 @@ pub enum RecipeCommands {
         #[arg(long)]
         no_context: bool,
     },
+}
+
+/// `amplihack recipe await` (issue #3931).
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct AwaitArgs {
+    /// question, answer, pr-merge, check, or the name of a configured
+    /// source ([await.sources.<name>] in the user config)
+    #[arg(long = "kind", value_name = "KIND")]
+    pub kind: String,
+    /// The event's parameters, one JSON object
+    #[arg(long = "params", value_name = "JSON")]
+    pub params: Option<String>,
+    /// The run folder, whose name is the run id; default AMPLIHACK_RUN_DIR
+    #[arg(long = "run-dir", value_name = "PATH")]
+    pub run_dir: Option<String>,
+    /// The recipe `recipe resume` starts again
+    #[arg(long = "recipe", value_name = "RECIPE")]
+    pub recipe: Option<String>,
+    /// The step that resumes the work
+    #[arg(long = "step", value_name = "STEP")]
+    pub step: Option<String>,
+    /// The pull request URL the pause is about
+    #[arg(long = "target", value_name = "URL")]
+    pub target: Option<String>,
+    /// Who answers
+    #[arg(long = "owner", value_name = "OWNER")]
+    pub owner: Option<String>,
+    /// The question asked
+    #[arg(long = "question", value_name = "TEXT")]
+    pub question: Option<String>,
+    /// A file holding the recipe context to save, one JSON object; keys
+    /// that name a secret are left out
+    #[arg(long = "context-file", value_name = "PATH")]
+    pub context_file: Option<PathBuf>,
+    /// The working directory `recipe resume` starts the recipe in
+    #[arg(long = "working-dir", value_name = "PATH")]
+    pub working_dir: Option<String>,
+    /// The drive's state folder
+    #[arg(long = "autodrive-state-dir", value_name = "PATH")]
+    pub autodrive_state_dir: Option<String>,
+    /// The guidance entry a question's answer must be newer than; default
+    /// the newest entry now
+    #[arg(long = "guidance-mark", value_name = "ENTRY")]
+    pub guidance_mark: Option<String>,
+    /// Write the pause record and exit 86 even when the event has already
+    /// happened, so `recipe resume` starts the run again at once
+    #[arg(long = "pause-if-answered")]
+    pub pause_if_answered: bool,
+    /// The `await_result` a resumed run was given. When it is the result of
+    /// this event kind, the step succeeds with it and asks nothing
+    #[arg(long = "answered", value_name = "JSON")]
+    pub answered: Option<String>,
 }
 
 /// The pull request whose guidance folder `recipe guidance` reads after the

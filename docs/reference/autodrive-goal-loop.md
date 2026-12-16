@@ -614,6 +614,12 @@ an item of that issue.
 
 ## Waiting
 
+A `wait-owner` turn of a run that can be resumed pauses instead of waiting:
+it writes the pause record, the loop ends with exit 86, and no process stays
+behind. `amplihack recipe resume` starts the run again once guidance arrives.
+A run that cannot be resumed (no run folder or run id, or not the drive goal)
+keeps the blocking guidance wait below. See [Await-Answer](await-answer.md).
+
 - Checks completing or the pull request changing. The wait reads the head,
   target branch, and target tip immediately, then reads the check runs and
   commit statuses for that snapshot. While checks are pending, it sleeps for
@@ -774,6 +780,19 @@ runner's `structural_refusal` failure-class marker on a turn run's log
 (`terminal_refusal` in `autodrive_refusal.sh`; nothing reads the transcript's
 wording). Nothing reads the turn record to decide, and nothing counts time.
 The one count is of turns in which no agent made a decision, described below.
+
+For the drive goal (`auto-drive-to-merge`, `auto-drive-light`) an end that
+leaves the pull request open does not leave it untracked (issue #3931).
+`handoff`, `failed` and `usage_limit` pause the run on a `question` for the
+named owner and exit 86; `refused` (79) keeps its code and also writes a pause
+record. The agent's `stop` action also pauses on a `question` and exits 86. A
+signal stop (exit 129, 130 or 143) and `orphaned` (75) write no record and
+keep their code. A resumed run that woke because its pull request was
+closed and unmerged closes the run as `closed` before any agent step. `merged` and `closed` run the
+merge-cleanup stage (`amplihack recipe close-run`), and a `ready` with merging
+off closes the run as the merge-ready hand-off. A paused run holds no process;
+`amplihack recipe resume <run_id>` starts it again once the owner answers. See
+[Await-Answer](await-answer.md#how-the-drive-recipes-use-it).
 
 ## Failures inside a turn
 
@@ -999,6 +1018,9 @@ bound state folder, with a matching run ID.
 | `failed` | A `--once` turn run failed after the runner's recovery |
 | `usage_limit` | A usage limit, with the operator's limit wait turned off, or in a `--once` turn |
 | `orphaned` | Unchanged |
+| `close_failed` | `recipe close-run` failed after a `merged`, `closed` or `ready` end; `loop-end.json` holds `close_failed` ([await-answer.md](await-answer.md#when-close-run-fails)) |
+| `pause_failed` | An end that leaves the PR open could not pause: `recipe await` failed, and `loop-end.json` holds `pause_failed` ([await-answer.md](await-answer.md#when-an-open-pr-end-does-not-pause)) |
+| `guidance_waiting` | An end that leaves the PR open found an answer no turn had read; `loop-end.json` holds it under `guidance_waiting` ([await-answer.md](await-answer.md#when-an-open-pr-end-does-not-pause)) |
 
 Only `completed` counts as success. A merge counts only when `loop-end.json`
 says `merged`, which only the driver writes, after its own reading of GitHub.

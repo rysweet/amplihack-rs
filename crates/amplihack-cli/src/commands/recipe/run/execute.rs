@@ -755,6 +755,10 @@ pub(super) fn execute_recipe_via_rust_fresh(
     bundle_root: Option<&Path>,
 ) -> Result<RecipeRunResult> {
     use crate::commands::orch::autodrive::{authorization::InvocationAuthorization, trusted};
+    // Issue #3931: the recipe as the operator named it, before the trusted
+    // launch copy below replaces `recipe_path`, so `recipe resume` can start
+    // a run whose process died from the same recipe.
+    let requested_recipe_path = recipe_path.to_path_buf();
     let invocation_name = recipe_name_for_correlation(recipe_path);
     // #2329: authority is captured once, from the raw operator inputs of this
     // invocation, before defaults, recovery normalisation or admission. A
@@ -1058,6 +1062,23 @@ pub(super) fn execute_recipe_via_rust_fresh(
     // the environment.
     if let Some(run_dir) = workspace.borrow().run_dir() {
         super::format::remember_run_dir(run_dir);
+        // Issue #3931: the operator inputs, kept so a step that pauses the
+        // run can record them for `recipe resume`. Without them the run
+        // cannot pause and its steps wait as before.
+        if !dry_run
+            && let Err(error) = crate::commands::recipe::await_answer::record::write_resume_context(
+                run_dir,
+                explicit_inputs,
+                &requested_recipe_path,
+            )
+        {
+            eprintln!(
+                "{}",
+                crate::run_guidance::sanitize::sanitize_line(&format!(
+                    "amplihack: the run's inputs were not saved for a pause: {error:#}"
+                ))
+            );
+        }
     }
     // Issue #1619: an instance may give one named step a tier of its own. The
     // step id never reaches the child, so the override is applied recipe-side:
@@ -1394,6 +1415,11 @@ pub(super) fn execute_recipe_via_rust_fresh(
             {
                 return AttemptOutcome::Final(Err(error));
             }
+            // Issue #3931: a resumed run's pause record goes once this
+            // attempt is in run.json, and before any step can pause again.
+            if let Some(dir) = run_location.as_deref() {
+                crate::commands::recipe::await_answer::resume::consume_record(dir);
+            }
             let mut command = match build_command(correlation.run_id()) {
                 Ok(built) => built,
                 // Failing to BUILD the invocation (temp file, project graph db)
@@ -1447,6 +1473,26 @@ pub(super) fn execute_recipe_via_rust_fresh(
                     .is_some()
             {
                 return AttemptOutcome::Final(attempt_result);
+            }
+            // Issue #3931: a step paused the run (`recipe await` wrote the
+            // pause record and exited 86). A pause is not a fault: it is
+            // not classified or retried, and no further step starts. A step
+            // that ended in exit 79 or 75 keeps that end: the record it left
+            // is for `recipe resume`, not a pause of this attempt.
+            if attempt_result
+                .as_ref()
+                .is_ok_and(|result| !ended_terminal(result))
+                && run_dir
+                    .as_deref()
+                    .is_some_and(crate::commands::recipe::await_answer::resume::paused_in)
+            {
+                *last_verdict.borrow_mut() = None;
+                return AttemptOutcome::Final(attempt_result.map(|mut run_result| {
+                    run_result
+                        .extra
+                        .insert(PAUSED_RESULT_KEY.into(), JsonValue::Bool(true));
+                    run_result
+                }));
             }
             // #3427: a build that delivered nothing, in a run whose runner
             // otherwise succeeded, is a reported outcome, not a fault: it is
@@ -1547,6 +1593,25 @@ pub(super) fn execute_recipe_via_rust_fresh(
                 // data in the run result whatever the invocation.
                 if trusted::is_top_level_drive(&invocation_name) {
                     apply_autodrive_outcome(&mut run_result, &outcome);
+                    // Issue #3931: a step failed before the goal loop left an
+                    // end of its own. An open pull request is not left behind.
+                    if !dry_run
+                        && !run_result.success
+                        && !was_paused(&run_result)
+                        && outcome.get("loop_end").is_none_or(JsonValue::is_null)
+                        && pause_failed_drive(
+                            run_location.as_deref(),
+                            explicit_inputs,
+                            &run_result,
+                            working_dir,
+                            auth.state_dir(),
+                        )
+                        && !ended_terminal(&run_result)
+                    {
+                        run_result
+                            .extra
+                            .insert(PAUSED_RESULT_KEY.into(), JsonValue::Bool(true));
+                    }
                 }
                 run_result
                     .extra
@@ -1654,9 +1719,81 @@ pub(super) fn release_in_order(
     result
 }
 
+/// Issue #3931: the result key that marks a run a step paused.
+pub(super) const PAUSED_RESULT_KEY: &str = "paused";
+
+/// Whether a failed step of the run ended in exit 79 (a terminal refusal)
+/// or 75 (the run above exited). Such an end is never read as a pause
+/// (issue #3931).
+pub(super) fn ended_terminal(result: &RecipeRunResult) -> bool {
+    result
+        .step_results
+        .iter()
+        .any(|step| matches!(step.termination_exit_code(), Some(79 | 75)))
+}
+
+/// Pauses a failed drive whose pull request is open (issue #3931). A pause
+/// that cannot be written is reported, and the failure stands.
+fn pause_failed_drive(
+    run_dir: Option<&Path>,
+    inputs: &BTreeMap<String, String>,
+    result: &RecipeRunResult,
+    working_dir: &Path,
+    state_dir: Option<&Path>,
+) -> bool {
+    use crate::commands::recipe::await_answer::failed_drive::{FailedDrive, pause_failed_drive};
+    let Some(run_dir) = run_dir else {
+        return false;
+    };
+    let failed = result
+        .step_results
+        .iter()
+        .rev()
+        .find(|step| !step.error.is_empty());
+    let drive = FailedDrive {
+        run_dir,
+        inputs,
+        context: &result.context,
+        working_dir,
+        state_dir,
+        step: failed.map_or("", |step| step.step_id.as_str()),
+        failure: failed.map_or("the goal loop left no end", |step| step.error.as_str()),
+    };
+    match pause_failed_drive(&drive) {
+        Ok(paused) => {
+            if paused {
+                eprintln!(
+                    "INFO: the drive failed with its pull request open; the run left a pause \
+                     record, and `amplihack recipe resume` starts it again [#3931]"
+                );
+            }
+            paused
+        }
+        Err(error) => {
+            eprintln!(
+                "{}",
+                crate::run_guidance::sanitize::sanitize_line(&format!(
+                    "WARNING: the failed drive could not pause: {error:#}"
+                ))
+            );
+            false
+        }
+    }
+}
+
+/// Whether a step of the run paused it (issue #3931).
+pub(super) fn was_paused(result: &RecipeRunResult) -> bool {
+    !result.success && result.extra.get(PAUSED_RESULT_KEY) == Some(&JsonValue::Bool(true))
+}
+
 /// The recovery outcome for a finished run (#2334): `None` for a run stopped
 /// by a signal, which stays resumable.
-fn admission_outcome(
+///
+/// Issue #3931: a paused run stays open too, except that a drive which
+/// failed on a usage limit and then paused keeps `UsageLimit`. A pause from
+/// `recipe await` is never classified (its verdict is cleared), so only the
+/// failed-drive pause carries a verdict here.
+pub(super) fn admission_outcome(
     final_result: &Result<RecipeRunResult>,
     last_verdict: Option<&FailureVerdict>,
 ) -> Option<recipe_runner_rs::recovery::model::Outcome> {
@@ -1666,6 +1803,8 @@ fn admission_outcome(
         Ok(_) if last_verdict.is_some_and(|v| v.class == super::FailureClass::UsageLimit) => {
             Some(Outcome::UsageLimit)
         }
+        // Issue #3931: any other paused run stays open, like a stopped one.
+        Ok(result) if was_paused(result) => None,
         Err(error)
             if error
                 .downcast_ref::<super::stop_signal::StoppedBySignal>()
@@ -1719,6 +1858,8 @@ fn finish_workspace(
         Ok(run_result) => (
             if run_result.success {
                 Outcome::Success
+            } else if was_paused(run_result) {
+                Outcome::Paused
             } else {
                 Outcome::Failure
             },
@@ -1750,6 +1891,14 @@ fn finish_workspace(
         && let Some((reason, record)) = super::delivery::recorded(run_result)
     {
         workspace.record_end_reason(reason, record);
+    }
+    // Issue #3931: the run's saved inputs are needed only while it can
+    // pause. A pause copies them into its own record, so a run that did not
+    // pause leaves none behind.
+    if outcome != Outcome::Paused
+        && let Some(run_dir) = workspace.run_dir()
+    {
+        crate::commands::recipe::await_answer::record::remove_resume_context(run_dir);
     }
     workspace.finish_checked(outcome, steps, log_path, !dry_run)
 }

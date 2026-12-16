@@ -15,7 +15,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Output;
 
-const TASK: &str =
+pub(crate) const TASK: &str =
     "Build the widget.\n\nPR title: Build the widget\n\nBuilds the widget.\n\nFixes #463\n";
 
 // Both build discovery agents answer from the stand-in's state. The directive
@@ -25,7 +25,7 @@ const TASK: &str =
 const AGENT: &str = r##"#!/usr/bin/env bash
 set -eu
 if [ "${1:-}" = --version ]; then echo '2.1.329 (Claude Code)'; exit 0; fi
-cat > /dev/null
+input="$(cat)"
 turn=""
 for d in "$STUB_STATE_DIR"/turns/*/ "$STUB_LOG"/work/runs/*/build-goal/build.*/turns/*/; do
   if [ -f "$d/reading.json" ] && [ ! -f "$d/decision.json" ]; then turn="${d%/}"; fi
@@ -39,13 +39,23 @@ if [ -n "$turn" ]; then
   elif jq -e '.goal.merge_authority.effective == true and .previous == null' "$turn/reading.json" >/dev/null; then
     jq -cn --arg h "$(jq -r '.goal.pr.head' "$turn/reading.json")" \
       '{action:"merge",args:{head:$h},outcomes:[],why:"The required checks passed at the assessed head."}'
+  elif [ -f "$STUB_LOG/pr-turn.sh" ]; then
+    . "$STUB_LOG/pr-turn.sh"
   else
     echo '{"action":"ready","args":{"text":"The pull request is ready."},"outcomes":[],"why":"This drive ends at ready."}'
   fi
   exit 0
 fi
+# A light build's own agent steps (implement, QA, open and resolve the pull
+# request) answer from `light-reply.sh` when a test supplies one.
+if [ -f "$STUB_LOG/light-reply.sh" ]; then . "$STUB_LOG/light-reply.sh"; exit 0; fi
 found=false; pr=""; state=NONE; url=""
-if [ -e "$GH_STATE/created" ]; then found=true; pr=7; state=OPEN; url=https://github.com/o/r/pull/7; fi
+# With `named-only`, the pull request is found only when the prompt names
+# its number or its branch: a run that names neither gives the search nothing
+# to find it by. A closed, unmerged pull request does not count as
+# found, as the build prompt says.
+named() { [ ! -e "$STUB_LOG/named-only" ] || case "$input $*" in *"PR 7 "*|*"$GH_PR_BRANCH"*) ;; *) return 1 ;; esac; }
+if [ -e "$GH_STATE/created" ] && [ ! -e "$GH_STATE/closed" ] && named "$@"; then found=true; pr=7; state=OPEN; url=https://github.com/o/r/pull/7; fi
 wt=$(git -C "$STUB_REPO" worktree list --porcelain | awk -v b="refs/heads/$GH_PR_BRANCH" '
   /^worktree / {p=substr($0,10)} $0 == "branch " b {print p}')
 [ -n "$wt" ] || wt="$STUB_REPO"
@@ -82,7 +92,8 @@ fn read(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
-fn run(extra: &[&str], existing: bool) -> (Harness, Output) {
+/// The harness for a task-started drive, not yet run.
+pub(crate) fn task_harness(existing: bool) -> Harness {
     let mut h = prepare("https://github.com/o/r.git");
     fs::write(h.repo.join(".git/info/exclude"), "/.claude/runtime/\n").unwrap();
     // Resolve the bundle through the ordinary private HOME installation.
@@ -115,6 +126,11 @@ fn run(extra: &[&str], existing: bool) -> (Harness, Output) {
         fs::write(h.gh.join("created"), "").unwrap();
         h.plant_minor_round(1, &h.initial_head, &[]);
     }
+    h
+}
+
+fn run(extra: &[&str], existing: bool) -> (Harness, Output) {
+    let h = task_harness(existing);
     let task = format!("task_description={TASK}");
     let repo = format!("repo_path={}", h.repo.display());
     let state = format!("autodrive_state_dir={}", h.state.display());
@@ -154,7 +170,7 @@ fn run(extra: &[&str], existing: bool) -> (Harness, Output) {
     (h, out)
 }
 
-fn inputs(h: &Harness) -> Vec<Value> {
+pub(crate) fn inputs(h: &Harness) -> Vec<Value> {
     fs::read_to_string(h.base.join("loop-inputs.jsonl"))
         .unwrap()
         .lines()

@@ -111,6 +111,20 @@ ends with its pull request ready and makes no merge call. The merge loop takes
 both settings from the run's launch, so the values the build stage uses for its
 own work do not reach it.
 
+### Pause, merge-cleanup and hand-off
+
+A run ends only at merge-and-cleanup, close, or the merge-ready hand-off
+(issue #3931). A hand-off, a stop, a failure or a usage limit pauses the run
+on a question for the owner (exit 86), leaving a pause record and no process.
+`amplihack recipe resume <run_id>` starts the same run again once the answer
+is given with `amplihack recipe guide`. When the pull request is merged or
+closed, the merge-cleanup stage (`amplihack recipe close-run`) removes the
+run's worktree and branch and closes its run record. With `no_merge=true` the
+run ends at the merge-ready hand-off, recorded as `handoff`, and nothing is
+removed. A build-stage step that fails while the pull request is open, such
+as `step-03-resolve-pr`, pauses the run the same way. See
+[Await-Answer](./await-answer.md).
+
 ## Minor review findings
 
 A Crusty round sorts its findings by severity (`autodrive_followups.sh

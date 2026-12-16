@@ -67,6 +67,9 @@ impl Effective {
     }
 }
 
+/// The table of event sources (issue #3931), read by its own reader.
+const AWAIT_TABLE: &str = "await";
+
 /// Which file a layer came from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layer {
@@ -101,6 +104,18 @@ fn read_layer(
         Layer::Project => None,
     };
     for (table, item) in doc.as_table().iter() {
+        // Issue #3931: `[await.sources.<name>]` is read by `recipe await`
+        // and `recipe resume` from the user file alone.
+        if table == AWAIT_TABLE {
+            if layer == Layer::Project {
+                diagnostics.push(Diagnostic::key(
+                    path,
+                    table,
+                    "can only be set in the user file; ignored".to_string(),
+                ));
+            }
+            continue;
+        }
         let Some(entries) = item.as_table_like() else {
             diagnostics.push(Diagnostic::key(path, table, "unknown key".to_string()));
             continue;

@@ -22,6 +22,8 @@ pub mod ls_mode;
 pub mod non_utf8_name;
 pub mod proc_root_scan;
 pub mod proc_tree;
+/// Issue #3939: block on inotify until a live run's process record exists.
+pub mod process_record;
 pub mod profile_1962;
 pub mod profile_default;
 pub mod profile_rotate;

@@ -146,6 +146,17 @@ pub fn run(args: RunArgs) -> Result<i32> {
                 )?;
                 return Ok(79);
             }
+            // Issue #3931: the step paused the run. A pause is not a
+            // failure, so no recovery agent starts; exit 86 goes up as it is.
+            Status::Exit(code)
+                if code == crate::commands::recipe::await_answer::PAUSED_EXIT && run_paused() =>
+            {
+                eprintln!(
+                    "[step-recovery] {} paused the run (exit {code}); passing it on",
+                    attempt.step_id
+                );
+                return Ok(code);
+            }
             Status::Exit(code)
                 if code == STEP_RECOVERY_HANDOFF_EXIT
                     && recover::earlier_handoff(&settings.dir)?.is_some() =>
@@ -292,4 +303,14 @@ pub fn print_outcome(record: &Record, path: &Path) {
         record.reason,
         path.display()
     );
+}
+
+/// Whether the current run folder (`AMPLIHACK_RUN_DIR`) holds a pause
+/// record (issue #3931).
+fn run_paused() -> bool {
+    std::env::var_os("AMPLIHACK_RUN_DIR")
+        .map(PathBuf::from)
+        .is_some_and(|dir| {
+            dir.is_absolute() && crate::commands::recipe::await_answer::resume::paused_in(&dir)
+        })
 }

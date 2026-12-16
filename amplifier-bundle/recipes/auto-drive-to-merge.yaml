@@ -44,6 +44,9 @@ context:
   # in goal.autodrive_minor_issues_error.
   autodrive_minor_issues: ""
   autodrive_pr_input: ""
+  autodrive_pr_entry: ""
+  # #3931: the result a resumed run woke on (recipe resume sets it).
+  await_result: ""
   # Retired (#3129): accepted for one release and ignored; the loop has no
   # round or time budget.
   autodrive_budget_loop_rounds: ""
@@ -73,8 +76,41 @@ steps:
       # and a bare PR_NUMBER could be inherited from an enclosing run.
       printf '%s' "${RECIPE_VAR_pr_number:-}"
     output: "autodrive_pr_input"
+  # #3931: the end a resumed run woke on. A paused drive's question names its
+  # pull request in pr_end, so its await_result says when GitHub read that
+  # pull request merged or closed. CLOSED here is closed and unmerged. A run
+  # that did not wake on such an end gets an empty state and goes on.
+  - id: "autodrive-pr-entry"
+    type: "bash"
+    parse_json: true
+    command: |
+      J="$(printf '%s' "${RECIPE_VAR_await_result:-}" | jq -c '(if type == "string" then (fromjson? // .) else . end)
+        | if type == "object" and .event == "occurred" and .kind == "question" and (.result | type) == "object"
+             and .result.pr_end == "closed" and (.result.pr | type) == "string"
+          then {state:"CLOSED", url:.result.pr} else empty end' 2>/dev/null)"
+      [ -n "$J" ] || J='{"state":"","url":""}'
+      printf '%s\n' "$J"
+    output: "autodrive_pr_entry"
+  # #3931: a pull request closed by hand and unmerged ends the run: the
+  # cleanup stage closes it as closed, and every later agent and
+  # implementation step is skipped on the same condition, so nothing builds
+  # the change again or opens a second pull request for it.
+  - id: "autodrive-close-closed"
+    type: "bash"
+    condition: "autodrive_pr_entry.state == 'CLOSED'"
+    command: |
+      d="${AMPLIHACK_RUN_DIR:-}"; d="${d%/}"
+      echo "INFO: the pull request was closed unmerged before this run read it; the run ends closed" >&2
+      # With no run folder of this user (a bare call) there is nothing to close.
+      case "$d" in /*) ;; *) exit 0 ;; esac
+      [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] && [ -f "$d/run.json" ] || exit 0
+      U="$(printf '%s' "${RECIPE_VAR_autodrive_pr_entry:-}" | jq -r '.url // empty | strings' 2>/dev/null)"
+      case "$U" in https://*) ;; *) U="" ;; esac
+      exec amplihack recipe close-run "${d##*/}" --outcome closed ${U:+--pr "$U"} --json
+    output: "closed_run_closed"
   - id: "autodrive-build"
     type: "recipe"
+    condition: "autodrive_pr_entry.state != 'CLOSED'"
     recipe: "autodrive-build"
     context:
       checks_watch_interval: "{{checks_watch_interval}}"
@@ -107,7 +143,7 @@ steps:
   - id: "autodrive-loop"
     type: "recipe"
     recipe: "autodrive-goal-loop"
-    condition: "build_result.merged_before_run != 'true'"
+    condition: "autodrive_pr_entry.state != 'CLOSED' and build_result.merged_before_run != 'true'"
     context:
       checks_watch_interval: "{{checks_watch_interval}}"
       goal_tool: "autodrive_pr_goal.sh"
@@ -123,6 +159,21 @@ steps:
       autodrive_minor_findings: "{{autodrive_minor_findings}}"
       autodrive_minor_issues: "{{autodrive_minor_issues}}"
       step_recovery_dir: "{{step_recovery_dir}}"
+  # #3931: a pull request already merged when the run reads it (a resumed
+  # run whose owner merged it by hand, say) skips the loop, so the
+  # merge-cleanup stage runs here: worktree, branch and run record closed.
+  - id: "autodrive-close-merged"
+    type: "bash"
+    condition: "autodrive_pr_entry.state != 'CLOSED' and build_result.merged_before_run == 'true'"
+    command: |
+      d="${AMPLIHACK_RUN_DIR:-}"; d="${d%/}"
+      # With no run folder of this user (a bare call) there is nothing to close.
+      case "$d" in /*) ;; *) exit 0 ;; esac
+      [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] && [ -f "$d/run.json" ] || exit 0
+      U="$(printf '%s' "${RECIPE_VAR_build_result:-}" | amplihack orch helper extract-field --field pr_url --default '' 2>/dev/null)"
+      case "$U" in https://*) ;; *) U="" ;; esac
+      exec amplihack recipe close-run "${d##*/}" --outcome merged ${U:+--pr "$U"} --json
+    output: "merged_run_closed"
   # The run's outcome is the runner's report (report.rs), built from the
   # driver's loop-end.json and the merge action's merge-result.json; this step
   # prints a short line and keeps the #2539 step-recovery report.

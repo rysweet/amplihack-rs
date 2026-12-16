@@ -126,6 +126,11 @@ impl StubLaunch {
             PROMPT_CACHE_TTL_ENV,
             SKILL_LISTING_ENV,
             CLAUDE_PROMPT_CACHE_TTL_ENV,
+            // The goal-turn mark of #3642 shares the switch: with it on, the
+            // launcher removes an inherited mark from the child, so a test
+            // run inside a goal turn would see one launch differ.
+            super::claude_run_prompt::MARK_ENV,
+            super::claude_run_prompt::DIR_ENV,
             super::hook_settings::EXTRA_HOOKS_FILE_ENV,
             "CLAUDE_CODE_SAFE_MODE",
             "CLAUDE_CODE_BUBBLEWRAP",
