@@ -430,33 +430,33 @@ the run can settle by itself. Any other failed-drive pause leaves the
 admission open, like a pause from `recipe await`.
 
 `recipe resume` starts the same run again once the operator has answered.
-Unless the failure was a usage limit, the drive starts from its first step,
-so the steps that completed before the failure run again, and then the
-failed step. This covers, for example,
+The drive starts from its first step, so the steps that completed before the
+failure run again, and then the failed step. This covers, for example,
 `autodrive-build.yaml#step-03-resolve-pr` and
 `auto-drive-light.yaml#light-resolve-pr`.
 
 ### Steps run again on resume
 
 The recipe runner's durable recovery carries completed steps into a new
-attempt only from an attempt that ended on a usage limit. A pause from
-`recipe await` is not one, nor is a failed-drive pause for any other
-failure, nor a process that died. A run resumed from one of these gets no
-replay: its first lines on standard error include `recipe recovery: fresh`,
-and every step runs again. The drive recipes are written for this. With
-`pr_url` or `pr_number` in the saved context, the build stage adopts that
-pull request and its branch instead of opening another, and the goal loop
-reads its state folder. A recipe of your own that pauses must make the steps
-before its pause safe to run twice, or put them after it.
+attempt only when the recipe declares a version 1 `recovery` policy, the step
+asks to reuse its result, and every context key the step uses is in the
+policy's `persist.context`. The drive recipes (`auto-drive-to-merge`,
+`auto-drive-light`) declare no `recovery` policy, so a resumed drive replays
+nothing. This holds for every pause: one from `recipe await`, a failed-drive
+pause for any failure (a usage limit included), and a process that died. The
+added `await_result` key would also be outside any persisted context. A
+resumed run's first lines on standard error include `recipe recovery: fresh`,
+and every step runs again.
 
-The exception is a failed-drive pause after a usage limit. That attempt
-finishes its admission as `usage_limit`, and the resume relaunches the same
-recipe with the same work identity (recipe, repository and issue). Durable
-recovery therefore treats the resume as it treats any relaunch after a usage
-limit: the completed steps are restored rather than run again, and the run
-starts at the step that failed. The tests of this repository pin the
-`usage_limit` admission of that pause but do not yet run a resume after it
-(issue #3944).
+The drive recipes are written for this. With `pr_url` or `pr_number` in the
+saved context, the build stage adopts that pull request and its branch
+instead of opening another, and the goal loop reads its state folder. A
+recipe of your own that pauses must make the steps before its pause safe to
+run twice, or put them after it. The usage-limit classification that a
+failed-drive pause keeps affects only the admission record and the
+failure-class marker. It does not make the resume replay steps. The tests of
+this repository pin the `usage_limit` admission of that pause but do not yet
+run a resume after it (issue #3944).
 
 ## Known limits
 
