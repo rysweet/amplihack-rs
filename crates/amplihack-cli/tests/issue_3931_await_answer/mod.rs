@@ -13,4 +13,5 @@ mod pause_resume;
 mod pausing_exit;
 mod recipe_itself;
 mod static_routes;
+mod task_drive_resume;
 mod unpaused_end;
