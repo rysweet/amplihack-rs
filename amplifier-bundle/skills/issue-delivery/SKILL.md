@@ -64,7 +64,12 @@ run_dir with kind (repair, ask or wait), answer (the same absolute path) and
 report (the decision including resume and why). The calling event handler owns
 the wake. On exit 86 it checks the native pause path against pending.json. For
 repair it immediately writes report atomically to answer and invokes resume.
-This is local work. No external event or person is involved. For ask and wait,
+This is local work. No external event or person is involved.
+Before creating a repair the adapter compares the proposed action, target and
+head with the last attempt in its journal. If that repair already ran and
+nothing relevant changed, publish a wait for the missing evidence instead.
+Only a changed action or new evidence warrants another automatic attempt.
+A choice reserved to the owner always goes to ask. For ask and wait,
 the owner or dependency subscription supplies the corresponding answer. Scope them to that request.
 On resume honour the requested correction, retire stale evidence, and keep the
 reason visible. An answer never grants permission to merge.

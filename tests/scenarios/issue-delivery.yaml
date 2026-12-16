@@ -86,7 +86,7 @@ scenarios:
             review) [ -e "$fixture/event" ] || action=repair ;;
             decide) action=repair ;;
           esac
-          jq -cn --arg a "$action" '{next:$a,why:"Handle empty input",head:"new",ran:"exercise",where:"local"}'
+          jq -cn --arg a "$action" '{next:$a,resume:"author",why:"Handle empty input",head:"new",ran:"exercise",where:"local"}'
           SH
           cat >"$fixture/adapter" <<'SH'
           #!/bin/sh
@@ -97,7 +97,7 @@ scenarios:
             echo "$RECIPE_VAR_report" | jq -e '.why and .next' >/dev/null
           fi
           case "$*" in
-            open) if [ -e "$fixture/event" ]; then next=author; else next=review; fi ;;
+            open) if [ -e "$fixture/event" ]; then next=$(jq -er .resume "$fixture/event"); else next=review; fi ;;
             'record author') next=check ;;
             'record check') echo new >>"$fixture/published"; next=review ;;
             'record review') if [ -e "$fixture/event" ]; then next=qa; else next=decide; fi ;;
@@ -121,16 +121,23 @@ scenarios:
           test "$status" = 86
           test ! -e "$fixture/published"
           handle_pause() {
-            pause="$(cat "$fixture/run")/await.json"
+            pause="${1:-$(cat "$fixture/run")/await.json}"
             request="$fixture/pending.json"
             test "$(jq -r .kind "$request")" = repair
             answer=$(jq -r .answer "$request")
             test "$answer" = "$(jq -r .event.params.path "$pause")"
+            jq -ce '.report | [.head,.resume,.why]' "$request" >"$fixture/proposed"
+            if cmp -s "$fixture/proposed" "$fixture/last"; then return 86; fi
+            cp "$fixture/proposed" "$fixture/last"
             jq -e .report "$request" >"$answer.tmp"
             mv "$answer.tmp" "$answer"
             amplihack recipe resume "$pause"
           }
+          cp "$(cat "$fixture/run")/await.json" "$fixture/pause"
           handle_pause
+          status=0
+          handle_pause "$fixture/pause" || status=$?
+          test "$status" = 86
           test "$(cut -d' ' -f1 "$fixture/sessions" | paste -sd,)" = review,decide,author,check,review,qa,merge
           grep -q '^review claude .*--model opus' "$fixture/sessions"
           cmp "$fixture/published" "$fixture/merged"
