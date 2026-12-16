@@ -7530,7 +7530,7 @@ the [no-target line](#rotate-no-target) is written only when none does.
 | Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin on room applies, but off a live plan login a candidate needs [session room](#session-room): its session below `--session-at` by `--margin` (issue #1906). The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
 | Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`, and off a live plan login it needs [session room](#session-room) too: its session at or below `--session-at` minus `--margin` (issue #1906). The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
-| No threshold reached on the live reading, but the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin` | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: stay, with no no-capacity ALERT. |
+| No threshold reached on the live reading, or a `reason=threshold` swap above on a failed live probe, and the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin`. A threshold swap on a measured live reading, or off a login with a standing block, is not replaced: it stays `reason=threshold`, which is [due](#rotate-confirmation) | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: the stay or the threshold swap stands, and a stay has no no-capacity ALERT. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
 | No threshold reached, `now - swapped_at >= hold` (or no earlier swap), and the best candidate's room is more than the live login's and at least `upgrade-margin` more | Swap to it, `reason=upgrade`. Never in another organisation. |
 | Otherwise | Stay. |
@@ -8041,7 +8041,24 @@ With the margin at 0 it is a candidate again. `profile switch` to it is
 refused with the same reason.
 
 A live plan login within the margin makes a swap due, with
-`reason=sign-in-end`, even below both thresholds. The target is the best
+`reason=sign-in-end`, even below both thresholds. It also takes the place of
+the `reason=threshold` swap a failed live probe gives, so neither
+[failed-probe damping](#rotate-failed-live-probes) nor a run of HTTP 429
+answers keeps the login past its end (issue
+[#3879](https://github.com/rysweet/amplihack-rs/issues/3879)). After a live
+429 the move is made unconfirmed on the target's last good reading, with no
+read (issue [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)):
+such a login counts as one that cannot run (see
+[Rotate confirmation](#rotate-confirmation)). Damping would
+have made that swap a stay or a `reason=failed-probe` swap, and neither is
+due. On a failed live probe the
+[near-threshold rule](#failed-or-stale-reading-near-the-threshold) is applied
+first, and a swap it has made `reason=projected` is left as it is. A
+`reason=threshold` swap on a measured live reading, or off a login with a
+standing block, is also left as it is, and its target must still have more
+room than the live login. Both stay due, so a watch cycle reads every plan
+login left before it chooses ([Rotate wake](#rotate-wake)); it does not for a
+`reason=sign-in-end` swap. The target is the best
 login the threshold rule ranks, in the live login's organisation, among the
 eligible logins with [session room](#session-room) under rule 1: a session
 below `--session-at` and at or below `--session-at` minus `--margin`. With
@@ -8369,7 +8386,12 @@ run, a credit login included, the move above is made on the reading the
 decision used. A live credit login cannot run when it has a standing
 block, and it then takes the move as a live plan login that cannot
 run does, with no read after the 429 (`unconfirmed (not read
-after HTTP 429, reading <n>s old)`). The read of a credit login before an
+after HTTP 429, reading <n>s old)`). So does a live plan login whose own
+read answered HTTP 429 on one of the two exceptions of issue
+[#3879](https://github.com/rysweet/amplihack-rs/issues/3879), the credit
+fallback on its failed-probe move and a login whose sign-in ends within the
+margin (see [Rotate failed live probes](#rotate-failed-live-probes)): it has
+to be left, so it counts as one that cannot run. The read of a credit login before an
 `overflow-in` move and the read of a plan login whose stored reset has
 passed are skipped the same way. After the skipped credit read the cycle
 stays while the live login can still run, and so it does before entering
@@ -8587,9 +8609,45 @@ is not probed, so its swap is not a failed-probe swap and none of these
 rules applies to it. `k` is the number of
 consecutive cycles, including this one, whose live probe failed.
 
+Issue [#3879](https://github.com/rysweet/amplihack-rs/issues/3879): a live
+usage read that answers HTTP 429 is not a reading and says nothing about the
+login's room. This includes a read declined under the retry deadline an
+earlier 429 set. Such a read is not counted in `k`: it leaves `k` unchanged,
+neither raised nor reset, and it never causes the failed-probe swap, whatever
+`k` is. The live login keeps its place for the cycle, and the log says
+`stay: live read answered HTTP 429, not counted as a failed probe`. Evidence
+still moves the host: a standing recorded block, including a step's limit
+stop, and a spend-limit report each move it as before. So does the
+near-threshold swap below, with `reason=projected`, which is decided on the
+last known reading and not on the failed read, also on a login whose
+[sign-in end](#rotate-sign-in-end) is within the margin. Every other failed live probe
+counts, including a timeout, a transport failure, no output, a sign-in error
+and a busy local retry lock.
+
+Two live logins are not given the 429 exception, and on them a 429 read
+counts in `k` as any failed live probe does. One is the
+[credit fallback](#rotate-credit-fallback) named by `--credit-fallback`:
+steps on it are billed to credits, so no plan block is recorded there to move
+the host, and while a plan login has room the third 429 read in a row moves
+the host to it with `reason=failed-probe`. A fallback with plan room of its
+own moves the same way. The other is a live plan login whose
+[sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin`: a
+login whose sign-in is ending is still left during a run of 429 answers, on
+the first such cycle with `reason=sign-in-end` when a target in the live
+login's organisation has session room, and otherwise on the third failure in
+a row. Inside the margin a run of 429 answers counts towards the failed-probe
+swap whether or not such a target exists. Whether the sign-in end is within
+the margin is judged once for each cycle, at the time the cycle measured.
+On both logins, after a live 429 the move is made unconfirmed on the
+target's last good reading, with no read (issue
+[#3734](https://github.com/rysweet/amplihack-rs/issues/3734)): a login that
+has to be left counts as one that cannot run (see
+[Rotate confirmation](#rotate-confirmation)). On any other live plan login
+that can still run, a 429 read gives no unconfirmed move.
+
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
-| The live login has a standing recorded block in the ledger | None of these rules applies, including the home-key stay below: a failed live probe is read as the recorded block, which is evidence of no room, so it does not hold the move off. A target is still taken only on a read made in the cycle; see [Rotate confirmation](#rotate-confirmation). A session or weekly block that a step wrote on the live plan login therefore moves the rotator on the first cycle after the block is written, inside the post-swap hold or not. A limit on one model writes no block, and the rules below apply. | as the swap line. Inside the post-swap hold, a session or weekly step block adds `; hold ended: a step hit the <kind> on <from>, blocked until <time>, not a reading`, where `<kind>` is `session limit` or `weekly limit` |
+| The live login has a standing recorded block in the ledger | None of these rules applies, including the home-key stay below: a failed live probe is read as the recorded block, which is evidence of no room, so it does not hold the move off. A target is still taken only on a read made in the cycle; see [Rotate confirmation](#rotate-confirmation). A session or weekly block that a step wrote on the live plan login therefore moves the rotator on the first cycle after the block is written, inside the post-swap hold or not. A limit on one model writes no block, and the rules below apply. | as the swap line. Inside the post-swap hold, when the live probe has also failed three counted times in a row, a session or weekly step block adds `; hold ended: a step hit the <kind> on <from>, blocked until <time>, not a reading`, where `<kind>` is `session limit` or `weekly limit`. A read that answered HTTP 429 is not counted, so with fewer than three counted failures the move still goes ahead and the line has no such ending |
 | `k < 3` | Stay. | `stay: live probe failed (<k>/3)` |
 | The [API-key login check](#api-key-login-check) passes on the `$HOME` files and the API key is not live | Stay. | `stay: live probe failed; home key (<detail>) applies to every login once live, a swap changes nothing`; see [API-key login check](#api-key-login-check) |
 | Otherwise | Swap to the first-ranked qualifying candidate after a fresh confirmation, per [Rotate target choice](#rotate-target-choice), inside the post-swap hold or not. | `swap <from>-><to> live failed target s=<n>% w=<n>% reason=failed-probe`. Inside the hold, the line adds the usage evidence when there is some, then `; hold ended: live probe of <from> failed <k> times in a row` |
@@ -11795,7 +11853,12 @@ starts no rotator.
 - A live named profile whose sign-in has ended is left to the cycle's own
   decision: its ALERT stands.
 - No rule is needed to leave it. The first cycle in which a plan login has
-  room makes the ordinary relief move there.
+  room makes the ordinary relief move there. When the fallback's live read
+  fails, the move waits for the third failed read in a row, as on any live
+  login, and a read that answers HTTP 429 counts here
+  ([Rotate failed live probes](#rotate-failed-live-probes)). After that
+  429 the move is made unconfirmed on the target's last good reading, with
+  no read (issue [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)).
 - Every cycle with the setting writes one line about the named profile to
   the rotate log, whatever it decides: that it is taken, that it is not
   taken and why, or that the host is on it and why. On every ALERT the line
@@ -13829,6 +13892,7 @@ run and prints their `reread:` lines; see
 | `model entry: credit login <name>; a call naming <model> met a limit; no room for <model> until <time>` | The entry call on credit login `<name>` named `<model>` and met a limit. Written after the `overflow: credit login <name> not entered this cycle` line: the ordinary record of that model limit, or `<model> limit not recorded (<reason>)`. No whole-login block or recurring call is added. |
 | `model entry: move onto login <name> goes ahead without a <model> check; <cause>` | The entry call naming `<model>` on target `<name>` failed or gave an empty answer, or got no answer, for the cause given. Nothing is recorded and the move goes ahead. On a credit login with no accepted call in the cycle, this line follows a failed exit or an empty answer only, and the move still waits on the [call on that login](#entering-a-credit-login) with no model named. |
 | `stay: live probe failed (<k>/3)` | The live probe failed for the `k`th cycle in a row; no swap yet. |
+| `stay: live read answered HTTP 429, not counted as a failed probe` | The live read answered HTTP 429, or was declined under the retry deadline an earlier 429 set. The count of [failed live probes](#rotate-failed-live-probes) is left as it was, and the failed-probe swap is not made. |
 | `reread: <name> reading stale s=<n>% w=<n>%; fresh s=<n>% w=<n>%` | The chosen swap target received its required confirmation by the [probe method](#probe-method), with passive readings off. The first figures are those the decision used, the second those of the new read, formatted as in the `swap` line (`w=?` when no weekly window was read). The decision was then made again on the new figures. |
 | `stale live reading; re-read` | The live login's reading was [frozen, old or lagging](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |
 | `reread: <name> live <stored direct reading\|direct re-read> <figures> observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned, written as in the `swap` line (`s=<n>% w=<n>%` rounded down, `exhausted s=<n>% w=<n>%` for a full reading, `failed`, or `unknown, still running`), and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |

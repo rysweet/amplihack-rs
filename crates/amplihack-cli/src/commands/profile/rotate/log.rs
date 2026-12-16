@@ -269,6 +269,11 @@ pub mod msg {
         format!("stay: live probe failed ({k}/{limit})")
     }
 
+    /// Issue #3879: the live read answered HTTP 429; not counted, no swap.
+    pub fn stay_live_429() -> String {
+        "stay: live read answered HTTP 429, not counted as a failed probe".to_string()
+    }
+
     /// Failed live probes would swap, but a `$HOME` key applies to whichever
     /// login is live, so the next one would fail its live probe and bill the
     /// same. Candidates still read normally: they have their own directory.

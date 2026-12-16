@@ -27,7 +27,7 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
 const INTERVAL: i64 = 120;
@@ -38,16 +38,24 @@ fn in_window(p: Probed, _resets: i64) -> Probed {
 }
 
 /// The measurement a lane gives, with a failed live probe labelled
-/// `HTTP 429`, as the rotator's own measurement labels a 429.
-fn with_429(m: Result<Measurement, ProfileError>) -> Result<Measurement, ProfileError> {
-    let mut m = m?;
-    if m.probed
-        .as_ref()
-        .is_some_and(|(p, _)| p.reading == Probed::failed().reading)
-    {
-        m.seen.extra.live_label = Some(ProbeLabel::Http429);
+/// `HTTP 429`, as the rotator's own measurement labels a 429: the label is
+/// in the cycle's `Extra` when the decision is made (issue #3879), so the
+/// lane's measurement is decided again with it.
+fn with_429(
+    c: &Ctx,
+    s: &Snap,
+    m: Result<Measurement, ProfileError>,
+) -> Result<Measurement, ProfileError> {
+    let m = m?;
+    let Some((probe, probes)) = m.probed.clone() else {
+        return Ok(m);
+    };
+    if probe.reading != Probed::failed().reading {
+        return Ok(m);
     }
-    Ok(m)
+    let mut extra = m.seen.extra.clone();
+    extra.live_label = Some(ProbeLabel::Http429);
+    observe::decide_with(c, s, probe, probes, m.measured_at, &extra)
 }
 
 /// Removes the API key the test home holds. The key would fail the probe of
@@ -96,15 +104,15 @@ lane!(below);
 lane!(dec11);
 
 fn near_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(near::measure(c, s))
+    with_429(c, s, near::measure(c, s))
 }
 
 fn below_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(below::measure(c, s))
+    with_429(c, s, below::measure(c, s))
 }
 
 fn dec11_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(dec11::measure(c, s))
+    with_429(c, s, dec11::measure(c, s))
 }
 
 /// `spare` at 70% of its session: 25 points more headroom than `work` at
@@ -187,7 +195,8 @@ fn the_11_december_sequence_never_lands_on_a_login_at_94_percent() {
         let got = step(&mut c, &dec11::CLOCK, &dec11::LIVE, Live::Failed);
         let log = log_of(&e);
         assert_ne!(got, CycleOutcome::Swapped, "429 number {k}: {log}");
-        assert_eq!(c.failed_live, k, "{log}");
+        // Issue #3879: a 429 is not a failed live probe, so it is not counted.
+        assert_eq!(c.failed_live, 0, "{log}");
         assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
     }
     *dec11::OTHERS.lock().unwrap() = vec![("spare", unread())];
@@ -197,6 +206,48 @@ fn the_11_december_sequence_never_lands_on_a_login_at_94_percent() {
         assert_ne!(got, CycleOutcome::Swapped, "429 number {k}: {log}");
         assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
     }
+}
+
+lane!(held);
+
+/// Whether the `held` lane's failed live probe answers 429 this cycle.
+static HELD_429: AtomicBool = AtomicBool::new(false);
+
+fn held_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
+    if HELD_429.load(Ordering::SeqCst) {
+        with_429(c, s, held::measure(c, s))
+    } else {
+        held::measure(c, s)
+    }
+}
+
+/// Issue #3879, review round 1: a 429 read holds the count; it does not
+/// reset it. Two failed live probes that are not 429s, then a 429, then one
+/// more that is not: the last makes the failed-probe swap. Had the 429 reset
+/// the count, the last probe would be the first and the host would stay.
+#[test]
+fn a_live_429_read_between_failed_probes_holds_the_count() {
+    let e = env();
+    take_key_from_home(&e);
+    held::CLOCK.store(now(), Ordering::SeqCst);
+    *held::OTHERS.lock().unwrap() = spare_at(70.0);
+    let mut c = ctx(&e, held::clock, held_measure, held::confirm);
+    let first = step(&mut c, &held::CLOCK, &held::LIVE, Live::Direct(50.0, 51.0));
+    assert_eq!(first, CycleOutcome::Stayed, "{}", log_of(&e));
+    for (k, is_429, count) in [(1, false, 1), (2, false, 2), (3, true, 2)] {
+        HELD_429.store(is_429, Ordering::SeqCst);
+        let got = step(&mut c, &held::CLOCK, &held::LIVE, Live::Failed);
+        let log = log_of(&e);
+        assert_ne!(got, CycleOutcome::Swapped, "failure {k}: {log}");
+        assert_eq!(c.failed_live, count, "failure {k}: {log}");
+        assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
+    }
+    HELD_429.store(false, Ordering::SeqCst);
+    let got = step(&mut c, &held::CLOCK, &held::LIVE, Live::Failed);
+    let log = log_of(&e);
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
+    assert!(log.contains("reason=failed-probe"), "{log}");
 }
 
 /// The live login's last accepted reading stays on the cycle line, with
@@ -351,7 +402,7 @@ fn the_live_re_read_still_reads_when_the_stored_reading_is_not_direct() {
 lane!(restart);
 
 fn restart_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(restart::measure(c, s))
+    with_429(c, s, restart::measure(c, s))
 }
 
 /// A rotator restarted while its live login answers 429. The first rotator
@@ -397,7 +448,7 @@ fn after_a_restart_the_stored_reading_makes_the_swap_due_and_the_429_alerts() {
 lane!(reset);
 
 fn reset_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(reset::measure(c, s))
+    with_429(c, s, reset::measure(c, s))
 }
 
 /// Crusty, PR #3761: the restart above, but `work`'s stored reading in
