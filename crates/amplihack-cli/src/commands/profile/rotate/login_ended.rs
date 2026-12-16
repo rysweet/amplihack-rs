@@ -87,9 +87,18 @@ impl Ended {
         if record.as_ref().is_some_and(|r| !r.names(&account)) {
             return Err(refused(CONFLICT));
         }
-        let claims =
-            identity_claims::scan_except(store, &state, Some(&owner), &account, reader, Some(&dir))
-                .map_err(|cause| refused(unavailable_line(cause)))?;
+        // Issue #3945: a new swap's scan, so an expired login is renewed
+        // or claimed by its record, and a blocked scan names its profile.
+        let claims = identity_claims::scan_for_swap(
+            store,
+            &state,
+            Some(&owner),
+            &account,
+            reader,
+            Some(&dir),
+            true,
+        )
+        .map_err(|blocked| refused(blocked.swap_line()))?;
         if matches!(claims.claim, Claim::Claimed) {
             return Err(refused(CONFLICT));
         }
@@ -169,9 +178,18 @@ impl Ended {
         if record.as_ref().is_some_and(|r| !r.names(&account)) {
             return Err(refused(CONFLICT));
         }
-        let claims =
-            identity_claims::scan_except(store, &state, Some(&owner), &account, reader, Some(dir))
-                .map_err(|cause| refused(unavailable_line(cause)))?;
+        // Issue #3945: recovery renews nothing, but a blocked scan still
+        // names its profile.
+        let claims = identity_claims::scan_for_swap(
+            store,
+            &state,
+            Some(&owner),
+            &account,
+            reader,
+            Some(dir),
+            false,
+        )
+        .map_err(|blocked| refused(blocked.swap_line()))?;
         if matches!(claims.claim, Claim::Claimed) {
             return Err(refused(CONFLICT));
         }

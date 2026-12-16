@@ -171,6 +171,10 @@ pub struct Budget {
     /// the renewal failed (`None` when it did not), so a second snapshot of
     /// the same cycle sends no second refresh. Issue #3748: with the server's refusal.
     renewed: RefCell<Vec<(PathBuf, Option<Refused>)>>,
+    /// Issue #3945: the profile root and the refresh a swap's own reads may
+    /// use, set once by a cycle that may write logins. `None` refreshes
+    /// nothing, as in a read-only run.
+    refresh: RefCell<Option<(PathBuf, super::prelude::live_refresh::RefreshFn)>>,
 }
 impl Budget {
     /// Start a new identity-work budget, with no local-only folder.
@@ -182,6 +186,7 @@ impl Budget {
             local_only: RefCell::new(Vec::new()),
             home: RefCell::new(None),
             renewed: RefCell::new(Vec::new()),
+            refresh: RefCell::new(None),
         }
     }
     /// Test only: a budget whose clock is `now`, so a test can let time

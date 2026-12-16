@@ -89,6 +89,7 @@ impl Endpoint {
                     // Each fake refresh token renews one fake login only.
                     let renews = match request["refresh_token"].as_str() {
                         Some("fake-task1753-extra-refresh") => Some("extra"),
+                        Some("fake-task1753-spare-refresh") => Some("spare"),
                         Some(LIVE_REFRESH) => Some("work"),
                         _ => None,
                     };

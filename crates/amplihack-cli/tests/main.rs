@@ -171,6 +171,8 @@ mod issue_2030_guards;
 mod issue_2030_no_prompt_in_argv;
 #[path = "issue_3869_runner_limit_ignored.rs"]
 mod issue_3869_runner_limit_ignored;
+#[path = "issue_3945_expired_refreshable.rs"]
+mod issue_3945_expired_refreshable;
 
 #[path = "active_agent_binary_default_test.rs"]
 mod active_agent_binary_default;
