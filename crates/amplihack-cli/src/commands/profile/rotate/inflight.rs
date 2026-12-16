@@ -14,7 +14,7 @@
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::PROBE_CANCEL;
 use crate::commands::profile::usage_source::job_clock::{self, Clock, Phase};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,6 +72,9 @@ pub struct InFlight<K, T> {
     next: u64,
     /// Each key in flight: its clock and the start it belongs to.
     running: HashMap<K, (Clock, u64)>,
+    /// Issue #2339: the starts [`Self::drop_stale`] dropped whose thread
+    /// has not sent its message yet, so is still running.
+    dropped: HashSet<u64>,
     /// Keys whose job panicked, not yet taken by [`Self::take_panicked`].
     panicked: Vec<K>,
     /// `PROBE_CANCEL` unless a test gives its own flag.
@@ -100,6 +103,7 @@ where
             bound: DEFAULT_BOUND,
             next: 0,
             running: HashMap::new(),
+            dropped: HashSet::new(),
             panicked: Vec::new(),
             cancel,
             kept: Vec::new(),
@@ -196,6 +200,7 @@ where
 
     /// Takes a finished job, if it belongs to the start in `running`.
     fn accept(&mut self, (k, id, out): Done<K, T>, got: &mut Vec<(K, T)>) {
+        self.dropped.remove(&id);
         if self.running.get(&k).is_some_and(|(_, ours)| *ours == id) {
             self.running.remove(&k);
             match out {
@@ -213,6 +218,16 @@ where
             self.accept(done, &mut got);
         }
         got
+    }
+
+    /// Issue #2339: whether no read is in flight, so the watch loop may
+    /// re-execute. Results that have arrived are kept for the next
+    /// [`Self::collect`]; never blocks. A read dropped by
+    /// [`Self::drop_stale`] counts until its thread ends, as it may still
+    /// refresh a token.
+    pub fn idle(&mut self) -> bool {
+        self.kept = self.collect();
+        self.running.is_empty() && self.dropped.is_empty()
     }
 
     /// The first key in flight that `pick` accepts.
@@ -290,7 +305,9 @@ where
             .map(|(k, _)| k.clone())
             .collect();
         for k in &stale {
-            self.running.remove(k);
+            if let Some((_, id)) = self.running.remove(k) {
+                self.dropped.insert(id);
+            }
         }
         stale
     }

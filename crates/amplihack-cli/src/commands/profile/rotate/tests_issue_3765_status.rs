@@ -74,14 +74,14 @@ fn rotator(at: u8, margin: u8) -> Settings {
 /// --margin margin`, as `rotate watch` writes them.
 fn records(e: &Env, pid: u32, at: u8, margin: u8) {
     gate_record::write(&e.rs, pid, &rotator(at, margin)).unwrap();
-    self_record::write(&e.rs, pid, margin).unwrap();
+    self_record::write(&e.rs, pid, margin, None).unwrap();
 }
 
 /// The records of an older rotator: a gate record and a rotator record with
 /// no margin.
 fn records_without_margin(e: &Env, at: u8) {
     gate_record::write(&e.rs, PID, &rotator(at, 3)).unwrap();
-    let mut r = self_record::SelfRecord::new(PID, 3);
+    let mut r = self_record::SelfRecord::new(PID, 3, None);
     r.margin = None;
     e.rs.write(self_record::FILE, &serde_json::to_vec(&r).unwrap())
         .unwrap();
@@ -245,7 +245,7 @@ fn an_out_of_range_margin_gives_way_to_the_variable_with_a_warning() {
     let e = env();
     write_history(&e);
     gate_record::write(&e.rs, PID, &rotator(95, 3)).unwrap();
-    let mut r = self_record::SelfRecord::new(PID, 3);
+    let mut r = self_record::SelfRecord::new(PID, 3, None);
     r.margin = Some(200);
     e.rs.write(self_record::FILE, &serde_json::to_vec(&r).unwrap())
         .unwrap();

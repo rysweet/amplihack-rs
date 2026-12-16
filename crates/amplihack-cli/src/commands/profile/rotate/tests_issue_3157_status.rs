@@ -19,12 +19,12 @@ fn rotate_status_gives_the_running_rotators_folder() {
     let folder = t.path().join("live");
     let mut s = reporter();
     s.shared_live = SharedLive::of(Some(&folder));
-    self_record::write_with(&rs, 4242, &s).unwrap();
+    self_record::write_with(&rs, 4242, &s, None).unwrap();
     let shown = folder.to_string_lossy().into_owned();
     let line = shared_live_line(t.path(), DaemonState::Running(4242));
     assert!(line.contains(&shown), "{line}");
     s.shared_live = SharedLive::default();
-    self_record::write_with(&rs, 4242, &s).unwrap();
+    self_record::write_with(&rs, 4242, &s, None).unwrap();
     let line = shared_live_line(t.path(), DaemonState::Running(4242));
     assert!(!line.contains(&shown), "{line}");
 }
