@@ -1,10 +1,10 @@
 //! The `key: value` fields of `rotate status` that are built from the
-//! ledger: `overflow:`, `api key:` and `blocked logins:`. Pure formatting,
-//! split from `control.rs`, which starts and stops the rotator process, to
-//! keep each file within the rotate line budget.
+//! ledger: `overflow:`, `api key:`, `blocked logins:` and `last cycle:`.
+//! Pure formatting, split from `control.rs`, which starts and stops the
+//! rotator process, to keep each file within the rotate line budget.
 
 use super::super::daemon::{DaemonState, current_state};
-use super::super::ledger::{RotateLedger, RotateState, active_blocks};
+use super::super::ledger::{LastCycle, RotateLedger, RotateState, active_blocks};
 use super::super::log::timestamp;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
@@ -14,6 +14,29 @@ use crate::commands::profile::usage_cmd::sanitize_display;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
+
+/// The `last cycle:` value: when the last cycle ended, its outcome and its
+/// overflow tag, or `-` before the first cycle.
+pub(super) fn last_cycle_line(ledger: Option<&RotateLedger>) -> String {
+    match ledger.and_then(|l| l.last_cycle.as_ref()) {
+        Some(LastCycle {
+            at,
+            outcome,
+            overflow,
+            ..
+        }) => {
+            let tag = overflow.as_ref().map_or_else(String::new, |t| {
+                format!(" overflow={}", sanitize_display(t, false))
+            });
+            format!(
+                "{} {}{tag}",
+                timestamp(*at),
+                sanitize_display(outcome, false)
+            )
+        }
+        None => "-".into(),
+    }
+}
 
 /// The `overflow:` value: the marked profiles `names` in list order, each
 /// with its active spend block, or `-`. An unreadable ledger (`Err`) adds

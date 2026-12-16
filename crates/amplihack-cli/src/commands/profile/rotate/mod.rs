@@ -35,6 +35,8 @@ mod dry_run;
 #[cfg(unix)]
 mod exhausted;
 #[cfg(unix)]
+mod follow;
+#[cfg(unix)]
 pub(super) mod fresh;
 #[cfg(unix)]
 mod fresh_msg;
@@ -150,11 +152,10 @@ mod switch_credit;
 mod target_lifetime;
 #[cfg(unix)]
 mod token_reports;
-#[cfg(all(test, unix))]
-pub(super) use swap::DOCUMENTED as DOCUMENTED_REFUSALS;
-
 pub use super::rotate_args::{RotateAction, RotateArgs, TuneFlags};
 pub use overflow_msg::{CheckNote, alert_key_held_session, per_token_off_key, per_token_reason};
+#[cfg(all(test, unix))]
+pub(super) use swap::DOCUMENTED as DOCUMENTED_REFUSALS;
 pub use {candidates::login_unusable, overflow_record::append_to_log};
 
 #[cfg(all(test, unix))]
@@ -236,13 +237,12 @@ pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*, 
 pub(super) use self::{identify::is_live, observe::Probes, platform_block::platform_live_line};
 #[cfg(unix)]
 pub(super) use control::{clear_overflow_block, credit_fallback, overflow_blocks};
-#[cfg(unix)]
-pub(crate) use {autostart::autostart_on_launch, older_readers::warn_foreign_rotator};
-
 #[cfg(all(test, unix))]
 pub(super) use gate_record::effective_at as overflow_gate_at;
 #[cfg(unix)]
 pub(super) use gate_record::{GateSource, effective as overflow_gate, line as overflow_gate_line};
+#[cfg(unix)]
+pub(crate) use {autostart::autostart_on_launch, older_readers::warn_foreign_rotator};
 
 /// Warn when the running rotator has not recorded switch-hold support (#3677).
 #[cfg(unix)]
@@ -301,7 +301,7 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
             Some(RotateAction::Watch(w)) => {
                 owner::check_flag(&w.supervised)?;
                 let s = settings::resolve_for(store, &w.tune, w.interval.as_deref(), &env)?;
-                daemon::watch(store, home?, s, w.spawned, w.supervised.clone())?;
+                follow::watch_unless_check(store, home?, s, &w)?;
             }
             Some(RotateAction::Stop) => control::stop(store, home.as_deref().ok())?,
             Some(RotateAction::Status) => control::status(store, home.as_deref().ok(), source),

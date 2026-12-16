@@ -111,7 +111,7 @@ fn record(dir: &std::path::Path, pid: u32, fallback: Option<&'static str>) {
         credit_fallback: fallback.map(CreditFallback::of).unwrap_or_default(),
         ..resolve(&TuneFlags::default(), None, &env_of(&[])).unwrap()
     };
-    self_record::write_with(&RotateState::new(dir), pid, &s).unwrap();
+    self_record::write_with(&RotateState::new(dir), pid, &s, None).unwrap();
 }
 
 fn fallback_named(n: &str) -> Fallback {
@@ -179,7 +179,7 @@ fn a_running_rotator_whose_record_cannot_be_read_shows_the_fallback_unknown() {
 #[test]
 fn an_older_record_without_the_field_still_loads() {
     let t = root();
-    let old = SelfRecord::new(PID, 5);
+    let old = SelfRecord::new(PID, 5, None);
     assert_eq!(old.credit_fallback, None);
     let bytes = serde_json::to_vec(&old).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("credit_fallback"));

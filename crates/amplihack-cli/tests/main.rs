@@ -479,6 +479,10 @@ mod issue_2284_codex_reset_recovery;
 mod issue_2317_codex_step_commits_in_worktree;
 #[path = "issue_2336_autodrive_completion.rs"]
 mod issue_2336_autodrive_completion;
+#[path = "issue_2339_follow.rs"]
+mod issue_2339_follow;
+#[path = "issue_2339_watch_start.rs"]
+mod issue_2339_watch_start;
 #[path = "issue_2535_recipe_guide_cli.rs"]
 mod issue_2535_recipe_guide_cli;
 #[path = "issue_2535_recipe_guide_injection.rs"]

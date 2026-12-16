@@ -639,6 +639,15 @@ fn args_should_skip(args: &[OsString]) -> bool {
     if matches!(positionals.as_slice(), ["profile", "statusline", ..]) {
         return true;
     }
+    // Issue #2339: a running rotator re-executes the installed binary as
+    // `profile rotate watch` when an install replaces it, with nobody
+    // present. An install switches the binary before it writes the stamp,
+    // so a self-heal there would wait for the install lock with no time
+    // limit, or run an install inside the rotator, or exit and end it.
+    // `profile rotate start` and every launch still self-heal.
+    if matches!(positionals.as_slice(), ["profile", "rotate", "watch", ..]) {
+        return true;
+    }
 
     // First non-flag positional is the subcommand candidate.
     for arg in args.iter().skip(1) {
@@ -1320,6 +1329,47 @@ steps:
         .expect("ok");
         assert_eq!(calls.get(), 0);
         assert!(buf.is_empty(), "{}", String::from_utf8_lossy(&buf));
+    }
+
+    #[test]
+    fn profile_rotate_watch_skips_startup_self_heal() {
+        // Issue #2339: a rotator re-executes itself as `watch`.
+        let tmp = TempDir::new().unwrap();
+        let _g = EnvGuard::new(tmp.path(), None);
+        let calls = Cell::new(0u32);
+        let mut buf = Vec::new();
+        ensure_assets_match_binary_version_with(
+            &args(&[
+                "amplihack",
+                "profile",
+                "rotate",
+                "watch",
+                "--interval",
+                "600",
+                "--spawned",
+            ]),
+            &mut buf,
+            counting_installer(&calls, crate::VERSION),
+        )
+        .expect("ok");
+        assert_eq!(calls.get(), 0);
+        assert!(buf.is_empty(), "{}", String::from_utf8_lossy(&buf));
+    }
+
+    #[test]
+    fn profile_rotate_start_still_self_heals() {
+        // Issue #2339: only `watch` is exempt; `start` stages as before.
+        let tmp = TempDir::new().unwrap();
+        let _g = EnvGuard::new(tmp.path(), None);
+        let calls = Cell::new(0u32);
+        let mut buf = Vec::new();
+        ensure_assets_match_binary_version_with(
+            &args(&["amplihack", "profile", "rotate", "start"]),
+            &mut buf,
+            counting_installer(&calls, crate::VERSION),
+        )
+        .expect("ok");
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]
