@@ -418,9 +418,12 @@ steps:
       # run folder `recipe await` fails and the step fails, as before.
       fault() {
         echo "ERROR: auto-drive-light/light-eligibility: $1" >&2
+        # An answer given by pull request URL (recipe guide <url>) wakes the run.
+        local target; target="$(b pr_url)"; case "$target" in https://*) ;; *) target="" ;; esac
         amplihack recipe await --kind question --owner operator --step light-eligibility \
           --question "light-eligibility could not measure PR #$PR: $1. Give guidance on how the run should go on." \
-          ${RECIPE_VAR_autodrive_state_dir:+--autodrive-state-dir "$RECIPE_VAR_autodrive_state_dir"} >&2
+          ${RECIPE_VAR_autodrive_state_dir:+--autodrive-state-dir "$RECIPE_VAR_autodrive_state_dir"} \
+          ${target:+--target "$target"} >&2
         local rc=$?
         # 86: paused. Any other code, even 0 (answered already), fails the step.
         [ "$rc" -ne 0 ] || rc=1

@@ -8,6 +8,7 @@ mod drive_end;
 mod failed_step;
 mod fixture;
 mod lifecycle;
+mod loop_ends;
 mod pause_resume;
 mod static_routes;
 mod unpaused_end;

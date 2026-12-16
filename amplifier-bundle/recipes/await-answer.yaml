@@ -1,6 +1,3 @@
-      # A resumed run holds the result this step paused for in await_result;
-      # recipe await then succeeds with it and asks nothing again.
-      [ -z "${RECIPE_VAR_await_result:-}" ] || set -- "$@" --answered "$RECIPE_VAR_await_result"
 name: "await-answer"
 description: |
   Pause the run until an event happens (#3931). The one step runs

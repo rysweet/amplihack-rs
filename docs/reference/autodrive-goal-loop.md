@@ -783,9 +783,9 @@ The one count is of turns in which no agent made a decision, described below.
 
 For the drive goal (`auto-drive-to-merge`, `auto-drive-light`) an end that
 leaves the pull request open does not leave it untracked (issue #3931).
-`handoff`, `stopped`, `failed` and `usage_limit` pause the run on a `question`
-for the named owner and exit 86; `refused` (79) and `orphaned` (75) keep their
-code and also write a pause record. `merged` and `closed` run the
+`handoff`, `failed` and `usage_limit` pause the run on a `question` for the
+named owner and exit 86; `refused` (79) keeps its code and also writes a pause
+record. `stopped` and `orphaned` (75) write no record and keep their code. `merged` and `closed` run the
 merge-cleanup stage (`amplihack recipe close-run`), and a `ready` with merging
 off closes the run as the merge-ready hand-off. A paused run holds no process;
 `amplihack recipe resume <run_id>` starts it again once the owner answers. See

@@ -347,7 +347,10 @@ while :; do
       continue)
         jq -cn '{outcome:"continued", summary:"no mechanical action; the next turn reads the live state again"}' | goal_atomic_write "$TD/result.json" ;;
       wait-owner)
-        turn_call wait-owner "$TD"; passed_up "$?" "the wait-owner action" ;;
+        # #3931: a paused turn keeps its record, so the turn that reads the answer sees the question.
+        turn_call wait-owner "$TD"; rc=$?
+        [ "$rc" -ne 86 ] || turn_call record "$TD" || say "WARNING: the record of paused turn ${TURN} could not be written"
+        passed_up "$rc" "the wait-owner action" ;;
       handoff|ready|stop)
         turn_call end "$ACTION" "$TD"; passed_up "$?" "the ${ACTION} action" ;;
       *)

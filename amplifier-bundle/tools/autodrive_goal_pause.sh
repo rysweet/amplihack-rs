@@ -28,8 +28,9 @@
 #                                  `question` pause (86), also when its answer
 #                                  is already there. A drive end that cannot
 #                                  pause is recorded as pause_failed and ends
-#                                  non-zero. 79 and 75 keep their
-#                                  code and leave a record. merged and closed
+#                                  non-zero. 79 keeps its code and
+#                                  leaves a record; stopped and orphaned
+#                                  write none. merged and closed
 #                                  run close-run (merge-cleanup); a ready that
 #                                  cannot merge closes as a hand-off. A failed
 #                                  close-run is recorded as close_failed and
@@ -245,7 +246,11 @@ goal_pause_end() {
   # `ready` pauses only where the goal can merge and merging is allowed: a
   # build goal's ready, or a no-merge ready, is the merge-ready hand-off.
   case "$end" in
-    handoff|stopped|failed|usage_limit|refused|orphaned) ;;
+    handoff|failed|usage_limit|refused) ;;
+    # A signal stop is the operator's stop, and an orphaned loop lost the
+    # run above it: neither writes a record, so a stopped run is not listed
+    # as waiting and a dead run resumes by the dead-run path.
+    stopped|orphaned) printf '%s\n' "$rc"; return 0 ;;
     # merged and closed run the merge-cleanup stage: worktree, branch and
     # run record closed. A ready that cannot merge is the merge-ready
     # hand-off: recorded and closed, with nothing removed.
@@ -287,7 +292,7 @@ goal_pause_end() {
     else
       printf 'auto-drive goal loop: the run paused for %s (%s): amplihack recipe resume starts it again\n' "$owner" "$end" >&2
     fi
-    # 79 and 75 keep their code: the record lets `recipe resume` start the run again.
+    # 79 keeps its code: the record lets `recipe resume` start the run again.
     case "$rc" in 79|75) printf '%s\n' "$rc" ;; *) printf '%s\n' "$GOAL_PAUSE_EXIT" ;; esac
     return 0
   fi

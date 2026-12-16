@@ -326,8 +326,9 @@ each end of the loop:
 | --- | --- | --- |
 | `merged`, `closed` | `close-run` with that outcome: worktree, branch and run record closed | the loop's own |
 | `ready` with merging off or no merge action | `close-run handoff`: the merge-ready hand-off, nothing removed | the loop's own |
-| `handoff`, `stopped`, `failed`, `usage_limit` | A `question` pause for the named owner, with the turn's decision or question | 86 |
-| `refused` (79), `orphaned` (75) | A `question` record is written; the code is kept | 79 or 75 |
+| `handoff`, `failed`, `usage_limit` | A `question` pause for the named owner, with the turn's decision or question | 86 |
+| `refused` (79) | A `question` record is written; the code is kept | 79 |
+| `stopped` (a signal, or the owner's `stop`), `orphaned` (75) | No record is written: a stopped run is not listed by `recipe waiting`, and an orphaned run resumes by the dead-run path | the loop's own |
 | A `wait-owner` turn | A `question` pause instead of the blocking guidance wait | 86 |
 | `paused` (a step returned 86) | Passed up | 86 |
 | `merged`, `closed` or the hand-off, when `close-run` fails | `close_failed` is recorded and a `question` pause is written for the operator (see below) | 86, else non-zero |
