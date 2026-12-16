@@ -9,7 +9,7 @@ context:
   repo_path: ""
   run_dir: ""
   owner: ""
-  author_model: strong
+  author_model: sonnet
   review_model: opus
   qa_model: sonnet
   decision_model: sonnet
@@ -48,7 +48,7 @@ steps:
       {{instructions}}
       State and previous findings: {{state}}
       Understand the acceptance evidence, existing work and latest decisions. Seek design review if the
-      task needs it. Explain your intended behaviour on the issue. Reproduce the problem with a failing
+      task needs it. Reconcile any existing specification before posting one on the issue. Reproduce the problem with a failing
       test where possible. Commit the smallest sound correction, preserving the configured identity.
       Address prior findings and retain useful work. Leave the push to the next step.
   - id: authored
@@ -102,7 +102,7 @@ steps:
       Facts: {{state}}
       Use the crusty-old-engineer skill on the exact diff against {{base_branch}}. Check the user's
       acceptance criteria, failure paths and tests. Post a head-specific verdict with evidence and
-      actionable findings. Request repair for defects. Leave code changes to the author.
+      actionable findings. Reuse a still valid verdict for this head. Only report done for approval with no unresolved substantive defects. Request repair for defects. Leave code changes to the author.
   - id: reviewed
     type: bash
     condition: "state.next == 'review'"
@@ -126,7 +126,7 @@ steps:
       {{instructions}}
       Facts: {{state}}
       Use the qa-team skill. Identify the real user, including operators, and run outside-in scenarios
-      against the running product built from this head. Post the scenario, target, interactions, expected
+      against the running product built from this head. Reconcile existing scenario evidence before posting. Post the scenario, target, interactions, expected
       and observed results and judgement on the PR. CI, review and hook results cannot establish QA.
       If nobody can encounter the change, post the specific reason with the affected paths. An unavailable
       environment is a blocker, never an exemption. Request repair for a demonstrated failure.
@@ -189,6 +189,8 @@ steps:
       when you can resolve it. Do not repeat an ineffective action. For a true external dependency
       choose wait and identify the event in question. Only ask the owner when the choice is theirs.
       Give the alternatives, your recommendation and what evidence would allow work to continue.
+      Return next=repair, ask or wait with resume set to author, check, review, qa or reconcile.
+      Use reconcile to refresh the facts after an external event. Never use done for a decision.
   - id: decided
     type: bash
     condition: "state.next == 'decide'"
@@ -212,7 +214,9 @@ steps:
   - id: close
     type: bash
     auto_stage: false
-    command: exec "$ISSUE_DELIVERY_ADAPTER" close
+    command: |
+      printf "%s" "$RECIPE_VAR_state" | jq -e '.next == "close"' >/dev/null || exit 1
+      exec "$ISSUE_DELIVERY_ADAPTER" close
     output: receipt
 output:
   format: markdown

@@ -63,3 +63,20 @@ to a fresh absolute answer file). After the pause, a correction can supply its o
 wake event. Deliver external answers atomically. Scope them to that request.
 On resume honour the requested correction, retire stale evidence, and keep the
 reason visible. An answer never grants permission to merge.
+
+## Recovery and verification
+
+Provide jq on PATH. For a backwards transition send the finding to decide or
+return await. A decision carries resume (author, check, review, qa or reconcile)
+and why, along with question for external events. Store the target and finding
+before requesting the pause. Only dispatch the event after await.json exists.
+Use reconcile for a fresh reading without a forced step. Prevent simultaneous
+starts with a claim on the assignment. If the process died, resume its native
+run ID. After an ended attempt, reuse the assignment with fresh evidence.
+Reconcile publications by issue, branch, head and purpose before retrying any
+write. Require an approving review with no unresolved material findings.
+
+After confirming the outcome the close adapter invokes
+`amplihack recipe close-run "$run_id" --outcome "$outcome" --json` with the
+verified PR and repository where applicable. Propagate errors. Keep its JSON
+receipt beside the journal and report any retained resources.
