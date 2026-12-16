@@ -18,8 +18,6 @@ use super::*;
 
 /// The outcomes `close-run` accepts.
 pub(crate) const CLOSE_OUTCOMES: [&str; 3] = ["merged", "closed", "handoff"];
-/// The longest a `gh` or `git push` call of the cleanup may take.
-const NET_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The `closed` object of a cleanup record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,10 +100,16 @@ fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-fn git_ok(dir: &Path, args: &[&str], timeout: Duration) -> Result<()> {
+/// Runs Git in `dir`. A local call keeps the sweep's limit; `None` (the
+/// push that deletes the remote branch) has none: the project adds no time
+/// limits, and a push that fails is recorded as kept.
+fn git_ok(dir: &Path, args: &[&str], timeout: Option<Duration>) -> Result<()> {
     let mut command = hardened_git();
     command.arg("-C").arg(dir).args(args);
-    let output = crate::util::run_output_with_timeout(command, timeout)?;
+    let output = match timeout {
+        Some(limit) => crate::util::run_output_with_timeout(command, limit)?,
+        None => command.stdin(std::process::Stdio::null()).output()?,
+    };
     if !output.status.success() {
         bail!("{}", sanitized_stderr_short(&output.stderr));
     }
@@ -186,6 +190,10 @@ fn close_worktree(
     };
     let verified = pr.filter(|h| pr_matches(h, req.outcome, branch));
     let mut main = None;
+    // Whether the worktree head was the verified pull request head. Only
+    // then is the remote branch deleted: a branch ahead of it holds commits
+    // the pull request does not keep.
+    let mut at_pr_head = false;
     if is_real_dir(&owned.path) {
         let Some(m) = git_common_dir(&owned.path).and_then(|c| main_checkout(&c)) else {
             return keep(skipped, "its main checkout cannot be found".into());
@@ -208,7 +216,8 @@ fn close_worktree(
         if !is_pr_head && let Some(reason) = unpushed_reason(&owned.path) {
             return keep(skipped, reason);
         }
-        if let Err(error) = git_ok(&m, &["worktree", "remove", "--", &path], GIT_TIMEOUT) {
+        at_pr_head = is_pr_head;
+        if let Err(error) = git_ok(&m, &["worktree", "remove", "--", &path], Some(GIT_TIMEOUT)) {
             return keep(skipped, format!("git worktree remove failed: {error:#}"));
         }
         removed.push(item("run-worktree", &path, None));
@@ -227,11 +236,11 @@ fn close_worktree(
         ));
         return;
     };
-    match git_ok(&main, &["branch", "-D", "--", branch], GIT_TIMEOUT) {
+    match git_ok(&main, &["branch", "-D", "--", branch], Some(GIT_TIMEOUT)) {
         Ok(()) => removed.push(item("run-branch", branch, None)),
         Err(error) => skipped.push(item("run-branch", branch, Some(format!("{error:#}")))),
     }
-    let Some(_) = verified else {
+    let Some(verified) = verified else {
         let why = match (&req.pr, pr) {
             (None, _) => "no pull request was named".to_string(),
             (Some(_), None) => "the pull request could not be read".to_string(),
@@ -240,20 +249,39 @@ fn close_worktree(
         skipped.push(item("remote-branch", branch, Some(why)));
         return;
     };
+    if !at_pr_head {
+        let why = "the worktree head was not the pull request head, so the remote branch keeps \
+                   its commits";
+        skipped.push(item("remote-branch", branch, Some(why.into())));
+        return;
+    }
     let remote = git_line(
         &main,
         &["config", "--get", &format!("branch.{branch}.remote")],
     )
     .filter(|r| !r.is_empty() && !r.starts_with('-'))
     .unwrap_or_else(|| "origin".to_string());
+    // The lease deletes the remote branch only while it is still at the
+    // verified head; a push to it since then makes the delete fail, and the
+    // branch is kept.
     let spec = format!(":refs/heads/{branch}");
-    match git_ok(&main, &["push", &remote, &spec], NET_TIMEOUT) {
+    let lease = format!(
+        "--force-with-lease=refs/heads/{branch}:{}",
+        verified.head_oid
+    );
+    match git_ok(&main, &["push", &lease, &remote, &spec], None) {
         Ok(()) => removed.push(item("remote-branch", branch, None)),
         // GitHub may have deleted it already at merge.
         Err(error) if format!("{error:#}").contains("remote ref does not exist") => removed.push(
             item("remote-branch", branch, Some("already deleted".into())),
         ),
-        Err(error) => skipped.push(item("remote-branch", branch, Some(format!("{error:#}")))),
+        Err(error) => {
+            let why = format!(
+                "the delete with a lease on {} failed: {error:#}",
+                verified.head_oid
+            );
+            skipped.push(item("remote-branch", branch, Some(why)));
+        }
     }
 }
 

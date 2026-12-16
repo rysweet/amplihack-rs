@@ -230,3 +230,112 @@ fn pr_matches_needs_state_head_and_same_repository() {
     };
     assert!(!pr_matches(&fork, "merged", "feat/x"));
 }
+
+fn rev(dir: &Path, rev: &str) -> String {
+    let out = amplihack_git::command_in(dir)
+        .args(["rev-parse", "--verify", rev])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn origin_has(f: &Fixture, branch: &str) -> bool {
+    branch_exists(&f.main.parent().unwrap().join("origin.git"), branch)
+}
+
+/// Closes the fixture's worktree as if `gh` reported the pull request
+/// merged with `head_oid` as its head.
+fn close_merged_at(
+    f: &Fixture,
+    branch: &str,
+    head_oid: String,
+) -> (Vec<RecordItem>, Vec<RecordItem>) {
+    let owned = OwnedPath {
+        kind: OwnedKind::Worktree,
+        path: f.worktree.clone(),
+        branch: Some(branch.to_string()),
+        target: None,
+    };
+    let mut req = request(f, "merged");
+    req.pr = Some(("o/r".to_string(), 1));
+    let head = PrHead {
+        state: "MERGED".into(),
+        head_branch: branch.into(),
+        head_oid,
+        cross_repository: false,
+    };
+    let (mut removed, mut skipped) = (Vec::new(), Vec::new());
+    close_worktree(
+        &owned,
+        branch,
+        &req,
+        Some(&head),
+        &mut removed,
+        &mut skipped,
+    );
+    (removed, skipped)
+}
+
+fn kept_remote(skipped: &[RecordItem]) -> bool {
+    serde_json::to_value(skipped)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s["kind"] == "remote-branch")
+}
+
+/// At the verified head, the remote branch is deleted under its lease.
+#[test]
+fn a_worktree_at_the_pull_request_head_deletes_its_remote_branch() {
+    let f = fixture("feat/a", true);
+    let head = rev(&f.worktree, "HEAD");
+    let (_, skipped) = close_merged_at(&f, "feat/a", head);
+    assert!(!kept_remote(&skipped));
+    assert!(!origin_has(&f, "feat/a"));
+}
+
+/// Finding 3: a branch pushed ahead of the pull request head keeps its
+/// remote branch, which is the only other copy of the new commit.
+#[test]
+fn a_branch_ahead_of_the_pull_request_head_keeps_its_remote_branch() {
+    let f = fixture("feat/b", true);
+    let pr_head = rev(&f.worktree, "HEAD");
+    git(
+        &f.worktree,
+        &["commit", "-q", "--allow-empty", "-m", "after merge"],
+    );
+    git(&f.worktree, &["push", "-q", "origin", "feat/b"]);
+    let (_, skipped) = close_merged_at(&f, "feat/b", pr_head);
+    assert!(kept_remote(&skipped));
+    assert!(origin_has(&f, "feat/b"));
+}
+
+/// Finding 3: when another clone moved the remote branch after the merge,
+/// the lease refuses the delete and the branch is kept.
+#[test]
+fn a_moved_remote_branch_refuses_the_lease_and_is_kept() {
+    let f = fixture("feat/c", true);
+    let pr_head = rev(&f.worktree, "HEAD");
+    let origin = f.main.parent().unwrap().join("origin.git");
+    let other = f.main.parent().unwrap().join("other");
+    git(
+        f.main.parent().unwrap(),
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "feat/c",
+            origin.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    git(
+        &other,
+        &["commit", "-q", "--allow-empty", "-m", "elsewhere"],
+    );
+    git(&other, &["push", "-q", "origin", "feat/c"]);
+    let (_, skipped) = close_merged_at(&f, "feat/c", pr_head);
+    assert!(kept_remote(&skipped));
+    assert!(origin_has(&f, "feat/c"));
+}
