@@ -62,6 +62,10 @@ pub enum Key {
     LiteralUnresolved,
     /// `Enter`: submits the line.
     Enter,
+    /// `Up`: moves a menu's cursor one option up (issue #3850).
+    Up,
+    /// `Down`: moves a menu's cursor one option down (issue #3852).
+    Down,
 }
 
 /// What a resume sends, in order.
@@ -98,7 +102,7 @@ pub struct Pane(String);
 /// admit an id by it, and [`check_pane_with`] and [`find_pane_with`] apply
 /// it again before any tmux call, so an id can never be an option such as
 /// `-t` or carry a separator. One rule, so the uses cannot drift apart.
-fn valid_pane_id(id: &str) -> bool {
+pub(crate) fn valid_pane_id(id: &str) -> bool {
     id.strip_prefix('%').is_some_and(|d| {
         !d.is_empty() && d.len() <= MAX_PANE_DIGITS && d.bytes().all(|b| b.is_ascii_digit())
     })
@@ -139,6 +143,24 @@ impl Pane {
     }
 }
 
+/// Issue #3852: the key that names a session's tmux pane across a copy to
+/// a new conversation id, from the hook's own `$TMUX` and `$TMUX_PANE`:
+/// SHA-256 of the server part of `$TMUX` (its socket and process id, not
+/// the client's session index) and the pane id, as 64 lowercase hex
+/// digits. `None` when [`Pane::parse`] finds no pane in them. Same pane on
+/// the same server, same key; the id itself is never written.
+pub fn copy_link(tmux: Option<&str>, tmux_pane: Option<&str>) -> Option<String> {
+    let pane = Pane::parse(tmux, tmux_pane)?;
+    let tmux = tmux.unwrap_or_default();
+    let server = tmux.rsplit_once(',').map_or(tmux, |(server, _)| server);
+    let mut h = Sha256::new();
+    h.update(b"amplihack-limit-resume-copy-v1\0");
+    h.update(server.as_bytes());
+    h.update(b"\0");
+    h.update(pane.0.as_bytes());
+    Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 impl std::fmt::Debug for Pane {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("Pane").field(&self.log_tag()).finish()
@@ -168,6 +190,8 @@ pub fn argv(pane: &Pane, key: Key) -> Vec<String> {
             ]);
         }
         Key::Enter => a.push("Enter".into()),
+        Key::Up => a.push("Up".into()),
+        Key::Down => a.push("Down".into()),
     }
     a
 }
@@ -210,6 +234,23 @@ pub fn send_with(program: &OsStr, pane: &Pane, key: Key) -> io::Result<()> {
             Some(code) => format!("tmux send-keys exited with status {code}"),
             None => "tmux send-keys was stopped by a signal".to_string(),
         }))
+    }
+}
+
+/// What `tmux`, found on `PATH`, prints for `argv`, run without a shell;
+/// an error when it cannot start or exits non-zero. The pane watch's runs
+/// (issue #3850) go through here, so every program the hook starts is
+/// started from this file.
+pub(crate) fn tmux_output(argv: &[String]) -> io::Result<Vec<u8>> {
+    let out = Command::new("tmux")
+        .args(argv)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(io::Error::other("tmux exited with a failure status"))
     }
 }
 
@@ -390,6 +431,48 @@ pub fn same_tty(pane_tty_output: &[u8], stdin_target: &Path) -> bool {
 pub fn foreground_now(pid: u32) -> bool {
     std::fs::read_to_string(Path::new("/proc").join(pid.to_string()).join("stat"))
         .is_ok_and(|stat| parse_stat(&stat).is_some_and(|s| s.foreground()))
+}
+
+/// The process's start time, in clock ticks after boot: field 22 of
+/// `/proc/<pid>/stat`, read after the last `)` as [`parse_stat`] reads.
+/// With the process id it names one process for as long as the host runs,
+/// as a reused id has a later start. `None` for anything else.
+pub fn parse_start_time(text: &str) -> Option<u64> {
+    let close = text.rfind(')')?;
+    // Fields 3 (state) to 22 (starttime) follow the command name.
+    text[close + 1..]
+        .split_ascii_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()
+}
+
+/// Issue #3852: `[process id, start time]` of this process's parent and
+/// each process above it, nearest first, up to [`MAX_ANCESTRY`] of them.
+/// The Claude Code process holding the pane is among them for every hook
+/// it runs ([`check_pane_owned`] finds it on this same chain), and keeps
+/// the same pair across a copy to a new conversation id; another `claude`
+/// started later in the pane does not. A `/proc` entry that cannot be read
+/// ends the list.
+pub fn lineage() -> Vec<[u64; 2]> {
+    let mut out = Vec::new();
+    let mut pid = std::os::unix::process::parent_id();
+    while pid > 1 && out.len() < MAX_ANCESTRY {
+        let Ok(stat) =
+            std::fs::read_to_string(Path::new("/proc").join(pid.to_string()).join("stat"))
+        else {
+            break;
+        };
+        let (Some(s), Some(born)) = (parse_stat(&stat), parse_start_time(&stat)) else {
+            break;
+        };
+        out.push([u64::from(pid), born]);
+        match u32::try_from(s.ppid) {
+            Ok(p) => pid = p,
+            Err(_) => break,
+        }
+    }
+    out
 }
 
 /// The hook's own ancestry is walked no further than this (issue #2695).
@@ -892,7 +975,7 @@ fn is_exit_menu_line(line: &str) -> bool {
 
 /// Whether a trimmed line is a horizontal rule, such as the one Claude Code
 /// draws above its input line.
-fn is_rule(trimmed: &str) -> bool {
+pub(crate) fn is_rule(trimmed: &str) -> bool {
     !trimmed.is_empty()
         && trimmed
             .chars()
@@ -1122,11 +1205,17 @@ pub fn prompt_screen(capture: &[u8]) -> PromptScreen {
 /// cannot start or it exits non-zero. The one place the screen is read:
 /// once per call, with no retry, delay or poll.
 fn capture_once(pane: &Pane) -> Option<Vec<u8>> {
+    capture_with(pane, capture_argv(pane))
+}
+
+/// [`capture_once`] with `argv`, for a pane whose id passes the
+/// `valid_pane_id` rule.
+fn capture_with(pane: &Pane, argv: Vec<String>) -> Option<Vec<u8>> {
     if !valid_pane_id(pane.id()) {
         return None;
     }
     let out = Command::new("tmux")
-        .args(capture_argv(pane))
+        .args(argv)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -1159,8 +1248,14 @@ pub fn prompt_screen_of(pane: &Pane) -> PromptScreen {
 
 /// [`super::move_screen::classify`] for what `pane` shows after a login
 /// move (issue #3777): one capture, by the same rule as [`screen_of`].
+///
+/// The capture keeps the escape sequences (`-e`), so a confirmation
+/// screen whose options are drawn dim, and so still disabled, is told
+/// apart (#3850).
 pub fn move_screen_of(pane: &Pane) -> super::move_screen::MoveScreen {
-    match capture_once(pane) {
+    let mut argv = capture_argv(pane);
+    argv.insert(1, "-e".to_string());
+    match capture_with(pane, argv) {
         Some(out) => super::move_screen::classify(&out),
         None => super::move_screen::MoveScreen::Unrecognised(SCREEN_UNREADABLE),
     }

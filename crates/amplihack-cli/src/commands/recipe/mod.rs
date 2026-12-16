@@ -40,7 +40,9 @@ pub mod stop;
 pub mod waiting;
 
 pub use list::run_list;
-pub(crate) use run::{recipe_runner_timeout, reject_removed_context_keys};
+pub(crate) use run::{
+    reject_removed_context_keys, warn_if_runner_limit_set, warn_if_step_timeout_set,
+};
 pub use run::{resolve_context_args, run_recipe, run_recipe_fresh};
 pub use show_validate::{run_show, run_validate};
 

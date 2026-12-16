@@ -39,6 +39,7 @@
 //! | The chosen target | Step |
 //! |-------------------|------|
 //! | its probe failed this cycle | [`Step::Reject`] ([`Why::Unknown`], or [`Why::Unfit`] with no label) |
+//! | a read of the cycle was refused | [`Step::NotTried`] ([`Limit::Refused`]) |
 //! | the cycle can read no more | [`Step::NotTried`] ([`Limit::Time`]) |
 //! | it can be read | [`Step::ReadAgain`] |
 //!
@@ -49,9 +50,20 @@
 //! candidates: none is rejected twice in a cycle. [`confirmation_spent`]
 //! applies once a read has been made. No retry loop, backoff or timer is
 //! added: the one confirmation and the shared time budget bound the step.
+//!
+//! Issue #3734: a refused read is not a reading. Once any usage read of the
+//! cycle was refused ([`Facts::refused`], [`refused_read`]), the gate reads
+//! no target again in that cycle: a target it would have read is unknown
+//! for the cycle ([`Step::NotTried`] with [`Limit::Refused`]), as one it
+//! stops short of for time is. While the live login can still run, that is
+//! a stay unless another candidate is already confirmed by a read in the
+//! cycle; when it cannot run, the move on the reading the decision used is
+//! the #2820 move above. The live login is never decided here: it is never
+//! a target.
 
 use super::super::measure::ProbeLabel;
 use super::target::Unfit;
+use crate::commands::profile::name::ProfileName;
 
 /// What the gate knows about the chosen target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +76,22 @@ pub struct Facts {
     pub can_read: bool,
     /// The label of the target's probe, when it was unknown.
     pub label: Option<ProbeLabel>,
+    /// Issue #3734: a usage read made in this cycle, of any login, was
+    /// refused by the endpoint ([`refused_read`]). The gate then makes no
+    /// further read in the cycle.
+    pub refused: bool,
+}
+
+/// Issue #3734: whether `label` says the usage endpoint refused the read:
+/// HTTP 429, a 429 whose retry deadline could not be saved, or a login a
+/// watch cycle's walk did not reach after a 429 (`walk_end::refusal`). A
+/// read declined under the login's own saved deadline
+/// ([`ProbeLabel::RetryHeld`]) sent no request and is not one.
+pub fn refused_read(label: ProbeLabel) -> bool {
+    matches!(
+        label,
+        ProbeLabel::Http429 | ProbeLabel::RetryNotSaved | ProbeLabel::NotReadRefused
+    )
 }
 
 /// Why the gate stopped short of a candidate.
@@ -73,6 +101,9 @@ pub enum Limit {
     Confirmation,
     /// The gate's time budget is spent.
     Time,
+    /// Issue #3734: a usage read of the cycle was refused (HTTP 429), so
+    /// the cycle makes no further read.
+    Refused,
 }
 
 /// Why a candidate was rejected at confirmation.
@@ -111,6 +142,7 @@ impl Unconfirmed {
                 match limit {
                     Limit::Confirmation => "confirmation limit 1".to_string(),
                     Limit::Time => "time limit".to_string(),
+                    Limit::Refused => ProbeLabel::NotReadRefused.as_str().to_string(),
                 },
                 age,
             ),
@@ -140,6 +172,9 @@ pub fn next(f: &Facts) -> Step {
             None => Why::Unfit(Unfit::NoReading),
         });
     }
+    if f.refused {
+        return Step::NotTried(Limit::Refused);
+    }
     if !f.can_read {
         return Step::NotTried(Limit::Time);
     }
@@ -155,3 +190,27 @@ pub fn confirmation_spent(_f: &Facts) -> Step {
 #[cfg(test)]
 #[path = "tests_issue_2910_unknown.rs"]
 mod tests_issue_2910_unknown;
+
+impl super::target_seen::Extra {
+    /// Issue #3734: a usage read of the cycle was refused ([`refused_read`]);
+    /// none follows but the live step's stale re-read (`live_fresh`). In memory only.
+    pub fn refused(&self) -> bool {
+        self.live_label.is_some_and(refused_read) || self.refusals().next().is_some()
+    }
+
+    /// The logins whose read in the cycle was refused, with the label. A
+    /// move restored on a refused read (`unconfirmed`) counts, so neither a
+    /// restore nor a discarded pass loses the refusal (round 6, 26 and 27).
+    pub fn refusals(&self) -> impl Iterator<Item = (&ProfileName, ProbeLabel)> {
+        let labels = self.labels.iter().map(|(n, l)| (n, *l));
+        let kept = self.unconfirmed.iter().filter_map(|(n, u)| match *u {
+            Unconfirmed::Unknown { label, .. } => Some((n, label)),
+            Unconfirmed::NotTried {
+                limit: Limit::Refused,
+                ..
+            } => Some((n, ProbeLabel::NotReadRefused)),
+            Unconfirmed::NotTried { .. } => None,
+        });
+        labels.chain(kept).filter(|(_, l)| refused_read(*l))
+    }
+}

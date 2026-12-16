@@ -486,6 +486,20 @@ HOOK
     EXPECTED_PRE_COMMIT_ALLOW_NO_CONFIG="${expected}" git -C "${repo}" rev-parse --verify HEAD >/dev/null
 }
 
+install_pass_pre_push_hook() {
+    local repo="$1"
+    local hook_path
+
+    hook_path="$(git -C "${repo}" rev-parse --git-path hooks/pre-push)"
+    case "${hook_path}" in
+        /*) ;;
+        *) hook_path="${repo}/${hook_path}" ;;
+    esac
+    mkdir -p "$(dirname "${hook_path}")"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "${hook_path}"
+    chmod +x "${hook_path}"
+}
+
 create_git_commit_probe() {
     local bin_dir="$1"
     local real_git="$2"
@@ -544,6 +558,10 @@ run_commit_guard_case() {
     fi
     if [[ "${config_state}" == "config" ]]; then
         printf 'repos: []\n' > "${repo}/.pre-commit-config.yaml"
+        # With a config present, the push steps refuse a checkout that lacks
+        # a pre-push hook (#2626). These cases test the commit guard, so the
+        # checkout gets a pre-push hook that passes.
+        install_pass_pre_push_hook "${repo}"
     fi
     printf 'change for %s %s %s\n' "${label}" "${hook_state}" "${config_state}" \
         > "${repo}/change-${hook_state}-${config_state}.txt"

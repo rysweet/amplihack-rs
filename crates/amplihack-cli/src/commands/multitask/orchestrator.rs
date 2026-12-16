@@ -155,6 +155,8 @@ impl ParallelOrchestrator {
         }
 
         fs::create_dir_all(&ws.work_dir)?;
+        // Issue #2626: fresh or reused, the workstream's commits run the hooks.
+        amplihack_git::install_repo_hooks(&ws.work_dir);
 
         launcher::populate_workstream_scope(&mut ws, &self.repo_url, &default_branch);
 

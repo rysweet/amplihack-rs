@@ -19,9 +19,18 @@
 //! The cycle gives it only a key that
 //! [`reachable`](super::key_check::reachable) accepts: a stay on a dead login
 //! costs more than a useless hourly swap, so a doubtful key does not stop one.
+//!
+//! Issue #3879: a live usage read that answers HTTP 429 is not a reading and
+//! says nothing about the login's room. It is not counted ([`counted`]) and
+//! never causes the failed-probe swap ([`keep_on_429`]). Evidence still moves
+//! the host: a standing block makes the live reading no room, not failed.
+//! The cycle gives no label, so a 429 counts, on the `--credit-fallback`
+//! profile, which records no plan block, and on a login whose sign-in ends
+//! within the margin (`observe_decide`).
 
 use super::decide::{Decision, Reading, Reason, held};
 use super::log::msg;
+use super::measure::ProbeLabel;
 use super::settings::Settings;
 use high_use::Evidence;
 
@@ -52,6 +61,83 @@ pub fn next_failed(prev: u32, live: &Reading) -> u32 {
     match live {
         Reading::Failed => prev.saturating_add(1),
         _ => 0,
+    }
+}
+
+/// Issue #3879: true when the live read answered HTTP 429 (`Http429`, or
+/// `RetryNotSaved` when its retry deadline could not be saved), or was
+/// declined under the retry deadline an earlier 429 set (`RetryHeld`).
+/// A busy local retry lock (`RetryBusy`) is not a server refusal and counts.
+pub fn is_429(label: Option<ProbeLabel>) -> bool {
+    matches!(
+        label,
+        Some(ProbeLabel::Http429 | ProbeLabel::RetryNotSaved | ProbeLabel::RetryHeld)
+    )
+}
+
+/// Issue #3879: [`next_failed`], except that a failed live read labelled
+/// `label` that [`is_429`] leaves the count at `prev`: no increase, no reset.
+pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
+    if *live == Reading::Failed && is_429(label) {
+        prev
+    } else {
+        next_failed(prev, live)
+    }
+}
+
+/// Issue #3879, by the maintainer's ruling on #3882: the live login is on one
+/// of the two exemptions (`exempt`: the credit fallback, or `ending`, a
+/// sign-in ending within the margin), its read answered HTTP 429 ([`is_429`])
+/// and `d` is the move the exemption makes due: the failed-probe swap, or an
+/// ending sign-in's own move. Such a login has to be left, so after a 429 it
+/// counts as one that cannot run (`Seen::live_exempt`).
+pub fn must_leave(
+    (exempt, ending): (bool, bool),
+    live: &Reading,
+    label: Option<ProbeLabel>,
+    d: &Decision,
+) -> bool {
+    let Decision::Swap { reason, .. } = d else {
+        return false;
+    };
+    let due = *reason == Reason::FailedProbe || (ending && *reason == Reason::SignInEnd);
+    exempt && *live == Reading::Failed && is_429(label) && due
+}
+
+/// Issue #3879: `d` and `note` from [`damp`] on a cycle whose live read was
+/// labelled `label`, with `before` the decision passed to `damp` and `live`
+/// the live reading the decision used. When the read answered HTTP 429 and
+/// `live` is failed, the failed-probe swap becomes a stay, whatever the
+/// count, and a stay `damp` made from a threshold swap says the read was not
+/// counted. A standing block makes `live` no room, so a 429 never keeps a
+/// blocked login. Other decisions and notes pass unchanged.
+pub fn keep_on_429(
+    before: &Decision,
+    d: Decision,
+    note: Option<String>,
+    live: &Reading,
+    label: Option<ProbeLabel>,
+) -> (Decision, Option<String>) {
+    if *live != Reading::Failed || !is_429(label) {
+        return (d, note);
+    }
+    match d {
+        Decision::Swap {
+            reason: Reason::FailedProbe,
+            ..
+        } => (Decision::Stay, Some(msg::stay_live_429())),
+        Decision::Stay
+            if matches!(
+                before,
+                Decision::Swap {
+                    reason: Reason::Threshold,
+                    ..
+                }
+            ) =>
+        {
+            (Decision::Stay, Some(msg::stay_live_429()))
+        }
+        d => (d, note),
     }
 }
 

@@ -177,8 +177,10 @@ mechanical action.
 
 Work the agent does inside its own step, before it names the action:
 
-- Fix what a review or CI found and push with plain `git push`, through the
-  hooks.
+- Fix what a review or CI found and push through the hooks with
+  `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`,
+  or `... require-for-push && git push -u origin HEAD` for a branch with no
+  upstream yet, never a bare `git push` (#2626).
 - After a full check fails (the pre-push hook, a local full test run or a CI
   job), rerun only the part that failed until it passes: the named failing
   tests or the one failing test binary or script, in the same environment.
@@ -1273,7 +1275,7 @@ Rust:
   its own.
 - A CI wait on a head with no checks continues until checks complete, the head
   changes, guidance arrives or the operator stops the run.
-- An operator who passes `--step-timeout` times out the whole loop step.
+- `--step-timeout` has no effect (#3869): no time limit ends a loop step.
 - A pending required check is reported by the merge action as `checks-not-green`.
 - Guidance newness is by entry name order. An entry stamped before the mark but
   published after it loses its `NEW` flag and its wake, but still reaches later

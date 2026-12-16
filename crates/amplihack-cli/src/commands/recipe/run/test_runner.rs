@@ -80,25 +80,6 @@ impl<T: Send + 'static> RunnerWorker<T> {
         Self { control, worker }
     }
 
-    /// Waits until the executor has read its clock and `ready` holds, then
-    /// moves virtual time on by the runner timeout the executor reads
-    /// (`recipe_runner_timeout`, from `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS`).
-    /// The executor's next poll therefore times out, whatever limit the test
-    /// configured. There is no default limit (issue #2022), so a test that
-    /// calls this must set the variable to a positive number of seconds.
-    pub(super) fn time_out_after_ready(&self, what: &str, mut ready: impl FnMut() -> bool) {
-        crate::test_support::wait::wait_until(what, || self.clock_read() && ready());
-        // The first clock read has happened, so advancing cannot precede
-        // the executor's deadline origin. Readiness itself consumes no budget.
-        self.advance(
-            super::execute::recipe_runner_timeout()
-                .expect("AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS is a whole number")
-                .expect(
-                    "a test that times the runner out sets AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS",
-                ),
-        );
-    }
-
     /// Waits until the executor has slept between polls `n` more times than
     /// it had when this was called. A run still being polled after virtual
     /// time has moved on was not stopped by that time.

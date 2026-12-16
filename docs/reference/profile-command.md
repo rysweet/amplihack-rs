@@ -1548,14 +1548,36 @@ cycle's other reads, and is covered in the same way. A read that says
 nothing about the login, HTTP 429 included, leaves it with no reading for
 the rest of the cycle, logged as `reread: <name> failed; treated as
 unknown`. It stays a target, as any credit login whose read failed does,
-and the entry call decides (issue #3778). When nothing is left of the time
+and the entry call decides (issue #3778), except after a 429 while the live
+login can still run, as the rest of this paragraph sets out. Once a usage read of the cycle
+has answered HTTP 429, this read is not made (issue #3734), logged as
+`reread: <name> not read after HTTP 429`. While the live login can still
+run the cycle then stays, and a later cycle that can read the credit login
+makes the move. The same holds, after such a 429, for a credit login the
+cycle did not read and has no kept reading of, and for one whose own read
+was the one that answered 429: it is not entered on its call while the live
+login can still run. A credit login the cycle read counts as read even when
+the read showed no figures, and is not held. A live login whose sign-in has
+ended, or that is on the `exclude` list, cannot still run. Otherwise a live
+credit login can still run unless it is blocked: a full session or week
+window is not a limit on it, only a declined call is. A live plan login can
+still run unless it is blocked or its session or all-models week is at
+100%; one model's week at 100% does not stop it, and nor does a read of it
+that failed, which is no evidence that it cannot serve. When the live login cannot still run, the move stands on the
+credit login's kept reading, the entry call decides, and the swap line
+marks the target ` unconfirmed (not read after HTTP 429, reading <n>s
+old)`. A credit login whose kept reading is at or above `--session-at`,
+taken because no login below it can be, keeps that swap line's words that
+no login below `--session-at` had room. When nothing is left of the time
 limit the login is treated the same way, logged as `reread: <name> time
 limit reached; treated as unknown`. The check under the lock takes no
 reading, so a credit login not read in the cycle has no reading there
 either. It stays a target there too, and the
 [entry call](#entering-a-credit-login), made before the move, decides
-whether it is entered. An accepted call says nothing about the login's
-session.
+whether it is entered, except that after a 429 of the cycle the same stay
+applies there: while the live login can still run, no credit login the
+cycle did not read is entered. An accepted call says nothing about the
+login's session.
 
 An `overflow-out` move off the API key onto a credit login is chosen by
 reading, and the confirmation reads that login and decides again as it does
@@ -1657,7 +1679,9 @@ passed)`, and the cycle reads the next candidate.
 A candidate the cycle did not reach is decided on the reading the rotator
 kept of it while every window that reading reports is still open. Such a
 plan login is read by the confirmation before any swap to it, and such a
-credit login before any `overflow-in` move onto it, as described above. A
+credit login before any `overflow-in` move onto it, as described above,
+except after a read of the cycle answered HTTP 429, when neither is read
+again and the rules above for that case apply. A
 candidate with no such reading is unknown when the cycle stopped reading
 for one of the three reasons above, labelled `not read after HTTP 429`,
 `not read by the cycle's deadline` or `not read after a stop request`, as a
@@ -1675,6 +1699,8 @@ logins it did not reach are counted only on its `wake: read` line, as
 ([#3782](https://github.com/rysweet/amplihack-rs/issues/3782)).
 Such a credit login stays a target, as a credit login whose read failed
 does, and the entry call decides before the API key is tried (issue #3778).
+When the cycle stopped after a read that answered HTTP 429 and the live
+login can still run, it is not entered: the cycle stays (issue #3734).
 The `no-capacity/unconfirmed` stay note is for a target the confirmation
 rejected, and here no target was chosen. When the cycle stopped because
 its decision was settled (a confirmed candidate, or a decision that needed
@@ -2171,6 +2197,26 @@ Every profile gets exactly one state:
 | `timeout` | The fallback passed its [deadline](#probe-deadline), in either attempt. The account's usage is unknown. A direct read that times out falls back instead, except under `direct`, where it gives `error`. |
 | `unparsed` | The `/usage` output had nothing recognisable. Run again with `--raw` to see what Claude said. |
 | `error` | The probe could not run. The reason goes to stderr in both modes, and the JSON also has it in `error`. |
+
+A login marked as overflow (`profile overflow add`) is billed to usage
+credits and may show no session or week line in `/usage`, only its spend
+section (issue #3847): a line that starts with `Extra usage`
+or `Usage credits`, with a spend figure on it or on one of the next three
+lines, either an amount against a limit (`$12.40 / $50.00 spent`,
+`$12.40 of $50.00`) or a percentage (`25% used`). With no usage line read,
+such a section gives `ok`, or `spend_limit` when the figure shows the limit
+reached, with no session or week figure. A heading with no figure, such as
+`Extra usage not enabled`, is not a reading and stays `unparsed`. A login
+that is not marked as overflow is never read this way: its output with an
+`Extra usage` figure and no usage line stays `unparsed`, so a plan reading
+that lost its usage lines is not taken for room.
+
+This form has not been checked against a real credit login: no `/usage`
+text of one has been captured, and the headings and figures follow the
+wording of Claude Code's extra-usage panel. If a credit login still reads
+`unparsed`, run `amplihack profile usage --raw <name>` and attach the
+output to issue #3865, which holds the check of this form against a real
+credit login.
 
 The row rules apply in this order: excluded (with its
 [expired or missing sign-in](#expired-or-missing-sign-ins) states), API-key,
@@ -7484,7 +7530,7 @@ the [no-target line](#rotate-no-target) is written only when none does.
 | Has no room now: a window at 100%, a spend limit, or an active recorded block | Swap to the first-ranked eligible candidate, `reason=threshold` or `plan-room`. No margin on room applies, but off a live plan login a candidate needs [session room](#session-room): its session below `--session-at` by `--margin` (issue #1906). The rotator cannot swap straight back, because a login with no room is never a candidate. No eligible candidate: ALERT `no-capacity`, see [Rotate no target](#rotate-no-target). |
 | Probe failed | The failed-probe rule below: the live login counts as room `0` and a candidate qualifies when its room is at least `--margin`, and off a live plan login it needs [session room](#session-room) too: its session at or below `--session-at` minus `--margin` (issue #1906). The swap is subject to [failed-probe damping](#rotate-failed-live-probes). |
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
-| No threshold reached on the live reading, but the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin` | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: stay, with no no-capacity ALERT. |
+| No threshold reached on the live reading, or a `reason=threshold` swap above on a failed live probe, and the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin`. A threshold swap on a measured live reading, or off a login with a standing block, is not replaced: it stays `reason=threshold`, which is [due](#rotate-confirmation) | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: the stay or the threshold swap stands, and a stay has no no-capacity ALERT. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
 | No threshold reached, `now - swapped_at >= hold` (or no earlier swap), and the best candidate's room is more than the live login's and at least `upgrade-margin` more | Swap to it, `reason=upgrade`. Never in another organisation. |
 | Otherwise | Stay. |
@@ -7732,7 +7778,11 @@ of it, at or above `--session-at`) also takes a target only when its
 session is below the live login's, whatever either login's week. It applies
 while the live login can still run: its probe read it, it is not an
 overflow profile, it has no active recorded block, and its session and
-all-models week are below 100%. A live login at 93% never moves to a login
+all-models week are below 100%. The hold after HTTP 429 (issue #3734, see
+the read of a credit login before an `overflow-in` move) does not ask that
+its probe read it: there a live plan login whose own read failed still
+counts as able to run, since a failed read is no evidence that it cannot
+serve. A live login at 93% never moves to a login
 at 95%, and a login at 97% never moves back to one at 94%. A swap the week
 alone makes due is exempt, and moves to any target that meets rule 1 and
 the week rules (`--week-at`, `--target-week-max`).
@@ -7786,10 +7836,27 @@ stay: no target has session room below --session-at <N>% by --margin <M>, next s
 
 `<time>` is the earliest session reset after the cycle's clock across the
 live login and the plan logins, in UTC to the minute, or the line ends
-`next session reset unknown`. The line goes through the
+`next session reset unknown`.
+
+When a plan login the rotator may move to has a room that is not known
+this cycle (its read failed or answered HTTP 429, and it has no last good
+reading that stands), that login may have room. The rotator still stays,
+since it never takes a login it has not read, but the line claims only the
+logins it knows and counts the others (issue #3734):
+
+```
+stay: no known target has session room below --session-at <N>% by --margin <M>, <K> unknown, next session reset <time>
+```
+
+The line goes through the
 ALERT de-duplication of [Rotate log](#rotate-log) under the key kind
-`no-capacity/session-room`, so later cycles of the same stay do not repeat
-it, and a swap or a change of key writes it afresh.
+`no-capacity/session-room`, or `no-capacity/session-room-unknown` when the
+line counts unknown logins, so later cycles of the same stay do not repeat
+it, and a swap or a change of key writes it afresh. The two kinds keep a
+stay that turns from every login known to some unknown (a candidate's
+session resets and its read answers HTTP 429), or back, from being taken
+for a repeat: the new wording is written. A change in the unknown count
+alone is not a change of key.
 
 ##### Ranking
 
@@ -7974,7 +8041,24 @@ With the margin at 0 it is a candidate again. `profile switch` to it is
 refused with the same reason.
 
 A live plan login within the margin makes a swap due, with
-`reason=sign-in-end`, even below both thresholds. The target is the best
+`reason=sign-in-end`, even below both thresholds. It also takes the place of
+the `reason=threshold` swap a failed live probe gives, so neither
+[failed-probe damping](#rotate-failed-live-probes) nor a run of HTTP 429
+answers keeps the login past its end (issue
+[#3879](https://github.com/rysweet/amplihack-rs/issues/3879)). After a live
+429 the move is made unconfirmed on the target's last good reading, with no
+read (issue [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)):
+such a login counts as one that cannot run (see
+[Rotate confirmation](#rotate-confirmation)). Damping would
+have made that swap a stay or a `reason=failed-probe` swap, and neither is
+due. On a failed live probe the
+[near-threshold rule](#failed-or-stale-reading-near-the-threshold) is applied
+first, and a swap it has made `reason=projected` is left as it is. A
+`reason=threshold` swap on a measured live reading, or off a login with a
+standing block, is also left as it is, and its target must still have more
+room than the live login. Both stay due, so a watch cycle reads every plan
+login left before it chooses ([Rotate wake](#rotate-wake)); it does not for a
+`reason=sign-in-end` swap. The target is the best
 login the threshold rule ranks, in the live login's organisation, among the
 eligible logins with [session room](#session-room) under rule 1: a session
 below `--session-at` and at or below `--session-at` minus `--margin`. With
@@ -8109,6 +8193,23 @@ used when all of these hold:
 - the week reset recorded with it, when there is one, has not passed;
 - it has a session figure, or it records that the login has no session
   limit, which counts as `0`.
+- its session window has not reset since it was taken (issue #3734). The
+  history keeps no session reset time, so the rotator takes one from the
+  login's stored reading in `usage.json`: when that shows the session window
+  the point was taken in resetting at or before the cycle's clock, the point
+  was read before the reset and is no evidence that the login has no session
+  room. With no stored reset time, the 18,000-second limit alone closes the
+  window.
+
+A candidate whose point fails the last rule is unknown for the cycle, as a
+candidate with no last good reading is: it is never a target on that point,
+and it does not count as a login without session room, so the cycle does
+not say `no target has session room` while it is a candidate, whatever the
+other candidates read: the stay line says `no known target has session
+room` and counts it as unknown. The next cycle reads it. A
+[kept reading](#rotate-wake) whose session or week reset has passed does
+not stand for a login either, so the walk reads such a login rather than
+judging it full.
 
 A point written in place of a [stale passive reading](#stale-readings) can
 still inform candidate selection, which uses the batch time. The recorded
@@ -8195,7 +8296,8 @@ does not start another candidate's probe.
 | A model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
 | Session or all-models limits make the target ineligible, or its standing block prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
 | Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. While the live login can still run, the reading the decision ranked on never stands in for the confirming read (issue #3848). A live login that cannot run keeps the unconfirmed move described below. |
-| The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read does not use the decision's one confirmation, so the next candidate selected keeps its confirming read however many were rejected before it (issue #3848). |
+| The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read does not use the decision's one confirmation, so after a failed read that is not a 429 the next candidate selected keeps its confirming read however many were rejected before it (issue #3848). A 429 ends the cycle's reads, the confirming read included (issue #3734): the next candidate is not read, as the row below says. |
+| A usage read of the cycle answered HTTP 429, and the target would be read | No read is made (issue #3734). The target is unknown for this cycle (`reread: <name> not read after HTTP 429; treated as unknown`), and selection is reconsidered. |
 | The confirmation's time limit is used up, or the decision has used its one confirmation | The target is unknown for this cycle. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
@@ -8211,7 +8313,9 @@ usage source answered with a passive (status-line) reading or a cached
 endpoint reading (issue #3859): such a read ranks the target, but the gate
 still makes its one confirming read, with the cache turned off. When the target's read in the cycle
 failed, the target is rejected without a read and the next candidate
-selected gets the confirming read. When a confirming read says nothing, the
+selected gets the confirming read, unless a read of the cycle answered
+HTTP 429: a 429 ends the cycle's reads, the confirming read included
+(issue #3734). When a confirming read says nothing, the
 rotator moves to another candidate already confirmed by a read in the
 cycle, or stays on its current login. No further candidate is read after a
 confirming read, so the one confirmation per decision holds. A stay for this reason
@@ -8245,7 +8349,7 @@ the move. The swap line ends with ` unconfirmed (<why>, reading <n>s old)`
 and, for a standing block, which block and until when:
 
 ```
-2026-11-23T18:40:12Z swap work->aa live s=94% w=75% target s=30% w=40% last 30m ago reason=threshold unconfirmed (HTTP 429, reading 1800s old); live work has no room: spend limit until 2026-11-23T22:40Z
+2026-11-23T18:40:12Z swap work->aa live s=94% w=75% target s=30% w=40% last 30m ago at 2026-11-23T18:10Z reason=threshold unconfirmed (HTTP 429, reading 1800s old); live work has no room: spend limit until 2026-11-23T22:40Z
 ```
 
 The cycle writes the move's [swap record](#swap-record) from the target
@@ -8259,8 +8363,8 @@ is not woken onto it until a cycle reads it with room. A read the gate made
 of another candidate after it kept the move stays as read, and no `reject:`
 line is written for the login moved onto. Revalidation under the lock takes
 the same move again without a read. A
-live credit login is not covered: a move off it keeps the rules of issue
-#3728.
+live credit login keeps the rules of issue #3728 for a move off it, except
+in a cycle whose reads a 429 ended (below).
 
 This move comes before the [credit fallback](#rotate-credit-fallback) (#3873).
 The credit fallback applies only when there is no candidate at all: when
@@ -8270,6 +8374,44 @@ not used. The ranking rule is unchanged: a last good reading still stands
 in for a failed probe when candidates are ordered (issues #2910 and
 #3734), and a credit login's entry call still decides a move onto it
 (issues #3627 and #3778).
+
+Once a usage read of the cycle has answered HTTP 429 (the live login's or a
+candidate's), the cycle makes no further usage read (issue #3734). A 429
+ends the cycle's reads, the gate's confirming read included. The gate
+reads no target again: a target it would have read is unknown for the cycle
+(`reread: <name> not read after HTTP 429; treated as unknown`). While the
+live login can still run, that is a stay unless another candidate is
+already confirmed by a read in the cycle. Whenever the live login cannot
+run, a credit login included, the move above is made on the reading the
+decision used. A live credit login cannot run when it has a standing
+block, and it then takes the move as a live plan login that cannot
+run does, with no read after the 429 (`unconfirmed (not read
+after HTTP 429, reading <n>s old)`). So does a live plan login whose own
+read answered HTTP 429 on one of the two exceptions of issue
+[#3879](https://github.com/rysweet/amplihack-rs/issues/3879), the credit
+fallback on its failed-probe move and a login whose sign-in ends within the
+margin (see [Rotate failed live probes](#rotate-failed-live-probes)): it has
+to be left, so it counts as one that cannot run. The read of a credit login before an
+`overflow-in` move and the read of a plan login whose stored reset has
+passed are skipped the same way. After the skipped credit read the cycle
+stays while the live login can still run, and so it does before entering
+any credit login the cycle did not read; when the live login cannot still
+run, the move onto the credit login stands on its kept reading and its
+entry call decides (see [Rotate wake](#rotate-wake)). The rule lasts for
+the cycle only, in memory; the next cycle reads as usual. The live login's
+own read is made first and is never decided on a last good reading. The
+one exception to "no further usage read" is the live step's re-read of the
+live login (see "Rotate live reading freshness"): when the live reading is
+judged stale, the live login is still read again after a candidate's 429
+in the same cycle. Skipping that read would leave the live login to the
+held reading the live step substitutes for a stale one, which is an
+earlier reading of the live login, and the live login is never decided on
+a last good reading. Whether a 429 should also stop that read is an open
+decision on issue #3734.
+
+A target taken on its last good reading shows that reading's figures on the
+swap line followed by `last <N>m ago at <UTC minute>`, the time the reading
+was taken (issue #3734).
 
 The model threshold is inclusive and uses the observed percentage, without
 rounding. Existing session eligibility, candidate limits and the all-models
@@ -8382,8 +8524,8 @@ With nothing to count, `<counts>` is `none`. The line holds no profile
 names, and its ALERT key is `no-capacity` for the first wording and
 `no-capacity/known` for the second, so a change of wording writes a new
 line and a change in the counts does not. The stay notes use the keys
-`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed` and
-`no-capacity/session-room`.
+`no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed`,
+`no-capacity/session-room` and `no-capacity/session-room-unknown`.
 `--dry-run` prints the line as `would alert: ...` without the `ALERT: `
 prefix.
 
@@ -8467,9 +8609,45 @@ is not probed, so its swap is not a failed-probe swap and none of these
 rules applies to it. `k` is the number of
 consecutive cycles, including this one, whose live probe failed.
 
+Issue [#3879](https://github.com/rysweet/amplihack-rs/issues/3879): a live
+usage read that answers HTTP 429 is not a reading and says nothing about the
+login's room. This includes a read declined under the retry deadline an
+earlier 429 set. Such a read is not counted in `k`: it leaves `k` unchanged,
+neither raised nor reset, and it never causes the failed-probe swap, whatever
+`k` is. The live login keeps its place for the cycle, and the log says
+`stay: live read answered HTTP 429, not counted as a failed probe`. Evidence
+still moves the host: a standing recorded block, including a step's limit
+stop, and a spend-limit report each move it as before. So does the
+near-threshold swap below, with `reason=projected`, which is decided on the
+last known reading and not on the failed read, also on a login whose
+[sign-in end](#rotate-sign-in-end) is within the margin. Every other failed live probe
+counts, including a timeout, a transport failure, no output, a sign-in error
+and a busy local retry lock.
+
+Two live logins are not given the 429 exception, and on them a 429 read
+counts in `k` as any failed live probe does. One is the
+[credit fallback](#rotate-credit-fallback) named by `--credit-fallback`:
+steps on it are billed to credits, so no plan block is recorded there to move
+the host, and while a plan login has room the third 429 read in a row moves
+the host to it with `reason=failed-probe`. A fallback with plan room of its
+own moves the same way. The other is a live plan login whose
+[sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin`: a
+login whose sign-in is ending is still left during a run of 429 answers, on
+the first such cycle with `reason=sign-in-end` when a target in the live
+login's organisation has session room, and otherwise on the third failure in
+a row. Inside the margin a run of 429 answers counts towards the failed-probe
+swap whether or not such a target exists. Whether the sign-in end is within
+the margin is judged once for each cycle, at the time the cycle measured.
+On both logins, after a live 429 the move is made unconfirmed on the
+target's last good reading, with no read (issue
+[#3734](https://github.com/rysweet/amplihack-rs/issues/3734)): a login that
+has to be left counts as one that cannot run (see
+[Rotate confirmation](#rotate-confirmation)). On any other live plan login
+that can still run, a 429 read gives no unconfirmed move.
+
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
-| The live login has a standing recorded block in the ledger | None of these rules applies, including the home-key stay below: a failed live probe is read as the recorded block, which is evidence of no room, so it does not hold the move off. A target is still taken only on a read made in the cycle; see [Rotate confirmation](#rotate-confirmation). A session or weekly block that a step wrote on the live plan login therefore moves the rotator on the first cycle after the block is written, inside the post-swap hold or not. A limit on one model writes no block, and the rules below apply. | as the swap line. Inside the post-swap hold, a session or weekly step block adds `; hold ended: a step hit the <kind> on <from>, blocked until <time>, not a reading`, where `<kind>` is `session limit` or `weekly limit` |
+| The live login has a standing recorded block in the ledger | None of these rules applies, including the home-key stay below: a failed live probe is read as the recorded block, which is evidence of no room, so it does not hold the move off. A target is still taken only on a read made in the cycle; see [Rotate confirmation](#rotate-confirmation). A session or weekly block that a step wrote on the live plan login therefore moves the rotator on the first cycle after the block is written, inside the post-swap hold or not. A limit on one model writes no block, and the rules below apply. | as the swap line. Inside the post-swap hold, when the live probe has also failed three counted times in a row, a session or weekly step block adds `; hold ended: a step hit the <kind> on <from>, blocked until <time>, not a reading`, where `<kind>` is `session limit` or `weekly limit`. A read that answered HTTP 429 is not counted, so with fewer than three counted failures the move still goes ahead and the line has no such ending |
 | `k < 3` | Stay. | `stay: live probe failed (<k>/3)` |
 | The [API-key login check](#api-key-login-check) passes on the `$HOME` files and the API key is not live | Stay. | `stay: live probe failed; home key (<detail>) applies to every login once live, a swap changes nothing`; see [API-key login check](#api-key-login-check) |
 | Otherwise | Swap to the first-ranked qualifying candidate after a fresh confirmation, per [Rotate target choice](#rotate-target-choice), inside the post-swap hold or not. | `swap <from>-><to> live failed target s=<n>% w=<n>% reason=failed-probe`. Inside the hold, the line adds the usage evidence when there is some, then `; hold ended: live probe of <from> failed <k> times in a row` |
@@ -11675,7 +11853,12 @@ starts no rotator.
 - A live named profile whose sign-in has ended is left to the cycle's own
   decision: its ALERT stands.
 - No rule is needed to leave it. The first cycle in which a plan login has
-  room makes the ordinary relief move there.
+  room makes the ordinary relief move there. When the fallback's live read
+  fails, the move waits for the third failed read in a row, as on any live
+  login, and a read that answers HTTP 429 counts here
+  ([Rotate failed live probes](#rotate-failed-live-probes)). After that
+  429 the move is made unconfirmed on the target's last good reading, with
+  no read (issue [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)).
 - Every cycle with the setting writes one line about the named profile to
   the rotate log, whatever it decides: that it is taken, that it is not
   taken and why, or that the host is on it and why. On every ALERT the line
@@ -13522,7 +13705,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 | `rotate.log.1` | The previous log, after rotation. |
 | `rotate.err` | The background process's own stdout and stderr, and one line from each launch that [started](#rotate-autostart) a rotator or failed to. Not rotated. |
 | `autostart` | The [autostart](#rotate-autostart) setting: `on` or `off` and a newline. Missing means on. |
-| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile or the credit fallback taken for want of plan room, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins (the credit fallback taken for want of plan room counts as a plan login), `rotator_plan_move` (`true`; left out otherwise, and read by the [login-move resume](#login-move-resume) hook). Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
+| `swap.json` | The [swap record](#swap-record): `seq`, `live_login`, `from_login`, `swapped_at`, `reading` (`session`, `week`, `measured_at`), for a marked overflow profile or the credit fallback taken for want of plan room, `overflow` (`tier`, `spend_block`), when the new login has no room for a model, `no_room_models`, and, when the rotator's own cycle moved between two plan logins (the credit fallback taken for want of plan room counts as a plan login), `rotator_plan_move` (`true`; left out otherwise), and, when the rotator's own cycle moved to or from a credit login with no API-key login on either side, `rotator_credit_move` (`true`; left out otherwise). The two are never both `true`, and both are read by the [login-move resume](#login-move-resume) hook. Written atomically, mode `0600`, under the rotate lock, only after a successful swap in a rotate cycle or a `profile switch` that moved a login. Read by the [limit-resume hook](#rotate-session-resume). Not part of the ledger; deleting it is safe, and the next swap writes `seq` 1. |
 | `pin` | The [rotation pin](#rotate-pin): one profile name and a newline. Written by `profile switch <name>`, removed by `profile switch --none`. Not part of the ledger. |
 | `sessions-archive.last` | When the [daily session archive](#rotate-daily-session-archive) last started: epoch seconds and a newline. Written atomically before each run; removed when a run stops early after archiving something, so the next pass carries on. |
 | `owner` | The [owner marker](#rotate-owner): `unit=`, `pid=` and `since=` lines. Written by a supervised `rotate watch`, removed only by `rotate owner clear`. Not part of the ledger. |
@@ -13709,10 +13892,13 @@ run and prints their `reread:` lines; see
 | `model entry: credit login <name>; a call naming <model> met a limit; no room for <model> until <time>` | The entry call on credit login `<name>` named `<model>` and met a limit. Written after the `overflow: credit login <name> not entered this cycle` line: the ordinary record of that model limit, or `<model> limit not recorded (<reason>)`. No whole-login block or recurring call is added. |
 | `model entry: move onto login <name> goes ahead without a <model> check; <cause>` | The entry call naming `<model>` on target `<name>` failed or gave an empty answer, or got no answer, for the cause given. Nothing is recorded and the move goes ahead. On a credit login with no accepted call in the cycle, this line follows a failed exit or an empty answer only, and the move still waits on the [call on that login](#entering-a-credit-login) with no model named. |
 | `stay: live probe failed (<k>/3)` | The live probe failed for the `k`th cycle in a row; no swap yet. |
+| `stay: live read answered HTTP 429, not counted as a failed probe` | The live read answered HTTP 429, or was declined under the retry deadline an earlier 429 set. The count of [failed live probes](#rotate-failed-live-probes) is left as it was, and the failed-probe swap is not made. |
 | `reread: <name> reading stale s=<n>% w=<n>%; fresh s=<n>% w=<n>%` | The chosen swap target received its required confirmation by the [probe method](#probe-method), with passive readings off. The first figures are those the decision used, the second those of the new read, formatted as in the `swap` line (`w=?` when no weekly window was read). The decision was then made again on the new figures. |
 | `stale live reading; re-read` | The live login's reading was [frozen, old or lagging](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |
 | `reread: <name> live <stored direct reading\|direct re-read> <figures> observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned, written as in the `swap` line (`s=<n>% w=<n>%` rounded down, `exhausted s=<n>% w=<n>%` for a full reading, `failed`, or `unknown, still running`), and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the active login has a standing block. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
+| `reread: <name> not read after HTTP 429; treated as unknown` | Issue #3734. A usage read of the cycle answered HTTP 429, so the confirmation did not read this target. It is unknown for the cycle. |
+| `reread: <name> not read after HTTP 429` | Issue #3734. A usage read of the cycle answered HTTP 429, so the credit login was not read before an `overflow-in` move. While the live login can still run the cycle stays; otherwise the move stands on its kept reading and the entry call decides. |
 | `reread: <name> time limit reached; treated as unknown` | The existing target probe deadline left no time for confirmation. The target remains unconfirmed and no swap is made. The live re-read has a separate existing budget. |
 | `damp: <name> swapped away exhausted; no later reading shows room` | `<name>` is in the ledger's `swapped_away`, and its re-read shows it still at or above `--session-at` or `--week-at`, or exhausted. It stays damped. See [Swap-back damping](#swap-back-damping). |
 | `damp: <name> later reading shows room; swap-back allowed` | A reading of `<name>` taken after the rotator swapped away from it shows room, so its `swapped_away` entry was removed. Written in the [record step](#rotate-cycle), after the cycle's `swap`, stay or ALERT line, and never by `--dry-run`. |
@@ -13815,7 +14001,7 @@ Identity refusals write an ALERT on every affected rotation cycle;
 manual switches report the refusal on every attempt. Other ALERTs are
 written only when their key (`no-capacity`, `no-capacity/known`,
 `no-capacity/stay`, `no-capacity/held`, `no-capacity/unconfirmed`,
-`no-capacity/session-room`, `no-login`, `hand-change`, `home-unreadable`, `ambiguous`, `inconsistent`, `auto-switch` or `refused <reason>`
+`no-capacity/session-room`, `no-capacity/session-room-unknown`, `no-login`, `hand-change`, `home-unreadable`, `ambiguous`, `inconsistent`, `auto-switch` or `refused <reason>`
 for a swap refused under [Swap](#rotate-swap), plus the live
 profile) differs from the key
 stored in the ledger. A key is `<kind>:<live profile or ->`, so
@@ -15104,7 +15290,8 @@ rename, so a reader never sees a partial file.
   "live_login": "spare",
   "from_login": "work",
   "swapped_at": 1762654215,
-  "reading": { "session": 12, "week": 31, "measured_at": 1762654190 }
+  "reading": { "session": 12, "week": 31, "measured_at": 1762654190 },
+  "rotator_plan_move": true
 }
 ```
 
@@ -15117,6 +15304,8 @@ rename, so a reader never sees a partial file.
 | `reading.session`, `reading.week` | The new login's session and weekly use from this cycle's measured reading, rounded up to a whole percent and clamped to 0–255. |
 | `reading.measured_at` | Epoch seconds when that reading was taken. |
 | `overflow` | Present only when the new login is a marked [overflow profile](#rotate-overflow), or the [credit fallback](#rotate-credit-fallback) taken for want of plan room: an object with `tier`, its tier in `overflow=` (1 to 9 for a credit profile, 10 for the API-key profile, 0 for the credit fallback), and `spend_block`, `true` when a spend block in the ledger, or the [API-key block](#api-key-block) for the API-key profile, stood on it when the record was written; for the credit fallback, only an active spend-limit or credit-limit block counts. Left out for a plan login. |
+| `rotator_plan_move` | `true` only when the rotator's own cycle made the move between two plan logins; a move onto the credit fallback for want of plan room counts as one. Left out otherwise. Read by the [login-move resume](#login-move-resume) hook. |
+| `rotator_credit_move` | `true` only when the rotator's own cycle made the move to or from a credit login (a marked overflow profile below the API-key tier), with no API-key login on either side (issue #3851). Left out otherwise, and never `true` together with `rotator_plan_move`. Read by the [login-move resume](#login-move-resume) hook. |
 | `no_room_models` | Present only when the new login has no room for one or more models at the swap (issue #3706): the sorted model nouns (`Fable`, `Opus`, `Sonnet`) for which its probe in the cycle read a week labelled with that model at or above `--week-at` with its reset ahead, or for which a step's [record of a limit on one model](#a-limit-on-one-model) stands. Read by the limit-resume hook for a session stopped by one model's limit; a reader without the field judges the record on its figures alone. |
 
 A swap onto a marked overflow profile looks like this:
@@ -15128,7 +15317,8 @@ A swap onto a marked overflow profile looks like this:
   "from_login": "work",
   "swapped_at": 1762654215,
   "reading": { "session": 0, "week": 100, "measured_at": 1762654190 },
-  "overflow": { "tier": 2, "spend_block": false }
+  "overflow": { "tier": 2, "spend_block": false },
+  "rotator_credit_move": true
 }
 ```
 
@@ -15409,15 +15599,20 @@ A move qualifies only when all of these hold, read together:
 
 - the swap record names a move to another login (`from_login` is not
   `live_login`);
-- the record carries `rotator_plan_move`, which only the rotator's own
-  cycle writes, and only for a move between plan logins: a `profile
-  switch`, a move onto or off an overflow login and a move involving an
-  API-key login leave it out, so none of them qualifies. A move onto the
+- the record carries `rotator_plan_move` or `rotator_credit_move`, which
+  only the rotator's own cycle writes. `rotator_plan_move` marks a move
+  between plan logins; a move onto the
   [credit fallback](#rotate-credit-fallback) for want of plan room counts
-  as a move between plan logins and carries it;
-- the record has no overflow, or only the credit fallback's (tier `0`),
-  and the ledger still shows the record's `live_login` live, not on an
-  overflow profile and not as an API-key login.
+  as one. `rotator_credit_move` marks a move to or from a credit login
+  (issue #3851). A `profile switch` and a move with an API-key login on
+  either side carry neither, so none of them qualifies;
+- for `rotator_plan_move`, the record has no overflow, or only the credit
+  fallback's (tier `0`), and the ledger does not show the live login on an
+  overflow profile. For `rotator_credit_move`, the record's overflow tier,
+  when there is one, is below the API-key tier, so the login made live may
+  be a credit login or a plan login;
+- either way, the ledger still shows the record's `live_login` live and
+  not as an API-key login.
 
   The ledger's last cycle is not asked whether it was a `swapped` cycle.
   The rotator rewrites the last cycle every interval (600 seconds by
@@ -15438,110 +15633,236 @@ waits for the next record, a prompt in the session (`moved-on`), a newer
 `move-resume` hook for the same session (`moved-on` with `superseded`),
 the session's exit or 7 days (`no-capacity-timeout`). On a qualifying move it
 re-checks auto-switch and the event marker, proves its pane by the
-[resume keys](#resume-keys) check, and takes one capture. Each screen is
+[resume keys](#resume-keys) check, and captures the pane. Each screen is
 matched by its own text, lowercased; nothing from it is logged.
 
 | Screen | Recognised by | What the hook does |
 |---|---|---|
 | Refusal | The line `This session belongs to another account, so nothing was sent.` with no conversation turn below it | Sends the resume keys |
-| Account-change menu | Option lines starting `Continue, and don't ask again` and `Exit Claude Code`; the selected option is the one menu line with the cursor (`>` or `❯`) | Sends Enter only when `Continue, and don't ask again` is selected; otherwise no keys (`selection-unproven`) |
-| Confirm screen | The text `From then on, this conversation's loops and scheduled tasks can run` | No keys (`confirm-unproven`) |
+| Account menu | An option line `Exit Claude Code` and one starting `Continue, and don't ask again` or reading `Copy to <account> and continue`; the selected option is the one menu line with the cursor (`>` or `❯`) | Moves the cursor one Down or Up at a time to `Continue, and don't ask again` when it is offered, else to `Copy to <account> and continue`, then sends Enter; no keys when the cursor cannot be proved on a menu line (`selection-unproven`) |
+| Confirmation screen | A title starting `Copy this session to` or `Continue this session as`, or text starting `Continuing this conversation in a new account` or `From then on, this conversation's loops and scheduled tasks can run`, above the options `Continue` and `Go Back` | Up from `Go Back`, then Enter on `Continue`; nothing while the options are drawn dim (still disabled) |
 | None of these, readable | | No keys; the move is deferred (`not-resumed`, `move-deferred`) |
 | Unreadable | | No keys (`screen-unreadable`) |
 
-The hook takes at most one step per move and then ends. It does not wait
-for the screen that follows its keys, because no event between steps has
-been shown: that answering the menu raises `UserPromptSubmit` is not
-known, and a timer, retry or poll is not used.
+The account menu's options carry no numbers and come in this order, each
+only when it applies: `Exit Claude Code`, `Change login`, `Copy to
+<account> and continue`, `Continue, and don't ask again for <account> …
+<account>`. Its cursor starts on `Exit Claude Code`. The hook never
+chooses `Exit Claude Code` or `Change login`, never sends End, Page or a
+printable key to the menu, and sends Enter only when a capture shows the
+cursor on the option it chose. The confirmation screen's cursor starts on
+`Go Back`, and its options ignore keys, drawn dim, for a moment after it
+shows.
 
-The other event considered, a tmux hook on activity in the session's pane,
-was tried with stand-in output in a private tmux server
-(`scripts/probe-tmux-activity-hook.sh`, tmux 3.7b) and does not give one
-event per screen. tmux has no activity hook for a single pane:
-`alert-activity` is raised for a window with `monitor-activity` on, and
-not again for a window already flagged until a client selects it. Four
-bursts of output, one second apart, in each of two windows gave these
-runs of the hook:
+Each screen after the first is read after the pane has drawn again. The
+hook asks tmux to copy the pane's output into a named pipe in the private
+`resume/` folder (`pipe-pane -O`, which tmux runs as `exec cat > '<the
+pipe>'`); its one `poll(2)` wait wakes when bytes arrive, reads them away
+unseen and captures the pane again, with `-e`, so dim options are seen as
+such. No timer, interval or retry is used.
 
-| Session | `activity-action` | Current window | Other window |
-|---|---|---|---|
-| Detached | `other` (default) | 0 | 1 |
-| Detached | `any` | 1 | 1 |
-| Attached | `other` (default) | 0 | 0 |
-| Attached | `any` | 4 | 0 |
+The pipe is opened by one `if-shell -F '#{pane_pipe}'` run, which tmux
+carries out as one command: when the pane already has a pipe it prints
+`busy` and changes nothing, so the watch is refused and the other
+program's pipe is kept. (`pipe-pane -o` is not used: on a pane that has a
+pipe it closes that pipe and still exits 0.) The run also sets the pane
+option `@amplihack-pane-watch` to the hook's process id. When the hook
+ends, a second `if-shell` run closes the pane's pipe only while the pane
+has one and that option still names the hook, and the named pipe is
+removed. A hook that is killed first (the hook timeout, or a group
+`SIGKILL` as the session ends) cannot do either: the pane's copy closes
+itself at the pane's next output, once the named pipe has no reader, and
+the next hook of the same user to start removes every
+`resume/pane-draws-<pid>` named pipe whose process id no longer runs. The
+pane keeps the `@amplihack-pane-watch` option naming the dead hook; it is
+read only to close a pipe that option names, and the next watch of that
+pane sets it again. A program that replaces the pane's pipe while the hook watches
+(a `pipe-pane` without `-o`) is not seen, and its pipe is closed when the
+hook ends. A pane that already logs through `pipe-pane`, such as one
+under the tmux-logging plugin, is never watched: its screens after the
+first are left for a person, logged as below.
 
-Only a window a client is showing, with `activity-action any` (a session
-option that also changes what tmux shows the person), gets an event per
-screen. A session in a detached tmux session, as amplihack's own runs
-are, would get at most one event after the resume keys: enough to mark
-the menu, never the confirm screen after it, and with no way to tell
-which screen raised it. The steps after the first are therefore not
-taken, as the owner's ruling provides when they cannot be made
-event-driven. So:
+A capture can be taken before the hook's last key took effect, or while
+Claude Code is partway through drawing a screen. So the hook sends one key
+per step (the resume keys go as one unit) and reads the next screen
+against what that key should make it show. A capture that still shows the
+state before the key, or a frame the hook does not recognise, waits for
+the next draw and gets no key; a menu cursor where the hook's keys did not
+put it ends the walk with no keys (`selection-unproven`). With one key on
+its way at a time, the cursor cannot be moved past the chosen option,
+whether or not the menu wraps. After Enter on the menu only the
+confirmation screen goes on: the menu still on screen, or any other frame,
+waits, and nothing but Enter on `Continue` ends the walk as
+`resumed-keys`. One walk reads at most 32 draws while it waits, then
+leaves the screen for a person (`selection-unproven` or
+`confirm-unproven`). A tmux activity hook was tried first with stand-in
+output in a private tmux server (`scripts/probe-tmux-activity-hook.sh`,
+tmux 3.7b) and does not give one event per screen: `alert-activity` is
+raised per window, at most once for a window in a detached session until a
+client selects it.
 
-- after the resume keys are sent to the refusal, the account-change menu
-  that the resumed turn brings up waits for a person, unless Claude Code
-  honours the pair held in `approvedAccountMoves` and shows no menu, which
-  has not been shown. The keys end in Enter, which is what lets the session
-  go on and the menu appear; no `Stop` or swap event follows them while
-  the menu is open, so no hook captures it. On the refusal path the hook
-  therefore removes only the first wait, at `nothing was sent`. The menu
-  branch below runs only when a hook's one capture finds a menu already
-  on screen;
-- after the menu is answered, its confirm screen waits for a person;
-- a menu whose cursor is on `Continue this session as …` or any option
-  other than `Continue, and don't ask again` waits for a person. The hook
-  sends no arrow or number keys, because a moved cursor would have to be
-  proved by a second capture before Enter. If Claude Code selects another
-  option by default, every such menu ends as `selection-unproven`.
+When the pane cannot be watched, the hook takes only the steps it took
+before the walk (the resume keys, and Enter on the menu's chosen option)
+and ends: `resumed-keys` after the resume keys, and `screen-unrecognised`
+with `confirm-unproven` after the menu's Enter, as the confirmation screen
+it brings up cannot be read. Any other screen waits for a person
+(`selection-unproven` or `confirm-unproven`). After the resume keys, a
+screen that is none of those above, such as the submitted prompt drawn
+below the refusal or an empty capture, waits for the next draw, because
+the menu can come up after it. A session that goes on draws all the time,
+so its walk spends its 32 draws and ends with `resumed-keys`. A walk takes
+at most eight key steps for one move.
 
-Enter is never sent while `Exit Claude Code` or any other option is
-selected. The move is claimed under the resume lock with its own event key,
-in a domain apart from the limit events', before the keys; keys that fail
-release the claim. Every key is preceded by the same alive and foreground
-check as the limit-resume hook.
+The move is claimed under the resume lock with its own event key, in a
+domain apart from the limit events', before the first keys; first keys that
+fail release the claim. Every key is preceded by the same alive and
+foreground check as the limit-resume hook.
 
 A move made while the session is idle is seen by the hook waiting from the
 turn before, whose capture shows the idle prompt. That hook sends nothing,
-records the move under `resume/deferred/` for the session, and logs
-`not-resumed` with `move-deferred`. The next prompt is the first one the
-move can refuse; the hook that starts when that turn ends takes the record,
-so the move counts as inside its turn and a refusal on screen is answered.
-This holds however many rotator cycles have run since the move, because
-the swap record, not the last cycle, says the rotator made it. When the
-hook that takes the record finds on its first read that the move no
-longer qualifies (another login is live, or a newer swap record replaced
-it), it logs `not-resumed` with `deferral-dropped` and then waits as for
-any turn, so a deferral never ends without a line.
+records the move under `resume/deferred/` for the session, logs
+`not-resumed` with `move-deferred`, and goes on waiting. From then on it
+watches the pane and walks the first move screen that shows, so an
+account menu that comes up for the session's next prompt is answered even
+though no turn has ended; it then takes the record. The watch starts at
+the deferral and again when the next prompt is written, because the menu
+can show before or after that prompt's marker is written: the order was
+read from Claude Code's bundled script and not observed. A newer rotator
+move while the hook waits wakes it to read the swap record again, and a
+newer record that qualifies from the deferral's time replaces the one
+deferred, so the menu answers the newest move.
+The watch can last as long as the hook may wait, so before any key the
+hook reads the setting and the swap record again: with auto-switch off it
+logs `disabled`, and when the record is no longer the same move or the
+move no longer qualifies (a hand `profile switch`, or a move onto an
+API-key login, since the deferral) it logs `not-resumed` with
+`deferral-dropped`. Either way it sends no keys. When a newer hook took
+the record first, this one ends as `moved-on` with `superseded` and the
+newer one answers the move. Each time the watch starts, at the deferral
+and at the prompt, it reads the pane once, for a screen drawn before the
+watch was on. A menu whose cursor is not yet proved, most often the frame
+that brought it up caught part-drawn, does not end the watch: it reads
+on, within the same budget, for a frame with the cursor proved.
+Before the next prompt's marker the session sits at its input prompt for
+as long as the person takes, and each keystroke, resize or status-line
+redraw is a draw. A capture that positively shows that input screen
+(`at-prompt` below) counts against a budget of its own, 1,024 draws, set
+above any typed prompt, so a menu drawn before the marker is read however
+much was typed first. Any other capture before the marker counts against
+32: a turn that runs with no prompt typed, whether or not its working
+line shows `esc to interrupt` (`turn-running` or `screen-unknown`), and
+an unreadable pane. Once either budget is spent, later draws wake the
+hook but are not read until that prompt. From the prompt the watch reads at most 32 more
+draws, whatever they show. A turn that runs draws all the time, so when none of
+the draws after the prompt shows a move screen the watch ends
+(`moved-on`, `draws-spent`), and a second prompt also ends it
+(`moved-on`), leaving the record in place. A watch refused at the
+deferral is logged as `not-resumed` with the I/O error kind
+(`AlreadyExists` when the pane already has a pipe of its own) and tried
+again at the prompt; refused there too, the hook ends as `moved-on` with
+the error kind. The pane's one pipe is held from the deferral until a move
+screen shows or the watch ends, which can be as long as the hook may wait
+(7 days) for a session left idle. For that time a program that logs the
+pane through `pipe-pane` meets the hook's pipe. A `pipe-pane -o` toggle
+closes the hook's pipe and starts no logging, so the hook reads no more
+draws; a second toggle, or a `pipe-pane` without `-o`, opens the logging
+pipe while the pane still carries the hook's tag, so that pipe is closed
+when the hook ends. If it cannot watch the pane, or ends first, the hook that starts when the next
+turn ends takes the record, so the move counts as inside its turn and a
+refusal on screen is answered. This holds however many rotator cycles have
+run since the move, because the swap record, not the last cycle, says the
+rotator made it. When the hook that takes the record finds on its first
+read that the move no longer qualifies (another login is live, or a newer
+swap record replaced it), it logs `not-resumed` with `deferral-dropped`
+and then waits as for any turn, so a deferral never ends without a line.
 A move is deferred once: when the hook that took it finds none of the
-move screens either, it logs `screen-unrecognised` with `screen-unknown`
-and the move is not offered again. An untaken record is pruned with the
+move screens either, it logs `screen-unrecognised` with that screen's
+`detail` (`at-prompt`, `turn-running` or `screen-unknown`) and the move is
+not offered again. An untaken record is pruned with the
 prompt markers.
 
 At most one hook per session waits. Before it arms its watches, each hook
 writes its process id and start time to `resume/waiting/` under the
 session's hash, replacing the name of any earlier hook, and it also watches
-that directory. A waiting hook that sees the name replaced ends as
+that directory. A waiting hook that sees the name replaced, or finds
+it gone because a copy moved it to a new conversation id, ends as
 `moved-on` with `superseded`; one replaced between its own write and its
 watch finds this in the one read it makes after arming. This bounds the
 waiters for turns that start without a typed prompt, such as a turn woken
 by the limit-resume hook's exit `2`, which write no prompt marker. With no
 prompt between them, the newer hook judges moves from the same time as the
-older one, so a move the older would have answered is not lost. A name is
+older one, so a move the older would have answered is not lost. A hook
+that is walking the move screens does not end when its name is replaced
+once it has taken the deferred record it walks or claimed the move: the
+refused turn's own `Stop` names a newer hook just as the menu shows, and
+that hook can no longer take the move, so standing down would leave the
+menu half-walked. The newer hook goes on waiting for its own turn. A name is
 pruned with the prompt markers.
 
-Its log lines use the outcomes of the limit-resume hook. `resumed-keys`
-carries the `detail` `menu-answered` for the menu and none for the
-refusal; it is the hook's last line. `screen-unrecognised` exits `0` here
-and carries one of `selection-unproven`, `confirm-unproven`,
-`screen-unknown` or `screen-unreadable`.
+After `Copy to <account> and continue`, the session goes on under a new
+conversation id, and the hooks' records for it move to that id. When the
+hook answers the confirmation screen after a copy, it writes, under
+`resume/copied/`, the old session's hash, the time, and the process id and
+start time of the Claude Code process that holds the pane, named by a hash
+of the tmux server (`$TMUX` without its client session index) and the pane
+id (`$TMUX_PANE`). The next hook in that pane under another session id
+whose own ancestors include that same process (the copy goes on in the
+same process), the `UserPromptSubmit` hook at the next prompt or the
+`move-resume` hook when the next turn ends, then moves the old session's
+resume record, prompt marker, deferred move and waiter name to its own id,
+under the resume lock, and removes the copy record. A `claude` started
+later in the same pane is another process: it takes nothing and takes no
+lock, and the record stays for the copied session. The
+`UserPromptSubmit` hook tries the lock once and never waits for it; when
+it does not get it, the prompt is still recorded and the session's next
+`move-resume` hook moves the records. A copy record written when the
+confirmation's Enter was sent but no copy followed names a process whose
+session id did not change, so no hook takes it, and it is pruned with
+the prompt markers. A record already kept under the
+new id stays, and a resume record gains the old times. A copy older than
+the prompt markers' retention is removed without moving anything, and an
+untaken one is pruned with them. When the hook's environment does not
+name the pane it typed into, it still confirms the copy and logs
+`guard-failed` with `copy-unlinked`, since nothing ties the records to the
+new id. A copy record that is not a private file of this user, or not in
+its form, is an error: the `move-resume` hook ends as `guard-failed`.
+
+Its log lines use the outcomes of the limit-resume hook, and one more.
+Each step whose keys lead to another screen logs `keys-sent`, with
+`keys_sent` counting every key sent so far and the step's `detail`:
+`menu-moved` for a cursor move on the menu, `menu-answered` for Enter on
+the menu, `confirm-moved` for Up on the confirmation screen, and none for
+the resume keys. So a walk that still waits for a draw shows in
+`resume.log`. `resumed-keys` is the walk's last line and carries
+`confirm-answered` after Enter on `Continue`, and no `detail` after the
+resume keys. A walk that ends while it waits (`session-gone`,
+`watch-lost` or `no-capacity-timeout`) carries the `detail` of the last
+step it sent: `menu-moved`, `menu-answered` or `confirm-moved`. `screen-unrecognised` exits `0` here and carries
+one of `selection-unproven`, `confirm-unproven`, `at-prompt`,
+`turn-running`, `screen-unknown` or `screen-unreadable`. Each of the last
+four is a screen that shows none of the move screens. `turn-running` shows
+the line of a running turn (`esc to interrupt`). `at-prompt` is the
+session idle at its input prompt, with or without a prompt being typed,
+and only when the screen proves it: a horizontal rule with the `>` input
+line under it, and above the rule, past blank and indented lines, a reply
+line (`●` or `⏺`) as the nearest line that starts in the first column. A
+running turn's working line sits there instead, so a turn whose working
+line is cut off or worded otherwise is not `at-prompt`. `screen-unknown`
+is any other such screen.
 
 Cost: every session in which auto-switch is on keeps one waiting hook
 process, with its watches and pidfd, from the end of each turn until the
 next prompt, the end of the next turn (when a newer hook supersedes it),
-its exit or 7 days. Each rotator swap wakes all of them to
+its exit or 7 days. A hook that defers a move waits past the next prompt
+too, until its watch ends. Each rotator swap wakes all of them to
 read the swap record, and a swap that qualifies costs each a pane check and
-one capture. Before this hook, a waiting process existed only after a
+one capture, then one capture for each draw its walk reads, at most 32. A
+deferred move's watch reads one capture when it starts, at the deferral
+and again at the next prompt. Before the prompt it reads at most 1,024
+draws that show the idle input screen (`at-prompt`: one or two per
+keystroke while that prompt is typed, or a status line redrawn on an
+interval) and at most 32 other draws, and after the prompt at most 32
+more. Before this hook, a waiting process existed only after a
 `StopFailure` with `rate_limit`.
 
 Each waiting hook holds one inotify instance, and the kernel limits
@@ -16011,10 +16332,10 @@ after `cycle` appear only when they apply:
 | `swap_seq` | The `seq` of the swap record the decision was about. |
 | `swap_live` | That record's `live_login`. |
 | `pane` | The first 12 hex digits of the SHA-256 of the pane id, when keys were sent or tried, or a pane was proved or refused. The log does not say whether the pane came from the environment or from the lookup by terminal. |
-| `keys_sent` | How many of the four keys were sent (0–4). |
+| `keys_sent` | How many keys were sent. On the limit path, how many of its four keys (0–4). On the move path, every key the walk has sent so far, at most 10 on a full walk: the four resume keys, at most three moves and Enter on the menu, and Up and Enter on the confirmation (see [Login-move resume](#login-move-resume)). |
 | `resumes` | How many key resumes the session's record already held in the last 24 hours when the record was read, in step 5. It does not count the resume this line is about, so the first resume of a session logs `resumes=0`. A record that could not be parsed reads as `0`. Evidence for an operator; nothing branches on it. |
 | `error` | Always last, on every line. The payload's `error` value reduced to lowercase ASCII, with every character outside `a-z` and `_` written as `_`, at most 32 characters. An absent or non-string value gives `error=`. The value always matches `^[a-z_]*$`; `error_details` and message text are never read into the line. |
-| `detail` | Why there was no keys path, or why a watch or key failed: `session-gone` (the session exited, or was suspended while keys were sent), or the name of the I/O error kind, such as `NotFound` or `PermissionDenied`. For `not-resumed`, the one fixed word `no-tmux-pane` (no pane was named or found). For `pane-unverified`, one of `bad-pane-id`, `no-tty-ancestor`, `walk-limit`, `unreadable-proc`, `tty-mismatch` or `not-foreground`. For `screen-unrecognised`, `screen-unreadable`, `screen-unknown`, `account-change-menu` or `turn-in-view`. The value is always one of these fixed words, never text taken from the pane, `tmux`, `/proc` or the environment. |
+| `detail` | Why there was no keys path, or why a watch or key failed: `session-gone` (the session exited, or was suspended while keys were sent), or the name of the I/O error kind, such as `NotFound` or `PermissionDenied`. For `not-resumed`, the one fixed word `no-tmux-pane` (no pane was named or found), or on the move path the words given under [Login-move resume](#login-move-resume) and the I/O error kind of a pane watch refused at a deferral. For `pane-unverified`, one of `bad-pane-id`, `no-tty-ancestor`, `walk-limit`, `unreadable-proc`, `tty-mismatch` or `not-foreground`. For `screen-unrecognised`, `screen-unreadable`, `screen-unknown`, `account-change-menu` or `turn-in-view`. The value is always one of these fixed words, never text taken from the pane, `tmux`, `/proc` or the environment. |
 
 Every field holds only `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`; any other
 character is written as `-`. The log never holds message text, error text,
@@ -16043,6 +16364,7 @@ outcome or the exit code, and it is never silent:
 | `resume-keys-failed` | `0` | A key failed or the session exited part way; `keys_sent` says how many went. The record of the event is released so the next room event tries again. No exit `2` follows. |
 | `swap-stale` | — | A new swap record was swapped at or before the stop. The hook keeps waiting. Never the final outcome. |
 | `swap-no-room` | — | A new swap record shows the new login at 100% on a window, or, for a session stopped by one model's limit, lists that model in `no_room_models`. The hook keeps waiting. Never the final outcome. |
+| `keys-sent` | — | `move-resume` only: one step's keys went to the pane and the hook waits for its next draw. `keys_sent` counts every key sent so far; `detail` names the step (see [Login-move resume](#login-move-resume)). Never the final outcome. |
 | `watch-lost` | `0` | The [event wait](#event-wait) could not be set up, or a watch was lost. Never resumes. |
 | `no-capacity-timeout` | `0` | No swap record with room within 7 days. |
 | `moved-on` | `0` | You sent a prompt in that session during the wait, so the hook did not resume it. `detail` names the check that decided it: `limit-screen-gone` at the prompt event, `stop-line-absent` at the re-check before a resume, when the pane shows no stop line (`send a prompt to continue`, the spend-limit line or a per-model stop line, #3784) and no spend-limit menu below the last turn, `screen-unreadable`, `no-tmux-pane`, or a pane refusal reason. A prompt marker written by Claude Code's own automatic continue does not end the wait while the pane shows a limit screen (#3771); see step 8 of [Resume decision](#resume-decision). |

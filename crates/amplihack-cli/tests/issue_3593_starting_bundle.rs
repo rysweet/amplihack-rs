@@ -342,7 +342,8 @@ case "$1" in
     ln -s "$AMPLIHACK_TRANSITION_NEW_BUNDLE" "$AMPLIHACK_TRANSITION_PUBLISHED.new"
     mv -Tf "$AMPLIHACK_TRANSITION_PUBLISHED.new" "$AMPLIHACK_TRANSITION_PUBLISHED"
     unset AMPLIHACK_BUNDLE_ROOT AMPLIHACK_HOME
-    exec "$@"
+    "$@" >&2
+    sh -c 'echo $$'
     ;;
   *) exit 1 ;;
 esac

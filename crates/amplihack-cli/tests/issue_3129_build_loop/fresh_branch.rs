@@ -262,3 +262,92 @@ fn a_declined_switch_changes_nothing() {
     );
     assert!(!s.state.join("identity.json").exists());
 }
+
+// #2626: the build agent pushes from this worktree with plain git, so
+// prepare-worktree installs the repository's hooks there and refuses a
+// worktree that still lacks them.
+
+/// A stand-in `pre-commit`: `install` writes a pre-commit and a pre-push hook
+/// into git's hooks folder, or fails when `works` is false.
+fn stub_pre_commit(s: &Setup, works: bool) {
+    let body = if works {
+        "#!/usr/bin/env bash\n[ \"$1\" = install ] || exit 2\n\
+         d=\"$(git rev-parse --path-format=absolute --git-path hooks)\"; mkdir -p \"$d\"\n\
+         for t in pre-commit pre-push; do printf '#!/bin/sh\\nexit 0\\n' > \"$d/$t\"; chmod +x \"$d/$t\"; done\n"
+    } else {
+        "#!/usr/bin/env bash\necho 'stand-in pre-commit: install failed' >&2\nexit 1\n"
+    };
+    crate::support::exec_stub::write_executable(&s.w.bin.join("pre-commit"), body, 0o755);
+}
+
+/// The run's worktree, with a committed .pre-commit-config.yaml and no hooks.
+fn with_hooks_config(s: &Setup) -> PathBuf {
+    fs::write(s.worktree.join(".pre-commit-config.yaml"), "repos: []\n").unwrap();
+    git(&s.worktree, &["add", ".pre-commit-config.yaml"]);
+    git(&s.worktree, &["commit", "-qm", "hooks config"]);
+    let hooks = PathBuf::from(git(
+        &s.worktree,
+        &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+    ));
+    for h in ["pre-commit", "pre-push"] {
+        assert!(!hooks.join(h).exists(), "the fixture starts without {h}");
+    }
+    hooks
+}
+
+#[test]
+fn prepare_worktree_installs_the_repository_hooks_in_the_runs_worktree() {
+    let s = setup();
+    let hooks = with_hooks_config(&s);
+    stub_pre_commit(&s, true);
+
+    let r = prepare(&s, "0001", &json!({}));
+    assert_eq!(r["outcome"], "ready", "{r}");
+    for h in ["pre-commit", "pre-push"] {
+        assert!(
+            hooks.join(h).is_file(),
+            "prepare-worktree installed no {h} hook: {r}"
+        );
+    }
+}
+
+#[test]
+fn prepare_worktree_refuses_a_worktree_whose_hooks_cannot_be_installed() {
+    let s = setup();
+    let hooks = with_hooks_config(&s);
+    stub_pre_commit(&s, false);
+
+    let r = prepare(&s, "0001", &json!({}));
+    assert_eq!(r["outcome"], "failed", "{r}");
+    let summary = r["summary"].as_str().unwrap_or_default();
+    assert!(
+        summary.contains("hooks missing or not executable: pre-commit pre-push")
+            && summary.contains("pre-commit install --allow-missing-config --hook-type pre-commit --hook-type pre-push"),
+        "the refusal names the missing hooks: {r}"
+    );
+    assert!(!hooks.join("pre-push").exists());
+}
+
+#[test]
+fn a_fresh_branch_is_refused_while_the_worktree_lacks_the_hooks() {
+    let s = setup();
+    with_hooks_config(&s);
+    stub_pre_commit(&s, false);
+    let before = git(&s.worktree, &["rev-parse", "HEAD"]);
+
+    let r = prepare(&s, "0001", &json!({"fresh": true}));
+    assert_eq!(r["outcome"], "failed", "{r}");
+    assert!(
+        r["summary"]
+            .as_str()
+            .is_some_and(|t| t.contains("no fresh branch was made")
+                && t.contains("hooks missing or not executable: pre-commit pre-push")),
+        "{r}"
+    );
+    assert_eq!(
+        git(&s.worktree, &["symbolic-ref", "--short", "HEAD"]),
+        RUN_BRANCH
+    );
+    assert_eq!(git(&s.worktree, &["rev-parse", "HEAD"]), before);
+    assert!(!s.state.join("identity.json").exists());
+}

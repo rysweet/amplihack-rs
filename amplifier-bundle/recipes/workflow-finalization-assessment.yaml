@@ -212,7 +212,8 @@ steps:
          `step-22-ensure-mergeable` began, following the
          `ci-diagnostic-workflow` guidance: diagnose from the failing check's
          log, fix the cause in the worktree, commit only the files you changed
-         through the repository's hooks, push without force, then wait as in
+         through the repository's hooks, push with the checked command below
+         and without force, then wait as in
          step 1 and read the checks again. Repeat until the head is green.
          There is no round or time cap.
       3. Decide only on what you read after the last write.
@@ -257,7 +258,7 @@ steps:
         the flake if it recurs;
       - slow CI;
       - a branch that is behind its base or conflicts with it: merge the base
-        into it and push, without force;
+        into it and push with the checked command below, without force;
       - a test, lint, build, format or smoke failure.
 
       These are examples of causes the run cannot fix:
@@ -381,7 +382,14 @@ steps:
 
       Before any write, confirm that the checked-out branch equals the run
       branch, is not the base or the default branch, and is in a linked
-      worktree. Push only with `git push origin HEAD:refs/heads/<run-branch>`.
+      worktree. Push only with
+      `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push origin HEAD:refs/heads/<run-branch>`,
+      or, for a run branch with no upstream yet,
+      `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push -u origin HEAD:refs/heads/<run-branch>`.
+      The check stops the push with an ERROR when the pre-commit or pre-push
+      hook is missing, or when the helper itself is missing (#2626). Then
+      push by no other route: install the hooks as the ERROR says and run the
+      same command again, or report the missing hooks.
       If `outcome.pr_number` is set and `outcome.pr_cross_repository` is not
       `false`, make no write to that pull request. When its head is the run's
       head or a descendant of it and a check on it fails, report `BLOCKED_CI`
@@ -446,7 +454,8 @@ steps:
 
       Leave the worktree clean when you finish. Before you answer, read `git
       status` and `git diff` there. Commit a change that is part of your fix,
-      as above, push it, and decide on the head that push makes. Remove an
+      as above, push it with the checked command above, and decide on the
+      head that push makes. Remove an
       untracked file that a build, test or hook command the run ran produced;
       when such output will come back on every build, add its path to
       `.git/info/exclude` instead of committing it. Never reset, stash, check

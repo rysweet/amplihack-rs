@@ -9,9 +9,9 @@
 //!        results back — must be converted to `type: bash` invoking
 //!        `amplihack recipe run quality-audit-cycle` as a subprocess.
 //!
-//! Bug 3: run-recursive-cycle has no timeout guard — must wrap the subprocess
-//!        call in shell `timeout 900` (NOT a YAML-level `timeout:` field,
-//!        which would violate issue #439's CI tests).
+//! Bug 3: run-recursive-cycle has no YAML-level `timeout:` field. Issue
+//!        #3869 removed the shell `timeout 900` it once had: no time limit
+//!        ends a recipe run, and `max_cycles` bounds the recursion.
 //!
 //! These tests are written TDD-style: they assert the expected YAML structure
 //! BEFORE the implementation changes land, so they fail initially and pass
@@ -333,27 +333,8 @@ fn run_recursive_cycle_captures_output() {
 }
 
 // =========================================================================
-// Bug 3: run-recursive-cycle must have a 900s timeout guard
+// Bug 3: run-recursive-cycle has no YAML-level timeout
 // =========================================================================
-
-#[test]
-fn run_recursive_cycle_has_shell_timeout_900() {
-    let recipe = load_recipe();
-    let step = find_step(&recipe, "run-recursive-cycle");
-    let cmd = step
-        .get("command")
-        .and_then(Value::as_str)
-        .expect("run-recursive-cycle must have a command field");
-
-    // The timeout must be a shell `timeout` command wrapping the subprocess,
-    // NOT a YAML-level `timeout:` field (which would violate issue #439).
-    assert!(
-        cmd.contains("timeout 900") || cmd.contains("timeout 900s"),
-        "Bug 3: run-recursive-cycle must use shell 'timeout 900' to guard \
-         the subprocess call against unbounded execution.\n\
-         Current command does NOT contain 'timeout 900'."
-    );
-}
 
 #[test]
 fn run_recursive_cycle_has_no_yaml_timeout_field() {
@@ -364,7 +345,7 @@ fn run_recursive_cycle_has_no_yaml_timeout_field() {
     assert!(
         step.get("timeout").is_none(),
         "Bug 3 / Issue #439: run-recursive-cycle must NOT have a YAML-level \
-         timeout: field. Use shell 'timeout 900' inside the command instead. \
+         timeout: field. \
          The issue_439_no_per_step_timeout test enforces: bash step YAML \
          timeouts only for network commands and >= 1800s."
     );
@@ -490,4 +471,43 @@ fn run_recursive_cycle_has_trap_cleanup() {
         cmd.contains("trap") && cmd.contains("EXIT"),
         "run-recursive-cycle must have 'trap ... EXIT' for temp file cleanup."
     );
+}
+
+/// Runs the `recurse-decision` command with its context filled in and
+/// returns the exit status.
+fn run_recurse_decision(cycle: &str, min: &str, max: &str) -> std::process::ExitStatus {
+    let recipe = load_recipe();
+    let cmd = find_step(&recipe, "recurse-decision")
+        .get("command")
+        .and_then(Value::as_str)
+        .expect("recurse-decision must have a command field")
+        .replace("{{cycle_number}}", cycle)
+        .replace("{{min_cycles}}", min)
+        .replace("{{max_cycles}}", max)
+        .replace("{{validated_findings}}", "{\"validated\":[]}")
+        .replace("{{fix_verification}}", "");
+    std::process::Command::new("bash")
+        .arg("-c")
+        .arg(cmd)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .expect("run bash")
+}
+
+/// `max_cycles` is the only bound on the nested recursion (#3869), so a value
+/// the numeric tests cannot read must fail the step instead of recursing.
+#[test]
+fn recurse_decision_fails_on_a_max_cycles_that_is_not_a_number() {
+    assert!(run_recurse_decision("6", "3", "6").success());
+    for bad in ["", "six", "-1", "6.0"] {
+        assert!(
+            !run_recurse_decision("6", "3", bad).success(),
+            "max_cycles {bad:?} must fail the step"
+        );
+        assert!(
+            !run_recurse_decision(bad, "3", "6").success(),
+            "cycle_number {bad:?} must fail the step"
+        );
+    }
 }

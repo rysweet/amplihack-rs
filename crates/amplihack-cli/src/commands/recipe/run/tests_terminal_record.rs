@@ -31,7 +31,6 @@ use std::path::Path;
 
 const RUNNER_PATH_ENV: &str = "RECIPE_RUNNER_RS_PATH";
 const SESSION_TREE_DIR_ENV: &str = "AMPLIHACK_SESSION_TREE_DIR";
-const RUNNER_TIMEOUT_ENV: &str = "AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS";
 
 struct EnvVarGuard {
     key: &'static str,
@@ -42,12 +41,6 @@ impl EnvVarGuard {
     fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
         let previous = std::env::var_os(key);
         unsafe { std::env::set_var(key, value) };
-        Self { key, previous }
-    }
-
-    fn unset(key: &'static str) -> Self {
-        let previous = std::env::var_os(key);
-        unsafe { std::env::remove_var(key) };
         Self { key, previous }
     }
 }
@@ -103,7 +96,6 @@ fn a_runner_that_dies_without_a_result_still_names_the_run() {
 
     let _runner_env = EnvVarGuard::set(RUNNER_PATH_ENV, &runner);
     let _tree_env = EnvVarGuard::set(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-    let _timeout_env = EnvVarGuard::unset(RUNNER_TIMEOUT_ENV);
 
     let error = execute::execute_recipe_via_rust(
         &recipe,
@@ -121,56 +113,6 @@ fn a_runner_that_dies_without_a_result_still_names_the_run() {
         names_a_run(&chain),
         "a failing run must name its run id and status so the operator can find \
          the logs; issue #1304. Got: {chain}"
-    );
-}
-
-// -------------------------------------------------------------------------
-// The timeout path. `terminate_recipe_runner(...)?` used to run BEFORE
-// `emit_final`, so a timeout whose cleanup also failed emitted no record at
-// all. The record now comes first, and the timeout error names the run.
-// -------------------------------------------------------------------------
-#[test]
-fn a_runner_that_times_out_still_names_the_run() {
-    let _guard = crate::test_support::home_env_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _fixture_environment = fixture_environment();
-    let temp = tempfile::tempdir().expect("failed to create temp dir");
-    let runner = temp.path().join("recipe-runner-rs");
-    // Sleeps well past the timeout below, so the wait returns None.
-    write_stub(
-        &runner,
-        "#!/bin/sh\ncase \"$1\" in --capabilities) printf '%b\\n' '\\173\"schema_version\":1,\"version\":\"fixture\",\"capabilities\":[\"codex_exec\",\"durable_recovery_v1\"]\\175'; exit 0 ;; esac\n/bin/sleep 120\n",
-    );
-
-    let recipe = temp.path().join("recipe.yaml");
-    std::fs::write(&recipe, "name: hangs\nsteps: []\n").expect("failed to write recipe");
-
-    let _runner_env = EnvVarGuard::set(RUNNER_PATH_ENV, &runner);
-    let _tree_env = EnvVarGuard::set(SESSION_TREE_DIR_ENV, temp.path().join("trees"));
-    let _timeout_env = EnvVarGuard::set(RUNNER_TIMEOUT_ENV, "1");
-
-    let error = execute::execute_recipe_via_rust(
-        &recipe,
-        &BTreeMap::new(),
-        false,
-        true,
-        temp.path(),
-        &[],
-        None,
-    )
-    .expect_err("a runner that never exits must time out");
-
-    let chain = error_chain(&error);
-    assert!(
-        chain.contains("timed out"),
-        "a timeout must still say it timed out. Got: {chain}"
-    );
-    assert!(
-        names_a_run(&chain),
-        "a timed-out run must name its run id and status; the record is now \
-         emitted before teardown can fail and swallow it. Issue #1304. \
-         Got: {chain}"
     );
 }
 

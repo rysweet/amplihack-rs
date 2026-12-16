@@ -64,7 +64,7 @@
 //! The rule reads the readings and the settings only; no clock and no I/O.
 
 use super::super::settings::Settings;
-use super::target::{self, NoMove};
+use super::target::{self, NoMove, Unfit};
 use super::{Decision, Measured, Probed, Reading, Windows};
 
 /// The live login's measured session, the bound a target's session must
@@ -205,6 +205,14 @@ pub(in crate::commands::profile::rotate) fn decide(
 /// [`live_session`] gives no bound, the guard holds back only the logins
 /// rule 1 rules out, as in [`targets`]. The reset is the earliest one after `now` across the live
 /// login and `movable`.
+///
+/// Issue #3734: a login of `movable` whose room is not known this cycle (no
+/// reading: unread after a 429, a last good reading dropped as taken before
+/// its session reset or past its age bound, or none at all) might have the
+/// room, so the cycle never says no target has session room while one is in
+/// `movable`: the note counts such logins (`unknown`) and says only that no
+/// known target has session room. The stay itself is unchanged, since an
+/// unread login is never taken (`target_confirm`).
 pub(in crate::commands::profile::rotate) fn stay(
     s: &Settings,
     (figures, probe, on_overflow, blocked): (&Reading, &Probed, bool, bool),
@@ -231,8 +239,11 @@ pub(in crate::commands::profile::rotate) fn stay(
         return why;
     }
     let windows = std::iter::once(&probe.windows).chain(movable.iter().map(|c| &c.windows));
+    let unknown =
+        |c: &&Measured| matches!(target::fit(c, s.target_week_max), Err(Unfit::NoReading));
     NoMove::NoSessionRoom {
         next_reset: next_reset(now, windows),
+        unknown: movable.iter().filter(unknown).count(),
     }
 }
 

@@ -37,6 +37,7 @@ pub(super) fn resolve_checkout_repo_in_with(
 
     if target_dir.join(".git").is_dir() {
         eprintln!("Using existing repository: {}", target_dir.display());
+        amplihack_git::install_repo_hooks_with(&target_dir, configure);
         return Ok(target_dir);
     }
 
@@ -63,6 +64,8 @@ pub(super) fn resolve_checkout_repo_in_with(
     }
 
     eprintln!("Cloned repository to: {}", target_dir.display());
+    // Issue #2626: the first commit and push in the clone run the hooks.
+    amplihack_git::install_repo_hooks_with(&target_dir, configure);
     Ok(target_dir)
 }
 

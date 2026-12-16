@@ -45,6 +45,7 @@ use super::super::observe::Snap;
 use super::super::settings::approve_moves;
 use super::super::swap_authorize::Mover;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::overflow;
 use crate::commands::profile::store::ProfileStore;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -135,6 +136,25 @@ fn marked(s: &Snap, n: &ProfileName) -> bool {
 /// `move-resume` hook reads.
 pub fn plan_move(s: &Snap, from: &ProfileName, to: &ProfileName) -> bool {
     !s.platform_live() && !marked(s, from) && !marked(s, to)
+}
+
+/// Whether `n` is a credit login in `s`: marked for overflow below the
+/// API-key tier.
+fn credit(s: &Snap, n: &ProfileName) -> bool {
+    s.overflow
+        .iter()
+        .any(|e| &e.name == n && e.tier != overflow::PLATFORM_TIER)
+}
+
+/// Issue #3851: whether a move from `from` to `to`, seen in `s`, runs to or
+/// from a credit login with no API-key login on either side: the live login
+/// is not an API key, one side or both is a credit login, and each side is
+/// either a credit login or a plan login. The swap record's
+/// `rotator_credit_move`, which the `move-resume` hook reads beside
+/// `rotator_plan_move`. Never `true` together with [`plan_move`].
+pub fn credit_move(s: &Snap, from: &ProfileName, to: &ProfileName) -> bool {
+    let side = |n: &ProfileName| credit(s, n) || !marked(s, n);
+    !s.platform_live() && (credit(s, from) || credit(s, to)) && side(from) && side(to)
 }
 
 /// The pairs among some keys that a file lacks, and how many it has.

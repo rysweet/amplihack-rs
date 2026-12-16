@@ -16,12 +16,13 @@
 //! retry or poll. Wired from `tests.rs`.
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
-use super::super::decide::Probed;
+use super::super::decide::target_seen::Extra;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, clock, fleet, reporter, set_clock,
 };
+use super::super::decide::{Decision, Probed, Reason};
 use super::super::measure::ProbeLabel;
-use super::super::observe::{Measurement, Snap, decide_measured};
+use super::super::observe::{Measurement, Snap, decide_with};
 use super::super::settings::Settings;
 use super::super::tests_revalidate_cause::{ctx_with, probes_for};
 use crate::commands::profile::ProfileError;
@@ -29,7 +30,7 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::{CallAnswer, ENV_CREDENTIAL_VARS};
 use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::test_support::{EnvGuard, env_lock};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 const INTERVAL: i64 = 30;
@@ -40,18 +41,23 @@ type Scene = (Probed, Vec<(&'static str, Probed)>, bool);
 
 thread_local! {
     static SCENE: RefCell<Option<Scene>> = RefCell::default();
+    /// How many confirming reads [`confirm`] was asked for.
+    static CONFIRMS: Cell<usize> = const { Cell::new(0) };
 }
 
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let (live, table, http429) = SCENE.with(|s| s.borrow().clone().unwrap());
-    let mut m = decide_measured(ctx, snap, live, probes_for(snap, &table), clock())?;
-    if http429 {
-        m.seen.extra.live_label = Some(ProbeLabel::Http429);
-    }
-    Ok(m)
+    // Issue #3879: the label is in the cycle's `Extra` when the decision is
+    // made, as the rotator's own measurement sets it.
+    let extra = Extra {
+        live_label: http429.then_some(ProbeLabel::Http429),
+        ..Extra::default()
+    };
+    decide_with(ctx, snap, live, probes_for(snap, &table), clock(), &extra)
 }
 
 fn confirm(_: &Ctx, target: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
+    CONFIRMS.with(|n| n.set(n.get() + 1));
     SCENE.with(|s| {
         let scene = s.borrow();
         let (_, table, _) = scene.as_ref().unwrap();
@@ -166,17 +172,76 @@ fn a_threshold_swap_takes_the_login_below_the_line() {
     }
 }
 
-/// A live login last read at 94% that then answers 429 swaps at once, and
-/// takes `late` below the line, not `spare` at 94%.
+/// A live login last read at 94% that then answers 429 makes a swap due at
+/// once. Issue #3734: after the 429 the cycle makes no further usage read,
+/// so neither `late` below the line nor `spare` at 94% is read to confirm
+/// it, and the cycle raises the ALERT on `work`.
 #[test]
-fn a_swap_off_an_unknown_live_login_takes_the_login_below_the_line() {
+fn a_429_off_an_unknown_live_login_reads_no_target_and_alerts() {
     exercise(|f, ctx, start| {
         let rows = table(start, 94.0);
         let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
         assert_eq!(first, CycleOutcome::Stayed, "{}", f.log());
         let t = start + INTERVAL;
+        CONFIRMS.with(|n| n.set(0));
         let got = cycle(ctx, t, Probed::failed(), &rows, true);
-        assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("late"), "{}", f.log());
+        assert_eq!(got, CycleOutcome::Alerted, "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+        assert_eq!(CONFIRMS.with(Cell::get), 0, "no read after the 429");
+    });
+}
+
+thread_local! {
+    /// The snapshot the last measurement of this thread was given.
+    static SNAP: RefCell<Option<Snap>> = RefCell::default();
+}
+
+fn measure_kept(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    SNAP.with(|s| *s.borrow_mut() = Some(snap.clone()));
+    measure(ctx, snap)
+}
+
+/// Issue #3879, review round 3: a live login last read at 94% whose sign-in
+/// end then comes within the margin, and whose next live read answers 429.
+/// On the cycle's outlook (the last known reading near `--session-at`), the
+/// swap off it is `reason=projected`, which is due: the outlook is applied
+/// before the sign-in end move, which leaves a projected swap as it is.
+/// Applied the other way round, the swap would be `reason=sign-in-end`,
+/// which is not due. The target's confirming read fails while the live login
+/// can still run, so the gate rejects the target and the host stays (issue
+/// #3848).
+#[test]
+fn a_failed_read_near_the_threshold_on_an_ending_sign_in_keeps_the_projected_swap() {
+    use crate::commands::profile::sign_in_end::utc;
+    use crate::commands::profile::tests_sign_in_end::StandIn;
+    exercise(|f, ctx, start| {
+        let margin = 2 * 3_600;
+        let s = StandIn::new();
+        // Outside the margin at `start`, inside it one interval later.
+        s.answer("live", &utc(Some(start + margin + INTERVAL / 2)));
+        for who in ["spare", "late"] {
+            s.answer(who, &utc(Some(start + 20 * 86_400)));
+        }
+        ctx.sign_in_claude = s.claude();
+        ctx.settings.sign_in_end_margin = margin as u64;
+        ctx.measure = Some(measure_kept);
+        let rows = table(start, 94.0);
+        let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
+        assert_eq!(first, CycleOutcome::Stayed, "{}", f.log());
+        ctx.reread = Some(|_, _, _| (Probed::failed(), Some(ProbeLabel::Http429)));
+        ctx.call_check = None;
+        let t = start + INTERVAL;
+        let got = cycle(ctx, t, Probed::failed(), &rows, true);
+        assert_ne!(got, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+        // The cycle's decision on its outlook, as its freshness step made it.
+        assert!(ctx.live_outlook.is_some(), "{}", f.log());
+        let snap = SNAP.with(|s| s.borrow().clone()).expect("a measured cycle");
+        let again = measure(ctx, &snap).unwrap().decision;
+        let want = Decision::Swap {
+            to: ProfileName::parse("late").unwrap(),
+            reason: Reason::Projected,
+        };
+        assert_eq!(again, want, "{}", f.log());
     });
 }

@@ -771,6 +771,17 @@ fn dispatch_recipe(command: RecipeCommands) -> Result<()> {
             // Issue #1976: a removed context key fails closed here, before
             // the --detach branch and before any worktree, tmux or git work.
             recipe::reject_removed_context_keys(&resolved, &mut std::io::stderr())?;
+            // Issue #3869: the runner limit variable has no effect. One line
+            // says so, here, for attached runs and the --detach parent alike.
+            recipe::warn_if_runner_limit_set(&mut std::io::stderr());
+            // Issue #3869: nor do the step-timeout flag, variable and key.
+            recipe::warn_if_step_timeout_set(
+                step_timeout,
+                recipe::validate_path(working_dir.as_deref().unwrap_or("."), false)
+                    .ok()
+                    .as_deref(),
+                &mut std::io::stderr(),
+            );
             // Issue #1606: --detach / --no-detach, else `recipe.detach` for
             // the directory the steps run in.
             let detach = detach
@@ -778,10 +789,6 @@ fn dispatch_recipe(command: RecipeCommands) -> Result<()> {
                     && recipe::validate_path(working_dir.as_deref().unwrap_or("."), false)
                         .is_ok_and(|working| crate::user_config::recipe_detach(&working)));
             if detach && !dry_run {
-                // Issue #2022: an invalid runner limit is refused here, before
-                // the pane opens, so --detach never reports a start that the
-                // detached run then refuses.
-                recipe::recipe_runner_timeout()?;
                 let working = recipe::validate_path(working_dir.as_deref().unwrap_or("."), false)?;
                 let agent_binary = crate::env_builder::resolve_agent_binary_in(&working);
                 let mut args = recipe::detach::pane_args(
@@ -804,6 +811,17 @@ fn dispatch_recipe(command: RecipeCommands) -> Result<()> {
                     recipe_path: &recipe_path,
                     working_dir: &working,
                     agent_binary: &agent_binary,
+                })
+                .map_err(|error| {
+                    // Issue #3869: a launch stopped by a signal exits as a
+                    // stopped foreground run does (130 for SIGINT).
+                    match error.downcast_ref::<recipe::run::stop_signal::StoppedBySignal>() {
+                        Some(stopped) => {
+                            eprintln!("Error: {error:#}");
+                            crate::command_error::exit_error(stopped.exit_code())
+                        }
+                        None => error,
+                    }
                 });
             }
             let context = resolved;

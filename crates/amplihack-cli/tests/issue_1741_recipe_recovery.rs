@@ -405,7 +405,8 @@ fn detached_fresh_launch_admits_once_and_records_progress_for_a_later_relaunch()
     let tools = f.root.join("tools");
     fs::create_dir(&tools).unwrap();
     // A deterministic pane transport. Execute the real detached-child
-    // synchronously, then report transport success independently of run status.
+    // synchronously, then report transport success independently of run status,
+    // printing the id of an exited process as the pane's (`#{pane_pid}`).
     // This exercises the private payload and executing process without tmux
     // servers, background daemons, polling or added timers.
     crate::support::exec_stub::write_executable(
@@ -418,7 +419,8 @@ case "$1" in
     shift
     while [ "$1" != -- ]; do shift; done
     shift
-    "$@"
+    "$@" >&2
+    sh -c 'echo $$'
     exit 0 ;;
   kill-session) exit 0 ;;
 esac

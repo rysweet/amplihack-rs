@@ -67,11 +67,20 @@ struct Scene {
     live: Option<Probed>,
     table: Vec<(String, Probed)>,
     labels: Vec<(String, ProbeLabel)>,
+    /// Issue #3879: the live probe's label, copied into `extra.live_label`.
+    live_label: Option<ProbeLabel>,
 }
 
 thread_local! {
     static SCENE: RefCell<Scene> = RefCell::new(Scene::default());
     static CLOCK: Cell<i64> = const { Cell::new(0) };
+    static LIVE_LABEL: Cell<Option<ProbeLabel>> = const { Cell::new(None) };
+}
+
+/// Issue #3879: the label the live probe's error earned in the cycles this
+/// thread runs from now on. `None`, the default, is no label.
+pub(in crate::commands::profile::rotate) fn set_live_label(label: Option<ProbeLabel>) {
+    LIVE_LABEL.with(|l| l.set(label));
 }
 
 pub(in crate::commands::profile::rotate) fn clock() -> i64 {
@@ -123,6 +132,7 @@ pub(in crate::commands::profile::rotate) fn stub(
         crate::commands::profile::rotate::spend_blocks::call_check::for_cycle(ctx, snap).accepted;
     let live_probe = sc.live.clone().expect("a live probe");
     // Issue #3724: the live login's last good reading, as the cycle sets it.
+    extra.live_label = sc.live_label;
     decide_with(ctx, snap, live_probe, probes, at, &extra)
 }
 
@@ -482,6 +492,7 @@ pub(in crate::commands::profile::rotate) fn run_traced(
                 .iter()
                 .map(|(who, l)| (who.to_string(), *l))
                 .collect(),
+            live_label: LIVE_LABEL.with(Cell::get),
         };
     });
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
