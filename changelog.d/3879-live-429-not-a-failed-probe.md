@@ -23,4 +23,4 @@ Fixes [#3879](https://github.com/rysweet/amplihack-rs/issues/3879).
   the target's last good reading, with no read
   ([#3734](https://github.com/rysweet/amplihack-rs/issues/3734)): a login
   that has to be left counts as one that cannot run. On any other live plan
-  login a 429 read leads to no such move, and the host stays with no read.
+  login that can still run, a 429 read gives no unconfirmed move.

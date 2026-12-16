@@ -8642,8 +8642,8 @@ On both logins, after a live 429 the move is made unconfirmed on the
 target's last good reading, with no read (issue
 [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)): a login that
 has to be left counts as one that cannot run (see
-[Rotate confirmation](#rotate-confirmation)). On any other live plan login a
-429 read leads to no such move, and the host stays with no read.
+[Rotate confirmation](#rotate-confirmation)). On any other live plan login
+that can still run, a 429 read gives no unconfirmed move.
 
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
