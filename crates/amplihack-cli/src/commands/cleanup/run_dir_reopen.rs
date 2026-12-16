@@ -7,6 +7,12 @@
 //! the folder's name. The report is kept, with its attempts, and marked
 //! running again under this process. A runtime folder a killed attempt left
 //! is adopted when it is a private folder of this user, and made otherwise.
+//!
+//! Issue #3951: an adopted runtime folder may still hold the dead attempt's
+//! `context/context.json`. It is removed the way `ContextFile` removes it at
+//! the end of an attempt (the named file, then the folder, never
+//! `remove_dir_all`), so the new attempt can write its own. A `context` that
+//! is a link or not a private folder of this user is refused by name.
 
 use super::{
     RUN_JSON, RunReport, RunScope, RuntimeGuard, WorkRoot, create_private_dir_all, pid_start_ticks,
@@ -17,6 +23,11 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::Path;
+
+/// The context folder and file a run writes in its runtime folder
+/// (`recipe::run::context_transport`).
+const CONTEXT_DIR_NAME: &str = "context";
+const CONTEXT_FILE_NAME: &str = "context.json";
 
 /// Checks that `dir` is a real folder of this user that no one else can
 /// write.
@@ -34,6 +45,37 @@ fn check_private_dir(dir: &Path, what: &str) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Removes the context folder a killed attempt left in `runtime_dir`: the
+/// context file, then the folder. Nothing is followed through a link, and a
+/// folder holding anything else is left in place with an error.
+fn clear_dead_context(runtime_dir: &Path) -> Result<()> {
+    let dir = runtime_dir.join(CONTEXT_DIR_NAME);
+    match fs::symlink_metadata(&dir) {
+        Ok(_) => check_private_dir(&dir, "leftover context folder")?,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).context(format!("cannot inspect {}", dir.display()));
+        }
+    }
+    let file = dir.join(CONTEXT_FILE_NAME);
+    match fs::remove_file(&file) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).context(format!(
+                "cannot remove the leftover context file {}",
+                file.display()
+            ));
+        }
+    }
+    fs::remove_dir(&dir).with_context(|| {
+        format!(
+            "cannot remove the leftover context folder {}",
+            dir.display()
+        )
+    })
 }
 
 impl RunScope {
@@ -72,7 +114,10 @@ impl RunScope {
         };
         scope.write_report()?;
         match fs::symlink_metadata(&runtime_dir) {
-            Ok(_) => check_private_dir(&runtime_dir, "runtime folder")?,
+            Ok(_) => {
+                check_private_dir(&runtime_dir, "runtime folder")?;
+                clear_dead_context(&runtime_dir)?;
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 create_private_dir_all(runtime_dir.parent().context("runtime parent")?)?;
                 fs::DirBuilder::new()
@@ -152,6 +197,83 @@ mod tests {
         assert!(runtime.is_dir());
         let (_scope, guard) = RunScope::reopen(root(work.path()), &run_id, work.path()).unwrap();
         assert_eq!(guard.path(), runtime);
+    }
+
+    /// A runtime folder left by a killed attempt, with `context` made by
+    /// `make` in it. Returns the work root, run id and runtime folder.
+    fn killed_with_context(
+        make: impl FnOnce(&Path),
+    ) -> (tempfile::TempDir, String, std::path::PathBuf) {
+        let work = tempfile::tempdir().unwrap();
+        let (scope, guard) = RunScope::begin(root(work.path()), "demo", work.path()).unwrap();
+        let run_id = scope.run_id.clone();
+        let runtime = guard.path().to_path_buf();
+        std::mem::forget(guard);
+        drop(scope);
+        make(&runtime.join(CONTEXT_DIR_NAME));
+        (work, run_id, runtime)
+    }
+
+    fn private_folder(dir: &Path) {
+        fs::DirBuilder::new().mode(0o700).create(dir).unwrap();
+    }
+
+    #[test]
+    fn a_context_folder_left_by_a_killed_attempt_is_removed() {
+        let (work, run_id, runtime) = killed_with_context(|dir| {
+            private_folder(dir);
+            fs::write(dir.join(CONTEXT_FILE_NAME), "{}").unwrap();
+        });
+        let (_scope, guard) = RunScope::reopen(root(work.path()), &run_id, work.path()).unwrap();
+        assert_eq!(guard.path(), runtime);
+        assert!(!runtime.join(CONTEXT_DIR_NAME).exists());
+    }
+
+    #[test]
+    fn an_empty_context_folder_left_by_a_killed_attempt_is_removed() {
+        let (work, run_id, runtime) = killed_with_context(private_folder);
+        RunScope::reopen(root(work.path()), &run_id, work.path()).unwrap();
+        assert!(!runtime.join(CONTEXT_DIR_NAME).exists());
+    }
+
+    #[test]
+    fn a_context_link_or_shared_folder_is_refused_and_not_followed() {
+        let target = tempfile::tempdir().unwrap();
+        fs::write(target.path().join(CONTEXT_FILE_NAME), "{}").unwrap();
+        let (work, run_id, runtime) =
+            killed_with_context(|dir| std::os::unix::fs::symlink(target.path(), dir).unwrap());
+        let error = RunScope::reopen(root(work.path()), &run_id, work.path()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(&runtime.join(CONTEXT_DIR_NAME).display().to_string())
+        );
+        assert!(
+            target.path().join(CONTEXT_FILE_NAME).is_file(),
+            "nothing removed through the link"
+        );
+
+        let (work, run_id, runtime) = killed_with_context(|dir| {
+            private_folder(dir);
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o777)).unwrap();
+            fs::write(dir.join(CONTEXT_FILE_NAME), "{}").unwrap();
+        });
+        assert!(RunScope::reopen(root(work.path()), &run_id, work.path()).is_err());
+        assert!(
+            runtime
+                .join(CONTEXT_DIR_NAME)
+                .join(CONTEXT_FILE_NAME)
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn a_context_folder_holding_another_entry_is_left_with_an_error() {
+        let (work, run_id, runtime) = killed_with_context(|dir| {
+            private_folder(dir);
+            fs::write(dir.join(CONTEXT_FILE_NAME), "{}").unwrap();
+            fs::write(dir.join("other"), "x").unwrap();
+        });
+        assert!(RunScope::reopen(root(work.path()), &run_id, work.path()).is_err());
+        assert!(runtime.join(CONTEXT_DIR_NAME).join("other").is_file());
     }
 
     #[test]

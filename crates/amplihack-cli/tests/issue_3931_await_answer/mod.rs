@@ -6,7 +6,7 @@
 mod concurrent_resume;
 mod drive_end;
 mod failed_step;
-mod fixture;
+pub(crate) mod fixture;
 mod lifecycle;
 mod loop_ends;
 mod pause_resume;
