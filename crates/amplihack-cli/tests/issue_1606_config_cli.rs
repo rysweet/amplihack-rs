@@ -1436,22 +1436,33 @@ fn log_pointer_records_explicit_env_source() {
 
 // ── recipe.step_timeout export ──────────────────────────────────────────────
 
+/// Issue #3869: the stderr lines that name `AMPLIHACK_STEP_TIMEOUT`. The
+/// setting has no effect, and `recipe run` says so once when any of the key,
+/// the variable or the flag is set, and never when none is.
+fn step_timeout_lines(out: &Output) -> usize {
+    stderr(out)
+        .lines()
+        .filter(|line| line.contains("AMPLIHACK_STEP_TIMEOUT"))
+        .count()
+}
+
 #[test]
 fn step_timeout_from_config_is_exported() {
     let fx = Fx::new();
     fx.write_user("[recipe]\nstep_timeout = 1800\n");
-    recipe_run(&fx, &[], &[("AMPLIHACK_AGENT_BINARY", "claude")]);
+    let out = recipe_run(&fx, &[], &[("AMPLIHACK_AGENT_BINARY", "claude")]);
     assert_eq!(
         runner_env(&fx, "AMPLIHACK_STEP_TIMEOUT").as_deref(),
         Some("1800")
     );
+    assert_eq!(step_timeout_lines(&out), 1, "{}", stderr(&out));
 }
 
 #[test]
 fn inherited_step_timeout_env_beats_config() {
     let fx = Fx::new();
     fx.write_user("[recipe]\nstep_timeout = 1800\n");
-    recipe_run(
+    let out = recipe_run(
         &fx,
         &[],
         &[
@@ -1463,13 +1474,14 @@ fn inherited_step_timeout_env_beats_config() {
         runner_env(&fx, "AMPLIHACK_STEP_TIMEOUT").as_deref(),
         Some("60")
     );
+    assert_eq!(step_timeout_lines(&out), 1, "{}", stderr(&out));
 }
 
 #[test]
 fn step_timeout_flag_beats_env_and_config() {
     let fx = Fx::new();
     fx.write_user("[recipe]\nstep_timeout = 1800\n");
-    recipe_run(
+    let out = recipe_run(
         &fx,
         &["--step-timeout", "30"],
         &[
@@ -1481,13 +1493,15 @@ fn step_timeout_flag_beats_env_and_config() {
         runner_env(&fx, "AMPLIHACK_STEP_TIMEOUT").as_deref(),
         Some("30")
     );
+    assert_eq!(step_timeout_lines(&out), 1, "{}", stderr(&out));
 }
 
 #[test]
 fn step_timeout_unset_everywhere_is_not_exported() {
     let fx = Fx::new();
-    recipe_run(&fx, &[], &[("AMPLIHACK_AGENT_BINARY", "claude")]);
+    let out = recipe_run(&fx, &[], &[("AMPLIHACK_AGENT_BINARY", "claude")]);
     assert_eq!(runner_env(&fx, "AMPLIHACK_STEP_TIMEOUT"), None);
+    assert_eq!(step_timeout_lines(&out), 0, "{}", stderr(&out));
 }
 
 // ── doctor ──────────────────────────────────────────────────────────────────

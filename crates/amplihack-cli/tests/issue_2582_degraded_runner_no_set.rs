@@ -76,7 +76,8 @@ printf '%s\n' '{{"recipe_name":"issue-2582-degraded","success":true,"step_result
 }
 
 /// A deterministic tmux: `new-session ... -- CMD...` runs CMD in the
-/// foreground. No tmux server is started.
+/// foreground, then prints the id of a process that has exited as the
+/// pane's, as `-P -F '#{pane_pid}'` asks. No tmux server is started.
 const TMUX_STUB: &str = r#"#!/bin/sh
 case "$1" in
   -V) exit 0 ;;
@@ -85,7 +86,8 @@ case "$1" in
     shift
     while [ "$1" != -- ]; do shift; done
     shift
-    "$@"
+    "$@" >&2
+    sh -c 'echo $$'
     exit 0 ;;
   kill-session) exit 0 ;;
 esac

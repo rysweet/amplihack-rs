@@ -591,11 +591,12 @@ pub enum RecipeCommands {
         /// Working directory for execution
         #[arg(short = 'w', long = "working-dir")]
         working_dir: Option<String>,
-        /// Per-step timeout hint in seconds propagated as AMPLIHACK_STEP_TIMEOUT
-        /// to the recipe runner subprocess. 0 signals "no timeout" to any
-        /// subprocess that honours the env var. Note: recipe-runner-rs enforces
-        /// only per-step YAML `timeout:` fields; default-workflow and all its
-        /// sub-recipes intentionally have none, so agent steps never time out.
+        /// Has no effect, and a warning says so (issue #3869). Kept so that
+        /// existing commands still parse; the value is passed to the recipe
+        /// runner as AMPLIHACK_STEP_TIMEOUT, which only records it. No step
+        /// has a time limit: the runner is started with
+        /// `--timeout-action report`, so a step's own `timeout:` only prints
+        /// one line when the step passes it.
         #[arg(long = "step-timeout")]
         step_timeout: Option<u64>,
         /// Run in a new tmux session with a private log, print the session

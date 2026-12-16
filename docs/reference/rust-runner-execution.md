@@ -154,7 +154,7 @@ uses concise text lines for lifecycle progress and diagnostics.
 | --- | --- |
 | `RECIPE_RUNNER_RS_PATH` | User-owned runner override; Codex validates strictly, while Claude/Copilot preserve nonexistent-path fallback. See [validation policy](./recipe-runner-validation.md). |
 | `AMPLIHACK_RECIPE_RUN_ID` | Stable UUID injected by the wrapper into the child process and copied by the runner into JSONL event `run_id` fields. |
-| `AMPLIHACK_STEP_TIMEOUT` | Global per-step timeout hint set by `--step-timeout`. |
+| `AMPLIHACK_STEP_TIMEOUT` | Set by `--step-timeout`. Has no effect (#3869): the runner only records it, and no step has a time limit. |
 | `AMPLIHACK_RECIPE_HEARTBEAT_INTERVAL_SECONDS` | Heartbeat interval in seconds; `0` disables heartbeat lines. |
 | `AMPLIHACK_RECIPE_SNIPPET_LINES` | Maximum recent output lines retained per child source/stream. |
 | `AMPLIHACK_RECIPE_SNIPPET_BYTES` | Maximum recent output bytes retained per child source/stream. |

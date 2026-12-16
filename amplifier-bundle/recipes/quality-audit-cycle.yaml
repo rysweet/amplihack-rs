@@ -663,6 +663,8 @@ steps:
       CYCLE="{{cycle_number}}"
       MIN_CYCLES="{{min_cycles}}"
       MAX_CYCLES="{{max_cycles}}"
+      # max_cycles alone bounds the nested recursion: stop on a value that is not a whole number.
+      for _N in "$CYCLE" "$MIN_CYCLES" "$MAX_CYCLES"; do case "$_N" in ''|*[!0-9]*) echo "ERROR: cycle_number, min_cycles and max_cycles must be whole numbers (got '$_N')" >&2; exit 1 ;; esac; done
 
       # Write validated_findings to a temp file to avoid bash quoting issues
       # with JSON containing spaces, quotes, and special characters (#3046).
@@ -776,9 +778,10 @@ steps:
       FIXALL_V=$(v fix_all_per_cycle); CAT_V=$(v categories)
       OUT_V=$(v output_dir); NEXT_V=$(v next_cycle)
 
-      # Bug #646: Shell timeout 900s prevents unbounded recursion hangs.
-      # Uses shell `timeout` (not YAML timeout: field) for issue #439 compliance.
-      timeout 900 amplihack recipe run quality-audit-cycle \
+      # Issue #3869: no time limit ends the nested run. The recursion is
+      # bounded by max_cycles: each nested run gets cycle_number + 1, and
+      # recurse-decision stops once cycle_number reaches max_cycles.
+      amplihack recipe run quality-audit-cycle \
         --context-from-file task_description="$_TASK_TMPFILE" \
         --context-from-file cycle_history="$_HISTORY_TMPFILE" \
         -c repo_path="$REPO_V" \

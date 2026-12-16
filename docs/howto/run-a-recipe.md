@@ -254,54 +254,21 @@ amplihack recipe run ~/.amplihack/.claude/recipes/default-workflow.yaml
 
 ## Control step timeouts
 
-Bundled recipes under `amplifier-bundle/recipes/` **do not** set per-step
-timeouts on agent steps. Agent reasoning is highly variable and aborting
-mid-thought corrupts orchestrator state, so agent steps run to completion
-by default ([issue #439](https://github.com/rysweet/amplihack-rs/issues/439)).
-A small number of bash steps that call external network services (e.g.,
-`gh api`, `git fetch`) carry a generous `timeout_seconds: 1800` to guard
-against stuck sockets — those are deliberate availability fences, not work
-bounds.
-
-If you need a hard ceiling across an entire run (for example, a CI job),
-apply one with `--step-timeout`:
-
-```sh
-# Apply a 30-minute ceiling to every step in the recipe
-amplihack recipe run ~/.amplihack/.claude/recipes/default-workflow.yaml \
-  -c task_description="Large codebase migration" \
-  --step-timeout 1800
-```
-
-To explicitly disable step timeouts for every step (this is already the
-default for agent steps; the flag also clears the 1800s availability floor
-on network-bash steps):
-
-```sh
-amplihack recipe run ~/.amplihack/.claude/recipes/default-workflow.yaml \
-  -c task_description="Complex architecture redesign" \
-  --step-timeout 0
-```
-
-> **Note:** `--step-timeout 0` removes the 1800s availability floor on
-> network-bash steps as well. A stuck `gh api` or `git fetch` can then hang
-> the run indefinitely. Only use it interactively where you can Ctrl-C a
-> stuck run; never in CI.
-
-Omit `--step-timeout` to use the recipe as authored — agent steps run
-without a per-step timeout, and only the network-bash steps that carry
-`timeout_seconds: 1800` will time out (and only on a stuck connection).
-
-The flag sets `AMPLIHACK_STEP_TIMEOUT` in the child process environment.
-See [AMPLIHACK_STEP_TIMEOUT](../reference/environment-variables.md#amplihack_step_timeout)
-for details.
+`amplihack recipe run` sets no time limit on a run or a step
+([issue #3869](https://github.com/rysweet/amplihack-rs/issues/3869)). It
+starts the runner with `--timeout-action report`, so a step that passes its
+own `timeout:` or `timeout_seconds:` prints one line and goes on; nothing is
+killed. `--step-timeout`, `AMPLIHACK_STEP_TIMEOUT` and `recipe.step_timeout`
+have no effect, and `recipe run` prints one warning line when any of them is
+set. To end a run, use `amplihack recipe stop` or Ctrl-C. See the
+[recipe command reference](../reference/recipe-command.md#recipe-run) for the details.
 
 ### Publish and PR commands are not shell-wrapped
 
 `workflow-publish` does not wrap its GitHub CLI publish or pull-request paths in
-shell `timeout` or `gtimeout`. If you need a hard ceiling for publish or PR
-creation, use `--step-timeout` at recipe-runner level instead of editing inline
-shell commands.
+shell `timeout` or `gtimeout`, and no setting of `recipe run` limits them
+either ([issue #3869](https://github.com/rysweet/amplihack-rs/issues/3869)).
+To end a publish that does not return, stop the run.
 
 The publish recipe still fails explicitly when `gh` fails. It captures command
 output, checks the exit status, and reports the captured error rather than
