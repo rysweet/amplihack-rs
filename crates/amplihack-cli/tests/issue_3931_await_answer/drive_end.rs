@@ -161,3 +161,64 @@ echo '{"action":"ready","args":{"text":"The pull request is ready. Merging is of
     assert_eq!(read_json(&run.join("run.json"))["outcome"], "handoff");
     assert!(!run.join("await.json").exists());
 }
+
+/// A merged drive whose merge-cleanup stage fails does not end as merged or
+/// as a success. Here `recipe close-run` (the real one) fails because the
+/// drive's cleanup record cannot be read: the agent overwrites it before it
+/// merges. The run pauses on a `question` for the operator, loop-end.json
+/// names the failure, and run.json stays open (paused), not merged.
+#[test]
+fn a_merged_drive_whose_close_run_fails_pauses_for_the_operator_and_names_the_failure() {
+    let h = harness();
+    h.policy(&format!(
+        r#"
+for d in "$STUB_LOG"/work/runs/*/; do
+  [ "$(jq -r '.recipe // empty' "$d/run.json" 2>/dev/null)" = auto-drive-to-merge ] || continue
+  printf 'not json\n' > "$d/cleanup-record.json"; chmod 600 "$d/cleanup-record.json"
+done
+{MERGE_WHEN_GREEN}"#
+    ));
+    let out = h.drive("auto-drive-to-merge", &["no_merge=false"]);
+    assert_eq!(
+        out.status.code(),
+        Some(super::fixture::PAUSED),
+        "{}",
+        describe(&out)
+    );
+    assert_eq!(h.merge_calls().len(), 1, "{:?}", h.calls());
+    let end = h.loop_end();
+    assert_eq!(end["end"], "merged", "{end}");
+    assert!(end.get("closed").is_none(), "{end}");
+    let failed = &end["close_failed"];
+    assert_eq!(failed["outcome"], "merged", "{end}");
+    assert_ne!(failed["exit"], 0, "{end}");
+    assert!(
+        failed["stderr_tail"]
+            .as_str()
+            .is_some_and(|s| s.contains("cleanup-record.json")),
+        "{end}"
+    );
+    assert_eq!(end["paused"]["kind"], "question", "{end}");
+
+    let run = drive_run_dir(&h, "auto-drive-to-merge");
+    let report = read_json(&run.join("run.json"));
+    assert_eq!(report["outcome"], "paused", "{report}");
+    let record = read_json(&run.join("await.json"));
+    assert_eq!(record["event"]["kind"], "question", "{record}");
+    let question = record["event"]["params"]["question"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(question.contains("recipe close-run"), "{record}");
+    assert!(question.contains("--outcome merged"), "{record}");
+    assert_eq!(closed_outcome_of(&run), None, "no close was recorded");
+}
+
+fn closed_outcome_of(run_dir: &Path) -> Option<Value> {
+    let raw = fs::read_to_string(run_dir.join("cleanup-record.json")).ok()?;
+    let record: Value = serde_json::from_str(&raw).ok()?;
+    record["sweeps"]
+        .as_array()?
+        .iter()
+        .rev()
+        .find_map(|s| s.get("closed").filter(|c| c.is_object()).cloned())
+}

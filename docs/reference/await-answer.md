@@ -274,10 +274,35 @@ each end of the loop:
 | `refused` (79), `orphaned` (75) | A `question` record is written; the code is kept | 79 or 75 |
 | A `wait-owner` turn | A `question` pause instead of the blocking guidance wait | 86 |
 | `paused` (a step returned 86) | Passed up | 86 |
+| `merged`, `closed` or the hand-off, when `close-run` fails | `close_failed` is recorded and a `question` pause is written for the operator (see below) | 86, else non-zero |
 
 A `question` that has an answer already when the loop ends is not paused; the
 end stands. When `recipe await` itself fails, the end stands too, with a
 warning.
+
+### When close-run fails
+
+A `merged`, `closed` or hand-off end has not been reached until `close-run`
+has closed the run. When `close-run` exits non-zero:
+
+- The loop adds `close_failed` to `loop-end.json`:
+  `{"outcome": "merged", "exit": 1, "stderr_tail": "..."}`. `stderr_tail` is
+  the last 300 bytes of its standard error, which hold the reason. There is
+  no `closed` entry.
+- The report's `stop_reason` is `close_failed`, not `completed`, so
+  `recipe run` does not report the run as a success.
+- The run pauses on a `question` for the operator, naming the outcome and the
+  command that closes the run once the cause is fixed
+  (`amplihack recipe close-run <RUN_ID> --outcome <outcome>`). The run exits
+  86 and `run.json` records `paused`. Running `close-run` by hand removes the
+  pause record and closes `run.json` with the outcome.
+- Where the run cannot pause (the conditions below), or `recipe await` fails
+  or already has an answer, the loop ends with its own non-zero code, or 1 in
+  place of 0.
+
+`close-run` may have removed some of what the run owns before it failed: its
+standard error says what. The run record stays open, and any worktree or
+branch it did not reach is still there.
 
 The pause applies when the run can be resumed: the goal is the drive goal,
 `AMPLIHACK_RUN_DIR` is a private folder whose `run.json` names the recipe, and

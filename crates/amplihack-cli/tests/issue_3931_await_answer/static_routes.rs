@@ -118,8 +118,12 @@ fn every_goal_loop_end_word_is_routed() {
     let open_pr_arm = "handoff|stopped|failed|usage_limit|refused|orphaned) ;;";
     assert!(body.contains(open_pr_arm), "the open-PR ends pause");
     assert!(
-        body.contains("merged|closed) goal_close_run \"$end\""),
+        body.contains("merged|closed) if goal_close_run \"$end\""),
         "merged and closed close the run"
+    );
+    assert!(
+        body.matches("goal_close_failed_end").count() >= 2,
+        "a failed close of merged, closed or the hand-off is not that end"
     );
     assert!(
         body.contains("goal_close_run handoff"),

@@ -106,6 +106,30 @@ fn merged_end_is_completed() {
     assert!(r["loop_result"].is_null(), "{r}");
 }
 
+/// Issue #3931: a merged (or ready) end whose `recipe close-run` failed is
+/// not completed, so `recipe run` does not raise the run to a success.
+#[test]
+fn an_end_whose_close_run_failed_is_not_completed() {
+    for (no_merge, word) in [("false", "merged"), ("true", "ready")] {
+        let w = world(no_merge);
+        w.merge_result("merged");
+        w.put(
+            "loop-end.json",
+            &json!({"end": word, "run_id": w.auth.run_id(), "subject": "PR 7", "detail": "fixture",
+                "close_failed": {"outcome": "merged", "exit": 1, "stderr_tail": "cannot read cleanup-record.json"}}),
+        );
+        let r = w.report();
+        assert_eq!(reason(&r), "close_failed", "{r}");
+        assert_eq!(r["loop_end"], word, "{r}");
+        assert!(
+            r["note"]
+                .as_str()
+                .is_some_and(|n| n.contains("close_failed")),
+            "{r}"
+        );
+    }
+}
+
 #[test]
 fn merged_by_someone_else_is_completed_with_a_note_and_no_merge_field() {
     let w = world("false");

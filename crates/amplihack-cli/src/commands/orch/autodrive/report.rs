@@ -150,6 +150,21 @@ pub(crate) fn report(
             }
         },
     };
+    // Issue #3931: an end whose merge-cleanup stage (`recipe close-run`)
+    // failed did not reach that end. The driver records the failure as
+    // `close_failed` in loop-end.json, and the run is not a success, whatever
+    // the end word says.
+    let stop_reason = if loop_end
+        .as_ref()
+        .is_some_and(|record| record.contains_key("close_failed"))
+    {
+        notes.push(format!(
+            "{LOOP_END_RECORD}: close_failed; recipe close-run did not close the run"
+        ));
+        "close_failed"
+    } else {
+        stop_reason
+    };
     if end == Some("merged") && !merged_by_action {
         notes.push(format!(
             "{LOOP_END_RECORD}: merged; the merge was not by this run's merge action"

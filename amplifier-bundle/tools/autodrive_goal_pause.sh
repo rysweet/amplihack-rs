@@ -23,8 +23,11 @@
 #                                  `question` pause (86). 79 and 75 keep their
 #                                  code and leave a record. merged and closed
 #                                  run close-run (merge-cleanup); a ready that
-#                                  cannot merge closes as a hand-off. paused
-#                                  and a goal's own final word stand.
+#                                  cannot merge closes as a hand-off. A failed
+#                                  close-run is recorded as close_failed and
+#                                  pauses on a `question` (86), or ends non-zero
+#                                  where the run cannot pause. paused and a
+#                                  goal's own final word stand.
 #   goal_pause_wait_owner <td> <owner> <question> <target> <mark>
 #                                  (the turn's wait-owner) pauses on a
 #                                  `question` instead of a blocking wait when
@@ -108,23 +111,64 @@ goal_pause_question_await() { # <owner> <question> <target> <state> <mark> <scra
 # The merge-cleanup stage (#3931): `amplihack recipe close-run` for the run
 # this loop is a step of. It records what it did in loop-end.json under
 # `closed`. A loop with no run folder (a test, a bare call) closes nothing.
+# Returns 0 when the run closed or there is nothing to close, and 1 when
+# close-run failed: loop-end.json then holds `close_failed` (outcome, exit,
+# the tail of its stderr) and the caller must not end as though it closed.
 goal_close_run() { # <merged|closed|handoff> <state> <td>
-  local outcome="$1" state="$2" td="$3" d="${AMPLIHACK_RUN_DIR:-}" target out rc
+  local outcome="$1" state="$2" td="$3" d="${AMPLIHACK_RUN_DIR:-}" target out="" rc=1 err=""
   goal_pause_drive || return 0
   case "$d" in /*) ;; *) return 0 ;; esac
   d="${d%/}"
   [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] && [ -f "$d/run.json" ] || return 0
   target="$(goal_pause_target "$td")"
-  out="$(mktemp "$state/.close.XXXXXX")" || return 0
-  "${AMPLIHACK_BIN:-amplihack}" recipe close-run "${d##*/}" --outcome "$outcome" ${target:+--pr "$target"} --json > "$out" 2> "$out.err"; rc=$?
+  out="$(mktemp "$state/.close.XXXXXX")" || { rc=1; err="cannot make a scratch file in the state folder"; }
+  if [ -n "$out" ]; then
+    "${AMPLIHACK_BIN:-amplihack}" recipe close-run "${d##*/}" --outcome "$outcome" ${target:+--pr "$target"} --json > "$out" 2> "$out.err"; rc=$?
+    # The tail: notices come first, the reason close-run failed comes last.
+    err="$(tr '\n\r' '  ' < "$out.err" 2>/dev/null | tail -c 300)"
+  fi
   if [ "$rc" -eq 0 ]; then
     jq -c --arg o "$outcome" --slurpfile e "$out" '. + {closed:{outcome:$o, removed:($e[0].entry.removed // [] | length), kept:($e[0].entry.skipped // [] | length)}}' \
       "$state/loop-end.json" > "$state/.loop-end.closed" 2>/dev/null && mv -f -- "$state/.loop-end.closed" "$state/loop-end.json"
     printf 'auto-drive goal loop: the run closed as %s (cleanup-record.json in its run folder)\n' "$outcome" >&2
   else
-    printf 'auto-drive goal loop: WARNING: recipe close-run %s failed (exit %s: %s)\n' "$outcome" "$rc" "$(tr -d '\n\r' < "$out.err" | head -c 300)" >&2
+    jq -c --arg o "$outcome" --argjson x "$rc" --arg e "$err" '. + {close_failed:{outcome:$o, exit:$x, stderr_tail:$e}}' \
+      "$state/loop-end.json" > "$state/.loop-end.close-failed" 2>/dev/null && mv -f -- "$state/.loop-end.close-failed" "$state/loop-end.json"
+    printf 'auto-drive goal loop: ERROR: recipe close-run %s failed (exit %s: %s); the run did not close\n' "$outcome" "$rc" "$err" >&2
   fi
-  rm -f -- "$out" "$out.err"
+  [ -z "$out" ] || rm -f -- "$out" "$out.err"
+  [ "$rc" -eq 0 ]
+}
+
+# Marks loop-end.json paused on a `question`. The end word stays: it says why
+# the run stopped. `paused` says that it is paused and how it resumes.
+goal_pause_mark() { # <state>
+  jq -c '. + {paused:{kind:"question", exit:86, resume:"amplihack recipe resume"}}' "$1/loop-end.json" > "$1/.loop-end.paused" \
+    && mv -f -- "$1/.loop-end.paused" "$1/loop-end.json"
+}
+
+# An end whose merge-cleanup stage failed. The run did not reach its end, so
+# it does not end as one: it pauses on a `question` for the operator (86).
+# What close-run removed before it failed is in its stderr; the run record
+# stays open, and the worktree or branch may still be there. Where the run
+# cannot pause, it ends non-zero (the loop's own code, or 1 for a 0).
+goal_close_failed_end() { # <rc> <outcome> <state> <td> <mark>
+  local rc="$1" outcome="$2" state="$3" td="$4" mark="$5" fallback="$1" run_id question target arc
+  [ "$fallback" -ne 0 ] || fallback=1
+  goal_pause_run_dir >/dev/null || { printf '%s\n' "$fallback"; return 0; }
+  run_id="${AMPLIHACK_RUN_DIR%/}"; run_id="${run_id##*/}"
+  question="The $outcome end of this run could not close it: recipe close-run failed (see close_failed in loop-end.json). The run record is still open, and its worktree or branch may still be there. Fix the cause and run: amplihack recipe close-run $run_id --outcome $outcome"
+  target="$(goal_pause_target "$td")"
+  goal_pause_question_await "$GOAL_PAUSE_OWNER" "$question" "$target" "$state" "$mark" "$state"; arc=$?
+  if [ "$arc" -eq "$GOAL_PAUSE_EXIT" ]; then
+    goal_pause_mark "$state"
+    printf 'auto-drive goal loop: the run paused for %s: its %s end could not close it\n' "$GOAL_PAUSE_OWNER" "$outcome" >&2
+    printf '%s\n' "$GOAL_PAUSE_EXIT"
+  else
+    printf 'auto-drive goal loop: WARNING: the failed close of the %s end could not pause (recipe await exit %s: %s); it ends with exit %s\n' \
+      "$outcome" "$arc" "$GOAL_PAUSE_ERR" "$fallback" >&2
+    printf '%s\n' "$fallback"
+  fi
 }
 
 goal_pause_end() {
@@ -142,9 +186,14 @@ goal_pause_end() {
     # merged and closed run the merge-cleanup stage: worktree, branch and
     # run record closed. A ready that cannot merge is the merge-ready
     # hand-off: recorded and closed, with nothing removed.
-    merged|closed) goal_close_run "$end" "$state" "$td"; printf '%s\n' "$rc"; return 0 ;;
+    # A close that fails is not that end: goal_close_failed_end.
+    merged|closed) if goal_close_run "$end" "$state" "$td"; then printf '%s\n' "$rc"
+                   else goal_close_failed_end "$rc" "$end" "$state" "$td" "$mark"; fi
+                   return 0 ;;
     ready) if [ "$merge_allowed" != true ] || case " ${ACTIONS:-} " in *" merge "*) false ;; *) true ;; esac; then
-             goal_close_run handoff "$state" "$td"; printf '%s\n' "$rc"; return 0
+             if goal_close_run handoff "$state" "$td"; then printf '%s\n' "$rc"
+             else goal_close_failed_end "$rc" handoff "$state" "$td" "$mark"; fi
+             return 0
            fi ;;
     *) printf '%s\n' "$rc"; return 0 ;;
   esac
@@ -154,10 +203,7 @@ goal_pause_end() {
   target="$(goal_pause_target "$td")"
   goal_pause_question_await "$owner" "$question" "$target" "$state" "$mark" "$state"; arc=$?
   if [ "$arc" -eq "$GOAL_PAUSE_EXIT" ]; then
-    # The end word stays: it says why the run stopped. `paused` says that
-    # it is paused and how it resumes.
-    jq -c '. + {paused:{kind:"question", exit:86, resume:"amplihack recipe resume"}}' "$state/loop-end.json" > "$state/.loop-end.paused" \
-      && mv -f -- "$state/.loop-end.paused" "$state/loop-end.json"
+    goal_pause_mark "$state"
     printf 'auto-drive goal loop: the run paused for %s (%s): amplihack recipe resume starts it again\n' "$owner" "$end" >&2
     # 79 and 75 keep their code: the record lets `recipe resume` start the run again.
     case "$rc" in 79|75) printf '%s\n' "$rc" ;; *) printf '%s\n' "$GOAL_PAUSE_EXIT" ;; esac

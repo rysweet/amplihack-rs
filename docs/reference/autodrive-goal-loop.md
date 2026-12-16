@@ -1013,6 +1013,7 @@ bound state folder, with a matching run ID.
 | `failed` | A `--once` turn run failed after the runner's recovery |
 | `usage_limit` | A usage limit, with the operator's limit wait turned off, or in a `--once` turn |
 | `orphaned` | Unchanged |
+| `close_failed` | `recipe close-run` failed after a `merged`, `closed` or `ready` end; `loop-end.json` holds `close_failed` ([await-answer.md](await-answer.md#when-close-run-fails)) |
 
 Only `completed` counts as success. A merge counts only when `loop-end.json`
 says `merged`, which only the driver writes, after its own reading of GitHub.
