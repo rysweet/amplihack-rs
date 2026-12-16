@@ -42,6 +42,7 @@ use serde_json::{Map, Value, json};
 
 use super::PAUSED_EXIT;
 use super::event::{CheckCtx, Outcome, check_once};
+pub(crate) use super::liveness::attempt_alive;
 use super::record::{
     AWAIT_CONTEXT_FILE, AWAIT_FILE, AwaitRecord, MAX_CONTEXT_BYTES, RESUME_CONTEXT_FILE,
     RecordError, current_euid, read_record,
@@ -49,7 +50,7 @@ use super::record::{
 use super::resume_inputs::{ResumeInputs, resume_context};
 use crate::command_error::{exit_code, exit_error};
 use crate::commands::cleanup::run_dir::{
-    RunReport, live_pid_start_ticks, read_capped_nofollow, read_capped_nofollow_with_metadata,
+    RunReport, read_capped_nofollow, read_capped_nofollow_with_metadata,
 };
 use crate::commands::recipe::run_id::validate_run_id;
 use crate::run_guidance::sanitize::sanitize_line;
@@ -187,22 +188,6 @@ fn locate(target: &str) -> Result<(PathBuf, PathBuf)> {
     let run_dir = root.runs_dir().join(target);
     let record = run_dir.join(AWAIT_FILE);
     Ok((run_dir, record))
-}
-
-/// Whether an attempt of the run in `run_dir` is alive: a process record
-/// whose runner has its recorded start ticks, or an unfinished `run.json`
-/// whose process has them.
-pub(crate) fn attempt_alive(run_dir: &Path) -> bool {
-    if super::super::live_runs::is_live(run_dir, None) {
-        return true;
-    }
-    let Ok(report) = RunReport::read(run_dir) else {
-        return false;
-    };
-    report.ended_at.is_none()
-        && report.pid != 0
-        && report.pid_start_ticks.is_some()
-        && live_pid_start_ticks(report.pid) == report.pid_start_ticks
 }
 
 /// The saved context, read with the same checks as the record.

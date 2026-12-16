@@ -210,8 +210,13 @@ pause record, the command:
    acted on.
 2. Reads the record with every check above and refuses a record whose
    `run_id` is not its folder's name.
-3. Refuses while an attempt of the run is alive: a live `procs/` record, or an
-   unfinished `run.json` whose process still has its recorded start ticks.
+3. Refuses while an attempt of the run is alive: `recovery/owner.lock` is
+   held (a `recipe run` holds it until its process exits, so this covers a
+   pausing attempt that has written `paused` and not yet exited), a live
+   `procs/` record, or an unfinished `run.json` whose process still has its
+   recorded start ticks. A lock that cannot be probed, or a `/proc` that
+   cannot tell, counts as alive. Cleanup keeps everything a run owns while
+   its `await.json` exists, whatever its `run.json` says.
 4. Checks the event once. Not yet: prints that the run is still paused, exits
    86, leaves the record as it is and starts nothing.
 5. Happened: starts the recorded recipe through the normal `recipe run` path,

@@ -20,6 +20,7 @@
 pub(crate) mod close;
 pub(crate) mod event;
 pub(crate) mod failed_drive;
+mod liveness;
 pub(crate) mod record;
 pub(crate) mod resume;
 pub(crate) mod resume_inputs;

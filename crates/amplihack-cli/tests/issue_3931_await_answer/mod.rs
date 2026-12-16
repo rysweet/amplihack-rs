@@ -10,5 +10,6 @@ mod fixture;
 mod lifecycle;
 mod loop_ends;
 mod pause_resume;
+mod pausing_exit;
 mod static_routes;
 mod unpaused_end;

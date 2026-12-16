@@ -7,7 +7,7 @@
 
 use super::Category;
 use super::archive::archive_file;
-use super::eligibility::{Verdict, is_valid_branch, is_valid_id, no_pr_verdict, run_is_active};
+use super::eligibility::{Verdict, is_valid_branch, is_valid_id, no_pr_verdict, run_dir_is_active};
 use super::pull_requests;
 use super::run_dir::{
     CLEANUP_RECORD, OWNED_PATHS, OwnedKind, OwnedPath, RUN_JSON, RUN_SCHEMA_VERSION, RunReport,
@@ -1245,7 +1245,7 @@ impl Collector<'_> {
                     continue;
                 }
             };
-            let active = run_is_active(&report);
+            let active = run_dir_is_active(&run.dir, &report);
 
             if want_tmp {
                 for dir in runtime_dirs.iter().filter(|d| is_real_dir(d)) {

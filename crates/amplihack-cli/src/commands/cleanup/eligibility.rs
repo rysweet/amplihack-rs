@@ -138,6 +138,15 @@ pub(crate) fn run_is_active(report: &RunReport) -> bool {
     }
 }
 
+/// Issue #3931: whether the run in `run_dir` is active as [`run_is_active`]
+/// says, or holds a pause record. A resume rewrites `run.json` before its
+/// attempt is admitted and removes `await.json` only once that attempt is
+/// recorded, so while the record exists the run is paused whatever
+/// `run.json` says.
+pub(crate) fn run_dir_is_active(run_dir: &Path, report: &RunReport) -> bool {
+    crate::commands::recipe::await_answer::resume::paused_in(run_dir) || run_is_active(report)
+}
+
 #[cfg(test)]
 #[path = "tests_eligibility.rs"]
 mod tests;

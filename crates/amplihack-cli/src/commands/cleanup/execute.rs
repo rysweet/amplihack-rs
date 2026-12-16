@@ -68,7 +68,7 @@ fn run_still_inactive(run_dir: &Path) -> Result<()> {
         Ok(report) => report,
         Err(error) => refuse!("run.json can no longer be read: {error:#}"),
     };
-    if run_is_active(&report) {
+    if run_dir_is_active(run_dir, &report) {
         refuse!("the run became active");
     }
     Ok(())
@@ -360,7 +360,7 @@ pub(super) fn other_live_owner(runs: &[RunInfo], canonical: &Path, except: &str)
                 .any(|o| o.path == canonical || canonical_or_self(&o.path) == canonical)
         })
         .find_map(|r| match &r.report {
-            Ok(report) if run_is_active(report) => {
+            Ok(report) if run_dir_is_active(&r.dir, report) => {
                 Some(format!("also recorded by active run {}", r.id))
             }
             Ok(_) => None,

@@ -167,4 +167,13 @@ fn a_paused_run_is_active_and_a_finished_one_is_not() {
     };
     assert!(run_is_active(&report("paused")));
     assert!(!run_is_active(&report("failure")));
+
+    // A resume has rewritten run.json and has not yet recorded its attempt:
+    // the pause record still keeps the run active.
+    let dir = tempfile::tempdir().unwrap();
+    let mut reopened = report("interrupted");
+    reopened.ended_at = None;
+    assert!(!run_dir_is_active(dir.path(), &reopened));
+    std::fs::write(dir.path().join("await.json"), "{}").unwrap();
+    assert!(run_dir_is_active(dir.path(), &reopened));
 }
