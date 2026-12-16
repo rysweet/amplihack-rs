@@ -82,7 +82,7 @@ pub(crate) fn pause_failed_drive(drive: &FailedDrive<'_>) -> Result<bool> {
     Ok(code == PAUSED_EXIT)
 }
 
-fn url_of(pr: &PrRef) -> String {
+pub(super) fn url_of(pr: &PrRef) -> String {
     format!(
         "https://github.com/{}/{}/pull/{}",
         pr.owner, pr.repo, pr.number
@@ -121,6 +121,15 @@ fn pr_in_output(output: &Value) -> Option<PrRef> {
         Value::Object(map) => pr_of_url(map.get("pr_url")?.as_str()?),
         _ => None,
     }
+}
+
+/// The pull request the saved inputs of a run name.
+pub(super) fn saved_pr(saved: &Map<String, Value>, working_dir: &Path) -> Option<PrRef> {
+    let inputs = saved
+        .iter()
+        .map(|(key, value)| (key.clone(), super::resume_inputs::as_text(value)))
+        .collect();
+    pr_ref_from_context(&inputs, working_dir)
 }
 
 /// The pull request a run records: the build loop's, else the goal loop's

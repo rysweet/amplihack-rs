@@ -252,3 +252,24 @@ fn an_answer_for_a_closed_pull_request_carries_its_end() {
     assert_eq!(result["pr_end"], "closed", "{result}");
     assert_eq!(result["pr"], PR_URL, "{result}");
 }
+
+/// An answer does not hide a pull request state `gh` cannot read: the
+/// resume is refused and starts nothing, since a drive whose pull request
+/// was closed would otherwise build again. Once `gh` reads it, the same
+/// answer wakes the run.
+#[test]
+fn an_answer_with_an_unreadable_pull_request_starts_nothing() {
+    let p = paused("question", json!({"pr_end": PR_URL}));
+    let dir = p.run_to_pause(&[]);
+    let run_id = dir.file_name().unwrap().to_str().unwrap();
+    let o = p.f.guide_text(&[run_id], "Leave it.");
+    assert!(o.status.success(), "{}", show(&o));
+    let before = p.record_bytes(&dir).unwrap();
+    let o = p.resume(run_id);
+    assert_eq!(o.status.code(), Some(1), "{}", show(&o));
+    assert_eq!(p.record_bytes(&dir).unwrap(), before, "record unchanged");
+    assert_eq!(p.attempts(), 1, "nothing started");
+
+    p.gh("pr.json", r#"{"state":"OPEN"}"#);
+    assert!(p.resume_to_end(&dir)["entry"].is_string());
+}

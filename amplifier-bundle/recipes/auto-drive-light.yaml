@@ -63,6 +63,7 @@ context:
   light_prereqs: ""
   autodrive_pr_input: ""
   light_pr_entry: ""
+  closed_run_closed: ""
   # #3931: the result a resumed run woke on (recipe resume sets it).
   await_result: ""
   light_task_id: ""
@@ -150,19 +151,21 @@ steps:
         bash "$FU" resolve-task --task-id "$ISS" 2>/dev/null || true
       fi
     output: "light_task_id"
-  # #3931: the state of a resumed run's pull request at entry. A woken
-  # question carries the end GitHub read; any other resume (an answer, or a
-  # dead run resumed as process-died) reads the named pull request once.
-  # CLOSED here is closed and unmerged. A fresh run reads nothing and gets
-  # an empty state (autodrive_pr_entry.sh).
+  # #3931: the state of a resumed run's pull request at entry, as `recipe
+  # resume` read it from GitHub just before it started this run. A woken
+  # question and a dead run (process-died) both carry that reading as pr_end
+  # and pr in await_result. CLOSED here is closed and unmerged. Any other run
+  # gets an empty state and goes on.
   - id: "light-pr-entry"
     type: "bash"
     parse_json: true
     command: |
-      T="${AMPLIHACK_HOME:-}/amplifier-bundle/tools/autodrive_pr_entry.sh"
-      case "$T" in /*) ;; *) echo "ERROR: light-pr-entry: AMPLIHACK_HOME must be an absolute path" >&2; exit 2 ;; esac
-      [ -f "$T" ] && [ ! -L "$T" ] || { echo "ERROR: light-pr-entry: autodrive_pr_entry.sh is missing from the launch bundle" >&2; exit 2; }
-      exec bash "$T"
+      J="$(printf '%s' "${RECIPE_VAR_await_result:-}" | jq -c '(if type == "string" then (fromjson? // .) else . end)
+        | if type == "object" and .event == "occurred" and (.kind == "question" or .kind == "process-died")
+             and (.result | type) == "object" and .result.pr_end == "closed" and (.result.pr | type) == "string"
+          then {state:"CLOSED", url:.result.pr} else empty end' 2>/dev/null)"
+      [ -n "$J" ] || J='{"state":"","url":""}'
+      printf '%s\n' "$J"
     output: "light_pr_entry"
   # #3931: a pull request closed by hand and unmerged ends the run: the
   # cleanup stage closes it as closed, and every later agent and

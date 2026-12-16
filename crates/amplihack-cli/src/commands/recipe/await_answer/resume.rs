@@ -226,7 +226,7 @@ fn resume_dead(run_dir: &Path, run_id: String, json_out: bool) -> Result<()> {
         dir => PathBuf::from(dir),
     };
     let drive = is_drive(&recipe, &working_dir)?;
-    let result = json!({
+    let mut result = json!({
         "kind": "process-died",
         "pid": report.pid,
         "started_at": report.started_at,
@@ -235,7 +235,18 @@ fn resume_dead(run_dir: &Path, run_id: String, json_out: bool) -> Result<()> {
         .get("autodrive_state_dir")
         .and_then(Value::as_str)
         .map(Path::new);
-    let pr = super::failed_drive::run_pr(run_dir, state_dir);
+    let pr = super::failed_drive::saved_pr(&saved, &working_dir)
+        .or_else(|| super::failed_drive::run_pr(run_dir, state_dir));
+    // The pull request may have been closed by hand while the run was down.
+    // The drive reads that end at entry, as it does from a woken question. A
+    // state `gh` cannot read is an error: nothing is started on a guess.
+    if drive
+        && let Some(url) = pr.as_ref().map(super::failed_drive::url_of)
+        && let Some(end) = super::question::pr_end_of(&url)?
+    {
+        result["pr_end"] = end;
+        result["pr"] = json!(url);
+    }
     let await_result = super::occurred_value("process-died", result.clone());
     let context = resume_context(&ResumeInputs {
         saved: &saved,

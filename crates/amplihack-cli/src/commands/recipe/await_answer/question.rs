@@ -60,10 +60,17 @@ pub(super) fn question(params: &Value, ctx: &CheckCtx<'_>) -> Result<Outcome> {
         .min()
     {
         let mut result = json!({"kind": "question", "entry": entry});
-        // Unread, the answer stands alone: it is what the run waited for.
-        if let Ok(Some(end)) = pr_end_of(url) {
-            result["pr_end"] = end;
-            result["pr"] = json!(url);
+        match pr_end_of(url) {
+            Ok(Some(end)) => {
+                result["pr_end"] = end;
+                result["pr"] = json!(url);
+            }
+            Ok(None) => {}
+            // At pause time the answer stands alone. A resume is refused
+            // instead: without this reading a drive whose pull request was
+            // closed would build again.
+            Err(_) if ctx.pausing => {}
+            Err(error) => return Err(error),
         }
         return Ok(Outcome::Occurred(result));
     }
@@ -87,7 +94,7 @@ pub(super) fn question(params: &Value, ctx: &CheckCtx<'_>) -> Result<Outcome> {
 
 /// `merged` or `closed` when GitHub reads the `pr_end` pull request so, and
 /// `None` while it is open or when no `pr_end` is named.
-fn pr_end_of(url: &str) -> Result<Option<Value>> {
+pub(super) fn pr_end_of(url: &str) -> Result<Option<Value>> {
     if url.is_empty() {
         return Ok(None);
     }

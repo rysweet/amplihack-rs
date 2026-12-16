@@ -277,7 +277,8 @@ No event is checked; the claim of step 1 is still taken first. The recipe is the
 (`resume-recipe`, written beside `resume-context.json`; else the name in
 `run.json`), in the working folder `run.json` records, in the same run folder
 and under the same run id. The context is the saved inputs plus
-`await_result={"kind":"process-died","pid","started_at"}`, with the same
+`await_result={"kind":"process-died","pid","started_at"}` (with `pr_end` and
+`pr` added when a drive's pull request is already merged or closed), with the same
 rules as above: no stored key grants merge authority, and a drive is started
 with `no_merge=true`. The recipe starts again from its first step, as
 above.
@@ -352,7 +353,7 @@ each end of the loop:
 | `merged`, `closed` or the hand-off, when `close-run` fails | `close_failed` is recorded and a `question` pause is written for the operator (see below) | 86, else non-zero |
 | An open-PR end whose question has an answer already | A `question` pause all the same (`--pause-if-answered`); `paused.answered` is `true`, and `recipe resume` starts the run again at once with the answer | 86 |
 | A pull request the build stage reads already merged (`merged_before_run`), as on a resume after the owner merged it by hand | The loop is skipped, and the recipe's own step runs `close-run merged` with the build stage's `pr_url` | 0, or close-run's exit |
-| A resumed run whose pull request is closed and unmerged at entry, as after the owner closed it by hand: a woken `question` whose `pr_end` is `closed`, or any other resume (an `answer`, or a dead run resumed as `process-died`) whose named pull request `gh pr view` reads `CLOSED` | The recipe's first steps (`autodrive-pr-entry` and `autodrive-close-closed`, or `light-pr-entry` and `light-close-closed`, through `amplifier-bundle/tools/autodrive_pr_entry.sh`) run `close-run closed`, and every later agent, build and goal-loop step is skipped, so no second pull request is opened. The report step gives `closed` as the run's end, not the `loop-end.json` of an earlier attempt. A state `gh` cannot read fails the entry step instead of building again | 1 (a closed pull request is not a completed drive), or close-run's exit |
+| A resumed run whose pull request is closed and unmerged at entry, as after the owner closed it by hand: `await_result` is a `question` or a `process-died` whose `pr_end` is `closed`. `recipe resume` reads it with one `gh pr view`, for a dead drive too | The recipe's first steps (`autodrive-pr-entry` and `autodrive-close-closed`, or `light-pr-entry` and `light-close-closed`) run `close-run closed`, and every later agent, build and goal-loop step is skipped, so no second pull request is opened. The report step gives `closed` as the run's end, not the `loop-end.json` of an earlier attempt. When `gh` cannot read the state, `recipe resume` exits 1 and starts nothing | 1 (a closed pull request is not a completed drive), or close-run's exit |
 | An open-PR end of a drive whose run folder cannot pause | `pause_failed` is recorded, with `exit: null` and the reason; no pause record exists | the loop's own, or 1 for 0 |
 | An open-PR end whose `recipe await` fails | `pause_failed` is recorded; no pause record exists | the loop's own, or 1 for 0 |
 
