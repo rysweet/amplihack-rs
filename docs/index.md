@@ -198,6 +198,7 @@ amplihack copilot
 - [Keep Tests Passing Under Host Load](howto/keep-tests-passing-under-host-load.md) - Wait on events and conditions under two hang guards, inject a clock, write stubs without `ETXTBSY`, use the debug-only knobs including the probe wait, review event waits, and validate timing policy with an injected clock
 - [Wait Without Leaving Orphan Processes](howto/wait-without-orphan-processes.md) - Wait with `amplihack wait --seconds N` or `wait $pid`, use uutils `timeout` safely, and what the tail-follow guard in the `pre-tool-use` hook denies
 - [`amplihack profile` Reference](reference/profile-command.md) - Seeding allowlists, the `profile usage` command, auto-switch, `profile rotate`, security rules, and errors
+- [Claude Profiles: the Rotator After an Install](reference/claude-profiles.md) - How a running login rotator switches to the binary `amplihack install` or `update` publishes, and the `binary:` line of `rotate status`
 - [Profile Organisation Affinity](reference/profile-organisation-affinity.md) - Same-organisation selection, crossing restrictions and session warnings
 - [Capacity Governor](reference/capacity-governor.md) - How recipe runs and agent launches are admitted, made to wait or refused (exit 80) from session and weekly budgets, and `amplihack governor status`
 - [`amplihack sessions` Reference](reference/sessions-command.md) - Archive old Claude Code session logs out of `~/.claude/projects`, restore one, and the rotator's daily run

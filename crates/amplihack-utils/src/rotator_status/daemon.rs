@@ -123,15 +123,64 @@ pub fn foreign_rotator(
     proc_root: &Path,
     current_exe: Option<&Path>,
 ) -> Option<u32> {
-    use std::os::unix::fs::MetadataExt;
     let DaemonState::Running(pid) = daemon_state(pid_file, proc_root, None) else {
         return None;
     };
+    runs_another(proc_root, pid, current_exe).then_some(pid)
+}
+
+/// Whether the process `pid` in `proc_root` runs a file other than
+/// `current_exe`, by device and inode; unknown counts as another.
+fn runs_another(proc_root: &Path, pid: u32, current_exe: Option<&Path>) -> bool {
+    use std::os::unix::fs::MetadataExt;
     let id = |p: &Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
     let theirs = id(&proc_root.join(pid.to_string()).join("exe"));
     let ours = current_exe.and_then(id);
-    match (theirs, ours) {
-        (Some(a), Some(b)) if a == b => None,
-        _ => Some(pid),
+    !matches!((theirs, ours), (Some(a), Some(b)) if a == b)
+}
+
+/// Issue #2339: the running rotator's binary against the installed one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotatorBinary {
+    /// No rotator runs (no pid file, or a stale one).
+    NotRunning,
+    /// The rotator runs the installed binary.
+    Current,
+    /// The rotator `pid` runs another file: replaced by an install, another
+    /// build, or one that cannot be checked, as in [`foreign_rotator`]. A
+    /// missing installed binary counts here too.
+    Replaced(u32),
+    /// There is no `/proc` (macOS): nothing can be compared.
+    Unknown,
+}
+
+/// What `rotate status` reports about the rotator's binary, from
+/// `pid_file`, `proc_root` and the `installed` binary. Read-only.
+pub fn rotator_binary(
+    pid_file: &Path,
+    proc_root: &Path,
+    installed: Option<&Path>,
+) -> RotatorBinary {
+    rotator_binary_in(
+        daemon_state(pid_file, proc_root, None),
+        proc_root,
+        installed,
+    )
+}
+
+/// [`rotator_binary`] for a `state` the caller already read, so that the
+/// `binary:` line agrees with the `rotate:` and `pid:` lines beside it.
+pub fn rotator_binary_in(
+    state: DaemonState,
+    proc_root: &Path,
+    installed: Option<&Path>,
+) -> RotatorBinary {
+    match state {
+        DaemonState::Running(pid) if runs_another(proc_root, pid, installed) => {
+            RotatorBinary::Replaced(pid)
+        }
+        DaemonState::Running(_) => RotatorBinary::Current,
+        DaemonState::Unverifiable => RotatorBinary::Unknown,
+        DaemonState::Stopped | DaemonState::Stale => RotatorBinary::NotRunning,
     }
 }

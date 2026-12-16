@@ -444,6 +444,21 @@ fn the_hold_warning_takes_proc_as_a_seam() {
     assert!(watch.contains("self_record::write"), "{watch}");
 }
 
+#[test]
+fn the_binary_line_compares_only_with_the_published_link() {
+    // Issue #2339: with the link missing, `status` must not fall back to its
+    // own executable and print `current` for a rotator that follows nothing,
+    // and a rotator never tracks its `argv[0]` (a development build).
+    let follow = source("follow.rs");
+    for f in ["status_line", "tracked_path"] {
+        let body = body_of(&follow, f);
+        for banned in ["current_exe", "args_os", "argv"] {
+            assert!(!body.contains(banned), "{f} must not use {banned}: {body}");
+        }
+    }
+    assert!(body_of(&follow, "status_line").contains("follows_install"));
+}
+
 /// Every rotate submodule is unix-only (they use `std::os::unix` and each
 /// other). No CI target builds for non-unix any more, so a merge that drops
 /// one `#[cfg(unix)]` would go unnoticed until someone builds elsewhere —

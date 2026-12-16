@@ -4,8 +4,8 @@
 
 use super::daemon::{DaemonState, current_state, daemon_err, exe_name, proc_root, running_on_host};
 use super::identify::{self, LiveId};
-use super::ledger::{LastCycle, Phase, RotateLedger, RotateState, active_blocks};
-use super::log::{msg, timestamp};
+use super::ledger::{Phase, RotateLedger, RotateState, active_blocks};
+use super::log::msg;
 use super::{exhausted, history, hook_heal};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, now};
@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 mod status_fields;
 #[cfg(test)]
 pub(super) use status_fields::{Fallback, credit_fallback_line, credit_fallback_with};
-use status_fields::{api_key_line, overflow_line};
+use status_fields::{api_key_line, last_cycle_line, overflow_line};
 pub(crate) use status_fields::{blocked_logins_line, credit_fallback, model_limit_lines};
 
 const STOP_WAIT: Duration = Duration::from_secs(10);
@@ -121,28 +121,14 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         Err(e) => super::handfix_msg::status_live_unreadable(super::ledger::refused_field(e)),
     };
     let ledger = ledger.ok().flatten();
-    let last = match ledger.as_ref().and_then(|l| l.last_cycle.as_ref()) {
-        Some(LastCycle {
-            at,
-            outcome,
-            overflow,
-            ..
-        }) => {
-            let tag = overflow.as_ref().map_or_else(String::new, |t| {
-                format!(" overflow={}", sanitize_display(t, false))
-            });
-            format!(
-                "{} {}{tag}",
-                timestamp(*at),
-                sanitize_display(outcome, false)
-            )
-        }
-        None => "-".into(),
-    };
+    let last = last_cycle_line(ledger.as_ref());
     let auto = super::autostart_line(store.root());
     // Issue #1803: read only under a private root; never echoes the marker.
     let owner = super::owner::describe(store.root(), &proc_root(), exe_name().as_deref());
-    println!("rotate: {word}\n{auto}\n{owner}\npid: {pid}\nlive: {live}\nlast cycle: {last}");
+    let binary = super::follow::status_line(state, &rs, home, &proc_root()); // Issue #2339.
+    println!(
+        "rotate: {word}\n{auto}\n{owner}\npid: {pid}\n{binary}\nlive: {live}\nlast cycle: {last}"
+    );
     super::observe::affinity::print_status(store.root());
     // Issue #1797: from the usage history only; no probe and no `claude`.
     let (capacity, warnings) = history::capacity(store.root(), now());
