@@ -443,7 +443,11 @@ attempt only from an attempt that ended on a usage limit. A pause from
 `recipe await` is not one, nor is a failed-drive pause for any other
 failure, nor a process that died. A run resumed from one of these gets no
 replay: its first lines on standard error include `recipe recovery: fresh`,
-and every step runs again.
+and every step runs again. The drive recipes are written for this. With
+`pr_url` or `pr_number` in the saved context, the build stage adopts that
+pull request and its branch instead of opening another, and the goal loop
+reads its state folder. A recipe of your own that pauses must make the steps
+before its pause safe to run twice, or put them after it.
 
 The exception is a failed-drive pause after a usage limit. That attempt
 finishes its admission as `usage_limit`, and the resume relaunches the same
@@ -452,11 +456,7 @@ recovery therefore treats the resume as it treats any relaunch after a usage
 limit: the completed steps are restored rather than run again, and the run
 starts at the step that failed. The tests of this repository pin the
 `usage_limit` admission of that pause but do not yet run a resume after it
-(issue #3944). The drive recipes are written for this. With
-`pr_url` or `pr_number` in the saved context, the build stage adopts that
-pull request and its branch instead of opening another, and the goal loop
-reads its state folder. A recipe of your own that pauses must make the steps
-before its pause safe to run twice, or put them after it.
+(issue #3944).
 
 ## Known limits
 
