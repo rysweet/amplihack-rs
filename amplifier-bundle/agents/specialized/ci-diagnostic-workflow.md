@@ -73,7 +73,7 @@ Iterate until success:
 
 git add <each changed file by path>
 git commit -m "fix: resolve CI test and type failures"
-git push origin HEAD:refs/heads/<branch>
+bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push origin HEAD:refs/heads/<branch>
 
 Waiting for CI to re-run with gh pr checks --watch...
 ```
@@ -383,7 +383,7 @@ Before any write, confirm all of these:
 Then push with an explicit refspec, and pass `-R` on every `gh` call:
 
 ```bash
-git push origin HEAD:refs/heads/<branch>
+bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push origin HEAD:refs/heads/<branch>
 gh pr checks <pr-number> --watch -R <owner>/<repo>
 ```
 
@@ -585,7 +585,7 @@ When the cause needs a decision or a right the run does not hold (see [When to S
 git log --oneline -10  # Review recent commits
 git revert HEAD  # Revert last commit safely
 git commit -m "revert: undo failed fix attempt"
-git push origin HEAD:refs/heads/<branch>  # Push revert (no force!)
+bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push origin HEAD:refs/heads/<branch>  # Push revert (no force!)
 
 # Then re-analyze with fresh approach
 # NEVER use force push - always create new commits

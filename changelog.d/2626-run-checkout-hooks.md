@@ -18,11 +18,20 @@ Fixes [#2626](https://github.com/rysweet/amplihack-rs/issues/2626).
 - The push recovery checks the hooks before its agent starts and ends with
   the same `ERROR:` when either is missing, so it no longer makes the push
   the stop prevented. The consensus push steps report `hooks_missing`, not a
-  failed push, when the check stops them.
-- Every agent prompt and message that tells an agent to push now gives the
-  checked command, `workflow_repo_hooks.sh require-for-push && git push`, and
-  its first-push form `... && git push -u origin HEAD`. The command stops
-  with that `ERROR:` when it is run; nothing makes an agent run it.
+  failed push, when the check stops them, and end the step non-zero, so the
+  run stops there with the helper's message and opens no pull request.
+- Agent prompts and messages that tell an agent to push put the hooks check,
+  `workflow_repo_hooks.sh require-for-push`, in front of the push. Step 22's
+  CI loop, the step 16b conflict text, step failure recovery, the
+  finalization assessment, the push recovery's agent prompt and printed
+  repair, and the CI diagnostic agent give the push with the remote branch
+  named, `git push origin HEAD:refs/heads/<branch>`, which also works from a
+  worktree on a caller-branch alias. The goal turn and the build loop's
+  message give `git push`, or `git push -u origin HEAD` for a branch with no
+  upstream yet. The goal files, the auto-drive skill, the PR review prompts
+  and the pre-commit test prompt give `git push` only. The PR head helper's
+  remedies give `git -C <worktree> push origin <ref>`. The check stops with
+  that `ERROR:` when it is run; nothing makes an agent run it.
 - With `core.hooksPath` set, the `ERROR:` names the folder that must provide
   the hook and no longer advises `pre-commit install`, which refuses to run
   there. Every install passes `--allow-missing-config`, so a worktree on a

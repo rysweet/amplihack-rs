@@ -416,15 +416,16 @@ steps:
             NOW="$(GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git ls-remote origin -- "refs/heads/$BRANCH" 2>/dev/null | cut -f1)" || NOW=""
             [ "$NOW" != "$RB" ] || fail diverged-upstream "$STEP ($CAUSE): origin/$BRANCH is still $RB, which HEAD $HEAD_SHA does not contain; the branch had diverged before the agent ran (#978)"
             MSG="$STEP ($CAUSE): origin/$BRANCH was $RB before the agent ran (remote_before_source $RBS), which is not an ancestor of HEAD $HEAD_SHA; the remote history was rewritten and the gate undid nothing."
-            # Git allows $, ;, ` and | in branch names, so each word is shell-quoted. The two commands are joined by
-            # ' then: ', which is not shell syntax, so evaluating the text cannot run the second command. They are
-            # printed only whole: if redaction would change them or fail()'s 1000-byte cut would reach them, the
-            # commits are named instead.
-            REPAIR="git merge $(printf '%q' "$RB") then: git push origin $(printf '%q' "HEAD:refs/heads/$BRANCH")"
+            # Git allows $, ;, ` and | in branch names, so each word is shell-quoted. The three commands are joined by
+            # ' then: ', which is not shell syntax, so evaluating the text cannot run a later command. The hooks check
+            # goes in front of the push (#2626). They are printed only whole: if redaction would change them or
+            # fail()'s 1000-byte cut would reach them, the commits are named instead.
+            HOOKS_CHECK="$(find_tool workflow_repo_hooks.sh)" || HOOKS_CHECK="${AMPLIHACK_HOME:-}/amplifier-bundle/tools/workflow_repo_hooks.sh"
+            REPAIR="git merge $(printf '%q' "$RB") then: bash $(printf '%q' "$HOOKS_CHECK") require-for-push then: git push origin $(printf '%q' "HEAD:refs/heads/$BRANCH")"
             if [ "$(printf '%s' "$REPAIR" | redact)" = "$REPAIR" ] && [ "$(printf '%s To repair without rewriting history: %s' "$MSG" "$REPAIR" | wc -c)" -le 1000 ]; then
               MSG="$MSG To repair without rewriting history: $REPAIR"
             else
-              MSG="$MSG Merge $RB into HEAD $HEAD_SHA, then make a plain fast-forward push; the command is too long to print whole."
+              MSG="$MSG Merge $RB into HEAD $HEAD_SHA, then run the hooks check (workflow_repo_hooks.sh require-for-push) and, when it passes, make a plain fast-forward push; the commands are too long to print whole."
             fi
             fail remote-history-rewritten "$MSG" ;;
           *) fail push-unverified "$STEP ($CAUSE): cannot check that $RB, origin/$BRANCH before the agent ran, is an ancestor of HEAD $HEAD_SHA (git merge-base exit $ANC_RC)" ;;

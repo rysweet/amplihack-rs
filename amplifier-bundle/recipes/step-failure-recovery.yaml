@@ -61,9 +61,8 @@ steps:
 
       Pushing is allowed within the limit below, so do not hand off on the
       ground that pushing is forbidden here. Push only with
-      `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`,
-      or, for a branch with no upstream yet,
-      `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push -u origin HEAD`.
+      `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push origin HEAD:refs/heads/<branch>`,
+      where `<branch>` is the run branch's name on the remote.
       The check stops the push with an ERROR when the pre-commit or pre-push
       hook is missing, or when the helper itself is missing (#2626). Then
       push by no other route: install the hooks as the ERROR says and run the

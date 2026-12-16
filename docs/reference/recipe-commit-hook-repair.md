@@ -929,8 +929,11 @@ install points skip a missing helper, each with a `WARNING:`, since a
 missing install is reported again at push time.
 
 The consensus push steps set `push_reason` to `hooks_missing` when the check
-stops them, so their push recovery, which runs on `push_failed`, does not
-start. `push-failure-recovery.yaml` runs the same check in
+stops them, print that they made no push, and end non-zero, as step-15 and
+step-18c do. The runner keeps the helper's `ERROR:` with the failed step, and
+the run ends there: no pull request is opened for a branch that was never
+pushed, and their push recovery, which runs on `push_failed`, does not start.
+`push-failure-recovery.yaml` runs the same check in
 `push_recovery_snapshot`, before its agent starts, and ends the recovery with
 the helper's `ERROR:`; the push command its agent is given carries the check
 too. Every agent prompt that tells an agent to push gives
