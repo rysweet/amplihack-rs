@@ -21,8 +21,8 @@
 //! The API these tests exercise (in `target_confirm.rs`):
 //!
 //! ```text
-//! struct Facts { failed_now: bool, can_read: bool, label: Option<ProbeLabel> }
-//! enum Limit { Confirmation, Time }
+//! struct Facts { failed_now: bool, can_read: bool, label: Option<ProbeLabel>, refused: bool }
+//! enum Limit { Confirmation, Time, Refused }
 //! enum Why { Unknown(ProbeLabel), Unfit(Unfit), Older(u64) }
 //! enum Step { ReadAgain, Reject(Why), NotTried(Limit) }
 //! next(f: &Facts) -> Step
@@ -58,6 +58,7 @@ fn facts() -> Facts {
         failed_now: false,
         can_read: true,
         label: None,
+        refused: false,
     }
 }
 
@@ -115,6 +116,29 @@ fn issue_3848_a_spent_confirmation_leaves_the_next_target_unread() {
     ] {
         assert_eq!(confirmation_spent(&f), Step::NotTried(Limit::Confirmation));
     }
+}
+
+/// Issue #3734: once a read of the cycle was refused, a target the gate
+/// would read is unknown for the cycle with no read, whatever time is left.
+/// A target whose own probe failed is still rejected without a read, so a
+/// candidate already confirmed by a read in the cycle is reached.
+#[test]
+fn issue_3734_after_a_refusal_no_target_is_read() {
+    for can_read in [true, false] {
+        let f = Facts {
+            can_read,
+            refused: true,
+            ..facts()
+        };
+        assert_eq!(next(&f), Step::NotTried(Limit::Refused), "{f:?}");
+    }
+    let f = Facts {
+        failed_now: true,
+        label: Some(Http429),
+        refused: true,
+        ..facts()
+    };
+    assert_eq!(next(&f), Step::Reject(Why::Unknown(Http429)));
 }
 
 // --- Re-read hooks: each test has its own statics (tests run in parallel) -------------------
@@ -185,7 +209,8 @@ fn ac5_a_rejected_target_leaves_the_alternatives_for_a_later_cycle() {
             ("second", rd(10.0, 50.0, stale_at())),
             ("direct", rd(20.0, 60.0, None)),
         ],
-        &[("lg", Http429)],
+        // Issue #3734: not a refusal, which would end this cycle's reads.
+        &[("lg", Transport)],
         Some(reread_ac5),
     );
     assert_eq!(out, CycleOutcome::Stayed, "{}", f.log());
@@ -214,7 +239,8 @@ fn ac5_after_one_rejected_confirmation_nothing_is_swapped() {
             ("c", rd(0.0, 30.0, stale_at())),
             ("lg", unread()),
         ],
-        &[("lg", Http429)],
+        // Issue #3734: not a refusal, which would end this cycle's reads.
+        &[("lg", Transport)],
         Some(reread),
     );
     assert_eq!(out, CycleOutcome::StayedUnread, "{}", f.log());
@@ -467,7 +493,8 @@ fn d7_when_every_rejection_was_unknown_and_the_live_login_has_room_it_is_a_stay_
 /// this test's expectation: before it, `u` was held by the hold after the
 /// last swap; now a live login that can still run never moves to a login
 /// without session room, so the note gives that stay, not that nothing was
-/// confirmed.
+/// confirmed. Issue #3734 changed its wording: `t`'s room is not known, so
+/// the note says no *known* target has session room and counts `t`.
 #[test]
 fn d7_a_rejection_as_unknown_does_not_replace_the_session_room_note() {
     let f = fleet(&["t", "u"], &[]);
@@ -488,7 +515,9 @@ fn d7_a_rejection_as_unknown_does_not_replace_the_session_room_note() {
         "{log}"
     );
     assert!(
-        log.contains("stay: no target has session room below --session-at 85%"),
+        log.contains(
+            "stay: no known target has session room below --session-at 85% by --margin 3, 1 unknown,"
+        ),
         "{log}"
     );
     assert!(!log.contains("no candidate confirmed"), "{log}");

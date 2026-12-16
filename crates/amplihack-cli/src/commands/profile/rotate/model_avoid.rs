@@ -96,6 +96,15 @@ pub(in crate::commands::profile::rotate) fn check(
     let again = decide_with(ctx, snap, probe, probes, m.measured_at, &extra)?;
     let mut again = fresh::gate(ctx, snap, again, Reread::Allowed)?;
     if credit_move(snap, &again).is_none() {
+        // Issue #3734: a read the discarded pass had refused stays refused.
+        let mut m = m;
+        let refused: Vec<_> = again
+            .seen
+            .extra
+            .refusals()
+            .map(|(n, l)| (n.clone(), l))
+            .collect();
+        m.seen.extra.labels.extend(refused);
         return Ok(m);
     }
     again.fresh_lines.splice(0..0, m.fresh_lines);

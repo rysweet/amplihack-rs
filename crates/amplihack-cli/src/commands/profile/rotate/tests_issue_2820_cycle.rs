@@ -370,7 +370,7 @@ fn ac5_i_a_blocked_live_login_moves_on_the_last_good_readings_of_unread_candidat
         );
         let log = assert_moved(label, &f, out, "aa");
         assert!(
-            log.contains("target s=30% w=40% last 30m ago reason="),
+            log.contains("target s=30% w=40% last 30m ago at "),
             "{label}: {log}"
         );
         let tail = format!(

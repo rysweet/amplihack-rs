@@ -3,7 +3,8 @@
 //! is computed from a fixed `now` and an explicit IANA zone, never the host's.
 
 use super::usage_parse::{
-    NOT_LOGGED_IN, SPEND_LIMIT, UsageReport, UsageState, UsageWindow, parse_usage, resolve_reset,
+    NOT_LOGGED_IN, SPEND_LIMIT, UsageReport, UsageState, UsageWindow, parse_credit_usage,
+    parse_usage, resolve_reset,
 };
 
 /// 2026-10-16T12:00:00Z (05:00 in Los Angeles, PDT).
@@ -947,4 +948,91 @@ fn the_captured_output_keeps_its_session_limit() {
     let r = parse(CAPTURED_2026_10_17);
     assert!(r.session_limit);
     assert_invariants(&r);
+}
+
+// Issue #3847: a credit login's `/usage` text has no session or week line,
+// only its spend against a limit. Only a login marked as overflow is read
+// for it (`parse_credit_usage`).
+
+fn credit(stdout: &str) -> UsageReport {
+    parse_credit_usage(stdout, "", NOW)
+}
+
+#[test]
+fn a_credit_login_spend_section_is_a_reading_with_no_window() {
+    for text in [
+        "Extra usage: $12.40 / $50.00 spent · resets Jan 1 (UTC)\n",
+        "Extra usage\n\n  ███▌ 25% used\n",
+        "• Usage credits: $1,200 of $5,000\n",
+        "extra usage: 0% used\n",
+    ] {
+        let r = credit(&format!("{BANNER}\n\n{text}{TRAILER}"));
+        assert_eq!(r.state, UsageState::Ok, "{text}");
+        assert_eq!(r.session, None, "{text}");
+        assert_eq!(r.week_all, None, "{text}");
+        assert!(r.week_models.is_empty(), "{text}");
+        assert!(r.session_limit, "{text}");
+    }
+}
+
+#[test]
+fn a_credit_login_at_its_limit_is_a_spend_limit() {
+    for text in [
+        "Extra usage: $50.00 / $50.00 spent\n",
+        "Extra usage\n  100% used\n",
+    ] {
+        let r = credit(&format!("{BANNER}\n\n{text}"));
+        assert_eq!(r.state, UsageState::SpendLimit, "{text}");
+        assert_eq!(r.session, None, "{text}");
+        assert_eq!(r.week_all, None, "{text}");
+    }
+}
+
+#[test]
+fn text_near_the_credit_form_without_a_figure_stays_unparsed() {
+    for text in [
+        "Extra usage not enabled\n",
+        "Extra usage\n\nTurn on extra usage to keep working\n",
+        "Extra usage\n\n\n\n\n  25% used\n",
+        "Spent $12.40 of $50.00 this month\n",
+        "Credits: 25% used\n",
+        "Extra usage: $12.40 / $0 spent\n",
+    ] {
+        let r = credit(&format!("{BANNER}\n\n{text}"));
+        assert_eq!(r.state, UsageState::Unparsed, "{text}");
+    }
+}
+
+#[test]
+fn a_plan_login_with_extra_usage_is_judged_on_its_windows() {
+    let text = sample("20", "30", "Extra usage: $50.00 / $50.00 spent\n");
+    for r in [parse(&text), credit(&text)] {
+        assert_eq!(r.state, UsageState::Ok);
+        assert!(r.session.is_some());
+        assert!(r.week_all.is_some());
+    }
+}
+
+/// Issue #3847: a plan login's output that lost its usage lines is not taken
+/// for room because it shows an `Extra usage` panel with a figure.
+#[test]
+fn a_plan_login_reading_with_only_an_extra_usage_panel_stays_unparsed() {
+    for text in [
+        "Extra usage: $12.40 / $50.00 spent\n",
+        "Extra usage\n\n  25% used\n",
+        "Extra usage: $50.00 / $50.00 spent\n",
+    ] {
+        let r = parse(&format!("{BANNER}\n\n{text}"));
+        assert_eq!(r.state, UsageState::Unparsed, "{text}");
+    }
+}
+
+/// Issue #3847: a model week line alone is a usage line, so the credit form
+/// is not read next to it.
+#[test]
+fn a_credit_reading_with_a_model_week_line_is_not_read_for_spend() {
+    let text = format!("{BANNER}\n\nCurrent week (Fable): 10% used\nExtra usage: $1 / $50 spent\n");
+    let plain = parse(&text);
+    assert_eq!(plain.week_models.len(), 1, "{plain:?}");
+    assert_eq!(credit(&text), plain);
 }

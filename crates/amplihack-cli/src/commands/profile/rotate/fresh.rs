@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 /// Issue #3728, point 12: an `overflow-in` target read in the cycle.
 #[path = "fresh_credit.rs"]
 mod credit;
+/// Issue #3734: its stale re-read still runs after a 429 (an open decision).
 #[path = "live_fresh.rs"]
 pub(in crate::commands::profile) mod live;
 /// The room a walk candidate's reading shows (`post::below`).
@@ -44,7 +45,7 @@ mod time;
 mod unconfirmed;
 pub(super) use credit::{gated, logins as credit_logins};
 pub(super) use reread::due;
-pub use time::{gated_target, live_time, made_read, read_at, stale};
+pub use time::{Reread, gated_target, live_time, made_read, read_at, stale};
 /// Issue #3860: the confirming read of the plan login that regains first.
 #[path = "fresh_regain.rs"]
 pub(super) mod regain;
@@ -66,22 +67,6 @@ pub const MAX_READING_AGE_SECS: i64 = 300;
 /// gate's one time limit (see [`gate`]), never a fresh probe deadline per
 /// read. Issue #2910: with the label of a read that said nothing.
 pub type RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLabel>);
-
-/// Whether the gate may read a stale target again.
-///
-/// The mode and [`Ctx`]'s `reread` hook are both needed: the hook says
-/// whether this context can read at all (`None` in `Ctx::new`, so tests
-/// never reach a live read), and the mode says whether this call may
-/// (revalidation runs under the lock on the same context). `Never` takes
-/// precedence: no read is made even with a hook. `Allowed` with no hook
-/// makes a stale target unknown, with no read and no log line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reread {
-    /// Unlocked: read it again.
-    Allowed,
-    /// Under the lock (revalidation): never read; a stale target is unknown.
-    Never,
-}
 
 /// Confirms the chosen target once, including a fresh passive target, using
 /// the configured direct reader. Issue #3848: while the live login can still
@@ -149,10 +134,12 @@ pub(super) fn settle_timed(
     mut decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
 ) -> Result<Measurement, ProfileError> {
     m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
-    m = credit::read(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3728.
+    let live_now = credit::live(snap);
+    m = credit::read(ctx, m, (mode, live_now), budget, &mut spent, &mut decide)?; // #3728.
     let credit = credit::logins(snap);
     let live_credit = snap.measured_live().is_some_and(|n| credit.contains(n));
     if gated(&m, &credit).is_none() {
+        credit::hold_unread(ctx, &mut m, &credit, live_now); // #3734
         return Ok(m);
     }
     // A stub that built the measurement by hand kept no probes, so there is
@@ -197,8 +184,7 @@ pub(super) fn settle_timed(
         }
         // An earlier gate of this cycle took `to` unconfirmed (#2820).
         if let Some(why) = extra.unconfirmed.get(&to).copied()
-            && !live_credit
-            && reread::cannot_run(&m)
+            && unconfirmed::stuck(&m, live_credit, extra.refused())
         {
             m.seen.unconfirmed = Some((to, why));
             break;
@@ -233,6 +219,7 @@ pub(super) fn settle_timed(
             failed_now,
             can_read: !remaining.is_zero(),
             label: extra.labels.get(&to).copied(),
+            refused: extra.refused(), // Issue #3734: no read follows a refusal.
         };
         // After the one confirming read, a target that would need a
         // read is a stay; one whose probe failed is still rejected
@@ -269,6 +256,19 @@ pub(super) fn settle_timed(
                 unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                 lines.push(fresh_msg::time_limit(&to));
                 extra.labels.insert(to.clone(), ProbeLabel::Timeout);
+                extra.rejected.insert(to.clone());
+                probes[i].1 = Probed::failed();
+            }
+            Step::NotTried(Limit::Refused) => {
+                // Issue #3734: a read of the cycle was refused; unknown for
+                // this cycle, with no read.
+                let why = |age| Unconfirmed::NotTried {
+                    limit: Limit::Refused,
+                    age,
+                };
+                unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
+                lines.push(fresh_msg::refused(&to));
+                extra.labels.insert(to.clone(), ProbeLabel::NotReadRefused);
                 extra.rejected.insert(to.clone());
                 probes[i].1 = Probed::failed();
             }
@@ -347,8 +347,8 @@ pub(super) fn settle_timed(
         while let Some(c) = credit::carried(&m) {
             let left = budget.saturating_sub(spent());
             let state = (&mut probes, &mut extra, &mut lines);
-            if !credit::read_into(ctx, &m, &c, state, (mode, left)) {
-                m.decision = Decision::Stay;
+            let read = credit::read_into(ctx, &m, &c, state, (mode, left));
+            if !credit::goes_on(ctx, &mut m, (read, &c), (&probes, &extra), live_now) {
                 break;
             }
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
@@ -364,5 +364,6 @@ pub(super) fn settle_timed(
     }
     m.seen.extra = extra;
     m.fresh_lines = lines;
+    credit::hold_unread(ctx, &mut m, &credit, live_now); // #3734
     Ok(m)
 }
