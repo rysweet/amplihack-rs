@@ -5,9 +5,9 @@
 //! builds again, finds its derived branch already holding work, moves to a
 //! new free branch name and opens a second pull request there.
 //!
-//! This runs the real auto-drive-to-merge recipe from a task, with the
-//! from-task harness: the real composer, default-workflow and goal loops, a
-//! stand-in agent and gh. The stand-in gh lists a pull request only for its
+//! This runs the real auto-drive-to-merge and auto-drive-light recipes from
+//! a task, with the from-task harness: the real composer, build and goal
+//! loops, a stand-in agent and gh. The stand-in gh lists a pull request only for its
 //! own head branch, as GitHub does, and the build's preflight finds it only
 //! when the run names its number. The resumed run uses the real recipe
 //! runner. Results are read from the stand-in's call log and the loop
@@ -17,7 +17,7 @@
 
 use crate::issue_3129_build_loop::run_level::POLICY;
 use crate::issue_3129_goal_loop::from_task::{TASK, inputs, task_harness};
-use crate::issue_3129_goal_loop::support::{Harness, PR_URL, describe};
+use crate::issue_3129_goal_loop::support::{Harness, PR_URL, describe, git};
 use serde_json::Value;
 use std::fs;
 use std::io::Write;
@@ -49,24 +49,24 @@ else
 fi
 "#;
 
-/// A harness command whose stand-in pull request is on the derived branch.
-fn command(h: &Harness, args: &[&str]) -> Command {
+/// A harness command whose stand-in pull request is on `branch`.
+fn command(h: &Harness, branch: &str, args: &[&str]) -> Command {
     let mut c = h.command(args);
-    c.env("GH_PR_BRANCH", DERIVED)
+    c.env("GH_PR_BRANCH", branch)
         .env_remove("AMPLIHACK_HOME")
         .env_remove("CODEX_HOME");
     c
 }
 
-/// `recipe run auto-drive-to-merge` from the task alone.
-fn start(h: &Harness) -> Output {
+/// `recipe run <recipe>` from the task alone.
+fn start(h: &Harness, recipe: &str, branch: &str) -> Output {
     let task = format!("task_description={TASK}");
     let repo = format!("repo_path={}", h.repo.display());
     let state = format!("autodrive_state_dir={}", h.state.display());
     let args = [
         "recipe",
         "run",
-        "auto-drive-to-merge",
+        recipe,
         "-c",
         &task,
         "-c",
@@ -81,13 +81,15 @@ fn start(h: &Harness) -> Output {
         h.repo.to_str().unwrap(),
         "--no-detach",
     ];
-    command(h, &args).output().expect("task-started drive")
+    command(h, branch, &args)
+        .output()
+        .expect("task-started drive")
 }
 
 /// `recipe resume <run_id> --json` with the real recipe runner.
-fn resume(h: &Harness, run: &Path) -> Output {
+fn resume(h: &Harness, branch: &str, run: &Path) -> Output {
     let id = run.file_name().unwrap().to_str().unwrap();
-    command(h, &["recipe", "resume", id, "--json"])
+    command(h, branch, &["recipe", "resume", id, "--json"])
         .env(
             "RECIPE_RUNNER_RS_PATH",
             crate::issue_2539_step_recovery_fixture::real_runner(),
@@ -97,8 +99,8 @@ fn resume(h: &Harness, run: &Path) -> Output {
 }
 
 /// The owner's answer, through the real `recipe guide`.
-fn answer(h: &Harness, text: &str) {
-    let mut c = command(h, &["recipe", "guide", PR_URL, "-"]);
+fn answer(h: &Harness, branch: &str, text: &str) {
+    let mut c = command(h, branch, &["recipe", "guide", PR_URL, "-"]);
     c.stdin(Stdio::piped());
     let mut child = c.spawn().unwrap();
     child
@@ -116,14 +118,13 @@ fn read_json(path: &Path) -> Value {
     serde_json::from_str(&raw).unwrap()
 }
 
-fn drive_run_dir(h: &Harness) -> PathBuf {
+fn drive_run_dir(h: &Harness, recipe: &str) -> PathBuf {
     let found: Vec<PathBuf> = fs::read_dir(h.work.join("runs"))
         .unwrap()
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.join("run.json").is_file()
-                && read_json(&p.join("run.json"))["recipe"] == "auto-drive-to-merge"
+            p.join("run.json").is_file() && read_json(&p.join("run.json"))["recipe"] == recipe
         })
         .collect();
     assert_eq!(found.len(), 1, "one drive run folder: {found:?}");
@@ -152,7 +153,7 @@ fn a_resumed_task_started_drive_goes_on_with_its_pull_request_and_opens_no_secon
     // The build's preflight finds the pull request only when the run names it.
     fs::write(h.base.join("named-only"), "").unwrap();
 
-    let out = start(&h);
+    let out = start(&h, "auto-drive-to-merge", DERIVED);
     assert_eq!(
         out.status.code(),
         Some(super::fixture::PAUSED),
@@ -163,15 +164,15 @@ fn a_resumed_task_started_drive_goes_on_with_its_pull_request_and_opens_no_secon
     assert_eq!(creates.len(), 1, "{:?}", h.calls());
     assert!(creates[0].contains(DERIVED), "{creates:?}");
     assert_eq!(build_loops(&h), 1, "{:?}", inputs(&h));
-    let run = drive_run_dir(&h);
+    let run = drive_run_dir(&h, "auto-drive-to-merge");
     let record = read_json(&run.join("await.json"));
     assert_eq!(record["event"]["kind"], "question", "{record}");
     assert_eq!(record["target"], PR_URL, "{record}");
 
     // The owner answers, and the paused run is resumed.
-    answer(&h, "Leave it open; the maintainer merges.");
+    answer(&h, DERIVED, "Leave it open; the maintainer merges.");
     fs::write(h.base.join("answered"), "").unwrap();
-    let o = resume(&h, &run);
+    let o = resume(&h, DERIVED, &run);
     assert!(o.status.success(), "{}", describe(&o));
     assert_eq!(h.loop_end()["end"], "ready", "{}", h.loop_end());
 
@@ -182,5 +183,101 @@ fn a_resumed_task_started_drive_goes_on_with_its_pull_request_and_opens_no_secon
         h.calls()
     );
     assert_eq!(build_loops(&h), 1, "no second build: {:?}", inputs(&h));
+    assert!(!run.join("await.json").exists());
+}
+
+/// The branch a light build derives from the task.
+const QUICK: &str = "quick/issue-0-build-the-widget-pr";
+
+/// A light build's own agent steps, from the state they find. In a quick/
+/// worktree with nothing changed, the implementation writes the change; with
+/// the change made, the QA judgement answers. Elsewhere, a pushed quick/
+/// branch with no pull request gets one, as the open step does; otherwise
+/// the resolve step reports the pull request on the run's branch.
+const LIGHT_REPLY: &str = r#"
+inv="$(printf '%s\n' "$input" "$@" | sed -n 's/^Runner-captured invocation: //p' | sed -n 1p)"
+br="$(git symbolic-ref -q --short HEAD 2>/dev/null || true)"
+case "$br" in
+  quick/*)
+    if [ -z "$(git status --porcelain --untracked-files=all)" ]; then
+      echo built > widget-built.txt; echo "Wrote widget-built.txt."
+    else
+      echo '{"qa_judgement":"not_user_facing","qa_judgement_notes":"Only widget-built.txt changes.","qa_handoff":null}'
+    fi ;;
+  *)
+    new=""
+    for b in $(git --git-dir="$GH_ORIGIN" for-each-ref --format='%(refname:short)' refs/heads/quick/); do
+      [ -e "$STUB_LOG/opened-${b//\//_}" ] || new="$b"
+    done
+    if [ -n "$new" ]; then
+      : > "$STUB_LOG/opened-${new//\//_}"
+      gh pr create --base main --head "$new" --title "Build the widget" --body "Builds the widget."
+    else
+      o() { git --git-dir="$GH_ORIGIN" "$@"; }
+      h="$(o rev-parse "refs/heads/$GH_PR_BRANCH")"; b="$(o rev-parse refs/heads/main)"; m="$(o merge-base "$h" "$b")"
+      wt=$(git -C "$STUB_REPO" worktree list --porcelain | awk -v b="refs/heads/$GH_PR_BRANCH" '
+        /^worktree / {p=substr($0,10)} $0 == "branch " b {print p}')
+      [ -n "$inv" ] || inv="{}"
+      printf "%s" "$inv" | jq -c --arg h "$h" --arg b "$b" --arg m "$m" --arg br "$GH_PR_BRANCH" \
+        --arg wt "$wt" --arg dir "$STUB_STATE_DIR" '
+        {should_run:"true", pr:"7", pr_url:"https://github.com/o/r/pull/7", pr_state:"OPEN", branch:$br,
+         head_sha:$h, is_cross_repository:false, base_branch:"main", base_sha:$b, state_dir:$dir, repo:$wt,
+         merged_before_run:false, entry_evidence:"gh pr view 7 reads OPEN", blockers:[], attempts:[],
+         binding:{run_id:.run_id, round_id:"entry", platform:"github", host:"github.com", repository:"o/r",
+           source_repository:"o/r", pr_number:7, pr_url:"https://github.com/o/r/pull/7", head_branch:$br,
+           base_branch:"main", head_sha:$h, base_sha:$b, merge_base_sha:$m,
+           policy_provenance:(.policy_provenance // "unbound")}}'
+    fi ;;
+esac
+"#;
+
+fn quick_branches(h: &Harness) -> usize {
+    let out = Command::new("git")
+        .arg("--git-dir")
+        .arg(&h.origin)
+        .args(["for-each-ref", "--format=%(refname)", "refs/heads/quick/"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().count()
+}
+
+#[test]
+fn a_resumed_task_started_light_drive_goes_on_with_its_pull_request_and_opens_no_second_one() {
+    let h = task_harness(false);
+    fs::write(h.base.join("pr-turn.sh"), PR_TURN).unwrap();
+    fs::write(h.base.join("light-reply.sh"), LIGHT_REPLY).unwrap();
+    // The light build commits in its own step, with the repository's identity.
+    git(&h.repo, &["config", "user.name", "Test"]);
+    git(&h.repo, &["config", "user.email", "test@example.com"]);
+
+    let out = start(&h, "auto-drive-light", QUICK);
+    assert_eq!(
+        out.status.code(),
+        Some(super::fixture::PAUSED),
+        "{}",
+        describe(&out)
+    );
+    let creates = pr_creates(&h);
+    assert_eq!(creates.len(), 1, "{:?}", h.calls());
+    assert!(creates[0].contains(QUICK), "{creates:?}");
+    assert_eq!(quick_branches(&h), 1);
+    let run = drive_run_dir(&h, "auto-drive-light");
+    let record = read_json(&run.join("await.json"));
+    assert_eq!(record["event"]["kind"], "question", "{record}");
+    assert_eq!(record["target"], PR_URL, "{record}");
+
+    answer(&h, QUICK, "Leave it open; the maintainer merges.");
+    fs::write(h.base.join("answered"), "").unwrap();
+    let o = resume(&h, QUICK, &run);
+    assert!(o.status.success(), "{}", describe(&o));
+    assert_eq!(h.loop_end()["end"], "ready", "{}", h.loop_end());
+
+    assert_eq!(
+        pr_creates(&h).len(),
+        1,
+        "no second pr create: {:?}",
+        h.calls()
+    );
+    assert_eq!(quick_branches(&h), 1, "no second quick/ branch");
     assert!(!run.join("await.json").exists());
 }

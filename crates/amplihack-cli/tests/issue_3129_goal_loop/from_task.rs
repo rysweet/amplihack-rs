@@ -46,6 +46,9 @@ if [ -n "$turn" ]; then
   fi
   exit 0
 fi
+# A light build's own agent steps (implement, QA, open and resolve the pull
+# request) answer from `light-reply.sh` when a test supplies one.
+if [ -f "$STUB_LOG/light-reply.sh" ]; then . "$STUB_LOG/light-reply.sh"; exit 0; fi
 found=false; pr=""; state=NONE; url=""
 # With `named-only`, the pull request is found only when the prompt names
 # its number or its branch: a run that names neither gives the search nothing
