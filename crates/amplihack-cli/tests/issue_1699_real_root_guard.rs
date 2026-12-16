@@ -16,14 +16,25 @@
 //! - On Linux it is armed before `main`, so changes made by any test are
 //!   seen; elsewhere it is armed when the guard test runs.
 //! - At exit a `libc::atexit` handler takes a second snapshot. If they differ
-//!   the changed paths are printed and the process ends with `_exit(1)`. Two
-//!   exceptions (see [`split_by_origin`]) are printed as a warning instead:
-//!   a `settings.json` whose hooks path lies under another process's temp
-//!   directory, which is what an unfixed checkout's test run writes; and a
-//!   `settings.json` naming only a real home's installed `amplihack-hooks`
-//!   that was replaced during the run, which is what a real
-//!   `amplihack install` from another session writes. Every other change
-//!   fails the run, as issue #1699 asks.
+//!   the changed paths are judged by [`split_by_origin`]. A change that
+//!   carries a mark of this run fails it, as issue #1699 asks: a
+//!   `settings.json` naming a path under this process's temp directory or
+//!   the cargo target directory of the running test binary, or naming the
+//!   fixtures' `/opt/amplihack-test/` path; any change to the rotator's
+//!   `.auto-switch.d/rotate/root`; and a removed or unreadable file. The
+//!   changed paths are printed and the process ends with `_exit(1)`.
+//! - A `settings.json` that names nothing of this run is printed as a
+//!   warning and does not fail the run (issue #3563). Live sessions, the
+//!   rotator and `amplihack install` on the host rewrite real profiles'
+//!   settings all the time, while the tests' settings name a temp home, the
+//!   test binary or a fixture path. This covers the two earlier exceptions: hooks under
+//!   another process's temp directory, and only a real home's installed
+//!   `amplihack-hooks` replaced during the run.
+//!
+//! The marks are content marks. No portable, unprivileged way exists to
+//! learn which process wrote a file: inotify reports no process, fanotify
+//! and audit need privileges, and timestamps cannot tell two writes inside
+//! the run apart.
 //!
 //! It is read-only: files are opened with `O_NOFOLLOW`, must be regular files,
 //! at most 1 MiB of each is hashed, and only lengths and hashes are kept.
@@ -34,7 +45,8 @@
 //!
 //! Limits: another test binary's changes are not seen, a change made and
 //! reverted within one run is not seen, and when another process rewrites a
-//! file after this run did, only the later content is judged.
+//! file after this run did, only the later content is judged. A test that
+//! writes settings naming none of the marks above only warns.
 
 #![allow(dead_code)]
 
@@ -61,7 +73,9 @@ type Snapshot = BTreeMap<PathBuf, (u64, [u8; 32])>;
 struct Baseline {
     roots: Vec<PathBuf>,
     files: Snapshot,
-    /// This process's temp directory, as written and canonical.
+    /// This run's path prefixes: its temp directory and, when that is known,
+    /// the test binary's target directories, as written and canonical. Empty
+    /// when the temp directory is `/`.
     own_temp: Vec<String>,
     /// Every temp directory base (see `temp_bases`), canonical.
     temp_bases: Vec<String>,
@@ -209,19 +223,48 @@ fn temp_prefixes(temp_dir: &Path) -> Vec<String> {
     prefixes
 }
 
+/// The cargo target directory holding `exe`: `<target>` for
+/// `<target>/<profile>/deps/<bin>`, otherwise the directory of `exe`.
+fn target_dir_of(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    if dir.file_name() == Some("deps".as_ref())
+        && let Some(target) = dir.parent().and_then(Path::parent)
+    {
+        return Some(target.to_path_buf());
+    }
+    Some(dir.to_path_buf())
+}
+
+/// The target directories of this test binary, as given and canonical:
+/// the one holding `current_exe()` and `CARGO_TARGET_TMPDIR` when cargo
+/// defines it. The status-line setup names `current_exe()`, which in a test
+/// lies here, outside the temp directory.
+fn target_prefixes() -> Vec<String> {
+    let mut dirs: Vec<PathBuf> = std::env::current_exe()
+        .ok()
+        .and_then(|exe| target_dir_of(&exe))
+        .into_iter()
+        .collect();
+    if let Some(dir) = option_env!("CARGO_TARGET_TMPDIR") {
+        dirs.push(PathBuf::from(dir));
+    }
+    let mut prefixes: Vec<String> = Vec::new();
+    for dir in dirs {
+        for text in temp_prefixes(&dir) {
+            if !prefixes.contains(&text) {
+                prefixes.push(text);
+            }
+        }
+    }
+    prefixes
+}
+
+/// Literal paths the tests' fixtures write into settings, which no real
+/// install names.
+const FIXTURE_MARKS: &[&str] = &["/opt/amplihack-test/"];
+
 /// The file name a hooks command ends in.
 const HOOKS_BIN: &str = "amplihack-hooks";
-
-/// Whether `text` names an `amplihack-hooks` path under one of `bases`.
-/// Paths are read as the tokens between quotes, backslashes and whitespace,
-/// which is how `settings.json` stores the hooks command.
-fn names_temp_hooks_path(text: &str, bases: &[String]) -> bool {
-    hooks_paths(text).into_iter().any(|token| {
-        bases
-            .iter()
-            .any(|base| token.starts_with(&format!("{base}/")))
-    })
-}
 
 /// The `amplihack-hooks` paths `text` names: the tokens between quotes,
 /// backslashes and whitespace that end in `/amplihack-hooks`.
@@ -260,21 +303,23 @@ fn base_strings(bases: &[PathBuf]) -> Vec<String> {
 /// Splits `changed` into paths that fail the run and paths put down to
 /// another process.
 ///
-/// Issue #1699 asks that a run changing any file under the real root fails,
-/// so a change is put down to another process only on positive evidence of
-/// one of two patterns, both in a `settings.json` that still exists and is
-/// readable:
-/// - an unfixed sibling checkout's test run: it names an `amplihack-hooks`
-///   path under one of `temp_bases` and nothing under `own_temp`;
-/// - a real `amplihack install` from another session: every hooks path it
-///   names is a real home's installed binary in `replaced` (replaced during
-///   this run), and it names nothing under any temp base. This binary's tests
-///   install only under temp homes, so they cannot replace those binaries.
+/// Issue #1699 asks that a test writing a real profile fails the run, and
+/// issue #3563 that a change by a live session, an install or the rotator
+/// does not. In order:
+/// - any file other than `settings.json` (the rotator pointer
+///   `.auto-switch.d/rotate/root`), and a removed or unreadable file, fail;
+/// - a real `amplihack install` from another session warns: every hooks
+///   path it names is a real home's installed binary in `replaced`
+///   (replaced during this run), and it names nothing under any temp base.
+///   This binary's tests install only under temp homes, so they cannot
+///   replace those binaries;
+/// - a `settings.json` fails when `own_temp` is empty, or when it names a
+///   path under one of `own_temp` (this run's temp and target directories,
+///   as a whole path component) or a [`FIXTURE_MARKS`] literal;
+/// - every other `settings.json` warns: it names nothing of this run.
 ///
-/// Everything else fails: `.auto-switch.d/rotate/root`, any other
-/// `settings.json` content, a removed or unreadable file. With `own_temp`
-/// empty, or `TMPDIR` unset (`own_temp` is `/tmp`), no temp hooks path is
-/// exempt.
+/// With `TMPDIR` unset `own_temp` is `/tmp` itself, so a hooks path under
+/// any process's `/tmp` directory fails.
 fn split_by_origin(
     changed: &[PathBuf],
     own_temp: &[String],
@@ -294,7 +339,7 @@ fn split_by_origin(
         }
         own_temp.is_empty()
             || names_own_temp(&text, own_temp)
-            || !names_temp_hooks_path(&text, temp_bases)
+            || FIXTURE_MARKS.iter().any(|mark| text.contains(mark))
     })
 }
 
@@ -352,7 +397,7 @@ fn report(changed: &[PathBuf]) -> String {
 /// The warning for changes put down to another process.
 fn report_foreign(foreign: &[PathBuf], own_temp: &[String]) -> String {
     let mut text = format!(
-        "issue_1699 real-root guard: warning: changed by another process (hooks under another temp directory with nothing under {} named, or only an installed hooks binary replaced during this run), not failing:\n",
+        "issue_1699 real-root guard: warning: changed by another process (it names nothing under {} and no test fixture path: hooks under another temp directory, a real install, or a live session or the rotator), not failing:\n",
         own_temp.join(" or ")
     );
     for path in foreign {
@@ -382,12 +427,17 @@ fn verdict(
     Some((text, !own.is_empty()))
 }
 
-/// Printed after the changed paths: the baseline is taken before the tests
-/// start, so a legitimate change made by another process in that window also
-/// fails the run.
-const RERUN_HINT: &str = "issue_1699 real-root guard: another process can cause this \
-    (`amplihack install`, `profile add`, rotator status-line setup or a rotator \
-    restart during the run); re-run the tests before investigating\n";
+/// Printed after the changed paths. Settings content that names nothing of
+/// this run only warns, so what still fails is a settings file naming this
+/// run's temp or target directory or a fixture path, a rotator pointer
+/// change, a removed or unreadable file, or any settings change when this
+/// run has no temp directory of its own. Another process can still cause
+/// the pointer or removal cases.
+const RERUN_HINT: &str = "issue_1699 real-root guard: this fails for a settings file naming this run's \
+    temp or target directory or a test fixture path, a rotator pointer change, a removed or \
+    unreadable file, or any settings change when the temp directory is `/`; a rotator restart \
+    or `profile remove` during the run can cause the last three; re-run the tests before \
+    investigating\n";
 
 extern "C" fn check_at_exit() {
     let result = std::panic::catch_unwind(|| {
@@ -428,7 +478,16 @@ fn arm() -> Option<&'static Baseline> {
     Some(BASELINE.get_or_init(|| {
         let roots = real_roots();
         let files = snapshot(&roots);
-        let own_temp = temp_prefixes(&std::env::temp_dir());
+        let mut own_temp = temp_prefixes(&std::env::temp_dir());
+        // An empty temp list keeps failing every settings change, so the
+        // target marks are added only to a non-empty one.
+        if !own_temp.is_empty() {
+            for prefix in target_prefixes() {
+                if !own_temp.contains(&prefix) {
+                    own_temp.push(prefix);
+                }
+            }
+        }
         let temp_bases = base_strings(&temp_bases());
         let installed = real_installed_hooks_bins()
             .into_iter()
@@ -644,17 +703,46 @@ mod fixture {
         }
     }
 
+    /// The verdict for one changed `path`: whether it fails the run, and
+    /// whether it landed in the own or the foreign partition.
+    fn judge(path: &Path, own_temp: &[String], bases: &[String], replaced: &[String]) -> Judged {
+        let changed = [path.to_path_buf()];
+        let (own, foreign) = split_by_origin(&changed, own_temp, bases, replaced);
+        let (_, fails) = verdict(&changed, own_temp, bases, replaced).unwrap();
+        assert_eq!(fails, !own.is_empty());
+        assert_eq!(own.len() + foreign.len(), 1);
+        Judged {
+            fails,
+            own: own == changed,
+            foreign: foreign == changed,
+        }
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Judged {
+        fails: bool,
+        own: bool,
+        foreign: bool,
+    }
+
+    const FAILS: Judged = Judged {
+        fails: true,
+        own: true,
+        foreign: false,
+    };
+    const WARNS: Judged = Judged {
+        fails: false,
+        own: false,
+        foreign: true,
+    };
+
     #[test]
     fn change_naming_own_temp_fails_the_run() {
         let (d, root) = root();
         let t = temps(&d);
         let path = root.join("a/settings.json");
         fs::write(&path, hooks_at(&t.own.join(".tmpXYZ"))).unwrap();
-        let (text, fails) =
-            verdict(std::slice::from_ref(&path), &t.own_temp, &t.bases, &[]).unwrap();
-        assert!(fails);
-        assert!(text.contains(&format!("  {}\n", path.display())), "{text}");
-        assert!(!text.contains("warning"), "{text}");
+        assert_eq!(judge(&path, &t.own_temp, &t.bases, &[]), FAILS);
     }
 
     #[test]
@@ -663,11 +751,7 @@ mod fixture {
         let t = temps(&d);
         let path = root.join("a/settings.json");
         fs::write(&path, hooks_at(&t.other.join(".tmp1417Cj"))).unwrap();
-        let (text, fails) =
-            verdict(std::slice::from_ref(&path), &t.own_temp, &t.bases, &[]).unwrap();
-        assert!(!fails, "{text}");
-        assert!(text.contains("changed by another process"), "{text}");
-        assert!(text.contains(&format!("  {}\n", path.display())), "{text}");
+        assert_eq!(judge(&path, &t.own_temp, &t.bases, &[]), WARNS);
     }
 
     #[test]
@@ -687,23 +771,75 @@ mod fixture {
     }
 
     #[test]
-    fn non_temp_settings_change_fails_with_a_distinct_own_temp() {
+    fn settings_naming_nothing_of_this_run_only_warn() {
+        // Issue #3563: a live session, the rotator or an install rewrites a
+        // real profile's settings during the run.
         let (d, root) = root();
         let t = temps(&d);
         let path = root.join("a/settings.json");
         let home = d.path().canonicalize().unwrap().join("home/user");
         for content in [
-            hooks_at(&home),
+            // A rotator status line.
             "{\"statusLine\":{\"command\":\"rotator status\"}}".to_string(),
-            // A temp path that is not a hooks binary is no evidence either.
+            // Real-home hooks, with no installed binary replaced.
+            hooks_at(&home),
+            // A path under another temp tree that is not a hooks binary.
             format!("{{\"x\":\"{}/notes\"}}", t.other.display()),
+            // Settings rewritten with other content.
+            "{\"model\":\"opus\"}".to_string(),
         ] {
             fs::write(&path, &content).unwrap();
-            let (text, fails) =
-                verdict(std::slice::from_ref(&path), &t.own_temp, &t.bases, &[]).unwrap();
-            assert!(fails, "{content}: {text}");
-            assert!(!text.contains("warning"), "{text}");
+            assert_eq!(judge(&path, &t.own_temp, &t.bases, &[]), WARNS, "{content}");
         }
+    }
+
+    #[test]
+    fn each_mark_of_this_run_fails() {
+        let (d, root) = root();
+        let t = temps(&d);
+        // A fake target directory outside the temp base, passed as a mark
+        // the way `arm` appends `target_prefixes`.
+        let target = d.path().canonicalize().unwrap().join("target");
+        let mut marks = t.own_temp.clone();
+        marks.extend(temp_prefixes(&target));
+        let path = root.join("a/settings.json");
+        let status_line = format!(
+            "{{\"statusLine\":{{\"type\":\"command\",\"command\":\"\\\"{}/debug/amplihack\\\" status\"}}}}",
+            target.display()
+        );
+        for content in [
+            hooks_at(&target.join("tmp/home")),
+            status_line,
+            "{\"command\":\"\\\"/opt/amplihack-test/bin/amplihack-hooks\\\" stop\"}".to_string(),
+            hooks_at(&t.own.join("home")),
+        ] {
+            fs::write(&path, &content).unwrap();
+            assert_eq!(judge(&path, &marks, &t.bases, &[]), FAILS, "{content}");
+        }
+        // Without the target mark, the target-directory content names
+        // nothing of this run.
+        fs::write(&path, hooks_at(&target.join("tmp/home"))).unwrap();
+        assert_eq!(judge(&path, &t.own_temp, &t.bases, &[]), WARNS);
+    }
+
+    #[test]
+    fn target_dir_of_takes_the_target_above_deps() {
+        assert_eq!(
+            target_dir_of(Path::new("/t/debug/deps/cli_integration-abc")),
+            Some(PathBuf::from("/t"))
+        );
+        assert_eq!(
+            target_dir_of(Path::new("/t/tmp/amplihack")),
+            Some(PathBuf::from("/t/tmp"))
+        );
+        let marks = target_prefixes();
+        let exe = std::env::current_exe().unwrap();
+        assert!(
+            marks
+                .iter()
+                .any(|m| exe.to_string_lossy().starts_with(&format!("{m}/"))),
+            "{marks:?}"
+        );
     }
 
     #[test]
@@ -778,67 +914,48 @@ mod fixture {
         let path = root.join("a/settings.json");
         fs::write(&path, hooks_at(&home)).unwrap();
         let replaced = vec![bin.to_string_lossy().into_owned()];
-        let (text, fails) = verdict(
-            std::slice::from_ref(&path),
-            &t.own_temp,
-            &t.bases,
-            &replaced,
-        )
-        .unwrap();
-        assert!(!fails, "{text}");
-        assert!(text.contains("changed by another process"), "{text}");
-        // Without the binary replaced the same content fails.
-        let (_, fails) = verdict(std::slice::from_ref(&path), &t.own_temp, &t.bases, &[]).unwrap();
-        assert!(fails);
-        // So does it with no own temp: the install rule does not need one.
-        let (_, fails) = verdict(std::slice::from_ref(&path), &[], &t.bases, &replaced).unwrap();
-        assert!(!fails);
+        assert_eq!(judge(&path, &t.own_temp, &t.bases, &replaced), WARNS);
+        // Without the binary replaced it names nothing of this run.
+        assert_eq!(judge(&path, &t.own_temp, &t.bases, &[]), WARNS);
+        // The install rule does not need an own temp.
+        assert_eq!(judge(&path, &[], &t.bases, &replaced), WARNS);
+        // With no own temp and no binary replaced, it fails.
+        assert_eq!(judge(&path, &[], &t.bases, &[]), FAILS);
     }
 
     #[test]
-    fn a_replaced_binary_does_not_cover_other_or_temp_paths() {
+    fn a_replaced_binary_does_not_cover_own_temp_paths() {
         let (d, root) = root();
         let t = temps(&d);
         let (home, bin) = real_home(&d);
         let replaced = vec![bin.to_string_lossy().into_owned()];
         let path = root.join("a/settings.json");
         let other_home = d.path().canonicalize().unwrap().join("home/other");
+        // A hooks path under this run's temp directory fails.
+        fs::write(&path, format!("{}{}", hooks_at(&home), hooks_at(&t.own))).unwrap();
+        assert_eq!(judge(&path, &t.own_temp, &t.bases, &replaced), FAILS);
+        // Content that names nothing of this run warns, install or not.
         for content in [
-            // Another hooks binary than the replaced one.
             format!("{}{}", hooks_at(&home), hooks_at(&other_home)),
-            // A hooks path under this run's temp directory.
-            format!("{}{}", hooks_at(&home), hooks_at(&t.own)),
-            // Anything else under a temp base.
             format!(
                 "{}{{\"x\":\"{}/notes\"}}",
                 hooks_at(&home),
                 t.other.display()
             ),
-            // No hooks path at all.
             "{\"statusLine\":{\"command\":\"rotator status\"}}".to_string(),
         ] {
             fs::write(&path, &content).unwrap();
-            let (text, fails) = verdict(
-                std::slice::from_ref(&path),
-                &t.own_temp,
-                &t.bases,
-                &replaced,
-            )
-            .unwrap();
-            assert!(fails, "{content}: {text}");
+            assert_eq!(
+                judge(&path, &t.own_temp, &t.bases, &replaced),
+                WARNS,
+                "{content}"
+            );
         }
         // The rotator pointer is never exempt.
         let pointer = root.join(".auto-switch.d/rotate/root");
         fs::create_dir_all(pointer.parent().unwrap()).unwrap();
         fs::write(&pointer, hooks_at(&home)).unwrap();
-        let (_, fails) = verdict(
-            std::slice::from_ref(&pointer),
-            &t.own_temp,
-            &t.bases,
-            &replaced,
-        )
-        .unwrap();
-        assert!(fails);
+        assert_eq!(judge(&pointer, &t.own_temp, &t.bases, &replaced), FAILS);
     }
 
     #[test]
