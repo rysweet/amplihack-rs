@@ -77,7 +77,7 @@ JSON
 exit 0
 "#;
 
-fn repo_root() -> PathBuf {
+pub(crate) fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
@@ -85,13 +85,13 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn private_dir(path: &Path) {
+pub(crate) fn private_dir(path: &Path) {
     fs::create_dir_all(path).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// The files in `rec` whose names start with `prefix`, read as text.
-fn recorded(rec: &Path, prefix: &str) -> Vec<String> {
+pub(crate) fn recorded(rec: &Path, prefix: &str) -> Vec<String> {
     let mut files: Vec<PathBuf> = fs::read_dir(rec)
         .map(|entries| {
             entries
@@ -112,7 +112,7 @@ fn recorded(rec: &Path, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-fn describe(output: &std::process::Output, rec: &Path) -> String {
+pub(crate) fn describe(output: &std::process::Output, rec: &Path) -> String {
     let mut text = String::new();
     if let Ok(entries) = fs::read_dir(rec) {
         for entry in entries.flatten() {
@@ -132,8 +132,13 @@ fn describe(output: &std::process::Output, rec: &Path) -> String {
     )
 }
 
-#[test]
-fn a_recipe_agent_step_runs_on_gemini_through_the_pinned_runner() {
+/// Run [`RECIPE`] on `gemini`, with `fake_gemini` as the Gemini CLI and
+/// `extra_env` set for the run, and return the temporary root (kept alive
+/// for the caller), the record directory and the run's output.
+pub(crate) fn run_recipe_on_gemini(
+    fake_gemini: &str,
+    extra_env: &[(&str, &str)],
+) -> (tempfile::TempDir, PathBuf, std::process::Output) {
     let runner = crate::pinned_runner::pinned_runner(&repo_root());
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
@@ -160,7 +165,7 @@ fn a_recipe_agent_step_runs_on_gemini_through_the_pinned_runner() {
     let project = root.join("project");
     crate::support::git_fixture::init_with_commit(&project);
     fs::set_permissions(&project, fs::Permissions::from_mode(0o700)).unwrap();
-    crate::support::exec_stub::write_executable(&tools.join("gemini"), FAKE_GEMINI, 0o700);
+    crate::support::exec_stub::write_executable(&tools.join("gemini"), fake_gemini, 0o700);
 
     let path = format!("{}:/usr/local/bin:/usr/bin:/bin", tools.display());
     let mut command = crate::isolated_amplihack::isolated(amplihack_bin());
@@ -192,7 +197,16 @@ fn a_recipe_agent_step_runs_on_gemini_through_the_pinned_runner() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
     let output = command.output().expect("run recipe");
+    (tmp, rec, output)
+}
+
+#[test]
+fn a_recipe_agent_step_runs_on_gemini_through_the_pinned_runner() {
+    let (_tmp, rec, output) = run_recipe_on_gemini(FAKE_GEMINI, &[]);
     let shown = describe(&output, &rec);
     assert!(output.status.success(), "the run must succeed:\n{shown}");
 

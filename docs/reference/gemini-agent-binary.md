@@ -211,13 +211,39 @@ its own that the limit readers shared by every harness recognise:
 | a server capacity shortage that states no reset | not a limit | |
 | every other error | not a limit | |
 
-The report names the HTTP status, `"code": 429` for a quota stop, and the
-recipe runner retries any failed step whose output holds `429` or
-`rate limit`, five times over about 25 minutes by default. Gemini CLI has
-already retried the 429 itself by then, so a run whose agent binary is
-`gemini` sets `AMPLIHACK_RATELIMIT_MAX_RETRIES=0` for the runner, unless the
-operator set it. The step fails on its first stop and the limit line decides
-what follows.
+### Who retries a stop
+
+The report names the HTTP status, `"code": 429` for every quota stop, and
+the recipe runner retries any failed agent step whose output holds `429` or
+`rate limit`, five times over about 25 minutes by default. It cannot tell a
+quota that lifts in hours from a 429 that lifts in seconds. So a run whose
+agent binary is `gemini` sets `AMPLIHACK_RATELIMIT_MAX_RETRIES=0` for the
+runner, with `AMPLIHACK_RATELIMIT_RETRIES_TAKEN_OVER=1` beside it, and
+`amplihack gemini`, which reads the report, takes the retry over for the
+stops that are short-lived:
+
+| Stop | What `amplihack gemini` does |
+|---|---|
+| a server capacity shortage that states no reset | starts Gemini again |
+| a stated reset of at most five minutes (Gemini CLI's own ceiling), such as `Please retry in 34.07s` | waits at least until the reset, then starts Gemini again |
+| a `RetryableQuotaError` that states no reset | starts Gemini again |
+| a spend stop, or a stated reset over five minutes | nothing: the step fails at once and the limit line decides what follows |
+| every other error | nothing |
+
+The bounds are the runner's: at most five relaunches, waiting 60s, 120s,
+240s, 480s and 600s, or longer to reach a stated reset.
+`AMPLIHACK_RATELIMIT_BASE_DELAY_SECS` and `AMPLIHACK_RATELIMIT_MAX_DELAY_SECS`
+change the delays as they do the runner's. A launch that printed an answer,
+or whose stdin may hold input it has already read, is not started again. A
+signal ends the wait. When the relaunches run out, the step fails with the
+last stop, and with its limit line for a quota stop.
+
+Only one layer retries. An operator who sets
+`AMPLIHACK_RATELIMIT_MAX_RETRIES` keeps the runner's retry with that count,
+and `amplihack gemini` then starts nothing again; `0` stops the step on its
+first stop. A nested `amplihack recipe run` on another binary inherits the
+pair, recognises the zero as amplihack's and removes both, so its runner
+keeps its retry. A value changed after amplihack set it is the operator's.
 
 Gemini states a reset only as a time from its stop, after one of three
 phrases:
@@ -239,7 +265,8 @@ that it can fall back to another model. Treating it as not a limit of the
 account is amplihack's choice: a message with Gemini's capacity words
 (`exhausted your capacity`, `capacity exceeded`,
 `MODEL_CAPACITY_EXHAUSTED`) that states no reset fails the step as an
-ordinary error. Gemini also raises a capacity stop from the response's
+ordinary error, after the relaunches in [Who retries a stop](#who-retries-a-stop).
+Gemini also raises a capacity stop from the response's
 `ErrorInfo` reason with the server's message, which need not contain those
 words. The JSON report carries only the error's type, message and code, so
 such a stop reads as a session limit.
@@ -259,8 +286,11 @@ What reads the line:
 | The step itself | Nothing. A Gemini step is not supervised, as a Codex or Copilot step is not: it does not wait inside the step and does not overflow to another harness. Outside auto-drive, the run ends with the verdict above, and the operator resumes it after the reset. |
 
 `gemini` is not a value of `agent.overflow_harnesses`: no overflow adapter
-exists for it. The generic 429 markers are unchanged, so a 429 that
-is not a Gemini stop is still a short-lived fault. Gemini's workspace-credits
+exists for it. The recipe classifier's generic 429 phrases
+(`api error: 429`, `429 too many requests`, `rate_limit_error`,
+`rate limit exceeded`) are unchanged. Gemini's own report matches none of
+them, so a Gemini stop is never retried as a transport fault of the whole
+run; its short-lived stops are retried inside the step, as above. Gemini's workspace-credits
 stop (`INSUFFICIENT_G1_CREDITS_BALANCE`) does not reach the JSON report by
 name, so it is read as a session stop rather than a credits one.
 

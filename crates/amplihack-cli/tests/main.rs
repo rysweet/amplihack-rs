@@ -699,6 +699,10 @@ mod issue_1619_step_tier_diagnostics;
 // Issue #3819: a recipe agent step runs on gemini through the pinned runner.
 #[path = "issue_3819_real_runner_gemini_step.rs"]
 mod issue_3819_real_runner_gemini_step;
+// Issue #3819: a short-lived Gemini stop is started again by `amplihack
+// gemini`; a stop that lifts in hours is not.
+#[path = "issue_3819_gemini_short_stop_relaunch.rs"]
+mod issue_3819_gemini_short_stop_relaunch;
 // `issue_3647_step_tiers_env` pins that AMPLIHACK_STEP_TIERS sets one run's
 // step tiers over the tier file's `[step_tiers]`, entry by entry.
 #[path = "issue_3647_step_tiers_env.rs"]

@@ -11,7 +11,8 @@
 
 use super::failure_class::classify_error;
 use super::limit_patterns::{
-    Harness, LimitKind, gemini_limit_line, limit_message, rate_limit, spend_window,
+    GeminiShortStop, Harness, LimitKind, gemini_limit_line, gemini_short_stop, limit_message,
+    rate_limit, spend_window,
 };
 use super::limit_reset::parse_relative;
 use super::{FailureClass, classify_failure_text};
@@ -313,4 +314,53 @@ fn the_relative_reset_is_bounded_and_never_guessed() {
         assert_eq!(parse_relative(fragment, NOW), None, "{fragment:?}");
     }
     assert_eq!(parse_relative("168h", NOW), Some(NOW + 168 * 3600));
+}
+
+/// Issue #3819: the stops `amplihack gemini` starts Gemini again after,
+/// since the runner's own retry is off for a Gemini run.
+#[test]
+fn short_lived_stops_are_the_capacity_ones_short_resets_and_retryable_429s() {
+    for (error_type, message, reset) in [
+        ("TerminalQuotaError", CAPACITY, None),
+        ("RetryableQuotaError", CAPACITY, None),
+        ("RetryableQuotaError", RATE, None),
+        ("RetryableQuotaError", PLEASE_RETRY, Some(NOW + 35)),
+        (
+            "TerminalQuotaError",
+            "Quota exceeded. Please retry in 250ms",
+            Some(NOW + 1),
+        ),
+        (
+            "TerminalQuotaError",
+            "Your quota will reset after 5m.",
+            Some(NOW + 300),
+        ),
+    ] {
+        assert_eq!(
+            gemini_short_stop(error_type, message, NOW),
+            Some(GeminiShortStop { reset }),
+            "{error_type}: {message}"
+        );
+    }
+}
+
+#[test]
+fn long_resets_spend_caps_and_other_errors_are_not_short_lived() {
+    for (error_type, message) in [
+        ("TerminalQuotaError", SUGGESTED_RETRY),
+        ("TerminalQuotaError", SUGGESTED_RETRY_FRACTION),
+        ("TerminalQuotaError", RESETS_IN),
+        ("TerminalQuotaError", DAILY),
+        ("TerminalQuotaError", "Your quota will reset after 5m1s."),
+        ("TerminalQuotaError", SPEND_CAP),
+        ("RetryableQuotaError", SPEND_CAP),
+        ("FatalAuthenticationError", CAPACITY),
+        ("Error", RATE),
+    ] {
+        assert_eq!(
+            gemini_short_stop(error_type, message, NOW),
+            None,
+            "{error_type}: {message}"
+        );
+    }
 }

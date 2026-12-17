@@ -37,7 +37,9 @@ use serde_json::Value;
 use super::gemini_pipes::{MAX_STDOUT, PIPE_GRACE, Reader, Stdout};
 use super::model_tiers::record::{Skipped, append_numbered};
 use super::model_tiers::table::validate_model_id;
-use crate::commands::recipe::run::limit_patterns::gemini_limit_line;
+use crate::commands::recipe::run::limit_patterns::{
+    GeminiShortStop, gemini_limit_line, gemini_short_stop,
+};
 
 /// The file in `AMPLIHACK_RUN_DIR` each headless Gemini launch appends to.
 pub(crate) const USAGE_FILE: &str = "agent-usage.jsonl";
@@ -147,11 +149,25 @@ pub(crate) fn usage_from_stats(stats: &Value) -> Option<Usage> {
 /// The limit line for the last error report in a stderr tail, or `None`
 /// when there is none or it is not a quota stop. A reset it states is counted
 /// from `now`, in Unix seconds.
+pub(crate) fn limit_line_from_stderr(tail: &[u8], now: i64) -> Option<String> {
+    let (error_type, message) = error_report(tail)?;
+    gemini_limit_line(&error_type, &message, now)
+}
+
+/// The short-lived stop the last error report in a stderr tail is, or `None`
+/// when there is none or it is not one.
+pub(crate) fn short_stop_from_stderr(tail: &[u8], now: i64) -> Option<GeminiShortStop> {
+    let (error_type, message) = error_report(tail)?;
+    gemini_short_stop(&error_type, &message, now)
+}
+
+/// The `error.type` and `error.message` of the last error report in a stderr
+/// tail; a field that is missing is empty.
 ///
 /// A report is a JSON object with an `error` object, opening at the start of
 /// a line, bare or after [`ERROR_PREFIX`]. The pretty-printed object's own
 /// inner lines are indented, so only its first line can open one.
-pub(crate) fn limit_line_from_stderr(tail: &[u8], now: i64) -> Option<String> {
+fn error_report(tail: &[u8]) -> Option<(String, String)> {
     let text = String::from_utf8_lossy(tail);
     let error = report_starts(&text).into_iter().rev().find_map(|at| {
         let report = serde_json::Deserializer::from_str(&text[at..])
@@ -160,17 +176,14 @@ pub(crate) fn limit_line_from_stderr(tail: &[u8], now: i64) -> Option<String> {
             .ok()?;
         report.get("error").filter(|e| e.is_object()).cloned()
     })?;
-    gemini_limit_line(
+    let field = |name: &str| {
         error
-            .get("type")
+            .get(name)
             .and_then(Value::as_str)
-            .unwrap_or_default(),
-        error
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-        now,
-    )
+            .unwrap_or_default()
+            .to_owned()
+    };
+    Some((field("type"), field("message")))
 }
 
 /// The byte offsets in `text` where a line opens a JSON object, bare or
@@ -286,15 +299,28 @@ pub(crate) fn record_usage(
     }
 }
 
+/// A short-lived stop the launch may be started again after, and the limit
+/// line to print if it is not.
+#[derive(Debug)]
+pub(crate) struct Relaunchable {
+    pub(crate) stop: GeminiShortStop,
+    pub(crate) limit_line: Option<String>,
+}
+
 /// After the child has exited: print the response, record the usage,
 /// print the limit line for a quota stop, and warn on stderr when no
 /// usage line was written or a pipe was left open.
+///
+/// With `may_relaunch`, a short-lived stop that printed no answer is
+/// returned instead, its limit line unprinted: the caller starts Gemini
+/// again or prints the line (see `gemini_relaunch`).
 pub(crate) fn finish(
     reader: Reader,
     run_dir: Option<&Path>,
     run_id: Option<&str>,
     step_id: Option<&str>,
-) {
+    may_relaunch: bool,
+) -> Option<Relaunchable> {
     // Gemini has just exited, so this is when its stop's reset counts from.
     let stopped = chrono::Utc::now().timestamp();
     let collected = reader.gather(PIPE_GRACE);
@@ -306,6 +332,8 @@ pub(crate) fn finish(
             PIPE_GRACE.as_secs()
         );
     }
+    let unanswered =
+        matches!(&collected.stdout, Stdout::Held(bytes) if bytes.trim_ascii().is_empty());
     let outcome = match collected.stdout {
         Stdout::Held(stdout) => {
             let result = parse_result(&stdout);
@@ -333,7 +361,15 @@ pub(crate) fn finish(
     if let Some(warning) = no_usage_warning(&outcome, run_dir, step_id) {
         eprintln!("{warning}");
     }
-    if let Some(line) = limit_line_from_stderr(&collected.stderr_tail, stopped) {
+    let limit_line = limit_line_from_stderr(&collected.stderr_tail, stopped);
+    if may_relaunch
+        && unanswered
+        && let Some(stop) = short_stop_from_stderr(&collected.stderr_tail, stopped)
+    {
+        return Some(Relaunchable { stop, limit_line });
+    }
+    if let Some(line) = limit_line {
         eprintln!("{line}");
     }
+    None
 }

@@ -19,7 +19,7 @@ mod failure_class;
 pub(crate) mod failure_evidence;
 mod failure_markers;
 pub(crate) mod format;
-mod gemini_runner_retries;
+pub(crate) mod gemini_runner_retries;
 /// Issue #1618: the usage-limit patterns of every agent harness, in one place.
 pub(crate) mod limit_patterns;
 mod limit_reset;

@@ -23,9 +23,12 @@
   A stop report is read bare, as 0.74.0 writes it, or after `[ERROR] `.
 - A run whose agent binary is `gemini` turns off the recipe runner's own
   rate-limit retry (`AMPLIHACK_RATELIMIT_MAX_RETRIES=0`) unless the operator
-  set it. Gemini CLI retries a 429 itself, and its stop report's
-  `"code": 429` would otherwise have the runner relaunch every quota stop
-  five times before the limit line was read.
+  set it, and `amplihack gemini` retries instead. Gemini's stop report
+  carries `"code": 429` for every quota stop, so the runner would relaunch a
+  quota that lifts in hours five times. `amplihack gemini` reads the report
+  and starts Gemini again, within the runner's bounds, only after a capacity
+  shortage, a stated reset of at most five minutes or a retryable 429. A
+  nested run on another binary gets the runner's retry back.
 
 #### Fixed
 

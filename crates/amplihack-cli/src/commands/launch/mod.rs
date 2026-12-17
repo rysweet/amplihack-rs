@@ -32,6 +32,8 @@ pub(crate) mod gemini_hooks;
 pub(crate) mod gemini_output;
 /// Issue #3819: a headless Gemini child's pipes, read for a bounded time.
 pub(crate) mod gemini_pipes;
+/// Issue #3819: a headless Gemini step started again after a short-lived stop.
+pub(crate) mod gemini_relaunch;
 pub(crate) mod hook_settings;
 // Issue #3162: where a launch puts operator guidance, and drop records.
 mod guidance_route;
@@ -292,6 +294,7 @@ pub fn run_launch_profiled(
         proxy_target,
         launch_dir,
         amplihack_utils::root_sandbox::detect,
+        None,
     )
 }
 
@@ -331,6 +334,7 @@ pub(crate) fn run_launch_with(
         proxy_target,
         None,
         root_sandbox_decision,
+        None,
     )
 }
 
@@ -351,6 +355,7 @@ fn run_launch_core(
     proxy_target: Option<amplihack_utils::litellm_proxy::CliTarget>,
     launch_dir: Option<crate::commands::profile::LaunchDir>,
     root_sandbox_decision: fn() -> amplihack_utils::root_sandbox::SkipPermissionsEnv,
+    mut relaunch: Option<&mut gemini_relaunch::Relaunch>,
 ) -> Result<()> {
     let from_credit_pointer = launch_dir.as_ref().is_some_and(|d| d.from_credit_pointer);
     let claude_config_dir = launch_dir.map(|d| d.dir);
@@ -818,7 +823,15 @@ fn run_launch_core(
 
         // Register before the final executable check so revalidation, command
         // construction, credential projection, and spawn remain adjacent.
-        let shutdown = signals::register_handlers()?;
+        // Issue #3819: a Gemini launch that follows another in this process
+        // keeps the first one's flag, whose handlers are still installed.
+        let shutdown = match relaunch.as_ref().and_then(|r| r.shutdown.clone()) {
+            Some(shutdown) => shutdown,
+            None => signals::register_handlers()?,
+        };
+        if let Some(relaunch) = relaunch.as_deref_mut() {
+            relaunch.shutdown = Some(Arc::clone(&shutdown));
+        }
 
         if let (Some(identity), Some(target)) = (&preflight_identity, proxy_target) {
             revalidate_proxy_binary(tool, override_origin, target, &binary, identity)?;
@@ -1160,7 +1173,19 @@ fn run_launch_core(
                 .filter(|v| !v.is_empty());
             let step_id = nested_in.as_deref().or(guidance_step_id.as_deref());
             if let Some(reader) = gemini_reader {
-                gemini_output::finish(reader, run_dir.as_deref(), run_id.as_deref(), step_id);
+                let may_relaunch = relaunch.is_some()
+                    && exit_code.as_ref().is_ok_and(|code| *code != 0)
+                    && !shutdown.load(Ordering::Relaxed);
+                let stopped = gemini_output::finish(
+                    reader,
+                    run_dir.as_deref(),
+                    run_id.as_deref(),
+                    step_id,
+                    may_relaunch,
+                );
+                if let Some(relaunch) = relaunch {
+                    relaunch.stopped = stopped;
+                }
             } else if let Some(warning) = gemini_output::no_usage_warning(
                 &Err(gemini_output::NoUsage::CallerFormat),
                 run_dir.as_deref(),

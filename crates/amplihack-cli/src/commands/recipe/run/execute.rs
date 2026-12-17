@@ -1293,15 +1293,10 @@ pub(super) fn execute_recipe_via_rust_fresh(
             None => env_builder,
         };
 
-        // Issue #3819: Gemini retries a 429 itself; see `gemini_runner_retries`.
-        use super::gemini_runner_retries::{RUNNER_RETRIES_ENV, runner_retries};
-        let env_builder = match runner_retries(
-            agent_binary.binary.as_str(),
-            std::env::var_os(RUNNER_RETRIES_ENV).is_some(),
-        ) {
-            Some(retries) => env_builder.set(RUNNER_RETRIES_ENV, retries),
-            None => env_builder,
-        };
+        // Issue #3819: who retries a rate-limited step, the runner or
+        // `amplihack gemini`.
+        let env_builder =
+            super::gemini_runner_retries::apply(env_builder, agent_binary.binary.as_str());
 
         env_builder.apply_to_command(&mut command);
         if let Some(path) = &extra_hooks_path {

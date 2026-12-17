@@ -365,8 +365,8 @@ const GEMINI_MESSAGE_CHARS: usize = 400;
 /// as not a limit of the account is amplihack's decision, not Gemini's: a
 /// message with Gemini's capacity words ("exhausted your capacity",
 /// "capacity exceeded", `MODEL_CAPACITY_EXHAUSTED`) that states no reset
-/// gives `None`, so the step fails as an ordinary error instead of waiting
-/// on a login that is not spent. Gemini also raises one from the response's
+/// gives `None`, so nothing waits on a login that is not spent; it is a
+/// [`gemini_short_stop`] instead. Gemini also raises one from the response's
 /// `ErrorInfo` reason (`MODEL_CAPACITY_EXHAUSTED`, `MODEL_CAPACITY_EXCEEDED`)
 /// with the server's message, which need not hold those words. The JSON
 /// report under `-o json` carries only the error's type, message and code,
@@ -398,24 +398,11 @@ pub(crate) fn gemini_limit_line(error_type: &str, message: &str, now: i64) -> Op
         .collect::<Vec<_>>()
         .join(" ");
     let lower = one_line.to_ascii_lowercase();
-    let capacity = [
-        "exhausted your capacity",
-        "capacity exceeded",
-        "model_capacity_exhausted",
-    ]
-    .iter()
-    .any(|p| lower.contains(p));
     let reset = gemini_relative_reset(&lower, now);
-    if capacity && reset.is_none() {
+    if reset.is_none() && names_capacity(&lower) {
         return None;
     }
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let spend = words
-        .windows(2)
-        .any(|pair| matches!(pair[0], "spend" | "spending") && pair[1] == "cap");
+    let spend = names_spend_cap(&lower);
     let label = if spend { "spend" } else { "session" };
     let shown: String = one_line.chars().take(GEMINI_MESSAGE_CHARS).collect();
     let resets = reset
@@ -424,6 +411,68 @@ pub(crate) fn gemini_limit_line(error_type: &str, message: &str, now: i64) -> Op
         .map(|at| format!("{GEMINI_RESETS}{}", at.format(INSTANT)))
         .unwrap_or_default();
     Some(format!("{GEMINI_OPENS}{label}): {shown}{resets}"))
+}
+
+/// Whether a lower-case Gemini message has Gemini's capacity words.
+fn names_capacity(lower: &str) -> bool {
+    [
+        "exhausted your capacity",
+        "capacity exceeded",
+        "model_capacity_exhausted",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+}
+
+/// Whether a lower-case Gemini message names a spend or spending cap.
+fn names_spend_cap(lower: &str) -> bool {
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words
+        .windows(2)
+        .any(|pair| matches!(pair[0], "spend" | "spending") && pair[1] == "cap")
+}
+
+/// The longest stated reset, in seconds, of a Gemini stop that is still
+/// short-lived: Gemini CLI's own ceiling, above which it raises a
+/// `RetryInfo` delay as a `TerminalQuotaError`.
+const GEMINI_SHORT_RESET_SECS: i64 = 300;
+
+/// A Gemini stop that is expected to lift within minutes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GeminiShortStop {
+    /// The instant its message says it lifts, in Unix seconds.
+    pub(crate) reset: Option<i64>,
+}
+
+/// Issue #3819: whether a Gemini stop is short-lived, so that starting
+/// Gemini again within minutes may succeed. `None` for any other stop.
+///
+/// Short-lived are: a stop that states a reset of at most
+/// [`GEMINI_SHORT_RESET_SECS`], and, with no reset stated, a server capacity
+/// shortage or a `RetryableQuotaError`, the type Gemini CLI itself gives a
+/// 429 it retries. A spend stop never is. The arguments are those of
+/// [`gemini_limit_line`].
+pub(crate) fn gemini_short_stop(
+    error_type: &str,
+    message: &str,
+    now: i64,
+) -> Option<GeminiShortStop> {
+    if !matches!(error_type, "TerminalQuotaError" | "RetryableQuotaError") {
+        return None;
+    }
+    let lower = message.to_ascii_lowercase();
+    if names_spend_cap(&lower) {
+        return None;
+    }
+    let reset = gemini_relative_reset(&lower, now);
+    let short = match reset {
+        Some(at) => at.saturating_sub(now) <= GEMINI_SHORT_RESET_SECS,
+        None => error_type == "RetryableQuotaError" || names_capacity(&lower),
+    };
+    short.then_some(GeminiShortStop { reset })
 }
 
 /// The instant of the first relative reset `lower` (a message in lower case)

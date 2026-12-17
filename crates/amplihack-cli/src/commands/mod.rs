@@ -503,24 +503,7 @@ pub fn dispatch(command: Commands) -> Result<()> {
                     prompt_file,
                 );
             }
-            launch::run_launch(
-                "gemini",
-                "gemini",
-                docker,
-                false,
-                false,
-                true,
-                false,
-                no_reflection,
-                subprocess_safe,
-                None,
-                args,
-                // Issue #1276: not the rustyclawd path — nothing has set an override
-                // on amplihack's behalf, so any override in the environment is the
-                // user's instruction.
-                OverrideOrigin::User,
-                None,
-            )
+            launch::gemini_relaunch::run_gemini_launch(docker, no_reflection, subprocess_safe, args)
         }
         Commands::Plugin { command } => dispatch_plugin(command),
         Commands::Memory { command } => dispatch_memory(command),

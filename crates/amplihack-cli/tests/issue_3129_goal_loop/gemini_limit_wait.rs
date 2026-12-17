@@ -68,7 +68,12 @@ esac
     let stdout_path = h.base.join("drive.stdout");
     let stderr_path = h.base.join("drive.stderr");
     let mut c = h.drive_command("auto-drive-to-merge", &["no_merge=false"]);
+    // The reset is seconds away, which makes the stop short-lived, and
+    // `amplihack gemini` would start Gemini again within the turn. The
+    // operator's zero keeps every stop to one launch, so the turns fail and
+    // the goal loop's wait is what this test sees.
     c.env("AMPLIHACK_AGENT_BINARY", "gemini")
+        .env("AMPLIHACK_RATELIMIT_MAX_RETRIES", "0")
         .env_remove("AMPLIHACK_CLAUDE_BINARY_PATH")
         .env_remove("GEMINI_CLI_HOME")
         .env_remove("AMPLIHACK_GEMINI_USER_HOME")
