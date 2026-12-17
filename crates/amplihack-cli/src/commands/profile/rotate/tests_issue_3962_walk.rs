@@ -296,3 +296,119 @@ fn with_every_read_refused_the_most_recent_good_reading_is_taken() {
         assert_eq!(f.live_room(), Some(false), "unconfirmed: {log}");
     });
 }
+
+// --- Requirement C: the look-ahead and the rate ---------------------------------
+
+/// The flags of the hosts that reported the rising cases: `--interval 30
+/// --session-at 95 --week-at 98 --margin 3 --upgrade-margin 30 --hold 3600`.
+fn rising_flags(c: &mut Ctx) {
+    c.settings = reporter_deployed();
+    c.settings.interval = 30;
+    c.settings.margin = 3;
+    c.settings.upgrade_margin = 30;
+    c.settings.hold = 3600;
+}
+
+/// Every plan login reads `session`% at `t`.
+fn others_at(t: i64, session: f64) {
+    for who in &LOGINS[1..] {
+        set(who, rd(t, session, 40.0));
+    }
+}
+
+/// Cycles 55 seconds apart at `--interval 30`: the live login reads 60, 70,
+/// 79 and 88%. The next read comes one interval plus a cycle on, 55 seconds,
+/// at about 97%, so the host leaves at 88%. On 30 seconds it would reach
+/// only 93%.
+#[test]
+fn a_rise_read_55_seconds_apart_is_left_at_88() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        rising_flags(&mut c);
+        let mut t = t0;
+        for session in [60.0, 70.0, 79.0] {
+            others_at(t, 60.0);
+            set("work", rd(t, session, 36.0));
+            let outcome = cycle(&mut c, t, Mode::Watch);
+            assert_eq!(outcome, CycleOutcome::Stayed, "{session}: {}", f.log());
+            t += 55;
+        }
+        others_at(t, 60.0);
+        set("work", rd(t, 88.0, 36.0));
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(!f.live_is("work"), "{}", f.log());
+        assert_eq!(f.live_room(), Some(true), "{}", f.log());
+    });
+}
+
+/// The rotator's log of the fault (cycles 56 to 61 seconds apart): the live
+/// login read 59%, its reads answered 429 for about eleven minutes, then it
+/// read 75%, 82% 116 seconds later and 93% 118 seconds after that. From the
+/// oldest point the rate is 2.19 points a minute, 94.1% one interval ahead:
+/// the host stayed. Between the two newest points it is 5.6 points a
+/// minute: the host leaves at 93%. The plan logins read 70%, too little more
+/// room for an upgrade at `--upgrade-margin 30`. Until the 75% read their
+/// reads answer 429 too, and none has a reading that can stand for a move,
+/// so there is nowhere to go; the 429s add no point.
+#[test]
+fn a_fast_rise_after_a_run_of_429s_is_left_at_93() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        rising_flags(&mut c);
+        for who in LOGINS {
+            refuse(who);
+        }
+        set("work", rd(t0, 59.0, 36.0));
+        assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
+        let stays = |c: &mut Ctx, t: i64, k: &str| {
+            let outcome = cycle(c, t, Mode::Watch);
+            assert_ne!(outcome, CycleOutcome::Swapped, "{k}: {}", f.log());
+            assert!(f.live_is("work"), "{k}: {}", f.log());
+        };
+        refuse("work");
+        let mut t = t0;
+        for k in 1..=11 {
+            t += if k % 2 == 0 { 61 } else { 56 };
+            stays(&mut c, t, &format!("429 number {k}"));
+        }
+        let at75 = t0 + 697;
+        let at82 = at75 + 116;
+        let at93 = at82 + 118;
+        for (at, session) in [(at75, 75.0), (at82, 82.0)] {
+            others_at(at, 70.0);
+            set("work", rd(at, session, 36.0));
+            stays(&mut c, at, &format!("{session}%"));
+            refuse("work");
+            others_at(at + 58, 70.0);
+            stays(&mut c, at + 58, &format!("the 429 after {session}%"));
+        }
+        others_at(at93, 70.0);
+        set("work", rd(at93, 93.0, 36.0));
+        let outcome = cycle(&mut c, at93, Mode::Watch);
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(!f.live_is("work"), "{}", f.log());
+        assert_eq!(f.live_room(), Some(true), "{}", f.log());
+    });
+}
+
+/// An idle login at 88%, read at the same figure cycle after cycle, has a
+/// flat rate: the projection adds nothing, and the host stays.
+#[test]
+fn an_idle_login_at_88_stays() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        rising_flags(&mut c);
+        for k in 0..6 {
+            let t = t0 + 58 * k;
+            others_at(t, 60.0);
+            set("work", rd(t, 88.0, 36.0));
+            let outcome = cycle(&mut c, t, Mode::Watch);
+            assert_eq!(outcome, CycleOutcome::Stayed, "{k}: {}", f.log());
+        }
+        assert!(f.live_is("work"));
+    });
+}

@@ -356,3 +356,25 @@ fn an_ordinary_plan_login_whose_reads_answer_429_stays_with_no_read() {
         assert_eq!(ctx.failed_live, 0, "k={k} {log}");
     }
 }
+
+/// Issue #3879 with #3962: the credit fallback is live because its plan
+/// windows are full. Its 100% plan reading, a minute old when its read
+/// answers 429, makes no swap due: it is left on its failed-probe move
+/// alone. The same reading of a login that is not the fallback does, and so
+/// does a fallback read that failed for another reason.
+#[test]
+fn the_credit_fallbacks_full_plan_reading_makes_no_swap_due_on_a_429() {
+    use super::super::fresh::live::last_due;
+    use super::super::settings::CreditFallback;
+    let e = env();
+    let mut c = ctx_with(&e, |_, _| unreachable!("no cycle runs"));
+    let t = now();
+    c.live_series.note(&n(RESERVE), t - 60, 100.0, None, t);
+    let http429 = Some(Some(ProbeLabel::Http429));
+    let other = Some(Some(ProbeLabel::Transport));
+    let due = |c: &Ctx, failed| last_due(c, &n(RESERVE), t, Some(100.0), failed).is_some();
+    assert!(due(&c, http429), "not the fallback: due");
+    c.settings.credit_fallback = CreditFallback::of(RESERVE);
+    assert!(!due(&c, http429), "the fallback on a 429: not due");
+    assert!(due(&c, other), "the fallback on another failure: due");
+}
