@@ -7,6 +7,17 @@ of Gemini CLI 0.74.0, read from its `gemini --help` (frozen in
 `crates/amplihack-cli/src/commands/launch/fixtures/gemini-help-0.74.0.txt`)
 and the documentation in its npm package.
 
+The model ids and the shapes of Gemini's JSON result and stop report are read
+from the released source at the v0.74.0 tag, not from a live run: no Gemini
+CLI or Gemini account was available when they were taken. The lines that
+decide them are frozen, with the archive's checksum, in
+`fixtures/gemini-models-0.74.0.ts.txt` and
+`fixtures/gemini-json-output-0.74.0.ts.txt`, and tests check the shipped ids
+and the parser's inputs against them. `fixtures/gemini-result-0.74.0.json`
+and `fixtures/gemini-quota-stop-0.74.0.stderr` are a result and a stop built
+by those lines, serialised by Node's own `JSON.stringify(output, null, 2)`;
+their counts and the server's sentence in the stop are stand-ins.
+
 amplihack never installs the Gemini CLI. `amplihack gemini` runs the
 `gemini` it finds on `PATH`, and stores no credential.
 
@@ -174,10 +185,22 @@ Gemini as `--model <id>`, and its line in `model-tiers.jsonl` names the
 `gemini` column and the tier. Gemini CLI has no reasoning-effort control, so
 none is written. See [model tiers](model-tiers.md).
 
+Each id is the constant Gemini CLI 0.74.0 defines for its class:
+`DEFAULT_GEMINI_MODEL`, `BASE_GEMINI_FLASH_MODEL` and
+`BASE_GEMINI_FLASH_LITE_MODEL`. `strong` is a generation behind `standard`
+because every newer pro model in 0.74.0 (`gemini-3-pro-preview`,
+`gemini-3.1-pro-preview`) is a preview, reachable only by an account with
+preview access. An instance that has it sets its own `[gemini.strong]` cell.
+
 ## Limit stops
 
-Under `-o json` Gemini CLI reports a stop on stderr as JSON, after it has
-retried a 429 itself. `amplihack gemini` reads `error.type` and
+Under `-o json` Gemini CLI reports a stop on stderr as pretty-printed JSON,
+`{"session_id", "error": {"type", "message", "code"}}`, after it has retried
+a 429 itself. In 0.74.0 the report carries no `[ERROR] ` prefix: the
+listener that adds one is removed before the stop is reported, so Gemini's
+fallback listener prints the object bare. amplihack reads the last JSON
+object with an `error` object that opens a stderr line, with or without that
+prefix. `amplihack gemini` reads `error.type` and
 `error.message` from that report and, for a quota stop, prints one line of
 its own that the limit readers shared by every harness recognise:
 
@@ -187,6 +210,14 @@ its own that the limit readers shared by every harness recognise:
 | any other `TerminalQuotaError` or `RetryableQuotaError`, such as the daily quota | session | the relative reset the message states, if any (see below) |
 | a server capacity shortage that states no reset | not a limit | |
 | every other error | not a limit | |
+
+The report names the HTTP status, `"code": 429` for a quota stop, and the
+recipe runner retries any failed step whose output holds `429` or
+`rate limit`, five times over about 25 minutes by default. Gemini CLI has
+already retried the 429 itself by then, so a run whose agent binary is
+`gemini` sets `AMPLIHACK_RATELIMIT_MAX_RETRIES=0` for the runner, unless the
+operator set it. The step fails on its first stop and the limit line decides
+what follows.
 
 Gemini states a reset only as a time from its stop, after one of three
 phrases:

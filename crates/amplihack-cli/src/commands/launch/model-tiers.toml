@@ -63,12 +63,28 @@ effort = "low"
 # own default model.
 [copilot]
 
-# Gemini CLI (issue #3819). Concrete ids from Gemini CLI 0.74.0's own model
-# list, never its `pro`, `flash` or `auto` aliases, for the reason the Claude
-# column gives. `strong` is Gemini's default pro model, `standard` its default
-# flash model and `fast` its flash-lite model. Gemini CLI has no launch control
-# for reasoning effort, so no cell names one. An instance whose account has
-# other models writes its own `[gemini.<tier>]` cell.
+# Gemini CLI (issue #3819). Concrete ids, never its `pro`, `flash` or `auto`
+# aliases, for the reason the Claude column gives. Each is the constant Gemini
+# CLI 0.74.0's released `packages/core/src/config/models.ts` defines for its
+# class, frozen in `fixtures/gemini-models-0.74.0.ts.txt` and checked by
+# `model_tiers/tests_gemini_ids.rs`: `strong` is `DEFAULT_GEMINI_MODEL`,
+# `standard` is `BASE_GEMINI_FLASH_MODEL` and `fast` is
+# `BASE_GEMINI_FLASH_LITE_MODEL`, all in its `VALID_GEMINI_MODELS`.
+#
+# `strong` is a generation behind `standard` on purpose. In 0.74.0 every pro
+# model newer than `gemini-2.5-pro` (`gemini-3-pro-preview`,
+# `gemini-3.1-pro-preview` and its `-customtools` form) is a preview, which an
+# account reaches only with preview access. A preview id here would fail
+# every `strong` step on an account without it; 2.5 Pro is the newest pro
+# model every account has. An instance with preview access writes
+# `[gemini.strong] model = "gemini-3.1-pro-preview"`.
+#
+# Gemini CLI may send a flash id to the backend as another model: 0.74.0 maps
+# `gemini-3.5-flash` to `gemini-3-flash` on Code Assist, or to
+# `gemini-3.8-flash` where an experiment grants it. The usage record names
+# the model Gemini reports. Gemini CLI has no launch control for reasoning
+# effort, so no cell names one. An instance whose account has other models
+# writes its own `[gemini.<tier>]` cell.
 [gemini.strong]
 model = "gemini-2.5-pro"
 

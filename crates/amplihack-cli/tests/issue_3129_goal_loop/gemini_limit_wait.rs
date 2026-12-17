@@ -4,7 +4,7 @@
 //! The run is the real binary, the pinned runner and the real recipes, with
 //! the stand-in gh of `support` and a stand-in `gemini` on PATH, started by
 //! the real `amplihack gemini`. The first two turns' agents print Gemini's
-//! own JSON quota report, which states a reset a few seconds away, and fail.
+//! own JSON quota report, brought to a reset a few seconds away, and fail.
 //! No guidance is sent and no login changes, so only the reset can end the
 //! wait. The result is the event the wait printed, the turns' records and
 //! the merge, never a message's wording.
@@ -22,6 +22,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// How far away the stop's reset is. Nothing depends on the wait starting
 /// before it: a reset that has passed by then ends the wait too.
 const RESET_SECS: i64 = 3;
+
+/// A quota stop as Gemini CLI 0.74.0 writes it to stderr under `-o json`,
+/// built from its released source (`gemini-json-output-0.74.0.ts.txt` beside
+/// it).
+const GEMINI_QUOTA_STOP: &str =
+    include_str!("../../src/commands/launch/fixtures/gemini-quota-stop-0.74.0.stderr");
 
 /// Gemini CLI around the stub agent: its answer becomes the JSON result.
 const FAKE_GEMINI: &str = r#"#!/usr/bin/env bash
@@ -41,20 +47,19 @@ fn a_gemini_quota_stop_waits_for_its_stated_reset_then_the_next_turn_starts() {
     let h = Harness::new();
     write_executable(&h.bin.join("gemini"), FAKE_GEMINI, 0o755);
     fs::write(h.base.join("gemini-agent.sh"), STUB_AGENT).unwrap();
+    // Gemini CLI 0.74.0's own stop report, with its reset brought near.
+    let report =
+        GEMINI_QUOTA_STOP.replace("retry after 3600s.", &format!("retry after {RESET_SECS}s."));
+    assert_ne!(
+        report, GEMINI_QUOTA_STOP,
+        "the fixture states a 3600s reset"
+    );
     h.policy(&format!(
         r#"
 case "${{TURN##*/}}" in
   001|002)
     cat >&2 <<'REPORT'
-[ERROR] {{
-  "session_id": "s",
-  "error": {{
-    "type": "TerminalQuotaError",
-    "message": "You have exhausted your capacity on this model. Your quota will reset after {RESET_SECS}s.",
-    "code": 1
-  }}
-}}
-REPORT
+{report}REPORT
     exit 1 ;;
 esac
 {MERGE_WHEN_GREEN}

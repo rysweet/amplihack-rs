@@ -3,7 +3,12 @@
 //! When `amplihack gemini` adds `--output-format json` (see `gemini_args`),
 //! Gemini CLI 0.74.0 writes one JSON object to stdout,
 //! `{"session_id", "response", "stats"}`, and on a stop writes
-//! `[ERROR] {"session_id", "error": {"type", "message", "code"}}` to stderr.
+//! `{"session_id", "error": {"type", "message", "code"}}` to stderr,
+//! pretty-printed and with no prefix. `[ERROR] ` is the prefix of Gemini's
+//! in-run feedback listener, which is removed before the stop is reported,
+//! so the report is printed by its fallback listener as the bare object.
+//! `fixtures/gemini-json-output-0.74.0.ts.txt` holds the released source
+//! lines that decide both shapes; a report with the prefix is read too.
 //! The recipe runner reads a step's stdout as its answer, so the launch
 //! prints only `response` there. It appends the step's token counts from
 //! `stats` to `agent-usage.jsonl` in the run directory, and for a quota stop
@@ -40,8 +45,10 @@ pub(crate) const USAGE_FILE: &str = "agent-usage.jsonl";
 /// The schema version of a usage line.
 const USAGE_VERSION: u32 = 1;
 
-/// Where Gemini's error report starts on stderr.
-const ERROR_REPORT: &str = "[ERROR] {";
+/// The prefix Gemini's in-run feedback listener puts before an error. Gemini
+/// CLI 0.74.0 writes its stop report without it (see the module comment); a
+/// report that has it is read the same.
+const ERROR_PREFIX: &str = "[ERROR] ";
 
 /// One headless Gemini launch's token counts, summed over the models it
 /// called.
@@ -140,15 +147,19 @@ pub(crate) fn usage_from_stats(stats: &Value) -> Option<Usage> {
 /// The limit line for the last error report in a stderr tail, or `None`
 /// when there is none or it is not a quota stop. A reset it states is counted
 /// from `now`, in Unix seconds.
+///
+/// A report is a JSON object with an `error` object, opening at the start of
+/// a line, bare or after [`ERROR_PREFIX`]. The pretty-printed object's own
+/// inner lines are indented, so only its first line can open one.
 pub(crate) fn limit_line_from_stderr(tail: &[u8], now: i64) -> Option<String> {
     let text = String::from_utf8_lossy(tail);
-    let at = text.rfind(ERROR_REPORT)?;
-    let json = &text[at + ERROR_REPORT.len() - 1..];
-    let report: Value = serde_json::Deserializer::from_str(json)
-        .into_iter::<Value>()
-        .next()?
-        .ok()?;
-    let error = report.get("error")?;
+    let error = report_starts(&text).into_iter().rev().find_map(|at| {
+        let report = serde_json::Deserializer::from_str(&text[at..])
+            .into_iter::<Value>()
+            .next()?
+            .ok()?;
+        report.get("error").filter(|e| e.is_object()).cloned()
+    })?;
     gemini_limit_line(
         error
             .get("type")
@@ -160,6 +171,26 @@ pub(crate) fn limit_line_from_stderr(tail: &[u8], now: i64) -> Option<String> {
             .unwrap_or_default(),
         now,
     )
+}
+
+/// The byte offsets in `text` where a line opens a JSON object, bare or
+/// after [`ERROR_PREFIX`], in order. Of the candidates, the last whose JSON
+/// parses and holds an `error` object is the report read.
+fn report_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .filter_map(|line| {
+            let rest = &text[line..];
+            if rest.starts_with('{') {
+                Some(line)
+            } else if rest.starts_with(ERROR_PREFIX) && rest[ERROR_PREFIX.len()..].starts_with('{')
+            {
+                Some(line + ERROR_PREFIX.len())
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 /// How long a usage line waits for another writer's lock. Two Gemini steps

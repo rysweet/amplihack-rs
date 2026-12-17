@@ -319,9 +319,10 @@ const INSTANT_LEN: usize = 20;
 
 /// Gemini CLI's patterns (issue #3819).
 ///
-/// Gemini CLI 0.74.0 run with `-o json` reports a stop on stderr as
-/// pretty-printed JSON, `[ERROR] {"error": {"type": ..., "message": ...}}`,
-/// after retrying a 429 itself. No line of that is a message a reader here
+/// Gemini CLI 0.74.0 run with `-o json` reports a stop on stderr as bare
+/// pretty-printed JSON, `{"session_id": ..., "error": {"type": ...,
+/// "message": ..., "code": ...}}`, after retrying a 429 itself (see
+/// `launch/fixtures/gemini-json-output-0.74.0.ts.txt`). No line of that is a message a reader here
 /// can hold to a position, so `amplihack gemini` reads the JSON and prints
 /// one whole line of its own, built by [`gemini_limit_line`]. These shapes
 /// are those lines. Both contain "usage limit", which the classifier

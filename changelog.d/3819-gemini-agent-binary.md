@@ -17,6 +17,15 @@
 - The goal loop's service and usage-limit waits, and `recipe guidance
   harness-wait` and `limit-wait`, accept `gemini`. `amplihack gemini` runs
   the start-up update check as the other launches do.
+- The shipped Gemini tier ids, and the shapes of Gemini's JSON result and
+  stop report that amplihack reads, are checked against the lines of Gemini
+  CLI 0.74.0's released source that define them, frozen as test fixtures.
+  A stop report is read bare, as 0.74.0 writes it, or after `[ERROR] `.
+- A run whose agent binary is `gemini` turns off the recipe runner's own
+  rate-limit retry (`AMPLIHACK_RATELIMIT_MAX_RETRIES=0`) unless the operator
+  set it. Gemini CLI retries a 429 itself, and its stop report's
+  `"code": 429` would otherwise have the runner relaunch every quota stop
+  five times before the limit line was read.
 
 #### Fixed
 

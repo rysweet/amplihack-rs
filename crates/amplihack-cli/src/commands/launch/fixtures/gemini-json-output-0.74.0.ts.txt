@@ -1,0 +1,289 @@
+# Gemini CLI 0.74.0 source excerpts (issue #3819).
+#
+# Verbatim lines from the v0.74.0 tag of https://github.com/google-gemini/gemini-cli
+# (Apache-2.0, Copyright 2025 Google LLC), taken from
+# https://codeload.github.com/google-gemini/gemini-cli/tar.gz/refs/tags/v0.74.0
+# (sha256 4baa4841bf35f5798c6fbc58d1809a9544a728aa2809ddcb23682177eb2f2d50).
+# packages/cli/package.json in that archive reads "version": "0.74.0".
+#
+# No Gemini CLI was installed where this was taken and no Gemini account
+# was available, so nothing here is a live capture: these are the lines of
+# the released source that decide what a headless '-o json' launch writes to stdout and stderr.
+# Each block below is headed "== <path>:<first>-<last> ==" and the lines
+# under it are copied unchanged. Tests read the lines, not this header.
+
+== packages/core/src/output/json-formatter.ts:12-58 ==
+export class JsonFormatter {
+  format(
+    sessionId?: string,
+    response?: string,
+    stats?: SessionMetrics,
+    error?: JsonError,
+    warnings?: string[],
+  ): string {
+    const output: JsonOutput = {};
+
+    if (sessionId) {
+      output.session_id = sessionId;
+    }
+
+    if (response !== undefined) {
+      output.response = stripAnsi(response);
+    }
+
+    if (stats) {
+      output.stats = stats;
+    }
+
+    if (error) {
+      output.error = error;
+    }
+
+    if (warnings && warnings.length > 0) {
+      output.warnings = warnings.map((w) => stripAnsi(w));
+    }
+
+    return JSON.stringify(output, null, 2);
+  }
+
+  formatError(
+    error: Error,
+    code?: string | number,
+    sessionId?: string,
+  ): string {
+    const jsonError: JsonError = {
+      type: getErrorType(error),
+      message: stripAnsi(error.message),
+      ...(code && { code }),
+    };
+
+    return this.format(sessionId, undefined, undefined, jsonError);
+  }
+}
+
+== packages/core/src/utils/errors.ts:57-69 ==
+export function getErrorType(error: unknown): string {
+  if (!(error instanceof Error)) return 'unknown';
+
+  // Use the constructor name if the standard error name is missing or generic.
+  const name =
+    error.name && error.name !== 'Error'
+      ? error.name
+      : (error.constructor?.name ?? 'Error');
+
+  // Strip leading underscore from error names. Bundlers like esbuild sometimes
+  // rename classes to avoid scope collisions.
+  return name.replace(/^_+/, '');
+}
+
+== packages/core/src/telemetry/uiTelemetry.ts:54-74 ==
+export interface ModelMetrics {
+  api: {
+    totalRequests: number;
+    totalErrors: number;
+    totalLatencyMs: number;
+    errorsByType?: Record<string, number>;
+  };
+  tokens: {
+    input: number;
+    prompt: number;
+    candidates: number;
+    total: number;
+    cached: number;
+    thoughts: number;
+    tool: number;
+  };
+  roles: Partial<Record<LlmRole, RoleMetrics>>;
+}
+
+export interface SessionMetrics {
+  models: Record<string, ModelMetrics>;
+
+== packages/core/src/utils/googleQuotaErrors.ts:28-41 ==
+export class TerminalQuotaError extends Error {
+  retryDelayMs?: number;
+  reason?: string;
+  status?: number;
+
+  constructor(
+    message: string,
+    override readonly cause?: GoogleApiError,
+    retryDelaySeconds?: number,
+    reason?: string,
+  ) {
+    super(message);
+    this.name = 'TerminalQuotaError';
+    this.status = cause?.code;
+
+== packages/core/src/utils/googleQuotaErrors.ts:56-67 ==
+export class RetryableQuotaError extends Error {
+  retryDelayMs?: number;
+  status?: number;
+
+  constructor(
+    message: string,
+    override readonly cause?: GoogleApiError,
+    retryDelaySeconds?: number,
+  ) {
+    super(message);
+    this.name = 'RetryableQuotaError';
+    this.status = cause?.code;
+
+== packages/core/src/utils/googleQuotaErrors.ts:430-444 ==
+  // 2. Check for delays in RetryInfo
+  if (retryInfo?.retryDelay && delaySeconds) {
+    if (delaySeconds > MAX_RETRYABLE_DELAY_SECONDS) {
+      return new TerminalQuotaError(
+        `${googleApiError.message}\nSuggested retry after ${retryInfo.retryDelay}.`,
+        googleApiError,
+        delaySeconds,
+      );
+    }
+    return new RetryableQuotaError(
+      `${googleApiError.message}\nSuggested retry after ${retryInfo.retryDelay}.`,
+      googleApiError,
+      delaySeconds,
+    );
+  }
+
+== packages/cli/src/utils/errors.ts:35-51 ==
+function extractErrorCode(error: unknown): string | number {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  const errorWithCode = error as ErrorWithCode;
+
+  // Prioritize exitCode for FatalError types, fall back to other codes
+  if (typeof errorWithCode.exitCode === 'number') {
+    return errorWithCode.exitCode;
+  }
+  if (errorWithCode.code !== undefined) {
+    return errorWithCode.code;
+  }
+  if (errorWithCode.status !== undefined) {
+    return errorWithCode.status;
+  }
+
+  return 1; // Default exit code
+}
+
+== packages/cli/src/utils/errors.ts:94-108 ==
+  } else if (config.getOutputFormat() === OutputFormat.JSON) {
+    const formatter = new JsonFormatter();
+    const errorCode = customErrorCode ?? extractErrorCode(error);
+
+    const formattedError = formatter.formatError(
+      error instanceof Error ? error : new Error(getErrorMessage(error)),
+      errorCode,
+      config.getSessionId(),
+    );
+
+    coreEvents.emitFeedback('error', formattedError);
+    runSyncCleanup();
+    process.exit(getNumericExitCode(errorCode));
+  } else {
+    throw error;
+
+== packages/cli/src/nonInteractiveCli.ts:110-121 ==
+    const handleUserFeedback = (payload: UserFeedbackPayload) => {
+      const prefix = payload.severity.toUpperCase();
+      process.stderr.write(`[${prefix}] ${payload.message}\n`);
+      if (payload.error && config.getDebugMode()) {
+        const errorToLog =
+          payload.error instanceof Error
+            ? payload.error.stack || payload.error.message
+            : String(payload.error);
+        process.stderr.write(`${errorToLog}\n`);
+      }
+    };
+
+
+== packages/cli/src/nonInteractiveCli.ts:270-270 ==
+      coreEvents.on(CoreEvent.UserFeedback, handleUserFeedback);
+
+== packages/cli/src/nonInteractiveCli.ts:476-491 ==
+              });
+            } else if (config.getOutputFormat() === OutputFormat.JSON) {
+              const formatter = new JsonFormatter();
+              const stats = uiTelemetryService.getMetrics();
+              textOutput.write(
+                formatter.format(
+                  config.getSessionId(),
+                  responseText,
+                  stats,
+                  undefined,
+                  [...warnings, stopMessage],
+                ),
+              );
+            } else {
+              textOutput.ensureTrailingNewline(); // Ensure a final newline
+            }
+
+== packages/cli/src/nonInteractiveCli.ts:712-738 ==
+    } catch (error) {
+      errorToHandle = error;
+    } finally {
+      // Cleanup cancellation listeners before other cleanup
+      cleanupCancellation();
+
+      scheduler?.dispose();
+      consolePatcher.cleanup();
+      coreEvents.off(CoreEvent.UserFeedback, handleUserFeedback);
+
+      await runExitCleanup();
+    }
+
+    if (
+      abortController.signal.aborted ||
+      isFatalCancellationError(errorToHandle)
+    ) {
+      const exitCode = isFatalCancellationError(errorToHandle)
+        ? errorToHandle.exitCode
+        : abortExitCode;
+      handleCancellationError(config, exitCode);
+    }
+
+    if (errorToHandle) {
+      handleError(errorToHandle, config);
+    }
+  });
+
+== packages/cli/src/gemini.tsx:1029-1037 ==
+    initializeOutputListenersAndFlush(config);
+
+    await runNonInteractive({
+      config,
+      settings,
+      input,
+      prompt_id,
+      resumedSessionData,
+    });
+
+== packages/cli/src/gemini.tsx:1044-1072 ==
+export function initializeOutputListenersAndFlush(config?: Config) {
+  // If there are no listeners for output, make sure we flush so output is not
+  // lost.
+  if (coreEvents.listenerCount(CoreEvent.Output) === 0) {
+    // In non-interactive mode, ensure we drain any buffered output or logs to stderr
+    coreEvents.on(CoreEvent.Output, (payload: OutputPayload) => {
+      if (payload.isStderr) {
+        writeToStderr(payload.chunk, payload.encoding);
+      } else {
+        writeToStdout(payload.chunk, payload.encoding);
+      }
+    });
+  }
+
+  if (coreEvents.listenerCount(CoreEvent.ConsoleLog) === 0) {
+    coreEvents.on(CoreEvent.ConsoleLog, (payload: ConsoleLogPayload) => {
+      if (payload.type === 'error' || payload.type === 'warn') {
+        writeToStderr(payload.content + '\n');
+      } else {
+        writeToStderr(payload.content + '\n');
+      }
+    });
+  }
+
+  if (coreEvents.listenerCount(CoreEvent.UserFeedback) === 0) {
+    coreEvents.on(CoreEvent.UserFeedback, (payload: UserFeedbackPayload) => {
+      writeToStderr(payload.message + '\n');
+    });
+  }

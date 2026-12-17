@@ -195,7 +195,7 @@ fn a_rate_stop_after_geminis_own_retries_is_a_session_limit() {
 #[test]
 fn the_line_is_read_among_other_stderr_lines_and_as_the_last_stdout_line() {
     let line = stop("TerminalQuotaError", DAILY);
-    let stderr = format!("[ERROR] {{\n  \"error\": {{}}\n}}\n{line}\nbye\n");
+    let stderr = format!("{{\n  \"error\": {{}}\n}}\n{line}\nbye\n");
     assert!(limit_message(stderr.as_bytes(), b"", NOW).is_some());
     let stdout = format!("some answer\n{line}\n");
     assert!(limit_message(b"", stdout.as_bytes(), NOW).is_some());
@@ -238,11 +238,10 @@ fn a_server_capacity_shortage_is_not_a_limit_stop() {
 fn geminis_raw_json_report_alone_is_not_a_limit_message() {
     // What Gemini writes itself, before amplihack reads it: no line of it
     // has a shape a reader holds to a position.
-    let raw = format!(
-        "[ERROR] {{\n  \"session_id\": \"s\",\n  \"error\": {{\n    \"type\": \
-         \"TerminalQuotaError\",\n    \"message\": \"{DAILY}\",\n    \"code\": 1\n  }}\n}}\n"
-    );
+    let raw = include_str!("../../launch/fixtures/gemini-quota-stop-0.74.0.stderr");
     assert_eq!(limit_message(raw.as_bytes(), b"", NOW), None);
+    let prefixed = format!("[ERROR] {raw}");
+    assert_eq!(limit_message(prefixed.as_bytes(), b"", NOW), None);
 }
 
 #[test]

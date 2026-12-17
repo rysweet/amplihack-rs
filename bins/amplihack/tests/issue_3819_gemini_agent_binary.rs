@@ -729,6 +729,13 @@ fn a_process_gemini_leaves_behind_does_not_hang_the_step() {
     assert_eq!(usage.lines().count(), 1, "{usage}");
 }
 
+/// A quota stop as Gemini CLI 0.74.0 writes it to stderr under `-o json`:
+/// bare pretty-printed JSON, built from its released source (see that
+/// fixture directory's `gemini-json-output-0.74.0.ts.txt`).
+const GEMINI_QUOTA_STOP: &str = include_str!(
+    "../../../crates/amplihack-cli/src/commands/launch/fixtures/gemini-quota-stop-0.74.0.stderr"
+);
+
 /// A Gemini quota stop exits non-zero, and amplihack adds a line the limit
 /// readers recognise, carrying the reset Gemini stated.
 #[cfg(unix)]
@@ -736,13 +743,7 @@ fn a_process_gemini_leaves_behind_does_not_hang_the_step() {
 fn a_quota_stop_exits_non_zero_with_a_limit_line() {
     let run = GeminiRun::new();
     let err = run.fx.dir.path().join("error.txt");
-    fs::write(
-        &err,
-        "[ERROR] {\n  \"session_id\": \"s-1\",\n  \"error\": {\n    \"type\": \"TerminalQuotaError\",\n    \
-         \"message\": \"You have exhausted your capacity on this model. Your quota will reset after 1h.\",\n    \
-         \"code\": 1\n  }\n}\n",
-    )
-    .unwrap();
+    fs::write(&err, GEMINI_QUOTA_STOP).unwrap();
     let output = run.run_any(
         &["--subprocess-safe", "--", "-p", "do the step"],
         &[("ERR", err.to_str().unwrap())],
@@ -756,7 +757,9 @@ fn a_quota_stop_exits_non_zero_with_a_limit_line() {
     assert!(
         stderr
             .lines()
-            .any(|l| l.to_ascii_lowercase().contains("usage limit") && l.contains("reset after 1h")),
+            .any(|l| l.to_ascii_lowercase().contains("usage limit")
+                && l.contains("Suggested retry after 3600s.")
+                && l.contains(" resets ")),
         "{stderr}"
     );
 }
@@ -769,7 +772,7 @@ fn an_ordinary_error_adds_no_limit_line() {
     let err = run.fx.dir.path().join("error.txt");
     fs::write(
         &err,
-        "[ERROR] {\n  \"error\": {\n    \"type\": \"FatalAuthenticationError\",\n    \
+        "{\n  \"error\": {\n    \"type\": \"FatalAuthenticationError\",\n    \
          \"message\": \"Please set an Auth method.\",\n    \"code\": 41\n  }\n}\n",
     )
     .unwrap();

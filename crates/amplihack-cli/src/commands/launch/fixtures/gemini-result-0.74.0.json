@@ -1,0 +1,91 @@
+{
+  "session_id": "a3f1c2de-0000-4000-8000-000000000001",
+  "response": "The answer.",
+  "stats": {
+    "models": {
+      "gemini-2.5-pro": {
+        "api": {
+          "totalRequests": 2,
+          "totalErrors": 0,
+          "totalLatencyMs": 900,
+          "errorsByType": {}
+        },
+        "tokens": {
+          "input": 100,
+          "prompt": 140,
+          "candidates": 30,
+          "total": 200,
+          "cached": 40,
+          "thoughts": 25,
+          "tool": 5
+        },
+        "roles": {
+          "main": {
+            "totalRequests": 2,
+            "totalErrors": 0,
+            "totalLatencyMs": 900,
+            "tokens": {
+              "input": 100,
+              "prompt": 140,
+              "candidates": 30,
+              "total": 200,
+              "cached": 40,
+              "thoughts": 25,
+              "tool": 5
+            }
+          }
+        }
+      },
+      "gemini-3.1-flash-lite": {
+        "api": {
+          "totalRequests": 1,
+          "totalErrors": 0,
+          "totalLatencyMs": 120,
+          "errorsByType": {}
+        },
+        "tokens": {
+          "input": 10,
+          "prompt": 10,
+          "candidates": 2,
+          "total": 12,
+          "cached": 0,
+          "thoughts": 0,
+          "tool": 0
+        },
+        "roles": {
+          "utility_router": {
+            "totalRequests": 1,
+            "totalErrors": 0,
+            "totalLatencyMs": 120,
+            "tokens": {
+              "input": 10,
+              "prompt": 10,
+              "candidates": 2,
+              "total": 12,
+              "cached": 0,
+              "thoughts": 0,
+              "tool": 0
+            }
+          }
+        }
+      }
+    },
+    "tools": {
+      "totalCalls": 0,
+      "totalSuccess": 0,
+      "totalFail": 0,
+      "totalDurationMs": 0,
+      "totalDecisions": {
+        "accept": 0,
+        "reject": 0,
+        "modify": 0,
+        "auto_accept": 0
+      },
+      "byName": {}
+    },
+    "files": {
+      "totalLinesAdded": 0,
+      "totalLinesRemoved": 0
+    }
+  }
+}
