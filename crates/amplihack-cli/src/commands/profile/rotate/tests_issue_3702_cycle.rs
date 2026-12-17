@@ -430,10 +430,10 @@ fn reset_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
 /// history's point carries that window's reset. Ten minutes after the
 /// reading, the session reset; half an hour after it, the restarted
 /// rotator's live read answers 429. The point is no floor once its session
-/// has reset, so no swap is due: the failed read is the failed-probe
-/// rules' alone, and damping keeps `work` live.
+/// has reset. Issue #3962, review finding 3: with no usable reading, a 429
+/// counts as older than the age limit, so `work` is left for `spare`.
 #[test]
-fn after_a_restart_a_history_point_whose_session_has_reset_makes_no_swap_due() {
+fn after_a_restart_a_history_point_whose_session_has_reset_is_no_floor_and_a_429_leaves() {
     let e = env();
     take_key_from_home(&e);
     let t0 = now();
@@ -466,8 +466,8 @@ fn after_a_restart_a_history_point_whose_session_has_reset_makes_no_swap_due() {
     reset::TARGET_CALLS.lock().unwrap().clear();
     let got = step(&mut c, &reset::CLOCK, &reset::LIVE, Live::Failed);
     let log = log_of(&e);
-    assert_ne!(got, CycleOutcome::Swapped, "{log}");
-    assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
 }
 
 /// After a restart nothing is held in memory. The live login's last reading

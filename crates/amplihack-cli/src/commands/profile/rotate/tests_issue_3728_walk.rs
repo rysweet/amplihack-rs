@@ -386,6 +386,8 @@ fn private_run(f: &Fleet, body: impl FnOnce(i64)) {
         "CLAUDE_CONFIG_DIR",
         "AMPLIHACK_HOME",
         "CODEX_HOME",
+        // Issue #3962: the age limit of a 429 stay.
+        "AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS",
         EXCLUDE_FILE_ENV,
     ] {
         g.clear(var);

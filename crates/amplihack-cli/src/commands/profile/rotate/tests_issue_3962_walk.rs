@@ -412,3 +412,180 @@ fn an_idle_login_at_88_stays() {
         assert!(f.live_is("work"));
     });
 }
+
+// --- Delta review of 755d4650: findings 1 to 4 --------------------------------
+
+/// The swaps of `outcomes`.
+fn moves(outcomes: &[CycleOutcome]) -> usize {
+    outcomes
+        .iter()
+        .filter(|o| **o == CycleOutcome::Swapped)
+        .count()
+}
+
+/// Finding 1: a one-shot cycle reads all four logins with room, the live one
+/// at 20%. Then every read answers 429, in cycles 60 seconds apart at
+/// `--hold 3600`. Past the age limit the live login is left for the age of
+/// its reading alone, and no target's reading is newer than its own: ten
+/// cycles make at most one move.
+#[test]
+fn ten_cycles_of_429s_on_every_login_make_at_most_one_move() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        c.settings.upgrade_margin = 100;
+        others_have_room(t0);
+        set("work", rd(t0, 20.0, 30.0));
+        assert_eq!(cycle(&mut c, t0, Mode::OneShot), CycleOutcome::Stayed);
+        LOGINS.into_iter().for_each(refuse);
+        let got: Vec<_> = (1..=10)
+            .map(|k| cycle(&mut c, t0 + 60 * k, Mode::Watch))
+            .collect();
+        assert!(moves(&got) <= 1, "{got:?}: {}", f.log());
+    });
+}
+
+/// Finding 1, on the fixture of
+/// [`with_every_read_refused_the_most_recent_good_reading_is_taken`]: after
+/// its one move, twelve more cycles 30 seconds apart with every read
+/// answering 429 make no other.
+#[test]
+fn after_the_last_resort_move_twelve_cycles_of_429s_make_no_other() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        f.history("work", 60, 84, 40);
+        for (who, age, week) in [("alder", 900, 30), ("birch", 200, 50), ("spare", 600, 40)] {
+            f.model_week(who, 10.0);
+            f.history(who, age, 10, week);
+        }
+        LOGINS.into_iter().for_each(refuse);
+        let got: Vec<_> = (0..=12)
+            .map(|k| cycle(&mut c, t + 30 * k, Mode::Watch))
+            .collect();
+        assert_eq!(moves(&got), 1, "{got:?}: {}", f.log());
+        assert!(f.live_is("birch"), "{}", f.log());
+    });
+}
+
+/// Finding 2: at the default `--interval` of 600 seconds the last good
+/// reading is a cycle old when the next read answers 429. The age limit is
+/// never shorter than one cycle, so the login stays.
+#[test]
+fn at_the_default_interval_a_429_one_cycle_on_stays() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        c.settings.interval = 600;
+        c.settings.upgrade_margin = 100;
+        others_have_room(t0);
+        set("work", rd(t0, 20.0, 30.0));
+        assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
+        refuse("work");
+        let outcome = cycle(&mut c, t0 + 600, Mode::Watch);
+        assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+    });
+}
+
+/// Finding 2: with `AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS=0` the age
+/// limit is one cycle: a 429 one interval on stays, and one more second
+/// past the next cycle leaves.
+#[test]
+fn with_the_age_limit_at_0_a_429_stays_for_one_cycle() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let _g = EnvGuard::set([("AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS", "0")]);
+        let mut c = watch(&f);
+        c.settings.upgrade_margin = 100;
+        others_have_room(t0);
+        set("work", rd(t0, 20.0, 30.0));
+        assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
+        refuse("work");
+        let interval = i64::try_from(c.settings.interval).unwrap();
+        let outcome = cycle(&mut c, t0 + interval, Mode::Watch);
+        assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        let outcome = cycle(&mut c, t0 + 2 * interval + 1, Mode::Watch);
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+    });
+}
+
+/// Finding 3: a live login the rotator has never read, whose read answers
+/// 429, has no reading for a stay to rest on: it is left for a login that
+/// reads with room.
+#[test]
+fn a_live_login_never_read_is_left_on_its_429() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        others_have_room(t0);
+        refuse("work");
+        let outcome = cycle(&mut c, t0, Mode::Watch);
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(!f.live_is("work"), "{}", f.log());
+        assert_eq!(f.live_room(), Some(true), "{}", f.log());
+    });
+}
+
+/// Finding 3: the live login read 60% in a session window that resets 200
+/// seconds later, then its reads answer 429. Inside that window it stays;
+/// once the window has closed its reading says nothing, and it is left.
+#[test]
+fn a_429_after_the_live_logins_window_closed_is_left() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        c.settings.upgrade_margin = 100;
+        others_have_room(t0);
+        let mut p = rd(t0, 60.0, 30.0);
+        if let Some(w) = p.windows.session.as_mut() {
+            w.resets_at = Some(t0 + 200);
+        }
+        set("work", p);
+        assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
+        refuse("work");
+        let outcome = cycle(&mut c, t0 + 60, Mode::Watch);
+        assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        others_have_room(t0 + 400);
+        let outcome = cycle(&mut c, t0 + 400, Mode::Watch);
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(!f.live_is("work"), "{}", f.log());
+    });
+}
+
+/// The harness's measurement, then the clock five seconds on, as a slow walk
+/// leaves it for the live step.
+fn measure_then_five_seconds(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let m = measure(ctx, snap);
+    set_clock(clock() + 5);
+    m
+}
+
+/// Finding 4: after a restart the live login's one reading, 20%, is 300
+/// seconds old when the cycle starts, and its read answers 429. The walk
+/// reads `alder`, which has no room, and stops: the stay holds. The clock
+/// then moves on five seconds before the live step. Both judge the stay at
+/// the measurement's time, so the cycle stays and reads no other login.
+#[test]
+fn the_walk_and_the_live_step_judge_the_stay_at_the_same_instant() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings.upgrade_margin = 100;
+        c.measure = Some(measure_then_five_seconds);
+        f.history("work", 300, 20, 40);
+        for (who, week) in [("alder", 30), ("birch", 40), ("spare", 50)] {
+            f.model_week(who, 10.0);
+            f.history(who, 600, 10, week);
+        }
+        set("alder", rd(t, 98.0, 30.0));
+        set("birch", rd(t, 10.0, 40.0));
+        set("spare", rd(t, 10.0, 50.0));
+        refuse("work");
+        let (outcome, got) = counted(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("work"), "{log}");
+        assert_eq!(got, [1, 1, 0, 0], "{log}");
+    });
+}

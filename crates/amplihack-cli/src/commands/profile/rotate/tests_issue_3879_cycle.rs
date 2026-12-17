@@ -75,6 +75,8 @@ fn three_live_429_reads_leave_the_host_on_the_live_login() {
         for (at, s) in BOTH {
             set_live_label(Some(label));
             let f = fleet(&["aa"], &[]);
+            // Issue #3962: a 429 stay rests on a recent good reading.
+            f.history("work", 30, 20, 20);
             let got = cycles(&f, s);
             set_live_label(None);
             let log = f.log();
@@ -99,6 +101,8 @@ fn a_live_429_read_at_the_limit_does_not_swap() {
     for (at, s) in BOTH {
         set_live_label(Some(ProbeLabel::Http429));
         let f = fleet(&["aa"], &[]);
+        // Issue #3962: a 429 stay rests on a recent good reading.
+        f.history("work", 30, 20, 20);
         let out = cycle(&f, s(), FAILED_PROBE_LIMIT + 2);
         set_live_label(None);
         let log = f.log();
