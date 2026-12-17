@@ -12,23 +12,25 @@ use super::super::super::overflow::Verdict;
 use super::super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 
-/// `session + rate * interval`, limited to `[0, 100]`.
-pub fn projected(session: f64, rate: f64, interval: u64) -> f64 {
-    (session + rate * interval as f64).clamp(0.0, 100.0)
+/// `session + rate * ahead`, limited to `[0, 100]`. `ahead` is the
+/// look-ahead in seconds (`Series::ahead`).
+pub fn projected(session: f64, rate: f64, ahead: u64) -> f64 {
+    (session + rate * ahead as f64).clamp(0.0, 100.0)
 }
 
 /// Whether a last known session figure `last` is near `--session-at`:
-/// within `--margin` of it, or, with a rate, reaching it one interval ahead.
+/// within `--margin` of it, or, with a rate, reaching it `ahead` seconds
+/// on, the look-ahead [`projected`] uses (`Series::ahead`, issue #3962).
 ///
 /// A rate only widens the margin band, never narrows it. The rate comes from
 /// the series, and when the reading is frozen the series holds the frozen
 /// points: identical figures whose observation time keeps moving give a rate
 /// of 0, or dilute an earlier rise. Such a rate says nothing about the login,
 /// so it must not turn a figure inside the band into "not near".
-pub fn near(last: f64, rate: Option<f64>, s: &Settings) -> bool {
+pub fn near(last: f64, rate: Option<f64>, s: &Settings, ahead: u64) -> bool {
     let at = f64::from(s.session_at);
     let by_margin = last >= at - f64::from(s.margin);
-    let by_rate = rate.is_some_and(|r| last + r * s.interval as f64 >= at);
+    let by_rate = rate.is_some_and(|r| last + r * ahead as f64 >= at);
     by_margin || by_rate
 }
 

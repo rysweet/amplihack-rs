@@ -138,6 +138,12 @@ pub(in crate::commands::profile::rotate) fn last_due(
     failed: Option<Option<ProbeLabel>>,
 ) -> Option<(f64, f64)> {
     let (series, s) = (&ctx.live_series, &ctx.settings);
+    // Issue #3879: the credit fallback is live because its plan windows are
+    // full, so its plan figure is no swap point. On a 429 it is left on its
+    // failed-probe move alone (`damp::must_leave`).
+    if failed.is_some_and(is_429) && s.credit_fallback.is(name) {
+        return None;
+    }
     let span = i64::try_from(s.interval).unwrap_or(i64::MAX);
     let rate = series.last_for(name).and_then(|_| series.rate(span));
     let (last, week) = (series.last_known(name, t))
@@ -150,7 +156,8 @@ pub(in crate::commands::profile::rotate) fn last_due(
         let (limit, _) = passive_max_age_from_env();
         too_old = is_429(label) && age.unsigned_abs() > limit;
     }
-    (near(now, rate, s) || too_old).then_some((last.session, week))
+    let ahead = series.ahead(s.interval);
+    (near(now, rate, s, ahead) || too_old).then_some((last.session, week))
 }
 
 /// Issue #2889: the cached probe `cached` with the held reading `h` in place

@@ -292,7 +292,8 @@ pub(in crate::commands::profile::rotate) fn step(
             }
             let rate = (ctx.live_series.rate(span)).filter(|r| *r > 0.0 && session < at);
             // Issue #3804: a repeat takes the larger, never below the series.
-            let ahead = rate.map(|r| projected(session, r, s.interval));
+            let look = ctx.live_series.ahead(s.interval); // Issue #3962.
+            let ahead = rate.map(|r| projected(session, r, look));
             (repeat.into_iter().chain(ahead).reduce(f64::max))
                 .filter(|p| *p >= at)
                 .map(|p| (p, week, Basis::Projected))

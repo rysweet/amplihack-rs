@@ -75,6 +75,8 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     if mode == Mode::DryRun {
         return dry_run(ctx);
     }
+    // Issue #3962: the projection looks ahead by the time between cycles.
+    ctx.live_series.begin_cycle((ctx.now)());
     // Step 3: recover and identify under the lock.
     let (mut out, prelude) = locked_prelude(ctx, mode == Mode::OneShot, true)?;
     let (lock, state, mut first) = match prelude {

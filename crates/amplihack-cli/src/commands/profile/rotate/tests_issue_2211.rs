@@ -26,10 +26,10 @@
 //!   points, a time difference of 0 or less, a time difference below
 //!   `min_span` seconds, or a non-finite result). The rotator passes
 //!   `--interval` as `min_span`, for the projection and for `near` alike.
-//! - `projected(session, rate, interval) -> f64`: `session + rate *
-//!   interval`, clamped to `[0, 100]`.
-//! - `near(last, rate, &Settings) -> bool`: `last >= session_at - margin`,
-//!   or, with a rate, `last + rate * interval >= session_at`. A rate only
+//! - `projected(session, rate, ahead) -> f64`: `session + rate * ahead`,
+//!   clamped to `[0, 100]`; `ahead` is `Series::ahead` (issue #3962).
+//! - `near(last, rate, &Settings, ahead) -> bool`: `last >= session_at - margin`,
+//!   or, with a rate, `last + rate * ahead >= session_at`. A rate only
 //!   widens the margin band: a rate of 0 from frozen points never narrows it.
 //! - `map_reason(decision, Basis, &Settings, &real_reading) -> Decision`:
 //!   relabels only `Swap{Threshold}`, and only when the real reading alone
@@ -161,8 +161,11 @@ fn over_one_interval_the_projection_adds_no_more_than_the_rise_seen() {
     }
 }
 
+/// Issue #3962: at 63% the two newest points (50 and 63) rise faster than
+/// the whole series, 13 points in an interval against 31 in three, so the
+/// projection takes their rate.
 #[test]
-fn the_rising_history_projects_59_3_at_50_and_73_3_at_63() {
+fn the_rising_history_projects_59_3_at_50_and_76_at_63() {
     let mut sr = Series::default();
     for (i, v) in [22.0, 32.0, 42.0, 50.0].into_iter().enumerate() {
         let at = T0 + 120 * i as i64;
@@ -174,7 +177,7 @@ fn the_rising_history_projects_59_3_at_50_and_73_3_at_63() {
     sr.note(&n("work"), T0 + 480, 63.0, None, T0 + 480);
     assert_eq!(sr.len(), MAX_POINTS, "the oldest point (22) is dropped");
     let p63 = projected(63.0, sr.rate(120).unwrap(), 120);
-    assert!(close(p63, 73.3), "{p63}");
+    assert!(close(p63, 76.0), "{p63}");
     assert!(p63 >= 70.0);
 }
 
@@ -356,16 +359,19 @@ fn the_projection_is_clamped_to_0_and_100() {
 #[test]
 fn near_with_a_rate_uses_one_interval_of_the_rate() {
     let s = s();
-    assert!(near(64.0, Some(6.0 / 120.0), &s), "64 + 6 = 70");
-    assert!(!near(64.0, Some(4.0 / 120.0), &s), "64 + 4 = 68");
+    assert!(near(64.0, Some(6.0 / 120.0), &s, s.interval), "64 + 6 = 70");
+    assert!(
+        !near(64.0, Some(4.0 / 120.0), &s, s.interval),
+        "64 + 4 = 68"
+    );
 }
 
 #[test]
 fn near_with_no_rate_uses_the_margin() {
     let s = s();
-    assert!(near(65.0, None, &s), "70 - 5 = 65");
-    assert!(near(66.0, None, &s));
-    assert!(!near(64.0, None, &s));
+    assert!(near(65.0, None, &s, s.interval), "70 - 5 = 65");
+    assert!(near(66.0, None, &s, s.interval));
+    assert!(!near(64.0, None, &s, s.interval));
 }
 
 #[test]
@@ -374,12 +380,24 @@ fn a_rate_never_narrows_the_margin_band() {
     // moving gives a rate of 0 (or a diluted one). The figure is still
     // within --margin of --session-at, so it is near.
     let s = s();
-    assert!(near(66.0, Some(0.0), &s), "66 >= 65 with a rate of 0");
-    assert!(near(65.0, Some(0.0), &s));
-    assert!(near(66.0, Some(1.0 / 600.0), &s), "a diluted rate");
-    assert!(!near(64.0, Some(0.0), &s), "outside the band, no rise");
+    assert!(
+        near(66.0, Some(0.0), &s, s.interval),
+        "66 >= 65 with a rate of 0"
+    );
+    assert!(near(65.0, Some(0.0), &s, s.interval));
+    assert!(
+        near(66.0, Some(1.0 / 600.0), &s, s.interval),
+        "a diluted rate"
+    );
+    assert!(
+        !near(64.0, Some(0.0), &s, s.interval),
+        "outside the band, no rise"
+    );
     // Outside the band, a rate still widens it.
-    assert!(near(60.0, Some(10.0 / 120.0), &s), "60 + 10 = 70");
+    assert!(
+        near(60.0, Some(10.0 / 120.0), &s, s.interval),
+        "60 + 10 = 70"
+    );
 }
 
 #[test]
@@ -392,7 +410,7 @@ fn a_frozen_series_with_a_moving_time_is_near_at_66() {
     sr.note(&n("work"), T0 + 120, 66.0, None, T0 + 120);
     let rate = sr.rate(120);
     assert_eq!(rate, Some(0.0));
-    assert!(near(66.0, rate, &s));
+    assert!(near(66.0, rate, &s, s.interval));
 }
 
 // --- map_reason ------------------------------------------------------------

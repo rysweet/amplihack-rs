@@ -8412,7 +8412,10 @@ cannot run, when the cycle's move off it is due anyway:
   from its last good reading or its projection, at or over its swap point
   (`reason=projected`), whoever the live login is, a login whose sign-in is
   ending included (issues #3962 and
-  [#3943](https://github.com/rysweet/amplihack-rs/issues/3943)); or
+  [#3943](https://github.com/rysweet/amplihack-rs/issues/3943)), but the
+  credit fallback: it is live because its plan windows are full, so its plan
+  figure is no swap point, and on a 429 it is left on its failed-probe move
+  alone; or
 - it is on one of the two exceptions of issue
   [#3879](https://github.com/rysweet/amplihack-rs/issues/3879), the credit
   fallback on its failed-probe move and a login whose sign-in ends within
@@ -9502,23 +9505,43 @@ writes one `stale live reading; re-read` line, three in all.
 
 When the first and last points of the series are at least one
 `--interval` apart, the rotator works out the live login's session rate, in
-points per second, from those two points:
+points per second. It is the larger of the rate from the first point to the
+last and the rate between the two newest points, when those two are at least
+one `--interval` apart too (issue
+[#3962](https://github.com/rysweet/amplihack-rs/issues/3962)):
 
 ```
-rate      = (last session - first session) / (last time - first time)
-projected = session + rate * interval
+whole     = (last session - first session) / (last time - first time)
+newest    = (last session - previous session) / (last time - previous time)
+rate      = max(whole, newest)
+ahead     = interval + min(max(since - interval, 0), interval)
+projected = session + rate * ahead
 ```
+
+A rise that speeds up shows between the newest points first; over the whole
+series the slow start dilutes it. An HTTP 429 adds no point to the series
+and clears none.
 
 Two points closer together give no rate. A direct read and a status line
 written a few seconds after it say little about the rate: one point over
-five seconds would project 24 points over a 120-second interval. Over at
-least one interval, `rate * interval` is never more than the rise the series
-has seen, so the projection adds no more than that. The rise across failed
+five seconds would project 24 points over a 120-second interval. Each rate
+is taken over at least one interval, so `rate * interval` is never more than
+the rise the series has seen, and the look-ahead is at most two intervals:
+the projection adds no more than twice that rise. The rise across failed
 re-reads, used for readings that repeat after them, has no such floor; see
 [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads).
 
-`interval` is `--interval`. The projection is limited to the range `0` to
-`100`. When `projected >= --session-at` and the live reading itself is below
+`interval` is `--interval`. `ahead` is how far the projection looks: until
+the next read, which comes one `--interval` after this cycle ends, so
+`--interval` plus the length of the last cycle, as the
+[`no_room`](#api-key-ledger-fields) record allows for. A watch waits
+`--interval` after each cycle, so that length is `since`, the time from the
+start of the previous cycle to the start of this one, less `--interval`: none
+for the first cycle of a process or one woken early, and at most one
+`--interval`. No setting or timer is added. With `--interval 30` and cycles
+that take about half a minute, the next read is about a minute away, and
+`ahead` is about 60 seconds, not 30. The projection is limited to the range
+`0` to `100`. When `projected >= --session-at` and the live reading itself is below
 `--session-at`, the decision runs again on the projected session figure and
 the live week figure, under [organisation affinity](#outlook-and-organisation-affinity),
 and a threshold swap it gives is logged with `reason=projected`. It uses the
@@ -9702,7 +9725,8 @@ seconds, so the previous cycle's point would always be too old. The login
 is *near the threshold* when either holds:
 
 - `last session >= --session-at - --margin`;
-- with a rate: `last session + rate * interval >= --session-at`.
+- with a rate: `last session + rate * ahead >= --session-at`, with the
+  rate and the look-ahead of the [projected swap](#projected-swap).
 
 When the live probe failed, a run of failed reads adds no point to the
 series, so `last session` is first carried to the cycle's clock at the
@@ -9984,13 +10008,15 @@ point every two minutes:
 | 2 | 32% | 22, 32 | 42.0 | Stay |
 | 3 | 42% | 22, 32, 42 | 52.0 | Stay |
 | 4 | 50% | 22, 32, 42, 50 | 59.3 | Stay |
-| 5 | 63% | 32, 42, 50, 63 | 73.3 | Swap, `reason=projected` |
+| 5 | 63% | 32, 42, 50, 63 | 76.0 | Swap, `reason=projected` |
 
 ```
 2026-11-09T14:10:05Z cycle live=work work:s=63%,w=41% spare:s=0%,w=30%
 2026-11-09T14:10:06Z swap work->spare live s=63% w=41% target s=0% w=30% reason=projected
 ```
 
+At cycle 5 the two newest points rise 13 points in one interval, faster
+than the whole series (31 in three), so the projection takes their rate.
 Without the projection the rotator would stay at 63% and find `work` at its
 limit on the next cycle. With no candidate that qualifies, cycle 5 stays and
 writes a [stay note](#rotate-no-target) instead, or the ALERT when no
