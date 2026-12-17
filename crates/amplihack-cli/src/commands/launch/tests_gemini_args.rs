@@ -4,7 +4,7 @@
 
 use super::gemini_args::{
     CONTINUED, GEMINI_HELP_FIXTURE, GeminiLaunch, MAX_LINE_UNITS, compose_prompt,
-    has_approval_choice, rewrite_gemini_passthrough, split_long_lines,
+    has_approval_choice, has_skip_trust, rewrite_gemini_passthrough, split_long_lines,
 };
 use super::passthrough_rewrite::PromptBlock;
 use amplihack_utils::prompt_delivery::{FILE_REFERENCE_PREFIX, FILE_REFERENCE_TEMPLATE};
@@ -143,6 +143,11 @@ fn headless_run_gets_yolo_approval_unless_the_caller_chose() {
         let mut args = s(own);
         args.extend(s(&["-p", "task"]));
         let out = rewrite_gemini_passthrough(&args, &PLAIN).unwrap();
+        assert!(
+            out.args.iter().any(|a| a == "--skip-trust"),
+            "{own:?} -> {:?}",
+            out.args
+        );
         let count = out
             .args
             .iter()
@@ -218,10 +223,22 @@ fn a_trust_choice_in_the_environment_or_argv_is_kept() {
     assert!(!out.args.iter().any(|a| a == "--skip-trust"));
     let out = rewrite_gemini_passthrough(&s(&["--skip-trust", "-p", "task"]), &PLAIN).unwrap();
     assert_eq!(out.args.iter().filter(|a| *a == "--skip-trust").count(), 1);
-    // A caller who chose the approval mode chose the trust too.
+    // Folder trust is decided apart from the approval mode: a caller who
+    // chose `plan` keeps it, and the run still starts.
     let out =
         rewrite_gemini_passthrough(&s(&["--approval-mode", "plan", "-p", "t"]), &PLAIN).unwrap();
-    assert!(!out.args.iter().any(|a| a == "--skip-trust"));
+    assert_eq!(value_after(&out.args, "--approval-mode"), Some("plan"));
+    assert_eq!(out.args.iter().filter(|a| *a == "--skip-trust").count(), 1);
+    // A prompt that reads like the flag is not the caller's choice.
+    let out = rewrite_gemini_passthrough(&s(&["-p", "--skip-trust"]), &PLAIN).unwrap();
+    assert_eq!(out.args.iter().filter(|a| *a == "--skip-trust").count(), 1);
+}
+
+#[test]
+fn skip_trust_detection() {
+    assert!(has_skip_trust(&s(&["--skip-trust", "-p", "t"])));
+    assert!(!has_skip_trust(&s(&["-p", "--skip-trust"])));
+    assert!(!has_skip_trust(&s(&["--", "--skip-trust"])));
 }
 
 #[test]

@@ -12,7 +12,8 @@
 //! | `-p <text>`, `--prompt <text>`, `--prompt=<text>` | `-p`/`--prompt` and a pointer to a private 0600 copy |
 //! | `-p <pointer sentence>` | a pointer to a private copy of the file it names |
 //! | `-p <pointer sentence>`, file not readable | unchanged, with a warning |
-//! | `-p` with no `--approval-mode`, `-y` or `--yolo` | `--approval-mode yolo` and `--skip-trust` added |
+//! | `-p` with no `--approval-mode`, `-y` or `--yolo` | `--approval-mode yolo` added |
+//! | `-p` with no `--skip-trust` and no `GEMINI_CLI_TRUST_WORKSPACE` | `--skip-trust` added, whatever the approval mode |
 //! | `-p` with no `-o` or `--output-format` | `--output-format json` added; the launch prints only the response |
 //! | `--model M` and every other argument | unchanged |
 //! | anything after `--` | unchanged |
@@ -33,9 +34,13 @@
 //! Claude step gets (`danger-full-access`, `--dangerously-skip-permissions`),
 //! and `--skip-trust` lets it run in a folder Gemini has not been told to
 //! trust: Gemini 0.74.0 turns folder trust on by default and stops a
-//! headless run in an untrusted folder at once. A caller's own approval
-//! choice, or a trust choice in `GEMINI_CLI_TRUST_WORKSPACE`, is never
-//! replaced or widened.
+//! headless run in an untrusted folder at once. The two are decided apart:
+//! approval mode says what the agent may do, folder trust says whether the
+//! run starts at all. A caller's own approval choice is never replaced or
+//! widened, and `--skip-trust` is still added beside it, so an auto-mode
+//! turn (which passes `--approval-mode yolo` itself) or a `plan` step still
+//! runs. Only a trust choice in `GEMINI_CLI_TRUST_WORKSPACE`, or the caller's
+//! own `--skip-trust`, stops it being added.
 //!
 //! Gemini parses `--include-directories` as a greedy array: it takes every
 //! following argument up to the next flag. The pairs therefore go last,
@@ -56,6 +61,7 @@ pub(crate) const GEMINI_HELP_FIXTURE: &str = include_str!("fixtures/gemini-help-
 
 const INCLUDE_DIRECTORIES: &str = "--include-directories";
 const OUTPUT_FORMAT: &str = "--output-format";
+const SKIP_TRUST: &str = "--skip-trust";
 const PROMPT_FILE_NAME: &str = "gemini-prompt.md";
 /// The longest line, in UTF-16 code units as Gemini counts them, that the
 /// private copy keeps whole. Gemini's reader shortens lines over 2,000.
@@ -105,6 +111,26 @@ pub(crate) fn has_approval_choice(args: &[String]) -> bool {
             || arg == "-y"
             || arg == "--yolo"
         {
+            return true;
+        }
+        i += match prompt_flag(arg) {
+            Some((_, None)) => 2,
+            _ => 1,
+        };
+    }
+    false
+}
+
+/// Whether `args` hold the caller's own `--skip-trust` before `--`. A
+/// prompt value that happens to read like the flag does not count.
+pub(crate) fn has_skip_trust(args: &[String]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            return false;
+        }
+        if arg == SKIP_TRUST {
             return true;
         }
         i += match prompt_flag(arg) {
@@ -307,14 +333,12 @@ pub(crate) fn rewrite_gemini_passthrough(
     if headless && !has_approval_choice(args) {
         out.push("--approval-mode".to_string());
         out.push("yolo".to_string());
-        if !launch.trust_chosen
-            && !args
-                .iter()
-                .take_while(|a| *a != "--")
-                .any(|a| a == "--skip-trust")
-        {
-            out.push("--skip-trust".to_string());
-        }
+    }
+    // Folder trust is decided apart from the approval mode: a caller who
+    // chose `plan`, or auto-mode, which passes `--approval-mode yolo` itself,
+    // still needs a headless run that does not stop in an untrusted folder.
+    if headless && !launch.trust_chosen && !has_skip_trust(args) {
+        out.push(SKIP_TRUST.to_string());
     }
     // Issue #3819: a headless launch asks for Gemini's JSON result, which
     // carries the step's token counts, unless the caller chose a format.

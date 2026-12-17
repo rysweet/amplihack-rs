@@ -442,7 +442,9 @@ fn the_system_prompt_opt_out_leaves_only_the_task() {
 
 /// A headless step trusts its folder for the session, as a Codex or Claude
 /// step does; Gemini otherwise stops at once in a folder it has not trusted.
-/// A trust choice in the environment is the caller's and is kept.
+/// A trust choice in the environment is the caller's and is kept. Folder
+/// trust is decided apart from the approval mode, so a caller's own `plan`
+/// (or auto-mode's own `yolo`) still gets `--skip-trust`.
 #[cfg(unix)]
 #[test]
 fn a_headless_step_trusts_its_folder_unless_the_caller_chose() {
@@ -467,7 +469,13 @@ fn a_headless_step_trusts_its_folder_unless_the_caller_chose() {
         ],
         &[],
     );
-    assert!(!run.argv().iter().any(|a| a == "--skip-trust"));
+    let argv = run.argv();
+    assert!(argv.iter().any(|a| a == "--skip-trust"), "{argv:?}");
+    assert!(
+        argv.windows(2)
+            .any(|w| w[0] == "--approval-mode" && w[1] == "plan")
+    );
+    assert!(!argv.iter().any(|a| a == "yolo"), "{argv:?}");
 }
 
 /// amplihack's hooks reach Gemini as an extension in a per-launch home named

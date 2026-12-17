@@ -422,7 +422,9 @@ fn build_tool_passthrough_prefix_args(
         }
         AutoModeTool::Gemini => {
             // The same trust a Codex or Claude auto-mode turn gets. A caller's
-            // own approval choice is kept.
+            // own approval choice is kept. The nested `amplihack gemini` adds
+            // `--skip-trust` whatever the approval mode, so the turn also
+            // starts in a folder Gemini has not been told to trust.
             if !crate::commands::launch::gemini_args::has_approval_choice(&args) {
                 args.push("--approval-mode".to_string());
                 args.push("yolo".to_string());

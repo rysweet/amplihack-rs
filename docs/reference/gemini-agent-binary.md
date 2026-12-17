@@ -37,7 +37,8 @@ sends every agent that is neither Claude nor Codex:
 |---|---|
 | `--add-dir D` | `--include-directories D`, after the other flags |
 | `-p <text>` or the runner's `-p <pointer sentence>` | `-p` and a pointer to a private 0600 copy |
-| `-p` with no approval choice | `--approval-mode yolo` and `--skip-trust` as well |
+| `-p` with no approval choice | `--approval-mode yolo` as well |
+| `-p` with no `--skip-trust` and no `GEMINI_CLI_TRUST_WORKSPACE` | `--skip-trust` as well, whatever the approval mode |
 | `--model M` | unchanged |
 | anything after `--`, and an interactive launch | unchanged, apart from `--add-dir` |
 
@@ -45,13 +46,16 @@ sends every agent that is neither Claude nor Codex:
 (`danger-full-access`) or a Claude step (`--dangerously-skip-permissions`)
 gets. `--skip-trust` is needed because Gemini 0.74.0 turns folder trust on
 by default and stops a headless run in a folder it has not been told to
-trust. Neither is added when the caller passed `--approval-mode`, `-y` or
-`--yolo`, and `--skip-trust` is not added when `GEMINI_CLI_TRUST_WORKSPACE`
-is set.
+trust. The two are decided apart. `--approval-mode yolo` is not added when
+the caller passed `--approval-mode`, `-y` or `--yolo`. `--skip-trust` is
+added beside any approval mode, and is left out only when
+`GEMINI_CLI_TRUST_WORKSPACE` is set or the caller passed `--skip-trust`.
 
 Recipe agent steps and auto-drive reach Gemini through the same path:
 `AMPLIHACK_AGENT_BINARY=gemini` makes the runner start `amplihack gemini`.
-An auto-mode turn (`amplihack gemini --auto`) does the same.
+An auto-mode turn (`amplihack gemini --auto`) does the same: auto-mode
+passes `--approval-mode yolo` to the nested `amplihack gemini`, which still
+adds `--skip-trust`.
 
 ## Prompt and system-prompt text
 
