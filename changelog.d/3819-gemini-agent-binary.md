@@ -28,10 +28,11 @@
   quota that lifts in hours five times. `amplihack gemini` reads the report
   and starts Gemini again, within the runner's bounds, only after a capacity
   shortage, a stated reset of at most five minutes or a retryable 429. A
-  nested run on another binary gets the runner's retry back. Input on the
-  step's stdin is read once and given to every launch, so a run started from
-  a pipe is retried too; a pipe that gives nothing within 500ms leaves each
-  launch with no stdin, and stderr says so.
+  nested run on another binary gets the runner's retry back. A run started
+  from a pipe is retried too. A pipe or socket on stdin gives each launch no
+  stdin, and stderr says so, unless `AMPLIHACK_GEMINI_STEP_STDIN=read` is set;
+  then it is read once, at most 8 MiB, and given to every launch. A non-empty
+  file on stdin is reopened from its offset for every launch.
 
 #### Fixed
 

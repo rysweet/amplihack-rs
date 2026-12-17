@@ -236,16 +236,26 @@ The bounds are the runner's: at most five relaunches, waiting 60s, 120s,
 change the delays as they do the runner's. A launch that printed an answer
 is not started again. A signal ends the wait.
 
-Stdin does not stop a relaunch. The pinned runner pipes stdin only to
-`claude`, `launch` and RustyClawd steps, so a `gemini` step inherits the
-stdin of whoever started `amplihack recipe run`, often a pipe from a shell
-pipeline, a wrapper script or an agent's tool call. Gemini's `-p` reads
-stdin as well as its argument, so when stdin is a pipe, a socket or a
-non-empty file, `amplihack gemini` reads it once before the first launch and
-gives every launch the same bytes. A pipe on which nothing arrives within
-500ms is taken to hold nothing: each launch is then given no stdin, and
-stderr says `no input arrived on stdin within 500ms; Gemini is started with
-no stdin`. Input that arrives on that pipe later reaches no launch. When the relaunches run out, the step fails with the
+Stdin does not stop a relaunch, and no timer decides what a step is
+given. The pinned runner pipes stdin only to `claude`, `launch` and
+RustyClawd steps, so a `gemini` step inherits the stdin of whoever started
+`amplihack recipe run`: input the runner never meant for the step. Gemini's
+`-p` reads stdin as well as its argument, so `amplihack gemini` settles what
+every launch gets before the first one:
+
+| amplihack's stdin | What each launch gets |
+|---|---|
+| a terminal, `/dev/null` or an empty file | the same stdin |
+| a non-empty regular file | the file, reopened from the offset it had; it is not read into memory |
+| a pipe or a socket | no stdin; stderr says `stdin is a pipe or socket; Gemini is started with no stdin (set AMPLIHACK_GEMINI_STEP_STDIN=read to give it what arrives there)` |
+| a pipe or a socket, with `AMPLIHACK_GEMINI_STEP_STDIN=read` | what the pipe gave, read to its end before the first launch |
+
+The opted-in read takes at most 8 MiB. A pipe that gives more stops the
+step before Gemini starts, and the error says `more than 8388608 bytes
+arrived on stdin`. The opted-in read has no deadline: a producer that never
+closes the pipe (`yes | amplihack recipe run …`) holds the step, as it would
+hold Gemini's own read of stdin, so set the switch only for a producer that
+ends. When the relaunches run out, the step fails with the
 last stop, and with its limit line for a quota stop.
 
 Only one layer retries. An operator who sets

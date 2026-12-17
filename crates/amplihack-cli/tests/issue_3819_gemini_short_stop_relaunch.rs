@@ -175,10 +175,11 @@ fn a_silent_open_pipe_on_stdin_does_not_stop_the_relaunch() {
     );
 }
 
-/// Input piped to the run reaches every launch of the step whole, so the
-/// relaunch is not skipped to protect it.
+/// Input piped to the run is not the step's: the runner never gives a
+/// `gemini` step stdin, so without the operator's opt-in every launch gets
+/// none, decided at once rather than by a timer.
 #[test]
-fn input_piped_to_the_run_reaches_the_relaunch_too() {
+fn input_piped_to_the_run_reaches_no_launch_without_the_opt_in() {
     let stop = capacity_shortage();
     let (reader, mut writer) = std::io::pipe().unwrap();
     writer.write_all(b"PIPED3819 extra context\n").unwrap();
@@ -195,7 +196,56 @@ fn input_piped_to_the_run_reaches_the_relaunch_too() {
     assert!(output.status.success(), "the run must succeed:\n{shown}");
     let stdins = recorded(&rec, "stdin.");
     assert_eq!(stdins.len(), 2, "one stop, one relaunch:\n{shown}");
+    assert!(stdins.iter().all(String::is_empty), "{shown}");
+}
+
+/// With `AMPLIHACK_GEMINI_STEP_STDIN=read`, input piped to the run reaches
+/// every launch of the step whole.
+#[test]
+fn opted_in_piped_input_reaches_the_relaunch_too() {
+    let stop = capacity_shortage();
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    writer.write_all(b"PIPED3819 extra context\n").unwrap();
+    drop(writer);
+    let (_tmp, rec, output) = run_recipe_on_gemini_with_stdin(
+        FAKE_GEMINI,
+        &[
+            ("AMPLIHACK_3819_STOP", stop.as_str()),
+            ("AMPLIHACK_RATELIMIT_BASE_DELAY_SECS", "0"),
+            ("AMPLIHACK_GEMINI_STEP_STDIN", "read"),
+        ],
+        Stdio::from(reader),
+    );
+    let shown = describe(&output, &rec);
+    assert!(output.status.success(), "the run must succeed:\n{shown}");
+    let stdins = recorded(&rec, "stdin.");
+    assert_eq!(stdins.len(), 2, "one stop, one relaunch:\n{shown}");
     for read in &stdins {
         assert_eq!(read, "PIPED3819 extra context\n", "{shown}");
+    }
+}
+
+/// A non-empty file redirected to the run's stdin is reopened from its start
+/// for every launch, not read into memory and not used up by the first.
+#[test]
+fn a_file_on_stdin_reaches_every_launch() {
+    let stop = capacity_shortage();
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"FILE3819 context\n").unwrap();
+    std::io::Seek::rewind(&mut file).unwrap();
+    let (_tmp, rec, output) = run_recipe_on_gemini_with_stdin(
+        FAKE_GEMINI,
+        &[
+            ("AMPLIHACK_3819_STOP", stop.as_str()),
+            ("AMPLIHACK_RATELIMIT_BASE_DELAY_SECS", "0"),
+        ],
+        Stdio::from(file),
+    );
+    let shown = describe(&output, &rec);
+    assert!(output.status.success(), "the run must succeed:\n{shown}");
+    let stdins = recorded(&rec, "stdin.");
+    assert_eq!(stdins.len(), 2, "one stop, one relaunch:\n{shown}");
+    for read in &stdins {
+        assert_eq!(read, "FILE3819 context\n", "{shown}");
     }
 }
