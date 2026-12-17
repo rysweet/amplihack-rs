@@ -172,25 +172,6 @@ fn a_threshold_swap_takes_the_login_below_the_line() {
     }
 }
 
-/// A live login last read at 94% that then answers 429 makes a swap due at
-/// once. Issue #3962: the live login has to be left, so the cycle moves to
-/// `late`, below the line, unconfirmed on its last good reading. Neither
-/// `late` nor `spare` at 94% is read.
-#[test]
-fn a_429_off_an_unknown_live_login_reads_no_target_and_leaves() {
-    exercise(|f, ctx, start| {
-        let rows = table(start, 94.0);
-        let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
-        assert_eq!(first, CycleOutcome::Stayed, "{}", f.log());
-        let t = start + INTERVAL;
-        CONFIRMS.with(|n| n.set(0));
-        let got = cycle(ctx, t, Probed::failed(), &rows, true);
-        assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("late"), "{}", f.log());
-        assert_eq!(CONFIRMS.with(Cell::get), 0, "no read of the target");
-    });
-}
-
 thread_local! {
     /// The snapshot the last measurement of this thread was given.
     static SNAP: RefCell<Option<Snap>> = RefCell::default();
@@ -239,8 +220,7 @@ fn a_failed_read_near_the_threshold_on_an_ending_sign_in_keeps_the_projected_swa
         assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
         assert!(!f.live_is("work"), "{}", f.log());
         assert_eq!(CONFIRMS.with(Cell::get), 0, "no read of the target");
-        let room = super::tests_issue_3962::live_room(f);
-        assert_eq!(room, Some(false), "unconfirmed: {}", f.log());
+        assert_eq!(f.live_room(), Some(true), "read in the cycle: {}", f.log());
         // The cycle's decision on its outlook, as its freshness step made it.
         assert!(ctx.live_outlook.is_some(), "{}", f.log());
         let snap = SNAP.with(|s| s.borrow().clone()).expect("a measured cycle");

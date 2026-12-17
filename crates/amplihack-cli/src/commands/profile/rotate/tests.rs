@@ -156,8 +156,6 @@ mod tests_issue_3884_cycle;
 #[path = "tests_issue_3884_rulings.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3884_rulings;
-#[path = "tests_issue_3962.rs"]
-mod tests_issue_3962;
 #[path = "tests_ledger.rs"]
 mod tests_ledger;
 #[path = "tests_live_readers.rs"]

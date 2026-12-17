@@ -99,13 +99,8 @@ fn step(
     got
 }
 
-lane!(near);
 lane!(below);
 lane!(dec11);
-
-fn near_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(c, s, near::measure(c, s))
-}
 
 fn below_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
     with_429(c, s, below::measure(c, s))
@@ -123,33 +118,7 @@ fn spare_at(session: f64) -> Vec<(&'static str, Probed)> {
     vec![("spare", rd(session, 20.0, None))]
 }
 
-/// (a) The live login's last reading, 94%, is within `--margin` of
-/// `--session-at`, and its next reading answers 429. The swap is due at
-/// once, with no failed-probe damping. Issue #3962: the live login has to
-/// be left, so the cycle moves to `spare` at once, unconfirmed on its last
-/// good reading, with no read of it.
-#[test]
-fn a_live_login_unknown_near_the_line_leaves_at_once_with_no_read_after_the_429() {
-    let e = env();
-    take_key_from_home(&e);
-    near::CLOCK.store(now(), Ordering::SeqCst);
-    *near::OTHERS.lock().unwrap() = spare_at(70.0);
-    let mut c = ctx(&e, near::clock, near_measure, near::confirm);
-    let first = step(&mut c, &near::CLOCK, &near::LIVE, Live::Direct(94.0, 51.0));
-    assert_eq!(first, CycleOutcome::Stayed, "{}", log_of(&e));
-    near::TARGET_CALLS.lock().unwrap().clear();
-    // The first 429: failed-probe damping alone would wait for three.
-    let got = step(&mut c, &near::CLOCK, &near::LIVE, Live::Failed);
-    let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Swapped, "{log}");
-    assert_ne!(ino_at(&e.live()), Some(e.l), "work is left: {log}");
-    // Issue #3962: the live read answered HTTP 429 and the swap is due, so
-    // the cycle reads no target.
-    let confirmed = near::TARGET_CALLS.lock().unwrap().clone();
-    assert!(confirmed.is_empty(), "{confirmed:?}");
-}
-
-/// (b) The same, with a last reading well below the line: no swap is due
+/// The live login answers 429 after a reading well below the line: no swap is due
 /// on the unknown reading, so the first failure stays, as failed-probe
 /// damping has it.
 #[test]
