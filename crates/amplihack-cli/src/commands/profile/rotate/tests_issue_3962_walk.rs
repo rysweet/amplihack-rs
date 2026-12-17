@@ -3,12 +3,13 @@
 //! usage read answers HTTP 429.
 //!
 //! - Its last good session figure, carried to the cycle's clock at the rate
-//!   of its readings, is within `--margin` of `--session-at`: the host
-//!   leaves, with no second read of the target.
-//! - It is not: the host stays, the 429 is not counted as a failed read, and
+//!   of its readings, is within `--margin` of `--session-at`, or that reading
+//!   is older than the passive-reading age limit: the host leaves.
+//! - Neither: the host stays, the 429 is not counted as a failed read, and
 //!   the cycle reads no plan login after the first.
-//! - A rotator restarted into the 429s has one reading and no rate: a stay
-//!   rests on it for the passive-reading age limit, and no longer.
+//! - The host leaves onto a target read in the cycle, reading each candidate
+//!   once until one has room. Only when no candidate's read answers does it
+//!   take the most recent good reading, unconfirmed.
 //!
 //! The tests assert on read counts, the outcome, which login is live, the
 //! room the ledger records and the failed live read count. None compares a
@@ -191,27 +192,107 @@ fn a_one_shot_leave_takes_the_target_it_read_as_confirmed() {
     });
 }
 
-/// A cycle woken by an event takes the plan logins from readings kept within
-/// `--interval`. The live login near the line then answers 429: the host
-/// leaves on a kept reading, with no read of any plan login, and the ledger
-/// records the target as not read.
+/// A low, flat rate says nothing about the minutes since: a login read at
+/// 20% twice, then answering 429, stays while that reading is within the 300
+/// second age limit and is left one second past it.
 #[test]
-fn an_event_cycle_leaves_on_a_kept_reading_with_no_read_of_the_target() {
+fn a_flat_rate_does_not_keep_a_live_429_past_the_age_limit() {
     let f = fleet(&["alder", "birch"], &[]);
     private_run(&f, |t0| {
         let mut c = watch(&f);
-        c.settings.upgrade_margin = 100;
         others_have_room(t0);
-        set("work", rd(t0, 84.0, 40.0));
-        assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
-        for who in &LOGINS[1..] {
-            keep(&mut c, who, rd(t0, 10.0, 30.0), t0);
+        set("work", rd(t0, 20.0, 20.0));
+        for t in [t0, t0 + 60] {
+            assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
         }
         refuse("work");
-        c.event = true;
-        let (outcome, got) = counted(&mut c, t0 + 20, Mode::Watch);
+        let last = t0 + 60;
+        assert_ne!(
+            cycle(&mut c, last + 300, Mode::Watch),
+            CycleOutcome::Swapped
+        );
+        assert!(f.live_is("work"), "{}", f.log());
+        let outcome = cycle(&mut c, last + 301, Mode::Watch);
         assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
-        assert_eq!(got, [1, 0, 0, 0], "{}", f.log());
-        assert_eq!(f.live_room(), Some(false), "{}", f.log());
+        assert!(!f.live_is("work"), "{}", f.log());
+    });
+}
+
+/// The kept readings of the three plan logins, in the order the decision
+/// ranks them (the lower week first): `alder` at 0% read 20 minutes before
+/// `t`, then `birch` and `spare`. With `--interval` 1800 an event cycle
+/// decides on them without a read.
+fn kept_twenty_minutes_ago(c: &mut Ctx, t: i64) {
+    c.settings.interval = 1800;
+    for (who, session, week) in [
+        ("alder", 0.0, 30.0),
+        ("birch", 10.0, 40.0),
+        ("spare", 10.0, 50.0),
+    ] {
+        keep(c, who, rd(t - 1200, session, week), t - 1200);
+    }
+}
+
+/// An event cycle, the live login near the line on its last reading and
+/// answering 429, or under a recorded block. `alder`'s kept reading said 0%,
+/// but another host has used it since: the read before the move says 98%, so
+/// the next candidate is read too, and the host moves onto that read.
+fn an_event_cycle_moves_onto_the_first_target_that_reads_with_room(blocked: bool) {
+    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.call_check = Some(end::call_blocked_live);
+        kept_twenty_minutes_ago(&mut c, t);
+        if blocked {
+            f.block("work", SPEND_LIMIT, t + 4 * 3600);
+            set("work", rd(t, 20.0, 20.0));
+        } else {
+            f.history("work", 60, 84, 40);
+            refuse("work");
+        }
+        set("alder", rd(t, 98.0, 30.0));
+        set("birch", rd(t, 10.0, 40.0));
+        set("spare", rd(t, 10.0, 50.0));
+        c.event = true;
+        let (outcome, got) = counted(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("birch"), "{log}");
+        assert_eq!(got, [1, 1, 1, 0], "{log}");
+        assert_eq!(f.live_room(), Some(true), "{log}");
+    });
+}
+
+#[test]
+fn an_event_cycle_off_a_live_429_reads_its_targets_until_one_has_room() {
+    an_event_cycle_moves_onto_the_first_target_that_reads_with_room(false);
+}
+
+#[test]
+fn an_event_cycle_off_a_blocked_login_reads_its_targets_until_one_has_room() {
+    an_event_cycle_moves_onto_the_first_target_that_reads_with_room(true);
+}
+
+/// Every candidate's read answers 429. As the last resort the host moves,
+/// unconfirmed, onto the candidate with the most recent good reading, not
+/// the one the decision ranks first.
+#[test]
+fn with_every_read_refused_the_most_recent_good_reading_is_taken() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        f.history("work", 60, 84, 40);
+        for (who, age, week) in [("alder", 900, 30), ("birch", 200, 50), ("spare", 600, 40)] {
+            f.model_week(who, 10.0);
+            f.history(who, age, 10, week);
+        }
+        LOGINS.into_iter().for_each(refuse);
+        let (outcome, got) = counted(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("birch"), "{log}");
+        assert_eq!(got, [1; 4], "each read once: {log}");
+        assert_eq!(f.live_room(), Some(false), "unconfirmed: {log}");
     });
 }
