@@ -402,16 +402,27 @@ fn the_kept_regain_order_never_makes_a_crossing_a_same_organisation_login_now_av
 fn a_target_with_no_known_regain_on_its_confirming_read_is_not_taken() {
     // A plan login with no known reset is not chosen by the move to the one
     // that regains first, and its confirming read does not keep it either:
-    // `work`, read with no reset time, is rejected and tier 1 stays live
-    // until a later cycle reads the plan logins again.
+    // `work`, read with no reset time, is rejected. Issue #3962: tier 1 is
+    // full and blocked, so that rejection does not end the cycle's choice:
+    // the credit login, read in this cycle, is taken on that read.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
     seed_step_block(&f, TIER1);
     let tier1 = f.home_login();
     c.reread = Some(|_, _, _| (no_reset(plan_out()), None));
     swapped_earlier(&f);
     let (got, log) = run(&f, &mut c, tier1_full_alone);
-    assert_eq!(got, CycleOutcome::StayedUnread, "{log:?}");
-    assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
+    assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
+    let lines = log.join("\n");
+    assert!(
+        lines.contains(&format!("reject: {WORK} no room")),
+        "{lines}"
+    );
+    assert!(
+        lines.contains(&format!("swap {TIER1}->{CREDITS} ")),
+        "{lines}"
+    );
+    assert!(!lines.contains(&format!("reread: {CREDITS}")), "{lines}");
+    assert_ne!(f.home_login(), tier1, "tier 1 is left: {log:?}");
 }
 
 #[cfg(target_os = "linux")]

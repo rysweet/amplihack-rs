@@ -21,8 +21,8 @@
 //! The API these tests exercise (in `target_confirm.rs`):
 //!
 //! ```text
-//! struct Facts { failed_now: bool, can_read: bool, label: Option<ProbeLabel>, refused: bool }
-//! enum Limit { Confirmation, Time, Refused }
+//! struct Facts { failed_now: bool, can_read: bool, label: Option<ProbeLabel> }
+//! enum Limit { Confirmation, Time }
 //! enum Why { Unknown(ProbeLabel), Unfit(Unfit), Older(u64) }
 //! enum Step { ReadAgain, Reject(Why), NotTried(Limit) }
 //! next(f: &Facts) -> Step
@@ -58,7 +58,6 @@ fn facts() -> Facts {
         failed_now: false,
         can_read: true,
         label: None,
-        leave: false,
     }
 }
 
@@ -116,30 +115,6 @@ fn issue_3848_a_spent_confirmation_leaves_the_next_target_unread() {
     ] {
         assert_eq!(confirmation_spent(&f), Step::NotTried(Limit::Confirmation));
     }
-}
-
-/// Issues #3962 and #3943: when the live login answered 429 and has to be
-/// left, a target the gate would read is unknown for the cycle with no read,
-/// whatever time is left. A target whose own probe failed is still rejected
-/// without a read, so a candidate already confirmed by a read in the cycle
-/// is reached.
-#[test]
-fn issue_3962_a_live_login_left_on_its_429_reads_no_target() {
-    for can_read in [true, false] {
-        let f = Facts {
-            can_read,
-            leave: true,
-            ..facts()
-        };
-        assert_eq!(next(&f), Step::NotTried(Limit::Refused), "{f:?}");
-    }
-    let f = Facts {
-        failed_now: true,
-        label: Some(Http429),
-        leave: true,
-        ..facts()
-    };
-    assert_eq!(next(&f), Step::Reject(Why::Unknown(Http429)));
 }
 
 // --- Re-read hooks: each test has its own statics (tests run in parallel) -------------------
@@ -220,10 +195,12 @@ fn ac5_a_rejected_target_leaves_the_alternatives_for_a_later_cycle() {
     assert_eq!(f.e.rs.load_ledger().unwrap().unwrap().swapped_at, None);
 }
 
-/// A rejection ends confirmation for the cycle, even with more measured
-/// candidates and a last good reading for a candidate whose probe failed.
+/// Issue #3962: the live login is full, so a rejection does not end the
+/// reads: each measured candidate is read once. Every read answered full, so
+/// nothing is moved on the last good reading of the candidate whose probe
+/// failed: the cycle alerts.
 #[test]
-fn ac5_after_one_rejected_confirmation_nothing_is_swapped() {
+fn ac5_off_a_full_login_each_candidate_is_read_and_none_taken_on_an_old_reading() {
     static CALLS: Calls = Mutex::new(Vec::new());
     fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
         record(&CALLS, who);
@@ -244,9 +221,9 @@ fn ac5_after_one_rejected_confirmation_nothing_is_swapped() {
         &[("lg", Transport)],
         Some(reread),
     );
-    assert_eq!(out, CycleOutcome::StayedUnread, "{}", f.log());
+    assert_eq!(out, CycleOutcome::Alerted, "{}", f.log());
     assert!(f.live_is("work"));
-    assert_eq!(calls(&CALLS), ["a"]);
+    assert_eq!(calls(&CALLS), ["a", "b", "c"]);
     let ledger = f.e.rs.load_ledger().unwrap().unwrap();
     assert_eq!(ledger.swapped_at, None);
     assert_ne!(ledger.last_cycle.unwrap().live_room, Some(true));
@@ -302,7 +279,7 @@ fn ac5_a_candidate_that_confirms_is_read_once_and_chosen() {
     assert!(f.e.rs.load_ledger().unwrap().unwrap().swapped_at.is_some());
 }
 
-// --- Larger candidate sets still receive only one confirmation ----------------
+// --- Off a full live login, a larger set is read once each (issue #3962) -------
 
 static CALLS_CAP: Calls = Mutex::new(Vec::new());
 
@@ -311,10 +288,10 @@ fn reread_cap(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeL
     (exh(100.0, 10.0), None)
 }
 
-/// Remaining candidates retain their readings for a subsequent cycle and
-/// cannot be swapped to without their own confirmation.
+/// The live login is full, so each candidate is read once. Every read shows
+/// no room, so no swap is made and the cycle alerts.
 #[test]
-fn only_the_selected_candidate_is_read_in_a_larger_fleet() {
+fn off_a_full_login_each_candidate_in_a_larger_fleet_is_read_once() {
     let names = ["c1", "c2", "c3", "c4", "c5"];
     let f = fleet(&names, &[]);
     let table: Vec<(&str, Probed)> = names
@@ -323,9 +300,9 @@ fn only_the_selected_candidate_is_read_in_a_larger_fleet() {
         .map(|(i, who)| (*who, rd(0.0, 10.0 * (i as f64 + 1.0), stale_at())))
         .collect();
     let out = run_with(&f, exh(100.0, 40.0), &table, &[], Some(reread_cap));
-    assert_eq!(out, CycleOutcome::StayedUnread, "{}", f.log());
+    assert_eq!(out, CycleOutcome::Alerted, "{}", f.log());
     assert!(f.live_is("work"));
-    assert_eq!(calls(&CALLS_CAP), ["c1"]);
+    assert_eq!(calls(&CALLS_CAP), names);
     let ledger = f.e.rs.load_ledger().unwrap().unwrap();
     assert_eq!(ledger.swapped_at, None);
     assert_ne!(ledger.last_cycle.unwrap().live_room, Some(true));
@@ -372,8 +349,9 @@ fn an_unknown_reread_is_rejected_even_when_the_live_login_has_no_room() {
 
 /// A spend-limited confirmation rejects its target. The live login is full,
 /// so the swap is due: the alternative `next`, read in this cycle with room
-/// and no per-model week, is taken on that reading with no second read, and
-/// the swap line says it was not confirmed (issues #3691 and #3707).
+/// and no per-model week, is taken on that reading with no second read
+/// (issues #3691 and #3707). Issue #3962: that read confirms it, so the swap
+/// line does not call it unconfirmed.
 #[test]
 fn a_reread_that_shows_a_spend_limit_is_rejected_for_it() {
     static CALLS: Calls = Mutex::new(Vec::new());
@@ -401,10 +379,8 @@ fn a_reread_that_shows_a_spend_limit_is_rejected_for_it() {
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("next"), "{log}");
     assert_eq!(calls(&CALLS), ["top"]);
-    assert!(
-        log.contains(" unconfirmed (confirmation limit 1, reading 0s old)"),
-        "{log}"
-    );
+    assert!(log.contains("swap work->next "), "{log}");
+    assert!(!log.contains(" unconfirmed ("), "{log}");
 }
 
 /// Issue #3105 (was D7): a target whose re-read said nothing is not swapped

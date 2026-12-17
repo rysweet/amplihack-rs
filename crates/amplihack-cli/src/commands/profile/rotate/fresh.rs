@@ -165,6 +165,7 @@ pub(super) fn settle_timed(
     // spends it. A target rejected without a read (its probe failed in this
     // cycle) does not, so the next candidate keeps its confirming read.
     let mut confirmed_read = false;
+    let mut must_go = false;
     // The #2820 move kept for a live login that cannot run (#3848 ruling).
     let mut fallback = None;
     let max_handled = 2 * probes.len();
@@ -183,9 +184,12 @@ pub(super) fn settle_timed(
             break;
         }
         // Issue #3962: a live login left on its own 429 takes a target this
-        // cycle has read on that read; no second one is made.
+        // cycle has read on that read; no second one is made. One the cycle
+        // has not read is read below. So does a live login that cannot run
+        // once the confirming read is spent: each login is read once.
         let p_now = &probes[i].1;
-        if m.seen.live_exempt
+        let leaving = unconfirmed::stuck(&m, live_credit, true);
+        if (m.seen.live_exempt || (leaving && confirmed_read))
             && fresh
             && made_read(p_now, m.measured_at)
             && !reread::model_rejects(ctx, &m, &to, p_now)
@@ -201,8 +205,7 @@ pub(super) fn settle_timed(
             break;
         }
         let candidate = (&to, &probes[i].1);
-        let state = (&fallback, live_credit);
-        let before = unconfirmed::before(ctx, state, (&m, &extra), candidate, left_or_damped);
+        let before = unconfirmed::before(ctx, live_credit, (&m, &extra), candidate, left_or_damped);
         if handled >= max_handled {
             return Err(ProfileError::GateUnsettled);
         }
@@ -230,12 +233,14 @@ pub(super) fn settle_timed(
             failed_now,
             can_read: !remaining.is_zero(),
             label: extra.labels.get(&to).copied(),
-            leave: m.seen.live_exempt, // Issues #3962, #3943: no read.
         };
         // After the one confirming read, a target that would need a
         // read is a stay; one whose probe failed is still rejected
         // without a read, so a candidate confirmed in the cycle is reached.
-        let step = if confirmed_read && !failed_now {
+        // Issue #3962: not off a live login that has to be left or cannot
+        // run. The next candidate is read, each once, within the time limit.
+        must_go |= leaving;
+        let step = if confirmed_read && !failed_now && !must_go {
             confirmation_spent(&facts)
         } else {
             next(&facts)
@@ -267,29 +272,6 @@ pub(super) fn settle_timed(
                 unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                 lines.push(fresh_msg::time_limit(&to));
                 extra.labels.insert(to.clone(), ProbeLabel::Timeout);
-                extra.rejected.insert(to.clone());
-                probes[i].1 = Probed::failed();
-            }
-            Step::NotTried(Limit::Refused) => {
-                // Issues #3962, #3943: the live login answered 429 and has
-                // to be left; the target is not read.
-                let why = |age| Unconfirmed::NotTried {
-                    limit: Limit::Refused,
-                    age,
-                };
-                unconfirmed::note(&mut fallback, before, why, None);
-                if fallback.is_some() {
-                    // The move goes ahead unconfirmed on the reading the
-                    // decision used (`unconfirmed::settle`). No other login
-                    // is chosen, so none is marked unknown: a login read in
-                    // this cycle keeps its reading.
-                    reread::stay_unconfirmed(ctx, &mut m);
-                    break;
-                }
-                // Its reading cannot stand for the move: unknown for this
-                // cycle, and another target is chosen.
-                lines.push(fresh_msg::refused(&to));
-                extra.labels.insert(to.clone(), ProbeLabel::NotConfirmed);
                 extra.rejected.insert(to.clone());
                 probes[i].1 = Probed::failed();
             }

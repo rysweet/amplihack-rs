@@ -55,6 +55,8 @@ pub(super) struct Kept {
     m: Measurement,
     extra: Extra,
     to: ProfileName,
+    /// When the reading the decision used was taken.
+    at: i64,
     age: u64,
     /// The move needs a refused read in the cycle: the live login is a
     /// blocked credit login that does not have to be left on its own 429.
@@ -77,14 +79,14 @@ pub(super) struct Fallback {
 /// damped.
 pub(super) fn before(
     ctx: &Ctx,
-    (noted, live_credit): (&Option<Fallback>, bool),
+    live_credit: bool,
     (m, extra): (&Measurement, &Extra),
     (to, p): (&ProfileName, &Probed),
     left_or_damped: Option<i64>,
 ) -> Option<Kept> {
     // A blocked credit login's move waits for a refusal at [`settle`]: the
     // candidate's own confirming read may be the cycle's first 429.
-    if noted.is_some() || !stuck(m, live_credit, true) {
+    if !stuck(m, live_credit, true) {
         return None;
     }
     let t = (ctx.now)();
@@ -97,6 +99,7 @@ pub(super) fn before(
         m: m.clone(),
         extra: extra.clone(),
         to: to.clone(),
+        at,
         age: u64::try_from(t - at).unwrap_or(0),
         credit: live_credit && !m.seen.live_exempt,
     })
@@ -121,13 +124,16 @@ pub(super) fn stuck(m: &Measurement, live_credit: bool, refused: bool) -> bool {
 /// Notes the candidate [`before`] kept as the move to fall back on, with
 /// why it is unconfirmed, given the reading's age, and the index in the
 /// gate's lines its rejection line is pushed at next (`line`), if any.
+/// Issue #3962: of the candidates noted, the one with the most recent good
+/// reading is kept; at equal times, the first.
 pub(super) fn note(
     noted: &mut Option<Fallback>,
     kept: Option<Kept>,
     why: impl FnOnce(u64) -> Unconfirmed,
     line: Option<usize>,
 ) {
-    if let Some(kept) = kept {
+    let newer = |k: &Kept| noted.as_ref().is_none_or(|n| k.at > n.kept.at);
+    if let Some(kept) = kept.filter(newer) {
         let why = why(kept.age);
         *noted = Some(Fallback { kept, why, line });
     }

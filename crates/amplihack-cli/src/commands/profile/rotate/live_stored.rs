@@ -122,10 +122,11 @@ pub(in crate::commands::profile::rotate) fn restored(
 ///   failed read it is first carried to `t` at the series rate, when that
 ///   rises: a run of failed reads adds no point, so the figure alone would
 ///   give every cycle of the run the same answer while the login fills.
-/// - After an HTTP 429 with no rate to carry it by (one point, as after a
-///   restart or a swap), a stay rests on the figure only while it is no
-///   older than the passive-reading age limit, as a swap target's reading
-///   does (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`).
+/// - After an HTTP 429, a stay rests on the figure only while it is no older
+///   than the passive-reading age limit, as a swap target's reading does
+///   (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`), with a rate or none: a
+///   rate taken while the login was little used says nothing about the
+///   minutes since.
 ///
 /// The walk asks this before it reads on (`walk_due::stays_on_429`), and the
 /// live step asks it for the decision.
@@ -147,7 +148,7 @@ pub(in crate::commands::profile::rotate) fn last_due(
     if let Some(label) = failed {
         now += rate.unwrap_or(0.0).max(0.0) * age as f64;
         let (limit, _) = passive_max_age_from_env();
-        too_old = is_429(label) && rate.is_none() && age.unsigned_abs() > limit;
+        too_old = is_429(label) && age.unsigned_abs() > limit;
     }
     (near(now, rate, s) || too_old).then_some((last.session, week))
 }

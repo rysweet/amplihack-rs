@@ -201,14 +201,16 @@ fn a_live_429_read_between_failed_probes_holds_the_count() {
     held::CLOCK.store(now(), Ordering::SeqCst);
     *held::OTHERS.lock().unwrap() = spare_at(70.0);
     let mut c = ctx(&e, held::clock, held_measure, held::confirm);
-    // Two readings give the series a rate, flat, so the 429 rests on them
-    // however old they are (issue #3962).
+    // Two readings give the series a rate, flat. The failures come half an
+    // interval apart, so the 429 rests on them: its reading is within the
+    // age limit (issue #3962).
     for _ in 0..2 {
         let read = step(&mut c, &held::CLOCK, &held::LIVE, Live::Direct(50.0, 51.0));
         assert_eq!(read, CycleOutcome::Stayed, "{}", log_of(&e));
     }
     for (k, is_429, count) in [(1, false, 1), (2, false, 2), (3, true, 2)] {
         HELD_429.store(is_429, Ordering::SeqCst);
+        held::CLOCK.fetch_sub(INTERVAL / 2, Ordering::SeqCst);
         let got = step(&mut c, &held::CLOCK, &held::LIVE, Live::Failed);
         let log = log_of(&e);
         assert_ne!(got, CycleOutcome::Swapped, "failure {k}: {log}");

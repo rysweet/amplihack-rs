@@ -4,7 +4,7 @@
 //! Issue #3714: also the end of a `reject:` line that names the records of a
 //! limit on one model, which adds model nouns and times.
 
-use super::decide::target_confirm::{NO_CONFIRMING_READ, Why};
+use super::decide::target_confirm::Why;
 use super::decide::{Probed, Reading};
 use super::ledger::model_limit::{self, ModelLimits};
 use super::log::Shown;
@@ -84,14 +84,6 @@ pub fn kept_live(name: &ProfileName) -> String {
 /// time limit for all its re-reads is spent.
 pub fn time_limit(name: &ProfileName) -> String {
     format!("reread: {name} time limit reached; treated as unknown")
-}
-
-/// `reread: <name> no confirming read: the live login answered HTTP 429 and
-/// is being left; treated as unknown`: issues #3962 and #3943, the cycle
-/// made no read of the target and its older reading cannot stand for the
-/// move, so another target is chosen.
-pub fn refused(name: &ProfileName) -> String {
-    format!("reread: {name} {NO_CONFIRMING_READ}; treated as unknown")
 }
 
 /// `reread: <name> not read again after its own HTTP 429; treated as

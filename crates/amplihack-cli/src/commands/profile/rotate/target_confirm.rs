@@ -39,7 +39,6 @@
 //! | The chosen target | Step |
 //! |-------------------|------|
 //! | its probe failed this cycle | [`Step::Reject`] ([`Why::Unknown`], or [`Why::Unfit`] with no label) |
-//! | the live login has to be left after its own 429 | [`Step::NotTried`] ([`Limit::Refused`]) |
 //! | the cycle can read no more | [`Step::NotTried`] ([`Limit::Time`]) |
 //! | it can be read | [`Step::ReadAgain`] |
 //!
@@ -56,13 +55,12 @@
 //! reads. A target whose own probe answered 429 in the cycle is rejected
 //! without a read, as any failed probe is.
 //!
-//! Issue #3962, with #3943: a live login whose read answered 429 and that
-//! has to be left (`Seen::live_exempt`: a swap due on the outlook from its
-//! last good reading, or a #3879 exemption) is left with no read of the
-//! target ([`Facts::leave`]): the target is unknown for the cycle
-//! ([`Step::NotTried`] with [`Limit::Refused`]), and the move on the
-//! reading the decision used is the #2820 move above. The live login is
-//! never decided here: it is never a target.
+//! Issue #3962, with #3943: a live login that has to be left or cannot run
+//! takes a target this cycle has read, or reads it now, and the one
+//! confirmation does not stop the gate there (`fresh::settle`): when a read
+//! shows no room or fails, the next candidate is read, each at most once and
+//! within the time limit. The live login is never decided here: it is never
+//! a target.
 
 use super::super::measure::ProbeLabel;
 use super::target::Unfit;
@@ -79,24 +77,17 @@ pub struct Facts {
     pub can_read: bool,
     /// The label of the target's probe, when it was unknown.
     pub label: Option<ProbeLabel>,
-    /// Issues #3962 and #3943: the live login answered 429 and has to be
-    /// left (`Seen::live_exempt`). The gate reads no target; the move goes
-    /// ahead unconfirmed on the reading the decision used.
-    pub leave: bool,
 }
 
 /// Issue #3734: whether `label` says the usage endpoint refused the read:
-/// HTTP 429, a 429 whose retry deadline could not be saved, or a target the
-/// gate did not read after the live login's 429 ([`Limit::Refused`]). A
+/// HTTP 429, a 429 whose retry deadline could not be saved, or a login a
+/// watch cycle's walk did not reach after the live login's 429. A
 /// read declined under the login's own saved deadline
 /// ([`ProbeLabel::RetryHeld`]) sent no request and is not one.
 pub fn refused_read(label: ProbeLabel) -> bool {
     matches!(
         label,
-        ProbeLabel::Http429
-            | ProbeLabel::RetryNotSaved
-            | ProbeLabel::NotReadRefused
-            | ProbeLabel::NotConfirmed
+        ProbeLabel::Http429 | ProbeLabel::RetryNotSaved | ProbeLabel::NotReadRefused
     )
 }
 
@@ -107,9 +98,6 @@ pub enum Limit {
     Confirmation,
     /// The gate's time budget is spent.
     Time,
-    /// Issues #3962 and #3943: the live login answered HTTP 429 and has to
-    /// be left, so the target is not read.
-    Refused,
 }
 
 /// Why a candidate was rejected at confirmation.
@@ -125,11 +113,6 @@ pub enum Why {
     /// held for it (issue #3105).
     Older(u64),
 }
-
-/// Issue #3962: why the gate made no confirming read of a target
-/// ([`Limit::Refused`]).
-pub const NO_CONFIRMING_READ: &str =
-    "no confirming read: the live login answered HTTP 429 and is being left";
 
 /// Issue #2820, kept for a live login that cannot run (#3848 ruling): why
 /// a swap target was taken on the reading the decision used, with no
@@ -153,7 +136,6 @@ impl Unconfirmed {
                 match limit {
                     Limit::Confirmation => "confirmation limit 1".to_string(),
                     Limit::Time => "time limit".to_string(),
-                    Limit::Refused => NO_CONFIRMING_READ.to_string(),
                 },
                 age,
             ),
@@ -182,9 +164,6 @@ pub fn next(f: &Facts) -> Step {
             // never ranks; should one be chosen, it has nothing to stand on.
             None => Why::Unfit(Unfit::NoReading),
         });
-    }
-    if f.leave {
-        return Step::NotTried(Limit::Refused);
     }
     if !f.can_read {
         return Step::NotTried(Limit::Time);
@@ -218,10 +197,6 @@ impl super::target_seen::Extra {
         let labels = self.labels.iter().map(|(n, l)| (n, *l));
         let kept = self.unconfirmed.iter().filter_map(|(n, u)| match *u {
             Unconfirmed::Unknown { label, .. } => Some((n, label)),
-            Unconfirmed::NotTried {
-                limit: Limit::Refused,
-                ..
-            } => Some((n, ProbeLabel::NotConfirmed)),
             Unconfirmed::NotTried { .. } => None,
         });
         labels.chain(kept).filter(|(_, l)| refused_read(*l))

@@ -179,10 +179,6 @@ pub enum ProbeLabel {
     NotReadDeadline,
     /// Issue #3728: as [`Self::NotReadRefused`], after a stop request.
     NotReadStop,
-    /// Issue #3962: the confirmation made no read of the target because the
-    /// live login answered HTTP 429 and is being left, and the target's
-    /// reading could not stand for the move.
-    NotConfirmed,
 }
 
 impl ProbeLabel {
@@ -199,9 +195,6 @@ impl ProbeLabel {
             Self::RetryHeld => "HTTP 429 (usage retry deadline not passed)",
             Self::NotReadRefused => "not read after HTTP 429",
             Self::NotReadDeadline => "not read by the cycle's deadline",
-            Self::NotConfirmed => {
-                crate::commands::profile::rotate::decide::target_confirm::NO_CONFIRMING_READ
-            }
             Self::NotReadStop => "not read after a stop request",
         }
     }
