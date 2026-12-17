@@ -252,10 +252,11 @@ every launch gets before the first one:
 
 The opted-in read takes at most 8 MiB. A pipe that gives more stops the
 step before Gemini starts, and the error says `more than 8388608 bytes
-arrived on stdin`. The opted-in read has no deadline: a producer that never
-closes the pipe (`yes | amplihack recipe run …`) holds the step, as it would
-hold Gemini's own read of stdin, so set the switch only for a producer that
-ends. When the relaunches run out, the step fails with the
+arrived on stdin`. The opted-in read has no deadline: a producer that keeps the
+pipe open and writes nothing more (`sleep infinity | amplihack recipe run …`)
+holds the step, as it would hold Gemini's own read of stdin. A producer that
+writes without end (`yes | …`) reaches the 8 MiB limit and stops the step
+with that error. Set the switch only for a producer that ends. When the relaunches run out, the step fails with the
 last stop, and with its limit line for a quota stop.
 
 Only one layer retries. An operator who sets
