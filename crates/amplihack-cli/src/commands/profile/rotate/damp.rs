@@ -87,8 +87,9 @@ pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
 
 /// Whether the live login, whose read answered HTTP 429 ([`is_429`]), has to
 /// be left by the move `d`, so it counts as one that cannot run
-/// (`Seen::live_exempt`) and the move goes ahead unconfirmed with no read of
-/// the target (`fresh_unconfirmed.rs`).
+/// (`Seen::live_exempt`): the gate reads candidates on until one reads with
+/// room, and only when none does is the move made unconfirmed
+/// (`fresh_unconfirmed.rs`).
 ///
 /// Issue #3879, by the maintainer's ruling on #3882: the live login is on one
 /// of the two exemptions (`exempt`: the credit fallback, or `ending`, a
@@ -97,8 +98,10 @@ pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
 ///
 /// Issues #3962 and #3943: whoever the live login is, `d` is a swap due on
 /// the outlook from its last good reading or its projection
-/// (`Reason::Projected`), at or over its swap point. A stay there is a stop
-/// on a login about to run out. This covers the ending login of #3943.
+/// (`Reason::Projected`), at or over its swap point, or a swap due because it
+/// has no usable reading newer than the age limit (`live_stored::last_due`).
+/// A stay there is a stop on a login about to run out, or one whose room
+/// nothing shows. This covers the ending login of #3943.
 pub fn must_leave(
     (exempt, ending): (bool, bool),
     live: &Reading,

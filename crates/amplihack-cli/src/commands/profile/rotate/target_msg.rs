@@ -371,7 +371,7 @@ fn swap_target(seen: &Seen, to: &ProfileName, shown: Shown) -> Shown {
         _ => {
             // A target left unread at a limit (#2820) says how old its figures are.
             let note = match &seen.unconfirmed {
-                Some((n, Unconfirmed::NotTried { age, .. })) if n == to => {
+                Some((n, Unconfirmed::TimeLimit { age })) if n == to => {
                     Some(format!("read {}m ago", minutes(*age)))
                 }
                 _ => None,

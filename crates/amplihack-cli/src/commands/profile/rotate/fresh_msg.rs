@@ -92,6 +92,15 @@ pub fn refused_own(name: &ProfileName) -> String {
     format!("reread: {name} not read again after its own HTTP 429; treated as unknown")
 }
 
+/// `stay: <name> left only for the age of its reading (<n>s old); no
+/// candidate's last good reading is newer, so none is taken unconfirmed`:
+/// issue #3962, review finding 1.
+pub fn aged_stay(name: &ProfileName, age: i64) -> String {
+    format!(
+        "stay: {name} left only for the age of its reading ({age}s old); no candidate's last good reading is newer, so none is taken unconfirmed"
+    )
+}
+
 /// `damp: <name> swapped away exhausted; no later reading shows room`.
 pub fn still_damped(name: &ProfileName) -> String {
     format!("damp: {name} swapped away exhausted; no later reading shows room")

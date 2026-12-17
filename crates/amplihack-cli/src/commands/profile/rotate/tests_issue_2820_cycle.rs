@@ -25,7 +25,7 @@ use crate::commands::profile::auto_switch::kit::{now, scan_system};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use crate::commands::profile::rotate::decide::target::LiveRoom;
-use crate::commands::profile::rotate::decide::target_confirm::{Limit, Unconfirmed};
+use crate::commands::profile::rotate::decide::target_confirm::Unconfirmed;
 use crate::commands::profile::rotate::decide::target_msg::utc_minute;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
@@ -822,13 +822,7 @@ fn at_the_time_limit_a_blocked_live_login_moves_on_a_recent_reading() {
     assert_eq!(swap_to(&m), Some(&name("aa")), "{:?}", m.decision);
     assert_eq!(
         m.seen.unconfirmed,
-        Some((
-            name("aa"),
-            Unconfirmed::NotTried {
-                limit: Limit::Time,
-                age: 900
-            }
-        ))
+        Some((name("aa"), Unconfirmed::TimeLimit { age: 900 }))
     );
     assert_eq!(
         m.seen.live_blocked.map(|(_, kind)| kind),

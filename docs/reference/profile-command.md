@@ -8050,16 +8050,18 @@ the `reason=threshold` swap a failed live probe gives, so neither
 [failed-probe damping](#rotate-failed-live-probes) nor a run of HTTP 429
 answers keeps the login past its end (issue
 [#3879](https://github.com/rysweet/amplihack-rs/issues/3879)). After a live
-429 the move is made unconfirmed on the target's last good reading, with no
-read (issue [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)):
-such a login counts as one that cannot run (see
-[Rotate confirmation](#rotate-confirmation)). Damping would
+429 such a login counts as one that cannot run (issue
+[#3734](https://github.com/rysweet/amplihack-rs/issues/3734)): a target the
+cycle read with room is taken on that read, any other is read, and only when
+no candidate is confirmed with room is the move made unconfirmed on a last
+good reading (see [Rotate confirmation](#rotate-confirmation)). Damping would
 have made that swap a stay or a `reason=failed-probe` swap, and neither is
 due. On a failed live probe the
 [near-threshold rule](#failed-or-stale-reading-near-the-threshold) is applied
 first, and a swap it has made `reason=projected` is left as it is. After a
-live 429 that swap is made with no second read of the target: on the read
-of it this cycle made, or else unconfirmed on its last good reading (issues
+live 429 that swap takes a target the cycle read with room on that read,
+reads any other candidate, and is made unconfirmed on a last good reading
+only when no candidate is confirmed with room (issues
 [#3962](https://github.com/rysweet/amplihack-rs/issues/3962) and
 [#3943](https://github.com/rysweet/amplihack-rs/issues/3943)). A
 `reason=threshold` swap on a measured live reading, or off a login with a
@@ -8433,10 +8435,27 @@ time limit. Only when no candidate is confirmed with room is the move made
 unconfirmed on the most recent good reading of a candidate whose read
 failed, as above (`unconfirmed (HTTP 429, reading <n>s old)`). A cycle with
 no such reading gives no move, and the ALERT or stay the cycle would give
-stands. A stay for the
-[home key](#rotate-failed-live-probes) still wins. A live login whose last
-good reading and its projection are well below its swap point stays on a
-429, and the 429 is not counted as a failed probe. A live credit login with
+stands.
+
+When the live login is left only because its last good reading is older
+than the age limit (below), and it is not near its swap point, at 100% or
+under a block, the last resort is narrower: a candidate whose last good
+reading is no newer than the live login's own is not moved onto unconfirmed.
+Neither reading says more than the other, and moving on it would take the
+rotator round the logins one cycle at a time while every read is refused.
+The login stays, and the cycle writes:
+
+```
+stay: work left only for the age of its reading (640s old); no candidate's last good reading is newer, so none is taken unconfirmed
+```
+
+A candidate confirmed by a read is still taken. A login near its swap point,
+at 100% or under a block keeps the last resort as above. A stay for the
+[home key](#rotate-failed-live-probes) still wins, except on a login whose
+sign-in ends within the margin, which is left. A live login whose last good
+reading and its projection are well below its swap point, and whose reading
+is within the age limit, stays on a 429, and the 429 is not counted as a
+failed probe. A live credit login with
 a standing block cannot run either, and after a 429 in the cycle it takes
 the move on the reading the decision used. After a 429 in the cycle, while
 the live login can still run, the cycle enters no credit login it did not
@@ -8673,9 +8692,9 @@ login's organisation has session room, and otherwise on the third failure in
 a row. Inside the margin a run of 429 answers counts towards the failed-probe
 swap whether or not such a target exists. Whether the sign-in end is within
 the margin is judged once for each cycle, at the time the cycle measured.
-On both logins, after a live 429 the move is made with no second read of the
-target, on its read in this cycle or else unconfirmed on its last good
-reading (issue
+On both logins, after a live 429 a target the cycle read with room is taken
+on that read, any other candidate is read, and the move is made unconfirmed
+on a last good reading only when no candidate is confirmed with room (issue
 [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)): a login that
 has to be left counts as one that cannot run (see
 [Rotate confirmation](#rotate-confirmation)). The same holds for any live
@@ -8685,8 +8704,8 @@ and [#3943](https://github.com/rysweet/amplihack-rs/issues/3943)): its last
 good reading or its projection is at or over its swap point, so a stay
 would be a stop on a login about to run out. On any other live plan login
 that can still run, a 429 read gives no unconfirmed move: one whose last
-good reading and its projection are well below its swap point stays, and
-the 429 is not counted.
+good reading and its projection are well below its swap point, and whose
+reading is within the age limit, stays, and the 429 is not counted.
 
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
@@ -9735,11 +9754,27 @@ series rate when that rate rises: `last session + rate * (now - last read)`
 that answers HTTP 429 while it fills is then left in the cycle in which the
 carried figure comes within `--margin`, not when it runs out. After an HTTP
 429 a stay rests on the last good reading only while it is no older than
-the passive-reading age limit (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`,
-300 seconds by default), the same limit a swap target's reading has, with
-or without a rate: a low, flat rate says nothing about the minutes since.
-After that the live login is near the threshold, and is left as below. No
-setting or timer is added.
+the age limit, with or without a rate: a low, flat rate says nothing about
+the minutes since. After that the live login is near the threshold, and is
+left as below. The age limit is the larger of the passive-reading age limit
+(`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`, 300 seconds by default) and
+the look-ahead of the [projected swap](#projected-swap), so it is never
+shorter than one cycle:
+
+- at the default `--interval` of 600 seconds the limit is at least 600
+  seconds, so a login read at 20% whose next read, one interval on, answers
+  429 stays for that cycle, and is left on a 429 in the cycle after;
+- with `AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS=0`, which turns passive
+  readings off, the limit is the look-ahead alone, and the same holds.
+
+A live login with no usable reading counts as past the limit: one the
+rotator has never read, and one whose session window has reset since its
+last good reading, which then says nothing of the session. It is left on its
+429 in the same way. The walk, which decides whether the live login's 429
+ends its reads, and the live step, which decides the cycle's move, judge the
+age at the same instant, the time the cycle measured, so a cycle in which the
+limit passes during the reads takes one view of it. No setting or timer is
+added.
 
 A rate only widens the margin band; it never narrows it. When the reading
 is frozen, the series holds the frozen points: identical figures whose
@@ -11952,8 +11987,9 @@ starts no rotator.
   fails, the move waits for the third failed read in a row, as on any live
   login, and a read that answers HTTP 429 counts here
   ([Rotate failed live probes](#rotate-failed-live-probes)). After that
-  429 the move is made unconfirmed on the target's last good reading, with
-  no read (issue [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)).
+  429 the move reads the candidates, and is made unconfirmed on a last good
+  reading only when none is confirmed with room (issue
+  [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)).
 - Every cycle with the setting writes one line about the named profile to
   the rotate log, whatever it decides: that it is taken, that it is not
   taken and why, or that the host is on it and why. On every ALERT the line
@@ -14009,6 +14045,7 @@ run and prints their `reread:` lines; see
 | `stay: live room <R>, best other login has room <M>, a move needs <N>` | The live login has room, a login is eligible, and none has the `N = R + max(--margin, 1)` room that a move needs. When only a login in another organisation has room, `best other login has room <M>` reads `only a login in another organisation has room`. When the live probe read nothing usable, `<R>` is `unknown` and `<N>` is `--margin`. Written once per key `no-capacity/stay`, advisory when the live reading qualifies (see [Rotate advisory alert](#rotate-advisory-alert)). It is not an ALERT. `--dry-run` prints `would stay (live room <R>, ...)`. |
 | `stay: held after last swap (<S>s of <H>s): <name> is at s=<n>%, at or above --session-at` | The [hold](#rotate-hold) kept the rotator on the live login, which has room, instead of moving to `<name>`. Written once per key `no-capacity/held`, advisory when the live reading qualifies. |
 | `stay: no candidate confirmed by a fresh reading` | Every qualifying login was rejected at [confirmation](#rotate-confirmation), at least one of them unknown or superseded, whatever room the live login has. When every rejection showed no room, the no-target line is written instead. Written once per key `no-capacity/unconfirmed`, advisory or hard as the [advisory rule](#rotate-advisory-alert) says. |
+| `stay: <name> left only for the age of its reading (<n>s old); no candidate's last good reading is newer, so none is taken unconfirmed` | Issue #3962. The live login's read answered HTTP 429 and its last good reading is older than the age limit, but it is not near its swap point, at 100% or under a block; no candidate was confirmed with room, and none whose read failed has a last good reading newer than the live login's, so no unconfirmed move is made. See [Rotate confirmation](#rotate-confirmation). |
 | `reject: <name> <reason>` | Confirmation rejected the selected target. The reason may be a model week at or above `--week-at`, no room, a week above the ceiling, a spend limit, unusable figures or an unknown reading. Selection is reconsidered; an alternative needs a later confirmation unless blocked-login recovery accepts its recent reading. There is at most one target confirmation probe per decision. See [Rotate confirmation](#rotate-confirmation). |
 | `reject: <name> blocked until <utc_minute> (<kind>)` | A plan login with a standing block, ruled out of the target choice. One line per blocked login in each cycle whose decision looks for a target; no read, so it does not use the target confirmation probe. See [Block reject lines](#block-reject-lines). |
 | `reject: <name> reading <n>s older than one already held` | A confirming read was older than the newest reading held for the login, so it was not used. No swap is made on this confirmation. |

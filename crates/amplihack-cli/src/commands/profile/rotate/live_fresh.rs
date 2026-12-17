@@ -137,7 +137,7 @@ mod outlook;
 #[path = "live_stored.rs"]
 mod stored;
 pub use outlook::{Basis, Outlook, projected, with_outlook};
-pub(in crate::commands::profile::rotate) use stored::{last_due, restored};
+pub(in crate::commands::profile::rotate) use stored::{aged, last_due, restored};
 // Used inside the outlook and `stored`; the tests check them on their own.
 #[cfg(test)]
 pub use outlook::{map_reason, near};
@@ -309,10 +309,10 @@ pub(in crate::commands::profile::rotate) fn step(
             };
             // Issue #2889: a substitution takes the held reading's week.
             let week = held.map_or_else(|| ctx.live_series.week(), |h| Some(h.week));
-            // Issue #3962: a failed read carries the last figure to `t`.
+            // Issue #3962: carried to the measurement's time, as the walk judges.
             let failed = (other == Reading::Failed).then_some(m.seen.extra.live_label);
-            stored::last_due(ctx, &name, t, week, failed)
-                .map(|(last, w)| (at.max(last).max(stale), w, Basis::Substituted))
+            stored::last_due(ctx, &name, m.measured_at, week, failed)
+                .map(|d| (at.max(d.session).max(stale), d.week, Basis::Substituted))
         }
     };
     ctx.live_outlook = basis.map(|(session, week, basis)| Outlook {

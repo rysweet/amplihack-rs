@@ -709,7 +709,7 @@ fn a_move_restored_at_the_time_limit_drops_its_line() {
     SPENT.with(|s| s.set(Duration::ZERO));
     assert_eq!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
     assert!(
-        matches!(m.seen.unconfirmed, Some((ref n, Unconfirmed::NotTried { .. })) if n == &name("rr")),
+        matches!(m.seen.unconfirmed, Some((ref n, Unconfirmed::TimeLimit { .. })) if n == &name("rr")),
         "{:?}",
         m.seen.unconfirmed
     );

@@ -1,13 +1,27 @@
 //! Issue #2820, kept for a live login that cannot run by the maintainer's
 //! ruling on #3848. While the live login can still run, a swap target is
-//! taken only on a read made for the swap. When it cannot run (a standing
-//! recorded block or a window at 100%: `cannot_run` in `target_due.rs`), a
-//! stay is a certain stop. So when the gate ends with
-//! no move, and a candidate was rejected because its read failed, answered
-//! 429 or ran out of time, or was left unread at the decision's one
-//! confirmation, the move onto the first such candidate goes ahead on the
-//! reading the decision used. That candidate is the best of them: the
-//! decision chose it before the others.
+//! taken only on a read made for the swap. A live login cannot run when it
+//! has a standing recorded block or a window at 100% (`cannot_run` in
+//! `target_due.rs`), or when its own read answered 429 and it has to be left
+//! (`Seen::live_exempt`): on a #3879 exemption (the credit fallback, or a
+//! sign-in ending within the margin), or, by issues #3962 and #3943, on a
+//! swap due from its last good reading, its projection to the clock, or a
+//! reading older than the age limit (`Reason::Projected`). After a 429 in the
+//! cycle, a live credit login with a standing block cannot run either
+//! (round 6, finding 29). Otherwise a move off a live credit login keeps the
+//! rules of #3728.
+//!
+//! Off such a login the gate reads the candidates on, one after another
+//! (`fresh::settle`), and a candidate that reads with room is a confirmed
+//! move. Only when the gate ends with no move, and one or more candidates
+//! were rejected because a read failed, answered 429 or ran out of time, is
+//! the last resort taken: the move onto the one of them with the most recent
+//! good reading ([`note`]; the first, at equal times) goes ahead on the
+//! reading the decision used. Review finding 1 on #3962: when the live login
+//! is left only for the age of its reading ([`aged`]: not near its line, not
+//! at 100%, not under a block), a candidate whose good reading is no newer
+//! than the live login's own is not taken ([`newer`]). The login stays and
+//! the log says why.
 //!
 //! The earlier rule's conditions on that reading stand ([`before`]): it has
 //! a time, is at most `LAST_GOOD_MAX_AGE_SECS` old and is later than when
@@ -15,16 +29,7 @@
 //! back onto a login on a reading from before it left it; and the target's
 //! per-model weeks of its current week are known, with none at `--week-at`
 //! (issues #3347, #3706, #3707 and #3724), so a used-up model week the
-//! rotator never saw is not moved onto. After a 429 in the cycle, a live
-//! credit login with a standing block cannot run either and takes the same
-//! move (round 6, finding 29). Otherwise a move off a live credit login
-//! keeps the rules of #3728. A live login whose own read answered 429 and
-//! that has to be left (`Seen::live_exempt`) also takes this move, with no
-//! read of the target: one on a #3879 exemption (the credit fallback, or a
-//! sign-in ending within the margin), by the maintainer's ruling on #3882;
-//! and, by issues #3962 and #3943, one whose swap is due on the outlook from
-//! its last good reading or its projection (`Reason::Projected`), the
-//! ending login of #3943 included.
+//! rotator never saw is not moved onto.
 //!
 //! The move is the decision that chose the candidate, with the cycle's
 //! `Extra` as it was then, so the gate under the lock decides the same move
@@ -37,13 +42,12 @@
 //! line shows (`Seen::used`), and the capacity file, the no-room marks and
 //! `live_room` record that login as read nothing (`Seen::recorded`). No
 //! read, retry or timer is added.
-
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::LAST_GOOD_MAX_AGE_SECS;
 use super::super::decide::target_confirm::Unconfirmed;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reading, Reason};
-use super::super::observe::{Measurement, model_evidence};
+use super::super::observe::{Measurement, Snap, model_evidence};
 use super::reread::{cannot_run, taken_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
@@ -72,11 +76,11 @@ pub(super) struct Fallback {
 }
 
 /// The decision `m` that chose `to`, whose probe is `p`, and the cycle's
-/// `extra` then, kept before `to` is handled. Only while no move has been
-/// noted and the live login cannot run ([`stuck`], `live_credit` saying
-/// whether it is a credit login), and the reading the decision used for `to` may stand for the move
-/// (module documentation). `left_or_damped` is when `to` was last left or
-/// damped.
+/// `extra` then, kept before `to` is handled. Only while the live login
+/// cannot run ([`stuck`], `live_credit` saying whether it is a credit
+/// login), and the reading the decision used for `to` may stand for the move
+/// (module documentation). [`note`] keeps the candidate with the most recent
+/// such reading. `left_or_damped` is when `to` was last left or damped.
 pub(super) fn before(
     ctx: &Ctx,
     live_credit: bool,
@@ -119,6 +123,40 @@ pub(super) fn stuck(m: &Measurement, live_credit: bool, refused: bool) -> bool {
         } else {
             cannot_run(m)
         }
+}
+
+/// Whether the live login cannot run whatever its 429: a blocked credit
+/// login, or a plan login as `cannot_run` says (a standing block, a window
+/// at 100%).
+fn blocked_or_full(m: &Measurement, live_credit: bool) -> bool {
+    if live_credit {
+        m.seen.live_spent
+    } else {
+        cannot_run(m)
+    }
+}
+
+/// Issue #3962, review finding 1: when the live login of `m` has to be left
+/// on its 429 for the age of its last good reading alone, the time of that
+/// reading (`i64::MIN` when it has none). A login that cannot run for
+/// another reason ([`blocked_or_full`]) keeps the last resort.
+pub(super) fn aged(ctx: &Ctx, snap: &Snap, m: &Measurement, live_credit: bool) -> Option<i64> {
+    let name = snap.measured_live()?;
+    let left = m.seen.live_exempt && !blocked_or_full(m, live_credit);
+    let label = m.seen.extra.live_label;
+    left.then(|| super::live::aged(ctx, name, m.measured_at, label))?
+}
+
+/// `kept`, unless its reading is no newer than `aged`, the live login's own
+/// ([`aged`]): then no unconfirmed move is kept, and `held` says so.
+pub(super) fn newer(kept: Option<Kept>, aged: Option<i64>, held: &mut bool) -> Option<Kept> {
+    match (kept, aged) {
+        (Some(k), Some(a)) if k.at <= a => {
+            *held = true;
+            None
+        }
+        (k, _) => k,
+    }
 }
 
 /// Notes the candidate [`before`] kept as the move to fall back on, with

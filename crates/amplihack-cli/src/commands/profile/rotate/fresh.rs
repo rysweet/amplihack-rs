@@ -166,6 +166,10 @@ pub(super) fn settle_timed(
     // cycle) does not, so the next candidate keeps its confirming read.
     let mut confirmed_read = false;
     let mut must_go = false;
+    // Review finding 1: off a live login left for the age of its reading
+    // alone, no unconfirmed move onto a reading no newer than its own.
+    let aged = unconfirmed::aged(ctx, snap, &m, live_credit);
+    let mut held_back = false;
     // The #2820 move kept for a live login that cannot run (#3848 ruling).
     let mut fallback = None;
     let max_handled = 2 * probes.len();
@@ -206,6 +210,7 @@ pub(super) fn settle_timed(
         }
         let candidate = (&to, &probes[i].1);
         let before = unconfirmed::before(ctx, live_credit, (&m, &extra), candidate, left_or_damped);
+        let before = unconfirmed::newer(before, aged, &mut held_back);
         if handled >= max_handled {
             return Err(ProfileError::GateUnsettled);
         }
@@ -257,18 +262,15 @@ pub(super) fn settle_timed(
                 // Unknown for the rest of the cycle, as the arms below make it.
                 probes[i].1 = Probed::failed();
             }
-            Step::NotTried(limit @ Limit::Confirmation) => {
-                let why = |age| Unconfirmed::NotTried { limit, age };
-                unconfirmed::note(&mut fallback, before, why, None);
+            // Only while the live login can run: off one that cannot, the
+            // reads go on (issue #3962), so no move is noted here.
+            Step::NotTried(Limit::Confirmation) => {
                 reread::stay_unconfirmed(ctx, &mut m);
                 break;
             }
             Step::NotTried(Limit::Time) => {
                 // The gate's time budget is spent: unknown for this cycle.
-                let why = |age| Unconfirmed::NotTried {
-                    limit: Limit::Time,
-                    age,
-                };
+                let why = |age| Unconfirmed::TimeLimit { age };
                 unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                 lines.push(fresh_msg::time_limit(&to));
                 extra.labels.insert(to.clone(), ProbeLabel::Timeout);
@@ -356,6 +358,10 @@ pub(super) fn settle_timed(
             }
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
         }
+    }
+    if held_back && fallback.is_none() {
+        let live = snap.measured_live().zip(aged);
+        lines.extend(live.map(|(n, at)| fresh_msg::aged_stay(n, m.measured_at - at)));
     }
     let gate = (&probes[..], &mut lines);
     let (mut m, extra) = unconfirmed::settle((m, extra), fallback, ctx.stopping(), gate);

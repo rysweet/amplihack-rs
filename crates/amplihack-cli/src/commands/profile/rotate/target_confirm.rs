@@ -27,14 +27,15 @@
 //! A live login that cannot run keeps the #2820 rule, by the maintainer's
 //! ruling on #3848: it has a standing recorded block, or its reading shows
 //! a window at 100% (`cannot_run` in `target_due.rs`), and it is not a
-//! credit login. There a stay is a certain stop. When the gate ends with no
-//! move, or only the credit fallback's, and a candidate was rejected because
-//! its read failed, answered 429 or ran out of time, or was left unread at
-//! the one confirmation, the move onto the best such candidate, the first
-//! the decision chose, goes ahead on the recent reading the decision used
-//! (`fresh_unconfirmed.rs`). The swap line says it is [`Unconfirmed`], and
-//! the cycle records that login as read nothing, so no room is claimed for
-//! it. No read is added for this.
+//! credit login. There a stay is a certain stop. The gate reads candidates
+//! on past the one confirmation. When it ends with no move, or only the
+//! credit fallback's, and a candidate was rejected because its read failed,
+//! answered 429 or ran out of time, the move onto the one of them with the
+//! most recent good reading goes ahead on that reading
+//! (`fresh_unconfirmed.rs`), unless the live login is left only for the age
+//! of its own reading and no such reading is newer. The swap line says it is
+//! [`Unconfirmed`], and the cycle records that login as read nothing, so no
+//! room is claimed for it.
 //!
 //! | The chosen target | Step |
 //! |-------------------|------|
@@ -122,23 +123,19 @@ pub enum Why {
 pub enum Unconfirmed {
     /// Its read failed or answered 429, with the probe's label.
     Unknown { label: ProbeLabel, age: u64 },
-    /// The gate stopped short of reading it (`limit`).
-    NotTried { limit: Limit, age: u64 },
+    /// The gate's time limit left it unread. Issue #3962: a live login
+    /// that cannot run reads on past the one confirmation, so the time limit
+    /// is the only one that leaves a target unread for this move.
+    TimeLimit { age: u64 },
 }
 
 impl Unconfirmed {
     /// The text in ` unconfirmed (<text>)` on the swap line: the label or
-    /// the limit, then `, reading <n>s old`.
+    /// `time limit`, then `, reading <n>s old`.
     pub fn text(&self) -> String {
         let (why, age) = match self {
-            Self::Unknown { label, age } => (label.as_str().to_string(), age),
-            Self::NotTried { limit, age } => (
-                match limit {
-                    Limit::Confirmation => "confirmation limit 1".to_string(),
-                    Limit::Time => "time limit".to_string(),
-                },
-                age,
-            ),
+            Self::Unknown { label, age } => (label.as_str(), age),
+            Self::TimeLimit { age } => ("time limit", age),
         };
         format!("{why}, reading {age}s old")
     }
@@ -197,7 +194,7 @@ impl super::target_seen::Extra {
         let labels = self.labels.iter().map(|(n, l)| (n, *l));
         let kept = self.unconfirmed.iter().filter_map(|(n, u)| match *u {
             Unconfirmed::Unknown { label, .. } => Some((n, label)),
-            Unconfirmed::NotTried { .. } => None,
+            Unconfirmed::TimeLimit { .. } => None,
         });
         labels.chain(kept).filter(|(_, l)| refused_read(*l))
     }
