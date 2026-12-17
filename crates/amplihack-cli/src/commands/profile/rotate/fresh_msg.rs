@@ -86,11 +86,18 @@ pub fn time_limit(name: &ProfileName) -> String {
     format!("reread: {name} time limit reached; treated as unknown")
 }
 
-/// `reread: <name> not read after HTTP 429; treated as unknown`: issues
-/// #3962 and #3943, the live login answered 429 and has to be left, so the
-/// target is not read; or the login's own read in the cycle answered 429.
+/// `reread: <name> not read again after the live login's HTTP 429; treated
+/// as unknown`: issues #3962 and #3943, the live login answered 429 and has
+/// to be left, and the target's reading cannot stand for the move, so the
+/// target is not read again and another is chosen.
 pub fn refused(name: &ProfileName) -> String {
-    format!("reread: {name} not read after HTTP 429; treated as unknown")
+    format!("reread: {name} not read again after the live login's HTTP 429; treated as unknown")
+}
+
+/// `reread: <name> not read again after its own HTTP 429; treated as
+/// unknown`: issue #3962, the login's own read in the cycle answered 429.
+pub fn refused_own(name: &ProfileName) -> String {
+    format!("reread: {name} not read again after its own HTTP 429; treated as unknown")
 }
 
 /// `damp: <name> swapped away exhausted; no later reading shows room`.

@@ -204,7 +204,7 @@ pub(super) fn passed(
         if m.seen.extra.labels.get(&to).copied().is_some_and(own_429) {
             // Issue #3962: this login's own read in the cycle answered 429;
             // it is not read twice, and stays unknown.
-            m.fresh_lines.push(fresh_msg::refused(&to));
+            m.fresh_lines.push(fresh_msg::refused_own(&to));
             continue;
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);

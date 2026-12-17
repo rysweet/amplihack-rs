@@ -192,7 +192,7 @@ impl ProbeLabel {
             Self::RetryBusy => "usage retry lock busy",
             Self::RetryNotSaved => "HTTP 429 (usage retry deadline not saved)",
             Self::RetryHeld => "HTTP 429 (usage retry deadline not passed)",
-            Self::NotReadRefused => "not read after HTTP 429",
+            Self::NotReadRefused => "not read again after the live login's HTTP 429",
             Self::NotReadDeadline => "not read by the cycle's deadline",
             Self::NotReadStop => "not read after a stop request",
         }

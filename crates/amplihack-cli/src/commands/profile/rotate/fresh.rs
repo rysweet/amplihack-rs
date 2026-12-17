@@ -261,12 +261,22 @@ pub(super) fn settle_timed(
             }
             Step::NotTried(Limit::Refused) => {
                 // Issues #3962, #3943: the live login answered 429 and has
-                // to be left; unknown for this cycle, with no read.
+                // to be left; the target is not read.
                 let why = |age| Unconfirmed::NotTried {
                     limit: Limit::Refused,
                     age,
                 };
-                unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
+                unconfirmed::note(&mut fallback, before, why, None);
+                if fallback.is_some() {
+                    // The move goes ahead unconfirmed on the reading the
+                    // decision used (`unconfirmed::settle`). No other login
+                    // is chosen, so none is marked unknown: a login read in
+                    // this cycle keeps its reading.
+                    reread::stay_unconfirmed(ctx, &mut m);
+                    break;
+                }
+                // Its reading cannot stand for the move: unknown for this
+                // cycle, and another target is chosen.
                 lines.push(fresh_msg::refused(&to));
                 extra.labels.insert(to.clone(), ProbeLabel::NotReadRefused);
                 extra.rejected.insert(to.clone());
