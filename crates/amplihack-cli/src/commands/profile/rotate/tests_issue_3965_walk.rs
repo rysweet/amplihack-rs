@@ -1,0 +1,293 @@
+//! Issue #3965, through the real watch cycle and the harness of
+//! `tests_issue_3728_walk.rs`, with the helpers of `tests_issue_3962_walk.rs`
+//! (the parent module).
+//!
+//! - Part 1: a live login whose sign-in ends within the margin is not kept by
+//!   the stay for the age of its reading. It keeps the last-resort move.
+//! - Part 2: the `stay:` line of that rule is written only in a cycle that
+//!   ends with no move.
+//! - Part 3: when a candidate's read answered in the cycle, no unconfirmed
+//!   move is made onto a candidate whose read failed. The credit fallback
+//!   applies, and with no credit login the cycle stays.
+//! - Part 4: the home key does not keep a login whose sign-in ends within the
+//!   margin on its near-the-line swap after a 429.
+//!
+//! The tests assert the outcome, which login is live, the read counts, the
+//! swap reason and the room the ledger records. Only part 2 looks at the log,
+//! for whether a `stay:` line was written at all.
+
+use super::*;
+use crate::commands::profile::rotate::fresh_msg::aged_stay;
+use crate::commands::profile::rotate::settings::CreditFallback;
+use crate::commands::profile::sign_in_end::utc;
+use crate::commands::profile::tests_sign_in_end::StandIn;
+
+const DAY: i64 = 86_400;
+
+thread_local! {
+    /// The snapshot of the last measurement, to decide again on it.
+    static SNAP: RefCell<Option<Snap>> = const { RefCell::new(None) };
+}
+
+/// The harness's measurement, with its snapshot kept in [`SNAP`].
+fn measure_kept(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    SNAP.with(|s| *s.borrow_mut() = Some(snap.clone()));
+    measure(ctx, snap)
+}
+
+/// The messages of the log lines written after the first `from` bytes of
+/// the log, each without its time.
+fn written_since(f: &Fleet, from: usize) -> Vec<String> {
+    let log = f.log();
+    let tail = log.get(from..).unwrap_or_default();
+    let message = |l: &str| l.split_once(' ').map_or(l, |(_, m)| m).to_string();
+    tail.lines().map(message).collect()
+}
+
+/// A stand-in `claude` that reports the live login's sign-in end at `end`
+/// and every other login's twenty days after `t`.
+fn sign_in_ends(c: &mut Ctx, end: i64, t: i64) -> StandIn {
+    let s = StandIn::new();
+    s.answer("live", &utc(Some(end)));
+    for who in &LOGINS[1..] {
+        s.answer(who, &utc(Some(t + 20 * DAY)));
+    }
+    c.sign_in_claude = s.claude();
+    s
+}
+
+/// The fixture of `after_the_last_resort_move_twelve_cycles_of_429s_make_no_other`
+/// with the live login's last good reading 400 seconds old at 20%, past the
+/// age limit, and every candidate's older: `birch`'s, 500 seconds old, is
+/// the most recent. Every read answers 429.
+fn every_reading_older_than_the_live_logins(f: &Fleet) {
+    f.history("work", 400, 20, 40);
+    for (who, age, week) in [("alder", 900, 30), ("birch", 500, 50), ("spare", 600, 40)] {
+        f.model_week(who, 10.0);
+        f.history(who, age, 10, week);
+    }
+    LOGINS.into_iter().for_each(refuse);
+}
+
+// --- Part 1: a login whose sign-in is ending keeps the last resort ----------------
+
+/// Part 1. With the live login's sign-in ending at `end` seconds from the
+/// cycle, within the margin, the first cycle moves onto `birch`, the
+/// candidate with the most recent good reading, unconfirmed. Each login is
+/// read once.
+fn an_ending_login_keeps_the_last_resort(end: i64) {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        let _s = sign_in_ends(&mut c, t + end, t);
+        every_reading_older_than_the_live_logins(&f);
+        let (outcome, got) = counted(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("birch"), "{log}");
+        assert_eq!(f.live_room(), Some(false), "unconfirmed: {log}");
+        assert_eq!(got, [1; 4], "each read once: {log}");
+    });
+}
+
+#[test]
+fn a_login_whose_sign_in_ends_in_ten_minutes_is_not_kept_for_the_age_of_its_reading() {
+    an_ending_login_keeps_the_last_resort(600);
+}
+
+#[test]
+fn a_login_whose_sign_in_ended_ten_minutes_ago_is_not_kept_for_the_age_of_its_reading() {
+    an_ending_login_keeps_the_last_resort(-600);
+}
+
+// --- Part 2: the stay line only in a cycle that ends with no move -----------------
+
+/// Part 2. `work` read at 20%, then 400 seconds later its read answers 429:
+/// it is left for the age of its reading. `alder`, ranked first on an older
+/// last good reading, is refused, so it is held back. `birch` is read by
+/// the walk with room, and the host moves onto it, confirmed. The cycle
+/// writes no `stay:` line.
+#[test]
+fn a_cycle_that_moves_after_holding_a_candidate_back_writes_no_stay_line() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        c.settings.upgrade_margin = 100;
+        f.model_week("alder", 10.0);
+        f.history("alder", 600, 0, 10);
+        refuse("alder");
+        set("work", rd(t0, 20.0, 30.0));
+        set("birch", rd(t0, 10.0, 40.0));
+        set("spare", rd(t0, 10.0, 50.0));
+        assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
+        refuse("work");
+        let t = t0 + 400;
+        set("birch", rd(t, 10.0, 40.0));
+        set("spare", rd(t, 10.0, 50.0));
+        let from = f.log().len();
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("birch"), "{log}");
+        assert_eq!(f.live_room(), Some(true), "confirmed: {log}");
+        let written = written_since(&f, from);
+        let stays: Vec<_> = written.iter().filter(|l| l.starts_with("stay:")).collect();
+        assert!(stays.is_empty(), "{stays:?}: {log}");
+    });
+}
+
+/// Part 2, the control. With no candidate's last good reading newer than
+/// the live login's and every read refused, the cycle ends with no move and
+/// writes the stay line.
+#[test]
+fn a_cycle_that_holds_every_candidate_back_and_stays_writes_the_stay_line() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        every_reading_older_than_the_live_logins(&f);
+        let from = f.log().len();
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("work"), "{log}");
+        let want = aged_stay(&name("work"), 400);
+        assert!(written_since(&f, from).contains(&want), "{want}: {log}");
+    });
+}
+
+// --- Part 3: no blind move when another candidate's read answered -----------------
+
+/// Part 3, on the fixture of
+/// `an_event_cycle_moves_onto_the_first_target_that_reads_with_room(true)`:
+/// an event cycle off a live login under a recorded block. `alder`'s kept
+/// reading said 0% twenty minutes ago and its read now answers 429; `birch`
+/// and `spare` answer at 98%. Their reads answered, so no move is made onto
+/// `alder` on its old reading. With `credit` a login is named as the credit
+/// fallback, and the host moves onto it; with none, the host stays. Each
+/// plan login is read once.
+fn after_answered_reads_no_move_onto_a_refused_candidate(credit: bool) {
+    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+    let plan: &[&str] = if credit {
+        &["alder", "birch", "elm"]
+    } else {
+        &["alder", "birch"]
+    };
+    let f = fleet(plan, &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.call_check = Some(end::call_blocked_live);
+        kept_twenty_minutes_ago(&mut c, t);
+        f.model_week("alder", 10.0);
+        if credit {
+            c.settings.credit_fallback = CreditFallback::of("elm");
+            keep(&mut c, "elm", rd(t - 1200, 100.0, 100.0), t - 1200);
+            set("elm", rd(t, 100.0, 100.0));
+        }
+        f.block("work", SPEND_LIMIT, t + 4 * 3600);
+        set("work", rd(t, 20.0, 20.0));
+        refuse("alder");
+        set("birch", rd(t, 98.0, 40.0));
+        set("spare", rd(t, 98.0, 50.0));
+        c.event = true;
+        let (outcome, got) = counted(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert!(!f.live_is("alder"), "no move onto alder: {log}");
+        if credit {
+            assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+            assert!(f.live_is("elm"), "{log}");
+        } else {
+            assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
+            assert!(f.live_is("work"), "{log}");
+        }
+        assert_eq!(got, [1; 4], "each read once: {log}");
+    });
+}
+
+#[test]
+fn after_other_reads_answered_a_refused_candidate_is_not_moved_onto_and_the_host_stays() {
+    after_answered_reads_no_move_onto_a_refused_candidate(false);
+}
+
+#[test]
+fn after_other_reads_answered_the_credit_fallback_is_taken_not_a_refused_candidate() {
+    after_answered_reads_no_move_onto_a_refused_candidate(true);
+}
+
+// --- Part 4: the home-key exception on the near-the-line swap ---------------------
+
+/// Writes a `primaryApiKey` beside the live login's account in the private
+/// home's `.claude.json`, mode 0600.
+fn home_key(f: &Fleet) {
+    use crate::commands::profile::rotate::tests_swap::private;
+    let body = serde_json::json!({
+        "oauthAccount": {"accountUuid": "u-work", "emailAddress": "work@example.com"},
+        "primaryApiKey": "SECRET-KEY-HOME"
+    });
+    private(&f.e.home.join(".claude.json"), &body.to_string());
+}
+
+/// Part 4, on the fixture of `a_live_429_near_the_line_leaves_for_a_login_the_walk_read`
+/// with a home key. The live login's sign-in ends at `end` seconds after
+/// the cycle of its 429, with a margin of 600 seconds, so the first cycle is
+/// outside it. Within the margin the swap goes ahead onto the login the walk
+/// read; twenty days out the home key keeps the host on `work`. The
+/// measurement decides the sign-in end move and the live step decides again
+/// on its outlook (`reason=projected`), so the reason is read by deciding
+/// again on the cycle's snapshot and outlook, as
+/// `tests_issue_3702_target.rs` does.
+fn near_the_line_with_a_home_key(end: i64) {
+    for (label, settings) in BOTH {
+        let f = fleet(&["alder", "birch"], &[]);
+        private_run(&f, |t0| {
+            let mut c = watch(&f);
+            c.measure = Some(measure_kept);
+            c.settings = settings();
+            c.settings.upgrade_margin = 100;
+            c.settings.sign_in_end_margin = 600;
+            home_key(&f);
+            let t = t0 + 60;
+            let _s = sign_in_ends(&mut c, t + end, t0);
+            others_have_room(t0);
+            set("work", rd(t0, f64::from(c.settings.session_at) - 2.0, 40.0));
+            assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
+            refuse("work");
+            let (outcome, got) = counted(&mut c, t, Mode::Watch);
+            let log = f.log();
+            assert!(
+                crate::commands::profile::rotate::key_check::reachable(&f.e.home).is_ok(),
+                "{label}: the home key is there"
+            );
+            if end <= 600 {
+                assert_eq!(outcome, CycleOutcome::Swapped, "{label}: {log}");
+                assert!(!f.live_is("work"), "{label}: {log}");
+                assert_eq!(f.live_room(), Some(true), "{label}: walk read: {log}");
+                // The sign-in end move is not a due swap: the walk reads
+                // up to the first login with room.
+                assert_eq!(got, [1, 1, 0, 0], "{label}: {log}");
+                let snap = SNAP.with(|s| s.borrow().clone()).expect("a measured cycle");
+                let again = measure(&c, &snap).unwrap().decision;
+                let projected = matches!(
+                    again,
+                    Decision::Swap {
+                        reason: Reason::Projected,
+                        ..
+                    }
+                );
+                assert!(projected, "{label}: {again:?}: {log}");
+            } else {
+                assert_ne!(outcome, CycleOutcome::Swapped, "{label}: {log}");
+                assert!(f.live_is("work"), "{label}: {log}");
+            }
+        });
+    }
+}
+
+#[test]
+fn the_home_key_exception_lets_an_ending_login_make_its_near_the_line_swap() {
+    near_the_line_with_a_home_key(600);
+}
+
+#[test]
+fn the_home_key_still_keeps_a_login_far_from_its_sign_in_end_near_the_line() {
+    near_the_line_with_a_home_key(20 * DAY);
+}

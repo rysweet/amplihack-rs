@@ -328,6 +328,102 @@ fn a_login_whose_sign_in_ends_soon_with_no_sign_in_end_target_leaves_on_the_thir
     }
 }
 
+/// [`in_org`], with the home key `primaryApiKey` kept in the login's file
+/// beside its account.
+fn in_org_keyed(dir: &std::path::Path, json: &std::path::Path, who: &str, org: &str) {
+    in_org(dir, json, who, org);
+    let raw = std::fs::read_to_string(json).unwrap();
+    let mut body: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    body["primaryApiKey"] = "SECRET-KEY-HOME".into();
+    private(json, &body.to_string());
+}
+
+/// The #3750 usage stand-in with the live read failed for a reason other
+/// than HTTP 429, so each failure counts, and `spare` read with room. The
+/// decision is noted in [`FIRST`].
+fn measure_failing(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let probes = probes_for(snap, &[("spare", rd(10.0, 10.0, None))]);
+    let extra = Extra {
+        live_label: Some(ProbeLabel::Transport),
+        ..Extra::default()
+    };
+    let at = (ctx.now)();
+    let m = decide_with(ctx, snap, Probed::failed(), probes, at, &extra)?;
+    FIRST.with(|f| *f.borrow_mut() = Some(m.decision.clone()));
+    Ok(m)
+}
+
+/// Issue #3965, part 4: the cross-organisation fixture of
+/// [`a_login_whose_sign_in_ends_soon_with_no_sign_in_end_target_leaves_on_the_third_429`]
+/// with the home key kept and the live reads failing for a reason other
+/// than HTTP 429. The live login's sign-in ends `end` seconds on. Runs
+/// cycles up to the failed-probe limit and checks the third.
+fn failed_probe_with_a_home_key(end: i64) {
+    NOW.with(|c| c.set(chrono::Utc::now().timestamp()));
+    let (e, s) = (env(), StandIn::new());
+    let home = (e.home.join(".claude"), e.home.join(".claude.json"));
+    in_org_keyed(&home.0, &home.1, "work", "org-source");
+    in_org(
+        &e.root.join("spare"),
+        &e.root.join("spare/.claude.json"),
+        "spare",
+        "org-other",
+    );
+    let mut l = e.rs.load_ledger().unwrap().unwrap();
+    let read = (super::super::cred_identity::DEFAULT_READ)(&e.home.join(".claude")).unwrap();
+    l.login_identity = Some(super::super::login_identity::Identity::new(&read));
+    e.rs.save_ledger(&l).unwrap();
+    s.answer("live", &utc(Some(clock() + end)));
+    s.answer("spare", &utc(Some(clock() + 20 * DAY)));
+    let mut ctx = ctx_with(&e, measure_failing);
+    ctx.pause = |_| {};
+    ctx.now = clock;
+    ctx.identity = tests_fixture_identity::read;
+    ctx.sign_in_claude = s.claude();
+    ctx.settings.upgrade_margin = 100;
+    ctx.reread = Some(counted());
+    let ending = end <= 2 * HOUR;
+    for k in 1..=FAILED_PROBE_LIMIT {
+        ctx.identity_budget.reset();
+        let got = run_cycle(&mut ctx, Mode::Watch).unwrap();
+        let live = e.rs.load_ledger().unwrap().and_then(|l| l.live);
+        let log = std::fs::read_to_string(&e.rs.log).unwrap_or_default();
+        let first = FIRST.with(|f| f.borrow().clone());
+        let key = super::super::key_check::reachable(&e.home);
+        assert!(key.is_ok(), "k={k}: the home key is there: {key:?}");
+        if k < FAILED_PROBE_LIMIT || !ending {
+            assert_ne!(got, CycleOutcome::Swapped, "k={k} {log}");
+            assert_ne!(live.as_deref(), Some("spare"), "k={k} {log}");
+            assert_eq!(first, Some(Decision::Stay), "k={k} {log}");
+            assert_eq!(ctx.failed_live, k, "k={k} {log}");
+            continue;
+        }
+        let want = Decision::Swap {
+            to: n("spare"),
+            reason: Reason::FailedProbe,
+        };
+        assert_eq!(first, Some(want), "{log}");
+        assert_eq!(got, CycleOutcome::Swapped, "{log}");
+        assert_eq!(live.as_deref(), Some("spare"), "{log}");
+    }
+}
+
+/// Issue #3965, part 4: the home key does not keep a login whose sign-in
+/// ends within the margin. On the third failed live read in a row it makes
+/// its failed-probe move to the login in the other organisation.
+#[test]
+fn the_home_key_exception_lets_an_ending_login_make_its_failed_probe_swap() {
+    failed_probe_with_a_home_key(HOUR);
+}
+
+/// Issue #3965, part 4, the control: with the sign-in end twenty days out,
+/// the home key keeps the login at the third failed read, the failed count
+/// at the limit.
+#[test]
+fn the_home_key_still_keeps_a_login_far_from_its_sign_in_end_on_its_failed_probe_swap() {
+    failed_probe_with_a_home_key(20 * DAY);
+}
+
 /// The ruling reaches only the two exemptions: a live plan login whose
 /// sign-in is far from its end, not the credit fallback, its live reads
 /// answering 429, and `spare` with room. Each cycle up to the failed-probe

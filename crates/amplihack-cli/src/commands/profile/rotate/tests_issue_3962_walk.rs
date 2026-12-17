@@ -20,6 +20,12 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
     BOTH, reporter_deployed,
 };
 
+/// Issue #3965: an ending login keeps the last resort, the stay line only
+/// in a cycle with no move, no blind move after reads that answered, and
+/// the home-key exception near the line.
+#[path = "tests_issue_3965_walk.rs"]
+mod issue_3965;
+
 const LOGINS: [&str; 4] = ["work", "alder", "birch", "spare"];
 
 /// Runs one cycle and gives its outcome with how often it read each of
