@@ -1,0 +1,158 @@
+# Gemini Agent Binary Reference
+
+`gemini` is an agent binary on a par with `codex` (issue #3819). This page
+says how amplihack resolves it, starts it, gives it a prompt and the
+system-prompt text, and delivers its hooks. The flags and payloads are those
+of Gemini CLI 0.74.0, read from its `gemini --help` (frozen in
+`crates/amplihack-cli/src/commands/launch/fixtures/gemini-help-0.74.0.txt`)
+and the documentation in its npm package.
+
+amplihack never installs the Gemini CLI. `amplihack gemini` runs the
+`gemini` it finds on `PATH`, and stores no credential.
+
+## Resolution
+
+Each layer of [Active Agent Binary](active-agent-binary.md) can name
+`gemini`:
+
+| Layer | Names gemini when |
+|---|---|
+| `AMPLIHACK_AGENT_BINARY` | the value is `gemini` |
+| `agent.binary` setting | the value is `gemini` |
+| Session marker | `GEMINI_CLI` (set for Gemini's shell tool) or `GEMINI_PROJECT_DIR` (set for Gemini's hooks) is in the environment |
+| `amplihack gemini` | the children it starts carry `AMPLIHACK_AGENT_BINARY=gemini`, tagged `session:gemini` |
+
+The Gemini markers come after `CLAUDECODE`, `CLAUDE_CODE` and
+`CLAUDE_CODE_SESSION_ID` and before `CLAUDE_PROJECT_DIR`. Gemini also sets
+`CLAUDE_PROJECT_DIR` for its hooks, so a later position would read a Gemini
+hook as Claude. A Claude Code session started inside Gemini still answers
+`claude`.
+
+## Launch
+
+`amplihack gemini [-- <args>]` rewrites the arguments the recipe runner
+sends every agent that is neither Claude nor Codex:
+
+| Caller passes | Gemini receives |
+|---|---|
+| `--add-dir D` | `--include-directories D`, after the other flags |
+| `-p <text>` or the runner's `-p <pointer sentence>` | `-p` and a pointer to a private 0600 copy |
+| `-p` with no approval choice | `--approval-mode yolo` and `--skip-trust` as well |
+| `--model M` | unchanged |
+| anything after `--`, and an interactive launch | unchanged, apart from `--add-dir` |
+
+`--approval-mode yolo` gives a step the trust a Codex step
+(`danger-full-access`) or a Claude step (`--dangerously-skip-permissions`)
+gets. `--skip-trust` is needed because Gemini 0.74.0 turns folder trust on
+by default and stops a headless run in a folder it has not been told to
+trust. Neither is added when the caller passed `--approval-mode`, `-y` or
+`--yolo`, and `--skip-trust` is not added when `GEMINI_CLI_TRUST_WORKSPACE`
+is set.
+
+Recipe agent steps and auto-drive reach Gemini through the same path:
+`AMPLIHACK_AGENT_BINARY=gemini` makes the runner start `amplihack gemini`.
+An auto-mode turn (`amplihack gemini --auto`) does the same.
+
+## Prompt and system-prompt text
+
+Gemini reads files only inside its workspace, so the runner's prompt file is
+never handed over. The launcher writes a private copy in a 0700
+`amplihack-prompt-*` directory, adds that directory with
+`--include-directories`, and removes it when Gemini exits. The copy holds:
+
+1. amplihack's routing contract, the text Claude Code gets through
+   `--append-system-prompt-file` (the same opt-out,
+   `AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1`, and the same `text.routing`
+   setting apply);
+2. a `---` line, then the task;
+3. the run's operator guidance, if there is any.
+
+`GEMINI_SYSTEM_MD` is not used: it replaces Gemini's own system prompt,
+including its tool rules.
+
+Gemini's file reader shortens every line longer than 2,000 characters. A
+line longer than 1,900 is split in the copy, each piece but the last ending
+with ` ⏎`, and a note at the top says so. No text is dropped. A prompt file
+the launcher cannot read is passed on unchanged, with a warning.
+
+## Hooks
+
+Gemini takes hooks from its settings files and from the extensions in its
+home folder. Each launch gets a private home (0700, named
+`gemini-home-<pid>-…`, in the `runtime/` directory of the amplihack home) and
+names it in `GEMINI_CLI_HOME` for the child only. It holds:
+
+- a link to each entry of `~/.gemini`, and to `~/.env` and `~/.agents` when
+  they exist, so the user's login, settings, sessions and extensions are in
+  use;
+- one extension, `amplihack-launch-hooks`, with amplihack's hooks.
+
+amplihack adds nothing of its own to `~/.gemini`, and reads and copies no
+credential. Gemini saves some files (its login, `settings.json`,
+`projects.json`) by renaming a new file into place, which replaces the link.
+When the launch ends, amplihack moves those files to `~/.gemini`, where Gemini
+would have saved them. If another session saved the same file later, the later
+one stays. The private home is then removed. If amplihack was killed before it
+could do this, the next `amplihack gemini` does it.
+
+`AMPLIHACK_GEMINI_USER_HOME` records the home that Gemini would have used
+without amplihack. A launch made from inside a Gemini session links to that
+home, because the outer session's private home may be removed first.
+
+The system settings file is not used for this. Gemini 0.74.0 skips one that
+root does not own, even when `GEMINI_CLI_SYSTEM_SETTINGS_PATH` names it.
+
+A launch goes on without amplihack's hooks, in the user's own home, in these
+cases. Except for the subcommands, it prints `amplihack: warning: amplihack
+hooks not added to this Gemini launch: …`.
+
+| Case | Reason |
+|---|---|
+| The caller passed `-e` or `--extensions` | That list decides which extensions run. |
+| `--sandbox`, `-s` or `GEMINI_SANDBOX` is set | The sandbox cannot reach the hooks binary. |
+| `gemini extensions`, `mcp`, `skills`, `hooks` or `gemma` | They manage the user's own folder and run no agent. |
+
+Gemini's own controls still apply, and amplihack does not see them. The hooks
+do not run when `hooksConfig.enabled` is `false`, when an administrator has
+switched extensions off, or when `security.allowedExtensions` is set.
+
+An extension uninstalled from inside a session stays in `~/.gemini`. Use
+`gemini extensions uninstall` outside a session.
+
+Each hook runs `env AMPLIHACK_HOOK_PROTOCOL=gemini <amplihack-hooks> <subcommand>`.
+`amplihack-hooks` maps Gemini's payload to amplihack's, and its answer back
+to the fields Gemini documents for the event. A `BeforeTool` check that
+cannot run refuses the tool (`{"decision":"deny",…}`, or exit 2 when even
+that cannot be written), as under the Codex protocol.
+
+| amplihack hook | Claude Code event | Gemini event | Notes |
+|---|---|---|---|
+| `pre-tool-use` | `PreToolUse` | `BeforeTool` | `run_shell_command` is checked as `Bash`, `write_file` as `Write`, `replace` as `Edit`, `read_file` as `Read` |
+| `post-tool-use` | `PostToolUse` | `AfterTool` | added context and operator guidance go in `hookSpecificOutput.additionalContext` |
+| `workflow-classification-reminder`, `user-prompt-submit` | `UserPromptSubmit` | `BeforeAgent` | in that order |
+| `stop` | `Stop` | `AfterAgent` | a request to go on (lock mode) is `decision: deny` with the next prompt as `reason` |
+| `session-start` | `SessionStart` | `SessionStart` | |
+| `session-stop-event` | `SessionEnd` | `SessionEnd` | Gemini does not wait for it |
+| `pre-compact` | `PreCompact` | `PreCompress` | |
+
+Gemini's session file is not a Claude transcript, so its path is not read,
+as for Codex. Power steering and reflection, which read the transcript,
+therefore let a Gemini turn end; lock mode works.
+
+### Hooks with no Gemini equivalent
+
+| amplihack hook | Claude Code event | What its absence changes |
+|---|---|---|
+| `limit-resume` | `StopFailure` (background) | Gemini has no event for a turn that ended on an API error and runs no hook in the background to wake a session. A Gemini session that stops on a usage limit is not woken inside the session when the limit resets. |
+| `move-resume` | `Stop` (background) | No login move is resumed inside a running Gemini session. |
+| Copilot's stop handler | Copilot `agentStop` | Copilot only; not applicable. |
+
+Gemini has no subagent-stop event, and amplihack registers none for any
+host. The `AMPLIHACK_EXTRA_HOOKS_FILE` hooks are written for Claude Code and
+are not applied to a Gemini step; the launch names the step as launched
+without them, as for Codex.
+
+When the Gemini process runs under GitHub Actions (`GITHUB_SHA` set), Gemini
+removes every variable outside its allow list from a hook's environment,
+`AMPLIHACK_*` included. The hooks still run, but without the recipe step's
+variables they cannot deliver operator guidance to a running step.

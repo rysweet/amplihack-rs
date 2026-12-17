@@ -91,8 +91,8 @@ pub(super) fn codex_output(event: &str, output: serde_json::Value) -> serde_json
     json!({})
 }
 
-/// Read all of stdin as a string.
-fn security_denial() -> serde_json::Value {
+/// The refusal sent when the PreToolUse check could not run.
+pub(super) fn security_denial() -> serde_json::Value {
     serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse",
         "permissionDecision":"deny", "permissionDecisionReason":"Amplihack security check could not process tool input"}})
 }
@@ -108,10 +108,9 @@ pub(super) fn write_security_response(data: &[u8]) -> anyhow::Result<()> {
 }
 
 /// Exit 2 is the native blocking fallback when JSON cannot be delivered.
-pub(super) fn deny_on_failure() {
-    if write_security_response(&serde_json::to_vec(&security_denial()).expect("static denial"))
-        .is_err()
-    {
+/// Codex and Gemini both read exit 2 from a tool hook as a refusal.
+pub(super) fn deny_on_failure(denial: &serde_json::Value) {
+    if write_security_response(&serde_json::to_vec(denial).expect("static denial")).is_err() {
         use std::io::Write;
         let mut stderr = std::io::stderr().lock();
         let _ = stderr

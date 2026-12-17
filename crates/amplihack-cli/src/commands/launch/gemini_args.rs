@@ -10,24 +10,38 @@
 //! | --- | --- |
 //! | `--add-dir D`, `--add-dir=D` | `--include-directories D`, at the end |
 //! | `-p <text>`, `--prompt <text>`, `--prompt=<text>` | `-p`/`--prompt` and a pointer to a private 0600 copy |
-//! | `-p <pointer sentence>`, no guidance | unchanged |
-//! | `-p <pointer sentence>`, with guidance | a pointer to a private copy with the block after the prompt |
-//! | `-p` with no `--approval-mode`, `-y` or `--yolo` | `--approval-mode yolo` added |
+//! | `-p <pointer sentence>` | a pointer to a private copy of the file it names |
+//! | `-p <pointer sentence>`, file not readable | unchanged, with a warning |
+//! | `-p` with no `--approval-mode`, `-y` or `--yolo` | `--approval-mode yolo` and `--skip-trust` added |
 //! | `--model M` and every other argument | unchanged |
 //! | anything after `--` | unchanged |
 //!
+//! The private copy holds, in order: amplihack's system-prompt text (the
+//! contract, when the launch sends it), the task, and the run's operator
+//! guidance (#2535). Gemini reads files only inside its workspace, so the
+//! private directory is added as an include directory; the runner's own
+//! file, wherever it is, is never handed over. Gemini's `GEMINI_SYSTEM_MD`
+//! is not used: it replaces Gemini's own system prompt and its tool rules.
+//!
+//! Gemini's file reader shortens every line longer than 2,000 characters.
+//! A line longer than [`MAX_LINE_UNITS`] is therefore split into several,
+//! each piece but the last ending with [`CONTINUED`], and a note at the top
+//! says so. No text is dropped.
+//!
 //! `--approval-mode yolo` gives a headless step the same trust a Codex or
-//! Claude step gets (`danger-full-access`, `--dangerously-skip-permissions`).
-//! A caller's own approval choice is never replaced or widened.
+//! Claude step gets (`danger-full-access`, `--dangerously-skip-permissions`),
+//! and `--skip-trust` lets it run in a folder Gemini has not been told to
+//! trust: Gemini 0.74.0 turns folder trust on by default and stops a
+//! headless run in an untrusted folder at once. A caller's own approval
+//! choice, or a trust choice in `GEMINI_CLI_TRUST_WORKSPACE`, is never
+//! replaced or widened.
 //!
 //! Gemini parses `--include-directories` as a greedy array: it takes every
 //! following argument up to the next flag. The pairs therefore go last,
 //! before any `--`, so they can never swallow a positional query.
 //!
-//! Gemini reads files only inside its workspace, so the private directory
-//! that holds a prompt copy is added as an include directory. An interactive
-//! `amplihack gemini` with no `-p` gets its arguments back unchanged, apart
-//! from the `--add-dir` spelling.
+//! An interactive `amplihack gemini` with no `-p` gets its arguments back
+//! unchanged, apart from the `--add-dir` spelling.
 
 use super::passthrough_rewrite::{PromptBlock, Rewritten, write_private_file};
 use amplihack_utils::prompt_delivery::{FILE_REFERENCE_PREFIX, FILE_REFERENCE_TEMPLATE};
@@ -41,6 +55,24 @@ pub(crate) const GEMINI_HELP_FIXTURE: &str = include_str!("fixtures/gemini-help-
 
 const INCLUDE_DIRECTORIES: &str = "--include-directories";
 const PROMPT_FILE_NAME: &str = "gemini-prompt.md";
+/// The longest line, in UTF-16 code units as Gemini counts them, that the
+/// private copy keeps whole. Gemini's reader shortens lines over 2,000.
+pub(crate) const MAX_LINE_UNITS: usize = 1_900;
+/// Ends each piece of a split line but the last.
+pub(crate) const CONTINUED: &str = " \u{23CE}";
+/// Between amplihack's system-prompt text and the task.
+const CONTRACT_SEPARATOR: &str = "\n\n---\n\n";
+
+/// What `amplihack gemini` adds around the caller's arguments.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct GeminiLaunch<'a> {
+    /// amplihack's system-prompt text, put before the task.
+    pub contract: Option<&'a str>,
+    /// The run's operator-guidance block (#2535), put after the task.
+    pub guidance: Option<&'a str>,
+    /// `GEMINI_CLI_TRUST_WORKSPACE` is set: the caller chose the trust.
+    pub trust_chosen: bool,
+}
 
 /// Which prompt flag a token is, with its value when attached.
 fn prompt_flag(arg: &str) -> Option<(&'static str, Option<&str>)> {
@@ -100,6 +132,53 @@ fn read_pointed_prompt(pointer: &str) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
+/// `text` with each line longer than [`MAX_LINE_UNITS`] split into pieces
+/// that end with [`CONTINUED`]; whether any line was split.
+pub(crate) fn split_long_lines(text: &str) -> (String, bool) {
+    let mut out = String::with_capacity(text.len() + text.len() / MAX_LINE_UNITS * 4);
+    let mut split = false;
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let mut units = 0;
+        for ch in line.chars() {
+            if units + ch.len_utf16() > MAX_LINE_UNITS {
+                out.push_str(CONTINUED);
+                out.push('\n');
+                units = 0;
+                split = true;
+            }
+            out.push(ch);
+            units += ch.len_utf16();
+        }
+    }
+    (out, split)
+}
+
+/// The private copy's text: contract, task, guidance, long lines split.
+pub(crate) fn compose_prompt(task: &str, launch: &GeminiLaunch<'_>) -> String {
+    let mut text = match launch.contract {
+        Some(contract) => format!(
+            "{}{CONTRACT_SEPARATOR}{task}",
+            contract.trim_end_matches(['\n', '\r'])
+        ),
+        None => task.to_string(),
+    };
+    if let Some(block) = launch.guidance {
+        text = crate::run_guidance::append_block(&text, block);
+    }
+    let (text, split) = split_long_lines(&text);
+    if !split {
+        return text;
+    }
+    format!(
+        "(Lines longer than {MAX_LINE_UNITS} characters are split in this file, so that the file \
+         reader does not shorten them. Each piece of a split line but the last ends with{CONTINUED}; \
+         join the pieces without the marker and the line break.)\n\n{text}"
+    )
+}
+
 /// Writes `text` to the private prompt file and returns the pointer sentence.
 fn private_pointer(dir: &mut Option<TempDir>, flag: &str, text: &str) -> Result<String> {
     let path = write_private_file(dir, PROMPT_FILE_NAME, flag, text)?;
@@ -112,9 +191,6 @@ fn private_pointer(dir: &mut Option<TempDir>, flag: &str, text: &str) -> Result<
 
 /// Rewrite `amplihack gemini` passthrough arguments; see the module docs.
 ///
-/// `prompt_suffix` is the run's operator-guidance block (#2535). It goes
-/// after the `-p` prompt in the private copy and never reaches argv.
-///
 /// # Errors
 ///
 /// - a second `-p`/`--prompt` was given;
@@ -123,9 +199,9 @@ fn private_pointer(dir: &mut Option<TempDir>, flag: &str, text: &str) -> Result<
 /// No message names argument text.
 pub(crate) fn rewrite_gemini_passthrough(
     args: &[String],
-    prompt_suffix: Option<&str>,
+    launch: &GeminiLaunch<'_>,
 ) -> Result<Rewritten> {
-    let mut out: Vec<String> = Vec::with_capacity(args.len() + 4);
+    let mut out: Vec<String> = Vec::with_capacity(args.len() + 6);
     let mut include: Vec<String> = Vec::new();
     let mut tail: Vec<String> = Vec::new();
     let mut dir: Option<TempDir> = None;
@@ -175,40 +251,47 @@ pub(crate) fn rewrite_gemini_passthrough(
             bail!("amplihack gemini: {flag} was given twice; Gemini takes one prompt");
         }
         headless = true;
-        if text.starts_with(FILE_REFERENCE_PREFIX) {
-            match prompt_suffix {
-                None => out.extend(args[i..i + consumed].iter().cloned()),
-                Some(block) => match read_pointed_prompt(text) {
-                    Some(prompt) => {
-                        let with_block = crate::run_guidance::append_block(&prompt, block);
-                        out.push(flag.to_string());
-                        out.push(private_pointer(&mut dir, flag, &with_block)?);
-                        prompt_block = PromptBlock::Added;
-                    }
-                    None => {
-                        out.extend(args[i..i + consumed].iter().cloned());
-                        prompt_block = PromptBlock::PromptFileNotCopied;
-                    }
-                },
-            }
+        let task = if text.starts_with(FILE_REFERENCE_PREFIX) {
+            read_pointed_prompt(text)
         } else {
-            let with_suffix;
-            let text = match prompt_suffix {
-                Some(block) => {
-                    with_suffix = crate::run_guidance::append_block(text, block);
+            Some(text.to_string())
+        };
+        match task {
+            Some(task) => {
+                out.push(flag.to_string());
+                out.push(private_pointer(
+                    &mut dir,
+                    flag,
+                    &compose_prompt(&task, launch),
+                )?);
+                if launch.guidance.is_some() {
                     prompt_block = PromptBlock::Added;
-                    with_suffix.as_str()
                 }
-                None => text,
-            };
-            out.push(flag.to_string());
-            out.push(private_pointer(&mut dir, flag, text)?);
+            }
+            None => {
+                eprintln!(
+                    "amplihack: warning: the prompt file named after {flag} could not be read; \
+                     Gemini is given the pointer unchanged and may be unable to open it."
+                );
+                out.extend(args[i..i + consumed].iter().cloned());
+                if launch.guidance.is_some() {
+                    prompt_block = PromptBlock::PromptFileNotCopied;
+                }
+            }
         }
         i += consumed;
     }
     if headless && !has_approval_choice(args) {
         out.push("--approval-mode".to_string());
         out.push("yolo".to_string());
+        if !launch.trust_chosen
+            && !args
+                .iter()
+                .take_while(|a| *a != "--")
+                .any(|a| a == "--skip-trust")
+        {
+            out.push("--skip-trust".to_string());
+        }
     }
     if let Some(dir) = dir.as_ref() {
         include.push(dir.path().to_string_lossy().into_owned());

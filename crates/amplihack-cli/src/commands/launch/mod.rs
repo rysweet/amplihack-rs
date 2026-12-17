@@ -25,6 +25,8 @@ mod contract_file;
 /// Issue #3819: the runner's generic argv as Gemini CLI flags, with no
 /// prompt text in argv.
 pub(crate) mod gemini_args;
+/// Issue #3819: amplihack's hooks in a per-launch Gemini settings file.
+pub(crate) mod gemini_hooks;
 pub(crate) mod hook_settings;
 // Issue #3162: where a launch puts operator guidance, and drop records.
 mod guidance_route;
@@ -476,7 +478,29 @@ fn run_launch_core(
             guidance.block(),
         )?,
         Some(AgentBinary::Gemini) => {
-            gemini_args::rewrite_gemini_passthrough(&extra_args, guidance.block())?
+            // Issue #3819: the routing contract goes into the private prompt
+            // file, before the task, under the same opt-out and
+            // `text.routing` setting as Claude's system-prompt append.
+            let contract = (std::env::var(system_prompt_append::OPT_OUT_ENV).as_deref() != Ok("1"))
+                .then(|| {
+                    system_prompt_append::contract_text(
+                        if crate::user_config::routing_text_on(&current_dir) {
+                            system_prompt_append::ContractPart::Full
+                        } else {
+                            system_prompt_append::ContractPart::WithoutRouting
+                        },
+                    )
+                })
+                .flatten();
+            gemini_args::rewrite_gemini_passthrough(
+                &extra_args,
+                &gemini_args::GeminiLaunch {
+                    contract,
+                    guidance: guidance.block(),
+                    trust_chosen: std::env::var_os("GEMINI_CLI_TRUST_WORKSPACE")
+                        .is_some_and(|v| !v.is_empty()),
+                },
+            )?
         }
         _ => passthrough_rewrite::Rewritten::unchanged(extra_args.clone()),
     };
@@ -842,9 +866,24 @@ fn run_launch_core(
         // can tell the sender while the step runs. A hooked step is recorded
         // too: the judgement is not proof, and until one of its hooks runs
         // `recipe guide` names it as not yet confirmed.
+        // Issue #3819: a Gemini launch gets amplihack's hooks in a private
+        // Gemini home of its own, held until the child has exited.
+        let gemini_hooks = if matches!(agent_binary_for_tool(tool), Some(AgentBinary::Gemini)) {
+            match gemini_hooks::prepare(&extra_args) {
+                gemini_hooks::Prepared::Applied(applied) => Some(applied),
+                gemini_hooks::Prepared::Skipped(reason) => {
+                    if let Some(reason) = reason {
+                        gemini_hooks::report_skip(&reason);
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let step_hooked = step_has_hook(
             tool,
-            hook_settings.is_some(),
+            hook_settings.is_some() || gemini_hooks.is_some(),
             matches!(agent_binary_for_tool(tool), Some(AgentBinary::Codex))
                 && codex_hook_check::codex_step_has_hook(local_model.is_some(), &extra_args),
         );
@@ -907,6 +946,9 @@ fn run_launch_core(
             proxy_config.as_ref().zip(proxy_target),
             root_sandbox.as_ref(),
         )?;
+        if let Some(applied) = gemini_hooks.as_ref() {
+            applied.apply(&mut cmd);
+        }
         // Issue #1569: only the supervising amplihack sees this marker.
         // Issue #3896: Claude is told instead, by a marker of its own, that
         // this launch is a supervised attempt, whose limit stops the

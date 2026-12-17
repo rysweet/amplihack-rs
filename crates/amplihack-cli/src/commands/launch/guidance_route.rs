@@ -37,6 +37,7 @@
 //! | Codex   | when the Codex home holds amplihack's PostToolUse and          |
 //! |         | UserPromptSubmit handlers and hooks are not switched off       |
 //! | Copilot | never                                                          |
+//! | Gemini  | when the launch has a private home with amplihack's hooks       |
 //!
 //! The recipe runner starts every Copilot step with `-p` and a pointer
 //! sentence naming its own prompt file. The launcher copies that file to a
@@ -101,17 +102,13 @@ pub(crate) enum GuidanceRoute {
 
 /// Whether a step of `tool` has a hook that gives it guidance appended
 /// while it runs (issue #3435): Claude when amplihack's hooks settings file
-/// is passed to it, Codex when its Codex home has amplihack's handlers, and
-/// no other tool. A launch whose settings file was skipped counts as having
-/// none, even if other settings may still run the hooks, because delivery
+/// is passed to it, Gemini when its private home holds them (#3819), Codex
+/// when its Codex home has amplihack's handlers, and no other tool. A launch
+/// whose settings file or private home was skipped counts as having none, even if other settings may still run the hooks, because delivery
 /// cannot be counted on.
-pub(crate) fn step_has_hook(
-    tool: &str,
-    claude_settings_passed: bool,
-    codex_hooks_ready: bool,
-) -> bool {
+pub(crate) fn step_has_hook(tool: &str, settings_passed: bool, codex_hooks_ready: bool) -> bool {
     match agent_binary_for_tool(tool) {
-        Some(AgentBinary::Claude) => claude_settings_passed,
+        Some(AgentBinary::Claude | AgentBinary::Gemini) => settings_passed,
         Some(AgentBinary::Codex) => codex_hooks_ready,
         _ => false,
     }

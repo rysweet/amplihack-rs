@@ -138,6 +138,40 @@ pub(super) fn is_resume_spec(spec: &HookSpec) -> bool {
     spec.event == LIMIT_RESUME_EVENT || spec.async_rewake
 }
 
+/// Issue #3819: one entry of amplihack's hook table, for a launcher that
+/// registers the hooks with a host other than Claude Code under that host's
+/// own event names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TableHook {
+    /// Claude Code's event name.
+    pub event: &'static str,
+    /// The `amplihack-hooks` subcommand.
+    pub subcommand: &'static str,
+    pub timeout_secs: Option<u64>,
+    pub matcher: Option<&'static str>,
+    /// Claude Code runs it in the background (`asyncRewake`).
+    pub background: bool,
+}
+
+/// Every entry of amplihack's hook table, in table order.
+pub(crate) fn table() -> Vec<TableHook> {
+    AMPLIHACK_HOOK_SPECS
+        .iter()
+        .map(|spec| TableHook {
+            event: spec.event,
+            subcommand: subcmd_of(spec),
+            timeout_secs: spec.timeout,
+            matcher: spec.matcher,
+            background: spec.async_rewake,
+        })
+        .collect()
+}
+
+/// `bin` quoted for a hook command, as the Claude Code entries quote it.
+pub(crate) fn quoted_hooks_binary(bin: &Path) -> String {
+    super::hooks::shell_quote_path(&bin.display().to_string())
+}
+
 /// The `hooks` object for `t`: one wrapper per spec, in spec order.
 pub(crate) fn block(t: &HookTarget) -> Value {
     let mut hooks = Map::new();

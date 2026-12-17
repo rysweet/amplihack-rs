@@ -174,17 +174,119 @@ fn every_other_binary_still_resolves_to_itself() {
     assert_eq!(fx.resolve(&[], &[]), "copilot (default)");
 }
 
-/// A stand-in `gemini`: records its argv, working directory and the agent
-/// binary variables, then prints one line. Written by the test; no Python.
+/// A stand-in `gemini`: records its argv, working directory, the agent
+/// binary variables, the prompt file its `-p` pointer names, the Gemini home
+/// it was given and amplihack's hooks in it. With `SAVE` set it saves a
+/// setting and a login the way the Gemini CLI does, by a rename. Then it
+/// prints one line. Written by the test; no Python.
 #[cfg(unix)]
 const FAKE_GEMINI: &str = r#"#!/bin/sh
 case "$1" in --version) echo 0.74.0; exit 0 ;; esac
 : > "$REC/argv"
-for a in "$@"; do printf '%s\n' "$a" >> "$REC/argv"; done
+prev=""
+for a in "$@"; do
+  printf '%s\n' "$a" >> "$REC/argv"
+  if [ "$prev" = "-p" ]; then
+    f=$(printf '%s' "$a" | sed -e 's/^Read and follow the complete instructions in the file //' -e 's/\. Its contents are the task prompt\.$//')
+    [ -f "$f" ] && cp "$f" "$REC/prompt"
+  fi
+  prev="$a"
+done
 pwd > "$REC/cwd"
 printf '%s\n' "$AMPLIHACK_AGENT_BINARY" "$AMPLIHACK_AGENT_BINARY_SOURCE" > "$REC/env"
+printf '%s\n' "$GEMINI_CLI_HOME" > "$REC/gemini-home"
+g="${GEMINI_CLI_HOME:-$HOME}/.gemini"
+cat "$g/extensions/amplihack-launch-hooks/hooks/hooks.json" > "$REC/hooks.json" 2>/dev/null
+cat "$g/settings.json" > "$REC/settings.json" 2>/dev/null
+ls "$g/extensions" > "$REC/extensions" 2>/dev/null
+if [ -n "$SAVE" ]; then
+  mkdir -p "$g"
+  echo '{"saved":true}' > "$g/settings.part" && mv -f "$g/settings.part" "$g/settings.json"
+  echo 'fake login' > "$g/oauth.part" && mv -f "$g/oauth.part" "$g/oauth_creds.json"
+fi
 echo "fake gemini ran"
 "#;
+
+/// A private HOME with a fake `gemini` first on PATH and a stand-in
+/// `amplihack-hooks` where `amplihack install` deploys it.
+#[cfg(unix)]
+struct GeminiRun {
+    fx: Fixture,
+    rec: PathBuf,
+    path: String,
+}
+
+#[cfg(unix)]
+impl GeminiRun {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let fx = Fixture::new();
+        let bin = fx.dir.path().join("bin");
+        let rec = fx.dir.path().join("rec");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&rec).unwrap();
+        let gemini = bin.join("gemini");
+        fs::write(&gemini, FAKE_GEMINI).unwrap();
+        fs::set_permissions(&gemini, fs::Permissions::from_mode(0o755)).unwrap();
+        let user_bin = fx.home().join(".local").join("bin");
+        fs::create_dir_all(&user_bin).unwrap();
+        let hooks = user_bin.join("amplihack-hooks");
+        fs::write(&hooks, "#!/bin/sh\necho '{}'\n").unwrap();
+        fs::set_permissions(&hooks, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        Self { fx, rec, path }
+    }
+
+    fn run(&self, args: &[&str], extra: &[(&str, &str)]) -> std::process::Output {
+        let mut command = crate::isolated_amplihack::isolated(env!("CARGO_BIN_EXE_amplihack"));
+        command
+            .env_clear()
+            .env(crate::isolated_amplihack::HOME_GUARD_ENV, "1")
+            .env("PATH", &self.path)
+            .env("HOME", self.fx.home())
+            .env("TMPDIR", std::env::temp_dir())
+            .env("AMPLIHACK_NONINTERACTIVE", "1")
+            .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
+            .env("REC", &self.rec)
+            .current_dir(self.fx.work())
+            .arg("gemini")
+            .args(args);
+        for (key, value) in extra {
+            command.env(key, value);
+        }
+        let output = command.output().expect("run amplihack gemini");
+        assert!(output.status.success(), "{output:?}");
+        output
+    }
+
+    fn argv(&self) -> Vec<String> {
+        self.read("argv").lines().map(str::to_string).collect()
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.rec.join(name)).unwrap_or_default()
+    }
+
+    fn hooks(&self) -> serde_json::Value {
+        serde_json::from_str(&self.read("hooks.json")).expect("amplihack's hooks were passed")
+    }
+}
+
+/// The text of every hook command registered for `event` in `hooks`.
+#[cfg(unix)]
+fn commands(hooks: &serde_json::Value, event: &str) -> Vec<String> {
+    hooks["hooks"][event]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| group["hooks"].as_array().into_iter().flatten())
+        .filter_map(|hook| hook["command"].as_str().map(str::to_string))
+        .collect()
+}
 
 /// `amplihack gemini` with the runner's generic argv starts the Gemini CLI
 /// found first on PATH, in the step's directory, with Gemini's own flags and
@@ -266,4 +368,175 @@ fn amplihack_gemini_starts_the_gemini_cli_with_its_own_flags() {
         .map(str::to_string)
         .collect();
     assert_eq!(env, ["gemini", "session:gemini"]);
+}
+
+/// The runner's `-p` pointer names a file outside Gemini's workspace, which
+/// Gemini will not read. The launcher always gives Gemini a private copy,
+/// with amplihack's system-prompt text in front of the task.
+#[cfg(unix)]
+#[test]
+fn the_runner_prompt_reaches_gemini_in_a_private_copy_after_the_contract() {
+    let run = GeminiRun::new();
+    let outside = run.fx.dir.path().join("runner");
+    fs::create_dir_all(&outside).unwrap();
+    let runner_file = outside.join("prompt.md");
+    fs::write(&runner_file, "the step task 3819").unwrap();
+    let pointer = format!(
+        "Read and follow the complete instructions in the file {}. Its contents are the task prompt.",
+        runner_file.display()
+    );
+    run.run(&["--subprocess-safe", "--", "-p", &pointer], &[]);
+
+    let argv = run.argv();
+    let at = argv.iter().position(|a| a == "-p").expect("-p");
+    assert!(
+        !argv[at + 1].contains(&*runner_file.to_string_lossy()),
+        "{argv:?}"
+    );
+    let prompt = run.read("prompt");
+    let task = prompt
+        .find("the step task 3819")
+        .expect("the task is in the copy");
+    assert!(task > 0, "the contract comes first: {prompt}");
+    assert!(prompt[..task].contains("amplihack"), "{prompt}");
+    assert_eq!(
+        fs::read_to_string(&runner_file).unwrap(),
+        "the step task 3819"
+    );
+}
+
+/// `AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1` leaves the copy with the task only.
+#[cfg(unix)]
+#[test]
+fn the_system_prompt_opt_out_leaves_only_the_task() {
+    let run = GeminiRun::new();
+    run.run(
+        &["--subprocess-safe", "--", "-p", "only the task 3819"],
+        &[("AMPLIHACK_NO_SYSTEM_PROMPT_APPEND", "1")],
+    );
+    assert_eq!(run.read("prompt"), "only the task 3819");
+}
+
+/// A headless step trusts its folder for the session, as a Codex or Claude
+/// step does; Gemini otherwise stops at once in a folder it has not trusted.
+/// A trust choice in the environment is the caller's and is kept.
+#[cfg(unix)]
+#[test]
+fn a_headless_step_trusts_its_folder_unless_the_caller_chose() {
+    let run = GeminiRun::new();
+    run.run(&["--subprocess-safe", "--", "-p", "task"], &[]);
+    assert!(run.argv().iter().any(|a| a == "--skip-trust"));
+
+    run.run(
+        &["--subprocess-safe", "--", "-p", "task"],
+        &[("GEMINI_CLI_TRUST_WORKSPACE", "false")],
+    );
+    assert!(!run.argv().iter().any(|a| a == "--skip-trust"));
+
+    run.run(
+        &[
+            "--subprocess-safe",
+            "--",
+            "--approval-mode",
+            "plan",
+            "-p",
+            "task",
+        ],
+        &[],
+    );
+    assert!(!run.argv().iter().any(|a| a == "--skip-trust"));
+}
+
+/// amplihack's hooks reach Gemini as an extension in a per-launch home named
+/// by `GEMINI_CLI_HOME`, each under its Gemini event and marked with the
+/// Gemini protocol. The user's `~/.gemini` gets nothing of amplihack's.
+#[cfg(unix)]
+#[test]
+fn hooks_reach_gemini_in_a_per_launch_home() {
+    let run = GeminiRun::new();
+    run.run(&["--subprocess-safe", "--", "-p", "task"], &[]);
+    let hooks = run.hooks();
+    for (event, subcommand) in [
+        ("BeforeTool", "pre-tool-use"),
+        ("AfterTool", "post-tool-use"),
+        ("BeforeAgent", "user-prompt-submit"),
+        ("BeforeAgent", "workflow-classification-reminder"),
+        ("AfterAgent", "stop"),
+        ("SessionStart", "session-start"),
+        ("SessionEnd", "session-stop-event"),
+        ("PreCompress", "pre-compact"),
+    ] {
+        let found = commands(&hooks, event);
+        assert!(
+            found.iter().any(|c| c.ends_with(&format!(" {subcommand}"))
+                && c.contains("AMPLIHACK_HOOK_PROTOCOL=gemini")),
+            "{event} {subcommand}: {found:?}"
+        );
+    }
+    let events: Vec<&String> = hooks["hooks"].as_object().unwrap().keys().collect();
+    for claude_only in [
+        "PreToolUse",
+        "PostToolUse",
+        "UserPromptSubmit",
+        "Stop",
+        "StopFailure",
+    ] {
+        assert!(!events.iter().any(|e| *e == claude_only), "{events:?}");
+    }
+    assert!(!run.fx.home().join(".gemini").exists());
+    // The home is gone once the launch ends.
+    let home = run.read("gemini-home");
+    assert!(home.trim().starts_with('/'), "{home}");
+    assert!(!Path::new(home.trim()).exists(), "{home}");
+}
+
+/// The user's settings and extensions are in force, and what Gemini saves
+/// during the launch, a first login included, ends up in `~/.gemini`.
+#[cfg(unix)]
+#[test]
+fn the_user_settings_are_in_force_and_gemini_saves_are_kept() {
+    let run = GeminiRun::new();
+    let user = run.fx.home().join(".gemini");
+    fs::create_dir_all(user.join("extensions/theirs")).unwrap();
+    fs::write(user.join("settings.json"), r#"{"mine":1}"#).unwrap();
+    run.run(&["--subprocess-safe", "--", "-p", "task"], &[("SAVE", "1")]);
+
+    assert_eq!(run.read("settings.json"), r#"{"mine":1}"#);
+    let extensions = run.read("extensions");
+    assert!(extensions.lines().any(|l| l == "theirs"), "{extensions}");
+    assert_eq!(
+        fs::read_to_string(user.join("settings.json"))
+            .unwrap()
+            .trim(),
+        r#"{"saved":true}"#
+    );
+    assert_eq!(
+        fs::read_to_string(user.join("oauth_creds.json"))
+            .unwrap()
+            .trim(),
+        "fake login"
+    );
+    let left: Vec<_> = fs::read_dir(user.join("extensions"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["theirs"]);
+}
+
+/// A caller's own extension list decides which extensions run. The launch
+/// goes on without amplihack's hooks, in the user's own home, and says so.
+#[cfg(unix)]
+#[test]
+fn a_callers_extension_list_is_kept_and_the_missing_hooks_are_named() {
+    let run = GeminiRun::new();
+    let output = run.run(
+        &["--subprocess-safe", "--", "-e", "none", "-p", "task"],
+        &[],
+    );
+    assert_eq!(run.read("gemini-home").trim(), "");
+    assert_eq!(run.read("hooks.json"), "");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("hooks not added"),
+        "{output:?}"
+    );
 }

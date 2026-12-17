@@ -353,7 +353,7 @@ pub(crate) fn judge_alive(recorded: Option<u64>, current: Option<u64>, exists: b
 }
 
 /// Whether a process with this pid exists (`kill(pid, 0)`).
-fn pid_exists(pid: u32) -> bool {
+pub(crate) fn pid_exists(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
     };

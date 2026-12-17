@@ -2,12 +2,28 @@
 //! argv into Gemini CLI flags, keeps prompt text out of argv, and never
 //! widens a caller's own approval or output choice.
 
-use super::gemini_args::{GEMINI_HELP_FIXTURE, has_approval_choice, rewrite_gemini_passthrough};
+use super::gemini_args::{
+    CONTINUED, GEMINI_HELP_FIXTURE, GeminiLaunch, MAX_LINE_UNITS, compose_prompt,
+    has_approval_choice, rewrite_gemini_passthrough, split_long_lines,
+};
 use super::passthrough_rewrite::PromptBlock;
 use amplihack_utils::prompt_delivery::{FILE_REFERENCE_PREFIX, FILE_REFERENCE_TEMPLATE};
 
 fn s(args: &[&str]) -> Vec<String> {
     args.iter().map(|a| a.to_string()).collect()
+}
+
+const PLAIN: GeminiLaunch<'static> = GeminiLaunch {
+    contract: None,
+    guidance: None,
+    trust_chosen: false,
+};
+
+fn guided(block: &'static str) -> GeminiLaunch<'static> {
+    GeminiLaunch {
+        guidance: Some(block),
+        ..PLAIN
+    }
 }
 
 fn pointer_target(pointer: &str) -> std::path::PathBuf {
@@ -28,8 +44,8 @@ fn value_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 
 #[test]
 fn add_dir_becomes_include_directories() {
-    let out =
-        rewrite_gemini_passthrough(&s(&["--add-dir", "/work", "--add-dir=/other"]), None).unwrap();
+    let out = rewrite_gemini_passthrough(&s(&["--add-dir", "/work", "--add-dir=/other"]), &PLAIN)
+        .unwrap();
     assert_eq!(
         out.args,
         s(&[
@@ -43,7 +59,7 @@ fn add_dir_becomes_include_directories() {
 
 #[test]
 fn prompt_text_goes_to_a_private_file_named_by_a_pointer() {
-    let out = rewrite_gemini_passthrough(&s(&["-p", "secret task text"]), None).unwrap();
+    let out = rewrite_gemini_passthrough(&s(&["-p", "secret task text"]), &PLAIN).unwrap();
     assert!(
         !out.args.iter().any(|a| a.contains("secret task text")),
         "{:?}",
@@ -74,7 +90,7 @@ fn runner_pointer_is_copied_with_the_guidance_block_after_it() {
     std::fs::write(&runner_file, "the step prompt").unwrap();
     let pointer = FILE_REFERENCE_TEMPLATE.replace("{path}", &runner_file.to_string_lossy());
 
-    let out = rewrite_gemini_passthrough(&s(&["-p", &pointer]), Some("GUIDANCE")).unwrap();
+    let out = rewrite_gemini_passthrough(&s(&["-p", &pointer]), &guided("GUIDANCE")).unwrap();
     assert_eq!(out.prompt_block, PromptBlock::Added);
     let copy = pointer_target(value_after(&out.args, "-p").unwrap());
     assert_ne!(copy, runner_file);
@@ -87,26 +103,36 @@ fn runner_pointer_is_copied_with_the_guidance_block_after_it() {
     );
 }
 
+/// Gemini reads files only inside its workspace, so the runner's own file
+/// is never handed over: it is always copied to the private directory.
 #[test]
-fn runner_pointer_without_guidance_is_passed_on_unchanged() {
-    let pointer = FILE_REFERENCE_TEMPLATE.replace("{path}", "/tmp/x/prompt.md");
-    let out = rewrite_gemini_passthrough(&s(&["-p", &pointer]), None).unwrap();
-    assert_eq!(value_after(&out.args, "-p"), Some(pointer.as_str()));
+fn runner_pointer_without_guidance_is_still_copied() {
+    let runner_dir = tempfile::tempdir().unwrap();
+    let runner_file = runner_dir.path().join("prompt.md");
+    std::fs::write(&runner_file, "the step prompt").unwrap();
+    let pointer = FILE_REFERENCE_TEMPLATE.replace("{path}", &runner_file.to_string_lossy());
+    let out = rewrite_gemini_passthrough(&s(&["-p", &pointer]), &PLAIN).unwrap();
+    let copy = pointer_target(value_after(&out.args, "-p").unwrap());
+    assert_ne!(copy, runner_file);
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "the step prompt");
     assert_eq!(out.prompt_block, PromptBlock::Absent);
+    let dir = copy.parent().unwrap().to_string_lossy().into_owned();
+    assert!(out.args.contains(&dir), "{:?}", out.args);
 }
 
 #[test]
 fn unreadable_runner_pointer_with_guidance_is_a_recorded_drop() {
     let pointer = FILE_REFERENCE_TEMPLATE.replace("{path}", "/nonexistent/3819/prompt.md");
-    let out = rewrite_gemini_passthrough(&s(&["-p", &pointer]), Some("GUIDANCE")).unwrap();
+    let out = rewrite_gemini_passthrough(&s(&["-p", &pointer]), &guided("GUIDANCE")).unwrap();
     assert_eq!(value_after(&out.args, "-p"), Some(pointer.as_str()));
     assert_eq!(out.prompt_block, PromptBlock::PromptFileNotCopied);
 }
 
 #[test]
 fn headless_run_gets_yolo_approval_unless_the_caller_chose() {
-    let out = rewrite_gemini_passthrough(&s(&["-p", "task"]), None).unwrap();
+    let out = rewrite_gemini_passthrough(&s(&["-p", "task"]), &PLAIN).unwrap();
     assert_eq!(value_after(&out.args, "--approval-mode"), Some("yolo"));
+    assert!(out.args.iter().any(|a| a == "--skip-trust"));
 
     for own in [
         &["--approval-mode", "default"][..],
@@ -116,7 +142,7 @@ fn headless_run_gets_yolo_approval_unless_the_caller_chose() {
     ] {
         let mut args = s(own);
         args.extend(s(&["-p", "task"]));
-        let out = rewrite_gemini_passthrough(&args, None).unwrap();
+        let out = rewrite_gemini_passthrough(&args, &PLAIN).unwrap();
         let count = out
             .args
             .iter()
@@ -130,26 +156,28 @@ fn headless_run_gets_yolo_approval_unless_the_caller_chose() {
 #[test]
 fn interactive_launch_passes_arguments_through() {
     let args = s(&["--model", "gemini-2.5-pro", "--resume", "latest"]);
-    let out = rewrite_gemini_passthrough(&args, None).unwrap();
+    let out = rewrite_gemini_passthrough(&args, &PLAIN).unwrap();
     assert_eq!(out.args, args);
 }
 
 #[test]
 fn model_passes_through_on_a_headless_run() {
-    let out = rewrite_gemini_passthrough(&s(&["--model", "gemini-2.5-flash", "-p", "task"]), None)
-        .unwrap();
+    let out =
+        rewrite_gemini_passthrough(&s(&["--model", "gemini-2.5-flash", "-p", "task"]), &PLAIN)
+            .unwrap();
     assert_eq!(value_after(&out.args, "--model"), Some("gemini-2.5-flash"));
 }
 
 #[test]
 fn arguments_after_double_dash_are_untouched() {
-    let out = rewrite_gemini_passthrough(&s(&["--", "--add-dir", "/x", "-p", "t"]), None).unwrap();
+    let out =
+        rewrite_gemini_passthrough(&s(&["--", "--add-dir", "/x", "-p", "t"]), &PLAIN).unwrap();
     assert_eq!(out.args, s(&["--", "--add-dir", "/x", "-p", "t"]));
 }
 
 #[test]
 fn a_second_prompt_flag_is_refused() {
-    assert!(rewrite_gemini_passthrough(&s(&["-p", "a", "--prompt", "b"]), None).is_err());
+    assert!(rewrite_gemini_passthrough(&s(&["-p", "a", "--prompt", "b"]), &PLAIN).is_err());
 }
 
 #[test]
@@ -173,8 +201,78 @@ fn emitted_flags_are_in_the_frozen_gemini_help() {
         "--model",
         "--yolo",
         "--output-format",
+        "--skip-trust",
     ] {
         assert!(GEMINI_HELP_FIXTURE.contains(flag), "{flag}");
     }
     assert!(GEMINI_HELP_FIXTURE.contains("yolo"));
+}
+
+#[test]
+fn a_trust_choice_in_the_environment_or_argv_is_kept() {
+    let chosen = GeminiLaunch {
+        trust_chosen: true,
+        ..PLAIN
+    };
+    let out = rewrite_gemini_passthrough(&s(&["-p", "task"]), &chosen).unwrap();
+    assert!(!out.args.iter().any(|a| a == "--skip-trust"));
+    let out = rewrite_gemini_passthrough(&s(&["--skip-trust", "-p", "task"]), &PLAIN).unwrap();
+    assert_eq!(out.args.iter().filter(|a| *a == "--skip-trust").count(), 1);
+    // A caller who chose the approval mode chose the trust too.
+    let out =
+        rewrite_gemini_passthrough(&s(&["--approval-mode", "plan", "-p", "t"]), &PLAIN).unwrap();
+    assert!(!out.args.iter().any(|a| a == "--skip-trust"));
+}
+
+#[test]
+fn an_interactive_launch_gets_no_trust_or_approval_flags() {
+    let out = rewrite_gemini_passthrough(&s(&["--model", "gemini-2.5-pro"]), &PLAIN).unwrap();
+    assert_eq!(out.args, s(&["--model", "gemini-2.5-pro"]));
+}
+
+#[test]
+fn the_contract_comes_before_the_task_and_guidance_after_it() {
+    let launch = GeminiLaunch {
+        contract: Some("CONTRACT\n"),
+        guidance: Some("GUIDANCE"),
+        trust_chosen: false,
+    };
+    let out = rewrite_gemini_passthrough(&s(&["-p", "TASK"]), &launch).unwrap();
+    let text =
+        std::fs::read_to_string(pointer_target(value_after(&out.args, "-p").unwrap())).unwrap();
+    let (contract, task, guidance) = (
+        text.find("CONTRACT").unwrap(),
+        text.find("TASK").unwrap(),
+        text.find("GUIDANCE").unwrap(),
+    );
+    assert!(contract < task && task < guidance, "{text}");
+    assert_eq!(out.prompt_block, PromptBlock::Added);
+}
+
+#[test]
+fn long_lines_are_split_so_the_reader_keeps_every_character() {
+    let long = "é".repeat(MAX_LINE_UNITS * 2 + 5);
+    let (out, split) = split_long_lines(&format!("short\n{long}\nend"));
+    assert!(split);
+    for line in out.lines() {
+        assert!(line.encode_utf16().count() <= MAX_LINE_UNITS + CONTINUED.encode_utf16().count());
+    }
+    let rejoined = out.replace(&format!("{CONTINUED}\n"), "");
+    assert_eq!(rejoined, format!("short\n{long}\nend"));
+    // Characters outside the basic plane count twice, as Gemini counts them.
+    let wide = "\u{1F600}".repeat(MAX_LINE_UNITS);
+    let (out, _) = split_long_lines(&wide);
+    assert!(
+        out.lines()
+            .all(|l| l.encode_utf16().count() <= MAX_LINE_UNITS + 2)
+    );
+}
+
+#[test]
+fn short_prompts_are_kept_byte_for_byte() {
+    let task = "line one\n\nline two\n";
+    assert_eq!(split_long_lines(task), (task.to_string(), false));
+    assert_eq!(compose_prompt(task, &PLAIN), task);
+    let long = "x".repeat(MAX_LINE_UNITS + 1);
+    assert!(compose_prompt(&long, &PLAIN).starts_with("(Lines longer than"));
 }

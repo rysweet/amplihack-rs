@@ -290,7 +290,7 @@ pub(super) fn prepare_with(i: &Inputs<'_>) -> Inject {
     }
 }
 
-enum WriteError {
+pub(super) enum WriteError {
     NotPrivate,
     Io(String),
 }
@@ -351,7 +351,7 @@ fn write_compact_scoped(
 /// The amplihack home must be a real directory owned by this user that no
 /// group or other user can write (SR-15).
 #[cfg(unix)]
-fn home_is_private(home: &Path) -> bool {
+pub(super) fn home_is_private(home: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     std::fs::symlink_metadata(home).is_ok_and(|m| {
         m.is_dir() && m.uid() == amplihack_utils::secure_files::euid() && m.mode() & 0o022 == 0
@@ -359,14 +359,14 @@ fn home_is_private(home: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn home_is_private(_home: &Path) -> bool {
+pub(super) fn home_is_private(_home: &Path) -> bool {
     false
 }
 
 /// Creates or checks `runtime/` (0700, ours, not a symlink), tightening a
 /// directory of ours that an older install left at a wider mode.
 #[cfg(unix)]
-fn private_runtime_dir(dir: &Path) -> Result<(), WriteError> {
+pub(super) fn private_runtime_dir(dir: &Path) -> Result<(), WriteError> {
     use amplihack_utils::secure_files::{ensure_private_dir, euid};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     if ensure_private_dir(dir).is_ok() {
@@ -380,6 +380,11 @@ fn private_runtime_dir(dir: &Path) -> Result<(), WriteError> {
         .map_err(|e| WriteError::Io(format!("runtime dir mode not set: {}", e.kind())))?;
     tracing::info!("tightened {} to mode 0700", dir.display());
     ensure_private_dir(dir).map_err(|_| WriteError::NotPrivate)
+}
+
+#[cfg(not(unix))]
+pub(super) fn private_runtime_dir(_dir: &Path) -> Result<(), WriteError> {
+    Err(WriteError::NotPrivate)
 }
 
 #[cfg(unix)]
