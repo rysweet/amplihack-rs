@@ -27,6 +27,9 @@ mod contract_file;
 pub(crate) mod gemini_args;
 /// Issue #3819: amplihack's hooks in a per-launch Gemini settings file.
 pub(crate) mod gemini_hooks;
+/// Issue #3819: a headless Gemini launch's JSON result, read for the
+/// response, the step's token counts and a quota stop.
+pub(crate) mod gemini_output;
 pub(crate) mod hook_settings;
 // Issue #3162: where a launch puts operator guidance, and drop records.
 mod guidance_route;
@@ -61,6 +64,8 @@ mod tests_command;
 mod tests_env;
 #[cfg(test)]
 mod tests_gemini_args;
+#[cfg(test)]
+mod tests_gemini_output;
 #[cfg(test)]
 mod tests_issue_2030_contract;
 #[cfg(all(test, unix))]
@@ -935,6 +940,12 @@ fn run_launch_core(
         if rewritten.stdin_payload.is_some() || stdin_trailer {
             cmd.stdin(std::process::Stdio::piped());
         }
+        // Issue #3819: a headless Gemini launch's JSON result is read here,
+        // so both its pipes come back to amplihack.
+        if rewritten.gemini_json {
+            cmd.stdout(std::process::Stdio::piped());
+            cmd.stderr(std::process::Stdio::piped());
+        }
         let routed_copilot = proxy_config.is_some()
             && proxy_target == Some(amplihack_utils::litellm_proxy::CliTarget::CopilotCli);
         validate_routed_copilot_workspace(&execution_dir, routed_copilot)?;
@@ -1039,6 +1050,10 @@ fn run_launch_core(
             }
         };
 
+        let gemini_reader = rewritten
+            .gemini_json
+            .then(|| gemini_output::Reader::start(child.take_stdout(), child.take_stderr()));
+
         if extras_omitted && let Some(hooks) = extra_hooks.as_ref() {
             let step = guidance_step_id
                 .as_deref()
@@ -1127,6 +1142,19 @@ fn run_launch_core(
 
         // Wait for child or signal
         let exit_code = wait_for_child_or_signal(&mut child, &shutdown);
+        if let Some(reader) = gemini_reader {
+            let run_dir = std::env::var_os("AMPLIHACK_RUN_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+            let run_id = std::env::var("AMPLIHACK_RUN_ID")
+                .ok()
+                .filter(|v| !v.is_empty());
+            reader.finish(
+                run_dir.as_deref(),
+                run_id.as_deref(),
+                nested_in.as_deref().or(guidance_step_id.as_deref()),
+            );
+        }
         // PR #2567 M2: the writer sets its flags before it closes the child's
         // stdin, and the child exits only after that EOF, so they are final
         // here. They are read before the writer is joined or detached.

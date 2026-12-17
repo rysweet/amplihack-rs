@@ -156,3 +156,57 @@ When the Gemini process runs under GitHub Actions (`GITHUB_SHA` set), Gemini
 removes every variable outside its allow list from a hook's environment,
 `AMPLIHACK_*` included. The hooks still run, but without the recipe step's
 variables they cannot deliver operator guidance to a running step.
+
+## Model tiers
+
+The shipped `gemini` column maps `strong` to `gemini-2.5-pro`, `standard` to
+`gemini-3.5-flash` and `fast` to `gemini-3.1-flash-lite`. A step's tier reaches
+Gemini as `--model <id>`, and its line in `model-tiers.jsonl` names the
+`gemini` column and the tier. Gemini CLI has no reasoning-effort control, so
+none is written. See [model tiers](model-tiers.md).
+
+## Limit stops
+
+Under `-o json` Gemini CLI reports a stop on stderr as JSON, after it has
+retried a 429 itself. `amplihack gemini` reads `error.type` and
+`error.message` from that report and, for a quota stop, prints one line of
+its own that the limit readers shared by every harness recognise:
+
+| Gemini error | Limit kind | Reset |
+|---|---|---|
+| `TerminalQuotaError` or `RetryableQuotaError` whose message names a spend or spending cap | spend | none |
+| any other `TerminalQuotaError` or `RetryableQuotaError`, such as the daily quota | session | the `reset after 2h30m15s` the message states, if any |
+| a server capacity shortage that states no quota reset | not a limit | |
+| every other error | not a limit | |
+
+A relative reset longer than seven days, or one that does not parse, gives no
+reset; none is guessed. The generic 429 markers are unchanged, so a 429 that
+is not a Gemini stop is still a short-lived fault. Gemini's workspace-credits
+stop (`INSUFFICIENT_G1_CREDITS_BALANCE`) does not reach the JSON report by
+name, so it is read as a session stop rather than a credits one.
+
+## Output and usage record
+
+A headless launch (`-p`) with no `-o` or `--output-format` of the caller's
+own gets `--output-format json`. amplihack reads Gemini's JSON result and
+prints only its `response` on stdout, so a recipe step's answer is plain
+text, as for the other binaries. Gemini's stderr is passed on line by line.
+Output that is not Gemini's JSON is passed on as it came. A caller who
+chose an output format gets Gemini's own output, and no usage is recorded.
+
+Each headless launch inside a run (`AMPLIHACK_RUN_DIR` set) appends one line
+to `agent-usage.jsonl` in the run directory, under the lock and the
+best-effort rules of `model-tiers.jsonl`:
+
+| Field | Meaning |
+|---|---|
+| `v` | schema version, `1` |
+| `seq` | launch number within the run |
+| `run_id`, `step_id` | the run and the step, when set |
+| `harness` | `gemini` |
+| `models` | the model ids Gemini reported |
+| `input_tokens`, `output_tokens`, `cached_tokens`, `thoughts_tokens`, `tool_tokens`, `total_tokens` | Gemini's `stats.models.*.tokens`, summed over the models |
+| `cost_usd` | left out: Gemini CLI reports no cost |
+
+The line holds counts only: no prompt, response, path, argv or credential.
+amplihack enforces no cap. A caller settles the counts against its own.

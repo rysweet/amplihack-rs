@@ -45,6 +45,18 @@ impl ManagedChild {
         self.child.stdin.take()
     }
 
+    /// Take the child's stdout pipe, when it was spawned with
+    /// `Stdio::piped()` (issue #3819: a Gemini step's JSON result).
+    pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+        self.child.stdout.take()
+    }
+
+    /// Take the child's stderr pipe, when it was spawned with
+    /// `Stdio::piped()` (issue #3819: a Gemini step's JSON error report).
+    pub fn take_stderr(&mut self) -> Option<std::process::ChildStderr> {
+        self.child.stderr.take()
+    }
+
     /// Get the child's PID.
     pub fn id(&self) -> u32 {
         self.child.id()

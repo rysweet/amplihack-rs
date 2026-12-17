@@ -108,11 +108,28 @@ pub(crate) struct Record {
 /// Does nothing when `run_dir` is `None` or is not an existing directory;
 /// amplihack never creates a run directory for this file.
 pub(crate) fn append(run_dir: Option<&Path>, record: &Record) {
+    append_numbered(run_dir, RECORD_FILE, |seq| {
+        let mut numbered = record.clone();
+        numbered.seq = seq;
+        serde_json::to_string(&numbered).ok()
+    });
+}
+
+/// Append the line `line` builds for its sequence number to `file_name` in
+/// `run_dir`, under the rules [`append`] states: nothing without an existing
+/// run directory, no symlink followed, a mode of 0600, and a lock that is
+/// skipped rather than waited for. Shared with the agent usage record (issue
+/// #3819).
+pub(crate) fn append_numbered(
+    run_dir: Option<&Path>,
+    file_name: &str,
+    line: impl FnOnce(u64) -> Option<String>,
+) {
     let Some(dir) = run_dir else { return };
     if !fs::metadata(dir).is_ok_and(|meta| meta.is_dir()) {
         return;
     }
-    let path = dir.join(RECORD_FILE);
+    let path = dir.join(file_name);
     let mut options = OpenOptions::new();
     options.read(true).append(true).create(true);
     #[cfg(unix)]
@@ -136,9 +153,8 @@ pub(crate) fn append(run_dir: Option<&Path>, record: &Record) {
     if FileExt::try_lock_exclusive(&file).is_err() {
         return;
     }
-    let mut numbered = record.clone();
-    numbered.seq = count_lines(&mut file) + 1;
-    if let Ok(line) = serde_json::to_string(&numbered) {
+    let seq = count_lines(&mut file) + 1;
+    if let Some(line) = line(seq) {
         let _ = writeln!(file, "{line}");
         let _ = file.flush();
     }

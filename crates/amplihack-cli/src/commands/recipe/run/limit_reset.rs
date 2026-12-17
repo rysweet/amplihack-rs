@@ -132,3 +132,64 @@ fn resolve(tz: &Tz, naive: NaiveDateTime) -> Option<i64> {
         }
     })
 }
+
+/// The longest relative reset read, in seconds: the weekly window. A longer
+/// one gives no reset rather than a guessed one.
+const MAX_RELATIVE_SECS: i64 = 7 * 86_400;
+
+/// Issue #3819: the relative form of a reset, the fragment after
+/// `reset after `, such as `2h30m15s`, `45m` or `12.5s`, as Gemini CLI's
+/// quota message states it ("Your quota will reset after 2h30m15s.").
+///
+/// Grammar: hours, minutes and seconds, each optional but at least one, in
+/// that order, each a run of at most six digits and its unit letter in any
+/// case. Seconds may carry a fraction, which rounds up. What follows must not
+/// be a letter or a digit. Anything else, or a total over seven days, gives
+/// no reset: none is ever guessed. The instant is `now` plus the total.
+pub(super) fn parse_relative(fragment: &str, now: i64) -> Option<i64> {
+    let bytes = fragment.as_bytes();
+    let mut at = 0;
+    let mut total: i64 = 0;
+    let mut seen = false;
+    for (unit, scale) in [(b'h', 3600), (b'm', 60), (b's', 1)] {
+        let digits = bytes[at..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        if digits == 0 || digits > 6 {
+            continue;
+        }
+        let whole = number(&bytes[at..at + digits]);
+        let mut end = at + digits;
+        let mut fraction = false;
+        if unit == b's' && bytes.get(end) == Some(&b'.') {
+            let tail = bytes[end + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
+            if tail == 0 || tail > 9 {
+                return None;
+            }
+            fraction = bytes[end + 1..end + 1 + tail].iter().any(|&c| c != b'0');
+            end += 1 + tail;
+        }
+        if !bytes
+            .get(end)
+            .is_some_and(|c| c.to_ascii_lowercase() == unit)
+        {
+            // Digits with no unit, or another unit: a malformed fragment,
+            // unless no part has been read and this is a later unit's turn.
+            if unit == b's' || seen {
+                return None;
+            }
+            continue;
+        }
+        total = total.checked_add(i64::from(whole) * scale + i64::from(fraction))?;
+        at = end + 1;
+        seen = true;
+    }
+    if !seen || bytes.get(at).is_some_and(u8::is_ascii_alphanumeric) {
+        return None;
+    }
+    (total <= MAX_RELATIVE_SECS).then(|| now.saturating_add(total))
+}

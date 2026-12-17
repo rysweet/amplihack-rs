@@ -62,3 +62,18 @@ effort = "low"
 # name there would depend on the account. Every tier therefore uses Copilot's
 # own default model.
 [copilot]
+
+# Gemini CLI (issue #3819). Concrete ids from Gemini CLI 0.74.0's own model
+# list, never its `pro`, `flash` or `auto` aliases, for the reason the Claude
+# column gives. `strong` is Gemini's default pro model, `standard` its default
+# flash model and `fast` its flash-lite model. Gemini CLI has no launch control
+# for reasoning effort, so no cell names one. An instance whose account has
+# other models writes its own `[gemini.<tier>]` cell.
+[gemini.strong]
+model = "gemini-2.5-pro"
+
+[gemini.standard]
+model = "gemini-3.5-flash"
+
+[gemini.fast]
+model = "gemini-3.1-flash-lite"

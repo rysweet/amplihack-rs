@@ -276,3 +276,39 @@ fn short_prompts_are_kept_byte_for_byte() {
     let long = "x".repeat(MAX_LINE_UNITS + 1);
     assert!(compose_prompt(&long, &PLAIN).starts_with("(Lines longer than"));
 }
+
+#[test]
+fn a_headless_run_asks_for_json_unless_the_caller_chose_a_format() {
+    let out = rewrite_gemini_passthrough(&s(&["-p", "task"]), &PLAIN).unwrap();
+    assert_eq!(value_after(&out.args, "--output-format"), Some("json"));
+    assert!(out.gemini_json);
+    for chosen in [
+        &["-o", "text"][..],
+        &["--output-format", "stream-json"][..],
+        &["--output-format=json"][..],
+    ] {
+        let mut args = s(chosen);
+        args.extend(s(&["-p", "task"]));
+        let out = rewrite_gemini_passthrough(&args, &PLAIN).unwrap();
+        assert!(!out.gemini_json, "{chosen:?}");
+        let formats = out
+            .args
+            .iter()
+            .filter(|a| *a == "-o" || a.starts_with("--output-format"))
+            .count();
+        assert_eq!(formats, 1, "{chosen:?}: the caller's choice is kept alone");
+    }
+}
+
+#[test]
+fn an_interactive_launch_gets_no_output_format() {
+    let out = rewrite_gemini_passthrough(&s(&["--model", "m"]), &PLAIN).unwrap();
+    assert!(!out.gemini_json);
+    assert!(!out.args.iter().any(|a| a == "--output-format"));
+}
+
+#[test]
+fn a_prompt_reading_like_a_format_flag_is_not_a_choice() {
+    let out = rewrite_gemini_passthrough(&s(&["-p", "-o"]), &PLAIN).unwrap();
+    assert!(out.gemini_json);
+}

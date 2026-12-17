@@ -3,7 +3,8 @@
 //! Each agent harness has one table: the markers the recipe runner's
 //! classifier matches (lowercased), and whichever message shapes that
 //! harness prints. Claude Code states a reset, in an epoch form and a text
-//! form; Codex states none and prints one whole line of its own. Every shape
+//! form; Codex states none and prints one whole line of its own, and Gemini
+//! (issue #3819) a whole line `amplihack gemini` prints for it. Every shape
 //! field is optional, so a row carries only the shapes its harness has and a
 //! reader skips a row that has none (issue #2911). Copilot gets its own row
 //! later.
@@ -27,16 +28,21 @@ pub(crate) enum Harness {
     /// OpenAI Codex. It states no reset and has no epoch form; its shapes
     /// are the whole-line messages in [`CODEX`] (issues #2911 and #2952).
     Codex,
+    /// Gemini CLI (issue #3819). Its stop reaches stderr as JSON, which
+    /// `amplihack gemini` turns into one whole line of its own
+    /// ([`gemini_limit_line`]); the shapes are those lines, in [`GEMINI`].
+    Gemini,
 }
 
 impl Harness {
-    pub(crate) const ALL: &'static [Harness] = &[Harness::Claude, Harness::Codex];
+    pub(crate) const ALL: &'static [Harness] = &[Harness::Claude, Harness::Codex, Harness::Gemini];
 
     /// The name written in log lines.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
+            Harness::Gemini => "gemini",
         }
     }
 
@@ -44,6 +50,7 @@ impl Harness {
         match self {
             Harness::Claude => &CLAUDE,
             Harness::Codex => &CODEX,
+            Harness::Gemini => &GEMINI,
         }
     }
 }
@@ -63,6 +70,10 @@ struct Patterns {
     /// The text form of the reset follows the first occurrence of this.
     /// `None` for a harness whose message states no reset.
     anchor: Option<&'static str>,
+    /// The relative form of the reset (`2h30m15s`) follows the first
+    /// occurrence of this, in any case (issue #3819). `None` for a harness
+    /// that states no relative reset.
+    relative_anchor: Option<&'static str>,
     /// A line starting with this (either apostrophe) that also contains
     /// `limit` and the middle dot is the harness's own limit message. `None`
     /// for a harness that prints no such line.
@@ -224,6 +235,7 @@ const CLAUDE: Patterns = Patterns {
     ],
     epoch_marker: Some("Claude AI usage limit reached"),
     anchor: Some(RESETS),
+    relative_anchor: None,
     message_prefix: Some("You've hit your "),
     whole_lines: &[],
     rate_limit: CLAUDE_RATE_LIMIT,
@@ -249,6 +261,7 @@ const CODEX: Patterns = Patterns {
     markers: &[CODEX_CREDITS, CODEX_QUOTA],
     epoch_marker: None,
     anchor: None,
+    relative_anchor: None,
     message_prefix: None,
     whole_lines: &[
         WholeLine {
@@ -274,6 +287,101 @@ const CODEX: Patterns = Patterns {
     ],
     rate_limit: &[],
 };
+
+/// The line `amplihack gemini` prints for a Gemini spend stop (issue #3819).
+const GEMINI_SPEND: &str = "gemini usage limit (spend)";
+
+/// The line `amplihack gemini` prints for every other Gemini quota stop.
+const GEMINI_SESSION: &str = "gemini usage limit (session)";
+
+/// Gemini CLI's own words before a relative reset ("Your quota will reset
+/// after 2h30m15s.").
+const GEMINI_RESET_AFTER: &str = "reset after ";
+
+/// Gemini CLI's patterns (issue #3819).
+///
+/// Gemini CLI 0.74.0 run with `-o json` reports a stop on stderr as
+/// pretty-printed JSON, `[ERROR] {"error": {"type": ..., "message": ...}}`,
+/// after retrying a 429 itself. No line of that is a message a reader here
+/// can hold to a position, so `amplihack gemini` reads the JSON and prints
+/// one whole line of its own, built by [`gemini_limit_line`]. These shapes
+/// are those lines. Both contain "usage limit", which the classifier
+/// already matches in [`CLAUDE`]'s markers, so this row adds no marker and
+/// the generic 429 envelopes stay transient (#2857).
+const GEMINI: Patterns = Patterns {
+    markers: &[],
+    epoch_marker: None,
+    anchor: None,
+    relative_anchor: Some(GEMINI_RESET_AFTER),
+    message_prefix: None,
+    whole_lines: &[
+        WholeLine {
+            opens: &[GEMINI_SPEND],
+            ends: None,
+            kind: LimitKind::Spend,
+        },
+        WholeLine {
+            opens: &[GEMINI_SESSION],
+            ends: None,
+            kind: LimitKind::Session,
+        },
+    ],
+    rate_limit: &[],
+};
+
+/// The longest Gemini message, in characters, a limit line carries.
+const GEMINI_MESSAGE_CHARS: usize = 400;
+
+/// Issue #3819: the one line `amplihack gemini` prints when Gemini CLI
+/// stopped on a quota, or `None` when its error is not one.
+///
+/// `error_type` and `message` are the `error.type` and `error.message` of
+/// Gemini's JSON error report. Only Gemini's two quota error types count:
+/// `TerminalQuotaError` and `RetryableQuotaError`, the second reaching here
+/// only once Gemini's own retries are spent. Of those, a server capacity
+/// shortage ("exhausted your capacity", "capacity exceeded",
+/// `MODEL_CAPACITY_EXHAUSTED`) that states no quota reset is not a limit of
+/// the account and gives `None`, as Gemini itself treats it as transient. A
+/// message naming a spend or spending cap, which is Gemini's own test, is a
+/// spend stop; every other quota stop is a session one.
+///
+/// The line is `Gemini usage limit (<kind>): <message>`, with the message on
+/// one line, control characters removed and cut to
+/// [`GEMINI_MESSAGE_CHARS`], so a stated reset stays readable by
+/// [`limit_message`].
+pub(crate) fn gemini_limit_line(error_type: &str, message: &str) -> Option<String> {
+    if !matches!(error_type, "TerminalQuotaError" | "RetryableQuotaError") {
+        return None;
+    }
+    let one_line: String = message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let lower = one_line.to_ascii_lowercase();
+    let capacity = [
+        "exhausted your capacity",
+        "capacity exceeded",
+        "model_capacity_exhausted",
+    ]
+    .iter()
+    .any(|p| lower.contains(p));
+    if capacity && !lower.contains(GEMINI_RESET_AFTER) {
+        return None;
+    }
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let spend = words
+        .windows(2)
+        .any(|pair| matches!(pair[0], "spend" | "spending") && pair[1] == "cap");
+    let label = if spend { "spend" } else { "session" };
+    let shown: String = one_line.chars().take(GEMINI_MESSAGE_CHARS).collect();
+    Some(format!("Gemini usage limit ({label}): {shown}"))
+}
 
 /// The 429 envelopes Claude Code prints: the one definition of the phrases
 /// (issue #2857).
@@ -372,11 +480,18 @@ pub(crate) fn limit_message(stderr: &[u8], stdout: &[u8], now: i64) -> Option<Li
         let line = positioned(&err, &out, |l| shaped(p, l))?;
         let reset = match p.epoch_marker.and_then(|m| line.strip_prefix(m)) {
             Some(rest) => epoch_digits(rest.as_bytes()),
-            None => p.anchor.and_then(|anchor| {
-                line.to_ascii_lowercase()
-                    .find(anchor)
-                    .and_then(|at| limit_reset::parse(&line[at + anchor.len()..], now))
-            }),
+            None => p
+                .anchor
+                .and_then(|anchor| {
+                    line.to_ascii_lowercase()
+                        .find(anchor)
+                        .and_then(|at| limit_reset::parse(&line[at + anchor.len()..], now))
+                })
+                .or_else(|| {
+                    let anchor = p.relative_anchor?;
+                    let at = line.to_ascii_lowercase().find(anchor)?;
+                    limit_reset::parse_relative(&line[at + anchor.len()..], now)
+                }),
         };
         Some(LimitMessage {
             harness: h,

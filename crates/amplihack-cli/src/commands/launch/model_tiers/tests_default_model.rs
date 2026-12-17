@@ -236,7 +236,12 @@ fn a_claude_operator_default_never_reaches_copilot() {
 fn a_harness_with_no_column_ignores_the_operator_default() {
     let table = Table::shipped();
     let args = argv(&["--model", "strong", "-p"]);
-    let out = resolve(&with_default("gemini", &args, table, Some(CLAUDE_ID)));
+    let out = resolve(&with_default(
+        "an-invented-tool",
+        &args,
+        table,
+        Some(CLAUDE_ID),
+    ));
     assert_eq!(
         model_of(&out.argv),
         None,
@@ -247,8 +252,8 @@ fn a_harness_with_no_column_ignores_the_operator_default() {
         out.record.as_ref().and_then(|r| r.fallback),
         Some(Fallback::NoColumn)
     );
-    assert_no_default_notice("gemini", &out.notices);
-    assert_same_as_unset("gemini", &args, table, CLAUDE_ID);
+    assert_no_default_notice("an-invented-tool", &out.notices);
+    assert_same_as_unset("an-invented-tool", &args, table, CLAUDE_ID);
 }
 
 #[test]
@@ -469,7 +474,7 @@ fn no_operator_default_leaves_the_table_in_force() {
     );
 
     let args = argv(&["--model", "strong", "-p"]);
-    let out = resolve(&with_default("gemini", &args, table, None));
+    let out = resolve(&with_default("an-invented-tool", &args, table, None));
     assert_eq!(
         out.record.as_ref().and_then(|r| r.fallback),
         Some(Fallback::NoColumn),

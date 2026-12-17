@@ -13,6 +13,7 @@
 //! | `-p <pointer sentence>` | a pointer to a private copy of the file it names |
 //! | `-p <pointer sentence>`, file not readable | unchanged, with a warning |
 //! | `-p` with no `--approval-mode`, `-y` or `--yolo` | `--approval-mode yolo` and `--skip-trust` added |
+//! | `-p` with no `-o` or `--output-format` | `--output-format json` added; the launch prints only the response |
 //! | `--model M` and every other argument | unchanged |
 //! | anything after `--` | unchanged |
 //!
@@ -54,6 +55,7 @@ use tempfile::TempDir;
 pub(crate) const GEMINI_HELP_FIXTURE: &str = include_str!("fixtures/gemini-help-0.74.0.txt");
 
 const INCLUDE_DIRECTORIES: &str = "--include-directories";
+const OUTPUT_FORMAT: &str = "--output-format";
 const PROMPT_FILE_NAME: &str = "gemini-prompt.md";
 /// The longest line, in UTF-16 code units as Gemini counts them, that the
 /// private copy keeps whole. Gemini's reader shortens lines over 2,000.
@@ -103,6 +105,27 @@ pub(crate) fn has_approval_choice(args: &[String]) -> bool {
             || arg == "-y"
             || arg == "--yolo"
         {
+            return true;
+        }
+        i += match prompt_flag(arg) {
+            Some((_, None)) => 2,
+            _ => 1,
+        };
+    }
+    false
+}
+
+/// Whether `args` hold the caller's own output format before `--`:
+/// `-o`, `--output-format` or `--output-format=`. A prompt value that
+/// happens to read like a flag does not count.
+pub(crate) fn has_output_format_choice(args: &[String]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            return false;
+        }
+        if arg == "-o" || arg == OUTPUT_FORMAT || arg.starts_with("--output-format=") {
             return true;
         }
         i += match prompt_flag(arg) {
@@ -293,6 +316,13 @@ pub(crate) fn rewrite_gemini_passthrough(
             out.push("--skip-trust".to_string());
         }
     }
+    // Issue #3819: a headless launch asks for Gemini's JSON result, which
+    // carries the step's token counts, unless the caller chose a format.
+    let gemini_json = headless && !has_output_format_choice(args);
+    if gemini_json {
+        out.push(OUTPUT_FORMAT.to_string());
+        out.push("json".to_string());
+    }
     if let Some(dir) = dir.as_ref() {
         include.push(dir.path().to_string_lossy().into_owned());
     }
@@ -303,6 +333,7 @@ pub(crate) fn rewrite_gemini_passthrough(
     out.extend(tail);
     let mut rewritten = Rewritten::from_parts(out, None, dir);
     rewritten.prompt_block = prompt_block;
+    rewritten.gemini_json = gemini_json;
     Ok(rewritten)
 }
 

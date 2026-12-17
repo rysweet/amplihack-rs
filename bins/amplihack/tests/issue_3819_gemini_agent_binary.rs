@@ -204,6 +204,8 @@ if [ -n "$SAVE" ]; then
   echo '{"saved":true}' > "$g/settings.part" && mv -f "$g/settings.part" "$g/settings.json"
   echo 'fake login' > "$g/oauth.part" && mv -f "$g/oauth.part" "$g/oauth_creds.json"
 fi
+if [ -n "$ERR" ]; then cat "$ERR" >&2; exit 1; fi
+if [ -n "$OUT" ]; then cat "$OUT"; exit 0; fi
 echo "fake gemini ran"
 "#;
 
@@ -261,6 +263,27 @@ impl GeminiRun {
         let output = command.output().expect("run amplihack gemini");
         assert!(output.status.success(), "{output:?}");
         output
+    }
+
+    /// Like [`Self::run`], without requiring the launch to succeed.
+    fn run_any(&self, args: &[&str], extra: &[(&str, &str)]) -> std::process::Output {
+        let mut command = crate::isolated_amplihack::isolated(env!("CARGO_BIN_EXE_amplihack"));
+        command
+            .env_clear()
+            .env(crate::isolated_amplihack::HOME_GUARD_ENV, "1")
+            .env("PATH", &self.path)
+            .env("HOME", self.fx.home())
+            .env("TMPDIR", std::env::temp_dir())
+            .env("AMPLIHACK_NONINTERACTIVE", "1")
+            .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
+            .env("REC", &self.rec)
+            .current_dir(self.fx.work())
+            .arg("gemini")
+            .args(args);
+        for (key, value) in extra {
+            command.env(key, value);
+        }
+        command.output().expect("run amplihack gemini")
     }
 
     fn argv(&self) -> Vec<String> {
@@ -539,4 +562,136 @@ fn a_callers_extension_list_is_kept_and_the_missing_hooks_are_named() {
         String::from_utf8_lossy(&output.stderr).contains("hooks not added"),
         "{output:?}"
     );
+}
+
+/// Gemini CLI 0.74.0's JSON result for a headless run, trimmed.
+#[cfg(unix)]
+const JSON_RESULT: &str = r#"{
+  "session_id": "s-1",
+  "response": "The step's answer.",
+  "stats": {
+    "models": {
+      "gemini-2.5-pro": {
+        "tokens": {"input": 100, "prompt": 140, "candidates": 30, "total": 200, "cached": 40, "thoughts": 25, "tool": 5}
+      }
+    }
+  }
+}
+"#;
+
+/// A recipe step's tier reaches Gemini as its shipped model and is recorded
+/// under the gemini column; the step's answer is Gemini's response alone, and
+/// its token counts are appended to the run's usage record.
+#[cfg(unix)]
+#[test]
+fn a_tiered_step_records_its_tier_and_its_usage_and_answers_with_the_response() {
+    let run = GeminiRun::new();
+    let run_dir = run.fx.dir.path().join("run-dir");
+    fs::create_dir_all(&run_dir).unwrap();
+    let out = run.fx.dir.path().join("result.json");
+    fs::write(&out, JSON_RESULT).unwrap();
+    let output = run.run(
+        &[
+            "--subprocess-safe",
+            "--",
+            "--model",
+            "strong",
+            "-p",
+            "do the step",
+        ],
+        &[
+            ("OUT", out.to_str().unwrap()),
+            ("AMPLIHACK_RUN_DIR", run_dir.to_str().unwrap()),
+            ("AMPLIHACK_RUN_ID", "run-3819"),
+            ("AMPLIHACK_RECIPE_RUN_ID", "run-3819"),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.trim_end(), "The step's answer.", "{output:?}");
+
+    let argv = run.argv();
+    let at = |flag: &str| argv.iter().position(|a| a == flag);
+    assert_eq!(
+        argv[at("--output-format").expect("json asked for") + 1],
+        "json"
+    );
+    let model = &argv[at("--model").expect("a model") + 1];
+    assert!(model.starts_with("gemini-"), "{argv:?}");
+
+    let tiers = fs::read_to_string(run_dir.join("model-tiers.jsonl")).expect("tier record");
+    let tier: serde_json::Value = serde_json::from_str(tiers.lines().last().unwrap()).unwrap();
+    assert_eq!(tier["column"], "gemini");
+    assert_eq!(tier["tier"], "strong");
+    assert_eq!(tier["effective_model"], model.as_str());
+
+    let usage = fs::read_to_string(run_dir.join("agent-usage.jsonl")).expect("usage record");
+    let lines: Vec<&str> = usage.lines().collect();
+    assert_eq!(lines.len(), 1, "{usage}");
+    let line: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(line["harness"], "gemini");
+    assert_eq!(line["run_id"], "run-3819");
+    assert_eq!(line["input_tokens"], 100);
+    assert_eq!(line["output_tokens"], 30);
+    assert_eq!(line["cached_tokens"], 40);
+    assert_eq!(line["thoughts_tokens"], 25);
+    assert_eq!(line["tool_tokens"], 5);
+    assert_eq!(line["total_tokens"], 200);
+    assert!(line.get("cost_usd").is_none(), "{line}");
+    assert!(
+        !usage.contains("do the step"),
+        "no prompt text in the record"
+    );
+}
+
+/// A Gemini quota stop exits non-zero, and amplihack adds a line the limit
+/// readers recognise, carrying the reset Gemini stated.
+#[cfg(unix)]
+#[test]
+fn a_quota_stop_exits_non_zero_with_a_limit_line() {
+    let run = GeminiRun::new();
+    let err = run.fx.dir.path().join("error.txt");
+    fs::write(
+        &err,
+        "[ERROR] {\n  \"session_id\": \"s-1\",\n  \"error\": {\n    \"type\": \"TerminalQuotaError\",\n    \
+         \"message\": \"You have exhausted your capacity on this model. Your quota will reset after 1h.\",\n    \
+         \"code\": 1\n  }\n}\n",
+    )
+    .unwrap();
+    let output = run.run_any(
+        &["--subprocess-safe", "--", "-p", "do the step"],
+        &[("ERR", err.to_str().unwrap())],
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("\"type\": \"TerminalQuotaError\""),
+        "Gemini's own report is passed on: {stderr}"
+    );
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l.to_ascii_lowercase().contains("usage limit") && l.contains("reset after 1h")),
+        "{stderr}"
+    );
+}
+
+/// An ordinary Gemini error is not reported as a limit.
+#[cfg(unix)]
+#[test]
+fn an_ordinary_error_adds_no_limit_line() {
+    let run = GeminiRun::new();
+    let err = run.fx.dir.path().join("error.txt");
+    fs::write(
+        &err,
+        "[ERROR] {\n  \"error\": {\n    \"type\": \"FatalAuthenticationError\",\n    \
+         \"message\": \"Please set an Auth method.\",\n    \"code\": 41\n  }\n}\n",
+    )
+    .unwrap();
+    let output = run.run_any(
+        &["--subprocess-safe", "--", "-p", "do the step"],
+        &[("ERR", err.to_str().unwrap())],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+    assert!(!stderr.contains("usage limit"), "{stderr}");
 }
