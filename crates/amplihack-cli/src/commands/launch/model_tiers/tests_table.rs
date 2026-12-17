@@ -313,9 +313,9 @@ fn every_claude_compatible_tool_shares_one_column() {
 
 #[test]
 fn an_unknown_tool_gets_its_own_column_name_and_no_shipped_entries() {
-    assert_eq!(column_for("gemini"), "gemini");
+    assert_eq!(column_for("an-invented-tool"), "an-invented-tool");
     assert!(
-        !Table::shipped().has_column("gemini"),
+        !Table::shipped().has_column("an-invented-tool"),
         "a tool amplihack learns to launch later has no shipped column, which is what \
          makes its tiers fall back rather than guess"
     );
@@ -471,7 +471,22 @@ fn the_shipped_table_parses_and_declares_its_version() {
         );
     }
 
-    for column in ["claude", "codex", "copilot"] {
+    // Issue #3819: Gemini's column names a concrete model for every tier and
+    // no effort, because Gemini CLI has no launch control for one.
+    for tier in Tier::ALL {
+        let entry = table
+            .entry("gemini", tier)
+            .unwrap_or_else(|| panic!("no gemini cell for {}", tier.as_str()));
+        let model = entry.model.as_deref().unwrap_or_default();
+        assert!(
+            model.starts_with("gemini-") && validate_model_id(model).is_ok(),
+            "gemini/{}: a concrete Gemini id, not an alias: {model:?}",
+            tier.as_str()
+        );
+        assert_eq!(entry.effort, None, "gemini/{}", tier.as_str());
+    }
+
+    for column in ["claude", "codex", "copilot", "gemini"] {
         assert_eq!(
             table.max_effort(column),
             None,

@@ -140,6 +140,24 @@ done
 run "$host_path" CLAUDECODE=
 expect "an empty marker is no marker" codex
 
+# --- issue #3819: gemini markers sit between Claude's ----------------------
+# A Gemini hook gets GEMINI_PROJECT_DIR and the CLAUDE_PROJECT_DIR alias.
+run "$host_path" GEMINI_PROJECT_DIR=/w CLAUDE_PROJECT_DIR=/w
+expect "a gemini hook environment" gemini
+run "$host_path" GEMINI_CLI=1 CLAUDECODE=1
+expect "claude inside a gemini shell" claude
+# A description ranks by its CLI's first marker, as rank_session_markers does.
+run "$host_path" AMPLIHACK_AGENT_BINARY=gemini AMPLIHACK_AGENT_BINARY_SOURCE=session:gemini COPILOT_CLI=1
+expect "session:gemini over a copilot marker" gemini
+run "$host_path" AMPLIHACK_AGENT_BINARY=gemini AMPLIHACK_AGENT_BINARY_SOURCE=session:gemini CLAUDE_CODE_ENTRYPOINT=cli
+expect "a claude marker over session:gemini" claude
+run "$host_path" AMPLIHACK_AGENT_BINARY=claude AMPLIHACK_AGENT_BINARY_SOURCE=session:claude GEMINI_CLI=1
+expect "session:claude over a gemini marker" claude
+run "$host_path" AMPLIHACK_AGENT_BINARY=codex AMPLIHACK_AGENT_BINARY_SOURCE=session:codex GEMINI_CLI=1
+expect "a gemini marker over session:codex" gemini
+run "$host_path" AMPLIHACK_AGENT_BINARY=gemini AMPLIHACK_AGENT_BINARY_SOURCE=session:gemini
+expect "session:gemini alone" gemini
+
 out="$(
   cd "$work" || exit 1
   for entry in $shell_markers; do unset "${entry%%:*}"; done

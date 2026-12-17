@@ -74,7 +74,9 @@ fn validate_gateway_auto_mode(tool: auto_mode::AutoModeTool, args: &[String]) ->
         auto_mode::AutoModeTool::RustyClawd => {
             amplihack_utils::litellm_proxy::CliTarget::RustyClawd
         }
-        auto_mode::AutoModeTool::Codex | auto_mode::AutoModeTool::Amplifier => {
+        auto_mode::AutoModeTool::Codex
+        | auto_mode::AutoModeTool::Amplifier
+        | auto_mode::AutoModeTool::Gemini => {
             anyhow::bail!(
                 "the external LiteLLM gateway supports auto mode only for Claude, GitHub Copilot CLI, and rustyclawd"
             );
@@ -473,6 +475,35 @@ pub fn dispatch(command: Commands) -> Result<()> {
                 OverrideOrigin::User,
                 None,
             )
+        }
+        Commands::Gemini {
+            no_reflection,
+            subprocess_safe,
+            docker,
+            append,
+            auto,
+            max_turns,
+            ui,
+            prompt_file,
+            args,
+        } => {
+            if let Some(instruction) = append {
+                reject_gateway_append()?;
+                return append::run_append(&instruction);
+            }
+            if auto {
+                validate_gateway_auto_mode(auto_mode::AutoModeTool::Gemini, &args)?;
+                return auto_mode::run_auto_mode(
+                    auto_mode::AutoModeTool::Gemini,
+                    max_turns,
+                    ui,
+                    args,
+                    None,
+                    None,
+                    prompt_file,
+                );
+            }
+            launch::gemini_relaunch::run_gemini_launch(docker, no_reflection, subprocess_safe, args)
         }
         Commands::Plugin { command } => dispatch_plugin(command),
         Commands::Memory { command } => dispatch_memory(command),

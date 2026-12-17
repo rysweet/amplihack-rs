@@ -3,7 +3,8 @@
 //! Each agent harness has one table: the markers the recipe runner's
 //! classifier matches (lowercased), and whichever message shapes that
 //! harness prints. Claude Code states a reset, in an epoch form and a text
-//! form; Codex states none and prints one whole line of its own. Every shape
+//! form; Codex states none and prints one whole line of its own, and Gemini
+//! (issue #3819) a whole line `amplihack gemini` prints for it. Every shape
 //! field is optional, so a row carries only the shapes its harness has and a
 //! reader skips a row that has none (issue #2911). Copilot gets its own row
 //! later.
@@ -27,16 +28,21 @@ pub(crate) enum Harness {
     /// OpenAI Codex. It states no reset and has no epoch form; its shapes
     /// are the whole-line messages in [`CODEX`] (issues #2911 and #2952).
     Codex,
+    /// Gemini CLI (issue #3819). Its stop reaches stderr as JSON, which
+    /// `amplihack gemini` turns into one whole line of its own
+    /// ([`gemini_limit_line`]); the shapes are those lines, in [`GEMINI`].
+    Gemini,
 }
 
 impl Harness {
-    pub(crate) const ALL: &'static [Harness] = &[Harness::Claude, Harness::Codex];
+    pub(crate) const ALL: &'static [Harness] = &[Harness::Claude, Harness::Codex, Harness::Gemini];
 
     /// The name written in log lines.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
+            Harness::Gemini => "gemini",
         }
     }
 
@@ -44,6 +50,7 @@ impl Harness {
         match self {
             Harness::Claude => &CLAUDE,
             Harness::Codex => &CODEX,
+            Harness::Gemini => &GEMINI,
         }
     }
 }
@@ -63,6 +70,9 @@ struct Patterns {
     /// The text form of the reset follows the first occurrence of this.
     /// `None` for a harness whose message states no reset.
     anchor: Option<&'static str>,
+    /// Whether the line is one [`gemini_limit_line`] built, whose reset is
+    /// the instant [`stated_instant`] reads (issue #3819).
+    instant: bool,
     /// A line starting with this (either apostrophe) that also contains
     /// `limit` and the middle dot is the harness's own limit message. `None`
     /// for a harness that prints no such line.
@@ -224,6 +234,7 @@ const CLAUDE: Patterns = Patterns {
     ],
     epoch_marker: Some("Claude AI usage limit reached"),
     anchor: Some(RESETS),
+    instant: false,
     message_prefix: Some("You've hit your "),
     whole_lines: &[],
     rate_limit: CLAUDE_RATE_LIMIT,
@@ -249,6 +260,7 @@ const CODEX: Patterns = Patterns {
     markers: &[CODEX_CREDITS, CODEX_QUOTA],
     epoch_marker: None,
     anchor: None,
+    instant: false,
     message_prefix: None,
     whole_lines: &[
         WholeLine {
@@ -274,6 +286,224 @@ const CODEX: Patterns = Patterns {
     ],
     rate_limit: &[],
 };
+
+/// The line `amplihack gemini` prints for a Gemini spend stop (issue #3819).
+const GEMINI_SPEND: &str = "gemini usage limit (spend)";
+
+/// The line `amplihack gemini` prints for every other Gemini quota stop.
+const GEMINI_SESSION: &str = "gemini usage limit (session)";
+
+/// The words a relative reset follows in a Gemini quota message, lower case.
+///
+/// - `reset after `: the server's own text ("Your quota will reset after
+///   2h30m15s.").
+/// - `retry after `: what Gemini CLI appends to the server's message when
+///   the response carries a `RetryInfo` delay ("Suggested retry after
+///   3600s."), in `packages/core/src/utils/googleQuotaErrors.ts`. A delay
+///   over its five-minute ceiling makes the stop a `TerminalQuotaError`.
+/// - `retry in `: the server text Gemini CLI falls back to reading when there
+///   is no `RetryInfo` ("Please retry in 34.07s"), passed on unchanged.
+const GEMINI_RESET_ANCHORS: &[&str] = &["reset after ", "retry after ", "retry in "];
+
+/// What every line [`gemini_limit_line`] builds opens with.
+const GEMINI_OPENS: &str = "Gemini usage limit (";
+
+/// What the instant of a reset follows at the end of such a line.
+const GEMINI_RESETS: &str = " \u{b7} resets ";
+
+/// The form of that instant: UTC, to the second.
+const INSTANT: &str = "%Y-%m-%dT%H:%M:%SZ";
+
+/// The length of an [`INSTANT`], in bytes.
+const INSTANT_LEN: usize = 20;
+
+/// Gemini CLI's patterns (issue #3819).
+///
+/// Gemini CLI 0.74.0 run with `-o json` reports a stop on stderr as bare
+/// pretty-printed JSON, `{"session_id": ..., "error": {"type": ...,
+/// "message": ..., "code": ...}}`, after retrying a 429 itself (see
+/// `launch/fixtures/gemini-json-output-0.74.0.ts.txt`). No line of that is a message a reader here
+/// can hold to a position, so `amplihack gemini` reads the JSON and prints
+/// one whole line of its own, built by [`gemini_limit_line`]. These shapes
+/// are those lines. Both contain "usage limit", which the classifier
+/// already matches in [`CLAUDE`]'s markers, so this row adds no marker and
+/// the generic 429 envelopes stay transient (#2857).
+const GEMINI: Patterns = Patterns {
+    markers: &[],
+    epoch_marker: None,
+    anchor: None,
+    instant: true,
+    message_prefix: None,
+    whole_lines: &[
+        WholeLine {
+            opens: &[GEMINI_SPEND],
+            ends: None,
+            kind: LimitKind::Spend,
+        },
+        WholeLine {
+            opens: &[GEMINI_SESSION],
+            ends: None,
+            kind: LimitKind::Session,
+        },
+    ],
+    rate_limit: &[],
+};
+
+/// The longest Gemini message, in characters, a limit line carries.
+const GEMINI_MESSAGE_CHARS: usize = 400;
+
+/// Issue #3819: the one line `amplihack gemini` prints when Gemini CLI
+/// stopped on a quota, or `None` when its error is not one.
+///
+/// `error_type` and `message` are the `error.type` and `error.message` of
+/// Gemini's JSON error report. Only Gemini's two quota error types count:
+/// `TerminalQuotaError` and `RetryableQuotaError`, the second reaching here
+/// only once Gemini's own retries are spent.
+///
+/// Gemini CLI raises a server capacity shortage as a `TerminalQuotaError`
+/// too, so that it falls back to another model at once. Treating such a stop
+/// as not a limit of the account is amplihack's decision, not Gemini's: a
+/// message with Gemini's capacity words ("exhausted your capacity",
+/// "capacity exceeded", `MODEL_CAPACITY_EXHAUSTED`) that states no reset
+/// gives `None`, so nothing waits on a login that is not spent; it is a
+/// [`gemini_short_stop`] instead. Gemini also raises one from the response's
+/// `ErrorInfo` reason (`MODEL_CAPACITY_EXHAUSTED`, `MODEL_CAPACITY_EXCEEDED`)
+/// with the server's message, which need not hold those words. The JSON
+/// report under `-o json` carries only the error's type, message and code,
+/// not the reason, so such a stop cannot be told apart here and reads as a session
+/// stop; its wait then ends at a stated reset, a change of login or
+/// guidance.
+///
+/// A message naming a spend or spending cap, which is Gemini's own test, is
+/// a spend stop; every other quota stop is a session one.
+///
+/// The line is `Gemini usage limit (<kind>): <message>`, with the message on
+/// one line, control characters removed and cut to
+/// [`GEMINI_MESSAGE_CHARS`]. Gemini states a reset only as a time from its
+/// stop, after one of [`GEMINI_RESET_ANCHORS`] ("reset after 2h30m15s",
+/// "Suggested retry after 3600s", "Please retry in 34.07s"), which means
+/// nothing to a reader that comes later, so a session stop that states one
+/// ends with ` \u{b7} resets <instant>`, counted from `now` (Unix seconds).
+/// [`stated_instant`] reads it back for the verdict and for the wait. A spend
+/// stop gets none: no window's reset lifts it.
+pub(crate) fn gemini_limit_line(error_type: &str, message: &str, now: i64) -> Option<String> {
+    if !matches!(error_type, "TerminalQuotaError" | "RetryableQuotaError") {
+        return None;
+    }
+    let one_line: String = message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let lower = one_line.to_ascii_lowercase();
+    let reset = gemini_relative_reset(&lower, now);
+    if reset.is_none() && names_capacity(&lower) {
+        return None;
+    }
+    let spend = names_spend_cap(&lower);
+    let label = if spend { "spend" } else { "session" };
+    let shown: String = one_line.chars().take(GEMINI_MESSAGE_CHARS).collect();
+    let resets = reset
+        .filter(|_| !spend)
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .map(|at| format!("{GEMINI_RESETS}{}", at.format(INSTANT)))
+        .unwrap_or_default();
+    Some(format!("{GEMINI_OPENS}{label}): {shown}{resets}"))
+}
+
+/// Whether a lower-case Gemini message has Gemini's capacity words.
+fn names_capacity(lower: &str) -> bool {
+    [
+        "exhausted your capacity",
+        "capacity exceeded",
+        "model_capacity_exhausted",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+}
+
+/// Whether a lower-case Gemini message names a spend or spending cap.
+fn names_spend_cap(lower: &str) -> bool {
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words
+        .windows(2)
+        .any(|pair| matches!(pair[0], "spend" | "spending") && pair[1] == "cap")
+}
+
+/// The longest stated reset, in seconds, of a Gemini stop that is still
+/// short-lived: Gemini CLI's own ceiling, above which it raises a
+/// `RetryInfo` delay as a `TerminalQuotaError`.
+const GEMINI_SHORT_RESET_SECS: i64 = 300;
+
+/// A Gemini stop that is expected to lift within minutes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GeminiShortStop {
+    /// The instant its message says it lifts, in Unix seconds.
+    pub(crate) reset: Option<i64>,
+}
+
+/// Issue #3819: whether a Gemini stop is short-lived, so that starting
+/// Gemini again within minutes may succeed. `None` for any other stop.
+///
+/// Short-lived are: a stop that states a reset of at most
+/// [`GEMINI_SHORT_RESET_SECS`], and, with no reset stated, a server capacity
+/// shortage or a `RetryableQuotaError`, the type Gemini CLI itself gives a
+/// 429 it retries. A spend stop never is. The arguments are those of
+/// [`gemini_limit_line`].
+pub(crate) fn gemini_short_stop(
+    error_type: &str,
+    message: &str,
+    now: i64,
+) -> Option<GeminiShortStop> {
+    if !matches!(error_type, "TerminalQuotaError" | "RetryableQuotaError") {
+        return None;
+    }
+    let lower = message.to_ascii_lowercase();
+    if names_spend_cap(&lower) {
+        return None;
+    }
+    let reset = gemini_relative_reset(&lower, now);
+    let short = match reset {
+        Some(at) => at.saturating_sub(now) <= GEMINI_SHORT_RESET_SECS,
+        None => error_type == "RetryableQuotaError" || names_capacity(&lower),
+    };
+    short.then_some(GeminiShortStop { reset })
+}
+
+/// The instant of the first relative reset `lower` (a message in lower case)
+/// states after one of [`GEMINI_RESET_ANCHORS`], counted from `now`. A
+/// fragment that does not parse is passed over for a later one.
+fn gemini_relative_reset(lower: &str, now: i64) -> Option<i64> {
+    let mut found: Vec<(usize, &str)> = GEMINI_RESET_ANCHORS
+        .iter()
+        .flat_map(|anchor| lower.match_indices(anchor))
+        .collect();
+    found.sort_unstable();
+    found
+        .into_iter()
+        .find_map(|(at, anchor)| limit_reset::parse_relative(&lower[at + anchor.len()..], now))
+}
+
+/// Issue #3819: the reset instant of the last line in `text` that
+/// [`gemini_limit_line`] built, as Unix seconds and as it is written. `None`
+/// when there is no such line or it states no reset.
+///
+/// The line may sit inside another, as it does when an outer step quotes a
+/// nested one's error, so it is found by its opening words and not held to a
+/// position. This reads when a stop the classifier has already named ends; it
+/// never decides that there was one.
+pub(crate) fn stated_instant(text: &str) -> Option<(i64, &str)> {
+    let line = text[text.rfind(GEMINI_OPENS)?..].lines().next()?;
+    let at = line.find(GEMINI_RESETS)? + GEMINI_RESETS.len();
+    let written = line.get(at..at + INSTANT_LEN)?;
+    let instant = chrono::NaiveDateTime::parse_from_str(written, INSTANT).ok()?;
+    Some((instant.and_utc().timestamp(), written))
+}
 
 /// The 429 envelopes Claude Code prints: the one definition of the phrases
 /// (issue #2857).
@@ -372,11 +602,19 @@ pub(crate) fn limit_message(stderr: &[u8], stdout: &[u8], now: i64) -> Option<Li
         let line = positioned(&err, &out, |l| shaped(p, l))?;
         let reset = match p.epoch_marker.and_then(|m| line.strip_prefix(m)) {
             Some(rest) => epoch_digits(rest.as_bytes()),
-            None => p.anchor.and_then(|anchor| {
-                line.to_ascii_lowercase()
-                    .find(anchor)
-                    .and_then(|at| limit_reset::parse(&line[at + anchor.len()..], now))
-            }),
+            None => p
+                .anchor
+                .and_then(|anchor| {
+                    line.to_ascii_lowercase()
+                        .find(anchor)
+                        .and_then(|at| limit_reset::parse(&line[at + anchor.len()..], now))
+                })
+                .or_else(|| {
+                    p.instant
+                        .then(|| stated_instant(line))
+                        .flatten()
+                        .map(|(at, _)| at)
+                }),
         };
         Some(LimitMessage {
             harness: h,
@@ -534,9 +772,13 @@ fn whole_line(line: &str, w: &WholeLine) -> bool {
 }
 
 /// The reset a usage-limit message states, quoted verbatim for the
-/// operator: the rest of the line after the first anchor, in any case.
-/// Never parsed into a timestamp, so no zone is invented.
+/// operator: the instant on a Gemini stop's line ([`stated_instant`]), else
+/// the rest of the line after the first anchor, in any case. The second is
+/// never parsed into a timestamp, so no zone is invented.
 pub(crate) fn reset_hint(text: &str) -> Option<String> {
+    if let Some((_, written)) = stated_instant(text) {
+        return Some(written.to_string());
+    }
     let at = text.to_ascii_lowercase().find(RESETS)?;
     let hint: String = text[at + RESETS.len()..]
         .chars()

@@ -299,7 +299,7 @@ fn add_prompt_prefix_args(command: &mut Command, binary: AgentBinary, extra_args
             command.args(extra_args);
             command.arg("-p");
         }
-        AgentBinary::Copilot => {
+        AgentBinary::Copilot | AgentBinary::Gemini => {
             command.args(extra_args);
             command.arg("-p");
         }

@@ -263,7 +263,7 @@ fn the_rate_limit_auto_model_is_treated_as_a_concrete_id() {
 fn a_harness_with_no_column_deletes_the_pair_and_reports_it_once() {
     let table = Table::shipped();
     let args = argv(&["--model", "strong", "-p"]);
-    let out = resolve(&request("gemini", &args, table));
+    let out = resolve(&request("an-invented-tool", &args, table));
     assert_eq!(out.argv, argv(&["-p"]));
     assert_eq!(out.notices.len(), 1, "{:?}", out.notices);
     assert!(
@@ -317,7 +317,7 @@ fn a_fall_back_never_invents_a_model_name() {
             .expect("valid override");
     let table = overrides.merged_over(Table::shipped());
     for tier in ["fast", "standard", "strong"] {
-        for harness in ["claude", "codex", "copilot", "gemini"] {
+        for harness in ["claude", "codex", "copilot", "an-invented-tool"] {
             let args = argv(&["--model", tier]);
             let out = resolve(&request(harness, &args, &table));
             assert!(
@@ -807,4 +807,28 @@ fn a_local_launch_applies_no_forced_model_and_says_so() {
     let out = resolve(&local(&args, table, Some("gpt-5")));
     assert_eq!(out.argv, argv(&["exec", "-"]));
     assert_eq!(model_of(&out), None);
+}
+
+/// Issue #3819: a gemini step's tier becomes the shipped Gemini model, and
+/// the record names the `gemini` column and the tier, as a codex step's
+/// names `codex` and its tier.
+#[test]
+fn a_gemini_tier_resolves_to_the_shipped_gemini_model_and_is_recorded() {
+    let table = Table::shipped();
+    for tier in Tier::ALL {
+        let args = argv(&["--model", tier.as_str(), "-p", "x"]);
+        let out = resolve(&request("gemini", &args, table));
+        let shipped = table
+            .entry("gemini", tier)
+            .and_then(|e| e.model.clone())
+            .expect("a shipped gemini cell");
+        assert_eq!(model_of(&out), Some(shipped.as_str()), "{}", tier.as_str());
+        let record = out.record.expect("a tiered launch is recorded");
+        assert_eq!(record.harness, "gemini");
+        assert_eq!(record.column, "gemini");
+        assert_eq!(record.tier, Some(tier));
+        assert_eq!(record.effective_model.as_deref(), Some(shipped.as_str()));
+        assert_eq!(record.effective_effort, None);
+        assert_eq!(record.fallback, None);
+    }
 }

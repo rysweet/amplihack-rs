@@ -132,3 +132,102 @@ fn resolve(tz: &Tz, naive: NaiveDateTime) -> Option<i64> {
         }
     })
 }
+
+/// The longest relative reset read, in seconds: the weekly window. A longer
+/// one gives no reset rather than a guessed one.
+const MAX_RELATIVE_SECS: i64 = 7 * 86_400;
+
+/// Issue #3819: the relative form of a reset, the fragment after the words
+/// a Gemini quota message states it with, such as `2h30m15s`, `45m`,
+/// `3600s`, `34.07s` or `250ms` ("Your quota will reset after 2h30m15s.",
+/// "Suggested retry after 3600s.", "Please retry in 34.07s").
+///
+/// Grammar: hours, minutes and seconds, each optional but at least one, in
+/// that order, each a run of at most six digits and its unit letter in any
+/// case; or, alone, milliseconds: a run of at most nine digits, an optional
+/// fraction and `ms`. Seconds and milliseconds round up to whole seconds.
+/// What follows must not be a letter or a digit. Anything else, or a total
+/// over seven days, gives no reset: none is ever guessed. The instant is
+/// `now` plus the total.
+pub(super) fn parse_relative(fragment: &str, now: i64) -> Option<i64> {
+    if let Some(total) = parse_millis(fragment) {
+        return (total <= MAX_RELATIVE_SECS).then(|| now.saturating_add(total));
+    }
+    let bytes = fragment.as_bytes();
+    let mut at = 0;
+    let mut total: i64 = 0;
+    let mut seen = false;
+    for (unit, scale) in [(b'h', 3600), (b'm', 60), (b's', 1)] {
+        let digits = bytes[at..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        if digits == 0 || digits > 6 {
+            continue;
+        }
+        let whole = number(&bytes[at..at + digits]);
+        let mut end = at + digits;
+        let mut fraction = false;
+        if unit == b's' && bytes.get(end) == Some(&b'.') {
+            let tail = bytes[end + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
+            if tail == 0 || tail > 9 {
+                return None;
+            }
+            fraction = bytes[end + 1..end + 1 + tail].iter().any(|&c| c != b'0');
+            end += 1 + tail;
+        }
+        if !bytes
+            .get(end)
+            .is_some_and(|c| c.to_ascii_lowercase() == unit)
+        {
+            // Digits with no unit, or another unit: a malformed fragment,
+            // unless this is a later unit's turn (`1h15s` has no minutes).
+            if unit == b's' {
+                return None;
+            }
+            continue;
+        }
+        total = total.checked_add(i64::from(whole) * scale + i64::from(fraction))?;
+        at = end + 1;
+        seen = true;
+    }
+    if !seen || bytes.get(at).is_some_and(u8::is_ascii_alphanumeric) {
+        return None;
+    }
+    (total <= MAX_RELATIVE_SECS).then(|| now.saturating_add(total))
+}
+
+/// A fragment of milliseconds alone (`250ms`, `1500.5ms`), as whole seconds
+/// rounded up, or `None` when the fragment is not that form.
+fn parse_millis(fragment: &str) -> Option<i64> {
+    let bytes = fragment.as_bytes();
+    let digits = bytes.iter().take_while(|c| c.is_ascii_digit()).count();
+    if digits == 0 || digits > 9 {
+        return None;
+    }
+    let whole = i64::from(number(&bytes[..digits]));
+    let mut end = digits;
+    let mut fraction = false;
+    if bytes.get(end) == Some(&b'.') {
+        let tail = bytes[end + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        if tail == 0 || tail > 9 {
+            return None;
+        }
+        fraction = bytes[end + 1..end + 1 + tail].iter().any(|&c| c != b'0');
+        end += 1 + tail;
+    }
+    let unit = bytes.get(end..end + 2)?;
+    if !unit.eq_ignore_ascii_case(b"ms")
+        || bytes.get(end + 2).is_some_and(u8::is_ascii_alphanumeric)
+    {
+        return None;
+    }
+    let millis = whole + i64::from(fraction);
+    Some((millis + 999) / 1000)
+}

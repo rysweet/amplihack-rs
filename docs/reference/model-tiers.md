@@ -59,11 +59,11 @@ The defaults ship as a TOML table compiled into the binary. They are
 configuration, not a code path, and they name no host, no file-system path and
 no account.
 
-| Tier | Claude-compatible | Codex | Copilot CLI |
-|------|-------------------|-------|-------------|
-| `strong` | `claude-opus-5[1m]`, effort `xhigh` | no model named, effort `high` | no model named |
-| `standard` | `claude-sonnet-5-5` | no model named, effort `high` | no model named |
-| `fast` | `claude-haiku-5-5` | no model named, effort `low` | no model named |
+| Tier | Claude-compatible | Codex | Copilot CLI | Gemini CLI |
+|------|-------------------|-------|-------------|------------|
+| `strong` | `claude-opus-5[1m]`, effort `xhigh` | no model named, effort `high` | no model named | `gemini-2.5-pro` |
+| `standard` | `claude-sonnet-5-5` | no model named, effort `high` | no model named | `gemini-3.5-flash` |
+| `fast` | `claude-haiku-5-5` | no model named, effort `low` | no model named | `gemini-3.1-flash-lite` |
 
 Claude ids are concrete, never aliases: an alias is resolved by the CLI, so its
 meaning depends on the CLI version (issue #1421). Claude `strong` carries an
@@ -81,6 +81,12 @@ a shipped default must not make a step fail; an instance whose model accepts it
 raises the cell in its own file (see
 [raising a Codex effort](#raising-a-codex-effort)). Copilot ships empty and
 falls back until an instance fills it in.
+
+Gemini CLI (issue #3819) names concrete ids from Gemini CLI 0.74.0's own model
+list: its default pro model for `strong`, its default flash model for
+`standard` and its flash-lite model for `fast`. Gemini CLI has no launch
+control for reasoning effort, so no Gemini cell names one. A gemini step's
+record names the `gemini` column and its tier, as a codex step's names `codex`.
 
 The `claude` column covers every Claude-compatible tool: `amplihack claude`,
 `rusty`, `rustyclawd` and `amplifier`. A harness with no column takes the

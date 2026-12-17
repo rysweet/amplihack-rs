@@ -7,8 +7,10 @@
 //! - Telemetry (stderr JSON line per invocation)
 
 mod codex;
+mod gemini;
 use crate::hook_text::{self, Action, ModelText};
 use codex::{codex_output, normalize_codex_input};
+use gemini::{gemini_output, normalize_gemini_input};
 
 use amplihack_types::HookInput;
 use anyhow::Context;
@@ -79,8 +81,12 @@ pub fn run_hook<H: Hook>(hook: H) {
     // Hook wire protocol belongs to the host invoking this hook. The active
     // agent binary can be inherited by nested Claude/Copilot processes, so it
     // must not select the hook protocol.
-    let codex = codex_hook_protocol_selected();
-    let security = codex && hook_name == "pre_tool_use";
+    let protocol = HostProtocol::from_env();
+    let codex = protocol == HostProtocol::Codex;
+    let gemini = protocol == HostProtocol::Gemini;
+    // Issue #3819: under a native protocol a BeforeTool/PreToolUse check that
+    // cannot run refuses the tool instead of letting it through.
+    let security = (codex || gemini) && hook_name == "pre_tool_use";
     let text_action = hook.model_text().map(|category| {
         let parsed = hook_text::from_env();
         if let Some(record) = parsed.record {
@@ -91,7 +97,13 @@ pub fn run_hook<H: Hook>(hook: H) {
     });
 
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<()> {
-        let input_json = read_stdin(codex)?;
+        let input_json = read_stdin(codex || gemini)?;
+        // Issue #3819: Gemini names its events after its own loop.
+        let input_json = if gemini {
+            gemini::rename_event(&input_json)
+        } else {
+            input_json
+        };
 
         let input: HookInput = deserialize_hook_input(
             &input_json,
@@ -124,12 +136,18 @@ pub fn run_hook<H: Hook>(hook: H) {
         }
         let input = if codex {
             normalize_codex_input(input)
+        } else if gemini {
+            normalize_gemini_input(input)
         } else {
             input
         };
         // Unknown events are a native no-op.
         if matches!(input, HookInput::Unknown) {
-            write_stdout(if codex { b"{}" } else { br#"{"version":1}"# })?;
+            write_stdout(if codex || gemini {
+                b"{}"
+            } else {
+                br#"{"version":1}"#
+            })?;
             return Ok(());
         }
 
@@ -153,6 +171,7 @@ pub fn run_hook<H: Hook>(hook: H) {
             crate::run_guidance::new_guidance(event)
         };
         let output = match (output, guidance) {
+            (None, None) if gemini => serde_json::json!({}),
             (None, None) => {
                 write_stdout(hook_text::APPROVE.as_bytes())?;
                 return Ok(());
@@ -169,6 +188,8 @@ pub fn run_hook<H: Hook>(hook: H) {
         };
         let output = if codex {
             codex_output(event, output)
+        } else if gemini {
+            gemini_output(event, output)
         } else {
             output
         };
@@ -195,7 +216,7 @@ pub fn run_hook<H: Hook>(hook: H) {
             };
             emit_telemetry(hook_name, duration, "error", Some(&message));
             if security {
-                codex::deny_on_failure();
+                codex::deny_on_failure(&protocol.security_denial());
                 return;
             }
             match policy {
@@ -220,7 +241,7 @@ pub fn run_hook<H: Hook>(hook: H) {
         Err(_panic) => {
             emit_telemetry(hook_name, duration, "panic", Some("hook panicked"));
             if security {
-                codex::deny_on_failure();
+                codex::deny_on_failure(&protocol.security_denial());
                 return;
             }
             // Intentional: on panic, write best-effort empty JSON response.
@@ -231,8 +252,38 @@ pub fn run_hook<H: Hook>(hook: H) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn codex_hook_protocol_selected() -> bool {
-    std::env::var("AMPLIHACK_HOOK_PROTOCOL").as_deref() == Ok("codex")
+    HostProtocol::from_env() == HostProtocol::Codex
+}
+
+/// The wire protocol of the host that runs this hook, chosen only by the
+/// exact value of `AMPLIHACK_HOOK_PROTOCOL`, which the hook command itself
+/// sets. The agent binary is inherited and never selects it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostProtocol {
+    /// Claude Code and GitHub Copilot CLI: `{"version":1}` and friends.
+    Default,
+    Codex,
+    /// Issue #3819: Gemini CLI.
+    Gemini,
+}
+
+impl HostProtocol {
+    pub(crate) fn from_env() -> Self {
+        match std::env::var("AMPLIHACK_HOOK_PROTOCOL").as_deref() {
+            Ok("codex") => Self::Codex,
+            Ok("gemini") => Self::Gemini,
+            _ => Self::Default,
+        }
+    }
+
+    fn security_denial(self) -> serde_json::Value {
+        match self {
+            Self::Gemini => gemini::security_denial(),
+            _ => codex::security_denial(),
+        }
+    }
 }
 
 /// Deserialize the hook payload, injecting a known `hook_event_name` when the

@@ -5,11 +5,12 @@
 //!
 //! - a change to the harness's login file ([`login_file`]), which is what
 //!   a login change or a rotator swap writes;
-//! - the limit's reset, only where the account's own reading states one.
-//!   For Codex that is the earliest `resets_at` of a window at or above its
-//!   limit (`amplihack_utils::codex_capacity`, issue #2001, no model call),
-//!   read once when the wait starts. Claude and Copilot have no such reader
-//!   here, so their wait has no reset.
+//! - the limit's reset, where the stop itself stated an instant (Gemini,
+//!   issue #3819, passed as `--reset-at`) or the account's own reading
+//!   states one. For Codex that is the earliest `resets_at` of a window at
+//!   or above its limit (`amplihack_utils::codex_capacity`, issue #2001, no
+//!   model call), read once when the wait starts. Claude and Copilot have
+//!   neither here, so their wait has no reset.
 //!
 //! The wait blocks in one `poll(2)` on inotify and on the process that
 //! started it (`amplihack_utils::file_event`). It reads the login file only
@@ -38,7 +39,7 @@ const MAX_ANCESTORS: usize = 4;
 pub(crate) enum LimitEnd {
     /// The login file changed.
     LoginChanged,
-    /// The reset the account's reading stated came.
+    /// The reset the stop or the account's reading stated came.
     Reset,
 }
 
@@ -55,12 +56,21 @@ impl LimitEnd {
 /// The folder and file name of `harness`'s login, from `var`: Codex
 /// `$CODEX_HOME/auth.json` (default `$HOME/.codex`), Claude
 /// `$CLAUDE_CONFIG_DIR/.credentials.json` (default `$HOME/.claude`), Copilot
-/// `$COPILOT_HOME/config.json` (default `$HOME/.copilot`). `None` for
+/// `$COPILOT_HOME/config.json` (default `$HOME/.copilot`), Gemini
+/// `oauth_creds.json` in the `.gemini` of the user's own home. `None` for
 /// another harness, or when neither variable gives a folder.
+///
+/// Gemini's is never the private home of one launch (issue #3819): a login
+/// made there reaches the user's home when that launch ends, and the private
+/// home is then gone.
 pub(crate) fn login_file(
     harness: &str,
     var: impl Fn(&str) -> Option<String>,
 ) -> Option<(PathBuf, &'static str)> {
+    if harness == "gemini" {
+        use crate::commands::launch::gemini_hooks::user_gemini_dir;
+        return user_gemini_dir(|k| var(k).map(Into::into)).map(|dir| (dir, "oauth_creds.json"));
+    }
     let (own, home_dir, name) = match harness {
         "codex" => ("CODEX_HOME", ".codex", "auth.json"),
         "claude" => ("CLAUDE_CONFIG_DIR", ".claude", ".credentials.json"),

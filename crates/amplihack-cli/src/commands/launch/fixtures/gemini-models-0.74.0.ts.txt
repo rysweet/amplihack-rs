@@ -1,0 +1,122 @@
+# Gemini CLI 0.74.0 source excerpts (issue #3819).
+#
+# Verbatim lines from the v0.74.0 tag of https://github.com/google-gemini/gemini-cli
+# (Apache-2.0, Copyright 2025 Google LLC), taken from
+# https://codeload.github.com/google-gemini/gemini-cli/tar.gz/refs/tags/v0.74.0
+# (sha256 4baa4841bf35f5798c6fbc58d1809a9544a728aa2809ddcb23682177eb2f2d50).
+# packages/cli/package.json in that archive reads "version": "0.74.0".
+#
+# No Gemini CLI was installed where this was taken and no Gemini account
+# was available, so nothing here is a live capture: these are the lines of
+# the released source that decide the model ids amplihack's gemini tier column names.
+# Each block below is headed "== <path>:<first>-<last> ==" and the lines
+# under it are copied unchanged. Tests read the lines, not this header.
+
+== packages/core/src/config/models.ts:59-129 ==
+export const PREVIEW_GEMINI_MODEL = 'gemini-3-pro-preview';
+export const PREVIEW_GEMINI_3_1_MODEL = 'gemini-3.1-pro-preview';
+export const PREVIEW_GEMINI_3_1_CUSTOM_TOOLS_MODEL =
+  'gemini-3.1-pro-preview-customtools';
+// TODO: set to none and const once the experiment for 3_5 flash rollut can be
+// cleaned up.
+export let PREVIEW_GEMINI_FLASH_MODEL = 'gemini-3-flash-preview';
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-pro';
+
+// Flash Tier: Base (stable GA) vs. Latest (experiment-gated GA)
+export const BASE_GEMINI_FLASH_MODEL = 'gemini-3.5-flash';
+export const LATEST_GEMINI_FLASH_MODEL = 'gemini-3.8-flash';
+export const LEGACY_CCPA_FLASH_MODEL = 'gemini-3-flash';
+
+// Backward-compatible aliases
+export const DEFAULT_GEMINI_3_5_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
+export const SECONDARY_GEMINI_3_5_FLASH_MODEL = LEGACY_CCPA_FLASH_MODEL;
+
+// Flash Lite Tier: Base (stable GA) vs. Latest (experiment-gated GA)
+export const BASE_GEMINI_FLASH_LITE_MODEL = 'gemini-3.1-flash-lite';
+export const LATEST_GEMINI_FLASH_LITE_MODEL = 'gemini-3.5-flash-lite';
+
+// Runtime active defaults (mutated when experiment flags are evaluated)
+export let DEFAULT_GEMINI_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
+export let DEFAULT_GEMINI_FLASH_LITE_MODEL = BASE_GEMINI_FLASH_LITE_MODEL;
+
+export function setFlashModels(preview: string, defaultFlash: string) {
+  PREVIEW_GEMINI_FLASH_MODEL = preview;
+  DEFAULT_GEMINI_FLASH_MODEL = defaultFlash;
+}
+
+export function setFlashLiteModel(defaultFlashLite: string) {
+  DEFAULT_GEMINI_FLASH_LITE_MODEL = defaultFlashLite;
+}
+
+/**
+ * Resets the mutated model constants to their baseline defaults.
+ * For use in test cleanup to prevent cross-test state leakage.
+ */
+export function resetModelsForTesting() {
+  PREVIEW_GEMINI_FLASH_MODEL = 'gemini-3-flash-preview';
+  DEFAULT_GEMINI_FLASH_MODEL = BASE_GEMINI_FLASH_MODEL;
+  DEFAULT_GEMINI_FLASH_LITE_MODEL = BASE_GEMINI_FLASH_LITE_MODEL;
+}
+
+/** @deprecated Gemini 3.1 Flash Lite is now GA. Use DEFAULT_GEMINI_FLASH_LITE_MODEL. */
+export const PREVIEW_GEMINI_FLASH_LITE_MODEL = 'none';
+
+export const GEMMA_4_31B_IT_MODEL = 'gemma-4-31b-it';
+export const GEMMA_4_26B_A4B_IT_MODEL = 'gemma-4-26b-a4b-it';
+
+export const VALID_GEMINI_MODELS = new Set([
+  PREVIEW_GEMINI_MODEL,
+  PREVIEW_GEMINI_3_1_MODEL,
+  PREVIEW_GEMINI_3_1_CUSTOM_TOOLS_MODEL,
+  PREVIEW_GEMINI_FLASH_MODEL,
+  PREVIEW_GEMINI_FLASH_LITE_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_GEMINI_FLASH_MODEL,
+  DEFAULT_GEMINI_3_5_FLASH_MODEL,
+  SECONDARY_GEMINI_3_5_FLASH_MODEL,
+  DEFAULT_GEMINI_FLASH_LITE_MODEL,
+  BASE_GEMINI_FLASH_MODEL,
+  LATEST_GEMINI_FLASH_MODEL,
+  LEGACY_CCPA_FLASH_MODEL,
+  BASE_GEMINI_FLASH_LITE_MODEL,
+  LATEST_GEMINI_FLASH_LITE_MODEL,
+
+  GEMMA_4_31B_IT_MODEL,
+  GEMMA_4_26B_A4B_IT_MODEL,
+]);
+
+== packages/core/src/config/models.ts:131-164 ==
+export interface BackendMappingContext {
+  hasLatestFlashGAAccess?: () => boolean;
+  hasLatestFlashLiteGAAccess?: () => boolean;
+}
+
+/**
+ * Dynamically maps model IDs for outbound backend requests:
+ * - When LATEST_FLASH_GA_LAUNCHED is true: rewrites BASE_GEMINI_FLASH_MODEL ('gemini-3.5-flash')
+ *   and LEGACY_CCPA_FLASH_MODEL ('gemini-3-flash') -> LATEST_GEMINI_FLASH_MODEL ('gemini-3.8-flash').
+ * - When LATEST_FLASH_GA_LAUNCHED is false on Code Assist (CCPA): maps 'gemini-3.5-flash' -> 'gemini-3-flash'.
+ * - When LATEST_FLASH_LITE_GA_LAUNCHED is true: rewrites BASE_GEMINI_FLASH_LITE_MODEL ('gemini-3.1-flash-lite')
+ *   -> LATEST_GEMINI_FLASH_LITE_MODEL ('gemini-3.5-flash-lite').
+ */
+export function getBackendModelMappings(
+  context?: BackendMappingContext,
+  isCodeAssistBackend: boolean = true,
+): Record<string, string> {
+  const mappings: Record<string, string> = {};
+  const useLatestFlash = context?.hasLatestFlashGAAccess?.() ?? false;
+  const useLatestFlashLite = context?.hasLatestFlashLiteGAAccess?.() ?? false;
+
+  if (useLatestFlash) {
+    mappings[BASE_GEMINI_FLASH_MODEL] = LATEST_GEMINI_FLASH_MODEL;
+    mappings[LEGACY_CCPA_FLASH_MODEL] = LATEST_GEMINI_FLASH_MODEL;
+  } else if (isCodeAssistBackend) {
+    mappings[BASE_GEMINI_FLASH_MODEL] = LEGACY_CCPA_FLASH_MODEL;
+  }
+
+  if (useLatestFlashLite) {
+    mappings[BASE_GEMINI_FLASH_LITE_MODEL] = LATEST_GEMINI_FLASH_LITE_MODEL;
+  }
+
+  return mappings;
+}

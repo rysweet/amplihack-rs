@@ -31,6 +31,8 @@ mod tests_default_model;
 #[cfg(test)]
 mod tests_effort_ceiling;
 #[cfg(test)]
+mod tests_gemini_ids;
+#[cfg(test)]
 mod tests_load;
 #[cfg(test)]
 mod tests_notice_effort;

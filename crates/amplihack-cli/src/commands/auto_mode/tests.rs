@@ -202,6 +202,44 @@ fn build_tool_passthrough_args_matches_codex_and_copilot_contracts() {
     );
 }
 
+/// Issue #3819: an auto-mode Gemini turn passes `--approval-mode yolo` to
+/// the nested `amplihack gemini`, and that launch's rewrite still adds
+/// `--skip-trust`, so the turn starts in a folder Gemini has not trusted.
+#[test]
+fn gemini_auto_mode_turn_reaches_the_child_with_yolo_and_skip_trust() {
+    use crate::commands::launch::gemini_args::{GeminiLaunch, rewrite_gemini_passthrough};
+
+    let auto = build_tool_passthrough_args(AutoModeTool::Gemini, &[], "fix the build");
+    assert_eq!(auto, vec!["--approval-mode", "yolo", "-p", "fix the build"]);
+
+    let child = rewrite_gemini_passthrough(&auto, &GeminiLaunch::default())
+        .expect("the auto-mode argv rewrites");
+    let approval: Vec<_> = child
+        .args
+        .windows(2)
+        .filter(|w| w[0] == "--approval-mode")
+        .map(|w| w[1].as_str())
+        .collect();
+    assert_eq!(approval, vec!["yolo"], "{:?}", child.args);
+    assert_eq!(
+        child.args.iter().filter(|a| *a == "--skip-trust").count(),
+        1,
+        "{:?}",
+        child.args
+    );
+
+    // A caller's own approval choice is kept, and trust is still added.
+    let own = vec!["--approval-mode".to_string(), "auto_edit".to_string()];
+    let auto = build_tool_passthrough_args(AutoModeTool::Gemini, &own, "fix the build");
+    let child = rewrite_gemini_passthrough(&auto, &GeminiLaunch::default()).unwrap();
+    assert!(!child.args.iter().any(|a| a == "yolo"), "{:?}", child.args);
+    assert!(
+        child.args.iter().any(|a| a == "--skip-trust"),
+        "{:?}",
+        child.args
+    );
+}
+
 #[test]
 fn routed_copilot_auto_command_satisfies_gateway_policy() {
     let _env_guard = env_lock()

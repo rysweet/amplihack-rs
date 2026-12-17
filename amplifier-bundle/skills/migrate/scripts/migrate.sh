@@ -347,7 +347,7 @@ _detect_cli_name() {
   value="${value#"${value%%[! ]*}"}"
   value="${value%"${value##*[! ]}"}"
   value="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')"
-  if [[ "$value" =~ ^(amplifier|claude|codex|copilot)$ ]]; then
+  if [[ "$value" =~ ^(amplifier|claude|codex|copilot|gemini)$ ]]; then
     printf '%s\n' "$value"
   fi
 }
@@ -402,6 +402,8 @@ detect_cli() {
     CLAUDECODE:claude
     CLAUDE_CODE:claude
     CLAUDE_CODE_SESSION_ID:claude
+    GEMINI_CLI:gemini
+    GEMINI_PROJECT_DIR:gemini
     CLAUDE_PROJECT_DIR:claude
     CLAUDE_CODE_ENTRYPOINT:claude
     COPILOT_CLI:copilot
@@ -409,25 +411,36 @@ detect_cli() {
     GITHUB_COPILOT_AGENT:copilot
     COPILOT_AGENT:copilot
   )
-  # A described binary answers once the walk has passed its CLI's markers
-  # without finding one set, and after every marker for a CLI with none
-  # (agent_binary::rank_session_markers).
-  local entry marker cli previous=""
+  # The first marker set, in list order, is the live one. A described binary
+  # ranks where its CLI's first marker sits, or after every marker for a CLI
+  # with none, and answers when it ranks above the live marker's CLI
+  # (agent_binary::rank_session_markers). Gemini's markers sit between
+  # Claude's (issue #3819), so a CLI's markers need not be contiguous.
+  local entry marker live=""
   for entry in "${session_markers[@]}"; do
-    cli="${entry##*:}"
-    if [[ -n "$described" && "$previous" == "$described" && "$cli" != "$described" ]]; then
+    marker="${entry%%:*}"
+    if [[ -n "${!marker:-}" ]]; then
+      live="${entry##*:}"
+      break
+    fi
+  done
+  if [[ -n "$described" && -z "$live" ]]; then
+    echo "$described"
+    return
+  fi
+  if [[ -n "$described" && "$described" != "$live" ]]; then
+    local i rank_described=${#session_markers[@]} rank_live=${#session_markers[@]}
+    for ((i = ${#session_markers[@]} - 1; i >= 0; i--)); do
+      [[ "${session_markers[i]##*:}" == "$described" ]] && rank_described=$i
+      [[ "${session_markers[i]##*:}" == "$live" ]] && rank_live=$i
+    done
+    if ((rank_described < rank_live)); then
       echo "$described"
       return
     fi
-    previous="$cli"
-    marker="${entry%%:*}"
-    if [[ -n "${!marker:-}" ]]; then
-      echo "$cli"
-      return
-    fi
-  done
-  if [[ -n "$described" ]]; then
-    echo "$described"
+  fi
+  if [[ -n "$live" ]]; then
+    echo "$live"
     return
   fi
   local pid="$PPID"
@@ -438,6 +451,7 @@ detect_cli() {
       copilot|copilot-node) echo copilot; return ;;
       claude|claude-code)   echo claude;  return ;;
       amplifier)            echo amplifier; return ;;
+      gemini)               echo gemini; return ;;
     esac
     pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
   done

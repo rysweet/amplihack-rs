@@ -361,7 +361,7 @@ fn env_layer(def: &KeyDef, env: &dyn Fn(&str) -> Option<String>) -> EnvLayer {
             InheritedBinary::Explicit(binary) => EnvLayer::Valid(var, Value::Text(binary)),
             InheritedBinary::Absent => EnvLayer::Invalid(
                 var,
-                format!("{var} is not one of amplifier, claude, codex or copilot"),
+                format!("{var} is not one of amplifier, claude, codex, copilot or gemini"),
             ),
             _ => EnvLayer::Unset,
         };
@@ -398,7 +398,7 @@ fn env_reason(kind: ValueKind, var: &str, raw: &str) -> String {
              each at most once"
         ),
         ValueKind::AgentBinary => {
-            format!("{var} is not one of amplifier, claude, codex or copilot")
+            format!("{var} is not one of amplifier, claude, codex, copilot or gemini")
         }
         // Never quotes the value: it is the token that would have gone on a
         // command line right after `--model` (issue #1619).

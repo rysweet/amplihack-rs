@@ -71,6 +71,9 @@ pub(crate) struct Rewritten {
     /// Issue #3162: what the Copilot rewrite did with the operator guidance
     /// block. Always [`PromptBlock::Absent`] for Claude and Codex.
     pub(crate) prompt_block: PromptBlock,
+    /// Issue #3819: the Gemini rewrite added `--output-format json`, so the
+    /// launch reads Gemini's JSON result and prints only its response.
+    pub(crate) gemini_json: bool,
     /// The per-session 0700 directory, created on first use.
     _dir: Option<TempDir>,
 }
@@ -88,6 +91,7 @@ impl std::fmt::Debug for Rewritten {
             .field("user_supplied_append", &self.user_supplied_append)
             .field("used_file_flags", &self.used_file_flags)
             .field("prompt_block", &self.prompt_block)
+            .field("gemini_json", &self.gemini_json)
             .field("dir", &self._dir.as_ref().map(|d| d.path().to_path_buf()))
             .finish()
     }
@@ -102,6 +106,7 @@ impl Rewritten {
             user_supplied_append: false,
             used_file_flags: false,
             prompt_block: PromptBlock::Absent,
+            gemini_json: false,
             _dir: None,
         }
     }
@@ -119,6 +124,7 @@ impl Rewritten {
             user_supplied_append: false,
             used_file_flags: false,
             prompt_block: PromptBlock::Absent,
+            gemini_json: false,
             _dir: dir,
         }
     }
@@ -351,6 +357,7 @@ pub(crate) fn rewrite_claude_passthrough(args: &[String]) -> Result<Rewritten> {
         user_supplied_append: b.append_text || b.append_file,
         used_file_flags: b.system_text || b.append_text,
         prompt_block: PromptBlock::Absent,
+        gemini_json: false,
         _dir: b.dir,
     })
 }

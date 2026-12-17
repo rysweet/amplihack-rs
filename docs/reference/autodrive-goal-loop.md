@@ -833,6 +833,7 @@ runner's structured class and detail to detect an unchanged pre-agent pair:
 | `agent_finished` | `true` when `decision.json` was saved, or the marker lists `decide` as completed |
 | `usage_limit` | `true` when the marker's class is `usage_limit` |
 | `usage_limit_wait` | For a usage limit, the operator's `recipe.usage_limit_wait`, read with `amplihack config get` in the turn's working folder, as the runner reads it; `null` when it was not read or could not be |
+| `limit_resets_at` | For a usage limit, the marker's `limit_resets_at`: the Unix second the stop itself said the limit lifts. Only a Gemini stop states one (#3819); `null` otherwise |
 | `log` | The turn log's path. The agent reads the end of it and judges the cause itself. |
 
 Nothing in the driver reads the wording of the turn log. The goal text tells
@@ -904,14 +905,15 @@ pre-agent failure. The driver then waits for an event instead of the owner
 | Class | `recovery` | The wait ends when |
 |-------|------------|--------------------|
 | `service_connection`: the harness could not reach its model service | `service-wait` | An agent step of any recipe run in the same work root, on the same harness, makes a tool call. Its PostToolUse hook runs `amplihack recipe guidance deliver`, which wakes the waiters in `<work root>/events/harness/<harness>/`. |
-| `usage_limit`, when `recipe.usage_limit_wait` is unset or `true` | `usage-limit-wait` | The harness's login file changes (a login or a login rotation writes it), or, for Codex, the earliest reset that the account's own rate-limit reading states for a window at its limit. With no stated reset, only a login change ends this part of the wait. |
+| `usage_limit`, when `recipe.usage_limit_wait` is unset or `true` | `usage-limit-wait` | The harness's login file changes (a login or a login rotation writes it), or the limit's reset comes. For Gemini the reset is the one its stop stated, from the marker's `limit_resets_at`, passed as `--reset-at`; one that has already passed ends the wait at once. For Codex it is the earliest reset that the account's own rate-limit reading states for a window at its limit. Claude and Copilot have neither here. With no reset, only a login change ends this part of the wait. |
 
 Guidance and the owner's stop end either wait too. The driver runs the event
 command under `amplihack recipe guidance wait --`, so the first of the three
 events ends the wait, and the next turn reads the state again. The harness is
-the value of `AMPLIHACK_AGENT_BINARY` (`claude`, `codex` or `copilot`). With no
-known harness, or when the event command cannot watch for its event, the wait
-is for guidance and the owner's stop alone. A hand-off is published only when
+the value of `AMPLIHACK_AGENT_BINARY` (`claude`, `codex`, `copilot` or
+`gemini`). With no known harness, or when the event command cannot watch for
+its event, the wait is for guidance and the owner's stop alone, and the
+recorded reason names only those two. A hand-off is published only when
 no wait can be armed at all. That hand-off gives the class and the service and
 asks no owner decision.
 
@@ -946,6 +948,22 @@ agent text:
   account whose reading fails still reaches the owner wait.
 - Claude and Copilot login refusals keep `authentication`, since amplihack has
   no rate-limit reading for them.
+- `amplihack gemini` prints one line of its own for a Gemini quota stop, which
+  is `usage_limit` and, when Gemini stated when the quota resets, carries that
+  instant ([Gemini limit stops](gemini-agent-binary.md#limit-stops)). No fixed
+  Gemini connection message is known, so, as for Copilot, a Gemini connection
+  failure is not `service_connection` and, when it repeats, takes the owner
+  wait. A Gemini step's tool call still ends another run's Gemini service
+  wait.
+
+The login files the usage-limit wait watches:
+
+| Harness | Login file |
+|---------|------------|
+| `claude` | `$CLAUDE_CONFIG_DIR/.credentials.json`, default `~/.claude` |
+| `codex` | `$CODEX_HOME/auth.json`, default `~/.codex` |
+| `copilot` | `$COPILOT_HOME/config.json`, default `~/.copilot` |
+| `gemini` | `oauth_creds.json` in the `.gemini` folder of `GEMINI_CLI_HOME`, default `~/.gemini`. A drive started inside an `amplihack gemini` session watches the user's own home (`AMPLIHACK_GEMINI_USER_HOME`), not that launch's private one. Gemini refreshes this file as it renews its token, which also ends the wait, and the next turn then reads the state again. |
 
 After the wait ends, a further failure with the same class and detail starts
 the same class wait again, never the owner wait.

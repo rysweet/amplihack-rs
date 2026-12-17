@@ -219,7 +219,7 @@ impl EnvBuilder {
     ///
     /// # Security (SEC-WS1-01)
     ///
-    /// `tool` must be one of `claude`, `copilot`, `codex` or `amplifier`. A
+    /// `tool` must be one of `claude`, `copilot`, `codex`, `gemini` or `amplifier`. A
     /// `debug_assert!` checks this in debug and test builds. It is compiled out
     /// in release builds, so callers pass a resolver answer or a launcher's
     /// own name, never free text.
@@ -233,8 +233,11 @@ impl EnvBuilder {
         use amplihack_utils::agent_binary::{BINARY_ENV, SOURCE_ENV, export_tag};
         let tool = tool.into();
         debug_assert!(
-            matches!(tool.as_str(), "claude" | "copilot" | "codex" | "amplifier"),
-            "AMPLIHACK_AGENT_BINARY must be one of: claude, copilot, codex, amplifier; got: {tool}"
+            matches!(
+                tool.as_str(),
+                "claude" | "copilot" | "codex" | "gemini" | "amplifier"
+            ),
+            "AMPLIHACK_AGENT_BINARY must be one of: claude, copilot, codex, gemini, amplifier; got: {tool}"
         );
         let tag = export_tag(&tool, source);
         self.vars.insert(BINARY_ENV.to_string(), tool);

@@ -19,6 +19,7 @@ mod failure_class;
 pub(crate) mod failure_evidence;
 mod failure_markers;
 pub(crate) mod format;
+pub(crate) mod gemini_runner_retries;
 /// Issue #1618: the usage-limit patterns of every agent harness, in one place.
 pub(crate) mod limit_patterns;
 mod limit_reset;
@@ -576,6 +577,8 @@ mod tests_failure_class_1437;
 mod tests_failure_class_3286;
 #[cfg(test)]
 mod tests_format;
+#[cfg(test)]
+mod tests_gemini_limit;
 #[cfg(all(test, unix))]
 mod tests_issue_3049_release_pin;
 #[cfg(test)]

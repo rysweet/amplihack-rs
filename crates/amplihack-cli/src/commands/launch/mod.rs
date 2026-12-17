@@ -22,6 +22,18 @@ mod command;
 mod context;
 /// Issue #2030 — the 0600 contract file and the Claude Code version gate.
 mod contract_file;
+/// Issue #3819: the runner's generic argv as Gemini CLI flags, with no
+/// prompt text in argv.
+pub(crate) mod gemini_args;
+/// Issue #3819: amplihack's hooks in a per-launch Gemini settings file.
+pub(crate) mod gemini_hooks;
+/// Issue #3819: a headless Gemini launch's JSON result, read for the
+/// response, the step's token counts and a quota stop.
+pub(crate) mod gemini_output;
+/// Issue #3819: a headless Gemini child's pipes, read for a bounded time.
+pub(crate) mod gemini_pipes;
+/// Issue #3819: a headless Gemini step started again after a short-lived stop.
+pub(crate) mod gemini_relaunch;
 pub(crate) mod hook_settings;
 // Issue #3162: where a launch puts operator guidance, and drop records.
 mod guidance_route;
@@ -54,6 +66,10 @@ mod tests_codex_exec_args;
 mod tests_command;
 #[cfg(test)]
 mod tests_env;
+#[cfg(test)]
+mod tests_gemini_args;
+#[cfg(test)]
+mod tests_gemini_output;
 #[cfg(test)]
 mod tests_issue_2030_contract;
 #[cfg(all(test, unix))]
@@ -278,6 +294,7 @@ pub fn run_launch_profiled(
         proxy_target,
         launch_dir,
         amplihack_utils::root_sandbox::detect,
+        None,
     )
 }
 
@@ -317,6 +334,7 @@ pub(crate) fn run_launch_with(
         proxy_target,
         None,
         root_sandbox_decision,
+        None,
     )
 }
 
@@ -337,6 +355,7 @@ fn run_launch_core(
     proxy_target: Option<amplihack_utils::litellm_proxy::CliTarget>,
     launch_dir: Option<crate::commands::profile::LaunchDir>,
     root_sandbox_decision: fn() -> amplihack_utils::root_sandbox::SkipPermissionsEnv,
+    mut relaunch: Option<&mut gemini_relaunch::Relaunch>,
 ) -> Result<()> {
     let from_credit_pointer = launch_dir.as_ref().is_some_and(|d| d.from_credit_pointer);
     let claude_config_dir = launch_dir.map(|d| d.dir);
@@ -470,6 +489,31 @@ fn run_launch_core(
             copilot_has_path_access(&extra_args, subprocess_safe),
             guidance.block(),
         )?,
+        Some(AgentBinary::Gemini) => {
+            // Issue #3819: the routing contract goes into the private prompt
+            // file, before the task, under the same opt-out and
+            // `text.routing` setting as Claude's system-prompt append.
+            let contract = (std::env::var(system_prompt_append::OPT_OUT_ENV).as_deref() != Ok("1"))
+                .then(|| {
+                    system_prompt_append::contract_text(
+                        if crate::user_config::routing_text_on(&current_dir) {
+                            system_prompt_append::ContractPart::Full
+                        } else {
+                            system_prompt_append::ContractPart::WithoutRouting
+                        },
+                    )
+                })
+                .flatten();
+            gemini_args::rewrite_gemini_passthrough(
+                &extra_args,
+                &gemini_args::GeminiLaunch {
+                    contract,
+                    guidance: guidance.block(),
+                    trust_chosen: std::env::var_os("GEMINI_CLI_TRUST_WORKSPACE")
+                        .is_some_and(|v| !v.is_empty()),
+                },
+            )?
+        }
         _ => passthrough_rewrite::Rewritten::unchanged(extra_args.clone()),
     };
     // Issue #3642: with the operator switch on, a marked `claude` step moves
@@ -779,7 +823,15 @@ fn run_launch_core(
 
         // Register before the final executable check so revalidation, command
         // construction, credential projection, and spawn remain adjacent.
-        let shutdown = signals::register_handlers()?;
+        // Issue #3819: a Gemini launch that follows another in this process
+        // keeps the first one's flag, whose handlers are still installed.
+        let shutdown = match relaunch.as_ref().and_then(|r| r.shutdown.clone()) {
+            Some(shutdown) => shutdown,
+            None => signals::register_handlers()?,
+        };
+        if let Some(relaunch) = relaunch.as_deref_mut() {
+            relaunch.shutdown = Some(Arc::clone(&shutdown));
+        }
 
         if let (Some(identity), Some(target)) = (&preflight_identity, proxy_target) {
             revalidate_proxy_binary(tool, override_origin, target, &binary, identity)?;
@@ -834,9 +886,24 @@ fn run_launch_core(
         // can tell the sender while the step runs. A hooked step is recorded
         // too: the judgement is not proof, and until one of its hooks runs
         // `recipe guide` names it as not yet confirmed.
+        // Issue #3819: a Gemini launch gets amplihack's hooks in a private
+        // Gemini home of its own, held until the child has exited.
+        let gemini_hooks = if matches!(agent_binary_for_tool(tool), Some(AgentBinary::Gemini)) {
+            match gemini_hooks::prepare(&extra_args) {
+                gemini_hooks::Prepared::Applied(applied) => Some(applied),
+                gemini_hooks::Prepared::Skipped(reason) => {
+                    if let Some(reason) = reason {
+                        gemini_hooks::report_skip(&reason);
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let step_hooked = step_has_hook(
             tool,
-            hook_settings.is_some(),
+            hook_settings.is_some() || gemini_hooks.is_some(),
             matches!(agent_binary_for_tool(tool), Some(AgentBinary::Codex))
                 && codex_hook_check::codex_step_has_hook(local_model.is_some(), &extra_args),
         );
@@ -887,6 +954,22 @@ fn run_launch_core(
             || stdin_trailer;
         if rewritten.stdin_payload.is_some() || stdin_trailer {
             cmd.stdin(std::process::Stdio::piped());
+        } else if let Some(stdin) = relaunch
+            .as_ref()
+            .map(|r| r.stdin.for_launch())
+            .transpose()
+            .context("failed to give the Gemini launch its captured stdin")?
+            .flatten()
+        {
+            // Issue #3819: a relaunched Gemini step reads the input captured
+            // once for all its launches, not amplihack's stdin.
+            cmd.stdin(stdin);
+        }
+        // Issue #3819: a headless Gemini launch's JSON result is read here,
+        // so both its pipes come back to amplihack.
+        if rewritten.gemini_json {
+            cmd.stdout(std::process::Stdio::piped());
+            cmd.stderr(std::process::Stdio::piped());
         }
         let routed_copilot = proxy_config.is_some()
             && proxy_target == Some(amplihack_utils::litellm_proxy::CliTarget::CopilotCli);
@@ -899,6 +982,9 @@ fn run_launch_core(
             proxy_config.as_ref().zip(proxy_target),
             root_sandbox.as_ref(),
         )?;
+        if let Some(applied) = gemini_hooks.as_ref() {
+            applied.apply(&mut cmd);
+        }
         // Issue #1569: only the supervising amplihack sees this marker.
         // Issue #3896: Claude is told instead, by a marker of its own, that
         // this launch is a supervised attempt, whose limit stops the
@@ -989,6 +1075,13 @@ fn run_launch_core(
             }
         };
 
+        if let Some(applied) = gemini_hooks.as_ref() {
+            applied.started(child.id());
+        }
+        let gemini_reader = rewritten
+            .gemini_json
+            .then(|| gemini_pipes::Reader::start(child.take_stdout(), child.take_stderr()));
+
         if extras_omitted && let Some(hooks) = extra_hooks.as_ref() {
             let step = guidance_step_id
                 .as_deref()
@@ -1077,6 +1170,40 @@ fn run_launch_core(
 
         // Wait for child or signal
         let exit_code = wait_for_child_or_signal(&mut child, &shutdown);
+        let gemini_format_chosen = matches!(agent_binary_for_tool(tool), Some(AgentBinary::Gemini))
+            && !rewritten.gemini_json
+            && gemini_args::gemini_has_prompt_flag(&rewritten.args)
+            && gemini_args::has_output_format_choice(&rewritten.args);
+        if gemini_reader.is_some() || gemini_format_chosen {
+            let run_dir = std::env::var_os("AMPLIHACK_RUN_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+            let run_id = std::env::var("AMPLIHACK_RUN_ID")
+                .ok()
+                .filter(|v| !v.is_empty());
+            let step_id = nested_in.as_deref().or(guidance_step_id.as_deref());
+            if let Some(reader) = gemini_reader {
+                let may_relaunch = relaunch.is_some()
+                    && exit_code.as_ref().is_ok_and(|code| *code != 0)
+                    && !shutdown.load(Ordering::Relaxed);
+                let stopped = gemini_output::finish(
+                    reader,
+                    run_dir.as_deref(),
+                    run_id.as_deref(),
+                    step_id,
+                    may_relaunch,
+                );
+                if let Some(relaunch) = relaunch {
+                    relaunch.stopped = stopped;
+                }
+            } else if let Some(warning) = gemini_output::no_usage_warning(
+                &Err(gemini_output::NoUsage::CallerFormat),
+                run_dir.as_deref(),
+                step_id,
+            ) {
+                eprintln!("{warning}");
+            }
+        }
         // PR #2567 M2: the writer sets its flags before it closes the child's
         // stdin, and the child exits only after that EOF, so they are final
         // here. They are read before the writer is joined or detached.

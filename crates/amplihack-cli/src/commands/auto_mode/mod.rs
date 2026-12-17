@@ -41,6 +41,7 @@ pub enum AutoModeTool {
     Copilot,
     Codex,
     Amplifier,
+    Gemini,
     RustyClawd,
 }
 
@@ -51,6 +52,7 @@ impl AutoModeTool {
             Self::Copilot => "copilot",
             Self::Codex => "codex",
             Self::Amplifier => "amplifier",
+            Self::Gemini => "gemini",
             Self::RustyClawd => "claude",
         }
     }
@@ -61,6 +63,7 @@ impl AutoModeTool {
             Self::Copilot => "copilot",
             Self::Codex => "codex",
             Self::Amplifier => "amplifier",
+            Self::Gemini => "gemini",
             Self::RustyClawd => "RustyClawd",
         }
     }

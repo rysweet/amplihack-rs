@@ -35,6 +35,8 @@ mod issue_1810_usage_startup;
 mod issue_2284_reset_before_update;
 #[path = "issue_3287_lock_message.rs"]
 mod issue_3287_lock_message;
+#[path = "issue_3819_gemini_agent_binary.rs"]
+mod issue_3819_gemini_agent_binary;
 #[path = "issue_537_git_optional_recipes.rs"]
 mod issue_537_git_optional_recipes;
 #[path = "issue_538_install_completeness.rs"]

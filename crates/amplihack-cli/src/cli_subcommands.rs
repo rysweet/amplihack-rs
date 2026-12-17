@@ -884,21 +884,25 @@ pub enum GuidanceCommands {
     /// or a stop signal also ends it. There is no timeout.
     #[command(hide = true)]
     HarnessWait {
-        /// claude, codex or copilot
-        #[arg(long = "harness", value_name = "HARNESS", value_parser = ["claude", "codex", "copilot"])]
+        /// claude, codex, copilot or gemini
+        #[arg(long = "harness", value_name = "HARNESS", value_parser = clap::builder::PossibleValuesParser::new(crate::run_guidance::harness_event::HARNESSES))]
         harness: String,
     },
-    /// Wait until the login of HARNESS changes, or until the reset its
-    /// account reading states (Codex only)
+    /// Wait until the login of HARNESS changes, or until the limit's reset:
+    /// --reset-at, else the one its account reading states (Codex only)
     ///
     /// The goal loop runs it under `recipe guidance wait --` for a run whose
     /// turns failed twice on a usage limit, so guidance or a stop signal
     /// also ends it. It reads the login file only after a write to it.
     #[command(hide = true)]
     LimitWait {
-        /// claude, codex or copilot
-        #[arg(long = "harness", value_name = "HARNESS", value_parser = ["claude", "codex", "copilot"])]
+        /// claude, codex, copilot or gemini
+        #[arg(long = "harness", value_name = "HARNESS", value_parser = clap::builder::PossibleValuesParser::new(crate::run_guidance::harness_event::HARNESSES))]
         harness: String,
+        /// The reset the limit stop itself stated, in Unix seconds. One
+        /// already past ends the wait at once
+        #[arg(long = "reset-at", value_name = "SECONDS", value_parser = clap::value_parser!(i64).range(0..))]
+        reset_at: Option<i64>,
     },
 }
 

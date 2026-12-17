@@ -148,6 +148,9 @@ pub(crate) fn startup_provider(command: &crate::Commands) -> &'static str {
         }
         crate::Commands::Codex { .. } => "codex",
         crate::Commands::Amplifier { .. } => "amplifier",
+        // amplihack installs nothing into the Gemini CLI's home, so start-up
+        // repair runs the generic asset check only.
+        crate::Commands::Gemini { .. } => "",
         crate::Commands::RustyClawd { .. } => "rustyclawd",
         // Generic commands repair generic assets; direct install retains its
         // separate all-provider semantics and is in the startup skip list.

@@ -638,7 +638,9 @@ pub(crate) fn from_toml(kind: ValueKind, item: &toml_edit::Value) -> Result<Valu
 /// What a valid value of `kind` looks like, phrased to follow `<key>: `.
 pub(crate) fn kind_requirement(kind: ValueKind) -> String {
     match kind {
-        ValueKind::AgentBinary => "must be one of amplifier, claude, codex or copilot".to_string(),
+        ValueKind::AgentBinary => {
+            "must be one of amplifier, claude, codex, copilot or gemini".to_string()
+        }
         // The length comes from the checker itself, so the requirement this
         // prints cannot outlive a change to it.
         ValueKind::ModelId => format!(

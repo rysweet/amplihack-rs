@@ -1,0 +1,8 @@
+{
+  "session_id": "a3f1c2de-0000-4000-8000-000000000002",
+  "error": {
+    "type": "TerminalQuotaError",
+    "message": "Resource has been exhausted (e.g. check quota).\nSuggested retry after 3600s.",
+    "code": 429
+  }
+}

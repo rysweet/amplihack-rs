@@ -19,7 +19,7 @@ CALLER_UMASK="$(umask)"
 
 GOAL_TOOL=""; GOAL_FILE=""; STATE=""; REPO=""; TASK_FILE=""; NOTES_FILE=""; INVOCATION=""; RECOVERY=""; ONCE=false
 LOOP_END_WRITTEN=false; TURN=0; RUN_ID=""; MERGE_ALLOWED=false; SUBJECT=""
-PRE_AGENT_SIGNATURE=""
+PRE_AGENT_SIGNATURE=""; LIMIT_RESET=""
 
 say() { printf 'auto-drive goal loop: %s\n' "$*" >&2; }
 finish() { # finish <rc> [error]: the one stdout line, then exit
@@ -187,8 +187,9 @@ failed_turn() {
     PRE_AGENT_SIGNATURE=""
   fi
   goal_run_log_line "auto-drive goal loop: turn ${TURN} failed (${summary}): ${err}"
+  LIMIT_RESET=""
   if [ "$CHILD_FAILURE_CLASS" = usage_limit ]; then
-    limit=true
+    limit=true; LIMIT_RESET="$(goal_limit_reset "$W/marker")"
     lwait="$(cd "$WORK" && "$AMPLIHACK_BIN" config get recipe.usage_limit_wait 2>/dev/null | tr -d '[:space:]')"
   fi
   if [ "$ONCE" = true ]; then
@@ -208,10 +209,10 @@ failed_turn() {
   fi
   jq -cn --arg s "the turn run failed after the runner's own recovery (${summary}): ${why}" --arg rc "$rc" \
     --arg class "$CHILD_FAILURE_CLASS" --arg detail "$CHILD_FAILURE_SIGNAL" --arg retryable "$CHILD_FAILURE_RETRYABLE" --slurpfile st "$W/steps" \
-    --argjson judged "$judged" --argjson limit "$limit" --arg lw "$lwait" --arg rec "$recovery" --arg log "$TD/turn.log" \
+    --argjson judged "$judged" --argjson limit "$limit" --arg lw "$lwait" --arg reset "$LIMIT_RESET" --arg rec "$recovery" --arg log "$TD/turn.log" \
     '{outcome:"turn-failed", summary:$s, recovery:$rec,
       failure:{exit:($rc | tonumber? // $rc), class:$class, detail:$detail, retryable:$retryable, usage_limit:$limit,
-        usage_limit_wait:(if $lw == "true" then true elif $lw == "false" then false else null end), agent_finished:$judged,
+        usage_limit_wait:(if $lw == "true" then true elif $lw == "false" then false else null end), limit_resets_at:($reset | tonumber? // null), agent_finished:$judged,
         completed_steps:$st[0].completed, failed_steps:$st[0].failed, log:$log}}' | goal_atomic_write "$TD/result.json"
   turn_call record "$TD" || say "WARNING: the record of failed turn ${TURN} could not be written"
   say "turn $(printf '%03d' "$TURN"): the turn run failed (${summary}); ${why}"

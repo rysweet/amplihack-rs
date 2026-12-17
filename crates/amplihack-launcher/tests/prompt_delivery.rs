@@ -265,6 +265,7 @@ fn prompt_delivery_report_matches_doctor_order_and_effective_modes() {
             AgentBinary::Copilot,
             AgentBinary::Codex,
             AgentBinary::Amplifier,
+            AgentBinary::Gemini,
         ],
         "doctor and launcher reports must use a stable binary order"
     );
@@ -279,6 +280,7 @@ fn prompt_delivery_report_matches_doctor_order_and_effective_modes() {
             Some(DeliveryMode::Stdin),
             Some(DeliveryMode::FileReference),
             Some(DeliveryMode::Stdin),
+            Some(DeliveryMode::FileReference),
             Some(DeliveryMode::FileReference),
         ],
         "an unsupported tempfile request degrades through stdin, then file-reference, per binary"

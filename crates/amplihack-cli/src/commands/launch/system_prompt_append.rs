@@ -114,6 +114,7 @@ pub(crate) fn agent_binary_for_name(
         "copilot" => Some(AgentBinary::Copilot),
         "codex" => Some(AgentBinary::Codex),
         "amplifier" => Some(AgentBinary::Amplifier),
+        "gemini" => Some(AgentBinary::Gemini),
         _ => None,
     }
 }

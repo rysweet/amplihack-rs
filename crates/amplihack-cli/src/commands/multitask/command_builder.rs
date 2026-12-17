@@ -20,6 +20,7 @@ pub(super) const VALID_DELEGATES: &[&str] = &[
     "amplihack claude",
     "amplihack codex",
     "amplihack copilot",
+    "amplihack gemini",
 ];
 
 /// Detect which delegate command to use from the environment.

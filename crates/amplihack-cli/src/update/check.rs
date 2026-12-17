@@ -310,7 +310,7 @@ pub(super) fn classify_skip_reason(args: &[OsString]) -> Option<SkipReason> {
     let first_arg = args.get(1).and_then(|arg| arg.to_str());
     if !matches!(
         first_arg,
-        Some("launch") | Some("claude") | Some("copilot") | Some("codex") | Some("amplifier")
+        Some("launch" | "claude" | "copilot" | "codex" | "gemini" | "amplifier")
     ) {
         return Some(SkipReason::NotLaunch);
     }
