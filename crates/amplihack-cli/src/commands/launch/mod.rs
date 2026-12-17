@@ -954,6 +954,16 @@ fn run_launch_core(
             || stdin_trailer;
         if rewritten.stdin_payload.is_some() || stdin_trailer {
             cmd.stdin(std::process::Stdio::piped());
+        } else if let Some(stdin) = relaunch
+            .as_ref()
+            .map(|r| r.stdin.for_launch())
+            .transpose()
+            .context("failed to give the Gemini launch its captured stdin")?
+            .flatten()
+        {
+            // Issue #3819: a relaunched Gemini step reads the input captured
+            // once for all its launches, not amplihack's stdin.
+            cmd.stdin(stdin);
         }
         // Issue #3819: a headless Gemini launch's JSON result is read here,
         // so both its pipes come back to amplihack.

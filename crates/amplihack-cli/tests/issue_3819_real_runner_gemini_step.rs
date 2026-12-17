@@ -139,6 +139,16 @@ pub(crate) fn run_recipe_on_gemini(
     fake_gemini: &str,
     extra_env: &[(&str, &str)],
 ) -> (tempfile::TempDir, PathBuf, std::process::Output) {
+    run_recipe_on_gemini_with_stdin(fake_gemini, extra_env, Stdio::null())
+}
+
+/// [`run_recipe_on_gemini`], with `stdin` as the stdin of
+/// `amplihack recipe run`, which the runner hands on to a `gemini` step.
+pub(crate) fn run_recipe_on_gemini_with_stdin(
+    fake_gemini: &str,
+    extra_env: &[(&str, &str)],
+    stdin: Stdio,
+) -> (tempfile::TempDir, PathBuf, std::process::Output) {
     let runner = crate::pinned_runner::pinned_runner(&repo_root());
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
@@ -194,7 +204,7 @@ pub(crate) fn run_recipe_on_gemini(
         .env("AMPLIHACK_CLEANUP_ON_EXIT", "0")
         .env("AMPLIHACK_GOVERNOR", "off")
         .env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for (key, value) in extra_env {

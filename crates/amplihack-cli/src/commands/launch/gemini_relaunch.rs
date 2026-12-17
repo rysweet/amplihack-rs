@@ -19,6 +19,18 @@
 //! Each launch is a whole one, as each of the runner's attempts was. A stop
 //! that is not started again fails the step with Gemini's exit code and, for
 //! a quota, the limit line.
+//!
+//! Stdin does not turn the relaunch off. The runner (recipe-runner-rs
+//! `bca20a3`, `src/adapters/cli_subprocess.rs`) pipes stdin only to
+//! `claude`, `launch` and RustyClawd steps, so a `gemini` step inherits the
+//! stdin of whoever started `amplihack recipe run`, which is often a pipe
+//! that carries nothing for the step. Gemini's `-p` reads stdin as well as its
+//! argument ("Appended to input on stdin (if any)",
+//! `fixtures/gemini-help-0.74.0.txt`), so a stdin that may hold input is read
+//! here once, before the first launch ([`capture_stdin`]), and every launch
+//! gets the same bytes. A pipe on which nothing arrives within
+//! [`FIRST_INPUT_WITHIN`] is taken to hold nothing: Gemini is then started
+//! with no stdin, and a line on stderr says so.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,11 +57,46 @@ pub(crate) struct Relaunch {
     pub(super) shutdown: Option<Arc<AtomicBool>>,
     /// The short-lived stop the last launch ended on.
     pub(super) stopped: Option<Relaunchable>,
+    /// What each launch is given as its stdin.
+    pub(super) stdin: StepStdin,
 }
 
+/// A relaunched step's stdin, settled once for all its launches.
+#[derive(Debug, Default)]
+pub(crate) enum StepStdin {
+    /// amplihack's own: a terminal, `/dev/null` or an empty file, none of
+    /// which a launch can use up.
+    #[default]
+    Inherit,
+    /// Nothing arrived, so each launch gets none.
+    Null,
+    /// What arrived, kept in an unnamed file each launch reads from the start.
+    Captured(std::fs::File),
+}
+
+impl StepStdin {
+    /// The stdin for the next launch, or `None` to inherit amplihack's.
+    pub(super) fn for_launch(&self) -> std::io::Result<Option<std::process::Stdio>> {
+        use std::io::{Seek, SeekFrom};
+        match self {
+            Self::Inherit => Ok(None),
+            Self::Null => Ok(Some(std::process::Stdio::null())),
+            Self::Captured(file) => {
+                let mut file = file.try_clone()?;
+                file.seek(SeekFrom::Start(0))?;
+                Ok(Some(file.into()))
+            }
+        }
+    }
+}
+
+/// How long a pipe on stdin has to start giving input before it is taken to
+/// hold none.
+pub(super) const FIRST_INPUT_WITHIN: Duration = Duration::from_millis(500);
+
 /// `amplihack gemini`: one launch, or a launch and its relaunches when this
-/// is a step of a run whose rate-limit retry amplihack turned off. A launch
-/// with input on its stdin is never repeated: the first one has read it.
+/// is a step of a run whose rate-limit retry amplihack turned off. Input on
+/// stdin is read once and given to every launch.
 pub(crate) fn run_gemini_launch(
     docker: bool,
     no_reflection: bool,
@@ -78,11 +125,21 @@ pub(crate) fn run_gemini_launch(
             relaunch,
         )
     };
-    if !retries_are_amplihacks() || super::caller_stdin_may_hold_input() {
+    if !retries_are_amplihacks() {
         return launch(false, None);
     }
-    let (base, cap) = (seconds(BASE_DELAY), seconds(MAX_DELAY));
     let mut state = Relaunch::default();
+    if super::caller_stdin_may_hold_input() {
+        state.stdin = capture_stdin(std::io::stdin(), FIRST_INPUT_WITHIN)?;
+        if matches!(state.stdin, StepStdin::Null) {
+            eprintln!(
+                "amplihack: gemini: no input arrived on stdin within {}ms; \
+                 Gemini is started with no stdin",
+                FIRST_INPUT_WITHIN.as_millis()
+            );
+        }
+    }
+    let (base, cap) = (seconds(BASE_DELAY), seconds(MAX_DELAY));
     let mut done = 0;
     loop {
         let result = launch(done > 0, Some(&mut state));
@@ -110,6 +167,50 @@ pub(crate) fn run_gemini_launch(
         }
         return result;
     }
+}
+
+/// Read `input` once for every launch of a step: to its end when anything
+/// (a byte, or the end itself) arrives within `first_within`, and otherwise
+/// not at all. A reader left waiting on a pipe that gives nothing is not
+/// joined; input that arrives on it later reaches no launch.
+pub(super) fn capture_stdin<R>(mut input: R, first_within: Duration) -> Result<StepStdin>
+where
+    R: std::io::Read + Send + 'static,
+{
+    use std::io::{Seek, SeekFrom, Write};
+    use std::sync::mpsc;
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let reader = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let mut chunk = [0u8; 64 * 1024];
+        let mut started = Some(started_tx);
+        loop {
+            let read = input.read(&mut chunk);
+            if let Some(tx) = started.take() {
+                let _ = tx.send(());
+            }
+            match read {
+                Ok(0) => return Ok(bytes),
+                Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    });
+    if started_rx.recv_timeout(first_within).is_err() {
+        return Ok(StepStdin::Null);
+    }
+    let bytes = reader
+        .join()
+        .map_err(|_| anyhow::anyhow!("amplihack: gemini: reading stdin failed"))?
+        .map_err(|e| anyhow::anyhow!("amplihack: gemini: reading stdin failed: {e}"))?;
+    if bytes.is_empty() {
+        return Ok(StepStdin::Null);
+    }
+    let mut file = tempfile::tempfile()?;
+    file.write_all(&bytes)?;
+    file.seek(SeekFrom::Start(0))?;
+    Ok(StepStdin::Captured(file))
 }
 
 /// The wait before relaunch number `relaunch` (from 1): the runner's
@@ -163,6 +264,43 @@ mod tests {
         assert_eq!(secs(1, Some(1_290)), 290, "never before the reset");
         assert_eq!(secs(1, Some(900)), 60, "a reset that has passed");
         assert_eq!(wait_before(1, Some(1_035), 1_000, 0, 0).as_secs(), 35);
+    }
+
+    fn read_all(stdin: &StepStdin) -> Vec<u8> {
+        use std::io::{Read, Seek, SeekFrom};
+        let StepStdin::Captured(file) = stdin else {
+            panic!("expected captured input, got {stdin:?}");
+        };
+        let mut file = file.try_clone().unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        let mut out = Vec::new();
+        file.read_to_end(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn input_on_stdin_is_kept_for_every_launch() {
+        let stdin = capture_stdin(&b"piped task"[..], Duration::from_secs(5)).unwrap();
+        assert_eq!(read_all(&stdin), b"piped task");
+        // A launch that read it to the end leaves it whole for the next.
+        let _ = stdin.for_launch().unwrap();
+        assert_eq!(read_all(&stdin), b"piped task");
+    }
+
+    #[test]
+    fn a_closed_empty_pipe_gives_no_stdin() {
+        let stdin = capture_stdin(std::io::empty(), Duration::from_secs(5)).unwrap();
+        assert!(matches!(stdin, StepStdin::Null), "{stdin:?}");
+    }
+
+    #[test]
+    fn a_pipe_that_stays_silent_gives_no_stdin() {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let started = Instant::now();
+        let stdin = capture_stdin(reader, Duration::from_millis(50)).unwrap();
+        assert!(matches!(stdin, StepStdin::Null), "{stdin:?}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(writer);
     }
 
     #[test]

@@ -13,15 +13,21 @@
 
 #![cfg(unix)]
 
-use crate::issue_3819_real_runner_gemini_step::{describe, recorded, run_recipe_on_gemini};
+use crate::issue_3819_real_runner_gemini_step::{
+    describe, recorded, run_recipe_on_gemini, run_recipe_on_gemini_with_stdin,
+};
+use std::io::Write;
+use std::process::Stdio;
 
-/// A fake Gemini CLI: records each launch, writes `$AMPLIHACK_3819_STOP` as
-/// its stop report on the first and answers on every later one.
+/// A fake Gemini CLI: records each launch and what it read on stdin, writes
+/// `$AMPLIHACK_3819_STOP` as its stop report on the first and answers on
+/// every later one.
 const FAKE_GEMINI: &str = r#"#!/bin/sh
 case "$1" in --version) echo 0.74.0; exit 0 ;; esac
 rec="$AMPLIHACK_3819_REC"
-printf '%s\n' "$@" > "$rec/argv.$$.$(date +%s%N)"
-cat > /dev/null
+n="$$.$(date +%s%N)"
+printf '%s\n' "$@" > "$rec/argv.$n"
+cat > "$rec/stdin.$n"
 if [ ! -e "$rec/stopped" ]; then
   : > "$rec/stopped"
   printf '%s\n' "$AMPLIHACK_3819_STOP" >&2
@@ -127,4 +133,69 @@ fn an_operators_zero_turns_every_retry_off() {
     let shown = describe(&output, &rec);
     assert!(!output.status.success(), "the run must fail:\n{shown}");
     assert_eq!(recorded(&rec, "argv.").len(), 1, "{shown}");
+}
+
+fn capacity_shortage() -> String {
+    report(
+        "TerminalQuotaError",
+        "No capacity available for model gemini-2.5-pro: MODEL_CAPACITY_EXHAUSTED",
+    )
+}
+
+/// The recipe-runner pin pipes stdin only to `claude`, `launch` and
+/// RustyClawd steps, so a `gemini` step inherits the stdin of
+/// `amplihack recipe run`. Started from a pipe that stays open and carries
+/// nothing (a wrapper script, an agent's tool call), the step is still
+/// started again, and Gemini is given no stdin rather than the open pipe.
+#[test]
+fn a_silent_open_pipe_on_stdin_does_not_stop_the_relaunch() {
+    let stop = capacity_shortage();
+    let (reader, writer) = std::io::pipe().unwrap();
+    let (_tmp, rec, output) = run_recipe_on_gemini_with_stdin(
+        FAKE_GEMINI,
+        &[
+            ("AMPLIHACK_3819_STOP", stop.as_str()),
+            ("AMPLIHACK_RATELIMIT_BASE_DELAY_SECS", "0"),
+        ],
+        Stdio::from(reader),
+    );
+    // Held open until the run has ended: nothing is written and no end
+    // arrives while it runs.
+    drop(writer);
+    let shown = describe(&output, &rec);
+    assert!(output.status.success(), "the run must succeed:\n{shown}");
+    assert_eq!(
+        recorded(&rec, "argv.").len(),
+        2,
+        "one stop, one relaunch:\n{shown}"
+    );
+    assert!(
+        recorded(&rec, "stdin.").iter().all(String::is_empty),
+        "no launch read anything:\n{shown}"
+    );
+}
+
+/// Input piped to the run reaches every launch of the step whole, so the
+/// relaunch is not skipped to protect it.
+#[test]
+fn input_piped_to_the_run_reaches_the_relaunch_too() {
+    let stop = capacity_shortage();
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    writer.write_all(b"PIPED3819 extra context\n").unwrap();
+    drop(writer);
+    let (_tmp, rec, output) = run_recipe_on_gemini_with_stdin(
+        FAKE_GEMINI,
+        &[
+            ("AMPLIHACK_3819_STOP", stop.as_str()),
+            ("AMPLIHACK_RATELIMIT_BASE_DELAY_SECS", "0"),
+        ],
+        Stdio::from(reader),
+    );
+    let shown = describe(&output, &rec);
+    assert!(output.status.success(), "the run must succeed:\n{shown}");
+    let stdins = recorded(&rec, "stdin.");
+    assert_eq!(stdins.len(), 2, "one stop, one relaunch:\n{shown}");
+    for read in &stdins {
+        assert_eq!(read, "PIPED3819 extra context\n", "{shown}");
+    }
 }

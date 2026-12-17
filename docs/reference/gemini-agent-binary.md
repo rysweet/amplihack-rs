@@ -233,9 +233,19 @@ stops that are short-lived:
 The bounds are the runner's: at most five relaunches, waiting 60s, 120s,
 240s, 480s and 600s, or longer to reach a stated reset.
 `AMPLIHACK_RATELIMIT_BASE_DELAY_SECS` and `AMPLIHACK_RATELIMIT_MAX_DELAY_SECS`
-change the delays as they do the runner's. A launch that printed an answer,
-or whose stdin may hold input it has already read, is not started again. A
-signal ends the wait. When the relaunches run out, the step fails with the
+change the delays as they do the runner's. A launch that printed an answer
+is not started again. A signal ends the wait.
+
+Stdin does not stop a relaunch. The pinned runner pipes stdin only to
+`claude`, `launch` and RustyClawd steps, so a `gemini` step inherits the
+stdin of whoever started `amplihack recipe run`, often a pipe from a shell
+pipeline, a wrapper script or an agent's tool call. Gemini's `-p` reads
+stdin as well as its argument, so when stdin is a pipe, a socket or a
+non-empty file, `amplihack gemini` reads it once before the first launch and
+gives every launch the same bytes. A pipe on which nothing arrives within
+500ms is taken to hold nothing: each launch is then given no stdin, and
+stderr says `no input arrived on stdin within 500ms; Gemini is started with
+no stdin`. Input that arrives on that pipe later reaches no launch. When the relaunches run out, the step fails with the
 last stop, and with its limit line for a quota stop.
 
 Only one layer retries. An operator who sets
