@@ -1,9 +1,14 @@
 //! Issue #3819: a headless Gemini launch's JSON result becomes the step's
 //! answer, a usage line and, for a quota stop, a limit line.
 
+use std::time::{Duration, Instant};
+
 use super::gemini_output::{
-    GeminiResult, USAGE_FILE, Usage, append_usage, limit_line_from_stderr, parse_result,
+    GeminiResult, NoUsage, USAGE_FILE, USAGE_LOCK_WAIT, Usage, append_usage,
+    limit_line_from_stderr, no_usage_warning, parse_result, record_usage,
 };
+use super::gemini_pipes::{Reader, Stdout};
+use super::model_tiers::record::Skipped;
 use crate::commands::recipe::run::limit_patterns::{LimitKind, limit_message};
 
 /// The shape Gemini CLI 0.74.0's `JsonFormatter` writes, trimmed.
@@ -78,8 +83,15 @@ fn a_usage_line_has_counts_and_no_cost_when_gemini_gives_none() {
         tool_tokens: 5,
         total_tokens: 15,
     };
-    append_usage(Some(dir.path()), Some("run-1"), Some("step-a"), &usage);
-    append_usage(Some(dir.path()), None, None, &usage);
+    append_usage(
+        Some(dir.path()),
+        Some("run-1"),
+        Some("step-a"),
+        &usage,
+        USAGE_LOCK_WAIT,
+    )
+    .expect("written");
+    append_usage(Some(dir.path()), None, None, &usage, USAGE_LOCK_WAIT).expect("written");
     let text = std::fs::read_to_string(dir.path().join(USAGE_FILE)).unwrap();
     let lines: Vec<serde_json::Value> = text
         .lines()
@@ -109,8 +121,203 @@ fn a_usage_line_has_counts_and_no_cost_when_gemini_gives_none() {
 }
 
 #[test]
-fn no_run_directory_writes_nothing() {
-    append_usage(None, None, None, &Usage::default());
+fn no_run_directory_writes_nothing_and_warns_of_nothing() {
+    let outcome = record_usage(
+        &parse_result(RESULT.as_bytes()),
+        None,
+        None,
+        None,
+        Duration::ZERO,
+    );
+    assert_eq!(outcome, Err(NoUsage::Skipped(Skipped::NoRunDir)));
+    assert_eq!(no_usage_warning(&outcome, None, None), None);
+}
+
+fn lines_in(dir: &std::path::Path) -> usize {
+    std::fs::read_to_string(dir.join(USAGE_FILE))
+        .map(|text| text.lines().count())
+        .unwrap_or(0)
+}
+
+fn hold_lock(dir: &std::path::Path) -> std::fs::File {
+    use fs2::FileExt;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(USAGE_FILE))
+        .unwrap();
+    file.lock_exclusive().unwrap();
+    file
+}
+
+#[test]
+fn a_lock_held_past_the_wait_skips_the_line_and_warns() {
+    let dir = tempfile::tempdir().unwrap();
+    let _held = hold_lock(dir.path());
+    let result = parse_result(RESULT.as_bytes());
+    let outcome = record_usage(
+        &result,
+        Some(dir.path()),
+        None,
+        Some("step-b"),
+        Duration::from_millis(100),
+    );
+    assert_eq!(outcome, Err(NoUsage::Skipped(Skipped::Locked)));
+    let warning = no_usage_warning(&outcome, Some(dir.path()), Some("step-b")).expect("a warning");
+    assert!(warning.contains(USAGE_FILE), "{warning}");
+    assert!(warning.contains("step-b"), "{warning}");
+    assert!(warning.contains("lock"), "{warning}");
+    assert_eq!(lines_in(dir.path()), 0);
+}
+
+#[test]
+fn a_lock_released_within_the_wait_still_gets_the_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = hold_lock(dir.path());
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        drop(held);
+    });
+    let outcome = record_usage(
+        &parse_result(RESULT.as_bytes()),
+        Some(dir.path()),
+        None,
+        None,
+        USAGE_LOCK_WAIT,
+    );
+    releaser.join().unwrap();
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(lines_in(dir.path()), 1);
+}
+
+#[test]
+fn every_other_reason_for_no_line_warns_inside_a_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("gone");
+    let cases = [
+        (
+            record_usage(
+                &GeminiResult::Raw,
+                Some(dir.path()),
+                None,
+                None,
+                Duration::ZERO,
+            ),
+            Some(dir.path()),
+            "not its JSON result",
+        ),
+        (
+            record_usage(
+                &parse_result(br#"{"response": "x", "stats": {"models": {}}}"#),
+                Some(dir.path()),
+                None,
+                None,
+                Duration::ZERO,
+            ),
+            Some(dir.path()),
+            "named no model",
+        ),
+        (
+            record_usage(
+                &parse_result(RESULT.as_bytes()),
+                Some(&missing),
+                None,
+                None,
+                Duration::ZERO,
+            ),
+            Some(missing.as_path()),
+            "does not exist",
+        ),
+        (Err(NoUsage::CallerFormat), Some(dir.path()), "caller chose"),
+        (Err(NoUsage::TooLarge), Some(dir.path()), "larger than"),
+        (Err(NoUsage::Unread), Some(dir.path()), "could not be read"),
+    ];
+    for (outcome, run_dir, reason) in cases {
+        let warning = no_usage_warning(&outcome, run_dir, None).expect("a warning");
+        assert!(warning.contains(reason), "{warning}");
+    }
+    assert_eq!(lines_in(dir.path()), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_in_the_files_place_warns_and_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    std::fs::write(&target, "").unwrap();
+    std::os::unix::fs::symlink(&target, dir.path().join(USAGE_FILE)).unwrap();
+    let outcome = record_usage(
+        &parse_result(RESULT.as_bytes()),
+        Some(dir.path()),
+        None,
+        None,
+        Duration::ZERO,
+    );
+    assert!(
+        matches!(outcome, Err(NoUsage::Skipped(Skipped::Open(_)))),
+        "{outcome:?}"
+    );
+    assert!(no_usage_warning(&outcome, Some(dir.path()), None).is_some());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "");
+}
+
+/// A child that writes its result and exits while a process it started
+/// keeps both pipes open, as a backgrounded command or a stdio MCP server
+/// might.
+#[cfg(unix)]
+#[test]
+fn a_pipe_held_open_by_a_descendant_does_not_hang_the_step() {
+    use std::process::{Command, Stdio};
+    let script = format!(
+        "sleep 3 & printf '%s' '{}'; echo warn >&2",
+        RESULT.replace('\n', " ")
+    );
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let reader = Reader::start(child.stdout.take(), child.stderr.take());
+    assert!(child.wait().unwrap().success());
+    let started = Instant::now();
+    let collected = reader.gather(Duration::from_millis(500));
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(collected.still_open, ["stderr", "stdout"]);
+    let Stdout::Held(stdout) = collected.stdout else {
+        panic!("the result read before the grace ran out");
+    };
+    let GeminiResult::Json { response, usage } = parse_result(&stdout) else {
+        panic!("Gemini's JSON result");
+    };
+    assert_eq!(response.as_deref(), Some("The answer."));
+    assert!(usage.is_some());
+    assert_eq!(collected.stderr_tail, b"warn\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn pipes_that_close_are_read_to_the_end_without_waiting_out_the_grace() {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg("printf 'plain'")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let reader = Reader::start(child.stdout.take(), child.stderr.take());
+    child.wait().unwrap();
+    let started = Instant::now();
+    let collected = reader.gather(Duration::from_secs(30));
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(collected.still_open.is_empty());
+    assert_eq!(collected.stdout, Stdout::Held(b"plain".to_vec()));
 }
 
 #[test]

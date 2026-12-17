@@ -177,7 +177,8 @@ fn every_other_binary_still_resolves_to_itself() {
 /// A stand-in `gemini`: records its argv, working directory, the agent
 /// binary variables, the prompt file its `-p` pointer names, the Gemini home
 /// it was given and amplihack's hooks in it. With `SAVE` set it saves a
-/// setting and a login the way the Gemini CLI does, by a rename. Then it
+/// setting and a login the way the Gemini CLI does, by a rename. With `HOLD`
+/// set it leaves a process behind that keeps its pipes open. Then it
 /// prints one line. Written by the test; no Python.
 #[cfg(unix)]
 const FAKE_GEMINI: &str = r#"#!/bin/sh
@@ -204,6 +205,7 @@ if [ -n "$SAVE" ]; then
   echo '{"saved":true}' > "$g/settings.part" && mv -f "$g/settings.part" "$g/settings.json"
   echo 'fake login' > "$g/oauth.part" && mv -f "$g/oauth.part" "$g/oauth_creds.json"
 fi
+if [ -n "$HOLD" ]; then sleep 20 & fi
 if [ -n "$ERR" ]; then cat "$ERR" >&2; exit 1; fi
 if [ -n "$OUT" ]; then cat "$OUT"; exit 0; fi
 echo "fake gemini ran"
@@ -649,6 +651,82 @@ fn a_tiered_step_records_its_tier_and_its_usage_and_answers_with_the_response() 
         !usage.contains("do the step"),
         "no prompt text in the record"
     );
+}
+
+/// A headless step that records no usage succeeds and says why on stderr:
+/// the record's lock is held, the output is not JSON, or the caller chose
+/// the output format.
+#[cfg(unix)]
+#[test]
+fn a_step_that_records_no_usage_says_why() {
+    let run = GeminiRun::new();
+    let run_dir = run.fx.dir.path().join("run-dir");
+    fs::create_dir_all(&run_dir).unwrap();
+    let out = run.fx.dir.path().join("result.json");
+    fs::write(&out, JSON_RESULT).unwrap();
+    let out = out.to_str().unwrap();
+    let dir = ("AMPLIHACK_RUN_DIR", run_dir.to_str().unwrap());
+    let plain = ["--subprocess-safe", "--", "-p", "do the step"];
+    let chosen = ["--subprocess-safe", "--", "-o", "json", "-p", "do the step"];
+
+    let record = fs::File::create(run_dir.join("agent-usage.jsonl")).unwrap();
+    record.lock().unwrap();
+    let locked = run.run(&plain, &[("OUT", out), dir]);
+    record.unlock().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&locked.stdout).trim_end(),
+        "The step's answer."
+    );
+    let not_json = run.run(&plain, &[dir]);
+    let caller = run.run(&chosen, &[("OUT", out), dir]);
+    for (output, reason) in [
+        (&locked, "another writer held the file's lock"),
+        (&not_json, "Gemini's stdout was not its JSON result"),
+        (&caller, "the caller chose Gemini's output format"),
+    ] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let warnings: Vec<&str> = stderr
+            .lines()
+            .filter(|l| l.contains("no usage line written to agent-usage.jsonl"))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{reason}: {stderr}");
+        assert!(warnings[0].contains(reason), "{stderr}");
+    }
+    let usage = fs::read_to_string(run_dir.join("agent-usage.jsonl")).unwrap();
+    assert!(usage.is_empty(), "{usage}");
+}
+
+/// A process Gemini leaves behind with its pipes open does not hold up the
+/// step, and neither the answer nor the usage is lost.
+#[cfg(unix)]
+#[test]
+fn a_process_gemini_leaves_behind_does_not_hang_the_step() {
+    let run = GeminiRun::new();
+    let run_dir = run.fx.dir.path().join("run-dir");
+    fs::create_dir_all(&run_dir).unwrap();
+    let out = run.fx.dir.path().join("result.json");
+    fs::write(&out, JSON_RESULT).unwrap();
+    let started = std::time::Instant::now();
+    let output = run.run(
+        &["--subprocess-safe", "--", "-p", "do the step"],
+        &[
+            ("OUT", out.to_str().unwrap()),
+            ("HOLD", "1"),
+            ("AMPLIHACK_RUN_DIR", run_dir.to_str().unwrap()),
+        ],
+    );
+    assert!(started.elapsed().as_secs() < 18, "{:?}", started.elapsed());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim_end(),
+        "The step's answer."
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("still open 5s after Gemini exited"),
+        "{stderr}"
+    );
+    let usage = fs::read_to_string(run_dir.join("agent-usage.jsonl")).expect("usage record");
+    assert_eq!(usage.lines().count(), 1, "{usage}");
 }
 
 /// A Gemini quota stop exits non-zero, and amplihack adds a line the limit

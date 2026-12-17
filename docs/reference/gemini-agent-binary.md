@@ -196,11 +196,43 @@ own gets `--output-format json`. amplihack reads Gemini's JSON result and
 prints only its `response` on stdout, so a recipe step's answer is plain
 text, as for the other binaries. Gemini's stderr is passed on line by line.
 Output that is not Gemini's JSON is passed on as it came. A caller who
-chose an output format gets Gemini's own output, and no usage is recorded.
+chose an output format gets Gemini's own output, and no usage is recorded;
+inside a run, a warning says so.
+
+Once Gemini exits, its stdout and stderr are read for at most five more
+seconds. A process Gemini started that inherited a pipe (a backgrounded
+command, or a stdio MCP server that outlives it) holds the pipe open, and
+EOF would never come. Gemini writes its JSON result before it exits, so the
+launch goes on with what was read and prints one warning naming the pipe
+left open.
 
 Each headless launch inside a run (`AMPLIHACK_RUN_DIR` set) appends one line
-to `agent-usage.jsonl` in the run directory, under the lock and the
-best-effort rules of `model-tiers.jsonl`:
+to `agent-usage.jsonl` in the run directory. Writing waits up to two seconds
+for another launch's lock, so two Gemini steps of one run that finish
+together each get their line. It follows the other rules of
+`model-tiers.jsonl`: no symlink is followed and the file's mode is 0600.
+
+When a launch inside a run writes no line, it prints one warning on stderr,
+`amplihack: gemini: no usage line written to agent-usage.jsonl for step
+<id>: <reason>`, and the step's result is otherwise unchanged. The reasons
+are:
+
+| Reason | When |
+|---|---|
+| the caller chose Gemini's output format | `-o` or `--output-format` was given with `-p`, so amplihack does not read the output |
+| not its JSON result | Gemini's stdout did not parse as its JSON result |
+| named no model | the JSON result had no entry in `stats.models` |
+| larger than 67108864 bytes | stdout outgrew the size held to be read as JSON and was passed on as it came |
+| could not be read | the stdout pipe failed before any byte arrived |
+| the run directory does not exist | `AMPLIHACK_RUN_DIR` names no existing directory |
+| the file could not be opened | the open failed, a symlink in the file's place included |
+| not a regular file | something other than a file is at `agent-usage.jsonl` |
+| another writer held the file's lock | the lock was still held after two seconds |
+| the line could not be serialised | the line could not be built |
+| the write failed | the line could not be written |
+
+Outside a run (`AMPLIHACK_RUN_DIR` unset) there is no record to fall short,
+so nothing is written and nothing is printed. Each line has these fields:
 
 | Field | Meaning |
 |---|---|

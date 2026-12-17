@@ -13,6 +13,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -108,26 +109,63 @@ pub(crate) struct Record {
 /// Does nothing when `run_dir` is `None` or is not an existing directory;
 /// amplihack never creates a run directory for this file.
 pub(crate) fn append(run_dir: Option<&Path>, record: &Record) {
-    append_numbered(run_dir, RECORD_FILE, |seq| {
+    // The model-tier record is a report: a skipped line is not announced and
+    // the lock is never waited for.
+    let _ = append_numbered(run_dir, RECORD_FILE, Duration::ZERO, |seq| {
         let mut numbered = record.clone();
         numbered.seq = seq;
         serde_json::to_string(&numbered).ok()
     });
 }
 
+/// Why [`append_numbered`] wrote no line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Skipped {
+    /// No run directory was given.
+    NoRunDir,
+    /// The run directory given is not an existing directory.
+    RunDirMissing,
+    /// The file could not be opened (a planted symlink lands here too).
+    Open(String),
+    /// Something other than a regular file is in the file's place.
+    NotAFile,
+    /// Another writer still held the lock when the wait ran out.
+    Locked,
+    /// The line could not be built.
+    Serialize,
+    /// The write itself failed.
+    Write(String),
+}
+
+impl std::fmt::Display for Skipped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoRunDir => write!(f, "no run directory is set"),
+            Self::RunDirMissing => write!(f, "the run directory does not exist"),
+            Self::Open(error) => write!(f, "the file could not be opened: {error}"),
+            Self::NotAFile => write!(f, "the path is not a regular file"),
+            Self::Locked => write!(f, "another writer held the file's lock"),
+            Self::Serialize => write!(f, "the line could not be serialised"),
+            Self::Write(error) => write!(f, "the write failed: {error}"),
+        }
+    }
+}
+
 /// Append the line `line` builds for its sequence number to `file_name` in
 /// `run_dir`, under the rules [`append`] states: nothing without an existing
-/// run directory, no symlink followed, a mode of 0600, and a lock that is
-/// skipped rather than waited for. Shared with the agent usage record (issue
-/// #3819).
+/// run directory, no symlink followed and a mode of 0600. The lock is
+/// retried for up to `lock_wait` (zero tries once). Shared with the agent
+/// usage record (issue #3819), which waits for the lock and reports the
+/// [`Skipped`] reason; the model-tier record does neither.
 pub(crate) fn append_numbered(
     run_dir: Option<&Path>,
     file_name: &str,
+    lock_wait: Duration,
     line: impl FnOnce(u64) -> Option<String>,
-) {
-    let Some(dir) = run_dir else { return };
+) -> Result<(), Skipped> {
+    let dir = run_dir.ok_or(Skipped::NoRunDir)?;
     if !fs::metadata(dir).is_ok_and(|meta| meta.is_dir()) {
-        return;
+        return Err(Skipped::RunDirMissing);
     }
     let path = dir.join(file_name);
     let mut options = OpenOptions::new();
@@ -139,27 +177,37 @@ pub(crate) fn append_numbered(
         // say, a settings file. A directory in the file's place fails too.
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let Ok(mut file) = options.open(&path) else {
-        return;
-    };
+    let mut file = options
+        .open(&path)
+        .map_err(|error| Skipped::Open(error.kind().to_string()))?;
     // The open handle, not the path: re-stating by path would check a
     // different object from the one about to be written.
     if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return;
+        return Err(Skipped::NotAFile);
     }
-    // Advisory, and skipping beats blocking: the record is a report, and it
-    // must never hold up the launch it describes.
+    // Advisory. The wait is bounded so a record never holds up the launch
+    // it describes for longer than `lock_wait`.
     use fs2::FileExt;
-    if FileExt::try_lock_exclusive(&file).is_err() {
-        return;
+    let deadline = Instant::now() + lock_wait;
+    while FileExt::try_lock_exclusive(&file).is_err() {
+        if Instant::now() >= deadline {
+            return Err(Skipped::Locked);
+        }
+        std::thread::sleep(LOCK_RETRY);
     }
     let seq = count_lines(&mut file) + 1;
-    if let Some(line) = line(seq) {
-        let _ = writeln!(file, "{line}");
-        let _ = file.flush();
-    }
+    let written = match line(seq) {
+        Some(line) => writeln!(file, "{line}")
+            .and_then(|()| file.flush())
+            .map_err(|error| Skipped::Write(error.kind().to_string())),
+        None => Err(Skipped::Serialize),
+    };
     let _ = FileExt::unlock(&file);
+    written
 }
+
+/// How often a waiting writer retries the lock.
+const LOCK_RETRY: Duration = Duration::from_millis(20);
 
 /// How many records the open file already holds, counting a line that is not
 /// a valid record: the sequence numbers launches, not valid records.

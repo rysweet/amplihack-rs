@@ -15,15 +15,22 @@
 //! of the line, and no cap is checked against anything recorded.
 //!
 //! Output that is not Gemini's JSON is passed on as it came.
+//!
+//! Inside a run, a launch that writes no usage line says so on stderr with
+//! the reason (see [`NoUsage`]), so a run never undercounts its spend
+//! silently. The pipes are read for at most [`PIPE_GRACE`] after Gemini
+//! exits, so a process Gemini started that holds a pipe open cannot hang
+//! the step.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::Write;
 use std::path::Path;
-use std::thread::JoinHandle;
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
 
-use super::model_tiers::record::append_numbered;
+use super::gemini_pipes::{MAX_STDOUT, PIPE_GRACE, Reader, Stdout};
+use super::model_tiers::record::{Skipped, append_numbered};
 use super::model_tiers::table::validate_model_id;
 use crate::commands::recipe::run::limit_patterns::gemini_limit_line;
 
@@ -32,13 +39,6 @@ pub(crate) const USAGE_FILE: &str = "agent-usage.jsonl";
 
 /// The schema version of a usage line.
 const USAGE_VERSION: u32 = 1;
-
-/// The most stdout held to be read as JSON. Past it, the output is passed on
-/// as it came and no usage is recorded.
-const MAX_STDOUT: usize = 64 * 1024 * 1024;
-
-/// The stderr tail kept to find Gemini's error report in.
-const MAX_STDERR_TAIL: usize = 64 * 1024;
 
 /// Where Gemini's error report starts on stderr.
 const ERROR_REPORT: &str = "[ERROR] {";
@@ -160,16 +160,20 @@ pub(crate) fn limit_line_from_stderr(tail: &[u8]) -> Option<String> {
     )
 }
 
-/// Append one usage line to `run_dir`'s `agent-usage.jsonl`, by the rules
-/// the model-tier record follows: nothing without a run directory, and a
-/// line skipped rather than a launch held up.
+/// How long a usage line waits for another writer's lock. Two Gemini steps
+/// of one run that finish together would otherwise lose one line.
+pub(crate) const USAGE_LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// Append one usage line to `run_dir`'s `agent-usage.jsonl`, waiting up to
+/// `lock_wait` for another writer, and say why no line was written.
 pub(crate) fn append_usage(
     run_dir: Option<&Path>,
     run_id: Option<&str>,
     step_id: Option<&str>,
     usage: &Usage,
-) {
-    append_numbered(run_dir, USAGE_FILE, |seq| {
+    lock_wait: Duration,
+) -> Result<(), Skipped> {
+    append_numbered(run_dir, USAGE_FILE, lock_wait, |seq| {
         serde_json::to_string(&UsageLine {
             v: USAGE_VERSION,
             seq,
@@ -180,53 +184,104 @@ pub(crate) fn append_usage(
             cost_usd: None,
         })
         .ok()
-    });
+    })
 }
 
-/// The readers of a headless Gemini child's two pipes.
-pub(crate) struct Reader {
-    stdout: Option<JoinHandle<Option<Vec<u8>>>>,
-    stderr: Option<JoinHandle<Vec<u8>>>,
+/// Why a headless Gemini launch recorded no usage line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NoUsage {
+    /// The caller chose the output format, so amplihack did not read it.
+    CallerFormat,
+    /// Gemini's stdout was not its JSON result.
+    NotJson,
+    /// The JSON result named no model in `stats.models`.
+    NoModels,
+    /// Stdout outgrew the size held to be read as JSON.
+    TooLarge,
+    /// Stdout could not be read at all.
+    Unread,
+    /// The line was built and not written.
+    Skipped(Skipped),
 }
 
-impl Reader {
-    /// Start reading the child's stdout (held whole, up to [`MAX_STDOUT`])
-    /// and its stderr (passed on line by line, its tail kept).
-    pub(crate) fn start(
-        stdout: Option<std::process::ChildStdout>,
-        stderr: Option<std::process::ChildStderr>,
-    ) -> Self {
-        Self {
-            stdout: stdout.map(|pipe| std::thread::spawn(move || hold_stdout(pipe))),
-            stderr: stderr.map(|pipe| std::thread::spawn(move || pass_stderr(pipe))),
+impl std::fmt::Display for NoUsage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CallerFormat => write!(f, "the caller chose Gemini's output format"),
+            Self::NotJson => write!(f, "Gemini's stdout was not its JSON result"),
+            Self::NoModels => write!(f, "Gemini's JSON result named no model in stats.models"),
+            Self::TooLarge => write!(f, "Gemini's stdout was larger than {MAX_STDOUT} bytes"),
+            Self::Unread => write!(f, "Gemini's stdout could not be read"),
+            Self::Skipped(why) => write!(f, "{why}"),
         }
     }
+}
 
-    /// After the child has exited: print the response, record the usage,
-    /// and print the limit line for a quota stop.
-    pub(crate) fn finish(
-        self,
-        run_dir: Option<&Path>,
-        run_id: Option<&str>,
-        step_id: Option<&str>,
-    ) {
-        let tail = self
-            .stderr
-            .and_then(|handle| handle.join().ok())
-            .unwrap_or_default();
-        let held = self.stdout.and_then(|handle| handle.join().ok()).flatten();
-        if let Some(stdout) = held {
+/// The warning a launch prints when it records no usage line, or `None`
+/// when the line was written or no run directory was set (outside a run
+/// there is no record to fall short).
+pub(crate) fn no_usage_warning(
+    outcome: &Result<(), NoUsage>,
+    run_dir: Option<&Path>,
+    step_id: Option<&str>,
+) -> Option<String> {
+    let why = outcome.as_ref().err()?;
+    if run_dir.is_none() || matches!(why, NoUsage::Skipped(Skipped::NoRunDir)) {
+        return None;
+    }
+    Some(format!(
+        "amplihack: gemini: no usage line written to {USAGE_FILE} for step {}: {why}",
+        step_id.unwrap_or("(unnamed)")
+    ))
+}
+
+/// Record the usage in a parsed result, waiting up to `lock_wait` for the
+/// file's lock.
+pub(crate) fn record_usage(
+    result: &GeminiResult,
+    run_dir: Option<&Path>,
+    run_id: Option<&str>,
+    step_id: Option<&str>,
+    lock_wait: Duration,
+) -> Result<(), NoUsage> {
+    match result {
+        GeminiResult::Raw => Err(NoUsage::NotJson),
+        GeminiResult::Json { usage: None, .. } => Err(NoUsage::NoModels),
+        GeminiResult::Json {
+            usage: Some(usage), ..
+        } => append_usage(run_dir, run_id, step_id, usage, lock_wait).map_err(NoUsage::Skipped),
+    }
+}
+
+/// After the child has exited: print the response, record the usage,
+/// print the limit line for a quota stop, and warn on stderr when no
+/// usage line was written or a pipe was left open.
+pub(crate) fn finish(
+    reader: Reader,
+    run_dir: Option<&Path>,
+    run_id: Option<&str>,
+    step_id: Option<&str>,
+) {
+    let collected = reader.gather(PIPE_GRACE);
+    if !collected.still_open.is_empty() {
+        eprintln!(
+            "amplihack: gemini: {} still open {}s after Gemini exited, held by a process \
+             it started; going on with what was read",
+            collected.still_open.join(" and "),
+            PIPE_GRACE.as_secs()
+        );
+    }
+    let outcome = match collected.stdout {
+        Stdout::Held(stdout) => {
+            let result = parse_result(&stdout);
             let mut out = std::io::stdout().lock();
-            match parse_result(&stdout) {
-                GeminiResult::Json { response, usage } => {
-                    if let Some(text) = response.filter(|t| !t.is_empty()) {
+            match &result {
+                GeminiResult::Json { response, .. } => {
+                    if let Some(text) = response.as_deref().filter(|t| !t.is_empty()) {
                         let _ = out.write_all(text.as_bytes());
                         if !text.ends_with('\n') {
                             let _ = out.write_all(b"\n");
                         }
-                    }
-                    if let Some(usage) = usage {
-                        append_usage(run_dir, run_id, step_id, &usage);
                     }
                 }
                 GeminiResult::Raw => {
@@ -234,52 +289,16 @@ impl Reader {
                 }
             }
             let _ = out.flush();
+            drop(out);
+            record_usage(&result, run_dir, run_id, step_id, USAGE_LOCK_WAIT)
         }
-        if let Some(line) = limit_line_from_stderr(&tail) {
-            eprintln!("{line}");
-        }
+        Stdout::PassedOn => Err(NoUsage::TooLarge),
+        Stdout::Unread => Err(NoUsage::Unread),
+    };
+    if let Some(warning) = no_usage_warning(&outcome, run_dir, step_id) {
+        eprintln!("{warning}");
     }
-}
-
-/// Hold the whole stdout, or pass it on once it outgrows [`MAX_STDOUT`] and
-/// return `None`.
-fn hold_stdout(pipe: std::process::ChildStdout) -> Option<Vec<u8>> {
-    let mut held = Vec::new();
-    let mut reader = pipe.take(MAX_STDOUT as u64 + 1);
-    if reader.read_to_end(&mut held).is_err() {
-        // What was read is still passed on below.
+    if let Some(line) = limit_line_from_stderr(&collected.stderr_tail) {
+        eprintln!("{line}");
     }
-    if held.len() <= MAX_STDOUT {
-        return Some(held);
-    }
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(&held);
-    let _ = std::io::copy(&mut reader.into_inner(), &mut out);
-    let _ = out.flush();
-    None
-}
-
-/// Pass every stderr line on as it arrives and keep the last
-/// [`MAX_STDERR_TAIL`] bytes.
-fn pass_stderr(pipe: std::process::ChildStderr) -> Vec<u8> {
-    let mut tail: Vec<u8> = Vec::new();
-    let mut reader = BufReader::new(pipe);
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                let mut err = std::io::stderr().lock();
-                let _ = err.write_all(&line);
-                let _ = err.flush();
-                tail.extend_from_slice(&line);
-                if tail.len() > MAX_STDERR_TAIL {
-                    let cut = tail.len() - MAX_STDERR_TAIL;
-                    tail.drain(..cut);
-                }
-            }
-        }
-    }
-    tail
 }

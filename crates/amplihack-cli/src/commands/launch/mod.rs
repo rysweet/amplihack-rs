@@ -30,6 +30,8 @@ pub(crate) mod gemini_hooks;
 /// Issue #3819: a headless Gemini launch's JSON result, read for the
 /// response, the step's token counts and a quota stop.
 pub(crate) mod gemini_output;
+/// Issue #3819: a headless Gemini child's pipes, read for a bounded time.
+pub(crate) mod gemini_pipes;
 pub(crate) mod hook_settings;
 // Issue #3162: where a launch puts operator guidance, and drop records.
 mod guidance_route;
@@ -1052,7 +1054,7 @@ fn run_launch_core(
 
         let gemini_reader = rewritten
             .gemini_json
-            .then(|| gemini_output::Reader::start(child.take_stdout(), child.take_stderr()));
+            .then(|| gemini_pipes::Reader::start(child.take_stdout(), child.take_stderr()));
 
         if extras_omitted && let Some(hooks) = extra_hooks.as_ref() {
             let step = guidance_step_id
@@ -1142,18 +1144,27 @@ fn run_launch_core(
 
         // Wait for child or signal
         let exit_code = wait_for_child_or_signal(&mut child, &shutdown);
-        if let Some(reader) = gemini_reader {
+        let gemini_format_chosen = matches!(agent_binary_for_tool(tool), Some(AgentBinary::Gemini))
+            && !rewritten.gemini_json
+            && gemini_args::gemini_has_prompt_flag(&rewritten.args)
+            && gemini_args::has_output_format_choice(&rewritten.args);
+        if gemini_reader.is_some() || gemini_format_chosen {
             let run_dir = std::env::var_os("AMPLIHACK_RUN_DIR")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from);
             let run_id = std::env::var("AMPLIHACK_RUN_ID")
                 .ok()
                 .filter(|v| !v.is_empty());
-            reader.finish(
+            let step_id = nested_in.as_deref().or(guidance_step_id.as_deref());
+            if let Some(reader) = gemini_reader {
+                gemini_output::finish(reader, run_dir.as_deref(), run_id.as_deref(), step_id);
+            } else if let Some(warning) = gemini_output::no_usage_warning(
+                &Err(gemini_output::NoUsage::CallerFormat),
                 run_dir.as_deref(),
-                run_id.as_deref(),
-                nested_in.as_deref().or(guidance_step_id.as_deref()),
-            );
+                step_id,
+            ) {
+                eprintln!("{warning}");
+            }
         }
         // PR #2567 M2: the writer sets its flags before it closes the child's
         // stdin, and the child exits only after that EOF, so they are final
