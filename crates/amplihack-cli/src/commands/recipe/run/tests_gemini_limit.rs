@@ -28,8 +28,21 @@ const RESETS_IN: &str =
 const SPEND_CAP: &str = "Your project has reached its spending cap for this billing period.";
 /// A 429 Gemini retried itself and then gave up on.
 const RATE: &str = "Resource has been exhausted (e.g. check quota).";
-/// A server capacity shortage, which Gemini treats as transient.
+/// A server capacity shortage. Gemini CLI raises it as a `TerminalQuotaError`
+/// so that it falls back to another model; amplihack decides it is not a
+/// limit of the account.
 const CAPACITY: &str = "No capacity available for model gemini-2.5-pro: MODEL_CAPACITY_EXHAUSTED";
+/// The message Gemini CLI builds for a `RetryInfo` delay over its five-minute
+/// ceiling, as `googleQuotaErrors.ts` writes it:
+/// `${googleApiError.message}\nSuggested retry after ${retryInfo.retryDelay}.`
+const SUGGESTED_RETRY: &str =
+    "Resource has been exhausted (e.g. check quota).\nSuggested retry after 3600s.";
+/// The same with a protobuf `Duration` that carries a fraction.
+const SUGGESTED_RETRY_FRACTION: &str =
+    "Quota exceeded for metric generate_content_requests.\nSuggested retry after 1234.074824224s.";
+/// The server text Gemini CLI reads with `Please retry in ([0-9.]+(?:ms|s))`
+/// when there is no `RetryInfo`, passed on unchanged.
+const PLEASE_RETRY: &str = "You exceeded your current quota, please check your plan and billing details. Please retry in 34.07s.";
 
 fn stop(error_type: &str, message: &str) -> String {
     gemini_limit_line(error_type, message, NOW)
@@ -52,6 +65,54 @@ fn a_quota_stop_stating_a_relative_reset_carries_it() {
     let read = limit_message(line.as_bytes(), b"", NOW).expect("a limit message");
     assert_eq!(read.kind, LimitKind::Session);
     assert_eq!(read.reset, Some(NOW + 2 * 3600 + 30 * 60 + 15));
+}
+
+/// Gemini CLI's own terminal message for a long `RetryInfo` delay states the
+/// reset as "Suggested retry after", not "reset after".
+#[test]
+fn geminis_suggested_retry_after_is_the_reset() {
+    for (error_type, message, secs) in [
+        ("TerminalQuotaError", SUGGESTED_RETRY, 3600),
+        ("TerminalQuotaError", SUGGESTED_RETRY_FRACTION, 1235),
+        ("RetryableQuotaError", PLEASE_RETRY, 35),
+    ] {
+        let line = stop(error_type, message);
+        let read = limit_message(line.as_bytes(), b"", NOW).expect("a limit message");
+        assert_eq!(read.kind, LimitKind::Session, "{message}");
+        assert_eq!(read.reset, Some(NOW + secs), "{message}");
+        let verdict = classify_error(&anyhow::anyhow!("{line}"));
+        assert_eq!(
+            verdict.to_json(1, "give_up")["limit_resets_at"],
+            NOW + secs,
+            "{message}"
+        );
+    }
+}
+
+/// `Please retry in` may state milliseconds; they round up to a second.
+#[test]
+fn a_reset_in_milliseconds_rounds_up() {
+    let line = stop("RetryableQuotaError", "Rate limited. Please retry in 250ms");
+    let read = limit_message(line.as_bytes(), b"", NOW).expect("a limit message");
+    assert_eq!(read.reset, Some(NOW + 1));
+}
+
+/// A fragment after one anchor that does not parse does not hide a later one.
+#[test]
+fn an_unparsable_reset_is_passed_over_for_a_later_one() {
+    let message = "Your quota will reset after a while.\nSuggested retry after 90s.";
+    let line = stop("TerminalQuotaError", message);
+    let read = limit_message(line.as_bytes(), b"", NOW).expect("a limit message");
+    assert_eq!(read.reset, Some(NOW + 90));
+}
+
+/// A capacity stop that states a reset in Gemini CLI's own words is a limit.
+#[test]
+fn a_capacity_stop_with_a_suggested_retry_is_a_limit() {
+    let message = format!("{CAPACITY}\nSuggested retry after 600s.");
+    let line = stop("TerminalQuotaError", &message);
+    let read = limit_message(line.as_bytes(), b"", NOW).expect("a limit message");
+    assert_eq!(read.reset, Some(NOW + 600));
 }
 
 /// The reset is the instant counted from the stop, so a reader that comes
@@ -213,6 +274,13 @@ fn the_relative_reset_reads_each_documented_form() {
         ("1.000s", 1),
         ("1H2M3S", 3723),
         ("0s", 0),
+        ("1h15s", 3600 + 15),
+        ("3600s.", 3600),
+        ("34.074824224s", 35),
+        ("250ms", 1),
+        ("1000ms", 1),
+        ("1500.5ms", 2),
+        ("0ms", 0),
     ] {
         assert_eq!(
             parse_relative(fragment, NOW),
@@ -237,6 +305,11 @@ fn the_relative_reset_is_bounded_and_never_guessed() {
         "1.s",
         "-5m",
         "\u{1b}[31m5m",
+        "5mss",
+        "5ms5",
+        "1h5ms",
+        "1234567890ms",
+        ".5ms",
     ] {
         assert_eq!(parse_relative(fragment, NOW), None, "{fragment:?}");
     }

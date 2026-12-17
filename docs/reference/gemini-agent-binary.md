@@ -184,12 +184,37 @@ its own that the limit readers shared by every harness recognise:
 | Gemini error | Limit kind | Reset |
 |---|---|---|
 | `TerminalQuotaError` or `RetryableQuotaError` whose message names a spend or spending cap | spend | none |
-| any other `TerminalQuotaError` or `RetryableQuotaError`, such as the daily quota | session | the `reset after 2h30m15s` the message states, if any |
-| a server capacity shortage that states no quota reset | not a limit | |
+| any other `TerminalQuotaError` or `RetryableQuotaError`, such as the daily quota | session | the relative reset the message states, if any (see below) |
+| a server capacity shortage that states no reset | not a limit | |
 | every other error | not a limit | |
 
-Gemini states a reset only as a time from its stop. The line therefore ends
-with the instant it comes to, counted from when Gemini exited, as
+Gemini states a reset only as a time from its stop, after one of three
+phrases:
+
+- `Suggested retry after 3600s.`: what Gemini CLI appends to the server's
+  message when the response carries a `RetryInfo` delay
+  (`packages/core/src/utils/googleQuotaErrors.ts`). A delay over five
+  minutes makes the stop a `TerminalQuotaError`.
+- `Please retry in 34.07s` (or `250ms`): the server's text, which Gemini CLI
+  reads when there is no `RetryInfo` and passes on unchanged.
+- `Your quota will reset after 2h30m15s.`: the server's text for an
+  exhausted quota.
+
+The first of these whose time parses is the reset. Seconds and
+milliseconds round up to whole seconds.
+
+Gemini CLI raises a server capacity shortage as a `TerminalQuotaError` so
+that it can fall back to another model. Treating it as not a limit of the
+account is amplihack's choice: a message with Gemini's capacity words
+(`exhausted your capacity`, `capacity exceeded`,
+`MODEL_CAPACITY_EXHAUSTED`) that states no reset fails the step as an
+ordinary error. Gemini also raises a capacity stop from the response's
+`ErrorInfo` reason with the server's message, which need not contain those
+words. The JSON report carries only the error's type, message and code, so
+such a stop reads as a session limit.
+
+A relative reset means nothing to a later reader, so the line ends with
+the instant it comes to, counted from when Gemini exited, as
 `· resets 2026-10-18T17:30:15Z` (UTC), so that a reader later on gets the same
 instant. A spend stop's line has none. A relative reset longer than seven
 days, or one that does not parse, gives no reset; none is guessed.

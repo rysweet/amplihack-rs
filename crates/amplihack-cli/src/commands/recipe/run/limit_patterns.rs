@@ -293,9 +293,17 @@ const GEMINI_SPEND: &str = "gemini usage limit (spend)";
 /// The line `amplihack gemini` prints for every other Gemini quota stop.
 const GEMINI_SESSION: &str = "gemini usage limit (session)";
 
-/// Gemini CLI's own words before a relative reset ("Your quota will reset
-/// after 2h30m15s.").
-const GEMINI_RESET_AFTER: &str = "reset after ";
+/// The words a relative reset follows in a Gemini quota message, lower case.
+///
+/// - `reset after `: the server's own text ("Your quota will reset after
+///   2h30m15s.").
+/// - `retry after `: what Gemini CLI appends to the server's message when
+///   the response carries a `RetryInfo` delay ("Suggested retry after
+///   3600s."), in `packages/core/src/utils/googleQuotaErrors.ts`. A delay
+///   over its five-minute ceiling makes the stop a `TerminalQuotaError`.
+/// - `retry in `: the server text Gemini CLI falls back to reading when there
+///   is no `RetryInfo` ("Please retry in 34.07s"), passed on unchanged.
+const GEMINI_RESET_ANCHORS: &[&str] = &["reset after ", "retry after ", "retry in "];
 
 /// What every line [`gemini_limit_line`] builds opens with.
 const GEMINI_OPENS: &str = "Gemini usage limit (";
@@ -349,21 +357,34 @@ const GEMINI_MESSAGE_CHARS: usize = 400;
 /// `error_type` and `message` are the `error.type` and `error.message` of
 /// Gemini's JSON error report. Only Gemini's two quota error types count:
 /// `TerminalQuotaError` and `RetryableQuotaError`, the second reaching here
-/// only once Gemini's own retries are spent. Of those, a server capacity
-/// shortage ("exhausted your capacity", "capacity exceeded",
-/// `MODEL_CAPACITY_EXHAUSTED`) that states no quota reset is not a limit of
-/// the account and gives `None`, as Gemini itself treats it as transient. A
-/// message naming a spend or spending cap, which is Gemini's own test, is a
-/// spend stop; every other quota stop is a session one.
+/// only once Gemini's own retries are spent.
+///
+/// Gemini CLI raises a server capacity shortage as a `TerminalQuotaError`
+/// too, so that it falls back to another model at once. Treating such a stop
+/// as not a limit of the account is amplihack's decision, not Gemini's: a
+/// message with Gemini's capacity words ("exhausted your capacity",
+/// "capacity exceeded", `MODEL_CAPACITY_EXHAUSTED`) that states no reset
+/// gives `None`, so the step fails as an ordinary error instead of waiting
+/// on a login that is not spent. Gemini also raises one from the response's
+/// `ErrorInfo` reason (`MODEL_CAPACITY_EXHAUSTED`, `MODEL_CAPACITY_EXCEEDED`)
+/// with the server's message, which need not hold those words. The JSON
+/// report under `-o json` carries only the error's type, message and code,
+/// not the reason, so such a stop cannot be told apart here and reads as a session
+/// stop; its wait then ends at a stated reset, a change of login or
+/// guidance.
+///
+/// A message naming a spend or spending cap, which is Gemini's own test, is
+/// a spend stop; every other quota stop is a session one.
 ///
 /// The line is `Gemini usage limit (<kind>): <message>`, with the message on
 /// one line, control characters removed and cut to
 /// [`GEMINI_MESSAGE_CHARS`]. Gemini states a reset only as a time from its
-/// stop ("reset after 2h30m15s"), which means nothing to a reader that comes
-/// later, so a session stop that states one ends with ` \u{b7} resets <instant>`,
-/// counted from `now` (Unix seconds). [`stated_instant`] reads it back for the
-/// verdict and for the wait. A spend stop gets none: no window's reset lifts
-/// it.
+/// stop, after one of [`GEMINI_RESET_ANCHORS`] ("reset after 2h30m15s",
+/// "Suggested retry after 3600s", "Please retry in 34.07s"), which means
+/// nothing to a reader that comes later, so a session stop that states one
+/// ends with ` \u{b7} resets <instant>`, counted from `now` (Unix seconds).
+/// [`stated_instant`] reads it back for the verdict and for the wait. A spend
+/// stop gets none: no window's reset lifts it.
 pub(crate) fn gemini_limit_line(error_type: &str, message: &str, now: i64) -> Option<String> {
     if !matches!(error_type, "TerminalQuotaError" | "RetryableQuotaError") {
         return None;
@@ -383,7 +404,8 @@ pub(crate) fn gemini_limit_line(error_type: &str, message: &str, now: i64) -> Op
     ]
     .iter()
     .any(|p| lower.contains(p));
-    if capacity && !lower.contains(GEMINI_RESET_AFTER) {
+    let reset = gemini_relative_reset(&lower, now);
+    if capacity && reset.is_none() {
         return None;
     }
     let words: Vec<&str> = lower
@@ -395,14 +417,26 @@ pub(crate) fn gemini_limit_line(error_type: &str, message: &str, now: i64) -> Op
         .any(|pair| matches!(pair[0], "spend" | "spending") && pair[1] == "cap");
     let label = if spend { "spend" } else { "session" };
     let shown: String = one_line.chars().take(GEMINI_MESSAGE_CHARS).collect();
-    let resets = lower
-        .find(GEMINI_RESET_AFTER)
+    let resets = reset
         .filter(|_| !spend)
-        .and_then(|at| limit_reset::parse_relative(&lower[at + GEMINI_RESET_AFTER.len()..], now))
         .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
         .map(|at| format!("{GEMINI_RESETS}{}", at.format(INSTANT)))
         .unwrap_or_default();
     Some(format!("{GEMINI_OPENS}{label}): {shown}{resets}"))
+}
+
+/// The instant of the first relative reset `lower` (a message in lower case)
+/// states after one of [`GEMINI_RESET_ANCHORS`], counted from `now`. A
+/// fragment that does not parse is passed over for a later one.
+fn gemini_relative_reset(lower: &str, now: i64) -> Option<i64> {
+    let mut found: Vec<(usize, &str)> = GEMINI_RESET_ANCHORS
+        .iter()
+        .flat_map(|anchor| lower.match_indices(anchor))
+        .collect();
+    found.sort_unstable();
+    found
+        .into_iter()
+        .find_map(|(at, anchor)| limit_reset::parse_relative(&lower[at + anchor.len()..], now))
 }
 
 /// Issue #3819: the reset instant of the last line in `text` that
