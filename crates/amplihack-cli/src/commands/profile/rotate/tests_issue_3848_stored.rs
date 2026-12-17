@@ -207,29 +207,25 @@ fn a_stored_answer_to_the_read_before_a_credit_move_is_a_failed_read() {
     });
 }
 
-/// Finding 4, with a 429 earlier in the cycle: `spare`'s read answers 429,
-/// which ends the walk before the credit login `damson`. After that 429 the
-/// cycle makes no further usage read (#3734), so the gate does not read
-/// `damson` before the move (the read would be answered with a stored
-/// reading). No candidate is confirmed by a read, so the cycle stays: no
-/// entry call, no move and no swap record.
+/// Finding 4, with a 429 earlier in the cycle: `spare`'s read answers 429.
+/// Issue #3962: that 429 is `spare`'s own, so the walk reads on and reads the
+/// credit login `damson`, which has room. The move onto `damson` stands on
+/// that read: the gate does not read it again, and the entry call decides.
 #[test]
-fn after_a_429_in_the_walk_the_credit_login_is_not_read_and_the_cycle_stays() {
+fn after_a_429_in_the_walk_the_credit_login_is_still_read_and_the_move_is_made() {
     let f = fleet(&["damson"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
         credit_move(&f, &mut c, t, stored_reread);
         credit_tiers(&f, &[("damson", 2)]);
-        // `spare` answers 429, which ends the walk before `damson`: the
-        // cycle decides on the reading the watch kept of it, carried.
         refuse("spare");
         keep(&mut c, "damson", rd(t - 120, 20.0, 30.0), t - 120);
+        set("damson", rd(t, 20.0, 30.0));
         let outcome = cycle(&mut c, t, Mode::Watch);
-        assert_eq!(outcome, CycleOutcome::Stayed, "{}", f.log());
-        assert!(f.live_is("work"), "{}", f.log());
-        assert_eq!(reads("damson"), 0, "not read in the walk");
-        assert!(gate_reads().is_empty(), "no read after the 429");
-        assert!(calls().is_empty(), "no entry call");
-        assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("damson"), "{}", f.log());
+        assert_eq!(reads("damson"), 1, "read in the walk after the 429");
+        assert!(gate_reads().is_empty(), "no second read in the gate");
+        assert_eq!(calls(), ["damson"], "the entry call decides");
     });
 }

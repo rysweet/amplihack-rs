@@ -173,11 +173,11 @@ fn a_threshold_swap_takes_the_login_below_the_line() {
 }
 
 /// A live login last read at 94% that then answers 429 makes a swap due at
-/// once. Issue #3734: after the 429 the cycle makes no further usage read,
-/// so neither `late` below the line nor `spare` at 94% is read to confirm
-/// it, and the cycle raises the ALERT on `work`.
+/// once. Issue #3962: the live login has to be left, so the cycle moves to
+/// `late`, below the line, unconfirmed on its last good reading. Neither
+/// `late` nor `spare` at 94% is read.
 #[test]
-fn a_429_off_an_unknown_live_login_reads_no_target_and_alerts() {
+fn a_429_off_an_unknown_live_login_reads_no_target_and_leaves() {
     exercise(|f, ctx, start| {
         let rows = table(start, 94.0);
         let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
@@ -185,9 +185,9 @@ fn a_429_off_an_unknown_live_login_reads_no_target_and_alerts() {
         let t = start + INTERVAL;
         CONFIRMS.with(|n| n.set(0));
         let got = cycle(ctx, t, Probed::failed(), &rows, true);
-        assert_eq!(got, CycleOutcome::Alerted, "{}", f.log());
-        assert!(f.live_is("work"), "{}", f.log());
-        assert_eq!(CONFIRMS.with(Cell::get), 0, "no read after the 429");
+        assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("late"), "{}", f.log());
+        assert_eq!(CONFIRMS.with(Cell::get), 0, "no read of the target");
     });
 }
 

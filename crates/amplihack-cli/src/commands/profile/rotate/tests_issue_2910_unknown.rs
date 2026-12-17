@@ -58,7 +58,7 @@ fn facts() -> Facts {
         failed_now: false,
         can_read: true,
         label: None,
-        refused: false,
+        leave: false,
     }
 }
 
@@ -118,16 +118,17 @@ fn issue_3848_a_spent_confirmation_leaves_the_next_target_unread() {
     }
 }
 
-/// Issue #3734: once a read of the cycle was refused, a target the gate
-/// would read is unknown for the cycle with no read, whatever time is left.
-/// A target whose own probe failed is still rejected without a read, so a
-/// candidate already confirmed by a read in the cycle is reached.
+/// Issues #3962 and #3943: when the live login answered 429 and has to be
+/// left, a target the gate would read is unknown for the cycle with no read,
+/// whatever time is left. A target whose own probe failed is still rejected
+/// without a read, so a candidate already confirmed by a read in the cycle
+/// is reached.
 #[test]
-fn issue_3734_after_a_refusal_no_target_is_read() {
+fn issue_3962_a_live_login_left_on_its_429_reads_no_target() {
     for can_read in [true, false] {
         let f = Facts {
             can_read,
-            refused: true,
+            leave: true,
             ..facts()
         };
         assert_eq!(next(&f), Step::NotTried(Limit::Refused), "{f:?}");
@@ -135,7 +136,7 @@ fn issue_3734_after_a_refusal_no_target_is_read() {
     let f = Facts {
         failed_now: true,
         label: Some(Http429),
-        refused: true,
+        leave: true,
         ..facts()
     };
     assert_eq!(next(&f), Step::Reject(Why::Unknown(Http429)));

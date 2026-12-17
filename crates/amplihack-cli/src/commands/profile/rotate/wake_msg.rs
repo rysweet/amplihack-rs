@@ -84,8 +84,6 @@ pub enum Unread {
     /// No plan login was left to read, and the decision needed no credit
     /// login.
     Settled,
-    /// A read answered HTTP 429 or `retry not saved`.
-    Refused,
     /// The cycle's one deadline for its reads passed.
     Deadline,
     /// A stop was requested.
@@ -97,7 +95,6 @@ impl Unread {
         match self {
             Self::Confirmed => "after a confirmed candidate",
             Self::Settled => "as the decision needed no credit login",
-            Self::Refused => "after a read answered HTTP 429",
             Self::Deadline => "after the cycle's deadline passed",
             Self::Stop => "after a stop request",
         }

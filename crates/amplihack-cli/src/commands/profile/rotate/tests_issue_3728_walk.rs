@@ -532,11 +532,10 @@ fn second_event(f: &Fleet, c: &mut Ctx, t: i64) {
 /// so its last good reading is never the figure a swap is made on. The walk
 /// makes no test call on it, whatever a call would answer ([`ACCEPT`]): the
 /// gate rejects `alder` without a read, so no answer could change the swap.
-/// After the 429 the cycle makes no further usage read (#3734), so `birch`,
-/// the next candidate, gets no confirming read. The cycle stays on the
-/// overflow login and writes no swap record. It reads the live login and
-/// `alder` once each and `birch` not at all, and the stay line names
-/// `alder` with its read's label and no call.
+/// Issue #3962: the walk reads on after that 429, and `birch` and `spare`
+/// answer 429 as well, so no candidate is confirmed. The cycle stays on the
+/// overflow login and writes no swap record. It reads each login once, and
+/// the stay line names `alder` with its read's label and no call.
 #[test]
 fn a_failed_read_does_not_leave_overflow_on_the_last_good_reading_and_makes_no_call() {
     for accept in [true, false] {
@@ -549,10 +548,10 @@ fn a_failed_read_does_not_leave_overflow_on_the_last_good_reading_and_makes_no_c
             assert!(f.live_is("work"));
             assert!(calls().is_empty(), "accept={accept}: {:?}", calls());
             // The decision chose `alder`; the gate rejected it without a read
-            // (issue #3848) and, after the 429, read `birch` no more (#3734).
+            // (issue #3848). Every login was read once in the walk (#3962).
             assert_eq!(swaps().last(), Some(&Reason::OverflowOut));
             assert_eq!((reads("work"), reads("alder")), (1, 1));
-            assert_eq!((reads("birch"), reads("spare")), (0, 0));
+            assert_eq!((reads("birch"), reads("spare")), (1, 1), "#3962: read on");
             assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
             let log = f.log();
             let stay = lines_with(&log, "overflow: staying on work");
@@ -616,17 +615,18 @@ fn forty() -> (Vec<String>, Fleet) {
     (names, f)
 }
 
-/// A read that answers HTTP 429 ends the walk: the endpoint is refusing
-/// reads. With 40 logins, none read before and every read refused, the
-/// cycle reads the live login and the first candidate, and does not move.
+/// Issue #3962: a read that answers HTTP 429 does not end the walk. The 429
+/// is that login's own, so the walk reads on. With 40 logins, none read
+/// before and every read refused, the cycle reads every login once, and does
+/// not move.
 /// The live login's week is at 96%, above `--target-week-max`, and the
 /// usage history shows the first candidate's week spent until a reset
 /// still to come, so that candidate counts as known to have no room
-/// (#3538, `stored_full`) although its read said nothing. The 38 logins the
-/// walk did not reach are unknown, and only they keep the cycle off the
-/// API key; its ALERT names them as not measured.
+/// (#3538, `stored_full`) although its read said nothing. The other 38
+/// logins are unknown on their own 429, and only they keep the cycle off the
+/// API key; its ALERT names them.
 #[test]
-fn a_refused_read_ends_the_walk() {
+fn a_refused_read_does_not_end_the_walk() {
     let (names, f) = forty();
     private_run(&f, |t| {
         let mut c = watch(&f);
@@ -639,15 +639,13 @@ fn a_refused_read_ends_the_walk() {
         let outcome = cycle(&mut c, t, Mode::Watch);
         assert!(f.live_is("work"), "{outcome:?}");
         assert_eq!((reads("work"), reads(&names[0])), (1, 1));
-        assert_eq!(total_reads(), 2);
+        for who in names.iter().map(String::as_str).chain(["spare"]) {
+            assert_eq!(reads(who), 1, "{who}: read once, after the 429s");
+        }
+        assert_eq!(total_reads(), names.len() + 2);
         assert!(calls().is_empty(), "no kept reading, so no test call");
-        // Point 4: the line says what ended the walk, not a confirmation.
-        let log = f.log();
-        let wake = lines_with(&log, "wake: read");
-        assert_eq!(wake.len(), 1, "{log}");
-        assert!(wake[0].contains("38 not read after a read answered HTTP 429"));
         let left: Vec<String> = names[1..].iter().cloned().chain(["spare".into()]).collect();
-        assert_left_unknown(&f, &left, ProbeLabel::NotReadRefused);
+        assert_left_unknown(&f, &left, ProbeLabel::Http429);
     });
 }
 

@@ -39,7 +39,7 @@
 //! | The chosen target | Step |
 //! |-------------------|------|
 //! | its probe failed this cycle | [`Step::Reject`] ([`Why::Unknown`], or [`Why::Unfit`] with no label) |
-//! | a read of the cycle was refused | [`Step::NotTried`] ([`Limit::Refused`]) |
+//! | the live login has to be left after its own 429 | [`Step::NotTried`] ([`Limit::Refused`]) |
 //! | the cycle can read no more | [`Step::NotTried`] ([`Limit::Time`]) |
 //! | it can be read | [`Step::ReadAgain`] |
 //!
@@ -51,15 +51,18 @@
 //! applies once a read has been made. No retry loop, backoff or timer is
 //! added: the one confirmation and the shared time budget bound the step.
 //!
-//! Issue #3734: a refused read is not a reading. Once any usage read of the
-//! cycle was refused ([`Facts::refused`], [`refused_read`]), the gate reads
-//! no target again in that cycle: a target it would have read is unknown
-//! for the cycle ([`Step::NotTried`] with [`Limit::Refused`]), as one it
-//! stops short of for time is. While the live login can still run, that is
-//! a stay unless another candidate is already confirmed by a read in the
-//! cycle; when it cannot run, the move on the reading the decision used is
-//! the #2820 move above. The live login is never decided here: it is never
-//! a target.
+//! Issue #3734: a refused read is not a reading. Issue #3962: a 429 is one
+//! login's own, so a 429 on another login's read no longer stops the gate's
+//! reads. A target whose own probe answered 429 in the cycle is rejected
+//! without a read, as any failed probe is.
+//!
+//! Issue #3962, with #3943: a live login whose read answered 429 and that
+//! has to be left (`Seen::live_exempt`: a swap due on the outlook from its
+//! last good reading, or a #3879 exemption) is left with no read of the
+//! target ([`Facts::leave`]): the target is unknown for the cycle
+//! ([`Step::NotTried`] with [`Limit::Refused`]), and the move on the
+//! reading the decision used is the #2820 move above. The live login is
+//! never decided here: it is never a target.
 
 use super::super::measure::ProbeLabel;
 use super::target::Unfit;
@@ -76,15 +79,15 @@ pub struct Facts {
     pub can_read: bool,
     /// The label of the target's probe, when it was unknown.
     pub label: Option<ProbeLabel>,
-    /// Issue #3734: a usage read made in this cycle, of any login, was
-    /// refused by the endpoint ([`refused_read`]). The gate then makes no
-    /// further read in the cycle.
-    pub refused: bool,
+    /// Issues #3962 and #3943: the live login answered 429 and has to be
+    /// left (`Seen::live_exempt`). The gate reads no target; the move goes
+    /// ahead unconfirmed on the reading the decision used.
+    pub leave: bool,
 }
 
 /// Issue #3734: whether `label` says the usage endpoint refused the read:
-/// HTTP 429, a 429 whose retry deadline could not be saved, or a login a
-/// watch cycle's walk did not reach after a 429 (`walk_end::refusal`). A
+/// HTTP 429, a 429 whose retry deadline could not be saved, or a target the
+/// gate did not read after the live login's 429 ([`Limit::Refused`]). A
 /// read declined under the login's own saved deadline
 /// ([`ProbeLabel::RetryHeld`]) sent no request and is not one.
 pub fn refused_read(label: ProbeLabel) -> bool {
@@ -101,8 +104,8 @@ pub enum Limit {
     Confirmation,
     /// The gate's time budget is spent.
     Time,
-    /// Issue #3734: a usage read of the cycle was refused (HTTP 429), so
-    /// the cycle makes no further read.
+    /// Issues #3962 and #3943: the live login answered HTTP 429 and has to
+    /// be left, so the target is not read.
     Refused,
 }
 
@@ -172,7 +175,7 @@ pub fn next(f: &Facts) -> Step {
             None => Why::Unfit(Unfit::NoReading),
         });
     }
-    if f.refused {
+    if f.leave {
         return Step::NotTried(Limit::Refused);
     }
     if !f.can_read {
@@ -192,8 +195,10 @@ pub fn confirmation_spent(_f: &Facts) -> Step {
 mod tests_issue_2910_unknown;
 
 impl super::target_seen::Extra {
-    /// Issue #3734: a usage read of the cycle was refused ([`refused_read`]);
-    /// none follows but the live step's stale re-read (`live_fresh`). In memory only.
+    /// Issue #3734: a usage read of the cycle was refused ([`refused_read`]).
+    /// Issue #3962: it no longer stops other reads; it holds a move onto an
+    /// unread credit login (`fresh_credit::hold_unread`) and lets a blocked
+    /// live credit login take the unconfirmed move. In memory only.
     pub fn refused(&self) -> bool {
         self.live_label.is_some_and(refused_read) || self.refusals().next().is_some()
     }

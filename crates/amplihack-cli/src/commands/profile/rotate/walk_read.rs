@@ -67,16 +67,18 @@
 //! whose answer the gate no longer used, and an accepted call ended the walk
 //! while a refused one let it go on.
 //!
-//! The walk reads no further candidate once a request answers HTTP 429 (the
-//! endpoint is refusing reads, and one more read adds to its load), once the
-//! cycle's one deadline has passed (`measure::cycle_deadline` from the
-//! instant the walk began, shared by every read of the walk), or once a stop
-//! is requested. It then decides on what it has, and the `wake:` line says
-//! which of the three ended it (`wake_msg::Unread`), even when every
-//! candidate left has a kept reading. A read the reader declined under the
-//! login's own saved retry deadline sent no request
-//! (`ProbeLabel::RetryHeld`): that deadline belongs to one login's token,
-//! so the login is unknown and the walk goes on.
+//! The walk reads no further candidate once the cycle's one deadline has
+//! passed (`measure::cycle_deadline` from the instant the walk began, shared
+//! by every read of the walk), or once a stop is requested. It then decides
+//! on what it has, and the `wake:` line says which of the two ended it
+//! (`wake_msg::Unread`), even when every candidate left has a kept reading.
+//! Issue #3962: a read that answers HTTP 429 does not end the walk. The 429
+//! and the retry deadline it saves belong to that login's token; the other
+//! logins' reads answered while one login was refused (#3734's data), so
+//! the walk goes on. That login is unknown for the cycle and is not read
+//! again in it. A read the reader declined under the login's own saved retry
+//! deadline sent no request (`ProbeLabel::RetryHeld`), and the walk goes on
+//! as well.
 //!
 //! A candidate the walk did not reach is decided on the reading the watch
 //! kept of it when that reading can still stand (`Stored::usable` with no
@@ -88,9 +90,9 @@
 //! login's projected session.
 //!
 //! A candidate with no such reading, when the walk ended early for one of
-//! the three reasons above, is decided on as unknown: a failed read with
-//! the label of what ended the walk (`ProbeLabel::NotReadRefused`,
-//! `NotReadDeadline`, `NotReadStop`), as a read still running at the
+//! the two reasons above, is decided on as unknown: a failed read with
+//! the label of what ended the walk (`ProbeLabel::NotReadDeadline`,
+//! `NotReadStop`), as a read still running at the
 //! deadline was before the walk. So the rules that need every plan login
 //! known apply to it: the API key is not taken (#3538) and the earliest
 //! reset for `--overflow-wait` waits for it. A cycle that then finds no
@@ -172,7 +174,6 @@ pub(super) fn measure(
     let unbound = if ctx.event { &[] } else { unbound };
     let (probe, live_label, mut got, mut labels): Gathered =
         read(ctx, snap, live, (&first, unbound), at, start);
-    let mut refused = live_label.is_some_and(refusal) || labels.iter().any(|(_, l)| refusal(*l));
     let mut walked = Walked::default();
     let plan_done = |queue: &VecDeque<ProfileName>| queue.front().is_none_or(is_credit);
     let mut confirmed = first.iter().any(|n| confirms(ctx, snap, n, &got, at));
@@ -184,7 +185,7 @@ pub(super) fn measure(
     // The guard's bound on the last due decision; logins left unread by it.
     let (mut bound, mut kept_no_room) = (None, 0);
     loop {
-        let end = end(ctx, refused, deadline);
+        let end = end(ctx, deadline);
         let ended = end.is_some() || queue.is_empty();
         if decide_now || ended {
             let (rest, unread) = rest(ctx, snap, &queue, at);
@@ -235,7 +236,6 @@ pub(super) fn measure(
         }
         let one: (&[ProfileName], &[ProfileName]) = (std::slice::from_ref(&next), &[]);
         let (_, _, g, l) = read(ctx, snap, Live::Done, one, at, start);
-        refused |= l.iter().any(|(_, l)| refusal(*l));
         got.extend(g);
         labels.extend(l);
         confirmed = confirms(ctx, snap, &next, &got, at);
@@ -336,7 +336,7 @@ fn read_now(m: &Measurement, to: &ProfileName) -> bool {
 mod due;
 #[path = "walk_end.rs"]
 mod walk_end;
-use walk_end::{end, not_read, refusal};
+use walk_end::{end, not_read};
 
 /// The order the walk reads the candidates in.
 #[path = "walk_order.rs"]

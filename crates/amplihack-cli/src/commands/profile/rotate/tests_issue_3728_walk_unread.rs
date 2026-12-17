@@ -254,9 +254,10 @@ fn the_walk_gives_no_time_to_a_call_on_a_candidate_whose_read_failed() {
 /// live plan login `work` is at `live_session` percent of its session,
 /// `spare`'s kept reading shows its week spent, so the walk does not read it
 /// again, and the usage history shows `aspen`'s week spent. The walk's first
-/// candidate read, of `aspen`, answers HTTP 429, so the walk reads no credit
-/// login and decides an `overflow-in` move onto the credit login `damson`,
-/// which it leaves unread: with a kept reading when `kept`, else with none.
+/// candidate read, of `aspen`, answers HTTP 429. Issue #3962: the walk reads
+/// on, and the read of the credit login `damson` answers 429 as well, so the
+/// cycle decides an `overflow-in` move onto `damson` with nothing read of it
+/// in the cycle: with a kept reading when `kept`, else with none.
 fn unread_credit(kept: bool, live_session: f64) -> (Fleet, CycleOutcome, String) {
     unread_credit_with(kept, |_, _, t| set("work", rd(t, live_session, 20.0)))
 }
@@ -285,16 +286,20 @@ pub(super) fn unread_credit_with(
         let outcome = cycle(&mut c, t, Mode::Watch);
         assert_eq!(swaps(), [Reason::OverflowIn], "kept={kept}");
         assert_eq!((reads("aspen"), reads("spare")), (1, 0), "kept={kept}");
-        assert_eq!(reads("damson"), 0, "kept={kept}: no read after the 429");
+        assert_eq!(
+            reads("damson"),
+            1,
+            "kept={kept}: #3962, read on after the 429"
+        );
         out = (outcome, f.log());
     });
     (f, out.0, out.1)
 }
 
-/// Issue #3734: `work` is at 96% and can still run, so after the 429 the
-/// cycle enters no unread credit login, with a kept reading or none. It
-/// stays with no call, and records no overflow tag: the live login is a plan
-/// login. A later cycle reads `damson` again.
+/// Issue #3734: `work` is at 96% and can still run, so after the 429s the
+/// cycle enters no credit login it could not read, with a kept reading or
+/// none. It stays with no call, and records no overflow tag: the live login
+/// is a plan login. A later cycle reads `damson` again.
 #[test]
 fn after_a_refused_plan_read_no_unread_credit_login_is_entered_while_the_live_login_can_run() {
     for kept in [false, true] {
@@ -303,8 +308,6 @@ fn after_a_refused_plan_read_no_unread_credit_login_is_entered_while_the_live_lo
         assert!(f.live_is("work"), "kept={kept}: {log}");
         assert!(calls().is_empty(), "kept={kept}: no entry call");
         assert_eq!(recorded_tag(&f), None, "kept={kept}: no overflow move");
-        let wake = lines_with(&log, "wake: read");
-        assert!(wake.iter().any(|l| l.contains("HTTP 429")), "{log}");
     }
 }
 

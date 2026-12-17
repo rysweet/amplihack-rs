@@ -125,11 +125,11 @@ fn spare_at(session: f64) -> Vec<(&'static str, Probed)> {
 
 /// (a) The live login's last reading, 94%, is within `--margin` of
 /// `--session-at`, and its next reading answers 429. The swap is due at
-/// once, with no failed-probe damping. Issue #3734: after the 429 the cycle
-/// makes no further usage read, so the target gate does not read `spare`,
-/// no target is confirmed and the cycle raises the ALERT on `work`.
+/// once, with no failed-probe damping. Issue #3962: the live login has to
+/// be left, so the cycle moves to `spare` at once, unconfirmed on its last
+/// good reading, with no read of it.
 #[test]
-fn a_live_login_unknown_near_the_line_alerts_at_once_with_no_read_after_the_429() {
+fn a_live_login_unknown_near_the_line_leaves_at_once_with_no_read_after_the_429() {
     let e = env();
     take_key_from_home(&e);
     near::CLOCK.store(now(), Ordering::SeqCst);
@@ -141,10 +141,10 @@ fn a_live_login_unknown_near_the_line_alerts_at_once_with_no_read_after_the_429(
     // The first 429: failed-probe damping alone would wait for three.
     let got = step(&mut c, &near::CLOCK, &near::LIVE, Live::Failed);
     let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Alerted, "{log}");
-    assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
-    // Issue #3734: the live read answered HTTP 429, so the cycle reads no
-    // target again.
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_ne!(ino_at(&e.live()), Some(e.l), "work is left: {log}");
+    // Issue #3962: the live read answered HTTP 429 and the swap is due, so
+    // the cycle reads no target.
     let confirmed = near::TARGET_CALLS.lock().unwrap().clone();
     assert!(confirmed.is_empty(), "{confirmed:?}");
 }
@@ -410,11 +410,10 @@ fn restart_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
 /// starts with an empty series, half an hour later (well past the 300 s a
 /// stored figure shows for), and its first live read answers 429. The
 /// history's point stands in as the last known point, so the swap is due at
-/// once. Issue #3734: after the 429 the cycle makes no further usage read,
-/// so the target gate does not read `spare`, no target is confirmed and the
-/// cycle raises the ALERT on `work`.
+/// once. Issue #3962: the live login has to be left, so the cycle moves to
+/// `spare` unconfirmed on its last good reading, with no read of it.
 #[test]
-fn after_a_restart_the_stored_reading_makes_the_swap_due_and_the_429_alerts() {
+fn after_a_restart_the_stored_reading_makes_the_swap_due_and_the_429_leaves() {
     let e = env();
     take_key_from_home(&e);
     restart::CLOCK.store(now(), Ordering::SeqCst);
@@ -437,10 +436,10 @@ fn after_a_restart_the_stored_reading_makes_the_swap_due_and_the_429_alerts() {
     restart::TARGET_CALLS.lock().unwrap().clear();
     let got = step(&mut c, &restart::CLOCK, &restart::LIVE, Live::Failed);
     let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Alerted, "{log}");
-    assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
-    // Issue #3734: the live read answered HTTP 429, so the cycle reads no
-    // target again.
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_ne!(ino_at(&e.live()), Some(e.l), "work is left: {log}");
+    // Issue #3962: the live read answered HTTP 429 and the swap is due, so
+    // the cycle reads no target.
     let confirmed = restart::TARGET_CALLS.lock().unwrap().clone();
     assert!(confirmed.is_empty(), "{confirmed:?}");
 }

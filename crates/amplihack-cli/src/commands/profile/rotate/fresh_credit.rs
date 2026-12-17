@@ -1,12 +1,11 @@
 //! Issue #3728, point 12: an `overflow-in` move onto a credit login is
-//! decided on a reading of that login taken in the cycle, or, after a read
-//! of the cycle answered HTTP 429 (issue #3734), not made unread.
+//! decided on a reading of that login taken in the cycle.
 //!
 //! A cycle can decide on the reading the watch kept of a credit login in
 //! place of a read (`event_read::Stored::usable`, marked `carried`). A watch
 //! cycle's walk of the candidates (`walk_read`) reaches the credit logins
-//! last, and stops early when a read answers HTTP 429, when the cycle's
-//! deadline passes or when a stop is requested. A cycle woken by an event
+//! last, and stops early when the cycle's deadline passes or when a stop is
+//! requested. A cycle woken by an event
 //! takes figures from a reading taken within `--interval` (issue #2909). The
 //! live step (issue #2211) decides again after the walk, on the live login's
 //! projected session, so a live credit login's projected trigger is first
@@ -31,28 +30,22 @@
 //! and the entry call decides. So does a login that cannot be read: under
 //! the lock (`Reread::Never`), with no reader, or with nothing left of the
 //! time limit (`reread: <name> time limit reached; treated as unknown`). On
-//! a stop request no read is made and the cycle stays. After a read of the
-//! cycle answered HTTP 429, the gate's own read included, such a login is
-//! entered only when the live login cannot still run (issue #3734, below).
+//! a stop request no read is made and the cycle stays.
 //!
-//! Issue #3734: once a usage read of the cycle was refused (HTTP 429), the
-//! login is not read (`reread: <name> not read after HTTP 429`), and while
-//! the live login can still run ([`live_can_run`]) no move is made onto it:
-//! the cycle stays ([`after_refusal`]), and a later cycle that can read the
-//! login makes the move. The same holds for any credit login the cycle did
-//! not read, with a kept reading or none, its own read refused included
+//! Issue #3962: a 429 on another login's read in the cycle no longer stops
+//! this read. The 429 is that login's own (`usage_retry` keeps its retry
+//! deadline per login token), so the credit login is read as above.
+//!
+//! Issue #3734: after a 429 in the cycle, while the live login can still run
+//! ([`live_can_run`]), no move is made onto a credit login the cycle did not
+//! read, with a kept reading or none, its own refused read included
 //! ([`hold_unread`]); a login the cycle read counts as read even when the
 //! read showed no figures. A live login whose sign-in has ended, or that is
 //! excluded, cannot still run. Otherwise a live credit login can still run
 //! unless it is blocked: a full session or week window is not a limit on it.
 //! A live plan login can still run unless it is blocked or its session or
 //! all-models week is at 100%; one model's week at 100% does not stop it,
-//! and nor does a read of it that failed. When the live login
-//! cannot still run, the decision stands on the login's kept reading, the
-//! entry call decides, and the swap line marks the target `unconfirmed` (not
-//! read after HTTP 429). A kept reading at or above `--session-at`, taken
-//! because no login below it can be, keeps that line's words that no login
-//! below `--session-at` had room.
+//! and nor does a read of it that failed.
 //!
 //! Each read replaces a carried reading with one of the cycle, so the gate
 //! reads each credit login at most once. The API key is never read: its
@@ -72,11 +65,9 @@
 //! call decides on it.
 
 use super::super::cycle::Ctx;
-use super::super::decide::target_confirm::{Limit, Unconfirmed};
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reading, Reason, Win};
 use super::super::fresh_msg;
-use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, live_name};
 use super::super::overflow::Tag;
 use super::Reread;
@@ -145,15 +136,12 @@ pub(super) enum Credit {
     Read,
     /// A stop was requested: no read, and the cycle stays.
     Stopped,
-    /// Issue #3734: a read of the cycle was refused, so no read was made and
-    /// the probe is unchanged; [`after_refusal`] decides what follows.
-    Refused,
 }
 
 /// Reads the credit login `to` once and puts what the read finds in its
 /// place in `probes`, with the read's label in `extra` and its line in
 /// `lines`; `left` is what is left of the gate's time limit. No read on a
-/// stop request or after a refused read of the cycle.
+/// stop request.
 pub(super) fn read_into(
     ctx: &Ctx,
     m: &Measurement,
@@ -167,12 +155,6 @@ pub(super) fn read_into(
     let Some(i) = probes.iter().position(|(n, _)| n == to) else {
         return Credit::Read;
     };
-    // Issue #3734: a usage read of the cycle was refused; none follows.
-    if extra.refused() {
-        lines.push(fresh_msg::refused_kept(to));
-        extra.labels.insert(to.clone(), ProbeLabel::NotReadRefused);
-        return Credit::Refused;
-    }
     probes[i].1 = match ctx.reread.filter(|_| mode == Reread::Allowed) {
         Some(_) if left.is_zero() => {
             lines.push(fresh_msg::time_limit(to));
@@ -246,35 +228,6 @@ fn stay(ctx: &Ctx, m: &mut Measurement, live: Live) {
     m.seen.unconfirmed = None;
 }
 
-/// Issue #3734: the decision after [`read_into`] made no read of the credit
-/// login `to` because a read of the cycle was refused. While the live login
-/// can still run, a stay. Otherwise the move onto `to` stands on its kept
-/// reading, the entry call decides, and the swap line marks it unconfirmed.
-/// `extra` is the cycle's, and `m.seen.extra` becomes a copy of it.
-pub(super) fn after_refusal(
-    ctx: &Ctx,
-    m: &mut Measurement,
-    to: &ProfileName,
-    (probes, extra): (&Probes, &Extra),
-    live: Live,
-) {
-    m.seen.extra = extra.clone();
-    if live_can_run(m, live) {
-        stay(ctx, m, live);
-        return;
-    }
-    let at = probes
-        .iter()
-        .find(|(n, _)| n == to)
-        .and_then(|(_, p)| p.observed_at);
-    let age = at.map_or(0, |at| u64::try_from((ctx.now)() - at).unwrap_or(0));
-    let why = Unconfirmed::NotTried {
-        limit: Limit::Refused,
-        age,
-    };
-    m.seen.unconfirmed = Some((to.clone(), why));
-}
-
 /// Issue #3734: makes `m` a stay when a read of the cycle was refused, the
 /// live login can still run and the decision moves onto a credit login of
 /// `credit` that the cycle did not read: one on a kept or stored reading
@@ -302,31 +255,24 @@ pub(super) fn hold_unread(
 }
 
 /// Whether the decision is made again after [`read_into`] answered `read`
-/// for `to`: yes after a read. On a stop request `m` becomes a stay; after a
-/// refused read, [`after_refusal`] decides.
-pub(super) fn goes_on(
-    ctx: &Ctx,
-    m: &mut Measurement,
-    (read, to): (Credit, &ProfileName),
-    state: (&Probes, &Extra),
-    live: Live,
-) -> bool {
+/// for `to`: yes after a read. On a stop request `m` becomes a stay.
+pub(super) fn goes_on(m: &mut Measurement, read: Credit) -> bool {
     match read {
-        Credit::Read => return true,
-        Credit::Stopped => m.decision = Decision::Stay,
-        Credit::Refused => after_refusal(ctx, m, to, state, live),
+        Credit::Read => true,
+        Credit::Stopped => {
+            m.decision = Decision::Stay;
+            false
+        }
     }
-    false
 }
 
 /// `m` with each credit login of [`carried`] read and decided again on, by
 /// [`read_into`] and `decide`, until the decision moves onto none. On a stop
-/// request the decision is a stay; after a refused read, [`after_refusal`].
-/// `live_now`: the live login, as [`live`] describes it.
+/// request the decision is a stay.
 pub(super) fn read(
     ctx: &Ctx,
     mut m: Measurement,
-    (mode, live_now): (Reread, Live),
+    mode: Reread,
     budget: Duration,
     spent: &mut impl FnMut() -> Duration,
     decide: &mut impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
@@ -340,7 +286,7 @@ pub(super) fn read(
         let left = budget.saturating_sub(spent());
         let state = (&mut probes, &mut extra, &mut lines);
         let read = read_into(ctx, &m, &to, state, (mode, left));
-        if !goes_on(ctx, &mut m, (read, &to), (&probes, &extra), live_now) {
+        if !goes_on(&mut m, read) {
             m.fresh_lines = lines;
             break;
         }

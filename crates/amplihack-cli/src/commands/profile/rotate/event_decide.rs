@@ -79,7 +79,7 @@ pub(super) fn on(
     let unread = walked.map_or(0, |w| w.unread);
     let carried = stored.len();
     // Issue #3728: a walk that stopped early says so, whatever it left.
-    let early = |w: &Unread| matches!(w, Unread::Refused | Unread::Deadline | Unread::Stop);
+    let early = |w: &Unread| matches!(w, Unread::Deadline | Unread::Stop);
     let line = match walked.and_then(|w| w.why) {
         Some(why) if unread > 0 || early(&why) => {
             let read = of - carried - unread;

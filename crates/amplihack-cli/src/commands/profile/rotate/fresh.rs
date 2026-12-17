@@ -135,7 +135,7 @@ pub(super) fn settle_timed(
 ) -> Result<Measurement, ProfileError> {
     m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
     let live_now = credit::live(snap);
-    m = credit::read(ctx, m, (mode, live_now), budget, &mut spent, &mut decide)?; // #3728.
+    m = credit::read(ctx, m, mode, budget, &mut spent, &mut decide)?; // #3728.
     let credit = credit::logins(snap);
     let live_credit = snap.measured_live().is_some_and(|n| credit.contains(n));
     if gated(&m, &credit).is_none() {
@@ -219,7 +219,7 @@ pub(super) fn settle_timed(
             failed_now,
             can_read: !remaining.is_zero(),
             label: extra.labels.get(&to).copied(),
-            refused: extra.refused(), // Issue #3734: no read follows a refusal.
+            leave: m.seen.live_exempt, // Issues #3962, #3943: no read.
         };
         // After the one confirming read, a target that would need a
         // read is a stay; one whose probe failed is still rejected
@@ -260,8 +260,8 @@ pub(super) fn settle_timed(
                 probes[i].1 = Probed::failed();
             }
             Step::NotTried(Limit::Refused) => {
-                // Issue #3734: a read of the cycle was refused; unknown for
-                // this cycle, with no read.
+                // Issues #3962, #3943: the live login answered 429 and has
+                // to be left; unknown for this cycle, with no read.
                 let why = |age| Unconfirmed::NotTried {
                     limit: Limit::Refused,
                     age,
@@ -348,7 +348,7 @@ pub(super) fn settle_timed(
             let left = budget.saturating_sub(spent());
             let state = (&mut probes, &mut extra, &mut lines);
             let read = credit::read_into(ctx, &m, &c, state, (mode, left));
-            if !credit::goes_on(ctx, &mut m, (read, &c), (&probes, &extra), live_now) {
+            if !credit::goes_on(&mut m, read) {
                 break;
             }
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
