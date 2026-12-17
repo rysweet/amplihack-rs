@@ -12,6 +12,7 @@
 //! ```text
 //! gemini-home-<pid>-XXXXXX/
 //!   user-home                         -> the home Gemini would have used
+//!   gemini-child                      the started Gemini's process id
 //!   .env, .agents                     -> the user's, when present
 //!   .gemini/<entry>                   -> ~/.gemini/<entry>, for each entry
 //!   .gemini/extensions/<entry>        -> ~/.gemini/extensions/<entry>
@@ -25,7 +26,8 @@
 //! the launch ends those files are moved to where Gemini would have saved them
 //! (`give_back`), the later write winning, as it does when two Gemini sessions
 //! share one folder. A launcher that was killed cannot do this, so the next
-//! launch does it.
+//! launch does it, once the Gemini it started has gone too: `gemini-child`
+//! names that process.
 //!
 //! Each hook is `env AMPLIHACK_HOOK_PROTOCOL=gemini <amplihack-hooks> <sub>`
 //! under Gemini's event for it; `amplihack-hooks` maps the payloads and
@@ -61,6 +63,9 @@ pub(crate) const GEMINI_HOME_ENV: &str = "GEMINI_CLI_HOME";
 pub(crate) const USER_HOME_ENV: &str = "AMPLIHACK_GEMINI_USER_HOME";
 const HOME_PREFIX: &str = "gemini-home-";
 const USER_HOME_LINK: &str = "user-home";
+/// The file naming the Gemini process that uses a private home: its process
+/// id and, where the system gives one, its start time.
+const CHILD_FILE: &str = "gemini-child";
 const GEMINI_DIR: &str = ".gemini";
 const EXTENSIONS: &str = "extensions";
 /// The extension's name and its folder. Gemini refuses to start when two
@@ -185,6 +190,13 @@ fn source_home(
     } else {
         Some(inherited)
     }
+}
+
+/// The `.gemini` folder of the user's own home, from `var`: never the private
+/// home of one launch. The goal loop's limit wait watches the login there.
+pub(crate) fn user_gemini_dir(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    source_home(var(GEMINI_HOME_ENV), var(USER_HOME_ENV), var("HOME"))
+        .map(|home| home.join(GEMINI_DIR))
 }
 
 #[cfg(unix)]
@@ -329,8 +341,33 @@ fn finish(root: &Path) {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Records `pid` as the Gemini process that uses the private home `root`.
+fn record_child(root: &Path, pid: u32) -> io::Result<()> {
+    let start = crate::run_guidance::step::process_start(pid)
+        .map(|start| start.to_string())
+        .unwrap_or_default();
+    std::fs::write(root.join(CHILD_FILE), format!("{pid} {start}\n"))
+}
+
+/// Whether the Gemini process recorded in the private home `root` still runs.
+/// The start time tells it from a later process with the same id. A home with
+/// no record has no such process: the launcher died before it started one.
+fn child_alive(root: &Path) -> bool {
+    use crate::run_guidance::step::{judge_alive, pid_exists, process_start};
+    let Ok(text) = std::fs::read_to_string(root.join(CHILD_FILE)) else {
+        return false;
+    };
+    let mut words = text.split_whitespace();
+    let Some(pid) = words.next().and_then(|pid| pid.parse::<u32>().ok()) else {
+        return false;
+    };
+    let start = words.next().and_then(|start| start.parse::<u64>().ok());
+    judge_alive(start, process_start(pid), pid_exists(pid))
+}
+
 /// Finishes the private homes of launchers that no longer exist. The owner's
-/// process id is in the name.
+/// process id is in the name. A launcher killed outright can leave its Gemini
+/// running; that home stays until a launch after Gemini has gone.
 fn sweep(runtime: &Path) {
     let Ok(entries) = std::fs::read_dir(runtime) else {
         return;
@@ -344,6 +381,7 @@ fn sweep(runtime: &Path) {
             .and_then(|pid| pid.parse::<u32>().ok());
         if owner.is_some_and(|pid| !crate::run_guidance::step::pid_exists(pid))
             && entry.file_type().is_ok_and(|t| t.is_dir())
+            && !child_alive(&entry.path())
         {
             finish(&entry.path());
         }
@@ -362,6 +400,19 @@ impl Applied {
         command
             .env(GEMINI_HOME_ENV, &self.root)
             .env(USER_HOME_ENV, &self.user_home);
+    }
+
+    /// Names the started Gemini in the home, so that a later launch leaves
+    /// the home alone while that process runs, even if this one is killed.
+    pub(crate) fn started(&self, pid: u32) {
+        if let Err(error) = record_child(&self.root, pid) {
+            eprintln!(
+                "amplihack: warning: the Gemini process was not recorded in its private home \
+                 ({}); if this launcher is killed, the next launch may remove that home while \
+                 Gemini still uses it.",
+                error.kind()
+            );
+        }
     }
 }
 

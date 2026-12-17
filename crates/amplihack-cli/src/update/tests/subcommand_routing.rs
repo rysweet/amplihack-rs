@@ -226,7 +226,14 @@ fn should_not_skip_update_check_for_launch_subcommands() {
         std::env::remove_var("CI");
         std::env::remove_var("AMPLIHACK_AGENT_BINARY");
     }
-    for subcmd in &["launch", "claude", "copilot", "codex", "amplifier"] {
+    for subcmd in &[
+        "launch",
+        "claude",
+        "copilot",
+        "codex",
+        "gemini",
+        "amplifier",
+    ] {
         assert!(
             !should_skip_update_check(&[OsString::from("amplihack"), OsString::from(*subcmd),]),
             "expected update check to NOT be skipped for launch subcommand '{subcmd}'"

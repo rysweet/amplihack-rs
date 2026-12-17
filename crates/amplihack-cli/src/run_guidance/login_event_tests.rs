@@ -140,6 +140,37 @@ fn each_harness_has_its_login_file_and_its_own_folder_wins() {
         login_file("copilot", env(None)),
         Some((PathBuf::from("/home/someone/.copilot"), "config.json"))
     );
+    assert_eq!(
+        login_file("gemini", env(None)),
+        Some((PathBuf::from("/home/someone/.gemini"), "oauth_creds.json"))
+    );
+    assert_eq!(
+        login_file("gemini", env(Some("GEMINI_CLI_HOME"))),
+        Some((PathBuf::from("/elsewhere/.gemini"), "oauth_creds.json"))
+    );
     assert_eq!(login_file("other", env(None)), None);
     assert_eq!(login_file("codex", |_: &str| None), None);
+}
+
+/// Issue #3819: a drive started from inside a Gemini session inherits that
+/// launch's private home, which is removed when the session ends. The wait
+/// watches the user's own login.
+#[test]
+fn a_gemini_wait_inside_a_gemini_session_watches_the_users_login() {
+    let var = |user: Option<&'static str>| {
+        move |k: &str| match k {
+            "GEMINI_CLI_HOME" => Some("/a/runtime/gemini-home-12-abc".to_string()),
+            "AMPLIHACK_GEMINI_USER_HOME" => user.map(str::to_string),
+            "HOME" => Some("/home/someone".to_string()),
+            _ => None,
+        }
+    };
+    assert_eq!(
+        login_file("gemini", var(Some("/second"))),
+        Some((PathBuf::from("/second/.gemini"), "oauth_creds.json"))
+    );
+    assert_eq!(
+        login_file("gemini", var(None)),
+        Some((PathBuf::from("/home/someone/.gemini"), "oauth_creds.json"))
+    );
 }

@@ -329,7 +329,7 @@ fn a_quota_report_becomes_a_line_the_limit_reader_reads() {
             "You have exhausted your capacity on this model. Your quota will reset after 1h."
         )
     );
-    let line = limit_line_from_stderr(stderr.as_bytes()).expect("a quota stop");
+    let line = limit_line_from_stderr(stderr.as_bytes(), 1_000).expect("a quota stop");
     let read = limit_message(line.as_bytes(), b"", 1_000).expect("a limit message");
     assert_eq!(read.kind, LimitKind::Session);
     assert_eq!(read.reset, Some(1_000 + 3600));
@@ -338,7 +338,7 @@ fn a_quota_report_becomes_a_line_the_limit_reader_reads() {
 #[test]
 fn a_spend_cap_report_is_a_spend_stop() {
     let stderr = error_report("TerminalQuotaError", "The spending cap has been reached.");
-    let line = limit_line_from_stderr(stderr.as_bytes()).expect("a spend stop");
+    let line = limit_line_from_stderr(stderr.as_bytes(), 1_000).expect("a spend stop");
     let read = limit_message(line.as_bytes(), b"", 0).expect("a limit message");
     assert_eq!(read.kind, LimitKind::Spend);
 }
@@ -352,7 +352,7 @@ fn other_reports_and_no_report_give_no_limit_line() {
         "[ERROR] {not json".to_string(),
     ] {
         assert_eq!(
-            limit_line_from_stderr(stderr.as_bytes()),
+            limit_line_from_stderr(stderr.as_bytes(), 1_000),
             None,
             "{stderr:?}"
         );

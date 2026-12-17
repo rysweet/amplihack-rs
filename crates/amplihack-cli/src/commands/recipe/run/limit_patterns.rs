@@ -70,10 +70,9 @@ struct Patterns {
     /// The text form of the reset follows the first occurrence of this.
     /// `None` for a harness whose message states no reset.
     anchor: Option<&'static str>,
-    /// The relative form of the reset (`2h30m15s`) follows the first
-    /// occurrence of this, in any case (issue #3819). `None` for a harness
-    /// that states no relative reset.
-    relative_anchor: Option<&'static str>,
+    /// Whether the line is one [`gemini_limit_line`] built, whose reset is
+    /// the instant [`stated_instant`] reads (issue #3819).
+    instant: bool,
     /// A line starting with this (either apostrophe) that also contains
     /// `limit` and the middle dot is the harness's own limit message. `None`
     /// for a harness that prints no such line.
@@ -235,7 +234,7 @@ const CLAUDE: Patterns = Patterns {
     ],
     epoch_marker: Some("Claude AI usage limit reached"),
     anchor: Some(RESETS),
-    relative_anchor: None,
+    instant: false,
     message_prefix: Some("You've hit your "),
     whole_lines: &[],
     rate_limit: CLAUDE_RATE_LIMIT,
@@ -261,7 +260,7 @@ const CODEX: Patterns = Patterns {
     markers: &[CODEX_CREDITS, CODEX_QUOTA],
     epoch_marker: None,
     anchor: None,
-    relative_anchor: None,
+    instant: false,
     message_prefix: None,
     whole_lines: &[
         WholeLine {
@@ -298,6 +297,18 @@ const GEMINI_SESSION: &str = "gemini usage limit (session)";
 /// after 2h30m15s.").
 const GEMINI_RESET_AFTER: &str = "reset after ";
 
+/// What every line [`gemini_limit_line`] builds opens with.
+const GEMINI_OPENS: &str = "Gemini usage limit (";
+
+/// What the instant of a reset follows at the end of such a line.
+const GEMINI_RESETS: &str = " \u{b7} resets ";
+
+/// The form of that instant: UTC, to the second.
+const INSTANT: &str = "%Y-%m-%dT%H:%M:%SZ";
+
+/// The length of an [`INSTANT`], in bytes.
+const INSTANT_LEN: usize = 20;
+
 /// Gemini CLI's patterns (issue #3819).
 ///
 /// Gemini CLI 0.74.0 run with `-o json` reports a stop on stderr as
@@ -312,7 +323,7 @@ const GEMINI: Patterns = Patterns {
     markers: &[],
     epoch_marker: None,
     anchor: None,
-    relative_anchor: Some(GEMINI_RESET_AFTER),
+    instant: true,
     message_prefix: None,
     whole_lines: &[
         WholeLine {
@@ -347,9 +358,13 @@ const GEMINI_MESSAGE_CHARS: usize = 400;
 ///
 /// The line is `Gemini usage limit (<kind>): <message>`, with the message on
 /// one line, control characters removed and cut to
-/// [`GEMINI_MESSAGE_CHARS`], so a stated reset stays readable by
-/// [`limit_message`].
-pub(crate) fn gemini_limit_line(error_type: &str, message: &str) -> Option<String> {
+/// [`GEMINI_MESSAGE_CHARS`]. Gemini states a reset only as a time from its
+/// stop ("reset after 2h30m15s"), which means nothing to a reader that comes
+/// later, so a session stop that states one ends with ` \u{b7} resets <instant>`,
+/// counted from `now` (Unix seconds). [`stated_instant`] reads it back for the
+/// verdict and for the wait. A spend stop gets none: no window's reset lifts
+/// it.
+pub(crate) fn gemini_limit_line(error_type: &str, message: &str, now: i64) -> Option<String> {
     if !matches!(error_type, "TerminalQuotaError" | "RetryableQuotaError") {
         return None;
     }
@@ -380,7 +395,30 @@ pub(crate) fn gemini_limit_line(error_type: &str, message: &str) -> Option<Strin
         .any(|pair| matches!(pair[0], "spend" | "spending") && pair[1] == "cap");
     let label = if spend { "spend" } else { "session" };
     let shown: String = one_line.chars().take(GEMINI_MESSAGE_CHARS).collect();
-    Some(format!("Gemini usage limit ({label}): {shown}"))
+    let resets = lower
+        .find(GEMINI_RESET_AFTER)
+        .filter(|_| !spend)
+        .and_then(|at| limit_reset::parse_relative(&lower[at + GEMINI_RESET_AFTER.len()..], now))
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .map(|at| format!("{GEMINI_RESETS}{}", at.format(INSTANT)))
+        .unwrap_or_default();
+    Some(format!("{GEMINI_OPENS}{label}): {shown}{resets}"))
+}
+
+/// Issue #3819: the reset instant of the last line in `text` that
+/// [`gemini_limit_line`] built, as Unix seconds and as it is written. `None`
+/// when there is no such line or it states no reset.
+///
+/// The line may sit inside another, as it does when an outer step quotes a
+/// nested one's error, so it is found by its opening words and not held to a
+/// position. This reads when a stop the classifier has already named ends; it
+/// never decides that there was one.
+pub(crate) fn stated_instant(text: &str) -> Option<(i64, &str)> {
+    let line = text[text.rfind(GEMINI_OPENS)?..].lines().next()?;
+    let at = line.find(GEMINI_RESETS)? + GEMINI_RESETS.len();
+    let written = line.get(at..at + INSTANT_LEN)?;
+    let instant = chrono::NaiveDateTime::parse_from_str(written, INSTANT).ok()?;
+    Some((instant.and_utc().timestamp(), written))
 }
 
 /// The 429 envelopes Claude Code prints: the one definition of the phrases
@@ -488,9 +526,10 @@ pub(crate) fn limit_message(stderr: &[u8], stdout: &[u8], now: i64) -> Option<Li
                         .and_then(|at| limit_reset::parse(&line[at + anchor.len()..], now))
                 })
                 .or_else(|| {
-                    let anchor = p.relative_anchor?;
-                    let at = line.to_ascii_lowercase().find(anchor)?;
-                    limit_reset::parse_relative(&line[at + anchor.len()..], now)
+                    p.instant
+                        .then(|| stated_instant(line))
+                        .flatten()
+                        .map(|(at, _)| at)
                 }),
         };
         Some(LimitMessage {
@@ -649,9 +688,13 @@ fn whole_line(line: &str, w: &WholeLine) -> bool {
 }
 
 /// The reset a usage-limit message states, quoted verbatim for the
-/// operator: the rest of the line after the first anchor, in any case.
-/// Never parsed into a timestamp, so no zone is invented.
+/// operator: the instant on a Gemini stop's line ([`stated_instant`]), else
+/// the rest of the line after the first anchor, in any case. The second is
+/// never parsed into a timestamp, so no zone is invented.
 pub(crate) fn reset_hint(text: &str) -> Option<String> {
+    if let Some((_, written)) = stated_instant(text) {
+        return Some(written.to_string());
+    }
     let at = text.to_ascii_lowercase().find(RESETS)?;
     let hint: String = text[at + RESETS.len()..]
         .chars()

@@ -10,3 +10,17 @@
   prints one warning with the reason.
 - A process that Gemini started and that keeps its output pipe open does
   not hold up the step: amplihack stops reading five seconds after Gemini exits.
+- A Gemini quota stop that states when it resets carries that instant. The
+  run's verdict quotes it, its marker has it as `limit_resets_at`, and an
+  auto-drive goal loop whose turns keep stopping on it waits until it comes,
+  the Gemini login changes or guidance arrives.
+- The goal loop's service and usage-limit waits, and `recipe guidance
+  harness-wait` and `limit-wait`, accept `gemini`. `amplihack gemini` runs
+  the start-up update check as the other launches do.
+
+#### Fixed
+
+- The goal loop's recorded reason for a usage-limit or service wait names only
+  the events it watches.
+- A Gemini launch no longer removes the private home of an earlier launch
+  whose Gemini still runs after its launcher was killed.

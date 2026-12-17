@@ -138,8 +138,9 @@ pub(crate) fn usage_from_stats(stats: &Value) -> Option<Usage> {
 }
 
 /// The limit line for the last error report in a stderr tail, or `None`
-/// when there is none or it is not a quota stop.
-pub(crate) fn limit_line_from_stderr(tail: &[u8]) -> Option<String> {
+/// when there is none or it is not a quota stop. A reset it states is counted
+/// from `now`, in Unix seconds.
+pub(crate) fn limit_line_from_stderr(tail: &[u8], now: i64) -> Option<String> {
     let text = String::from_utf8_lossy(tail);
     let at = text.rfind(ERROR_REPORT)?;
     let json = &text[at + ERROR_REPORT.len() - 1..];
@@ -157,6 +158,7 @@ pub(crate) fn limit_line_from_stderr(tail: &[u8]) -> Option<String> {
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or_default(),
+        now,
     )
 }
 
@@ -262,6 +264,8 @@ pub(crate) fn finish(
     run_id: Option<&str>,
     step_id: Option<&str>,
 ) {
+    // Gemini has just exited, so this is when its stop's reset counts from.
+    let stopped = chrono::Utc::now().timestamp();
     let collected = reader.gather(PIPE_GRACE);
     if !collected.still_open.is_empty() {
         eprintln!(
@@ -298,7 +302,7 @@ pub(crate) fn finish(
     if let Some(warning) = no_usage_warning(&outcome, run_dir, step_id) {
         eprintln!("{warning}");
     }
-    if let Some(line) = limit_line_from_stderr(&collected.stderr_tail) {
+    if let Some(line) = limit_line_from_stderr(&collected.stderr_tail, stopped) {
         eprintln!("{line}");
     }
 }

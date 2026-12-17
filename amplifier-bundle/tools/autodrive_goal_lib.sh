@@ -308,27 +308,37 @@ goal_turn_dry_run() {
 }
 
 # Waits after a repeated pre-agent failure (#3599). The driver's own: they
-# read its TD, TURN, NEWEST and GUIDE_TARGET and call its say, passed_up,
-# end_run and finish.
+# read its TD, TURN, NEWEST, GUIDE_TARGET and LIMIT_RESET and call its say,
+# passed_up, end_run and finish.
 goal_harness() { # the harness the turns run on, from the closed set the launcher writes
-  case "${AMPLIHACK_AGENT_BINARY:-}" in claude|codex|copilot) printf '%s' "$AMPLIHACK_AGENT_BINARY" ;; esac
+  case "${AMPLIHACK_AGENT_BINARY:-}" in claude|codex|copilot|gemini) printf '%s' "$AMPLIHACK_AGENT_BINARY" ;; esac
 }
 goal_harness_account() { # the label of the harness's own home folder, or "default"; never a login
   local v=""
-  case "$(goal_harness)" in codex) v="${CODEX_HOME:-}" ;; claude) v="${CLAUDE_CONFIG_DIR:-}" ;; copilot) v="${COPILOT_HOME:-}" ;; esac
+  case "$(goal_harness)" in codex) v="${CODEX_HOME:-}" ;; claude) v="${CLAUDE_CONFIG_DIR:-}" ;; copilot) v="${COPILOT_HOME:-}" ;;
+    gemini) v="${GEMINI_CLI_HOME:-}" # one launch's private home stands for the user's own
+      case "$v" in */gemini-home-*) v="${AMPLIHACK_GEMINI_USER_HOME:-}"; [ "$v" != "${HOME:-}" ] || v="" ;; esac ;;
+  esac
   [ -n "$v" ] && printf '%s' "${v%/}" | sed 's#.*/##' | goal_clean_line 100 || printf 'default'
+}
+goal_limit_reset() { # goal_limit_reset <marker file>: the Unix second the limit stop stated (#3819), or nothing
+  sed 's/^amplihack\.recipe\.failure_class //' "$1" | jq -r '.limit_resets_at // empty | numbers | select(. >= 0 and . < 1e11) | floor' 2>/dev/null
 }
 # goal_class_recovery <class>: for a class that no answer from the owner
 # changes, sets the caller's recovery and why and returns 0; returns 1 for
 # any other class.
 # shellcheck disable=SC2034 # recovery and why are the caller's locals
 goal_class_recovery() {
-  local h; h="$(goal_harness)"
+  local h event="" login="" reset=""; h="$(goal_harness)"
+  # The reason names only what the wait watches: no harness, no event.
+  [ -z "$h" ] || { event="an agent step on that service in this work root makes a tool call, "; login="the ${h} login changes, "; }
+  if [ -n "$h" ] && [ -n "${LIMIT_RESET:-}" ]; then reset="the limit's stated reset ($(jq -rn --argjson t "$LIMIT_RESET" '$t | todate')) comes, "
+  elif [ "$h" = codex ]; then reset="the reset the account's own reading states, if any, comes, "; fi
   case "${1:-}" in
     service_connection) recovery=service-wait
-      why="the turn failed twice before the agent started because the ${h:-agent} model service could not be reached; the run waits until an agent step on that service in this work root makes a tool call, guidance arrives or the owner stops it" ;;
+      why="the turn failed twice before the agent started because the ${h:-agent} model service could not be reached; the run waits until ${event}guidance arrives or the owner stops it" ;;
     usage_limit) recovery=usage-limit-wait
-      why="the turn failed twice before the agent started on the same usage limit; the run waits until the ${h:-agent} login changes, the limit's stated reset comes, guidance arrives or the owner stops it" ;;
+      why="the turn failed twice before the agent started on the same usage limit; the run waits until ${login}${reset}guidance arrives or the owner stops it" ;;
     *) return 1 ;;
   esac
 }
@@ -362,7 +372,7 @@ goal_class_wait() {
   goal_run_log_line "goal loop turn $(printf '%03d' "$TURN"): the run waits under class ${class} for the ${harness:-unknown} service, not for its owner"
   if [ -n "$harness" ]; then
     out="$("$AMPLIHACK_BIN" recipe guidance wait "--since=$NEWEST" ${GUIDE_TARGET:+"$GUIDE_TARGET"} \
-      -- "$AMPLIHACK_BIN" recipe guidance "$sub" --harness "$harness" 2>"$TD/class-wait.err")"; wrc=$?
+      -- "$AMPLIHACK_BIN" recipe guidance "$sub" --harness "$harness" ${account:+${LIMIT_RESET:+"--reset-at=$LIMIT_RESET"}} 2>"$TD/class-wait.err")"; wrc=$?
     printf '%s\n' "$out" > "$TD/class-wait.json"
     event="$(printf '%s' "$out" | jq -r '.event // empty' 2>/dev/null)"; cexit="$(printf '%s' "$out" | jq -r '.exit // empty' 2>/dev/null)"
     if [ "$wrc" -eq 0 ] && [ "$event" = command ] && [ "$cexit" != 0 ]; then

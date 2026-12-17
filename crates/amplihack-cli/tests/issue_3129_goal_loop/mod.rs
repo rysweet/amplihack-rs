@@ -18,6 +18,7 @@ mod contract;
 mod drive;
 mod due_reset;
 pub(crate) mod from_task;
+mod gemini_limit_wait;
 mod goal_tool;
 mod guidance_cli;
 mod kept_description;

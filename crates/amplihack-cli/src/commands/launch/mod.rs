@@ -1052,6 +1052,9 @@ fn run_launch_core(
             }
         };
 
+        if let Some(applied) = gemini_hooks.as_ref() {
+            applied.started(child.id());
+        }
         let gemini_reader = rewritten
             .gemini_json
             .then(|| gemini_pipes::Reader::start(child.take_stdout(), child.take_stderr()));

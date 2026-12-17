@@ -9,6 +9,7 @@
 //!
 //! Wired from `recipe/run/mod.rs` with `#[cfg(test)] mod tests_gemini_limit;`.
 
+use super::failure_class::classify_error;
 use super::limit_patterns::{
     Harness, LimitKind, gemini_limit_line, limit_message, rate_limit, spend_window,
 };
@@ -31,7 +32,7 @@ const RATE: &str = "Resource has been exhausted (e.g. check quota).";
 const CAPACITY: &str = "No capacity available for model gemini-2.5-pro: MODEL_CAPACITY_EXHAUSTED";
 
 fn stop(error_type: &str, message: &str) -> String {
-    gemini_limit_line(error_type, message)
+    gemini_limit_line(error_type, message, NOW)
         .unwrap_or_else(|| panic!("{error_type}: {message:?} should be a limit stop"))
 }
 
@@ -51,6 +52,60 @@ fn a_quota_stop_stating_a_relative_reset_carries_it() {
     let read = limit_message(line.as_bytes(), b"", NOW).expect("a limit message");
     assert_eq!(read.kind, LimitKind::Session);
     assert_eq!(read.reset, Some(NOW + 2 * 3600 + 30 * 60 + 15));
+}
+
+/// The reset is the instant counted from the stop, so a reader that comes
+/// later reads the same one.
+#[test]
+fn the_reset_is_counted_from_the_stop_and_not_from_the_reading() {
+    let line = stop("TerminalQuotaError", RESETS_IN);
+    let read = limit_message(line.as_bytes(), b"", NOW + 5_000).expect("a limit message");
+    assert_eq!(read.reset, Some(NOW + 9_015));
+}
+
+/// The run's verdict gives the operator the reset and the goal loop its
+/// instant, also when an outer step quotes the line inside its own error.
+#[test]
+fn the_verdict_carries_the_stated_reset() {
+    let line = stop("TerminalQuotaError", RESETS_IN);
+    let instant = "2026-10-18T17:30:15Z";
+    for evidence in [
+        line.clone(),
+        format!("[decide] amplihack gemini failed (exit 1): {line}\n[run status] failed"),
+        format!(
+            "an earlier stop\n{}\n{line}",
+            stop("TerminalQuotaError", DAILY)
+        ),
+    ] {
+        let verdict = classify_error(&anyhow::anyhow!("{evidence}"));
+        assert_eq!(verdict.class, FailureClass::UsageLimit);
+        let json = verdict.to_json(1, "give_up");
+        assert_eq!(json["limit_resets_at"], NOW + 9_015, "{evidence}");
+        assert!(verdict.reasoning().contains(instant), "{evidence}");
+    }
+}
+
+#[test]
+fn a_verdict_with_no_stated_instant_has_no_reset() {
+    let claude = "You've hit your session limit \u{b7} resets 1pm (America/Los_Angeles)";
+    for evidence in [
+        stop("TerminalQuotaError", DAILY),
+        stop("TerminalQuotaError", SPEND_CAP),
+        claude.to_string(),
+        // The last stop states none, so an earlier one's reset is not its.
+        format!(
+            "{}\n{}",
+            stop("TerminalQuotaError", RESETS_IN),
+            stop("TerminalQuotaError", DAILY)
+        ),
+        "a test asserted: 1 test failed".to_string(),
+    ] {
+        let verdict = classify_error(&anyhow::anyhow!("{evidence}"));
+        assert!(
+            verdict.to_json(1, "give_up")["limit_resets_at"].is_null(),
+            "{evidence}"
+        );
+    }
 }
 
 #[test]
@@ -103,14 +158,18 @@ fn ordinary_gemini_errors_are_not_limit_stops() {
         ("FatalTurnLimitedError", "Reached max session turns"),
         ("", ""),
     ] {
-        assert_eq!(gemini_limit_line(error_type, message), None, "{error_type}");
+        assert_eq!(
+            gemini_limit_line(error_type, message, NOW),
+            None,
+            "{error_type}"
+        );
     }
 }
 
 #[test]
 fn a_server_capacity_shortage_is_not_a_limit_stop() {
     for error_type in ["TerminalQuotaError", "RetryableQuotaError"] {
-        assert_eq!(gemini_limit_line(error_type, CAPACITY), None);
+        assert_eq!(gemini_limit_line(error_type, CAPACITY, NOW), None);
     }
 }
 

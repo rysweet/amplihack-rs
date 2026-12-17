@@ -272,8 +272,18 @@ impl FailureVerdict {
         }
     }
 
+    /// The instant the usage limit's own message says it lifts, in Unix
+    /// seconds (issue #3819). `None` for any other class, and for a message
+    /// that states no instant.
+    pub(crate) fn limit_resets_at(&self) -> Option<i64> {
+        (self.class == FailureClass::UsageLimit)
+            .then(|| limit_patterns::stated_instant(&self.evidence))
+            .flatten()
+            .map(|(at, _)| at)
+    }
+
     pub(crate) fn to_json(&self, attempt: u32, action: &str) -> JsonValue {
-        json!({
+        let mut marker = json!({
             "schema_version": 1,
             "issue": 1267,
             "class": self.class.as_str(),
@@ -289,7 +299,14 @@ impl FailureVerdict {
             "failed_steps": self.failed_steps,
             "completed_steps": self.completed_steps,
             "evidence": self.evidence,
-        })
+        });
+        // Issue #3819: when the limit lifts, in Unix seconds, for the goal
+        // loop's wait. Only a Gemini stop states an instant, so every other
+        // marker keeps its fields as they were.
+        if let Some(at) = self.limit_resets_at() {
+            marker["limit_resets_at"] = json!(at);
+        }
+        marker
     }
 }
 

@@ -230,3 +230,47 @@ fn the_home_of_a_killed_launcher_is_finished_and_a_live_one_is_kept() {
         "left"
     );
 }
+
+/// A launcher killed with SIGKILL can leave its Gemini running. Its home is
+/// kept while that process lives, and finished once it has gone.
+#[cfg(unix)]
+#[test]
+fn the_home_of_a_killed_launcher_is_kept_while_its_gemini_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("user");
+    fs::create_dir_all(&user).unwrap();
+    let home = private_home(&user, dir.path(), "gemini-home-2147483646-a");
+    let mut gemini = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .unwrap();
+    record_child(&home, gemini.id()).unwrap();
+    sweep(dir.path());
+    let kept = home.exists();
+    if kept {
+        fs::write(home.join(".gemini/state.json"), "saved after the sweep").unwrap();
+    }
+    gemini.kill().unwrap();
+    gemini.wait().unwrap();
+    assert!(kept, "the home of a running Gemini was removed");
+    sweep(dir.path());
+    assert!(!home.exists());
+    assert_eq!(
+        fs::read_to_string(user.join(".gemini/state.json")).unwrap(),
+        "saved after the sweep"
+    );
+}
+
+/// A process id that now names another process does not keep a home.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_reused_process_id_does_not_keep_the_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("user");
+    fs::create_dir_all(&user).unwrap();
+    let home = private_home(&user, dir.path(), "gemini-home-2147483646-a");
+    // This test's own process, with a start time it did not have.
+    fs::write(home.join(CHILD_FILE), format!("{} 1\n", std::process::id())).unwrap();
+    sweep(dir.path());
+    assert!(!home.exists());
+}

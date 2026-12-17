@@ -112,9 +112,9 @@ ok each_failed_turn_is_logged log_names_failed_turns "$LOOP_CASE/run.log" 3 \
 # decision, and runs the class's event command under the guidance wait. With
 # no known harness the wait is for guidance alone. Guidance ends each wait.
 run_class_case() {
-  local label="$1" class="$2" signal="$3" harness="$4" recovery="$5" command="$6" out
+  local label="$1" class="$2" signal="$3" harness="$4" recovery="$5" command="$6" reset="${7:-null}" out
   IFS='|' read -r CASE BIN BASE < <(make_loop_case "$label")
-  out="amplihack.recipe.failure_class {\"class\":\"$class\",\"signal\":\"$signal\",\"retryable\":false,\"completed_steps\":[],\"failed_steps\":[]}"
+  out="amplihack.recipe.failure_class {\"class\":\"$class\",\"signal\":\"$signal\",\"retryable\":false,\"limit_resets_at\":$reset,\"completed_steps\":[],\"failed_steps\":[]}"
   export BASE_STUB="$BASE" STUB_STATE="$CASE/stub" STUB_RC_1=1 STUB_RC_2=1 STUB_OUT_1="$out" STUB_OUT_2="$out"
   mkdir -p "$STUB_STATE" "$CASE/rundir"
   touch "$CASE/run.log"
@@ -149,6 +149,21 @@ run_class_case service_connection service_connection "codex: service connection 
 ok service_connection_no_account jq -e 'has("account") | not' "$WORK/service_connection/stub/waiting.json" >/dev/null
 # The class is given here; tests_auth_limit.rs shows Claude's own message gets it.
 run_class_case service_connection_claude service_connection "Unable to connect to API (ECONNREFUSED)" claude service-wait "recipe guidance harness-wait --harness claude"
+# #3819: Gemini waits as the others do. The reset its stop stated reaches the
+# limit wait and the turn's record; a stop that states none passes none, and
+# a service wait never takes one. A private home of one Gemini launch is not
+# an account label.
+run_class_case usage_limit_gemini usage_limit "usage limit" gemini usage-limit-wait "recipe guidance limit-wait --harness gemini --reset-at=1792335600" 1792335600
+ok usage_limit_gemini_reset_recorded jq -e '.failure.limit_resets_at == 1792335600' "$WORK/usage_limit_gemini/state/turns/002/result.json" >/dev/null
+run_class_case usage_limit_gemini_no_reset usage_limit "usage limit" gemini usage-limit-wait "recipe guidance limit-wait --harness gemini"
+run_class_case service_connection_gemini service_connection "service connection failed" gemini service-wait "recipe guidance harness-wait --harness gemini" 1792335600
+account_label() { # account_label <gemini home> <user home>
+  env -i PATH="$PATH" HOME=/home/u AMPLIHACK_AGENT_BINARY=gemini GEMINI_CLI_HOME="$1" AMPLIHACK_GEMINI_USER_HOME="$2" \
+    bash -c '. "$1"; goal_harness_account' _ "$TOOLS/autodrive_goal_lib.sh"
+}
+ok gemini_label_own_home test "$(account_label /homes/second "")" = second
+ok gemini_label_private_home test "$(account_label /r/gemini-home-12-abc /home/u)" = default
+ok gemini_label_private_home_of_second test "$(account_label /r/gemini-home-12-abc /homes/second)" = second
 
 run_marker_case() {
   local label="$1" class="$2" first="$3" second="$4" third="${5:-}" expected_wait="$6" marker1 marker2 marker3 second_detail third_detail

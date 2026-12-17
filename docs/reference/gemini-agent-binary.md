@@ -97,7 +97,12 @@ credential. Gemini saves some files (its login, `settings.json`,
 When the launch ends, amplihack moves those files to `~/.gemini`, where Gemini
 would have saved them. If another session saved the same file later, the later
 one stays. The private home is then removed. If amplihack was killed before it
-could do this, the next `amplihack gemini` does it.
+could do this, the next `amplihack gemini` does it, once the Gemini process
+that launch started has also gone. The home records that process in
+`gemini-child`, with its start time, so a later process given the same id
+does not keep the home. A launch killed in the moment between starting Gemini
+and writing that record leaves a home the next launch may remove while that
+Gemini still runs.
 
 `AMPLIHACK_GEMINI_USER_HOME` records the home that Gemini would have used
 without amplihack. A launch made from inside a Gemini session links to that
@@ -183,8 +188,22 @@ its own that the limit readers shared by every harness recognise:
 | a server capacity shortage that states no quota reset | not a limit | |
 | every other error | not a limit | |
 
-A relative reset longer than seven days, or one that does not parse, gives no
-reset; none is guessed. The generic 429 markers are unchanged, so a 429 that
+Gemini states a reset only as a time from its stop. The line therefore ends
+with the instant it comes to, counted from when Gemini exited, as
+`· resets 2026-10-18T17:30:15Z` (UTC), so that a reader later on gets the same
+instant. A spend stop's line has none. A relative reset longer than seven
+days, or one that does not parse, gives no reset; none is guessed.
+
+What reads the line:
+
+| Reader | What it does with a Gemini stop |
+|---|---|
+| The recipe runner's verdict | Classes the run `usage_limit` and quotes the instant (`it resets 2026-10-18T17:30:15Z`). The marker carries it as `limit_resets_at`. |
+| The auto-drive goal loop | After two turns fail on the same stop before the agent starts, waits until the stated reset comes, the Gemini login (`~/.gemini/oauth_creds.json`) changes, guidance arrives or the owner stops the run. See [Waits after a repeated pre-agent failure](autodrive-goal-loop.md#waits-after-a-repeated-pre-agent-failure). |
+| The step itself | Nothing. A Gemini step is not supervised, as a Codex or Copilot step is not: it does not wait inside the step and does not overflow to another harness. Outside auto-drive, the run ends with the verdict above, and the operator resumes it after the reset. |
+
+`gemini` is not a value of `agent.overflow_harnesses`: no overflow adapter
+exists for it. The generic 429 markers are unchanged, so a 429 that
 is not a Gemini stop is still a short-lived fault. Gemini's workspace-credits
 stop (`INSUFFICIENT_G1_CREDITS_BALANCE`) does not reach the JSON report by
 name, so it is read as a session stop rather than a credits one.
