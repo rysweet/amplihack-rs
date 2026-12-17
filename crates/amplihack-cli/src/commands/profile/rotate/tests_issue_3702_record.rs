@@ -12,7 +12,7 @@
 use super::super::super::ledger::{RotateLedger, RotateState};
 use super::super::super::log::Sink;
 use super::super::super::swap_record::{RotatorMove, after_swap};
-use super::super::target_confirm::{Limit, Unconfirmed};
+use super::super::target_confirm::Unconfirmed;
 use super::super::target_seen::Seen;
 use super::super::{Probed, Reading};
 use super::line_reading;
@@ -38,12 +38,9 @@ fn read_at(session: f64, at: i64) -> Probed {
     }
 }
 
-/// `to` taken unread at the decision's one confirmation, its reading 0 minutes old.
+/// `to` taken unread at the time limit, its reading 0 minutes old.
 fn accepted_unread(to: &ProfileName) -> Seen {
-    let why = Unconfirmed::NotTried {
-        limit: Limit::Confirmation,
-        age: 0,
-    };
+    let why = Unconfirmed::TimeLimit { age: 0 };
     Seen {
         unconfirmed: Some((to.clone(), why)),
         ..Seen::default()

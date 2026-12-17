@@ -86,19 +86,19 @@ pub fn time_limit(name: &ProfileName) -> String {
     format!("reread: {name} time limit reached; treated as unknown")
 }
 
-/// Issue #3734: `reread: <name> not read after HTTP 429; treated as
-/// unknown`: a usage read of the cycle was refused, so no further read is
-/// made in it.
-pub fn refused(name: &ProfileName) -> String {
-    format!("reread: {name} not read after HTTP 429; treated as unknown")
+/// `reread: <name> not read again after its own HTTP 429; treated as
+/// unknown`: issue #3962, the login's own read in the cycle answered 429.
+pub fn refused_own(name: &ProfileName) -> String {
+    format!("reread: {name} not read again after its own HTTP 429; treated as unknown")
 }
 
-/// Issue #3734: `reread: <name> not read after HTTP 429`: a usage read of
-/// the cycle was refused, so the credit login on a kept reading is not read.
-/// Its kept reading stands for a move off a live login that cannot still
-/// run, and a stay does not depend on it, so the line claims neither.
-pub fn refused_kept(name: &ProfileName) -> String {
-    format!("reread: {name} not read after HTTP 429")
+/// `stay: <name> left only for the age of its reading (<n>s old); no
+/// candidate's last good reading is newer, so none is taken unconfirmed`:
+/// issue #3962, review finding 1.
+pub fn aged_stay(name: &ProfileName, age: i64) -> String {
+    format!(
+        "stay: {name} left only for the age of its reading ({age}s old); no candidate's last good reading is newer, so none is taken unconfirmed"
+    )
 }
 
 /// `damp: <name> swapped away exhausted; no later reading shows room`.

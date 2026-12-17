@@ -561,10 +561,12 @@ fn slow_full(
     (exh(43.0, 100.0), None)
 }
 
-/// Reconsidering the choice after a full target leaves other candidates
-/// unconfirmed until a later cycle, even with probe budget remaining.
+/// Issue #3962: the live login is spent, so a full target does not end the
+/// reads. The next candidate is read with the time left; the third, with
+/// none left, is unknown. Every read answered, so no move is made on an old
+/// reading: the cycle alerts.
 #[test]
-fn a_full_target_is_read_once_and_an_alternative_waits_for_confirmation() {
+fn off_a_spent_login_a_full_target_is_followed_by_a_read_of_the_next_within_the_time_limit() {
     SLOW_LEFT.lock().unwrap().clear();
     *SLOW_SPENT.lock().unwrap() = Duration::ZERO;
     let e = env();
@@ -595,9 +597,12 @@ fn a_full_target_is_read_once_and_an_alternative_waits_for_confirmation() {
         |live, probes, extra, at| decide_with(&c, &s, live, probes, at, extra),
     )
     .unwrap();
-    assert_eq!(*SLOW_LEFT.lock().unwrap(), [("first".to_string(), budget)]);
-    assert_eq!(got.decision, Decision::Stay);
-    assert_eq!(got.seen.extra.confirmed, [n("first")].into());
+    let left = Duration::from_millis(100);
+    let reads = [("first".to_string(), budget), ("second".to_string(), left)];
+    assert_eq!(*SLOW_LEFT.lock().unwrap(), reads);
+    assert_eq!(got.decision, Decision::Alert);
+    assert_eq!(got.seen.unconfirmed, None);
+    assert_eq!(got.seen.extra.confirmed, [n("first"), n("second")].into());
     let first = got
         .others
         .iter()
@@ -609,7 +614,7 @@ fn a_full_target_is_read_once_and_an_alternative_waits_for_confirmation() {
         .iter()
         .find(|(name, _)| name == &n("second"))
         .unwrap();
-    assert_eq!(second.1, rd(10.0, 10.0, Some(at - 600)).reading);
+    assert_eq!(second.1, exh(43.0, 100.0).reading);
 }
 
 #[test]

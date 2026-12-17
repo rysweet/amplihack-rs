@@ -99,13 +99,8 @@ fn step(
     got
 }
 
-lane!(near);
 lane!(below);
 lane!(dec11);
-
-fn near_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
-    with_429(c, s, near::measure(c, s))
-}
 
 fn below_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
     with_429(c, s, below::measure(c, s))
@@ -123,33 +118,7 @@ fn spare_at(session: f64) -> Vec<(&'static str, Probed)> {
     vec![("spare", rd(session, 20.0, None))]
 }
 
-/// (a) The live login's last reading, 94%, is within `--margin` of
-/// `--session-at`, and its next reading answers 429. The swap is due at
-/// once, with no failed-probe damping. Issue #3734: after the 429 the cycle
-/// makes no further usage read, so the target gate does not read `spare`,
-/// no target is confirmed and the cycle raises the ALERT on `work`.
-#[test]
-fn a_live_login_unknown_near_the_line_alerts_at_once_with_no_read_after_the_429() {
-    let e = env();
-    take_key_from_home(&e);
-    near::CLOCK.store(now(), Ordering::SeqCst);
-    *near::OTHERS.lock().unwrap() = spare_at(70.0);
-    let mut c = ctx(&e, near::clock, near_measure, near::confirm);
-    let first = step(&mut c, &near::CLOCK, &near::LIVE, Live::Direct(94.0, 51.0));
-    assert_eq!(first, CycleOutcome::Stayed, "{}", log_of(&e));
-    near::TARGET_CALLS.lock().unwrap().clear();
-    // The first 429: failed-probe damping alone would wait for three.
-    let got = step(&mut c, &near::CLOCK, &near::LIVE, Live::Failed);
-    let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Alerted, "{log}");
-    assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
-    // Issue #3734: the live read answered HTTP 429, so the cycle reads no
-    // target again.
-    let confirmed = near::TARGET_CALLS.lock().unwrap().clone();
-    assert!(confirmed.is_empty(), "{confirmed:?}");
-}
-
-/// (b) The same, with a last reading well below the line: no swap is due
+/// The live login answers 429 after a reading well below the line: no swap is due
 /// on the unknown reading, so the first failure stays, as failed-probe
 /// damping has it.
 #[test]
@@ -232,10 +201,16 @@ fn a_live_429_read_between_failed_probes_holds_the_count() {
     held::CLOCK.store(now(), Ordering::SeqCst);
     *held::OTHERS.lock().unwrap() = spare_at(70.0);
     let mut c = ctx(&e, held::clock, held_measure, held::confirm);
-    let first = step(&mut c, &held::CLOCK, &held::LIVE, Live::Direct(50.0, 51.0));
-    assert_eq!(first, CycleOutcome::Stayed, "{}", log_of(&e));
+    // Two readings give the series a rate, flat. The failures come half an
+    // interval apart, so the 429 rests on them: its reading is within the
+    // age limit (issue #3962).
+    for _ in 0..2 {
+        let read = step(&mut c, &held::CLOCK, &held::LIVE, Live::Direct(50.0, 51.0));
+        assert_eq!(read, CycleOutcome::Stayed, "{}", log_of(&e));
+    }
     for (k, is_429, count) in [(1, false, 1), (2, false, 2), (3, true, 2)] {
         HELD_429.store(is_429, Ordering::SeqCst);
+        held::CLOCK.fetch_sub(INTERVAL / 2, Ordering::SeqCst);
         let got = step(&mut c, &held::CLOCK, &held::LIVE, Live::Failed);
         let log = log_of(&e);
         assert_ne!(got, CycleOutcome::Swapped, "failure {k}: {log}");
@@ -410,11 +385,10 @@ fn restart_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
 /// starts with an empty series, half an hour later (well past the 300 s a
 /// stored figure shows for), and its first live read answers 429. The
 /// history's point stands in as the last known point, so the swap is due at
-/// once. Issue #3734: after the 429 the cycle makes no further usage read,
-/// so the target gate does not read `spare`, no target is confirmed and the
-/// cycle raises the ALERT on `work`.
+/// once. Issue #3962: the live login has to be left, so the cycle moves to
+/// `spare` unconfirmed on its last good reading, with no read of it.
 #[test]
-fn after_a_restart_the_stored_reading_makes_the_swap_due_and_the_429_alerts() {
+fn after_a_restart_the_stored_reading_makes_the_swap_due_and_the_429_leaves() {
     let e = env();
     take_key_from_home(&e);
     restart::CLOCK.store(now(), Ordering::SeqCst);
@@ -437,10 +411,10 @@ fn after_a_restart_the_stored_reading_makes_the_swap_due_and_the_429_alerts() {
     restart::TARGET_CALLS.lock().unwrap().clear();
     let got = step(&mut c, &restart::CLOCK, &restart::LIVE, Live::Failed);
     let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Alerted, "{log}");
-    assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
-    // Issue #3734: the live read answered HTTP 429, so the cycle reads no
-    // target again.
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_ne!(ino_at(&e.live()), Some(e.l), "work is left: {log}");
+    // Issue #3962: the live read answered HTTP 429 and the swap is due, so
+    // the cycle reads no target.
     let confirmed = restart::TARGET_CALLS.lock().unwrap().clone();
     assert!(confirmed.is_empty(), "{confirmed:?}");
 }
@@ -456,10 +430,10 @@ fn reset_measure(c: &Ctx, s: &Snap) -> Result<Measurement, ProfileError> {
 /// history's point carries that window's reset. Ten minutes after the
 /// reading, the session reset; half an hour after it, the restarted
 /// rotator's live read answers 429. The point is no floor once its session
-/// has reset, so no swap is due: the failed read is the failed-probe
-/// rules' alone, and damping keeps `work` live.
+/// has reset. Issue #3962, review finding 3: with no usable reading, a 429
+/// counts as older than the age limit, so `work` is left for `spare`.
 #[test]
-fn after_a_restart_a_history_point_whose_session_has_reset_makes_no_swap_due() {
+fn after_a_restart_a_history_point_whose_session_has_reset_is_no_floor_and_a_429_leaves() {
     let e = env();
     take_key_from_home(&e);
     let t0 = now();
@@ -492,8 +466,8 @@ fn after_a_restart_a_history_point_whose_session_has_reset_makes_no_swap_due() {
     reset::TARGET_CALLS.lock().unwrap().clear();
     let got = step(&mut c, &reset::CLOCK, &reset::LIVE, Live::Failed);
     let log = log_of(&e);
-    assert_ne!(got, CycleOutcome::Swapped, "{log}");
-    assert_eq!(ino_at(&e.live()), Some(e.l), "work stays live: {log}");
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_eq!(ino_at(&e.live()), Some(e.t), "spare is live: {log}");
 }
 
 /// After a restart nothing is held in memory. The live login's last reading

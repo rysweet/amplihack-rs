@@ -148,11 +148,18 @@ pub struct Series {
     /// Issue #3804: how far the live login has come since a failed live
     /// re-read (`live_gap.rs`).
     gap: Gap,
+    /// Issue #3962: when the cycle before this one and this one began
+    /// ([`Series::begin_cycle`]). Kept when another login takes the series.
+    cycles: (Option<i64>, Option<i64>),
 }
 
 #[cfg(test)]
 #[path = "tests_live_fresh_access.rs"]
 mod access;
+
+// Issue #3962: the rate and the look-ahead of the projection.
+#[path = "live_projection.rs"]
+mod projection;
 
 /// Whether a reading taken at `a` is too old, or later than the clock `t`.
 pub(super) fn stale_at(a: i64, t: i64, interval: i64) -> bool {
@@ -268,7 +275,11 @@ impl Series {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        let cycles = self.cycles;
+        *self = Self {
+            cycles,
+            ..Self::default()
+        };
     }
 
     /// Issue #3804: opens, bridges or ends the gap of `name` (`live_gap.rs`).
@@ -282,22 +293,6 @@ impl Series {
         (self.name.as_ref())
             .filter(|n| *n == name)
             .map_or(Gap::None, |_| self.gap)
-    }
-
-    /// Session points per second from the first point to the last, when
-    /// they are at least `min_span` seconds apart (and at least one second).
-    ///
-    /// The rotator passes `--interval`. Two readings a few seconds apart, a
-    /// direct read and a status line written just after it, say little
-    /// about the rate, and a one-point rise over five seconds would project
-    /// 24 points ahead over a 120-second interval. Over a span of at least
-    /// one interval, `rate * interval` is never more than the rise the
-    /// series has seen, so the projection never adds more than that.
-    pub fn rate(&self, min_span: i64) -> Option<f64> {
-        let (first, last) = (self.points.front()?, self.points.back()?);
-        let span = last.observation_span(first, min_span)?;
-        let r = (last.session - first.session) / span as f64;
-        r.is_finite().then_some(r)
     }
 
     /// The last point, when the series belongs to `name`.

@@ -33,7 +33,7 @@ use crate::test_support::{EnvGuard, env_lock};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-const INTERVAL: i64 = 30;
+pub(super) const INTERVAL: i64 = 30;
 
 /// The live reading, the stored logins' readings, and whether the live
 /// probe answers 429.
@@ -42,7 +42,7 @@ type Scene = (Probed, Vec<(&'static str, Probed)>, bool);
 thread_local! {
     static SCENE: RefCell<Option<Scene>> = RefCell::default();
     /// How many confirming reads [`confirm`] was asked for.
-    static CONFIRMS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static CONFIRMS: Cell<usize> = const { Cell::new(0) };
 }
 
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
@@ -88,7 +88,7 @@ fn settings() -> Settings {
     }
 }
 
-fn exercise(scenario: impl FnOnce(&Fleet, &mut Ctx, i64)) {
+pub(super) fn exercise(scenario: impl FnOnce(&Fleet, &mut Ctx, i64)) {
     let mut f = fleet(&["late"], &[]);
     f.inodes.insert("spare".into(), f.e.t);
     let _lock = env_lock().lock().unwrap_or_else(|err| err.into_inner());
@@ -123,14 +123,14 @@ fn window(label: &str, used_percentage: f64, reset: i64) -> UsageWindow {
 
 /// A direct reading whose session resets an hour after `start` and whose
 /// week a day after it.
-fn at(start: i64, session: f64, week: f64) -> Probed {
+pub(super) fn at(start: i64, session: f64, week: f64) -> Probed {
     let mut report = UsageReport::empty(UsageState::Ok);
     report.session = Some(window("session", session, start + 3_600));
     report.week_all = Some(window("all models", week, start + 86_400));
     Probed::from_report(&report)
 }
 
-fn cycle(
+pub(super) fn cycle(
     ctx: &mut Ctx,
     t: i64,
     live: Probed,
@@ -172,25 +172,6 @@ fn a_threshold_swap_takes_the_login_below_the_line() {
     }
 }
 
-/// A live login last read at 94% that then answers 429 makes a swap due at
-/// once. Issue #3734: after the 429 the cycle makes no further usage read,
-/// so neither `late` below the line nor `spare` at 94% is read to confirm
-/// it, and the cycle raises the ALERT on `work`.
-#[test]
-fn a_429_off_an_unknown_live_login_reads_no_target_and_alerts() {
-    exercise(|f, ctx, start| {
-        let rows = table(start, 94.0);
-        let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
-        assert_eq!(first, CycleOutcome::Stayed, "{}", f.log());
-        let t = start + INTERVAL;
-        CONFIRMS.with(|n| n.set(0));
-        let got = cycle(ctx, t, Probed::failed(), &rows, true);
-        assert_eq!(got, CycleOutcome::Alerted, "{}", f.log());
-        assert!(f.live_is("work"), "{}", f.log());
-        assert_eq!(CONFIRMS.with(Cell::get), 0, "no read after the 429");
-    });
-}
-
 thread_local! {
     /// The snapshot the last measurement of this thread was given.
     static SNAP: RefCell<Option<Snap>> = RefCell::default();
@@ -207,9 +188,9 @@ fn measure_kept(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 /// swap off it is `reason=projected`, which is due: the outlook is applied
 /// before the sign-in end move, which leaves a projected swap as it is.
 /// Applied the other way round, the swap would be `reason=sign-in-end`,
-/// which is not due. The target's confirming read fails while the live login
-/// can still run, so the gate rejects the target and the host stays (issue
-/// #3848).
+/// which is not due. Issues #3943 and #3962: the live login answered 429 and
+/// its swap is due, so it is left with no read of the target, unconfirmed on
+/// the target's last good reading.
 #[test]
 fn a_failed_read_near_the_threshold_on_an_ending_sign_in_keeps_the_projected_swap() {
     use crate::commands::profile::sign_in_end::utc;
@@ -228,12 +209,18 @@ fn a_failed_read_near_the_threshold_on_an_ending_sign_in_keeps_the_projected_swa
         let rows = table(start, 94.0);
         let first = cycle(ctx, start, at(start, 94.0, 51.0), &rows, false);
         assert_eq!(first, CycleOutcome::Stayed, "{}", f.log());
-        ctx.reread = Some(|_, _, _| (Probed::failed(), Some(ProbeLabel::Http429)));
+        ctx.reread = Some(|_, _, _| {
+            CONFIRMS.with(|n| n.set(n.get() + 1));
+            (Probed::failed(), Some(ProbeLabel::Http429))
+        });
         ctx.call_check = None;
+        CONFIRMS.with(|n| n.set(0));
         let t = start + INTERVAL;
         let got = cycle(ctx, t, Probed::failed(), &rows, true);
-        assert_ne!(got, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("work"), "{}", f.log());
+        assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
+        assert!(!f.live_is("work"), "{}", f.log());
+        assert_eq!(CONFIRMS.with(Cell::get), 0, "no read of the target");
+        assert_eq!(f.live_room(), Some(true), "read in the cycle: {}", f.log());
         // The cycle's decision on its outlook, as its freshness step made it.
         assert!(ctx.live_outlook.is_some(), "{}", f.log());
         let snap = SNAP.with(|s| s.borrow().clone()).expect("a measured cycle");

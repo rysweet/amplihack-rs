@@ -85,12 +85,23 @@ pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
     }
 }
 
+/// Whether the live login, whose read answered HTTP 429 ([`is_429`]), has to
+/// be left by the move `d`, so it counts as one that cannot run
+/// (`Seen::live_exempt`): the gate reads candidates on until one reads with
+/// room, and only when none does is the move made unconfirmed
+/// (`fresh_unconfirmed.rs`).
+///
 /// Issue #3879, by the maintainer's ruling on #3882: the live login is on one
 /// of the two exemptions (`exempt`: the credit fallback, or `ending`, a
-/// sign-in ending within the margin), its read answered HTTP 429 ([`is_429`])
-/// and `d` is the move the exemption makes due: the failed-probe swap, or an
-/// ending sign-in's own move. Such a login has to be left, so after a 429 it
-/// counts as one that cannot run (`Seen::live_exempt`).
+/// sign-in ending within the margin) and `d` is the move the exemption makes
+/// due: the failed-probe swap, or an ending sign-in's own move.
+///
+/// Issues #3962 and #3943: whoever the live login is, `d` is a swap due on
+/// the outlook from its last good reading or its projection
+/// (`Reason::Projected`), at or over its swap point, or a swap due because it
+/// has no usable reading newer than the age limit (`live_stored::last_due`).
+/// A stay there is a stop on a login about to run out, or one whose room
+/// nothing shows. This covers the ending login of #3943.
 pub fn must_leave(
     (exempt, ending): (bool, bool),
     live: &Reading,
@@ -100,8 +111,9 @@ pub fn must_leave(
     let Decision::Swap { reason, .. } = d else {
         return false;
     };
-    let due = *reason == Reason::FailedProbe || (ending && *reason == Reason::SignInEnd);
-    exempt && *live == Reading::Failed && is_429(label) && due
+    let exempt_due = *reason == Reason::FailedProbe || (ending && *reason == Reason::SignInEnd);
+    let due = (exempt && exempt_due) || *reason == Reason::Projected;
+    *live == Reading::Failed && is_429(label) && due
 }
 
 /// Issue #3879: `d` and `note` from [`damp`] on a cycle whose live read was

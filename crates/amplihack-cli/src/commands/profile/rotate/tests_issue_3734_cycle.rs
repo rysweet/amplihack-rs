@@ -58,6 +58,18 @@ fn counted_429(_: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLa
     (unread(), Some(ProbeLabel::Http429))
 }
 
+/// Issue #3962: the gate's usage read, answering `p2` at 96% of its session
+/// and every other login with HTTP 429, so `p2`, read after `p6`'s 429, is
+/// still known to have no session room.
+fn p2_full_else_429(c: &Ctx, who: &ProfileName, d: Duration) -> (Probed, Option<ProbeLabel>) {
+    if who.as_str() != "p2" {
+        return counted_429(c, who, d);
+    }
+    READS.with(|n| n.set(n.get() + 1));
+    let p2 = windowed((96.0, clock() + 2 * HOUR), (11.0, clock() + 5 * DAY));
+    (p2, None)
+}
+
 /// One watch cycle with the live login's probe `live`, the others' probes
 /// `table` with `labels`, and `read` as the gate's usage read. Returns the
 /// outcome and the number of usage reads the gate made.
@@ -200,10 +212,11 @@ fn a_reread_that_answers_429_passes_the_target_over_and_stays() {
     }
 }
 
-/// Review of #3734: with two candidates after a 429 the cycle stays,
-/// however the first came to be unread: its own read answered HTTP 429, or
-/// it was not read again because another login's read did. Neither
-/// candidate gets a test call (#3857).
+/// Review of #3734: with two candidates after a 429 the cycle stays when
+/// the gate's confirming read answers 429 too. Issue #3962: the gate makes
+/// its one confirming read whether the 429 was the first candidate's own or
+/// another login's; a candidate whose own read answered 429 is not read
+/// again. Neither candidate gets a test call (#3857).
 #[test]
 fn with_two_candidates_after_a_429_the_cycle_stays_with_no_call() {
     for (label, s) in BOTH {
@@ -228,7 +241,7 @@ fn with_two_candidates_after_a_429_the_cycle_stays_with_no_call() {
             let log = f.log();
             assert_ne!(out, CycleOutcome::Swapped, "{label} own={own}: {log}");
             assert!(f.live_is("work"), "{label} own={own}: {log}");
-            assert_eq!(reads, 0, "{label} own={own}: {log}");
+            assert_eq!(reads, 1, "{label} own={own}: one confirming read: {log}");
             assert!(calls.is_empty(), "{label} own={own}: no call: {log}");
         }
     }
@@ -236,10 +249,10 @@ fn with_two_candidates_after_a_429_the_cycle_stays_with_no_call() {
 
 /// (b) One candidate's read answered HTTP 429 in the cycle. The best
 /// candidate, `top`, holds a reading from before the cycle, so the gate
-/// would read it again to confirm it. After the 429 it makes no usage read
-/// in the cycle.
+/// reads it again to confirm it. Issue #3962: the 429 is `lg`'s own, so the
+/// gate reads `top` once, as with a transport failure.
 #[test]
-fn after_a_429_the_cycle_makes_no_further_usage_read() {
+fn after_a_429_on_another_login_the_gate_still_reads_the_target() {
     for (label, s) in BOTH {
         let f = fleet(&["top", "lg"], &[]);
         f.history("lg", 1800, 0, 45);
@@ -253,9 +266,9 @@ fn after_a_429_the_cycle_makes_no_further_usage_read() {
             &refused,
             counted_room,
         );
-        assert_eq!(reads, 0, "{label}: {}", f.log());
+        assert_eq!(reads, 1, "{label}: {}", f.log());
         // The same cycle with a transport failure in place of the 429 reads
-        // `top` once, as before.
+        // `top` once as well.
         let f = fleet(&["top", "lg"], &[]);
         f.history("lg", 1800, 0, 45);
         let failed = [("lg", ProbeLabel::Transport)];
@@ -405,12 +418,11 @@ fn near_table() -> Vec<(&'static str, Probed)> {
 }
 
 /// (e) The overflow-in move is chosen on a credit login's kept reading, so
-/// the cycle would read the credit login before the move. After another
-/// login's read answered HTTP 429 it does not. The live plan login `work` is
-/// at 100% of its session, so it cannot still run, and the move stands on
-/// the kept reading.
+/// the cycle reads the credit login before the move. Issue #3962: it does so
+/// after another login's read answered HTTP 429 as well, and the move
+/// stands on that read.
 #[test]
-fn after_a_429_the_credit_login_is_not_read_before_an_overflow_in_move() {
+fn after_a_429_the_credit_login_is_still_read_before_an_overflow_in_move() {
     let kept = Probed {
         carried: true,
         observed_at: Some(clock() - 60),
@@ -427,15 +439,16 @@ fn after_a_429_the_credit_login_is_not_read_before_an_overflow_in_move() {
     let (_, control, _, log) = run(ProbeLabel::Transport);
     assert_eq!(control, 1, "without a 429 the credit login is read: {log}");
     let (out, reads, moved, log) = run(ProbeLabel::Http429);
-    assert_eq!(reads, 0, "{log}");
+    assert_eq!(reads, 1, "{log}");
     assert_eq!((out, moved), (CycleOutcome::Swapped, true), "{log}");
 }
 
 /// (f) `p6`'s stored reading shows its session full with a reset that has
-/// passed, so the cycle would read it again. After another login's read
-/// answered HTTP 429 it does not, and `p6` stays unknown for the cycle.
+/// passed, so the cycle reads it again. Issue #3962: it does so after
+/// another login's read answered HTTP 429 as well, and moves onto `p6` on
+/// that read, as without the 429.
 #[test]
-fn after_a_429_a_plan_login_whose_reset_passed_is_not_read() {
+fn after_a_429_a_plan_login_whose_reset_passed_is_still_read() {
     let passed = windowed((100.0, clock() - 240), (2.0, clock() + 6 * DAY));
     let run = |label: ProbeLabel| {
         let f = fleet(&["p2", "p3", "p6", "lg"], &[]);
@@ -447,11 +460,8 @@ fn after_a_429_a_plan_login_whose_reset_passed_is_not_read() {
     let (_, control, _, log) = run(ProbeLabel::Transport);
     assert_eq!(control, 1, "without a 429 the passed reset is read: {log}");
     let (_, reads, moved, log) = run(ProbeLabel::Http429);
-    assert_eq!(reads, 0, "{log}");
-    assert!(
-        !moved,
-        "an unread login is not taken on a passed reset: {log}"
-    );
+    assert_eq!(reads, 1, "{log}");
+    assert!(moved, "taken on the read of its passed reset: {log}");
 }
 
 // --- (g): a last good reading from before the session reset ------------------------------
@@ -508,7 +518,7 @@ fn pre_reset_cycle(
         rd(40.0, 100.0, None),
         &table,
         &[("p6", ProbeLabel::Http429)],
-        counted_429,
+        p2_full_else_429,
     );
     (out, reads, f.log())
 }
@@ -561,7 +571,8 @@ fn a_pre_reset_candidate_beside_a_full_one_is_not_no_session_room() {
             CycleOutcome::Swapped,
             "{label}: not taken unread: {log}"
         );
-        assert_eq!(reads, 0, "{label}: a refused read is not read again");
+        // Issue #3962: `p2` is read after `p6`'s 429; `p6` is not read again.
+        assert_eq!(reads, 1, "{label}: a refused read is not read again");
     }
 }
 

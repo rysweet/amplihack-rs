@@ -25,7 +25,7 @@ use crate::commands::profile::auto_switch::kit::{now, scan_system};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use crate::commands::profile::rotate::decide::target::LiveRoom;
-use crate::commands::profile::rotate::decide::target_confirm::{Limit, Unconfirmed};
+use crate::commands::profile::rotate::decide::target_confirm::Unconfirmed;
 use crate::commands::profile::rotate::decide::target_msg::utc_minute;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
@@ -410,7 +410,9 @@ thread_local! {
 /// Confirmation fails for a reason about the login, so that target is rejected.
 fn reread_fails(_: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
     TARGET_READS.with(|reads| reads.set(reads.get() + 1));
-    (expired(), None)
+    // Issue #3962: a read that fails is read on from, so it answers as a
+    // 429 does; one with no label is a fault of the login (S2).
+    (expired(), Some(ProbeLabel::Http429))
 }
 
 /// Three candidates read 15 minutes ago, which rank first, and `d`, read 20
@@ -445,24 +447,23 @@ fn route3_on(f: &Fleet, s: SettingsFn, live: Probed, table: &[(&str, Probed)]) -
     )
 }
 
-/// AC5 (iii): the one confirmation fails, so the next target is left unread.
-/// The blocked live login still moves on that target's recent reading.
-/// The one-probe rule changes the accepted target from `d` to `a2`.
+/// AC5 (iii), with issue #3962: the blocked live login cannot run, so a
+/// failed confirming read does not stop the reads: each candidate is read
+/// once. Every read answers 429, so the live login moves, unconfirmed, onto
+/// the most recent good reading: `a1`, `a2` and `a3` were read 15 minutes
+/// ago and `d` 20, so the first of the three.
 #[test]
-fn ac5_iii_a_blocked_live_login_moves_onto_a_target_the_confirmation_limit_left_unread() {
+fn ac5_iii_a_blocked_live_login_reads_each_target_and_moves_on_the_most_recent_reading() {
     for (label, s) in BOTH {
         let f = fleet(&["a1", "a2", "a3", "d"], &[]);
         let until = block_live(&f);
         let out = route3(&f, s, rd(94.0, 75.0, None));
-        let log = assert_moved(label, &f, out, "a2");
-        assert_eq!(count(&log, "reject: a"), 1, "{label}: {log}");
-        assert_eq!(TARGET_READS.with(Cell::get), 1, "{label}");
-        assert!(
-            log.contains("target s=15% w=15% read 15m ago reason="),
-            "{label}: {log}"
-        );
+        let log = assert_moved(label, &f, out, "a1");
+        assert_eq!(count(&log, "reject: a"), 2, "{label}: {log}");
+        assert_eq!(TARGET_READS.with(Cell::get), 4, "{label}");
+        assert!(log.contains("target s=10% w=10% reason="), "{label}: {log}");
         let tail = format!(
-            " unconfirmed (confirmation limit 1, reading 900s old); live work has no room: spend limit until {}",
+            " unconfirmed (HTTP 429, reading 900s old); live work has no room: spend limit until {}",
             utc_minute(until)
         );
         assert!(log.contains(&tail), "{label}: {tail}\n{log}");
@@ -495,8 +496,9 @@ fn ac6_a_blocked_candidate_is_never_chosen_on_its_last_good_reading() {
     }
 }
 
-/// AC6: the blocked target is never chosen. After the one confirmation
-/// fails, recovery moves to the next unblocked target on its recent reading.
+/// AC6: the blocked target is never chosen. After every confirming read
+/// fails, recovery moves to the unblocked target with the most recent
+/// reading (issue #3962).
 #[test]
 fn ac6_a_blocked_candidate_is_never_accepted_at_the_reread_cap() {
     for (label, s) in BOTH {
@@ -506,7 +508,7 @@ fn ac6_a_blocked_candidate_is_never_accepted_at_the_reread_cap() {
         let mut table = vec![("blocked", rd(1.0, 1.0, Some(clock() - 900)))];
         table.extend(stale_four());
         let out = route3_on(&f, s, rd(94.0, 75.0, None), &table);
-        let log = assert_moved(label, &f, out, "a2");
+        let log = assert_moved(label, &f, out, "a1");
         assert!(!log.contains("swap work->blocked"), "{label}: {log}");
         assert!(
             !log.contains("reread: blocked"),
@@ -678,7 +680,7 @@ fn t3b_an_unconfirmed_move_holds_the_waits_until_a_cycle_reads_the_new_login_wit
         block(&f, "work", until);
         let hits = limit_hits();
         let out = route3(&f, s, rd(94.0, 75.0, None));
-        assert_moved(label, &f, out, "a2");
+        assert_moved(label, &f, out, "a1");
         let v = wait_view(&f);
         assert_eq!(v.live_room, Some(false), "{label}: {v:?}");
         assert_waits_held(&format!("{label}, after the move"), &v, hits);
@@ -686,14 +688,14 @@ fn t3b_an_unconfirmed_move_holds_the_waits_until_a_cycle_reads_the_new_login_wit
         set_clock(now());
         let table = [
             ("work", rd(94.0, 75.0, None)),
-            ("a1", rd(10.0, 10.0, None)),
+            ("a2", rd(10.0, 10.0, None)),
             ("d", rd(30.0, 30.0, None)),
             ("a3", rd(20.0, 20.0, None)),
         ];
         let out = run(&f, s(), rd(30.0, 30.0, None), &table, &[]);
         let log = f.log();
         assert_eq!(out, CycleOutcome::Stayed, "{label}: {log}");
-        assert!(f.live_is("a2"), "{label}: {log}");
+        assert!(f.live_is("a1"), "{label}: {log}");
         let v = wait_view(&f);
         assert_eq!(v.live_room, Some(true), "{label}: {v:?}");
         assert_waits_wake(&format!("{label}, after the next cycle"), &v, hits);
@@ -820,13 +822,7 @@ fn at_the_time_limit_a_blocked_live_login_moves_on_a_recent_reading() {
     assert_eq!(swap_to(&m), Some(&name("aa")), "{:?}", m.decision);
     assert_eq!(
         m.seen.unconfirmed,
-        Some((
-            name("aa"),
-            Unconfirmed::NotTried {
-                limit: Limit::Time,
-                age: 900
-            }
-        ))
+        Some((name("aa"), Unconfirmed::TimeLimit { age: 900 }))
     );
     assert_eq!(
         m.seen.live_blocked.map(|(_, kind)| kind),

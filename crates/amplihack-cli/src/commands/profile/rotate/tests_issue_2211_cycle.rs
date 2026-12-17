@@ -1081,7 +1081,7 @@ fn rising_replay_stays_until_63_then_swaps_with_reason_projected() {
     }
     let got = step(&mut c, &lk::CLOCK);
     let log = log_of(&e);
-    assert_eq!(got, CycleOutcome::Swapped, "63 projects to 73.3: {log}");
+    assert_eq!(got, CycleOutcome::Swapped, "63 projects to 76: {log}");
     assert_eq!(swaps(&log), 1, "{log}");
     assert!(
         log.contains("swap work->spare live s=63% w=41%") && log.contains("reason=projected"),
@@ -1137,9 +1137,11 @@ fn rising_with_no_candidate_alerts_at_63_and_rereads_the_third_identical_reading
 
 lane!(lpr);
 
-/// The decision on the projected 73.3% runs under the overflow-aware rules
-/// (`affinity::outlook`). `spare` at 72% has room 28 against the 26 the
-/// projection leaves `work`, short of the 31 a move needs. Issue #2910
+/// The decision on the projected 76% runs under the overflow-aware rules
+/// (`affinity::outlook`). Issue #3962: the rate is the larger of the whole
+/// series' and the two newest points', 13 points in an interval. `spare` at
+/// 72% has room 28 against the 24 the projection leaves `work`, short of the
+/// 29 a move needs. Issue #2910
 /// changed this expectation (ruling D10): the live login still has room and
 /// a login is eligible, so the cycle is a stay with its note, not the
 /// no-capacity ALERT; it is never a silent stay, and never a move.
@@ -1169,7 +1171,7 @@ fn rising_with_only_plan_room_stays_with_a_note_at_63_and_never_moves_for_room()
     let log = log_of(&e);
     assert_eq!(basis(&c), Some(Basis::Projected), "{log}");
     assert!(
-        log.contains("stay: live room 26, best other login has room 28, a move needs 31"),
+        log.contains("stay: live room 24, best other login has room 28, a move needs 29"),
         "cycle 5 says why it stays on the projection: {log}"
     );
     assert_eq!(swaps(&log), 0, "no plan-room move on a projection: {log}");
@@ -1296,7 +1298,9 @@ fn a_cache_frozen_below_a_disagreeing_reread_is_read_again_every_cycle() {
         &lfz::REREAD,
         &[
             rd(65.0, 20.0, None),
-            rd(68.0, 20.0, None),
+            // Issue #3962: a slow climb, so that the rate between the two
+            // newest points does not project the swap a cycle early.
+            rd(66.0, 20.0, None),
             rd(71.0, 20.0, None),
         ],
     );
@@ -1323,7 +1327,7 @@ fn a_cache_frozen_below_a_disagreeing_reread_is_read_again_every_cycle() {
     );
     let len3 = c.live_series.len();
     // Cycle 4: the cache still says 63%. It is not a new session window and
-    // not a fresh change: it is read again, at 68%.
+    // not a fresh change: it is read again, at 66%.
     assert_eq!(step(&mut c, &lfz::CLOCK), CycleOutcome::Stayed);
     assert_eq!(lfz::live_calls(), 2, "{}", log_of(&e));
     assert!(c.live_series.behind(), "cache still behind after cycle 4");

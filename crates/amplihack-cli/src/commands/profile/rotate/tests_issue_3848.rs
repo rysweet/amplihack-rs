@@ -362,9 +362,8 @@ fn a_failed_confirming_read_with_no_candidate_confirmed_stays() {
 /// reading ranks it first. Rejecting it makes no read. After a failed read
 /// that is not a 429, the decision's one confirming read is left for `bb`,
 /// read in the cycle with less room but enough: `bb` is read once to confirm
-/// it and the rotator swaps onto it. After a 429 the cycle makes no further
-/// usage read (#3734), the confirming read included: `bb` is not read and
-/// the rotator stays.
+/// it and the rotator swaps onto it. Issue #3962: the same after a 429, which
+/// is `rr`'s own and does not stop the read of `bb`.
 fn a_failed_probe_leaves_the_confirmation_to_the_next(bad: Answer) {
     reset_reader();
     let f = fleet(&["rr", "bb"], &[]);
@@ -384,12 +383,6 @@ fn a_failed_probe_leaves_the_confirmation_to_the_next(bad: Answer) {
         0,
         "{bad:?}: rr's failed probe is not read again"
     );
-    if bad == Answer::Http429 {
-        assert_eq!(calls("bb"), 0, "{bad:?}: no read after the 429");
-        assert_eq!(swap_target(&m), None, "{bad:?}: {:?}", m.decision);
-        assert!(!m.seen.extra.confirmed.contains(&name("bb")));
-        return;
-    }
     assert_eq!(calls("bb"), 1, "{bad:?}: bb gets the one confirming read");
     assert_eq!(
         swap_target(&m),
@@ -401,7 +394,7 @@ fn a_failed_probe_leaves_the_confirmation_to_the_next(bad: Answer) {
 }
 
 #[test]
-fn a_429_cycle_probe_leaves_no_confirming_read_and_stays() {
+fn a_429_cycle_probe_leaves_the_confirmation_to_the_next_candidate() {
     a_failed_probe_leaves_the_confirmation_to_the_next(Answer::Http429);
 }
 
@@ -410,10 +403,11 @@ fn a_failed_cycle_probe_leaves_the_confirmation_to_the_next_candidate() {
     a_failed_probe_leaves_the_confirmation_to_the_next(Answer::Failed);
 }
 
-/// The same, with `bb`'s read set to answer 429: after `rr`'s 429 the
-/// cycle makes no read of `bb`, and the rotator stays.
+/// The same, with `bb`'s read set to answer 429. Issue #3962: after `rr`'s
+/// 429 the gate still makes its one confirming read of `bb`, which answers
+/// 429, and the rotator stays.
 #[test]
-fn a_429_probe_then_no_read_of_the_next_candidate_stays() {
+fn a_429_probe_then_a_429_read_of_the_next_candidate_stays() {
     reset_reader();
     let f = fleet(&["rr", "bb"], &[]);
     stored_low(&f, "rr", 60);
@@ -423,16 +417,16 @@ fn a_429_probe_then_no_read_of_the_next_candidate_stays() {
     let m = gate_with(&f, false, probes, vec![(name("rr"), ProbeLabel::Http429)]);
     assert_eq!(swap_target(&m), None, "{:?}", m.decision);
     assert_eq!(calls("rr"), 0);
-    assert_eq!(calls("bb"), 0, "no read after the 429");
+    assert_eq!(calls("bb"), 1, "one confirming read after rr's 429");
 }
 
 /// Ruling 6: three targets rejected without a read, each ranked first on a
-/// recent stored reading after its probe answered 429 in the cycle. After
-/// those 429s the cycle makes no further usage read (#3734), so the fourth,
-/// `bb`, read in the cycle with less room, gets no confirming read and the
-/// rotator stays.
+/// recent stored reading after its probe answered 429 in the cycle. Issue
+/// #3962: those 429s are the three logins' own, so the fourth, `bb`, read in
+/// the cycle with less room, gets the one confirming read and the rotator
+/// swaps onto it.
 #[test]
-fn three_rejections_after_a_429_leave_no_confirming_read_and_stay() {
+fn three_rejections_after_a_429_leave_the_confirming_read_to_the_fourth() {
     reset_reader();
     let failed = ["r1", "r2", "r3"];
     let f = fleet(&["r1", "r2", "r3", "bb"], &[]);
@@ -452,8 +446,8 @@ fn three_rejections_after_a_429_leave_no_confirming_read_and_stay() {
         assert!(m.seen.extra.rejected.contains(&name(who)), "{who}");
         assert_eq!(calls(who), 0, "{who} is not read again");
     }
-    assert_eq!(calls("bb"), 0, "no read after the 429");
-    assert_eq!(swap_target(&m), None, "{:?}", m.decision);
+    assert_eq!(calls("bb"), 1, "bb gets the one confirming read");
+    assert_eq!(swap_target(&m), Some(&name("bb")), "{:?}", m.decision);
 }
 
 // --- The approving figure -----------------------------------------------------------
@@ -490,11 +484,11 @@ fn cannot_run() -> Probed {
 }
 
 /// Each side of the ruling at the gate. `rr`, read in the cycle with the
-/// most room, is chosen; its confirming read gives `bad`, and `bb` is left
-/// unread at the decision's one confirmation. While the live login can
-/// still run (at its threshold, below 100%), the rotator stays. When it
-/// cannot run, a stay is a certain stop: the move onto `rr` goes ahead on
-/// the reading the decision used, marked unconfirmed, with no further read.
+/// most room, is chosen; its confirming read gives `bad`. While the live
+/// login can still run (at its threshold, below 100%), `bb` is left unread
+/// at the decision's one confirmation and the rotator stays. When it cannot
+/// run, `rr`'s failed read does not end the choice (issue #3962): `bb`, read
+/// in this cycle with room, is taken on that read, with no second one.
 #[test]
 fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it_cannot() {
     for (bad, label) in [
@@ -513,24 +507,22 @@ fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it
             let m = gate_on(&f, live, false, (probes, Vec::new()), "rr", |_| {});
             let case = format!("{bad:?}, moves={moves}");
             assert_eq!(calls("rr"), 1, "{case}: rr is read once for the swap");
-            assert_eq!(calls("bb"), 0, "{case}: one confirming read per decision");
+            assert_eq!(calls("bb"), 0, "{case}: bb is not read again");
             assert!(!m.seen.extra.confirmed.contains(&name("rr")), "{case}");
             if moves {
                 assert_eq!(
                     swap_target(&m),
-                    Some(&name("rr")),
+                    Some(&name("bb")),
                     "{case}: {:?}",
                     m.decision
                 );
-                let why = Unconfirmed::Unknown { label, age: 0 };
-                assert_eq!(m.seen.unconfirmed, Some((name("rr"), why)), "{case}");
-                // Issue #3734: the restored move keeps the 429 as a refusal.
+                assert!(m.seen.extra.confirmed.contains(&name("bb")), "{case}");
+                assert_eq!(m.seen.unconfirmed, None, "{case}");
                 let refused = bad == Answer::Http429;
                 assert_eq!(m.seen.extra.refused(), refused, "{case}");
-                // The confirming read's rejection of `rr` is dropped (minor 5).
                 let rejected = reject(&name("rr"), &Why::Unknown(label), 95);
                 assert!(
-                    !m.fresh_lines.iter().any(|l| l.starts_with(&rejected)),
+                    m.fresh_lines.iter().any(|l| l.starts_with(&rejected)),
                     "{case}: {:?}",
                     m.fresh_lines
                 );
@@ -542,12 +534,14 @@ fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it
     }
 }
 
-/// Round 6, finding 26: a confirming read of `rr` that answers 429, with
-/// the live login unable to run, restores the move onto `rr`. An entry call
-/// on `rr` that answers with a limit then decides again without `rr`
-/// (`model_entry::refuse`). That pass makes no read: `bb` is not read.
+/// Round 6, finding 26, under issue #3962: a confirming read of `rr` that
+/// answers 429, with the live login unable to run, does not end the choice:
+/// `bb`, read in this cycle with room, is taken on that read. An entry call
+/// on `bb` that answers with a spend limit then decides again without `bb`
+/// (`model_entry::refuse`). No login is read a second time, and as `bb`'s
+/// read answered, no move is made on `rr`'s reading: the cycle alerts.
 #[test]
-fn a_restored_move_refused_by_its_entry_call_makes_no_read_after_the_429() {
+fn a_move_refused_by_its_entry_call_reads_no_login_again() {
     use crate::commands::profile::rotate::log::Sink;
     use crate::commands::profile::rotate::spend_blocks::model_entry;
     use crate::commands::profile::usage_cmd::CallReply;
@@ -561,11 +555,7 @@ fn a_restored_move_refused_by_its_entry_call_makes_no_read_after_the_429() {
         (name("bb"), rd(30.0, 30.0, None)),
     ];
     let m = gate_on(&f, cannot_run(), false, (probes, Vec::new()), "rr", |_| {});
-    assert_eq!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
-    assert!(
-        m.seen.extra.refused(),
-        "the restored move keeps the refusal"
-    );
+    assert_eq!(swap_target(&m), Some(&name("bb")), "{:?}", m.decision);
     let mut ctx = ctx_with(&f.e, stub);
     ctx.now = clock;
     ctx.reread = Some(stand_in);
@@ -575,11 +565,12 @@ fn a_restored_move_refused_by_its_entry_call_makes_no_read_after_the_429() {
         reset: Some(clock() + 3600),
     };
     let mut out = Sink::new(None, false, false);
-    let to = (name("rr"), LimitModel::Fable);
+    let to = (name("bb"), LimitModel::Fable);
     let m = model_entry::answer(&ctx, &snap, m, to, limit, &mut out).unwrap();
     assert_eq!(calls("rr"), 1, "rr is read once, for the swap");
-    assert_eq!(calls("bb"), 0, "no read after the 429: {:?}", m.decision);
-    assert!(m.seen.extra.refused());
+    assert_eq!(calls("bb"), 0, "bb is not read again: {:?}", m.decision);
+    assert_eq!(m.decision, Decision::Alert, "{:?}", m.fresh_lines);
+    assert_eq!(m.seen.unconfirmed, None);
 }
 
 /// The 14 December case, with the live login of rotator A unable to run:
@@ -613,14 +604,13 @@ fn a_live_login_that_cannot_run_moves_on_the_stored_reading_when_every_read_fail
 /// Round 12, minors 4 and 5. The live login cannot run. `rr`, whose probe
 /// answered 429 in the cycle, is chosen on its stored reading and rejected
 /// without a read; the decision then takes `bb`, read in the cycle with
-/// room. After the 429 the cycle makes no further usage read (#3734), so
-/// `bb` gets no confirming read (its endpoint would show it spent) and is
-/// unknown for the cycle. No candidate is confirmed with room, so the move
-/// onto `rr` is restored. The restored measurement holds `bb` as unknown,
-/// which the cycle records, and the gate's lines hold no rejection of `rr`,
-/// the login moved onto.
+/// room. Issue #3962: `rr`'s 429 does not stop the confirming read of `bb`,
+/// which shows it spent. No candidate is confirmed with room, so the move
+/// onto `rr` is restored. The restored measurement holds `bb` as the gate
+/// read it, which the cycle records, and the gate's lines hold no rejection
+/// of `rr`, the login moved onto.
 #[test]
-fn a_restored_move_after_a_429_reads_nothing_more_and_drops_its_rejection() {
+fn a_restored_move_after_a_429_keeps_the_next_read_and_drops_its_rejection() {
     reset_reader();
     let f = fleet(&["rr", "bb"], &[]);
     stored_low(&f, "rr", 60);
@@ -636,16 +626,13 @@ fn a_restored_move_after_a_429_reads_nothing_more_and_drops_its_rejection() {
         "{:?}",
         m.seen.unconfirmed
     );
-    assert_eq!((calls("rr"), calls("bb")), (0, 0));
+    assert_eq!((calls("rr"), calls("bb")), (0, 1));
+    let spent = Some(rd(100.0, 100.0, None).reading);
     let (_, probes) = m.probed.as_ref().expect("the gate keeps the probes");
     let bb = probes.iter().find(|(n, _)| n == &name("bb"));
-    assert_eq!(bb.map(|(_, p)| p.reading), Some(Reading::Failed));
+    assert_eq!(bb.map(|(_, p)| p.reading), spent, "the gate's read");
     let bb = m.others.iter().find(|(n, _)| n == &name("bb"));
-    assert_eq!(
-        bb.map(|(_, r)| *r),
-        Some(Reading::Failed),
-        "the capacity file's"
-    );
+    assert_eq!(bb.map(|(_, r)| *r), spent, "the capacity file's");
     let rejected = reject(&name("rr"), &Why::Unknown(ProbeLabel::Http429), 95);
     assert!(
         !m.fresh_lines.iter().any(|l| l.starts_with(&rejected)),
@@ -722,7 +709,7 @@ fn a_move_restored_at_the_time_limit_drops_its_line() {
     SPENT.with(|s| s.set(Duration::ZERO));
     assert_eq!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
     assert!(
-        matches!(m.seen.unconfirmed, Some((ref n, Unconfirmed::NotTried { .. })) if n == &name("rr")),
+        matches!(m.seen.unconfirmed, Some((ref n, Unconfirmed::TimeLimit { .. })) if n == &name("rr")),
         "{:?}",
         m.seen.unconfirmed
     );

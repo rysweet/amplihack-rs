@@ -158,8 +158,9 @@ type Probes = Vec<(ProfileName, Probed)>;
 /// ([`Reread::Never`]) or with no reader. A read that fails leaves the login
 /// unknown, as a failed probe is, with the read's label; so does a fresh
 /// reading that still shows a passed reset. Neither is read again in the
-/// cycle. Issue #3734: once a usage read of the cycle was refused (HTTP
-/// 429), no read is made and the login stays unknown. A good reading
+/// cycle. Issue #3962: a 429 on another login's read no longer stops this
+/// read. A login whose own read in the cycle answered 429, or was declined
+/// under its own retry deadline, is not read again and stays unknown. A good reading
 /// replaces the stored one in the probes the cycle keeps, and the login
 /// counts as confirmed, so the confirmation takes that reading if the login
 /// becomes the target. One with a model's week at
@@ -200,10 +201,10 @@ pub(super) fn passed(
             m.fresh_lines.push(fresh_msg::time_limit(&to));
             continue;
         }
-        if m.seen.extra.refused() {
-            // Issue #3734: a usage read of the cycle was refused; none
-            // follows, and the login stays unknown, as unread.
-            m.fresh_lines.push(fresh_msg::refused(&to));
+        if m.seen.extra.labels.get(&to).copied().is_some_and(own_429) {
+            // Issue #3962: this login's own read in the cycle answered 429;
+            // it is not read twice, and stays unknown.
+            m.fresh_lines.push(fresh_msg::refused_own(&to));
             continue;
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);
@@ -299,4 +300,11 @@ pub(super) fn departure(
         let bound = last.map(|b| b.min(measured_at).saturating_sub(1));
         (l.previous.clone().zip(l.swapped_at), bound)
     })
+}
+
+/// Issue #3962: whether `label` says a login's own read in the cycle answered
+/// HTTP 429 or was declined under its own retry deadline, so that login is
+/// not read again in the cycle.
+fn own_429(label: ProbeLabel) -> bool {
+    super::super::damp::is_429(Some(label))
 }

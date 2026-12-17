@@ -113,7 +113,9 @@ fn issue_3301_cli_confirms_one_passive_target_and_rejects_model_threshold_equali
         let f = Fixture::new();
         model_text(&f, used);
         // Keep the confirmed target preferable below the model threshold.
-        // A rejected target leaves an eligible alternative needing its own read.
+        // A rejected target leaves an eligible alternative needing its own
+        // read. The live login is at 100% and cannot run, so that read is
+        // made, once, and the move is made onto it (issue #3962).
         f.passive(&[("work", 100, 20), ("spare", 10, 20), ("extra", 50, 99)]);
         // Issue #3392: the rotator reads its live login fresh each cycle, so
         // the endpoint must agree with the stored live figure.
@@ -135,10 +137,12 @@ fn issue_3301_cli_confirms_one_passive_target_and_rejects_model_threshold_equali
         );
         assert!(out.status.success(), "{}", text(&out.stderr));
         assert_eq!(f.usage_probes("spare") - before, 1);
-        assert_eq!(f.usage_probes("extra"), 0);
+        let rejected = used >= 98;
+        assert_eq!(f.usage_probes("extra"), usize::from(rejected), "{used}");
+        let moved_to = if rejected { "uuid-extra" } else { "uuid-spare" };
         assert_eq!(
             f.home_account(),
-            if used < 98 { "uuid-spare" } else { "uuid-work" },
+            moved_to,
             "model={used}\n{}\n{}",
             text(&out.stdout),
             text(&out.stderr),

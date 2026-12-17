@@ -227,6 +227,16 @@ impl Fleet {
         log_of(&self.e)
     }
 
+    /// Whether the ledger records room on the login live after the last
+    /// cycle, as a waiting step reads it: `Some(false)` after a move onto a
+    /// target no read confirmed.
+    pub(in crate::commands::profile::rotate) fn live_room(&self) -> Option<bool> {
+        let raw = fs::read(&self.e.rs.ledger).expect("the cycle wrote a ledger");
+        amplihack_utils::rotator_status::parse_cycle(&raw, now() + 1)
+            .expect("the ledger parses")
+            .live_room
+    }
+
     pub(in crate::commands::profile::rotate) fn set_swapped_at(&self, t: i64) {
         let mut l = self.e.rs.load_ledger().unwrap().unwrap();
         l.swapped_at = Some(t);

@@ -18,12 +18,16 @@
 //! too, for the line budget of `live_fresh.rs`.
 
 use super::super::super::cycle::Ctx;
+use super::super::super::damp::is_429;
 use super::super::super::decide::last_good::{last_good, session_reset};
 use super::super::super::decide::{Probed, Reading};
+use super::super::super::measure::ProbeLabel;
 use super::super::super::observe::Measurement;
+use super::outlook::near;
 use super::read_at;
 use super::series::{Held, Point, stale_at};
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::probe_limits::passive_max_age_from_env;
 use crate::commands::profile::usage_passive;
 
 /// The stored direct reading of the live login `name`, as a reading of this
@@ -105,6 +109,97 @@ pub(in crate::commands::profile::rotate) fn restored(
         resets: session_reset(ctx.store.root(), name, at, t),
     };
     (at <= t && point.open_at(t) && week.is_finite()).then_some((point, week))
+}
+
+/// Issue #3962: why a swap off the live login is due on what is known of it
+/// ([`last_due`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::commands::profile::rotate) struct Due {
+    /// The last good session figure, `--session-at` when none is usable.
+    pub session: f64,
+    pub week: f64,
+    /// The time of the last good reading when the swap is due for its age
+    /// alone (a 429 past the age limit, the figure not near the line), and
+    /// `i64::MIN` when no reading is usable; `None` when the figure is near.
+    pub aged: Option<i64>,
+}
+
+/// Issue #3962: the last known session and week figures of the live login
+/// `name`, when a swap off it is due on them at `t` although this cycle has
+/// no reading of it to decide on; `None` when the login may stay. `week` is
+/// the week figure to take with the series' last point, the series' own
+/// when `None`. `failed` is the label of a live read that failed, `None`
+/// for a stale reading that stands. `t` is the measurement's time, for the
+/// walk and the live step alike, so both judge the stay at one instant.
+///
+/// - The last session figure is near `--session-at` ([`near`]). After a
+///   failed read it is first carried to `t` at the series rate, when that
+///   rises: a run of failed reads adds no point, so the figure alone would
+///   give every cycle of the run the same answer while the login fills.
+/// - After an HTTP 429, a stay rests on the figure only while it is no older
+///   than the age limit, with a rate or none: a rate taken while the login
+///   was little used says nothing about the minutes since. The limit is the
+///   passive-reading age limit (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`),
+///   as for a swap target's reading, and never less than one cycle, the
+///   look-ahead of the projection (`Series::ahead`).
+/// - After an HTTP 429 with no usable reading (none held, or its session
+///   window has closed since), the reading counts as older than the limit.
+/// - The credit fallback is live because its plan windows are full, so its
+///   plan figure is no swap point: on a 429 it is left on its failed-probe
+///   move alone (issue #3879, `damp::must_leave`).
+///
+/// The walk asks this before it reads on (`walk_due::stays_on_429`), and the
+/// live step asks it for the decision.
+pub(in crate::commands::profile::rotate) fn last_due(
+    ctx: &Ctx,
+    name: &ProfileName,
+    t: i64,
+    week: Option<f64>,
+    failed: Option<Option<ProbeLabel>>,
+) -> Option<Due> {
+    let (series, s) = (&ctx.live_series, &ctx.settings);
+    let refused = failed.is_some_and(is_429);
+    if refused && s.credit_fallback.is(name) {
+        return None;
+    }
+    let span = i64::try_from(s.interval).unwrap_or(i64::MAX);
+    let rate = series.last_for(name).and_then(|_| series.rate(span));
+    let week = week.or_else(|| series.week()).filter(|w| w.is_finite());
+    let Some((last, week)) =
+        (series.last_known(name, t).zip(week)).or_else(|| restored(ctx, name, t))
+    else {
+        let session = f64::from(s.session_at);
+        let week = week.unwrap_or(0.0);
+        return refused.then_some(Due {
+            session,
+            week,
+            aged: Some(i64::MIN),
+        });
+    };
+    let age = t.saturating_sub(last.at).max(0);
+    let ahead = series.ahead(s.interval);
+    let now = last.session + failed.map_or(0.0, |_| rate.unwrap_or(0.0).max(0.0) * age as f64);
+    let limit = passive_max_age_from_env().0.max(ahead);
+    let near = near(now, rate, s, ahead);
+    let too_old = refused && age.unsigned_abs() > limit;
+    let aged = (!near).then_some(last.at);
+    (near || too_old).then_some(Due {
+        session: last.session,
+        week,
+        aged,
+    })
+}
+
+/// Issue #3962, review finding 1: the time of the live login's last good
+/// reading when a 429 stay on it ends at `t` for that reading's age alone
+/// (`i64::MIN` when none is usable); `None` otherwise.
+pub(in crate::commands::profile::rotate) fn aged(
+    ctx: &Ctx,
+    name: &ProfileName,
+    t: i64,
+    label: Option<ProbeLabel>,
+) -> Option<i64> {
+    last_due(ctx, name, t, None, Some(label)).and_then(|d| d.aged)
 }
 
 /// Issue #2889: the cached probe `cached` with the held reading `h` in place

@@ -274,11 +274,11 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         |swapped_at| high_use::known_high(&ctx.live_series, high?, live_name?, swapped_at, t, s),
     );
     let (decision, note) = keep_on_429(before, decision, note, &live_reading, label);
-    // Only here is the file read (a rare ground). The strict reader, not `key_check::home_key`:
-    // a key Claude may not read must not keep a dead login live; the swap it would stop is harmless.
-    let home_key = (is_failed_probe_swap(&decision, &live_reading) && !snap.platform_live())
-        .then(|| key_check::reachable(&ctx.home).ok())
-        .flatten();
+    // The key file, read only here by the strict reader, never keeps a login whose sign-in ends.
+    let keyed = is_failed_probe_swap(&decision, &live_reading) && !snap.platform_live() && !ending;
+    let home_key = keyed
+        .then(|| key_check::reachable(&ctx.home))
+        .and_then(Result::ok);
     let (decision, note) = keep_for_home_key(decision, note, home_key, &live_reading);
     let stay = |_: &String| verdict.credit_available && decision == Decision::Stay;
     let declined = verdict.model_declined.or(removed.filter(stay)); // #3689, #3799.

@@ -178,7 +178,8 @@ fn measure_b(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 /// `spare`'s fresh figures move the decision to `third`. The live login is
 /// spent, so the swap is due, and `third`, read in this cycle with room and
 /// no per-model week, is taken on that reading with no second read (issues
-/// #3691 and #3707).
+/// #3691 and #3707). Issue #3962: that read confirms it, so the move is not
+/// logged as unconfirmed.
 #[test]
 fn b_a_stale_target_is_read_again_and_the_decision_uses_the_fresh_figures() {
     let e = env();
@@ -189,10 +190,8 @@ fn b_a_stale_target_is_read_again_and_the_decision_uses_the_fresh_figures() {
     assert_eq!(got, CycleOutcome::Swapped, "{log}");
     assert_eq!(ino_at(&e.live()), Some(third), "{log}");
     assert_eq!(calls(&CALLS_B), ["spare"]);
-    assert!(
-        log.contains(" unconfirmed (confirmation limit 1, reading 0s old)"),
-        "{log}"
-    );
+    assert!(log.contains("swap work->third "), "{log}");
+    assert!(!log.contains(" unconfirmed ("), "{log}");
 }
 
 // --- (c) Fresh targets still need a direct confirmation ----------------------
@@ -641,7 +640,7 @@ fn h_damping_survives_between_one_shot_runs_and_holds_only_names_and_integers() 
     assert_eq!(damped(&e), ["work"]);
 }
 
-// --- (i) One confirming read per decision ----------------------------------------
+// --- (i) Off a spent login, each candidate is read once (issue #3962) ------------
 
 static CALLS_I: Calls = Mutex::new(Vec::new());
 
@@ -679,8 +678,11 @@ fn measure_i(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     decide_measured(ctx, snap, spent(), probes, at)
 }
 
+/// The live login cannot run, so a full target does not end the reads: each
+/// candidate is read once. Every read answered full, so nothing is moved on an
+/// old reading.
 #[test]
-fn i_a_cycle_confirms_one_target_and_leaves_other_candidates_for_later() {
+fn i_off_a_spent_login_each_candidate_is_read_once_and_none_is_taken_full() {
     let e = env();
     for p in ["spare2", "third", "fourth"] {
         add_stored(&e, p);
@@ -690,7 +692,7 @@ fn i_a_cycle_confirms_one_target_and_leaves_other_candidates_for_later() {
     let log = log_of(&e);
     assert_ne!(got, CycleOutcome::Swapped, "{log}");
     assert_eq!(ino_at(&e.live()), Some(e.l), "no swap");
-    assert_eq!(calls(&CALLS_I), ["spare"]);
+    assert_eq!(calls(&CALLS_I), ["spare", "spare2", "third", "fourth"]);
     assert_eq!(swaps(&log), 0);
 }
 
