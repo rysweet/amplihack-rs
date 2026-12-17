@@ -93,7 +93,10 @@ pub struct Facts {
 pub fn refused_read(label: ProbeLabel) -> bool {
     matches!(
         label,
-        ProbeLabel::Http429 | ProbeLabel::RetryNotSaved | ProbeLabel::NotReadRefused
+        ProbeLabel::Http429
+            | ProbeLabel::RetryNotSaved
+            | ProbeLabel::NotReadRefused
+            | ProbeLabel::NotConfirmed
     )
 }
 
@@ -218,7 +221,7 @@ impl super::target_seen::Extra {
             Unconfirmed::NotTried {
                 limit: Limit::Refused,
                 ..
-            } => Some((n, ProbeLabel::NotReadRefused)),
+            } => Some((n, ProbeLabel::NotConfirmed)),
             Unconfirmed::NotTried { .. } => None,
         });
         labels.chain(kept).filter(|(_, l)| refused_read(*l))

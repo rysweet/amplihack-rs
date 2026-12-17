@@ -289,7 +289,7 @@ pub(super) fn settle_timed(
                 // Its reading cannot stand for the move: unknown for this
                 // cycle, and another target is chosen.
                 lines.push(fresh_msg::refused(&to));
-                extra.labels.insert(to.clone(), ProbeLabel::NotReadRefused);
+                extra.labels.insert(to.clone(), ProbeLabel::NotConfirmed);
                 extra.rejected.insert(to.clone());
                 probes[i].1 = Probed::failed();
             }

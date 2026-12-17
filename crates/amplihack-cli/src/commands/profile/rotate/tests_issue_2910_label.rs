@@ -61,8 +61,8 @@ fn fell_back(why: &'static str) -> Probe {
 }
 
 use ProbeLabel::{
-    Http429, IdentityUnavailable, NotReadDeadline, NotReadRefused, NotReadStop, ProbeError,
-    RetryHeld, StillRunning, Timeout, Transport,
+    Http429, IdentityUnavailable, NotConfirmed, NotReadDeadline, NotReadRefused, NotReadStop,
+    ProbeError, RetryHeld, StillRunning, Timeout, Transport,
 };
 
 /// One row for every `Reason`: the label, or `None` for a reason that is not
@@ -358,7 +358,13 @@ fn a_read_declined_under_its_own_saved_retry_deadline_has_its_own_label() {
     let mut transport = direct_error(reason::TRANSPORT);
     transport.retry_held = true;
     assert_eq!(label_of(&transport), Some(Transport));
-    for l in [RetryHeld, NotReadRefused, NotReadDeadline, NotReadStop] {
+    for l in [
+        RetryHeld,
+        NotReadRefused,
+        NotReadDeadline,
+        NotReadStop,
+        NotConfirmed,
+    ] {
         let t = l.as_str();
         assert!(t.is_ascii() && !t.contains('\n'), "{t:?}");
     }
