@@ -49,6 +49,9 @@ mod expiry;
 /// Issue #3734: which live logins can still run for the hold after HTTP 429.
 #[path = "tests_issue_3734_hold.rs"]
 mod hold;
+/// Issue #3962: a live 429 well below the swap point, and Rule B.
+#[path = "tests_issue_3962_walk.rs"]
+mod issue_3962;
 /// Issue #3808: lifetime preference through the real walk and cycle.
 #[path = "tests_issue_3808_selection.rs"]
 mod lifetime;
