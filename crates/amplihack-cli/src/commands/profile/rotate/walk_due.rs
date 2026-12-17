@@ -36,13 +36,16 @@
 
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::Ctx;
+use crate::commands::profile::rotate::damp::is_429;
 use crate::commands::profile::rotate::decide::{
     Decision, Measured, Probed, Reading, needs_swap, session_room, target,
 };
 use crate::commands::profile::rotate::fresh::{self, read_at};
 use crate::commands::profile::rotate::log::wake_msg::{self, Won};
+use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap};
 use crate::commands::profile::rotate::settings::Settings;
+use crate::commands::profile::rotate::sign_in_end;
 
 /// The session bound of the guard on the due decision `m`: the live
 /// login's measured session when rule 2 applies
@@ -107,7 +110,9 @@ pub(super) fn plan<'a>(
 /// (`Seen::live_judged`): a live plan login that a profile owns, that is not
 /// excluded and that has no standing block. The decision sets that flag from
 /// the same test it applies, so the walk does not keep a copy of the rule.
-pub(super) fn is_due(ctx: &Ctx, m: &Measurement) -> bool {
+///
+/// Issue #3962: a stay on a live 429 ([`stays_on_429`]) is not due.
+pub(super) fn is_due(ctx: &Ctx, snap: &Snap, m: &Measurement) -> bool {
     let s = &ctx.settings;
     let no_move = matches!(m.decision, Decision::Alert | Decision::Stay);
     let live = match &m.probed {
@@ -117,7 +122,38 @@ pub(super) fn is_due(ctx: &Ctx, m: &Measurement) -> bool {
         }
         _ => m.live,
     };
-    fresh::due(m) || no_move && needs_swap(s, &live)
+    let stays = || {
+        let read = m.probed.as_ref().map(|(p, _)| p);
+        read.is_some_and(|p| stays_on_429(ctx, snap, p, m.seen.extra.live_label, m.measured_at))
+    };
+    fresh::due(m) || no_move && needs_swap(s, &live) && !stays()
+}
+
+/// Issue #3962: whether the live login, whose read in the cycle gave `live`
+/// with `label`, answered HTTP 429 and may stay on what is known of it at
+/// `at` (`fresh::live::last_due`). Only its own figures can end that stay,
+/// so the walk reads no further candidate for it. Never for a live credit
+/// login or the API key, which have no swap point, nor for one the #3879
+/// exemptions make leave on a 429 (the credit fallback, a sign-in ending
+/// within the margin). A standing block is the decision's to count: the swap
+/// is then due (`fresh::due`), and the walk reads on.
+pub(super) fn stays_on_429(
+    ctx: &Ctx,
+    snap: &Snap,
+    live: &Probed,
+    label: Option<ProbeLabel>,
+    at: i64,
+) -> bool {
+    let s = &ctx.settings;
+    let Some(name) = snap.measured_live().filter(|_| !snap.platform_live()) else {
+        return false;
+    };
+    let credit = snap.decision_overflow().iter().any(|e| &e.name == name);
+    let leaves = credit || s.credit_fallback.is(name) || sign_in_end::live_ending(snap, s, at);
+    live.reading == Reading::Failed
+        && is_429(label)
+        && !leaves
+        && fresh::live::last_due(ctx, name, at, None, Some(label)).is_none()
 }
 
 /// Adds the due swap's line to the decision `m` when `due`; `plan` is the

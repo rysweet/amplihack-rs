@@ -171,7 +171,8 @@ pub enum ProbeLabel {
     /// nothing new about the usage endpoint's load.
     RetryHeld,
     /// Issue #3728: a watch cycle's walk of the candidates ended before it
-    /// reached the login, after a read answered HTTP 429.
+    /// reached the login. Issue #3962: the live login's read answered HTTP 429
+    /// and it stays.
     NotReadRefused,
     /// Issue #3728: as [`Self::NotReadRefused`], after the cycle's deadline
     /// for its reads passed.
@@ -192,7 +193,7 @@ impl ProbeLabel {
             Self::RetryBusy => "usage retry lock busy",
             Self::RetryNotSaved => "HTTP 429 (usage retry deadline not saved)",
             Self::RetryHeld => "HTTP 429 (usage retry deadline not passed)",
-            Self::NotReadRefused => "not read again after the live login's HTTP 429",
+            Self::NotReadRefused => "not read after HTTP 429",
             Self::NotReadDeadline => "not read by the cycle's deadline",
             Self::NotReadStop => "not read after a stop request",
         }

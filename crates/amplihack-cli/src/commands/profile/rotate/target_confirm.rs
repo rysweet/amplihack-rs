@@ -123,6 +123,11 @@ pub enum Why {
     Older(u64),
 }
 
+/// Issue #3962: why the gate made no confirming read of a target
+/// ([`Limit::Refused`]).
+pub const NO_CONFIRMING_READ: &str =
+    "no confirming read: the live login answered HTTP 429 and is being left";
+
 /// Issue #2820, kept for a live login that cannot run (#3848 ruling): why
 /// a swap target was taken on the reading the decision used, with no
 /// candidate confirmed, and how old that reading was (`age`, seconds). In
@@ -145,7 +150,7 @@ impl Unconfirmed {
                 match limit {
                     Limit::Confirmation => "confirmation limit 1".to_string(),
                     Limit::Time => "time limit".to_string(),
-                    Limit::Refused => ProbeLabel::NotReadRefused.as_str().to_string(),
+                    Limit::Refused => NO_CONFIRMING_READ.to_string(),
                 },
                 age,
             ),

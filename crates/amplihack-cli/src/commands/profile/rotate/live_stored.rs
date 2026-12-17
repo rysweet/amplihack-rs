@@ -18,12 +18,16 @@
 //! too, for the line budget of `live_fresh.rs`.
 
 use super::super::super::cycle::Ctx;
+use super::super::super::damp::is_429;
 use super::super::super::decide::last_good::{last_good, session_reset};
 use super::super::super::decide::{Probed, Reading};
+use super::super::super::measure::ProbeLabel;
 use super::super::super::observe::Measurement;
+use super::outlook::near;
 use super::read_at;
 use super::series::{Held, Point, stale_at};
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::probe_limits::passive_max_age_from_env;
 use crate::commands::profile::usage_passive;
 
 /// The stored direct reading of the live login `name`, as a reading of this
@@ -105,6 +109,47 @@ pub(in crate::commands::profile::rotate) fn restored(
         resets: session_reset(ctx.store.root(), name, at, t),
     };
     (at <= t && point.open_at(t) && week.is_finite()).then_some((point, week))
+}
+
+/// Issue #3962: the last known session and week figures of the live login
+/// `name`, when a swap off it is due on them at `t` although this cycle has
+/// no reading of it to decide on; `None` when the login may stay. `week` is
+/// the week figure to take with the series' last point, the series' own
+/// when `None`. `failed` is the label
+/// of a live read that failed, `None` for a stale reading that stands.
+///
+/// - The last session figure is near `--session-at` ([`near`]). After a
+///   failed read it is first carried to `t` at the series rate, when that
+///   rises: a run of failed reads adds no point, so the figure alone would
+///   give every cycle of the run the same answer while the login fills.
+/// - After an HTTP 429 with no rate to carry it by (one point, as after a
+///   restart or a swap), a stay rests on the figure only while it is no
+///   older than the passive-reading age limit, as a swap target's reading
+///   does (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`).
+///
+/// The walk asks this before it reads on (`walk_due::stays_on_429`), and the
+/// live step asks it for the decision.
+pub(in crate::commands::profile::rotate) fn last_due(
+    ctx: &Ctx,
+    name: &ProfileName,
+    t: i64,
+    week: Option<f64>,
+    failed: Option<Option<ProbeLabel>>,
+) -> Option<(f64, f64)> {
+    let (series, s) = (&ctx.live_series, &ctx.settings);
+    let span = i64::try_from(s.interval).unwrap_or(i64::MAX);
+    let rate = series.last_for(name).and_then(|_| series.rate(span));
+    let (last, week) = (series.last_known(name, t))
+        .zip(week.or_else(|| series.week()).filter(|w| w.is_finite()))
+        .or_else(|| restored(ctx, name, t))?;
+    let age = t.saturating_sub(last.at).max(0);
+    let (mut now, mut too_old) = (last.session, false);
+    if let Some(label) = failed {
+        now += rate.unwrap_or(0.0).max(0.0) * age as f64;
+        let (limit, _) = passive_max_age_from_env();
+        too_old = is_429(label) && rate.is_none() && age.unsigned_abs() > limit;
+    }
+    (near(now, rate, s) || too_old).then_some((last.session, week))
 }
 
 /// Issue #2889: the cached probe `cached` with the held reading `h` in place

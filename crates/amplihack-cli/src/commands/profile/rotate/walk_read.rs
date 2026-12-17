@@ -70,9 +70,13 @@
 //! The walk reads no further candidate once the cycle's one deadline has
 //! passed (`measure::cycle_deadline` from the instant the walk began, shared
 //! by every read of the walk), or once a stop is requested. It then decides
-//! on what it has, and the `wake:` line says which of the two ended it
+//! on what it has, and the `wake:` line says which of them ended it
 //! (`wake_msg::Unread`), even when every candidate left has a kept reading.
-//! Issue #3962: a read that answers HTTP 429 does not end the walk. The 429
+//! Issue #3962: when the live login's own read answers HTTP 429 and it may
+//! stay on what is known of it (`walk_due::stays_on_429`), the walk reads no
+//! candidate after the first, and the `wake:` line says so: no candidate's
+//! reading can change that stay. Otherwise a read that answers HTTP 429 does
+//! not end the walk. The 429
 //! and the retry deadline it saves belong to that login's token; the other
 //! logins' reads answered while one login was refused (#3734's data), so
 //! the walk goes on. That login is unknown for the cycle and is not read
@@ -90,9 +94,9 @@
 //! login's projected session.
 //!
 //! A candidate with no such reading, when the walk ended early for one of
-//! the two reasons above, is decided on as unknown: a failed read with
-//! the label of what ended the walk (`ProbeLabel::NotReadDeadline`,
-//! `NotReadStop`), as a read still running at the
+//! the reasons above, is decided on as unknown: a failed read with
+//! the label of what ended the walk (`ProbeLabel::NotReadRefused`,
+//! `NotReadDeadline`, `NotReadStop`), as a read still running at the
 //! deadline was before the walk. So the rules that need every plan login
 //! known apply to it: the API key is not taken (#3538) and the earliest
 //! reset for `--overflow-wait` waits for it. A cycle that then finds no
@@ -174,6 +178,8 @@ pub(super) fn measure(
     let unbound = if ctx.event { &[] } else { unbound };
     let (probe, live_label, mut got, mut labels): Gathered =
         read(ctx, snap, live, (&first, unbound), at, start);
+    // Issue #3962: no candidate's reading can end this stay.
+    let mut stays = due::stays_on_429(ctx, snap, &probe, live_label, at);
     let mut walked = Walked::default();
     let plan_done = |queue: &VecDeque<ProfileName>| queue.front().is_none_or(is_credit);
     let mut confirmed = first.iter().any(|n| confirms(ctx, snap, n, &got, at));
@@ -185,7 +191,7 @@ pub(super) fn measure(
     // The guard's bound on the last due decision; logins left unread by it.
     let (mut bound, mut kept_no_room) = (None, 0);
     loop {
-        let end = end(ctx, deadline);
+        let end = end(ctx, stays, deadline);
         let ended = end.is_some() || queue.is_empty();
         if decide_now || ended {
             let (rest, unread) = rest(ctx, snap, &queue, at);
@@ -205,7 +211,13 @@ pub(super) fn measure(
             let g = (probe.clone(), live_label, probes, said);
             let m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
             let credit_left = queue.iter().any(is_credit);
-            due |= due::is_due(ctx, &m);
+            due |= due::is_due(ctx, snap, &m);
+            if stays && due {
+                // A standing block: the live login has to be left, so the
+                // walk reads on as for any due swap.
+                stays = false;
+                continue;
+            }
             bound = due.then(|| due::bound(ctx, snap, &m)).flatten();
             let read_on = due && end.is_none() && !plan_done(&queue);
             let step = if read_on || credit_left && waits_for_credit(snap, &m, confirmed) {

@@ -28,7 +28,8 @@
 //! - decides a still-stale live reading on the larger of `--session-at` and
 //!   the last known session use when the last known point was near the
 //!   threshold (R2b: within `--margin`, or reaching it one interval ahead at
-//!   the series rate; [`near`]), so the figure never falls. For a failed
+//!   the series rate; [`near`]; after a failed read, carried to the cycle's
+//!   clock at that rate, `stored::last_due`), so it never falls. For a failed
 //!   probe the same substitution makes a swap due at once (issue #3702): a
 //!   target that beats the substituted figure is taken without damping,
 //!   and otherwise the failed-probe rules apply (`outlook::on_failed`).
@@ -135,11 +136,11 @@ mod gap;
 mod outlook;
 #[path = "live_stored.rs"]
 mod stored;
-pub use outlook::{Basis, Outlook, near, projected, with_outlook};
-pub(in crate::commands::profile::rotate) use stored::restored;
-// Used inside `with_outlook`; the tests check it on its own.
+pub use outlook::{Basis, Outlook, projected, with_outlook};
+pub(in crate::commands::profile::rotate) use stored::{last_due, restored};
+// Used inside the outlook and `stored`; the tests check them on their own.
 #[cfg(test)]
-pub use outlook::map_reason;
+pub use outlook::{map_reason, near};
 
 /// The live freshness step for `m`, decided on `snap`. Sets
 /// `ctx.live_outlook`, updates `ctx.live_series`, makes at most one live
@@ -307,12 +308,10 @@ pub(in crate::commands::profile::rotate) fn step(
             };
             // Issue #2889: a substitution takes the held reading's week.
             let week = held.map_or_else(|| ctx.live_series.week(), |h| Some(h.week));
-            let rate = ctx.live_series.rate(span);
-            let last = (ctx.live_series.last_known(&name, t))
-                .zip(week.filter(|w| w.is_finite()))
-                .or_else(|| stored::restored(ctx, &name, t));
-            last.filter(|(last, _)| near(last.session, rate, s))
-                .map(|(last, w)| (at.max(last.session).max(stale), w, Basis::Substituted))
+            // Issue #3962: a failed read carries the last figure to `t`.
+            let failed = (other == Reading::Failed).then_some(m.seen.extra.live_label);
+            stored::last_due(ctx, &name, t, week, failed)
+                .map(|(last, w)| (at.max(last).max(stale), w, Basis::Substituted))
         }
     };
     ctx.live_outlook = basis.map(|(session, week, basis)| Outlook {

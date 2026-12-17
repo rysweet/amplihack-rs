@@ -155,7 +155,8 @@ fn on_the_fallback_a_run_of_429_reads_moves_to_a_plan_login_with_room() {
         assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
         assert_eq!(swapped_to(&f).as_deref(), Some(SPARE));
         assert_eq!(reads(), 0, "{:?}", f.logged());
-        assert_eq!(live_room(&f.rs), Some(false), "{:?}", f.logged());
+        // Issue #3962: the target was read in the cycle, so its room stands.
+        assert_eq!(live_room(&f.rs), Some(true), "{:?}", f.logged());
     }
 }
 
@@ -207,7 +208,8 @@ fn a_login_whose_sign_in_ends_soon_is_left_while_its_reads_answer_429() {
     assert_eq!(got, CycleOutcome::Swapped, "{log}");
     assert_eq!(live.as_deref(), Some("spare"), "{log}");
     assert_eq!(reads(), 0, "{log}");
-    assert_eq!(live_room(&e.rs), Some(false), "{log}");
+    // Issue #3962: the target was read in the cycle, so its room stands.
+    assert_eq!(live_room(&e.rs), Some(true), "{log}");
 }
 
 thread_local! {
@@ -321,7 +323,8 @@ fn a_login_whose_sign_in_ends_soon_with_no_sign_in_end_target_leaves_on_the_thir
         assert_eq!(got, CycleOutcome::Swapped, "{log}");
         assert_eq!(live.as_deref(), Some("spare"), "{log}");
         assert_eq!(reads(), 0, "{log}");
-        assert_eq!(live_room(&e.rs), Some(false), "{log}");
+        // Issue #3962: the target was read in the cycle, so its room stands.
+        assert_eq!(live_room(&e.rs), Some(true), "{log}");
     }
 }
 

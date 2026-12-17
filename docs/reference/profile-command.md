@@ -1663,9 +1663,21 @@ by tier, so it moves onto the API key only after reading all of them,
 unless it stopped reading early for one of the reasons below. The cycle
 reads no further candidate once the cycle's one deadline for all its
 reads has passed ([Reads that outlast a cycle](#reads-that-outlast-a-cycle)),
-or once the rotator is asked to stop. It then decides on what it has. A
-read that answers HTTP 429 or `retry not saved` does not end the reads
-(issue #3962): the 429, and the retry deadline it saves, belong to that
+or once the rotator is asked to stop. It then decides on what it has.
+
+When the live login's own read answers HTTP 429, or is declined under its
+saved retry deadline, and it may stay (issue #3962), the cycle reads no
+candidate after the first: no candidate's reading can end that stay, only
+the live login's own figures can. It may stay when it is a plan login that
+is not on the credit fallback, whose sign-in is not ending within the
+margin, and whose swap is not due on what is known of it ([Failed or stale
+reading near the threshold](#failed-or-stale-reading-near-the-threshold)).
+So a run of live 429s below the line makes the reads of a stay, not one read
+of every plan login a cycle. A standing block on the live login makes the
+swap due, and the cycle then reads every plan login as for any due swap.
+
+Any other read that answers HTTP 429 or `retry not saved` does not end the
+reads (issue #3962): the 429, and the retry deadline it saves, belong to that
 login's token, so that login is unknown for the cycle, is not read again in
 it, and the cycle reads the next candidate. A read that the rotator
 declined because the retry deadline the server set for that login's token
@@ -1678,7 +1690,7 @@ kept of it while every window that reading reports is still open. Such a
 plan login is read by the confirmation before any swap to it, and such a
 credit login before any `overflow-in` move onto it, as described above. A
 candidate with no such reading is unknown when the cycle stopped reading
-for one of the two reasons above, labelled
+for one of the reasons above, labelled `not read after HTTP 429`,
 `not read by the cycle's deadline` or `not read after a stop request`, as a
 read still running at the deadline is. The rules that need every plan login
 known then apply to it: the API key is not taken, and the earliest plan
@@ -8046,8 +8058,8 @@ have made that swap a stay or a `reason=failed-probe` swap, and neither is
 due. On a failed live probe the
 [near-threshold rule](#failed-or-stale-reading-near-the-threshold) is applied
 first, and a swap it has made `reason=projected` is left as it is. After a
-live 429 that swap is also made unconfirmed on the target's last good
-reading, with no read (issues
+live 429 that swap is made with no second read of the target: on the read
+of it this cycle made, or else unconfirmed on its last good reading (issues
 [#3962](https://github.com/rysweet/amplihack-rs/issues/3962) and
 [#3943](https://github.com/rysweet/amplihack-rs/issues/3943)). A
 `reason=threshold` swap on a measured live reading, or off a login with a
@@ -8159,7 +8171,7 @@ rotator keeps that apart from a login that read as full.
 | `still running` | had not finished when the cycle stopped waiting |
 | `probe error` | ended another way: an HTTP 3xx or 5xx answer, an answer that could not be parsed, or `claude` that could not be started, written to, read or waited for |
 | `HTTP 429 (usage retry deadline not passed)` | was not sent, because the retry deadline the server set for the login's token in an earlier read has not passed; `profile usage` shows `HTTP 429` for it |
-| `not read again after the live login's HTTP 429` | was not made: the live login answered HTTP 429 and has to be left, so the confirmation did not read the target again (issues [#3962](https://github.com/rysweet/amplihack-rs/issues/3962) and [#3943](https://github.com/rysweet/amplihack-rs/issues/3943)) |
+| `not read after HTTP 429` | was not made: the live login's read answered HTTP 429 and it may stay, so a `watch` cycle read no candidate after the first, and the rotator kept no reading of this one that can stand ([Rotate wake](#rotate-wake), issue [#3962](https://github.com/rysweet/amplihack-rs/issues/3962)) |
 | `not read by the cycle's deadline`, `not read after a stop request` | was not made: a `watch` cycle stopped reading candidates for that reason before it reached the login, and the rotator kept no reading of it that can stand ([Rotate wake](#rotate-wake)). A cycle cut by a stop request writes no cycle line, so `not read after a stop request` reaches the log only as the count on its `wake: read` line |
 
 A login with a label is *unknown*. A probe that failed for a credential
@@ -8294,7 +8306,7 @@ does not start another candidate's probe.
 | Session or all-models limits make the target ineligible, or its standing block prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
 | Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. While the live login can still run, the reading the decision ranked on never stands in for the confirming read (issue #3848). A live login that cannot run keeps the unconfirmed move described below. |
 | The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read does not use the decision's one confirmation, so after a failed read, a 429 included, the next candidate selected keeps its confirming read however many were rejected before it (issues #3848 and #3962). |
-| The live login's read answered HTTP 429 and it has to be left, and the target would be read | No read is made (issues #3962 and #3943). The move goes ahead unconfirmed on the target's last good reading ([below](#rotate-confirmation)), and no other login is chosen, so a login read in this cycle keeps its reading. A target whose reading cannot stand for the move is unknown for this cycle (`reread: <name> not read again after the live login's HTTP 429; treated as unknown`), and selection is reconsidered. |
+| The live login's read answered HTTP 429 and it has to be left, and the target would be read | No second read is made (issues #3962 and #3943). A target read in this cycle is taken as confirmed on that read. Otherwise the move goes ahead unconfirmed on the target's last good reading ([below](#rotate-confirmation)), and no other login is chosen. A target whose reading cannot stand for the move is unknown for this cycle (`reread: <name> no confirming read: the live login answered HTTP 429 and is being left; treated as unknown`), and selection is reconsidered. |
 | The confirmation's time limit is used up, or the decision has used its one confirmation | The target is unknown for this cycle. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
@@ -8399,13 +8411,17 @@ cannot run, when the cycle's move off it is due anyway:
   fallback on its failed-probe move and a login whose sign-in ends within
   the margin (see [Rotate failed live probes](#rotate-failed-live-probes)).
 
-Such a login is left with no read of the target: the move above is made on
-the target's last good reading, under the same conditions on that reading
-(`unconfirmed (not read again after the live login's HTTP 429, reading <n>s
-old)`), and the gate chooses no other login. A target whose reading cannot
-stand for the move is unknown for the cycle (`reread: <name> not read again
-after the live login's HTTP 429; treated as unknown`) and the next one is
-taken. A cycle with no target that has a usable last good reading gives no
+Such a login is left with no second read of the target. A target read in
+this cycle, by a `watch` cycle's walk or by a one-shot run, which reads
+every login, is taken as confirmed on that read: its room is recorded, and
+no other login is marked unread. A target taken from an earlier reading (a
+cycle woken by an event, or one the walk did not reach) is moved onto that
+reading under the conditions above (`unconfirmed (no confirming read: the
+live login answered HTTP 429 and is being left, reading <n>s old)`), and
+the gate chooses no other login. A target whose reading cannot stand for
+the move is unknown for the cycle (`reread: <name> no confirming read: the
+live login answered HTTP 429 and is being left; treated as unknown`) and the
+next one is taken. A cycle with no target that has a usable last good reading gives no
 move, and the ALERT or stay the cycle would give stands. A stay for the
 [home key](#rotate-failed-live-probes) still wins. A live login whose last
 good reading and its projection are well below its swap point stays on a
@@ -8646,8 +8662,9 @@ login's organisation has session room, and otherwise on the third failure in
 a row. Inside the margin a run of 429 answers counts towards the failed-probe
 swap whether or not such a target exists. Whether the sign-in end is within
 the margin is judged once for each cycle, at the time the cycle measured.
-On both logins, after a live 429 the move is made unconfirmed on the
-target's last good reading, with no read (issue
+On both logins, after a live 429 the move is made with no second read of the
+target, on its read in this cycle or else unconfirmed on its last good
+reading (issue
 [#3734](https://github.com/rysweet/amplihack-rs/issues/3734)): a login that
 has to be left counts as one that cannot run (see
 [Rotate confirmation](#rotate-confirmation)). The same holds for any live
@@ -9678,6 +9695,19 @@ is *near the threshold* when either holds:
 
 - `last session >= --session-at - --margin`;
 - with a rate: `last session + rate * interval >= --session-at`.
+
+When the live probe failed, a run of failed reads adds no point to the
+series, so `last session` is first carried to the cycle's clock at the
+series rate when that rate rises: `last session + rate * (now - last read)`
+(issue [#3962](https://github.com/rysweet/amplihack-rs/issues/3962)). A login
+that answers HTTP 429 while it fills is then left in the cycle in which the
+carried figure comes within `--margin`, not when it runs out. A rotator
+started during the 429s, or just after a swap, holds one point and no rate,
+so nothing can be carried: after an HTTP 429 a stay rests on that point only
+while it is no older than the passive-reading age limit
+(`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`, 300 seconds by default), the
+same limit a swap target's reading has. After that the live login is near
+the threshold, and is left as below. No setting or timer is added.
 
 A rate only widens the margin band; it never narrows it. When the reading
 is frozen, the series holds the frozen points: identical figures whose
@@ -13935,7 +13965,7 @@ run and prints their `reread:` lines; see
 | `stale live reading; re-read` | The live login's reading was [frozen, old or lagging](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |
 | `reread: <name> live <stored direct reading\|direct re-read> <figures> observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned, written as in the `swap` line (`s=<n>% w=<n>%` rounded down, `exhausted s=<n>% w=<n>%` for a full reading, `failed`, or `unknown, still running`), and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the active login has a standing block. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
-| `reread: <name> not read again after the live login's HTTP 429; treated as unknown` | Issues #3962 and #3943. The live login's read answered HTTP 429 and it has to be left, and this target's last good reading cannot stand for the move, so it is not read and the next target is taken. A target whose reading can stand gets no such line: the move goes ahead unconfirmed on it. |
+| `reread: <name> no confirming read: the live login answered HTTP 429 and is being left; treated as unknown` | Issues #3962 and #3943. The live login's read answered HTTP 429 and it has to be left. This target was not read in the cycle and its last good reading cannot stand for the move, so the next target is taken. A target read in the cycle, or one whose reading can stand, gets no such line. |
 | `reread: <name> not read again after its own HTTP 429; treated as unknown` | Issue #3962. A plan login whose stored reset has passed is not read again, because its own read in the cycle answered HTTP 429. A 429 on another login's read does not stop a read. |
 | `reread: <name> time limit reached; treated as unknown` | The existing target probe deadline left no time for confirmation. The target remains unconfirmed and no swap is made. The live re-read has a separate existing budget. |
 | `damp: <name> swapped away exhausted; no later reading shows room` | `<name>` is in the ledger's `swapped_away`, and its re-read shows it still at or above `--session-at` or `--week-at`, or exhausted. It stays damped. See [Swap-back damping](#swap-back-damping). |
@@ -14007,7 +14037,7 @@ run and prints their `reread:` lines; see
 | `skip: prototype ledger ignored (<reason>)` | See [Rotate live profile](#rotate-live-profile). Written only when the reason changes. |
 | `wake: ledger changed` / `wake: reset due` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: interval` is written only when the previous wake had another reason. |
 | `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event or a reset, or for a login whose week is spent until a stated reset; written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
-| `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after the cycle's deadline passed` or `after a stop request`; the last two are written even when `<u>` is `0`. A read that answered HTTP 429 does not end the reads (issue #3962). Written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
+| `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after the live login's read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. The live login's 429 ends the reads only when it may stay; any other read that answered HTTP 429 does not end them (issue #3962). Written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by the most room, by the lower week at equal room, or by name at equal room and week; or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `shared live: on, folder <dir>` or `shared live: off` | `watch` only, once when it starts: whether the record of each rotator's live login ([`--shared-live-dir`](#rotate-commands)) is on, and its folder. |

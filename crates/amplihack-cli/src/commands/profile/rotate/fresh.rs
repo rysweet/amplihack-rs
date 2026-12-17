@@ -182,6 +182,17 @@ pub(super) fn settle_timed(
         if extra.confirmed.contains(&to) && fresh {
             break;
         }
+        // Issue #3962: a live login left on its own 429 takes a target this
+        // cycle has read on that read; no second one is made.
+        let p_now = &probes[i].1;
+        if m.seen.live_exempt
+            && fresh
+            && made_read(p_now, m.measured_at)
+            && !reread::model_rejects(ctx, &m, &to, p_now)
+        {
+            extra.confirmed.insert(to);
+            break;
+        }
         // An earlier gate of this cycle took `to` unconfirmed (#2820).
         if let Some(why) = extra.unconfirmed.get(&to).copied()
             && unconfirmed::stuck(&m, live_credit, extra.refused())

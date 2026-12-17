@@ -247,7 +247,7 @@ fn call(_: &Ctx, who: &ProfileName, live: bool, timeout: Duration) -> CallAnswer
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let mut m = measure_and_decide_by(ctx, snap, read)?;
     let decided = std::mem::replace(&mut m.decision, Decision::Stay);
-    let due_on_stay = super::due::is_due(ctx, &m);
+    let due_on_stay = super::due::is_due(ctx, snap, &m);
     m.decision = decided;
     JUDGED.with(|j| j.borrow_mut().push((m.seen.live_judged, due_on_stay)));
     DECIDED.with(|d| d.borrow_mut().push(m.decision.clone()));
