@@ -8175,7 +8175,7 @@ rotator keeps that apart from a login that read as full.
 | `identity unavailable` | could not read the trusted login identity, or the profile was skipped as `no account` |
 | `timeout` | timed out |
 | `still running` | had not finished when the cycle stopped waiting |
-| `probe error` | ended another way: an HTTP 3xx or 5xx answer, an answer that could not be parsed, or `claude` that could not be started, written to, read or waited for |
+| `probe error` | ended another way: an HTTP 3xx or 5xx answer, an answer that could not be parsed, a busy refresh lock, a usage retry state that could not be read or written, or `claude` that could not be started, written to, read or waited for |
 | `HTTP 429 (usage retry deadline not passed)` | was not sent, because the retry deadline the server set for the login's token in an earlier read has not passed; `profile usage` shows `HTTP 429` for it |
 | `not read after HTTP 429` | was not made: the live login's read answered HTTP 429 and it may stay, so a `watch` cycle read no candidate after the first, and the rotator kept no reading of this one that can stand ([Rotate wake](#rotate-wake), issue [#3962](https://github.com/rysweet/amplihack-rs/issues/3962)) |
 | `not read by the cycle's deadline`, `not read after a stop request` | was not made: a `watch` cycle stopped reading candidates for that reason before it reached the login, and the rotator kept no reading of it that can stand ([Rotate wake](#rotate-wake)). A cycle cut by a stop request writes no cycle line, so `not read after a stop request` reaches the log only as the count on its `wake: read` line |
@@ -8411,8 +8411,10 @@ used. When the move is not made because another candidate's read answered
 (issue #3965), the decision stands as the cycle made it, and the credit
 fallback's rules (issue #3867) are applied to it. The refused candidate's
 room is unknown, but its own read failed in this cycle, and a read that
-failed is no evidence of room, so it does not keep the fallback out (the
-maintainer's ruling on pull request
+failed is no evidence of room, so it does not keep the fallback out. Nor
+does a candidate the confirmation deadline left unread, whose move is not
+made either: nothing in this cycle shows it has room (the maintainer's
+rulings on pull request
 [#3967](https://github.com/rysweet/amplihack-rs/pull/3967)). So with a
 credit fallback named, and no other plan login with room, the host moves
 off the live login that cannot run onto the fallback, with reason
@@ -11995,24 +11997,40 @@ starts no rotator.
   [failed-probe damping](#rotate-reading-freshness-and-swap-back-damping)
   decides that case).
 
-  One case is apart (issue #3965, by the maintainer's ruling on pull
+  One case is apart (issue #3965, by the maintainer's rulings on pull
   request [#3967](https://github.com/rysweet/amplihack-rs/pull/3967)).
   While the live login has no room now, a plan login whose own usage read
   in this cycle failed does not count as unknown room: a read that failed
-  is no evidence of room. Such a read answered HTTP 429 (with or without
-  the retry deadline saved), failed in transport, on the server or on a
-  busy local retry lock, or ran out of time. So when a candidate's read is
-  refused and the other plan logins have no room, no unconfirmed move is
-  made onto it (see [Rotate confirmation](#rotate-confirmation)), and the
-  host moves onto the fallback. The same rule decides whether a stay on the
-  fallback is for want of plan room, so the cycles after that move stay on
-  it on credits while the candidate's read is still refused. A plan login
-  measured but not read in this cycle still counts as unknown room: a
-  stored or carried reading, a login the walk did not reach, one whose
-  request a saved retry deadline held, one the confirmation deadline left
-  unread, and one whose read was still running. So does one whose read
-  failed for a reason about its account, such as an expired or refused
-  token, which carries no label.
+  is no evidence of room. Such a read is labelled `HTTP 429`,
+  `HTTP 429 (usage retry deadline not saved)`, `usage retry lock busy`,
+  `transport`, `timeout` or `probe error` (see
+  [Rotate unknown readings](#rotate-unknown-readings)). A `probe error`
+  counts whatever its cause, an answer from the server or a failure on this
+  host (`claude` that could not be started, written to, read or waited
+  for, a busy refresh lock, or a usage retry state that could not be read
+  or written): a read that gave no reading for a local cause is no
+  evidence of room either. Nor does a candidate the confirmation deadline left unread,
+  which is labelled `timeout` too, count as unknown room: once another
+  candidate's read answered, the cycle rules it out of the last-resort
+  move, and nothing in this cycle shows it has room. So when a candidate's
+  read is refused, or the confirmation deadline leaves it unread, and the
+  other plan logins have no room, no unconfirmed move is made onto it (see
+  [Rotate confirmation](#rotate-confirmation)), and the host moves onto the
+  fallback. The same rule decides whether a stay on the fallback is for
+  want of plan room, so a cycle that decides to stay on the fallback while
+  such a candidate's room is unknown stays on credits. A later cycle in
+  which no candidate's read answers can still make the last-resort move off
+  the fallback (issue
+  [#3974](https://github.com/rysweet/amplihack-rs/issues/3974)). A plan
+  login with a reading taken in this cycle, or a stored window whose own
+  reset is still ahead, is judged on that, as above. A plan login measured
+  but not read in this cycle still counts as unknown room: a stored or
+  carried reading, a login the walk did not reach, one whose request a
+  saved retry deadline held, and one whose read was still running. So does
+  one whose read failed for a reason about its account, such as an expired
+  or refused token, which carries no label. While the live login can run,
+  or its own room is unknown, a plan login whose room is unknown keeps the
+  fallback out whatever its label.
 - The [freshness gate](#rotate-reading-freshness-and-swap-back-damping)
   does not reject the move for the fallback's reading. Every other swap
   check still applies: the home key, ownership, account blocks, sign-in and

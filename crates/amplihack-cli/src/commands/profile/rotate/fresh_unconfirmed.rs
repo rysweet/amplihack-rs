@@ -21,9 +21,10 @@
 //! which no candidate's read answered. When another candidate's read
 //! answered in the cycle and the noted candidate's own did not, no move is
 //! made onto it ([`drop_blind`]), and the decision stands as made: the credit
-//! fallback when its own rules take it (by the maintainer's ruling on #3967,
+//! fallback when its own rules take it (by the maintainer's rulings on #3967,
 //! a plan login whose own read failed in the cycle, as the refused
-//! candidate's did, does not keep it out), otherwise the stay or ALERT.
+//! candidate's did, does not keep it out, nor does one the gate's time limit
+//! left unread), otherwise the stay or ALERT.
 //!
 //! Review finding 1 on #3962: when the live login is left only for the age
 //! of its reading ([`aged`]: not near its line, not at 100%, not under a
