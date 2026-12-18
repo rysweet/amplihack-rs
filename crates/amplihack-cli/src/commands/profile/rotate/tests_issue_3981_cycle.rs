@@ -258,7 +258,7 @@ fn a_pin_on_a_login_without_a_block_still_holds() {
     assert_eq!(pin_file(&e), before);
     assert!(log(&e).contains(&msg::held(&n("spare"))), "{}", log(&e));
     assert_eq!(on_overflow(&e, c_clock()), "yes (spare, held by switch)");
-    let blocks = pin::blocks(&e.rs);
+    let blocks = pin::blocks(&e.rs, &pin::read(&e.rs), Some(&n("spare")), c_clock());
     assert_eq!(
         pin::status_line(&pin::read(&e.rs), Some(&n("spare")), &blocks, c_clock()).as_deref(),
         Some("hold: spare")
@@ -287,7 +287,7 @@ fn dry_run_and_status_agree_with_the_cycle_while_the_pinned_login_is_blocked() {
     let until = hand_on_block(&e, t0);
     // What the next cycle's prelude does with the hand-off.
     handoff::apply_pending(&e.rs, t0, &mut Sink::new(None, false, false));
-    let blocks = pin::blocks(&e.rs);
+    let blocks = pin::blocks(&e.rs, &pin::read(&e.rs), Some(&n("spare")), d_clock());
     assert!(blocks.contains_key("spare"), "the block is in the ledger");
 
     // `--dry-run` writes the gate's line verbatim, then previews the move.

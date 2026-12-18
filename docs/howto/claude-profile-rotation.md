@@ -298,7 +298,10 @@ swap, by the usual [rules](#when-a-swap-happens). Run
 - **The hold gives way to a blocked login.** When the held login meets a
   standing block, such as its organisation's monthly spend limit, its
   credit limit, or a session or weekly limit an agent step recorded, the
-  hold is not followed until the block's recorded end (issue #3981). Each cycle then measures and
+  hold is not followed until the block's recorded end (issue #3981). The
+  same applies with no recorded block when the login's last stored reading
+  shows its session or week at 100%, until that window's stated reset: for
+  example a login you used by hand that filled its window. Each cycle then measures and
   can move to a login with room, after one line such as:
 
   ```
@@ -310,7 +313,7 @@ swap, by the usual [rules](#when-a-swap-happens). Run
   again, on whichever login is then live, and does not move back to
   `spare`. `rotate status` then shows `hold: spare (holding live login
   work, not spare)`. That login is not measured while held, so a standing
-  block on it releases the hold in the same way, with the line
+  block on it, or a stored reading at 100%, releases the hold in the same way, with the line
   `skip: pin on spare not followed: live login work blocked until <time>
   (<kind>); ignored until then`, and the cycle can move again, including
   back to `spare`. Run `switch spare` again to return to it, or

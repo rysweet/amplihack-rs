@@ -170,17 +170,15 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         println!("{line}");
     }
     // Issue #1691: a hold leaves the switch as the last cycle, so say it.
-    // Issue #3981: annotated while a standing block means the pin is not followed.
-    let blocks = ledger
-        .as_ref()
-        .map(|l| l.overflow_blocked.clone())
-        .unwrap_or_default();
-    // The live login as the ledger records it, so `hold:` says when the pin
-    // holds a login other than the one it names.
+    // Issue #3981: annotated while a standing block, or a stored reading
+    // with no room, means the pin is not followed. The live login as the
+    // ledger records it, so `hold:` says when the pin holds a login other
+    // than the one it names.
     let pin_live = ledger
         .as_ref()
         .and_then(|l| l.live.as_deref())
         .and_then(|s| ProfileName::parse(s).ok());
+    let blocks = super::pin::blocks(&rs, &pin, pin_live.as_ref(), at);
     if let Some(line) = super::pin::status_line(&pin, pin_live.as_ref(), &blocks, at) {
         println!("{line}");
     }
@@ -347,7 +345,8 @@ pub(super) fn on_overflow_line(
             // A pin holds every cycle before the overflow policy runs, so a
             // `profile switch` onto an overflow profile spends credits until
             // `profile switch --none`, plan capacity or not, unless it is blocked.
-            let gate = super::pin::gate(pin, Some(&n), &super::pin::blocks(rs), now);
+            let blocks = super::pin::blocks(rs, pin, Some(&n), now);
+            let gate = super::pin::gate(pin, Some(&n), &blocks, now);
             if *pin == super::pin::PinState::Pinned(n.clone())
                 && matches!(gate, super::pin::Gate::Held(_))
             {

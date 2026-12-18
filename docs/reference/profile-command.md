@@ -10999,7 +10999,8 @@ ALERT: overflow profile <name> hit its spend limit; blocked until <time>; rotati
 ```
 
 The login stays where it is in that cycle. From the next cycle the pin is not
-followed while the block stands, so the cycle measures and can move off the
+followed while the block stands, or while its stored reading shows a window
+at 100% that has not reset, so the cycle measures and can move off the
 blocked profile (issue #3981). A pinned
 plan login is never probed. A pinned profile in the auto-switch `exclude`
 list is never probed either: each held cycle logs
@@ -13890,7 +13891,7 @@ when it is a regular file owned by you that group and others cannot write.
 |----------|-------|----------|
 | Missing | Runs normally. | |
 | Names an existing profile | Held: after recovery and identify, before measuring. No swap and no measurement. The one probe a held cycle makes is the spend-limit check of a pinned live overflow profile with no active block (see [Pin and overflow](#pin-and-overflow)). Recorded as `held`, unless the last cycle is a `switched` record, which is kept. | ``skip: held by switch to <name>; run `amplihack profile switch --none` to release`` |
-| Names an existing profile with a standing block in the ledger (issue #3981) | Runs normally, as if no pin were set, until the block's recorded end. The file is left as it is. | `skip: pin on <name> not followed: blocked until <time> (<kind>); ignored until then` |
+| Names an existing profile with a standing block in the ledger, or whose stored reading shows a window at 100% that has not reset (issue #3981) | Runs normally, as if no pin were set, until the block's recorded end or the window's stated reset. The file is left as it is. | `skip: pin on <name> not followed: blocked until <time> (<kind>); ignored until then` |
 | Names a profile that no longer exists | Runs normally; the file is left for `switch --none` to remove. | `skip: pin names missing profile <name>; ignored` |
 | Not a valid name, too long, a symlink, a directory, not owned by you, writable by group or others, or unreadable | Held. Rotation fails closed rather than move a login you did not expect. Recorded as `held`, unless the last cycle is a `switched` record, which is kept. | ``skip: pin unreadable; run `amplihack profile switch --none` `` |
 
@@ -13921,6 +13922,23 @@ it has a standing block, the cycle logs
 `skip: pin on <name> not followed: live login <live> blocked until <time> (<kind>); ignored until then`
 and runs as if no pin were set. A block on the pinned login is named first.
 A block on any other login does not affect the pin.
+
+The gate also reads the stored reading of each of those two logins in
+`usage.json`, the one Claude's status line and `profile usage` record, with
+the bounds rule every reader of that file uses. A login with no standing
+ledger block whose reading shows its five-hour or seven-day window at 100%,
+with the window's stated reset still ahead, cannot serve until that reset,
+since use only rises within a window. It releases the pin exactly as a
+session or week block would, with the same lines, `<kind>` being
+`session limit` or `week limit` and `<time>` the reset (the later reset when
+both windows are full). This covers a login used outside any amplihack step,
+for which no step writes a block: without it, a login the pin holds and no
+held cycle measures could fill its window and stay held until
+`switch --none`. A reading stamped after the cycle's clock is ignored; in a
+usage-limit failure only the week counts, because its five-hour window was
+set from a step's message; one model's own week never counts. A newer
+reading with room ends it before the reset. Nothing is written to the
+ledger. A `usage.json` that is missing or cannot be read adds nothing.
 
 Every block kind counts, as it does for the decision, including a session or
 week limit an agent step recorded: the issue asks for a window at 100% to

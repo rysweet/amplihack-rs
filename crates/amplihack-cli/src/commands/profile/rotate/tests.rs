@@ -199,3 +199,6 @@ mod tests_issue_3981_cycle;
 #[path = "tests_issue_3981_live.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3981_live;
+#[path = "tests_issue_3981_reading.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3981_reading;

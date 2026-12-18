@@ -2,9 +2,10 @@
 //! `profile switch NAME` writes it after moving NAME's login into `~/.claude`;
 //! `profile switch --none` removes it. While it names a profile, no cycle
 //! swaps the login away, except while the pinned login, or a different live
-//! login the pin would hold, has a standing block in the ledger (issue
-//! #3981): then the cycle runs as if no pin were set, and the pin holds
-//! again once no such block stands. This is the only module
+//! login the pin would hold, cannot serve (issue #3981): it has a standing
+//! block in the ledger, or its stored reading in `usage.json` shows a window
+//! at 100% that has not reset. Then the cycle runs as if no pin were set,
+//! and the pin holds again once neither stands. This is the only module
 //! that reads or writes it.
 //!
 //! The pin is a separate file, not a ledger field, so a `rotate watch`
@@ -15,6 +16,7 @@ use super::decide::target::standing_block;
 use super::decide::target_msg::utc_minute;
 use super::ledger::{OverflowBlock, RotateState};
 use super::log::msg;
+use super::step_block::full_reading;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{
     euid, read_bounded_nofollow, write_private_atomic,
@@ -116,9 +118,10 @@ fn not_a_file(rs: &RotateState) -> ProfileError {
 /// removed profile is ignored, so a deleted profile cannot freeze rotation.
 ///
 /// Issue #3981: a pin is ignored while a login it would hold cannot serve,
-/// that is while [`blocked_pinned`] finds a standing block in `blocks` (the
-/// ledger's `overflow_blocked`, tested with `standing_block` at `now`) on
-/// the pinned login or on `live`, the login in `~/.claude`, when that is
+/// that is while [`blocked_pinned`] finds a standing block in `blocks` (as
+/// [`blocks`] builds it: the ledger's `overflow_blocked`, plus a stored
+/// reading that shows no room now; tested with `standing_block` at `now`)
+/// on the pinned login or on `live`, the login in `~/.claude`, when that is
 /// another profile. The second case is the login a cycle moved to while
 /// the pinned login was blocked: once that block ends the pin holds the
 /// host there unmeasured, so a block on it must release the pin too, or the
@@ -169,14 +172,44 @@ pub fn live_blocked_line(name: &ProfileName, live: &ProfileName, until: i64, kin
     )
 }
 
-/// The ledger's blocks for [`gate`]: empty when the ledger is absent or
-/// cannot be read, so the pin then holds as before. Read-only.
-pub fn blocks(rs: &RotateState) -> BTreeMap<String, OverflowBlock> {
-    rs.load_ledger()
+/// What [`gate`] and [`status_line`] read as blocks at `now`: the ledger's
+/// `overflow_blocked`, plus, for the login `state` pins and for `live`, a
+/// block from the login's stored reading in `usage.json` when that reading
+/// shows no room now and no ledger block stands on the login (issue #3981,
+/// the issue's "or its reading shows no room now"). A reading block is a
+/// session or week limit ending at the full window's stated reset
+/// (`step_block::full_reading`), so a login used outside any amplihack step,
+/// which no step's block covers, still releases the pin when its window
+/// fills; the pin holds again at the reset, or as soon as a newer reading
+/// shows room. Nothing is written back to the ledger.
+///
+/// A ledger or `usage.json` that is absent or cannot be read adds nothing,
+/// so the pin then holds as before. Read-only.
+pub fn blocks(
+    rs: &RotateState,
+    state: &PinState,
+    live: Option<&ProfileName>,
+    now: i64,
+) -> BTreeMap<String, OverflowBlock> {
+    let mut blocks = rs
+        .load_ledger()
         .ok()
         .flatten()
         .map(|l| l.overflow_blocked)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let pinned = match state {
+        PinState::Pinned(n) => Some(n),
+        _ => None,
+    };
+    for who in [pinned, live].into_iter().flatten() {
+        if standing_block(&blocks, who, now).is_some() {
+            continue;
+        }
+        if let Some(b) = full_reading(&rs.root, who, now) {
+            blocks.insert(who.as_str().to_string(), b);
+        }
+    }
+    blocks
 }
 
 /// The `rotate status` `hold:` line, or `None` with no pin. A pin [`gate`]

@@ -84,7 +84,7 @@ fn a_block_on_the_live_login_the_pin_holds_releases_the_pin() {
         pin::status_line(
             &pin::read(&e.rs),
             Some(&n("work")),
-            &pin::blocks(&e.rs),
+            &pin::blocks(&e.rs, &pin::read(&e.rs), Some(&n("work")), until),
             until
         )
         .as_deref(),
@@ -101,7 +101,7 @@ fn a_block_on_the_live_login_the_pin_holds_releases_the_pin() {
         LimitKind::Session
     ));
     handoff::apply_pending(&e.rs, until, &mut Sink::new(None, false, false));
-    let blocks = pin::blocks(&e.rs);
+    let blocks = pin::blocks(&e.rs, &pin::read(&e.rs), Some(&n("work")), until);
     let line = pin::live_blocked_line(&n("spare"), &n("work"), work_until, "session limit");
     assert_eq!(
         pin::gate(&pin::read(&e.rs), Some(&n("work")), &blocks, until),
