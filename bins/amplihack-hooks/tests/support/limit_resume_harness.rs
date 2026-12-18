@@ -27,7 +27,7 @@ use std::process::{Child, Command, Output, Stdio};
 
 #[path = "../../../../crates/amplihack-cli/tests/support/exec_stub.rs"]
 #[allow(dead_code)]
-mod exec_stub;
+pub mod exec_stub;
 
 /// What a held usage-limit screen looks like to the hook's screen check.
 pub const LIMIT_MENU: &str =
