@@ -231,13 +231,13 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let mut verdict = if failed_read { due(verdict) } else { verdict };
     let lasts = |c: &Measured| !short(c) || s.credit_fallback.is(&c.name); // #3977: on credits.
     let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c)) || !lasts(c);
-    let read_now = |n: &ProfileName| probes.iter().any(|(m, p)| m == n && fallback::read_now(p));
+    let read = |n: &ProfileName| fallback::read_of(&probes, &extra, n); // #3965: failed reads.
+    let live_short = live_name.is_some_and(|n| short(&Measured::new(n.clone(), &decided)));
     let unread: Vec<ProfileName> = unmeasured_plan.iter().chain(&refused).cloned().collect();
     let cy = fallback::Cycle {
         live: live_name,
         live_marked: on_overflow || live_over,
-        live_room: uncounted_room,
-        live_short: live_name.is_some_and(|n| short(&Measured::new(n.clone(), &decided))),
+        live_room: uncounted_room.unless_short(live_short), // #3977: room that cannot last.
         live_spend_limit: probe.spend_limit,
         live_ended: snap.ended_owner.is_some(),
         unread: &unread,
@@ -246,7 +246,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         overflow: &is_overflow,
         block: &active_block,
         kept_out: &out,
-        read_now: &read_now,
+        read: &read,
         now: t,
     };
     let fb = fallback::apply(&mut verdict.decision, s, &cy);
