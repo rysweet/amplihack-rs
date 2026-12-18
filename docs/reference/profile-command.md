@@ -9656,6 +9656,15 @@ login. A window whose stated reset falls within `ahead` is not judged, as it
 is back to 0 before the next move. With no rate, no target is passed over
 on this ground. A cycle whose only targets cannot last has no move.
 
+After a move, the series starts again with the reading of the new live
+login that the cycle made to confirm it (issue
+[#3977](https://github.com/rysweet/amplihack-rs/issues/3977)). A stored or
+passive figure does not start it. So the first cycle on the new login
+already has two points and the login's own rate. A login that another host
+began to use at the same time rises faster than the rate measured before
+the move, and that cycle projects its own rise and moves off before it
+reaches 100%, where before it had one point and no rate.
+
 The projected figure can add only a threshold swap, a stay note or the
 ALERT. The swap is decided by the same [target rule](#rotate-target-choice)
 as a measured one, with the live login's room taken on the projected figures,

@@ -3,7 +3,9 @@
 //! no file, process or clock. See "Projected swap" in
 //! docs/reference/profile-command.md.
 
-use super::super::super::super::decide::{Measured, Probed, Windows};
+use super::super::super::super::decide::{Measured, Probed, Reading, Windows};
+use super::super::super::super::fresh::{made_read, read_at};
+use super::super::super::super::observe::Probes;
 use super::super::super::super::settings::Settings;
 use super::super::projected;
 use super::{Point, SAME_WINDOW_SECS, Series};
@@ -227,5 +229,33 @@ impl Series {
                 let r = self.rate_of(figure, span).filter(|r| *r > 0.0);
                 r.is_some_and(|r| f.used + r * look as f64 >= 100.0)
             })
+    }
+}
+
+impl Series {
+    /// Issue #3977: starts the series afresh after a move onto `to`, with
+    /// the reading of `to` the cycle made in `probes` as its first point.
+    /// Without it the next cycle has one point and no rate, so a target
+    /// another host has just begun to use rises to its limit before the
+    /// projection can see it. Only a read made in this cycle seeds the
+    /// series (`made_read`); a stored or passive figure starts it empty.
+    pub(in crate::commands::profile::rotate) fn after_move(
+        &mut self,
+        to: &ProfileName,
+        probes: Option<&Probes>,
+        measured_at: i64,
+        t: i64,
+    ) {
+        self.clear();
+        let Some((_, p)) = probes.and_then(|(_, o)| o.iter().find(|(n, _)| n == to)) else {
+            return;
+        };
+        let read = made_read(p, measured_at)
+            .then(|| read_at(p, measured_at))
+            .flatten();
+        if let (Some(at), Reading::Measured { session, .. }) = (read, p.reading) {
+            let resets = p.windows.session.and_then(|w| w.resets_at);
+            self.note_weeks(to, at, session, resets, Weeks::of(p), t);
+        }
     }
 }

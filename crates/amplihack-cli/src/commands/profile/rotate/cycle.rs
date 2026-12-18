@@ -338,7 +338,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             let (off_key, onto_key) = (first.platform_live(), first.platform() == Some(&to));
             note_move(&mut out, tag, &from, &to, at, off_key, onto_key);
             ctx.failed_live = 0;
-            ctx.live_series.clear();
+            ctx.live_series.after_move(&to, probes, measured_at, now()); // #3977
             l = ctx.rs.load_ledger()?.unwrap_or_default();
             CycleOutcome::Swapped
         }

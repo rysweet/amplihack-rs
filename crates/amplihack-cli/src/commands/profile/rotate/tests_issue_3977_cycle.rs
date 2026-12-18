@@ -211,3 +211,73 @@ fn the_credit_fallback_is_taken_when_no_plan_login_can_last() {
     assert!(swaps[0].contains("work->reserve"), "{log}");
     assert!(log.contains("moving onto credit fallback reserve"), "{log}");
 }
+
+lane!(shared_target);
+
+/// Part 2, the 11:10:23Z case. Two hosts use the same logins. This host's
+/// live login has its week spent; it moves to `spare`, read at 62 per cent
+/// of its session, which the other host has just begun to use. Drawn on by
+/// both, `spare` reads 87 per cent one cycle later and 100 per cent the
+/// cycle after. The rate the live login showed before the move says
+/// nothing of the other host's draw. The series of `spare` starts at the
+/// reading the move was confirmed on, so the cycle that reads 87 per cent
+/// has its own rise of 25 points, projects past `--session-at` (95) and moves
+/// on to `other`, whose session has just reset. On main the series started
+/// empty at each move: one point and no rate, so it stayed until 100.
+#[test]
+fn a_target_that_rises_after_the_move_is_left_before_it_runs_out() {
+    use super::super::tests_swap::{CREDS, login, n, private};
+    use shared_target as l;
+    let e = env();
+    e.store.add(&n("other")).unwrap();
+    let account = serde_json::json!({"oauthAccount": {
+        "accountUuid": "u-other", "emailAddress": "other@example.com"}});
+    private(&e.root.join("other/.claude.json"), &account.to_string());
+    login(&e.root.join("other").join(CREDS));
+    let mut c = setup(&e, l::clock, l::measure, l::confirm);
+    c.settings.session_at = 95; // 87 per cent is below it: only a projection moves.
+    // Before the move `other` has no session room; it resets after it.
+    let cycles: [(Live, Vec<(&'static str, Probed)>); 3] = [
+        (
+            Live::Direct(20.0, 98.0),
+            vec![
+                ("spare", rd(62.0, 30.0, None)),
+                ("other", rd(100.0, 10.0, None)),
+            ],
+        ),
+        (
+            Live::Direct(87.0, 31.0),
+            vec![
+                ("work", rd(0.0, 98.0, None)),
+                ("other", rd(0.0, 10.0, None)),
+            ],
+        ),
+        (
+            Live::Direct(100.0, 32.0),
+            vec![
+                ("work", rd(0.0, 98.0, None)),
+                ("other", rd(0.0, 10.0, None)),
+            ],
+        ),
+    ];
+    let t0 = now();
+    let mut moves = Vec::new();
+    for (i, (live, others)) in cycles.into_iter().enumerate() {
+        l::CLOCK.store(t0 + CYCLE * i as i64, Ordering::SeqCst);
+        l::STEP.store(0, Ordering::SeqCst);
+        *l::LIVE.lock().unwrap() = vec![live];
+        *l::OTHERS.lock().unwrap() = others;
+        if run_cycle(&mut c, Mode::Watch).unwrap() == CycleOutcome::Swapped {
+            moves.push(i);
+            if moves.len() == 2 {
+                break;
+            }
+        }
+    }
+    let log = log_of(&e);
+    let swaps = swap_lines(&log);
+    assert_eq!(moves, vec![0, 1], "{log}");
+    assert!(swaps[0].contains("work->spare"), "{log}");
+    assert!(swaps[1].contains("spare->other"), "{log}");
+    assert!(swaps[1].contains("reason=projected"), "{log}");
+}
