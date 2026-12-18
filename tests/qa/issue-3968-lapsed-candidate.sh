@@ -28,6 +28,10 @@
 #      4b. the login has no refresh token: `needs sign-in`, no refresh;
 #      4c. the token server answers 503: `no account`, the alert naming the
 #          refresh's reason, never a bare `token expired`.
+#   5. One `rotate watch` process: the first cycle's renewal of `bb-lapse`
+#      fails, the token server then accepts, and the next interval cycle
+#      renews `bb-lapse`, reads it and moves the live login to it, with one
+#      alert in all and no re-exec.
 #
 # Needs socat (Linux). Runs locally and is not part of CI.
 #
@@ -53,6 +57,7 @@ SOCAT_PID=""
 DRAIN_PID=""
 WORK=""
 cleanup() {
+  [[ -z "${WATCH_PID:-}" ]] || kill "$WATCH_PID" 2>/dev/null || true
   [[ -z "$DRAIN_PID" ]] || kill "$DRAIN_PID" 2>/dev/null || true
   [[ -z "$SOCAT_PID" ]] || kill "$SOCAT_PID" 2>/dev/null || true
   wait 2>/dev/null || true
@@ -372,6 +377,83 @@ check_failed "case 4b: the login has no refresh token" 200 no "needs sign-in" "n
 # After a 503 the cycle's usage probe of the folder sends a refresh of its
 # own, as it does on main, so this case asks for at least one POST.
 check_failed "case 4c: the token server answers 503" 503 yes "no account" ": refresh (failed|not saved)$" 1
+
+# --- Case 5: one watch process, a failed renewal, then the next cycle ---------------
+# The fault was seen in a long-running `rotate watch`, so this case runs one
+# watch process. Every login but `bb-lapse` is over the session threshold, so
+# the live login has no target while `bb-lapse` is left out. The first cycle's
+# renewal of `bb-lapse` fails (503). The token server then accepts the
+# refresh. The next interval cycle, in the same process, renews `bb-lapse`,
+# reads it and moves the live login to it, with no second alert. The watch is
+# stopped by its own PID.
+INTERVAL="${QA_WATCH_INTERVAL:-6}"
+WATCH_PID=""
+watch_stop() {
+  [[ -z "$WATCH_PID" ]] || { kill "$WATCH_PID" 2>/dev/null || true; wait "$WATCH_PID" 2>/dev/null || true; }
+  WATCH_PID=""
+}
+# Wait for a pattern in the rotate log, at most $2 seconds; the log is a local file.
+log_wait() { # pattern seconds
+  local end=$((SECONDS + $2))
+  while (( SECONDS < end )); do
+    rotate_log 2>/dev/null | grep -Eq -- "$1" && return 0
+    kill -0 "$WATCH_PID" 2>/dev/null || return 1
+    sleep 0.5
+  done
+  return 1
+}
+cycle_lines() { grep -c " cycle live=" <<< "$(rotate_log)" || true; }
+new_home watch
+write_usage aa-slow 96 60
+write_usage cc-spare 96 60
+write_usage dd-host 96 60
+echo 503 > "$FX/token/bb-lapse"
+write_login "$ROOT/bb-lapse" bb-lapse "$(lapse_soon)"
+# No subshell: `env` replaces itself with the binary, so $! is the watch itself.
+env -C "$WORK" -i \
+  HOME="$QA_HOME" \
+  PATH="$QA_BIN_DIR:/usr/bin:/bin" \
+  TERM=dumb \
+  TMPDIR="$WORK/tmp" \
+  AMPLIHACK_SKIP_AUTO_INSTALL=1 \
+  AMPLIHACK_TEST_HOME_GUARD=1 \
+  AMPLIHACK_TEST_PROC_ROOT="$PROCT" \
+  AMPLIHACK_PROFILE_USAGE_API_BASE="http://127.0.0.1:$PORT" \
+  AMPLIHACK_PROFILE_USAGE_TOKEN_URL="http://127.0.0.1:$PORT/oauth/token" \
+  AMPLIHACK_PROFILE_USAGE_PROBE=direct \
+  "$BIN" profile rotate watch "${FLAGS[@]}" --interval "$INTERVAL" > "$WORK/stdout" 2> "$WORK/stderr" &
+WATCH_PID=$!
+echo "  $ amplihack profile rotate watch ${FLAGS[*]} --interval $INTERVAL   (pid <watch>)"
+log_wait "skip: bb-lapse \(no account\)" 60 || soft "case 5: the first cycle did not leave bb-lapse out as no account"
+first_posts="$(posts_for bb-lapse)"
+echo "  token server now accepts the refresh; refresh POSTs so far: $(tr '\n' ' ' < "$FX/posts")"
+rm -f -- "$FX/token/bb-lapse"
+log_wait " swap $LIVE->bb-lapse " $((INTERVAL * 4 + 30)) || soft "case 5: no later cycle moved the live login to bb-lapse"
+after_swap="$(cycle_lines)"
+# One more cycle after the move: it sends no further refresh.
+end=$((SECONDS + INTERVAL * 3 + 30))
+while (( SECONDS < end )) && [[ "$(cycle_lines)" -le "$after_swap" ]]; do
+  kill -0 "$WATCH_PID" 2>/dev/null || break
+  sleep 0.5
+done
+kill -0 "$WATCH_PID" 2>/dev/null || soft "case 5: the watch process $WATCH_PID was gone before it was stopped"
+self_pid="$(tr -dc 0-9 < "$ROOT/.auto-switch.d/rotate/rotate.pid" 2>/dev/null || true)"
+watched="$WATCH_PID"
+watch_stop
+log="$(rotate_log)"
+sed 's/^/  | /' <<< "$log"
+echo "  refresh POSTs: $(tr '\n' ' ' < "$FX/posts")"
+echo "  cycle lines: $(cycle_lines); rotate.pid names the one watch process, stopped by its PID: $([[ "$self_pid" == "$watched" ]] && echo yes || echo "no")"
+[[ "$first_posts" -ge 1 ]] || soft "case 5: the first cycle sent no refresh for bb-lapse"
+[[ "$(posts_for bb-lapse)" == $((first_posts + 1)) ]] \
+  || soft "case 5: after the token server accepted, bb-lapse got $(( $(posts_for bb-lapse) - first_posts )) refreshes, not 1"
+[[ "$(grep -c "ALERT: .*bb-lapse" <<< "$log" || true)" == 1 ]] || soft "case 5: not exactly one alert names bb-lapse"
+! grep -Eq "ALERT: .*bb-lapse.*: token expired$" <<< "$log" || soft "case 5: a bare token expired alert"
+[[ "$(grep -c "skip: bb-lapse " <<< "$log" || true)" == 1 ]] || soft "case 5: bb-lapse was skipped more than once"
+grep -q " cycle live=.* bb-lapse:s=5%,w=5%" <<< "$log" || soft "case 5: no cycle line lists bb-lapse with a fresh reading"
+[[ "$(live_token)" == "qa-bb-lapse" ]] || soft "case 5: ~/.claude holds $(live_token)"
+[[ "$self_pid" == "$watched" ]] || soft "case 5: rotate.pid names $self_pid, not the watch process $watched"
+pass "case 5: one watch process renewed bb-lapse in the next cycle after a failed renewal, read it and moved to it, with one alert"
 
 # The fake claude is asked only `auth status`, by the sign-in end reads.
 ! grep -vx "auth status" "$WORK/claude-calls" 2>/dev/null || fail "claude was started for more than auth status"
