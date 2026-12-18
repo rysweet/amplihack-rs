@@ -2223,3 +2223,109 @@ fn a_usage_401_with_an_ended_refresh_token_ends_the_login_and_starts_no_claude()
 fn reason_margin_ms() -> i64 {
     super::usage_direct::REFRESH_MARGIN_SECS * 1000
 }
+
+// ---------------------------------------------------------------------------
+// Issue #3977 part 5: a passive reading whose window has reset
+// ---------------------------------------------------------------------------
+
+/// A stored reading for `spare`, observed `age` seconds ago, whose session
+/// resets at `s_reset` and week at `w_reset`.
+fn seed_passive_reset(s: &Setup, age: i64, session: f64, s_reset: i64, w_reset: i64) {
+    let state = s.root.join(".auto-switch.d");
+    fs::create_dir_all(&state).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    let usage = json!({"version": 1, "accounts": {"spare": {
+        "five_hour": {"used_percentage": session, "resets_at": s_reset},
+        "seven_day": {"used_percentage": 14.0, "resets_at": w_reset},
+        "observed_at": now() - age,
+        "source": "statusline"
+    }}});
+    let p = state.join("usage.json");
+    fs::write(&p, usage.to_string()).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+/// The endpoint after the session reset: session 0%, week 14%.
+fn reset_server() -> FakeHttp {
+    FakeHttp::start(|_, _| Reply::json(200, &body(0.0, 14.0, false)))
+}
+
+/// The case of 10:01:14Z: the stored reading is within the passive age
+/// limit, at session 100%, and its session reset is a minute past. It says
+/// nothing of the new window, so the login is read from the endpoint.
+#[test]
+fn a_passive_reading_whose_session_has_reset_is_not_used() {
+    let s = setup();
+    let n = now();
+    seed_passive_reset(&s, 240, 100.0, n - 60, n + 3 * 86_400);
+    let fake = reset_server();
+    let fb = Fallback::new();
+    let p = read(
+        &env_for(&fake, ProbeMode::Ordered),
+        &s.plan(),
+        &s.root,
+        n,
+        |m| fb.run(m),
+    );
+    assert_eq!(p.source, Some(Source::Direct));
+    assert_eq!((session(&p), week(&p)), (Some(0.0), Some(14.0)));
+    assert_eq!(fake.seen().len(), 1);
+}
+
+/// The same for a week whose reset has passed.
+#[test]
+fn a_passive_reading_whose_week_has_reset_is_not_used() {
+    let s = setup();
+    let n = now();
+    seed_passive_reset(&s, 240, 20.0, n + 3600, n - 60);
+    let fake = reset_server();
+    let fb = Fallback::new();
+    let p = read(
+        &env_for(&fake, ProbeMode::Ordered),
+        &s.plan(),
+        &s.root,
+        n,
+        |m| fb.run(m),
+    );
+    assert_eq!(p.source, Some(Source::Direct));
+    assert_eq!(fake.seen().len(), 1);
+}
+
+/// A reset exactly at the read's time counts as passed, as the cached
+/// endpoint reading's rule has it.
+#[test]
+fn a_passive_reading_whose_session_resets_now_is_not_used() {
+    let s = setup();
+    let n = now();
+    seed_passive_reset(&s, 240, 100.0, n, n + 3 * 86_400);
+    let fake = reset_server();
+    let fb = Fallback::new();
+    let p = read(
+        &env_for(&fake, ProbeMode::Ordered),
+        &s.plan(),
+        &s.root,
+        n,
+        |m| fb.run(m),
+    );
+    assert_eq!(p.source, Some(Source::Direct));
+}
+
+/// A reading whose windows are all still open stands in, as before.
+#[test]
+fn a_passive_reading_with_open_windows_is_still_used() {
+    let s = setup();
+    let n = now();
+    seed_passive_reset(&s, 240, 100.0, n + 60, n + 3 * 86_400);
+    let fake = reset_server();
+    let fb = Fallback::new();
+    let p = read(
+        &env_for(&fake, ProbeMode::Ordered),
+        &s.plan(),
+        &s.root,
+        n,
+        |m| fb.run(m),
+    );
+    assert_eq!(p.source, Some(Source::Passive));
+    assert_eq!(session(&p), Some(100.0));
+    assert!(fake.seen().is_empty());
+}

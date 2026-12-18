@@ -241,7 +241,12 @@ account. The entry is used only when all of these hold:
   `AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS` seconds ago;
 - at least one of its windows passes the same plausibility check as a
   status-line reading: a finite percentage, and a reset from one day before
-  to eight days after now.
+  to eight days after now;
+- no window the entry reports (session, all-models week or a per-model
+  week) has a reset at or before now. A reading taken before a reset says
+  nothing of the new window, so a login whose listed reset has passed is
+  read afresh (issue #3977). The login's cached endpoint reading follows
+  the same rule.
 
 Otherwise the profile is read directly. The live profile is no exception:
 a stale reading for it is read directly like any other.

@@ -3,6 +3,12 @@
 //! The case of 10:01:14Z: a kept reading at session 100% whose reset was a
 //! minute past at the cycle's time. A direct read a minute later showed
 //! session 0%, week 14%. The harness is `tests_issue_3728_walk.rs`.
+//!
+//! The route of that case was the read itself: a stored status-line reading
+//! in `usage.json`, within the passive age limit, stood in for the read with
+//! its session reset passed, so the cycle saw session 100%. The passive step
+//! now refuses such a reading (`usage_source::reset_since`), tested in
+//! `tests_usage_source.rs`. These tests guard the cycle once the read answers.
 
 use super::*;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter_deployed;

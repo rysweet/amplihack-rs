@@ -100,13 +100,15 @@ fn issue_3301_limit_recording_preserves_model_weeks_through_passive_reconstructi
     assert_eq!(retained.report.week_models[0].used_percentage, 100.0);
     assert_eq!(retained.report.week_models[0].observed_at, Some(observed));
     // A later session-only observation must keep the model evidence too.
+    // Its session window outlasts the model week (issue #3977): a passive
+    // reading with a window reset by the read time is not used.
     record_usage_at(
         tmp.path(),
         &[Observation {
             profile: "spare".into(),
             account: "spare".into(),
             report: UsageReport {
-                session: Some(window("session", 0.0, model_reset)),
+                session: Some(window("session", 0.0, model_reset + 3600)),
                 ..UsageReport::empty(UsageState::Ok)
             },
         }],

@@ -459,8 +459,11 @@ fn read_without_claude(
     retry_parent: &Path,
     now: i64,
 ) -> Result<Probe, Miss> {
+    // Issue #3977 part 5: a stored reading with a window that has reset
+    // since says nothing of the new window, so the login is read instead.
     if let Some(name) = &plan.passive
         && let Some(report) = super::usage_passive::fresh(root, name, env.passive_max_age, now)
+        && !reset_since(&report, now)
     {
         if let Some(declined) = declined(env, plan, root, retry_parent) {
             return Ok(declined);
@@ -528,13 +531,7 @@ fn cached(
     if !(0..=max_age).contains(&age) {
         return None;
     }
-    let reset = [&report.session, &report.week_all]
-        .into_iter()
-        .flatten()
-        .chain(&report.week_models)
-        .filter_map(|w| w.resets_at)
-        .any(|at| at <= now_s);
-    if reset {
+    if reset_since(&report, now_s) {
         return None;
     }
     let mut p = Probe::read(report, Source::Cached);
@@ -542,6 +539,20 @@ fn cached(
         p.spend = Spend::NotProbed;
     }
     Some(p)
+}
+
+/// Whether a window of the stored reading `report` (session, all-models
+/// week or a per-model week) has a reset at or before `now`: the reading
+/// was taken in an earlier window and does not stand for the login now.
+/// The passive step and the cached endpoint reading share this rule.
+#[cfg(unix)]
+fn reset_since(report: &super::usage_parse::UsageReport, now: i64) -> bool {
+    [&report.session, &report.week_all]
+        .into_iter()
+        .flatten()
+        .chain(&report.week_models)
+        .filter_map(|w| w.resets_at)
+        .any(|at| at <= now)
 }
 
 /// No direct read off Unix: the credentials checks it needs are Unix-only.
