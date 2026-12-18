@@ -12398,9 +12398,18 @@ at the moment of each read. A token that lapses after the first check, while
 the cycle reads the other candidates, is renewed in the same way (issue
 #3968). Before that, it was passed over as `no account` with a
 `token expired` alert for that one cycle, and the next cycle, whose clock
-is taken after the lapse, renewed it. This shortens that delay by one
-cycle. It does not explain the exclusion across many cycles that issue
-#3968 reports, which had another cause.
+is taken after the lapse, renewed it. Nothing about the failure is kept
+across cycles: each cycle reads every candidate's identity again.
+
+A login that is back among the candidates writes no alert, and the `skip:`
+lines are written again only when the set of skipped profiles changes, with
+no line for a profile that left it. The rotate log shows its return as its
+entry on the `cycle` line, which lists only candidates. A watch cycle that
+settles before it reaches the login decides on the reading the watch kept
+of it, marked `cached=<n>s`, as for any candidate the
+[walk](#rotate-wake) does not reach. That reading stands only while every
+window it reports has a reset still to come, and the freshness gate reads
+the login again before any swap to it.
 
 - Only candidates are renewed. The live login is renewed only by the cycle's
   one refresh of an [expired live login](#an-expired-live-login). A profile

@@ -391,8 +391,7 @@ fn a_second_snapshot_of_the_cycle_sends_no_second_refresh() {
 /// lapse, and the two cycles send exactly one refresh between them. Without
 /// the change the first cycle skips it and the second renews it; with it,
 /// the first renews it and the second sends nothing. Either way the login
-/// is not held out across cycles by this race, so a multi-cycle exclusion
-/// such as the one #3968 reports has another cause.
+/// is not held out across cycles by this race.
 #[test]
 fn the_next_watch_cycle_has_the_lapsed_login_as_a_candidate() {
     let (e, mut ctx) = setup(200);
@@ -409,5 +408,75 @@ fn the_next_watch_cycle_has_the_lapsed_login_as_a_candidate() {
     assert!(snap.candidates.contains(&n("spare")), "{:?}", snap.skips);
     assert_eq!(skip_of(&snap, "spare"), None);
     assert_eq!(posts_for(&dir), 1, "one refresh across the two cycles");
+    assert_no_token_text(&e);
+}
+
+/// Moves the cycle clock to the next whole second of the UTC clock, as the
+/// next `--interval` cycle of the same watch process takes it.
+fn next_cycle_second() {
+    let last = cycle_now();
+    while utc_ms().div_euclid(1000) <= last {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    CYCLE_SECS.with(|c| c.set(utc_ms().div_euclid(1000)));
+}
+
+/// The rotate log's `cycle` lines.
+fn cycle_lines(e: &Env) -> Vec<String> {
+    log_of(e)
+        .lines()
+        .filter(|l| l.contains(" cycle "))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The maintainer's rotate log: a login whose token lapses once is passed
+/// over with one alert, and no later cycle alerts for it again. In the same
+/// watch process, with no re-exec, the next interval cycle after which a
+/// refresh succeeds renews it once, reads its identity and has it among the
+/// candidates again: the decision has a reading for it and its entry is on
+/// the cycle line. Nothing holds a `no account` result across cycles, and
+/// the unbound-read gate plays no part. A login back among the candidates
+/// writes no alert and no skip line, so the log shows its return only by
+/// its entry on the cycle line.
+#[test]
+fn a_login_whose_renewal_failed_once_is_back_in_the_next_interval_cycle() {
+    let (e, mut ctx) = setup(503);
+    let dir = e.root.join("spare");
+    lapse_within_the_cycle_second(&e.slot("spare"), true);
+    run_cycle(&mut ctx, Mode::Watch).unwrap();
+    let log = log_of(&e);
+    assert_eq!(posts_for(&dir), 1, "{log}");
+    assert_eq!(alerts_for(&e, "spare").len(), 1, "{log}");
+    assert!(log.contains("skip: spare (no account)"), "{log}");
+    let first_cycles = cycle_lines(&e).len();
+    assert!(
+        !cycle_lines(&e).iter().any(|l| l.contains("spare:")),
+        "a login left out is not on the cycle line: {log}"
+    );
+
+    ANSWER.with(|c| c.set(200));
+    next_cycle_second();
+    run_cycle(&mut ctx, Mode::Watch).unwrap();
+    let log = log_of(&e);
+    assert_eq!(posts_for(&dir), 2, "one refresh in each of the two cycles");
+    assert_eq!(alerts_for(&e, "spare").len(), 1, "no second alert: {log}");
+    assert_eq!(log.matches("skip: spare (no account)").count(), 1, "{log}");
+    let saved = json(&e.slot("spare"));
+    assert!(saved["claudeAiOauth"]["expiresAt"].as_i64().unwrap() > utc_ms());
+    let cycles = cycle_lines(&e);
+    assert!(cycles.len() > first_cycles, "{log}");
+    assert!(
+        cycles[first_cycles..].iter().any(|l| l.contains("spare:")),
+        "the renewed login is on the next cycle line: {log}"
+    );
+    let snap = take_snapshot(&e, &ctx);
+    assert!(snap.candidates.contains(&n("spare")), "{:?}", snap.skips);
+    assert!(snap.measured_account(&n("spare")).is_some());
+
+    next_cycle_second();
+    run_cycle(&mut ctx, Mode::Watch).unwrap();
+    assert_eq!(posts_for(&dir), 2, "a renewed token is not refreshed again");
+    assert_eq!(alerts_for(&e, "spare").len(), 1, "{}", log_of(&e));
     assert_no_token_text(&e);
 }

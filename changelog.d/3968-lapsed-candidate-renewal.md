@@ -13,8 +13,10 @@
   renewal the token server rejects, or a lapsed login with no refresh token,
   leaves the login out as `needs sign-in`; any other failure leaves it out as
   `no account` with the refresh's reason. At most one refresh is sent per
-  folder per cycle. Before this change the next cycle already renewed such a
-  login, so the change saves one cycle; it does not account for the
-  exclusion across many cycles reported in
-  [#3968](https://github.com/rysweet/amplihack-rs/issues/3968), which
-  remains open.
+  folder per cycle. Before this change the next cycle renewed such a login
+  and had it among the candidates again, with no alert and no skip line, so
+  the rotate log showed its return only as its entry on the cycle line. A
+  watch cycle that settles before it reaches the login decides on the
+  reading it kept of it, shown as `cached=<n>s`, as for any candidate the
+  walk does not reach
+  ([#3968](https://github.com/rysweet/amplihack-rs/issues/3968)).
