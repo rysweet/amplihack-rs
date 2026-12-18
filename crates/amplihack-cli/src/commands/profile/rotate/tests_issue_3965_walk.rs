@@ -8,18 +8,20 @@
 //!   ends with no move.
 //! - Part 3: when a candidate's read answered in the cycle, no unconfirmed
 //!   move is made onto a candidate whose read failed. With no credit login
-//!   the cycle stays. With one named, the credit fallback's rules of #3867
-//!   apply as they are: the refused candidate's room is unknown, which keeps
-//!   the fallback out, so the cycle stays too; the control shows the same
-//!   cycle taking the fallback once that candidate's read answers. The API
-//!   key is never read, so it is no read that answered.
+//!   the cycle stays. With one named, the credit fallback is taken: by the
+//!   maintainer's ruling on #3967, the refused candidate's read failed in the
+//!   cycle, so its unknown room does not keep the fallback out. The control
+//!   shows the same cycle taking the fallback when that candidate's read
+//!   answers with no room. The API key is never read, so it is no read that
+//!   answered.
 //! - Part 4: the home key does not keep a login whose sign-in ends within the
 //!   margin on its near-the-line swap after a 429.
 //!
 //! The tests assert the outcome, which login is live, the read counts, the
 //! swap reason, the room the ledger records and, in part 3, what the credit
-//! fallback's rules decided (`Ctx::fallbacks`). Only part 2 looks at the log,
-//! for whether a `stay:` line was written at all.
+//! fallback's rules decided (`Ctx::fallbacks`). Only parts 2 and 3 look at
+//! the log: part 2 for whether a `stay:` line was written at all, and part 3
+//! for the one swap line, onto the fallback with its reason.
 
 use super::*;
 use crate::commands::profile::rotate::fresh_msg::aged_stay;
@@ -178,7 +180,7 @@ fn a_cycle_that_holds_every_candidate_back_and_stays_writes_the_stay_line() {
 /// named as the credit fallback. Runs the cycle and hands `check` the fleet,
 /// the context (for [`Ctx::fallbacks`]), the outcome and the reads of
 /// [`LOGINS`]. At 708409265 the refused case moved onto `alder`, with or
-/// without `elm`.
+/// without `elm`. At 82fcc209f, with `elm`, it stayed on `work`.
 fn blocked_event_cycle(
     credit: bool,
     alder_answers: bool,
@@ -238,32 +240,41 @@ fn after_other_reads_answered_a_refused_candidate_is_not_moved_onto_and_the_host
     });
 }
 
+/// The swap lines the cycle wrote, each without its time.
+fn swap_lines(f: &Fleet) -> Vec<String> {
+    let written = written_since(f, 0).into_iter();
+    written.filter(|l| l.starts_with("swap ")).collect()
+}
+
 /// Part 3 with `elm` named as the credit fallback. No move is made onto
-/// `alder`, and the fallback's own rules (issue #3867), which this change
-/// leaves as they are, decide on the ALERT the cycle gives: `alder`'s read
-/// was refused and its last good reading showed room, so its room is
-/// unknown, and unknown room keeps the fallback out. The rules ran (they
-/// gave a decision, which they give only when a fallback is named) and left
-/// the ALERT: no move onto `elm`, nothing on credits. The host stays on
-/// `work` under its block. Only `alder`'s unknown room tells this cycle from
+/// `alder`, and the credit fallback is taken. `work` is under a block, so it
+/// cannot run. `birch`'s and `spare`'s reads answered with no room, and
+/// `alder`, the only plan login whose room is unknown, is unknown because
+/// its own read was refused in this cycle. By the maintainer's ruling on
+/// #3967 a read that failed is no evidence of room, so it does not keep the
+/// fallback out: the host moves onto `elm` on credits, and the one swap line
+/// is the fallback's. Only `alder`'s refused read tells this cycle from
 /// [`when_every_plan_read_answers_with_no_room_the_named_credit_fallback_is_taken`].
 #[test]
-fn after_other_reads_answered_the_refused_candidates_unknown_room_keeps_the_credit_fallback_out() {
+fn after_other_reads_answered_a_refused_candidate_leaves_the_named_credit_fallback_to_be_taken() {
     blocked_event_cycle(true, false, |f, c, outcome, got| {
         let log = f.log();
         assert!(!f.live_is("alder"), "no move onto alder: {log}");
-        assert!(!f.live_is("elm"), "no move onto elm: {log}");
-        assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
-        assert!(f.live_is("work"), "{log}");
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("elm"), "{log}");
         assert_eq!(got, [1; 4], "each read once: {log}");
         assert_eq!(reads("elm"), ELM_READS, "elm: {log}");
         let fb = fallback_of(c);
-        assert_eq!(
-            fb.decided,
-            Some(Decision::Alert),
-            "considered, left: {fb:?}"
-        );
-        assert!(!fb.on_credit, "not on credits: {fb:?}");
+        let onto_elm = Decision::Swap {
+            to: name("elm"),
+            reason: Reason::CreditFallback,
+        };
+        assert_eq!(fb.decided, Some(onto_elm), "{fb:?}");
+        assert!(fb.on_credit, "on credits: {fb:?}");
+        let swaps = swap_lines(f);
+        let reason = format!(" reason={}", Reason::CreditFallback.as_str());
+        let onto = |l: &String| l.starts_with("swap work->elm ") && l.ends_with(&reason);
+        assert!(swaps.len() == 1 && onto(&swaps[0]), "{swaps:?}: {log}");
     });
 }
 

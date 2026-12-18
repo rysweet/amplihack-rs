@@ -705,7 +705,9 @@ fn the_unconfirmed_move_comes_before_the_credit_fallback() {
 /// of [`the_unconfirmed_move_comes_before_the_credit_fallback`] with
 /// `reserve`'s figures read in the cycle. That read answered, and `rr`'s
 /// did not, so no move is made onto `rr` on its stored reading. `rr` is not
-/// read again.
+/// read again. By the maintainer's ruling on #3967, `rr`'s room is unknown
+/// only because its own read failed in the cycle, which does not keep the
+/// credit fallback out, so the gate ends with the move onto `reserve`.
 #[test]
 fn a_read_of_the_credit_fallback_login_that_answered_rules_out_the_blind_move() {
     let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
@@ -722,7 +724,11 @@ fn a_read_of_the_credit_fallback_login_that_answered_rules_out_the_blind_move() 
     assert_ne!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
     assert_eq!(m.seen.unconfirmed, None);
     assert_eq!(calls("rr"), 0, "rr's failed probe is not read again");
-    assert_eq!(m.decision, Decision::Alert, "{:?}", m.fresh_lines);
+    let onto_reserve = Decision::Swap {
+        to: name("reserve"),
+        reason: Reason::CreditFallback,
+    };
+    assert_eq!(m.decision, onto_reserve, "{:?}", m.fresh_lines);
 }
 
 /// Issue #3965, part 3, with a credit login read inside the gate. The live
