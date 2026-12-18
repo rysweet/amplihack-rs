@@ -7182,7 +7182,9 @@ Every non-dry-run cycle runs these steps in order:
    [hand-change recovery](#rotate-hand-change-recovery), then
    [identify](#rotate-live-profile) the live profile, [seed](#seeding-a-record)
    its record if one is missing and allowed, and find the
-   [candidates](#rotate-candidates). Hand-change recovery makes its
+   [candidates](#rotate-candidates). A candidate whose token has lapsed is
+   [renewed once](#renewal-of-a-lapsed-candidate) before the cycle passes
+   it over. Hand-change recovery makes its
    identity reads here, under the lock, unless the last swap is under
    `SWAP_GRACE` old. Identification and swap authorization have their own
    required trusted readings, including during that recovery grace. If
@@ -11782,6 +11784,11 @@ A refusal from the scan names the profile:
 Swap recovery and `--dry-run` refresh nothing, and a refusal from their scan
 names the profile in the same way.
 
+A candidate's identity read follows the same rule: a candidate whose token
+has lapsed is renewed once before the read, as
+[Renewal of a lapsed candidate](#renewal-of-a-lapsed-candidate) describes,
+and only a renewal that fails leaves it out.
+
 Immediately before exchange, both logins must still identify the full
 accounts in the accepted measurement snapshot. Logins and material ownership
 dependencies are validated under the state and refresh locks. Required
@@ -12373,7 +12380,52 @@ set of skipped profiles changes, and by the one-shot command on every run.
 | `leased` | Its login is on loan to another profile's session in the auto-switch ledger. |
 | `hosting` | Its directory hosts another account's login in the auto-switch ledger. |
 | `parked` | `<root>/.auto-switch.d/parked/<name>/.credentials.json` exists: auto-switch has parked the profile's own login. An empty `parked/<name>` folder does not count. |
-| `no account` | Its login has no usable trusted account evidence for the required ownership check. Session display data cannot supply it. The cycle also writes `ALERT: trusted login identity unavailable for profile <name>: <cause>`, with the [cause](#identity-read-causes). The login is not a target this cycle and is counted as `unknown (identity unavailable)` in the [no-target line](#rotate-no-target). |
+| `no account` | Its login has no usable trusted account evidence for the required ownership check. Session display data cannot supply it. The cycle also writes `ALERT: trusted login identity unavailable for profile <name>: <cause>`, with the [cause](#identity-read-causes). The login is not a target this cycle and is counted as `unknown (identity unavailable)` in the [no-target line](#rotate-no-target). A login whose token has lapsed reaches this reason only after a [renewal](#renewal-of-a-lapsed-candidate) that failed for a reason other than those of `needs sign-in`; the cause is then normally the renewal's reason, such as `refresh busy` or `refresh not saved`. The cause can still be `token expired` when the folder was already renewed earlier in the same cycle and its token is found lapsed again (a token server that answered with an expiry already past, or a file another writer replaced), because at most one refresh is sent per folder per cycle. |
+| `needs sign-in` | Only a fresh sign-in can renew its login: the token server rejected the cycle's [renewal](#renewal-of-a-lapsed-candidate) (`refresh rejected (http 400)` or `refresh rejected (http 401)`), or the access token has lapsed and there is no refresh token, or the sign-in has ended. The cycle writes the [needs-sign-in alert](#rotate-log), `ALERT: profile <name> needs sign-in: identity read: <cause>...; expiresAt <time>`. The login is not a target and holds no move. |
+
+#### Renewal of a lapsed candidate
+
+A cycle that may write logins (not `--dry-run`) renews a candidate whose
+access token is at or past its `expiresAt` once, before its identity is read
+and before the cycle would pass it over. The renewal is the
+[direct read's refresh](#token-refresh), with refresh allowed, under the
+folder's `.oauth_refresh.lock`, the same one `profile usage` makes for a
+login that is not live and not leased. The login is then read once more, and
+a login read this way is a candidate in the same cycle.
+
+The expiry is checked when the cycle starts reading the candidates and again
+at the moment of each read. A token that lapses after the first check, while
+the cycle reads the other candidates, is renewed in the same way (issue
+#3968). Before that, it was passed over as `no account` with a
+`token expired` alert for that one cycle, and the next cycle, whose clock
+is taken after the lapse, renewed it. Nothing about the failure is kept
+across cycles: each cycle reads every candidate's identity again.
+
+A login that is back among the candidates writes no alert, and the `skip:`
+lines are written again only when the set of skipped profiles changes, with
+no line for a profile that left it. The rotate log shows its return as its
+entry on the `cycle` line, which lists only candidates. A watch cycle that
+settles before it reaches the login decides on the reading the watch kept
+of it, marked `cached=<n>s`, as for any candidate the
+[walk](#rotate-wake) does not reach. That reading stands only while every
+window it reports has a reset still to come, and the freshness gate reads
+the login again before any swap to it.
+
+- Only candidates are renewed. The live login is renewed only by the cycle's
+  one refresh of an [expired live login](#an-expired-live-login). A profile
+  skipped as `live`, `excluded`, `session running`, `leased`, `hosting` or
+  `parked` is never renewed by this step, and nor is a folder whose identity
+  the cycle takes from local files only.
+- At most one refresh is sent for a folder in a cycle. A second read of the
+  same folder in that cycle, such as a revalidation's, gives the first
+  attempt's result and sends nothing.
+- A renewal that fails leaves the login out for this cycle, and the cycle
+  goes on with the other candidates. A rejected refresh, or a lapsed token
+  with no refresh token, gives `needs sign-in`. Any other
+  failure gives `no account`, with the refresh's reason as the cause. Each
+  has its own alert that names the profile. The next cycle tries once more.
+- A renewal that succeeds costs nothing from the 30-second identity-work
+  limit. One that fails costs at most one read's 5-second bound.
 
 ### Rotate swap
 

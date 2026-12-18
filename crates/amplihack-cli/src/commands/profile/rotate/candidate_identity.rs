@@ -16,6 +16,8 @@ type CandidateReads = (
 /// Issue #2378: a candidate whose token has expired is renewed once first,
 /// through `ctx.refresh`, unless the run is read-only (`--dry-run`). The
 /// expiry is compared in epoch milliseconds from the cycle's UTC clock.
+/// Issue #3968: a token that lapses after that clock was taken, before its
+/// read, gets the same one renewal ([`super::super::login_identity::Reader::oauth_renewed`]).
 pub fn accounts_with(ctx: &Ctx, candidates: &[ProfileName]) -> CandidateReads {
     let mut accounts = Vec::with_capacity(candidates.len());
     let mut refusals = Vec::new();
