@@ -137,6 +137,10 @@ pub enum Won {
     NotLiveElsewhere,
     /// By name order, at equal room and week.
     Name,
+    /// Issue #3977: the sign-in lifetime preference (#3808) chose the
+    /// target over a login the room ranking put first, because the
+    /// other's sign-in ends sooner, inside `--sign-in-end-alert-days`.
+    Lifetime,
     /// A rule other than the room ranking chose the target: a reset that
     /// has passed, plan room, or the overflow rules.
     Other,
@@ -153,6 +157,7 @@ impl Won {
             Self::Week => "the target ranks first by the lower week at equal room",
             Self::NotLiveElsewhere => "the target ranks first by not being live in another rotator",
             Self::Name => "the target ranks first by name at equal room and week",
+            Self::Lifetime => "the target was chosen over more room by its later sign-in end",
             Self::Other => "the target was chosen by a rule other than the room ranking",
         }
     }

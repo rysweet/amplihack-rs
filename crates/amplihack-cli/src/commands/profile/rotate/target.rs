@@ -135,6 +135,17 @@ pub enum LiveRoom {
     Room(u8),
 }
 
+impl LiveRoom {
+    /// Issue #3977: room now that cannot last to the next move at the
+    /// measured rate (`short`, `Series::runs_out`) counts as none.
+    pub fn unless_short(self, short: bool) -> Self {
+        match self {
+            Self::Room(_) if short => Self::NoRoom,
+            room => room,
+        }
+    }
+}
+
 /// The live login's [`LiveRoom`]; `blocked` is an active recorded block on it.
 pub fn live_room(live: &Reading, blocked: bool) -> LiveRoom {
     if blocked {

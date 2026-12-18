@@ -1,8 +1,6 @@
-//! Step 5 of a cycle: the overflow-aware decision on the cycle's probes (split from `observe.rs`).
-//! Issue #2910: decided with the cycle's [`Extra`] (probe labels and last good readings), on the
-//! one target rule, and with what the cycle saw of each login kept in [`Measurement::seen`] for its
-//! lines. Each pass loads the rotate ledger; passes share one snapshot of model usage, history is
-//! read at the edge (`Extra::for_cycle`), and `decide_measured` is in `observe.rs` (#3867).
+//! Step 5 of a cycle: the overflow-aware decision on the cycle's probes (from `observe.rs`), with the
+//! cycle's [`Extra`] (#2910), on the one target rule; what it saw goes to [`Measurement::seen`].
+//! Passes share one model-usage snapshot; history is read at `Extra::for_cycle` (#3867).
 
 use super::super::cycle::Ctx;
 use super::super::damp::hold_end::{self, Facts};
@@ -156,8 +154,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         false => Vec::new(),
     };
     let paid_far = |c: &Measured| is_overflow(&c.name) && !paid_cross && far(c);
+    let short =
+        |c: &Measured| !is_overflow(&c.name) && ctx.live_series.runs_out(live_name, c, s, t); // #3977
     let no_target = |c: &Measured, due: &[String]| {
-        let spent = (c.spend_limit && !credit(&c.name)) || week::sideways(s, due, c);
+        let spent = (c.spend_limit && !credit(&c.name)) || week::sideways(s, due, c) || short(c);
         spent || paid_far(c) || blocked(&c.name) || extra.keeps_out(&c.name)
     };
     // An unreadable ledger already failed closed; only a missing ledger has no blocks.
@@ -178,7 +178,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         closed.entry(n.to_string()).or_insert_with(none);
     }
     let (unmeasured_plan, refused) = (snap.unmeasured_plan(), snap.refused_plan());
-    // Every rule runs on the live reading at no less than its window high (#3181).
     let regains_first = extra.regains_first.clone(); // #3860: `fresh_regain::kept`.
     let input = OverflowInput {
         settings: s,
@@ -230,13 +229,15 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
     let mut verdict = if failed_read { due(verdict) } else { verdict };
-    let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
+    let lasts = |c: &Measured| !short(c) || s.credit_fallback.is(&c.name); // #3977: on credits.
+    let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c)) || !lasts(c);
     let read = |n: &ProfileName| fallback::read_of(&probes, &extra, n); // #3965: failed reads.
+    let live_short = live_name.is_some_and(|n| short(&Measured::new(n.clone(), &decided)));
     let unread: Vec<ProfileName> = unmeasured_plan.iter().chain(&refused).cloned().collect();
     let cy = fallback::Cycle {
         live: live_name,
         live_marked: on_overflow || live_over,
-        live_room: uncounted_room,
+        live_room: uncounted_room.unless_short(live_short), // #3977: room that cannot last.
         live_spend_limit: probe.spend_limit,
         live_ended: snap.ended_owner.is_some(),
         unread: &unread,
@@ -253,8 +254,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let ending = sign_in_end::live_ending(snap, s, measured_at);
     let exempt = live_name.is_some_and(|n| s.credit_fallback.is(n)) || ending;
     let (label, live_label) = (extra.live_label.filter(|_| !exempt), extra.live_label);
-    // A spend limit on a live overflow profile is handled by its block, so
-    // it does not count towards the failed live probes; nor does a 429 (#3879).
+    // A spend limit on a live overflow profile counts through its block; a 429 neither (#3879).
     let failed = if live_over && probe.spend_limit {
         ctx.failed_live
     } else {

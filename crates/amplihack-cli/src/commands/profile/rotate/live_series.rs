@@ -35,11 +35,13 @@ pub const SAME_WINDOW_SECS: i64 = 3600;
 
 /// One live reading: when it was read, its session use, and when its
 /// session window resets (`None` when the reading gave no reset time).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Issue #3977: and its weekly figures ([`Weeks`]) from the same reading.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Point {
     pub at: i64,
     pub session: f64,
     pub resets: Option<i64>,
+    pub weeks: Weeks,
 }
 
 impl Point {
@@ -160,6 +162,7 @@ mod access;
 // Issue #3962: the rate and the look-ahead of the projection.
 #[path = "live_projection.rs"]
 mod projection;
+pub use projection::{Weeks, week_ahead};
 
 /// Whether a reading taken at `a` is too old, or later than the clock `t`.
 pub(super) fn stale_at(a: i64, t: i64, interval: i64) -> bool {
@@ -188,12 +191,14 @@ impl Series {
     /// Returns whether the reading was added. Issue #2889: only a reading
     /// the series accepted is worth holding for a later cycle, so `step`
     /// calls [`Series::hold`] on `true` alone.
-    pub fn note(
+    /// Issue #3977: `weeks` ride on the point; the session alone decides.
+    pub fn note_weeks(
         &mut self,
         name: &ProfileName,
         at: i64,
         session: f64,
         resets: Option<i64>,
+        weeks: Weeks,
         t: i64,
     ) -> bool {
         if !session.is_finite() || at > t {
@@ -217,6 +222,7 @@ impl Series {
             at,
             session,
             resets,
+            weeks,
         });
         while self.points.len() > MAX_POINTS {
             self.points.pop_front();

@@ -4,8 +4,9 @@
 //! The order is: plan logins under `--target-week-max`, then plan logins
 //! above it that still have session room (issue #3864), then credits. So
 //! [`apply`] moves the host onto the fallback, even with its reading full,
-//! only when the cycle ends in an ALERT, the live login has no room now, and
-//! no other plan login has room. A plan login has room when the cycle's own
+//! only when the cycle ends in an ALERT, the live login has no room now (or,
+//! issue #3977, cannot last to the next move, `LiveRoom::unless_short`), and no
+//! other plan login has room. A plan login has room when the cycle's own
 //! target rules would take it, apart from the week ceiling: its session is
 //! below `--session-at` and at or below `--session-at` minus `--margin`
 //! (rule 1 of #1906, `session_room::session_fits`), no window is at 100%, it

@@ -24,7 +24,9 @@
 //!   time does not: the status line rewrites old figures with new times;
 //! - projects the session use one interval ahead from a short in-memory
 //!   [`Series`] whose points span at least one `--interval`, and decides on
-//!   the projection when it reaches `--session-at` (R2);
+//!   the projection when it reaches `--session-at` (R2); issue #3977: the
+//!   all-models week and each per-model week the rules read are projected
+//!   the same way, against `--week-at` ([`week_ahead`]);
 //! - decides a still-stale live reading on the larger of `--session-at` and
 //!   the last known session use when the last known point was near the
 //!   threshold (R2b: within `--margin`, or reaching it one interval ahead at
@@ -105,17 +107,15 @@
 //! See "Rotate live reading freshness" in docs/reference/profile-command.md.
 
 use super::super::cycle::Ctx;
-use super::super::decide::{Probed, Reading};
-use super::super::fresh_msg;
-use super::super::measure;
+use super::super::decide::Reading;
 use super::super::observe::{Measurement, Snap, decide_with};
 use super::read_at;
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::name::ProfileName;
 
 #[path = "live_series.rs"]
 mod series;
-pub use series::{Held, Point, Series, Window, week_resets, window};
+use series::week_ahead;
+pub use series::{Held, Point, Series, Weeks, Window, week_resets, window};
 use series::{session_resets, stale_at};
 use stored::held_live;
 // Used inside the series and the step; the tests check them on their own.
@@ -132,6 +132,9 @@ mod failed_reread;
 mod forced;
 #[path = "live_gap.rs"]
 mod gap;
+#[path = "live_reread.rs"]
+mod reread;
+use reread::{Reread, reread_live};
 #[path = "live_outlook.rs"]
 mod outlook;
 #[path = "live_stored.rs"]
@@ -144,7 +147,7 @@ pub use outlook::{map_reason, near};
 
 /// The live freshness step for `m`, decided on `snap`. Sets
 /// `ctx.live_outlook`, updates `ctx.live_series`, makes at most one live
-/// re-read (logged as [`fresh_msg::STALE_LIVE`]) and decides again when
+/// re-read (logged as `fresh_msg::STALE_LIVE`) and decides again when
 /// anything changed. The failed live probe count is unchanged.
 pub(in crate::commands::profile::rotate) fn step(
     ctx: &mut Ctx,
@@ -274,8 +277,11 @@ pub(in crate::commands::profile::rotate) fn step(
                 // clock as it is after the read (issue #3458).
                 // Held figures use the aggregate reset. Model observations
                 // are carried separately, with their own reset times.
+                // Issue #3977: the weekly figures ride on the same point.
+                let weeks = Weeks::of(&live);
+                let clock = (ctx.now)().max(t);
                 let added =
-                    (ctx.live_series).note(&name, read, session, resets, (ctx.now)().max(t));
+                    (ctx.live_series).note_weeks(&name, read, session, resets, weeks, clock);
                 gap::noted(&mut ctx.live_series, &name, added, span);
                 if added && let Reading::Measured { week, .. } = live.aggregate_reading() {
                     ctx.live_series.hold(
@@ -294,9 +300,19 @@ pub(in crate::commands::profile::rotate) fn step(
             // Issue #3804: a repeat takes the larger, never below the series.
             let look = ctx.live_series.ahead(s.interval); // Issue #3962.
             let ahead = rate.map(|r| projected(session, r, look));
-            (repeat.into_iter().chain(ahead).reduce(f64::max))
-                .filter(|p| *p >= at)
-                .map(|p| (p, week, Basis::Projected))
+            let on_session =
+                (repeat.into_iter().chain(ahead).reduce(f64::max)).filter(|p| *p >= at);
+            // Issue #3977: the week and each model week the rules read, by
+            // the same projection, against `--week-at`.
+            let on_week = week_ahead(&ctx.live_series, &live, s, span, look);
+            match (on_session, on_week) {
+                (None, None) => None,
+                (p, w) => Some((
+                    p.unwrap_or(session),
+                    w.map_or(week, |w| w.max(week)),
+                    Basis::Projected,
+                )),
+            }
         }
         Reading::Exhausted { .. } => None,
         // A failed or still-stale reading: never decided on less than the
@@ -334,67 +350,4 @@ pub(in crate::commands::profile::rotate) fn step(
     );
     again.fresh_lines = std::mem::take(&mut m.fresh_lines);
     Ok(again)
-}
-
-/// The outcome of [`reread_live`].
-enum Reread {
-    /// No read may be made: no hook, or `rotate stop`.
-    Skipped,
-    /// A read was made and failed, or is older than the cycle may use.
-    Failed,
-    /// A fresh direct reading.
-    Fresh(Probed),
-}
-
-/// One direct re-read of the live login `name` in `~/.claude`, by
-/// `ctx.reread_live` (never the profile directory's copy, and never a token
-/// refresh), after the [`fresh_msg::STALE_LIVE`] line, timed at `t`; or,
-/// issue #3702, its stored direct reading when newer than the measured one
-/// (`stored::newer_direct`). [`Reread::Skipped`] when no read may be made,
-/// or, after a [`fresh_msg::failed`] line, [`Reread::Failed`] when the read
-/// failed or is too old. Issue #3458: the read is dated when it completes,
-/// after `t`, so the future bound is the clock after the read.
-fn reread_live(
-    ctx: &Ctx,
-    name: &ProfileName,
-    t: i64,
-    interval: i64,
-    m: &mut Measurement,
-) -> Reread {
-    let Some(reread) = ctx.reread_live else {
-        return Reread::Skipped;
-    };
-    if ctx.stopping() {
-        return Reread::Skipped;
-    }
-    m.fresh_lines.push(fresh_msg::STALE_LIVE.to_string());
-    let (mut p, label, source) = match stored::newer_direct(ctx, name, m, t, interval) {
-        Some(p) => (p, None, fresh_msg::Source::Stored),
-        None => {
-            let (p, label) = reread(ctx, name, measure::timeout_quiet());
-            (p, label, fresh_msg::Source::Direct)
-        }
-    };
-    m.fresh_lines.push(fresh_msg::answered(name, source, &p));
-    m.seen.extra.live_label = label;
-    let failed = p.reading == Reading::Failed || p.unknown || p.still_running || p.carried;
-    let after = (ctx.now)().max(t);
-    // The re-read has just run, so a missing observation time means now.
-    let at = p.observed_at.unwrap_or(after);
-    let older = ctx
-        .live_series
-        .last_for(name)
-        .is_some_and(|last| at < last.at);
-    if failed || at < t.saturating_sub(interval) || at > after || older {
-        m.fresh_lines.push(fresh_msg::failed(name));
-        return Reread::Failed;
-    }
-    // A re-read is a direct read made in this cycle.
-    p.observed_at = Some(at);
-    p.carried = false;
-    p.passive = false;
-    if let Some((old, _)) = &m.probed {
-        super::super::observe::model_evidence::reread(ctx, name, old, &mut p, m, after);
-    }
-    Reread::Fresh(p)
 }

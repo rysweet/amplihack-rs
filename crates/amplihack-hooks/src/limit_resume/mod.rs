@@ -10,7 +10,7 @@
 //! `stop_hook_active` check, a session that is not interactive
 //! ([`Deps::session_interactive`], issue #3791) ends at once with
 //! `watch-lost` and [`move_resume::NOT_INTERACTIVE`], before the duplicate
-//! check. Then the hook takes a snapshot of the
+//! check, unless it is the print-mode session of issue #3977 (below). Then the hook takes a snapshot of the
 //! swap record (`rotate/swap.json`), arms its watches ([`Deps::arm`]),
 //! hands a stop on the live login of a `~/.claude` session to the rotator
 //! ([`Deps::note_limit`], issue #3392), reads the record once, and blocks in [`Deps::wait_event`] until the
@@ -28,8 +28,12 @@
 //! a limit stop whose time the transcript gives, on the login the ledger
 //! named live at the start and not on one a swap had already left, in a
 //! session on `~/.claude`. A session that waits hands the stop on after its
-//! watches are armed and before the first read. Issue #3896: a print-mode
-//! session hands it on before it ends with `not-interactive`, unless its
+//! watches are armed and before the first read. Issue #3977: a print-mode
+//! session whose stop that rule hands on, and whose Claude process no step
+//! supervisor started, waits as an interactive session does and is woken by
+//! exit 2 alone, since it has no screen; a print-mode run that ends before
+//! its wait still hands the stop on. Issue #3896: any other print-mode
+//! session ends with `not-interactive`, and hands the stop on first unless its
 //! Claude process is the one a step supervisor's attempt started
 //! ([`Deps::session_supervised`]; a `claude` started from inside that step
 //! is not), and a delivery the guard reads as a duplicate hands it on
@@ -840,12 +844,15 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // session no step supervisor runs), the duplicate return and the start
     // of the wait. No run reaches two of them, so each run hands the stop
     // on at most once.
-    let hand_on = |deps: &mut D| {
-        if facts.limit
+    let hand_off_rule = |deps: &mut D| {
+        facts.limit
             && stop.is_some()
-            && let Some(login) = live_at_start
-            && key_login == Some(login)
+            && live_at_start.is_some_and(|login| key_login == Some(login))
             && deps.session_on_home()
+    };
+    let hand_on = |deps: &mut D| {
+        if hand_off_rule(deps)
+            && let Some(login) = live_at_start
             && let Err(detail) = deps.note_limit(login, &decide::stop_text(message, details))
         {
             note(deps, start, Outcome::LimitNoteFailed, moved(detail));
@@ -855,16 +862,18 @@ fn run_with_affinity<D: Deps + ?Sized>(
     if stop_hook {
         return finish(deps, start, Outcome::StopHookActive);
     }
-    // Issue #3791: a print-mode session does not exit while this hook
-    // waits, and has no screen to answer; the launcher's own limit wait
-    // handles steps. Issue #3896: a print-mode run that no step supervisor
-    // runs has no other witness, so the stop is handed on first. A
-    // supervised step's launcher records the limit itself, by the step's
-    // own rules (#3702, #3817), and is left as the one writer.
-    if !deps.session_interactive() {
-        if !deps.session_supervised() {
-            hand_on(deps);
-        }
+    // Issue #3791: a print-mode session has no screen to answer; the
+    // launcher's own limit wait handles steps. A supervised step's launcher
+    // records the limit itself, by the step's own rules (#3702, #3817), and
+    // is left as the one writer (#3896).
+    //
+    // Issue #3977: a print-mode session that no step supervisor runs has no
+    // other witness and no launcher to run it again on the next login. When
+    // its stop is one the rotator is handed, it waits for the move as an
+    // interactive session does and is woken by exit 2, never by keys
+    // (`print`). Any other print-mode stop ends at once, as before.
+    let print = !deps.session_interactive();
+    if print && (deps.session_supervised() || !hand_off_rule(deps)) {
         let detail = Some(move_resume::NOT_INTERACTIVE.to_string());
         return note(
             deps,
@@ -876,16 +885,24 @@ fn run_with_affinity<D: Deps + ?Sized>(
             },
         );
     }
+    // A print-mode run that ends before its wait still hands its stop on,
+    // as it did before it could wait (#3896).
+    let end = |deps: &mut D, outcome: Outcome| {
+        if print {
+            hand_on(deps);
+        }
+        finish(deps, start, outcome)
+    };
     // Checked here so a duplicate event exits at once; checked again before
     // a wake and under the lock by `commit`.
     match deps.guard().seen(&event) {
         Ok(seen) => facts.duplicate = seen,
-        Err(_) => return finish(deps, start, Outcome::GuardFailed),
+        Err(_) => return end(deps, Outcome::GuardFailed),
     }
     // Read for the log only: no count refuses a resume (#2912).
     let record = match deps.guard().resumes(&session, start) {
         Ok(r) => r,
-        Err(_) => return finish(deps, start, Outcome::GuardFailed),
+        Err(_) => return end(deps, Outcome::GuardFailed),
     };
     resumes.set(Some(record.count));
     if record.malformed {
@@ -896,7 +913,7 @@ fn run_with_affinity<D: Deps + ?Sized>(
     }
     let resumed_at = match resumed {
         Ok(t) => t,
-        Err(_) => return finish(deps, start, Outcome::GuardFailed),
+        Err(_) => return end(deps, Outcome::GuardFailed),
     };
     if gate(&facts) == Gate::Duplicate {
         // Issue #3896: the first delivery may have been handled by a
@@ -906,13 +923,13 @@ fn run_with_affinity<D: Deps + ?Sized>(
         return finish(deps, start, Outcome::Duplicate);
     }
     if deps.rotator_down(start) {
-        return finish(deps, start, Outcome::RotatorDown);
+        return end(deps, Outcome::RotatorDown);
     }
 
     // Lets the prompt hook record a prompt even during the first-ever wait,
     // and makes the `prompted/` directory the hook watches.
     if deps.guard().prepare(start).is_err() {
-        return finish(deps, start, Outcome::GuardFailed);
+        return end(deps, Outcome::GuardFailed);
     }
     // A prompt sent after the hook started means the session went on
     // without it. The hook's own wake is not a prompt, so it never counts.
@@ -969,6 +986,9 @@ fn run_with_affinity<D: Deps + ?Sized>(
     };
 
     if let Err(e) = deps.arm() {
+        if print {
+            hand_on(deps);
+        }
         let n = Note {
             detail: Some(format!("{:?}", e.kind())),
             ..Note::default()
@@ -1037,7 +1057,14 @@ fn run_with_affinity<D: Deps + ?Sized>(
     }
     // D7: the path is chosen first, so a session never gets both keys and
     // an exit-2 wake. Only the keys path records a resume (#3104).
-    let (pane, holder) = match delivery(deps) {
+    // Issue #3977: a print-mode session has no screen, so it is woken by
+    // exit 2 alone, whatever pane its environment names.
+    let delivered = if print {
+        Delivery::Wake(Outcome::NotResumed, Some(move_resume::NOT_INTERACTIVE))
+    } else {
+        delivery(deps)
+    };
+    let (pane, holder) = match delivered {
         Delivery::Keys { pane, holder } => (pane, holder),
         Delivery::Wake(outcome, reason) => {
             // The wake reaches no session held on the menu, so nothing is

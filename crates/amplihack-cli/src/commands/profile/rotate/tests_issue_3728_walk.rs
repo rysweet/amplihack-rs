@@ -52,6 +52,12 @@ mod hold;
 /// Issue #3962: a live 429 well below the swap point, and Rule B.
 #[path = "tests_issue_3962_walk.rs"]
 mod issue_3962;
+/// Issue #3977: the walk-order cases and the lifetime preference.
+#[path = "tests_issue_3977_walk.rs"]
+mod issue_3977;
+/// Issue #3977 part 5: a kept reading whose listed reset has passed.
+#[path = "tests_issue_3977_reset.rs"]
+mod issue_3977_reset;
 /// Issue #3808: lifetime preference through the real walk and cycle.
 #[path = "tests_issue_3808_selection.rs"]
 mod lifetime;

@@ -3,8 +3,12 @@
 //! in, on the readings the watch kept (`Stored`):
 //!
 //! 1. plan logins whose kept reading states a window, per-model weeks
-//!    included, that has reset since, in name order: their use has started
-//!    again, so they are read first;
+//!    included, that has reset since: their use has started again, so they
+//!    are read first. Issue #3977: lower week first, by the all-models week
+//!    the kept reading showed (0 when that week has itself reset, last when
+//!    it showed none), then in name order. In name order a walk that stops
+//!    at its first confirmed candidate took the first reset login
+//!    alphabetically, whatever its room;
 //! 2. plan logins whose kept reading still stands (`Stored::usable`, kept
 //!    under the login's account) and shows room below the lines
 //!    (`fresh::post::below`), most room first by the one ranking
@@ -65,8 +69,8 @@ pub(super) fn order(
             kept.is_some_and(|old| old.same(a))
         });
         let kept = ctx.stored.kept(&name).filter(|_| same);
-        if kept.is_some_and(|(_, p)| reset_since(p, at)) {
-            reset.push(name);
+        if let Some((_, p)) = kept.filter(|(_, p)| reset_since(p, at)) {
+            reset.push((week_known(p, at), name));
             continue;
         }
         let standing = kept.and_then(|_| ctx.stored.usable(&name, at, i64::MAX));
@@ -82,8 +86,11 @@ pub(super) fn order(
         .into_iter()
         .map(|(n, _)| n.clone());
     let ranked: Vec<ProfileName> = ranked.collect();
+    // `plan` is in name order and the sort is stable, so name breaks ties.
+    reset.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut plan: Vec<ProfileName> = reset
         .into_iter()
+        .map(|(_, n)| n)
         .chain(ranked)
         .chain(unknown)
         .chain(without)
@@ -93,11 +100,22 @@ pub(super) fn order(
     // Equal lifetimes keep the established traversal and capacity order.
     // Issue #3157: a login live in another rotator comes after all others.
     plan.sort_by_key(|n| {
-        let end = crate::commands::profile::rotate::target_lifetime::end(snap, n, at);
+        let end = crate::commands::profile::rotate::target_lifetime::ranked_end(snap, s, n, at);
         (elsewhere.contains(n), std::cmp::Reverse(end))
     });
     plan.extend(credit);
     plan
+}
+
+/// The all-models week the kept reading `p` showed, as group (1) orders
+/// it: 0 when that week has reset by `at`, and above any reading when `p`
+/// shows no week.
+fn week_known(p: &Probed, at: i64) -> f64 {
+    match &p.windows.week {
+        Some(w) if w.resets_at.is_some_and(|r| r <= at) => 0.0,
+        Some(w) => w.used,
+        None => f64::INFINITY,
+    }
 }
 
 /// Whether the kept reading `p` states a session, all-models or per-model

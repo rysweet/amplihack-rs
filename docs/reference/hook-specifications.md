@@ -1407,10 +1407,24 @@ stop short of the last 32 instances, and `inotify-reserve` lines in
 `resume.log` show a host near its limit. A session whose hook did not arm
 is not resumed after a move in that turn; raise the limit, for example
 `sysctl fs.inotify.max_user_instances=8192`, on hosts with many sessions.
-Both `move-resume` and `limit-resume` end at once with `watch-lost` and
-`not-interactive` when the Claude Code session that ran them is not
-interactive or its kind cannot be read, since a print-mode step does not
-exit while its async hooks run (issue #3791). A session is not interactive
+`move-resume` ends at once with `watch-lost` and `not-interactive` when the
+Claude Code session that ran it is not interactive or its kind cannot be
+read, since a print-mode step does not exit while its async hooks run
+(issue #3791). `limit-resume` does the same, with one exception (issue
+#3977): a print-mode session that no step supervisor started, whose limit
+stop on the live login of a `~/.claude` session is handed to the rotator,
+waits for the rotator's move as an interactive session does and is woken
+by exit 2 with the resume message, never by keys. It is held open while it
+waits, and its wait ends as any other does: on the move, the session's
+exit, a prompt or the maximum wait. The maximum wait is the existing cap of
+every limit-resume wait; a print-mode wait that reaches it ends without a
+resume, as an interactive one does. Unproven: whether a real Claude Code
+print-mode session continues its turn when an `asyncRewake` hook exits 2.
+The tests and the outside-in QA of issue #3977 run a stand-in `claude`, so
+they show the hook side only (the hand-off, the wait, exit 2 after the
+swap record). If print mode does not act on that exit, such a session
+ends when the hook does, without continuing its turn: later than before
+this change, by the length of the wait, and with the same outcome. A session is not interactive
 when its Claude process (the nearest same-user ancestor whose `comm` or
 argv[0] is `claude`, or a `node` process running Claude Code's `cli.js`)
 has `-p` or `--print` on its command line, or when the hook's own

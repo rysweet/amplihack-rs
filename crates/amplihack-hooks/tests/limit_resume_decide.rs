@@ -2675,6 +2675,10 @@ mod issue_3392_limit_note;
 #[path = "support/issue_3896_repeat_and_print_mode.rs"]
 mod issue_3896_repeat_and_print_mode;
 
+// Issue #3977: an unsupervised print-mode stop waits for the move.
+#[path = "support/issue_3977_print_mode_waits.rs"]
+mod issue_3977_print_mode_waits;
+
 // ── #3104: only a resume that reached the session is recorded ───────────────
 
 #[test]

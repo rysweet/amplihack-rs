@@ -18,6 +18,26 @@ pub(super) fn end(snap: &Snap, name: &ProfileName, now: i64) -> Option<i64> {
         .filter(|e| *e > now)
 }
 
+/// The end the lifetime preference ranks by (issue #3977). A known end
+/// beyond `--sign-in-end-alert-days` is no concern yet, so every such end
+/// counts as the same, and room decides between those logins. Only an end
+/// inside the alert days ranks a login below one that lasts longer.
+///
+/// `--sign-in-end-alert-days 0` turns off only the ALERT the setting sets,
+/// so it leaves the ranking as it was before this cap: a later known end
+/// first, whatever its distance. Capping at `now` would make every known
+/// end tie.
+pub(super) fn ranked_end(snap: &Snap, s: &Settings, name: &ProfileName, now: i64) -> Option<i64> {
+    const DAY: i64 = 86_400;
+    let known = end(snap, name, now);
+    if s.sign_in_end_alert_days == 0 {
+        return known;
+    }
+    let days = i64::try_from(s.sign_in_end_alert_days).unwrap_or(i64::MAX);
+    let far = now.saturating_add(days.saturating_mul(DAY));
+    known.map(|e| e.min(far))
+}
+
 /// Whether `candidates` mark `name` as live in another rotator (#3157).
 fn elsewhere(candidates: &[Measured], name: &ProfileName) -> bool {
     candidates
@@ -74,7 +94,7 @@ pub(super) fn decide(snap: &Snap, input: &OverflowInput<'_>, allowed: &[ProfileN
         return verdict;
     }
     let mut plan: Vec<ProfileName> = allowed.iter().filter(|n| !paid(n)).cloned().collect();
-    let end_of = |n: &ProfileName| end(snap, n, input.now);
+    let end_of = |n: &ProfileName| ranked_end(snap, input.settings, n, input.now);
     prefer(input.settings, input.candidates, &mut plan, end_of);
     let preferred = decide_restricted(input, Some(&plan));
     // Restricting a pool must never turn a plan preference into an ALERT or
@@ -96,7 +116,7 @@ pub(super) fn ranked<'a>(
     now: i64,
 ) -> Vec<(&'a ProfileName, u8)> {
     let mut ranked = target::ranked(s, candidates, floor);
-    by_lifetime(s, candidates, &mut ranked, |n| end(snap, n, now));
+    by_lifetime(s, candidates, &mut ranked, |n| ranked_end(snap, s, n, now));
     ranked
 }
 

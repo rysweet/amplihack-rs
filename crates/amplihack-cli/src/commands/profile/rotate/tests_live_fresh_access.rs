@@ -1,9 +1,21 @@
 //! Test-only read access to the private state of a live `Series`.
 
-use super::{Held, Series};
+use super::{Held, Series, Weeks};
 use crate::commands::profile::name::ProfileName;
 
 impl Series {
+    /// [`Series::note_weeks`] with no weekly figures.
+    pub fn note(
+        &mut self,
+        name: &ProfileName,
+        at: i64,
+        session: f64,
+        resets: Option<i64>,
+        t: i64,
+    ) -> bool {
+        self.note_weeks(name, at, session, resets, Weeks::default(), t)
+    }
+
     pub fn len(&self) -> usize {
         self.points.len()
     }

@@ -1,8 +1,10 @@
 //! Issue #3896: a limit stop on the live login of a `~/.claude` session is
 //! handed to the rotator in two more cases, by the rules of #3392: when the
 //! guard reads the delivery as a duplicate, and when the session is
-//! print-mode. Each run still ends as it did: `duplicate`, or `watch-lost`
-//! with `not-interactive`, with nothing armed, waited on or recorded. A
+//! print-mode. A repeat still ends as `duplicate`, with nothing armed,
+//! waited on or recorded. Issue #3977: a print-mode stop that is handed on
+//! now waits for the move (`issue_3977_print_mode_waits`), and one that is
+//! not still ends as `watch-lost` with `not-interactive`. A
 //! stop on an outgoing login, a session not on `~/.claude`, a stop with no
 //! stop time, a stop that is not a limit and `stop_hook_active` hand
 //! nothing on in either case. A stop on an outgoing login hands nothing on
@@ -14,7 +16,6 @@
 use super::*;
 use amplihack_hooks::limit_resume::NOTE_NOT_STARTED;
 use amplihack_hooks::limit_resume::decide::stop_text;
-use amplihack_hooks::limit_resume::move_resume::NOT_INTERACTIVE;
 
 const STOP: &str = "You've hit your Fable limit · resets 5pm (UTC)";
 
@@ -92,10 +93,13 @@ fn each_repeat_delivery_hands_the_same_stop_on_and_none_waits() {
 }
 
 #[test]
-fn a_print_mode_stop_on_the_live_login_is_handed_on_and_ends_at_once() {
+fn a_print_mode_stop_on_the_live_login_is_handed_on_once_and_waits() {
+    // Issue #3977: with no swap the wait runs to its deadline.
     let mut d = print_mode();
     let out = run_with(&limit_input("s", STOP), &mut d);
-    assert_limit_ended_at_once(out, &d);
+    assert_eq!(out, Outcome::NoCapacityTimeout);
+    assert_eq!(d.arms, 1, "one watch armed");
+    assert_eq!(d.key_attempts, 0);
     assert_eq!(d.notes, [("work".to_string(), stop_text(Some(STOP), None))]);
 }
 
@@ -119,13 +123,15 @@ fn a_supervised_print_mode_stop_hands_nothing_on_and_ends_at_once() {
 }
 
 #[test]
-fn an_unsupervised_print_mode_stop_is_handed_on_and_ends_at_once() {
+fn an_unsupervised_print_mode_stop_is_handed_on_and_woken_by_exit_2() {
     let mut d = Fake {
         supervised: false,
-        ..print_mode()
+        ..print_mode().then(Act::Swap(fresh(1)))
     };
     let out = run_with(&limit_input("s", STOP), &mut d);
-    assert_limit_ended_at_once(out, &d);
+    assert_eq!(out, Outcome::NotResumed);
+    assert_eq!(out.exit_code(), 2);
+    assert_eq!(d.key_attempts, 0, "print mode has no screen");
     assert_eq!(d.notes, [("work".to_string(), stop_text(Some(STOP), None))]);
 }
 
@@ -225,12 +231,15 @@ fn a_failed_hand_off_is_logged_before_the_runs_own_outcome() {
         note_fails: Some(NOTE_NOT_STARTED),
         ..print_mode()
     };
+    // Issue #3977: the print-mode run goes on to its wait, as one that is
+    // interactive does.
     let out = run_with(&limit_input("s", STOP), &mut d);
-    assert_eq!(out, Outcome::WatchLost);
-    assert_eq!(d.outcomes(), [Outcome::LimitNoteFailed, Outcome::WatchLost]);
+    assert_eq!(out, Outcome::NoCapacityTimeout);
+    assert_eq!(
+        d.outcomes(),
+        [Outcome::LimitNoteFailed, Outcome::NoCapacityTimeout]
+    );
     assert_eq!(d.logs[0].detail.as_deref(), Some(NOTE_NOT_STARTED));
-    assert_eq!(d.last_log().detail.as_deref(), Some(NOT_INTERACTIVE));
-    assert_ended_without_waiting(&d);
     assert!(d.guard_is_empty(), "nothing recorded");
 }
 
@@ -328,9 +337,12 @@ fn a_guard_fault_keeps_the_outgoing_key_when_the_session_waits() {
 fn a_guard_fault_still_hands_on_a_print_mode_stop_on_the_live_login() {
     // No swap after the stop: the session stopped on the live login, and
     // the rule needs nothing the failed read would have given.
+    // Issue #3977: the run ends as `guard-failed` before its wait and
+    // still hands the stop on.
     let mut d = print_mode();
     d.guard.fail_resumes = true;
     let out = run_with(&limit_input("s", STOP), &mut d);
-    assert_limit_ended_at_once(out, &d);
+    assert_eq!(out, Outcome::GuardFailed);
+    assert_ended_without_waiting(&d);
     assert_eq!(d.notes, [("work".to_string(), stop_text(Some(STOP), None))]);
 }

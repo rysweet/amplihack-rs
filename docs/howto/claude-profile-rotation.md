@@ -931,7 +931,11 @@ On each cycle the rotator compares the live account with the targets:
 Target eligibility comes first: capacity, organisation, exclusions, running
 sessions, leases, standing blocks and billing rules still apply. Among
 qualifying plan targets, a known future sign-in end is preferred to an
-unknown end. Later known ends rank ahead of earlier ones. An
+unknown end. Later known ends rank ahead of earlier ones, but only up to
+`--sign-in-end-alert-days`: every known end beyond the alert days ranks the
+same, so room decides between those logins. With
+`--sign-in-end-alert-days 0` there is no such cap: a later known end ranks
+first at any distance. An
 unknown end alone does not exclude a login. A login whose reported end has
 passed is never a target, even when its usage probe still answers or the
 sign-in-end margin is disabled. Explicit profile switching also refuses it.
