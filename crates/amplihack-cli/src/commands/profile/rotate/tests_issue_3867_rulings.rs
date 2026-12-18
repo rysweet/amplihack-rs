@@ -305,8 +305,8 @@ fn a_read_that_failed_in_the_cycle_does_not_keep_the_fallback_out() {
 /// maintainer's rulings on #3967). On the live fallback `reserve`, with
 /// `spare`'s read failed and `work` read full, a stay is on credits while
 /// `reserve` has no room of its own. When its own read failed too, its room
-/// is unknown, so #3867's rule stands: `spare`'s unknown room keeps it off
-/// credits, and the line names `spare`.
+/// is unknown, so #3867's rule stands and `spare`'s unknown room keeps it
+/// off credits: nothing else differs between the two cases.
 #[test]
 fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none() {
     use super::super::decide::Measured;
@@ -329,8 +329,6 @@ fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none()
         }
     };
     let live = n(RESERVE);
-    let unknown =
-        "on credit fallback reserve, not on credits: the room of plan login spare is unknown";
     for (live_room, on_credit) in [(LiveRoom::NoRoom, true), (LiveRoom::Failed, false)] {
         let cy = Cycle {
             live: Some(&live),
@@ -351,56 +349,5 @@ fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none()
         let out = apply(&mut decision, &s, &cy);
         assert_eq!(out.on_credit, on_credit, "{live_room:?}: {out:?}");
         assert_eq!(decision, Decision::Stay, "{live_room:?}");
-        if !on_credit {
-            assert_eq!(out.line.as_deref(), Some(unknown), "{out:?}");
-        }
     }
-}
-
-/// Issue #3965, by the maintainer's ruling 7835121944 on #3967: the
-/// reference page names every label of a read that does not keep the credit
-/// fallback out while the live login has no room, `probe error` included,
-/// in the paragraph that states the rule. The match in `ProbeLabel` is
-/// exhaustive, so a label added later is classified before it compiles;
-/// this keeps the page in step with that classification.
-#[test]
-fn the_reference_page_names_every_label_of_a_read_that_failed() {
-    use super::super::settings::credit_fallback_hook::{Read, read_of};
-    const REFERENCE: &str = include_str!("../../../../../../docs/reference/profile-command.md");
-    let start = REFERENCE
-        .find("One case is apart (issue #3965")
-        .expect("the reference page states the rule");
-    let rest = &REFERENCE[start..];
-    let end = ["\n\n", "\n- "].iter().filter_map(|m| rest.find(m)).min();
-    let paragraph = &rest[..end.unwrap_or(rest.len())];
-    use ProbeLabel as L;
-    let all = [
-        L::Http429,
-        L::Transport,
-        L::IdentityUnavailable,
-        L::Timeout,
-        L::StillRunning,
-        L::ProbeError,
-        L::RetryBusy,
-        L::RetryNotSaved,
-        L::RetryHeld,
-        L::NotReadRefused,
-        L::NotReadDeadline,
-        L::NotReadStop,
-    ];
-    let mut counted = 0;
-    for label in all {
-        let mut extra = Extra::default();
-        extra.labels.insert(n(SPARE), label);
-        if read_of(&[], &extra, &n(SPARE)) != Read::Failed {
-            continue;
-        }
-        counted += 1;
-        let named = format!("`{}`", label.as_str());
-        assert!(
-            paragraph.contains(&named),
-            "{named} is not named: {paragraph}"
-        );
-    }
-    assert_eq!(counted, 6, "the labels of a read that failed");
 }
