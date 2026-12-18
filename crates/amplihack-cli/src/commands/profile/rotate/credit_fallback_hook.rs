@@ -4,8 +4,9 @@
 //! The order is: plan logins under `--target-week-max`, then plan logins
 //! above it that still have session room (issue #3864), then credits. So
 //! [`apply`] moves the host onto the fallback, even with its reading full,
-//! only when the cycle ends in an ALERT, the live login has no room now, and
-//! no other plan login has room. A plan login has room when the cycle's own
+//! only when the cycle ends in an ALERT, the live login has no room now (or,
+//! issue #3977, cannot last to the next move at its measured rate), and no
+//! other plan login has room. A plan login has room when the cycle's own
 //! target rules would take it, apart from the week ceiling: its session is
 //! below `--session-at` and at or below `--session-at` minus `--margin`
 //! (rule 1 of #1906, `session_room::session_fits`), no window is at 100%, it
@@ -61,6 +62,9 @@ pub struct Cycle<'a> {
     pub live_marked: bool,
     /// The live login's room now (no room with a standing block, E11).
     pub live_room: LiveRoom,
+    /// Issue #3977: the live login cannot last to the next move at its
+    /// measured rate (`Series::runs_out`): its room now counts as none.
+    pub live_short: bool,
     /// The live login's probe reported the spend limit this cycle.
     pub live_spend_limit: bool,
     /// The live login's sign-in has ended (`Snap::ended_owner`).
@@ -244,13 +248,17 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         return Outcome::default();
     };
     let unread = unread_note(s, cy);
+    let live_room = match cy.live_room {
+        LiveRoom::Room(_) if cy.live_short => LiveRoom::NoRoom, // Issue #3977.
+        room => room,
+    };
     let said = |line: String, on_credit, decision: &Decision| Outcome {
         line: Some(line + &unread),
         on_credit,
         decided: Some(decision.clone()),
     };
     if let Some(live) = cy.live.filter(|n| s.credit_fallback.is(n)) {
-        let why = match (&*decision, cy.live_room, other_room(s, cy)) {
+        let why = match (&*decision, live_room, other_room(s, cy)) {
             (Decision::Swap { to, .. }, ..) => format!("the cycle moves to {to}"),
             _ if cy.live_marked => "it is marked overflow".to_string(),
             _ if cy.live_ended => "its sign-in has ended".to_string(),
@@ -281,7 +289,7 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
     if cy.live_marked {
         return not_taken("the live login is an overflow profile".into());
     }
-    match cy.live_room {
+    match live_room {
         LiveRoom::Room(_) => return not_taken("the live login still has room".into()),
         LiveRoom::Failed => return not_taken("the live login's room is unknown".into()),
         LiveRoom::NoRoom => {}

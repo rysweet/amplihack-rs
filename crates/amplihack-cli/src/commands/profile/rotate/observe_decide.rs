@@ -178,7 +178,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         closed.entry(n.to_string()).or_insert_with(none);
     }
     let (unmeasured_plan, refused) = (snap.unmeasured_plan(), snap.refused_plan());
-    // Every rule runs on the live reading at no less than its window high (#3181).
     let regains_first = extra.regains_first.clone(); // #3860: `fresh_regain::kept`.
     let input = OverflowInput {
         settings: s,
@@ -230,13 +229,15 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         Some(o) => affinity::with_outlook(snap, &input, verdict, o, &measured, &eligible),
     };
     let mut verdict = if failed_read { due(verdict) } else { verdict };
-    let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c)) || short(c);
+    let lasts = |c: &Measured| !short(c) || s.credit_fallback.is(&c.name); // #3977: on credits.
+    let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c)) || !lasts(c);
     let read_now = |n: &ProfileName| probes.iter().any(|(m, p)| m == n && fallback::read_now(p));
     let unread: Vec<ProfileName> = unmeasured_plan.iter().chain(&refused).cloned().collect();
     let cy = fallback::Cycle {
         live: live_name,
         live_marked: on_overflow || live_over,
         live_room: uncounted_room,
+        live_short: live_name.is_some_and(|n| short(&Measured::new(n.clone(), &decided))),
         live_spend_limit: probe.spend_limit,
         live_ended: snap.ended_owner.is_some(),
         unread: &unread,
@@ -253,8 +254,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let ending = sign_in_end::live_ending(snap, s, measured_at);
     let exempt = live_name.is_some_and(|n| s.credit_fallback.is(n)) || ending;
     let (label, live_label) = (extra.live_label.filter(|_| !exempt), extra.live_label);
-    // A spend limit on a live overflow profile is handled by its block, so
-    // it does not count towards the failed live probes; nor does a 429 (#3879).
+    // A spend limit on a live overflow profile counts through its block; a 429 neither (#3879).
     let failed = if live_over && probe.spend_limit {
         ctx.failed_live
     } else {

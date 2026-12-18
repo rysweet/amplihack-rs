@@ -163,3 +163,51 @@ fn a_target_above_the_ceiling_that_lasts_is_taken() {
     assert_eq!(swaps.len(), 1, "{log}");
     assert!(swaps[0].contains("work->spare"), "{log}");
 }
+
+lane!(fallback);
+
+/// Part 3. The 09:44:52Z state: the live login at s=43 w=99 and rising, the
+/// one plan target at s=0 w=98, and `reserve`, a plan login with its week
+/// spent, named as the credit fallback. At the default `--week-at` the
+/// cycle that reads 99 per cent projects the live week to 101 per cent: the
+/// live login cannot last to the next move, and the target cannot either
+/// (part 2), so the cycle moves onto the fallback. On main the fallback
+/// was not taken while the live login's figures showed room, and the next
+/// reading was the 429.
+#[test]
+fn the_credit_fallback_is_taken_when_no_plan_login_can_last() {
+    use super::super::settings::CreditFallback;
+    use super::super::tests_swap::{CREDS, login, private};
+    use fallback as l;
+    *l::OTHERS.lock().unwrap() = vec![
+        ("spare", rd(0.0, 98.0, None)),
+        ("reserve", rd(0.0, 100.0, None)),
+    ];
+    let e = env();
+    e.store
+        .add(&super::super::tests_swap::n("reserve"))
+        .unwrap();
+    let account = serde_json::json!({"oauthAccount": {
+        "accountUuid": "u-reserve", "emailAddress": "reserve@example.com"}});
+    private(&e.root.join("reserve/.claude.json"), &account.to_string());
+    login(&e.root.join("reserve").join(CREDS));
+    let mut c = setup(&e, l::clock, l::measure, l::confirm);
+    c.settings.week_at = 100;
+    c.settings.credit_fallback = CreditFallback::of("reserve");
+    let t0 = now();
+    let mut moved = None;
+    for (i, (s, w)) in F.iter().enumerate() {
+        l::CLOCK.store(t0 + CYCLE * i as i64, Ordering::SeqCst);
+        *l::LIVE.lock().unwrap() = vec![Live::Direct(*s, *w)];
+        if run_cycle(&mut c, Mode::Watch).unwrap() == CycleOutcome::Swapped {
+            moved = Some(i);
+            break;
+        }
+    }
+    let log = log_of(&e);
+    assert_eq!(moved, Some(F.len() - 1), "{log}");
+    let swaps = swap_lines(&log);
+    assert_eq!(swaps.len(), 1, "{log}");
+    assert!(swaps[0].contains("work->reserve"), "{log}");
+    assert!(log.contains("moving onto credit fallback reserve"), "{log}");
+}

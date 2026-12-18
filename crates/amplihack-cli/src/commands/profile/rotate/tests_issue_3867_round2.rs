@@ -192,6 +192,7 @@ fn hook(
         live: Some(&live),
         live_marked: false,
         live_room: LiveRoom::NoRoom,
+        live_short: false,
         live_spend_limit: false,
         live_ended: ended,
         unread,

@@ -11955,8 +11955,13 @@ starts no rotator.
   - the cycle ends in an ALERT (no plan login qualifies and no
     [overflow](#rotate-overflow) move was chosen),
   - the live login has no room now (a full window, or a standing block),
-    and
-  - no other plan login has room. A plan login has room when the cycle's
+    or, issue [#3977](https://github.com/rysweet/amplihack-rs/issues/3977),
+    it cannot last to the next move: a window it reports reaches 100% at
+    its measured rate over the projection's `ahead`, as for a
+    [plan target that cannot last](#projected-swap), and
+  - no other plan login has room. A plan target that cannot last is no
+    room here, and the named profile itself is never passed over on that
+    ground, since credits carry it on. A plan login has room when the cycle's
     own target rules would take it, apart from the week ceiling: its
     session is below `--session-at` and at or below `--session-at` minus
     `--margin`, no window is at 100%, it has no standing block and no rule
