@@ -46,6 +46,7 @@ use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap};
 use crate::commands::profile::rotate::settings::Settings;
 use crate::commands::profile::rotate::sign_in_end;
+use crate::commands::profile::rotate::target_lifetime;
 
 /// The session bound of the guard on the due decision `m`: the live
 /// login's measured session when rule 2 applies
@@ -173,7 +174,8 @@ pub(super) fn finish(
     let read_in = |n: &ProfileName| got.iter().any(|(g, p)| g == n && read_at(p, at).is_some());
     let read = plan.iter().filter(|n| read_in(n)).count();
     let not_run = not_run(snap, m);
-    let line = line(&ctx.settings, m, plan, (read, kept), not_run);
+    let end = |n: &ProfileName| target_lifetime::ranked_end(snap, &ctx.settings, n, at);
+    let line = line(&ctx.settings, m, plan, (read, kept), not_run, end);
     m.fresh_lines.extend(line);
 }
 
@@ -181,13 +183,15 @@ pub(super) fn finish(
 /// the plan logins it could decide on, `read` the number it read in the
 /// cycle and `kept` the number left unread on a kept reading with no room;
 /// `not_run` is a live credit login or a standing block on the live
-/// login. `None` when the decision kept no probes (a test stub).
+/// login. `end` is the sign-in end the lifetime preference ranks a login
+/// by. `None` when the decision kept no probes (a test stub).
 fn line(
     s: &Settings,
     m: &Measurement,
     plan: &[ProfileName],
     (read, kept_no_room): (usize, usize),
     not_run: bool,
+    end: impl Fn(&ProfileName) -> Option<i64>,
 ) -> Option<String> {
     let (live, probes) = m.probed.as_ref()?;
     let live = Probed {
@@ -204,7 +208,10 @@ fn line(
     let floor = target::relief_floor(target::live_room(&m.live, not_run), s.margin);
     let ranked = target::ranked(s, &kept, floor);
     let won = match &m.decision {
-        Decision::Swap { to, .. } => won(s, &kept, &ranked, to),
+        Decision::Swap { to, .. } => match won(s, &kept, &ranked, to) {
+            Won::Other if by_lifetime(&ranked, to, end) => Won::Lifetime,
+            w => w,
+        },
         Decision::Stay | Decision::Alert => Won::NoRoom,
     };
     let counts = wake_msg::DueCounts {
@@ -233,6 +240,20 @@ fn won(s: &Settings, kept: &[Measured], ranked: &[(&ProfileName, u8)], to: &Prof
         (Some(a), Some(b)) => ahead(s, a, b),
         _ => Won::Other,
     }
+}
+
+/// Issue #3977: whether the sign-in lifetime preference (#3808) explains a
+/// move to `to` over the first of the `ranked` logins: `to`'s ranked end
+/// is later (a known end ranks above an unknown one).
+fn by_lifetime(
+    ranked: &[(&ProfileName, u8)],
+    to: &ProfileName,
+    end: impl Fn(&ProfileName) -> Option<i64>,
+) -> bool {
+    ranked
+        .first()
+        .is_some_and(|(first, _)| *first != to && end(to) > end(first))
+        && ranked.iter().any(|(n, _)| *n == to)
 }
 
 /// The step of the ranking (`target::order`) that puts `a` ahead of `b`.

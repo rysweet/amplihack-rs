@@ -148,3 +148,49 @@ fn a_kept_reading_with_more_room_wins_over_a_reset_login_that_confirms() {
         assert!(f.live_is("birch"), "{}", f.log());
     });
 }
+
+/// The 10:23:50Z cycle with `work` as the named credit fallback, its plan
+/// week spent, so the swap is due and the cycle writes its `wake: swap due`
+/// line. `spare`'s sign-in ends in one day, so the lifetime preference
+/// takes `birch` (room 12) over `spare` (room 32). The line names that rule
+/// instead of "a rule other than the room ranking".
+#[test]
+fn the_wake_line_names_the_lifetime_rule_when_it_chose() {
+    use crate::commands::profile::rotate::log::wake_msg::Won;
+    use crate::commands::profile::rotate::settings::CreditFallback;
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        let _s = ends_1023(&mut c, t, 1);
+        c.settings = reporter_deployed();
+        c.settings.credit_fallback = CreditFallback::of("work");
+        set("work", rd(t, 0.0, 100.0));
+        keep(
+            &mut c,
+            "alder",
+            reset_at(t - 900, t - 60, 97.0, 40.0),
+            t - 900,
+        );
+        keep(
+            &mut c,
+            "birch",
+            reset_at(t - 900, t - 60, 97.0, 45.0),
+            t - 900,
+        );
+        keep(&mut c, "spare", rd(t - 120, 0.0, 68.0), t - 120);
+        set("alder", rd(t, 99.0, 40.0));
+        set("birch", rd(t, 88.0, 45.0));
+        set("spare", rd(t, 0.0, 68.0));
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
+        );
+        assert!(f.live_is("birch"), "{}", f.log());
+        let log = f.log();
+        assert!(log.contains("wake: swap due"), "{log}");
+        assert!(log.contains(Won::Lifetime.words()), "{log}");
+        assert!(!log.contains(Won::Other.words()), "{log}");
+    });
+}
