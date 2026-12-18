@@ -7,22 +7,33 @@
 //! - Part 2: the `stay:` line of that rule is written only in a cycle that
 //!   ends with no move.
 //! - Part 3: when a candidate's read answered in the cycle, no unconfirmed
-//!   move is made onto a candidate whose read failed. The credit fallback
-//!   applies, and with no credit login the cycle stays.
+//!   move is made onto a candidate whose read failed. With no credit login
+//!   the cycle stays. With one named, the credit fallback's rules of #3867
+//!   apply as they are: the refused candidate's room is unknown, which keeps
+//!   the fallback out, so the cycle stays too; the control shows the same
+//!   cycle taking the fallback once that candidate's read answers.
 //! - Part 4: the home key does not keep a login whose sign-in ends within the
 //!   margin on its near-the-line swap after a 429.
 //!
 //! The tests assert the outcome, which login is live, the read counts, the
-//! swap reason and the room the ledger records. Only part 2 looks at the log,
+//! swap reason, the room the ledger records and, in part 3, what the credit
+//! fallback's rules decided (`Ctx::fallbacks`). Only part 2 looks at the log,
 //! for whether a `stay:` line was written at all.
 
 use super::*;
 use crate::commands::profile::rotate::fresh_msg::aged_stay;
 use crate::commands::profile::rotate::settings::CreditFallback;
+use crate::commands::profile::rotate::settings::credit_fallback_hook::Outcome;
 use crate::commands::profile::sign_in_end::utc;
 use crate::commands::profile::tests_sign_in_end::StandIn;
 
 const DAY: i64 = 86_400;
+
+/// How often a part 3 cycle reads `elm`, the credit fallback: never. Its
+/// kept figures are full, so it is never a target the gate reads, and the
+/// event cycle reads no login that is not one. The fallback's rules judge it
+/// on that kept reading, and take it whatever its reading shows.
+const ELM_READS: usize = 0;
 
 thread_local! {
     /// The snapshot of the last measurement, to decide again on it.
@@ -157,17 +168,21 @@ fn a_cycle_that_holds_every_candidate_back_and_stays_writes_the_stay_line() {
 
 // --- Part 3: no blind move when another candidate's read answered -----------------
 
-/// Part 3, on the fixture of
+/// The fixture of
 /// `an_event_cycle_moves_onto_the_first_target_that_reads_with_room(true)`:
 /// an event cycle off a live login under a recorded block. `alder`'s kept
-/// reading said 0% twenty minutes ago and its read now answers 429; `birch`
-/// and `spare` answer at 98%. Their reads answered, so no move is made onto
-/// `alder` on its old reading. With `credit` a login is named as the credit
-/// fallback, and its own rules decide (issue #3867): `alder`'s room is
-/// unknown, which keeps the fallback out, so the host stays as it does with
-/// none. At 708409265 the move went to `alder` in both cases. Each plan login
-/// is read once.
-fn after_answered_reads_no_move_onto_a_refused_candidate(credit: bool) {
+/// reading said 0% twenty minutes ago; its read now answers 429, or with
+/// `alder_answers` it answers at 98%. `birch` and `spare` answer at 98%.
+/// With `credit`, `elm` is a plan login whose kept and read figures are full,
+/// named as the credit fallback. Runs the cycle and hands `check` the fleet,
+/// the context (for [`Ctx::fallbacks`]), the outcome and the reads of
+/// [`LOGINS`]. At 708409265 the refused case moved onto `alder`, with or
+/// without `elm`.
+fn blocked_event_cycle(
+    credit: bool,
+    alder_answers: bool,
+    check: impl FnOnce(&Fleet, &Ctx, CycleOutcome, [usize; 4]),
+) {
     use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
     let plan: &[&str] = if credit {
         &["alder", "birch", "elm"]
@@ -187,27 +202,90 @@ fn after_answered_reads_no_move_onto_a_refused_candidate(credit: bool) {
         }
         f.block("work", SPEND_LIMIT, t + 4 * 3600);
         set("work", rd(t, 20.0, 20.0));
-        refuse("alder");
+        if alder_answers {
+            set("alder", rd(t, 98.0, 30.0));
+        } else {
+            refuse("alder");
+        }
         set("birch", rd(t, 98.0, 40.0));
         set("spare", rd(t, 98.0, 50.0));
         c.event = true;
         let (outcome, got) = counted(&mut c, t, Mode::Watch);
-        let log = f.log();
-        assert!(!f.live_is("alder"), "no move onto alder: {log}");
-        assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
-        assert!(f.live_is("work"), "{log}");
-        assert_eq!(got, [1; 4], "each read once: {log}");
+        check(&f, &c, outcome, got);
     });
 }
 
-#[test]
-fn after_other_reads_answered_a_refused_candidate_is_not_moved_onto_and_the_host_stays() {
-    after_answered_reads_no_move_onto_a_refused_candidate(false);
+/// What the credit fallback's rules gave on the cycle's last decision.
+fn fallback_of(c: &Ctx) -> &Outcome {
+    assert_eq!(c.fallbacks.len(), 1, "one decided cycle");
+    &c.fallbacks[0]
 }
 
+/// Part 3. `birch`'s and `spare`'s reads answered, so no move is made onto
+/// `alder` on its old reading, and with no credit fallback named the host
+/// stays. Each login is read once.
 #[test]
-fn after_other_reads_answered_a_named_credit_fallback_brings_no_move_onto_a_refused_candidate() {
-    after_answered_reads_no_move_onto_a_refused_candidate(true);
+fn after_other_reads_answered_a_refused_candidate_is_not_moved_onto_and_the_host_stays() {
+    blocked_event_cycle(false, false, |f, c, outcome, got| {
+        let log = f.log();
+        assert!(!f.live_is("alder"), "no move onto alder: {log}");
+        assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+        assert!(f.live_is("work"), "{log}");
+        assert_eq!(got, [1; 4], "each read once: {log}");
+        let fb = fallback_of(c);
+        assert_eq!(fb, &Outcome::default(), "no fallback named: {log}");
+    });
+}
+
+/// Part 3 with `elm` named as the credit fallback. No move is made onto
+/// `alder`, and the fallback's own rules (issue #3867), which this change
+/// leaves as they are, decide on the ALERT the cycle gives: `alder`'s read
+/// was refused and its last good reading showed room, so its room is
+/// unknown, and unknown room keeps the fallback out. The rules ran (they
+/// gave a decision, which they give only when a fallback is named) and left
+/// the ALERT: no move onto `elm`, nothing on credits. The host stays on
+/// `work` under its block. Only `alder`'s unknown room tells this cycle from
+/// [`when_every_plan_read_answers_with_no_room_the_named_credit_fallback_is_taken`].
+#[test]
+fn after_other_reads_answered_the_refused_candidates_unknown_room_keeps_the_credit_fallback_out() {
+    blocked_event_cycle(true, false, |f, c, outcome, got| {
+        let log = f.log();
+        assert!(!f.live_is("alder"), "no move onto alder: {log}");
+        assert!(!f.live_is("elm"), "no move onto elm: {log}");
+        assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+        assert!(f.live_is("work"), "{log}");
+        assert_eq!(got, [1; 4], "each read once: {log}");
+        assert_eq!(reads("elm"), ELM_READS, "elm: {log}");
+        let fb = fallback_of(c);
+        assert_eq!(
+            fb.decided,
+            Some(Decision::Alert),
+            "considered, left: {fb:?}"
+        );
+        assert!(!fb.on_credit, "not on credits: {fb:?}");
+    });
+}
+
+/// Part 3, the control of the credit case: the same cycle with `alder`'s
+/// read answering at 98%. Every read answered, so no move was noted, and
+/// every plan login's room is known to be none, so the credit fallback's
+/// rules take `elm` and the host moves onto it on credits.
+#[test]
+fn when_every_plan_read_answers_with_no_room_the_named_credit_fallback_is_taken() {
+    blocked_event_cycle(true, true, |f, c, outcome, got| {
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("elm"), "{log}");
+        assert_eq!(got, [1; 4], "each read once: {log}");
+        assert_eq!(reads("elm"), ELM_READS, "elm: {log}");
+        let fb = fallback_of(c);
+        let onto_elm = Decision::Swap {
+            to: name("elm"),
+            reason: Reason::CreditFallback,
+        };
+        assert_eq!(fb.decided, Some(onto_elm), "{fb:?}");
+        assert!(fb.on_credit, "on credits: {fb:?}");
+    });
 }
 
 // --- Part 4: the home-key exception on the near-the-line swap ---------------------

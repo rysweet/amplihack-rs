@@ -8364,22 +8364,6 @@ good reading (the first of equal ones), on that reading. The swap line
 gives the reading's age. When every read answered and showed no room, no
 move is made.
 
-When any candidate's read answered in the cycle, whatever room it showed,
-no unconfirmed move is made onto a candidate whose own read did not answer
-(issue [#3965](https://github.com/rysweet/amplihack-rs/issues/3965)). Its reading is from an earlier cycle, and may be
-twenty minutes old and the login spent since, while the reads of the cycle
-show the endpoint answering. The [credit fallback](#rotate-credit-fallback)
-then decides by its own rules, which keep it out while a plan login's room
-is unknown, as the refused candidate's is (issue #3867). So the cycle
-stays, or gives the ALERT it would give. A read answered when it gave a
-reading: a
-read in the measurement or the walk, the confirming read, or the read of a
-credit login before a move onto it. A read that failed, answered HTTP 429,
-ran out of time or was declined under a saved retry deadline did not
-answer, and nor did a stored, passive or carried reading. The API key is
-never read, so it never counts. A candidate whose own read answered in the
-cycle, and whose confirming read then failed or ran out of time, is still
-moved onto on that cycle's reading.
 That reading must have a time, be at most five hours old and be later
 than when the rotator last left or damped the login, and the login's
 per-model weeks of its current week must be known with none at or above
@@ -8406,14 +8390,36 @@ the same move again without a read. A
 live credit login keeps the rules of issue #3728 for a move off it, except
 in a cycle with a 429 (below).
 
+When any candidate's read answered in the cycle, whatever room it showed,
+no unconfirmed move is made onto a candidate whose own read did not answer
+(issue [#3965](https://github.com/rysweet/amplihack-rs/issues/3965)). Its reading is from an earlier cycle, and may be
+twenty minutes old and the login spent since, while the reads of the cycle
+show the endpoint answering. A read answered when it gave a reading: a
+read in the measurement or the walk, the confirming read, or the read of a
+credit login before a move onto it. A read that failed, answered HTTP 429,
+ran out of time or was declined under a saved retry deadline did not
+answer, and nor did a stored, passive or carried reading. The API key is
+never read, so it never counts. A candidate whose own read answered in the
+cycle, and whose confirming read then failed or ran out of time, is still
+moved onto on that cycle's reading.
+
 When it is made, this move comes before the
 [credit fallback](#rotate-credit-fallback) (#3873): in a cycle in which no
 candidate's read answered, a candidate whose read failed is moved onto
 unconfirmed while the live login cannot run, and the credit fallback is not
-used. In a cycle in which another candidate's read answered and that
-candidate's own did not, the move is not made (issue #3965), and the credit
-fallback's own rules decide: the refused candidate's unknown room keeps it
-out. The ranking
+used. When the move is not made because another candidate's read answered
+(issue #3965), the decision stands as the cycle made it, and the credit
+fallback's rules (issue #3867) are applied to it as they are, with no
+change. Those rules keep the fallback out while a plan login's room is
+unknown, and the refused candidate's room is unknown: its read did not
+answer, and its last good reading showed room. So with a credit fallback
+named, the host stays on a live login that cannot run, and the cycle ends in
+an ALERT with the line
+`credit fallback <name> not taken: the room of plan login <candidate> is unknown`,
+in every cycle in which that candidate's read is refused. No credits are
+spent on its old reading. Once its read answers with no room, the fallback's
+rules take the fallback as in any other cycle. Without a credit fallback the
+cycle stays, or gives the ALERT it would give. The ranking
 rule is unchanged: a last good reading still stands
 in for a failed probe when candidates are ordered (issues #2910 and
 #3734), and a credit login's entry call still decides a move onto it
@@ -11987,7 +11993,12 @@ starts no rotator.
   good reading was full, and unknown room keeps the fallback out, as does a
   failed probe on the live login (the
   [failed-probe damping](#rotate-reading-freshness-and-swap-back-damping)
-  decides that case).
+  decides that case). That holds for a candidate whose read answered HTTP
+  429 in a cycle in which other plan logins' reads answered with no room:
+  no unconfirmed move is made onto it (issue #3965, see
+  [Rotate confirmation](#rotate-confirmation)), its unknown room keeps the
+  fallback out, and the host stays on the live login and alerts until that
+  read answers.
 - The [freshness gate](#rotate-reading-freshness-and-swap-back-damping)
   does not reject the move for the fallback's reading. Every other swap
   check still applies: the home key, ownership, account blocks, sign-in and

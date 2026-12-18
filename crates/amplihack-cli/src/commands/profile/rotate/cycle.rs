@@ -225,7 +225,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
         seen: saw,
         ..
     } = m;
-    ctx.note_why(saw.why.as_ref()); // Issue #1906: for behaviour tests only.
+    ctx.note_decided(saw.why.as_ref(), &saw.credit_fallback); // For behaviour tests only.
     let (spent, kept_above) = (&saw.extra.spent, &saw.extra.kept_above[..]); // #3717, #3860.
     let probes = probed.as_ref();
     let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, &saw.extra, measured_at, t)?;
