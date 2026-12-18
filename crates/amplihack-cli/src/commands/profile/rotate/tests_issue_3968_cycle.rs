@@ -385,6 +385,34 @@ fn a_second_snapshot_of_the_cycle_sends_no_second_refresh() {
     }
 }
 
+/// A refresh that reports success and leaves the token as it was, as a
+/// token server answering with an expiry already past would. It records the
+/// POST it stands for.
+fn refresh_leaving_it_lapsed(_root: &Path, dir: &Path) -> Result<bool, usage_direct::Refused> {
+    POSTS.with(|p| p.borrow_mut().push(dir.to_path_buf()));
+    Ok(true)
+}
+
+/// (d) The limit holds within one read: a folder renewed earlier in the
+/// identity step whose token is found lapsed again is not renewed a second
+/// time. It is left out with `token expired`, after one refresh.
+#[test]
+fn a_renewal_that_leaves_the_token_lapsed_is_not_repeated_in_the_read() {
+    let (e, mut ctx) = setup(200);
+    ctx.refresh = refresh_leaving_it_lapsed;
+    let dir = e.root.join("spare");
+    expire_at(&e.slot("spare"), cycle_now() * 1000 - 60_000, true);
+    let snap = take_snapshot(&e, &ctx);
+    assert_eq!(posts_for(&dir), 1, "one refresh of the folder in the cycle");
+    assert_eq!(skip_of(&snap, "spare"), Some(Skip::NoAccount));
+    assert!(
+        snap.candidate_refusals
+            .contains(&(n("spare"), reason::EXPIRED)),
+        "{:?}",
+        snap.candidate_refusals
+    );
+}
+
 /// Review of #3970: the race this change closes costs at most one cycle.
 /// A login whose token lapsed within the first cycle's second is a
 /// candidate after the next watch cycle, whose clock is taken after the
