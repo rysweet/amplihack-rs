@@ -74,7 +74,9 @@ pub type RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLab
 /// reading never stands in for one. A 429 or a failed read rejects the
 /// target, and the decision moves to the next candidate or stays. A live
 /// login that cannot run keeps the #2820 move on the reading the decision
-/// used, when no candidate is confirmed (`fresh_unconfirmed.rs`). Locked
+/// used, when no candidate is confirmed, unless another candidate's read
+/// answered in the cycle and that one's did not (`fresh_unconfirmed.rs`,
+/// issue #3965). Locked
 /// revalidation reuses a read made in this cycle; it never reads another
 /// target. The existing budget and stop handling apply. Ledger read failures
 /// remain errors; standing blocks add no probe and the failed live count is
@@ -147,6 +149,11 @@ pub(super) fn settle_timed(
     let Some((live, mut probes)) = m.probed.clone() else {
         return Ok(m);
     };
+    // Issue #3965, part 3: the candidates whose read answered in this cycle:
+    // the measurement, the walk and the reads made before the gate, then the
+    // gate's own reads below.
+    let key = snap.platform();
+    let mut answered = unconfirmed::answered(&probes, key, m.measured_at);
     let ledger = ctx.rs.load_ledger()?;
     // #2211/#3181: target readings must follow departure and be no older
     // than the last swap or previous measurement. Revalidate races under lock.
@@ -166,8 +173,9 @@ pub(super) fn settle_timed(
     // cycle) does not, so the next candidate keeps its confirming read.
     let mut confirmed_read = false;
     let mut must_go = false;
-    // Review finding 1: off a live login left for the age of its reading
-    // alone, no unconfirmed move onto a reading no newer than its own.
+    // Review finding 1 on #3962: off a live login left for the age of its
+    // reading alone, no unconfirmed move onto a reading no newer than its
+    // own. Not off one whose sign-in is ending (#3965, part 1).
     let aged = unconfirmed::aged(ctx, snap, &m, live_credit);
     let mut held_back = false;
     // The #2820 move kept for a live login that cannot run (#3848 ruling).
@@ -289,6 +297,10 @@ pub(super) fn settle_timed(
                     damped_at.is_some(),
                     &mut lines,
                 );
+                // A read that gave a reading answered, whatever it showed.
+                if made_read(&p, m.measured_at) {
+                    answered.insert(to.clone());
+                }
                 // Issue #3105: a read that says nothing, or is older than
                 // one held, is never swapped on; one with no label failed
                 // for a reason about the login (S2).
@@ -359,10 +371,10 @@ pub(super) fn settle_timed(
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
         }
     }
-    if held_back && fallback.is_none() {
-        let live = snap.measured_live().zip(aged);
-        lines.extend(live.map(|(n, at)| fresh_msg::aged_stay(n, m.measured_at - at)));
-    }
+    let aged_stay = held_back && fallback.is_none();
+    // A credit login read by `credit::read_into` above answered too.
+    answered.extend(unconfirmed::answered(&probes, key, m.measured_at));
+    let fallback = unconfirmed::drop_blind(fallback, &answered);
     let gate = (&probes[..], &mut lines);
     let (mut m, extra) = unconfirmed::settle((m, extra), fallback, ctx.stopping(), gate);
     // D10: a cycle left with nothing because every qualifying login's
@@ -374,5 +386,11 @@ pub(super) fn settle_timed(
     m.seen.extra = extra;
     m.fresh_lines = lines;
     credit::hold_unread(ctx, &mut m, &credit, live_now); // #3734
+    // Issue #3965, part 2: the stay line only when the gate ends with no move.
+    if aged_stay && !matches!(m.decision, Decision::Swap { .. }) {
+        let live = snap.measured_live().zip(aged);
+        let line = live.map(|(n, at)| fresh_msg::aged_stay(n, m.measured_at - at));
+        m.fresh_lines.extend(line);
+    }
     Ok(m)
 }

@@ -32,10 +32,14 @@
 //! credit fallback's, and a candidate was rejected because its read failed,
 //! answered 429 or ran out of time, the move onto the one of them with the
 //! most recent good reading goes ahead on that reading
-//! (`fresh_unconfirmed.rs`), unless the live login is left only for the age
-//! of its own reading and no such reading is newer. The swap line says it is
-//! [`Unconfirmed`], and the cycle records that login as read nothing, so no
-//! room is claimed for it.
+//! (`fresh_unconfirmed.rs`), with two exceptions. Issue #3965: when another
+//! candidate's read answered in the cycle and that candidate's own did not,
+//! no such move is made, and the credit fallback, the stay or the ALERT the
+//! cycle gives stands. And when the live login is left only for the age of
+//! its own reading, with no sign-in ending within the margin, a candidate
+//! whose reading is no newer than its own is not moved onto. The swap line
+//! says the move is [`Unconfirmed`], and the cycle records that login as
+//! read nothing, so no room is claimed for it.
 //!
 //! | The chosen target | Step |
 //! |-------------------|------|

@@ -88,8 +88,8 @@ pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
 /// Whether the live login, whose read answered HTTP 429 ([`is_429`]), has to
 /// be left by the move `d`, so it counts as one that cannot run
 /// (`Seen::live_exempt`): the gate reads candidates on until one reads with
-/// room, and only when none does is the move made unconfirmed
-/// (`fresh_unconfirmed.rs`).
+/// room. Only when none does, and no candidate's read answered in the cycle,
+/// is the move made unconfirmed (`fresh_unconfirmed.rs`, issue #3965).
 ///
 /// Issue #3879, by the maintainer's ruling on #3882: the live login is on one
 /// of the two exemptions (`exempt`: the credit fallback, or `ending`, a
