@@ -27,7 +27,11 @@ impl Reader<'_> {
     /// token that lapses in between is not passed over as `token expired`:
     /// it gets the same one renewal, with the expiry checked on that clock,
     /// and is then read once more. It is never a second renewal: a folder
-    /// this cycle already tried gives that attempt's result.
+    /// this cycle already tried gives that attempt's result, so a folder
+    /// renewed earlier in the cycle whose token is found lapsed again is
+    /// still read as `token expired`. Without this, the next cycle, whose
+    /// clock is taken after the lapse, renews the login: the race costs one
+    /// cycle (`tests_issue_3968_cycle`, the two-cycle test).
     pub fn oauth_renewed(
         &self,
         dir: &Path,

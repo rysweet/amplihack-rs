@@ -384,3 +384,30 @@ fn a_second_snapshot_of_the_cycle_sends_no_second_refresh() {
         );
     }
 }
+
+/// Review of #3970: the race this change closes costs at most one cycle.
+/// A login whose token lapsed within the first cycle's second is a
+/// candidate after the next watch cycle, whose clock is taken after the
+/// lapse, and the two cycles send exactly one refresh between them. Without
+/// the change the first cycle skips it and the second renews it; with it,
+/// the first renews it and the second sends nothing. Either way the login
+/// is not held out across cycles by this race, so a multi-cycle exclusion
+/// such as the one #3968 reports has another cause.
+#[test]
+fn the_next_watch_cycle_has_the_lapsed_login_as_a_candidate() {
+    let (e, mut ctx) = setup(200);
+    let dir = e.root.join("spare");
+    lapse_within_the_cycle_second(&e.slot("spare"), true);
+    run_cycle(&mut ctx, Mode::Watch).unwrap();
+    let first = cycle_now();
+    while utc_ms().div_euclid(1000) <= first {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    CYCLE_SECS.with(|c| c.set(utc_ms().div_euclid(1000)));
+    run_cycle(&mut ctx, Mode::Watch).unwrap();
+    let snap = take_snapshot(&e, &ctx);
+    assert!(snap.candidates.contains(&n("spare")), "{:?}", snap.skips);
+    assert_eq!(skip_of(&snap, "spare"), None);
+    assert_eq!(posts_for(&dir), 1, "one refresh across the two cycles");
+    assert_no_token_text(&e);
+}

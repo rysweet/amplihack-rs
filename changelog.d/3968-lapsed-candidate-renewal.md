@@ -13,5 +13,8 @@
   renewal the token server rejects, or a lapsed login with no refresh token,
   leaves the login out as `needs sign-in`; any other failure leaves it out as
   `no account` with the refresh's reason. At most one refresh is sent per
-  folder per cycle
-  ([#3968](https://github.com/rysweet/amplihack-rs/issues/3968)).
+  folder per cycle. Before this change the next cycle already renewed such a
+  login, so the change saves one cycle; it does not account for the
+  exclusion across many cycles reported in
+  [#3968](https://github.com/rysweet/amplihack-rs/issues/3968), which
+  remains open.

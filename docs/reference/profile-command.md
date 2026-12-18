@@ -12380,7 +12380,7 @@ set of skipped profiles changes, and by the one-shot command on every run.
 | `leased` | Its login is on loan to another profile's session in the auto-switch ledger. |
 | `hosting` | Its directory hosts another account's login in the auto-switch ledger. |
 | `parked` | `<root>/.auto-switch.d/parked/<name>/.credentials.json` exists: auto-switch has parked the profile's own login. An empty `parked/<name>` folder does not count. |
-| `no account` | Its login has no usable trusted account evidence for the required ownership check. Session display data cannot supply it. The cycle also writes `ALERT: trusted login identity unavailable for profile <name>: <cause>`, with the [cause](#identity-read-causes). The login is not a target this cycle and is counted as `unknown (identity unavailable)` in the [no-target line](#rotate-no-target). A login whose token has lapsed reaches this reason only after a [renewal](#renewal-of-a-lapsed-candidate) that failed for a reason other than those of `needs sign-in`; the cause is then the renewal's reason, such as `refresh busy` or `refresh not saved`, never `token expired`. |
+| `no account` | Its login has no usable trusted account evidence for the required ownership check. Session display data cannot supply it. The cycle also writes `ALERT: trusted login identity unavailable for profile <name>: <cause>`, with the [cause](#identity-read-causes). The login is not a target this cycle and is counted as `unknown (identity unavailable)` in the [no-target line](#rotate-no-target). A login whose token has lapsed reaches this reason only after a [renewal](#renewal-of-a-lapsed-candidate) that failed for a reason other than those of `needs sign-in`; the cause is then normally the renewal's reason, such as `refresh busy` or `refresh not saved`. The cause can still be `token expired` when the folder was already renewed earlier in the same cycle and its token is found lapsed again (a token server that answered with an expiry already past, or a file another writer replaced), because at most one refresh is sent per folder per cycle. |
 | `needs sign-in` | Only a fresh sign-in can renew its login: the token server rejected the cycle's [renewal](#renewal-of-a-lapsed-candidate) (`refresh rejected (http 400)` or `refresh rejected (http 401)`), or the access token has lapsed and there is no refresh token, or the sign-in has ended. The cycle writes the [needs-sign-in alert](#rotate-log), `ALERT: profile <name> needs sign-in: identity read: <cause>...; expiresAt <time>`. The login is not a target and holds no move. |
 
 #### Renewal of a lapsed candidate
@@ -12397,8 +12397,10 @@ The expiry is checked when the cycle starts reading the candidates and again
 at the moment of each read. A token that lapses after the first check, while
 the cycle reads the other candidates, is renewed in the same way (issue
 #3968). Before that, it was passed over as `no account` with a
-`token expired` alert, and was renewed only by a later cycle or by
-`profile usage`.
+`token expired` alert for that one cycle, and the next cycle, whose clock
+is taken after the lapse, renewed it. This shortens that delay by one
+cycle. It does not explain the exclusion across many cycles that issue
+#3968 reports, which had another cause.
 
 - Only candidates are renewed. The live login is renewed only by the cycle's
   one refresh of an [expired live login](#an-expired-live-login). A profile
