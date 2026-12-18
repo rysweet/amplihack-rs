@@ -8,8 +8,11 @@
 //!   would take it, apart from the week ceiling.
 //! - Finding 2: the move onto the fallback, and a stay on it for want of plan
 //!   room, are recorded as for a credit login, so waiting work runs again.
-//! - Finding 5: a last good reading put in place of a failed probe does not
-//!   show that a plan login has no room.
+//! - Finding 5: a last good reading put in place of a probe that read
+//!   nothing does not show that a plan login has no room. Issue #3965, by
+//!   the maintainer's ruling on #3967: off a live login that cannot run, a
+//!   plan login whose own read failed in the cycle does not keep the
+//!   fallback out; one the cycle did not read still does.
 //! - Finding 7: an active credit-limit block keeps the fallback out.
 //!
 //! Each test asserts which login is live after the cycle. None checks
@@ -215,10 +218,24 @@ fn a_fallback_with_a_credit_limit_block_is_not_taken() {
     assert!(logged(&f, &line), "{line:?} {:?}", f.logged());
 }
 
-/// The usage stand-in with `spare`'s probe labelled and its last good
-/// reading at 100%, so the decision puts that reading in place of the
-/// failed probe.
-fn measure_with_last_good(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+/// `spare` was not read in the cycle: the walk reached its deadline first.
+fn measure_not_read(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    measure_with_last_good(ctx, snap, ProbeLabel::NotReadDeadline)
+}
+
+/// `spare`'s read in the cycle ran out of time.
+fn measure_timed_out(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    measure_with_last_good(ctx, snap, ProbeLabel::Timeout)
+}
+
+/// The usage stand-in with `spare`'s probe labelled `label` and its last
+/// good reading at 100%, so the decision puts that reading in place of the
+/// probe, which read nothing.
+fn measure_with_last_good(
+    ctx: &Ctx,
+    snap: &Snap,
+    label: ProbeLabel,
+) -> Result<Measurement, ProfileError> {
     let live = live_name(&snap.live).expect("a known live login");
     let others = snap
         .candidates
@@ -226,7 +243,7 @@ fn measure_with_last_good(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
         .map(|c| (c.clone(), reading_of(c.as_str())))
         .collect();
     let mut extra = Extra::default();
-    extra.labels.insert(n(SPARE), ProbeLabel::Timeout);
+    extra.labels.insert(n(SPARE), label);
     let full = LastGood {
         reading: Reading::EXHAUSTED,
         at: now() - 3600,
@@ -238,16 +255,13 @@ fn measure_with_last_good(ctx: &Ctx, snap: &Snap) -> Result<Measurement, Profile
     Ok(m)
 }
 
-/// Finding 5: a plan login whose probe failed is not known to have no room
-/// from a last good reading at 100%, which may be from a session window
-/// that has since reset. The fallback is not taken.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_failed_probe_with_a_last_good_reading_at_100_percent_keeps_the_fallback_out() {
+/// Runs a cycle with `work` and `reserve` read in full and `spare` measured
+/// by `m`, and gives the decision, whether the host is on credits and the
+/// live login after it. The fallback's line is in the log.
+fn last_good_at_100_percent(m: MeasureFn) -> (Decision, bool, Option<String>) {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(Some(RESERVE));
     let _env = private_env(&f, &c);
-    let m: MeasureFn = measure_with_last_good;
     c.measure = Some(m);
     readings(&[
         (WORK, spent()),
@@ -256,8 +270,89 @@ fn a_failed_probe_with_a_last_good_reading_at_100_percent_keeps_the_fallback_out
     ]);
     run_cycle(&mut c, Mode::Watch).unwrap();
     let (decision, line, on_credit) = decided();
-    assert_ne!(decision, onto_fallback(), "{:?}", f.logged());
-    assert!(!on_credit);
-    assert_eq!(live_after(&f).as_deref(), Some(WORK));
     assert!(logged(&f, &line), "{line:?} {:?}", f.logged());
+    (decision, on_credit, live_after(&f))
+}
+
+/// Finding 5: a plan login the cycle did not read is not known to have no
+/// room from a last good reading at 100%, which may be from a session
+/// window that has since reset. The fallback is not taken.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_login_not_read_with_a_last_good_reading_at_100_percent_keeps_the_fallback_out() {
+    let (decision, on_credit, live) = last_good_at_100_percent(measure_not_read);
+    assert_ne!(decision, onto_fallback());
+    assert!(!on_credit);
+    assert_eq!(live.as_deref(), Some(WORK));
+}
+
+/// Issue #3965, by the maintainer's ruling on #3967: the live login cannot
+/// run, and `spare`'s own read in the cycle ran out of time. A read that
+/// failed is no evidence of room, so `spare`'s unknown room does not keep
+/// the fallback out, whatever its last good reading shows. The host moves
+/// onto `reserve` on credits.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_read_that_failed_in_the_cycle_does_not_keep_the_fallback_out() {
+    let (decision, on_credit, live) = last_good_at_100_percent(measure_timed_out);
+    assert_eq!(decision, onto_fallback());
+    assert!(on_credit);
+    assert_eq!(live.as_deref(), Some(RESERVE));
+}
+
+/// Issue #3965: a plan login whose own read failed in the cycle stops
+/// keeping the fallback out only while the live login has no room now (the
+/// maintainer's rulings on #3967). On the live fallback `reserve`, with
+/// `spare`'s read failed and `work` read full, a stay is on credits while
+/// `reserve` has no room of its own. When its own read failed too, its room
+/// is unknown, so #3867's rule stands: `spare`'s unknown room keeps it off
+/// credits, and the line names `spare`.
+#[test]
+fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none() {
+    use super::super::decide::Measured;
+    use super::super::decide::target::LiveRoom;
+    use super::super::settings::credit_fallback_hook::{Cycle, Read, apply};
+    use crate::commands::profile::name::ProfileName;
+    use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter;
+    use crate::commands::profile::rotate::settings::CreditFallback;
+    let mut s = reporter();
+    s.credit_fallback = CreditFallback::of(RESERVE);
+    let measured = [
+        Measured::new(n(SPARE), &Probed::failed()),
+        Measured::new(n(WORK), &spent()),
+    ];
+    let read = |who: &ProfileName| {
+        if *who == n(SPARE) {
+            Read::Failed
+        } else {
+            Read::Now
+        }
+    };
+    let live = n(RESERVE);
+    let unknown =
+        "on credit fallback reserve, not on credits: the room of plan login spare is unknown";
+    for (live_room, on_credit) in [(LiveRoom::NoRoom, true), (LiveRoom::Failed, false)] {
+        let cy = Cycle {
+            live: Some(&live),
+            live_marked: false,
+            live_room,
+            live_spend_limit: false,
+            live_ended: false,
+            unread: &[],
+            skips: &[],
+            measured: &measured,
+            overflow: &|_| false,
+            block: &|_| None,
+            kept_out: &|_| false,
+            read: &read,
+            now: now(),
+        };
+        let mut decision = Decision::Stay;
+        let out = apply(&mut decision, &s, &cy);
+        assert_eq!(out.on_credit, on_credit, "{live_room:?}: {out:?}");
+        assert_eq!(decision, Decision::Stay, "{live_room:?}");
+        if !on_credit {
+            assert_eq!(out.line.as_deref(), Some(unknown), "{out:?}");
+        }
+    }
 }

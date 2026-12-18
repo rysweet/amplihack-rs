@@ -17,11 +17,22 @@
 //! were rejected because a read failed, answered 429 or ran out of time, is
 //! the last resort taken: the move onto the one of them with the most recent
 //! good reading ([`note`]; the first, at equal times) goes ahead on the
-//! reading the decision used. Review finding 1 on #3962: when the live login
-//! is left only for the age of its reading ([`aged`]: not near its line, not
-//! at 100%, not under a block), a candidate whose good reading is no newer
-//! than the live login's own is not taken ([`newer`]). The login stays and
-//! the log says why.
+//! reading the decision used. Issue #3965: the last resort is for a cycle in
+//! which no candidate's read answered. When another candidate's read
+//! answered in the cycle and the noted candidate's own did not, no move is
+//! made onto it ([`drop_blind`]), and the decision stands as made: the credit
+//! fallback when its own rules take it (by the maintainer's rulings on #3967,
+//! a plan login whose own read failed in the cycle, as the refused
+//! candidate's did, does not keep it out, nor does one the gate's time limit
+//! left unread), otherwise the stay or ALERT.
+//!
+//! Review finding 1 on #3962: when the live login is left only for the age
+//! of its reading ([`aged`]: not near its line, not at 100%, not under a
+//! block, and with no sign-in ending within the margin), a candidate whose
+//! good reading is no newer than the live login's own is not taken
+//! ([`newer`]). When the gate then ends with no move, the login stays and the
+//! log says why. A login whose sign-in ends within the margin is left
+//! whatever the swap reason (issue #3943), so it keeps the last resort.
 //!
 //! The earlier rule's conditions on that reading stand ([`before`]): it has
 //! a time, is at most `LAST_GOOD_MAX_AGE_SECS` old and is later than when
@@ -33,11 +44,12 @@
 //!
 //! The move is the decision that chose the candidate, with the cycle's
 //! `Extra` as it was then, so the gate under the lock decides the same move
-//! again (`Extra::unconfirmed`). It comes before the credit fallback of
-//! #3873, which is for a cycle with no candidate at all ([`settle`]). The
-//! reads the gate made after it kept the move stay in the restored
-//! measurement, and the candidate's own rejection line is dropped, since the
-//! move onto it goes ahead (round 12, minors 4 and 5). The swap line says the
+//! again (`Extra::unconfirmed`). When it stands, it comes before the credit
+//! fallback of #3873 ([`settle`]); since issue #3965 that is a cycle in which
+//! no other candidate's read answered. The reads the gate made after it kept
+//! the move stay in the restored measurement, and the candidate's own
+//! rejection line is dropped, since the move onto it goes ahead (round 12,
+//! minors 4 and 5). The swap line says the
 //! move is unconfirmed. The swap record is written from the reading that
 //! line shows (`Seen::used`), and the capacity file, the no-room marks and
 //! `live_room` record that login as read nothing (`Seen::recorded`). No
@@ -48,9 +60,12 @@ use super::super::decide::target_confirm::Unconfirmed;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reading, Reason};
 use super::super::observe::{Measurement, Snap, model_evidence};
+use super::super::sign_in_end::live_ending;
+use super::made_read;
 use super::reread::{cannot_run, taken_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
+use std::collections::BTreeSet;
 
 /// A candidate the gate may fall back on: the decision that chose it, the
 /// cycle's `Extra` before it was handled, and how old the reading the
@@ -139,16 +154,21 @@ fn blocked_or_full(m: &Measurement, live_credit: bool) -> bool {
 /// Issue #3962, review finding 1: when the live login of `m` has to be left
 /// on its 429 for the age of its last good reading alone, the time of that
 /// reading (`i64::MIN` when it has none). A login that cannot run for
-/// another reason ([`blocked_or_full`]) keeps the last resort.
+/// another reason ([`blocked_or_full`]) keeps the last resort. So does one
+/// whose sign-in ends within the margin at the measurement's time (issue
+/// #3965, part 1): it is left whatever the swap reason (#3943), and it is
+/// never a target, so its one blind move cannot come back to it.
 pub(super) fn aged(ctx: &Ctx, snap: &Snap, m: &Measurement, live_credit: bool) -> Option<i64> {
     let name = snap.measured_live()?;
-    let left = m.seen.live_exempt && !blocked_or_full(m, live_credit);
+    let ending = live_ending(snap, &ctx.settings, m.measured_at);
+    let left = m.seen.live_exempt && !blocked_or_full(m, live_credit) && !ending;
     let label = m.seen.extra.live_label;
     left.then(|| super::live::aged(ctx, name, m.measured_at, label))?
 }
 
 /// `kept`, unless its reading is no newer than `aged`, the live login's own
-/// ([`aged`]): then no unconfirmed move is kept, and `held` says so.
+/// ([`aged`]): then no unconfirmed move is kept, and `held` says so. The
+/// gate writes the stay line for it only when it ends with no move.
 pub(super) fn newer(kept: Option<Kept>, aged: Option<i64>, held: &mut bool) -> Option<Kept> {
     match (kept, aged) {
         (Some(k), Some(a)) if k.at <= a => {
@@ -179,12 +199,14 @@ pub(super) fn note(
 
 /// The gate's end: `m` and `extra` as they are, or, when a move was noted
 /// and `m` makes no move or only the credit fallback's (#3873), that move
-/// marked unconfirmed. The unconfirmed move comes first: the credit fallback
-/// is for a cycle with no candidate at all. Never on a stop request
-/// (`stopping`). A restored move keeps every other login's probe as the
-/// gate left it in `probes`, with its rejection and label, so a read made
-/// after the move was kept is what the cycle records of that login; the
-/// candidate's own rejection line is taken out of `lines`.
+/// marked unconfirmed. A noted move comes before the credit fallback; the
+/// gate has already dropped one that another candidate's answered read rules
+/// out ([`drop_blind`]), so the credit fallback stands in a cycle in which a
+/// read answered. Never on a stop request (`stopping`). A restored move
+/// keeps every other login's probe as the gate left it in `probes`, with its
+/// rejection and label, so a read made after the move was kept is what the
+/// cycle records of that login; the candidate's own rejection line is taken
+/// out of `lines`.
 pub(super) fn settle(
     (m, extra): (Measurement, Extra),
     noted: Option<Fallback>,
@@ -230,6 +252,36 @@ pub(super) fn settle(
         }
         _ => (m, extra),
     }
+}
+
+/// Issue #3965, part 3: the candidates of `probes` whose probe is a read
+/// made in this cycle (`made_read`, at `measured_at`). The API-key profile
+/// `key` is left out: its placeholder probe has the shape of a read made in
+/// the cycle, but it is never read. The live login is not in `probes`. A
+/// failed, refused, timed-out or declined read, and a passive, carried or
+/// kept reading, did not answer.
+pub(super) fn answered(
+    probes: &[(ProfileName, Probed)],
+    key: Option<&ProfileName>,
+    measured_at: i64,
+) -> BTreeSet<ProfileName> {
+    let read = |(n, p): &&(ProfileName, Probed)| key != Some(n) && made_read(p, measured_at);
+    probes.iter().filter(read).map(|(n, _)| n.clone()).collect()
+}
+
+/// Issue #3965, part 3: `noted`, unless a candidate's read answered in the
+/// cycle (`answered`, by name) and the noted candidate's own did not. A
+/// move onto a candidate whose read failed is then made on an earlier
+/// cycle's reading while the cycle's reads show the endpoint answering, so
+/// it is dropped: the credit fallback is taken when its own rules take it,
+/// and otherwise the stay or ALERT the cycle gives stands. A candidate whose own read
+/// answered in the cycle, and whose confirming read was then refused or ran
+/// out of time, is moved onto on that cycle's reading, and is kept.
+pub(super) fn drop_blind(
+    noted: Option<Fallback>,
+    answered: &BTreeSet<ProfileName>,
+) -> Option<Fallback> {
+    noted.filter(|f| answered.is_empty() || answered.contains(&f.kept.to))
 }
 
 /// Whether the target's per-model weeks of its current week are known

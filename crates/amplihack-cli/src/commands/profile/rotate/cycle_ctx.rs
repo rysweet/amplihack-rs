@@ -76,6 +76,13 @@ pub struct Ctx {
     #[cfg(test)]
     pub(in crate::commands::profile::rotate) whys:
         Vec<Option<super::super::decide::target::NoMove>>,
+    /// Issue #3965: what the credit fallback's own rules gave on each
+    /// decided cycle's last decision (`Seen::credit_fallback`, before the
+    /// cycle settles it), for behaviour tests. `decided` is `None` when no
+    /// fallback is named.
+    #[cfg(test)]
+    pub(in crate::commands::profile::rotate) fallbacks:
+        Vec<super::super::settings::credit_fallback_hook::Outcome>,
     /// Issue #3663: each swap's recorded hold end, for behaviour tests.
     #[cfg(test)]
     pub(in crate::commands::profile::rotate) hold_ends: Vec<super::super::damp::hold_end::HoldEnd>,
@@ -147,14 +154,19 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// Issue #1906: keeps a decided cycle's final no-move reason for
-    /// behaviour tests; does nothing outside them.
-    pub(in crate::commands::profile::rotate) fn note_why(
+    /// Issue #1906: keeps a decided cycle's final no-move reason, and
+    /// (issue #3965) what the credit fallback's rules gave, for behaviour
+    /// tests; does nothing outside them.
+    pub(in crate::commands::profile::rotate) fn note_decided(
         &mut self,
         _why: Option<&super::super::decide::target::NoMove>,
+        _fallback: &super::super::settings::credit_fallback_hook::Outcome,
     ) {
         #[cfg(test)]
-        self.whys.push(_why.cloned());
+        {
+            self.whys.push(_why.cloned());
+            self.fallbacks.push(_fallback.clone());
+        }
     }
 
     pub fn new(store: ProfileStore, home: PathBuf, settings: Settings) -> Self {
@@ -187,6 +199,8 @@ impl Ctx {
             budget_declines: Vec::new(),
             #[cfg(test)]
             whys: Vec::new(),
+            #[cfg(test)]
+            fallbacks: Vec::new(),
             #[cfg(test)]
             hold_ends: Vec::new(),
             read_only: false,

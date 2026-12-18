@@ -21,6 +21,24 @@
 //! no room, as the overflow rules treat it. A plan login the cycle did not
 //! read at all (skipped for the cycle) is named in the line.
 //!
+//! Issue #3965, by the maintainer's rulings on #3967: while the live login
+//! has no room now, a plan login whose own usage read in this cycle failed
+//! ([`Read::Failed`]: refused, failed in transport, on a busy retry lock or
+//! with a probe error, whether on the server or on this host, or out of
+//! time) does not count as unknown room. A read that failed is no evidence of
+//! room. Nor does a candidate the gate's time limit left unread (ruling
+//! 7835121944): the cycle rules it out of the last-resort move once another
+//! read answered, and nothing in this cycle shows it has room. So the host
+//! moves onto the fallback off a login that cannot run, and a stay on a live
+//! fallback with no plan room of its own is on credits, as the move was. A
+//! plan login with a reading taken in this cycle, or a stored window whose
+//! reset is still ahead, is judged on that as before. A plan login measured
+//! but not read in this cycle (a stored or carried reading, a walk that
+//! ended first, a held retry deadline, a read still running), and one whose
+//! read failed for a reason about its account (no label), still count as
+//! unknown, as does every such login while the live login has room or its
+//! own room is unknown.
+//!
 //! Only an active spend-limit or credit-limit block, or a spend-limit report
 //! from its probe this cycle, keeps the fallback out; a session or week block
 //! does not, since a full window is the usual way it fills and credits are
@@ -45,8 +63,10 @@
 use super::super::capacity::Room;
 use super::super::decide::session_room::session_fits;
 use super::super::decide::target::{Block, LiveRoom, Unfit, fit, standing_block};
+use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason, Win};
 use super::super::ledger::{RotateLedger, SPEND_LIMIT};
+use super::super::measure::ProbeLabel;
 use super::super::overflow::near::above_room;
 use super::super::spend_blocks::{CREDIT_LIMIT, kind_label};
 use super::Settings;
@@ -78,8 +98,8 @@ pub struct Cycle<'a> {
     pub block: &'a dyn Fn(&ProfileName) -> Option<Block>,
     /// Whether another rule keeps a login out this cycle.
     pub kept_out: &'a dyn Fn(&Measured) -> bool,
-    /// Whether a login's reading was taken in this cycle ([`read_now`]).
-    pub read_now: &'a dyn Fn(&ProfileName) -> bool,
+    /// How the cycle read a login ([`read_of`]).
+    pub read: &'a dyn Fn(&ProfileName) -> Read,
     /// The decision time, epoch seconds.
     pub now: i64,
 }
@@ -135,6 +155,54 @@ pub fn read_now(p: &Probed) -> bool {
     !p.unknown && !p.passive && !p.carried
 }
 
+/// How the cycle read a plan login, for its room ([`read_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Read {
+    /// A reading taken in this cycle ([`read_now`]).
+    Now,
+    /// Issue #3965: a usage read made in this cycle that gave no reading,
+    /// for a reason that says nothing about the login ([`read_failed`]), or
+    /// a candidate the gate's time limit left unread (ruling 7835121944).
+    Failed,
+    /// Neither: a stored or carried reading, no read made, or a read that
+    /// failed for a reason about the login's account, which has no label.
+    Not,
+}
+
+/// How the cycle read `name`: its probe in `probes`, else the label `extra`
+/// holds for it. The gate labels a candidate its time limit left unread
+/// `timeout`, so it counts as [`Read::Failed`] too (ruling 7835121944).
+pub fn read_of(probes: &[(ProfileName, Probed)], extra: &Extra, name: &ProfileName) -> Read {
+    if probes.iter().any(|(n, p)| n == name && read_now(p)) {
+        return Read::Now;
+    }
+    match extra.labels.get(name) {
+        Some(label) if read_failed(*label) => Read::Failed,
+        _ => Read::Not,
+    }
+}
+
+/// Issue #3965: whether `label` is that of a usage read the cycle made that
+/// gave no reading: refused (`HTTP 429`, with its retry deadline saved or
+/// not), failed in `transport` or on a busy retry lock, out of time
+/// (`timeout`), or a `probe error`, whether its cause was the server's
+/// answer or on this host (`claude` that did not start, a busy refresh lock,
+/// an unreadable retry state): while the live login has no room, a read that
+/// gave no reading for a local cause is no evidence of room either (ruling
+/// 7835121944). A login with no identity, one whose request a saved retry
+/// deadline held, one a walk did not reach and one whose read was still
+/// running were not read. Every label is named, so one added later is
+/// placed here before it compiles.
+fn read_failed(label: ProbeLabel) -> bool {
+    use ProbeLabel as L;
+    match label {
+        L::Http429 | L::RetryNotSaved | L::RetryBusy | L::Transport | L::Timeout => true,
+        L::ProbeError => true,
+        L::IdentityUnavailable | L::StillRunning | L::RetryHeld => false,
+        L::NotReadRefused | L::NotReadDeadline | L::NotReadStop => false,
+    }
+}
+
 /// Whether the fallback `name` has room on credits at `now`: no active
 /// spend-limit or credit-limit block stands on it in `l`.
 pub fn credit_room(l: &RotateLedger, name: &ProfileName, now: i64) -> bool {
@@ -164,13 +232,17 @@ impl Held<'_> {
 }
 
 /// Whether the plan login `c` has room: `Some(true)` when it has, `Some(false)`
-/// when it is known to have none, `None` when that is not known.
+/// when it is known to have none or, while the live login has no room now,
+/// when its own read failed in this cycle (issue #3965), `None` when that is
+/// not known.
 fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
     if (cy.block)(&c.name).is_some() || (cy.kept_out)(c) {
         return Some(false);
     }
-    if !(cy.read_now)(&c.name) {
-        return stored_none(s, c, cy.now).then_some(false);
+    match (cy.read)(&c.name) {
+        Read::Now => {}
+        Read::Failed if cy.live_room == LiveRoom::NoRoom => return Some(false),
+        Read::Failed | Read::Not => return stored_none(s, c, cy.now).then_some(false),
     }
     // Read in this cycle: a reading with no figures is no room, as the
     // overflow rules treat it; the cycle can never move onto it. Issue

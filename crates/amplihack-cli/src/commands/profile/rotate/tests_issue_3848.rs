@@ -603,21 +603,24 @@ fn a_live_login_that_cannot_run_moves_on_the_stored_reading_when_every_read_fail
 
 /// Round 12, minors 4 and 5. The live login cannot run. `rr`, whose probe
 /// answered 429 in the cycle, is chosen on its stored reading and rejected
-/// without a read; the decision then takes `bb`, read in the cycle with
-/// room. Issue #3962: `rr`'s 429 does not stop the confirming read of `bb`,
-/// which shows it spent. No candidate is confirmed with room, so the move
-/// onto `rr` is restored. The restored measurement holds `bb` as the gate
-/// read it, which the cycle records, and the gate's lines hold no rejection
-/// of `rr`, the login moved onto.
+/// without a read; the decision then takes `bb`, on a stored reading older
+/// than `rr`'s. Issue #3962: `rr`'s 429 does not stop the confirming read
+/// of `bb`, which answers 429 too. Issue #3965: no candidate's read answered
+/// in the cycle, so the move onto `rr` is restored. The restored
+/// measurement holds `bb` as the gate's read left it, failed, which the
+/// cycle records, and the gate's lines hold no rejection of `rr`, the login
+/// moved onto.
 #[test]
 fn a_restored_move_after_a_429_keeps_the_next_read_and_drops_its_rejection() {
     reset_reader();
     let f = fleet(&["rr", "bb"], &[]);
     stored_low(&f, "rr", 60);
     answer("rr", Answer::Http429);
-    answer("bb", Answer::Read(rd(100.0, 100.0, None)));
-    // `rr`'s stored reading (21% and 30%) has more room than `bb`'s.
-    let probes = vec![(name("rr"), unread()), (name("bb"), rd(40.0, 40.0, None))];
+    answer("bb", Answer::Http429);
+    // `rr`'s stored reading (21% and 30%) has more room than `bb`'s, which
+    // is a stored one too, taken before `rr`'s.
+    let bb_stored = rd(40.0, 40.0, Some(clock() - 120));
+    let probes = vec![(name("rr"), unread()), (name("bb"), bb_stored)];
     let labels = vec![(name("rr"), ProbeLabel::Http429)];
     let m = gate_on(&f, cannot_run(), false, (probes, labels), "rr", |_| {});
     assert_eq!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
@@ -627,12 +630,16 @@ fn a_restored_move_after_a_429_keeps_the_next_read_and_drops_its_rejection() {
         m.seen.unconfirmed
     );
     assert_eq!((calls("rr"), calls("bb")), (0, 1));
-    let spent = Some(rd(100.0, 100.0, None).reading);
+    let failed = Some(Reading::Failed);
     let (_, probes) = m.probed.as_ref().expect("the gate keeps the probes");
     let bb = probes.iter().find(|(n, _)| n == &name("bb"));
-    assert_eq!(bb.map(|(_, p)| p.reading), spent, "the gate's read");
+    assert_eq!(bb.map(|(_, p)| p.reading), failed, "the gate's read");
     let bb = m.others.iter().find(|(n, _)| n == &name("bb"));
-    assert_eq!(bb.map(|(_, r)| *r), spent, "the capacity file's");
+    assert_eq!(bb.map(|(_, r)| *r), failed, "the capacity file's");
+    assert!(
+        m.seen.extra.rejected.contains(&name("bb")),
+        "bb's rejection"
+    );
     let rejected = reject(&name("rr"), &Why::Unknown(ProbeLabel::Http429), 95);
     assert!(
         !m.fresh_lines.iter().any(|l| l.starts_with(&rejected)),
@@ -644,8 +651,10 @@ fn a_restored_move_after_a_429_keeps_the_next_read_and_drops_its_rejection() {
 /// The order against the credit fallback (#3873): the unconfirmed move
 /// comes first, and the fallback applies only when there is no candidate at
 /// all. `reserve` is named as the credit fallback and is spent; the live
-/// login cannot run. With `rr` a candidate whose read failed, the rotator
-/// moves onto `rr`, unconfirmed. Without it, the credit fallback is used.
+/// login cannot run. With `rr` a candidate whose read failed, and no read
+/// answered in the cycle (`reserve`'s figures are a stored reading, issue
+/// #3965), the rotator moves onto `rr`, unconfirmed. Without it, the credit
+/// fallback is used.
 #[test]
 fn the_unconfirmed_move_comes_before_the_credit_fallback() {
     let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
@@ -655,7 +664,7 @@ fn the_unconfirmed_move_comes_before_the_credit_fallback() {
     answer("rr", Answer::Http429);
     let probes = vec![
         (name("rr"), unread()),
-        (name("reserve"), rd(100.0, 100.0, None)),
+        (name("reserve"), rd(100.0, 100.0, Some(clock() - 60))),
     ];
     let labels = vec![(name("rr"), ProbeLabel::Http429)];
     let m = gate_on(&f, cannot_run(), false, (probes, labels), "rr", fallback);
@@ -692,6 +701,83 @@ fn the_unconfirmed_move_comes_before_the_credit_fallback() {
     assert_eq!(m.seen.unconfirmed, None);
 }
 
+/// Issue #3965, part 3, with a credit fallback login's read: the first case
+/// of [`the_unconfirmed_move_comes_before_the_credit_fallback`] with
+/// `reserve`'s figures read in the cycle. That read answered, and `rr`'s
+/// did not, so no move is made onto `rr` on its stored reading. `rr` is not
+/// read again. By the maintainer's ruling on #3967, `rr`'s room is unknown
+/// only because its own read failed in the cycle, which does not keep the
+/// credit fallback out, so the gate ends with the move onto `reserve`.
+#[test]
+fn a_read_of_the_credit_fallback_login_that_answered_rules_out_the_blind_move() {
+    let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
+    reset_reader();
+    let f = fleet(&["rr", "reserve"], &[]);
+    stored_low(&f, "rr", 60);
+    answer("rr", Answer::Http429);
+    let probes = vec![
+        (name("rr"), unread()),
+        (name("reserve"), rd(100.0, 100.0, None)),
+    ];
+    let labels = vec![(name("rr"), ProbeLabel::Http429)];
+    let m = gate_on(&f, cannot_run(), false, (probes, labels), "rr", fallback);
+    assert_ne!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
+    assert_eq!(m.seen.unconfirmed, None);
+    assert_eq!(calls("rr"), 0, "rr's failed probe is not read again");
+    let onto_reserve = Decision::Swap {
+        to: name("reserve"),
+        reason: Reason::CreditFallback,
+    };
+    assert_eq!(m.decision, onto_reserve, "{:?}", m.fresh_lines);
+}
+
+/// Issue #3965, part 3, with a credit login read inside the gate. The live
+/// login `work` is a credit login under a standing block, so it cannot run.
+/// `rr`, refused, is chosen on its stored reading and rejected without a
+/// read. The decision then moves onto `cc`, another credit login, on a
+/// reading carried from an earlier cycle, so the gate reads `cc` before that
+/// move (#3728, point 12). The read answers with `cc`'s one model's week
+/// used up, so it is no target. `rr`'s read did not answer, so no move is
+/// made onto `rr`, and the cycle ends in an ALERT.
+#[test]
+fn a_credit_login_read_in_the_gate_that_answered_rules_out_the_blind_move() {
+    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+    use crate::commands::profile::usage_parse::UsageWindow;
+    reset_reader();
+    let f = fleet(&["rr", "cc"], &[]);
+    f.mark_overflow("work");
+    f.mark_overflow("cc");
+    f.block("work", SPEND_LIMIT, clock() + 3600);
+    stored_low(&f, "rr", 60);
+    answer("rr", Answer::Http429);
+    // Read, `cc` shows its one model's week used up, so it is no target.
+    let mut spent = rd(20.0, 30.0, None);
+    spent.windows.week_models = vec![UsageWindow {
+        label: "Fable".into(),
+        used_percentage: 100.0,
+        resets_at: Some(clock() + 2 * 86_400),
+        resets_text: None,
+        observed_at: None,
+    }];
+    spent.reading = spent.with_model_weeks(spent.aggregate_reading());
+    answer("cc", Answer::Read(spent));
+    let carried = Probed {
+        carried: true,
+        ..rd(10.0, 10.0, None)
+    };
+    let probes = vec![(name("rr"), unread()), (name("cc"), carried)];
+    let labels = vec![(name("rr"), ProbeLabel::Http429)];
+    // No plan login reports a reset, so only this lets the move onto `cc`.
+    let tune = |ctx: &mut Ctx| ctx.settings.overflow_unknown_reset = true;
+    let live = rd(40.0, 20.0, None);
+    let m = gate_on(&f, live, false, (probes, labels), "rr", tune);
+    assert_eq!(calls("cc"), 1, "cc is read once, before the move onto it");
+    assert_eq!(calls("rr"), 0, "rr's failed probe is not read again");
+    assert_ne!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
+    assert_eq!(m.seen.unconfirmed, None);
+    assert_eq!(m.decision, Decision::Alert, "{:?}", m.fresh_lines);
+}
+
 /// Minor 5 at the gate's time limit. The live login cannot run and the
 /// gate's time budget is spent, so `rr`, then `bb`, are left unread at the
 /// time limit, each with its line. The move onto `rr` is restored, its
@@ -717,6 +803,64 @@ fn a_move_restored_at_the_time_limit_drops_its_line() {
     let lines = &m.fresh_lines;
     assert!(!lines.contains(&time_limit(&name("rr"))), "{lines:?}");
     assert!(lines.contains(&time_limit(&name("bb"))), "{lines:?}");
+}
+
+/// Issue #3965: the gate off `work`, which cannot run, under a recorded
+/// spend-limit block. `rr` is chosen first on a stored reading with room
+/// taken a minute before, which only a read made may confirm, and the
+/// gate's time budget is spent, so `rr` is left unread at the time limit.
+/// `reserve` was read in the cycle at 100%. That read answered, so no move
+/// is made onto `rr` on its stored reading. `tune` names the fallback, or
+/// leaves none.
+fn time_limited_off_a_blocked_login(tune: impl FnOnce(&mut Ctx)) -> Measurement {
+    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+    reset_reader();
+    let f = fleet(&["rr", "reserve"], &[]);
+    f.block("work", SPEND_LIMIT, clock() + 3600);
+    f.model_week("rr", 10.0);
+    let probes = vec![
+        (name("rr"), rd(10.0, 10.0, Some(clock() - 60))),
+        (name("reserve"), rd(100.0, 100.0, None)),
+    ];
+    SPENT.with(|s| s.set(Duration::from_secs(60)));
+    let live = rd(20.0, 20.0, None);
+    let m = gate_on(&f, live, false, (probes, Vec::new()), "rr", tune);
+    SPENT.with(|s| s.set(Duration::ZERO));
+    assert_eq!(calls("rr"), 0, "rr is left unread at the time limit");
+    let lines = &m.fresh_lines;
+    assert!(lines.contains(&time_limit(&name("rr"))), "{lines:?}");
+    assert_ne!(swap_target(&m), Some(&name("rr")), "{lines:?}");
+    assert_eq!(m.seen.unconfirmed, None);
+    m
+}
+
+/// Issue #3965, by the maintainer's ruling 7835121944 on #3967: while the
+/// live login has no room now, a candidate the cycle ruled out of the
+/// last-resort move does not keep the credit fallback out, as a read that
+/// failed does not: its room is unknown and nothing in this cycle shows it
+/// has room. In [`time_limited_off_a_blocked_login`] that is `rr`, left
+/// unread at the time limit, so with `reserve` named the gate ends with the
+/// move onto it. At f345ec0c9 `rr`'s unknown room kept the fallback out and
+/// the gate ended in an ALERT on the blocked login.
+#[test]
+fn a_candidate_left_unread_at_the_time_limit_leaves_the_credit_fallback_to_be_taken() {
+    let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
+    let m = time_limited_off_a_blocked_login(fallback);
+    let onto_reserve = Decision::Swap {
+        to: name("reserve"),
+        reason: Reason::CreditFallback,
+    };
+    assert_eq!(m.decision, onto_reserve, "{:?}", m.fresh_lines);
+}
+
+/// The control of
+/// [`a_candidate_left_unread_at_the_time_limit_leaves_the_credit_fallback_to_be_taken`]:
+/// with no credit fallback named, the gate ends in an ALERT and the host
+/// stays on the blocked login.
+#[test]
+fn with_no_credit_fallback_a_candidate_left_unread_at_the_time_limit_leaves_the_host_staying() {
+    let m = time_limited_off_a_blocked_login(|_| {});
+    assert_eq!(m.decision, Decision::Alert, "{:?}", m.fresh_lines);
 }
 
 /// The cycle records a target taken unconfirmed as read nothing, so no
