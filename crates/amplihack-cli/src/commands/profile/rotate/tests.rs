@@ -195,3 +195,12 @@ mod tests_issue_3808_handfix;
 mod tests_issue_3808_parked_status;
 #[path = "tests_issue_3808_status.rs"]
 mod tests_issue_3808_status;
+#[path = "tests_issue_3981_cycle.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3981_cycle;
+#[path = "tests_issue_3981_live.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3981_live;
+#[path = "tests_issue_3981_reading.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3981_reading;

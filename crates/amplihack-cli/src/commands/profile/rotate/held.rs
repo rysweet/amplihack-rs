@@ -2,7 +2,9 @@
 //! (#1606). The pin stops every rotator move, but not that check: while the
 //! pin holds the live login on the API-key profile with no active spend
 //! block, each held cycle probes that login, and a spend limit blocks it
-//! with one ALERT that names `profile switch --none`. See "Rotate pin" and
+//! with one ALERT that names `profile switch --none`. Issue #3981: from the
+//! next cycle the pin gate ignores the pin while that block stands, so the
+//! cycle measures and can move off the blocked login. See "Rotate pin" and
 //! "Pin and overflow" in docs/reference/profile-command.md, and
 //! `tests_pin_overflow`.
 //!
