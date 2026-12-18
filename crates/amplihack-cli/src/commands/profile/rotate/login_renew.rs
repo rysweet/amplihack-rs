@@ -21,18 +21,31 @@ impl Reader<'_> {
     /// not refreshed again: a failure gives the same reason, and a success
     /// only the read. [`Budget::reset`] clears the record at each cycle start,
     /// so a login the server rejected is tried once in every cycle.
+    ///
+    /// Issue #3968: the read compares the token's `expiresAt` with the UTC
+    /// clock at the moment of the read, which is later than `now_ms`. A
+    /// token that lapses in between is not passed over as `token expired`:
+    /// it gets the same one renewal, with the expiry checked on that clock,
+    /// and is then read once more. It is never a second renewal: a folder
+    /// this cycle already tried gives that attempt's result.
     pub fn oauth_renewed(
         &self,
         dir: &Path,
         renew: Option<(&Path, RefreshFn)>,
         now_ms: i64,
     ) -> Result<Account, &'static str> {
-        if let Some((root, refresh)) = renew
-            && let Err(why) = self.renew_once(dir, root, refresh, now_ms)
-        {
-            return Err(why);
+        let Some((root, refresh)) = renew else {
+            return self.oauth(dir);
+        };
+        self.renew_once(dir, root, refresh, now_ms)?;
+        match self.oauth(dir) {
+            Err(reason::EXPIRED) => {
+                let read_ms = chrono::Utc::now().timestamp_millis().max(now_ms);
+                self.renew_once(dir, root, refresh, read_ms)?;
+                self.oauth(dir)
+            }
+            read => read,
         }
-        self.oauth(dir)
     }
 
     fn renew_once(
@@ -235,3 +248,7 @@ impl crate::commands::profile::rotate::cycle::Ctx {
 #[cfg(all(test, unix))]
 #[path = "tests_issue_2378_cycle.rs"]
 mod tests_issue_2378_cycle;
+
+#[cfg(all(test, unix))]
+#[path = "tests_issue_3968_cycle.rs"]
+mod tests_issue_3968_cycle;
