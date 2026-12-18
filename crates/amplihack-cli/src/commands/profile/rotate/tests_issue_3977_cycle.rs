@@ -151,10 +151,30 @@ fn a_target_at_98_per_cent_that_cannot_last_is_passed_over() {
     assert!(log.contains("work:s=15%,w=100%"), "{log}");
 }
 
+/// Part 2. The issue's average rise: 1.5 points a cycle, the week of F
+/// from 93 to 99 over four cycles. A target at 98 per cent projects to
+/// 99.5 at the next reading: past 99, the reading the issue's 429 followed,
+/// so it is passed over. With the limit at 100 it was taken, and ran out at
+/// the cycle after the move.
+const AVERAGE: [(f64, f64); 4] = [(10.0, 95.5), (12.0, 97.0), (14.0, 98.5), (15.0, 100.0)];
+
+lane!(pass_over_average);
+
+#[test]
+fn a_target_at_98_per_cent_is_passed_over_at_the_average_rise() {
+    let (moved, log) = replay!(
+        pass_over_average,
+        AVERAGE,
+        vec![("spare", rd(0.0, 98.0, None))]
+    );
+    assert_eq!(moved, None, "{log}");
+    assert!(swap_lines(&log).is_empty(), "{log}");
+}
+
 lane!(lasts);
 
 /// Part 2. A target above the ceiling that lasts at the same rate (96 per
-/// cent plus 2 points stays below 100) is still taken at that cycle.
+/// cent plus 2 points stays below 99) is still taken at that cycle.
 #[test]
 fn a_target_above_the_ceiling_that_lasts_is_taken() {
     let (moved, log) = replay!(lasts, RISING, vec![("spare", rd(0.0, 96.0, None))]);

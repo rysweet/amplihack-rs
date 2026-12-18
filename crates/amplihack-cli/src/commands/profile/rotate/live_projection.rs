@@ -182,12 +182,19 @@ pub fn week_ahead(
         .reduce(f64::max)
 }
 
+/// Issue #3977: the projected figure, in per cent, at which a login has run
+/// out. Readings are whole per cents, and the issue's live login answered
+/// HTTP 429 after it read 99, so a login projected to read 99 at the next
+/// reading has run out. At 100 a target at 98 per cent at the issue's 2
+/// points a cycle sat on the boundary, and a second of clock decided it.
+pub const RUNS_OUT_AT: f64 = 99.0;
+
 impl Series {
     /// Issue #3977: whether a plan target with windows `w` would run out
     /// before the move after a move to it at `now`: a window the rules read
     /// (the session, the all-models week, or a model week that
-    /// `--overflow-ignores-model-week` does not name) reaches 100 per cent
-    /// over the look-ahead ([`Series::ahead`]) at the live login `live`'s
+    /// `--overflow-ignores-model-week` does not name) reaches
+    /// [`RUNS_OUT_AT`] over the look-ahead ([`Series::ahead`]) at the live login `live`'s
     /// measured rate for that figure ([`Series::rate_of`], spans of at least
     /// `--interval`). The work moves with the swap, so the live login's rate
     /// is the one the target will see; the series holds no other login.
@@ -227,7 +234,7 @@ impl Series {
             .filter(|(_, f)| f.resets.is_none_or(|r| r > until))
             .any(|(figure, f)| {
                 let r = self.rate_of(figure, span).filter(|r| *r > 0.0);
-                r.is_some_and(|r| f.used + r * look as f64 >= 100.0)
+                r.is_some_and(|r| f.used + r * look as f64 >= RUNS_OUT_AT)
             })
     }
 }

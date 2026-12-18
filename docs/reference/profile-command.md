@@ -9648,13 +9648,17 @@ A plan target that cannot last is passed over (issue
 window of the target that the rules read (the session, the all-models week,
 and each per-model week that `--overflow-ignores-model-week` does not name),
 the rotator adds the live login's rate for that figure over the same
-`ahead` to the target's figure. When any of them reaches 100%, the target
+`ahead` to the target's figure. When any of them reaches 99%, the target
 is left out of every pass, the move above the week ceiling and the credit
 fallback's check for another plan login with room included. The rate is the
 live login's: the work moves with the swap, and the series holds no other
 login. A window whose stated reset falls within `ahead` is not judged, as it
 is back to 0 before the next move. With no rate, no target is passed over
-on this ground. A cycle whose only targets cannot last has no move.
+on this ground. A cycle whose only targets cannot last has no move. The
+limit is 99%, not 100%: readings are whole per cents, and the issue's live
+login answered HTTP 429 after it read 99%. At 100%, a target at 98% with the
+live week rising 2 points a cycle sat on the boundary, and a second of clock
+decided whether it was taken.
 
 After a move, the series starts again with the reading of the new live
 login that the cycle made to confirm it (issue
@@ -12017,7 +12021,7 @@ starts no rotator.
     [overflow](#rotate-overflow) move was chosen),
   - the live login has no room now (a full window, or a standing block),
     or, issue [#3977](https://github.com/rysweet/amplihack-rs/issues/3977),
-    it cannot last to the next move: a window it reports reaches 100% at
+    it cannot last to the next move: a window it reports reaches 99% at
     its measured rate over the projection's `ahead`, as for a
     [plan target that cannot last](#projected-swap), and
   - no other plan login has room. A plan target that cannot last is no
