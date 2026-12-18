@@ -1,13 +1,18 @@
 //! `<root>/.auto-switch.d/rotate/pin`: the rotation pin (issue #1691).
 //! `profile switch NAME` writes it after moving NAME's login into `~/.claude`;
 //! `profile switch --none` removes it. While it names a profile, no cycle
-//! swaps the login away. This is the only module that reads or writes it.
+//! swaps the login away, except while the pinned login has a standing block
+//! in the ledger (issue #3981): then the cycle runs as if no pin were set,
+//! and the pin holds again once the block ends. This is the only module
+//! that reads or writes it.
 //!
 //! The pin is a separate file, not a ledger field, so a `rotate watch`
 //! started before the upgrade still loads the ledger; it ignores the pin
 //! until restarted.
 
-use super::ledger::RotateState;
+use super::decide::target::standing_block;
+use super::decide::target_msg::utc_minute;
+use super::ledger::{OverflowBlock, RotateState};
 use super::log::msg;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{
@@ -15,6 +20,7 @@ use crate::commands::profile::auto_switch::kit::{
 };
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer::parse_name;
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 
@@ -107,11 +113,49 @@ fn not_a_file(rs: &RotateState) -> ProfileError {
 /// other selection path (the credit overflow of #1606) ask it before
 /// measuring. A pin wins even over a drifted live login; a pin naming a
 /// removed profile is ignored, so a deleted profile cannot freeze rotation.
-pub fn gate(state: &PinState) -> Gate {
+/// Issue #3981: a pin on a login with a standing block in `blocks` (the
+/// ledger's `overflow_blocked`, tested with `standing_block` at `now`) is
+/// ignored until the block ends, so a pinned login that cannot serve does
+/// not stop every session. Pure: reads no clock and does no I/O.
+pub fn gate(state: &PinState, blocks: &BTreeMap<String, OverflowBlock>, now: i64) -> Gate {
     match state {
         PinState::None => Gate::Open,
-        PinState::Pinned(n) => Gate::Held(msg::held(n)),
+        PinState::Pinned(n) => match standing_block(blocks, n, now) {
+            Some((until, kind)) => Gate::Ignored(msg::pin_blocked(n, until, kind)),
+            None => Gate::Held(msg::held(n)),
+        },
         PinState::Unreadable => Gate::Held(msg::PIN_UNREADABLE.to_string()),
         PinState::Missing(n) => Gate::Ignored(msg::pin_missing(n)),
     }
+}
+
+/// The ledger's blocks for [`gate`]: empty when the ledger is absent or
+/// cannot be read, so the pin then holds as before. Read-only.
+pub fn blocks(rs: &RotateState) -> BTreeMap<String, OverflowBlock> {
+    rs.load_ledger()
+        .ok()
+        .flatten()
+        .map(|l| l.overflow_blocked)
+        .unwrap_or_default()
+}
+
+/// The `rotate status` `hold:` line, or `None` with no pin. A pin [`gate`]
+/// ignores for a standing block says so, with the block's end.
+pub fn status_line(
+    state: &PinState,
+    blocks: &BTreeMap<String, OverflowBlock>,
+    now: i64,
+) -> Option<String> {
+    Some(match state {
+        PinState::None => return None,
+        PinState::Pinned(n) => match standing_block(blocks, n, now) {
+            Some((until, _)) => format!(
+                "hold: {n} (not followed while blocked until {})",
+                utc_minute(until)
+            ),
+            None => format!("hold: {n}"),
+        },
+        PinState::Missing(n) => format!("hold: {n} (profile missing; ignored)"),
+        PinState::Unreadable => "hold: unreadable".to_string(),
+    })
 }

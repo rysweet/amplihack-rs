@@ -121,8 +121,8 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     // Issue #1691: a pin stops the cycle before `claude` is looked for, so no
     // usage is measured while pinned (an end time, #3750, is still read). The
     // pin wins over every overflow rule (#1606); `held_cycle` only checks a
-    // pinned overflow profile for the spend limit. See profile-command.md.
-    let (line, held) = match pin::gate(&first.pin) {
+    // pinned overflow profile for the spend limit. #3981: not on a blocked login.
+    let (line, held) = match pin::gate(&first.pin, &pin::blocks(&ctx.rs), (ctx.now)()) {
         PinGate::Open => (None, false),
         PinGate::Ignored(line) => (Some(line), false),
         PinGate::Held(line) => (Some(line), true),

@@ -98,7 +98,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         out.emit(0, &format!("would alert: {text}"));
         return Ok(CycleOutcome::Alerted);
     }
-    match pin::gate(&snap.pin) {
+    match pin::gate(&snap.pin, &pin::blocks(&ctx.rs), (ctx.now)()) {
         PinGate::Open => {}
         PinGate::Ignored(line) => out.emit(0, &line),
         // `skip: held by switch to NAME; run ...` -> `would stay (held by

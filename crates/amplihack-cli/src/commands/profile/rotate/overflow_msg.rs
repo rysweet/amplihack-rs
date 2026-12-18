@@ -15,6 +15,13 @@ pub use names::{
     stay_on_credit,
 };
 
+/// Issue #3981: a cycle that does not follow the pin on `name`, which has a
+/// standing block of fixed kind label `kind` until `until`.
+pub fn pin_blocked(name: &ProfileName, until: i64, kind: &str) -> String {
+    let at = super::decide::target_msg::utc_minute(until);
+    format!("skip: pin on {name} not followed: blocked until {at} ({kind}); ignored until then")
+}
+
 /// After `profile switch` onto API-key profile `name` (issue #1700).
 pub fn switch_platform_note(name: &ProfileName) -> String {
     format!(

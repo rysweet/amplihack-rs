@@ -238,7 +238,9 @@ It also does three more things:
   [live profile](#live-default-and-duplicate-logins), so it runs against
   `~/.claude`.
 - **Holds rotation.** While the hold is in force, no rotate cycle swaps away
-  from `spare`, even when it reaches its session or weekly limit. A
+  from `spare`, even when its readings reach its session or weekly limit
+  (a block recorded in the ledger is the exception; see
+  [What the hold changes](#what-the-hold-changes)). A
   background rotator logs one line per cycle and measures nothing:
 
   ```
@@ -293,6 +295,21 @@ swap, by the usual [rules](#when-a-swap-happens). Run
   hold before it measures or chooses a profile. The hold is its own file, so
   `.default` can stay unset for features that ask for that; `switch --none`
   clears both.
+- **The hold gives way to a blocked login.** When the held login meets a
+  standing block, such as its organisation's monthly spend limit or its
+  credit limit, and the rotator has recorded it, the hold is not followed
+  until the block's recorded end (issue #3981). Each cycle then measures and
+  can move to a login with room, after one line such as:
+
+  ```
+  2026-12-18T13:12:05Z skip: pin on spare not followed: blocked until 2026-12-18T13:52Z (spend limit); ignored until then
+  ```
+
+  `rotate status` shows `hold: spare (not followed while blocked until
+  2026-12-18T13:52Z)`. The hold itself stays: once the block ends it holds
+  again, on whichever login is then live, and does not move back to
+  `spare`. Run `switch spare` again to return to it, or `switch --none` to
+  clear the hold.
 - **The hold beats usage credits too.** A `switch` onto an
   [overflow profile](#use-usage-credits-when-every-plan-login-is-exhausted)
   keeps you on credits, spending, even while a plan login has capacity. A

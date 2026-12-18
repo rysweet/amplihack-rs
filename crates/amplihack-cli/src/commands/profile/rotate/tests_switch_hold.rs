@@ -43,6 +43,7 @@ use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::pointer;
 use crate::commands::profile::sign_in_end::Claude;
 use amplihack_utils::rotator_status::parse_cycle;
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -477,7 +478,10 @@ fn release_with_the_lock_free_reopens_the_gate_and_moves_nothing() {
     let live = ino_at(&e.live());
     let mut before = json(&e.rs.ledger);
     assert!(release(&e.store).unwrap().pin);
-    assert_eq!(pin::gate(&pin::read(&e.rs)), pin::Gate::Open);
+    assert_eq!(
+        pin::gate(&pin::read(&e.rs), &BTreeMap::new(), 0),
+        pin::Gate::Open
+    );
     assert_eq!(pointer::read(&e.root).unwrap(), None);
     assert_eq!(ino_at(&e.live()), live, "release moves no login");
     // Issue #3914: the switch and the release each mark the live login for
@@ -502,6 +506,9 @@ fn release_under_a_held_lock_leaves_pin_and_pointer_until_the_lock_is_free() {
     assert_eq!(seen.pin_held, PinState::Pinned(n("spare")));
     assert!(seen.default_held);
     assert!(seen.out.unwrap().pin);
-    assert_eq!(pin::gate(&pin::read(&e.rs)), pin::Gate::Open);
+    assert_eq!(
+        pin::gate(&pin::read(&e.rs), &BTreeMap::new(), 0),
+        pin::Gate::Open
+    );
     assert_eq!(pointer::read(&e.root).unwrap(), None);
 }

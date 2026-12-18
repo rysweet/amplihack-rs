@@ -35,6 +35,7 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{FakeExchange, State};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer;
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
@@ -204,7 +205,10 @@ fn a_switch_pins_rotation_and_writes_the_default() {
     let e = env();
     switch(&e, "spare").unwrap();
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("spare")));
-    assert!(matches!(pin::gate(&pin::read(&e.rs)), Gate::Held(_)));
+    assert!(matches!(
+        pin::gate(&pin::read(&e.rs), &BTreeMap::new(), 0),
+        Gate::Held(_)
+    ));
     assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
     let m = fs::symlink_metadata(e.root.join(".default")).unwrap();
     assert_eq!(m.mode() & 0o777, 0o600);
@@ -566,7 +570,10 @@ fn release_removes_the_pin_and_the_default_together() {
         }
     );
     assert_eq!(pin::read(&e.rs), PinState::None);
-    assert_eq!(pin::gate(&pin::read(&e.rs)), Gate::Open);
+    assert_eq!(
+        pin::gate(&pin::read(&e.rs), &BTreeMap::new(), 0),
+        Gate::Open
+    );
     assert_eq!(
         pointer::read(&e.root).unwrap(),
         None,
