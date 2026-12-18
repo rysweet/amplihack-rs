@@ -163,8 +163,10 @@ fn a_cycle_that_holds_every_candidate_back_and_stays_writes_the_stay_line() {
 /// reading said 0% twenty minutes ago and its read now answers 429; `birch`
 /// and `spare` answer at 98%. Their reads answered, so no move is made onto
 /// `alder` on its old reading. With `credit` a login is named as the credit
-/// fallback, and the host moves onto it; with none, the host stays. Each
-/// plan login is read once.
+/// fallback, and its own rules decide (issue #3867): `alder`'s room is
+/// unknown, which keeps the fallback out, so the host stays as it does with
+/// none. At 708409265 the move went to `alder` in both cases. Each plan login
+/// is read once.
 fn after_answered_reads_no_move_onto_a_refused_candidate(credit: bool) {
     use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
     let plan: &[&str] = if credit {
@@ -192,13 +194,8 @@ fn after_answered_reads_no_move_onto_a_refused_candidate(credit: bool) {
         let (outcome, got) = counted(&mut c, t, Mode::Watch);
         let log = f.log();
         assert!(!f.live_is("alder"), "no move onto alder: {log}");
-        if credit {
-            assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
-            assert!(f.live_is("elm"), "{log}");
-        } else {
-            assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
-            assert!(f.live_is("work"), "{log}");
-        }
+        assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("work"), "{log}");
         assert_eq!(got, [1; 4], "each read once: {log}");
     });
 }
@@ -209,7 +206,7 @@ fn after_other_reads_answered_a_refused_candidate_is_not_moved_onto_and_the_host
 }
 
 #[test]
-fn after_other_reads_answered_the_credit_fallback_is_taken_not_a_refused_candidate() {
+fn after_other_reads_answered_a_named_credit_fallback_brings_no_move_onto_a_refused_candidate() {
     after_answered_reads_no_move_onto_a_refused_candidate(true);
 }
 
