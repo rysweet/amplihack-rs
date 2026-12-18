@@ -1,4 +1,4 @@
-//! Issue #3977, the walk-order cases of 10:23:50Z and 11:31:36Z, through
+//! Issue #3977, the walk-order cases of 10:23:50Z, 11:22:06Z and 11:31:36Z, through
 //! the real watch cycle and the harness of `tests_issue_3728_walk.rs` (its
 //! parent module).
 //!
@@ -192,5 +192,64 @@ fn the_wake_line_names_the_lifetime_rule_when_it_chose() {
         assert!(log.contains("wake: swap due"), "{log}");
         assert!(log.contains(Won::Lifetime.words()), "{log}");
         assert!(!log.contains(Won::Other.words()), "{log}");
+    });
+}
+
+/// The 11:22:06Z state: `work` is live at session 90% and the swap is due.
+/// `alder`'s kept reading, 164 seconds old, stands at session 39%, week
+/// 61%, and its read shows 49% (room 39). `birch`'s, 274 seconds old,
+/// stands at session 23%, week 0% (room 77), and its read confirms it.
+fn state_1122(c: &mut Ctx, t: i64) {
+    set("work", rd(t, 90.0, 20.0));
+    keep(c, "alder", rd(t - 164, 39.0, 61.0), t - 164);
+    keep(c, "birch", rd(t - 274, 23.0, 0.0), t - 274);
+    keep(c, "spare", rd(t - 274, 96.0, 50.0), t - 274);
+    set("alder", rd(t, 49.0, 61.0));
+    set("birch", rd(t, 25.0, 0.0));
+    set("spare", rd(t, 96.0, 50.0));
+}
+
+/// The 11:22:06Z cycle with no sign-in ends known: the move goes to
+/// `birch`, the login with the most room, though its kept reading is older.
+#[test]
+fn the_1122_cycle_moves_to_the_login_with_the_most_room() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        state_1122(&mut c, t);
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
+        );
+        assert!(f.live_is("birch"), "{}", f.log());
+    });
+}
+
+/// The 11:22:06Z cycle as it ran, with sign-in ends known: `alder`'s in 20
+/// days and `birch`'s in 5, both beyond the alert days. The walk reads
+/// `alder` first by its later sign-in end; room decides between them, and
+/// the move goes to `birch`. Before the fix of the 10:23:50Z case the
+/// lifetime preference kept only `alder` and moved there.
+#[test]
+fn the_1122_cycle_takes_room_over_a_sign_in_end_weeks_away() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        let s = StandIn::new();
+        s.answer("live", &utc(Some(t + 30 * DAY)));
+        s.answer("alder", &utc(Some(t + 20 * DAY)));
+        s.answer("birch", &utc(Some(t + 5 * DAY)));
+        s.answer("spare", &utc(Some(t + 20 * DAY)));
+        c.sign_in_claude = s.claude();
+        state_1122(&mut c, t);
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
+        );
+        assert!(f.live_is("birch"), "{}", f.log());
     });
 }
