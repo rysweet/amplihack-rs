@@ -299,3 +299,108 @@ fn a_read_that_failed_in_the_cycle_does_not_keep_the_fallback_out() {
     assert!(on_credit);
     assert_eq!(live.as_deref(), Some(RESERVE));
 }
+
+/// Issue #3965: a plan login whose own read failed in the cycle stops
+/// keeping the fallback out only while the live login has no room now (the
+/// maintainer's rulings on #3967). On the live fallback `reserve`, with
+/// `spare`'s read failed and `work` read full, a stay is on credits while
+/// `reserve` has no room of its own. When its own read failed too, its room
+/// is unknown, so #3867's rule stands: `spare`'s unknown room keeps it off
+/// credits, and the line names `spare`.
+#[test]
+fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none() {
+    use super::super::decide::Measured;
+    use super::super::decide::target::LiveRoom;
+    use super::super::settings::credit_fallback_hook::{Cycle, Read, apply};
+    use crate::commands::profile::name::ProfileName;
+    use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter;
+    use crate::commands::profile::rotate::settings::CreditFallback;
+    let mut s = reporter();
+    s.credit_fallback = CreditFallback::of(RESERVE);
+    let measured = [
+        Measured::new(n(SPARE), &Probed::failed()),
+        Measured::new(n(WORK), &spent()),
+    ];
+    let read = |who: &ProfileName| {
+        if *who == n(SPARE) {
+            Read::Failed
+        } else {
+            Read::Now
+        }
+    };
+    let live = n(RESERVE);
+    let unknown =
+        "on credit fallback reserve, not on credits: the room of plan login spare is unknown";
+    for (live_room, on_credit) in [(LiveRoom::NoRoom, true), (LiveRoom::Failed, false)] {
+        let cy = Cycle {
+            live: Some(&live),
+            live_marked: false,
+            live_room,
+            live_spend_limit: false,
+            live_ended: false,
+            unread: &[],
+            skips: &[],
+            measured: &measured,
+            overflow: &|_| false,
+            block: &|_| None,
+            kept_out: &|_| false,
+            read: &read,
+            now: now(),
+        };
+        let mut decision = Decision::Stay;
+        let out = apply(&mut decision, &s, &cy);
+        assert_eq!(out.on_credit, on_credit, "{live_room:?}: {out:?}");
+        assert_eq!(decision, Decision::Stay, "{live_room:?}");
+        if !on_credit {
+            assert_eq!(out.line.as_deref(), Some(unknown), "{out:?}");
+        }
+    }
+}
+
+/// Issue #3965, by the maintainer's ruling 7835121944 on #3967: the
+/// reference page names every label of a read that does not keep the credit
+/// fallback out while the live login has no room, `probe error` included,
+/// in the paragraph that states the rule. The match in `ProbeLabel` is
+/// exhaustive, so a label added later is classified before it compiles;
+/// this keeps the page in step with that classification.
+#[test]
+fn the_reference_page_names_every_label_of_a_read_that_failed() {
+    use super::super::settings::credit_fallback_hook::{Read, read_of};
+    const REFERENCE: &str = include_str!("../../../../../../docs/reference/profile-command.md");
+    let start = REFERENCE
+        .find("One case is apart (issue #3965")
+        .expect("the reference page states the rule");
+    let rest = &REFERENCE[start..];
+    let end = ["\n\n", "\n- "].iter().filter_map(|m| rest.find(m)).min();
+    let paragraph = &rest[..end.unwrap_or(rest.len())];
+    use ProbeLabel as L;
+    let all = [
+        L::Http429,
+        L::Transport,
+        L::IdentityUnavailable,
+        L::Timeout,
+        L::StillRunning,
+        L::ProbeError,
+        L::RetryBusy,
+        L::RetryNotSaved,
+        L::RetryHeld,
+        L::NotReadRefused,
+        L::NotReadDeadline,
+        L::NotReadStop,
+    ];
+    let mut counted = 0;
+    for label in all {
+        let mut extra = Extra::default();
+        extra.labels.insert(n(SPARE), label);
+        if read_of(&[], &extra, &n(SPARE)) != Read::Failed {
+            continue;
+        }
+        counted += 1;
+        let named = format!("`{}`", label.as_str());
+        assert!(
+            paragraph.contains(&named),
+            "{named} is not named: {paragraph}"
+        );
+    }
+    assert_eq!(counted, 6, "the labels of a read that failed");
+}

@@ -12,8 +12,9 @@
 //!   maintainer's ruling on #3967, the refused candidate's read failed in the
 //!   cycle, so its unknown room does not keep the fallback out. The control
 //!   shows the same cycle taking the fallback when that candidate's read
-//!   answers with no room. The API key is never read, so it is no read that
-//!   answered.
+//!   answers with no room. While the live login can run, #3867's rule
+//!   stands and the fallback is not taken. The API key is never read, so it
+//!   is no read that answered.
 //! - Part 4: the home key does not keep a login whose sign-in ends within the
 //!   margin on its near-the-line swap after a 429.
 //!
@@ -186,6 +187,19 @@ fn blocked_event_cycle(
     alder_answers: bool,
     check: impl FnOnce(&Fleet, &mut Ctx, i64, CycleOutcome, [usize; 4]),
 ) {
+    part3_cycle(credit, alder_answers, true, check);
+}
+
+/// [`blocked_event_cycle`], with `work` under its block when `blocked`. When
+/// not, `work` can run, with no block and its read answering at 90% of its
+/// session, past `--session-at` (85) with room left, and the cycle is an
+/// interval cycle, which reads every plan login but `elm` once.
+fn part3_cycle(
+    credit: bool,
+    alder_answers: bool,
+    blocked: bool,
+    check: impl FnOnce(&Fleet, &mut Ctx, i64, CycleOutcome, [usize; 4]),
+) {
     use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
     let plan: &[&str] = if credit {
         &["alder", "birch", "elm"]
@@ -203,8 +217,12 @@ fn blocked_event_cycle(
             keep(&mut c, "elm", rd(t - 1200, 100.0, 100.0), t - 1200);
             set("elm", rd(t, 100.0, 100.0));
         }
-        f.block("work", SPEND_LIMIT, t + 4 * 3600);
-        set("work", rd(t, 20.0, 20.0));
+        if blocked {
+            f.block("work", SPEND_LIMIT, t + 4 * 3600);
+            set("work", rd(t, 20.0, 20.0));
+        } else {
+            set("work", rd(t, 90.0, 20.0));
+        }
         if alder_answers {
             set("alder", rd(t, 98.0, 30.0));
         } else {
@@ -212,7 +230,7 @@ fn blocked_event_cycle(
         }
         set("birch", rd(t, 98.0, 40.0));
         set("spare", rd(t, 98.0, 50.0));
-        c.event = true;
+        c.event = blocked;
         let (outcome, got) = counted(&mut c, t, Mode::Watch);
         check(&f, &mut c, t, outcome, got);
     });
@@ -284,33 +302,27 @@ fn after_other_reads_answered_a_refused_candidate_leaves_the_named_credit_fallba
     });
 }
 
-/// Part 3 with `elm` named, the interval cycle after the move onto it. Its
-/// walk reads `alder`, whose read is refused again, and `work`, whose read
-/// answers under its block; `birch`'s and `spare`'s readings from the move's
-/// cycle still show no room. A read answered, so no move is made onto
-/// `alder`. `elm` has no plan room of its own, so the host stays on it for
-/// want of plan room, on credits, as the move was (#3867): `alder`'s read
-/// failed in this cycle too, so its unknown room keeps neither off credits.
-/// The ledger records room for the stay.
+/// Part 3 with `elm` named and `work` able to run: past `--session-at` at
+/// 90% of its session, with no block. `alder`'s read is refused and
+/// `birch`'s and `spare`'s answer with no room, as in
+/// [`after_other_reads_answered_a_refused_candidate_leaves_the_named_credit_fallback_to_be_taken`].
+/// A read that failed in the cycle stops keeping the fallback out only while
+/// the live login has no room now (the maintainer's rulings on #3967); while
+/// it can run, #3867's rule stands. The fallback is not taken, no move is
+/// made onto `alder`, and the host stays on `work`.
 #[test]
-fn the_cycle_after_the_move_onto_the_named_credit_fallback_stays_there_on_credits() {
-    blocked_event_cycle(true, false, |f, c, t, outcome, _| {
-        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("elm"), "{}", f.log());
-        c.event = false;
-        let t = t + 1800;
-        set("elm", rd(t, 100.0, 100.0));
-        set("birch", rd(t, 98.0, 40.0));
-        set("spare", rd(t, 98.0, 50.0));
-        let (outcome, got) = counted(c, t, Mode::Watch);
+fn while_the_live_login_can_run_a_refused_candidate_leaves_the_credit_fallback_untaken() {
+    part3_cycle(true, false, false, |f, c, _, outcome, got| {
         let log = f.log();
-        assert_eq!(got, [1, 1, 0, 0], "work and alder read once: {log}");
-        assert_eq!(outcome, CycleOutcome::Stayed, "{log}");
-        assert!(f.live_is("elm"), "{log}");
-        assert_eq!(f.live_room(), Some(true), "room on credits: {log}");
-        let fb = c.fallbacks.last().expect("a decided cycle");
-        assert_eq!(fb.decided, Some(Decision::Stay), "{fb:?}");
-        assert!(fb.on_credit, "on credits: {fb:?}");
+        assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("work"), "{log}");
+        assert_eq!(got, [1; 4], "each read once: {log}");
+        assert_eq!(reads("elm"), ELM_READS, "elm: {log}");
+        let fb = fallback_of(c);
+        assert!(!fb.on_credit, "not on credits: {fb:?}");
+        let line = "credit fallback elm not taken: the live login still has room";
+        assert_eq!(fb.line.as_deref(), Some(line), "{fb:?}: {log}");
+        assert!(swap_lines(f).is_empty(), "no swap: {log}");
     });
 }
 

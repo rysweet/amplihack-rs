@@ -805,37 +805,62 @@ fn a_move_restored_at_the_time_limit_drops_its_line() {
     assert!(lines.contains(&time_limit(&name("bb"))), "{lines:?}");
 }
 
-/// Issue #3965, by the maintainer's ruling on #3967: the gate labels a
-/// candidate its time limit left unread `timeout`, but that candidate was
-/// not read in the cycle, so its unknown room still keeps the credit
-/// fallback out. The live login cannot run. `rr` has a stored reading with
-/// room, which only a read made may confirm, and the gate's time budget is
-/// spent. `reserve`, the fallback, was read in the cycle, so no move is made
-/// onto `rr` either, and the gate ends in an ALERT.
-#[test]
-fn a_candidate_left_unread_at_the_time_limit_keeps_the_credit_fallback_out() {
-    let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
+/// Issue #3965: the gate off `work`, which cannot run, under a recorded
+/// spend-limit block. `rr` is chosen first on a stored reading with room
+/// taken a minute before, which only a read made may confirm, and the
+/// gate's time budget is spent, so `rr` is left unread at the time limit.
+/// `reserve` was read in the cycle at 100%. That read answered, so no move
+/// is made onto `rr` on its stored reading. `tune` names the fallback, or
+/// leaves none.
+fn time_limited_off_a_blocked_login(tune: impl FnOnce(&mut Ctx)) -> Measurement {
+    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
     reset_reader();
     let f = fleet(&["rr", "reserve"], &[]);
+    f.block("work", SPEND_LIMIT, clock() + 3600);
     f.model_week("rr", 10.0);
     let probes = vec![
         (name("rr"), rd(10.0, 10.0, Some(clock() - 60))),
         (name("reserve"), rd(100.0, 100.0, None)),
     ];
     SPENT.with(|s| s.set(Duration::from_secs(60)));
-    let m = gate_on(
-        &f,
-        cannot_run(),
-        false,
-        (probes, Vec::new()),
-        "rr",
-        fallback,
-    );
+    let live = rd(20.0, 20.0, None);
+    let m = gate_on(&f, live, false, (probes, Vec::new()), "rr", tune);
     SPENT.with(|s| s.set(Duration::ZERO));
     assert_eq!(calls("rr"), 0, "rr is left unread at the time limit");
     let lines = &m.fresh_lines;
     assert!(lines.contains(&time_limit(&name("rr"))), "{lines:?}");
-    assert_eq!(m.decision, Decision::Alert, "{lines:?}");
+    assert_ne!(swap_target(&m), Some(&name("rr")), "{lines:?}");
+    assert_eq!(m.seen.unconfirmed, None);
+    m
+}
+
+/// Issue #3965, by the maintainer's ruling 7835121944 on #3967: while the
+/// live login has no room now, a candidate the cycle ruled out of the
+/// last-resort move does not keep the credit fallback out, as a read that
+/// failed does not: its room is unknown and nothing in this cycle shows it
+/// has room. In [`time_limited_off_a_blocked_login`] that is `rr`, left
+/// unread at the time limit, so with `reserve` named the gate ends with the
+/// move onto it. At f345ec0c9 `rr`'s unknown room kept the fallback out and
+/// the gate ended in an ALERT on the blocked login.
+#[test]
+fn a_candidate_left_unread_at_the_time_limit_leaves_the_credit_fallback_to_be_taken() {
+    let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
+    let m = time_limited_off_a_blocked_login(fallback);
+    let onto_reserve = Decision::Swap {
+        to: name("reserve"),
+        reason: Reason::CreditFallback,
+    };
+    assert_eq!(m.decision, onto_reserve, "{:?}", m.fresh_lines);
+}
+
+/// The control of
+/// [`a_candidate_left_unread_at_the_time_limit_leaves_the_credit_fallback_to_be_taken`]:
+/// with no credit fallback named, the gate ends in an ALERT and the host
+/// stays on the blocked login.
+#[test]
+fn with_no_credit_fallback_a_candidate_left_unread_at_the_time_limit_leaves_the_host_staying() {
+    let m = time_limited_off_a_blocked_login(|_| {});
+    assert_eq!(m.decision, Decision::Alert, "{:?}", m.fresh_lines);
 }
 
 /// The cycle records a target taken unconfirmed as read nothing, so no
