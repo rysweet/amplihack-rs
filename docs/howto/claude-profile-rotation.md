@@ -238,9 +238,10 @@ It also does three more things:
   [live profile](#live-default-and-duplicate-logins), so it runs against
   `~/.claude`.
 - **Holds rotation.** While the hold is in force, no rotate cycle swaps away
-  from `spare`, even when its readings reach its session or weekly limit
-  (a block recorded in the ledger is the exception; see
-  [What the hold changes](#what-the-hold-changes)). A
+  from `spare` while it can serve. A login that cannot serve, because the
+  ledger records a block on it or its last stored reading shows its session
+  or week at 100%, is the exception; see
+  [What the hold changes](#what-the-hold-changes). A
   background rotator logs one line per cycle and measures nothing:
 
   ```

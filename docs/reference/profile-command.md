@@ -7193,8 +7193,9 @@ Every non-dry-run cycle runs these steps in order:
    (`no-login`, `hand-change`, an identity refusal, or `ambiguous`) is written here and ends the
    cycle. Then check the [rotation pin](#rotate-pin): if it holds rotation,
    log the `skip: held by switch ...` or `skip: pin unreadable ...` line,
-   (a pin on a login with a standing block in the ledger does not hold:
-   the cycle logs `skip: pin on <name> not followed ...` and goes on as if
+   (a pin does not hold while the pinned or live login has a standing
+   block in the ledger, or a stored reading at 100% whose reset is still
+   ahead: the cycle logs `skip: pin on <name> not followed ...` and goes on as if
    no pin were set; see [Rotate pin](#rotate-pin)),
    clear the stored ALERT key, record the cycle as `held` (unless the last
    cycle is the `switched` record of a [`profile switch`](#rotate-switch),
@@ -13879,7 +13880,8 @@ rotator running, nothing more is printed either.
 
 The pin is `<root>/.auto-switch.d/rotate/pin`. While it names an existing
 profile, no rotate cycle swaps: not the one-shot `rotate`, not `rotate watch`
-and not the background rotator. `profile switch <name>` writes it;
+and not the background rotator. The exception is a pinned or live login that
+cannot serve; see below. `profile switch <name>` writes it;
 `profile switch --none` removes it. Nothing else writes or removes it.
 
 The file holds one profile name and a newline. It is written atomically
@@ -13912,7 +13914,8 @@ no pin were set, so it can move to a login with room. The pin file is not
 touched. Once the block's recorded end passes, the pin holds again and holds
 whichever login is then live; the cycle does not move back to the pinned
 login. `switch --none` still removes the pin. A ledger that is missing or
-cannot be read gives no blocks, so the pin holds as before.
+cannot be read gives no ledger blocks; a stored reading can still release the
+pin, as described below.
 
 A held cycle measures only the pinned login, and only for a pinned API-key
 profile, so a live login other than the pinned one (the login a cycle moved
