@@ -9591,6 +9591,19 @@ logged with `reason=projected`. A session and a week that both reach their
 thresholds are projected together. With no weekly rate the week is decided
 on the reading as before.
 
+A plan target that cannot last is passed over (issue
+[#3977](https://github.com/rysweet/amplihack-rs/issues/3977)). For each
+window of the target that the rules read (the session, the all-models week,
+and each per-model week that `--overflow-ignores-model-week` does not name),
+the rotator adds the live login's rate for that figure over the same
+`ahead` to the target's figure. When any of them reaches 100%, the target
+is left out of every pass, the move above the week ceiling and the credit
+fallback's check for another plan login with room included. The rate is the
+live login's: the work moves with the swap, and the series holds no other
+login. A window whose stated reset falls within `ahead` is not judged, as it
+is back to 0 before the next move. With no rate, no target is passed over
+on this ground. A cycle whose only targets cannot last has no move.
+
 The projected figure can add only a threshold swap, a stay note or the
 ALERT. The swap is decided by the same [target rule](#rotate-target-choice)
 as a measured one, with the live login's room taken on the projected figures,

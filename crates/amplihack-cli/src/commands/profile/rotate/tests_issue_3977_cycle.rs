@@ -106,3 +106,60 @@ fn the_week_projection_moves_before_the_reading_the_429_followed() {
 pub(super) fn spare() -> Probed {
     rd(0.0, 80.0, None)
 }
+
+/// Part 2. The live week rises 2 points a cycle, as F did from 94 to 96 and
+/// from 97 to 99, until it reaches 100 per cent. B to E sat at s=0 w=98.
+const RISING: [(f64, f64); 4] = [(10.0, 94.0), (12.0, 96.0), (14.0, 98.0), (15.0, 100.0)];
+
+/// Runs `live` with `others` as the targets, at the default `--week-at`,
+/// so a target at 98 per cent is above the week ceiling as in the issue.
+/// Gives the cycle that swapped, if any, and the rotate log. Each test runs
+/// on a lane of its own: the lanes are statics.
+macro_rules! replay {
+    ($l:ident, $live:expr, $others:expr) => {{
+        use $l as l;
+        *l::OTHERS.lock().unwrap() = $others;
+        l::STEP.store(0, Ordering::SeqCst);
+        let e = env();
+        let mut c = setup(&e, l::clock, l::measure, l::confirm);
+        c.settings.week_at = 100;
+        let t0 = now();
+        let mut moved = None;
+        for (i, (s, w)) in $live.iter().enumerate() {
+            l::CLOCK.store(t0 + CYCLE * i as i64, Ordering::SeqCst);
+            *l::LIVE.lock().unwrap() = vec![Live::Direct(*s, *w)];
+            if run_cycle(&mut c, Mode::Watch).unwrap() == CycleOutcome::Swapped {
+                moved = Some(i);
+                break;
+            }
+        }
+        (moved, log_of(&e))
+    }};
+}
+
+lane!(pass_over);
+
+/// Part 2. At the cycle the live week reaches 100 per cent, a target at 98
+/// per cent would reach 100 within the look-ahead at the live login's
+/// measured week rate (2 points in 55 seconds), so it is passed over. On
+/// main it was taken as weekly room above the ceiling, as B to E were.
+#[test]
+fn a_target_at_98_per_cent_that_cannot_last_is_passed_over() {
+    let (moved, log) = replay!(pass_over, RISING, vec![("spare", rd(0.0, 98.0, None))]);
+    assert_eq!(moved, None, "{log}");
+    assert!(swap_lines(&log).is_empty(), "{log}");
+    assert!(log.contains("work:s=15%,w=100%"), "{log}");
+}
+
+lane!(lasts);
+
+/// Part 2. A target above the ceiling that lasts at the same rate (96 per
+/// cent plus 2 points stays below 100) is still taken at that cycle.
+#[test]
+fn a_target_above_the_ceiling_that_lasts_is_taken() {
+    let (moved, log) = replay!(lasts, RISING, vec![("spare", rd(0.0, 96.0, None))]);
+    assert_eq!(moved, Some(RISING.len() - 1), "{log}");
+    let swaps = swap_lines(&log);
+    assert_eq!(swaps.len(), 1, "{log}");
+    assert!(swaps[0].contains("work->spare"), "{log}");
+}

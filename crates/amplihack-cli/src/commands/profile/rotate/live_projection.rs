@@ -3,10 +3,11 @@
 //! no file, process or clock. See "Projected swap" in
 //! docs/reference/profile-command.md.
 
-use super::super::super::super::decide::Probed;
+use super::super::super::super::decide::{Measured, Probed, Windows};
 use super::super::super::super::settings::Settings;
 use super::super::projected;
 use super::{Point, SAME_WINDOW_SECS, Series};
+use crate::commands::profile::name::ProfileName;
 use amplihack_utils::limit_model::LimitModel;
 
 impl Series {
@@ -100,17 +101,22 @@ pub struct Weeks {
 impl Weeks {
     /// The weekly figures of probe `p`.
     pub fn of(p: &Probed) -> Self {
+        Self::of_windows(&p.windows)
+    }
+
+    /// The weekly figures of the windows `w`.
+    pub fn of_windows(w: &Windows) -> Self {
         let fig = |used: f64, resets| used.is_finite().then_some(Fig { used, resets });
         let mut models = [None; 3];
-        for w in &p.windows.week_models {
-            if let Some(m) = LimitModel::parse(&w.label)
+        for mw in &w.week_models {
+            if let Some(m) = LimitModel::parse(&mw.label)
                 && let Some(i) = LimitModel::ALL.iter().position(|x| *x == m)
             {
-                models[i] = fig(w.used_percentage, w.resets_at);
+                models[i] = fig(mw.used_percentage, mw.resets_at);
             }
         }
         Self {
-            all: p.windows.week.and_then(|w| fig(w.used, w.resets_at)),
+            all: w.week.and_then(|w| fig(w.used, w.resets_at)),
             models,
         }
     }
@@ -172,4 +178,54 @@ pub fn week_ahead(
         })
         .filter(|p| *p >= week_at)
         .reduce(f64::max)
+}
+
+impl Series {
+    /// Issue #3977: whether a plan target with windows `w` would run out
+    /// before the move after a move to it at `now`: a window the rules read
+    /// (the session, the all-models week, or a model week that
+    /// `--overflow-ignores-model-week` does not name) reaches 100 per cent
+    /// over the look-ahead ([`Series::ahead`]) at the live login `live`'s
+    /// measured rate for that figure ([`Series::rate_of`], spans of at least
+    /// `--interval`). The work moves with the swap, so the live login's rate
+    /// is the one the target will see; the series holds no other login.
+    ///
+    /// A window whose reset is known and falls within the look-ahead is not
+    /// judged: it is back to 0 before the next move. With no rate, or a
+    /// series that is not `live`'s, nothing is passed over, as before.
+    pub fn runs_out(
+        &self,
+        live: Option<&ProfileName>,
+        c: &Measured,
+        s: &Settings,
+        now: i64,
+    ) -> bool {
+        let w = &c.windows;
+        if live.is_none() || self.name.as_ref() != live {
+            return false;
+        }
+        let span = i64::try_from(s.interval).unwrap_or(i64::MAX);
+        let look = self.ahead(s.interval);
+        let until = now.saturating_add(i64::try_from(look).unwrap_or(i64::MAX));
+        let weeks = Weeks::of_windows(w);
+        let session = w.session.map(|w| Fig {
+            used: w.used,
+            resets: w.resets_at,
+        });
+        let models = LimitModel::ALL.into_iter().enumerate();
+        let figures = (session.map(|f| (Figure::Session, f)).into_iter())
+            .chain(weeks.all.map(|f| (Figure::Week, f)))
+            .chain(models.filter_map(|(i, m)| {
+                let named = s.overflow_ignores_model_week.contains(m.noun());
+                weeks.models[i]
+                    .filter(|_| !named)
+                    .map(|f| (Figure::Model(m), f))
+            }));
+        figures
+            .filter(|(_, f)| f.resets.is_none_or(|r| r > until))
+            .any(|(figure, f)| {
+                let r = self.rate_of(figure, span).filter(|r| *r > 0.0);
+                r.is_some_and(|r| f.used + r * look as f64 >= 100.0)
+            })
+    }
 }
