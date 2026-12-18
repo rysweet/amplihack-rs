@@ -1595,7 +1595,9 @@ has what the decision needs. The candidate order follows the readings the
 rotator kept:
 
 1. plan logins whose kept reading states a session, all-models or per-model
-   week window that has reset since, in name order;
+   week window that has reset since, lower week first (the all-models week
+   the kept reading showed, 0 when that week has itself reset), then in name
+   order (issue #3977);
 2. plan logins whose kept reading still stands, was taken under the login's
    current account, and shows room below the lines (eligible under the
    [target rule](#rotate-target-choice), session below `--session-at`, no

@@ -4,13 +4,14 @@
 //!
 //! The live login is a credit login with its plan week spent. Plan logins
 //! whose kept reading states a window that has reset since are read first,
-//! in name order. The walk may stop at the first one its read confirms, but
-//! the decision still ranks the kept readings of the logins it did not read,
-//! so the login with the most room is taken. What chose the login near its
-//! session end at 10:23:50Z was the sign-in lifetime preference (#3808): it
-//! kept only the login with the latest known sign-in end, weeks away. A
-//! known end beyond `--sign-in-end-alert-days` now ranks the same as any
-//! other such end, and room decides.
+//! lower week first, then in name order. The walk may stop at the first one
+//! its read confirms, but the decision still ranks the kept readings of the
+//! logins it did not read, so the login with the most room is taken. What
+//! chose the login near its session end at 10:23:50Z was the sign-in
+//! lifetime preference (#3808): it kept only the login with the latest
+//! known sign-in end, weeks away. A known end beyond
+//! `--sign-in-end-alert-days` now ranks the same as any other such end, and
+//! room decides.
 //!
 //! The tests assert on which login is live, the swap reason and read counts.
 //! None compares a sentence.
@@ -251,5 +252,48 @@ fn the_1122_cycle_takes_room_over_a_sign_in_end_weeks_away() {
             f.log()
         );
         assert!(f.live_is("birch"), "{}", f.log());
+    });
+}
+
+/// The maintainer's fix for group (1) of the walk (`walk_order.rs`): plan
+/// logins whose kept reading states a window that has reset since are read
+/// lower week first, then in name order. `alder` and `birch` both reset a
+/// minute before the cycle; `alder`'s kept week is 60%, `birch`'s 10%. In
+/// name order the walk read `alder` first, its read confirmed room 40, and
+/// the move went there. Lower week first, `birch` is read first, its read
+/// confirms room 90, and the move goes to `birch` with `alder` unread.
+#[test]
+fn reset_logins_are_read_lower_week_first() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        f.mark_overflow("work");
+        set("work", rd(t, 0.0, 100.0));
+        keep(
+            &mut c,
+            "alder",
+            reset_at(t - 900, t - 60, 97.0, 60.0),
+            t - 900,
+        );
+        keep(
+            &mut c,
+            "birch",
+            reset_at(t - 900, t - 60, 97.0, 10.0),
+            t - 900,
+        );
+        keep(&mut c, "spare", rd(t - 120, 96.0, 50.0), t - 120);
+        set("alder", rd(t, 0.0, 60.0));
+        set("birch", rd(t, 0.0, 10.0));
+        set("spare", rd(t, 96.0, 50.0));
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
+        );
+        assert!(f.live_is("birch"), "{}", f.log());
+        assert_eq!(reads("birch"), 1, "{}", f.log());
+        assert_eq!(reads("alder"), 0, "read after the confirmed lower week");
     });
 }
