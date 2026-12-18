@@ -243,3 +243,16 @@ pub fn status_line(
         PinState::Unreadable => "hold: unreadable".to_string(),
     })
 }
+
+/// The live login `rotate status` hands to [`blocks`] and [`status_line`]:
+/// the one identified in `~/.claude`, as the cycle gate uses, else the
+/// ledger's record when nothing could be identified (issue #3981).
+pub(super) fn status_live(
+    identified: Option<&super::identify::LiveId>,
+    ledger_live: Option<&str>,
+) -> Option<ProfileName> {
+    identified
+        .and_then(super::observe::live_name)
+        .cloned()
+        .or_else(|| ProfileName::parse(ledger_live?).ok())
+}

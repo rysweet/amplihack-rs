@@ -198,3 +198,28 @@ fn the_pin_gate_reads_the_live_login_only_when_it_is_another_profile() {
         Some("hold: spare (holding live login work, not spare)")
     );
 }
+
+/// `rotate status` gives the pin gate the login identified in `~/.claude`,
+/// as the cycle does, so after a hand change its `hold:` line and the cycle
+/// agree. The ledger's record is used only when nothing is identified.
+#[test]
+fn status_uses_the_identified_live_login_before_the_ledger_record() {
+    use super::super::identify::LiveId;
+    let known = LiveId::Known(n("work"));
+    assert_eq!(
+        pin::status_live(Some(&known), Some("spare")),
+        Some(n("work"))
+    );
+    let hand = LiveId::HandChanged(n("work"));
+    assert_eq!(
+        pin::status_live(Some(&hand), Some("spare")),
+        Some(n("work"))
+    );
+    assert_eq!(
+        pin::status_live(Some(&LiveId::Adopt), Some("spare")),
+        Some(n("spare"))
+    );
+    assert_eq!(pin::status_live(None, Some("spare")), Some(n("spare")));
+    assert_eq!(pin::status_live(None, None), None);
+    assert_eq!(pin::status_live(None, Some("../bad")), None);
+}

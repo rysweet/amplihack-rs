@@ -171,13 +171,11 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     }
     // Issue #1691: a hold leaves the switch as the last cycle, so say it.
     // Issue #3981: annotated while a standing block, or a stored reading
-    // with no room, means the pin is not followed. The live login as the
-    // ledger records it, so `hold:` says when the pin holds a login other
-    // than the one it names.
-    let pin_live = ledger
-        .as_ref()
-        .and_then(|l| l.live.as_deref())
-        .and_then(|s| ProfileName::parse(s).ok());
+    // with no room, means the pin is not followed. The login identified in
+    // `~/.claude`, as the cycle gate uses, else the ledger's record.
+    let id = home.and_then(|h| identify::live(&store, &rs, h).ok());
+    let ledger_live = ledger.as_ref().and_then(|l| l.live.as_deref());
+    let pin_live = super::pin::status_live(id.as_ref().map(|(i, _)| i), ledger_live);
     let blocks = super::pin::blocks(&rs, &pin, pin_live.as_ref(), at);
     if let Some(line) = super::pin::status_line(&pin, pin_live.as_ref(), &blocks, at) {
         println!("{line}");
