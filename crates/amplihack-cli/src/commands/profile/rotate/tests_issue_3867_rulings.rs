@@ -305,8 +305,8 @@ fn a_read_that_failed_in_the_cycle_does_not_keep_the_fallback_out() {
 /// maintainer's rulings on #3967). On the live fallback `reserve`, with
 /// `spare`'s read failed and `work` read full, a stay is on credits while
 /// `reserve` has no room of its own. When its own read failed too, its room
-/// is unknown, so #3867's rule stands and `spare`'s unknown room keeps it
-/// off credits: nothing else differs between the two cases.
+/// is unknown, so #3867's rule stands: `spare`'s unknown room keeps it off
+/// credits, and the line names `spare`.
 #[test]
 fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none() {
     use super::super::decide::Measured;
@@ -329,6 +329,8 @@ fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none()
         }
     };
     let live = n(RESERVE);
+    let unknown =
+        "on credit fallback reserve, not on credits: the room of plan login spare is unknown";
     for (live_room, on_credit) in [(LiveRoom::NoRoom, true), (LiveRoom::Failed, false)] {
         let cy = Cycle {
             live: Some(&live),
@@ -349,5 +351,8 @@ fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none()
         let out = apply(&mut decision, &s, &cy);
         assert_eq!(out.on_credit, on_credit, "{live_room:?}: {out:?}");
         assert_eq!(decision, Decision::Stay, "{live_room:?}");
+        if !on_credit {
+            assert_eq!(out.line.as_deref(), Some(unknown), "{out:?}");
+        }
     }
 }

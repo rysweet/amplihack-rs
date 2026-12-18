@@ -306,11 +306,10 @@ fn after_other_reads_answered_a_refused_candidate_leaves_the_named_credit_fallba
 /// 90% of its session, with no block. `alder`'s read is refused and
 /// `birch`'s and `spare`'s answer with no room, as in
 /// [`after_other_reads_answered_a_refused_candidate_leaves_the_named_credit_fallback_to_be_taken`].
-/// The fallback is taken only off a live login that has no room now, so
-/// while `work` can run it is not taken, before `alder`'s failed read is
-/// weighed. No move is made onto `alder`, and the host stays on `work`.
-/// That a failed read counts as no room only while the live login has none
-/// is tested on the fallback's rules in `tests_issue_3867_rulings.rs`.
+/// A read that failed in the cycle stops keeping the fallback out only while
+/// the live login has no room now (the maintainer's rulings on #3967); while
+/// it can run, #3867's rule stands. The fallback is not taken, no move is
+/// made onto `alder`, and the host stays on `work`.
 #[test]
 fn while_the_live_login_can_run_a_refused_candidate_leaves_the_credit_fallback_untaken() {
     part3_cycle(true, false, false, |f, c, _, outcome, got| {
@@ -321,6 +320,8 @@ fn while_the_live_login_can_run_a_refused_candidate_leaves_the_credit_fallback_u
         assert_eq!(reads("elm"), ELM_READS, "elm: {log}");
         let fb = fallback_of(c);
         assert!(!fb.on_credit, "not on credits: {fb:?}");
+        let line = "credit fallback elm not taken: the live login still has room";
+        assert_eq!(fb.line.as_deref(), Some(line), "{fb:?}: {log}");
         assert!(swap_lines(f).is_empty(), "no swap: {log}");
     });
 }
