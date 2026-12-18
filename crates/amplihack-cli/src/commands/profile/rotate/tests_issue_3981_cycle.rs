@@ -16,7 +16,8 @@
 //!
 //! Test (c), a pin with no block, is a guard: it passes before the fix too.
 //! Test (b) continues test (a) past the block's end, so it fails before the
-//! fix at the first cycle.
+//! fix at the first cycle. `tests_issue_3981_live` continues (b) with a
+//! block on the live login the pin then holds.
 
 use super::super::control::on_overflow_line;
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
@@ -42,10 +43,10 @@ use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
 /// How long the recorded block lasts: the 40 minutes of the report.
-const SPAN: i64 = 40 * 60;
+pub(super) const SPAN: i64 = 40 * 60;
 
 /// Marks `spare` as a credit login and switches onto it, which pins it.
-fn pinned_on_credit_login(e: &Env) {
+pub(super) fn pinned_on_credit_login(e: &Env) {
     config::update(&e.root, ReadMode::Editable, |c| {
         c.overflow.push(OverflowEntry::new(n("spare"), 1));
         Ok(())
@@ -61,7 +62,7 @@ fn pinned_on_credit_login(e: &Env) {
 
 /// A step's spend-limit block on `spare` from `at` to `at + SPAN`, handed to
 /// the rotator. Returns the block's end.
-fn hand_on_block(e: &Env, at: i64) -> i64 {
+pub(super) fn hand_on_block(e: &Env, at: i64) -> i64 {
     let until = at + SPAN;
     assert!(handoff::hand_on(
         &e.rs,
@@ -74,12 +75,12 @@ fn hand_on_block(e: &Env, at: i64) -> i64 {
 }
 
 /// The pin file's bytes and inode.
-fn pin_file(e: &Env) -> (Vec<u8>, u64) {
+pub(super) fn pin_file(e: &Env) -> (Vec<u8>, u64) {
     let bytes = fs::read(&e.rs.pin).unwrap();
     (bytes, fs::metadata(&e.rs.pin).unwrap().ino())
 }
 
-fn log(e: &Env) -> String {
+pub(super) fn log(e: &Env) -> String {
     fs::read_to_string(&e.rs.log).unwrap_or_default()
 }
 
@@ -97,7 +98,7 @@ fn on_overflow(e: &Env, at: i64) -> String {
     )
 }
 
-fn ctx(e: &Env, measure: super::super::cycle::MeasureFn, clock: fn() -> i64) -> Ctx {
+pub(super) fn ctx(e: &Env, measure: super::super::cycle::MeasureFn, clock: fn() -> i64) -> Ctx {
     let s = settings::resolve(&super::super::TuneFlags::default(), None, &|_| None).unwrap();
     let mut c = Ctx::new(e.store.clone(), e.home.clone(), s);
     c.measure = Some(measure);
@@ -113,7 +114,7 @@ fn never_probed(_: &Ctx, name: &ProfileName) -> Result<bool, ProfileError> {
 
 /// The decision with `spare` live and spent and plan login `work` with room:
 /// move off the credit login onto `work`.
-fn move_to_work() -> Measurement {
+pub(super) fn move_to_work() -> Measurement {
     let at = now();
     Measurement {
         live: Reading::EXHAUSTED,
@@ -259,7 +260,7 @@ fn a_pin_on_a_login_without_a_block_still_holds() {
     assert_eq!(on_overflow(&e, c_clock()), "yes (spare, held by switch)");
     let blocks = pin::blocks(&e.rs);
     assert_eq!(
-        pin::status_line(&pin::read(&e.rs), &blocks, c_clock()).as_deref(),
+        pin::status_line(&pin::read(&e.rs), Some(&n("spare")), &blocks, c_clock()).as_deref(),
         Some("hold: spare")
     );
 }
@@ -292,7 +293,7 @@ fn dry_run_and_status_agree_with_the_cycle_while_the_pinned_login_is_blocked() {
     // `--dry-run` writes the gate's line verbatim, then previews the move.
     let state = pin::read(&e.rs);
     assert_eq!(
-        pin::gate(&state, &blocks, d_clock()),
+        pin::gate(&state, Some(&n("spare")), &blocks, d_clock()),
         Gate::Ignored(ignored_line(until))
     );
     let ledger_before = fs::read(&e.rs.ledger).unwrap();
@@ -310,7 +311,7 @@ fn dry_run_and_status_agree_with_the_cycle_while_the_pinned_login_is_blocked() {
     // Status does not say the host is held while the pin is not followed.
     let on = on_overflow(&e, d_clock());
     assert!(!on.contains("held by switch"), "{on}");
-    let hold = pin::status_line(&state, &blocks, d_clock()).unwrap();
+    let hold = pin::status_line(&state, Some(&n("spare")), &blocks, d_clock()).unwrap();
     assert_eq!(
         hold,
         format!(
@@ -321,7 +322,7 @@ fn dry_run_and_status_agree_with_the_cycle_while_the_pinned_login_is_blocked() {
     // At the block's end both say held again.
     assert_eq!(on_overflow(&e, until), "yes (spare, held by switch)");
     assert_eq!(
-        pin::status_line(&state, &blocks, until).as_deref(),
+        pin::status_line(&state, Some(&n("spare")), &blocks, until).as_deref(),
         Some("hold: spare")
     );
 }

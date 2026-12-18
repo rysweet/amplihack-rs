@@ -479,7 +479,7 @@ fn release_with_the_lock_free_reopens_the_gate_and_moves_nothing() {
     let mut before = json(&e.rs.ledger);
     assert!(release(&e.store).unwrap().pin);
     assert_eq!(
-        pin::gate(&pin::read(&e.rs), &BTreeMap::new(), 0),
+        pin::gate(&pin::read(&e.rs), None, &BTreeMap::new(), 0),
         pin::Gate::Open
     );
     assert_eq!(pointer::read(&e.root).unwrap(), None);
@@ -507,7 +507,7 @@ fn release_under_a_held_lock_leaves_pin_and_pointer_until_the_lock_is_free() {
     assert!(seen.default_held);
     assert!(seen.out.unwrap().pin);
     assert_eq!(
-        pin::gate(&pin::read(&e.rs), &BTreeMap::new(), 0),
+        pin::gate(&pin::read(&e.rs), None, &BTreeMap::new(), 0),
         pin::Gate::Open
     );
     assert_eq!(pointer::read(&e.root).unwrap(), None);

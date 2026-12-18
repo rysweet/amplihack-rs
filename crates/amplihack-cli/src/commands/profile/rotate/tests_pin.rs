@@ -17,7 +17,7 @@
 //!   removes a file, a symlink (not its target) or an empty directory;
 //!   refuses anything else with `RotateRefused`; `true` when it removed one.
 //! - `Gate::{Open, Ignored(String), Held(String)}` and the pure
-//!   `pin::gate(&PinState, &blocks, now) -> Gate`, whose strings are the `msg::` lines.
+//!   `pin::gate(&PinState, live, &blocks, now) -> Gate`, whose strings are the `msg::` lines.
 
 use super::cycle::CycleOutcome;
 use super::ledger::RotateState;
@@ -210,7 +210,7 @@ fn an_unreadable_pin_never_echoes_its_bytes() {
     raw_pin(&e.rs, b"\x1b[31mTOKEN-sk-ant-abc123\x07\n");
     let state = pin::read(&e.rs);
     assert_eq!(state, PinState::Unreadable);
-    let Gate::Held(line) = pin::gate(&state, &BTreeMap::new(), 0) else {
+    let Gate::Held(line) = pin::gate(&state, None, &BTreeMap::new(), 0) else {
         panic!("an unreadable pin holds");
     };
     for shown in [format!("{state:?}"), line.clone()] {
@@ -224,17 +224,20 @@ fn an_unreadable_pin_never_echoes_its_bytes() {
 
 #[test]
 fn the_gate_holds_for_a_pin_and_for_an_unreadable_one() {
-    assert_eq!(pin::gate(&PinState::None, &BTreeMap::new(), 0), Gate::Open);
     assert_eq!(
-        pin::gate(&PinState::Pinned(n("spare")), &BTreeMap::new(), 0),
+        pin::gate(&PinState::None, None, &BTreeMap::new(), 0),
+        Gate::Open
+    );
+    assert_eq!(
+        pin::gate(&PinState::Pinned(n("spare")), None, &BTreeMap::new(), 0),
         Gate::Held(msg::held(&n("spare")))
     );
     assert_eq!(
-        pin::gate(&PinState::Unreadable, &BTreeMap::new(), 0),
+        pin::gate(&PinState::Unreadable, None, &BTreeMap::new(), 0),
         Gate::Held(msg::PIN_UNREADABLE.to_string())
     );
     assert_eq!(
-        pin::gate(&PinState::Missing(n("gone")), &BTreeMap::new(), 0),
+        pin::gate(&PinState::Missing(n("gone")), None, &BTreeMap::new(), 0),
         Gate::Ignored(msg::pin_missing(&n("gone")))
     );
 }

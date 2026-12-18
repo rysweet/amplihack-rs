@@ -13913,6 +13913,25 @@ whichever login is then live; the cycle does not move back to the pinned
 login. `switch --none` still removes the pin. A ledger that is missing or
 cannot be read gives no blocks, so the pin holds as before.
 
+A held cycle measures only the pinned login, and only for a pinned API-key
+profile, so a live login other than the pinned one (the login a cycle moved
+to while the pinned login was blocked, or a login changed by hand) is never
+measured under the pin. The gate therefore tests that live login too: while
+it has a standing block, the cycle logs
+`skip: pin on <name> not followed: live login <live> blocked until <time> (<kind>); ignored until then`
+and runs as if no pin were set. A block on the pinned login is named first.
+A block on any other login does not affect the pin.
+
+Every block kind counts, as it does for the decision, including a session or
+week limit an agent step recorded: the issue asks for a window at 100% to
+release the pin as well as a spend or credit limit. The gate reads the
+ledger as it stands before the cycle measures. A step's session or week
+block can be ended in that same cycle by a reading that shows its window has
+reset (see `window_reset.rs`). That cycle has already passed the gate, so
+it decides on its readings as an unpinned cycle would, and with room on the
+pinned login a threshold rule has no reason to move; the next cycle's gate
+finds no block and the pin holds again.
+
 A held cycle clears the stored ALERT key (`alert` and `advisory_alert`),
 as a `stayed` cycle does, so the same ALERT is written again if it is still
 true after the pin is released. A `stayed-unread` cycle does not clear it.
@@ -14563,7 +14582,7 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 | `live` | The ledger's `live` profile, or `-`. |
 | `last cycle` | The time and outcome (`swapped`, `stayed`, `stayed-unread`, `switched`, `alerted`, `skipped`, `idle` or `held`) of the last cycle, or `-`. `stayed-unread` is a stay that is not capacity: the live probe did not give a [qualifying reading](#rotate-stays-and-capacity), and it was not an overflow stay read in that cycle. `skipped` is recorded when the state changed during measurement; `switched` by [`profile switch`](#rotate-switch), and kept by the held cycles after it; `held` when the [pin](#rotate-pin) held rotation with no switch record; a cycle that could not take the lock records nothing. An [overflow](#rotate-overflow) cycle adds ` overflow=in`, ` overflow=out` or ` overflow=on`. |
 | `capacity` | The [capacity summary](#capacity-summary) of the newest [usage history](#usage-history) entry. See [Capacity line](#capacity-line). |
-| `hold` | Only while something is at the [pin](#rotate-pin) path: `hold: <name>`, `hold: <name> (not followed while blocked until <time>)` while the pinned login has a standing block, `hold: <name> (profile missing; ignored)` or `hold: unreadable`. |
+| `hold` | Only while something is at the [pin](#rotate-pin) path: `hold: <name>`, `hold: <name> (not followed while blocked until <time>)` while the pinned login has a standing block, `hold: <name> (live login <live>; not followed while <live> is blocked until <time>)` while the live login is another profile with a standing block, `hold: <name> (holding live login <live>, not <name>)` while the pin holds a live login it does not name, `hold: <name> (profile missing; ignored)` or `hold: unreadable`. |
 | `overflow` | The marked overflow profiles in list order, separated by `, `, each followed by ` (blocked until <time>)` when it has an active [spend block](#overflow-spend-limit-block); `-` when none is marked or `.auto-switch` is corrupt. When the ledger cannot be read, the list ends with ` (blocks unknown)`. |
 | `blocked logins` | Printed after `overflow` and `api key`, before `on overflow`: the logins with an active [spend block written by a step](#a-spend-limit-blocks-the-login-the-step-ran-under) that `overflow` does not already show, in name order, separated by `, `, each as `<name> (blocked until <time>)`; `-` when there are none. Read from the same ledger read as `overflow`. When the ledger cannot be read it prints `-` and does not append `(blocks unknown)`: that suffix belongs to `overflow` alone, which already reports the failure on the same output. |
 | `model limit` | Zero or more, after `on overflow`: one line for each [record of a limit on one model](#a-limit-on-one-model) standing now, as `model limit: <login> <model> until <time>`, with ` (credit)` after the login for a [credit login's record](#a-limit-on-one-model-on-a-credit-login). Records that have ended are left out. Read from the same ledger read as `overflow`; none when it cannot be read. |

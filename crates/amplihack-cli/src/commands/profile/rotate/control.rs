@@ -175,7 +175,13 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         .as_ref()
         .map(|l| l.overflow_blocked.clone())
         .unwrap_or_default();
-    if let Some(line) = super::pin::status_line(&pin, &blocks, at) {
+    // The live login as the ledger records it, so `hold:` says when the pin
+    // holds a login other than the one it names.
+    let pin_live = ledger
+        .as_ref()
+        .and_then(|l| l.live.as_deref())
+        .and_then(|s| ProfileName::parse(s).ok());
+    if let Some(line) = super::pin::status_line(&pin, pin_live.as_ref(), &blocks, at) {
         println!("{line}");
     }
     for line in ledger.as_ref().map(status_alerts).unwrap_or_default() {
@@ -341,7 +347,7 @@ pub(super) fn on_overflow_line(
             // A pin holds every cycle before the overflow policy runs, so a
             // `profile switch` onto an overflow profile spends credits until
             // `profile switch --none`, plan capacity or not, unless it is blocked.
-            let gate = super::pin::gate(pin, &super::pin::blocks(rs), now);
+            let gate = super::pin::gate(pin, Some(&n), &super::pin::blocks(rs), now);
             if *pin == super::pin::PinState::Pinned(n.clone())
                 && matches!(gate, super::pin::Gate::Held(_))
             {

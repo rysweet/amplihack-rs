@@ -296,9 +296,9 @@ swap, by the usual [rules](#when-a-swap-happens). Run
   `.default` can stay unset for features that ask for that; `switch --none`
   clears both.
 - **The hold gives way to a blocked login.** When the held login meets a
-  standing block, such as its organisation's monthly spend limit or its
-  credit limit, and the rotator has recorded it, the hold is not followed
-  until the block's recorded end (issue #3981). Each cycle then measures and
+  standing block, such as its organisation's monthly spend limit, its
+  credit limit, or a session or weekly limit an agent step recorded, the
+  hold is not followed until the block's recorded end (issue #3981). Each cycle then measures and
   can move to a login with room, after one line such as:
 
   ```
@@ -308,8 +308,13 @@ swap, by the usual [rules](#when-a-swap-happens). Run
   `rotate status` shows `hold: spare (not followed while blocked until
   2026-12-18T13:52Z)`. The hold itself stays: once the block ends it holds
   again, on whichever login is then live, and does not move back to
-  `spare`. Run `switch spare` again to return to it, or `switch --none` to
-  clear the hold.
+  `spare`. `rotate status` then shows `hold: spare (holding live login
+  work, not spare)`. That login is not measured while held, so a standing
+  block on it releases the hold in the same way, with the line
+  `skip: pin on spare not followed: live login work blocked until <time>
+  (<kind>); ignored until then`, and the cycle can move again, including
+  back to `spare`. Run `switch spare` again to return to it, or
+  `switch --none` to clear the hold.
 - **The hold beats usage credits too.** A `switch` onto an
   [overflow profile](#use-usage-credits-when-every-plan-login-is-exhausted)
   keeps you on credits, spending, even while a plan login has capacity. A
