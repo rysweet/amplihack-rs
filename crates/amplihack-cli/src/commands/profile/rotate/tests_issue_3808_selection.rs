@@ -30,7 +30,7 @@ fn issue_3808_selection_prefers_known_later_over_unknown_past_and_more_room() {
                     t,
                     &[
                         ("b-past", -DAY),
-                        ("c-earlier", 5 * DAY),
+                        ("c-earlier", 2 * DAY),
                         ("z-later", 10 * DAY),
                     ],
                 );
@@ -100,7 +100,7 @@ fn issue_3808_selection_stays_after_confirmation_rejects_the_preferred_target() 
     let f = fleet(&["a-unknown", "c-earlier", "z-later"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
-        let _s = ends(&mut c, t, &[("c-earlier", 5 * DAY), ("z-later", 10 * DAY)]);
+        let _s = ends(&mut c, t, &[("c-earlier", 2 * DAY), ("z-later", 10 * DAY)]);
         c.reread = Some(reject_later);
         set("work", rd(t, 96.0, 20.0));
         for who in ["spare", "a-unknown", "c-earlier", "z-later"] {
@@ -177,7 +177,7 @@ fn issue_3808_selection_reconsideration_prefers_next_known_end_after_target_star
     private_run(&f, |t| {
         TARGET_BUSY.with(|c| c.set(false));
         let mut c = watch(&f);
-        let _s = ends(&mut c, t, &[("c-earlier", 5 * DAY), ("z-later", 10 * DAY)]);
+        let _s = ends(&mut c, t, &[("c-earlier", 2 * DAY), ("z-later", 10 * DAY)]);
         c.scan = busy_after_measurement;
         c.measure = Some(target_changes);
         set("work", rd(t, 96.0, 20.0));

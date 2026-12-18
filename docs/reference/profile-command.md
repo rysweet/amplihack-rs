@@ -7896,7 +7896,11 @@ overflow under [`--overflow-ignores-model-week`](#rotate-overflow), all of
 which have room, one live elsewhere ranks after every other. A [sign-in
 end](#rotate-sign-in-end) move and the lifetime preference pass over a login
 live elsewhere while a qualifying login live in no other rotator has room,
-and otherwise keep it in its place in this ranking. The way off a login that
+and otherwise keep it in its place in this ranking. The lifetime preference
+ranks a later known sign-in end first only up to `--sign-in-end-alert-days`:
+every known end beyond the alert days ranks the same, so room decides
+between those logins
+([#3977](https://github.com/rysweet/amplihack-rs/issues/3977)). The way off a login that
 cannot serve takes the login that regains capacity first; none there has
 room, so the record decides only a tie of regain time.
 

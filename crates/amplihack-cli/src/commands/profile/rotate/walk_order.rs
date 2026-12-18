@@ -93,7 +93,7 @@ pub(super) fn order(
     // Equal lifetimes keep the established traversal and capacity order.
     // Issue #3157: a login live in another rotator comes after all others.
     plan.sort_by_key(|n| {
-        let end = crate::commands::profile::rotate::target_lifetime::end(snap, n, at);
+        let end = crate::commands::profile::rotate::target_lifetime::ranked_end(snap, s, n, at);
         (elsewhere.contains(n), std::cmp::Reverse(end))
     });
     plan.extend(credit);
