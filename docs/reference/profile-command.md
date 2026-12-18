@@ -8409,17 +8409,17 @@ candidate's read answered, a candidate whose read failed is moved onto
 unconfirmed while the live login cannot run, and the credit fallback is not
 used. When the move is not made because another candidate's read answered
 (issue #3965), the decision stands as the cycle made it, and the credit
-fallback's rules (issue #3867) are applied to it as they are, with no
-change. Those rules keep the fallback out while a plan login's room is
-unknown, and the refused candidate's room is unknown: its read did not
-answer, and its last good reading showed room. So with a credit fallback
-named, the host stays on a live login that cannot run, and the cycle ends in
-an ALERT with the line
-`credit fallback <name> not taken: the room of plan login <candidate> is unknown`,
-in every cycle in which that candidate's read is refused. No credits are
-spent on its old reading. Once its read answers with no room, the fallback's
-rules take the fallback as in any other cycle. Without a credit fallback the
-cycle stays, or gives the ALERT it would give. The ranking
+fallback's rules (issue #3867) are applied to it. The refused candidate's
+room is unknown, but its own read failed in this cycle, and a read that
+failed is no evidence of room, so it does not keep the fallback out (the
+maintainer's ruling on pull request
+[#3967](https://github.com/rysweet/amplihack-rs/pull/3967)). So with a
+credit fallback named, and no other plan login with room, the host moves
+off the live login that cannot run onto the fallback, with reason
+`credit-fallback`, and does not wait for that candidate's read to answer.
+No credits are spent on the candidate's old reading: the move is onto the
+fallback, never onto the candidate. Without a credit fallback the cycle
+stays, or gives the ALERT it would give. The ranking
 rule is unchanged: a last good reading still stands
 in for a failed probe when candidates are ordered (issues #2910 and
 #3734), and a credit login's entry call still decides a move onto it
@@ -11989,16 +11989,30 @@ starts no rotator.
   login that is hosting or parked, one with no account record, or one
   whose directory could not be used) does not keep the profile out; the
   line names it. A plan
-  login whose probe failed has unknown room otherwise, even when its last
-  good reading was full, and unknown room keeps the fallback out, as does a
-  failed probe on the live login (the
+  login whose probe read nothing has unknown room otherwise, even when its
+  last good reading was full, and unknown room keeps the fallback out, as
+  does a failed probe on the live login (the
   [failed-probe damping](#rotate-reading-freshness-and-swap-back-damping)
-  decides that case). That holds for a candidate whose read answered HTTP
-  429 in a cycle in which other plan logins' reads answered with no room:
-  no unconfirmed move is made onto it (issue #3965, see
-  [Rotate confirmation](#rotate-confirmation)), its unknown room keeps the
-  fallback out, and the host stays on the live login and alerts until that
-  read answers.
+  decides that case).
+
+  One case is apart (issue #3965, by the maintainer's ruling on pull
+  request [#3967](https://github.com/rysweet/amplihack-rs/pull/3967)).
+  While the live login has no room now, a plan login whose own usage read
+  in this cycle failed does not count as unknown room: a read that failed
+  is no evidence of room. Such a read answered HTTP 429 (with or without
+  the retry deadline saved), failed in transport, on the server or on a
+  busy local retry lock, or ran out of time. So when a candidate's read is
+  refused and the other plan logins have no room, no unconfirmed move is
+  made onto it (see [Rotate confirmation](#rotate-confirmation)), and the
+  host moves onto the fallback. The same rule decides whether a stay on the
+  fallback is for want of plan room, so the cycles after that move stay on
+  it on credits while the candidate's read is still refused. A plan login
+  measured but not read in this cycle still counts as unknown room: a
+  stored or carried reading, a login the walk did not reach, one whose
+  request a saved retry deadline held, one the confirmation deadline left
+  unread, and one whose read was still running. So does one whose read
+  failed for a reason about its account, such as an expired or refused
+  token, which carries no label.
 - The [freshness gate](#rotate-reading-freshness-and-swap-back-damping)
   does not reject the move for the fallback's reading. Every other swap
   check still applies: the home key, ownership, account blocks, sign-in and

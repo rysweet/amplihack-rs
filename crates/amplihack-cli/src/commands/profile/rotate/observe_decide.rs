@@ -231,7 +231,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let mut verdict = if failed_read { due(verdict) } else { verdict };
     let out = |c: &Measured| extra.keeps_out(&c.name) || (!may_cross && far(c));
-    let read_now = |n: &ProfileName| probes.iter().any(|(m, p)| m == n && fallback::read_now(p));
+    let read = |n: &ProfileName| fallback::read_of(&probes, &extra, n); // #3965: failed reads.
     let unread: Vec<ProfileName> = unmeasured_plan.iter().chain(&refused).cloned().collect();
     let cy = fallback::Cycle {
         live: live_name,
@@ -245,7 +245,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         overflow: &is_overflow,
         block: &active_block,
         kept_out: &out,
-        read_now: &read_now,
+        read: &read,
         now: t,
     };
     let fb = fallback::apply(&mut verdict.decision, s, &cy);

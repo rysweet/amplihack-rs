@@ -1,17 +1,15 @@
-//! What a cycle saw of each login and why it was or was not a target (issue
-//! #2910): the probe labels and last good readings the decision uses
-//! ([`Extra`]), and the standing of every plan login for the cycle line, the
-//! no-target line and the stay notes ([`Seen`]).
+//! What a cycle saw of each login and why it was or was not a target (issue #2910): the probe
+//! labels and last good readings the decision uses ([`Extra`]), and the standing of every plan
+//! login for the cycle line, the no-target line and the stay notes ([`Seen`]).
 //!
 //! [`Extra`] is built once a cycle at the edge ([`Extra::for_cycle`], the one
 //! history read) and passed to every decision of the cycle, so the decision
 //! itself opens no file and the live step, the gate and revalidation all
 //! decide on the same last good readings. None of these types is persisted.
 //!
-//! Issue #3105: [`Extra`] also holds the newest reading time the rotator
-//! already has for each candidate (the watch's kept readings and the history
-//! points read for the cycle). A dated reading older than that is
-//! superseded: never ranked, never substituted and never swapped on.
+//! Issue #3105: [`Extra`] also holds the newest reading time the rotator already has for each
+//! candidate (the watch's kept readings and the history points read for the cycle). A dated
+//! reading older than that is superseded: never ranked, never substituted and never swapped on.
 
 use super::super::damp::high_use::Evidence;
 use super::super::damp::hold_end::HoldEnd;
@@ -56,6 +54,8 @@ pub struct Extra {
     /// Candidates rejected at confirmation for an unknown reading: their
     /// last good reading is no longer used in this cycle.
     pub rejected: BTreeSet<ProfileName>,
+    /// Issue #3965: the candidates the gate's time limit left unread, though labelled `timeout`.
+    pub time_limited: BTreeSet<ProfileName>,
     /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
     /// the candidate the gate took on the reading the decision used after
     /// its read failed, with why, so the gate under the lock (revalidation)

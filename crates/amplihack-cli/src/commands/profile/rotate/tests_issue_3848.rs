@@ -805,6 +805,39 @@ fn a_move_restored_at_the_time_limit_drops_its_line() {
     assert!(lines.contains(&time_limit(&name("bb"))), "{lines:?}");
 }
 
+/// Issue #3965, by the maintainer's ruling on #3967: the gate labels a
+/// candidate its time limit left unread `timeout`, but that candidate was
+/// not read in the cycle, so its unknown room still keeps the credit
+/// fallback out. The live login cannot run. `rr` has a stored reading with
+/// room, which only a read made may confirm, and the gate's time budget is
+/// spent. `reserve`, the fallback, was read in the cycle, so no move is made
+/// onto `rr` either, and the gate ends in an ALERT.
+#[test]
+fn a_candidate_left_unread_at_the_time_limit_keeps_the_credit_fallback_out() {
+    let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
+    reset_reader();
+    let f = fleet(&["rr", "reserve"], &[]);
+    f.model_week("rr", 10.0);
+    let probes = vec![
+        (name("rr"), rd(10.0, 10.0, Some(clock() - 60))),
+        (name("reserve"), rd(100.0, 100.0, None)),
+    ];
+    SPENT.with(|s| s.set(Duration::from_secs(60)));
+    let m = gate_on(
+        &f,
+        cannot_run(),
+        false,
+        (probes, Vec::new()),
+        "rr",
+        fallback,
+    );
+    SPENT.with(|s| s.set(Duration::ZERO));
+    assert_eq!(calls("rr"), 0, "rr is left unread at the time limit");
+    let lines = &m.fresh_lines;
+    assert!(lines.contains(&time_limit(&name("rr"))), "{lines:?}");
+    assert_eq!(m.decision, Decision::Alert, "{lines:?}");
+}
+
 /// The cycle records a target taken unconfirmed as read nothing, so no
 /// room is claimed for it; every other reading is recorded as it is.
 #[test]

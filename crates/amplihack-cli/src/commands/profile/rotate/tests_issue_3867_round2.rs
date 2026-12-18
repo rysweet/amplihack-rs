@@ -23,7 +23,7 @@ use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::target::LiveRoom;
 use super::super::decide::{Decision, Measured, Probed, Reason};
 use super::super::measure::ProbeLabel;
-use super::super::settings::credit_fallback_hook::{Cycle, apply};
+use super::super::settings::credit_fallback_hook::{Cycle, Read, apply};
 use super::super::settings::{CreditFallback, Settings, resolve};
 use super::super::tests_issue_1804_cycle::{Fx, WORK, n};
 use super::tests_issue_3504_cycle::swapped_earlier;
@@ -187,7 +187,7 @@ fn hook(
     let no = |_: &ProfileName| false;
     let none = |_: &ProfileName| None;
     let out = |_: &Measured| false;
-    let read = |_: &ProfileName| true;
+    let read = |_: &ProfileName| Read::Now;
     let cy = Cycle {
         live: Some(&live),
         live_marked: false,
@@ -200,7 +200,7 @@ fn hook(
         overflow: &no,
         block: &none,
         kept_out: &out,
-        read_now: &read,
+        read: &read,
         now: now(),
     };
     let mut d = Decision::Alert;

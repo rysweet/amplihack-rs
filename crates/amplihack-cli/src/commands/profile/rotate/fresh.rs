@@ -282,6 +282,7 @@ pub(super) fn settle_timed(
                 unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                 lines.push(fresh_msg::time_limit(&to));
                 extra.labels.insert(to.clone(), ProbeLabel::Timeout);
+                extra.time_limited.insert(to.clone()); // #3965: no read was made.
                 extra.rejected.insert(to.clone());
                 probes[i].1 = Probed::failed();
             }

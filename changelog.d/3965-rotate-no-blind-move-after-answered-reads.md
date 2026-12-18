@@ -9,10 +9,15 @@ Fixes [#3965](https://github.com/rysweet/amplihack-rs/issues/3965).
   answered HTTP 429, on that candidate's reading from an earlier cycle.
   Before, off a blocked login, a first target refused with a 20-minute-old
   reading of 0% was moved onto while the other targets read 98%. The cycle
-  now stays, or gives its ALERT. The credit fallback's rules are unchanged:
-  the refused candidate's room is unknown, which keeps the fallback out, so
-  with `--credit-fallback` named the host also stays and alerts until that
-  read answers.
+  now stays, or gives its ALERT. With `--credit-fallback` named and no other
+  plan login with room, the host moves onto the fallback instead.
+- While the live login has no room, a plan login whose own usage read failed
+  in the cycle (HTTP 429, transport, server, or out of time) no longer keeps
+  the credit fallback out, by the maintainer's ruling on
+  [#3967](https://github.com/rysweet/amplihack-rs/pull/3967): a read that
+  failed is no evidence of room. A stay on the fallback for want of plan
+  room follows the same rule, so it stays on credits. A plan login the cycle
+  did not read in that cycle still keeps the fallback out.
 - A live login whose sign-in ends within `--sign-in-end-margin` is no longer
   kept by the stay for the age of its reading when every read answers HTTP
   429. It keeps the last-resort move, as it is left whatever the swap

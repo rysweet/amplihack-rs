@@ -246,6 +246,11 @@ fn swap_lines(f: &Fleet) -> Vec<String> {
     written.filter(|l| l.starts_with("swap ")).collect()
 }
 
+/// The reason a swap line gives, without any note after it.
+fn reason_of(line: &str) -> Option<&str> {
+    line.split(" reason=").nth(1)?.split(';').next()
+}
+
 /// Part 3 with `elm` named as the credit fallback. No move is made onto
 /// `alder`, and the credit fallback is taken. `work` is under a block, so it
 /// cannot run. `birch`'s and `spare`'s reads answered with no room, and
@@ -272,30 +277,34 @@ fn after_other_reads_answered_a_refused_candidate_leaves_the_named_credit_fallba
         assert_eq!(fb.decided, Some(onto_elm), "{fb:?}");
         assert!(fb.on_credit, "on credits: {fb:?}");
         let swaps = swap_lines(f);
-        let reason = format!(" reason={}", Reason::CreditFallback.as_str());
-        let onto = |l: &String| l.starts_with("swap work->elm ") && l.ends_with(&reason);
-        assert!(swaps.len() == 1 && onto(&swaps[0]), "{swaps:?}: {log}");
+        let onto = |l: &String| l.starts_with("swap work->elm ");
+        let fallback = Some(Reason::CreditFallback.as_str());
+        let ok = swaps.len() == 1 && onto(&swaps[0]) && reason_of(&swaps[0]) == fallback;
+        assert!(ok, "{swaps:?}: {log}");
     });
 }
 
-/// Part 3 with `elm` named, the cycle after the move onto it. `alder`'s read
-/// is refused again and `birch`'s and `spare`'s answer with no room. `elm`
-/// has no plan room of its own, so the host stays on it for want of plan
-/// room, on credits, as the move was (#3867): `alder`'s read failed in this
-/// cycle too, so its unknown room keeps neither off credits. The ledger
-/// records room for the stay.
+/// Part 3 with `elm` named, the interval cycle after the move onto it. Its
+/// walk reads `alder`, whose read is refused again, and `work`, whose read
+/// answers under its block; `birch`'s and `spare`'s readings from the move's
+/// cycle still show no room. A read answered, so no move is made onto
+/// `alder`. `elm` has no plan room of its own, so the host stays on it for
+/// want of plan room, on credits, as the move was (#3867): `alder`'s read
+/// failed in this cycle too, so its unknown room keeps neither off credits.
+/// The ledger records room for the stay.
 #[test]
 fn the_cycle_after_the_move_onto_the_named_credit_fallback_stays_there_on_credits() {
     blocked_event_cycle(true, false, |f, c, t, outcome, _| {
         assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
         assert!(f.live_is("elm"), "{}", f.log());
-        let t = t + 300;
+        c.event = false;
+        let t = t + 1800;
         set("elm", rd(t, 100.0, 100.0));
         set("birch", rd(t, 98.0, 40.0));
         set("spare", rd(t, 98.0, 50.0));
         let (outcome, got) = counted(c, t, Mode::Watch);
         let log = f.log();
-        assert_eq!(got[1], 1, "alder is read, and refused: {log}");
+        assert_eq!(got, [1, 1, 0, 0], "work and alder read once: {log}");
         assert_eq!(outcome, CycleOutcome::Stayed, "{log}");
         assert!(f.live_is("elm"), "{log}");
         assert_eq!(f.live_room(), Some(true), "room on credits: {log}");
