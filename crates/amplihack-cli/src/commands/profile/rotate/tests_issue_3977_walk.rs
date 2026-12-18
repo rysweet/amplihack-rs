@@ -13,6 +13,10 @@
 //! `--sign-in-end-alert-days` now ranks the same as any other such end, and
 //! room decides.
 //!
+//! The 11:31:36Z cause is not reproduced from that cycle's logs. Its
+//! replay assumes the lifetime preference, the one rule in the code that
+//! fits its wake line and move; the test without sign-in ends is a guard.
+//!
 //! The tests assert on which login is live, the swap reason and read counts.
 //! None compares a sentence.
 
@@ -117,29 +121,84 @@ fn a_sign_in_end_inside_the_alert_days_still_ranks_lower() {
     });
 }
 
-/// The 11:31:36Z cycle, off the credit fallback: `alder` has just reset and
+/// The 11:31:36Z state, off the credit fallback: `alder` has just reset and
 /// reads session 0%, week 86% (room 14). `birch`'s kept reading, 14 minutes
 /// old, stands at session 23%, week 0% (room 77), and its read confirms it.
-/// The move goes to `birch`.
+fn state_1131(c: &mut Ctx, f: &Fleet, t: i64) {
+    c.settings = reporter_deployed();
+    f.mark_overflow("work");
+    set("work", rd(t, 0.0, 100.0));
+    keep(c, "alder", reset_at(t - 3000, t - 30, 96.0, 86.0), t - 3000);
+    keep(c, "birch", rd(t - 840, 23.0, 0.0), t - 840);
+    keep(c, "spare", rd(t - 840, 96.0, 50.0), t - 840);
+    set("alder", rd(t, 0.0, 86.0));
+    set("birch", rd(t, 25.0, 0.0));
+    set("spare", rd(t, 96.0, 50.0));
+}
+
+/// A guard only, not a replay: with no sign-in ends known, the 11:31:36Z
+/// state already moves to `birch` on main, because the decision ranks the
+/// kept readings of logins the walk did not read. The walk order alone did
+/// not choose `alder` at 11:31:36Z.
 #[test]
 fn a_kept_reading_with_more_room_wins_over_a_reset_login_that_confirms() {
     let f = fleet(&["alder", "birch"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
-        c.settings = reporter_deployed();
-        f.mark_overflow("work");
-        set("work", rd(t, 0.0, 100.0));
-        keep(
-            &mut c,
-            "alder",
-            reset_at(t - 3000, t - 30, 96.0, 86.0),
-            t - 3000,
+        state_1131(&mut c, &f, t);
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
         );
-        keep(&mut c, "birch", rd(t - 840, 23.0, 0.0), t - 840);
-        keep(&mut c, "spare", rd(t - 840, 96.0, 50.0), t - 840);
-        set("alder", rd(t, 0.0, 86.0));
-        set("birch", rd(t, 25.0, 0.0));
-        set("spare", rd(t, 96.0, 50.0));
+        assert!(f.live_is("birch"), "{}", f.log());
+    });
+}
+
+/// The 11:31:36Z replay, failing first. The cause at 11:31:36Z is not
+/// reproduced from that cycle's logs: they hold no sign-in end times, and
+/// the wake line said only "a rule other than the room ranking". This
+/// fixture takes the one cause in the code that fits that line and the
+/// move: the sign-in lifetime preference (#3808), with `alder`'s sign-in
+/// ending in 20 days and `birch`'s in 5, both beyond the alert days. Before
+/// the fix it kept only `alder` (room 14) and moved there; now room
+/// decides and the move goes to `birch` (room 77).
+#[test]
+fn the_1131_cycle_takes_room_over_a_sign_in_end_weeks_away() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        let s = StandIn::new();
+        s.answer("live", &utc(Some(t + 30 * DAY)));
+        s.answer("alder", &utc(Some(t + 20 * DAY)));
+        s.answer("birch", &utc(Some(t + 5 * DAY)));
+        s.answer("spare", &utc(Some(t + 20 * DAY)));
+        c.sign_in_claude = s.claude();
+        state_1131(&mut c, &f, t);
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
+        );
+        assert!(f.live_is("birch"), "{}", f.log());
+    });
+}
+
+/// `--sign-in-end-alert-days 0` turns off only the ALERT: the lifetime
+/// preference ranks as it did before the alert-days cap, later known end
+/// first. In the 10:23:50Z state with `spare`'s sign-in ending in one day
+/// and `birch`'s in 20, the move goes to `birch`. Capping every end at
+/// `now` made all known ends tie and sent it to `spare` by room.
+#[test]
+fn alert_days_zero_keeps_the_lifetime_ranking() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        let _s = ends_1023(&mut c, t, 1);
+        state_1023(&mut c, &f, t);
+        c.settings.sign_in_end_alert_days = 0;
         assert_eq!(
             cycle(&mut c, t, Mode::Watch),
             CycleOutcome::Swapped,

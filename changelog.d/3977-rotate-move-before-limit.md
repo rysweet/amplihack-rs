@@ -19,4 +19,5 @@ Fixes [#3977](https://github.com/rysweet/amplihack-rs/issues/3977).
   not judged on its status-line reading.
 - Logins whose kept reading has reset since are read lower week first, then
   in name order, and a sign-in end beyond `--sign-in-end-alert-days` no
-  longer outranks room.
+  longer outranks room. With `--sign-in-end-alert-days 0` the later known
+  end still ranks first, as before.

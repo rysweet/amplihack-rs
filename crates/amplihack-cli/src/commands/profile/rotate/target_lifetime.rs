@@ -22,11 +22,20 @@ pub(super) fn end(snap: &Snap, name: &ProfileName, now: i64) -> Option<i64> {
 /// beyond `--sign-in-end-alert-days` is no concern yet, so every such end
 /// counts as the same, and room decides between those logins. Only an end
 /// inside the alert days ranks a login below one that lasts longer.
+///
+/// `--sign-in-end-alert-days 0` turns off only the ALERT the setting sets,
+/// so it leaves the ranking as it was before this cap: a later known end
+/// first, whatever its distance. Capping at `now` would make every known
+/// end tie.
 pub(super) fn ranked_end(snap: &Snap, s: &Settings, name: &ProfileName, now: i64) -> Option<i64> {
     const DAY: i64 = 86_400;
+    let known = end(snap, name, now);
+    if s.sign_in_end_alert_days == 0 {
+        return known;
+    }
     let days = i64::try_from(s.sign_in_end_alert_days).unwrap_or(i64::MAX);
     let far = now.saturating_add(days.saturating_mul(DAY));
-    end(snap, name, now).map(|e| e.min(far))
+    known.map(|e| e.min(far))
 }
 
 /// Whether `candidates` mark `name` as live in another rotator (#3157).
