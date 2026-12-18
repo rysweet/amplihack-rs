@@ -9,6 +9,8 @@
 //!   `on overflow: yes (<name>, held by switch)`.
 //! - A pin on a plan login never moves onto overflow, even when every plan
 //!   login is exhausted. Nothing is spent until the pin is released.
+//! - Issue #3981: a pin on a login with a standing block in the ledger is
+//!   not followed until the block ends (`tests_issue_3981_cycle`).
 //! - Moves the rotator makes itself (onto or off overflow) never write a pin.
 //! - Issue #3627: a held cycle probes no pinned credit login for its spend,
 //!   since a reading never blocks a credit login. A pinned plan login is
@@ -82,6 +84,7 @@ fn on_overflow(e: &Env) -> String {
         &overflow_names(&e.root),
         tag.as_deref(),
         &pin::read(&e.rs),
+        now(),
     )
 }
 

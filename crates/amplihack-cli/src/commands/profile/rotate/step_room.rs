@@ -29,6 +29,7 @@
 
 use super::super::ledger::{OverflowBlock, RotateLedger, RotateState, active_blocks};
 use super::super::spend_blocks::window_reset::{Room, room_seen, step_written};
+use super::super::spend_blocks::{SESSION_LIMIT, WEEK_LIMIT};
 use crate::commands::profile::auto_switch::kit::{
     Reading, ReadingSource, State, Window, plausible,
 };
@@ -105,6 +106,50 @@ fn room_of(r: &Reading, now: i64) -> Option<Room> {
         session: [Some(session); 2],
         week: [Some(week); 2],
         spend_limit: false,
+    })
+}
+
+/// Issue #3981: the stored reading of `name` in `usage.json` under `root`
+/// shows no room now, as a block of the full window's kind that ends at the
+/// window's stated reset. `None` when the reading shows room, when there is
+/// no reading, and when the auto-switch state cannot be read.
+///
+/// The reading is the one [`room_of`] reads, under the same bounds rule
+/// (`usage::plausible`) and the same clock rule (none stamped after `now`).
+/// A window counts when it is at 100% and its stated reset is after `now`:
+/// use only rises within a window, so such a login cannot serve until that
+/// reset, however old the reading. In a usage-limit failure the five-hour
+/// window was set to 100% from a step's message, so only its week counts
+/// (as in `stored_full`). A model's own week never counts: one model's
+/// limit leaves the login free for the others. With both windows full the
+/// later reset is the one that ends it. Read-only and silent.
+pub(crate) fn full_reading(root: &Path, name: &ProfileName, now: i64) -> Option<OverflowBlock> {
+    let state = State::new(root).ok()?;
+    let (hosts, usage) = (state.load_ledger().ok()?, state.try_load_usage().ok()?);
+    full_window(usage.accounts.get(hosts.account_in(name.as_str()))?, now)
+}
+
+/// [`full_reading`] for one stored reading.
+pub(crate) fn full_window(r: &Reading, now: i64) -> Option<OverflowBlock> {
+    if r.observed_at > now {
+        return None;
+    }
+    let full = |w: Option<Window>| {
+        w.and_then(|w| plausible(w.used_percentage, w.resets_at, now))
+            .filter(|w| w.used_percentage >= 100.0 && w.resets_at > now)
+            .map(|w| w.resets_at)
+    };
+    let session = match r.source {
+        ReadingSource::UsageLimitFailure => None,
+        _ => full(r.five_hour).map(|u| (SESSION_LIMIT, u)),
+    };
+    let week = full(r.seven_day).map(|u| (WEEK_LIMIT, u));
+    let (kind, until) = session.into_iter().chain(week).max_by_key(|(_, u)| *u)?;
+    Some(OverflowBlock {
+        at: r.observed_at,
+        until,
+        reason: kind.to_string(),
+        kind: Some(kind.to_string()),
     })
 }
 

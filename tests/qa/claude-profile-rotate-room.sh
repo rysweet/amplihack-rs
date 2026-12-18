@@ -360,6 +360,9 @@ rotate_log() {
 # percentages, fixed labels and times), never a path.
 evidence() { grep -E "$1" | sed 's/^/  | /' || true; }
 FLAGS=(--session-at 85 --week-at 90 --margin 3 --upgrade-margin 30 --hold 3600)
+# Another driver sources this one for its harness only (the stand-in, the
+# fleet and the helpers above) and runs its own cases.
+if [[ "${ROTATE_ROOM_QA_HARNESS_ONLY:-}" == 1 ]]; then return 0; fi
 
 # --- Case 1: the dry run -------------------------------------------------------------------------
 new_home dry

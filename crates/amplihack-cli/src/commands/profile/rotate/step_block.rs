@@ -161,9 +161,9 @@ pub use credit::note_window_block;
 
 /// Issue #3537: the blocks the auto-switch readers act on.
 #[path = "step_room.rs"]
-mod room;
+pub(crate) mod room;
 pub use room::earliest_end;
-pub(crate) use room::standing_blocks;
+pub(crate) use room::{full_reading, standing_blocks};
 
 /// Why a block was not stored. A closed set of fixed strings: the ALERT
 /// lines interpolate one of these, a parsed [`ProfileName`], a

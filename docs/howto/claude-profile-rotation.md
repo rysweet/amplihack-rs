@@ -238,7 +238,10 @@ It also does three more things:
   [live profile](#live-default-and-duplicate-logins), so it runs against
   `~/.claude`.
 - **Holds rotation.** While the hold is in force, no rotate cycle swaps away
-  from `spare`, even when it reaches its session or weekly limit. A
+  from `spare` while it can serve. A login that cannot serve, because the
+  ledger records a block on it or its last stored reading shows its session
+  or week at 100%, is the exception; see
+  [What the hold changes](#what-the-hold-changes). A
   background rotator logs one line per cycle and measures nothing:
 
   ```
@@ -293,6 +296,29 @@ swap, by the usual [rules](#when-a-swap-happens). Run
   hold before it measures or chooses a profile. The hold is its own file, so
   `.default` can stay unset for features that ask for that; `switch --none`
   clears both.
+- **The hold gives way to a blocked login.** When the held login meets a
+  standing block, such as its organisation's monthly spend limit, its
+  credit limit, or a session or weekly limit an agent step recorded, the
+  hold is not followed until the block's recorded end (issue #3981). The
+  same applies with no recorded block when the login's last stored reading
+  shows its session or week at 100%, until that window's stated reset: for
+  example a login you used by hand that filled its window. Each cycle then measures and
+  can move to a login with room, after one line such as:
+
+  ```
+  2026-12-18T13:12:05Z skip: pin on spare not followed: blocked until 2026-12-18T13:52Z (spend limit); ignored until then
+  ```
+
+  `rotate status` shows `hold: spare (not followed while blocked until
+  2026-12-18T13:52Z)`. The hold itself stays: once the block ends it holds
+  again, on whichever login is then live, and does not move back to
+  `spare`. `rotate status` then shows `hold: spare (holding live login
+  work, not spare)`. That login is not measured while held, so a standing
+  block on it, or a stored reading at 100%, releases the hold in the same way, with the line
+  `skip: pin on spare not followed: live login work blocked until <time>
+  (<kind>); ignored until then`, and the cycle can move again, including
+  back to `spare`. Run `switch spare` again to return to it, or
+  `switch --none` to clear the hold.
 - **The hold beats usage credits too.** A `switch` onto an
   [overflow profile](#use-usage-credits-when-every-plan-login-is-exhausted)
   keeps you on credits, spending, even while a plan login has capacity. A

@@ -6951,7 +6951,7 @@ amplihack profile rotate owner [clear]
 | Command | Behaviour |
 |---------|-----------|
 | `rotate` | Runs one [cycle](#rotate-cycle): recover, measure, decide, and swap if needed. Prints its log lines to stdout and appends them to the log. Runs whether the toggle is on or off. |
-| `rotate --dry-run` | Measures and decides, then prints `would ...` lines and the `cycle` line to stdout. Takes no rotate state lock, writes no rotate state, moves nothing, and never refreshes a token or starts `claude`: every read is a direct read with refresh off, so an expired login shows as unmeasured with its [cause](#identity-read-causes), and the dry run can pick a different target than a real cycle that would have refreshed that login. It prints `would refresh: expired login in ~/.claude` when a real cycle would refresh the live login, and the `would` lines of [seeding](#seeding-a-record) for a live profile with no record. It skips both the [prototype check](#rotate-prototype-coexistence) and [journal recovery](#rotate-recovery). Reports a pending journal as `would recover an interrupted swap (phase <phase>)` and decides as if it were not there. Reads the [pin](#rotate-pin): a pin in force prints `would stay (held by switch to <name>)`, or `would stay (pin unreadable)`, and measures nothing. Makes the same [hand-change](#rotate-hand-change-recovery) identity reads as a real cycle, never writes `hand_suspect`, and reports the result as `would recover: <recovered line>`, `would note: <note>`, or `would alert: <ALERT line>` with its `fix` lines; see the dry-run table there. An inconsistent journal is reported as `would alert: rotate recovery is inconsistent`, and a damaged one as `would alert: the rotate journal is damaged`. |
+| `rotate --dry-run` | Measures and decides, then prints `would ...` lines and the `cycle` line to stdout. Takes no rotate state lock, writes no rotate state, moves nothing, and never refreshes a token or starts `claude`: every read is a direct read with refresh off, so an expired login shows as unmeasured with its [cause](#identity-read-causes), and the dry run can pick a different target than a real cycle that would have refreshed that login. It prints `would refresh: expired login in ~/.claude` when a real cycle would refresh the live login, and the `would` lines of [seeding](#seeding-a-record) for a live profile with no record. It skips both the [prototype check](#rotate-prototype-coexistence) and [journal recovery](#rotate-recovery). Reports a pending journal as `would recover an interrupted swap (phase <phase>)` and decides as if it were not there. Reads the [pin](#rotate-pin): a pin in force prints `would stay (held by switch to <name>)`, or `would stay (pin unreadable)`, and measures nothing. When the [pin gate](#rotate-pin) does not follow the pin (a standing ledger block, or a stored reading at 100% whose reset has not passed, on the pinned login or on another live login it holds), the dry run prints the same `skip: pin on <name> not followed ...` line a real cycle writes and goes on as if no pin were set. Makes the same [hand-change](#rotate-hand-change-recovery) identity reads as a real cycle, never writes `hand_suspect`, and reports the result as `would recover: <recovered line>`, `would note: <note>`, or `would alert: <ALERT line>` with its `fix` lines; see the dry-run table there. An inconsistent journal is reported as `would alert: rotate recovery is inconsistent`, and a damaged one as `would alert: the rotate journal is damaged`. |
 | `rotate start` | Checks for the prototype, runs recovery under the lock, warns on stderr if auto-switch has been turned off, refuses if a verified rotator is already running, then starts `rotate watch` as a detached process and writes the pid file. The check, the start and the pid file all happen under the state lock, so two `start`s cannot both start one. Fails with `rotate: lock busy` when the lock stays held for 2 seconds, and with the auto-switch error when auto-switch recovery is inconsistent. Pins the child to its root and records that root; see [Rotate root record](#rotate-root-record). Prints `rotate: started (pid <pid>), checking every <interval>s`, `log: <path>` and `root: <path>`, and returns at once. |
 | `rotate watch` | Runs a cycle in the foreground until `SIGTERM` or `SIGINT`, and wakes for the next one on a [limit event](#rotate-wake): a change to the ledger, or the earliest recorded reset. `--interval` is only the outer bound of that wait. A signal is never acted on during a swap; see [Signals](#rotate-signals). Refuses if another verified rotator is running. Writes only to the log, apart from the [owner marker](#rotate-owner) when it runs supervised. |
 | `rotate watch --supervised[=UNIT]` | As `rotate watch`, and records itself as the [rotation owner](#rotate-owner) so that launches do not start a second rotator. `UNIT` names the service manager unit, for example `--supervised=amplihack-rotator.service`; the `=` is required. Without `UNIT` the name is found as described in [Owner unit name](#owner-unit-name). A `watch` that systemd runs as a service records itself without the flag: `INVOCATION_ID` is set and the unit is found in `/proc/self/cgroup` as in step 2 of [Owner unit name](#owner-unit-name). Like any `watch`, it refuses with status 1 when another verified rotator is running, and then writes no marker; stop that rotator with `rotate stop` before starting the unit. `rotate start --supervised` is refused with `RotateRefused` (`--supervised applies to rotate watch only`, status 1). |
@@ -7193,6 +7193,10 @@ Every non-dry-run cycle runs these steps in order:
    (`no-login`, `hand-change`, an identity refusal, or `ambiguous`) is written here and ends the
    cycle. Then check the [rotation pin](#rotate-pin): if it holds rotation,
    log the `skip: held by switch ...` or `skip: pin unreadable ...` line,
+   (a pin does not hold while the pinned or live login has a standing
+   block in the ledger, or a stored reading at 100% whose reset is still
+   ahead: the cycle logs `skip: pin on <name> not followed ...` and goes on as if
+   no pin were set; see [Rotate pin](#rotate-pin)),
    clear the stored ALERT key, record the cycle as `held` (unless the last
    cycle is the `switched` record of a [`profile switch`](#rotate-switch),
    which is kept) and end the cycle without measuring. Release the lock.
@@ -10967,12 +10971,14 @@ pointer unset (`amplihack profile switch --none`) when using overflow.
 
 A [rotation pin](#rotate-pin) from `profile switch <name>` wins over every
 overflow rule, in both directions. The pin is checked before the cycle
-measures, so the overflow decision never runs while a pin is in force:
+measures, so the overflow decision never runs while a pin is in force. A
+pin on a login with a standing block is not in force until the block ends
+(see [Rotate pin](#rotate-pin)):
 
 | Pinned login | Readings | Outcome |
 |--------------|----------|---------|
 | An overflow profile | A plan login has capacity | `held`. The login stays on the overflow profile and keeps spending credits. Switching onto an overflow profile is a choice to spend. `status` shows `on overflow: yes (<name>, held by switch)`. |
-| An overflow profile | Its credits run out | `held`, and still watched for the spend limit (see below). The login does not move, but the profile is blocked with one ALERT that names `profile switch --none`. |
+| An overflow profile | Its credits run out | `held`, and still watched for the spend limit (see below). Once the profile is blocked, with one ALERT that names `profile switch --none`, the pin is not followed until the block ends, and the next cycle can move to a plan login with room. |
 | A plan profile | Every plan login is out of capacity and an overflow profile is eligible | `held`. The cycle never moves onto credits, so nothing is spent. |
 
 `amplihack profile switch --none` removes the pin; the next cycle applies
@@ -10993,8 +10999,10 @@ with this ALERT in place of the usual one:
 ALERT: overflow profile <name> hit its spend limit; blocked until <time>; rotation is held on it by `profile switch`, so run `amplihack profile switch --none` to move off it
 ```
 
-The login stays where it is, since the pin still holds. Once the block is
-recorded the held cycles stop probing until it ends or is cleared. A pinned
+The login stays where it is in that cycle. From the next cycle the pin is not
+followed while the block stands, or while its stored reading shows a window
+at 100% that has not reset, so the cycle measures and can move off the
+blocked profile (issue #3981). A pinned
 plan login is never probed. A pinned profile in the auto-switch `exclude`
 list is never probed either: each held cycle logs
 `skip: pinned profile <name> is excluded; spend not probed` and the pin
@@ -13872,7 +13880,8 @@ rotator running, nothing more is printed either.
 
 The pin is `<root>/.auto-switch.d/rotate/pin`. While it names an existing
 profile, no rotate cycle swaps: not the one-shot `rotate`, not `rotate watch`
-and not the background rotator. `profile switch <name>` writes it;
+and not the background rotator. The exception is a pinned or live login that
+cannot serve; see below. `profile switch <name>` writes it;
 `profile switch --none` removes it. Nothing else writes or removes it.
 
 The file holds one profile name and a newline. It is written atomically
@@ -13884,6 +13893,7 @@ when it is a regular file owned by you that group and others cannot write.
 |----------|-------|----------|
 | Missing | Runs normally. | |
 | Names an existing profile | Held: after recovery and identify, before measuring. No swap and no measurement. The one probe a held cycle makes is the spend-limit check of a pinned live overflow profile with no active block (see [Pin and overflow](#pin-and-overflow)). Recorded as `held`, unless the last cycle is a `switched` record, which is kept. | ``skip: held by switch to <name>; run `amplihack profile switch --none` to release`` |
+| Names an existing profile with a standing block in the ledger, or whose stored reading shows a window at 100% that has not reset (issue #3981) | Runs normally, as if no pin were set, until the block's recorded end or the window's stated reset. The file is left as it is. | `skip: pin on <name> not followed: blocked until <time> (<kind>); ignored until then` |
 | Names a profile that no longer exists | Runs normally; the file is left for `switch --none` to remove. | `skip: pin names missing profile <name>; ignored` |
 | Not a valid name, too long, a symlink, a directory, not owned by you, writable by group or others, or unreadable | Held. Rotation fails closed rather than move a login you did not expect. Recorded as `held`, unless the last cycle is a `switched` record, which is kept. | ``skip: pin unreadable; run `amplihack profile switch --none` `` |
 
@@ -13892,6 +13902,56 @@ including a threshold reached or an exhausted live login, and over a live
 login that has changed: an ALERT about the live login is still written, but
 nothing is swapped. `watch` writes the `skip: pin names missing profile`
 line only when it changes.
+
+The one exception is a pinned login that cannot serve (issue #3981). While
+the ledger records a standing block on it (`overflow_blocked`, the same test
+the decision uses to leave a login out: a spend limit, a credit limit, a
+session or week limit, or another recorded limit, whose end is still ahead),
+the cycle does not follow the pin. It logs
+`skip: pin on <name> not followed: blocked until <time> (<kind>); ignored until then`
+(once while it is unchanged, under `watch`), then measures and decides as if
+no pin were set, so it can move to a login with room. The pin file is not
+touched. Once the block's recorded end passes, the pin holds again and holds
+whichever login is then live; the cycle does not move back to the pinned
+login. `switch --none` still removes the pin. A ledger that is missing or
+cannot be read gives no ledger blocks; a stored reading can still release the
+pin, as described below.
+
+A held cycle measures only the pinned login, and only for a pinned API-key
+profile, so a live login other than the pinned one (the login a cycle moved
+to while the pinned login was blocked, or a login changed by hand) is never
+measured under the pin. The gate therefore tests that live login too: while
+it has a standing block, the cycle logs
+`skip: pin on <name> not followed: live login <live> blocked until <time> (<kind>); ignored until then`
+and runs as if no pin were set. A block on the pinned login is named first.
+A block on any other login does not affect the pin.
+
+The gate also reads the stored reading of each of those two logins in
+`usage.json`, the one Claude's status line and `profile usage` record, with
+the bounds rule every reader of that file uses. A login with no standing
+ledger block whose reading shows its five-hour or seven-day window at 100%,
+with the window's stated reset still ahead, cannot serve until that reset,
+since use only rises within a window. It releases the pin exactly as a
+session or week block would, with the same lines, `<kind>` being
+`session limit` or `week limit` and `<time>` the reset (the later reset when
+both windows are full). This covers a login used outside any amplihack step,
+for which no step writes a block: without it, a login the pin holds and no
+held cycle measures could fill its window and stay held until
+`switch --none`. A reading stamped after the cycle's clock is ignored; in a
+usage-limit failure only the week counts, because its five-hour window was
+set from a step's message; one model's own week never counts. A newer
+reading with room ends it before the reset. Nothing is written to the
+ledger. A `usage.json` that is missing or cannot be read adds nothing.
+
+Every block kind counts, as it does for the decision, including a session or
+week limit an agent step recorded: the issue asks for a window at 100% to
+release the pin as well as a spend or credit limit. The gate reads the
+ledger as it stands before the cycle measures. A step's session or week
+block can be ended in that same cycle by a reading that shows its window has
+reset (see `window_reset.rs`). That cycle has already passed the gate, so
+it decides on its readings as an unpinned cycle would, and with room on the
+pinned login a threshold rule has no reason to move; the next cycle's gate
+finds no block and the pin holds again.
 
 A held cycle clears the stored ALERT key (`alert` and `advisory_alert`),
 as a `stayed` cycle does, so the same ALERT is written again if it is still
@@ -14543,12 +14603,12 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 | `live` | The ledger's `live` profile, or `-`. |
 | `last cycle` | The time and outcome (`swapped`, `stayed`, `stayed-unread`, `switched`, `alerted`, `skipped`, `idle` or `held`) of the last cycle, or `-`. `stayed-unread` is a stay that is not capacity: the live probe did not give a [qualifying reading](#rotate-stays-and-capacity), and it was not an overflow stay read in that cycle. `skipped` is recorded when the state changed during measurement; `switched` by [`profile switch`](#rotate-switch), and kept by the held cycles after it; `held` when the [pin](#rotate-pin) held rotation with no switch record; a cycle that could not take the lock records nothing. An [overflow](#rotate-overflow) cycle adds ` overflow=in`, ` overflow=out` or ` overflow=on`. |
 | `capacity` | The [capacity summary](#capacity-summary) of the newest [usage history](#usage-history) entry. See [Capacity line](#capacity-line). |
-| `hold` | Only while something is at the [pin](#rotate-pin) path: `hold: <name>`, `hold: <name> (profile missing; ignored)` or `hold: unreadable`. |
+| `hold` | Only while something is at the [pin](#rotate-pin) path: `hold: <name>`, `hold: <name> (not followed while blocked until <time>)` while the pinned login has a standing block, `hold: <name> (live login <live>; not followed while <live> is blocked until <time>)` while the live login is another profile with a standing block, `hold: <name> (holding live login <live>, not <name>)` while the pin holds a live login it does not name (the live login is the one identified in `~/.claude`, as the cycle uses, else the ledger's record), `hold: <name> (profile missing; ignored)` or `hold: unreadable`. |
 | `overflow` | The marked overflow profiles in list order, separated by `, `, each followed by ` (blocked until <time>)` when it has an active [spend block](#overflow-spend-limit-block); `-` when none is marked or `.auto-switch` is corrupt. When the ledger cannot be read, the list ends with ` (blocks unknown)`. |
 | `blocked logins` | Printed after `overflow` and `api key`, before `on overflow`: the logins with an active [spend block written by a step](#a-spend-limit-blocks-the-login-the-step-ran-under) that `overflow` does not already show, in name order, separated by `, `, each as `<name> (blocked until <time>)`; `-` when there are none. Read from the same ledger read as `overflow`. When the ledger cannot be read it prints `-` and does not append `(blocks unknown)`: that suffix belongs to `overflow` alone, which already reports the failure on the same output. |
 | `model limit` | Zero or more, after `on overflow`: one line for each [record of a limit on one model](#a-limit-on-one-model) standing now, as `model limit: <login> <model> until <time>`, with ` (credit)` after the login for a [credit login's record](#a-limit-on-one-model-on-a-credit-login). Records that have ended are left out. Read from the same ledger read as `overflow`; none when it cannot be read. |
 | `api key` | The first API-key profile, followed by ` (blocked until <time>, <reason>)` while the ledger records an active API-key block; `-` when there is no API-key profile. Printed between `overflow` and `on overflow`. |
-| `on overflow` | `yes (<name>, held by switch)` when a [pin](#rotate-pin) names the live overflow profile: a `profile switch` onto it is a choice to spend, and the rotator does not move off it until `profile switch --none` (see [Pin and overflow](#pin-and-overflow)). Otherwise `yes (<name>)` when the profile identified as live in `~/.claude` by account is an overflow profile and the ledger's `last_cycle.overflow` is `in` or `on`, which means the rotator found no plan capacity in its last cycle. `no (<name> is overflow; plan capacity remains)` when the live profile is an overflow profile but the last cycle carries no such tag, for example after the login was put in `~/.claude` by hand. `no` when it is a plan profile, `-` when the live profile cannot be identified. `status` runs no probe; the ledger is its only evidence. |
+| `on overflow` | `yes (<name>, held by switch)` when a [pin](#rotate-pin) names the live overflow profile and holds rotation (not while the profile has a standing block, when the pin is not followed): a `profile switch` onto it is a choice to spend, and the rotator does not move off it until `profile switch --none` (see [Pin and overflow](#pin-and-overflow)). Otherwise `yes (<name>)` when the profile identified as live in `~/.claude` by account is an overflow profile and the ledger's `last_cycle.overflow` is `in` or `on`, which means the rotator found no plan capacity in its last cycle. `no (<name> is overflow; plan capacity remains)` when the live profile is an overflow profile but the last cycle carries no such tag, for example after the login was put in `~/.claude` by hand. `no` when it is a plan profile, `-` when the live profile cannot be identified. `status` runs no probe; the ledger is its only evidence. |
 | `credit fallback` | Printed after `on overflow`: the [credit fallback](#rotate-credit-fallback) name, followed by ` (live)` when the ledger records it as the live profile; `-` when none is set. While a rotator runs, taken only from its record (`rotator.json`), so a running rotator that records none shows `-`, and one whose record cannot be read shows `unknown`; when no rotator runs, taken from `AMPLIHACK_ROTATE_CREDIT_FALLBACK`. |
 | `shared live dir` | Printed after `credit fallback`: the running rotator's [`--shared-live-dir`](#rotate-commands) folder, from its record (`rotator.json`); `off` when that rotator runs without one; `unknown` when its record cannot be read; `-` when no rotator runs. |
 | `no session window` | Printed only when the list is not empty: the profiles whose current auto-switch [reading](#readings) has `seven_day` and no `five_hour`, sorted by name and separated by `, `. These profiles are ranked on their week. The line does not say `no session limit`: a stored reading also loses its `five_hour` when a session window was not recorded (see the known limitations under [No session limit](#no-session-limit)). Only profiles that exist now are listed. The line comes after `on overflow` and after the `~/.claude is on API key profile ...` line when that is printed, and before `default` and `hold`. It is read from `usage.json` without a lock; if the file is missing, unreadable or unsafe, the line is left out and nothing is printed to stderr. |

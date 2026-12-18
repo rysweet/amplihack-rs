@@ -114,7 +114,7 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         .and_then(|l| l.last_cycle.as_ref())
         .and_then(|c| c.overflow.clone());
     let pin = super::pin::read(&rs);
-    let on_overflow = on_overflow_line(&store, &rs, home, &names, last_tag.as_deref(), &pin);
+    let on_overflow = on_overflow_line(&store, &rs, home, &names, last_tag.as_deref(), &pin, at);
     let api_key = api_key_line(&store, home, ledger.as_ref().ok().and_then(Option::as_ref));
     let live = match &ledger {
         Ok(l) => super::status_live(&store, &rs, home, l.as_ref().and_then(|l| l.live.clone())),
@@ -170,11 +170,15 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         println!("{line}");
     }
     // Issue #1691: a hold leaves the switch as the last cycle, so say it.
-    match pin {
-        super::pin::PinState::None => {}
-        super::pin::PinState::Pinned(n) => println!("hold: {n}"),
-        super::pin::PinState::Missing(n) => println!("hold: {n} (profile missing; ignored)"),
-        super::pin::PinState::Unreadable => println!("hold: unreadable"),
+    // Issue #3981: annotated while a standing block, or a stored reading
+    // with no room, means the pin is not followed. The login identified in
+    // `~/.claude`, as the cycle gate uses, else the ledger's record.
+    let id = home.and_then(|h| identify::live(&store, &rs, h).ok());
+    let ledger_live = ledger.as_ref().and_then(|l| l.live.as_deref());
+    let pin_live = super::pin::status_live(id.as_ref().map(|(i, _)| i), ledger_live);
+    let blocks = super::pin::blocks(&rs, &pin, pin_live.as_ref(), at);
+    if let Some(line) = super::pin::status_line(&pin, pin_live.as_ref(), &blocks, at) {
+        println!("{line}");
     }
     for line in ledger.as_ref().map(status_alerts).unwrap_or_default() {
         println!("{line}");
@@ -308,7 +312,8 @@ fn terminate(rs: &RotateState, pid: u32) -> Result<(), ProfileError> {
 }
 
 /// The `on overflow:` value: `yes (<name>, held by switch)` when the pin
-/// names the live overflow profile; `yes (<name>)` when the login identified in
+/// names the live overflow profile and the pin gate holds at `now` (not
+/// while a standing block makes the cycle ignore it, issue #3981); `yes (<name>)` when the login identified in
 /// `~/.claude` is an overflow profile and the rotator's last cycle recorded
 /// `overflow=in` or `on` (it found no plan capacity), `no (<name> is
 /// overflow; plan capacity remains)` when it is an overflow profile without
@@ -321,6 +326,7 @@ pub(super) fn on_overflow_line(
     overflow: &[ProfileName],
     last_tag: Option<&str>,
     pin: &super::pin::PinState,
+    now: i64,
 ) -> String {
     let live = home.and_then(|h| identify::live(store, rs, h).ok());
     // An API-key login is always billed per token, whatever the last cycle.
@@ -336,8 +342,12 @@ pub(super) fn on_overflow_line(
         Some((LiveId::Known(n), _)) if overflow.contains(&n) => {
             // A pin holds every cycle before the overflow policy runs, so a
             // `profile switch` onto an overflow profile spends credits until
-            // `profile switch --none`, plan capacity or not.
-            if *pin == super::pin::PinState::Pinned(n.clone()) {
+            // `profile switch --none`, plan capacity or not, unless it is blocked.
+            let blocks = super::pin::blocks(rs, pin, Some(&n), now);
+            let gate = super::pin::gate(pin, Some(&n), &blocks, now);
+            if *pin == super::pin::PinState::Pinned(n.clone())
+                && matches!(gate, super::pin::Gate::Held(_))
+            {
                 format!("yes ({n}, held by switch)")
             } else if matches!(last_tag, Some("in" | "on")) {
                 format!("yes ({n})")
