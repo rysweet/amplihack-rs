@@ -107,6 +107,7 @@ pub(in crate::commands::profile::rotate) fn restored(
         at,
         session,
         resets: session_reset(ctx.store.root(), name, at, t),
+        ..Point::default()
     };
     (at <= t && point.open_at(t) && week.is_finite()).then_some((point, week))
 }

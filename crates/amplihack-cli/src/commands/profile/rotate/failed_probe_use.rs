@@ -128,6 +128,7 @@ pub(in crate::commands::profile::rotate) fn known_high_by(
             at: h.at,
             session: h.session,
             resets: h.resets,
+            ..Point::default()
         };
         if session.open_at(now)
             && let Some(evidence) = level(

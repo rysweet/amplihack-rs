@@ -232,6 +232,7 @@ fn a_lower_figure_contradicts_the_last_point_unless_its_window_is_later() {
         at: T0,
         session: 66.0,
         resets: Some(R),
+        ..Point::default()
     };
     assert!(contradicts(&last, 64.0, Some(R)), "same window, lower");
     assert!(contradicts(&last, 64.0, None), "unknown window, lower");

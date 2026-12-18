@@ -9574,8 +9574,22 @@ follow a live reading still below `--session-at`.
 
 A projection below `--session-at`, a rate of `0` or less, fewer than two
 points, or points less than one interval apart leaves the decision as it
-would be without this step. Only session use is projected; week use is
-decided on the reading as before.
+would be without this step.
+
+The week is projected the same way (issue
+[#3977](https://github.com/rysweet/amplihack-rs/issues/3977)). Each point of
+the series also keeps the reading's all-models week and its per-model
+weeks. The rotator works out a rate for each of them by the formula above,
+over the points in the newest point's weekly window only: points whose week
+resets within an hour of each other, or, with a reset unknown, points whose
+week does not fall. A weekly rate of `0` or less is no rate. Each week below
+`--week-at` is projected by the same `ahead`, a per-model week that
+`--overflow-ignores-model-week` names excepted. When the largest projected
+week reaches `--week-at`, the decision runs again with that figure as the
+live week, as for a projected session, and a threshold swap it gives is
+logged with `reason=projected`. A session and a week that both reach their
+thresholds are projected together. With no weekly rate the week is decided
+on the reading as before.
 
 The projected figure can add only a threshold swap, a stay note or the
 ALERT. The swap is decided by the same [target rule](#rotate-target-choice)

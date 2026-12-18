@@ -3,7 +3,11 @@
 //! no file, process or clock. See "Projected swap" in
 //! docs/reference/profile-command.md.
 
-use super::{Point, Series};
+use super::super::super::super::decide::Probed;
+use super::super::super::super::settings::Settings;
+use super::super::projected;
+use super::{Point, SAME_WINDOW_SECS, Series};
+use amplihack_utils::limit_model::LimitModel;
 
 impl Series {
     /// Session points per second: the larger of the rate from the first
@@ -20,13 +24,35 @@ impl Series {
     /// series has seen, and the look-ahead ([`Series::ahead`]) is at most
     /// two intervals, so the projection never adds more than twice that.
     pub fn rate(&self, min_span: i64) -> Option<f64> {
+        self.rate_of(Figure::Session, min_span)
+    }
+
+    /// Issue #3977: [`Series::rate`] over the figure `f` of each point: the
+    /// session, the all-models week or one model's week, by the same rules.
+    /// A weekly rate reads only points in the newest point's weekly window
+    /// (reset times within [`SAME_WINDOW_SECS`], or a reset unknown and no
+    /// fall), and is a rate only when it is finite and above 0: a week
+    /// never falls within its window, so anything else says nothing.
+    pub fn rate_of(&self, f: Figure, min_span: i64) -> Option<f64> {
         let last = self.points.back()?;
-        let over = |first: &Point| {
-            let span = last.observation_span(first, min_span)?;
-            let r = (last.session - first.session) / span as f64;
-            r.is_finite().then_some(r)
+        let end = last.figure(f)?;
+        let weekly = f != Figure::Session;
+        let same = |first: &Fig| match (first.resets, end.resets) {
+            (Some(a), Some(b)) => (a - b).abs() <= SAME_WINDOW_SECS,
+            _ => first.used <= end.used,
         };
-        let whole = over(self.points.front()?);
+        let over = |first: &Point| {
+            let start = first.figure(f).filter(|s| !weekly || same(s))?;
+            let span = last.observation_span(first, min_span)?;
+            let r = (end.used - start.used) / span as f64;
+            (r.is_finite() && (!weekly || r > 0.0)).then_some(r)
+        };
+        // The whole series: from its oldest point in the newest's window.
+        let oldest = self
+            .points
+            .iter()
+            .find(|p| p.figure(f).is_some_and(|s| !weekly || same(&s)));
+        let whole = oldest.and_then(over);
         let newest = self.points.iter().rev().nth(1).and_then(over);
         whole.into_iter().chain(newest).reduce(f64::max)
     }
@@ -53,4 +79,97 @@ impl Series {
         };
         interval.saturating_add(gap.saturating_sub(interval).min(interval))
     }
+}
+
+/// Issue #3977: one weekly figure of a reading and when its window resets.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Fig {
+    pub used: f64,
+    pub resets: Option<i64>,
+}
+
+/// Issue #3977: a reading's all-models week and its per-model weeks, one
+/// slot per [`LimitModel::ALL`] entry. A label no model reads is not kept:
+/// no rule reads it either.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Weeks {
+    pub all: Option<Fig>,
+    pub models: [Option<Fig>; 3],
+}
+
+impl Weeks {
+    /// The weekly figures of probe `p`.
+    pub fn of(p: &Probed) -> Self {
+        let fig = |used: f64, resets| used.is_finite().then_some(Fig { used, resets });
+        let mut models = [None; 3];
+        for w in &p.windows.week_models {
+            if let Some(m) = LimitModel::parse(&w.label)
+                && let Some(i) = LimitModel::ALL.iter().position(|x| *x == m)
+            {
+                models[i] = fig(w.used_percentage, w.resets_at);
+            }
+        }
+        Self {
+            all: p.windows.week.and_then(|w| fig(w.used, w.resets_at)),
+            models,
+        }
+    }
+}
+
+/// Issue #3977: which figure of a [`Point`] a rate is read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Figure {
+    Session,
+    Week,
+    Model(LimitModel),
+}
+
+impl Point {
+    /// The figure `f` of this point and when its window resets.
+    pub(in crate::commands::profile::rotate) fn figure(&self, f: Figure) -> Option<Fig> {
+        match f {
+            Figure::Session => Some(Fig {
+                used: self.session,
+                resets: self.resets,
+            }),
+            Figure::Week => self.weeks.all,
+            Figure::Model(m) => {
+                let i = LimitModel::ALL.iter().position(|x| *x == m)?;
+                self.weeks.models[i]
+            }
+        }
+    }
+}
+
+/// Issue #3977: the live login's weekly figure projected `look` seconds
+/// ahead, when that reaches `--week-at`: the largest of the all-models week
+/// and each per-model week the decision reads (none that
+/// `--overflow-ignores-model-week` names), each at its own rate from the
+/// series ([`Series::rate_of`]) and by the session's [`projected`]. `None`
+/// when no figure below `--week-at` has a rate, or none reaches it.
+pub fn week_ahead(
+    series: &Series,
+    live: &Probed,
+    s: &Settings,
+    span: i64,
+    look: u64,
+) -> Option<f64> {
+    let week_at = f64::from(s.week_at);
+    let weeks = Weeks::of(live);
+    let models = LimitModel::ALL.into_iter().enumerate();
+    let figures =
+        (weeks.all.map(|f| (Figure::Week, f)).into_iter()).chain(models.filter_map(|(i, m)| {
+            let named = s.overflow_ignores_model_week.contains(m.noun());
+            weeks.models[i]
+                .filter(|_| !named)
+                .map(|f| (Figure::Model(m), f))
+        }));
+    figures
+        .filter(|(_, f)| f.used < week_at)
+        .filter_map(|(figure, f)| {
+            let r = series.rate_of(figure, span)?;
+            Some(projected(f.used, r, look))
+        })
+        .filter(|p| *p >= week_at)
+        .reduce(f64::max)
 }
