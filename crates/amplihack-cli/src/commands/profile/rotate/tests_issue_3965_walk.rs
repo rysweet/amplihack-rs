@@ -11,7 +11,8 @@
 //!   the cycle stays. With one named, the credit fallback's rules of #3867
 //!   apply as they are: the refused candidate's room is unknown, which keeps
 //!   the fallback out, so the cycle stays too; the control shows the same
-//!   cycle taking the fallback once that candidate's read answers.
+//!   cycle taking the fallback once that candidate's read answers. The API
+//!   key is never read, so it is no read that answered.
 //! - Part 4: the home key does not keep a login whose sign-in ends within the
 //!   margin on its near-the-line swap after a 429.
 //!
@@ -285,6 +286,35 @@ fn when_every_plan_read_answers_with_no_room_the_named_credit_fallback_is_taken(
         };
         assert_eq!(fb.decided, Some(onto_elm), "{fb:?}");
         assert!(fb.on_credit, "on credits: {fb:?}");
+    });
+}
+
+/// Part 3 with the API-key profile: the fixture of
+/// `with_every_read_refused_the_most_recent_good_reading_is_taken` with the
+/// key added. The key is never read, so it is no read that answered, and
+/// with every plan read refused the cycle still makes its last-resort move
+/// onto `birch`, unconfirmed. No move onto the key is decided while the plan
+/// logins' room is unknown (#3538).
+#[test]
+fn the_api_key_is_never_read_so_it_leaves_the_last_resort_in_place() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        api_key(&f, &mut c);
+        f.history("work", 60, 84, 40);
+        for (who, age, week) in [("alder", 900, 30), ("birch", 200, 50), ("spare", 600, 40)] {
+            f.model_week(who, 10.0);
+            f.history(who, age, 10, week);
+        }
+        LOGINS.into_iter().for_each(refuse);
+        let (outcome, got) = counted(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert!(f.live_is("birch"), "{log}");
+        assert_eq!(f.live_room(), Some(false), "unconfirmed: {log}");
+        assert_eq!(got, [1; 4], "each read once: {log}");
+        assert_eq!(reads(KEY), 0, "the key is never read: {log}");
+        assert_eq!(key_moves(), 0, "no move onto the key: {log}");
     });
 }
 

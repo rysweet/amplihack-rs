@@ -701,6 +701,77 @@ fn the_unconfirmed_move_comes_before_the_credit_fallback() {
     assert_eq!(m.seen.unconfirmed, None);
 }
 
+/// Issue #3965, part 3, with a credit fallback login's read: the first case
+/// of [`the_unconfirmed_move_comes_before_the_credit_fallback`] with
+/// `reserve`'s figures read in the cycle. That read answered, and `rr`'s
+/// did not, so no move is made onto `rr` on its stored reading. `rr` is not
+/// read again.
+#[test]
+fn a_read_of_the_credit_fallback_login_that_answered_rules_out_the_blind_move() {
+    let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
+    reset_reader();
+    let f = fleet(&["rr", "reserve"], &[]);
+    stored_low(&f, "rr", 60);
+    answer("rr", Answer::Http429);
+    let probes = vec![
+        (name("rr"), unread()),
+        (name("reserve"), rd(100.0, 100.0, None)),
+    ];
+    let labels = vec![(name("rr"), ProbeLabel::Http429)];
+    let m = gate_on(&f, cannot_run(), false, (probes, labels), "rr", fallback);
+    assert_ne!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
+    assert_eq!(m.seen.unconfirmed, None);
+    assert_eq!(calls("rr"), 0, "rr's failed probe is not read again");
+    assert_eq!(m.decision, Decision::Alert, "{:?}", m.fresh_lines);
+}
+
+/// Issue #3965, part 3, with a credit login read inside the gate. The live
+/// login `work` is a credit login under a standing block, so it cannot run.
+/// `rr`, refused, is chosen on its stored reading and rejected without a
+/// read. The decision then moves onto `cc`, another credit login, on a
+/// reading carried from an earlier cycle, so the gate reads `cc` before that
+/// move (#3728, point 12). The read answers with `cc`'s one model's week
+/// used up, so it is no target. `rr`'s read did not answer, so no move is
+/// made onto `rr`, and the cycle ends in an ALERT.
+#[test]
+fn a_credit_login_read_in_the_gate_that_answered_rules_out_the_blind_move() {
+    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+    use crate::commands::profile::usage_parse::UsageWindow;
+    reset_reader();
+    let f = fleet(&["rr", "cc"], &[]);
+    f.mark_overflow("work");
+    f.mark_overflow("cc");
+    f.block("work", SPEND_LIMIT, clock() + 3600);
+    stored_low(&f, "rr", 60);
+    answer("rr", Answer::Http429);
+    // Read, `cc` shows its one model's week used up, so it is no target.
+    let mut spent = rd(20.0, 30.0, None);
+    spent.windows.week_models = vec![UsageWindow {
+        label: "Fable".into(),
+        used_percentage: 100.0,
+        resets_at: Some(clock() + 2 * 86_400),
+        resets_text: None,
+        observed_at: None,
+    }];
+    spent.reading = spent.with_model_weeks(spent.aggregate_reading());
+    answer("cc", Answer::Read(spent));
+    let carried = Probed {
+        carried: true,
+        ..rd(10.0, 10.0, None)
+    };
+    let probes = vec![(name("rr"), unread()), (name("cc"), carried)];
+    let labels = vec![(name("rr"), ProbeLabel::Http429)];
+    // No plan login reports a reset, so only this lets the move onto `cc`.
+    let tune = |ctx: &mut Ctx| ctx.settings.overflow_unknown_reset = true;
+    let live = rd(40.0, 20.0, None);
+    let m = gate_on(&f, live, false, (probes, labels), "rr", tune);
+    assert_eq!(calls("cc"), 1, "cc is read once, before the move onto it");
+    assert_eq!(calls("rr"), 0, "rr's failed probe is not read again");
+    assert_ne!(swap_target(&m), Some(&name("rr")), "{:?}", m.decision);
+    assert_eq!(m.seen.unconfirmed, None);
+    assert_eq!(m.decision, Decision::Alert, "{:?}", m.fresh_lines);
+}
+
 /// Minor 5 at the gate's time limit. The live login cannot run and the
 /// gate's time budget is spent, so `rr`, then `bb`, are left unread at the
 /// time limit, each with its line. The move onto `rr` is restored, its
