@@ -16190,7 +16190,10 @@ move in that turn. A hook run by a Claude Code session that is not
 interactive, such as a `claude -p` step or one whose hook environment has an
 `sdk` `CLAUDE_CODE_ENTRYPOINT`, or whose kind cannot be read, sets
 up no watch and logs `watch-lost` with `not-interactive`; this applies to
-`limit-resume` as well (issue #3791).
+`limit-resume` as well (issue #3791), except for a print-mode session that
+no step supervisor started whose limit stop is handed to the rotator. That
+session waits for the move and is woken by exit 2, with no keys (issue
+#3977).
 
 #### Event wait
 
