@@ -28,6 +28,13 @@
 #      and its record. The live read still answers 429, and by #3879 a 429
 #      read never moves the host, so whether the watch also swaps to `spare`
 #      is printed, not judged.
+#   C. No limit record. A process named `claude` holds the fallback's folder.
+#      Cycle 1 reads the live login with its Fable week at 100%, so the watch
+#      points new launches at the fallback, and the stored reading (the one
+#      the cycle line shows as `last`) keeps that week. Then the live read
+#      answers HTTP 429: the pointer stays across the failed read. Then the
+#      holder ends, and the watch moves onto the fallback with a line that
+#      names the reading.
 #
 # The stand-in process table holds only this process's own `self` entry and,
 # in B, a link to the holder's real `/proc` entry, so the host's own
@@ -470,6 +477,49 @@ grep -q "reserve" <<< "$status_line" || soft "case B: rotate status names no cre
 [[ $holder_end == yes ]] || soft "case B: the holder did not read its login at the end"
 [[ "$(live_token)" != "qa-reserve" ]] || soft "case B: ~/.claude holds qa-reserve"
 pass "case B: with a session on the fallback's folder the watch pointed launches at it, moved no login, and ended the pointer when spare had room"
+fi
+
+# --- Case C: no limit record; a good read at the Fable week limit, then a 429 ---
+if want C; then
+new_home full-read-429 live spare reserve
+write_usage "$LIVE" 10 40 100
+write_usage spare 0 100
+write_usage reserve 0 100
+holder_start reserve
+watch_start --credit-fallback reserve
+line_wait "new launches use credit login reserve" || soft "case C: no credit-pointer line after the full read"
+pointed_full="$(pointer)"
+# The stored reading the cycle line shows as `last`: the live login's Fable
+# week at 100% must be in it before the next read fails.
+stored_fable="$(tr -d ' \n' < "$ROOT/.auto-switch.d/usage.json" 2>/dev/null \
+  | grep -o '"label":"Fable","used_percentage":100[.0]*,"resets_at":[0-9]*' | head -n 1 || true)"
+reads_before="$(grep -c "^$LIVE 429 " "$FX/reads" || true)"
+answer_429 "$LIVE"
+n_before="$(cycle_lines)"
+cycle_wait "$n_before" || soft "case C: no cycle after the 429"
+cycle_wait "$((n_before + 1))" || soft "case C: no second cycle after the 429"
+pointed_429="$(pointer)"
+after_429="$(rotate_log)"
+holder_stop
+line_wait " swap $LIVE->reserve " || soft "case C: no swap onto the fallback once its folder had no session"
+watch_stop
+log="$(rotate_log)"
+show
+taken="$(grep "moving onto credit fallback reserve" <<< "$log" | tail -n 1 || true)"
+echo "  pointer after the full read: $pointed_full; after the 429: $pointed_429"
+echo "  stored Fable week of the live login: ${stored_fable:-<none>}"
+echo "  taken line: ${taken#* }"
+[[ "${reads_before:-0}" -eq 0 ]] || soft "case C: a 429 was served before the full read"
+grep -q "^$LIVE s=10 w=40 fable=100" "$FX/reads" || soft "case C: the full reading was not served"
+grep -q "^$LIVE 429 " "$FX/reads" || soft "case C: no 429 was served for the live login"
+! grep -q "hit its Fable limit" <<< "$log" || soft "case C: a limit record was written"
+[[ -n "$stored_fable" ]] || soft "case C: the stored reading holds no Fable week at 100%"
+[[ "$pointed_full" == reserve ]] || soft "case C: the full read did not point launches at reserve"
+[[ "$pointed_429" == reserve ]] || soft "case C: the pointer did not last across the failed read"
+! grep -q "the live login's room is unknown" <<< "$after_429" || soft "case C: the unknown-room line was written"
+grep -q "Fable week full" <<< "$taken" || soft "case C: the taken line does not name the reading: $taken"
+[[ "$(live_token)" == "qa-reserve" ]] || soft "case C: ~/.claude holds $(live_token), not qa-reserve"
+pass "case C: with no limit record the full reading kept the pointer across the 429, and the move onto the fallback named it"
 fi
 
 [[ $FAILED -eq 0 ]] || fail "one or more cases failed"
