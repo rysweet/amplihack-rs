@@ -47,8 +47,12 @@ fn another_link_at_the_fallbacks_path_is_still_its_own_login() {
     link_in(&e);
     live_named(&e, "spare");
     let p = e.root.join("spare/.credentials.json");
-    fs::remove_file(&p).unwrap();
-    std::os::unix::fs::symlink(e.home.join(".claude/.credentials.json"), &p).unwrap();
+    // Made under another name while the recorded link still stands, so the
+    // new link cannot take the recorded link's freed inode number, then
+    // renamed over it.
+    let tmp = e.root.join("spare/.credentials.json.other-link");
+    std::os::unix::fs::symlink(e.home.join(".claude/.credentials.json"), &tmp).unwrap();
+    fs::rename(&tmp, &p).unwrap();
     let (live, warning) = detect(&e.store, Some(&e.home));
     assert_eq!(live, None);
     assert_eq!(warning, Some(OWN_LOGIN_WARNING));
