@@ -30,6 +30,10 @@
 //! a block: a recipe step that meets a session, weekly or spend limit on the
 //! pointed login writes that block (`step_block`).
 //!
+//! Issue #3987: a pointer to the `--credit-fallback` login also ends at the
+//! first cycle that no longer takes the fallback, with or without a move
+//! ([`end`]).
+//!
 //! Nothing else ends it. A cycle held by an unreadable pin, a stay without a
 //! fresh reading (`StayedUnread`) or a rotator that is not running leaves the
 //! pointer in place; `profile rotate status` shows it and who wrote it. A
@@ -56,6 +60,7 @@ use super::decide::target_seen::Seen;
 use super::decide::{Decision, Measured, Probed};
 use super::identify::{Account, Skip, excluded_offline::local_account};
 use super::ledger::{RotateLedger, active_blocks};
+use super::log::Sink;
 use super::observe::{Snap, affinity, live_name};
 use super::overflow::OverflowInput;
 use super::settings::Settings;
@@ -140,7 +145,9 @@ pub(super) fn pointable(
 }
 
 /// Issue #3987: the named fallback `n` is skipped only for a session
-/// running in its folder, and passes the checks of [`overflow_pointable`]:
+/// running in its folder, on a host whose process table the cycle can read
+/// (`Snap::sees_sessions`; where it cannot, every profile is skipped as in
+/// use, and none is pointed at), and passes the checks of [`overflow_pointable`]:
 /// no standing block, no auto-switch hold, its sign-in not ending, and no
 /// confirmed organisation crossing that `may_cross` does not allow.
 fn named_usable(
@@ -151,7 +158,8 @@ fn named_usable(
     n: &ProfileName,
 ) -> Result<bool, ProfileError> {
     let running = (snap.skips.iter()).any(|(s, k)| s == n && *k == Skip::SessionRunning);
-    Ok(running
+    Ok(snap.sees_sessions
+        && running
         && standing_block(input.blocks, n, input.now).is_none()
         && !sign_in_ending(input.settings, snap, n, input.now)
         && auto_switch_held(&ctx.store, snap, n)?.is_none()
@@ -278,19 +286,42 @@ pub(super) fn point(
 /// the cycle wants it (`Seen::credit_pointable`). A stay on a live login
 /// whose read failed is no move, but when a plan login has room, or the
 /// evidence that the live login has none is gone, the hook no longer points,
-/// and new launches go back to `~/.claude`.
-pub(super) fn end(ctx: &Ctx, outcome: CycleOutcome, seen: &Seen) -> Result<(), ProfileError> {
+/// and new launches go back to `~/.claude`. That end, outside a move, is
+/// said in one line of the rotate log.
+pub(super) fn end(
+    ctx: &Ctx,
+    (out, t): (&mut Sink, i64),
+    outcome: CycleOutcome,
+    seen: &Seen,
+) -> Result<(), ProfileError> {
     let root = ctx.store.root();
     let moved = seen.live_fresh || matches!(outcome, CycleOutcome::Swapped | CycleOutcome::Stayed);
     let fallback = ctx.settings.credit_fallback;
     let unwanted = |h: &ProfileName| fallback.is(h) && seen.credit_pointable.as_ref() != Some(h);
-    if !moved && !(fallback.name().is_some() && ours_or_warn(root).is_some_and(|h| unwanted(&h))) {
+    if !moved && fallback.name().is_none() {
         return Ok(());
     }
-    if ours_or_warn(root).is_some() {
+    let held = ours_or_warn(root);
+    let early = !moved && held.as_ref().is_some_and(unwanted);
+    if !moved && !early {
+        return Ok(());
+    }
+    if let Some(h) = &held {
         pointer::clear(root)?;
+        if early {
+            out.emit(t, &unwanted_line(h));
+        }
     }
     writer::clear(root)
+}
+
+/// The rotate-log line for a pointer to the credit fallback `h` cleared in a
+/// cycle that made no move.
+fn unwanted_line(h: &ProfileName) -> String {
+    format!(
+        "credit pointer to {h} cleared: the cycle no longer takes the credit fallback; \
+         new launches use ~/.claude"
+    )
 }
 
 /// The default pointer's profile when it is the one this rotator wrote for
@@ -308,7 +339,7 @@ pub(in crate::commands::profile) fn rotator_pointed(root: &Path) -> Option<Profi
 pub(in crate::commands::profile) fn status_line(root: &Path) -> Option<String> {
     match recorded(root) {
         Ok(n) => n.map(|n| {
-            format!("credit pointer: {n} (written by the rotator; ends at its next move)")
+            format!("credit pointer: {n} (written by the rotator; ends at its next move, or when the cycle no longer takes the credit fallback)")
         }),
         Err(e) => Some(format!("credit pointer: record unreadable ({e})")),
     }

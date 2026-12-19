@@ -8,6 +8,7 @@
 //! `tests_issue_2910_fixture`. Nothing starts, and no real HOME is touched.
 
 use super::*;
+use crate::commands::profile::auto_switch::kit::Liveness;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     clock, reporter, run_tuned, set_clock,
@@ -132,6 +133,10 @@ fn a_plan_login_with_room_ends_the_pointer() {
     assert_eq!(pointed(&f), None, "{log}");
     assert_eq!(marker(&f), None, "{log}");
     assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+    assert!(
+        !log.contains("credit pointer to credit-a cleared"),
+        "a move: {log}"
+    );
 }
 
 /// The live read fails while a plan login has room, so the cycle stays and
@@ -153,6 +158,7 @@ fn a_failed_live_read_with_a_plan_login_with_room_ends_the_pointer() {
     assert_eq!(pointed(&f), None, "{log}");
     assert_eq!(marker(&f), None, "{log}");
     assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+    assert!(log.contains("credit pointer to credit-a cleared"), "{log}");
 }
 
 /// With a plan login with room in the same cycle, no pointer is written.
@@ -186,5 +192,68 @@ fn no_pointer_without_the_named_fallback_or_with_its_spend_block() {
         assert_eq!(pointed(&f), None, "{log}");
         assert_eq!(marker(&f), None, "{log}");
         assert!(f.live_is("work"), "{log}");
+    }
+}
+
+/// Review finding 6: where the process table cannot be used, every profile
+/// is skipped as in use, so the cycle cannot tell that a session runs in the
+/// fallback's folder. No pointer is written for it there, as on main.
+#[test]
+fn no_pointer_where_the_process_table_cannot_be_read() {
+    fn blind(_: &std::path::Path) -> Liveness {
+        Liveness::Unsupported
+    }
+    let (f, _t) = host();
+    let table = [("spare", reading(true))];
+    let outcome = run_tuned(
+        &f,
+        reporter(),
+        reading(true),
+        &table,
+        &[],
+        Mode::Watch,
+        &|ctx: &mut Ctx| {
+            ctx.scan = blind;
+            ctx.settings.credit_fallback = CreditFallback::of("credit-a");
+        },
+    );
+    let log = f.log();
+    assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
+    assert_eq!(pointed(&f), None, "{log}");
+    assert_eq!(marker(&f), None, "{log}");
+    assert!(f.live_is("work"), "{log}");
+}
+
+/// Review finding 7: the live login's read fails, a step's Fable limit
+/// record stands on it, no plan login has room, and a session runs in the
+/// fallback's folder. The pointer is written in that cycle, and no login
+/// file moves. Without the record the room is unknown and nothing is
+/// pointed.
+#[test]
+fn a_failed_live_read_with_a_limit_record_points_at_the_fallback_in_use() {
+    use crate::commands::profile::rotate::step_block::note_model_limit;
+    use amplihack_utils::limit_model::LimitModel;
+    for recorded in [true, false] {
+        let (f, t) = host();
+        let _proc = override_proc_root(&t.root);
+        if recorded {
+            let at = clock();
+            note_model_limit(
+                &f.e.root,
+                &name("work"),
+                at - 40,
+                Some(at + 3 * 86_400),
+                LimitModel::Fable,
+            );
+        }
+        let before = login_file(&f, "credit-a");
+        let outcome = cycle_live(&f, Probed::failed(), false, Some("credit-a"));
+        let log = f.log();
+        assert_ne!(outcome, CycleOutcome::Swapped, "{recorded}: {log}");
+        assert!(f.live_is("work"), "{recorded}: {log}");
+        let want = recorded.then(|| name("credit-a"));
+        assert_eq!(pointed(&f), want, "{recorded}: {log}");
+        assert_eq!(marker(&f), want, "{recorded}: {log}");
+        assert_eq!(login_file(&f, "credit-a"), before, "{recorded}: {log}");
     }
 }

@@ -25,3 +25,6 @@ Part of [#3987](https://github.com/rysweet/amplihack-rs/issues/3987).
   no longer wants it, even when that cycle makes no move: for example when a
   plan login has room while the live login's read still answers 429. Before,
   new launches stayed on credits until the next swap.
+  The rotate log says so in one line.
+- Where the process table cannot be read, the credit fallback gets no
+  pointer, since every profile then counts as in use.
