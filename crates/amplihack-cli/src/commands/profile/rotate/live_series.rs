@@ -162,7 +162,7 @@ mod access;
 // Issue #3962: the rate and the look-ahead of the projection.
 #[path = "live_projection.rs"]
 mod projection;
-pub use projection::{Weeks, week_ahead};
+pub use projection::{Fig, Weeks, week_ahead};
 
 /// Whether a reading taken at `a` is too old, or later than the clock `t`.
 pub(super) fn stale_at(a: i64, t: i64, interval: i64) -> bool {

@@ -5,8 +5,9 @@
 //! above it that still have session room (issue #3864), then credits. So
 //! [`apply`] moves the host onto the fallback, even with its reading full,
 //! only when the cycle ends in an ALERT, the live login has no room now (or,
-//! issue #3977, cannot last to the next move, `LiveRoom::unless_short`), and no
-//! other plan login has room. A plan login has room when the cycle's own
+//! issue #3977, cannot last to the next move, `LiveRoom::unless_short`; or,
+//! issue #3987, its read failed and its last good reading or a standing limit
+//! record shows no room, `live_no_room`), and no other plan login has room. A plan login has room when the cycle's own
 //! target rules would take it, apart from the week ceiling: its session is
 //! below `--session-at` and at or below `--session-at` minus `--margin`
 //! (rule 1 of #1906, `session_room::session_fits`), no window is at 100%, it
@@ -64,15 +65,18 @@
 use super::super::capacity::Room;
 use super::super::decide::session_room::session_fits;
 use super::super::decide::target::{Block, LiveRoom, Unfit, fit, standing_block};
-use super::super::decide::target_seen::Extra;
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason, Win};
+use super::super::decide::{Decision, Measured, Reading, Reason, Win};
 use super::super::ledger::{RotateLedger, SPEND_LIMIT};
-use super::super::measure::ProbeLabel;
 use super::super::overflow::near::above_room;
 use super::super::spend_blocks::{CREDIT_LIMIT, kind_label};
 use super::Settings;
+use super::live_no_room::{Evidence, counts};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::candidates::Skip;
+use amplihack_utils::limit_model::LimitModel;
+#[path = "credit_fallback_read.rs"]
+mod read;
+pub use read::{Read, read_of};
 
 /// What the cycle knows, for [`apply`].
 pub struct Cycle<'a> {
@@ -82,6 +86,8 @@ pub struct Cycle<'a> {
     pub live_marked: bool,
     /// The live login's room now (no room with a standing block, E11).
     pub live_room: LiveRoom,
+    /// Issue #3987: why the live login has no room though its read failed.
+    pub live_evidence: Option<Evidence>,
     /// The live login's probe reported the spend limit this cycle.
     pub live_spend_limit: bool,
     /// The live login's sign-in has ended (`Snap::ended_owner`).
@@ -117,6 +123,10 @@ pub struct Outcome {
     /// The decision as [`apply`] left it, which the line and `on_credit`
     /// describe; `None` when no fallback is set.
     pub decided: Option<Decision>,
+    /// Issue #3987: the fallback, when the move onto it is kept out only by
+    /// a session running in its folder. `credit_pointer::pointable` may then
+    /// point new launches at it, with no login file moved.
+    pub pointer: Option<ProfileName>,
 }
 
 impl Outcome {
@@ -146,61 +156,8 @@ impl Outcome {
             line: Some(line),
             on_credit: false,
             decided: Some(now.clone()),
+            pointer: None,
         }
-    }
-}
-
-/// Whether `p` is a reading taken in this cycle: not a stored figure, not
-/// one an earlier cycle took, and not unknown.
-pub fn read_now(p: &Probed) -> bool {
-    !p.unknown && !p.passive && !p.carried
-}
-
-/// How the cycle read a plan login, for its room ([`read_of`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Read {
-    /// A reading taken in this cycle ([`read_now`]).
-    Now,
-    /// Issue #3965: a usage read made in this cycle that gave no reading,
-    /// for a reason that says nothing about the login ([`read_failed`]), or
-    /// a candidate the gate's time limit left unread (ruling 7835121944).
-    Failed,
-    /// Neither: a stored or carried reading, no read made, or a read that
-    /// failed for a reason about the login's account, which has no label.
-    Not,
-}
-
-/// How the cycle read `name`: its probe in `probes`, else the label `extra`
-/// holds for it. The gate labels a candidate its time limit left unread
-/// `timeout`, so it counts as [`Read::Failed`] too (ruling 7835121944).
-pub fn read_of(probes: &[(ProfileName, Probed)], extra: &Extra, name: &ProfileName) -> Read {
-    if probes.iter().any(|(n, p)| n == name && read_now(p)) {
-        return Read::Now;
-    }
-    match extra.labels.get(name) {
-        Some(label) if read_failed(*label) => Read::Failed,
-        _ => Read::Not,
-    }
-}
-
-/// Issue #3965: whether `label` is that of a usage read the cycle made that
-/// gave no reading: refused (`HTTP 429`, with its retry deadline saved or
-/// not), failed in `transport` or on a busy retry lock, out of time
-/// (`timeout`), or a `probe error`, whether its cause was the server's
-/// answer or on this host (`claude` that did not start, a busy refresh lock,
-/// an unreadable retry state): while the live login has no room, a read that
-/// gave no reading for a local cause is no evidence of room either (ruling
-/// 7835121944). A login with no identity, one whose request a saved retry
-/// deadline held, one a walk did not reach and one whose read was still
-/// running were not read. Every label is named, so one added later is
-/// placed here before it compiles.
-fn read_failed(label: ProbeLabel) -> bool {
-    use ProbeLabel as L;
-    match label {
-        L::Http429 | L::RetryNotSaved | L::RetryBusy | L::Transport | L::Timeout => true,
-        L::ProbeError => true,
-        L::IdentityUnavailable | L::StillRunning | L::RetryHeld => false,
-        L::NotReadRefused | L::NotReadDeadline | L::NotReadStop => false,
     }
 }
 
@@ -242,7 +199,7 @@ fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
     }
     match (cy.read)(&c.name) {
         Read::Now => {}
-        Read::Failed if cy.live_room == LiveRoom::NoRoom => return Some(false),
+        Read::Failed if live_none(cy) => return Some(false),
         Read::Failed | Read::Not => return stored_none(s, c, cy.now).then_some(false),
     }
     // Read in this cycle: a reading with no figures is no room, as the
@@ -260,12 +217,27 @@ fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
     }
 }
 
+/// The live login has no room now: measured, or on #3987's evidence.
+fn live_none(cy: &Cycle<'_>) -> bool {
+    match cy.live_room {
+        LiveRoom::NoRoom => true,
+        LiveRoom::Failed => cy.live_evidence.is_some(),
+        LiveRoom::Room(_) => false,
+    }
+}
+
 /// A stored window of `c` whose own reset is after `now` shows no room: the
-/// session outside rule 1, or either window at 100%.
+/// session outside rule 1, either window at 100%, or (issue #3987) the week
+/// of a model the host counts at 100% (`live_no_room::counts`).
 fn stored_none(s: &Settings, c: &Measured, now: i64) -> bool {
-    let open = |w: &Option<Win>| w.filter(|w| w.resets_at.is_some_and(|r| r > now));
+    let ahead = |r: Option<i64>| r.is_some_and(|r| r > now);
+    let open = |w: &Option<Win>| w.filter(|w| ahead(w.resets_at));
     let session = open(&c.windows.session).is_some_and(|w| !session_fits(s, w.used));
-    session || open(&c.windows.week).is_some_and(|w| w.used >= 100.0)
+    let model = c.windows.week_models.iter().any(|w| {
+        let counted = LimitModel::parse(&w.label).is_some_and(|m| counts(s, m));
+        counted && w.used_percentage >= 100.0 && ahead(w.resets_at)
+    });
+    session || model || open(&c.windows.week).is_some_and(|w| w.used >= 100.0)
 }
 
 /// The first plan login other than the live one and the fallback that has
@@ -321,6 +293,7 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         line: Some(line + &unread),
         on_credit,
         decided: Some(decision.clone()),
+        pointer: None,
     };
     if let Some(live) = cy.live.filter(|n| s.credit_fallback.is(n)) {
         let why = match (&*decision, cy.live_room, other_room(s, cy)) {
@@ -354,20 +327,27 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
     if cy.live_marked {
         return not_taken("the live login is an overflow profile".into());
     }
-    match cy.live_room {
-        LiveRoom::Room(_) => return not_taken("the live login still has room".into()),
-        LiveRoom::Failed => return not_taken("the live login's room is unknown".into()),
-        LiveRoom::NoRoom => {}
-    }
+    let because = match (cy.live_room, cy.live_evidence) {
+        (LiveRoom::Room(_), _) => return not_taken("the live login still has room".into()),
+        (LiveRoom::Failed, None) => return not_taken("the live login's room is unknown".into()),
+        (LiveRoom::Failed, Some(e)) => e.clause(), // Issue #3987.
+        (LiveRoom::NoRoom, _) => String::new(),
+    };
     if let Some(held) = other_room(s, cy) {
         return not_taken(held.text());
     }
     let Some(c) = cy.measured.iter().find(|c| s.credit_fallback.is(&c.name)) else {
         let skip = cy.skips.iter().find(|(n, _)| s.credit_fallback.is(n));
-        return not_taken(match skip {
+        let mut out = not_taken(match skip {
             Some((_, why)) => format!("it is not a candidate this cycle: {}", why.as_str()),
             None => "it is not a candidate this cycle".into(),
         });
+        // Issue #3987: only its running session keeps it out.
+        out.pointer = skip
+            .filter(|(n, why)| *why == Skip::SessionRunning && !(cy.overflow)(n))
+            .filter(|(n, _)| refused(cy, n, false).is_none())
+            .map(|(n, _)| n.clone());
+        return out;
     };
     if (cy.overflow)(&c.name) {
         return not_taken("it is marked overflow".into());
@@ -382,7 +362,7 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         to: c.name.clone(),
         reason: Reason::CreditFallback,
     };
-    let line = format!("moving onto credit fallback {name}: no other plan login has room");
+    let line = format!("moving onto credit fallback {name}: no other plan login has room{because}");
     said(line, true, decision)
 }
 
