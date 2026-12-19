@@ -17,9 +17,10 @@
 //!
 //! Issue #2236 (D1 to D4): the stop time from the transcript.
 //! - `read_stop_time(transcript, start) -> Option<i64>`: the `timestamp` of
-//!   the last complete, non-empty line in at most `STOP_TAIL_BYTES` (65 536)
-//!   from the end, floored to whole epoch seconds, and only when
-//!   `0 < t <= start`. No symlink, a regular file owned by the euid, not
+//!   the last complete line in at most `STOP_TAIL_BYTES` (65 536) from the
+//!   end that is JSON with an RFC 3339 `timestamp` in `0 < t <= start`,
+//!   floored to whole epoch seconds. Lines without one are passed over
+//!   (issue #3994). No symlink, a regular file owned by the euid, not
 //!   writable by group or others; anything else is `None`.
 //! - `after_stop_at(swapped_at, start, stop, resumed_at)`: the threshold is
 //!   `min(stop, start - STOP_SLACK_SECS)`, or `start - STOP_SLACK_SECS`
@@ -752,7 +753,7 @@ fn read_stop_time_without_a_file_is_none() {
 }
 
 #[test]
-fn a_malformed_last_line_is_none_and_never_falls_back() {
+fn a_malformed_last_line_is_passed_over() {
     let good = entry(&rfc(START - 30));
     for last in [
         "not json".to_string(),
@@ -767,10 +768,73 @@ fn a_malformed_last_line_is_none_and_never_falls_back() {
     ] {
         let body = format!("{good}\n{last}\n");
         let (_d, p) = transcript_with(body.as_bytes(), 0o600);
-        assert_eq!(read_stop_time(&p, START), None, "{last}");
+        assert_eq!(read_stop_time(&p, START), Some(START - 30), "{last}");
+        // With no timed line before it there is still no stop time.
+        let (_d, p) = transcript_with(format!("{last}\n").as_bytes(), 0o600);
+        assert_eq!(read_stop_time(&p, START), None, "{last} alone");
     }
     let (_d, p) = transcript_with(b"\xff\xfe\n", 0o600);
     assert_eq!(read_stop_time(&p, START), None, "not UTF-8");
+    let mut body = format!("{good}\n").into_bytes();
+    body.extend_from_slice(b"\xff\xfe\n");
+    let (_d, p) = transcript_with(&body, 0o600);
+    assert_eq!(
+        read_stop_time(&p, START),
+        Some(START - 30),
+        "not UTF-8 last"
+    );
+}
+
+/// Issue #3994: the lines current clients write when a session ends after
+/// a limit error, none of them with a `timestamp`.
+const UNTIMED_TAIL: [&str; 3] = [
+    r#"{"type":"last-prompt","lastPrompt":"go on","sessionId":"s-1"}"#,
+    r#"{"type":"api-request-route","route":"default","sessionId":"s-1"}"#,
+    r#"{"type":"cost-state","costUSD":0.25,"sessionId":"s-1"}"#,
+];
+
+#[test]
+fn issue_3994_untimed_closing_lines_give_the_error_lines_time() {
+    let mut body = format!("{}\n{}\n", entry(&rfc(START - 90)), entry(&rfc(START - 3)));
+    for line in UNTIMED_TAIL {
+        body += line;
+        body.push('\n');
+    }
+    let (_d, p) = transcript_with(body.as_bytes(), 0o600);
+    assert_eq!(read_stop_time(&p, START), Some(START - 3));
+}
+
+#[test]
+fn issue_3994_a_tail_with_no_timed_line_is_none() {
+    let body: String = UNTIMED_TAIL.iter().map(|l| format!("{l}\n")).collect();
+    let (_d, p) = transcript_with(body.as_bytes(), 0o600);
+    assert_eq!(read_stop_time(&p, START), None);
+}
+
+#[test]
+fn issue_3994_a_timed_line_before_the_tail_window_is_not_read() {
+    // The timed line sits before the last 64 KiB; only untimed lines are
+    // in the tail, so the bound on bytes read holds and there is no time.
+    let mut body = entry(&rfc(START - 30)) + "\n";
+    let filler = UNTIMED_TAIL[2];
+    while body.len() < STOP_TAIL_BYTES as usize + 4096 {
+        body += filler;
+        body.push('\n');
+    }
+    let (_d, p) = transcript_with(body.as_bytes(), 0o600);
+    assert_eq!(read_stop_time(&p, START), None);
+}
+
+#[test]
+fn issue_3994_a_later_line_out_of_range_is_passed_over() {
+    let body = format!(
+        "{}\n{}\n{}\n",
+        entry(&rfc(START - 8)),
+        entry(&rfc(START + 60)),
+        UNTIMED_TAIL[0]
+    );
+    let (_d, p) = transcript_with(body.as_bytes(), 0o600);
+    assert_eq!(read_stop_time(&p, START), Some(START - 8));
 }
 
 #[test]

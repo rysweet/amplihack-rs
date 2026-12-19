@@ -2039,7 +2039,7 @@ in its input box.
 
 The hook trusts the rotator's reading. It never applies the thresholds
 itself and never reads a login or a credentials file. From the transcript
-it reads only the time of the last entry, which tells it when the session
+it reads only the time of the last timed entry, which tells it when the session
 stopped, and it logs nothing from it.
 
 ### The swap record
