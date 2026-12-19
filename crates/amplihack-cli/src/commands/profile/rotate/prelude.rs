@@ -148,6 +148,9 @@ pub fn locked_prelude(
         }
         Err(e) => return Err(e),
     }
+    // Issue #3988: a write in the linked fallback's folder goes to the host
+    // before the live refresh reads the host file.
+    super::swap_check::credit_link_back::in_cycle(ctx, &mut out);
     // Issue #1753 (R1): after swap recovery, so no journal is pending, and
     // before anything reads the live login's identity, which never refreshes.
     live_refresh::refresh_expired_live(ctx, &mut out);

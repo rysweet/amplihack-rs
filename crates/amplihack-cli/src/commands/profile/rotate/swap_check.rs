@@ -17,10 +17,15 @@ use std::path::{Path, PathBuf};
 pub(super) mod credit_link;
 /// Issue #3988: a login path that holds the rotator's recorded credit link.
 pub(crate) use credit_link::linked as credit_linked;
+#[path = "credit_link_back.rs"]
+pub(super) mod credit_link_back;
 #[path = "credit_link_move.rs"]
 pub(super) mod credit_link_move;
 #[path = "credit_link_recover.rs"]
 pub(super) mod credit_link_recover;
+#[cfg(test)]
+#[path = "tests_issue_3988_back.rs"]
+mod tests_issue_3988_back;
 #[cfg(test)]
 #[path = "tests_issue_3988_swap.rs"]
 mod tests_issue_3988_swap;

@@ -32,9 +32,13 @@ pub(in crate::commands::profile::rotate) enum Settled {
     Back,
     /// The inodes are nowhere the steps leave them.
     Freeze(&'static str),
+    /// A put back settled: both readers have a login, and no swap is
+    /// pending.
+    Done,
 }
 
-const MISPLACED: &str = "the credit link's logins are not where the journal expects";
+pub(in crate::commands::profile::rotate) const MISPLACED: &str =
+    "the credit link's logins are not where the journal expects";
 
 fn nlink(p: &Path) -> u64 {
     fs::symlink_metadata(p).map_or(0, |m| m.nlink())
@@ -75,8 +79,7 @@ pub(in crate::commands::profile::rotate) fn settle(
     match link.kind {
         LinkKind::In => settle_in(rs, j, (&l, &t, &s)),
         LinkKind::Out => settle_out(rs, j, (&l, &t, &s)),
-        // A put back is settled where it runs (`credit_link_back`).
-        LinkKind::Back => Ok(Settled::Freeze(MISPLACED)),
+        LinkKind::Back => super::credit_link_back::settle(rs, home, j, to_dir),
     }
 }
 

@@ -122,6 +122,11 @@ pub(super) fn recover_with(
             remove_unused_adoption(store, &j);
             return Ok(RecoverOutcome::RolledBack { from, to });
         }
+        Settled::Done => {
+            drop_locks(store, rs, home, &mut j)?;
+            rs.delete_journal()?;
+            return Ok(RecoverOutcome::None);
+        }
         Settled::Forward | Settled::NotLinked => {}
     }
     let l = home.join(".claude").join(CREDS);
