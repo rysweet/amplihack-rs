@@ -6,7 +6,7 @@
 //! `usage_direct::refresh_due_ahead` against a loopback stand-in token
 //! server; nothing reaches a real endpoint.
 
-use super::credit_link::{self, At};
+use super::credit_link::{self, At, STORAGE_LOCK};
 use super::credit_link_move::LINK_IN;
 use super::credit_link_renew::{
     CLIENT_RENEW_WINDOW_SECS, RENEW_AHEAD_SECS, due, failed_line, in_cycle, lead_secs, renewed_line,
@@ -296,7 +296,37 @@ fn the_renewal_ahead_renames_at_the_host_and_both_readers_read_it() {
     );
     assert_eq!(fs::metadata(e.live()).unwrap().nlink(), 1);
     for dir in [e.home.join(".claude"), e.root.join("spare")] {
-        assert!(!dir.join(LOCK).exists(), "lock left in {}", dir.display());
+        for lock in [LOCK, STORAGE_LOCK] {
+            assert!(!dir.join(lock).exists(), "{lock} left in {}", dir.display());
+        }
+    }
+}
+
+/// The renewal ahead takes the agent CLI's storage write lock in both
+/// folders, as the link's other steps do: a writer holding it in either
+/// folder holds the renewal off, and its lock is left in place.
+#[test]
+fn a_held_storage_write_lock_in_either_folder_holds_the_renewal_ahead_off() {
+    for held_in in ["host", "spare"] {
+        let e = env();
+        link_in(&e);
+        host_expiring_in(&e, 600);
+        let (held, other) = if held_in == "host" {
+            (e.home.join(".claude"), e.root.join("spare"))
+        } else {
+            (e.root.join("spare"), e.home.join(".claude"))
+        };
+        fs::create_dir(held.join(STORAGE_LOCK)).unwrap();
+        let old = ino_at(&e.live());
+        let (r, posts) = renew(&e, T0, 1200);
+        assert_eq!(r.map_err(|r| r.why), Err(reason::REFRESH_BUSY), "{held_in}");
+        assert_eq!(posts, 0, "{held_in}");
+        assert_eq!(ino_at(&e.live()), old, "{held_in}");
+        assert!(held.join(STORAGE_LOCK).exists(), "the writer's lock stays");
+        for dir in [&e.home.join(".claude"), &e.root.join("spare")] {
+            assert!(!dir.join(LOCK).exists(), "{held_in}: {}", dir.display());
+        }
+        assert!(!other.join(STORAGE_LOCK).exists(), "{held_in}");
     }
 }
 

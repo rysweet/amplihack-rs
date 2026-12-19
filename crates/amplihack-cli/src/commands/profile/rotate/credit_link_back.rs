@@ -13,6 +13,15 @@
 //! standing, so nothing is done for it; nor for a writer that changes the
 //! file in place through the link. A missing link, or one the rotator did
 //! not make, is logged and left for hand-change handling.
+//!
+//! A plain file at `P` is put back only when it holds the fallback's
+//! account. Before any lock is taken, the account the file signs in to is
+//! read (the cycle's identity reader, which never refreshes) and compared
+//! with the account the ledger authorised for the host when the link was
+//! made, and with the profile's recorded account when one is kept. A file
+//! of any other account (a sign-in in that folder to another account, or a
+//! file restored by hand) is not moved: the put back is `NotActed` with
+//! [`other_account_line`]. A read that fails defers the put back.
 
 use super::credit_link::{
     At, IN_TMP, LINK_TMP, Record, ino_at, load, make_link, put, remove_spare, save,
@@ -20,6 +29,8 @@ use super::credit_link::{
 use super::credit_link_recover::Settled;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, abort_point};
+use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::identify::Account;
 use crate::commands::profile::rotate::ledger::{LinkKind, Phase, RotateJournal, RotateState};
 use crate::commands::profile::store::ProfileStore;
 use std::fs;
@@ -51,13 +62,46 @@ pub fn not_acted_line(profile: &str) -> String {
     )
 }
 
+/// The log line for a file at the profile's path that signs in to an
+/// account other than the profile's.
+pub fn other_account_line(profile: &str) -> String {
+    format!(
+        "credit link: {profile} sign-in file holds another account; left for hand-change handling"
+    )
+}
+
+/// Whether `found`, the account of the file at the profile's path, is the
+/// account the ledger authorised for the host while `profile` is live, and
+/// the profile's recorded account when one is kept. No evidence is no match.
+fn is_profiles_account(
+    store: &ProfileStore,
+    rs: &RotateState,
+    profile: &str,
+    found: &Account,
+) -> Result<bool, ProfileError> {
+    let Some(ledger) = rs.load_ledger()? else {
+        return Ok(false);
+    };
+    let authorised = ledger.live.as_deref() == Some(profile)
+        && ledger
+            .login_identity
+            .as_ref()
+            .is_some_and(|i| i.names(found));
+    let recorded = ProfileName::parse(profile).ok().is_some_and(|name| {
+        super::super::cred_identity::record_of(store, &name).is_none_or(|r| r.names(found))
+    });
+    Ok(authorised && recorded)
+}
+
 /// Runs the put back for the record in `rs`, if one stands. `home` is
-/// `$HOME`; `now` is the journal's start time.
+/// `$HOME`; `now` is the journal's start time; `read` reads the account of
+/// the login in a folder, without a refresh.
 pub(in crate::commands::profile::rotate) fn run(
     store: &ProfileStore,
     rs: &RotateState,
     home: &Path,
     now: i64,
+    read: &dyn Fn(&Path) -> Result<Account, &'static str>,
 ) -> Result<Outcome, ProfileError> {
     let Some(rec) = load(rs)? else {
         return Ok(Outcome::Nothing);
@@ -84,6 +128,26 @@ pub(in crate::commands::profile::rotate) fn run(
         make_link(&l, &p)?;
         save(rs, &Record::of(&rec.profile, &p, &l)?)?;
         return Ok(Outcome::PutBack(put_back_line(&rec.profile)));
+    }
+    // The file goes in front of every host session: it must be the
+    // fallback's account, as a swap's incoming login must be. The read is
+    // made before any lock, and the inodes are checked again under them.
+    let found = match read(pdir) {
+        Ok(found) => found,
+        Err(cause) => {
+            return Ok(Outcome::Deferred(format!(
+                "the account in the {} sign-in file could not be read: {cause}",
+                rec.profile
+            )));
+        }
+    };
+    if ino_at(&p) != Some(target_ino) {
+        return Ok(Outcome::Deferred(
+            "the profile's login changed during the put back".into(),
+        ));
+    }
+    if !is_profiles_account(store, rs, &rec.profile, &found)? {
+        return Ok(Outcome::NotActed(other_account_line(&rec.profile)));
     }
     let mut j = RotateJournal {
         version: 1,
@@ -202,7 +266,8 @@ pub(in crate::commands::profile::rotate) fn in_cycle(
         return;
     }
     let t = crate::commands::profile::auto_switch::kit::now();
-    match run(&ctx.store, &ctx.rs, &ctx.home, (ctx.now)()) {
+    let read = |dir: &Path| ctx.identity_budget.read(&ctx.identity, dir);
+    match run(&ctx.store, &ctx.rs, &ctx.home, (ctx.now)(), &read) {
         Ok(Outcome::Nothing) => {}
         Ok(Outcome::PutBack(line) | Outcome::NotActed(line)) => out.emit(t, &line),
         Ok(Outcome::Deferred(why)) => {

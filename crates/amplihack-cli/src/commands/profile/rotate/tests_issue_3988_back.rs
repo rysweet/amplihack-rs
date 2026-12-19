@@ -4,7 +4,7 @@
 //! and by what each reader reads through its path.
 
 use super::credit_link::{self, At, IN_TMP, LINK_TMP, STORAGE_LOCK};
-use super::credit_link_back::{Outcome, run};
+use super::credit_link_back::{Outcome, not_acted_line, other_account_line, run};
 use super::credit_link_move::LINK_IN;
 use crate::commands::profile::rotate::ledger::{LinkJournal, LinkKind, Phase, RotateJournal};
 use crate::commands::profile::rotate::swap::{RecoverOutcome, Source, swap};
@@ -43,8 +43,32 @@ fn rename_write(path: &Path, text: &str) -> u64 {
     ino_at(path).unwrap()
 }
 
+/// A renewed login of the account the host now reads (the fallback's),
+/// marked with `marker`.
+fn renewed_login(e: &Env, marker: &str) -> String {
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(e.live()).unwrap()).unwrap();
+    doc["renewed"] = marker.into();
+    doc.to_string()
+}
+
+/// A login of an account that is not the fallback's.
+fn foreign_login(e: &Env) -> String {
+    let mut doc: serde_json::Value = serde_json::from_str(&renewed_login(e, "foreign")).unwrap();
+    doc["task1753FakeIdentity"] =
+        serde_json::json!({"accountUuid": "u-other", "emailAddress": "other@example.com"});
+    doc.to_string()
+}
+
 fn put_back(e: &Env) -> Outcome {
-    run(&e.store, &e.rs, &e.home, NOW + 30).unwrap()
+    run(
+        &e.store,
+        &e.rs,
+        &e.home,
+        NOW + 30,
+        &crate::commands::profile::rotate::cred_identity::DEFAULT_READ,
+    )
+    .unwrap()
 }
 
 fn no_locks_left(e: &Env) {
@@ -61,7 +85,7 @@ fn no_locks_left(e: &Env) {
 fn a_profile_side_renewal_is_put_back_at_the_host_with_the_link_made_again() {
     let e = env();
     link_in(&e);
-    let renewed = rename_write(&e.slot("spare"), "{\"renewed\":\"profile\"}");
+    let renewed = rename_write(&e.slot("spare"), &renewed_login(&e, "profile"));
     // Before the put back: the profile's reader has the renewed login; the
     // host still reads the older one, which is still a valid login file.
     assert_eq!(reads(&e.slot("spare")), Some(renewed));
@@ -130,12 +154,49 @@ fn a_missing_or_foreign_link_is_not_acted_on() {
     assert!(!e.rs.journal.exists());
 }
 
+/// A plain file at the profile's path that signs in to another account is
+/// not put in front of the host sessions: nothing moves and no lock is
+/// taken. A file the reader cannot read defers the put back.
+#[test]
+fn a_foreign_login_at_the_profile_path_is_not_put_back() {
+    let e = env();
+    link_in(&e);
+    let foreign = rename_write(&e.slot("spare"), &foreign_login(&e));
+    assert_eq!(put_back(&e), Outcome::NotActed(other_account_line("spare")));
+    assert_ne!(other_account_line("spare"), not_acted_line("spare"));
+    assert_eq!(reads(&e.live()), Some(e.t), "the host is untouched");
+    assert_eq!(fs::metadata(e.live()).unwrap().nlink(), 1);
+    assert_eq!(reads(&e.slot("spare")), Some(foreign));
+    assert_eq!(credit_link::load(&e.rs).unwrap().unwrap().at(), At::Plain);
+    assert!(!e.rs.journal.exists());
+    no_locks_left(&e);
+    let unreadable = rename_write(&e.slot("spare"), "{\"no\":\"identity\"}");
+    assert!(matches!(put_back(&e), Outcome::Deferred(_)));
+    assert_eq!(reads(&e.live()), Some(e.t));
+    assert_eq!(reads(&e.slot("spare")), Some(unreadable));
+    no_locks_left(&e);
+}
+
+/// A login of the fallback's account that the ledger does not name as the
+/// host's (the ledger moved on) is not put back either.
+#[test]
+fn a_login_the_ledger_does_not_name_live_is_not_put_back() {
+    let e = env();
+    link_in(&e);
+    rename_write(&e.slot("spare"), &renewed_login(&e, "profile"));
+    let mut ledger = e.rs.load_ledger().unwrap().unwrap();
+    ledger.live = Some("work".into());
+    e.rs.save_ledger(&ledger).unwrap();
+    assert_eq!(put_back(&e), Outcome::NotActed(other_account_line("spare")));
+    assert_eq!(reads(&e.live()), Some(e.t));
+}
+
 /// A held agent CLI lock defers the put back; nothing moves.
 #[test]
 fn a_held_storage_lock_defers_the_put_back() {
     let e = env();
     link_in(&e);
-    let renewed = rename_write(&e.slot("spare"), "{\"renewed\":\"profile\"}");
+    let renewed = rename_write(&e.slot("spare"), &renewed_login(&e, "profile"));
     fs::create_dir(e.root.join("spare").join(STORAGE_LOCK)).unwrap();
     assert!(matches!(put_back(&e), Outcome::Deferred(_)));
     assert_eq!(reads(&e.slot("spare")), Some(renewed));
@@ -177,7 +238,7 @@ fn back_journal(e: &Env, live: u64, target: u64) -> RotateJournal {
 fn a_put_back_stopped_after_the_host_step_is_finished_by_recovery() {
     let e = env();
     link_in(&e);
-    let renewed = rename_write(&e.slot("spare"), "{\"renewed\":\"profile\"}");
+    let renewed = rename_write(&e.slot("spare"), &renewed_login(&e, "profile"));
     let tmp = e.home.join(".claude").join(IN_TMP);
     fs::hard_link(e.slot("spare"), &tmp).unwrap();
     fs::rename(&tmp, e.live()).unwrap();
@@ -199,7 +260,7 @@ fn a_put_back_stopped_after_the_host_step_is_finished_by_recovery() {
 fn a_put_back_stopped_before_the_host_step_runs_again() {
     let e = env();
     link_in(&e);
-    let renewed = rename_write(&e.slot("spare"), "{\"renewed\":\"profile\"}");
+    let renewed = rename_write(&e.slot("spare"), &renewed_login(&e, "profile"));
     let tmp = e.home.join(".claude").join(IN_TMP);
     fs::hard_link(e.slot("spare"), &tmp).unwrap();
     e.rs.save_journal(&back_journal(&e, e.t, renewed)).unwrap();

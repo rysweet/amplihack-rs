@@ -171,11 +171,6 @@ pub(super) fn swap_with(
     super::swap_authorize::check_org(&first, mover.may_cross())?;
     // Persist owned locks before final identity requests can block or terminate.
     let mut j = prepare::begin(store, rs, home, &from, to, now, &l, &t)?;
-    if let Some((kind, name)) = route.linked(to)
-        && let Err(e) = credit_link::lock(rs, home, &store.root().join(&name), &mut j, kind, &name)
-    {
-        return Err(abandon(store, rs, home, &mut j, e));
-    }
     let checked = authorize(
         store,
         rs,
@@ -240,6 +235,14 @@ pub(super) fn swap_with(
         release_locks(store, home, &j);
         remove_unused_adoption(store, &j);
         return Err(e);
+    }
+    // Issue #3988: the agent CLI's storage write locks for a link step are
+    // taken only now, after every identity request, so no session's sign-in
+    // write waits on the network; the recheck below then runs under them.
+    if let Some((kind, name)) = route.linked(to)
+        && let Err(e) = credit_link::lock(rs, home, &store.root().join(&name), &mut j, kind, &name)
+    {
+        return Err(abandon(store, rs, home, &mut j, e));
     }
     let (live_ino, target_ino) = (j.live_ino, j.target_ino);
     // Recheck every material ownership dependency immediately before movement.

@@ -41,7 +41,7 @@ pub const LINK_TMP: &str = ".credentials.json.amplihack-link";
 /// The profile side's temporary name for the login on its way back to `P`.
 pub const OUT_TMP: &str = ".credentials.json.amplihack-out";
 /// The agent CLI's write lock for its sign-in store, per config folder.
-pub const STORAGE_LOCK: &str = ".storage-write.lock";
+pub const STORAGE_LOCK: &str = crate::commands::profile::usage_direct::STORAGE_LOCK;
 /// The two locks the agent CLI takes before it writes its sign-in store.
 pub const LOCKS: [&str; 2] = [REFRESH_LOCK, STORAGE_LOCK];
 /// The refusal when the link changed under a step.

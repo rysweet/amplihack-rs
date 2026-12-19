@@ -1610,8 +1610,13 @@ pub(super) fn refresh_expired_noted(
 /// `.oauth_refresh.lock` is taken in `also_locked` (the linked fallback's
 /// folder) before the one in `req.creds_dir`, so a session on either folder
 /// waits, and the new file is renamed over the host path, which the link in
-/// `also_locked` names. Every refusal of [`refresh_expired_noted`] applies,
-/// and a fallback folder others can write is refused.
+/// `also_locked` names. Claude's `.storage-write.lock` is taken in both
+/// folders too, as the link's move in, move away and put back take it, so a
+/// sign-in write that takes only that lock cannot rename at the host path
+/// while this renewal does. Every lock is taken without waiting; one already
+/// held refuses with `refresh busy`. Every refusal of
+/// [`refresh_expired_noted`] applies, and a fallback folder others can write
+/// is refused.
 pub(super) fn refresh_due_ahead(
     ep: &Endpoints,
     req: &Request<'_>,
@@ -1634,6 +1639,8 @@ pub(super) fn refresh_due_ahead(
         return Err(reason::REFRESH_REFUSED.into());
     }
     let _also = Held::take(also_locked, req.cancel, ctx.refreshing)?;
+    let _also_storage = StorageHeld::take(also_locked)?;
+    let _host_storage = StorageHeld::take(req.creds_dir)?;
     let mut rejection = None;
     match refresh(ep, req, ctx, &creds.access, deadline, Some(&mut rejection)) {
         Ok(_) => Ok(true),
@@ -1869,6 +1876,53 @@ impl Drop for Held<'_> {
         // but cannot be removed is reported by the release itself.
         release_refresh_lock_at(self.dir, self.ino);
         self.refreshing.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Claude's write lock for its sign-in store, per config folder.
+pub(crate) const STORAGE_LOCK: &str = ".storage-write.lock";
+
+/// Issue #3988: Claude's `.storage-write.lock` in one folder, taken with a
+/// non-blocking `mkdir` as Claude takes it, and removed on drop only while
+/// it is still the directory this guard made.
+struct StorageHeld<'a> {
+    dir: &'a Path,
+    ino: u64,
+}
+
+impl<'a> StorageHeld<'a> {
+    fn take(dir: &'a Path) -> Result<Self, &'static str> {
+        let path = dir.join(STORAGE_LOCK);
+        let mut b = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        match b.create(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(reason::REFRESH_BUSY);
+            }
+            Err(_) => return Err(reason::REFRESH_REFUSED),
+        }
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) => Ok(Self { dir, ino: m.ino() }),
+            Err(_) => {
+                let _ = std::fs::remove_dir(&path);
+                Err(reason::REFRESH_REFUSED)
+            }
+        }
+    }
+}
+
+impl Drop for StorageHeld<'_> {
+    fn drop(&mut self) {
+        let path = self.dir.join(STORAGE_LOCK);
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && m.ino() == self.ino)
+            && let Err(e) = std::fs::remove_dir(&path)
+        {
+            eprintln!(
+                "warning: could not remove {} ({e}); remove it so Claude can save its sign-in",
+                path.display()
+            );
+        }
     }
 }
 
