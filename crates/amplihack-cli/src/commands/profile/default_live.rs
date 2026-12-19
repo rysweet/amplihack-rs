@@ -349,11 +349,19 @@ mod unix {
     }
 
     /// For the account match: a profile directory that passes the spawn-time
-    /// check and has nothing at `.credentials.json` (a dangling symlink
-    /// counts as something).
+    /// check and has no login of its own at `.credentials.json` (a dangling
+    /// symlink counts as one).
     fn login_less_dir(store: &ProfileStore, name: &ProfileName) -> Option<std::path::PathBuf> {
         let dir = store.verify_profile_dir(name).ok()?;
-        (!exists(&dir.join(CREDS))).then_some(dir)
+        (!own_login(&dir)).then_some(dir)
+    }
+
+    /// Whether `dir` holds a login of its own. Issue #3988: the rotator's
+    /// recorded credit link is none; the folder's login is the host file.
+    /// Anything else at the path, any other link included, is one.
+    fn own_login(dir: &Path) -> bool {
+        let creds = dir.join(CREDS);
+        exists(&creds) && !super::super::rotate::swap_check::credit_linked(&creds)
     }
 
     /// A null or missing `live` is the rotator's idle state: nobody is live.
@@ -374,7 +382,7 @@ mod unix {
         let dir = store
             .verify_profile_dir(&name)
             .map_err(|_| LEDGER_WARNING)?;
-        if exists(&dir.join(CREDS)) {
+        if own_login(&dir) {
             return Err(OWN_LOGIN_WARNING);
         }
         Ok(Some(Live {

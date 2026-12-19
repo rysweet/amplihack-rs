@@ -31,6 +31,9 @@ pub(super) mod credit_link_words;
 #[path = "tests_issue_3988_back.rs"]
 mod tests_issue_3988_back;
 #[cfg(test)]
+#[path = "tests_issue_3988_live.rs"]
+mod tests_issue_3988_live;
+#[cfg(test)]
 #[path = "tests_issue_3988_renew.rs"]
 mod tests_issue_3988_renew;
 #[cfg(test)]
