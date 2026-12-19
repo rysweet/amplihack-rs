@@ -25,7 +25,7 @@ use super::super::super::measure::ProbeLabel;
 use super::super::super::observe::Measurement;
 use super::outlook::near;
 use super::read_at;
-use super::series::{Held, Point, stale_at};
+use super::series::{Fig, Held, Point, Weeks, stale_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::passive_max_age_from_env;
 use crate::commands::profile::usage_passive;
@@ -110,6 +110,26 @@ pub(in crate::commands::profile::rotate) fn restored(
         ..Point::default()
     };
     (at <= t && point.open_at(t) && week.is_finite()).then_some((point, week))
+}
+
+/// Issue #3987: the live login `name`'s last good reading at `t`: the
+/// series' last point while its session window is open
+/// (`Series::last_known`), else the usage history's ([`restored`]), which
+/// keeps the all-models week with no reset time and no per-model weeks.
+pub(in crate::commands::profile::rotate) fn last_reading(
+    ctx: &Ctx,
+    name: &ProfileName,
+    t: i64,
+) -> Option<Point> {
+    ctx.live_series.last_known(name, t).or_else(|| {
+        let (point, week) = restored(ctx, name, t)?;
+        let all = Some(Fig {
+            used: week,
+            resets: None,
+        });
+        let weeks = Weeks { all, ..point.weeks };
+        Some(Point { weeks, ..point })
+    })
 }
 
 /// Issue #3962: why a swap off the live login is due on what is known of it

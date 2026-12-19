@@ -5,10 +5,12 @@
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::decide::target::{self, LiveRoom};
 use crate::commands::profile::rotate::decide::{Decision, Measured, Reading, needs_swap};
+use crate::commands::profile::rotate::fresh::live::last_reading;
 use crate::commands::profile::rotate::observe::{Snap, affinity, live_model_week as week};
 use crate::commands::profile::rotate::overflow::near::above_room;
 use crate::commands::profile::rotate::overflow::{OverflowInput, Verdict};
 use crate::commands::profile::rotate::settings::Settings;
+use crate::commands::profile::rotate::settings::live_no_room::{Evidence, judge};
 use crate::commands::profile::rotate::spend_blocks::OverflowBlock;
 use amplihack_utils::organisation_affinity::{Affinity, Need};
 use std::collections::BTreeMap;
@@ -120,4 +122,22 @@ impl Passes<'_> {
         let pool = |a: &Verdict, b: &Verdict| week::same_pool(&a.decision, &b.decision, group);
         week::ranked(self.models, eligible, decide, (plan_move, pool))
     }
+}
+
+/// Issue #3987: why the live login `live` has no room although its read
+/// failed (`room` is [`LiveRoom::Failed`]), from its last good reading and
+/// its standing step limit records (`live_no_room::judge`); `None` when its
+/// room is not unknown or nothing shows it full.
+pub(super) fn live_evidence(
+    ctx: &crate::commands::profile::rotate::cycle::Ctx,
+    live: Option<&ProfileName>,
+    room: LiveRoom,
+    limits: Option<&crate::commands::profile::rotate::ledger::model_limit::ModelLimits>,
+    probe: &crate::commands::profile::rotate::decide::Probed,
+    t: i64,
+) -> Option<Evidence> {
+    let live = live.filter(|_| room == LiveRoom::Failed)?;
+    let last = last_reading(ctx, live, t);
+    let weeks = &probe.windows.week_models;
+    judge(&ctx.settings, last.as_ref(), limits, live, weeks, t)
 }

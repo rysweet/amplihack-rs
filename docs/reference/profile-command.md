@@ -7111,7 +7111,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets, and the lifetime preference then ranks a later known sign-in end first at any distance; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
 | `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and, when the cycle's decision is a swap, again after them and the [live reading freshness](#freshest-live-reading) step, before the confirming read; when the logins live elsewhere changed, it decides again on the readings it has. Any other decision stands as it is, as in the revalidation under the lock: a login live elsewhere is never left out, so a changed record cannot make a stay or an ALERT need a move. `--dry-run` reads the folder once, before the cycle's usage reads, so its report can differ from the next cycle's when another rotator's record changes during those reads. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every other candidate of its kind, in its organisation group, with room, and is never left out: it is taken only when no other candidate of the same kind, in the same organisation group, has room ([Ranking](#ranking), [Weekly room above the ceiling](#weekly-room-above-the-ceiling)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
-| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. `--overflow-wait` does not gate it, unless the profile is also marked overflow. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether amplihack adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to `~/.claude.json` and each profile's `.claude.json`, at each rotator move, after each cycle, and after `profile login`, `profile add` and a `profile switch` that moves a login. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | `1`-`86400` (seconds); `start` and `watch` only |
 
@@ -12035,7 +12035,10 @@ starts no rotator.
     or, issue [#3977](https://github.com/rysweet/amplihack-rs/issues/3977),
     it cannot last to the next move: a window it reports reaches 99% at
     its measured rate over the projection's `ahead`, as for a
-    [plan target that cannot last](#projected-swap), and
+    [plan target that cannot last](#projected-swap), or, issue
+    [#3987](https://github.com/rysweet/amplihack-rs/issues/3987), its read
+    in this cycle failed (for example with HTTP 429) and what the rotator
+    already knows of it shows no room (see below), and
   - no other plan login has room. A plan target that cannot last is no
     room here, and the named profile itself is never passed over on that
     ground, since credits carry it on. A plan login has room when the cycle's
@@ -12065,10 +12068,33 @@ starts no rotator.
   whose directory could not be used) does not keep the profile out; the
   line names it. A plan
   login whose probe read nothing has unknown room otherwise, even when its
-  last good reading was full, and unknown room keeps the fallback out, as
-  does a failed probe on the live login (the
+  last good reading was full, and unknown room keeps the fallback out.
+
+  A failed read of the live login (issue
+  [#3987](https://github.com/rysweet/amplihack-rs/issues/3987)) leaves its
+  room unknown, and unknown room keeps the fallback out, unless one of
+  these shows the live login has no room:
+  - its last good reading, the one the cycle line shows as `last`, has
+    the session at 100% in a window still open, the all-models week at
+    100%, or the week of a counted model at 100%, each with its reset
+    unknown or still ahead. A model counts when `--models` names it (every
+    model when `--models` is unset) and `--overflow-ignores-model-week`
+    does not. After a restart the usage history stands in for the last
+    reading, with its session and all-models week only;
+  - a step's limit record for the live login stands (the `note: login
+    <name> hit its <Model> limit` line), for a model `--models` counts and
+    `--overflow-ignores-model-week` does not name. This is the test a
+    good reading of the live login meets the record by.
+
+  The fallback is then taken as for a live login with no room, and the
+  taken line ends with the reason: `; the live login's read failed and its
+  last reading shows its session full` (or `week full`, or `<Model> week
+  full`), or `; the live login's read failed and it hit its <Model> limit
+  until <time>`. Such a live login also counts as having no room for the
+  issue #3965 rule below. Without either, the line is still `credit
+  fallback <name> not taken: the live login's room is unknown`, and the
   [failed-probe damping](#rotate-reading-freshness-and-swap-back-damping)
-  decides that case).
+  decides the cycle.
 
   One case is apart (issue #3965, by the maintainer's rulings on pull
   request [#3967](https://github.com/rysweet/amplihack-rs/pull/3967)).
@@ -12154,6 +12180,11 @@ starts no rotator.
 - Overflow marks, `--overflow-wait` and auto-switch are unchanged. Because
   the fallback acts only on an ALERT, an overflow move that would be made
   without the setting is still made.
+- `--overflow-wait` does not gate the fallback. The fallback's rule never
+  reads it: the move is taken in the cycle its conditions hold, however
+  soon the earliest plan reset is. The wait applies only when the named
+  profile is also marked overflow, which leaves it to the overflow rules
+  (issue [#3987](https://github.com/rysweet/amplihack-rs/issues/3987)).
 
 `rotate status` prints the profile as `credit fallback:`, and `profile
 usage` marks its row `credit fallback`. While a rotator runs, both take the

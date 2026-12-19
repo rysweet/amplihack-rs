@@ -238,6 +238,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         live: live_name,
         live_marked: on_overflow || live_over,
         live_room: uncounted_room.unless_short(live_short), // #3977: room that cannot last.
+        live_evidence: passes::live_evidence(ctx, live_name, uncounted_room, limits, &probe, t),
         live_spend_limit: probe.spend_limit,
         live_ended: snap.ended_owner.is_some(),
         unread: &unread,
@@ -335,7 +336,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     seen.live_fresh = free && week::fresh_apart(&probe, &uncounted, snap.platform_live());
     let to = pointable(ctx, snap, facts, paid_cross, &decision)?;
     seen.credit_pointable = to.filter(|_| !seen.live_fresh);
-    // Issues #3663, #3728: what ended the hold for a swap inside it.
     let facts = Facts {
         ledger: ledger.as_ref(),
         live: live_name.filter(|_| !on_overflow && live_blocked),
@@ -345,7 +345,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         now: t,
         evidence: seen.failed_probe_use.is_some(),
     };
-    seen.hold_ended = hold_end::cause(&facts, &decision, s);
+    seen.hold_ended = hold_end::cause(&facts, &decision, s); // #3663, #3728: what ended the hold.
     (seen.passed, seen.session_line) = (verdict.passed, verdict.session_line); // #3558, #3736.
     (seen.live_spent, seen.move_due) = (verdict.live_spent, verdict.move_due);
     (seen.credit_available, seen.model_way) = (verdict.credit_available, verdict.model_way.clone());
