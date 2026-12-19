@@ -149,7 +149,7 @@ pub(super) fn swap_with(
         let dir = store
             .verify_profile_dir(name)
             .map_err(|_| refused(format!("profile {name} failed the directory check")))?;
-        if name == to || (exists(&dir.join(CREDS)) && !matches!(route, Route::Out(_))) {
+        if name == to || (exists(&dir.join(CREDS)) && !matches!(route, Route::Through(_))) {
             return Err(refused(format!("profile {name} {ALREADY_LOGGED_IN}")));
         }
     }

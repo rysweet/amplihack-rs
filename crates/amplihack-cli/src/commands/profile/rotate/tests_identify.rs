@@ -98,6 +98,8 @@ fn env() -> Env {
     }
 }
 
+const NO_LINK: &str = "atomic exchange not supported";
+
 impl Env {
     fn root(&self) -> &Path {
         self.store.root()
@@ -120,7 +122,7 @@ impl Env {
             exclude: Vec::new(),
             liveness: Liveness::Known(BTreeSet::new()),
             auto_switch: Ledger::default(),
-            linkable: None,
+            link_unavailable: None,
         }
     }
 }
@@ -515,6 +517,7 @@ fn every_documented_exclusion_applies() {
     let mut input = e.input(None);
     input.exclude = vec![n("a-excl")];
     input.liveness = Liveness::Known(["b-run".to_string()].into());
+    input.link_unavailable = Some(NO_LINK);
     input.auto_switch = serde_json::from_value(serde_json::json!({
         "version": 1,
         "hosts": {"d-host": {"live": "c-leased", "swapped_at": 1, "pre_swap_fingerprint": null}}
@@ -524,7 +527,7 @@ fn every_documented_exclusion_applies() {
     assert_eq!(c, vec![n("extra"), n("spare")]);
     for (name, why) in [
         ("a-excl", "excluded"),
-        ("b-run", "session running"),
+        ("b-run", "link not possible"),
         ("c-leased", "leased"),
         ("d-host", "hosting"),
         ("e-park", "parked"),
@@ -583,13 +586,29 @@ fn unknown_liveness_leaves_no_candidates() {
     let e = env();
     let mut input = e.input(None);
     input.liveness = Liveness::Unsupported;
+    input.link_unavailable = Some(NO_LINK);
     let (c, skips) = candidates(&e.store, &input).unwrap();
     assert!(c.is_empty());
-    assert_eq!(skipped(&skips, "spare"), Some("session running"));
+    assert_eq!(skipped(&skips, "spare"), Some("link not possible"));
+}
+
+/// Issue #3988, widened: where a move leaves a link, a running session
+/// skips no profile, and an unreadable process table skips none either.
+#[test]
+fn a_running_session_skips_nothing_where_a_link_can_be_made() {
+    let e = env();
+    let mut input = e.input(None);
+    input.liveness = Liveness::Known(["spare".to_string()].into());
+    let (c, skips) = candidates(&e.store, &input).unwrap();
+    assert_eq!(c, vec![n("extra"), n("spare")]);
+    assert_eq!(skipped(&skips, "spare"), None);
+    input.liveness = Liveness::Unsupported;
+    let (c, _) = candidates(&e.store, &input).unwrap();
+    assert_eq!(c, vec![n("extra"), n("spare")]);
 }
 
 /// Issue #2820: after an unreadable process, only the profiles named as
-/// live are skipped as `session running`; the others stay candidates.
+/// live are skipped (where no link can be made); the others stay candidates.
 #[test]
 fn an_unreadable_process_skips_only_the_profile_it_names() {
     use crate::commands::profile::auto_switch::{Unreadable, Verdict};
@@ -612,8 +631,9 @@ fn an_unreadable_process_skips_only_the_profile_it_names() {
             },
         ],
     };
+    input.link_unavailable = Some(NO_LINK);
     let (c, skips) = candidates(&e.store, &input).unwrap();
-    assert_eq!(skipped(&skips, "spare"), Some("session running"));
+    assert_eq!(skipped(&skips, "spare"), Some("link not possible"));
     assert!(!c.is_empty(), "the other profiles stay candidates");
     assert!(!c.contains(&n("spare")));
 }

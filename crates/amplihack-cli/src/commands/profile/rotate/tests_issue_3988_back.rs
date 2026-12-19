@@ -5,7 +5,6 @@
 
 use super::credit_link::{self, At, IN_TMP, LINK_TMP, STORAGE_LOCK};
 use super::credit_link_back::{Outcome, not_acted_line, other_account_line, run};
-use super::credit_link_move::LINK_IN;
 use crate::commands::profile::rotate::ledger::{LinkJournal, LinkKind, Phase, RotateJournal};
 use crate::commands::profile::rotate::swap::{RecoverOutcome, Source, swap};
 use crate::commands::profile::rotate::tests_swap::{Env, LOCK, NOW, env, ino_at, n};
@@ -22,7 +21,6 @@ fn is_link(p: &Path) -> bool {
 }
 
 fn link_in(e: &Env) {
-    LINK_IN.with(|c| *c.borrow_mut() = Some(n("spare")));
     let out = swap(
         &e.store,
         &e.rs,
@@ -31,7 +29,6 @@ fn link_in(e: &Env) {
         &n("spare"),
         NOW,
     );
-    LINK_IN.with(|c| *c.borrow_mut() = None);
     assert_eq!(out.unwrap(), n("work"));
 }
 

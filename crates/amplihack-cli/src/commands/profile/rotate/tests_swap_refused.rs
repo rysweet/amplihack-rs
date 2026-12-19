@@ -57,10 +57,12 @@ fn a_swap_is_declined_where_the_exchange_is_absent_and_nothing_is_written() {
     )
     .unwrap();
     assert_eq!(from, n("work"));
-    assert_eq!(working.calls().len(), 1);
+    // Issue #3988: the move itself is the link route, which uses no
+    // exchange; the check above still declines a host without one.
+    assert!(working.calls().is_empty());
     assert_eq!(ino_at(&e.live()), Some(e.t));
     assert_eq!(ino_at(&e.slot("work")), Some(e.l));
-    assert_eq!(ino_at(&e.slot("spare")), None);
+    assert!(e.linked("spare"));
 }
 
 #[test]
@@ -187,18 +189,16 @@ fn a_refused_adopting_swap_leaves_no_empty_profile() {
 #[test]
 fn a_failed_move_to_the_source_releases_the_locks() {
     let e = env();
-    // The source profile cannot be written, so the second rename fails
-    // after the exchange.
+    // The source profile cannot be written. Issue #3988: the move in gives
+    // the outgoing login its second name there first, so the swap stops
+    // before any login moved and takes back what it wrote.
     fs::set_permissions(e.root.join("work"), fs::Permissions::from_mode(0o500)).unwrap();
     let r = e.swap();
     fs::set_permissions(e.root.join("work"), fs::Permissions::from_mode(0o700)).unwrap();
     if euid() == 0 {
         return; // root ignores the directory's mode, so the move succeeds.
     }
-    assert!(
-        matches!(r, Err(ProfileError::RotateInconsistent(_))),
-        "{r:?}"
-    );
+    assert!(matches!(r, Err(ProfileError::RotateRefused(_))), "{r:?}");
     assert!(
         !e.home.join(".claude").join(LOCK).exists(),
         "home lock released"
@@ -207,14 +207,7 @@ fn a_failed_move_to_the_source_releases_the_locks() {
         !e.root.join("spare").join(LOCK).exists(),
         "target lock released"
     );
-    assert_eq!(ino_at(&e.live()), Some(e.t), "the incoming login is live");
-    let j = e.rs.load_journal().unwrap().unwrap();
-    assert_eq!(j.phase, Phase::S1, "recovery finishes the swap later");
-    assert_eq!(
-        (j.home_lock_ino, j.to_lock_ino),
-        (None, None),
-        "released locks are forgotten, so recovery never releases them again"
-    );
+    e.assert_unchanged();
 }
 
 #[test]

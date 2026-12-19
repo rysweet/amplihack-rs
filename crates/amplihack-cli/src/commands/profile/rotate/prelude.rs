@@ -302,7 +302,7 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
         }
         for (n, s) in skips
             .iter()
-            .filter(|(_, s)| snap.sees_sessions || *s != Skip::SessionRunning)
+            .filter(|(_, s)| snap.sees_sessions || *s != Skip::NoLink)
         {
             out.emit(t, &format!("skip: {n} ({})", s.as_str()));
             if *s == Skip::SignInEnd
@@ -310,10 +310,10 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
             {
                 out.emit(t, &line); // Issue #3750.
             }
-            if let Some((p, why)) = snap.link_refused.as_ref().filter(|(p, _)| p == n) {
+            if let Some(why) = snap.link_unavailable.filter(|_| *s == Skip::NoLink) {
                 out.emit(
                     t,
-                    &super::swap_check::credit_link_words::not_used(p.as_str(), why),
+                    &super::swap_check::credit_link_words::not_used(n.as_str(), why),
                 );
             }
         }
@@ -322,12 +322,9 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
     // Issue #2820: from the cycle's first snapshot only, never from
     // revalidation, and once for each process.
     ctx.note_unreadable(out, t, msg::unreadable_lines(&snap.unreadable));
-    // Issue #3495: the process that holds each profile skipped as `session
-    // running`, once for each change of that process.
-    let running = snap
-        .skips
-        .iter()
-        .filter(|(_, s)| *s == Skip::SessionRunning);
+    // Issue #3495: the process that holds each profile skipped as `link not
+    // possible` (a session runs in it), once for each change of that process.
+    let running = snap.skips.iter().filter(|(_, s)| *s == Skip::NoLink);
     let counters = running.filter_map(|(n, _)| snap.counted.get(n.as_str()).map(|c| (n, c)));
     ctx.note_counted(
         out,

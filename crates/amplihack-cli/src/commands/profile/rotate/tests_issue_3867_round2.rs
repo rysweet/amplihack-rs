@@ -197,7 +197,6 @@ fn hook(
         live_ended: ended,
         unread,
         skips,
-        linked: None,
         measured: candidates,
         overflow: &no,
         block: &none,

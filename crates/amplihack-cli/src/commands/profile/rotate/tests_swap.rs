@@ -220,6 +220,8 @@ impl Env {
     pub(super) fn all_logins(&self) -> Vec<u64> {
         let mut v: Vec<u64> = [self.live(), self.slot("work"), self.slot("spare")]
             .iter()
+            // A link is no login (issue #3988).
+            .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
             .filter_map(|p| ino_at(p))
             .collect();
         v.sort();
@@ -237,6 +239,19 @@ impl Env {
         );
     }
 
+    /// Issue #3988: the slot holds the rotator's recorded, standing link.
+    pub(super) fn linked(&self, name: &str) -> bool {
+        super::swap_check::credit_linked(&self.slot(name))
+    }
+
+    /// Removes the link a swap left in `name`'s folder and its record: the
+    /// state of a host whose last move made no link.
+    pub(super) fn unlink(&self, name: &str) {
+        assert!(self.linked(name), "{name} holds the link");
+        fs::remove_file(self.slot(name)).unwrap();
+        super::swap_check::credit_link::clear(&self.rs).unwrap();
+    }
+
     /// The state after `s1`: logins exchanged, nothing else done.
     pub(super) fn exchanged(&self) {
         let aside = self.root.join("aside");
@@ -245,10 +260,23 @@ impl Env {
         fs::rename(&aside, self.slot("spare")).unwrap();
     }
 
+    /// The state after a swap, which leaves the recorded link (issue
+    /// #3988) in the incoming folder.
     pub(super) fn assert_finished(&self) {
+        self.assert_settled();
+        assert!(self.linked("spare"), "the incoming folder holds the link");
+    }
+
+    /// The state after recovery finished a journal of the exchange: the
+    /// incoming folder holds nothing.
+    pub(super) fn assert_recovered(&self) {
+        self.assert_settled();
+        assert_eq!(ino_at(&self.slot("spare")), None);
+    }
+
+    fn assert_settled(&self) {
         assert_eq!(ino_at(&self.live()), Some(self.t));
         assert_eq!(ino_at(&self.slot("work")), Some(self.l));
-        assert_eq!(ino_at(&self.slot("spare")), None);
         assert!(!self.rs.journal.exists());
         let home = json(&self.home.join(".claude.json"));
         assert_eq!(home["oauthAccount"]["accountUuid"], "u-spare");
@@ -305,7 +333,8 @@ fn swapping_back_returns_each_login_home() {
     .unwrap();
     assert_eq!(ino_at(&e.live()), Some(e.l));
     assert_eq!(ino_at(&e.slot("spare")), Some(e.t));
-    assert_eq!(ino_at(&e.slot("work")), None);
+    assert!(e.linked("work"), "the incoming folder holds the link");
+    assert!(!e.linked("spare"), "the link moved with the login");
     assert_eq!(
         json(&e.home.join(".claude.json"))["oauthAccount"]["accountUuid"],
         "u-work"

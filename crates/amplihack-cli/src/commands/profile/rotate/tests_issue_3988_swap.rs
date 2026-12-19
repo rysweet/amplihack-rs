@@ -5,7 +5,6 @@
 //! by inode, and each reader is checked by what it reads through its path.
 
 use super::credit_link::{self, At, IN_TMP, OUT_TMP, RECORD, STORAGE_LOCK};
-use super::credit_link_move::LINK_IN;
 use crate::commands::profile::rotate::ledger::{LinkJournal, LinkKind, Phase, RotateJournal};
 use crate::commands::profile::rotate::swap::{RecoverOutcome, Source, swap};
 use crate::commands::profile::rotate::tests_swap::{Env, LOCK, NOW, env, ino_at, n};
@@ -23,7 +22,6 @@ fn is_link(p: &Path) -> bool {
 }
 
 fn link_in(e: &Env) {
-    LINK_IN.with(|c| *c.borrow_mut() = Some(n("spare")));
     let out = swap(
         &e.store,
         &e.rs,
@@ -32,7 +30,6 @@ fn link_in(e: &Env) {
         &n("spare"),
         NOW,
     );
-    LINK_IN.with(|c| *c.borrow_mut() = None);
     assert_eq!(out.unwrap(), n("work"));
 }
 
@@ -189,8 +186,14 @@ fn move_away_gives_the_credit_login_back_to_its_folder() {
         "the folder holds the credit login"
     );
     assert_eq!(fs::metadata(e.slot("spare")).unwrap().nlink(), 1);
-    assert_eq!(ino_at(&e.slot("work")), None);
-    assert!(record(&e).is_none(), "the record is cleared");
+    // Widened: the move away is a move in for the incoming login, which
+    // leaves its own link and record.
+    assert!(
+        is_link(&e.slot("work")),
+        "the incoming folder holds the link"
+    );
+    let rec = record(&e).expect("the record names the incoming login");
+    assert_eq!((rec.profile.as_str(), rec.at()), ("work", At::Standing));
     assert!(!e.root.join("spare").join(OUT_TMP).exists());
     assert!(!e.rs.journal.exists());
     no_locks_left(&e);
@@ -228,7 +231,6 @@ fn move_away_after_a_profile_side_write_is_refused_and_moves_nothing() {
 fn a_held_storage_lock_in_the_folder_refuses_the_move_in() {
     let e = env();
     fs::create_dir(e.root.join("spare").join(STORAGE_LOCK)).unwrap();
-    LINK_IN.with(|c| *c.borrow_mut() = Some(n("spare")));
     let out = swap(
         &e.store,
         &e.rs,
@@ -237,7 +239,6 @@ fn a_held_storage_lock_in_the_folder_refuses_the_move_in() {
         &n("spare"),
         NOW,
     );
-    LINK_IN.with(|c| *c.borrow_mut() = None);
     assert!(out.is_err());
     e.assert_unchanged();
     assert!(

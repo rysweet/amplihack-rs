@@ -7,7 +7,6 @@
 //! server; nothing reaches a real endpoint.
 
 use super::credit_link::{self, At, STORAGE_LOCK};
-use super::credit_link_move::LINK_IN;
 use super::credit_link_renew::{
     CLIENT_RENEW_WINDOW_SECS, RENEW_AHEAD_SECS, due, failed_line, in_cycle, lead_secs, renewed_line,
 };
@@ -57,7 +56,6 @@ fn calls() -> Vec<(PathBuf, PathBuf, i64, i64)> {
 }
 
 fn link_in(e: &Env) {
-    LINK_IN.with(|c| *c.borrow_mut() = Some(n("spare")));
     let out = swap(
         &e.store,
         &e.rs,
@@ -66,7 +64,6 @@ fn link_in(e: &Env) {
         &n("spare"),
         NOW,
     );
-    LINK_IN.with(|c| *c.borrow_mut() = None);
     assert_eq!(out.unwrap(), n("work"));
 }
 

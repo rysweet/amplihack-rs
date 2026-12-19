@@ -57,8 +57,7 @@ fn base() -> Snap {
         live_excluded: false,
         sign_in_ends: Default::default(),
         sign_in_logins: Default::default(),
-        linked_session: None,
-        link_refused: None,
+        link_unavailable: None,
     }
 }
 
@@ -102,7 +101,7 @@ fn skipped(mut s: Snap, name: &str, why: Skip) -> Snap {
 fn only_busy_plan_logins_count_as_unmeasured() {
     let mut s = base();
     for (name, why) in [
-        ("running", Skip::SessionRunning),
+        ("running", Skip::NoLink),
         ("leased", Skip::Leased),
         ("hosting", Skip::Hosting),
         ("parked", Skip::Parked),
@@ -110,9 +109,9 @@ fn only_busy_plan_logins_count_as_unmeasured() {
         ("excluded", Skip::Excluded),
         ("nologin", Skip::NoLogin),
         ("notoauth", Skip::NotOAuth),
-        ("busycredit", Skip::SessionRunning),
-        ("busykey", Skip::SessionRunning),
-        ("extrakey", Skip::SessionRunning),
+        ("busycredit", Skip::NoLink),
+        ("busykey", Skip::NoLink),
+        ("extrakey", Skip::NoLink),
     ] {
         s.skips.push((n(name), why));
     }
@@ -195,7 +194,7 @@ fn a_swap_target_that_is_skipped_names_its_reason() {
         Skip::Refused,
         Skip::NoLogin,
         Skip::Excluded,
-        Skip::SessionRunning,
+        Skip::NoLink,
         Skip::Leased,
         Skip::Hosting,
         Skip::Parked,
@@ -299,7 +298,7 @@ fn other_profiles_churn_is_never_a_change() {
     let lost = skipped(base(), "spare2", Skip::NoLogin);
     let parked = skipped(base(), "third", Skip::Parked);
     let busy = skipped(
-        skipped(base(), "spare2", Skip::SessionRunning),
+        skipped(base(), "spare2", Skip::NoLink),
         "third",
         Skip::Leased,
     );
@@ -321,7 +320,7 @@ fn losing_sight_of_sessions_alone_is_not_a_change() {
 
 #[test]
 fn a_stay_or_an_alert_ignores_the_would_be_target() {
-    let fresh = skipped(base(), "spare", Skip::SessionRunning);
+    let fresh = skipped(base(), "spare", Skip::NoLink);
     for d in [Decision::Stay, Decision::Alert] {
         assert_eq!(changed(&base(), &fresh, &d, false), [], "{d:?}");
     }
@@ -353,12 +352,7 @@ fn labels_are_fixed_text_or_a_skip_reason() {
     assert_eq!(Changed::Overflow.label(), "overflow");
     assert_eq!(Changed::Target(None).label(), "target eligibility: gone");
     assert_eq!(Changed::TargetIdentity.label(), "target identity");
-    for why in [
-        Skip::SessionRunning,
-        Skip::Excluded,
-        Skip::NoLogin,
-        Skip::NotOAuth,
-    ] {
+    for why in [Skip::NoLink, Skip::Excluded, Skip::NoLogin, Skip::NotOAuth] {
         assert_eq!(
             Changed::Target(Some(why)).label(),
             format!("target eligibility: {}", why.as_str())
@@ -369,10 +363,10 @@ fn labels_are_fixed_text_or_a_skip_reason() {
 #[test]
 fn the_skip_line_lists_the_labels_after_the_old_text() {
     assert_eq!(msg::changed(&[]), msg::CHANGED);
-    let line = msg::changed(&[Changed::Live, Changed::Target(Some(Skip::SessionRunning))]);
+    let line = msg::changed(&[Changed::Live, Changed::Target(Some(Skip::NoLink))]);
     assert_eq!(
         line,
-        "skip: state changed during measurement (live, target eligibility: session running)"
+        "skip: state changed during measurement (live, target eligibility: link not possible)"
     );
     assert!(line.starts_with(msg::CHANGED), "older readers still match");
     assert_eq!(
@@ -384,8 +378,8 @@ fn the_skip_line_lists_the_labels_after_the_old_text() {
 #[test]
 fn the_reconsidered_line_is_exact() {
     assert_eq!(
-        msg::reconsidered(&n("spare"), Skip::SessionRunning.as_str()),
-        "revalidate: target spare no longer eligible (session running); reconsidered"
+        msg::reconsidered(&n("spare"), Skip::NoLink.as_str()),
+        "revalidate: target spare no longer eligible (link not possible); reconsidered"
     );
     assert_eq!(
         msg::reconsidered(&n("spare"), "gone"),

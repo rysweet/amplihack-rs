@@ -103,7 +103,7 @@ pub struct Ctx {
     /// masked; never the raw arguments.
     pub(in crate::commands::profile::rotate) unreadable_notes: Vec<String>,
     /// Issue #3495: the lines naming the process that holds each profile
-    /// skipped as `session running` ([`Ctx::note_counted`]).
+    /// skipped as `link not possible` ([`Ctx::note_counted`]).
     pub(in crate::commands::profile::rotate) counted_notes: Vec<String>,
     /// Issue #2211: the live login's recent readings, kept across cycles.
     pub(in crate::commands::profile::rotate) live_series: live::Series,
@@ -308,7 +308,7 @@ impl Ctx {
     }
 
     /// Issue #3495: logs the lines naming the process that holds each
-    /// profile skipped as `session running`. A line the previous cycle gave
+    /// profile skipped as `link not possible`. A line the previous cycle gave
     /// is not logged again, so a line appears when a profile is first held
     /// or is held by another process.
     pub(in crate::commands::profile::rotate) fn note_counted(

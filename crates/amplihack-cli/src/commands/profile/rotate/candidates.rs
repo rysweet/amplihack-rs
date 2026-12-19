@@ -22,7 +22,11 @@ pub enum Skip {
     Refused,
     NoLogin,
     Excluded,
-    SessionRunning,
+    /// Issue #3988: a session runs in its folder on a host where a move
+    /// cannot leave a link there (different file systems, or no atomic
+    /// exchange). No move is made on such a host anyway; the named credit
+    /// fallback and credit logins keep their pointer routes (#3769, #3989).
+    NoLink,
     Leased,
     Hosting,
     Parked,
@@ -45,7 +49,7 @@ impl Skip {
             Self::Refused => "directory refused",
             Self::NoLogin => "no login",
             Self::Excluded => "excluded",
-            Self::SessionRunning => "session running",
+            Self::NoLink => "link not possible",
             Self::Leased => "leased",
             Self::Hosting => "hosting",
             Self::Parked => "parked",
@@ -64,9 +68,11 @@ pub struct CandidateInput<'a> {
     pub liveness: Liveness,
     /// The auto-switch ledger: leases and hosted directories.
     pub auto_switch: Ledger,
-    /// Issue #3988: the named credit fallback when a swap onto it may leave
-    /// a link in its folder: a running session there does not skip it.
-    pub linkable: Option<ProfileName>,
+    /// Issue #3988: why a move cannot leave a link in a profile's folder on
+    /// this host, if it cannot. Only then does a running session skip a
+    /// profile; otherwise every move in leaves a link, and a session in the
+    /// folder keeps reading the moved login.
+    pub link_unavailable: Option<&'static str>,
 }
 
 /// The candidates, then every skipped profile with its reason.
@@ -130,8 +136,8 @@ pub fn candidates(
             Some(s)
         } else if input.exclude.contains(&name) {
             Some(Skip::Excluded)
-        } else if input.liveness.is_live(&name) && input.linkable.as_ref() != Some(&name) {
-            Some(Skip::SessionRunning)
+        } else if input.link_unavailable.is_some() && input.liveness.is_live(&name) {
+            Some(Skip::NoLink)
         } else {
             auto_switch_skip(store.root(), &input.auto_switch, &name)
         };
@@ -147,7 +153,7 @@ pub fn candidates(
 /// profile's session, hosting another account's login, or parked. The last
 /// three skip reasons of [`candidates`], in its order. `candidates` records
 /// only the first reason, so `profile switch` asks this directly for a
-/// profile that a running session already skips (issue #3769).
+/// profile that [`Skip::NoLink`] already skips (issue #3769).
 pub fn auto_switch_skip(root: &Path, ledger: &Ledger, name: &ProfileName) -> Option<Skip> {
     let n = name.as_str();
     if ledger.leased_to(n).is_some() {

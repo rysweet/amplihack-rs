@@ -5,14 +5,12 @@
 //! that the login in ~/.claude changed while it was probed and kept no
 //! usage reading for it. Any other link still counts as an own login.
 
-use super::credit_link_move::LINK_IN;
 use crate::commands::profile::default_live::{OWN_LOGIN_WARNING, detect};
 use crate::commands::profile::rotate::swap::{Source, swap};
 use crate::commands::profile::rotate::tests_swap::{Env, NOW, env, n};
 use std::fs;
 
 fn link_in(e: &Env) {
-    LINK_IN.with(|c| *c.borrow_mut() = Some(n("spare")));
     let out = swap(
         &e.store,
         &e.rs,
@@ -21,7 +19,6 @@ fn link_in(e: &Env) {
         &n("spare"),
         NOW,
     );
-    LINK_IN.with(|c| *c.borrow_mut() = None);
     assert_eq!(out.unwrap(), n("work"));
 }
 

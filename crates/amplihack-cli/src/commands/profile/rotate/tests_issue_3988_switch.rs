@@ -106,14 +106,22 @@ fn a_hand_switch_away_from_the_linked_fallback_ends_the_link() {
     assert!(!is_link(&p), "the credit login has its own name again");
     assert_eq!(ino_at(&p), Some(credit), "nothing was copied");
     assert_eq!(ino_at(&e.live()), Some(plan));
-    assert_eq!(ino_at(&e.slot("work")), None);
+    // Widened: the switch onto `work` leaves its own link and record.
+    assert!(
+        is_link(&e.slot("work")),
+        "the incoming folder holds the link"
+    );
     assert_eq!(
-        credit_link::load(&e.rs).unwrap(),
-        None,
-        "the record is cleared"
+        credit_link::load(&e.rs).unwrap().map(|r| r.profile),
+        Some("work".to_string()),
+        "the record names the incoming login"
     );
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
     assert!(log.contains("credit link: ended for spare"), "{log}");
+    assert!(
+        log.contains("credit link: work folder links to the host sign-in"),
+        "{log}"
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -122,7 +130,7 @@ fn without_the_exchange_the_hand_switch_keeps_the_session_refusal() {
     let e = env();
     let before = (ino_at(&e.live()), ino_at(&e.slot("spare")));
     let err = switch(&e, "spare", false).unwrap_err().to_string();
-    assert!(err.contains("session"), "{err}");
+    assert!(err.contains("(link not possible)"), "{err}");
     assert_eq!((ino_at(&e.live()), ino_at(&e.slot("spare"))), before);
     assert!(!is_link(&e.slot("spare")));
     assert_eq!(credit_link::load(&e.rs).unwrap(), None);

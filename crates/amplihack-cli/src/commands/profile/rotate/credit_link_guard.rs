@@ -1,10 +1,9 @@
 //! Issue #3988: the credit link and a change to the host login made outside
-//! the rotator. The link at the fallback's path names the host path, so it
-//! follows whatever login is there. The rotator ends the link only by its
-//! move away; a host-side `/login` to another account, or hand-change
-//! handling recording another profile live, would otherwise leave the
-//! session on the fallback's folder signed in to that other login, with no
-//! line in the log to say so.
+//! the rotator. A link in a profile's folder names the host path, so it
+//! follows whatever login is there. A host-side `/login` to another account,
+//! or hand-change handling recording another profile live, would otherwise
+//! leave a session on that folder signed in to the other login, with no line
+//! in the log to say so.
 //!
 //! Each cycle, and each `profile switch`, checks the record first, after
 //! swap recovery and before the put back, the renewal ahead and hand-change
@@ -14,15 +13,16 @@
 //! - the host login must sign in to the account the ledger authorised for
 //!   it (read without a refresh).
 //!
-//! When either fails and the link still stands, the cycle stops with an
-//! ALERT that names the link and how to end it ([`foreign_reason`]); no
-//! swap, put back or renewal runs until it is resolved. When the link no
-//! longer stands (removed by hand, or replaced by a login in that folder),
-//! the record is cleared ([`stale_line`]) so the folder counts as having a
-//! login of its own again, and hand-change handling deals with the host.
-//! A host read, or a ledger read, that fails holds the put back and the renewal ahead off for
-//! this cycle ([`Guard::Unverified`]); an unreadable ledger meets its own
-//! stop later in the prelude.
+//! When either fails and the link still stands, the rotator removes the link
+//! and its record ([`removed_line`]): the folder then holds no login, as it
+//! did after a swap before the link, and hand-change handling deals with the
+//! host as before. The link is only a name; no login is removed. When the
+//! link no longer stands (removed by hand, or replaced by a login in that
+//! folder), the record is cleared ([`stale_line`]) so the folder counts as
+//! having a login of its own again. A host read, or a ledger read, that
+//! fails holds the put back and the renewal ahead off for this cycle
+//! ([`Guard::Unverified`]); an unreadable ledger meets its own stop later in
+//! the prelude.
 
 use super::credit_link::{At, Record, clear, load};
 use crate::commands::profile::ProfileError;
@@ -40,20 +40,16 @@ pub(in crate::commands::profile::rotate) enum Guard {
     /// The link no longer stood and the host is not the record's profile's
     /// login: the record is cleared. The text is the log line.
     Cleared(String),
-    /// The link stands over a host login that is not the record's
-    /// profile's: the cycle stops. The text is the reason.
-    Foreign(String),
+    /// The link stood over a host login that is not the record's
+    /// profile's: the link and its record are removed (a read-only run
+    /// only reports it). The text is the log line.
+    Removed(String),
 }
 
-/// The reason the cycle stops while the link follows another login.
-pub fn foreign_reason(r: &Record, why: &str) -> String {
-    format!(
-        "the credit link at {} ({} folder) follows the host sign-in, which {why}; \
-         the session on that folder now signs in to the host's login. Remove the \
-         link (rm {}) and sign in again in that folder; the next cycle then ends \
-         the link's record",
-        r.path, r.profile, r.path
-    )
+/// The log line for a link removed because the host moved on without the
+/// rotator.
+pub fn removed_line(profile: &str, why: &str) -> String {
+    format!("credit link: removed the {profile} link, because {why}")
 }
 
 /// The log line for a record cleared after its link went.
@@ -85,7 +81,7 @@ fn mismatch(
     let live = ledger.as_ref().and_then(|l| l.live.clone());
     if live.as_deref() != Some(r.profile.as_str()) {
         let now = live.map_or_else(|| "no profile".to_string(), |p| format!("profile {p}"));
-        return Ok(Some(format!("the rotate ledger records as {now}")));
+        return Ok(Some(format!("the rotate ledger records {now} live")));
     }
     let identity = ledger
         .and_then(|l| l.login_identity)
@@ -95,7 +91,7 @@ fn mismatch(
         return Ok(None);
     }
     Ok(Some(format!(
-        "now signs in to an account other than {}'s",
+        "the host signs in to an account other than {}'s",
         r.profile
     )))
 }
@@ -117,12 +113,24 @@ pub(in crate::commands::profile::rotate) fn check(
         Err(cause) => return Ok(Guard::Unverified(unverified_line(&r.profile, &cause))),
     };
     if r.at() == At::Standing {
-        return Ok(Guard::Foreign(foreign_reason(&r, &why)));
+        if write {
+            unlink(rs, &r)?;
+        }
+        return Ok(Guard::Removed(removed_line(&r.profile, &why)));
     }
     if write {
         clear(rs)?;
     }
     Ok(Guard::Cleared(stale_line(&r.profile)))
+}
+
+/// Removes the recorded link, checked again just before, then its record.
+fn unlink(rs: &RotateState, r: &Record) -> Result<(), ProfileError> {
+    if r.at() == At::Standing {
+        std::fs::remove_file(r.path())?;
+        super::credit_link::sync(r.path())?;
+    }
+    clear(rs)
 }
 
 /// The check as the prelude runs it. `Err(reason)` stops the cycle;
@@ -136,7 +144,7 @@ pub(in crate::commands::profile::rotate) fn in_cycle(
     let read = |dir: &Path| ctx.identity_budget.read(&ctx.identity, dir);
     match check(&ctx.rs, &ctx.home, &read, !ctx.read_only) {
         Ok(Guard::Fine) => Ok(true),
-        Ok(Guard::Cleared(line)) => {
+        Ok(Guard::Cleared(line) | Guard::Removed(line)) => {
             out.emit(t, &line);
             Ok(true)
         }
@@ -144,7 +152,6 @@ pub(in crate::commands::profile::rotate) fn in_cycle(
             out.emit(t, &line);
             Ok(false)
         }
-        Ok(Guard::Foreign(reason)) => Err(reason),
         Err(e) => Err(format!("the credit link record could not be read: {e}")),
     }
 }

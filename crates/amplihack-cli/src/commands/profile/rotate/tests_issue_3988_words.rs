@@ -4,7 +4,7 @@
 
 use super::credit_link::{self, At};
 use super::credit_link_back::{not_acted_line, put_back_line};
-use super::credit_link_move::{DIFFERENT_FILE_SYSTEMS, LINK_IN, NO_EXCHANGE};
+use super::credit_link_move::{DIFFERENT_FILE_SYSTEMS, NO_EXCHANGE};
 use super::credit_link_renew::{failed_line, renewed_line};
 use super::credit_link_words::{after_swap, ended, linked, not_used, standing, status_line};
 use crate::commands::profile::auto_switch::kit::{FakeExchange, Liveness, State};
@@ -21,7 +21,6 @@ use std::fs;
 const REFERENCE: &str = include_str!("../../../../../../docs/reference/profile-command.md");
 
 fn link_in(e: &Env) {
-    LINK_IN.with(|c| *c.borrow_mut() = Some(n("spare")));
     let out = swap(
         &e.store,
         &e.rs,
@@ -30,7 +29,6 @@ fn link_in(e: &Env) {
         &n("spare"),
         NOW,
     );
-    LINK_IN.with(|c| *c.borrow_mut() = None);
     assert_eq!(out.unwrap(), n("work"));
 }
 
@@ -62,6 +60,7 @@ fn every_credit_link_line_is_in_the_reference_word_for_word() {
         format!("credit link: {p} folder holds a newer sign-in; put back at the next cycle"),
         super::credit_link_guard::stale_line(p),
         super::credit_link_guard::unverified_line(p, "<cause>"),
+        super::credit_link_guard::removed_line(p, "<why>"),
     ];
     for line in lines {
         assert!(
@@ -76,22 +75,6 @@ fn every_credit_link_line_is_in_the_reference_word_for_word() {
             "missing from the reference: {line}"
         );
     }
-    let rec = super::credit_link::Record {
-        version: 1,
-        profile: p.into(),
-        path: "<path>".into(),
-        target: "<host>".into(),
-        dev: 0,
-        ino: 0,
-    };
-    let stop = super::credit_link_guard::foreign_reason(&rec, "<why>");
-    let head = stop.split("; ").next().unwrap();
-    assert!(
-        REFERENCE.contains(&format!(
-            "ALERT: rotate recovery is inconsistent: {head}; ..."
-        )),
-        "missing from the reference: {head}"
-    );
     assert!(REFERENCE.contains("#### The credit link"));
     assert!(REFERENCE.contains("| `credit link` |"), "status table row");
 }
@@ -104,7 +87,7 @@ fn a_move_in_logs_the_link_and_a_move_away_logs_its_end() {
     assert_eq!(standing(&e.rs).as_deref(), Some("spare"));
     assert_eq!(
         after_swap(&e.rs, None, &n("spare")),
-        Some("credit link: spare folder links to the host sign-in".into())
+        vec!["credit link: spare folder links to the host sign-in".to_string()]
     );
     let before = standing(&e.rs);
     let out = swap(
@@ -118,13 +101,17 @@ fn a_move_in_logs_the_link_and_a_move_away_logs_its_end() {
     assert_eq!(out.unwrap(), n("spare"));
     assert_eq!(
         after_swap(&e.rs, before, &n("work")),
-        Some("credit link: ended for spare".into())
+        vec![
+            "credit link: ended for spare".to_string(),
+            "credit link: work folder links to the host sign-in".to_string(),
+        ]
     );
 }
 
 #[test]
-fn an_ordinary_swap_logs_no_credit_link_line() {
+fn a_swap_by_the_exchange_logs_no_credit_link_line() {
     let e = env();
+    super::credit_link_move::EXCHANGE.with(|c| c.set(true));
     let out = swap(
         &e.store,
         &e.rs,
@@ -133,8 +120,9 @@ fn an_ordinary_swap_logs_no_credit_link_line() {
         &n("spare"),
         NOW,
     );
+    super::credit_link_move::EXCHANGE.with(|c| c.set(false));
     assert_eq!(out.unwrap(), n("work"));
-    assert_eq!(after_swap(&e.rs, None, &n("spare")), None);
+    assert!(after_swap(&e.rs, None, &n("spare")).is_empty());
 }
 
 #[test]
@@ -166,8 +154,8 @@ fn status_shows_the_record_and_what_stands_at_its_path() {
     );
 }
 
-/// Point 8: without the atomic exchange the fallback stays skipped as
-/// `session running`, and the snapshot carries the reason.
+/// Point 8: without the atomic exchange a profile a session runs on is
+/// skipped as `link not possible`, and the snapshot carries the reason.
 #[test]
 fn without_the_exchange_the_fallback_keeps_its_skip_with_the_reason() {
     let e = env();
@@ -175,9 +163,8 @@ fn without_the_exchange_the_fallback_keeps_its_skip_with_the_reason() {
     let state = State::new(ctx.store.root()).unwrap();
     let snap = snapshot(&ctx, &state).unwrap();
     assert!(!snap.candidates.contains(&n("spare")));
-    assert!(snap.skips.contains(&(n("spare"), Skip::SessionRunning)));
-    assert_eq!(snap.linked_session, None);
-    assert_eq!(snap.link_refused, Some((n("spare"), NO_EXCHANGE)));
+    assert!(snap.skips.contains(&(n("spare"), Skip::NoLink)));
+    assert_eq!(snap.link_unavailable, Some(NO_EXCHANGE));
 }
 
 #[test]
@@ -187,8 +174,7 @@ fn with_the_exchange_the_fallback_is_a_candidate_for_the_link() {
     let state = State::new(ctx.store.root()).unwrap();
     let snap = snapshot(&ctx, &state).unwrap();
     assert!(snap.candidates.contains(&n("spare")));
-    assert_eq!(snap.linked_session, Some(n("spare")));
-    assert_eq!(snap.link_refused, None);
+    assert_eq!(snap.link_unavailable, None);
 }
 
 #[test]
@@ -197,7 +183,7 @@ fn the_cycle_logs_why_the_link_route_is_not_used() {
     let mut ctx = ctx(&e, false);
     let (_out, _prelude) = locked_prelude(&mut ctx, false, false).unwrap();
     let log = fs::read_to_string(&e.rs.log).unwrap_or_default();
-    let skip = log.find("skip: spare (session running)").expect(&log);
+    let skip = log.find("skip: spare (link not possible)").expect(&log);
     let why = log
         .find("credit link: not used for spare: atomic exchange not supported")
         .expect(&log);

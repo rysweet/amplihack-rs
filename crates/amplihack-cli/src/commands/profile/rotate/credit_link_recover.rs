@@ -6,16 +6,16 @@
 //! Only a temporary name whose file also has a real name is removed, never
 //! the last name of a login. Anything else freezes the journal.
 //!
-//! The whole states: before the move in; the link standing (the credit
-//! login at the host path, the plan login in its folder); after the move
-//! away (the plan login at the host path, the credit login in its folder).
+//! The whole states: before the move in; the link standing (the moved-in
+//! login at the host path, the outgoing login in its folder). A move through
+//! goes from one standing link to the next.
 
 use super::credit_link::{
     At, IN_TMP, LINK_TMP, OUT_TMP, Record, clear, ino_at, load, make_link, remove_spare, save,
 };
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::CREDS;
-use crate::commands::profile::rotate::ledger::{LinkKind, RotateJournal, RotateState};
+use crate::commands::profile::rotate::ledger::{LinkKind, Phase, RotateJournal, RotateState};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -79,6 +79,7 @@ pub(in crate::commands::profile::rotate) fn settle(
     match link.kind {
         LinkKind::In => settle_in(rs, j, (&l, &t, &s)),
         LinkKind::Out => settle_out(rs, j, (&l, &t, &s)),
+        LinkKind::Through => settle_through(rs, j, (&l, &t, &s)),
         LinkKind::Back => super::credit_link_back::settle(rs, home, j, to_dir),
     }
 }
@@ -103,22 +104,97 @@ fn settle_in(
         }
         return Ok(Settled::Back);
     }
+    // The host step is recorded done (phase `S1` or later is written only
+    // after it), and Claude has since renewed the incoming login at the host
+    // path by its own rename: `p` keeps the older second name, which the
+    // link replaces. As the exchange's recovery tolerates a refresh in
+    // `~/.claude` after the exchange (issue #1592).
+    let refreshed = j.phase != Phase::J0
+        && at_l.is_some_and(|i| i != live && i != target)
+        && plain(l)
+        && plain(p)
+        && ino_at(p) == Some(target)
+        && nlink(p) == 1;
+    if refreshed && at_s == Some(live) && plain(s) {
+        // Claude renewed the incoming login at the host path: `p` keeps the
+        // older file's last name. The swap's recovery checks the host
+        // login's identity first; the link replaces that name only once it
+        // finishes ([`link_after_forward`]).
+        return forward(rs, j, l, p);
+    }
     if at_l == Some(target) && at_s == Some(live) && plain(s) {
-        // The host reads the credit login: the link goes forward.
-        if plain(p) && ino_at(p) == Some(target) {
-            make_link(l, p)?;
-        }
-        let standing = load(rs)?.filter(|r| r.profile == j.to && r.at() == At::Standing);
-        if standing.is_none() {
-            let linked = fs::read_link(p).is_ok_and(|x| x == l);
-            if !linked {
-                return Ok(Settled::Freeze(MISPLACED));
-            }
-            save(rs, &Record::of(&j.to, p, l)?)?;
-        }
+        // The host reads the incoming login: the link replaces its second
+        // name now, as the identity read trusts a file with one name only.
+        // Nothing is lost: `p` named the host file.
+        second_name_to_link(l, p, target)?;
+        return forward(rs, j, l, p);
+    }
+    Ok(Settled::Freeze(MISPLACED))
+}
+
+/// Replaces `p`, a second name of the host file `l` (inode `target`), by the
+/// link to `l`.
+fn second_name_to_link(l: &Path, p: &Path, target: u64) -> std::io::Result<()> {
+    if plain(p) && ino_at(p) == Some(target) && ino_at(l) == Some(target) {
+        make_link(l, p)?;
+    }
+    Ok(())
+}
+
+/// Forward, when the incoming folder holds the incoming login's second name
+/// (the link is still to make) or a link to the host path; frozen otherwise.
+/// A link to the host path there without its record gets the record, so
+/// the identity read of the incoming profile follows it.
+fn forward(
+    rs: &RotateState,
+    j: &RotateJournal,
+    l: &Path,
+    p: &Path,
+) -> Result<Settled, ProfileError> {
+    let standing = load(rs)?.is_some_and(|r| r.profile == j.to && r.at() == At::Standing);
+    if standing || (plain(p) && ino_at(p) == Some(j.target_ino)) {
+        return Ok(Settled::Forward);
+    }
+    if fs::read_link(p).is_ok_and(|x| x == l) {
+        save(rs, &Record::of(&j.to, p, l)?)?;
         return Ok(Settled::Forward);
     }
     Ok(Settled::Freeze(MISPLACED))
+}
+
+/// After the swap's recovery finished a link step forward, its identity
+/// checks passed: the incoming folder gets its link and record if it does
+/// not hold them yet. It may still hold the incoming login's second name,
+/// an older one when Claude renewed that login at the host path before
+/// recovery (issue #1592's tolerated refresh).
+pub(in crate::commands::profile::rotate) fn link_after_forward(
+    rs: &RotateState,
+    home: &Path,
+    j: &RotateJournal,
+    to_dir: &Path,
+) -> Result<(), ProfileError> {
+    if !matches!(
+        j.link.as_ref().map(|k| k.kind),
+        Some(LinkKind::In | LinkKind::Through)
+    ) {
+        return Ok(());
+    }
+    if load(rs)?.is_some_and(|r| r.profile == j.to && r.at() == At::Standing) {
+        return Ok(());
+    }
+    let (l, p) = (home.join(".claude").join(CREDS), to_dir.join(CREDS));
+    // The incoming login's second name: with the host path still, or alone
+    // after Claude renewed the host file.
+    let second = plain(&p)
+        && ino_at(&p) == Some(j.target_ino)
+        && (nlink(&p) == 1 || ino_at(&l) == Some(j.target_ino));
+    if second && plain(&l) {
+        make_link(&l, &p)?;
+    }
+    if fs::read_link(&p).is_ok_and(|x| x == l) {
+        save(rs, &Record::of(&j.to, &p, &l)?)?;
+    }
+    Ok(())
 }
 
 /// `l` the host path, `t` the incoming plan login's path, `p` the linked
@@ -149,6 +225,40 @@ fn settle_out(
     if at_l == Some(target) && at_t.is_none() && at_p == Some(live) && plain(p) {
         clear(rs)?;
         return Ok(Settled::Forward);
+    }
+    Ok(Settled::Freeze(MISPLACED))
+}
+
+/// `l` the host path, `p` the incoming login's path, `s` the outgoing
+/// linked login's path. Back: the outgoing link is made again if step (i)
+/// replaced it. Forward: the incoming login is at the host, so its folder
+/// gets the link and the record.
+fn settle_through(
+    rs: &RotateState,
+    j: &RotateJournal,
+    (l, p, s): (&Path, &Path, &Path),
+) -> Result<Settled, ProfileError> {
+    let (live, target) = (j.live_ino, j.target_ino);
+    tidy(&l.with_file_name(IN_TMP), target, p)?;
+    tidy(&p.with_file_name(LINK_TMP), 0, p)?;
+    tidy(&s.with_file_name(OUT_TMP), live, l)?;
+    tidy(&s.with_file_name(LINK_TMP), 0, s)?;
+    let (at_l, at_s) = (ino_at(l), ino_at(s));
+    if at_l == Some(live) && plain(p) && ino_at(p) == Some(target) {
+        let record = load(rs)?.filter(|r| r.profile == j.from);
+        match record.as_ref().map(Record::at) {
+            Some(At::Standing) => return Ok(Settled::Back),
+            _ if plain(s) && at_s == Some(live) => {
+                make_link(l, s)?;
+                save(rs, &Record::of(&j.from, s, l)?)?;
+                return Ok(Settled::Back);
+            }
+            _ => return Ok(Settled::Freeze(MISPLACED)),
+        }
+    }
+    if at_l == Some(target) && at_s == Some(live) && plain(s) {
+        second_name_to_link(l, p, target)?;
+        return forward(rs, j, l, p);
     }
     Ok(Settled::Freeze(MISPLACED))
 }

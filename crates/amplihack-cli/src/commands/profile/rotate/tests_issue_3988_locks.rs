@@ -5,7 +5,6 @@
 //! runs; the move in must still end with the link standing and no lock left.
 
 use super::credit_link::{self, At, STORAGE_LOCK};
-use super::credit_link_move::LINK_IN;
 use crate::commands::profile::auto_switch::kit::HostExchange;
 use crate::commands::profile::rotate::identify::Account;
 use crate::commands::profile::rotate::login_identity::{Budget, Reader, default_read};
@@ -32,7 +31,6 @@ fn the_link_locks_are_not_held_during_the_identity_reads() {
         inner(dir)
     };
     let budget = Budget::new();
-    LINK_IN.with(|c| *c.borrow_mut() = Some(n("spare")));
     let out = swap_with(
         &e.store,
         &e.rs,
@@ -48,7 +46,6 @@ fn the_link_locks_are_not_held_during_the_identity_reads() {
         Mover::Hand,
         &HostExchange,
     );
-    LINK_IN.with(|c| *c.borrow_mut() = None);
     assert_eq!(out.unwrap(), n("work"));
     assert!(*reads.borrow() > 0, "the swap read identities");
     assert!(

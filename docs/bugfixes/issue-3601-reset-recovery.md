@@ -13,6 +13,11 @@ files:
 
 # Bug Fix #3601: passed resets and session evidence in the rotator
 
+> Since issue #3988, a running session keeps a profile out only on a host
+> that cannot make the credit link, and the reason and ALERT below read
+> `link not possible` in place of `session running`. See
+> [The credit link](../reference/profile-command.md#the-credit-link).
+
 ## Logins whose stored reset has passed
 
 A plan login's stored reading can show a window at its threshold with a reset

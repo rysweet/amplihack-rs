@@ -1,7 +1,9 @@
 //! Issue #3988: the credit link's steps stopped at each new abort point,
 //! then settled by the next `profile rotate`. `spare` is the named credit
 //! fallback and a stand-in session runs on its folder, so `profile switch
-//! spare` takes the link move in and `profile switch work` the move away.
+//! spare` takes the link move in and `profile switch work` the move off the
+//! linked login, which leaves `work`'s folder its own link (every move in
+//! leaves one).
 //! Each check is by inode at each path, without following links, and by
 //! what a reader of each path reads.
 
@@ -129,6 +131,22 @@ fn assert_unlinked(f: &Fixture, spare: u64) {
     no_temporary_names(f);
 }
 
+/// After the move off the linked `spare` onto `work`: `spare`'s login back
+/// in its folder with one name, `work`'s at the host path, and a recorded
+/// link to it in `work`'s folder.
+fn assert_work_linked(f: &Fixture, spare: u64) {
+    assert_eq!(own(&f.home_login()), Some(f.live_ino));
+    assert_eq!(fs::metadata(f.home_login()).unwrap().nlink(), 1);
+    assert_eq!(own(&f.slot("spare")), Some(spare));
+    assert_eq!(fs::metadata(f.slot("spare")).unwrap().nlink(), 1);
+    assert_eq!(link_target(&f.slot("work")), Some(f.home_login()));
+    assert_eq!(reads(&f.slot("work")), Some(f.live_ino));
+    assert_eq!(own(&f.slot("extra")), Some(f.extra_ino));
+    assert!(f.rotate_dir().join(RECORD).exists(), "the link is recorded");
+    assert!(!f.rotate_dir().join("journal.json").exists());
+    no_temporary_names(f);
+}
+
 /// Usage under which the recovering cycle moves nothing from `live`.
 fn hold(f: &Fixture, live: &str) {
     for p in PROFILES {
@@ -147,7 +165,7 @@ fn a_hand_switch_onto_the_fallback_with_a_session_leaves_a_link() {
     ok(&f, &["profile", "switch", "spare"]);
     assert_link_stands(&f, f.spare_ino);
     ok(&f, &["profile", "switch", "work"]);
-    assert_unlinked(&f, f.spare_ino);
+    assert_work_linked(&f, f.spare_ino);
 }
 
 #[test]
@@ -192,7 +210,7 @@ fn stopped_after_the_credit_login_gets_its_name_back_makes_the_link_again() {
     abort_at(
         &f,
         &["profile", "switch", "work"],
-        "rotate-link-out-profile",
+        "rotate-link-through-source",
     );
     // The fallback's folder holds the credit login itself, with the host's
     // inode; the host still reads it.
@@ -205,6 +223,26 @@ fn stopped_after_the_credit_login_gets_its_name_back_makes_the_link_again() {
         "{out}"
     );
     assert_link_stands(&f, f.spare_ino);
+}
+
+#[test]
+fn stopped_after_a_move_off_the_link_makes_the_incoming_link_goes_forward() {
+    let f = Fixture::new();
+    let _fake = session_on_spare(&f);
+    ok(&f, &["profile", "switch", "spare"]);
+    abort_at(&f, &["profile", "switch", "work"], "rotate-link-in-link");
+    // The host reads the plan login, through its link too, and spare's
+    // folder holds its own login again.
+    assert_eq!(reads(&f.home_login()), Some(f.live_ino));
+    assert_eq!(reads(&f.slot("work")), Some(f.live_ino));
+    assert_eq!(own(&f.slot("spare")), Some(f.spare_ino));
+    hold(&f, "work");
+    let out = ok(&f, &["profile", "rotate"]);
+    assert!(
+        out.contains("recovery: finished an interrupted swap spare->work"),
+        "{out}"
+    );
+    assert_work_linked(&f, f.spare_ino);
 }
 
 #[test]

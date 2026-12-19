@@ -16,8 +16,8 @@ pub fn ended(profile: &str) -> String {
     format!("credit link: ended for {profile}")
 }
 
-/// Point 8: a session runs on the fallback's folder and the link route
-/// cannot be taken, so the fallback stays skipped as `session running`.
+/// A session runs in a profile's folder on a host where a move cannot
+/// leave a link, so the profile is skipped as `link not possible`.
 pub fn not_used(profile: &str, reason: &str) -> String {
     format!("credit link: not used for {profile}: {reason}")
 }
@@ -32,20 +32,21 @@ pub fn standing(rs: &RotateState) -> Option<String> {
         .map(|r| r.profile)
 }
 
-/// The line for a swap that finished: the move in when the record now
-/// stands for `to`, the end when the link that stood before is gone.
-pub fn after_swap(rs: &RotateState, before: Option<String>, to: &ProfileName) -> Option<String> {
+/// The lines for a swap that finished: the end when the link that stood
+/// before is gone, then the move in when the record now stands for `to`.
+pub fn after_swap(rs: &RotateState, before: Option<String>, to: &ProfileName) -> Vec<String> {
     let now = standing(rs);
+    let mut lines = Vec::new();
+    if let Some(p) = before.as_deref().filter(|p| now.as_deref() != Some(*p)) {
+        lines.push(ended(p));
+    }
     if now.as_deref() == Some(to.as_str()) && before.as_deref() != Some(to.as_str()) {
-        return Some(linked(to.as_str()));
+        lines.push(linked(to.as_str()));
     }
-    match before {
-        Some(p) if now.as_deref() != Some(p.as_str()) => Some(ended(&p)),
-        _ => None,
-    }
+    lines
 }
 
-/// Logs [`after_swap`]'s line, if any.
+/// Logs [`after_swap`]'s lines.
 pub fn emit_after(
     out: &mut crate::commands::profile::rotate::log::Sink,
     t: i64,
@@ -53,7 +54,7 @@ pub fn emit_after(
     before: Option<String>,
     to: &ProfileName,
 ) {
-    if let Some(line) = after_swap(rs, before, to) {
+    for line in after_swap(rs, before, to) {
         out.emit(t, &line);
     }
 }

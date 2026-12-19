@@ -97,9 +97,6 @@ pub struct Cycle<'a> {
     pub unread: &'a [ProfileName],
     /// Why each login that is not a candidate this cycle was skipped.
     pub skips: &'a [(ProfileName, Skip)],
-    /// Issue #3988: the fallback a session runs on that is a candidate only
-    /// for the credit link route (`Snap::linked_session`).
-    pub linked: Option<&'a ProfileName>,
     /// This cycle's candidates, as decided on.
     pub measured: &'a [Measured],
     /// Whether a login is marked overflow.
@@ -345,12 +342,11 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
             Some((_, why)) => format!("it is not a candidate this cycle: {}", why.as_str()),
             None => "it is not a candidate this cycle".into(),
         });
-        // Issue #3987: only its running session keeps it out. Issue #3988:
-        // a fallback the link route made a candidate, left unmeasured this
-        // cycle, is kept out by that session too, so it keeps the pointer.
-        let running = skip.filter(|(_, why)| *why == Skip::SessionRunning);
-        let linked = cy.linked.filter(|n| s.credit_fallback.is(n));
-        out.pointer = (running.map(|(n, _)| n).or(linked))
+        // Issue #3987: only its running session keeps it out, which happens
+        // only where no link can be made (issue #3988).
+        let running = skip.filter(|(_, why)| *why == Skip::NoLink);
+        out.pointer = running
+            .map(|(n, _)| n)
             .filter(|n| !(cy.overflow)(n) && refused(cy, n, false).is_none())
             .cloned();
         return out;

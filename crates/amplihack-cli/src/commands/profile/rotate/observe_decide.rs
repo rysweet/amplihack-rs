@@ -242,7 +242,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         live_ended: snap.ended_owner.is_some(),
         unread: &unread,
         skips: &snap.skips,
-        linked: snap.linked_session.as_ref(),
         measured: &measured,
         overflow: &is_overflow,
         block: &active_block,

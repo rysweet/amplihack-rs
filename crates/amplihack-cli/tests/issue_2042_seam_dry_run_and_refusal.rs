@@ -37,8 +37,11 @@ fn report(out: &Output) -> String {
     )
 }
 
+/// Issue #3988: a fake session on the target keeps nothing out where a link
+/// can be made, so the dry run would swap the same with or without it. The
+/// seam itself is shown by the refused-tree test below.
 #[test]
-fn rotate_dry_run_skips_a_target_with_a_fake_session() {
+fn rotate_dry_run_takes_a_target_with_a_fake_session() {
     let f = Fixture::new();
     f.usage_direct("work", 90, 20);
     f.usage_direct("spare", 10, 20);
@@ -60,9 +63,10 @@ fn rotate_dry_run_skips_a_target_with_a_fake_session() {
         .environ(&[("CLAUDE_CONFIG_DIR", dir.to_str().unwrap())]);
     let busy = run_on(&f, fake.path(), &["profile", "rotate", "--dry-run"]);
     assert!(busy.status.success(), "{}", report(&busy));
+    assert!(text(&busy.stdout).contains(swap), "{}", report(&busy));
     assert!(
-        !text(&busy.stdout).contains(swap),
-        "the child read the host /proc, not the fake tree: {}",
+        !text(&busy.stdout).contains("skip: spare"),
+        "{}",
         report(&busy)
     );
 }

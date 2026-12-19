@@ -132,8 +132,8 @@ pub(crate) fn switch_live(
     // No re-read hook: the freshness gate (#1870) applies only to decisions.
     let mut ctx = Ctx::new(store.clone(), home.to_path_buf(), s);
     ctx.sign_in_claude = claude;
-    // Issue #3988: the named fallback, so a switch onto it while a session
-    // runs on its folder takes the link route, as the rotator's swap does.
+    // Issue #3988: the named fallback, so a switch onto it on a host where
+    // no link can be made keeps the pointer route, as the rotator does.
     if let Some(name) = super::credit_fallback(store.root()) {
         ctx.settings.credit_fallback = settings::CreditFallback::named(&name);
     }

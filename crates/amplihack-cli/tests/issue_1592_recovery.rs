@@ -91,7 +91,7 @@ fn stopped_after_the_exchange_or_later_rolls_forward() {
         );
         assert_eq!(ino(&f.home_login()), Some(f.spare_ino), "{step}");
         assert_eq!(ino(&f.slot("work")), Some(f.live_ino), "{step}");
-        assert_eq!(ino(&f.slot("spare")), None, "{step}");
+        assert!(is_link(&f.slot("spare")), "{step}: the link is made");
         assert_eq!(f.home_account(), "uuid-spare", "{step}");
         let ledger = f.ledger().unwrap();
         assert_eq!(ledger["live"], "spare", "{step}");
@@ -121,7 +121,10 @@ fn a_token_refresh_in_home_after_the_exchange_is_tolerated() {
 fn an_unrecognised_layout_is_inconsistent_until_a_person_resolves_it() {
     let f = Fixture::new();
     abort_at(&f, "S1");
-    // A person put a login back by hand at the source: neither way is safe.
+    // A person put another login by hand at the source: neither way is
+    // safe. Issue #3988: after the host step the source holds the outgoing
+    // login, which is set aside first so the test loses nothing.
+    fs::rename(f.slot("work"), f.tmp.path().join("outgoing")).unwrap();
     let stray = login(&f.slot("work"));
     let before = f.logins();
 

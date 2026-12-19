@@ -108,7 +108,7 @@ fn same_account(a: Option<&Account>, b: Option<&Account>) -> bool {
 /// What changed between `first` and `fresh` that `decision` depends on.
 /// Other profiles joining or leaving the candidates, their accounts, and
 /// whether sessions can be seen, are not compared: losing sight of sessions
-/// makes every profile `session running`, which a swap's target rule
+/// makes every profile `link not possible` where no link can be made, which a swap's target rule
 /// already catches.
 pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -> Vec<Changed> {
     // Every field is named, so a field added to `Snap` does not compile
@@ -146,9 +146,9 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
         sign_in_logins: _,
         // Read from config; not compared (#2218 decision 11).
         live_excluded: _,
-        // Issue #3988: only logs, from the cycle's first snapshot.
-        link_refused: _,
-        linked_session,
+        // Issue #3988: a property of the host; a target a running session
+        // then skips is caught by `candidates`.
+        link_unavailable: _,
     } = first;
     let mut why = Vec::new();
     if journal {
@@ -176,9 +176,6 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
             why.push(Changed::Target(skip));
         } else if !still_eligible(first, fresh, to) {
             why.push(Changed::TargetIdentity);
-        } else if fresh.linked_session.as_ref() == Some(to) && linked_session.as_ref() != Some(to) {
-            // Issue #3988: a session started on the target: only a link may move it.
-            why.push(Changed::Target(Some(super::identify::Skip::SessionRunning)));
         }
     }
     why

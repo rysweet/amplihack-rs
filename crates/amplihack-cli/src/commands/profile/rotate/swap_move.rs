@@ -1,6 +1,6 @@
 //! The movement step of the journalled swap, split from `swap.rs`: the
 //! atomic exchange and the move of the outgoing login to its folder, or,
-//! issue #3988, the credit link's move in or move away (`credit_link`).
+//! issue #3988, the credit link's move in or move through (`credit_link`).
 //! Returns the install time of the login now in `~/.claude` (issue #2218).
 
 use super::{abandon, describe, drop_locks, ino_at, show, step};
@@ -35,7 +35,12 @@ pub(super) fn move_logins(
     let linked = match route {
         Route::Exchange => None,
         Route::In => Some(credit_link::move_in(rs, j, &j.to.clone(), (l, t, s))),
-        Route::Out(rec) => Some(credit_link::move_out(rs, j, rec, (l, t, s))),
+        Route::Through(rec) => Some(credit_link::move_through(
+            rs,
+            j,
+            (&j.to.clone(), rec),
+            (l, t, s),
+        )),
     };
     match linked {
         Some(Ok(())) => {

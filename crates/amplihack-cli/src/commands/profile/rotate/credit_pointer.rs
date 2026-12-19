@@ -157,10 +157,9 @@ fn named_usable(
     may_cross: bool,
     n: &ProfileName,
 ) -> Result<bool, ProfileError> {
-    // Issue #3988: a candidate only for the credit link route has a session
-    // running in its folder as well.
-    let running = (snap.skips.iter()).any(|(s, k)| s == n && *k == Skip::SessionRunning)
-        || snap.linked_session.as_ref() == Some(n);
+    // Issue #3988: a running session skips it only where no link can be
+    // made; elsewhere the move onto it leaves a link.
+    let running = (snap.skips.iter()).any(|(s, k)| s == n && *k == Skip::NoLink);
     Ok(snap.sees_sessions
         && running
         && standing_block(input.blocks, n, input.now).is_none()

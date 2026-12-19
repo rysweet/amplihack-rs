@@ -341,7 +341,6 @@ fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none()
             live_ended: false,
             unread: &[],
             skips: &[],
-            linked: None,
             measured: &measured,
             overflow: &|_| false,
             block: &|_| None,

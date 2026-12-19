@@ -237,6 +237,7 @@ pub(super) fn recover_with(
     // an excluded live login falls back to `swapped_at`, the swap's start,
     // which is earlier than any such write.
     finish(rs, home, &j, &auth.incoming, None, None)?;
+    super::swap_check::credit_link_recover::link_after_forward(rs, home, &j, &to_dir)?;
     drop_locks(store, rs, home, &mut j)?;
     rs.delete_journal()?;
     super::swap_expect::settle(store, &from, auth.pending);

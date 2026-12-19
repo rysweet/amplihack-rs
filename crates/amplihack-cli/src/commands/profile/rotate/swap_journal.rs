@@ -72,8 +72,11 @@ pub struct RotateJournal {
 pub enum LinkKind {
     /// The fallback's login moves to `~/.claude` and its folder gets a link.
     In,
-    /// The linked fallback's login goes back to its folder for a plan login.
+    /// The linked login goes back to its folder and the host's login to
+    /// it. Written by an earlier build of this change; read for recovery.
     Out,
+    /// Off a linked login onto another, which then gets the link.
+    Through,
     /// A plain file found where the link was goes back to `~/.claude`.
     Back,
 }
@@ -85,6 +88,8 @@ pub enum LockAt {
     Home,
     /// The linked profile's folder.
     Profile,
+    /// The outgoing profile's folder, for a move through.
+    From,
 }
 
 /// One lock the link steps took: where, which, and its inode.
@@ -102,7 +107,7 @@ pub struct HeldLock {
 #[serde(deny_unknown_fields)]
 pub struct LinkJournal {
     pub kind: LinkKind,
-    /// The linked profile (the credit fallback).
+    /// The profile that gets the link.
     pub profile: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locks: Vec<HeldLock>,

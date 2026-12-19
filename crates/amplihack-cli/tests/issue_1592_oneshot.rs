@@ -81,7 +81,7 @@ fn a_threshold_swap_moves_both_logins_and_only_the_account() {
 
     assert_eq!(ino(&f.home_login()), Some(f.spare_ino));
     assert_eq!(ino(&f.slot("work")), Some(f.live_ino));
-    assert_eq!(ino(&f.slot("spare")), None);
+    assert!(is_link(&f.slot("spare")), "spare's folder holds the link");
     assert_eq!(ino(&f.slot("extra")), Some(f.extra_ino));
     f.assert_each_login_once();
 
@@ -123,7 +123,7 @@ fn the_hosts_own_exchange_moves_both_logins() {
     );
     assert_eq!(ino(&f.home_login()), Some(f.spare_ino));
     assert_eq!(ino(&f.slot("work")), Some(f.live_ino));
-    assert_eq!(ino(&f.slot("spare")), None);
+    assert!(is_link(&f.slot("spare")), "spare's folder holds the link");
     f.assert_each_login_once();
 }
 

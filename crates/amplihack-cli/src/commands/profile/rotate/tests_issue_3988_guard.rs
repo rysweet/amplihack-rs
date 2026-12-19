@@ -5,20 +5,18 @@
 //! cycle stops with guidance that names the link. A link already gone ends
 //! its record. Shares the fixture in `tests_swap.rs`.
 
-use super::credit_link::{self, At};
-use super::credit_link_guard::{Guard, check, foreign_reason, stale_line};
-use super::credit_link_move::LINK_IN;
+use super::credit_link;
+use super::credit_link_guard::{Guard, check, removed_line, stale_line};
 use crate::commands::profile::rotate::cred_identity::DEFAULT_READ;
 use crate::commands::profile::rotate::identify::Account;
 use crate::commands::profile::rotate::prelude::{Prelude, locked_prelude};
 use crate::commands::profile::rotate::swap::{Source, swap};
-use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
+use crate::commands::profile::rotate::tests_revalidate_cause::{ctx_with, log_of};
 use crate::commands::profile::rotate::tests_swap::{Env, NOW, env, ino_at, n};
 use std::fs;
 use std::path::Path;
 
 fn link_in(e: &Env) {
-    LINK_IN.with(|c| *c.borrow_mut() = Some(n("spare")));
     let out = swap(
         &e.store,
         &e.rs,
@@ -27,7 +25,6 @@ fn link_in(e: &Env) {
         &n("spare"),
         NOW,
     );
-    LINK_IN.with(|c| *c.borrow_mut() = None);
     assert_eq!(out.unwrap(), n("work"));
 }
 
@@ -67,71 +64,68 @@ fn the_fallbacks_own_host_login_passes() {
 }
 
 /// A host-side `/login` to another account lands at the host path, which
-/// the link names. The cycle stops with guidance that names the link, and
-/// nothing moves: no put back, no renewal, no swap.
+/// the link names. The rotator removes the link and its record, logs it, and
+/// the cycle goes on to hand-change handling; the host login is untouched.
+/// A read-only run only reports it.
 #[test]
-fn a_host_login_to_another_account_while_the_link_stands_stops_the_cycle() {
+fn a_host_login_to_another_account_while_the_link_stands_removes_the_link() {
     let e = env();
     link_in(&e);
     let other = rename_write(&e.live(), &other_account_login(&e));
-    let rec = credit_link::load(&e.rs).unwrap().unwrap();
-    let Guard::Foreign(reason) = guard(&e, true) else {
-        panic!("not refused");
-    };
-    assert!(reason.contains(&rec.path), "{reason}");
-    assert!(reason.contains("credit link"), "{reason}");
-    assert!(reason.contains(&format!("rm {}", rec.path)), "{reason}");
-    // Through the whole prelude: the cycle stops before any link step.
+    let line = removed_line(
+        "spare",
+        "the host signs in to an account other than spare's",
+    );
+    assert_eq!(guard(&e, false), Guard::Removed(line.clone()));
+    assert!(is_link(&e.slot("spare")), "a read-only run changes nothing");
+    assert!(credit_link::load(&e.rs).unwrap().is_some());
+    // Through the whole prelude: the link goes and the cycle goes on.
     let mut ctx = ctx_with(&e, |_, _| {
         Err(crate::commands::profile::ProfileError::RotateRefused(
             "not measured".into(),
         ))
     });
     let (_out, prelude) = locked_prelude(&mut ctx, false, true).unwrap();
-    let Prelude::Inconsistent(stop) = prelude else {
-        panic!("the cycle went on");
-    };
-    assert_eq!(stop, reason);
-    assert_eq!(ino_at(&e.live()), Some(other), "the host is untouched");
-    assert!(is_link(&e.slot("spare")), "the link is left for the user");
-    assert_eq!(
-        credit_link::load(&e.rs).unwrap().unwrap().at(),
-        At::Standing
+    assert!(
+        !matches!(prelude, Prelude::Inconsistent(_)),
+        "the cycle went on"
     );
-    assert!(!e.rs.journal.exists());
+    let log = log_of(&e);
+    assert!(log.contains(&line), "{log}");
+    assert_eq!(ino_at(&e.live()), Some(other), "the host is untouched");
+    assert!(
+        fs::symlink_metadata(e.slot("spare")).is_err(),
+        "link removed"
+    );
+    assert!(
+        credit_link::load(&e.rs).unwrap().is_none(),
+        "record removed"
+    );
 }
 
 /// Hand-change handling recorded another profile live while the link
-/// stands: the cycle stops, and a swap from that profile is refused rather
-/// than taking the exchange and leaving the link to follow the next login.
+/// stands: the link and its record go, and a swap from that profile then
+/// moves as any swap does.
 #[test]
-fn another_profile_recorded_live_while_the_link_stands_is_refused() {
+fn another_profile_recorded_live_while_the_link_stands_removes_the_link() {
     let e = env();
     link_in(&e);
     let mut ledger = e.rs.load_ledger().unwrap().unwrap();
     ledger.live = Some("work".into());
     e.rs.save_ledger(&ledger).unwrap();
-    let rec = credit_link::load(&e.rs).unwrap().unwrap();
     assert_eq!(
         guard(&e, true),
-        Guard::Foreign(foreign_reason(
-            &rec,
-            "the rotate ledger records as profile work"
+        Guard::Removed(removed_line(
+            "spare",
+            "the rotate ledger records profile work live"
         ))
     );
-    let host = ino_at(&e.live());
-    let out = swap(
-        &e.store,
-        &e.rs,
-        &e.home,
-        Source::Profile(n("work")),
-        &n("spare"),
-        NOW + 60,
+    assert!(
+        fs::symlink_metadata(e.slot("spare")).is_err(),
+        "link removed"
     );
-    assert!(out.is_err(), "{out:?}");
-    assert_eq!(ino_at(&e.live()), host);
-    assert!(is_link(&e.slot("spare")));
-    assert!(!e.rs.journal.exists());
+    assert!(credit_link::load(&e.rs).unwrap().is_none());
+    assert_eq!(guard(&e, true), Guard::Fine);
 }
 
 /// The user removed the link (or signed in again in that folder) after

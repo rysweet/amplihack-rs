@@ -35,7 +35,7 @@ fn snap() -> Snap {
         ended_owner: None,
         candidate_refusals: Vec::new(),
         candidates: vec![n("quiet"), n("tried"), n("stale")],
-        skips: vec![(n("busy"), Skip::SessionRunning), (n("lent"), Skip::Leased)],
+        skips: vec![(n("busy"), Skip::NoLink), (n("lent"), Skip::Leased)],
         sees_sessions: true,
         unreadable: Vec::new(),
         counted: [("busy".to_string(), holder)].into(),
@@ -49,8 +49,7 @@ fn snap() -> Snap {
         live_excluded: false,
         sign_in_ends: Default::default(),
         sign_in_logins: Default::default(),
-        linked_session: None,
-        link_refused: None,
+        link_unavailable: None,
     }
 }
 
@@ -72,7 +71,7 @@ fn each_login_not_measured_is_named_with_why() {
         let u = got.iter().find(|u| u.name.as_str() == who).unwrap();
         u.why.clone().unwrap()
     };
-    assert!(why("busy").contains("session running"));
+    assert!(why("busy").contains("link not possible"));
     assert!(why("busy").contains("4242"), "names the holding process");
     assert_eq!(why("lent"), Skip::Leased.as_str());
     assert_eq!(why("quiet"), ProbeLabel::Http429.as_str());

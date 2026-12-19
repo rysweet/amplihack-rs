@@ -54,7 +54,7 @@ const VERSION: u32 = 1;
 #[serde(deny_unknown_fields)]
 pub struct Record {
     pub version: u32,
-    /// The linked profile: the credit fallback.
+    /// The linked profile: the login last moved in.
     pub profile: String,
     /// The profile's sign-in path, where the link is.
     pub path: String,
@@ -178,9 +178,11 @@ fn canonical(p: &Path) -> Option<PathBuf> {
     Some(parent.join(p.file_name()?))
 }
 
-/// Takes the agent CLI's write lock in the host folder and both of its
-/// locks in the linked profile's folder, beyond the refresh locks the swap
-/// already holds, and records each in the journal as it is taken.
+/// Takes the agent CLI's write lock in the host folder and in the linked
+/// profile's folder, and for a move through both of its locks in the
+/// outgoing profile's folder, beyond the refresh locks the swap already
+/// holds; for a put back, the linked folder's refresh lock as well. Each is
+/// recorded in the journal as it is taken.
 pub(in crate::commands::profile::rotate) fn lock(
     rs: &RotateState,
     home: &Path,
@@ -199,14 +201,21 @@ pub(in crate::commands::profile::rotate) fn lock(
         (LockAt::Profile, STORAGE_LOCK),
     ];
     // The swap's own refresh lock is in the incoming profile's folder; the
-    // outgoing linked profile's folder needs one too.
-    if kind != LinkKind::In {
-        wanted.push((LockAt::Profile, REFRESH_LOCK));
+    // outgoing linked profile's folder needs both.
+    match kind {
+        LinkKind::In => {}
+        LinkKind::Through => {
+            wanted.push((LockAt::From, STORAGE_LOCK));
+            wanted.push((LockAt::From, REFRESH_LOCK));
+        }
+        LinkKind::Out | LinkKind::Back => wanted.push((LockAt::Profile, REFRESH_LOCK)),
     }
+    let from = pdir.parent().map(|root| root.join(&j.from));
     for (at, name) in wanted {
         let dir = match at {
             LockAt::Home => home.join(".claude"),
             LockAt::Profile => pdir.to_path_buf(),
+            LockAt::From => from.clone().ok_or_else(|| refused("no outgoing folder"))?,
         };
         let ino = take_named(&dir, name)?;
         if let Some(link) = j.link.as_mut() {
@@ -255,6 +264,7 @@ pub(in crate::commands::profile::rotate) fn release(
         let dir = match held.at {
             LockAt::Home => home.join(".claude"),
             LockAt::Profile => store.root().join(&link.profile),
+            LockAt::From => store.root().join(&j.from),
         };
         if !LOCKS.contains(&held.name.as_str()) {
             continue;

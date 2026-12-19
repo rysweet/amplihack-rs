@@ -40,7 +40,6 @@ fn decide(evidence: Option<Evidence>, spare_read: Read) -> Decision {
         live_ended: false,
         unread: &[],
         skips: &[],
-        linked: None,
         measured: &measured,
         overflow: &|_| false,
         block: &|_| None,
