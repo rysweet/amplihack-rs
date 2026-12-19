@@ -77,6 +77,9 @@ pub struct Snap {
     /// file is. The snapshot reads only the cache; the cycle reads these
     /// with the lock released (`sign_in_end::read_unlocked`).
     pub(crate) sign_in_logins: Vec<(ProfileName, crate::commands::profile::sign_in_end::Place)>,
+    /// Issue #3988: the named credit fallback, a candidate although a
+    /// session runs on its folder: a swap onto it leaves a link there.
+    pub linked_session: Option<ProfileName>,
 }
 
 impl Snap {

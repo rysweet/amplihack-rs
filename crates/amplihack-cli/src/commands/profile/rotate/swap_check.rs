@@ -13,6 +13,13 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+#[path = "credit_link.rs"]
+pub(super) mod credit_link;
+#[path = "credit_link_move.rs"]
+pub(super) mod credit_link_move;
+#[path = "credit_link_recover.rs"]
+pub(super) mod credit_link_recover;
+
 fn refused(msg: impl Into<String>) -> ProfileError {
     ProfileError::RotateRefused(msg.into())
 }

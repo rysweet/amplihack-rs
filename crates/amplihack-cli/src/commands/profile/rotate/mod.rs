@@ -134,6 +134,8 @@ mod swap_authorize;
 mod swap_back;
 #[cfg(unix)]
 mod swap_check;
+/// Issue #3988: a login path that holds the rotator's recorded credit link.
+pub(crate) use swap_check::credit_link::linked as credit_linked;
 #[cfg(unix)]
 mod swap_expect;
 #[cfg(unix)]

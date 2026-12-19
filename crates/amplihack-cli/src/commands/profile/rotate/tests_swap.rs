@@ -212,6 +212,7 @@ impl Env {
                         .unwrap(),
                 ),
             )),
+            link: None,
         }
     }
 

@@ -64,6 +64,9 @@ pub struct CandidateInput<'a> {
     pub liveness: Liveness,
     /// The auto-switch ledger: leases and hosted directories.
     pub auto_switch: Ledger,
+    /// Issue #3988: the named credit fallback when a swap onto it may leave
+    /// a link in its folder: a running session there does not skip it.
+    pub linkable: Option<ProfileName>,
 }
 
 /// The candidates, then every skipped profile with its reason.
@@ -127,7 +130,7 @@ pub fn candidates(
             Some(s)
         } else if input.exclude.contains(&name) {
             Some(Skip::Excluded)
-        } else if input.liveness.is_live(&name) {
+        } else if input.liveness.is_live(&name) && input.linkable.as_ref() != Some(&name) {
             Some(Skip::SessionRunning)
         } else {
             auto_switch_skip(store.root(), &input.auto_switch, &name)

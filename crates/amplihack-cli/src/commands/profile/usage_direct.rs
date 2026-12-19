@@ -613,6 +613,11 @@ pub(super) fn expires_in(v: &Value) -> Option<i64> {
 /// The credentials in `dir`, read without following a symlink and only when
 /// the file is the user's own and no one else can write it.
 fn load(dir: &Path) -> Result<Creds, &'static str> {
+    // Issue #3988: a folder holding the rotator's recorded credit link has
+    // no login of its own; its login is the host file, read from there.
+    if super::rotate::credit_linked(&dir.join(CREDS)) {
+        return Err(reason::NO_FILE);
+    }
     match read_bounded_nofollow(&dir.join(CREDS), MAX_BODY) {
         Ok(None) => Err(reason::NO_FILE),
         Ok(Some((raw, meta))) => {

@@ -59,4 +59,51 @@ pub struct RotateJournal {
     /// Full identities accepted before exchange; absent in legacy journals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<super::super::login_identity::SwapIdentity>,
+    /// Issue #3988: the swap goes by the credit link (`credit_link`), with
+    /// the locks it took beyond the refresh locks above. Absent otherwise
+    /// and in older journals, which read unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<LinkJournal>,
+}
+
+/// Issue #3988: which link step a journal records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkKind {
+    /// The fallback's login moves to `~/.claude` and its folder gets a link.
+    In,
+    /// The linked fallback's login goes back to its folder for a plan login.
+    Out,
+    /// A plain file found where the link was goes back to `~/.claude`.
+    Back,
+}
+
+/// Where a lock the link steps took lies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LockAt {
+    Home,
+    /// The linked profile's folder.
+    Profile,
+}
+
+/// One lock the link steps took: where, which, and its inode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldLock {
+    pub at: LockAt,
+    /// The lock's file name, one of `credit_link::LOCKS`.
+    pub name: String,
+    pub ino: u64,
+}
+
+/// Issue #3988: the link step of a journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkJournal {
+    pub kind: LinkKind,
+    /// The linked profile (the credit fallback).
+    pub profile: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<HeldLock>,
 }
