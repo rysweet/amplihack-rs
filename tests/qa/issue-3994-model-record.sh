@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Issue #3994 (a): outside-in acceptance test of the built binary.
+# Issue #3994 (a) and (d): outside-in acceptance test of the built binaries.
 #
 # Each case runs one real `amplihack profile rotate watch` process against a
 # temporary HOME, a fake `claude`, an empty stand-in process table
@@ -22,10 +22,21 @@
 #      is left, and the watch stays.
 #   U. As A, with `--models Opus`: the record is left, but Fable is not
 #      counted by this host, so the watch stays.
+#   D. Part (d). The real `amplihack-hooks limit-resume` runs under a
+#      stand-in `claude -p` on `~/.claude` after a session limit stop on the
+#      live login. The transcript ends, as current clients write it, in
+#      three untimed lines after the timed error line. The hook reads the
+#      stop time from the timed line, hands the stop to the real
+#      `amplihack profile note-limit`, and the rotate log holds the record
+#      line; the watch moves and the hook exits 2.
+#   E. The twin of D: the transcript has only untimed lines. The hook hands
+#      nothing on and its resume log line names `no-stop-time`.
 #
 # Needs socat and jq (Linux). Runs locally and is not part of CI.
+# Cases D and E need AMPLIHACK_QA_HOOKS_BINARY.
 #
 # Usage: AMPLIHACK_QA_BINARY=target/debug/amplihack \
+#        AMPLIHACK_QA_HOOKS_BINARY=target/debug/amplihack-hooks \
 #        bash tests/qa/issue-3994-model-record.sh
 set -euo pipefail
 
@@ -41,6 +52,12 @@ abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 command -v socat >/dev/null 2>&1 || fail "socat is required for the stand-in endpoints"
 command -v jq >/dev/null 2>&1 || fail "jq is required to write the step's block"
 BIN="$(abs "$AMPLIHACK_QA_BINARY")"
+HOOKS=""
+if [[ -n "${AMPLIHACK_QA_HOOKS_BINARY:-}" ]]; then
+  [[ -x "$AMPLIHACK_QA_HOOKS_BINARY" ]] \
+    || fail "AMPLIHACK_QA_HOOKS_BINARY must name an executable candidate amplihack-hooks binary"
+  HOOKS="$(abs "$AMPLIHACK_QA_HOOKS_BINARY")"
+fi
 INTERVAL="${QA_WATCH_INTERVAL:-10}"
 # Seconds after a cycle line for the cycle to finish its decision.
 SETTLE="${QA_SETTLE_SECS:-4}"
@@ -48,8 +65,18 @@ SETTLE="${QA_SETTLE_SECS:-4}"
 SOCAT_PID=""
 DRAIN_PID=""
 WATCH_PID=""
+HOOK_PID=""
 WORK=""
+# The stand-in session and the hook it runs, by their own process ids.
+kill_hook() {
+  [[ -n "$HOOK_PID" ]] || return 0
+  local kids
+  kids="$(cat "/proc/$HOOK_PID/task/$HOOK_PID/children" 2>/dev/null || true)"
+  # shellcheck disable=SC2086
+  kill $kids "$HOOK_PID" 2>/dev/null || true
+}
 cleanup() {
+  kill_hook
   [[ -z "$WATCH_PID" ]] || kill "$WATCH_PID" 2>/dev/null || true
   [[ -z "$DRAIN_PID" ]] || kill "$DRAIN_PID" 2>/dev/null || true
   [[ -z "$SOCAT_PID" ]] || kill "$SOCAT_PID" 2>/dev/null || true
@@ -350,6 +377,97 @@ run_case model-u Fable --models Opus
 ! grep -Eq " swap live->" <<< "$LOG" || soft "case U: the watch moved for a model it does not count"
 [[ "$(live_token)" == "qa-live" ]] || soft "case U: ~/.claude holds $(live_token)"
 pass "case U: with --models Opus the Fable record was left and the watch stayed"
+fi
+
+# --- Cases D and E: a print-mode stop whose transcript ends in untimed lines --
+# A stand-in `claude -p` runs the real hook on a session limit stop on the
+# live login. `lines` is the transcript the session leaves: in D the timed
+# error line and then three untimed closing lines, in E the untimed lines
+# alone. The hook's stdout, stderr and exit status are printed.
+HOOK_STATUS=0
+print_mode_stop() { # case name, with-timed-line (yes|no)
+  local name=$1 timed=$2 transcript started end
+  transcript="$WORK/transcript.$name.jsonl"
+  : > "$transcript"
+  if [[ "$timed" == yes ]]; then
+    printf '{"type":"user","timestamp":"%s"}\n' "$(date -u -d '-40 seconds' +%Y-%m-%dT%H:%M:%S.000Z)" >> "$transcript"
+    printf '{"type":"assistant","timestamp":"%s","isApiErrorMessage":true}\n' "$(date -u -d '-2 seconds' +%Y-%m-%dT%H:%M:%S.000Z)" >> "$transcript"
+  fi
+  printf '{"type":"last-prompt","sessionId":"qa-3994-%s"}\n' "$name" >> "$transcript"
+  printf '{"type":"api-request-route","sessionId":"qa-3994-%s"}\n' "$name" >> "$transcript"
+  printf '{"type":"cost-state","sessionId":"qa-3994-%s"}\n' "$name" >> "$transcript"
+  chmod 600 "$transcript"
+  echo "  transcript, last lines by type:"
+  sed -E 's/^\{"type":"([a-z-]+)"(,"timestamp":"[^"]*")?.*/    \1\2/' "$transcript"
+  STOP_TEXT="You've hit your session limit · resets $(date -u -d '+3 hours' '+%-I%P') (UTC)"
+  printf '{"hook_event_name":"StopFailure","session_id":"qa-3994-%s","transcript_path":"%s","error":"rate_limit","error_details":"429","last_assistant_message":"%s"}' \
+    "$name" "$transcript" "$STOP_TEXT" > "$WORK/payload.$name.json"
+  started=$SECONDS
+  # shellcheck disable=SC2046
+  env -C "$WORK" -i $(cli_env | sed 's/AMPLIHACK_TEST_PROC_ROOT=[^ ]*//') \
+    HOOK="$HOOKS" AMPLIHACK_CLAUDE_PROFILE_ROOT="$ROOT" AMPLIHACK_CLAUDE_AUTO_SWITCH=1 \
+    AMPLIHACK_AMPLIHACK_BINARY_PATH="$BIN" \
+    bash -c 'exec -a claude /bin/sh -c "\"\$HOOK\" limit-resume < \"\$1\"; exit \$?" claude "$0" -p step-prompt' \
+    "$WORK/payload.$name.json" > "$WORK/hook.$name.out" 2> "$WORK/hook.$name.err" &
+  HOOK_PID=$!
+  echo "  $ claude -p step-prompt   (stand-in; runs amplihack-hooks limit-resume, pid <hook>)"
+  # A driver bound, not a judgement: the hook ends on its own.
+  end=$((SECONDS + INTERVAL * 4 + 60))
+  while (( SECONDS < end )) && kill -0 "$HOOK_PID" 2>/dev/null; do sleep 0.3; done
+  kill -0 "$HOOK_PID" 2>/dev/null && { soft "case $name: the hook was still running at the driver bound"; kill_hook; }
+  HOOK_STATUS=0
+  wait "$HOOK_PID" || HOOK_STATUS=$?
+  HOOK_PID=""
+  echo "  the hook exited $HOOK_STATUS, $((SECONDS - started)) s after it started"
+  sed 's/^/  stderr: /' "$WORK/hook.$name.err"
+}
+resume_log() { local f="$ROOT/.auto-switch.d/resume/resume.log"; [[ ! -f "$f" ]] || cat "$f"; }
+
+if want D || want E; then
+  [[ -n "$HOOKS" ]] || fail "cases D and E need AMPLIHACK_QA_HOOKS_BINARY"
+fi
+
+if want D; then
+new_home untimed-d live spare
+write_usage live 30 40
+write_usage spare 0 20
+watch_start
+# Two cycles, so the stop comes well after the setup's own switch record:
+# a stop within a second of a swap is one on the outgoing login.
+cycle_wait 1 $((INTERVAL * 3 + 30)) || soft "case D: no second cycle"
+sleep "$SETTLE"
+swapped && soft "case D: the watch moved before the stop"
+print_mode_stop D yes
+sleep "$SETTLE"
+watch_stop
+LOG="$(rotate_log)"
+show
+sed 's/^/  resume.log: /' <<< "$(resume_log)"
+echo "  ledger: overflow_blocked.live=$(jq -c '.overflow_blocked.live // null | if . == null then null else {reason, kind, until_minus_at: (.until - .at)} end' "$(LEDGER)")"
+[[ "$(jq -r ".overflow_blocked.live.kind // empty" "$(LEDGER)")" == session_limit ]] || soft "case D: the ledger holds no session-limit block on live"
+grep -q "ALERT: login $LIVE hit its session limit; blocked until " <<< "$LOG" || soft "case D: the rotate log holds no record line for the stop"
+grep -q " swap $LIVE->spare " <<< "$LOG" || soft "case D: no swap $LIVE->spare"
+[[ $HOOK_STATUS -eq 2 ]] || soft "case D: the hook exited $HOOK_STATUS, not 2"
+! grep -q "no-stop-time" <<< "$(resume_log)" || soft "case D: the hook found no stop time"
+pass "case D: the stop time came from the timed line before three untimed lines, the stop was recorded and the watch moved"
+fi
+
+if want E; then
+new_home untimed-e live spare
+write_usage live 30 40
+write_usage spare 0 20
+watch_start
+cycle_wait 1 $((INTERVAL * 3 + 30)) || soft "case E: no second cycle"
+sleep "$SETTLE"
+print_mode_stop E no
+sleep "$SETTLE"
+watch_stop
+LOG="$(rotate_log)"
+show
+sed 's/^/  resume.log: /' <<< "$(resume_log)"
+grep -q "detail=no-stop-time" <<< "$(resume_log)" || soft "case E: the resume log does not name no-stop-time"
+! grep -q " swap $LIVE->" <<< "$LOG" || soft "case E: the watch moved"
+pass "case E: with no timed line the stop was not handed on, and the hook named no-stop-time"
 fi
 
 [[ $FAILED -eq 0 ]] || fail "one or more cases failed"
