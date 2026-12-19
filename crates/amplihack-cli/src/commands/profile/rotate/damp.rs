@@ -23,9 +23,9 @@
 //! Issue #3879: a live usage read that answers HTTP 429 is not a reading and
 //! says nothing about the login's room. It is not counted ([`counted`]) and
 //! never causes the failed-probe swap ([`keep_on_429`]). Evidence still moves
-//! the host: a standing block makes the live reading no room, not failed.
+//! the host: a limit event makes the live reading no room, not failed.
 //! The cycle gives no label, so a 429 counts, on the `--credit-fallback`
-//! profile, which records no plan block, and on a login whose sign-in ends
+//! profile, which meets no plan limit, and on a login whose sign-in ends
 //! within the margin (`observe_decide`).
 
 use super::decide::{Decision, Reading, Reason, held};
@@ -121,8 +121,8 @@ pub fn must_leave(
 /// the live reading the decision used. When the read answered HTTP 429 and
 /// `live` is failed, the failed-probe swap becomes a stay, whatever the
 /// count, and a stay `damp` made from a threshold swap says the read was not
-/// counted. A standing block makes `live` no room, so a 429 never keeps a
-/// blocked login. Other decisions and notes pass unchanged.
+/// counted. A limit event makes `live` no room, so a 429 never keeps a
+/// login that met a limit. Other decisions and notes pass unchanged.
 pub fn keep_on_429(
     before: &Decision,
     d: Decision,

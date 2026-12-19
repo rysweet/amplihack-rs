@@ -25,7 +25,6 @@ use crate::commands::profile::usage_direct::{self, Endpoints, Request, reason};
 use crate::test_support::virtual_clock::VirtualClock;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -318,14 +317,7 @@ fn the_summary_counts_needs_sign_in_apart_from_unknown() {
     assert_eq!(skip_of(&snap, "odd"), Some(Skip::NoAccount));
     assert!(snap.candidates.contains(&n("plain")));
     let probes = vec![(n("plain"), rd(10.0, 10.0, None))];
-    let seen = build(
-        &snap,
-        Extra::default(),
-        &probes,
-        &BTreeMap::new(),
-        95,
-        now(),
-    );
+    let seen = build(&snap, Extra::default(), &probes, 95, now());
     let count = |want: fn(&Basis) -> bool| seen.logins.values().filter(|s| want(&s.basis)).count();
     assert_eq!(count(|b| *b == Basis::NeedsSignIn), 1);
     assert_eq!(count(|b| *b == Basis::IdentityUnavailable), 1);

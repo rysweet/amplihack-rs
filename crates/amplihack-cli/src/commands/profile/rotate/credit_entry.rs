@@ -11,9 +11,16 @@
 //! decision counts as a login without room, and the cycle decides again on
 //! the same readings, with the freshness gate. Each login is called at most
 //! once in a cycle, so this ends at an accepted login, a move to a plan
-//! login, or no move. A call that answers with a spend limit also writes
-//! the step's block on that login (`step_block::handoff::entry_block`), which
-//! stands until a later call on it is accepted (`call_check::for_cycle`).
+//! login, or no move. Issue #3997: a declined call keeps the login out for
+//! this cycle only and is stored nowhere; the next cycle that would move to
+//! it calls it again.
+//!
+//! Issue #3997 (R5): the same check comes before a move onto the credit
+//! fallback for want of plan room (`Reason::CreditFallback`), and before an
+//! ALERT cycle points new launches at a credit login (`credit_pointer`,
+//! `Seen::credit_pointable`). The pointer is written only for a login whose
+//! call was accepted in this cycle; a declined login is passed over like a
+//! declined move, and a pointer the rotator holds on it is cleared.
 //!
 //! When to move, and which login is next, are decided as before. A login
 //! whose call was already accepted this cycle is not called again. No call
@@ -40,7 +47,7 @@
 //!
 //! Issue #3782: no call is started once a stop is requested, and the answer
 //! to a call the stop cut short, `Cancelled` or any other, is dropped: no
-//! line, no block and no new decision. The decision is returned as it
+//! line and no new decision. The decision is returned as it
 //! stands, and the stop check that follows in `run_cycle` ends the cycle.
 //!
 //! Issue #3818: on a host whose `--models` setting names a model, the same
@@ -50,8 +57,7 @@
 //! model and is also this check, except after a failed exit or an empty
 //! answer. Its answer, folded, is handled here as above, with the model
 //! named in its line. Issue #3824: a limit answer writes only an ordinary
-//! bounded record for that model, without a whole-login block or recurring
-//! credit check. No answer is a fault on this host or of the run,
+//! bounded record for that model, and nothing for the whole login. No answer is a fault on this host or of the run,
 //! not an answer about the model, so it keeps the login out as above. A
 //! failed exit or an empty answer does not show whether the login accepts a
 //! call, since the model flag alone may have failed it. So, as
@@ -61,22 +67,42 @@
 //! check under the lock stays for either need ([`hold`]).
 
 use super::super::cycle::Ctx;
-use super::super::decide::Decision;
+use super::super::decide::{Decision, Reason};
 use super::super::log::{Sink, msg};
 use super::super::measure::timeout_quiet;
 use super::super::observe::{Measurement, Snap};
-use super::super::step_block::handoff;
 use super::model_entry;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::{CallAnswer, CallReply};
 use amplihack_utils::limit_model::LimitModel;
 
-/// The credit login `m` moves to, when it has no accepted call this cycle.
-/// A credit login is an entry of `snap`'s decision order whose tier is not
-/// the API key's, as `decide_with` counts it.
+/// The login `m` moves to on credits, when it has no accepted call this
+/// cycle: a credit login (an entry of `snap`'s decision order whose tier is
+/// not the API key's, as `decide_with` counts it), or the credit fallback
+/// taken for want of plan room.
+fn unchecked_move<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
+    let fallback = match &m.decision {
+        Decision::Swap {
+            to,
+            reason: Reason::CreditFallback,
+        } => Some(to),
+        _ => None,
+    };
+    super::model_avoid::credit_move(snap, m)
+        .or(fallback)
+        .filter(|to| !m.seen.extra.accepted.contains_key(*to))
+}
+
+/// [`unchecked_move`], or, for an ALERT decision, the credit login the
+/// cycle would point new launches at when it has no accepted call this
+/// cycle.
 fn unchecked<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
-    super::model_avoid::credit_move(snap, m).filter(|to| !m.seen.extra.accepted.contains_key(*to))
+    let pointed = (m.decision == Decision::Alert)
+        .then_some(m.seen.credit_pointable.as_ref())
+        .flatten()
+        .filter(|to| !m.seen.extra.accepted.contains_key(*to));
+    unchecked_move(snap, m).or(pointed)
 }
 
 /// The decision `m`, after the accepted-call check on each credit login it
@@ -137,8 +163,8 @@ pub(in crate::commands::profile::rotate) fn check(
 }
 
 /// The `answer` to the accepted-call check on the credit login `to`: an
-/// accepted call allows the move; any other keeps the login out, with its
-/// line and, for a spend limit, its block, and the decision is taken again.
+/// accepted call allows the move; any other keeps the login out for this
+/// cycle, with its line, and the decision is taken again.
 /// Issue #3818: when the call was the entry call naming `model`, its reply
 /// is given too (accepted, a limit or no answer; never a failed exit, which
 /// `check` hands to `model_entry`), the line names the model, and a limit
@@ -161,9 +187,6 @@ fn entered(
         return Ok(m);
     }
     out.emit(t, &not_entered(&to, answer, model.map(|(m, _)| m)));
-    if let (None, CallAnswer::SpendLimit { reset }) = (model, answer) {
-        handoff::entry_block(&ctx.rs, &to, t, reset);
-    }
     if let Some((model, CallReply::Limit { reset, .. })) = model {
         let record = model_entry::record(ctx, &to, model, reset, t);
         out.emit(t, &msg::model_entry_recorded(&to, model, record));
@@ -178,7 +201,8 @@ fn entered(
 }
 
 /// The decision `m` reached under the lock on the snapshot `snap`, with a
-/// move to a credit login that has no accepted call this cycle, or, issue
+/// move on credits ([`unchecked_move`]) that has no accepted call this
+/// cycle, or, issue
 /// #3818, to a login that needs a model entry call and had none, turned
 /// into a stay. Unchanged for a read-only cycle and without a check
 /// installed.
@@ -187,7 +211,7 @@ pub(in crate::commands::profile::rotate) fn hold(
     snap: &Snap,
     mut m: Box<Measurement>,
 ) -> Box<Measurement> {
-    let credit = ctx.call_check.is_some() && !ctx.read_only && unchecked(snap, &m).is_some();
+    let credit = ctx.call_check.is_some() && !ctx.read_only && unchecked_move(snap, &m).is_some();
     // Issue #3818: no call under the lock either for a model entry.
     if credit || model_entry::needed(ctx, snap, &m).is_some() {
         m.decision = Decision::Stay;

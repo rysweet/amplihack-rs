@@ -90,7 +90,7 @@ impl NoMove {
 }
 
 /// Why `decide` made no move on these readings. `candidates` are the logins
-/// the rotator may move to (plan logins, with a blocked one carrying no
+/// the rotator may move to (plan logins, with a limited one carrying no
 /// room), so a login another organisation holds is left out by the caller.
 pub fn no_move(
     s: &Settings,

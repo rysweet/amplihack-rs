@@ -4,22 +4,18 @@
 //! docs/reference/profile-command.md.
 //!
 //! Every line is fixed text with, at most, a cause word from [`cause`] or
-//! the two counts of [`stored`] in it. No value a ledger writer chose ever
-//! reaches a line here, and no log
-//! line anywhere names a stored block reason, so a process able to write
-//! the ledger cannot choose text in the rotate log.
+//! the two counts of [`stored`] in it. No value a ledger or hand-off writer
+//! chose ever reaches a line here, so a process able to write either cannot
+//! choose text in the rotate log.
 
 /// Why the watch loop stopped waiting. [`Reason::line`] is what it logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
-    /// The blocks recorded in `ledger.json` differ from those the last
-    /// cycle began with: a step or hook recorded a limit, `profile overflow
-    /// clear` removed one, or the last cycle recorded one itself. Also a
-    /// step's limit block handed to the rotator (issue #3515).
+    /// A step handed a limit event or a model record to the rotator (issues
+    /// #3515, #3997), or the model records in `ledger.json` differ from
+    /// those the last cycle began with.
     Ledger,
-    /// The earliest recorded reset fell due, so a blocked login is back.
-    Reset,
-    /// `--interval` passed with neither of the above.
+    /// `--interval` passed with no event.
     Interval,
 }
 
@@ -29,13 +25,12 @@ impl Reason {
     /// figures from their last reading (`cycle::event_read`). The cycle after
     /// an interval wake reads every login.
     pub fn event(self) -> bool {
-        matches!(self, Self::Ledger | Self::Reset)
+        self == Self::Ledger
     }
 
     pub fn line(self) -> &'static str {
         match self {
             Self::Ledger => "wake: ledger changed",
-            Self::Reset => "wake: reset due",
             Self::Interval => "wake: interval",
         }
     }

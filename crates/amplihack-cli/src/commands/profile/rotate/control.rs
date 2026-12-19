@@ -1,14 +1,13 @@
 //! `rotate status` and `rotate stop`: read the pid file and the ledger, and
-//! signal only a verified rotator. Also the ledger side of `profile
-//! overflow list` and `clear` (issue #1606).
+//! signal only a verified rotator.
 
 use super::daemon::{DaemonState, current_state, daemon_err, exe_name, proc_root, running_on_host};
 use super::identify::{self, LiveId};
-use super::ledger::{Phase, RotateLedger, RotateState, active_blocks};
+use super::ledger::{Phase, RotateLedger, RotateState};
 use super::log::msg;
 use super::{exhausted, history, hook_heal};
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::{State, now};
+use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::overflow_names;
 use crate::commands::profile::pointer;
@@ -26,11 +25,11 @@ mod status_fields;
 #[cfg(test)]
 pub(super) use status_fields::{Fallback, credit_fallback_line, credit_fallback_with};
 use status_fields::{api_key_line, last_cycle_line, overflow_line};
-pub(crate) use status_fields::{blocked_logins_line, credit_fallback, model_limit_lines};
+pub(crate) use status_fields::{credit_fallback, model_limit_lines};
 
 const STOP_WAIT: Duration = Duration::from_secs(10);
-/// How long `profile overflow clear` waits for the rotate state lock, and
-/// how long a step's spend block (issue #2890) waits before giving it up.
+/// How long a step waits for the rotate state lock to store its record of a
+/// limit on one model before giving it up.
 pub(super) const CLEAR_LOCK_WAIT: Duration = Duration::from_secs(10);
 
 /// The store whose rotator `status` and `stop` act on, and whether it was
@@ -64,8 +63,8 @@ fn followed(root: &Path, home: Option<&Path>) -> Result<(PathBuf, DaemonState), 
     Err(state)
 }
 
-/// Issue #3663: the profile root whose rotate ledger a step writes its limit
-/// block to and reads blocks from. It is `root`, the root the step resolved,
+/// Issue #3663: the profile root whose rotator a step hands its limit
+/// events and model records to. It is `root`, the root the step resolved,
 /// unless [`locate`]'s rule finds the rotator running under the root
 /// recorded in `~/.amplihack/rotate-root` and not under `root`. Steps then
 /// read and write the ledger the running rotator reads, as `status` and
@@ -100,13 +99,8 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     let ledger = rs.load_ledger();
     // One read, so the `overflow:`, `on credits:` and `default:` lines agree.
     let names = overflow_names(store.root());
-    // One clock too: both fields expire the same blocks, so reading it
-    // twice would let one list a block the other had just dropped.
     let at = now();
-    let overflow = overflow_line(&names, ledger.as_ref().map(Option::as_ref), at);
-    // Issue #2890: blocks on logins the `overflow:` field does not list,
-    // from the same ledger read.
-    let blocked_logins = blocked_logins_line(&names, ledger.as_ref().map(Option::as_ref), at);
+    let overflow = overflow_line(&names);
     let last_tag = ledger
         .as_ref()
         .ok()
@@ -115,7 +109,7 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         .and_then(|c| c.overflow.clone());
     let pin = super::pin::read(&rs);
     let on_overflow = on_overflow_line(&store, &rs, home, &names, last_tag.as_deref(), &pin, at);
-    let api_key = api_key_line(&store, home, ledger.as_ref().ok().and_then(Option::as_ref));
+    let api_key = api_key_line(&store, home);
     let live = match &ledger {
         Ok(l) => super::status_live(&store, &rs, home, l.as_ref().and_then(|l| l.live.clone())),
         Err(e) => super::handfix_msg::status_live_unreadable(super::ledger::refused_field(e)),
@@ -136,9 +130,7 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         eprintln!("{w}");
     }
     println!("{capacity}");
-    println!(
-        "overflow: {overflow}\napi key: {api_key}\nblocked logins: {blocked_logins}\non overflow: {on_overflow}"
-    );
+    println!("overflow: {overflow}\napi key: {api_key}\non overflow: {on_overflow}");
     let live_name = ledger.as_ref().and_then(|l| l.live.as_deref()); // Issue #3867.
     let fallback = status_fields::credit_fallback_line(&fallback, live_name);
     let shared = status_fields::shared_live_line(store.root(), state); // Issue #3157.
@@ -170,14 +162,15 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
         println!("{line}");
     }
     // Issue #1691: a hold leaves the switch as the last cycle, so say it.
-    // Issue #3981: annotated while a standing block, or a stored reading
-    // with no room, means the pin is not followed. The login identified in
+    // Issue #3981: annotated while a stored reading with no room means the
+    // pin is not followed. The login identified in
     // `~/.claude`, as the cycle gate uses, else the ledger's record.
     let id = home.and_then(|h| identify::live(&store, &rs, h).ok());
     let ledger_live = ledger.as_ref().and_then(|l| l.live.as_deref());
     let pin_live = super::pin::status_live(id.as_ref().map(|(i, _)| i), ledger_live);
-    let blocks = super::pin::blocks(&rs, &pin, pin_live.as_ref(), at);
-    if let Some(line) = super::pin::status_line(&pin, pin_live.as_ref(), &blocks, at) {
+    let none = BTreeMap::new(); // Events belong to a cycle; status reads none.
+    let out = super::pin::unserving(&rs, &pin, pin_live.as_ref(), &none, at);
+    if let Some(line) = super::pin::status_line(&pin, pin_live.as_ref(), &out) {
         println!("{line}");
     }
     for line in ledger.as_ref().map(status_alerts).unwrap_or_default() {
@@ -313,7 +306,8 @@ fn terminate(rs: &RotateState, pid: u32) -> Result<(), ProfileError> {
 
 /// The `on overflow:` value: `yes (<name>, held by switch)` when the pin
 /// names the live overflow profile and the pin gate holds at `now` (not
-/// while a standing block makes the cycle ignore it, issue #3981); `yes (<name>)` when the login identified in
+/// while a stored reading with no room makes the cycle ignore it, issue
+/// #3981); `yes (<name>)` when the login identified in
 /// `~/.claude` is an overflow profile and the rotator's last cycle recorded
 /// `overflow=in` or `on` (it found no plan capacity), `no (<name> is
 /// overflow; plan capacity remains)` when it is an overflow profile without
@@ -342,9 +336,9 @@ pub(super) fn on_overflow_line(
         Some((LiveId::Known(n), _)) if overflow.contains(&n) => {
             // A pin holds every cycle before the overflow policy runs, so a
             // `profile switch` onto an overflow profile spends credits until
-            // `profile switch --none`, plan capacity or not, unless it is blocked.
-            let blocks = super::pin::blocks(rs, pin, Some(&n), now);
-            let gate = super::pin::gate(pin, Some(&n), &blocks, now);
+            // `profile switch --none`, plan capacity or not, unless it cannot serve.
+            let out = super::pin::unserving(rs, pin, Some(&n), &BTreeMap::new(), now);
+            let gate = super::pin::gate(pin, Some(&n), &out);
             if *pin == super::pin::PinState::Pinned(n.clone())
                 && matches!(gate, super::pin::Gate::Held(_))
             {
@@ -358,39 +352,4 @@ pub(super) fn on_overflow_line(
         Some((LiveId::Known(_), _)) => "no".into(),
         _ => "-".into(),
     }
-}
-
-/// The active spend blocks under `root`, by profile name, with their end
-/// time. Empty when there is no ledger. Takes no lock.
-pub fn overflow_blocks(root: &Path, now: i64) -> Result<BTreeMap<String, i64>, ProfileError> {
-    let l = RotateState::new(root).load_ledger()?;
-    Ok(l.map(|l| {
-        active_blocks(&l, now)
-            .into_iter()
-            .map(|(n, b)| (n, b.until))
-            .collect()
-    })
-    .unwrap_or_default())
-}
-
-/// Removes the spend block for `name` under the rotate state lock, waiting
-/// up to [`CLEAR_LOCK_WAIT`]. `Ok(false)` when there was none. Never creates
-/// the ledger, and never writes it without the lock.
-pub fn clear_overflow_block(root: &Path, name: &ProfileName) -> Result<bool, ProfileError> {
-    let rs = RotateState::new(root);
-    if !crate::commands::profile::auto_switch::kit::exists(&rs.ledger) {
-        return Ok(false);
-    }
-    let state = State::new(root)?;
-    let Some(_lock) = state.try_lock(CLEAR_LOCK_WAIT)? else {
-        return Err(daemon_err("rotator busy, retry"));
-    };
-    let Some(mut l) = rs.load_ledger()? else {
-        return Ok(false);
-    };
-    if l.overflow_blocked.remove(name.as_str()).is_none() {
-        return Ok(false);
-    }
-    rs.save_ledger(&l)?;
-    Ok(true)
 }

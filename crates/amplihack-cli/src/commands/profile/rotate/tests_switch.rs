@@ -206,7 +206,7 @@ fn a_switch_pins_rotation_and_writes_the_default() {
     switch(&e, "spare").unwrap();
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("spare")));
     assert!(matches!(
-        pin::gate(&pin::read(&e.rs), None, &BTreeMap::new(), 0),
+        pin::gate(&pin::read(&e.rs), None, &BTreeMap::new()),
         Gate::Held(_)
     ));
     assert_eq!(pointer::read(&e.root).unwrap(), Some(n("spare")));
@@ -571,7 +571,7 @@ fn release_removes_the_pin_and_the_default_together() {
     );
     assert_eq!(pin::read(&e.rs), PinState::None);
     assert_eq!(
-        pin::gate(&pin::read(&e.rs), None, &BTreeMap::new(), 0),
+        pin::gate(&pin::read(&e.rs), None, &BTreeMap::new()),
         Gate::Open
     );
     assert_eq!(

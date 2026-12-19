@@ -174,13 +174,13 @@ pub struct OverflowPool<'a> {
     /// The overflow profiles in the order they are tried: tier, then file
     /// order within a tier.
     pub order: &'a [ProfileName],
-    /// Overflow profiles with an active spend block.
+    /// Overflow profiles this read keeps out (issue #3997: none stored).
     pub blocked: &'a [String],
     /// `None` when overflow may not be used at all: the gate's settings or
-    /// the spend blocks could not be read.
+    /// the rotate ledger could not be read.
     pub gate: Option<Gate>,
-    /// The API-key profile (issue #1700), also last in `order`. Its block,
-    /// when active, is in `blocked`.
+    /// The API-key profile (issue #1700), also last in `order`. When this read
+    /// keeps it out, it is in `blocked`.
     pub platform: Option<&'a ProfileName>,
     /// Every API-key profile, marked or not (issue #1804). None is a plan
     /// login: only `order` makes one a target.
@@ -206,7 +206,7 @@ impl OverflowPool<'_> {
 
     /// Whether [`select_with_overflow`] could ever choose `p`, whatever the
     /// readings say: a plan login, or an overflow profile while the gate is
-    /// open and no spend block holds it. Nothing while kinds are unknown, so
+    /// open and this read does not keep it out. Nothing while kinds are unknown, so
     /// an unmarked API-key profile (in `not_plan`, never in `order`) is never
     /// one (issue #1804). The takeover check (`takeover::could_take_over`,
     /// issue #1801) asks this before any reading exists, so it must stay the
@@ -303,8 +303,8 @@ pub fn way_off(r: Option<&Reading>, gate: Option<&Gate>, threshold: u8, now: i64
         || (gate.is_some() && r.is_some_and(|r| has_room(r, now)))
 }
 
-/// Whether overflow profile `name` may be used or stayed on: it has no
-/// active spend block. Its own plan reading does not count (issue #1694:
+/// Whether overflow profile `name` may be used or stayed on: this read
+/// does not keep it out. Its own plan reading does not count (issue #1694:
 /// "the plan limits shown for an overflow profile count as exhausted, but
 /// that profile is still usable"); the rotator's `next_overflow` skips an
 /// overflow profile only for a spend limit or a failed probe, and
@@ -365,12 +365,12 @@ pub fn unread_plan<'a>(pool: &Pool<'a>, ov: &OverflowPool<'_>) -> Vec<&'a Profil
 ///    and the most quota left: it costs nothing.
 /// 3. From the API-key profile (issue #1700): the first usable credit
 ///    profile, since credits cost less. `None` when `current` is an overflow
-///    profile without a spend block: it stays there.
+///    profile not kept out: it stays there.
 /// 4. While any plan profile, `current` included, has room, no per-token
 ///    profile at all: the best plan profile under the auto-switch threshold
 ///    ([`select`]), else the one with room that beats `current`, else `None`.
 /// 5. The first overflow profile in `ov.order` that is not `current`, not
-///    excluded, not blocked and `eligible`, when the gate's wait holds. The
+///    excluded, not kept out and `eligible`, when the gate's wait holds. The
 ///    API key also needs a reading for every plan profile ([`unread_plan`]).
 /// 6. Otherwise step 4's plan profile, which still beats an ALERT.
 ///

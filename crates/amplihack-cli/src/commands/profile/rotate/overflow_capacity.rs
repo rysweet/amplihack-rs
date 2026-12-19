@@ -90,7 +90,7 @@ pub fn passed(
 /// Issue #3568: the way off a login that cannot serve when
 /// `near::last_way_off` finds no eligible plan login: the plan login of
 /// `targets` that regains capacity first ([`regains`]). Logins with no known
-/// regain time, a blocked one included, are left out, and a tie goes to one
+/// regain time, a limited one included, are left out, and a tie goes to one
 /// not live in another rotator (issue #3157: none here has room, so the
 /// record decides only a tie), then to the first in `targets`. `None` when
 /// no regain time is known.
@@ -154,7 +154,7 @@ pub fn gate(s: &Settings) -> Gate {
 /// swap target needs; issues #3538 and #3765; issue #3860: above the ceiling
 /// too, below 100%), one that regains capacity
 /// within `--overflow-wait` ([`regains`], which counts the margin band as
-/// without room), or one whose state is unknown. A login with a recorded block
+/// without room), or one whose state is unknown. A login with a limit event
 /// is not room and holds nothing by itself. Issue #3765: nor is one short of
 /// `--session-at` minus `--margin`, which no swap can take. An eligible login
 /// without session room holds only the API key: it is a usable target when `key_only`, the API key

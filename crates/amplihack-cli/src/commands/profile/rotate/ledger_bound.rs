@@ -15,10 +15,9 @@
 //! file is within [`MAX_STATE`] and loads again.
 
 use super::model_limit::MAX_MODEL_LIMITS;
-use super::{MAX_ACCOUNT, MAX_BLOCKS, high_water};
+use super::{MAX_ACCOUNT, MAX_RECORDS, high_water};
 use crate::commands::profile::rotate::hand_fields::{MAX_GUIDANCE_LINE, MAX_GUIDANCE_LINES};
 use crate::commands::profile::rotate::plan_room::no_room::MAX_PROFILES;
-use crate::commands::profile::rotate::spend_blocks::MAX_KIND;
 use crate::commands::profile::rotate::swap_back::MAX_ENTRIES as MAX_SWAPPED_AWAY;
 
 /// The longest profile name (`valid_live_name`: at most 64 bytes of
@@ -102,15 +101,6 @@ const LIST_NAME: u64 = name_item(4);
 /// 74 bytes.
 const NO_ROOM_NAME: u64 = name_item(6);
 
-/// `overflow_blocked`, per block: `at`, `until`, and `reason` and `kind`,
-/// each a limit-kind token of at most `MAX_KIND` bytes. 255 bytes.
-const OVERFLOW_BLOCK: u64 = open(4, NAME)
-    + member(6, 2, INT)
-    + member(6, 5, INT)
-    + member(6, 6, plain(MAX_KIND as u64))
-    + member(6, 4, plain(MAX_KIND as u64))
-    + close(4);
-
 /// `sign_in_end_alerts`, per login: `end`, `days`, `margin`. 161 bytes.
 const SIGN_IN_END: u64 =
     open(4, NAME) + member(6, 3, INT) + member(6, 4, BOOL) + member(6, 6, BOOL) + close(4);
@@ -149,8 +139,8 @@ const ACCOUNTS: u64 = 6 * member(6, KEY, escaped(MAX_ACCOUNT as u64));
 /// `live`, `since`, `swapped_at`, `live_login_at`, `previous`,
 /// `home_unreadable_since`, `live_kind`, `switch_reread`; `last_cycle`'s
 /// five; `hand_suspect`'s two; `live_credentials`' three;
-/// `ended_observation`'s five; `platform_block`'s four; `no_room`'s `at`
-/// and `until`. 30 members, counted as 32 x 102 = 3264 bytes.
+/// `ended_observation`'s five; `no_room`'s `at` and `until`. 26 members,
+/// counted as 32 x 102 = 3264 bytes.
 const SCALARS: u64 = 32 * member(6, KEY, plain(NAME));
 
 /// The ledger's braces, and the line that opens and the line that closes
@@ -158,11 +148,11 @@ const SCALARS: u64 = 32 * member(6, KEY, plain(NAME));
 /// 48 x 46 = 2208 bytes.
 const FRAMING: u64 = 48 * (open(6, KEY) + close(6));
 
-/// The per-profile and per-entry fields at their caps: 256 x 736, 256 x 416,
-/// 64 x 245, 16 x 324, 16 x 94 and 16 x 2056, 350,176 bytes.
+/// The per-profile and per-entry fields at their caps: 256 x 736, 256 x 161,
+/// 64 x 245, 16 x 324, 16 x 94 and 16 x 2056, 284,896 bytes.
 const PER_ENTRY: u64 = MAX_PROFILES as u64
     * (LOGIN_FILE + NEEDS_SIGN_IN + 2 * LIST_NAME + NO_ROOM_NAME)
-    + MAX_BLOCKS as u64 * (OVERFLOW_BLOCK + SIGN_IN_END)
+    + MAX_RECORDS as u64 * SIGN_IN_END
     + MAX_MODEL_LIMITS as u64 * MODEL_LIMIT
     + high_water::MAX_ENTRIES as u64 * HIGH_WATER
     + MAX_SWAPPED_AWAY as u64 * SWAPPED_AWAY
@@ -170,7 +160,7 @@ const PER_ENTRY: u64 = MAX_PROFILES as u64
 
 /// The most bytes a rotate state file, the ledger, journal or pin, may hold:
 /// [`PER_ENTRY`] plus the fixed fields, rounded up to the next power of two.
-/// 359,716 bytes of fields, so 512 KiB.
+/// 294,436 bytes of fields, so 512 KiB.
 pub(crate) const MAX_STATE: u64 = (PER_ENTRY + ACCOUNTS + SCALARS + FRAMING).next_power_of_two();
 
 // Every other reader of the ledger must accept any ledger the rotator writes.

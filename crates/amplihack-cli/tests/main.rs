@@ -532,8 +532,8 @@ mod issue_2857_wakes_only_on_room;
 mod issue_2882_spend_limit_capacity_wait;
 #[path = "issue_2889_freshest_live_reading.rs"]
 mod issue_2889_freshest_live_reading;
-#[path = "issue_2890_spend_blocked_login.rs"]
-mod issue_2890_spend_blocked_login;
+#[path = "issue_2890_limit_handed_on.rs"]
+mod issue_2890_limit_handed_on;
 #[path = "issue_2909_limit_event.rs"]
 mod issue_2909_limit_event;
 #[path = "issue_2911_auto_switch_chosen_profile.rs"]
@@ -542,8 +542,6 @@ mod issue_2911_auto_switch_chosen_profile;
 mod issue_2911_codex_credits;
 #[path = "issue_2911_forged_limit_message.rs"]
 mod issue_2911_forged_limit_message;
-#[path = "issue_2911_limit_block_recorded.rs"]
-mod issue_2911_limit_block_recorded;
 #[path = "issue_2911_prompt_loss_ending.rs"]
 mod issue_2911_prompt_loss_ending;
 #[path = "issue_2911_prompt_loss_resumes.rs"]

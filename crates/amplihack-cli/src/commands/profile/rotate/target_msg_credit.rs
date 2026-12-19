@@ -1,7 +1,8 @@
 //! Credit context on target-choice lines (issue #3601). A credit login with
 //! a running session is not a target, and these lines show which credit
 //! logins a session kept out. Credit availability on a fallback comes from
-//! the overflow decision, including eligibility and spend blocks.
+//! the overflow decision, including eligibility and the logins with no room
+//! this cycle.
 
 use super::super::Reason;
 use super::{KEY_CREDIT_SESSION, Line, NO_CAPACITY, ProfileName, Seen, Settings, Snap, counts};
@@ -35,7 +36,7 @@ pub(super) fn session_alert(snap: &Snap, name: &str, seen: &Seen) -> Option<Line
 }
 
 /// The ending of a swap onto a plan login at or above `--session-at`, off a
-/// live login with an active block or out of overflow: whether a credit
+/// live login with a limit event this cycle or out of overflow: whether a credit
 /// login was usable, then [`suffix`]. Issue #3728,
 /// point 12: a move onto a credit login at or above `--session-at` says that
 /// no login below it had room. Nothing for any other swap.
@@ -51,7 +52,7 @@ pub(super) fn fallback(
         return "; no login below --session-at had room; credit target at or above --session-at"
             .to_string();
     }
-    let near = plan && past && (seen.live_blocked.is_some() || reason == Reason::OverflowOut);
+    let near = plan && past && (seen.live_limited.is_some() || reason == Reason::OverflowOut);
     if !near {
         return String::new();
     }

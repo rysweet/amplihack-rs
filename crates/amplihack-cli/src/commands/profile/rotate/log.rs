@@ -362,28 +362,16 @@ pub mod msg {
         format!("moved ~/.claude off API key profile {from} to {to}")
     }
 
-    /// A new API-key block.
-    pub fn alert_platform_block(reason: &str, until: i64) -> String {
-        format!(
-            "ALERT: the API key is blocked ({reason}) until {}; API-key profiles are not used",
-            super::timestamp(until)
-        )
-    }
-
-    /// The live API-key profile is blocked and nothing else can be used.
+    /// The live API-key profile has no room this cycle, for `reason` (a
+    /// fixed limit label), and nothing else can be used.
     pub fn alert_platform_stuck(reason: &str, live: &ProfileName) -> String {
         format!(
-            "ALERT: the API key is blocked ({reason}) and no plan or credit profile can be used; staying on {live}"
+            "ALERT: the API key has no room this cycle ({reason}) and no plan or credit profile can be used; staying on {live}"
         )
     }
 
     pub const AMBIGUOUS_PLATFORM: &str =
         "ALERT: more than one API-key profile could be live in ~/.claude; no swap";
-
-    /// A session saw a key error but the block could not be stored.
-    pub fn platform_block_not_recorded(kind: &str) -> String {
-        format!("platform block not recorded: {kind}")
-    }
 
     pub fn recovered(forward: bool, from: &ProfileName, to: &ProfileName) -> String {
         let what = if forward { "finished" } else { "rolled back" };

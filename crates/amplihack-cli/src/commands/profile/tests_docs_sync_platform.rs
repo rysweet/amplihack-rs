@@ -119,19 +119,15 @@ fn the_documented_log_lines_and_errors_are_present() {
         "would_refuse <name>: <reason>",
         "reason=plan-room",
         "moved ~/.claude off API key profile <name> to <target>",
-        "ALERT: the API key is blocked (<reason>) until <time>; API-key profiles are not used",
-        "ALERT: the API key is blocked (<reason>) and no plan or credit profile can be used; staying on <name>",
         "ALERT: more than one API-key profile could be live in ~/.claude; no swap",
         "ALERT: swap refused: <name> has no oauth login and is not an API-key profile",
         "skip: API-key profile <name> is not marked; it is never used. To allow per-token billing, run: amplihack profile overflow add <name>",
-        "platform block not recorded: <error kind>",
         "profile <name> is an API-key profile; the API-key tier is fixed at 10, so --tier cannot be set",
         "PlatformTierFixed",
         "api-key  api-key tier  not marked (not used)",
         "api-key  api-key tier  marked",
         "live: work is running on the API key (billed per token)",
         "api-key (billed per token)",
-        "overflow clear --platform",
         "amplihack profile kind set <name> <subscription|api-key|auto>",
     ] {
         assert!(REFERENCE.contains(s), "reference lacks: {s}");
@@ -148,10 +144,6 @@ fn the_how_tos_and_the_skill_describe_api_key_profiles() {
         assert!(doc.contains("API-key profile"), "{name}");
         assert!(doc.contains("billed per token"), "{name}");
     }
-    assert!(
-        ROTATION.contains("overflow clear --platform"),
-        "rotation how-to"
-    );
 }
 
 /// The launch guard is compiled only on Unix, and the reference says so.

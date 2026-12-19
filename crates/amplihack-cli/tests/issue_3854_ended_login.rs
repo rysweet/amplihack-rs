@@ -497,15 +497,7 @@ fn a_refresh_that_replaces_the_refresh_token_replaces_its_limit() {
     }
 }
 
-// --- the spend probe and the rotate cycle's call checks ---------------------
-
-/// The starts the wrapper logged for `X`'s folder that ran `claude -p`.
-fn calls_for_x(f: &Fixture) -> Vec<String> {
-    starts_for_x(f)
-        .into_iter()
-        .filter(|l| l.split(' ').any(|a| a == "-p"))
-        .collect()
-}
+// --- the spend probe ---------------------------------------------------------
 
 /// `X`'s usage endpoint answers with room in both windows and usage
 /// credits on, so `--spend` asks `claude` for its spend.
@@ -561,60 +553,6 @@ fn the_spend_probe_starts_no_claude_for_a_login_past_its_refresh_limit() {
                 starts_for_x(&f),
                 Vec::<String>::new(),
                 "the spend probe starts the wrapper: {}",
-                describe(&f, &out)
-            );
-        }
-    }
-}
-
-/// Marks `X` as a credit login with a standing week block a step wrote, so
-/// each rotate cycle makes the accepted-call check on it.
-fn x_is_a_blocked_credit_login(f: &Fixture) {
-    let out = run(f, &["profile", "overflow", "add", X], None);
-    assert!(out.status.success(), "{}", describe(f, &out));
-    let path = f.rotate_dir().join("ledger.json");
-    let mut ledger = f.ledger().unwrap();
-    let t = chrono::Utc::now().timestamp();
-    ledger["overflow_blocked"] = serde_json::json!({
-        X: {"at": t - 600, "until": t + 3 * 86_400, "reason": "spend_limit", "kind": "week_limit"}
-    });
-    assert!(path.starts_with(f.tmp.path()));
-    fs::write(&path, ledger.to_string()).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-}
-
-/// A rotate cycle makes no accepted-call check, and starts no `claude` at
-/// all, for a credit login with a standing block whose refresh token is past
-/// its limit, whether its access token has expired or has an hour left. The
-/// file is unchanged. The same login with no recorded limit gets its call
-/// (`claude -p` in its folder), so the cycle is shown to reach the check.
-#[test]
-fn a_rotate_cycle_calls_no_blocked_credit_login_past_its_refresh_limit() {
-    for (access_ms, ended) in [(-3_600_000, true), (3_600_000, true), (3_600_000, false)] {
-        let case = format!("{access_ms} {ended}");
-        let f = Fixture::new();
-        f.assert_isolated();
-        let now = now_ms();
-        set_login(&f, now + access_ms, ended.then_some(now - DAY_MS));
-        wrap(&f);
-        f.usage_direct(X, 40, 20);
-        x_is_a_blocked_credit_login(&f);
-        let before = login_bytes(&f);
-        let out = run(&f, &["profile", "rotate"], None);
-        assert!(out.status.success(), "{case}: {}", describe(&f, &out));
-        if ended {
-            assert_eq!(login_bytes(&f), before, "{case}: {}", describe(&f, &out));
-            assert_eq!(
-                starts_for_x(&f),
-                Vec::<String>::new(),
-                "{case}: {}",
-                describe(&f, &out)
-            );
-        } else {
-            assert_ne!(
-                calls_for_x(&f),
-                Vec::<String>::new(),
-                "{case}: the call check starts the wrapper: {}",
                 describe(&f, &out)
             );
         }

@@ -8,18 +8,16 @@
 //! cycle, while measuring and without the lock, the cycle makes one
 //! accepted-call check naming the record's model on each credit login with a
 //! standing credit record ([`for_cycle`]): `claude -p ... --model <model>`.
-//! An accepted answer ends the record under the lock ([`end_accepted`]),
-//! where `window_reset::lift_locked` ends blocks, with one log line. Any
-//! other answer leaves it standing. A call that got no answer from the login
-//! (no `claude`, the profile directory refused, the deadline reached) is
-//! kept with its cause and written to the rotate log, one line per record
-//! ([`not_ended`]), as `call_check::not_lifted` does for blocks, so that a
-//! record held up by a fault on this host is told apart from a login that is
-//! still limited. An accepted call that names no model
-//! (`call_check`, `credit_entry`) never ends a record. No call is made by a
-//! read-only cycle or without a check installed (`Ctx::model_check`), and,
-//! as for blocks (`call_check::for_cycle`, issue #3782), no call is started
-//! once a stop is requested (`Ctx::stopping`).
+//! An accepted answer ends the record under the lock ([`locked`]), with one
+//! log line. Any other answer leaves it standing. A call that got no answer
+//! from the login (no `claude`, the profile directory refused, the deadline
+//! reached) is kept with its cause and written to the rotate log, one line
+//! per record ([`not_ended`]), so that a record held up by a fault on this
+//! host is told apart from a login that is still limited. An accepted call
+//! that names no model (`call_check`, `credit_entry`) never ends a record.
+//! No call is made by a read-only cycle or without a check installed
+//! (`Ctx::model_check`), and (issue #3782) no call is started once a stop is
+//! requested (`Ctx::stopping`).
 //!
 //! The model is named as `claude --model` takes it, the noun in lower case
 //! (`fable`, `opus`, `sonnet`). `tests_issue_3768_claude.rs` runs [`check`]
@@ -27,11 +25,11 @@
 //! only `--model fable`.
 
 use super::super::cycle::Ctx;
+use super::super::decide::Probed;
 use super::super::ledger::RotateLedger;
 use super::super::log::{Sink, msg};
 use super::super::measure::timeout_quiet;
-use super::super::observe::Snap;
-use super::window_reset::credit_logins;
+use super::super::observe::{Probes, Snap};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::{self, CallAnswer, CallFault};
 use amplihack_utils::limit_model::LimitModel;
@@ -51,6 +49,30 @@ pub(in crate::commands::profile::rotate) type ModelCalls = BTreeMap<(ProfileName
 /// each with the login, the record's model and the cause.
 pub(in crate::commands::profile::rotate) type ModelUnanswered =
     Vec<(ProfileName, LimitModel, CallFault)>;
+
+/// What the cycle's calls naming a model showed ([`for_cycle`]): the
+/// accepted ones, and those that got no answer.
+pub(in crate::commands::profile::rotate) type Calls = (ModelCalls, ModelUnanswered);
+
+/// The credit logins of `snap`'s decision, by name (issue #3277).
+pub(in crate::commands::profile::rotate) fn credit_logins(snap: &Snap) -> Vec<ProfileName> {
+    snap.decision_overflow()
+        .into_iter()
+        .map(|e| e.name)
+        .collect()
+}
+
+/// The readings a cycle decided on: the live login's, under `live`, and each
+/// candidate's.
+pub(in crate::commands::profile::rotate) fn readings<'a>(
+    live: Option<&'a ProfileName>,
+    probe: &'a Probed,
+    probes: &'a [(ProfileName, Probed)],
+) -> impl Iterator<Item = (&'a ProfileName, &'a Probed)> {
+    live.map(|n| (n, probe))
+        .into_iter()
+        .chain(probes.iter().map(|(n, p)| (n, p)))
+}
 
 /// The production check: one short `claude -p` call under `name`'s login,
 /// with `--model` set to the model's noun in lower case, ended at `timeout`.
@@ -74,10 +96,7 @@ pub(in crate::commands::profile::rotate) fn check(
 /// with their cause for one log line each ([`not_ended`]). A declined call
 /// or a spend-limit answer leaves the record standing, as expected, with no
 /// line.
-pub(in crate::commands::profile::rotate) fn for_cycle(
-    ctx: &Ctx,
-    snap: &Snap,
-) -> (ModelCalls, ModelUnanswered) {
+pub(in crate::commands::profile::rotate) fn for_cycle(ctx: &Ctx, snap: &Snap) -> Calls {
     let mut calls = ModelCalls::new();
     let mut unanswered = ModelUnanswered::new();
     let Some(call) = ctx.model_check.filter(|_| !ctx.read_only) else {
@@ -148,19 +167,34 @@ pub(in crate::commands::profile::rotate) fn end_accepted(
     ended
 }
 
-/// [`end_accepted`] under the cycle's lock, with one line on `out` for each
-/// record ended. `true` when one was.
-pub(in crate::commands::profile::rotate) fn end_locked(
-    l: &mut RotateLedger,
+/// The ledger a cycle saves, loaded under the lock at `t`, with each credit
+/// record whose model call `accepted` records ended ([`end_accepted`]), and,
+/// issue #3706, each step record of a limit on one model that the readings
+/// the cycle acts on (`probed`, the live login's being `snap`'s) show has
+/// ended, with one log line for each. `accepted` is `Extra::model_accepted`.
+/// When one was ended the ledger is saved here, before any swap, which
+/// reloads it.
+pub(in crate::commands::profile::rotate) fn locked(
+    ctx: &Ctx,
+    out: &mut Sink,
+    snap: &Snap,
+    probed: Option<&Probes>,
     accepted: &ModelCalls,
     t: i64,
-    out: &mut Sink,
-) -> bool {
-    let ended = end_accepted(l, accepted, t);
+) -> Result<RotateLedger, crate::commands::profile::ProfileError> {
+    let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
+    let ended = end_accepted(&mut l, accepted, t);
     for (name, model) in &ended {
         out.emit(t, &msg::model_limit_call_accepted(name, *model));
     }
-    !ended.is_empty()
+    let pruned = probed.is_some_and(|(probe, probes)| {
+        let read = readings(snap.measured_live(), probe, probes);
+        super::super::ledger::model_limit::prune(&mut l, read, t, out)
+    });
+    if pruned || !ended.is_empty() {
+        ctx.rs.save_ledger(&l)?;
+    }
+    Ok(l)
 }
 
 /// The ledger the decision reads, with each credit record `accepted` ends

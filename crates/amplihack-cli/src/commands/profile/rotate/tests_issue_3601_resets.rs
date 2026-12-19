@@ -1,12 +1,15 @@
 //! Passed-reset recovery with unavailable credit, using private logins,
 //! stand-in readings and session observations. The cycle performs real
-//! swaps and ledger writes. No host session or login is read.
+//! swaps and ledger writes. No host session or login is read. Issue #3997:
+//! the live login's spend limit is a one-time event the cycle reads from a
+//! hand-off (`Fleet::limit`).
 
 use super::*;
 use crate::commands::profile::auto_switch::kit::Liveness;
 use crate::commands::profile::rotate::alert::alert_key;
 use crate::commands::profile::rotate::credit_pointer::KEY_CREDIT_POINTED;
 use crate::commands::profile::rotate::fresh::live::{Basis, Outlook};
+use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
 use std::path::Path;
 
 fn occupied_credit(_: &Path) -> Liveness {
@@ -29,41 +32,55 @@ fn occupied_cycle(f: &Fleet, table: &[(&str, Probed)], fresh: Probed) -> CycleOu
     run_tuned(f, settings(), live(), table, &[], Mode::Watch, &|ctx| {
         ctx.scan = occupied_credit;
         ctx.reread = Some(reader);
+        ctx.call_check = Some(accepted);
     })
 }
 
-fn assert_live_block(f: &Fleet) {
-    let ledger = f.e.rs.load_ledger().unwrap().unwrap();
-    assert_eq!(ledger.overflow_blocked["work"].until, clock() + DAY);
+/// The accepted-call check a real cycle makes, answering that the call was
+/// accepted (issue #3997: the pointer needs it in the cycle).
+fn accepted(
+    _: &crate::commands::profile::rotate::cycle::Ctx,
+    _: &ProfileName,
+    _: bool,
+    _: std::time::Duration,
+) -> crate::commands::profile::usage_cmd::CallAnswer {
+    crate::commands::profile::usage_cmd::CallAnswer::Accepted
+}
+
+/// The cycle read the live login's limit event and removed its hand-off.
+fn assert_event_read(f: &Fleet) {
+    let left = crate::commands::profile::rotate::step_block::handoff::pending(&f.e.rs);
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]
-fn a_passed_reset_recovers_capacity_with_credit_occupied_and_live_spend_blocked() {
+fn a_passed_reset_recovers_capacity_with_credit_occupied_and_live_spend_limited() {
     let f = issue_fleet(&[]);
-    f.block("work", "spend_limit", clock() + DAY);
+    f.limit("work", "spend_limit", clock() + DAY);
     let out = occupied_cycle(&f, &exhausted_table(passed()), roomy());
     let log = f.log();
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("p6"), "{log}");
     assert_eq!(reads(), vec!["p6".to_string()], "{log}");
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
-    assert_live_block(&f);
+    assert_event_read(&f);
 }
 
 #[test]
-fn occupied_credit_without_a_passed_reset_preserves_the_live_login_and_block() {
+fn occupied_credit_without_a_passed_reset_preserves_the_live_login() {
     let f = issue_fleet(&[]);
-    f.block("work", "spend_limit", clock() + DAY);
+    f.limit("work", "spend_limit", clock() + DAY);
     let out = occupied_cycle(&f, &exhausted_table(still_full()), roomy());
     let log = f.log();
     assert_eq!(out, CycleOutcome::Alerted, "{log}");
     assert!(f.live_is("work"), "{log}");
     assert!(reads().is_empty(), "{log}");
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
-    assert_live_block(&f);
+    assert_event_read(&f);
     // Issue #3733: the only usable credit login is held by a session, so new
-    // launches use it through the default pointer; the stored alert is that
-    // kind, for the live login.
+    // launches use it through the default pointer once its call is accepted
+    // this cycle (issue #3997); the stored alert is that kind, for the live
+    // login.
     let ledger = f.e.rs.load_ledger().unwrap().unwrap();
     let key = alert_key(KEY_CREDIT_POINTED, Some(&name("work")));
     assert_eq!(ledger.alert.as_deref(), Some(key.as_str()), "{log}");
@@ -72,44 +89,44 @@ fn occupied_credit_without_a_passed_reset_preserves_the_live_login_and_block() {
 #[test]
 fn a_failed_reread_with_occupied_credit_does_not_create_capacity() {
     let f = issue_fleet(&[]);
-    f.block("work", "spend_limit", clock() + DAY);
+    f.limit("work", "spend_limit", clock() + DAY);
     let out = occupied_cycle(&f, &exhausted_table(passed()), Probed::failed());
     let log = f.log();
     assert_eq!(out, CycleOutcome::Alerted, "{log}");
     assert!(f.live_is("work"), "{log}");
     assert_eq!(reads(), vec!["p6".to_string()], "{log}");
-    assert_live_block(&f);
+    assert_event_read(&f);
 }
 
 /// Issue #1906 changed this expectation (11 December 00:29Z case): the
 /// fallback onto p2, at 97% of its session, is no longer taken off the
-/// blocked live login, because p2 has no session room. After the re-read of
+/// limited live login, because p2 has no session room. After the re-read of
 /// p6 with the credit login occupied, the cycle stays with the ALERT.
 #[test]
 fn no_above_threshold_fallback_is_taken_after_rereading_with_occupied_credit() {
     let f = issue_fleet(&[]);
-    f.block("work", "spend_limit", clock() + DAY);
+    f.limit("work", "spend_limit", clock() + DAY);
     let out = occupied_cycle(&f, &issue_table(), still_full());
     let log = f.log();
     assert_eq!(out, CycleOutcome::Alerted, "{log}");
     assert!(f.live_is("work"), "{log}");
     assert_eq!(reads(), vec!["p6".to_string()], "{log}");
     assert_ne!(tag(&f).as_deref(), Some("in"), "{log}");
-    assert_live_block(&f);
+    assert_event_read(&f);
 }
 
 #[test]
-fn off_blocked_credit_without_another_credit_a_passed_reset_recovers_plan_capacity() {
+fn off_limited_credit_without_another_credit_a_passed_reset_recovers_plan_capacity() {
     let f = fleet(&["p2", "p3", "p4", "p6"], &[]);
     f.mark_overflow("work");
-    f.block("work", "spend_limit", clock() + DAY);
+    f.limit("work", "spend_limit", clock() + DAY);
     let out = cycle(&f, &exhausted_table(passed()), &[("p6", roomy())]);
     let log = f.log();
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("p6"), "{log}");
     assert_eq!(reads(), vec!["p6".to_string()], "{log}");
     assert_eq!(tag(&f).as_deref(), Some("out"), "{log}");
-    assert_live_block(&f);
+    assert_event_read(&f);
 }
 
 #[test]
@@ -179,11 +196,13 @@ fn recovering_a_passed_reset_does_not_bypass_failed_live_probe_damping() {
 /// still keeps the decision's credit availability.
 #[test]
 fn the_alert_keeps_the_decisions_credit_availability_when_a_reset_defers_credit() {
-    for blocked in [false, true] {
+    for limited in [false, true] {
         let f = issue_fleet(&[]);
-        f.block("work", "spend_limit", clock() + DAY);
-        if blocked {
-            f.block("credit", "spend_limit", clock() + DAY);
+        // This cycle's limit events, as the prelude reads them.
+        let mut extra = Extra::default();
+        extra.limited.insert(name("work"), SPEND_LIMIT);
+        if limited {
+            extra.limited.insert(name("credit"), SPEND_LIMIT);
         }
         let mut ctx = ctx_with(&f.e, stub);
         ctx.now = clock;
@@ -199,10 +218,10 @@ fn the_alert_keeps_the_decisions_credit_availability_when_a_reset_defers_credit(
             probe((100.0, clock() + 10 * MINUTE), (2.0, clock() + DAY)),
         ));
         let probes = table.into_iter().map(|(n, p)| (name(n), p)).collect();
-        let m = decide_with(&ctx, &snap, live(), probes, clock(), &Extra::default()).unwrap();
+        let m = decide_with(&ctx, &snap, live(), probes, clock(), &extra).unwrap();
         // Issue #1906: no fallback onto p2 at 97%, which has no session room.
         assert_eq!(m.decision, Decision::Alert);
-        assert_eq!(m.seen.credit_available, !blocked);
+        assert_eq!(m.seen.credit_available, !limited);
         assert!(m.seen.passed.is_empty());
     }
 }

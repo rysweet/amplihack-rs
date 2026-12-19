@@ -1,14 +1,17 @@
-//! Issue #3537: on a host with no running rotator, a step's spend block on a
-//! plan login ends for auto-switch once the login's stored reading, taken
-//! after the block, shows both windows below 100%.
+//! Issues #3537 and #3997: on a host with no running rotator, a mark an
+//! older binary left in the rotate ledger keeps no login out of
+//! auto-switch, whatever the login's stored reading shows: the takeover
+//! check counts any login the selection could choose once its readings
+//! allow (issue #1801).
 //!
 //! A private profile root in a temporary folder holds `a` (the step's own
-//! login), `b` (a plan login a step blocked until the first of next month,
-//! as a spend limit with no stated reset is) and `c` (a credit login marked
-//! in `overflow=`, so the selection's blocked list is read; the overflow
-//! gate is closed, so `c` itself never counts). No rotator runs and none is
-//! started. The tests assert on the takeover check and the selection's
-//! blocked list; they pin no wording and use no timer.
+//! login), `b` (a plan login the old ledger marks until the first of next
+//! month, as an older binary wrote for a spend limit with no stated reset)
+//! and `c` (a credit login marked in `overflow=`, so the selection's list of
+//! logins kept out is read; the overflow gate is closed, so `c` itself never
+//! counts). No rotator runs and none is started. The tests assert on the
+//! takeover check and that list; they pin no wording and use no timer.
+//! The old mark is written as raw JSON, as an older binary saved it.
 //!
 //! Wired from `takeover.rs`.
 
@@ -18,9 +21,7 @@ use super::super::overflow_inputs::OverflowInputs;
 use super::another_login_with;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::GateSource;
-use crate::commands::profile::rotate::ledger::{
-    OverflowBlock, RotateLedger, RotateState, spend_reset,
-};
+use crate::commands::profile::rotate::ledger::RotateState;
 use crate::commands::profile::store::ProfileStore;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -32,8 +33,9 @@ fn private(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-/// The store, with `b` blocked by a step's spend block written an hour ago,
-/// and `b`'s stored reading taken a minute ago with its week at `week`.
+/// The store, with an old ledger that marks `b` from an hour ago to a month
+/// ahead, and `b`'s stored reading taken a minute ago with its week at
+/// `week`.
 fn fleet(tmp: &tempfile::TempDir, week: f64) -> ProfileStore {
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let store = ProfileStore::new(tmp.path().join("root"));
@@ -53,18 +55,15 @@ fn fleet(tmp: &tempfile::TempDir, week: f64) -> ProfileStore {
     let at = now - 3_600;
     let rs = RotateState::new(store.root());
     rs.ensure().unwrap();
-    let mut l = RotateLedger {
-        live: Some("a".into()),
-        ..RotateLedger::default()
-    };
-    l.overflow_blocked.insert(
-        "b".into(),
-        OverflowBlock {
-            kind: Some("spend_limit".into()),
-            ..OverflowBlock::spend_limit_until(at, spend_reset(at))
-        },
-    );
-    rs.save_ledger(&l).unwrap();
+    let old = serde_json::json!({
+        "version": 1,
+        "live": "a",
+        "alert": null,
+        "overflow_blocked": {"b": {
+            "at": at, "until": now + 30 * 86_400, "reason": "spend_limit", "kind": "spend_limit",
+        }},
+    });
+    private(&rs.ledger, &old.to_string());
     let body = serde_json::json!({
         "version": 1,
         "accounts": {"b": {
@@ -86,8 +85,8 @@ fn fleet(tmp: &tempfile::TempDir, week: f64) -> ProfileStore {
     store
 }
 
-/// The takeover check for a step on `a`, and the selection's blocked list,
-/// with the overflow gate closed.
+/// The takeover check for a step on `a`, and the selection's list of logins
+/// kept out, with the overflow gate closed.
 fn read(store: &ProfileStore) -> (bool, Vec<String>) {
     let FileState::Valid(cfg) = config::read(store.root()) else {
         panic!("the test config must be valid");
@@ -99,27 +98,12 @@ fn read(store: &ProfileStore) -> (bool, Vec<String>) {
 }
 
 #[test]
-fn a_later_reading_with_room_makes_the_plan_login_available_to_auto_switch() {
-    let tmp = tempfile::tempdir().unwrap();
-    let store = fleet(&tmp, 40.0);
-    let (takes_over, blocked) = read(&store);
-    assert!(takes_over, "b can take over");
-    assert!(!blocked.iter().any(|n| n == "b"), "{blocked:?}");
-    let l = RotateState::new(store.root())
-        .load_ledger()
-        .unwrap()
-        .unwrap();
-    assert!(
-        l.overflow_blocked.contains_key("b"),
-        "read-only: the ledger is not rewritten"
-    );
-}
-
-#[test]
-fn a_later_reading_with_a_full_window_keeps_the_plan_login_blocked() {
-    let tmp = tempfile::tempdir().unwrap();
-    let store = fleet(&tmp, 100.0);
-    let (takes_over, blocked) = read(&store);
-    assert!(!takes_over, "b stays blocked");
-    assert!(blocked.iter().any(|n| n == "b"), "{blocked:?}");
+fn an_old_ledger_mark_keeps_no_plan_login_out_of_auto_switch() {
+    for week in [40.0, 100.0] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = fleet(&tmp, week);
+        let (takes_over, kept_out) = read(&store);
+        assert!(takes_over, "week {week}: b can take over");
+        assert!(kept_out.is_empty(), "week {week}: {kept_out:?}");
+    }
 }

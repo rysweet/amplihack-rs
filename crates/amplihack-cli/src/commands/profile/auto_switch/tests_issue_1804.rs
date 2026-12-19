@@ -679,11 +679,14 @@ fn a_rerun_onto_credits_gives_its_reason_and_claims_no_probe() {
             "per-token cred: no measured plan login below 100%, 0 not measured; earliest reset "
         ) && line.ends_with(
             " beyond overflow_wait; marked overflow tier 3; \
-                 no spend block; auto-switch from work"
+                 not probed; auto-switch from work"
         ),
         "{line}"
     );
-    assert!(!line.contains("probe"), "auto-switch runs no probe: {line}");
+    assert!(
+        !line.contains("probe ok"),
+        "auto-switch runs no probe: {line}"
+    );
 }
 
 #[test]
@@ -726,7 +729,7 @@ fn a_rerun_off_the_key_says_it_passed_no_wait() {
     let line = got.per_token.expect("credits still bill per token");
     assert!(
         line.contains("; leaving the API key, credits cost less; ")
-            && line.ends_with("; no spend block; auto-switch from console"),
+            && line.ends_with("; not probed; auto-switch from console"),
         "{line}"
     );
 }
@@ -795,7 +798,7 @@ fn swap_check_onto_credits_writes_the_reason_to_the_rotate_log() {
     assert!(
         lines[0].starts_with(
             "per-token cred: no measured plan login below 100%, 0 not measured; earliest reset "
-        ) && lines[0].ends_with("; no spend block; auto-switch from work"),
+        ) && lines[0].ends_with("; not probed; auto-switch from work"),
         "{lines:?}"
     );
 }

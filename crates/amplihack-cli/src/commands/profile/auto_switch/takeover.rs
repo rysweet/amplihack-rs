@@ -26,7 +26,6 @@ use super::state::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate;
 use crate::commands::profile::rotate::ledger::RotateState;
-use crate::commands::profile::rotate::step_block::standing_blocks;
 use crate::commands::profile::store::ProfileStore;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -94,10 +93,7 @@ pub(super) fn could_take_over_at(
 
 /// A stored profile on another account than `own` that the selection could
 /// choose once its readings allow: not excluded, no failed login probe (issue
-/// #3645, `probe-failed.json`), no active spend block (issue
-/// #3537: a step's block on a plan login that a later stored reading shows
-/// has room does not count, `step_block::standing_blocks`), a plan
-/// login or a usable overflow profile ([`OverflowPool::could_select`]), and
+/// #3645, `probe-failed.json`), a plan login or a usable overflow profile ([`OverflowPool::could_select`]), and
 /// passing the login checks ([`login_ready`]). Both rules are the ones
 /// `nested_candidate` applies, read from the same [`OverflowInputs`], so an
 /// unmarked API-key profile never counts (issue #1804) and the check never
@@ -144,26 +140,11 @@ fn another_login_in(
     logins: &OwnLogins<'_>,
 ) -> Option<bool> {
     let state = State::new(store.root()).ok()?;
-    let ledger = RotateState::new(&state.root).load_ledger().ok()?;
+    // An unreadable rotate ledger starts no wait, as before (#3997: it is
+    // read for nothing else here).
+    RotateState::new(&state.root).load_ledger().ok()?;
     let hosts = state.load_ledger().ok()?;
     let names = store.list().ok()?;
-    // Issue #3537: a step's block on a plan login that the login's stored
-    // reading shows has ended does not keep it out, as in the selection.
-    let not_plan = || {
-        let known = !overflow.kinds_unknown;
-        known.then(|| {
-            overflow
-                .order
-                .iter()
-                .chain(&overflow.not_plan)
-                .cloned()
-                .collect()
-        })
-    };
-    let blocked = ledger
-        .as_ref()
-        .map(|l| standing_blocks(store.root(), l, not_plan, fsx::now()))
-        .unwrap_or_default();
     let pool = overflow.pool();
     // Issue #3645: a login whose last probe failed on authentication is one
     // the selection refuses, so it is no reason to start a wait. A damaged
@@ -177,8 +158,7 @@ fn another_login_in(
         .iter()
         .filter_map(|n| ProfileName::parse(n).ok().map(|p| (n, p)))
         .filter(|(n, p)| {
-            !blocked.contains_key(*n)
-                && !failed.contains_key(n.as_str())
+            !failed.contains_key(n.as_str())
                 && !cfg.exclude.iter().any(|e| e == p)
                 && pool.could_select(p)
                 && login_ready(&state, overflow, logins, p)
@@ -217,7 +197,7 @@ pub(super) fn is_fresh(observed_at: i64, start: i64, now: i64) -> bool {
 /// Its reads are bounded: the effective configuration, the auto-switch
 /// ledger, the readings, a listing of the profile root, and the overflow
 /// inputs, which resolve each stored profile's kind and read the rotate
-/// ledger for spend blocks and the overflow gate. Each candidate costs one
+/// ledger and the overflow gate. Each candidate costs one
 /// further `stat` for its login file; on macOS a candidate without one is
 /// resolved once more through `kind::Ctx`, which is where the Keychain is
 /// asked (issue #2885).

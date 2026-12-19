@@ -3,8 +3,8 @@
 //!
 //! Contract:
 //! - `OverflowPool` gains `platform: Option<&ProfileName>`: the API-key
-//!   profile, which `tiers()` also put last in `order`. Its block, when
-//!   active, is in `blocked` like a spend block.
+//!   profile, which `tiers()` also put last in `order`. When it is kept out
+//!   this read, it is in `blocked`.
 //! - The API-key profile is never probed: it has no reading, and that never
 //!   makes it plan capacity (it is in `order`, so never in the plan pool).
 //! - Onto it only as the last overflow entry, when the gate allows and no
@@ -13,7 +13,7 @@
 //!   by the gate's test, else to the first usable credit profile; else it
 //!   stays (`None`).
 //! - A session on a credit profile never moves to the API key while it can
-//!   stay (no spend block).
+//!   stay (it is not kept out).
 //!
 //! Issue #1804:
 //! - `OverflowInputs` takes its order from `overflow::tiers_detail`: an
@@ -212,7 +212,7 @@ fn a_session_on_credits_never_moves_to_the_api_key_while_it_can_stay() {
 }
 
 #[test]
-fn a_session_on_spend_blocked_credits_moves_to_the_api_key() {
+fn a_session_on_credits_kept_out_moves_to_the_api_key() {
     let c = Case::all_plan_out().block("cred");
     assert_eq!(c.pick("cred").as_deref(), Some("console"));
 }
@@ -237,7 +237,7 @@ fn the_current_profile_with_room_keeps_work_off_the_api_key() {
 }
 
 #[test]
-fn a_spend_blocked_credit_session_does_not_move_to_the_api_key_while_a_plan_profile_has_room() {
+fn a_credit_session_kept_out_does_not_move_to_the_api_key_while_a_plan_profile_has_room() {
     let c = Case::all_plan_out()
         .block("cred")
         .with("spare", five_hour(99.0, 4 * 3600));

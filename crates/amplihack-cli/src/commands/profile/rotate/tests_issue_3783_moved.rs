@@ -1,7 +1,8 @@
 //! Issue #3783: a `$HOME/.claude` step whose host login moved while its
-//! attempt ran, or whose live login cannot be read at the limit, books no
-//! block on the login it started on and writes the unattributed line
-//! instead. A step whose login did not move books its limit as before.
+//! attempt ran, or whose live login cannot be read at the limit, hands no
+//! limit event to the rotator for the login it started on and writes the
+//! unattributed line instead. A step whose login did not move hands its
+//! limit on as before (issue #3997: a one-time event).
 //! Wired from `tests.rs`.
 //!
 //! The host is the #3504 cycle fixture: a private HOME and profile root
@@ -15,13 +16,13 @@
 //! real reader from a stand-in weekly-limit message whose reset is days
 //! away. A move is made by a stand-in swap record or by the ledger's live
 //! login. No login is read, no `claude` starts and no request is made. The
-//! tests assert on the blocks, the answer and the number of rotate-log
+//! tests assert on the hand-offs waiting, the answer and the number of rotate-log
 //! lines; none checks wording.
 
 use super::super::ledger::{RotateLedger, RotateState};
-use super::super::step_block::{note_unattributed, note_window_block};
+use super::super::step_block::{handoff, note_unattributed, note_window_limit};
 use super::super::tests_issue_1804_cycle::{CREDITS, Fx, n};
-use super::tests_issue_3504_cycle::{TIER1, listed, tier1_live};
+use super::tests_issue_3504_cycle::{TIER1, tier1_live};
 use super::tests_issue_3755_block::{host as split_host, step};
 use crate::commands::agent::procfs::override_proc_root;
 use crate::commands::profile::attempt::{Limited, Output};
@@ -40,8 +41,6 @@ use amplihack_utils::rotator_status::swap_record::{
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-
-const DAY: i64 = 86_400;
 
 /// `HOME` at the fixture's home, the profile root at the fixture's root,
 /// and nothing inherited that could point a read elsewhere.
@@ -99,12 +98,12 @@ fn weekly_limit() -> Limited {
 }
 
 /// What `auto_switch::rerun` does with the step's answer for a limit that
-/// names no model: a block on the login, or the unattributed line.
+/// names no model: a limit event for the login, or the unattributed line.
 fn book(root: &Path, refused: &Result<ProfileName, ProfileName>, lim: &Limited) {
-    let (kind, until) = lim.block.expect("a block value for the limit");
+    let (kind, until) = lim.block.expect("a limit kind for the limit");
     let at = now();
     match refused {
-        Ok(login) => note_window_block(root, login, at, until, kind, lim.window),
+        Ok(login) => note_window_limit(root, login, at, until, kind, lim.window),
         Err(began) => note_unattributed(root, began, at, kind),
     }
 }
@@ -136,6 +135,14 @@ fn write_record(root: &Path, from: &str, to: &str, at: i64) {
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
+/// Whether a limit event for `who` waits for the next cycle under `f`.
+fn handed_on(f: &Fx, who: &str) -> bool {
+    let prefix = format!("{who}.");
+    handoff::pending(&f.rs)
+        .iter()
+        .any(|n| n.starts_with(&prefix))
+}
+
 /// Sets the ledger's live login, as a swap or `profile switch` records it.
 fn ledger_live(f: &Fx, live: Option<&str>) {
     let mut l = f.rs.load_ledger().unwrap().unwrap();
@@ -145,7 +152,7 @@ fn ledger_live(f: &Fx, live: Option<&str>) {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_limit_with_no_move_during_the_attempt_blocks_the_start_login() {
+fn a_limit_with_no_move_during_the_attempt_is_handed_on_for_the_start_login() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, home) = host();
     let _env = private_env(&home, &f.root);
@@ -154,14 +161,13 @@ fn a_limit_with_no_move_during_the_attempt_blocks_the_start_login() {
     let refused = w.refused_profile(None).expect("a login to name");
     assert_eq!(refused, Ok(n(TIER1)), "the start login");
     book(&f.root, &refused, &lim);
-    let until = listed(&f, TIER1).expect("tier 1 is blocked");
-    assert!(until > now() + DAY, "until the stated reset days away");
-    assert_eq!(listed(&f, CREDITS), None);
+    assert!(handed_on(&f, TIER1), "an event for tier 1");
+    assert!(!handed_on(&f, CREDITS));
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_swap_record_written_during_the_attempt_blocks_no_login() {
+fn a_swap_record_written_during_the_attempt_hands_on_no_event() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, home) = host();
     let _env = private_env(&home, &f.root);
@@ -182,13 +188,13 @@ fn a_swap_record_written_during_the_attempt_blocks_no_login() {
     let lines = f.logged().len();
     book(&f.root, &refused, &lim);
     assert_eq!(f.logged().len(), lines + 1, "one unattributed line");
-    assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
-    assert_eq!(listed(&f, CREDITS), None, "nor is the login moved in");
+    assert!(!handed_on(&f, TIER1), "no event for tier 1");
+    assert!(!handed_on(&f, CREDITS), "nor for the login moved in");
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_different_live_login_at_the_limit_blocks_no_login() {
+fn a_different_live_login_at_the_limit_hands_on_no_event() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, home) = host();
     let _env = private_env(&home, &f.root);
@@ -202,13 +208,13 @@ fn a_different_live_login_at_the_limit_blocks_no_login() {
     let lines = f.logged().len();
     book(&f.root, &refused.unwrap(), &lim);
     assert_eq!(f.logged().len(), lines + 1, "one unattributed line");
-    assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
-    assert_eq!(listed(&f, CREDITS), None, "nor is the live login");
+    assert!(!handed_on(&f, TIER1), "no event for tier 1");
+    assert!(!handed_on(&f, CREDITS), "nor for the live login");
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_live_login_that_cannot_be_read_at_the_limit_blocks_no_login() {
+fn a_live_login_that_cannot_be_read_at_the_limit_hands_on_no_event() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, home) = host();
     let _env = private_env(&home, &f.root);
@@ -225,13 +231,13 @@ fn a_live_login_that_cannot_be_read_at_the_limit_blocks_no_login() {
     let lines = f.logged().len();
     book(&f.root, &refused, &lim);
     assert_eq!(f.logged().len(), lines + 1, "one unattributed line");
-    assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
-    assert_eq!(listed(&f, CREDITS), None);
+    assert!(!handed_on(&f, TIER1), "no event for tier 1");
+    assert!(!handed_on(&f, CREDITS));
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_swap_under_the_running_rotators_root_blocks_no_login_on_a_split_root() {
+fn a_swap_under_the_running_rotators_root_hands_on_no_event_on_a_split_root() {
     // The #3755 split: the step's store root is not the running rotator's
     // root, and the start login is read under the rotator's root. The move
     // check must read there too. The step's own root records tier 1 as live
@@ -256,6 +262,6 @@ fn a_swap_under_the_running_rotators_root_blocks_no_login_on_a_split_root() {
     let lines = f.logged().len();
     book(&f.root, &refused.unwrap(), &lim);
     assert_eq!(f.logged().len(), lines + 1, "one unattributed line");
-    assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
-    assert_eq!(listed(&f, CREDITS), None);
+    assert!(!handed_on(&f, TIER1), "no event for tier 1");
+    assert!(!handed_on(&f, CREDITS));
 }

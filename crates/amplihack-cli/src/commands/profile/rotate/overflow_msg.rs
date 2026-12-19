@@ -5,8 +5,8 @@
 
 use super::log::timestamp;
 use super::overflow::Hold;
+use super::spend_blocks::{SPEND_LIMIT, kind_label};
 use crate::commands::profile::name::ProfileName;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
 #[path = "overflow_names.rs"]
 mod names;
 use names::unread_names;
@@ -14,13 +14,6 @@ pub use names::{
     PlanNames, Unmeasured, model_counted, model_declined, model_way, not_measured, serve_way,
     stay_on_credit,
 };
-
-/// Issue #3981: a cycle that does not follow the pin on `name`, which has a
-/// standing block of fixed kind label `kind` until `until`.
-pub fn pin_blocked(name: &ProfileName, until: i64, kind: &str) -> String {
-    let at = super::decide::target_msg::utc_minute(until);
-    format!("skip: pin on {name} not followed: blocked until {at} ({kind}); ignored until then")
-}
 
 /// After `profile switch` onto API-key profile `name` (issue #1700).
 pub fn switch_platform_note(name: &ProfileName) -> String {
@@ -38,8 +31,8 @@ pub enum CheckNote {
     /// A credit profile's probe.
     Credit,
     /// A credit profile auto-switch chose. It has no probe of its own, so
-    /// all it knows is that the profile has no active spend block.
-    NoSpendBlock,
+    /// all it knows is that the profile is marked overflow.
+    Marked,
 }
 
 /// Why a move onto per-token profile `to` was allowed (issue #1804), written
@@ -106,7 +99,7 @@ fn per_token_line(to: &ProfileName, tier: u8, plan: &str, gate: &str, check: Che
     let check = match check {
         CheckNote::Key(detail) => format!("login check passed ({detail})"),
         CheckNote::Credit => "probe ok, no spend limit".to_string(),
-        CheckNote::NoSpendBlock => "no spend block".to_string(),
+        CheckNote::Marked => "not probed".to_string(),
     };
     format!("per-token {to}: {plan}; {gate}; marked overflow tier {tier}; {check}")
 }
@@ -234,134 +227,69 @@ pub fn off_overflow(from: &ProfileName, to: &ProfileName) -> String {
     format!("overflow: off {from}; back on plan profile {to}")
 }
 
-/// A spend block was recorded for overflow profile `name`.
-pub fn alert_spend_limit(name: &ProfileName, until: i64) -> String {
-    format!(
-        "ALERT: overflow profile {name} hit its spend limit; blocked until {}",
-        timestamp(until)
-    )
-}
-
-/// The spend-limit ALERT for an overflow profile that a `profile switch`
-/// pin holds the live login on. The rotator will not move off it while
-/// pinned, so the line says how to release it.
-pub fn alert_spend_limit_pinned(name: &ProfileName, until: i64) -> String {
-    format!(
-        "ALERT: overflow profile {name} hit its spend limit; blocked until {}; \
-         rotation is held on it by `profile switch`, so run \
-         `amplihack profile switch --none` to move off it",
-        timestamp(until)
-    )
-}
-
-/// `profile switch` refuses an overflow profile with an active spend
-/// block.
-pub fn switch_spend_blocked(name: &ProfileName, until: i64) -> String {
-    format!(
-        "overflow profile {name} is blocked for its spend limit until {}; \
-         clear the block with `amplihack profile overflow clear {name}` once \
-         credits are added",
-        timestamp(until)
-    )
-}
-
-/// A spend limit on overflow profile `name` that could not be stored
-/// as a block, and why. The cycle still leaves the profile alone.
-pub fn spend_limit_not_blocked(name: &ProfileName, why: &str) -> String {
-    format!("ALERT: overflow profile {name} hit its spend limit; not blocked ({why})")
-}
-
-/// A block a failed agent step recorded for the login it ran under (issues
-/// #2890, #2911). It says `login`, not `overflow profile`: the login is
-/// usually a plan login, which the rotator's own probe cannot see a spend
-/// limit on. `until` is the reset the message stated, and `kind` names the
-/// limit in the harness's own vocabulary, through
-/// [`LimitKind::noun`][crate::commands::recipe::run::limit_patterns::LimitKind::noun],
-/// a closed set of fixed words. For [`LimitKind::Spend`] the line is the
-/// one 1.2.193 wrote, byte for byte.
-pub fn alert_step_limit_block(name: &ProfileName, kind: LimitKind, until: i64) -> String {
-    format!(
-        "ALERT: login {name} hit its {}; blocked until {}",
-        kind.noun(),
-        timestamp(until)
-    )
-}
-
-/// A step's limit that could not be stored as a block, and why. `why` comes
-/// from a closed set of fixed strings in `step_block`; no text from the
-/// limit message, and no path, ever reaches it. The step plans its wait
-/// either way.
-pub fn step_limit_block_not_written(name: &ProfileName, kind: LimitKind, why: &str) -> String {
-    format!("ALERT: login {name} {} not blocked ({why})", kind.noun())
-}
-
-/// Issue #3515: on the step's own stderr only, a limit it could not store
-/// because the rotator held the lock, handed to the rotator to apply.
-pub fn step_limit_block_handed_on(name: &ProfileName, kind: LimitKind) -> String {
-    format!(
-        "amplihack: login {name} {} handed to the rotator (rotator busy)",
-        kind.noun()
-    )
-}
-
-/// Issue #3515: the rotator applied a block a step handed on. Logged once,
-/// when the block is inserted.
-pub fn alert_handed_on_limit_block(name: &ProfileName, kind: LimitKind, until: i64) -> String {
-    format!(
-        "ALERT: login {name} hit its {}; blocked until {} (handed on by a step)",
-        kind.noun(),
-        timestamp(until)
-    )
-}
-
 /// Issue #3515: a hand-off file that could not be read as one, removed
 /// unread so that it never stops a cycle.
 pub const HANDOFF_REMOVED: &str = "skip: an unreadable limit hand-off was removed";
 
-/// Issue #3515: hand-offs applied to the ledger that could not be saved.
-/// The files are kept, so the next cycle applies them again.
+/// Issue #3515: model limit records handed on and applied to the ledger
+/// that could not be saved. The files are kept, so the next cycle applies
+/// them again.
 pub const HANDOFF_NOT_SAVED: &str =
-    "skip: handed-on limit blocks kept for the next cycle (ledger not written)";
+    "skip: handed-on model limits kept for the next cycle (ledger not written)";
 
-/// Issue #3505: a reading taken after a step's session or week block was
-/// written shows that the window it was written for has reset, so the cycle
-/// ended the block. `limit` is the stored kind, shown only by its fixed label
-/// (`spend_blocks::kind_label`).
-pub fn block_window_reset(name: &ProfileName, limit: &str) -> String {
+/// Issue #3997: a limit a step, the stop hook, `profile note-limit` or an
+/// API-key error met on `name`, handed to the next rotate cycle. `kind` is a
+/// limit kind token, shown only by its fixed label.
+pub fn limit_noted(name: &ProfileName, kind: &str) -> String {
     format!(
-        "unblock: {name} {} block ended; a later reading shows its window has reset",
-        super::spend_blocks::kind_label(limit)
+        "ALERT: login {name} hit its {}; handed to the next rotate cycle",
+        kind_label(kind)
     )
 }
 
-/// Issue #3277: a spend or credit block a step wrote on a credit login ended,
-/// because a reading of that login taken after the block was written shows
-/// room in both its session and its week.
-pub fn block_contradicted(name: &ProfileName) -> String {
-    format!("unblock: block on {name} ended; a later reading of it shows room")
-}
-
-/// Issue #3537: a step's block on a plan login ended, because a reading of
-/// that login taken after the block was written shows both its windows below
-/// 100%.
-pub fn block_room_seen(name: &ProfileName) -> String {
+/// Issue #3997: a limit met on `name` that could not be handed to the
+/// rotator, and why. `why` comes from a closed set of fixed strings; no text
+/// from the limit message, and no path, ever reaches it.
+pub fn limit_not_noted(name: &ProfileName, kind: &str, why: &str) -> String {
     format!(
-        "unblock: step block on plan login {name} ended; a later reading shows both windows below 100%"
+        "ALERT: login {name} {} not handed to the rotator ({why})",
+        kind_label(kind)
     )
 }
 
-/// Issue #3568: a step's block on a credit login ended, because a call on
-/// that login was accepted.
-pub fn block_call_accepted(name: &ProfileName) -> String {
-    format!("unblock: block on credit login {name} ended; a call on it was accepted")
+/// Issues #1700 and #3997: an API-key error `kind` a step met when no
+/// API-key profile could be named, so nothing was handed on.
+pub fn key_limit_unattributed(kind: &str) -> String {
+    format!(
+        "ALERT: {} not handed to the rotator (API-key profile unknown)",
+        kind_label(kind)
+    )
+}
+
+/// Issue #3997: the cycle read a limit event on `name`: the login has no
+/// room for this cycle only.
+pub fn limit_event(name: &ProfileName, kind: &str) -> String {
+    format!(
+        "limit: login {name} hit its {}; no room this cycle",
+        kind_label(kind)
+    )
+}
+
+/// Issue #3997: this cycle's reading of the API-key profile `name` shows the
+/// spend limit: it has no room for this cycle only.
+pub fn key_spend_limit(name: &ProfileName) -> String {
+    format!(
+        "limit: API-key profile {name} hit its {}; no room this cycle",
+        kind_label(SPEND_LIMIT)
+    )
 }
 
 /// Issue #3537: a limit a step met on a credit login that is not live. No
-/// block is written: the login's own probe decides whether it can serve.
-pub fn step_limit_on_credit_login(name: &ProfileName, kind: LimitKind) -> String {
+/// event is handed on: the login's own probe decides whether it can serve.
+pub fn limit_on_credit_login(name: &ProfileName, kind: &str) -> String {
     format!(
-        "note: login {name} {} not blocked (credit login; its own probe decides)",
-        kind.noun()
+        "note: login {name} {} not counted (credit login; its own probe decides)",
+        kind_label(kind)
     )
 }
 

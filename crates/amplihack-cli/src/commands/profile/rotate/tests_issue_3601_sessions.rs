@@ -59,7 +59,7 @@ fn a_probe_or_command_helper_leaves_credit_eligible_through_the_swap() {
     for probe in [false, true] {
         let f = fleet(&["credit"], &[]);
         f.mark_overflow("credit");
-        f.block("work", "spend_limit", clock() + 86_400);
+        f.limit("work", "spend_limit", clock() + 86_400);
         let t = Table::new();
         if probe {
             t.process(
@@ -95,14 +95,14 @@ fn a_probe_or_command_helper_leaves_credit_eligible_through_the_swap() {
 }
 
 #[test]
-fn a_genuine_session_excludes_credit_and_preserves_the_blocked_live_login() {
+fn a_genuine_session_excludes_credit_and_preserves_the_limited_live_login() {
     for argv in [
         &["claude", "--resume"][..],
         &["claude", "-p", "Complete the work."][..],
     ] {
         let f = fleet(&["credit"], &[]);
         f.mark_overflow("credit");
-        f.block("work", "spend_limit", clock() + 86_400);
+        f.limit("work", "spend_limit", clock() + 86_400);
         let t = Table::new();
         t.process(&f, PID, "claude", argv, "credit");
         let _proc = override_proc_root(&t.root);
@@ -110,7 +110,6 @@ fn a_genuine_session_excludes_credit_and_preserves_the_blocked_live_login() {
         assert_eq!(cycle(&f), CycleOutcome::Alerted, "{}", f.log());
         assert!(f.live_is("work"));
         let ledger = f.e.rs.load_ledger().unwrap().unwrap();
-        assert!(ledger.overflow_blocked.contains_key("work"));
         assert_ne!(ledger.last_cycle.unwrap().overflow.as_deref(), Some("in"));
     }
 }

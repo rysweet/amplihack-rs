@@ -13,7 +13,7 @@
 //!   the maintainer's ruling on #3967: off a live login that cannot run, a
 //!   plan login whose own read failed in the cycle does not keep the
 //!   fallback out; one the cycle did not read still does.
-//! - Finding 7: an active credit-limit block keeps the fallback out.
+//! - Finding 7: a credit-limit event this cycle keeps the fallback out.
 //!
 //! Each test asserts which login is live after the cycle. None checks
 //! wording.
@@ -24,12 +24,11 @@ use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reading, Reason};
 use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
-use super::super::step_block::note_limit_block;
 use super::super::tests_issue_1804_cycle::{Fx, WORK, n};
-use super::tests_issue_3504_cycle::{RESET_IN, listed, swapped_earlier};
+use super::tests_issue_3504_cycle::swapped_earlier;
 use super::tests_issue_3867_cycle::{
-    RESERVE, SPARE, all_spent, decided, keep, live_after, logged, private_env, reading_of,
-    readings, room, spent, start, swapped_to,
+    RESERVE, SPARE, all_spent, decided, keep, limit_on, live_after, logged, private_env,
+    reading_of, readings, room, spent, start, swapped_to,
 };
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
@@ -112,7 +111,7 @@ fn a_plan_login_at_97_percent_of_its_week_with_session_room_keeps_the_fallback_o
 }
 
 /// Finding 2: after the move onto the fallback, whose reading is full and
-/// which has a session block (the usual way it fills), the ledger and the
+/// on which a step met its session limit (the usual way it fills), the ledger and the
 /// swap record give it room, as for a credit login, so a step waiting on
 /// the limit runs again.
 #[cfg(target_os = "linux")]
@@ -121,8 +120,7 @@ fn the_move_onto_the_fallback_records_room_and_a_waiting_step_runs_again() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(Some(RESERVE));
     let _env = private_env(&f, &c);
-    let until = Some(now() + RESET_IN);
-    note_limit_block(&f.root, &n(RESERVE), now() - 60, until, LimitKind::Session);
+    limit_on(&f, RESERVE, LimitKind::Session);
     all_spent();
     // A step on the live login met its limit a minute before the cycle.
     let before = wait_view(&f);
@@ -173,12 +171,12 @@ fn a_stay_on_the_fallback_for_want_of_plan_room_is_recorded_with_room() {
     }
 }
 
-/// Finding 2: on the fallback, room is whether a spend-limit block stands,
-/// so once a step records one there the stay is not on credits and the
-/// record gives no room.
+/// Finding 2: on the fallback, room is whether a spend-limit event names it
+/// this cycle, so once a step hands one on there the stay is not on credits
+/// and the record gives no room.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_spend_limit_block_on_the_live_fallback_records_no_room() {
+fn a_spend_limit_event_on_the_live_fallback_records_no_room() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(Some(RESERVE));
     let _env = private_env(&f, &c);
@@ -189,26 +187,22 @@ fn a_spend_limit_block_on_the_live_fallback_records_no_room() {
     );
     decided();
     swapped_earlier(&f);
-    let until = Some(now() + RESET_IN);
-    note_limit_block(&f.root, &n(RESERVE), now() - 60, until, LimitKind::Spend);
-    assert!(listed(&f, RESERVE).is_some(), "the spend block stands");
+    limit_on(&f, RESERVE, LimitKind::Spend);
     run_cycle(&mut c, Mode::Watch).unwrap();
     let (_, line, on_credit) = decided();
     assert!(!on_credit && logged(&f, &line), "{line:?}");
     assert!(!waiting_step_runs(&wait_view(&f), 60));
 }
 
-/// Finding 7: an active credit-limit block keeps the fallback out, as a
-/// spend-limit block does.
+/// Finding 7: a credit-limit event this cycle keeps the fallback out, as a
+/// spend-limit event does.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_fallback_with_a_credit_limit_block_is_not_taken() {
+fn a_fallback_with_a_credit_limit_event_is_not_taken() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(Some(RESERVE));
     let _env = private_env(&f, &c);
-    let until = Some(now() + RESET_IN);
-    note_limit_block(&f.root, &n(RESERVE), now() - 60, until, LimitKind::Credits);
-    assert!(listed(&f, RESERVE).is_some(), "the credit block stands");
+    limit_on(&f, RESERVE, LimitKind::Credits);
     all_spent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let (decision, line, _) = decided();
@@ -242,7 +236,10 @@ fn measure_with_last_good(
         .iter()
         .map(|c| (c.clone(), reading_of(c.as_str())))
         .collect();
-    let mut extra = Extra::default();
+    let mut extra = Extra {
+        limited: ctx.limited.clone(),
+        ..Extra::default()
+    };
     extra.labels.insert(n(SPARE), label);
     let full = LastGood {
         reading: Reading::EXHAUSTED,
@@ -343,7 +340,7 @@ fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none()
             skips: &[],
             measured: &measured,
             overflow: &|_| false,
-            block: &|_| None,
+            limited: &BTreeMap::new(),
             kept_out: &|_| false,
             read: &read,
             now: now(),

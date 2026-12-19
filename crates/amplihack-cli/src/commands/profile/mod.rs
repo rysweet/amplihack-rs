@@ -324,16 +324,6 @@ pub enum ProfileError {
         "profile {0} is an API-key profile; the API-key tier is fixed at 10, so --tier cannot be set"
     )]
     PlatformTierFixed(String),
-    /// `switch` onto an API-key profile while the API-key block is active.
-    #[error(
-        "profile {name}: the API key is blocked ({reason}) until {}",
-        block_end(*.until)
-    )]
-    PlatformBlocked {
-        name: String,
-        reason: String,
-        until: i64,
-    },
     #[error(
         "inherited AMPLIHACK_CLAUDE_PROFILE {value}: {}",
         .source.inherited_reason()
@@ -428,7 +418,6 @@ impl ProfileError {
             Self::PlatformTierFixed(_) => {
                 "run `amplihack profile overflow add <name>` without --tier"
             }
-            Self::PlatformBlocked { .. } => "amplihack profile overflow clear --platform",
             Self::Inherited { source, .. } if matches!(**source, Self::UnsupportedMode(_)) => {
                 "unset AMPLIHACK_CLAUDE_PROFILE and CLAUDE_CONFIG_DIR to run with --docker/--auto"
             }
@@ -457,19 +446,6 @@ impl ProfileError {
             Self::Leased { .. } | Self::HostsForeignAccount { .. } => self.to_string().into(),
             _ => "not usable".into(),
         }
-    }
-}
-
-/// When an API-key block ends, in the rotate log's time format.
-fn block_end(until: i64) -> String {
-    #[cfg(unix)]
-    {
-        rotate::timestamp(until)
-    }
-    #[cfg(not(unix))]
-    {
-        // No rotator records a block here; the epoch seconds are exact.
-        until.to_string()
     }
 }
 

@@ -39,12 +39,12 @@
 //! a plan login. The two cases differ.
 //!
 //! - Off a working login, the rule holds: `overflow-out` off a credit login
-//!   that can spend, or off the API key without a block, takes only a plan
+//!   that can spend, or off the API key with no limit event, takes only a plan
 //!   login with session room. Under `--session-at 95 --margin 3` the rotator
 //!   stays on such a login until a plan login is at 92% or less. The cost is
 //!   a few points of session billed to credit.
 //! - Off a login that cannot serve (issue #3758), the rule is set aside: a
-//!   credit login that cannot spend, or the API key while its block stands,
+//!   credit login that cannot spend, or the API key with a limit event,
 //!   already declines every call, so staying serves nothing. After the
 //!   credit and API-key tiers, the order is a plan login with session room;
 //!   else the best plan login below 100% of both windows, by the one
@@ -71,7 +71,7 @@ use super::{Decision, Measured, Probed, Reading, Windows};
 /// stay below under rule 2, when that rule applies to a decision on `live`;
 /// `None` when it does not. `live` holds the figures the decision uses (an
 /// outlook's projected figure included) with the live login's real windows;
-/// `not_run` is a live overflow login or a standing block on the live login.
+/// `not_run` is a live overflow login or a limit event on the live login.
 /// Rule 2 applies when the live login was read, its real session window and
 /// all-models week are below 100%, and the session figure the decision uses
 /// is at or above `--session-at`, so the session makes the swap due. A swap
@@ -201,7 +201,7 @@ pub(in crate::commands::profile::rotate) fn decide(
 /// rule gave it, or [`NoMove::NoSessionRoom`] when the guard applied and held
 /// back every login of `movable` with the room a move needs. `live` is the
 /// figures the ALERT came from, the live login's probe with its real windows,
-/// whether it is an overflow login, and whether it is blocked. Where
+/// whether it is an overflow login, and whether it met a limit. Where
 /// [`live_session`] gives no bound, the guard holds back only the logins
 /// rule 1 rules out, as in [`targets`]. The reset is the earliest one after `now` across the live
 /// login and `movable`.

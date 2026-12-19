@@ -1,8 +1,9 @@
-//! Issue #3504: a live credit login that is declined for its spend limit is
-//! blocked in the rotate ledger, and the same cycle follows the rule for a blocked live overflow login: the next
-//! overflow tier when the earliest plan reset is beyond `--overflow-wait`,
-//! otherwise an eligible plan login or, issue #3568, the plan login that
-//! regains capacity first.
+//! Issue #3504: a live credit login that met its spend limit has no room
+//! for the cycle that reads the limit event (issue #3997: a one-time
+//! hand-off, never a stored mark), and that cycle follows the rule for a
+//! live overflow login with no room: the next overflow tier when the
+//! earliest plan reset is beyond `--overflow-wait`, otherwise an eligible
+//! plan login or, issue #3568, the plan login that regains capacity first.
 //!
 //! The real `run_cycle` runs on the #1804 cycle fixture: a private HOME and
 //! profile root under the test's temporary folder. The invented credit
@@ -12,14 +13,15 @@
 //! decision. The plan login `work` is at 100% and resets in four hours,
 //! beyond `--overflow-wait 300`, so no plan login is usable.
 //!
-//! The tests assert on the outcome, on which login is live afterwards, and
-//! on the blocks `profile overflow list` reads. They pin no wording.
+//! The tests assert on the outcome and on which login is live afterwards.
+//! They pin no wording.
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Win, Windows};
 use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
-use super::super::overflow_blocks;
+use super::super::spend_blocks::SPEND_LIMIT;
+use super::super::step_block::handoff;
 use super::super::swap::{Source, swap};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{ino_at, login, private};
@@ -184,35 +186,30 @@ pub(super) fn swapped_earlier(f: &Fx) {
     f.rs.save_ledger(&l).unwrap();
 }
 
-/// The end of the block `profile overflow list` shows on `name`, if any.
-pub(super) fn listed(f: &Fx, name: &str) -> Option<i64> {
-    overflow_blocks(&f.root, now()).unwrap().get(name).copied()
-}
-
 pub(super) fn live_login(f: &Fx, name: &str) -> Option<u64> {
     ino_at(&f.root.join(name).join(CREDS))
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_credit_login_declined_for_spend_moves_to_tier_2_and_is_listed_as_blocked() {
+fn a_credit_login_that_met_its_spend_limit_moves_to_tier_2() {
     let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
-    // The record a session declined for spend left before issue #3537,
-    // which stops a step writing one on a credit login: seeded as the step's
-    // writer stored it, a spend block until the month's end.
-    seed_step_block(&f, TIER1);
-    assert!(listed(&f, TIER1).is_some(), "the spend limit is recorded");
+    // A step on tier 1 met its spend limit and handed it to this cycle.
+    spend_limit_event(&f, TIER1);
     let tier2 = live_login(&f, CREDITS);
     let (got, log) = run(&f, &mut c, tier1_below);
     assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
     assert_eq!(f.home_login(), tier2, "tier 2 is live: {log:?}");
-    assert!(listed(&f, TIER1).is_some(), "tier 1 is still blocked");
+    assert!(
+        handoff::pending(&f.rs).is_empty(),
+        "the event was read once"
+    );
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_credit_login_with_a_full_session_window_is_not_blocked_and_moves_to_tier_2() {
-    // Issue #3627: a full session window is not a block on a credit login.
+fn a_credit_login_with_a_full_session_window_moves_to_tier_2() {
+    // Issue #3627: a full session window is not a limit on a credit login.
     // Issue #3728: it is judged as a plan login is, so tier 1 at its session
     // limit is left for tier 2, which has room.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1,{CREDITS}:2"));
@@ -220,20 +217,19 @@ fn a_credit_login_with_a_full_session_window_is_not_blocked_and_moves_to_tier_2(
     let (got, log) = run(&f, &mut c, tier1_full);
     assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
     assert_eq!(f.home_login(), tier2, "tier 2 is live: {log:?}");
-    assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_blocked_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regains_first() {
+fn a_spent_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regains_first() {
     // Only tier 1 is marked: `team-credits` is a plan login, out of room,
     // and the API key is not marked. Issue #3568: with no eligible plan
-    // login, the blocked credit login is left for the plan login that
+    // login, the spent credit login is left for the plan login that
     // regains capacity first; both reset together, so the first one, `work`.
     // Issue #1906, rule 1, made this an ALERT; issue #3758 changed the
     // expectation back and kept the fixture, since tier 1 declines every call.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
-    seed_step_block(&f, TIER1);
+    spend_limit_event(&f, TIER1);
     let work = live_login(&f, WORK);
     // The freshness gate reads the target again, and finds it as measured.
     c.reread = Some(|_, _, _| (plan_out(), None));
@@ -241,7 +237,6 @@ fn a_blocked_credit_login_with_no_other_tier_moves_to_the_plan_login_that_regain
     let (got, log) = run(&f, &mut c, tier1_full_alone);
     assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
     assert_eq!(f.home_login(), work, "the plan login is live: {log:?}");
-    assert!(listed(&f, TIER1).is_some(), "tier 1 is listed as blocked");
 }
 
 /// The confirming read of the plan login that regains first gives its reset
@@ -269,7 +264,7 @@ fn a_second_later(mut p: Probed) -> Probed {
 #[test]
 fn the_move_to_the_plan_login_that_regains_first_survives_a_confirming_read_a_second_later() {
     let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
-    seed_step_block(&f, TIER1);
+    spend_limit_event(&f, TIER1);
     let work = live_login(&f, WORK);
     c.reread = Some(|_, _, _| (plan_out_a_second_later(), None));
     swapped_earlier(&f);
@@ -303,7 +298,7 @@ fn the_move_to_a_plan_login_its_week_keeps_full_survives_a_confirming_read_a_sec
     // reset a second later, so `team-credits` now regains first. The order
     // of the first reads holds whichever window keeps the target full.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
-    seed_step_block(&f, TIER1);
+    spend_limit_event(&f, TIER1);
     let work = live_login(&f, WORK);
     c.reread = Some(|_, _, _| (a_second_later(week_out()), None));
     swapped_earlier(&f);
@@ -387,7 +382,7 @@ fn the_kept_regain_order_never_makes_a_crossing_a_same_organisation_login_now_av
         f.store.add(&n(who)).unwrap();
         in_org(&f.root, who, OTHER_ORG);
     }
-    seed_step_block(&f, TIER1);
+    spend_limit_event(&f, TIER1);
     let north = live_login(&f, NORTH);
     c.reread = Some(south_joins_the_source);
     swapped_earlier(&f);
@@ -403,10 +398,10 @@ fn a_target_with_no_known_regain_on_its_confirming_read_is_not_taken() {
     // A plan login with no known reset is not chosen by the move to the one
     // that regains first, and its confirming read does not keep it either:
     // `work`, read with no reset time, is rejected. Issue #3962: tier 1 is
-    // full and blocked, so that rejection does not end the cycle's choice:
+    // full and met its spend limit, so that rejection does not end the cycle's choice:
     // the credit login, read in this cycle, is taken on that read.
     let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
-    seed_step_block(&f, TIER1);
+    spend_limit_event(&f, TIER1);
     let tier1 = f.home_login();
     c.reread = Some(|_, _, _| (no_reset(plan_out()), None));
     swapped_earlier(&f);
@@ -438,19 +433,17 @@ fn a_credit_login_below_a_full_session_window_and_not_declined_stays() {
     );
     assert_eq!(got, CycleOutcome::Stayed, "{log:?}");
     assert_eq!(f.home_login(), tier1, "tier 1 stays live: {log:?}");
-    assert_eq!(listed(&f, TIER1), None, "tier 1 is not blocked");
 }
 
-/// A spend block on `who` as a step's writer stored one before issue #3537:
-/// stating its kind, from now until the month's end.
+/// A step's spend limit on `who`, handed to the next cycle as a one-time
+/// event.
 #[cfg(target_os = "linux")]
-pub(super) fn seed_step_block(f: &Fx, who: &str) {
-    use super::super::ledger::OverflowBlock;
-    let mut l = f.rs.load_ledger().unwrap().unwrap();
-    let block = OverflowBlock {
-        kind: Some("spend_limit".into()),
-        ..OverflowBlock::spend_limit(now())
-    };
-    l.overflow_blocked.insert(who.into(), block);
-    f.rs.save_ledger(&l).unwrap();
+pub(super) fn spend_limit_event(f: &Fx, who: &str) {
+    assert!(handoff::hand_on(
+        &f.rs,
+        &n(who),
+        now() - 60,
+        None,
+        SPEND_LIMIT
+    ));
 }

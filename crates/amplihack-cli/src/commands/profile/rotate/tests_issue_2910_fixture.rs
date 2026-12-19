@@ -15,7 +15,7 @@
 //! `CODEX_HOME` and every credential variable are removed for the run (#2922).
 //!
 //! The decision clock is synthetic (`Ctx::now`), so a hold of 600 seconds is
-//! exactly 600 seconds and a block ends exactly when a test says.
+//! exactly 600 seconds and a hold ends exactly when a test says.
 //!
 //! In these fixtures the live login is `work`. On 22 November it was a login
 //! called `rrowan`; fixtures use neutral names.
@@ -43,11 +43,11 @@ use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, MeasureFn, Mode
 use crate::commands::profile::rotate::damp::hold_end::HoldEnd;
 use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::fresh::RereadFn;
-use crate::commands::profile::rotate::ledger::OverflowBlock;
 use crate::commands::profile::rotate::login_identity::Identity;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_with};
 use crate::commands::profile::rotate::settings::Settings;
+use crate::commands::profile::rotate::step_block::handoff;
 use crate::commands::profile::rotate::tests_revalidate_cause::{
     add_stored, confirm_fixture as confirm_observation, ctx_with, log_of, probes_for,
 };
@@ -127,9 +127,8 @@ pub(in crate::commands::profile::rotate) fn stub(
     let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
     let s = &ctx.settings;
     extra.full = super::stored_full::for_cycle(root, s, &probes, &overflow, live, kept, at);
-    // Issue #3568: the accepted calls, by the context's check.
-    extra.accepted =
-        crate::commands::profile::rotate::spend_blocks::call_check::for_cycle(ctx, snap).accepted;
+    // Issue #3997: this cycle's limit events, as the prelude read them.
+    extra.limited = ctx.limited.clone();
     let live_probe = sc.live.clone().expect("a live probe");
     // Issue #3724: the live login's last good reading, as the cycle sets it.
     extra.live_label = sc.live_label;
@@ -243,18 +242,24 @@ impl Fleet {
         self.e.rs.save_ledger(&l).unwrap();
     }
 
-    pub(in crate::commands::profile::rotate) fn block(&self, who: &str, kind: &str, until: i64) {
-        let mut l = self.e.rs.load_ledger().unwrap().unwrap();
-        l.overflow_blocked.insert(
-            who.into(),
-            OverflowBlock {
-                at: clock() - 60,
-                until,
-                reason: kind.into(),
-                kind: None,
-            },
-        );
-        self.e.rs.save_ledger(&l).unwrap();
+    /// Issue #3997: a limit of `kind` (a limit kind token) that a step met
+    /// on `who` a minute before the decision clock, stating the reset
+    /// `until`, handed to the next cycle as a one-time event. Only the cycle
+    /// that reads the hand-off counts it.
+    pub(in crate::commands::profile::rotate) fn limit(
+        &self,
+        who: &str,
+        kind: &'static str,
+        until: i64,
+    ) {
+        let at = clock() - 60;
+        assert!(handoff::hand_on(
+            &self.e.rs,
+            &name(who),
+            at,
+            Some(until),
+            kind
+        ));
     }
 
     /// A point of the usage history, `age` seconds before the decision clock.

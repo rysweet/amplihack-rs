@@ -1,30 +1,32 @@
 //! Issue #3754: a cycle that leaves a marked overflow profile live records
-//! its room (`last_cycle.live_room`) as whether a spend block stands on it,
-//! by the swap record's own test (`swap_record::spend_blocked`, #3484), and
-//! not from its plan figures, which a credit profile in use reads at 100%.
+//! its room (`last_cycle.live_room`) as whether it met no limit this cycle,
+//! by the swap record's own test (`Done::overflow_target`, #3484), and not
+//! from its plan figures, which a credit profile in use reads at 100%.
 //!
-//! Before the fix a move onto a credit profile with no block recorded
+//! Before the fix a move onto a credit profile with no limit recorded
 //! `live_room: false`, so a step's usage-limit wait read the swap as a move
 //! onto a full login and was never woken by it.
 //!
-//! The bit is pinned twice. The cycle tests run the real `run_cycle` on the #1804 credit fixture: `work`
-//! live and out of room, `team-credits` marked at tier 2, `more-credits` at
-//! tier 3 and `api-key` at the API-key tier. The usage source is a stand-in
-//! that calls the real decision; a credit profile reads 0% of the session
-//! and 100% of the plan week, as one in use does. The decision never leaves
-//! a credit profile live under a standing block (it moves off, tag `out`),
-//! so the block case is pinned on [`Done::live_room`] itself, with a real
-//! snapshot of the same fixture and a ledger the test writes. Nothing reads
-//! a real login, starts `claude` or uses the network.
+//! The bit is pinned twice. The cycle tests run the real `run_cycle` on the
+//! #1804 credit fixture: `work` live and out of room, `team-credits` marked
+//! at tier 2, `more-credits` at tier 3 and `api-key` at the API-key tier.
+//! The usage source is a stand-in that calls the real decision; a credit
+//! profile reads 0% of the session and 100% of the plan week, as one in use
+//! does. The decision never leaves a credit profile live with a limit event
+//! on it this cycle (issue #3997: it moves off, tag `out`), so that case is
+//! pinned on [`Done::live_room`] itself, with a real snapshot of the same
+//! fixture and the events the test names. Nothing reads a real login,
+//! starts `claude` or uses the network.
 //!
 //! Wired from `cycle_record.rs`, so the tests can reach the private
 //! `Done::live_room`.
 
 use super::super::super::decide::{Probed, Reading, Win, Windows};
 use super::super::super::identify::LiveId;
-use super::super::super::ledger::{KEY_EXHAUSTED, OverflowBlock, RotateLedger};
 use super::super::super::observe::{Measurement, Snap, decide_measured, snapshot};
 use super::super::super::overflow::Tag;
+use super::super::super::spend_blocks::{KEY_EXHAUSTED, SPEND_LIMIT};
+use super::super::super::step_block::handoff;
 use super::super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::super::tests_swap::{login, private};
 use super::super::{Ctx, CycleOutcome, Mode, run_cycle};
@@ -32,6 +34,7 @@ use super::Done;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, now};
 use crate::commands::profile::name::ProfileName;
+use std::collections::BTreeMap;
 use std::fs;
 
 const MORE: &str = "more-credits";
@@ -129,7 +132,7 @@ fn last_cycle(f: &Fx) -> (String, String, String, Option<bool>) {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_move_onto_a_credit_profile_with_no_block_records_room() {
+fn a_move_onto_a_credit_profile_with_no_limit_event_records_room() {
     let f = fleet();
     assert_eq!(cycle(&f), CycleOutcome::Swapped, "{:?}", f.logged());
     let (live, outcome, tag, room) = last_cycle(&f);
@@ -142,15 +145,25 @@ fn a_move_onto_a_credit_profile_with_no_block_records_room() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_stay_on_a_credit_profile_with_no_block_records_room() {
+fn a_stay_on_a_credit_profile_with_no_limit_event_records_room() {
     let f = fleet();
     cycle(&f);
-    // Every other marked profile blocked, so the stay is the decision.
-    let mut l = f.rs.load_ledger().unwrap().unwrap();
-    l.overflow_blocked
-        .insert(MORE.into(), OverflowBlock::spend_limit(now() - 60));
-    l.platform_block = Some(OverflowBlock::key(KEY_EXHAUSTED, now() - 60, now() + 3600));
-    f.rs.save_ledger(&l).unwrap();
+    // A limit event this cycle on every other marked profile, so the stay
+    // is the decision.
+    assert!(handoff::hand_on(
+        &f.rs,
+        &n(MORE),
+        now() - 60,
+        None,
+        SPEND_LIMIT
+    ));
+    assert!(handoff::hand_on(
+        &f.rs,
+        &n(KEY),
+        now() - 60,
+        None,
+        KEY_EXHAUSTED
+    ));
     cycle(&f);
     let (live, outcome, tag, room) = last_cycle(&f);
     assert_eq!(
@@ -162,12 +175,12 @@ fn a_stay_on_a_credit_profile_with_no_block_records_room() {
     assert_eq!(room, Some(true), "{:?}", f.logged());
 }
 
-// ── Done::live_room, with the ledger the test writes ─────────────────────
+// ── Done::live_room, with the limit events the test names ───────────────────────────────────
 
 /// `Done::live_room` for a cycle on the fixture's own snapshot with `tag`,
 /// having swapped `work` -> `team-credits` when `swapped`, and otherwise
-/// leaving the snapshot's live login in place, judged against `l`.
-fn live_room(f: &Fx, tag: Tag, swapped: bool, l: &RotateLedger) -> Option<bool> {
+/// leaving the snapshot's live login in place, with this cycle's `limited`.
+fn live_room(f: &Fx, tag: Tag, swapped: bool, limited: &Limited) -> Option<bool> {
     let ctx = f.ctx(|_| panic!("no login check"));
     let snap = snapshot(&ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
     let full_week = per_token().reading;
@@ -191,48 +204,43 @@ fn live_room(f: &Fx, tag: Tag, swapped: bool, l: &RotateLedger) -> Option<bool> 
         swapped: swapped.then_some(&moved),
         swapped_at: t,
         on_credit: false,
+        limited,
     };
-    d.live_room(l, ctx.settings.session_at)
+    d.live_room(ctx.settings.session_at)
 }
 
-fn blocked_on(name: &str) -> RotateLedger {
-    let mut l = RotateLedger::default();
-    l.overflow_blocked
-        .insert(name.into(), OverflowBlock::spend_limit(now() - 60));
-    l
+type Limited = BTreeMap<ProfileName, &'static str>;
+
+/// A spend-limit event on `name` this cycle.
+fn limited_on(name: &str) -> Limited {
+    BTreeMap::from([(n(name), SPEND_LIMIT)])
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_move_onto_a_credit_profile_under_a_standing_block_records_no_room() {
+fn a_move_onto_a_credit_profile_with_a_limit_event_records_no_room() {
     let f = fleet();
-    let open = RotateLedger::default();
+    let open = Limited::new();
     assert_eq!(live_room(&f, Tag::In, true, &open), Some(true));
     assert_eq!(
-        live_room(&f, Tag::In, true, &blocked_on(CREDITS)),
+        live_room(&f, Tag::In, true, &limited_on(CREDITS)),
         Some(false)
     );
-    // A block on another profile is not this one's.
-    assert_eq!(live_room(&f, Tag::In, true, &blocked_on(MORE)), Some(true));
+    // A limit event on another profile is not this one's.
+    assert_eq!(live_room(&f, Tag::In, true, &limited_on(MORE)), Some(true));
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_stay_on_a_credit_profile_under_a_standing_block_records_no_room() {
+fn a_stay_on_a_credit_profile_with_a_limit_event_records_no_room() {
     let f = fleet();
     cycle(&f);
-    let open = RotateLedger::default();
+    let open = Limited::new();
     assert_eq!(live_room(&f, Tag::On, false, &open), Some(true));
     assert_eq!(
-        live_room(&f, Tag::On, false, &blocked_on(CREDITS)),
+        live_room(&f, Tag::On, false, &limited_on(CREDITS)),
         Some(false)
     );
-    // An expired block no longer stands.
-    let mut l = RotateLedger::default();
-    let mut gone = OverflowBlock::spend_limit(now() - 7200);
-    gone.until = now() - 60;
-    l.overflow_blocked.insert(CREDITS.into(), gone);
-    assert_eq!(live_room(&f, Tag::On, false, &l), Some(true));
 }
 
 /// A move off a credit profile, and every cycle with no overflow tag,
@@ -242,6 +250,6 @@ fn a_stay_on_a_credit_profile_under_a_standing_block_records_no_room() {
 fn a_cycle_that_leaves_no_credit_profile_live_keeps_the_plan_rule() {
     let f = fleet();
     cycle(&f);
-    let open = RotateLedger::default();
+    let open = Limited::new();
     assert_eq!(live_room(&f, Tag::Out, false, &open), Some(false));
 }

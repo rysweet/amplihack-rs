@@ -1,32 +1,32 @@
-//! Issue #3981, after the block on the pinned login has ended: the pin then
-//! holds the host on whatever login the cycle moved to, which nobody pinned
-//! and no held cycle measures. A standing block on that live login releases
-//! the pin as a block on the pinned login does, and `rotate status` names the
-//! live login whenever it is not the pinned one. Session and week blocks
-//! (a window at 100%, which the issue names) release the pin too.
+//! Issue #3981, after the pinned login can serve again: the pin then holds
+//! the host on whatever login the cycle moved to, which nobody pinned and no
+//! held cycle measures. A limit on that live login releases the pin as one on
+//! the pinned login does, and `rotate status` names the live login whenever
+//! it is not the pinned one. Session and week limits (a window at 100%,
+//! which the issue names) release the pin too. Issue #3997: a limit a step
+//! meets is a one-time event the next cycle reads.
 //!
 //! The cycle test reuses the fixture and stubs of `tests_issue_3981_cycle`.
 
 use super::super::cycle::{CycleOutcome, Mode, run_cycle};
-use super::super::decide::target_msg::utc_minute;
 use super::super::decide::{Decision, Reading, Reason};
-use super::super::ledger::OverflowBlock;
-use super::super::log::{Sink, msg};
+use super::super::log::msg;
 use super::super::observe::{Measurement, Snap};
-use super::super::pin::{self, Gate, PinState};
+use super::super::pin::{self, Gate, PinState, Unserving};
+use super::super::spend_blocks::{SESSION_LIMIT, SPEND_LIMIT, WEEK_LIMIT};
 use super::super::step_block::handoff;
 use super::super::tests_swap::{env, ino_at, n};
 use super::tests_issue_3981_cycle::{
-    SPAN, ctx, hand_on_block, log, move_to_work, pin_file, pinned_on_credit_login,
+    ctx, hand_on_event, handoffs_left, log, move_to_work, pin_file, pinned_on_credit_login,
 };
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::commands::profile::name::ProfileName;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
-/// The decision with `work` live and spent and `spare` (its block over)
-/// with room: move back onto `spare`.
+/// The decision with `work` live and spent and `spare` with room: move back
+/// onto `spare`.
 fn move_to_spare() -> Measurement {
     let mut m = move_to_work();
     m.others = vec![(
@@ -59,13 +59,13 @@ fn e_measure(_: &super::super::cycle::Ctx, _: &Snap) -> Result<Measurement, Prof
 }
 
 #[test]
-fn a_block_on_the_live_login_the_pin_holds_releases_the_pin() {
+fn a_limit_event_on_the_live_login_the_pin_holds_releases_the_pin() {
     let e = env();
     pinned_on_credit_login(&e);
     let before = pin_file(&e);
     let t0 = now();
     E_CLOCK.store(t0, Ordering::SeqCst);
-    let until = hand_on_block(&e, t0);
+    hand_on_event(&e, t0);
     let mut c = ctx(&e, e_measure, e_clock);
     assert_eq!(
         run_cycle(&mut c, Mode::Watch).unwrap(),
@@ -75,126 +75,101 @@ fn a_block_on_the_live_login_the_pin_holds_releases_the_pin() {
     );
     assert_eq!(ino_at(&e.live()), Some(e.l), "work's login is live");
 
-    // The block on spare ends: the pin holds the host on work, which it
+    // The next cycle has no event: the pin holds the host on work, which it
     // does not name, and status says so.
-    E_CLOCK.store(until, Ordering::SeqCst);
     assert_eq!(run_cycle(&mut c, Mode::Watch).unwrap(), CycleOutcome::Held);
     assert_eq!(E_MEASURED.load(Ordering::SeqCst), 1);
+    let state = pin::read(&e.rs);
+    let none = BTreeMap::new();
+    let out = pin::unserving(&e.rs, &state, Some(&n("work")), &none, t0);
     assert_eq!(
-        pin::status_line(
-            &pin::read(&e.rs),
-            Some(&n("work")),
-            &pin::blocks(&e.rs, &pin::read(&e.rs), Some(&n("work")), until),
-            until
-        )
-        .as_deref(),
+        pin::status_line(&state, Some(&n("work")), &out).as_deref(),
         Some("hold: spare (holding live login work, not spare)")
     );
 
     // A step meets work's session limit: the next cycle must measure.
-    let work_until = until + SPAN;
-    assert!(handoff::hand_on(
-        &e.rs,
-        &n("work"),
-        until,
-        work_until,
-        LimitKind::Session
-    ));
-    handoff::apply_pending(&e.rs, until, &mut Sink::new(None, false, false));
-    let blocks = pin::blocks(&e.rs, &pin::read(&e.rs), Some(&n("work")), until);
-    let line = pin::live_blocked_line(&n("spare"), &n("work"), work_until, "session limit");
+    assert!(handoff::hand_on(&e.rs, &n("work"), t0, None, SESSION_LIMIT));
+    let limited = BTreeMap::from([(n("work"), SESSION_LIMIT)]);
+    let out = pin::unserving(&e.rs, &state, Some(&n("work")), &limited, t0);
+    let line = pin::not_followed_line(&n("spare"), &n("work"), (SESSION_LIMIT, None));
     assert_eq!(
-        pin::gate(&pin::read(&e.rs), Some(&n("work")), &blocks, until),
+        pin::gate(&state, Some(&n("work")), &out),
         Gate::Ignored(line.clone())
-    );
-    assert_eq!(
-        pin::status_line(&pin::read(&e.rs), Some(&n("work")), &blocks, until).unwrap(),
-        format!(
-            "hold: spare (live login work; not followed while work is blocked until {})",
-            utc_minute(work_until)
-        )
     );
     assert_eq!(
         run_cycle(&mut c, Mode::Watch).unwrap(),
         CycleOutcome::Swapped,
-        "the cycle measures and moves off the blocked live login: {}",
+        "the cycle measures and moves off the live login with no room: {}",
         log(&e)
     );
     assert_eq!(E_MEASURED.load(Ordering::SeqCst), 2, "measured again");
     assert_eq!(ino_at(&e.live()), Some(e.t), "spare's login is live again");
     assert!(log(&e).contains(&line), "{}", log(&e));
     assert_eq!(pin_file(&e), before, "the pin file is untouched");
+    assert!(!handoffs_left(&e), "the cycle removed the hand-off it read");
 }
 
-fn step_block(kind: &str, at: i64, until: i64) -> OverflowBlock {
-    OverflowBlock {
-        at,
-        until,
-        reason: kind.to_string(),
-        kind: Some(kind.to_string()),
-    }
+fn on(who: &str, why: Unserving) -> BTreeMap<ProfileName, Unserving> {
+    BTreeMap::from([(n(who), why)])
 }
 
 #[test]
-fn session_and_week_blocks_on_the_pinned_login_are_not_followed() {
+fn session_and_week_limits_on_the_pinned_login_are_not_followed() {
     let pinned = PinState::Pinned(n("spare"));
-    for (kind, label) in [
-        ("session_limit", "session limit"),
-        ("week_limit", "week limit"),
-    ] {
-        let blocks = BTreeMap::from([("spare".to_string(), step_block(kind, 100, 200))]);
-        assert_eq!(
-            pin::gate(&pinned, Some(&n("spare")), &blocks, 150),
-            Gate::Ignored(msg::pin_blocked(&n("spare"), 200, label)),
-            "{kind}"
-        );
-        assert_eq!(
-            pin::gate(&pinned, Some(&n("spare")), &blocks, 200),
-            Gate::Held(msg::held(&n("spare"))),
-            "{kind}: held again at the block's end"
-        );
+    let spare = n("spare");
+    for kind in [SESSION_LIMIT, WEEK_LIMIT] {
+        for why in [(kind, Some(200)), (kind, None)] {
+            assert_eq!(
+                pin::gate(&pinned, Some(&spare), &on("spare", why)),
+                Gate::Ignored(pin::not_followed_line(&spare, &spare, why)),
+                "{kind}"
+            );
+        }
     }
+    assert_eq!(
+        pin::gate(&pinned, Some(&spare), &BTreeMap::new()),
+        Gate::Held(msg::held(&spare)),
+        "held again once it can serve"
+    );
 }
 
 #[test]
 fn the_pin_gate_reads_the_live_login_only_when_it_is_another_profile() {
     let pinned = PinState::Pinned(n("spare"));
-    let on_work = BTreeMap::from([("work".to_string(), step_block("session_limit", 100, 200))]);
-    // A block on some login the pin does not hold changes nothing.
+    let (spare, work) = (n("spare"), n("work"));
+    let on_work = on("work", (SESSION_LIMIT, Some(200)));
+    // A login the pin does not hold that cannot serve changes nothing.
     assert_eq!(
-        pin::gate(&pinned, Some(&n("spare")), &on_work, 150),
-        Gate::Held(msg::held(&n("spare")))
+        pin::gate(&pinned, Some(&spare), &on_work),
+        Gate::Held(msg::held(&spare))
     );
     assert_eq!(
-        pin::gate(&pinned, None, &on_work, 150),
-        Gate::Held(msg::held(&n("spare")))
+        pin::gate(&pinned, None, &on_work),
+        Gate::Held(msg::held(&spare))
     );
-    // The live login is blocked: not followed, naming it.
+    // The live login cannot serve: not followed, naming it.
     assert_eq!(
-        pin::gate(&pinned, Some(&n("work")), &on_work, 150),
-        Gate::Ignored(pin::live_blocked_line(
-            &n("spare"),
-            &n("work"),
-            200,
-            "session limit"
+        pin::gate(&pinned, Some(&work), &on_work),
+        Gate::Ignored(pin::not_followed_line(
+            &spare,
+            &work,
+            (SESSION_LIMIT, Some(200))
         ))
     );
-    // A block on the pinned login is named first.
-    let both = BTreeMap::from([
-        ("work".to_string(), step_block("session_limit", 100, 200)),
-        ("spare".to_string(), step_block("spend_limit", 100, 300)),
-    ]);
+    // The pinned login is named first.
+    let mut both = on_work.clone();
+    both.insert(spare.clone(), (SPEND_LIMIT, None));
     assert_eq!(
-        pin::gate(&pinned, Some(&n("work")), &both, 150),
-        Gate::Ignored(msg::pin_blocked(&n("spare"), 300, "spend limit"))
+        pin::gate(&pinned, Some(&work), &both),
+        Gate::Ignored(pin::not_followed_line(&spare, &spare, (SPEND_LIMIT, None)))
     );
-    // Unblocked and drifted: held, and status names the live login.
+    // Both can serve and the host drifted: held, and status names the live login.
     assert_eq!(
-        pin::gate(&pinned, Some(&n("work")), &BTreeMap::new(), 150),
-        Gate::Held(msg::held(&n("spare")))
+        pin::gate(&pinned, Some(&work), &BTreeMap::new()),
+        Gate::Held(msg::held(&spare))
     );
     assert_eq!(
-        pin::status_line(&pinned, Some(&n("work")), &BTreeMap::new(), 150).as_deref(),
+        pin::status_line(&pinned, Some(&work), &BTreeMap::new()).as_deref(),
         Some("hold: spare (holding live login work, not spare)")
     );
 }

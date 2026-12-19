@@ -1,8 +1,9 @@
 //! Issue #3817: a step that stops at a spend limit while it runs on one
 //! model, on a plan login, records a limit on that model for that login,
-//! with the #3706 record and its ends, and writes no block. The rotator's
-//! #3706 rules then move the live login off for that model. A credit login,
-//! and a stop whose model cannot be told, keep the block they had before.
+//! with the #3706 record and its ends, and hands no limit event on. The
+//! rotator's #3706 rules then move the live login off for that model. A
+//! credit login, and a stop whose model cannot be told, hand the spend
+//! limit on for the login as before (issue #3997: a one-time event file).
 //!
 //! The first two tests run the real binary on the rotate fixture: a
 //! private HOME and profile root, the fixture's fake `claude`, wrapped so
@@ -28,6 +29,7 @@ use crate::support::wait::{Drained, spawn_once, wait_child, wait_until};
 use amplihack_utils::limit_model::LimitModel;
 use serde_json::{Value, json};
 use std::fs;
+use std::path::Path;
 use std::process::{Child, Stdio};
 
 /// The span of a record whose message stated no reset (#3706).
@@ -125,7 +127,7 @@ fn step_calls(f: &Fixture) -> u32 {
 }
 
 /// T1: a step on Fable meets the spend limit on the live plan login `work`.
-/// The ledger holds a Fable record for `work` and no block, and the next
+/// The ledger holds a Fable record for `work`, no event is handed on, and the next
 /// one-shot cycle moves the live login to `spare`, whose reading has room
 /// for Fable, while `work`'s other figures are stored as read.
 fn a_spend_stop_on_fable_moves_the_live_login(f: &Fixture, model: &str) {
@@ -138,12 +140,13 @@ fn a_spend_stop_on_fable_moves_the_live_login(f: &Fixture, model: &str) {
 
     let (mut child, drained) = start_step(f, model);
     // The step's stop is booked when the ledger holds a Fable record or a
-    // block for `work`; the step's end means it was booked as neither.
-    wait_until("the step's Fable record, block or end", || {
-        let booked = f.ledger().is_some_and(|l| {
-            l["model_limits"]["work"]["Fable"].is_object()
-                || l["overflow_blocked"].get("work").is_some()
-        });
+    // limit event for `work` is handed on; the step's end means it was
+    // booked as neither.
+    wait_until("the step's Fable record, event or end", || {
+        let booked = f
+            .ledger()
+            .is_some_and(|l| l["model_limits"]["work"]["Fable"].is_object())
+            || !limit_events(&f.rotate_dir(), "work").is_empty();
         booked || child.try_wait().ok().flatten().is_some()
     });
     let l = f.ledger().unwrap();
@@ -153,7 +156,7 @@ fn a_spend_stop_on_fable_moves_the_live_login(f: &Fixture, model: &str) {
     assert_eq!(rec["stated"], false, "{l}");
     let span = rec["until"].as_i64().unwrap() - rec["at"].as_i64().unwrap();
     assert_eq!(span, WEEK, "{l}");
-    assert!(l["overflow_blocked"].get("work").is_none(), "{l}");
+    assert!(limit_events(&f.rotate_dir(), "work").is_empty(), "{l}");
     assert_eq!(step_calls(f), 1, "the step is waiting");
 
     answer(f, "work", 12, 22, &[("Opus", 30)]);
@@ -167,7 +170,6 @@ fn a_spend_stop_on_fable_moves_the_live_login(f: &Fixture, model: &str) {
         "{l}\nrotate stderr: {}",
         text(&rotated.stderr)
     );
-    assert!(l["overflow_blocked"].get("work").is_none(), "{l}");
 
     let status = wait_child("the step", &mut child);
     let (_, stderr) = drained.finish("the step");
@@ -232,12 +234,27 @@ fn spend_stop_on_x(f: &StepFixture, model: Option<&str>) -> std::process::Output
     out
 }
 
-/// The spend block on X as main writes it, and no record for any model.
-fn assert_spend_block_and_no_model_record(f: &StepFixture, case: &str) {
+/// The limit events handed on for `login` under the rotate folder `rotate`
+/// (issue #3997), parsed.
+fn limit_events(rotate: &Path, login: &str) -> Vec<Value> {
+    let Ok(entries) = fs::read_dir(rotate.join("handoff")) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|e| serde_json::from_slice::<Value>(&fs::read(e.path()).ok()?).ok())
+        .filter(|h| h["login"] == login && h.get("kind").is_some())
+        .collect()
+}
+
+/// The spend limit handed on for X as one event of kind `spend`, and no
+/// record for any model.
+fn assert_spend_event_and_no_model_record(f: &StepFixture, case: &str) {
     let l = step_ledger(f);
-    let block = &l["overflow_blocked"]["X"];
-    assert_eq!(block["kind"], "spend_limit", "{case}: {l}");
-    assert_eq!(block["reason"], "spend_limit", "{case}: {l}");
+    let events = limit_events(&f.profiles.join(".auto-switch.d/rotate"), "X");
+    assert_eq!(events.len(), 1, "{case}: {events:?}");
+    assert_eq!(events[0]["kind"], "spend", "{case}: {events:?}");
     assert!(
         l["model_limits"].get("X").is_none(),
         "{case}: no model record on X: {l}"
@@ -258,15 +275,15 @@ fn start_fields(out: &std::process::Output) -> std::collections::BTreeMap<String
         .collect()
 }
 
-/// T2: on a credit login, `--model fable` changes nothing: the spend block
+/// T2: on a credit login, `--model fable` changes nothing: the spend event
 /// and the credit login's wait, which a login change ends (#3627).
 #[test]
-fn a_credit_login_keeps_its_spend_block_and_wait_with_model_fable() {
+fn a_credit_login_keeps_its_spend_event_and_wait_with_model_fable() {
     let f = with_profiles();
     let out = f.run(&mut f.cmd(&["profile", "overflow", "add", "X"]));
     assert!(out.status.success(), "overflow add X: {}", describe(&out));
     let out = spend_stop_on_x(&f, Some("fable"));
-    assert_spend_block_and_no_model_record(&f, "credit login");
+    assert_spend_event_and_no_model_record(&f, "credit login");
     let start = start_fields(&out);
     assert_eq!(
         start.get("wait").map(String::as_str),
@@ -281,13 +298,13 @@ fn a_credit_login_keeps_its_spend_block_and_wait_with_model_fable() {
 }
 
 /// T3: on a plan login, a stop whose model cannot be told keeps the spend
-/// block: with no `--model`, and with a model that names none of the models
+/// event: with no `--model`, and with a model that names none of the models
 /// a limit names.
 #[test]
-fn a_spend_stop_whose_model_cannot_be_told_keeps_the_spend_block() {
+fn a_spend_stop_whose_model_cannot_be_told_keeps_the_spend_event() {
     for model in [None, Some("haiku")] {
         let f = with_profiles();
         spend_stop_on_x(&f, model);
-        assert_spend_block_and_no_model_record(&f, &format!("--model {model:?}"));
+        assert_spend_event_and_no_model_record(&f, &format!("--model {model:?}"));
     }
 }

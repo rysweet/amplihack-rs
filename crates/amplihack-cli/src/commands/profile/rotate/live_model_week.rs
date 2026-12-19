@@ -35,7 +35,7 @@
 //!   ([`counts_on`]) is no target while the live plan login is itself room
 //!   for the overflow rule, so the rotator does not move onto a login it
 //!   would leave again for the same model. Off a live login that is not
-//!   room, with a credit login or the API key marked and free of a block, it
+//!   room, with a credit login or the API key marked and not limited, it
 //!   is kept out only when the decision without it takes a plan login above
 //!   the ceiling in the same cycle (`above_ceiling::last_resort`), and the
 //!   host moves there directly. When that login cannot be taken this cycle,
@@ -66,7 +66,7 @@
 //!   eligible plan login under the ceiling is room for the overflow rule,
 //!   one between `--week-at` and `--target-week-max` included.
 //!
-//! A live credit login, one with a standing block and a failed reading are
+//! A live credit login, one with a limit event and a failed reading are
 //! left as they are. No clock and no I/O.
 
 use super::super::capacity::Room;
@@ -106,7 +106,7 @@ pub(super) struct Judged {
 }
 
 /// The live probe `p` as the decision judges it. `plan` is a live plan
-/// login with no standing block, `live` its name and `limits` the step
+/// login with no limit event, `live` its name and `limits` the step
 /// limit records, judged at `t`. The caller gives the `removed` note only
 /// where #3689 gives it: a credit login was there to take and the cycle
 /// stays.
@@ -257,7 +257,7 @@ pub(super) fn way_back(
 /// it is live ([`counted`], on its windows and its own records): a move onto
 /// it would be due again for that model. The decision keeps it out while the
 /// live plan login is itself room, or, with a credit login or the API key
-/// marked and free of a block, when it takes a plan login above the ceiling
+/// marked and not limited, when it takes a plan login above the ceiling
 /// in the same cycle instead (`observe_passes::Passes::decide`).
 pub(super) fn counts_on(s: &Settings, c: &Measured, limits: Option<&ModelLimits>, t: i64) -> bool {
     !counted(s, &c.windows.week_models, Some(&c.name), limits, t).is_empty()

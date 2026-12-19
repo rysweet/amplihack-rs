@@ -20,7 +20,7 @@ use super::super::overflow::{OverflowInput, Tag, Verdict, decide_overflow};
 use super::tests_issue_3670::{SCENARIO, cycle, exercise, reading};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// The reasons of the swaps the cycles decided, in order.
 fn swaps() -> Vec<Reason> {
@@ -325,8 +325,7 @@ fn on_credit_verdict(live: &Probed, credit_2: Option<Probed>, projected: Option<
         unmeasured_plan: &[],
         refused: &[],
         overflow: &overflow,
-        blocks: &BTreeMap::new(),
-        platform_block: None,
+        no_room: &BTreeSet::new(),
         live_projected: projected,
         regains_first: None,
         live_counted: false,

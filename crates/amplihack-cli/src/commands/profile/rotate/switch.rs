@@ -31,11 +31,10 @@ use super::TuneFlags;
 use super::alert::clear_alert;
 use super::cycle::Ctx;
 use super::identify::LiveId;
-use super::ledger::{LastCycle, RotateState, SWITCHED, active_blocks};
+use super::ledger::{LastCycle, RotateState, SWITCHED};
 use super::log::msg;
 use super::observe::{Snap, live_alert_for};
 use super::pin;
-use super::platform_block;
 use super::prelude::{Prelude, locked_prelude};
 use super::settings;
 use super::sign_in_end::leave_out;
@@ -44,7 +43,6 @@ use super::swap_record;
 use super::switch_credit::{auto_switch_held, credit_session};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
-use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer;
 use crate::commands::profile::shared_dirs;
@@ -108,9 +106,8 @@ fn lock_busy() -> ProfileError {
 
 /// Moves `name`'s login into `~/.claude` and pins rotation to it. Every
 /// refusal is an error and writes nothing: lock busy, prototype,
-/// inconsistent recovery, an unreadable ledger, a platform block on `name`
-/// (issue #1700), `LiveUnusable`, a spend block, a candidate skip reason
-/// (a running session included) and a swap refusal. `.default` is written
+/// inconsistent recovery, an unreadable ledger, `LiveUnusable`, a
+/// candidate skip reason (a running session included) and a swap refusal. `.default` is written
 /// only after the switch has succeeded, with the pin and still under the
 /// lock (issue #3732), so a refusal never leaves the default naming a login
 /// that was not switched to. No refusal writes a pin, `.default`, a ledger
@@ -149,15 +146,6 @@ pub(super) fn switch_in(
     // No `claude` runs under the lock, so the end is read first.
     let read = read_end(&ctx, name);
     let (mut out, prelude) = locked_prelude(&mut ctx, false, false)?;
-    // Issue #1700: a pinned API key that cannot work would hold the login
-    // there, and `.default` would launch it directly, so a blocked key
-    // refuses the whole switch and writes nothing.
-    if !matches!(
-        prelude,
-        Prelude::LockBusy | Prelude::LedgerUnreadable { .. }
-    ) {
-        platform_blocked(&ctx.rs, store, home, name)?;
-    }
     let (lock, mut first) = match prelude {
         Prelude::Ready { lock, first, .. } => (lock, *first),
         Prelude::LockBusy => return Err(lock_busy()),
@@ -216,12 +204,6 @@ pub(super) fn switch_in(
             return Err(refused(&line));
         }
     };
-    // A pin stops every rotator move, so pinning an overflow profile whose
-    // credits are known to be spent would hold the login where it cannot
-    // work. Refused like a skip reason, for the already-live case too.
-    if let Some(reason) = spend_blocked(&ctx.rs, &first, name)? {
-        return Err(ProfileError::RotateRefused(reason));
-    }
     let switched = match source {
         None => {
             out.emit(now(), &msg::switched_already_live(name));
@@ -323,52 +305,6 @@ pub(super) fn switch_in(
         shared_dirs::ensure_for(store, from);
     }
     Ok(Ok(switched))
-}
-
-/// Why `name` may not be pinned for its spend, if it may not: it is an
-/// overflow profile in the prelude's snapshot and the ledger holds an active
-/// spend block for it (#1606). A ledger that cannot be read fails the
-/// switch, since the blocks are then unknown.
-pub(super) fn spend_blocked(
-    rs: &RotateState,
-    snap: &Snap,
-    name: &ProfileName,
-) -> Result<Option<String>, ProfileError> {
-    if !snap.overflow.iter().any(|e| &e.name == name) {
-        return Ok(None);
-    }
-    let Some(l) = rs.load_ledger()? else {
-        return Ok(None);
-    };
-    Ok(active_blocks(&l, now())
-        .get(name.as_str())
-        .map(|b| msg::switch_spend_blocked(name, b.until)))
-}
-
-/// `PlatformBlocked` when `name` is an API-key profile and the API-key
-/// block is active (issue #1700). One block covers every API-key profile,
-/// since they share the one Claude Platform credential. A ledger that
-/// cannot be read fails the switch, since the block is then unknown.
-fn platform_blocked(
-    rs: &RotateState,
-    store: &ProfileStore,
-    home: &Path,
-    name: &ProfileName,
-) -> Result<(), ProfileError> {
-    if kind::kind_of(store, name, home) != Kind::Platform {
-        return Ok(());
-    }
-    let Some(l) = rs.load_ledger()? else {
-        return Ok(());
-    };
-    match platform_block::active(&l, now()) {
-        Some(b) => Err(ProfileError::PlatformBlocked {
-            name: name.to_string(),
-            reason: b.reason.clone(),
-            until: b.until,
-        }),
-        None => Ok(()),
-    }
 }
 
 /// Records the switch as the ledger's last cycle: outcome

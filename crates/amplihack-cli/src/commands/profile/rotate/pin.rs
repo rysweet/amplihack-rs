@@ -2,20 +2,20 @@
 //! `profile switch NAME` writes it after moving NAME's login into `~/.claude`;
 //! `profile switch --none` removes it. While it names a profile, no cycle
 //! swaps the login away, except while the pinned login, or a different live
-//! login the pin would hold, cannot serve (issue #3981): it has a standing
-//! block in the ledger, or its stored reading in `usage.json` shows a window
-//! at 100% that has not reset. Then the cycle runs as if no pin were set,
-//! and the pin holds again once neither stands. This is the only module
+//! login the pin would hold, cannot serve (issue #3981): it has a limit
+//! event this cycle (issue #3997), or its stored reading in `usage.json`
+//! shows a window at 100% that has not reset. Then the cycle runs as if no
+//! pin were set, and the pin holds again once neither holds. This is the only module
 //! that reads or writes it.
 //!
 //! The pin is a separate file, not a ledger field, so a `rotate watch`
 //! started before the upgrade still loads the ledger; it ignores the pin
 //! until restarted.
 
-use super::decide::target::standing_block;
 use super::decide::target_msg::utc_minute;
-use super::ledger::{OverflowBlock, RotateState};
+use super::ledger::RotateState;
 use super::log::msg;
+use super::spend_blocks::kind_label;
 use super::step_block::full_reading;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{
@@ -112,31 +112,33 @@ fn not_a_file(rs: &RotateState) -> ProfileError {
     ))
 }
 
+/// Why a login a pin would hold cannot serve (issue #3981): its limit kind
+/// token, and the stated reset of the full window its stored reading shows;
+/// no reset for a limit event of this cycle (issue #3997).
+pub type Unserving = (&'static str, Option<i64>);
+
 /// The single decision point for the pin: `run_cycle`, `--dry-run` and any
 /// other selection path (the credit overflow of #1606) ask it before
 /// measuring. A pin wins even over a drifted live login; a pin naming a
 /// removed profile is ignored, so a deleted profile cannot freeze rotation.
 ///
 /// Issue #3981: a pin is ignored while a login it would hold cannot serve,
-/// that is while [`blocked_pinned`] finds a standing block in `blocks` (as
-/// [`blocks`] builds it: the ledger's `overflow_blocked`, plus a stored
-/// reading that shows no room now; tested with `standing_block` at `now`)
-/// on the pinned login or on `live`, the login in `~/.claude`, when that is
-/// another profile. The second case is the login a cycle moved to while
-/// the pinned login was blocked: once that block ends the pin holds the
-/// host there unmeasured, so a block on it must release the pin too, or the
-/// host stalls on a login nobody chose. Pure: reads no clock and does no I/O.
+/// that is while [`cannot_serve`] finds it in `out` (as [`unserving`] builds
+/// it) on the pinned login or on `live`, the login in `~/.claude`, when that
+/// is another profile. The second case is the login a cycle moved to while
+/// the pinned login could not serve: the pin would hold the host there
+/// unmeasured, so a login there that cannot serve must release the pin too,
+/// or the host stalls on a login nobody chose. Pure: reads no clock and does
+/// no I/O.
 pub fn gate(
     state: &PinState,
     live: Option<&ProfileName>,
-    blocks: &BTreeMap<String, OverflowBlock>,
-    now: i64,
+    out: &BTreeMap<ProfileName, Unserving>,
 ) -> Gate {
     match state {
         PinState::None => Gate::Open,
-        PinState::Pinned(n) => match blocked_pinned(n, live, blocks, now) {
-            Some((who, until, kind)) if who == n => Gate::Ignored(msg::pin_blocked(n, until, kind)),
-            Some((who, until, kind)) => Gate::Ignored(live_blocked_line(n, who, until, kind)),
+        PinState::Pinned(n) => match cannot_serve(n, live, out) {
+            Some((who, why)) => Gate::Ignored(not_followed_line(n, who, why)),
             None => Gate::Held(msg::held(n)),
         },
         PinState::Unreadable => Gate::Held(msg::PIN_UNREADABLE.to_string()),
@@ -144,95 +146,94 @@ pub fn gate(
     }
 }
 
-/// The login a pin on `pinned` would hold that has a standing block at
-/// `now`, with the block's end and kind label: `pinned` itself first, then
-/// `live` when it names another profile. `None` when neither is blocked.
-/// Every block kind counts, as it does for the decision: the issue's spend
-/// and credit limits, and a session or week limit (a window at 100%).
-pub fn blocked_pinned<'a>(
+/// The login a pin on `pinned` would hold that cannot serve, with why:
+/// `pinned` itself first, then `live` when it names another profile. `None`
+/// when both can. Every limit kind counts, as it does for the decision.
+pub fn cannot_serve<'a>(
     pinned: &'a ProfileName,
     live: Option<&'a ProfileName>,
-    blocks: &BTreeMap<String, OverflowBlock>,
-    now: i64,
-) -> Option<(&'a ProfileName, i64, &'static str)> {
+    out: &BTreeMap<ProfileName, Unserving>,
+) -> Option<(&'a ProfileName, Unserving)> {
     let other = live.filter(|l| *l != pinned);
     [Some(pinned), other]
         .into_iter()
         .flatten()
-        .find_map(|who| standing_block(blocks, who, now).map(|(u, k)| (who, u, k)))
+        .find_map(|who| out.get(who).map(|why| (who, *why)))
+}
+
+/// Why a login cannot serve, as the pin lines give it: the limit's fixed
+/// label and the reset of its full window, or that it met it this cycle.
+fn cause((kind, until): Unserving) -> String {
+    match until {
+        Some(at) => format!("{} until {}", kind_label(kind), utc_minute(at)),
+        None => format!("{} this cycle", kind_label(kind)),
+    }
 }
 
 /// Issue #3981: the line of a cycle that does not follow the pin on `name`
-/// because `live`, another profile the pin would keep unmeasured, has a
-/// standing block of fixed kind label `kind` until `until`.
-pub fn live_blocked_line(name: &ProfileName, live: &ProfileName, until: i64, kind: &str) -> String {
+/// because `who`, the pinned login or another live login the pin would keep
+/// unmeasured, cannot serve, for `why`.
+pub fn not_followed_line(name: &ProfileName, who: &ProfileName, why: Unserving) -> String {
     format!(
-        "skip: pin on {name} not followed: live login {live} blocked until {} ({kind}); ignored until then",
-        utc_minute(until)
+        "skip: pin on {name} not followed: {who} has no room ({})",
+        cause(why)
     )
 }
 
-/// What [`gate`] and [`status_line`] read as blocks at `now`: the ledger's
-/// `overflow_blocked`, plus, for the login `state` pins and for `live`, a
-/// block from the login's stored reading in `usage.json` when that reading
-/// shows no room now and no ledger block stands on the login (issue #3981,
-/// the issue's "or its reading shows no room now"). A reading block is a
-/// session or week limit ending at the full window's stated reset
-/// (`step_block::full_reading`), so a login used outside any amplihack step,
-/// which no step's block covers, still releases the pin when its window
-/// fills; the pin holds again at the reset, or as soon as a newer reading
-/// shows room. Nothing is written back to the ledger.
+/// What [`gate`] and [`status_line`] read as logins that cannot serve at
+/// `now`: for the login `state` pins and for `live`, a limit event of this
+/// cycle (`limited`, issue #3997), else a full window its stored reading in
+/// `usage.json` shows (`step_block::full_reading`), so a login used outside
+/// any amplihack step still releases the pin when its window fills; the pin
+/// holds again at the reset, or as soon as a newer reading shows room.
+/// Nothing is stored.
 ///
-/// A ledger or `usage.json` that is absent or cannot be read adds nothing,
-/// so the pin then holds as before. Read-only.
-pub fn blocks(
+/// A `usage.json` that is absent or cannot be read adds nothing, so the pin
+/// then holds as before. Read-only.
+pub fn unserving(
     rs: &RotateState,
     state: &PinState,
     live: Option<&ProfileName>,
+    limited: &BTreeMap<ProfileName, &'static str>,
     now: i64,
-) -> BTreeMap<String, OverflowBlock> {
-    let mut blocks = rs
-        .load_ledger()
-        .ok()
-        .flatten()
-        .map(|l| l.overflow_blocked)
-        .unwrap_or_default();
+) -> BTreeMap<ProfileName, Unserving> {
     let pinned = match state {
         PinState::Pinned(n) => Some(n),
         _ => None,
     };
+    let mut out = BTreeMap::new();
     for who in [pinned, live].into_iter().flatten() {
-        if standing_block(&blocks, who, now).is_some() {
-            continue;
-        }
-        if let Some(b) = full_reading(&rs.root, who, now) {
-            blocks.insert(who.as_str().to_string(), b);
+        let event = limited.get(who).map(|kind| (*kind, None));
+        let full = || full_reading(&rs.root, who, now).map(|(kind, at)| (kind, Some(at)));
+        if let Some(why) = event.or_else(full) {
+            out.insert(who.clone(), why);
         }
     }
-    blocks
+    out
 }
 
 /// The `rotate status` `hold:` line, or `None` with no pin. A pin [`gate`]
-/// ignores for a standing block says so, with the blocked login and the
-/// block's end; a pin that holds a live login other than the pinned one
-/// names that login, so status never reads as if the host were on the
-/// pinned login when it is not.
+/// ignores for a login that cannot serve says so, with that login and why;
+/// a pin that holds a live login other than the pinned one names that
+/// login, so status never reads as if the host were on the pinned login
+/// when it is not.
 pub fn status_line(
     state: &PinState,
     live: Option<&ProfileName>,
-    blocks: &BTreeMap<String, OverflowBlock>,
-    now: i64,
+    out: &BTreeMap<ProfileName, Unserving>,
 ) -> Option<String> {
     Some(match state {
         PinState::None => return None,
-        PinState::Pinned(n) => match blocked_pinned(n, live, blocks, now) {
-            Some((who, until, _)) if who == n => format!(
-                "hold: {n} (not followed while blocked until {})",
-                utc_minute(until)
-            ),
-            Some((who, until, _)) => format!(
-                "hold: {n} (live login {who}; not followed while {who} is blocked until {})",
-                utc_minute(until)
+        PinState::Pinned(n) => match cannot_serve(n, live, out) {
+            Some((who, why)) if who == n => {
+                format!(
+                    "hold: {n} (not followed while it has no room: {})",
+                    cause(why)
+                )
+            }
+            Some((who, why)) => format!(
+                "hold: {n} (live login {who}; not followed while {who} has no room: {})",
+                cause(why)
             ),
             None => match live.filter(|l| *l != n) {
                 Some(l) => format!("hold: {n} (holding live login {l}, not {n})"),
@@ -244,7 +245,7 @@ pub fn status_line(
     })
 }
 
-/// The live login `rotate status` hands to [`blocks`] and [`status_line`]:
+/// The live login `rotate status` hands to [`unserving`] and [`status_line`]:
 /// the one identified in `~/.claude`, as the cycle gate uses, else the
 /// ledger's record when nothing could be identified (issue #3981).
 pub(super) fn status_live(

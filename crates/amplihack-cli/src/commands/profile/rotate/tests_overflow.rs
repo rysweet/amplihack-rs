@@ -22,9 +22,9 @@
 //! - `overflow::decide_overflow(&OverflowInput) -> Verdict` where
 //!   `OverflowInput { settings, live_name: Option<&ProfileName>, live:
 //!   &Probed, candidates: &[Measured], refused: &[ProfileName], overflow:
-//!   &[OverflowEntry], blocks: &BTreeMap<String, OverflowBlock>, swapped_at,
+//!   &[OverflowEntry], no_room: &BTreeSet<ProfileName>, swapped_at,
 //!   now }` and
-//!   `Verdict { decision: Decision, tag: Option<Tag>, new_blocks:
+//!   `Verdict { decision: Decision, tag: Option<Tag>, key_spent:
 //!   Vec<ProfileName> }`.
 //!
 //! Policy (docs/reference/profile-command.md, "Overflow"):
@@ -42,7 +42,9 @@
 //! - Overflow profiles are tried by tier, then by the order given.
 //! - Off credits as soon as a plan login has capacity, ignoring hold, margin
 //!   and upgrade margin.
-//! - A spend-limit reading on an overflow profile blocks it once.
+//! - A spend-limit reading on the API-key profile, or a limit event or a
+//!   declined call on any login (`no_room`), leaves it out for that cycle
+//!   only (issue #3997).
 //!
 //! "Hold" here is `--hold`, the minimum time after a rotator swap. A
 //! `profile switch` pin wins over every rule above, because the cycle stops
@@ -50,7 +52,6 @@
 //! function, so its tests are in `tests_pin_overflow.rs`.
 
 use super::decide::{Decision, Measured, Probed, Reading, Reason, Win, Windows, decide};
-use super::ledger::OverflowBlock;
 use super::measure::reading;
 use super::overflow::{Hold, OverflowInput, Tag, Verdict, decide_overflow, gate};
 use super::settings::Settings;
@@ -58,7 +59,7 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{Gate, OverflowEntry};
 use crate::commands::profile::usage_cmd::{ErrorReason, Probe};
 use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 const NOW: i64 = 1_760_000_000;
 const HOUR: i64 = 3600;
@@ -183,15 +184,6 @@ fn swap(to: &str, reason: Reason) -> Decision {
     Decision::Swap { to: n(to), reason }
 }
 
-fn block(at: i64, until: i64) -> OverflowBlock {
-    OverflowBlock {
-        at,
-        until,
-        reason: "spend_limit".into(),
-        kind: None,
-    }
-}
-
 struct Case<'a> {
     live_name: &'a str,
     live: Probed,
@@ -199,7 +191,8 @@ struct Case<'a> {
     refused: Vec<ProfileName>,
     unmeasured: Vec<ProfileName>,
     overflow: Vec<&'a str>,
-    blocks: BTreeMap<String, OverflowBlock>,
+    /// Logins with no room this cycle whatever their reading (issue #3997).
+    no_room: BTreeSet<ProfileName>,
     swapped_at: Option<i64>,
     s: Settings,
 }
@@ -213,7 +206,7 @@ impl<'a> Case<'a> {
             refused: Vec::new(),
             unmeasured: Vec::new(),
             overflow: Vec::new(),
-            blocks: BTreeMap::new(),
+            no_room: BTreeSet::new(),
             swapped_at: None,
             s: settings(),
         }
@@ -240,11 +233,11 @@ impl<'a> Case<'a> {
         self
     }
 
-    /// Issue #3627: a block a declined call wrote on `name`, the only thing
-    /// that blocks a credit login.
+    /// Issues #3627 and #3997: a call on `name` not accepted this cycle, or a
+    /// limit event on it this cycle: the only things that leave a credit
+    /// login with no room.
     fn spent(mut self, name: &str) -> Self {
-        let b = block(NOW - HOUR, NOW + 24 * HOUR);
-        self.blocks.insert(name.into(), b);
+        self.no_room.insert(n(name));
         self
     }
 
@@ -267,8 +260,7 @@ impl<'a> Case<'a> {
             candidates: &self.candidates,
             refused: &self.refused,
             overflow: &overflow,
-            blocks: &self.blocks,
-            platform_block: None,
+            no_room: &self.no_room,
             unmeasured_plan: &self.unmeasured,
             live_projected: None,
             regains_first: None,
@@ -433,16 +425,16 @@ fn p1_without_overflow_profiles_the_verdict_is_decide() {
         let want = decide(&c.s, &c.live.reading, &c.candidates, c.swapped_at, NOW);
         assert_eq!(v.decision, want, "case {i}");
         assert_eq!(v.tag, None, "case {i}");
-        assert!(v.new_blocks.is_empty(), "case {i}");
+        assert!(v.key_spent.is_empty(), "case {i}");
     }
 }
 
 #[test]
-fn p1_an_unmarked_profile_with_a_spend_limit_is_not_blocked() {
+fn p1_an_unmarked_profile_with_a_spend_limit_is_not_counted() {
     let v = Case::new("work", measured(90.0, 40.0, None, None))
         .cand("spare", spend_limited())
         .run();
-    assert!(v.new_blocks.is_empty());
+    assert!(v.key_spent.is_empty());
     assert_eq!(v.decision, Decision::Alert);
 }
 
@@ -464,7 +456,7 @@ fn moves_onto_overflow_when_every_plan_login_is_out_and_the_reset_is_far() {
     let v = all_exhausted_far().run();
     assert_eq!(v.decision, swap("cred", Reason::OverflowIn));
     assert_eq!(v.tag, Some(Tag::In));
-    assert!(v.new_blocks.is_empty());
+    assert!(v.key_spent.is_empty());
 }
 
 #[test]
@@ -666,7 +658,7 @@ fn every_plan_probe_unknown_gives_the_decide_result_not_overflow() {
         assert_eq!(v.decision, want);
         assert_eq!(v.tag, None);
         assert_eq!(v.next_plan_reset, None);
-        assert!(v.new_blocks.is_empty());
+        assert!(v.key_spent.is_empty());
     }
 }
 
@@ -775,7 +767,7 @@ fn an_unreadable_credentials_file_holds_overflow() {
         .run();
     assert_eq!(v.decision, Decision::Alert);
     assert_eq!(v.tag, None);
-    assert!(v.new_blocks.is_empty());
+    assert!(v.key_spent.is_empty());
 }
 
 #[test]
@@ -803,7 +795,7 @@ fn a_refused_plan_profile_directory_blocks_overflow() {
         .run();
     assert_eq!(v.decision, Decision::Alert);
     assert_eq!(v.tag, None);
-    assert!(v.new_blocks.is_empty());
+    assert!(v.key_spent.is_empty());
 }
 
 #[test]
@@ -818,24 +810,24 @@ fn a_plan_profile_skipped_as_directory_refused_blocks_overflow() {
     let v = case().refused(&["odd"]).run();
     assert_eq!(v.decision, Decision::Alert);
     assert_eq!(v.tag, None);
-    assert!(v.new_blocks.is_empty());
+    assert!(v.key_spent.is_empty());
     // Fixed (no longer skipped as refused): the move goes ahead.
     let v = case().run();
     assert_eq!(v.decision, swap("cred", Reason::OverflowIn));
     assert_eq!(v.tag, Some(Tag::In));
 }
 
-// --- Issue #3494: a blocked plan login is never unknown ---------------------
+// --- Issue #3494: a plan login with no room this cycle is never unknown ---
 
 #[test]
-fn a_blocked_plan_login_is_never_unknown_whatever_its_read_or_skip() {
+fn a_plan_login_with_no_room_is_never_unknown_whatever_its_read_or_skip() {
     let base = || {
         Case::new("work", exhausted(FAR, FAR))
             .cand("cred", exhausted(None, None))
             .overflow(&["cred"])
     };
-    let blocked = |mut c: Case<'static>| {
-        c.blocks.insert("odd".into(), block(NOW - HOUR, NOW + HOUR));
+    let no_room = |mut c: Case<'static>| {
+        c.no_room.insert(n("odd"));
         c
     };
     // An unknown read, a declined directory and a skip as busy.
@@ -845,14 +837,14 @@ fn a_blocked_plan_login_is_never_unknown_whatever_its_read_or_skip() {
         |c| c.unmeasured(&["odd"]),
     ];
     for (i, source) in sources.iter().enumerate() {
-        let v = blocked(source(base())).run();
+        let v = no_room(source(base())).run();
         assert_eq!(v.decision, swap("cred", Reason::OverflowIn), "{i}: {v:?}");
         assert!(!v.unknown_plan.contains(&n("odd")), "{i}: {v:?}");
         assert!(!v.overflow_held.iter().any(|(w, _)| w == &n("odd")), "{i}");
         let v = source(base()).run();
         assert!(v.unknown_plan.contains(&n("odd")), "{i}: {v:?}");
         if i < 2 {
-            // Issue #1698: without a block it still holds the move.
+            // Issue #1698: with room unknown it still holds the move.
             assert_eq!(v.decision, Decision::Alert, "{i}: {v:?}");
             assert!(v.overflow_held.contains(&(n("odd"), Hold::NotMeasured)));
         }
@@ -883,7 +875,7 @@ fn an_unknown_credit_probe_is_still_the_first_credit_target() {
 }
 
 #[test]
-fn a_blocked_live_overflow_moves_on_despite_an_unknown_plan_probe() {
+fn a_live_overflow_with_no_room_moves_on_despite_an_unknown_plan_probe() {
     // Decision 7: only the move from a plan login onto credits is held; a
     // live overflow profile that cannot spend still moves to the next.
     let mut c = Case::new("cred", exhausted(None, None))
@@ -891,8 +883,7 @@ fn a_blocked_live_overflow_moves_on_despite_an_unknown_plan_probe() {
         .cand("spare", exhausted(FAR, FAR))
         .cand("extra", timed_out())
         .overflow(&["cred", "cred2"]);
-    c.blocks
-        .insert("cred".into(), block(NOW - HOUR, NOW + 24 * HOUR));
+    c.no_room.insert(n("cred"));
     let v = c.run();
     assert_eq!(v.decision, swap("cred2", Reason::OverflowIn));
     assert_eq!(v.tag, Some(Tag::In));
@@ -907,7 +898,7 @@ fn a_failed_live_probe_never_moves_onto_overflow() {
             .run();
         assert_ne!(v.decision, swap("cred", Reason::OverflowIn));
         assert_eq!(v.tag, None);
-        assert!(v.new_blocks.is_empty(), "work is not an overflow profile");
+        assert!(v.key_spent.is_empty(), "work is not an overflow profile");
     }
 }
 
@@ -943,13 +934,12 @@ fn a_lower_tier_is_tried_first_whatever_the_order_given() {
         swap("cred", Reason::OverflowIn),
         "tier 1 before tier 2"
     );
-    // With tier 1 blocked, tier 2 is used.
+    // With no room on tier 1, tier 2 is used.
     let mut c = Case::new("work", exhausted(FAR, FAR))
         .cand("key", measured(0.0, 0.0, None, None))
         .cand("cred", measured(0.0, 0.0, None, None))
         .overflow(&["key:2", "cred"]);
-    c.blocks
-        .insert("cred".into(), block(NOW - 60, NOW + 86_400));
+    c.no_room.insert(n("cred"));
     assert_eq!(c.run().decision, swap("key", Reason::OverflowIn));
 }
 
@@ -1045,7 +1035,7 @@ fn moving_off_overflow_picks_the_best_plan_login_with_capacity() {
 #[test]
 fn a_plan_login_at_a_threshold_is_no_reason_to_leave_overflow() {
     // Issue #3504: the live credit login is below a full session window,
-    // which would block it.
+    // which would leave it.
     let v = Case::new("cred", measured(50.0, 50.0, None, None))
         .cand("spare", measured(100.0, 0.0, None, None))
         .cand("extra", measured(0.0, 100.0, None, None))
@@ -1069,7 +1059,7 @@ fn stays_on_overflow_while_no_plan_login_has_capacity() {
         "a near reset does not end credits early"
     );
     assert_eq!(v.tag, Some(Tag::On));
-    assert!(v.new_blocks.is_empty());
+    assert!(v.key_spent.is_empty());
 }
 
 #[test]
@@ -1098,7 +1088,7 @@ fn p2_no_flapping_after_moving_off_overflow() {
 fn p2_no_flapping_after_moving_onto_overflow() {
     // Cycle 1 moved onto cred because work and spare were exhausted.
     // Cycle 2 sees the same plan readings: stay on. Issue #3504: cred is
-    // below a full session window, which would block it.
+    // below a full session window, which would leave it.
     let v = Case {
         swapped_at: Some(NOW - 600),
         ..Case::new("cred", measured(20.0, 20.0, None, None))
@@ -1121,7 +1111,7 @@ fn a_spend_limit_on_the_live_overflow_moves_to_the_next_overflow() {
         .overflow(&["cred", "cred2"])
         .spent("cred")
         .run();
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
     assert_eq!(v.decision, swap("cred2", Reason::OverflowIn));
     assert_eq!(v.tag, Some(Tag::In));
     // With no plan reset known, the next overflow profile is not started.
@@ -1131,25 +1121,25 @@ fn a_spend_limit_on_the_live_overflow_moves_to_the_next_overflow() {
         .overflow(&["cred", "cred2"])
         .spent("cred")
         .run();
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
     assert_ne!(v.decision, swap("cred2", Reason::OverflowIn));
 }
 
 // Issue #3504: a full session window on the live credit login.
 
 #[test]
-fn a_full_session_window_is_left_for_a_plan_target_without_a_block() {
+fn a_full_session_window_is_left_for_a_plan_target_without_a_limit_event() {
     let v = Case::new("cred", exhausted(FAR, FAR))
         .cand("spare", measured(10.0, 10.0, None, None))
         .cand("cred2", measured(10.0, 10.0, None, None))
         .overflow(&["cred", "cred2"])
         .run();
     assert_eq!(v.decision, swap("spare", Reason::OverflowOut));
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
 }
 
 #[test]
-fn a_full_session_window_or_a_spend_reading_on_a_live_credit_login_blocks_nothing() {
+fn a_full_session_window_or_a_spend_reading_on_a_live_credit_login_leaves_nothing_out() {
     // Issue #3627: neither reading is a limit on a credit login, before or
     // after the session's stated reset. Issue #3728: a full session is a
     // threshold, so the live credit login is left for `cred2`; a spend
@@ -1164,7 +1154,7 @@ fn a_full_session_window_or_a_spend_reading_on_a_live_credit_login_blocks_nothin
             .cand("spare", exhausted(FAR, FAR))
             .overflow(&["cred", "cred2"])
             .run();
-        assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+        assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
         assert_eq!(
             matches!(v.decision, Decision::Swap { .. }),
             moves,
@@ -1184,7 +1174,7 @@ fn a_spend_limit_on_the_live_overflow_falls_back_to_the_best_plan_login() {
         .overflow(&["cred"])
         .spent("cred")
         .run();
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
     match &v.decision {
         Decision::Swap { to, .. } => assert_eq!(to.as_str(), "spare"),
         other => panic!("expected a swap to spare, got {other:?}"),
@@ -1217,87 +1207,68 @@ fn a_spend_limit_on_the_live_overflow_with_nowhere_to_go_alerts() {
         .overflow(&["cred"])
         .spent("cred")
         .run();
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
     assert_eq!(v.decision, Decision::Alert);
 }
 
 #[test]
-fn a_spend_reading_on_a_credit_candidate_neither_blocks_it_nor_skips_it() {
+fn a_spend_reading_on_a_credit_candidate_neither_leaves_it_out_nor_skips_it() {
     // Issue #3627: the entry call, not the reading, decides.
     let v = Case::new("work", exhausted(FAR, FAR))
         .cand("cred", spend_limited())
         .cand("cred2", exhausted(None, None))
         .overflow(&["cred", "cred2"])
         .run();
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
     assert_eq!(v.decision, swap("cred", Reason::OverflowIn));
 }
 
 #[test]
-fn a_spend_reading_on_a_credit_candidate_is_not_blocked_when_no_move_happens() {
+fn a_spend_reading_on_a_credit_candidate_is_not_counted_when_no_move_happens() {
     let v = Case::new("work", measured(10.0, 10.0, None, None))
         .cand("cred", spend_limited())
         .overflow(&["cred"])
         .run();
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
     assert_eq!(v.tag, None);
 }
 
 #[test]
-fn an_active_block_makes_the_profile_ineligible_and_is_not_repeated() {
+fn no_room_this_cycle_makes_the_profile_ineligible() {
     let mut c = Case::new("work", exhausted(FAR, FAR))
         .cand("cred", exhausted(None, None))
         .overflow(&["cred"]);
-    c.blocks
-        .insert("cred".into(), block(NOW - HOUR, NOW + 24 * HOUR));
+    c.no_room.insert(n("cred"));
     let v = c.run();
     assert_eq!(v.decision, Decision::Alert);
-    assert!(v.new_blocks.is_empty());
+    assert!(v.key_spent.is_empty());
 
-    // A still-blocked live overflow that reads the limit again: no new block.
+    // A live credit login with no room that reads the limit: only the API
+    // key counts a spend reading.
     let mut c = Case::new("cred", spend_limited())
         .cand("spare", exhausted(None, None))
         .overflow(&["cred"]);
-    c.blocks
-        .insert("cred".into(), block(NOW - HOUR, NOW + 24 * HOUR));
+    c.no_room.insert(n("cred"));
     let v = c.run();
-    assert!(v.new_blocks.is_empty(), "alert once per block");
+    assert!(v.key_spent.is_empty(), "a credit login is not the API key");
 }
 
 #[test]
-fn a_blocked_live_overflow_moves_away_without_a_new_reading() {
+fn a_live_overflow_with_no_room_moves_away_without_a_new_reading() {
     let mut c = Case::new("cred", exhausted(None, None))
         .cand("cred2", exhausted(None, None))
         .cand("spare", exhausted(FAR, FAR))
         .overflow(&["cred", "cred2"]);
-    c.blocks
-        .insert("cred".into(), block(NOW - HOUR, NOW + 24 * HOUR));
+    c.no_room.insert(n("cred"));
     let v = c.run();
     assert_eq!(v.decision, swap("cred2", Reason::OverflowIn));
 }
 
+/// Issues #2890 and #3997: a limit event this cycle on a plan login takes its
+/// room away. The `/usage` probe cannot see a spend limit, so such a login
+/// reads as healthy and must still be left alone for this cycle.
 #[test]
-fn an_expired_block_is_ignored() {
-    let mut c = Case::new("work", exhausted(FAR, FAR))
-        .cand("cred", exhausted(None, None))
-        .overflow(&["cred"]);
-    c.blocks
-        .insert("cred".into(), block(NOW - 40 * 24 * HOUR, NOW));
-    let v = c.run();
-    assert_eq!(
-        v.decision,
-        swap("cred", Reason::OverflowIn),
-        "until is exclusive"
-    );
-}
-
-/// Issue #2890 supersedes the earlier row, which read "a block for an
-/// unmarked profile changes nothing". A step now writes a block for the plan
-/// login it met a spend limit on, and the `/usage` probe cannot see that
-/// limit, so a blocked plan login reads as healthy and must still be left
-/// alone. An expired block changes nothing, as it always did.
-#[test]
-fn a_block_on_an_unmarked_plan_login_takes_its_room_away() {
+fn a_limit_event_on_an_unmarked_plan_login_takes_its_room_away() {
     let far = Some(NOW + 50 * HOUR);
     let case = || {
         Case::new("work", measured(90.0, 40.0, far, far))
@@ -1306,17 +1277,12 @@ fn a_block_on_an_unmarked_plan_login_takes_its_room_away() {
     assert_eq!(case().run().decision, swap("spare", Reason::Threshold));
 
     let mut c = case();
-    c.blocks
-        .insert("spare".into(), block(NOW - HOUR, NOW + 24 * HOUR));
+    c.no_room.insert(n("spare"));
     assert_eq!(
         c.run().decision,
         Decision::Alert,
         "the only candidate cannot be used"
     );
-
-    let mut c = case();
-    c.blocks.insert("spare".into(), block(NOW - HOUR, NOW));
-    assert_eq!(c.run().decision, swap("spare", Reason::Threshold));
 }
 
 // --- Fail-closed and fallback cases (issue #1606, step 6) ------------------
@@ -1471,36 +1437,34 @@ fn a_threshold_swap_onto_a_plan_login_with_capacity_is_never_replaced() {
 }
 
 #[test]
-fn every_overflow_profile_blocked_means_no_move_onto_overflow() {
+fn every_overflow_profile_with_no_room_means_no_move_onto_overflow() {
     let mut c = Case::new("work", exhausted(FAR, FAR))
         .cand("spare", exhausted(None, None))
         .cand("cred", exhausted(None, None))
         .cand("cred2", exhausted(None, None))
         .overflow(&["cred", "cred2"]);
     for o in ["cred", "cred2"] {
-        c.blocks
-            .insert(o.into(), block(NOW - HOUR, NOW + 24 * HOUR));
+        c.no_room.insert(n(o));
     }
     let v = c.run();
     assert_eq!(v.decision, Decision::Alert);
     assert_eq!(v.tag, None);
-    assert!(v.new_blocks.is_empty());
+    assert!(v.key_spent.is_empty());
 }
 
 #[test]
-fn a_blocked_overflow_profile_is_never_reselected() {
-    // `cred` is live and just hit its spend limit; `cred2` is blocked
-    // already. The fallback is the best plan login, never either of them.
+fn an_overflow_profile_with_no_room_is_never_reselected() {
+    // `cred` is live and just hit its spend limit; `cred2` has no
+    // room this cycle. The fallback is the best plan login, never either of them.
     // Issue #1906: at 70%, spare has session room.
     let mut c = Case::new("cred", spend_limited())
         .cand("cred2", exhausted(None, None))
         .cand("spare", measured(70.0, 50.0, None, None))
         .overflow(&["cred", "cred2"])
         .spent("cred");
-    c.blocks
-        .insert("cred2".into(), block(NOW - HOUR, NOW + 24 * HOUR));
+    c.no_room.insert(n("cred2"));
     let v = c.run();
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
     assert_eq!(v.decision, swap("spare", Reason::OverflowOut));
     assert_eq!(v.tag, Some(Tag::Out));
 }
@@ -1558,7 +1522,7 @@ fn moving_back_off_overflow_ignores_a_recent_swap() {
 /// The overflow exit ranks only the pool it is given (issue #2910: one pool,
 /// `affinity_pool::pool`, which says which logins it holds; see its tests).
 #[test]
-fn issue_2136_blocked_overflow_room_fallback_ranks_only_its_pool() {
+fn issue_2136_overflow_with_no_room_fallback_ranks_only_its_pool() {
     for same_org in [false, true] {
         let case = Case::new("credits", spend_limited())
             .overflow(&["credits"])
@@ -1576,8 +1540,7 @@ fn issue_2136_blocked_overflow_room_fallback_ranks_only_its_pool() {
                 candidates: &case.candidates,
                 refused: &[],
                 overflow: &overflow,
-                blocks: &case.blocks,
-                platform_block: None,
+                no_room: &case.no_room,
                 unmeasured_plan: &[],
                 live_projected: None,
                 regains_first: None,

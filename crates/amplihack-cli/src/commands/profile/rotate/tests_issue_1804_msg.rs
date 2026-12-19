@@ -39,7 +39,7 @@ use crate::commands::profile::rotate::overflow_msg::{
 };
 use crate::commands::profile::rotate::pin::PinState;
 use crate::commands::profile::rotate::settings::Settings;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 const NOW: i64 = 1_793_389_376; // 2026-10-30T19:42:56Z
 const FAR: Option<i64> = Some(NOW + 4 * 3600);
@@ -346,8 +346,7 @@ fn decide_on_unmarked(
         live: &Probed::platform(),
         candidates: &cands,
         overflow: &overflow,
-        blocks: &BTreeMap::new(),
-        platform_block: None,
+        no_room: &BTreeSet::new(),
         unmeasured_plan: &[],
         refused: &[],
         live_projected: None,

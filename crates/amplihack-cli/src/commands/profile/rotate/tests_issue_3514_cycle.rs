@@ -19,9 +19,10 @@
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Reason, Win, Windows};
-use super::super::ledger::OverflowBlock;
 use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
+use super::super::spend_blocks::SPEND_LIMIT;
+use super::super::step_block::handoff;
 use super::super::swap::{Source, swap};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{ino_at, login, private};
@@ -125,15 +126,15 @@ fn spent_then_decide(
     Ok(m)
 }
 
-/// Tier 1 live below 100% (its block is in the ledger), `work` out of room
+/// Tier 1 live below 100% (it met its spend limit), `work` out of room
 /// and `team-credits` with room.
-fn tier1_blocked(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+fn tier1_spent(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     assert_eq!(live_name(&snap.live), Some(&n(TIER1)), "tier 1 is live");
     let others = vec![(n(WORK), plan_out()), (n(CREDITS), below(10.0))];
     spent_then_decide(ctx, snap, below(40.0), others, &OVERFLOW_IN)
 }
 
-/// Tier 1 live at 40% and not blocked; `work` and `team-credits` with room.
+/// Tier 1 live at 40% with no limit event; `work` and `team-credits` with room.
 fn plan_has_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     assert_eq!(live_name(&snap.live), Some(&n(TIER1)), "tier 1 is live");
     let others = vec![(n(WORK), below(10.0)), (n(CREDITS), below(10.0))];
@@ -219,14 +220,18 @@ fn kept(m: &Mutex<Option<Decision>>) -> Option<Decision> {
 }
 
 #[test]
-fn a_blocked_live_credit_login_moves_to_the_next_tier_with_the_allowance_spent() {
+fn a_spent_live_credit_login_moves_to_the_next_tier_with_the_allowance_spent() {
     let (f, mut c) = tier1_live();
-    // The record a session declined for spend left before issue #3537,
-    // which stops a step writing one on a credit login: seeded as the step's
-    // writer stored it, a spend block until the month's end.
-    seed_step_block(&f, TIER1);
+    // A step on tier 1 met its spend limit and handed it to this cycle.
+    assert!(handoff::hand_on(
+        &f.rs,
+        &n(TIER1),
+        now() - 60,
+        None,
+        SPEND_LIMIT
+    ));
     let tier2 = login_of(&f, CREDITS);
-    let (got, log) = run(&f, &mut c, tier1_blocked);
+    let (got, log) = run(&f, &mut c, tier1_spent);
     assert_eq!(
         kept(&OVERFLOW_IN),
         Some(Decision::Swap {
@@ -273,16 +278,4 @@ fn an_upgrade_in_the_same_state_still_waits_for_the_allowance() {
         "{got:?}: {log:?}"
     );
     assert_eq!(f.home_login(), Some(f.live), "work stays live: {log:?}");
-}
-
-/// A spend block on `who` as a step's writer stored one before issue #3537:
-/// stating its kind, from now until the month's end.
-fn seed_step_block(f: &Fx, who: &str) {
-    let mut l = f.rs.load_ledger().unwrap().unwrap();
-    let block = OverflowBlock {
-        kind: Some("spend_limit".into()),
-        ..OverflowBlock::spend_limit(now())
-    };
-    l.overflow_blocked.insert(who.into(), block);
-    f.rs.save_ledger(&l).unwrap();
 }

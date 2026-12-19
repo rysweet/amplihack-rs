@@ -1255,7 +1255,6 @@ fn credits_off_rows_show_n_a_and_start_no_claude() {
             keys,
             [
                 "account",
-                "api_key_blocked",
                 "credit_fallback",
                 "default",
                 "error",
@@ -1263,7 +1262,6 @@ fn credits_off_rows_show_n_a_and_start_no_claude() {
                 "leased_to",
                 "live_in",
                 "overflow",
-                "overflow_blocked_until",
                 "profile",
                 "session",
                 "session_limit",
@@ -1278,4 +1276,39 @@ fn credits_off_rows_show_n_a_and_start_no_claude() {
         );
     }
     assert!(s.claude_runs().is_empty(), "{:?}", s.claude_runs());
+}
+
+/// Issue #3997: the rotator keeps no marks on a login, so `profile usage`
+/// shows none. A ledger an older binary left, with a mark on `p01` and on
+/// the API key, gives no mark in the table, the bar view or the JSON, and
+/// no JSON row has a field for one.
+#[test]
+fn issue_3997_an_old_ledger_mark_shows_in_no_usage_view() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = setup(0);
+    let now = chrono::Utc::now().timestamp();
+    let rotate = s.f.rotate_dir();
+    fs::create_dir_all(&rotate).unwrap();
+    for dir in [rotate.parent().unwrap(), &rotate] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mark = serde_json::json!({"at": now - 60, "until": now + 86_400, "reason": "spend_limit"});
+    let ledger = serde_json::json!({
+        "version": 1,
+        "overflow_blocked": {"p01": mark},
+        "platform_block": {"at": now - 60, "until": now + 86_400, "reason": "key_exhausted"},
+    });
+    private_file(&rotate.join("ledger.json"), &ledger.to_string());
+    for args in [&["--table", "--raw"][..], &[][..]] {
+        let out = s.usage(args);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let shown = text(&out.stdout);
+        assert!(!shown.contains("blocked"), "{args:?}: {shown}");
+    }
+    let out = s.usage(&["--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    for r in json_rows(&out) {
+        let keys: Vec<&String> = r.as_object().unwrap().keys().collect();
+        assert!(!keys.iter().any(|k| k.contains("block")), "{r}");
+    }
 }

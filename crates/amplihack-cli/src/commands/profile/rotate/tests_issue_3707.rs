@@ -181,7 +181,7 @@ fn a_due_swap_onto_a_target_whose_model_week_is_spent_stays_when_its_reread_answ
                 let f = fleet(&["aa"], &[]);
                 left_hours_ago(&f);
                 if blocked {
-                    f.block("work", "session", clock() + 3600);
+                    f.limit("work", "session", clock() + 3600);
                 }
                 let target = if in_reading {
                     measured_with_model_week(used)
@@ -281,7 +281,7 @@ fn record_fable(f: &Fleet, rec: ModelLimit) {
 fn with_standing_record(f: &Fleet, stated: bool, blocked: bool) {
     left_hours_ago(f);
     if blocked {
-        f.block("work", "session", clock() + 3600);
+        f.limit("work", "session", clock() + 3600);
     }
     record_fable(
         f,

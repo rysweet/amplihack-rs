@@ -402,11 +402,7 @@ fn the_reconsidered_line_is_exact() {
 // readings alone. Each ruling is noted where the expectation changed.
 
 fn standing(basis: Basis, fit: Result<u8, Unfit>) -> Standing {
-    Standing {
-        basis,
-        fit,
-        block: None,
-    }
+    Standing { basis, fit }
 }
 
 fn seen_of(logins: Vec<(&str, Standing)>) -> Seen {

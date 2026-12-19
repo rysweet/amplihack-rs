@@ -71,6 +71,7 @@ fn cycle_live(
         Mode::Watch,
         &|ctx: &mut Ctx| {
             ctx.scan = scan_system;
+            ctx.call_check = Some(accepted);
             ctx.settings.credit_fallback = fallback.map(CreditFallback::of).unwrap_or_default();
         },
     )
@@ -174,14 +175,14 @@ fn a_plan_login_with_room_writes_no_pointer() {
 }
 
 /// Main's behaviour stands when the fallback names no login in use, and
-/// when a spend block stands on the fallback.
+/// when the fallback meets a spend limit this cycle.
 #[test]
-fn no_pointer_without_the_named_fallback_or_with_its_spend_block() {
-    for blocked in [false, true] {
+fn no_pointer_without_the_named_fallback_or_with_its_spend_limit() {
+    for limited in [false, true] {
         let (f, t) = host();
         let _proc = override_proc_root(&t.root);
-        let fallback = if blocked {
-            f.block("credit-a", "spend_limit", clock() + 86_400);
+        let fallback = if limited {
+            f.limit("credit-a", "spend_limit", clock() + 86_400);
             Some("credit-a")
         } else {
             None

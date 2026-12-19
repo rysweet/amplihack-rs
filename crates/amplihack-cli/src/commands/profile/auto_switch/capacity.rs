@@ -189,7 +189,7 @@ fn gate_view(e: Option<&Evidence>, g: &Gate, now: i64) -> Option<(Option<i64>, b
 /// auto-switch could move onto it (issue #1606): no plan profile has room
 /// and the earliest plan reset is far enough away ([`gate_view`], the
 /// selection's helpers, not the auto-switch threshold),
-/// and the profile has no spend block ([`overflow_usable`]; its own plan
+/// and the profile is not kept out ([`overflow_usable`]; its own plan
 /// reading does not count, as in the selection and the rotator). The API
 /// key also needs a view of every plan profile: one with none may have room,
 /// and the selection holds the key back for it. The

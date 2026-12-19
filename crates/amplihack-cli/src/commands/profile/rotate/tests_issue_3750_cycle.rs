@@ -682,7 +682,7 @@ fn a_full_alert_record_passes_over_a_new_login_and_the_ledger_still_loads() {
         days: true,
         margin: false,
     };
-    for i in 0..super::ledger::MAX_BLOCKS {
+    for i in 0..super::ledger::MAX_RECORDS {
         let name = format!("p{i:03}");
         std::fs::create_dir(e.root.join(&name)).unwrap();
         l.sign_in_end_alerts.insert(name, rec);
@@ -691,7 +691,7 @@ fn a_full_alert_record_passes_over_a_new_login_and_the_ledger_still_loads() {
     let before = sign_in_alerts(&e, "spare").len();
     cycle(&mut ctx);
     let l = e.rs.load_ledger().unwrap().unwrap();
-    assert_eq!(l.sign_in_end_alerts.len(), super::ledger::MAX_BLOCKS);
+    assert_eq!(l.sign_in_end_alerts.len(), super::ledger::MAX_RECORDS);
     assert!(!l.sign_in_end_alerts.contains_key("spare"));
     assert_eq!(
         sign_in_alerts(&e, "spare").len(),
@@ -700,7 +700,7 @@ fn a_full_alert_record_passes_over_a_new_login_and_the_ledger_still_loads() {
     );
     let note = format!(
         "sign-in end: {} records held; no ALERT for spare",
-        super::ledger::MAX_BLOCKS
+        super::ledger::MAX_RECORDS
     );
     let log = log_of(&e);
     assert_eq!(

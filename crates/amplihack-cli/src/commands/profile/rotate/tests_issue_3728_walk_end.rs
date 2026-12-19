@@ -16,7 +16,7 @@
 //! compares a whole sentence.
 
 use super::*;
-use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
 
 /// `work` and `damson` are credit logins of tier 1.
 fn credit(f: &Fleet) {
@@ -43,7 +43,7 @@ fn credit_carried(c: &mut Ctx, t: i64, live_session: f64) {
 /// and the plan login `spare`, with no kept reading, answers HTTP 429. The
 /// walk reads on and reads `damson`, whose kept reading showed 20% and
 /// whose read shows 95%, above `--session-at`, so no move is made onto it.
-/// `work` has no block, so it can still run, at 100% of its session too: a
+/// `work` has no limit event, so it can still run, at 100% of its session too: a
 /// full window is not a limit on a credit login. The cycle stays on credits
 /// with no call, and records it as a stay on overflow.
 #[test]
@@ -67,38 +67,24 @@ fn after_a_refused_read_the_walk_reads_the_credit_login_and_the_cycle_stays() {
     }
 }
 
-/// The test call of [`call`], except that the call on the live login, which
-/// checks whether its block has ended, is declined, so the block holds.
-pub(super) fn call_blocked_live(
-    c: &Ctx,
-    who: &ProfileName,
-    live: bool,
-    timeout: Duration,
-) -> CallAnswer {
-    if live {
-        return CallAnswer::Declined;
-    }
-    call(c, who, live, timeout)
-}
-
-/// Issue #3734, with the live credit login blocked by a recorded spend
-/// limit, so it cannot still run. Issue #3962: after `spare`'s 429 the walk
+/// Issue #3734, with a spend limit event on the live credit login read this
+/// cycle (issue #3997), so it cannot still run. Issue #3962: after `spare`'s 429 the walk
 /// reads on and reads `damson`, at 95%. The move stands on that read, not on
 /// its kept reading: the call before the move is accepted, and the cycle
 /// moves, confirmed, as the last resort above `--session-at`, whatever the
 /// kept reading showed.
 #[test]
-fn with_the_live_credit_login_blocked_a_refused_cycle_moves_onto_the_credit_login_it_read() {
+fn with_a_limit_event_on_the_live_credit_login_a_refused_cycle_moves_onto_the_credit_login_it_read()
+{
     for kept in [20.0, 90.0] {
         let f = fleet(&["damson"], &[]);
         private_run(&f, |t| {
             let mut c = watch(&f);
-            c.call_check = Some(call_blocked_live);
             // `spare` answers HTTP 429, so no plan reset is known; the move
-            // off a blocked credit login then needs this setting.
+            // off a credit login with no room then needs this setting.
             c.settings.overflow_unknown_reset = true;
             credit(&f);
-            f.block("work", SPEND_LIMIT, t + 4 * 3600);
+            f.limit("work", SPEND_LIMIT, t + 4 * 3600);
             credit_carried_at(&mut c, t, 50.0, kept);
             refuse("spare");
             let outcome = cycle(&mut c, t, Mode::Watch);

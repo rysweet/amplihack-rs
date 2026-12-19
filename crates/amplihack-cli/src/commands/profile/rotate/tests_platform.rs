@@ -10,25 +10,25 @@
 //!   default windows, `spend_limit: false`. It is never a plan reading: a
 //!   profile in the overflow order is never in the plan pool, so its 0/0
 //!   never counts as plan capacity.
-//! - `OverflowInput.platform_block: Option<&OverflowBlock>`: the API-key
-//!   block; active while `now < until`. It covers the platform entry.
+//! - `OverflowInput.no_room`: the logins with no room this cycle (a limit
+//!   event or a declined call, issue #3997). The API-key profile in it
+//!   covers the platform entry.
 //! - Order: plan with capacity, then credit tiers 1..=9, then the API key,
 //!   and only when the gate allows overflow.
 //! - Off the API key, every cycle, ignoring hold and margins:
 //!   plan with capacity (best by headroom) → `OverflowOut`, `Tag::Out`;
 //!   else a usable credit profile (first by tier) → `OverflowOut`,
-//!   `Tag::Out`; else, blocked, the best usable plan login (not exhausted,
-//!   not failed) → `OverflowOut`; else, blocked, `Decision::Alert` with
+//!   `Tag::Out`; else, with no room, the best usable plan login (not
+//!   exhausted, not failed) → `OverflowOut`; else, with no room, `Decision::Alert` with
 //!   `Tag::On` (stay, no swap); else `Stay`, `Tag::On`.
 //! - A failed plan probe is never capacity.
 
 use super::decide::{Decision, Measured, Probed, Reading, Reason, Win, Windows};
-use super::ledger::OverflowBlock;
 use super::overflow::{OverflowInput, Tag, Verdict, decide_overflow};
 use super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 const NOW: i64 = 1_760_000_000;
 const HOUR: i64 = 3600;
@@ -128,24 +128,6 @@ fn spend_limited() -> Probed {
     }
 }
 
-fn key_block(reason: &str, until: i64) -> OverflowBlock {
-    OverflowBlock {
-        at: NOW - 60,
-        until,
-        reason: reason.into(),
-        kind: None,
-    }
-}
-
-fn spend_block() -> OverflowBlock {
-    OverflowBlock {
-        at: NOW - 60,
-        until: NOW + 10 * 86_400,
-        reason: "spend_limit".into(),
-        kind: None,
-    }
-}
-
 /// Plan: `work` (live unless changed), `spare`. Credit: `credits` (tier 1).
 /// API key: `console` (tier 10).
 struct Case {
@@ -153,8 +135,9 @@ struct Case {
     live: Probed,
     candidates: Vec<Measured>,
     credits: bool,
-    blocks: BTreeMap<String, OverflowBlock>,
-    platform_block: Option<OverflowBlock>,
+    /// Logins with no room this cycle (issue #3997): a limit event or a
+    /// declined call this cycle.
+    no_room: BTreeSet<ProfileName>,
     swapped_at: Option<i64>,
     s: Settings,
 }
@@ -166,8 +149,7 @@ impl Case {
             live,
             candidates: Vec::new(),
             credits: true,
-            blocks: BTreeMap::new(),
-            platform_block: None,
+            no_room: BTreeSet::new(),
             swapped_at: None,
             s: settings(),
         }
@@ -214,8 +196,7 @@ impl Case {
             candidates: &self.candidates,
             refused: &[],
             overflow: &overflow,
-            blocks: &self.blocks,
-            platform_block: self.platform_block.as_ref(),
+            no_room: &self.no_room,
             unmeasured_plan: &[],
             live_projected: None,
             regains_first: None,
@@ -293,13 +274,13 @@ fn a_usable_credit_profile_comes_before_the_api_key() {
 }
 
 #[test]
-fn the_api_key_follows_a_blocked_credit_profile_and_not_a_failed_one() {
-    let mut blocked = Case::new("work", exhausted(FAR))
+fn the_api_key_follows_a_credit_profile_with_no_room_and_not_a_failed_one() {
+    let mut no_room = Case::new("work", exhausted(FAR))
         .cand("spare", exhausted(FAR))
         .cand("credits", measured(100.0, 100.0, FAR))
         .key();
-    blocked.blocks.insert("credits".into(), spend_block());
-    assert_eq!(blocked.run().decision, swap("console", Reason::OverflowIn));
+    no_room.no_room.insert(n("credits"));
+    assert_eq!(no_room.run().decision, swap("console", Reason::OverflowIn));
 
     // Issue #3778: a failed probe on a credit profile never leaves it out;
     // the entry call decides, so it comes before the key.
@@ -318,7 +299,7 @@ fn the_api_key_follows_a_blocked_credit_profile_and_not_a_failed_one() {
         .key()
         .run();
     assert_eq!(spend.decision, swap("credits", Reason::OverflowIn));
-    assert!(spend.new_blocks.is_empty(), "{:?}", spend.new_blocks);
+    assert!(spend.key_spent.is_empty(), "{:?}", spend.key_spent);
 }
 
 #[test]
@@ -360,47 +341,36 @@ fn a_failed_live_probe_never_moves_onto_the_api_key() {
 }
 
 #[test]
-fn a_blocked_api_key_is_never_moved_onto() {
-    for reason in ["key_exhausted", "key_revoked", "key_rate_limited"] {
-        let mut c = Case::new("work", exhausted(FAR))
-            .cand("spare", exhausted(FAR))
-            .no_credits()
-            .key();
-        c.platform_block = Some(key_block(reason, NOW + HOUR));
-        let v = c.run();
-        assert_eq!(v.decision, Decision::Alert, "{reason}");
-        assert_eq!(v.tag, None, "{reason}");
-    }
-}
-
-#[test]
-fn an_expired_key_block_no_longer_applies() {
+fn an_api_key_with_no_room_is_never_moved_onto() {
     let mut c = Case::new("work", exhausted(FAR))
         .cand("spare", exhausted(FAR))
         .no_credits()
         .key();
-    c.platform_block = Some(key_block("key_rate_limited", NOW));
-    assert_eq!(c.run().decision, swap("console", Reason::OverflowIn));
+    c.no_room.insert(n("console"));
+    let v = c.run();
+    assert_eq!(v.decision, Decision::Alert);
+    assert_eq!(v.tag, None);
 }
 
 #[test]
 fn a_spend_limited_credit_profile_that_is_live_moves_on_to_the_api_key() {
-    // Issue #3627: a declined call blocks it; its spend reading alone does not.
-    let case = |blocked: bool| {
+    // Issue #3627: a declined call or a limit event leaves it with no
+    // room; its spend reading alone does not.
+    let case = |no_room: bool| {
         let mut c = Case::new("credits", spend_limited())
             .cand("work", exhausted(FAR))
             .cand("spare", exhausted(FAR))
             .key();
-        if blocked {
-            c.blocks.insert("credits".into(), spend_block());
+        if no_room {
+            c.no_room.insert(n("credits"));
         }
         c.run()
     };
     let v = case(true);
     assert_eq!(v.decision, swap("console", Reason::OverflowIn));
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
     let v = case(false);
-    assert!(v.new_blocks.is_empty(), "{:?}", v.new_blocks);
+    assert!(v.key_spent.is_empty(), "{:?}", v.key_spent);
     assert!(
         !matches!(v.decision, Decision::Swap { .. }),
         "{:?}",
@@ -422,8 +392,8 @@ fn a_usable_credit_profile_that_is_live_stays_and_never_moves_to_the_api_key() {
 }
 
 /// Every combination: the API key is chosen only when every plan login is
-/// measured and none has room, no credit profile can be used, the key is not
-/// blocked and the gate allows overflow. A failed plan probe is unknown; a
+/// measured and none has room, no credit profile can be used, the key has
+/// room this cycle and the gate allows overflow. A failed plan probe is unknown; a
 /// failed credit probe leaves the credit profile a target (#3778).
 #[test]
 fn the_api_key_is_chosen_only_as_the_last_resort() {
@@ -432,33 +402,33 @@ fn the_api_key_is_chosen_only_as_the_last_resort() {
         ("exhausted", exhausted(FAR)),
         ("failed", failed()),
     ];
-    let credits = ["usable", "blocked", "failed", "none"];
+    let credits = ["usable", "no room", "failed", "none"];
     for (pn, plan) in &plans {
         for credit in credits {
-            for key_blocked in [false, true] {
+            for key_out in [false, true] {
                 let mut c = Case::new("work", exhausted(FAR)).cand("spare", plan.clone());
                 match credit {
                     "usable" => c = c.cand("credits", measured(100.0, 100.0, FAR)),
-                    "blocked" => {
+                    "no room" => {
                         c = c.cand("credits", measured(100.0, 100.0, FAR));
-                        c.blocks.insert("credits".into(), spend_block());
+                        c.no_room.insert(n("credits"));
                     }
                     "failed" => c = c.cand("credits", failed()),
                     _ => c = c.no_credits(),
                 }
                 c = c.key();
-                if key_blocked {
-                    c.platform_block = Some(key_block("key_exhausted", NOW + HOUR));
+                if key_out {
+                    c.no_room.insert(n("console"));
                 }
                 let v = c.run();
                 let to_key =
                     matches!(&v.decision, Decision::Swap { to, .. } if to == &n("console"));
                 // Issue #3778: a failed credit probe is a credit target.
                 let credit_target = credit == "usable" || credit == "failed";
-                let want = *pn == "exhausted" && !credit_target && !key_blocked;
+                let want = *pn == "exhausted" && !credit_target && !key_out;
                 assert_eq!(
                     to_key, want,
-                    "plan {pn}, credit {credit}, blocked {key_blocked}: {v:?}"
+                    "plan {pn}, credit {credit}, no room on the key {key_out}: {v:?}"
                 );
             }
         }
@@ -517,12 +487,12 @@ fn off_the_api_key_to_credits_when_no_plan_login_has_capacity() {
 }
 
 #[test]
-fn a_blocked_credit_profile_is_not_a_way_off_the_api_key_and_a_failed_one_is() {
+fn a_credit_profile_with_no_room_is_not_a_way_off_the_api_key_and_a_failed_one_is() {
     let mut c = Case::on_key()
         .cand("work", exhausted(FAR))
         .cand("spare", exhausted(FAR))
         .cand("credits", measured(100.0, 100.0, FAR));
-    c.blocks.insert("credits".into(), spend_block());
+    c.no_room.insert(n("credits"));
     assert_eq!(c.run().decision, Decision::Stay);
 
     // Issue #3778: a failed credit probe leaves it a way off; the entry call
@@ -545,46 +515,46 @@ fn staying_on_the_api_key_is_tagged_on() {
     assert_eq!(v.decision, Decision::Stay);
     assert_eq!(v.tag, Some(Tag::On));
     assert_eq!(v.next_plan_reset, FAR);
-    assert!(v.new_blocks.is_empty());
+    assert!(v.key_spent.is_empty());
 }
 
 #[test]
-fn a_blocked_api_key_moves_to_a_credit_profile() {
+fn an_api_key_with_no_room_moves_to_a_credit_profile() {
     let mut c = Case::on_key()
         .cand("work", exhausted(FAR))
         .cand("spare", exhausted(FAR))
         .cand("credits", measured(100.0, 100.0, FAR));
-    c.platform_block = Some(key_block("key_exhausted", NOW + HOUR));
+    c.no_room.insert(n("console"));
     let v = c.run();
     assert_eq!(v.decision, swap("credits", Reason::OverflowOut));
     assert_eq!(v.tag, Some(Tag::Out));
 }
 
-/// Issue #3758 changed this expectation and kept the fixture: the blocked
-/// API key declines every call, so with no plan login below 100% and no
+/// Issue #3758 changed this expectation and kept the fixture: the API key
+/// with no room declines every call, so with no plan login below 100% and no
 /// credit login it moves to the plan login that regains first, `work`,
 /// whose reset is known.
 #[test]
-fn a_blocked_api_key_with_only_a_full_plan_login_moves_to_the_one_that_regains_first() {
+fn an_api_key_with_no_room_and_only_a_full_plan_login_moves_to_the_one_that_regains_first() {
     let mut c = Case::on_key()
         .cand("work", exhausted(FAR))
         .cand("spare", failed())
         .no_credits();
-    c.platform_block = Some(key_block("key_revoked", NOW + 62 * 86_400));
+    c.no_room.insert(n("console"));
     let v = c.run();
     assert_eq!(v.decision, swap("work", Reason::OverflowOut), "{v:?}");
     assert_eq!(v.tag, Some(Tag::Out));
 }
 
 /// Issue #3758: with no plan login below 100% and no known reset, the
-/// blocked API key has nowhere to go.
+/// API key with no room has nowhere to go.
 #[test]
-fn a_blocked_api_key_with_nowhere_to_go_alerts_and_stays() {
+fn an_api_key_with_no_room_and_nowhere_to_go_alerts_and_stays() {
     let mut c = Case::on_key()
         .cand("work", exhausted(None))
         .cand("spare", failed())
         .no_credits();
-    c.platform_block = Some(key_block("key_revoked", NOW + 62 * 86_400));
+    c.no_room.insert(n("console"));
     let v = c.run();
     assert_eq!(v.decision, Decision::Alert, "no swap attempt");
     assert_eq!(v.tag, Some(Tag::On), "still on the API key");

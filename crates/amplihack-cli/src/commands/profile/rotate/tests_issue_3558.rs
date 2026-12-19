@@ -13,12 +13,11 @@ use crate::commands::profile::overflow::OverflowEntry;
 use crate::commands::profile::rotate::decide::{
     Decision, Measured, Probed, Reading, Reason, Win, Windows, session_room,
 };
-use crate::commands::profile::rotate::ledger::OverflowBlock;
 use crate::commands::profile::rotate::overflow::{
     Hold, OverflowInput, Tag, Verdict, decide_overflow,
 };
 use crate::commands::profile::rotate::settings::Settings;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 const NOW: i64 = 1_796_000_000;
 const MINUTE: i64 = 60;
@@ -112,7 +111,7 @@ struct Case {
     live: Probed,
     candidates: Vec<Measured>,
     overflow: Vec<OverflowEntry>,
-    blocks: BTreeMap<String, OverflowBlock>,
+    no_room: BTreeSet<ProfileName>,
 }
 
 impl Case {
@@ -125,7 +124,7 @@ impl Case {
             live: live(),
             candidates: vec![near(), full("p6", p6_reset), credit("credit")],
             overflow: vec![OverflowEntry::new(n("credit"), 1)],
-            blocks: BTreeMap::new(),
+            no_room: BTreeSet::new(),
         }
     }
 
@@ -138,8 +137,7 @@ impl Case {
             unmeasured_plan: &[],
             refused: &[],
             overflow: &self.overflow,
-            blocks: &self.blocks,
-            platform_block: None,
+            no_room: &self.no_room,
             live_projected: None,
             regains_first: None,
             live_counted: false,
@@ -158,15 +156,6 @@ impl Case {
             .cloned()
             .collect();
         session_room::decide(&self.s, &self.live, false, &plan, None, NOW)
-    }
-}
-
-fn spend_block() -> OverflowBlock {
-    OverflowBlock {
-        at: NOW - HOUR,
-        until: NOW + DAY,
-        reason: "spend_limit".into(),
-        kind: None,
     }
 }
 
@@ -228,9 +217,9 @@ fn a_reset_ahead_beyond_the_wait_lets_the_credit_move_go_ahead() {
 }
 
 #[test]
-fn with_credit_blocked_a_passed_reset_is_read_before_the_plan_decision() {
+fn with_no_room_on_credit_a_passed_reset_is_read_before_the_plan_decision() {
     let mut c = Case::issue(0, -4 * MINUTE);
-    c.blocks.insert("credit".into(), spend_block());
+    c.no_room.insert(n("credit"));
     let v = c.verdict();
     assert_eq!(v.passed, vec![n("p6")]);
     assert_eq!(v.decision, c.plan_decision());
@@ -282,14 +271,14 @@ fn only_logins_whose_stored_reset_has_passed_are_named() {
 }
 
 #[test]
-fn on_a_blocked_credit_login_a_passed_reset_is_named_for_a_re_read() {
+fn on_a_credit_login_with_no_room_a_passed_reset_is_named_for_a_re_read() {
     let mut c = Case::issue(0, -4 * MINUTE);
     c.live_name = n("credit");
     c.live = probe((0.0, NOW + 4 * HOUR), (41.0, NOW + 3 * DAY));
     c.candidates.retain(|m| m.name != n("credit"));
     c.candidates.push(credit("credit2"));
     c.overflow.push(OverflowEntry::new(n("credit2"), 2));
-    c.blocks.insert("credit".into(), spend_block());
+    c.no_room.insert(n("credit"));
     let v = c.verdict();
     assert_eq!(v.passed, vec![n("p6")]);
     assert!(v.next_plan_reset.is_none_or(|t| t > NOW));

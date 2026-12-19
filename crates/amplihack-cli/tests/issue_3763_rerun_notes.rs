@@ -1,12 +1,13 @@
-//! Issue #3763: a `$HOME/.claude` step whose limit stores no block, through
+//! Issue #3763: a `$HOME/.claude` step whose limit hands nothing on, through
 //! the real binary and `rerun::attempts`, leaves the rotate ledger and the
-//! rotate log as they were, says on stderr that nothing was stored, and ends
+//! rotate log as they were, says on stderr that nothing was handed on, and ends
 //! as a step with a known login ends: the same exit code after the same
 //! number of `claude` calls.
 //!
 //! - Case A: a spend limit on a step whose live login is not recorded
 //!   anywhere (the `(None, None)` arm, `note_no_login`). The same step with
-//!   `X` recorded as live writes a block, one line in the rotate log and one
+//!   `X` recorded as live hands on one event (issue #3997), one line in the
+//!   rotate log and one
 //!   ALERT on stderr. The unknown-login step must give the same number of
 //!   stderr lines, so a missing `note_no_login` call fails the test.
 //! - Case B: a failed output read as a usage limit whose kind cannot be read
@@ -52,12 +53,9 @@ fn log_len(f: &Fixture) -> u64 {
         .unwrap_or(0)
 }
 
-/// Whether the ledger holds at least one block.
-fn has_block(ledger: &[u8]) -> bool {
-    let l: serde_json::Value = serde_json::from_slice(ledger).unwrap();
-    l["overflow_blocked"]
-        .as_object()
-        .is_some_and(|m| !m.is_empty())
+/// The number of limit hand-offs waiting for the rotator (issue #3997).
+fn handoffs(f: &Fixture) -> usize {
+    fs::read_dir(rotate_dir(f).join("handoff")).map_or(0, |d| d.filter_map(Result::ok).count())
 }
 
 /// A valid ledger with no live login and no last cycle, and a rotate log
@@ -115,7 +113,7 @@ fn unknown_login_run(message: &str) -> Ending {
         "the ledger is left as it was: {}",
         describe(&out)
     );
-    assert!(!has_block(&before), "{}", describe(&out));
+    assert_eq!(handoffs(&f), 0, "nothing is handed on: {}", describe(&out));
     assert_eq!(
         log_len(&f),
         log,
@@ -126,17 +124,16 @@ fn unknown_login_run(message: &str) -> Ending {
 }
 
 /// The same step with `X` recorded as live. Returns how it ended, whether
-/// its ledger gained a block, and whether its rotate log grew.
+/// it handed an event on, and whether its rotate log grew.
 fn known_login_run(message: &str) -> (Ending, bool, bool) {
     let f = with_profiles();
     x_is_live(&f);
-    let before = ledger(&f);
     let log = log_len(&f);
     let out = run(&f, message);
-    let blocked = !has_block(&before) && has_block(&ledger(&f));
+    let handed = handoffs(&f) == 1;
     (
         (out.status.code(), f.count("0"), other_lines(&out)),
-        blocked,
+        handed,
         log_len(&f) > log,
     )
 }
@@ -149,8 +146,8 @@ fn a_spend_limit_with_no_login_to_name_leaves_the_ledger_and_log_alone() {
         (Some(0), 2),
         "the limit is waited out and retried"
     );
-    let (known, blocked, logged) = known_login_run(SPEND_TEXT);
-    assert!(blocked, "with a known login the step writes a block");
+    let (known, handed, logged) = known_login_run(SPEND_TEXT);
+    assert!(handed, "with a known login the step hands one event on");
     assert!(
         logged,
         "with a known login the step writes to the rotate log"
@@ -164,8 +161,8 @@ fn a_spend_limit_with_no_login_to_name_leaves_the_ledger_and_log_alone() {
 fn a_limit_whose_kind_is_not_read_leaves_the_ledger_and_log_alone() {
     let ending = unknown_login_run(NO_KIND_TEXT);
     assert_eq!(ending.1, 1, "one call, with no wait to plan");
-    let (known, blocked, logged) = known_login_run(NO_KIND_TEXT);
-    assert!(!blocked && !logged, "no kind, no block, with any login");
+    let (known, handed, logged) = known_login_run(NO_KIND_TEXT);
+    assert!(!handed && !logged, "no kind, no event, with any login");
     assert_eq!(ending, known);
     // A failure that is not a usage limit gives no note: the no-kind run
     // has exactly one line more.

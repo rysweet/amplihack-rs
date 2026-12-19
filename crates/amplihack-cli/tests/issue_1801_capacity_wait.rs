@@ -252,19 +252,6 @@ pub(crate) fn run_during_wait(
     out
 }
 
-/// Runs the step `c` and, once its wait has started, has the rotator swap
-/// `live` in with no room on it.
-pub(crate) fn run_with_a_swap_without_room_during_wait(
-    f: &Fixture,
-    c: &mut Command,
-    live: &'static str,
-) -> Output {
-    let profiles = f.profiles.clone();
-    run_during_wait(f, c, move || {
-        write_swap(&profiles, live, real_now(), false);
-    })
-}
-
 pub(crate) fn run_with_rotator_cycle_during_wait(f: &Fixture, c: &mut Command) -> Output {
     let profiles = f.profiles.clone();
     run_during_wait(f, c, move || {

@@ -9,13 +9,13 @@
 //!    candidate with room.
 //! 2. A usage-limit stop on the live login, handed over through the hidden
 //!    `profile note-limit` command (which the `limit-resume` hook runs),
-//!    makes a rotator waiting an hour between cycles move at once, and the
-//!    rotate ledger holds the block.
+//!    makes a rotator waiting an hour between cycles move at once. Issue
+//!    #3997: the command hands on one event file, which the cycle reads and
+//!    removes, and writes one rotate-log line and never the ledger.
 //! 3. The command judges only the last non-empty line of the stop text, as
 //!    the step reader judges a model's output; a stop on one model's limit
-//!    records that model for the login and writes no block, as a step's
-//!    does (issue #3537); a block that already stands leaves a line in the
-//!    rotate log too; the stop text never reaches the rotate log.
+//!    records that model for the login and hands on no event, as a step's
+//!    does (issue #3537); the stop text never reaches the rotate log.
 //! 4. The command is run exactly as the hook runs it: the argv and the root
 //!    variable come from `amplihack_utils::rotator_status`, the contract the
 //!    hook's spawn is pinned to by its own tests (`limit_note.rs` in
@@ -154,8 +154,21 @@ fn after_one_cycle() -> (Fixture, usize) {
     (f, lines)
 }
 
-fn blocks(f: &Fixture) -> serde_json::Value {
-    f.ledger().expect("the rotate ledger")["overflow_blocked"].clone()
+/// The finished limit hand-offs waiting for the next cycle (issue #3997).
+fn handoffs(f: &Fixture) -> usize {
+    fs::read_dir(f.rotate_dir().join("handoff"))
+        .map(|d| {
+            d.filter_map(Result::ok)
+                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// The rotate ledger's bytes, which `note-limit` never writes for a limit
+/// that names no model.
+fn ledger_bytes(f: &Fixture) -> Vec<u8> {
+    fs::read(f.rotate_dir().join("ledger.json")).unwrap()
 }
 
 #[test]
@@ -172,8 +185,7 @@ fn issue_3392_a_limit_stop_handed_over_moves_a_waiting_rotator_at_once() {
     });
     // Another host spends the live login between cycles and a session here
     // stops on it. With an hourly interval nothing else starts a cycle, so
-    // a swap shows that the hand-off did; the cycle it starts reads the
-    // login at its limit, whichever second the block was written in.
+    // a swap shows that the hand-off did.
     f.usage_direct("work", 100, 10);
     let out = note_limit(&f, "work", &session_stop());
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -182,24 +194,13 @@ fn issue_3392_a_limit_stop_handed_over_moves_a_waiting_rotator_at_once() {
             .lines()
             .any(|l| l.contains(" swap ") && l.contains("work->"))
     });
-    let ledger = f.ledger().expect("the rotate ledger");
-    assert!(
-        ledger["overflow_blocked"]["work"].is_object(),
-        "the ledger holds the block: {ledger}"
-    );
+    wait_until("the hand-off to be read and removed", || handoffs(&f) == 0);
 }
 
 #[test]
 fn issue_3392_a_stop_with_no_limit_message_records_nothing_and_says_so() {
-    let f = Fixture::new();
-    f.usage_direct("work", 10, 10);
-    f.usage_direct("spare", 10, 20);
-    f.usage_direct("extra", 50, 50);
-    // One cycle writes the ledger, so only the text decides.
-    let out = f.cmd(&["profile", "rotate"]).output().unwrap();
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    let before = f.ledger().expect("the rotate ledger");
-    let log_before = f.log().lines().count();
+    let (f, log_before) = after_one_cycle();
+    let before = ledger_bytes(&f);
     let out = note_limit(&f, "work", "Something else went wrong");
     assert_eq!(
         out.status.code(),
@@ -207,11 +208,8 @@ fn issue_3392_a_stop_with_no_limit_message_records_nothing_and_says_so() {
         "{}",
         text(&out.stderr)
     );
-    let after = f.ledger().expect("the rotate ledger");
-    assert_eq!(
-        before["overflow_blocked"], after["overflow_blocked"],
-        "no block is written"
-    );
+    assert_eq!(ledger_bytes(&f), before, "the ledger is not written");
+    assert_eq!(handoffs(&f), 0, "nothing is handed on");
     assert_eq!(
         f.log().lines().count(),
         log_before + 1,
@@ -235,16 +233,33 @@ fn issue_3392_a_root_with_no_ledger_records_nothing_and_says_so() {
         !f.rotate_dir().join("rotate.log").exists(),
         "no rotate log is created"
     );
+    assert_eq!(handoffs(&f), 0, "nothing is handed on");
+}
+
+/// Issue #3997: a limit that names no model hands on one event, logs one
+/// line, and leaves the ledger as it was. A second stop hands on a second
+/// event with its own line; nothing is merged or extended.
+#[test]
+fn issue_3392_a_limit_stop_hands_on_one_event_and_writes_no_ledger() {
+    let (f, lines) = after_one_cycle();
+    let before = ledger_bytes(&f);
+    let out = note_limit(&f, "work", &session_stop());
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(handoffs(&f), 1);
+    assert_eq!(ledger_bytes(&f), before, "the ledger is not written");
+    assert_eq!(f.log().lines().count(), lines + 1, "one line in the log");
+    let out = note_limit(&f, "work", &session_stop());
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(ledger_bytes(&f), before, "the ledger is not written");
+    assert_eq!(f.log().lines().count(), lines + 2, "one line each");
 }
 
 #[test]
-fn issue_3392_a_stop_on_one_models_limit_writes_no_block() {
+fn issue_3392_a_stop_on_one_models_limit_hands_on_no_event() {
     let (f, _) = after_one_cycle();
-    let before = blocks(&f);
     let out = note_limit(&f, "work", &limit_stop("Opus"));
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(blocks(&f), before, "no block is written for the login");
-    assert!(blocks(&f).get("work").is_none());
+    assert_eq!(handoffs(&f), 0, "no event is handed on for the login");
     let ledger = f.ledger().expect("the rotate ledger");
     let models = &ledger["model_limits"];
     assert!(
@@ -258,18 +273,17 @@ fn issue_3392_a_stop_on_one_models_limit_writes_no_block() {
 #[test]
 fn issue_3392_only_the_last_line_of_the_stop_text_is_judged() {
     let (f, lines) = after_one_cycle();
-    let before = blocks(&f);
     // The model quotes a limit line, then goes on.
     let stop = format!("{}\nThat is the message you saw.", session_stop());
     let out = note_limit(&f, "work", &stop);
     assert_eq!(out.status.code(), Some(NOTE_LIMIT_UNRECOGNISED));
-    assert_eq!(blocks(&f), before, "no block is written");
+    assert_eq!(handoffs(&f), 0, "nothing is handed on");
     assert_eq!(f.log().lines().count(), lines + 1);
     // The same line last is a limit.
     let stop = format!("That is the message you saw.\n{}\n", session_stop());
     let out = note_limit(&f, "work", &stop);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(blocks(&f)["work"].is_object(), "{}", blocks(&f));
+    assert_eq!(handoffs(&f), 1);
 }
 
 #[test]
@@ -288,33 +302,20 @@ fn issue_3392_the_stop_text_never_reaches_the_rotate_log() {
 }
 
 #[test]
-fn issue_3392_a_block_that_already_stands_is_logged_too() {
-    let (f, _) = after_one_cycle();
-    let out = note_limit(&f, "work", &session_stop());
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    let block = blocks(&f)["work"].clone();
-    assert!(block.is_object(), "{}", blocks(&f));
-    let lines = f.log().lines().count();
-    let out = note_limit(&f, "work", &session_stop());
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(blocks(&f)["work"], block, "the block is not extended");
-    assert_eq!(f.log().lines().count(), lines + 1, "one line in the log");
-}
-
-#[test]
 fn issue_3392_a_login_that_is_not_a_profile_name_records_nothing_and_says_so() {
     let (f, lines) = after_one_cycle();
-    let before = blocks(&f);
+    let before = ledger_bytes(&f);
     let out = note_limit(&f, "../work", &session_stop());
     assert!(!out.status.success());
-    assert_eq!(blocks(&f), before, "no block is written");
+    assert_eq!(ledger_bytes(&f), before, "the ledger is not written");
+    assert_eq!(handoffs(&f), 0, "nothing is handed on");
     assert_eq!(f.log().lines().count(), lines + 1);
 }
 
 #[test]
 fn issue_3392_an_input_that_cannot_be_read_records_nothing_and_says_so() {
     let (f, lines) = after_one_cycle();
-    let before = blocks(&f);
+    let before = ledger_bytes(&f);
     // A directory opens, but reading it fails.
     let dir = fs::File::open(f.rotate_dir()).unwrap();
     let out = note_limit_cmd(&f, "work")
@@ -324,6 +325,7 @@ fn issue_3392_an_input_that_cannot_be_read_records_nothing_and_says_so() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert_eq!(blocks(&f), before, "no block is written");
+    assert_eq!(ledger_bytes(&f), before, "the ledger is not written");
+    assert_eq!(handoffs(&f), 0, "nothing is handed on");
     assert_eq!(f.log().lines().count(), lines + 1);
 }

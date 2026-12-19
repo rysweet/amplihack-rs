@@ -167,6 +167,9 @@ mod tests_issue_3987_hook;
 #[path = "tests_issue_3987_stored.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3987_stored;
+#[path = "tests_issue_3997.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3997;
 #[path = "tests_ledger.rs"]
 mod tests_ledger;
 #[path = "tests_live_readers.rs"]
@@ -183,8 +186,6 @@ mod tests_owner;
 mod tests_pin_platform;
 #[path = "tests_platform.rs"]
 mod tests_platform;
-#[path = "tests_platform_block.rs"]
-mod tests_platform_block;
 #[path = "tests_platform_identify.rs"]
 mod tests_platform_identify;
 #[path = "tests_settings.rs"]

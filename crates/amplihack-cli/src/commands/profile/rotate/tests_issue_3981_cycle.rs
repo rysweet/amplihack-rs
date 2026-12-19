@@ -1,33 +1,32 @@
-//! Issue #3981: a `profile switch` pin on a login with a standing block in
-//! the ledger is not followed until the block ends. The cycle measures and
-//! decides as if no pin were set and logs one line with the block's kind
-//! and end; the pin file is never touched, so the pin holds again once the
-//! block has ended.
+//! Issue #3981: a `profile switch` pin on a login that cannot serve is not
+//! followed. The cycle measures and decides as if no pin were set and logs
+//! one line naming the login and why; the pin file is never touched, so the
+//! pin holds again once the login can serve.
 //!
 //! The real `run_cycle` runs on the `tests_swap` fixture, with `spare`
 //! marked as a credit login (overflow tier 1). `profile switch spare` makes
-//! it live and writes the pin. The spend-limit block reaches the ledger by
-//! the hand-off path a step uses when the rotator holds the lock
-//! (`step_block::handoff`), which the next cycle's prelude applies. The
-//! usage source is a stub (`Ctx.measure`) that counts its calls and moves
-//! onto plan login `work`, which has room; the held probe is a stub that
-//! must never run. Every test injects the cycle's clock (`Ctx.now`) through
-//! a static of its own, so parallel tests do not share it.
+//! it live and writes the pin. Issue #3997: a step's spend limit on `spare`
+//! reaches the cycle as a one-time event, by the hand-off file a step writes
+//! (`step_block::handoff`), which the next cycle's prelude reads and removes.
+//! The usage source is a stub (`Ctx.measure`) that counts its calls and
+//! moves onto plan login `work`, which has room; the held probe is a stub
+//! that must never run. Every test injects the cycle's clock (`Ctx.now`)
+//! through a static of its own, so parallel tests do not share it.
 //!
-//! Test (c), a pin with no block, is a guard: it passes before the fix too.
-//! Test (b) continues test (a) past the block's end, so it fails before the
-//! fix at the first cycle. `tests_issue_3981_live` continues (b) with a
-//! block on the live login the pin then holds.
+//! Test (c), a pin with no event, is a guard. Test (b) continues test (a)
+//! into the next cycle, which has no event and holds again.
+//! `tests_issue_3981_live` continues (b) with an event on the live login the
+//! pin then holds.
 
 use super::super::control::on_overflow_line;
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
-use super::super::decide::target_msg::utc_minute;
 use super::super::decide::{Decision, Reading, Reason};
-use super::super::log::{Sink, msg};
+use super::super::log::msg;
 use super::super::observe::{Measurement, Snap};
 use super::super::overflow::Tag;
-use super::super::pin::{self, Gate, PinState};
+use super::super::pin::{self, PinState};
 use super::super::settings;
+use super::super::spend_blocks::SPEND_LIMIT;
 use super::super::step_block::handoff;
 use super::super::switch::{Switched, switch_live};
 use super::super::tests_swap::{Env, env, ino_at, n};
@@ -37,13 +36,10 @@ use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, overflow_names};
 use crate::commands::profile::sign_in_end::Claude;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-
-/// How long the recorded block lasts: the 40 minutes of the report.
-pub(super) const SPAN: i64 = 40 * 60;
 
 /// Marks `spare` as a credit login and switches onto it, which pins it.
 pub(super) fn pinned_on_credit_login(e: &Env) {
@@ -60,18 +56,15 @@ pub(super) fn pinned_on_credit_login(e: &Env) {
     assert_eq!(ino_at(&e.live()), Some(e.t), "spare's login is live");
 }
 
-/// A step's spend-limit block on `spare` from `at` to `at + SPAN`, handed to
-/// the rotator. Returns the block's end.
-pub(super) fn hand_on_block(e: &Env, at: i64) -> i64 {
-    let until = at + SPAN;
-    assert!(handoff::hand_on(
-        &e.rs,
-        &n("spare"),
-        at,
-        until,
-        LimitKind::Spend
-    ));
-    until
+/// A step's spend limit on `spare` at `at`, handed to the next cycle as a
+/// one-time event.
+pub(super) fn hand_on_event(e: &Env, at: i64) {
+    assert!(handoff::hand_on(&e.rs, &n("spare"), at, None, SPEND_LIMIT));
+}
+
+/// Whether any hand-off file is waiting.
+pub(super) fn handoffs_left(e: &Env) -> bool {
+    !handoff::pending(&e.rs).is_empty()
 }
 
 /// The pin file's bytes and inode.
@@ -132,7 +125,7 @@ pub(super) fn move_to_work() -> Measurement {
         note: None,
         failed: 0,
         tag: Some(Tag::Out),
-        new_blocks: Vec::new(),
+        key_spent: Vec::new(),
         next_plan_reset: None,
         unknown_plan: Vec::new(),
         key_held: Vec::new(),
@@ -144,12 +137,11 @@ pub(super) fn move_to_work() -> Measurement {
     }
 }
 
-/// The line the cycle writes for a pin it does not follow.
-fn ignored_line(until: i64) -> String {
-    format!(
-        "skip: pin on spare not followed: blocked until {} (spend limit); ignored until then",
-        utc_minute(until)
-    )
+/// The line the cycle writes for a pin it does not follow for this
+/// cycle's spend-limit event on `spare`.
+fn ignored_line() -> String {
+    let spare = n("spare");
+    pin::not_followed_line(&spare, &spare, (SPEND_LIMIT, None))
 }
 
 static A_CLOCK: AtomicI64 = AtomicI64::new(0);
@@ -165,28 +157,29 @@ fn a_measure(_: &Ctx, _: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 #[test]
-fn a_pin_on_a_login_with_a_standing_spend_block_is_not_followed() {
+fn a_pin_on_a_login_with_a_spend_limit_event_is_not_followed() {
     let e = env();
     pinned_on_credit_login(&e);
     let before = pin_file(&e);
     let t0 = now();
     A_CLOCK.store(t0, Ordering::SeqCst);
-    let until = hand_on_block(&e, t0);
+    hand_on_event(&e, t0);
     let mut c = ctx(&e, a_measure, a_clock);
 
     assert_eq!(
         run_cycle(&mut c, Mode::Watch).unwrap(),
         CycleOutcome::Swapped,
-        "the cycle measures and moves while the pinned login is blocked: {}",
+        "the cycle measures and moves while the pinned login has no room: {}",
         log(&e)
     );
     assert_eq!(A_MEASURED.load(Ordering::SeqCst), 1, "measured once");
     assert_eq!(ino_at(&e.live()), Some(e.l), "work's login is live");
     let log = log(&e);
-    assert!(log.contains(&ignored_line(until)), "{log}");
+    assert!(log.contains(&ignored_line()), "{log}");
     assert!(!log.contains("held by switch"), "{log}");
     assert_eq!(pin_file(&e), before, "the pin file is untouched");
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("spare")));
+    assert!(!handoffs_left(&e), "the cycle removed the hand-off it read");
 }
 
 static B_CLOCK: AtomicI64 = AtomicI64::new(0);
@@ -202,13 +195,13 @@ fn b_measure(_: &Ctx, _: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 #[test]
-fn the_pin_holds_again_once_the_block_has_ended() {
+fn the_pin_holds_again_at_the_next_cycle_with_no_event() {
     let e = env();
     pinned_on_credit_login(&e);
     let before = pin_file(&e);
     let t0 = now();
     B_CLOCK.store(t0, Ordering::SeqCst);
-    let until = hand_on_block(&e, t0);
+    hand_on_event(&e, t0);
     let mut c = ctx(&e, b_measure, b_clock);
     assert_eq!(
         run_cycle(&mut c, Mode::Watch).unwrap(),
@@ -218,8 +211,8 @@ fn the_pin_holds_again_once_the_block_has_ended() {
     );
     assert_eq!(ino_at(&e.live()), Some(e.l));
 
-    // The block ends exactly at its recorded end.
-    B_CLOCK.store(until, Ordering::SeqCst);
+    // The event counted for the cycle that read it only: the next cycle,
+    // at the same moment, follows the pin again.
     assert_eq!(
         run_cycle(&mut c, Mode::Watch).unwrap(),
         CycleOutcome::Held,
@@ -247,7 +240,7 @@ fn c_measure(_: &Ctx, _: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 #[test]
-fn a_pin_on_a_login_without_a_block_still_holds() {
+fn a_pin_on_a_login_without_an_event_still_holds() {
     let e = env();
     pinned_on_credit_login(&e);
     let before = pin_file(&e);
@@ -258,71 +251,16 @@ fn a_pin_on_a_login_without_a_block_still_holds() {
     assert_eq!(pin_file(&e), before);
     assert!(log(&e).contains(&msg::held(&n("spare"))), "{}", log(&e));
     assert_eq!(on_overflow(&e, c_clock()), "yes (spare, held by switch)");
-    let blocks = pin::blocks(&e.rs, &pin::read(&e.rs), Some(&n("spare")), c_clock());
-    assert_eq!(
-        pin::status_line(&pin::read(&e.rs), Some(&n("spare")), &blocks, c_clock()).as_deref(),
-        Some("hold: spare")
-    );
-}
-
-static D_CLOCK: AtomicI64 = AtomicI64::new(0);
-static D_MEASURED: AtomicUsize = AtomicUsize::new(0);
-
-fn d_clock() -> i64 {
-    D_CLOCK.load(Ordering::SeqCst)
-}
-
-fn d_measure(_: &Ctx, _: &Snap) -> Result<Measurement, ProfileError> {
-    D_MEASURED.fetch_add(1, Ordering::SeqCst);
-    Ok(move_to_work())
-}
-
-#[test]
-fn dry_run_and_status_agree_with_the_cycle_while_the_pinned_login_is_blocked() {
-    let e = env();
-    pinned_on_credit_login(&e);
-    let before = pin_file(&e);
-    let t0 = now();
-    D_CLOCK.store(t0, Ordering::SeqCst);
-    let until = hand_on_block(&e, t0);
-    // What the next cycle's prelude does with the hand-off.
-    handoff::apply_pending(&e.rs, t0, &mut Sink::new(None, false, false));
-    let blocks = pin::blocks(&e.rs, &pin::read(&e.rs), Some(&n("spare")), d_clock());
-    assert!(blocks.contains_key("spare"), "the block is in the ledger");
-
-    // `--dry-run` writes the gate's line verbatim, then previews the move.
     let state = pin::read(&e.rs);
-    assert_eq!(
-        pin::gate(&state, Some(&n("spare")), &blocks, d_clock()),
-        Gate::Ignored(ignored_line(until))
+    let out = pin::unserving(
+        &e.rs,
+        &state,
+        Some(&n("spare")),
+        &BTreeMap::new(),
+        c_clock(),
     );
-    let ledger_before = fs::read(&e.rs.ledger).unwrap();
-    let mut c = ctx(&e, d_measure, d_clock);
     assert_eq!(
-        run_cycle(&mut c, Mode::DryRun).unwrap(),
-        CycleOutcome::Swapped,
-        "the dry run would move, not stay"
-    );
-    assert_eq!(D_MEASURED.load(Ordering::SeqCst), 1, "the dry run measured");
-    assert_eq!(ino_at(&e.live()), Some(e.t), "a dry run moves nothing");
-    assert_eq!(fs::read(&e.rs.ledger).unwrap(), ledger_before);
-    assert_eq!(pin_file(&e), before);
-
-    // Status does not say the host is held while the pin is not followed.
-    let on = on_overflow(&e, d_clock());
-    assert!(!on.contains("held by switch"), "{on}");
-    let hold = pin::status_line(&state, Some(&n("spare")), &blocks, d_clock()).unwrap();
-    assert_eq!(
-        hold,
-        format!(
-            "hold: spare (not followed while blocked until {})",
-            utc_minute(until)
-        )
-    );
-    // At the block's end both say held again.
-    assert_eq!(on_overflow(&e, until), "yes (spare, held by switch)");
-    assert_eq!(
-        pin::status_line(&state, Some(&n("spare")), &blocks, until).as_deref(),
+        pin::status_line(&state, Some(&n("spare")), &out).as_deref(),
         Some("hold: spare")
     );
 }

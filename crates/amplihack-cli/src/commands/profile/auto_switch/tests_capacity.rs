@@ -216,7 +216,7 @@ fn an_excluded_profile_is_ignored() {
 // The plan profiles decide the state. When every one is over the threshold,
 // an overflow profile makes it `ok` exactly when auto-switch could move onto
 // it: the shared gate allows it (earliest plan reset beyond the wait), and
-// the profile is not blocked and not excluded. Its own plan reading does
+// the profile is not kept out and not excluded. Its own plan reading does
 // not count (issue #1694): a credit account at its plan limit is usable.
 
 /// a and b (plan) over the threshold, the earliest resetting at `reset`;
@@ -268,7 +268,7 @@ fn a_credit_profile_at_its_plan_limit_still_makes_the_file_ok() {
     assert_eq!(
         f.state,
         Cap::Exhausted,
-        "only a spend block makes it unusable"
+        "only being kept out makes it unusable"
     );
 }
 
@@ -299,7 +299,7 @@ fn an_overflow_profile_does_not_count_while_the_plan_reset_is_inside_the_wait() 
 #[test]
 fn a_blocked_overflow_profile_or_a_closed_gate_is_no_capacity() {
     let f = overflow_case(T + 2 * HOUR, &["cred".to_string()], Some(GATE));
-    assert_eq!(f.state, Cap::Exhausted, "spend-blocked");
+    assert_eq!(f.state, Cap::Exhausted, "kept out");
     let f = overflow_case(T + 2 * HOUR, &[], None);
     assert_eq!(f.state, Cap::Exhausted, "gate unreadable");
 }

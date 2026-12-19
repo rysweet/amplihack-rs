@@ -390,13 +390,13 @@ fn overflow_settings() -> Settings {
 }
 
 /// One watch cycle with `work` live and its session full, the probes
-/// `table`, `lg` blocked and unread with `lg_label`, and [`named`] as the
+/// `table`, `lg` with a limit event and unread with `lg_label`, and [`named`] as the
 /// usage read.
 fn cycle_named(f: &Fleet, table: &[(&str, Probed)], lg_label: ProbeLabel) -> CycleOutcome {
     NAMED.with(|r| r.borrow_mut().clear());
-    // `lg` is held by its own block, so its unknown reading is not room a
-    // move could wait for; only its refused read matters here.
-    f.block("lg", "session_limit", clock() + 3 * HOUR);
+    // `lg` has a session limit event this cycle, so its unknown reading is
+    // not room a move could wait for; only its refused read matters here.
+    f.limit("lg", "session_limit", clock() + 3 * HOUR);
     let mut table = table.to_vec();
     table.push(("lg", unread()));
     run_full(

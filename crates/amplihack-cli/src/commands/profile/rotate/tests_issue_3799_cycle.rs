@@ -121,7 +121,7 @@ fn a_live_login_at_its_session_or_week_line_swaps_as_before() {
 /// due test takes the decision's own answer (`Seen::live_judged`) rather
 /// than a copy of the rule, so it counts that swap due too, even where the
 /// decision is a stay; a copy that judged every live login with no credit
-/// login or standing block would count it not due and stop reading.
+/// login or limit event would count it not due and stop reading.
 ///
 /// Here the decision moves at once (a week-due swap gives no rule-2 bound,
 /// so `aspen` has session room), and the walk reads every plan login, as

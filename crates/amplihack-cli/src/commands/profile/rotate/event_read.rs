@@ -58,7 +58,7 @@ use super::super::fresh::read_at;
 use super::super::identify::{Account, LiveId, Skip};
 use super::super::measure::{self, Gathered, Live};
 use super::super::observe::{Measurement, Probes, Snap, model_evidence};
-use super::super::spend_blocks::call_check;
+use super::super::spend_blocks::model_check;
 use super::Ctx;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -330,8 +330,8 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
         .map(|(name, _)| name.clone())
         .collect();
     let (to_read, spent) = spent::split(ctx, snap, &to_probe, measured_at);
-    // Issue #3568: one call on each credit login a step's block stands on.
-    let calls = call_check::for_cycle(ctx, snap);
+    // Issue #3768: one call naming a model on each credit login with a standing credit record.
+    let calls = model_check::for_cycle(ctx, snap);
     let c = decide::Cycle {
         to_probe: &to_probe,
         own: usize::from(live.probed()),

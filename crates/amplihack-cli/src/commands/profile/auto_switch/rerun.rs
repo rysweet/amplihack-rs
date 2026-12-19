@@ -12,11 +12,7 @@
 //! attempt's stdout is printed.
 //!
 //! Issue #2967: a step moves to another login on every limit, whether or
-//! not it has waited, and waits only when no login can run it. That wait
-//! also ends at the earliest end of a limit block the rotate ledger records
-//! on any other login the step could move to, run on or not, and the retry
-//! then runs on that login ([`earliest_block`], [`reset_logins`],
-//! [`block_ended_retry`]).
+//! not it has waited, and waits only when no login can run it.
 
 use super::candidate::{self, Pool};
 use super::config::{self, Config};
@@ -84,8 +80,7 @@ pub struct Pick {
 }
 
 /// An eligible profile for a nested launch: not excluded, not exhausted (an
-/// overflow profile: not spend-blocked; its own plan reading does not
-/// count), not in `skip`, holding its own login at home, and not hosting
+/// overflow profile: its own plan reading does not count), not in `skip`, holding its own login at home, and not hosting
 /// another account. Plan profiles come first; an overflow profile only when
 /// no plan profile has room (both windows below 100%) and the earliest plan
 /// reset is beyond the overflow wait (issues #1606, #1804), and a launch on an
@@ -261,8 +256,7 @@ fn candidate(reads: Reads<'_>, current: &str, skip: &[String], alert: KeyAlert) 
 
 /// Whether the auto-switch ledger leaves directory `n` free to be moved
 /// onto: it hosts no other account's login, and its own account is not live
-/// in another directory. Part of [`candidate`]'s rule, and of the logins an
-/// earliest-reset wait reads ([`reset_logins`]), so the two cannot differ.
+/// in another directory. Part of [`candidate`]'s rule.
 fn unhosted(ledger: &Ledger, n: &str) -> bool {
     !ledger.hosts.contains_key(n) && ledger.leased_to(n).is_none()
 }
@@ -583,11 +577,6 @@ fn attempts(
     // that profile too, unless the wait ended on another login's capacity,
     // in which case it moves to that login (#1801, #2694).
     let mut inherited_wait: Option<WaitFor> = None;
-    // Issue #3627: the credit login a step's attempt started on, when
-    // `inherited_wait` is that login's spend-limit wait. Set and
-    // cleared with `inherited_wait`, and offered to the wait, which also ends
-    // when an accepted call lifts the block on this login.
-    let mut credit_block: Option<ProfileName> = None;
     // Issue #3768: the model the limit behind `inherited_wait` named, the
     // credit login that limit's attempt started on (when it named a model),
     // and whether this step's write left that login's record for the model
@@ -749,7 +738,8 @@ fn attempts(
             }
             Err(e) => return Err(e),
         };
-        // Issue #1700: a key error on an API-key profile blocks the API key.
+        // Issues #1700, #3997: a key error on an API-key profile is handed
+        // to the next rotate cycle as a one-time event.
         note_key_error(
             &attempt,
             profile.as_ref(),
@@ -854,7 +844,6 @@ fn attempts(
                 return finish(attempt, None, &mut stdin);
             };
             inherited_wait = Some(planned);
-            credit_block = None;
             model_wait = None;
             model_login = None;
             model_written = false;
@@ -868,28 +857,22 @@ fn attempts(
             // record for the model standing. It reaches `model_written`
             // only when the attempt ran under the step's own profile.
             let mut wrote_credit_model = false;
-            // Issues #2890, #2911, #2909: every limit of every kind blocks
-            // the login this attempt ran under, until the reset the message
-            // stated, held to the kind's own window (five hours for a
-            // session limit, seven days for a weekly one). The rotator's
-            // `/usage` probe cannot see a spend limit at all and learns of a
-            // window limit only on its own cycle, so without this record it
-            // keeps the login live while every step on it fails. It is data
-            // the rotator reads: it ends no run, and the wait below is
-            // planned whatever happens to it.
-            //
-            // Recorded *before* the wait is planned, so the wake conditions
-            // and the rotator's own target choice already leave the blocked
-            // login out, with no second mechanism.
+            // Issues #2890, #2911, #2909, #3997: every limit of every kind
+            // is handed to the next rotate cycle as a one-time event for the
+            // login this attempt ran under. The rotator's `/usage` probe
+            // cannot see a spend limit at all and learns of a window limit
+            // only on its own cycle, so without this event it keeps the login
+            // live while every step on it fails. It is data the rotator
+            // reads: it ends no run, and the wait below is planned whatever
+            // happens to it. Nothing is stored; the cycle after the event
+            // decides on its own readings.
             //
             // Issue #3537: a session, week or credits limit on a credit
             // login (one in the overflow order) that the ledger does not
-            // record as live writes no block. The emitter logs it. A limit
-            // naming one model goes to `note_model_limit` and writes no block.
-            // Issue #3627: a spend limit writes a block on a credit login,
-            // live or otherwise, when `step_block::writes_block` holds.
-            // A plan login's step block ends once a reading taken after it
-            // shows both windows below 100%.
+            // record as live is no event. The emitter logs it. A limit
+            // naming one model goes to `note_model_limit` instead. Issue
+            // #3627: a spend limit is an event on a credit login, live or
+            // otherwise.
             //
             // Issues #3277 and #3627: the login is the one the attempt
             // started on (`refused_profile`). A
@@ -932,7 +915,7 @@ fn attempts(
                 let at = fsx::now();
                 let until = reset.map(|r| at.saturating_add(r.saturating_sub(now)));
                 // Issue #3537: a limit on one model, such as the Fable limit,
-                // is not the login's: it blocks nothing. Issue #3706: it is
+                // is not the login's: it is no event. Issue #3706: it is
                 // recorded for the login and model until its stated reset,
                 // and every path that records nothing says so, naming the
                 // model.
@@ -949,8 +932,8 @@ fn attempts(
                     }
                     // Issue #3817: on a plan login, a spend limit naming no
                     // model, met by a step on one model, is recorded as a
-                    // limit on that model and writes no block. Otherwise
-                    // the block is written as before.
+                    // limit on that model. Otherwise it is handed on as an
+                    // event for the login.
                     (Some(Ok(login)), None) => {
                         let stop = (kind, lim.window);
                         sb::spend::note_on_login(root, login, at, until, stop, step_model);
@@ -971,7 +954,7 @@ fn attempts(
                     },
                 }
             }
-            // Issue #3755: a limit whose kind was not read stores no block,
+            // Issue #3755: a limit whose kind was not read hands nothing on,
             // and says so.
             if lim.block.is_none() {
                 rotate::step_block::note_no_kind();
@@ -982,27 +965,7 @@ fn attempts(
                 // decided which wait it earns (issue #2911). None is gated on
                 // another login being free now: a login can gain room during
                 // a wait, and the wait's own wake conditions see that.
-                //
-                // Issue #3627: a step whose attempt started on a credit
-                // login takes the credit-login wait, in which a spend limit
-                // waits for the login to change, or for the block on it to
-                // stop standing, and not for the date in its message. There
-                // is such a wait only for a spend limit that writes that
-                // block (`lim.credit_wait`, decided from the message by the
-                // rules the write above applies): a limit naming a model, or
-                // a stated reset already reached or more than 62 days away,
-                // writes none, and nothing would end a wait for it, so the
-                // step keeps the plan-login wait. The rotator swaps no
-                // directory but `$HOME/.claude`, so a step under an
-                // inherited profile takes that wait only while a rotator
-                // will make the calls that lift the block, read from the
-                // rotator's own state and not from the block this step has
-                // just written; with none, as on a host with no running
-                // rotator, nothing could end the wait, and the step keeps
-                // the plan-login wait (`credit_wait_can_end`). A plan
-                // login's limit, and an attempt whose login cannot be told,
-                // keep the plan-login wait too.
-                credit_block = None;
+
                 // Issue #3768: the model, login and record behind the wait
                 // come from this attempt, the one that sets `inherited_wait`.
                 model_wait = lim.model;
@@ -1015,16 +978,8 @@ fn attempts(
                     }
                     _ => None,
                 };
-                let mut wait = lim.wait;
-                if let Some(credit_wait) = lim.credit_wait
-                    && let (Some(root), Some(Ok(login))) = (ledger_root.as_deref(), &refused)
-                    && rotate::step_block::started_on_credit_login(root, login)
-                    && waiter.credit_wait_can_end()
-                {
-                    credit_block = Some(login.clone());
-                    wait = credit_wait;
-                }
-                inherited_wait = Some(wait);
+                // Issue #3997: a step on a credit login takes the same wait.
+                inherited_wait = Some(lim.wait);
             }
             if let Some(sw) = &switch {
                 let current = profile.as_ref().unwrap_or(&sw.inherited).clone();
@@ -1117,13 +1072,7 @@ fn attempts(
         let Some(wait) = inherited_wait.or_else(|| waiter.blocked_skip()) else {
             return finish(attempt, None, &mut stdin);
         };
-        // Issue #2967: no login can run the step now, so it waits. The wait
-        // also ends at the earliest end of a limit block recorded on any
-        // other login this step could move to, when that comes first, and
-        // the retry then runs on that login ([`earliest_block`]).
-        let block = switch
-            .as_ref()
-            .and_then(|sw| earliest_block(sw, &waiter, &tried));
+        // Issue #2967: no login can run the step now, so it waits.
         let resumed = match met {
             Some(met) => Resumed::AfterASignal(met),
             None => Resumed::Ordinarily,
@@ -1141,9 +1090,7 @@ fn attempts(
             target = step.target();
         }
         loop {
-            waiter.offer_earliest_reset(block.as_ref().map(|(_, at)| *at));
             waiter.offer_overflow(target.is_some());
-            waiter.offer_credit_block(credit_block.clone());
             waiter.offer_model_wait(model_wait, model_login.clone(), model_written);
             // Issue #2816: the retry the wait earns is announced only once
             // its prompt is known not to be cut short. `replay` is asked at
@@ -1154,10 +1101,7 @@ fn attempts(
                 AfterLimit::Finish(code) => return finish(attempt, code, &mut stdin),
                 AfterLimit::Retry => {
                     attempt.discard();
-                    profile = match block.filter(|_| waiter.reached_earliest_reset()) {
-                        Some((login, _)) => block_ended_retry(switch.as_ref(), login, &waiter),
-                        None => retry_profile(switch.as_ref(), &waiter),
-                    };
+                    profile = retry_profile(switch.as_ref(), &waiter);
                     break;
                 }
                 AfterLimit::Overflow { why, until } => {
@@ -1325,141 +1269,6 @@ fn retry_profile(switch: Option<&Switch<'_>>, waiter: &Waiter) -> Option<Profile
     Some(pick.profile)
 }
 
-/// The note the retry after an earliest-reset wait prints, followed by the
-/// profile it runs under (issue #2967). It reaches the step's stderr, which
-/// the recipe runner's classifier reads, so it carries no usage-limit
-/// marker (pinned in `tests_rerun_block`).
-pub(super) const NOTE_BLOCK_ENDED: &str = "amplihack: the earliest recorded reset among this step's logins has passed; rerunning this step under profile";
-/// Issue #3645: the login whose block ended failed its last login probe,
-/// so the retry is chosen as after any other wait.
-pub(super) const NOTE_BLOCK_ENDED_FAILED: &str = "amplihack: the earliest recorded reset among this step's logins has passed, but the last probe of its login failed on authentication; choosing again instead of rerunning under profile";
-
-/// The earliest end of a limit block the rotate ledger records on one of
-/// [`reset_logins`], moved onto the wait's clock, and that login (issue
-/// #2967). `None` while auto-switch is off, since the step may not move.
-///
-/// The instant is the rotator's own data, read by one function
-/// (`rotate::step_block::earliest_end`). Every limit a step meets records a
-/// block ending at the reset its message stated (`note_limit_block`), and the
-/// rotator records its own blocks and wakes at those same ends. Nothing is
-/// predicted from a usage reading. The inherited login's own reset already
-/// times the wait. A host the rotator has never run on has no ledger and
-/// records no block, so its waits end at their own reset, as before. Whether
-/// the instant moves the deadline is the wait's decision (`plan::earliest`).
-fn earliest_block(
-    sw: &Switch<'_>,
-    waiter: &Waiter,
-    tried: &[String],
-) -> Option<(ProfileName, i64)> {
-    if !config::effective(&sw.state.root).on {
-        return None;
-    }
-    let logins = reset_logins(sw, tried);
-    let others: Vec<&str> = logins.iter().map(String::as_str).collect();
-    let real_now = fsx::now();
-    let (login, until) =
-        rotate::step_block::earliest_end(&waiter.ledger_root()?, &others, real_now)?;
-    let at = waiter.now().saturating_add(until.saturating_sub(real_now));
-    Some((ProfileName::parse(login).ok()?, at))
-}
-
-/// The logins whose recorded block may end this step's wait, and so the
-/// logins its retry may then run on (issue #2967). The inherited login is
-/// never one: its own reset already times the wait.
-///
-/// - Every login the step has run on. The candidate rule chose each of them
-///   for this step.
-/// - Every other stored login the candidate rule could move the step onto
-///   once that login's block ends, with its readings and its block set
-///   aside: a plan login (`could_select`; never an overflow or API-key
-///   profile, whose spend the overflow gate decides), not excluded, free in
-///   the auto-switch ledger ([`unhosted`]), and holding its own login
-///   ([`login_ready`]). These are the rules of [`candidate`] that do not
-///   change when a block ends, so the retry never lands on a login the
-///   selection would refuse for good.
-///
-/// Neither set holds a login whose last probe failed on authentication
-/// (`probe-failed.json`, issue #3645): its block ending does not make it
-/// usable, and the selection refuses it.
-///
-/// On 21 November 2026 the step had run on one login of 23. With the first
-/// set alone its wait read no other login's block and still ran to its own
-/// reset; the second set is what the wait reads in that case.
-fn reset_logins(sw: &Switch<'_>, tried: &[String]) -> Vec<String> {
-    let inherited = sw.inherited.as_str();
-    let failed = sw.state.load_probe_failed();
-    let mut logins: Vec<String> = tried
-        .iter()
-        .filter(|t| *t != inherited && !failed.contains_key(t.as_str()))
-        .cloned()
-        .collect();
-    let ledger = match sw.state.load_ledger() {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!(
-                "auto-switch: only the logins this step ran on can end its wait at their reset: {e}"
-            );
-            return logins;
-        }
-    };
-    let cfg = config::effective(sw.store.root()).config;
-    let overflow = OverflowInputs::load(&sw.state.root, &cfg, fsx::now());
-    let pool = overflow.pool();
-    let home = usage_cmd::home_dir();
-    let own = OwnLogins::new(sw.store, home.as_deref());
-    for p in profile_names(sw.store) {
-        let n = p.as_str();
-        if n == inherited || logins.iter().any(|l| l == n) || failed.contains_key(n) {
-            continue;
-        }
-        if pool.is_plan(&p)
-            && pool.could_select(&p)
-            && !cfg.exclude.contains(&p)
-            && unhosted(&ledger, n)
-            && login_ready(&sw.state, &overflow, &own, &p)
-        {
-            logins.push(n.to_string());
-        }
-    }
-    logins
-}
-
-/// The retry after a wait that ended where `login`'s block ended
-/// ([`earliest_block`]): `login`, while auto-switch is on (issue #2967).
-///
-/// Nothing else is checked, and no reading taken after the reset is
-/// required. That is a cost, accepted on purpose: when the block's end was
-/// wrong about the login, for example because its weekly window is still
-/// used up, the retry spends one whole attempt, and with it the prompt's
-/// tokens, before it meets the limit. That retry records the limit, as every
-/// attempt does, and goes back to the move-or-wait loop, where the login is
-/// now in `tried` and its new block times the next wait. Each wrong guess
-/// costs one attempt, and a block that has ended cannot end a second wait.
-///
-/// One thing is checked: a login whose last probe failed on authentication
-/// since the wait began (`probe-failed.json`, issue #3645) is not used. The
-/// retry then goes through the selection ([`retry_profile`]), as after any
-/// other wait, and a line says why.
-fn block_ended_retry(
-    switch: Option<&Switch<'_>>,
-    login: ProfileName,
-    waiter: &Waiter,
-) -> Option<ProfileName> {
-    let sw = switch?;
-    if !config::effective(&sw.state.root).on {
-        return None;
-    }
-    if sw.state.load_probe_failed().contains_key(login.as_str()) {
-        eprintln!(
-            "{NOTE_BLOCK_ENDED_FAILED} {:?} (auto-switch)",
-            login.as_str()
-        );
-        return retry_profile(switch, waiter);
-    }
-    eprintln!("{NOTE_BLOCK_ENDED} {:?} (auto-switch)", login.as_str());
-    Some(login)
-}
-
 /// `<root>/.auto-switch.d/rerun` with auto-switch on, else
 /// `$HOME/.amplihack/rerun`.
 fn scratch_dir(state: Option<&State>) -> Result<PathBuf> {
@@ -1558,10 +1367,6 @@ fn next_profile(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "tests_rerun_block.rs"]
-mod tests_block;
 
 #[cfg(test)]
 #[path = "tests_rerun_model_weeks.rs"]

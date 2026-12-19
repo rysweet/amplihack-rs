@@ -17,8 +17,7 @@
 //! - Issue #1804: `overflow add <api-key profile>` marks it, the consent to
 //!   per-token billing, and `--tier` is refused with `PlatformTierFixed`
 //!   before anything is written; `overflow list` labels it `api-key tier
-//!   (not marked)` or `api-key tier  marked`. `overflow clear` needs
-//!   exactly one of `<name>` and `--platform`.
+//!   (not marked)` or `api-key tier  marked`.
 //! - The launch guard refuses a subscription profile with no login of its
 //!   own, before anything is spawned; an API-key profile runs.
 //! - The rotator moves onto a marked API key only after plan logins and
@@ -27,9 +26,10 @@
 //!   move, leaves `$HOME/.claude.json` untouched (no `oauthAccount`), and
 //!   moves off at the next cycle whatever the hold.
 //! - `switch <api-key profile>` moves its `{}` login into `~/.claude` by the
-//!   same swap, pins it and prints a one-line per-token note; while the key
-//!   is blocked it is refused with `PlatformBlocked` and changes nothing. A
-//!   pinned API-key profile is held and never probed until `switch --none`.
+//!   same swap, pins it and prints a one-line per-token note. A pinned
+//!   API-key profile is held and never probed until `switch --none`.
+//! - Issue #3997: an API-key error a step met keeps the key out for the one
+//!   cycle that reads it; nothing is stored.
 //! - No key, token or canary value ever reaches output, log or state.
 
 #![cfg(target_os = "linux")]
@@ -285,7 +285,6 @@ fn usage_json_carries_the_kind() {
     assert_eq!(console["kind"], "api-key");
     assert_eq!(console["state"], "api_key");
     assert!(console["session"].is_null());
-    assert!(console["api_key_blocked"].is_null());
     let spare = rows.iter().find(|r| r["profile"] == "spare").unwrap();
     assert_eq!(spare["kind"], "subscription");
     assert_eq!(console_runs(&f), 0);
@@ -369,17 +368,6 @@ fn t5_overflow_list_labels_the_api_key_not_marked_then_marked() {
         removed, "console  api-key tier  not marked (not used)\n",
         "{removed}"
     );
-}
-
-#[test]
-fn overflow_clear_needs_exactly_one_of_a_name_and_platform() {
-    let f = Fixture::new();
-    let neither = f.run(&["profile", "overflow", "clear"]);
-    assert_eq!(neither.status.code(), Some(2), "{}", stderr(&neither));
-    let both = f.run(&["profile", "overflow", "clear", "extra", "--platform"]);
-    assert_eq!(both.status.code(), Some(2), "{}", stderr(&both));
-    let s = stdout(&f.ok(&["profile", "overflow", "clear", "--platform"]));
-    assert!(s.contains("overflow: the API key is not blocked"), "{s}");
 }
 
 // --- Launch guard ----------------------------------------------------------------------
@@ -674,47 +662,40 @@ fn an_api_key_profile_without_a_login_file_is_never_swapped_in() {
 }
 
 #[test]
-fn a_blocked_api_key_is_not_used_and_clear_platform_lifts_the_block() {
+fn an_api_key_error_keeps_the_key_out_for_one_cycle_only() {
     let f = Fixture::new();
-    add_console(&f);
+    let console = add_console(&f);
     mark_console(&f);
     all_plan_logins_out(&f);
-    write_platform_block(&f, "key_exhausted");
+    hand_on_key_error(&f, "key_exhausted");
     f.ok(&["profile", "rotate"]);
     assert_eq!(ino(&f.home_login()), Some(f.live_ino), "{}", f.log());
-    let list = stdout(&f.ok(&["profile", "overflow", "list"]));
-    assert!(
-        list.contains("console  api-key tier  marked  blocked until "),
-        "{list}"
-    );
-    assert!(list.contains("(key_exhausted)"), "{list}");
-    let s = stdout(&f.ok(&["profile", "overflow", "clear", "--platform"]));
-    assert!(
-        s.contains("overflow: cleared the API-key block (key_exhausted)"),
-        "{s}"
-    );
-    assert!(f.ledger().unwrap().get("platform_block").is_none());
+    let handoff = f.rotate_dir().join("handoff");
+    assert_eq!(fs::read_dir(&handoff).unwrap().count(), 0, "read once");
+    // Issue #3997: nothing is stored, so the next cycle may use the key.
+    f.ok(&["profile", "rotate"]);
+    assert_eq!(ino(&f.home_login()), Some(console), "{}", f.log());
 }
 
-/// A key block in the ledger, as `platform_block::record` writes it.
-fn write_platform_block(f: &Fixture, reason: &str) {
+/// An API-key error a step met, handed to the next cycle as one hand-off
+/// file, as `step_block::note_key_limit` writes it.
+fn hand_on_key_error(f: &Fixture, kind: &str) {
     // `--dry-run` writes nothing, so the state directories are made here,
     // private as the rotator requires.
     use std::os::unix::fs::PermissionsExt;
+    let handoff = f.rotate_dir().join("handoff");
     let rotate_dir = f.rotate_dir();
-    for d in [rotate_dir.parent().unwrap(), rotate_dir.as_path()] {
+    for d in [rotate_dir.parent().unwrap(), rotate_dir.as_path(), &handoff] {
         fs::create_dir_all(d).unwrap();
         fs::set_permissions(d, fs::Permissions::from_mode(0o700)).unwrap();
     }
     let now = chrono::Utc::now().timestamp();
-    let mut l = f
-        .ledger()
-        .unwrap_or_else(|| serde_json::json!({"version": 1}));
-    l["platform_block"] =
-        serde_json::json!({"at": now - 10, "until": now + 86_400, "reason": reason});
+    let body = serde_json::json!({
+        "version": 1, "login": "console", "at": now, "until": now, "kind": kind,
+    });
     private_file(
-        &f.rotate_dir().join("ledger.json"),
-        &serde_json::to_string(&l).unwrap(),
+        &handoff.join(format!("console.{now}.1.json")),
+        &body.to_string(),
     );
 }
 
@@ -722,18 +703,6 @@ fn write_platform_block(f: &Fixture, reason: &str) {
 
 const SWITCH_NOTE: &str = "note: console is an API-key profile; work in ~/.claude is billed per \
                            token until you run: amplihack profile switch --none";
-
-/// The files a refused `switch` must leave alone.
-fn switch_state(f: &Fixture) -> Vec<(&'static str, Option<Vec<u8>>)> {
-    let read = |p: PathBuf| fs::read(p).ok();
-    vec![
-        ("ledger", read(f.rotate_dir().join("ledger.json"))),
-        ("journal", read(f.rotate_dir().join("journal.json"))),
-        ("pin", read(f.rotate_dir().join("pin"))),
-        (".default", read(f.root.join(".default"))),
-        ("~/.claude.json", read(f.home.join(".claude.json"))),
-    ]
-}
 
 #[test]
 fn switch_onto_an_api_key_profile_renames_its_login_in_pins_and_says_it_bills() {
@@ -770,62 +739,6 @@ fn switch_onto_an_api_key_profile_renames_its_login_in_pins_and_says_it_bills() 
     assert_eq!(l["live_kind"], "platform", "{l}");
     assert_eq!(console_runs(&f), 0, "switch never runs claude for the key");
     assert_text_has_no_secrets(&all);
-}
-
-#[test]
-fn switch_refuses_an_api_key_profile_while_the_key_is_blocked_and_changes_nothing() {
-    let f = Fixture::new();
-    add_console(&f);
-    write_platform_block(&f, "key_exhausted");
-    let before = (switch_state(&f), f.logins());
-    let out = f.run(&["profile", "switch", "console"]);
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-    let err = stderr(&out);
-    assert!(
-        err.contains("error: profile console: the API key is blocked (key_exhausted) until "),
-        "{err}"
-    );
-    assert!(
-        err.contains("hint: amplihack profile overflow clear --platform"),
-        "{err}"
-    );
-    assert!(!stdout(&out).contains(SWITCH_NOTE), "{}", stdout(&out));
-    // No pin, no default pointer, no swap: a pin would hold the login on a
-    // key that cannot work, and the pointer would launch it directly.
-    assert_eq!(
-        (switch_state(&f), f.logins()),
-        before,
-        "a refused switch changed something"
-    );
-    assert_eq!(console_runs(&f), 0);
-}
-
-#[test]
-fn switch_refuses_a_blocked_api_key_profile_when_the_live_login_is_unusable_and_changes_nothing() {
-    let f = Fixture::new();
-    add_console(&f);
-    // No login in ~/.claude: the switch would otherwise write `.default`
-    // alone, and a launch of the default would use the blocked key.
-    fs::remove_file(f.home_login()).unwrap();
-    write_platform_block(&f, "key_exhausted");
-    let before = (switch_state(&f), f.logins());
-    let out = f.run(&["profile", "switch", "console"]);
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-    let err = stderr(&out);
-    assert!(
-        err.contains("the API key is blocked (key_exhausted) until "),
-        "{err}"
-    );
-    assert!(
-        err.contains("hint: amplihack profile overflow clear --platform"),
-        "{err}"
-    );
-    assert_eq!(
-        (switch_state(&f), f.logins()),
-        before,
-        "a refused switch changed something"
-    );
-    assert_eq!(console_runs(&f), 0);
 }
 
 #[test]

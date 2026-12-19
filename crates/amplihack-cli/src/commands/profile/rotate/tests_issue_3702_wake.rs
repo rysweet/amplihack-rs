@@ -1,21 +1,23 @@
-//! Issue #3702, fault 2: a step's limit record wakes the rotator at once,
-//! and its block names the window that is full.
+//! Issues #3702 (fault 2) and #3997: a step's limit event wakes the rotator
+//! at once, and names the window that is full.
 //!
 //! On 7 December a plan login's session was full and the step's message was
 //! Claude Code's spend message, which ends with the session window's reset.
-//! The block was recorded as a spend limit. These tests read such messages
-//! with the real reader (`limit_patterns`), write the block with the real
-//! step writer (`step_block::note_window_block`) on a private profile root
-//! in a temporary folder, and wait with the rotator's real `Waker` on an
-//! interval of an hour. No login, rotator or usage request is used, and no
-//! test sleeps. They assert on the ledger's block kind and the wake reason,
+//! The limit was recorded as a spend limit. These tests read such messages
+//! with the real reader (`limit_patterns`), hand the event on with the real
+//! step writer (`step_block::note_window_limit`) on a private profile root
+//! in a temporary folder, read it as the next cycle does
+//! (`handoff::apply_pending`), and wait with the rotator's real `Waker` on
+//! an interval of an hour. No login, rotator or usage request is used, and
+//! no test sleeps. They assert on the event's kind and the wake reason,
 //! never on a line's wording. Wired from `tests.rs`.
 
 use super::daemon::wake::Waker;
 use super::ledger::{RotateLedger, RotateState};
+use super::log::Sink;
 use super::log::wake_msg::Reason;
-use super::spend_blocks::{SESSION_LIMIT, WEEK_LIMIT};
-use super::step_block::note_window_block;
+use super::spend_blocks::{SESSION_LIMIT, SPEND_LIMIT, WEEK_LIMIT};
+use super::step_block::{handoff, note_window_limit};
 use crate::commands::profile::auto_switch::config::{self, ReadMode};
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
@@ -61,18 +63,20 @@ fn read(line: &str) -> (LimitKind, Option<LimitKind>) {
     (m.kind, spend_window(line.as_bytes(), b""))
 }
 
-/// The kind recorded on `who`'s block, if any.
-fn block_kind(rs: &RotateState, who: &str) -> Option<String> {
-    let l = rs.load_ledger().unwrap().unwrap();
-    l.overflow_blocked.get(who).and_then(|b| b.kind.clone())
+/// The kind of the limit event on `who` the next cycle reads, if any.
+fn event_kind(rs: &RotateState, who: &str) -> Option<&'static str> {
+    let mut out = Sink::new(None, false, true);
+    handoff::apply_pending(rs, now(), &mut out)
+        .get(&n(who))
+        .copied()
 }
 
-/// Writes the step's block for `line` on `who`, as `auto_switch::rerun`
-/// does, ending an hour from now.
+/// Hands on the step's limit for `line` on `who`, as `auto_switch::rerun`
+/// does, with a reset an hour from now.
 fn step_limit(rs: &RotateState, who: &str, line: &str) {
     let (kind, window) = read(line);
     let at = now();
-    note_window_block(&rs.root, &n(who), at, Some(at + 3_600), kind, window);
+    note_window_limit(&rs.root, &n(who), at, Some(at + 3_600), kind, window);
 }
 
 #[test]
@@ -91,22 +95,19 @@ fn a_spend_message_states_the_window_whose_reset_it_names() {
 }
 
 #[test]
-fn a_plan_logins_spend_message_with_a_session_reset_blocks_the_session() {
+fn a_plan_logins_spend_message_with_a_session_reset_names_the_session() {
     let (_t, rs) = root();
     step_limit(&rs, "work", SPEND_SESSION);
-    assert_eq!(block_kind(&rs, "work").as_deref(), Some(SESSION_LIMIT));
+    assert_eq!(event_kind(&rs, "work"), Some(SESSION_LIMIT));
     step_limit(&rs, "other", SPEND_WEEKLY);
-    assert_eq!(block_kind(&rs, "other").as_deref(), Some(WEEK_LIMIT));
+    assert_eq!(event_kind(&rs, "other"), Some(WEEK_LIMIT));
 }
 
 #[test]
 fn a_spend_message_that_names_no_window_stays_a_spend_limit() {
     let (_t, rs) = root();
     step_limit(&rs, "work", SPEND);
-    let l = rs.load_ledger().unwrap().unwrap();
-    let b = l.overflow_blocked.get("work").expect("a block");
-    assert_ne!(b.kind.as_deref(), Some(SESSION_LIMIT));
-    assert_ne!(b.kind.as_deref(), Some(WEEK_LIMIT));
+    assert_eq!(event_kind(&rs, "work"), Some(SPEND_LIMIT));
 }
 
 /// Issue #3627: a credit login's spend limit is its own, whatever window
@@ -115,20 +116,18 @@ fn a_spend_message_that_names_no_window_stays_a_spend_limit() {
 fn a_credit_logins_spend_message_stays_a_spend_limit() {
     let (_t, rs) = root();
     step_limit(&rs, "credit", SPEND_SESSION);
-    let l = rs.load_ledger().unwrap().unwrap();
-    let b = l.overflow_blocked.get("credit").expect("a block");
-    assert_ne!(b.kind.as_deref(), Some(SESSION_LIMIT));
+    assert_eq!(event_kind(&rs, "credit"), Some(SPEND_LIMIT));
 }
 
-/// The wake is immediate: a block recorded after the rotator armed its
-/// waker ends the wait as a ledger wake, though `--interval` is an hour.
+/// The wake is immediate: an event handed on after the rotator armed its
+/// waker ends the wait as an event wake, though `--interval` is an hour.
 #[test]
-fn a_ledger_limit_record_wakes_the_rotator_without_waiting_for_the_interval() {
+fn a_limit_event_wakes_the_rotator_without_waiting_for_the_interval() {
     let (_t, rs) = root();
     let stop = Arc::new(AtomicBool::new(false));
     let mut waker = Waker::arm(&rs, &stop);
     step_limit(&rs, "work", SPEND_SESSION);
     // An interval wake would return `Reason::Interval` after an hour.
     assert_eq!(waker.wait(&rs, 3_600, &stop), Reason::Ledger);
-    assert_eq!(block_kind(&rs, "work").as_deref(), Some(SESSION_LIMIT));
+    assert_eq!(event_kind(&rs, "work"), Some(SESSION_LIMIT));
 }

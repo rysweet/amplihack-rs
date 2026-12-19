@@ -1,17 +1,14 @@
 //! The `key: value` fields of `rotate status` that are built from the
-//! ledger: `overflow:`, `api key:`, `blocked logins:` and `last cycle:`.
+//! ledger and the overflow list: `overflow:`, `api key:` and `last cycle:`.
 //! Pure formatting, split from `control.rs`, which starts and stops the
 //! rotator process, to keep each file within the rotate line budget.
 
 use super::super::daemon::{DaemonState, current_state};
-use super::super::ledger::{LastCycle, RotateLedger, RotateState, active_blocks};
+use super::super::ledger::{LastCycle, RotateLedger, RotateState};
 use super::super::log::timestamp;
-use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd::sanitize_display;
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -38,44 +35,22 @@ pub(super) fn last_cycle_line(ledger: Option<&RotateLedger>) -> String {
     }
 }
 
-/// The `overflow:` value: the marked profiles `names` in list order, each
-/// with its active spend block, or `-`. An unreadable ledger (`Err`) adds
-/// `(blocks unknown)` rather than showing no blocks.
-pub(crate) fn overflow_line(
-    names: &[ProfileName],
-    ledger: Result<Option<&RotateLedger>, &ProfileError>,
-    now: i64,
-) -> String {
+/// The `overflow:` value: the marked profiles `names` in list order, or
+/// `-`.
+pub(crate) fn overflow_line(names: &[ProfileName]) -> String {
     if names.is_empty() {
         return "-".into();
     }
-    let (blocks, unknown) = match ledger {
-        Ok(l) => (l.map(|l| active_blocks(l, now)).unwrap_or_default(), false),
-        Err(_) => (BTreeMap::new(), true),
-    };
-    let line = names
+    names
         .iter()
-        .map(|n| match blocks.get(n.as_str()) {
-            Some(b) => format!("{n} (blocked until {})", timestamp(b.until)),
-            None => n.to_string(),
-        })
+        .map(ProfileName::to_string)
         .collect::<Vec<_>>()
-        .join(", ");
-    if unknown {
-        format!("{line} (blocks unknown)")
-    } else {
-        line
-    }
+        .join(", ")
 }
 
 /// The `api key:` line (issue #1700): the API-key profile the tier uses,
-/// `(marked)` or `(not marked)` (issue #1804), with the active API-key
-/// block, or `-`.
-pub(crate) fn api_key_line(
-    store: &ProfileStore,
-    home: Option<&Path>,
-    ledger: Option<&RotateLedger>,
-) -> String {
+/// `(marked)` or `(not marked)` (issue #1804), or `-`.
+pub(crate) fn api_key_line(store: &ProfileStore, home: Option<&Path>) -> String {
     use crate::commands::profile::overflow::{PLATFORM_TIER, tiers_detail};
     // Issue #1804: the marked one, else the first by name, labelled.
     let marked = tiers_detail(store, home)
@@ -89,51 +64,7 @@ pub(crate) fn api_key_line(
         (None, Some(p)) => (p, "not marked"),
         (None, None) => return "-".into(),
     };
-    match ledger.and_then(|l| super::super::platform_block::active(l, now())) {
-        Some(b) => format!(
-            "{first} ({label}) (blocked until {}, {})",
-            timestamp(b.until),
-            sanitize_display(&b.reason, false)
-        ),
-        None => format!("{first} ({label})"),
-    }
-}
-
-/// The `blocked logins:` value (issue #2890): every login with an active
-/// spend block that `overflow_shown` does not already list, in name order,
-/// each as `<name> (blocked until <time>)`, joined by `, `; `-` when there
-/// are none.
-///
-/// A step records a block for the login it ran under, which is usually a
-/// plan login and so appears in no overflow list. [`overflow_line`]
-/// describes the marked overflow profiles and is left exactly as it was, so
-/// this field is where such a block is shown.
-///
-/// An unreadable ledger prints `-` and no `(blocks unknown)` suffix: that
-/// suffix belongs to `overflow:`, which reports the same failure from the
-/// same read on the same output, and repeating it would say the read failed
-/// twice.
-pub(crate) fn blocked_logins_line(
-    overflow_shown: &[ProfileName],
-    ledger: Result<Option<&RotateLedger>, &ProfileError>,
-    now: i64,
-) -> String {
-    let Ok(Some(l)) = ledger else {
-        return "-".into();
-    };
-    let shown = |n: &str| overflow_shown.iter().any(|o| o.as_str() == n);
-    // `active_blocks` is a `BTreeMap`, so this is already in name order.
-    let line = active_blocks(l, now)
-        .into_iter()
-        .filter(|(n, _)| !shown(n))
-        .filter_map(|(n, b)| {
-            ProfileName::parse(&n)
-                .ok()
-                .map(|n| format!("{n} (blocked until {})", timestamp(b.until)))
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    if line.is_empty() { "-".into() } else { line }
+    format!("{first} ({label})")
 }
 
 /// Issue #3768: one `model limit:` line for each record of a limit on one

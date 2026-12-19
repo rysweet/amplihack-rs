@@ -1,32 +1,27 @@
-//! Issue #3515: a limit block a step cannot store while the rotator holds
-//! the state lock is handed to the rotator, which applies it under the lock
-//! at its next cycle by the rules the step uses.
+//! Issues #3515 and #3997: a limit a step meets is handed to the rotator as
+//! a one-time event in a file of its own, which the next cycle reads under
+//! its lock, counts for that cycle only and removes.
 //!
 //! The cycle tests run the real `run_cycle` on the #1804 cycle fixture: a
 //! private HOME and profile root under the test's temporary folder, a
-//! stubbed process scan and the stand-in identity reader. The test takes
-//! the rotate state lock itself, as a cycle in a swap would, and the step's
-//! real writer (`note_limit_block`) then waits its full `CLEAR_LOCK_WAIT`
-//! for it, as it does in use. The usage source is a stand-in that hands
-//! fixed readings to the real decision.
+//! stubbed process scan and the stand-in identity reader. The usage source
+//! is a stand-in that hands fixed readings to the real decision. The step's
+//! real writer (`note_limit`) hands on an event for the plan login `work`,
+//! whose live reading was taken before the step met its limit.
 //!
-//! Issue #3537: a step writes no block on a credit login, and a plan
-//! login's step block ends on a later reading with room, so the cycle tests
-//! hand on a block for the plan login `work`, whose live reading was taken
-//! before the step met its limit.
-//!
-//! The unit tests call the rotator's apply step directly on a private root.
-//! They assert on the ledger, the hand-off folder, which login is live and
-//! the number of log lines. They pin no wording.
+//! The unit tests call the rotator's read step directly on a private root.
+//! They assert on what it returns, the ledger, the hand-off folder, which
+//! login is live and the number of log lines. They pin no wording.
 
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::daemon::wake::{build, handed_on};
 use super::super::decide::{Probed, Reading, Win, Windows};
-use super::super::ledger::{MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, SPEND_LIMIT};
+use super::super::ledger::{RotateLedger, RotateState};
 use super::super::log::Sink;
 use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
-use super::super::step_block::{handoff, note_limit_block};
+use super::super::spend_blocks::{SPEND_LIMIT, WEEK_LIMIT};
+use super::super::step_block::{handoff, note_limit};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{ino_at, login, private};
 use crate::commands::profile::ProfileError;
@@ -40,7 +35,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-/// A second plan login, which the rotator moves to off a blocked `work`.
+/// A second plan login, which the rotator moves to off `work`.
 const OTHER: &str = "other";
 /// When every window resets, from the cycle's start.
 const RESET_IN: i64 = 4 * 3600;
@@ -80,14 +75,9 @@ fn below(session: f64) -> Probed {
     probed(reading, session, 40.0)
 }
 
-/// `work` live at 40%, read before the step met its limit, so only a block
-/// moves the rotator off it; `other`, a plan login at the same figures, so
-/// nothing moves without the block; the credit login with room.
-///
-/// Issue #3537: a step no longer writes a block on a credit login, and a
-/// plan login's step block ends on a reading taken after it with room in
-/// both windows. The live reading is the one taken before the limit, so the
-/// handed-on block stands.
+/// `work` live at 40%, read before the step met its limit, so only the
+/// event moves the rotator off it; `other`, a plan login at the same
+/// figures, so nothing moves without the event; the credit login with room.
 fn work_at_40(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     assert_eq!(live_name(&snap.live), Some(&n(WORK)), "work is live");
     let earlier = Probed {
@@ -130,31 +120,8 @@ fn run(
     (got, f.logged())
 }
 
-fn ledger(rs: &RotateState) -> RotateLedger {
-    rs.load_ledger().unwrap().expect("a ledger")
-}
-
-/// The step meets a spend limit on `work` while the test holds the lock.
-/// Returns once the step has given up on the lock, as it does in use.
-fn step_while_locked(f: &Fx, until: Option<i64>) {
-    let state = State::new(&f.root).unwrap();
-    let held = state
-        .try_lock(Duration::from_secs(1))
-        .unwrap()
-        .expect("the test takes the lock first");
-    let lines = f.logged().len();
-    note_limit_block(&f.root, &n(WORK), now(), until, LimitKind::Spend);
-    assert_eq!(
-        f.logged().len(),
-        lines,
-        "a handed-on block writes no log line"
-    );
-    assert_eq!(handoff::pending(&f.rs).len(), 1, "one hand-off waits");
-    drop(held);
-}
-
 #[test]
-fn without_a_block_the_cycle_stays_on_work() {
+fn without_an_event_the_cycle_stays_on_work() {
     // The control for the next test: the readings alone do not move it.
     let (f, mut c) = work_live();
     let before = f.home_login();
@@ -167,18 +134,23 @@ fn without_a_block_the_cycle_stays_on_work() {
 }
 
 #[test]
-fn a_block_handed_on_under_the_lock_is_applied_and_the_rotator_moves_off() {
+fn a_step_written_while_the_lock_is_held_is_read_and_the_rotator_moves_off() {
     let (f, mut c) = work_live();
     let other = ino_at(&f.root.join(OTHER).join(CREDS));
-    step_while_locked(&f, None);
-    assert!(!ledger(&f.rs).overflow_blocked.contains_key(WORK));
+    // The step neither waits for nor takes the lock.
+    let state = State::new(&f.root).unwrap();
+    let held = state
+        .try_lock(Duration::from_secs(1))
+        .unwrap()
+        .expect("the test takes the lock first");
+    let ledger_before = fs::read(&f.rs.ledger).unwrap();
+    let started = Instant::now();
+    note_limit(&f.root, &n(WORK), now(), None, LimitKind::Spend);
+    assert!(started.elapsed() < Duration::from_secs(5), "no lock wait");
+    assert_eq!(fs::read(&f.rs.ledger).unwrap(), ledger_before);
+    assert_eq!(handoff::pending(&f.rs).len(), 1, "one hand-off waits");
+    drop(held);
     let (got, log) = run(&f, &mut c, work_at_40);
-    let block = ledger(&f.rs).overflow_blocked.get(WORK).cloned();
-    assert_eq!(
-        block.map(|b| b.reason),
-        Some(SPEND_LIMIT.to_string()),
-        "{log:?}"
-    );
     assert!(
         handoff::pending(&f.rs).is_empty(),
         "the hand-off is removed"
@@ -187,24 +159,7 @@ fn a_block_handed_on_under_the_lock_is_applied_and_the_rotator_moves_off() {
     assert_eq!(f.home_login(), other, "other is live: {log:?}");
 }
 
-#[test]
-fn a_handed_on_block_leaves_a_longer_existing_block_unchanged() {
-    let (f, mut c) = work_live();
-    let mut l = ledger(&f.rs);
-    let longer = OverflowBlock::spend_limit_until(now() - 60, now() + 20 * DAY);
-    l.overflow_blocked.insert(WORK.into(), longer.clone());
-    f.rs.save_ledger(&l).unwrap();
-    step_while_locked(&f, Some(now() + DAY));
-    let (got, log) = run(&f, &mut c, work_at_40);
-    let kept = ledger(&f.rs).overflow_blocked.get(WORK).cloned();
-    assert_eq!(kept, Some(longer), "{got:?}: {log:?}");
-    assert!(
-        handoff::pending(&f.rs).is_empty(),
-        "the hand-off is removed"
-    );
-}
-
-// --- the apply step on a private root ------------------------------------------
+// --- the read step on a private root --------------------------------------------
 
 const NOW: i64 = 1_760_000_000;
 
@@ -222,32 +177,28 @@ fn root() -> Root {
     Root { _tmp: tmp, rs }
 }
 
-fn apply(r: &Root) {
+fn apply(r: &Root) -> handoff::Events {
     let mut out = Sink::new(None, false, true);
-    handoff::apply_pending(&r.rs, NOW + 1, &mut out);
+    handoff::apply_pending(&r.rs, NOW + 1, &mut out)
 }
 
 #[test]
-fn a_full_ledger_drops_the_hand_off_and_still_loads() {
+fn an_event_is_returned_once_and_its_file_removed_without_a_ledger_write() {
     let r = root();
-    let mut l = ledger(&r.rs);
-    for i in 0..MAX_BLOCKS {
-        let b = OverflowBlock::spend_limit_until(NOW, NOW + 7 * DAY);
-        l.overflow_blocked.insert(format!("other-{i:03}"), b);
-    }
-    r.rs.save_ledger(&l).unwrap();
     assert!(handoff::hand_on(
         &r.rs,
         &n("login-bf"),
         NOW,
-        NOW + DAY,
-        LimitKind::Spend
+        Some(NOW + DAY),
+        SPEND_LIMIT
     ));
-    apply(&r);
-    let l = ledger(&r.rs);
-    assert_eq!(l.overflow_blocked.len(), MAX_BLOCKS);
-    assert!(!l.overflow_blocked.contains_key("login-bf"));
+    let before = fs::read(&r.rs.ledger).unwrap();
+    let events = apply(&r);
+    assert_eq!(events.get(&n("login-bf")).copied(), Some(SPEND_LIMIT));
+    assert_eq!(events.len(), 1);
     assert!(handoff::pending(&r.rs).is_empty());
+    assert_eq!(fs::read(&r.rs.ledger).unwrap(), before);
+    assert!(apply(&r).is_empty(), "read once only");
 }
 
 #[test]
@@ -265,68 +216,38 @@ fn a_malformed_or_symlinked_hand_off_is_removed_and_never_followed() {
     fs::write(&target, b"original").unwrap();
     std::os::unix::fs::symlink(&target, dir.join("login-bf.3.4.json")).unwrap();
     let before = fs::read(&r.rs.ledger).unwrap();
-    apply(&r);
+    assert!(apply(&r).is_empty());
     assert!(handoff::pending(&r.rs).is_empty());
     assert_eq!(fs::read(&target).unwrap(), b"original");
     assert_eq!(fs::read(&r.rs.ledger).unwrap(), before);
 }
 
 #[test]
-fn an_unreadable_ledger_leaves_the_hand_off_waiting() {
+fn an_unreadable_ledger_still_counts_the_event_and_is_left_alone() {
     let r = root();
     assert!(handoff::hand_on(
         &r.rs,
         &n("login-bf"),
         NOW,
-        NOW + DAY,
-        LimitKind::Spend
+        Some(NOW + DAY),
+        SPEND_LIMIT
     ));
     fs::write(&r.rs.ledger, b"{ not json").unwrap();
-    apply(&r);
-    assert_eq!(handoff::pending(&r.rs).len(), 1);
+    let events = apply(&r);
+    assert!(events.contains_key(&n("login-bf")));
+    assert!(handoff::pending(&r.rs).is_empty());
     assert_eq!(fs::read(&r.rs.ledger).unwrap(), b"{ not json");
 }
 
 #[test]
-fn two_hand_offs_for_one_login_store_the_earlier_one() {
+fn two_events_for_one_login_count_once_with_the_later_kind() {
     let r = root();
     let login = n("login-bf");
-    assert!(handoff::hand_on(
-        &r.rs,
-        &login,
-        NOW,
-        NOW + DAY,
-        LimitKind::Spend
-    ));
-    assert!(handoff::hand_on(
-        &r.rs,
-        &login,
-        NOW + 1,
-        NOW + 2 * DAY,
-        LimitKind::Spend
-    ));
-    apply(&r);
-    let got = ledger(&r.rs).overflow_blocked.get("login-bf").cloned();
-    let first = OverflowBlock {
-        kind: Some(SPEND_LIMIT.into()),
-        ..OverflowBlock::spend_limit_until(NOW, NOW + DAY)
-    };
-    assert_eq!(got, Some(first));
-    assert!(handoff::pending(&r.rs).is_empty());
-}
-
-#[test]
-fn a_hand_off_whose_end_has_passed_is_dropped() {
-    let r = root();
-    assert!(handoff::hand_on(
-        &r.rs,
-        &n("login-bf"),
-        NOW - 10,
-        NOW,
-        LimitKind::Spend
-    ));
-    apply(&r);
-    assert!(ledger(&r.rs).overflow_blocked.is_empty());
+    assert!(handoff::hand_on(&r.rs, &login, NOW, None, SPEND_LIMIT));
+    assert!(handoff::hand_on(&r.rs, &login, NOW + 1, None, WEEK_LIMIT));
+    let events = apply(&r);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events.get(&login).copied(), Some(WEEK_LIMIT));
     assert!(handoff::pending(&r.rs).is_empty());
 }
 
@@ -343,7 +264,7 @@ fn a_hand_off_wakes_a_waiting_rotator_once() {
     let step = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(200));
         let rs = RotateState::new(&at);
-        handoff::hand_on(&rs, &n("login-bf"), NOW, NOW + DAY, LimitKind::Spend)
+        handoff::hand_on(&rs, &n("login-bf"), NOW, Some(NOW + DAY), SPEND_LIMIT)
     });
     let started = Instant::now();
     let woke = waiter.wait(started + Duration::from_secs(30));
@@ -351,8 +272,7 @@ fn a_hand_off_wakes_a_waiting_rotator_once() {
     assert!(matches!(woke, Ok(Woke::File(1))), "{woke:?}");
     assert!(started.elapsed() < Duration::from_secs(30));
     assert!(handed_on(&none, &r.rs), "a new hand-off starts a cycle");
-    // A hand-off the last cycle began with, and could not apply, does not
-    // start another.
+    // A hand-off the last cycle began with does not start another.
     let seen = handoff::pending(&r.rs);
     assert!(!handed_on(&seen, &r.rs));
 }

@@ -4,16 +4,15 @@
 
 use super::*;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
-use crate::commands::profile::rotate::ledger::MAX_BLOCK_SECS;
+use crate::commands::profile::rotate::ledger::MAX_RECORD_SECS;
 use crate::commands::profile::rotate::observe::decide_with;
 use crate::commands::profile::rotate::spend_blocks::{call_check, model_check};
 
 fn measure_with_checks(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let (live, table) = TABLE.with(|t| t.borrow().clone()).expect("readings");
-    let calls = call_check::for_cycle(ctx, snap);
+    let (models, _) = model_check::for_cycle(ctx, snap);
     let extra = Extra {
-        accepted: calls.accepted,
-        model_accepted: calls.models,
+        model_accepted: models,
         ..Extra::default()
     };
     decide_with(ctx, snap, live, probes_for(snap, &table), clock(), &extra)
@@ -55,7 +54,6 @@ fn a_credit_entry_limit_is_model_only_without_recurring_calls_and_allows_opus() 
             assert!(f.live_is("reserve"), "{}", f.log());
             let l = f.e.rs.load_ledger().unwrap().unwrap();
             assert_eq!(l.model_limits.len(), 1);
-            assert!(l.overflow_blocked.is_empty());
             let rec = record(f, "credit", Fable).unwrap();
             assert!(!rec.credit);
             assert_eq!(rec.until, rec.at + 7 * DAY);
@@ -113,8 +111,6 @@ fn a_credit_entry_limit_is_model_only_without_recurring_calls_and_allows_opus() 
                 l.model_limits.get("sentinel", LimitModel::Sonnet),
                 Some(&control)
             );
-            assert!(!l.overflow_blocked.contains_key("credit"));
-
             // A due move still cannot call or enter credit on Fable while
             // its record stands, even though it is the first credit candidate.
             std::fs::write(dir.join("calls"), "").unwrap();
@@ -154,7 +150,7 @@ fn entry_records_use_the_earlier_future_reset_or_seven_days() {
             (Some(at), at + 7 * DAY, false),
             (Some(at - 1), at + 7 * DAY, false),
             (Some(-1), at + 7 * DAY, false),
-            (Some(at + MAX_BLOCK_SECS + 1), at + 7 * DAY, false),
+            (Some(at + MAX_RECORD_SECS + 1), at + 7 * DAY, false),
             (Some(i64::MAX), at + 7 * DAY, false),
         ] {
             let mut l = f.e.rs.load_ledger().unwrap().unwrap();
@@ -207,12 +203,6 @@ fn unscoped_credit_entry_keeps_whole_login_handling() {
                 CycleOutcome::Swapped
             );
             assert!(f.live_is("reserve"), "{}", f.log());
-            assert!(blocked(f, "credit"));
-            assert!(
-                f.log().lines().any(|line| line.contains("ALERT")),
-                "{}",
-                f.log()
-            );
             assert_eq!(record(f, "credit", Fable), None);
             let got = calls(dir);
             let on_credit: Vec<_> = got.iter().filter(|(who, _)| who == "credit").collect();

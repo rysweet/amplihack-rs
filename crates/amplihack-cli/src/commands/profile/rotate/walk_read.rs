@@ -213,7 +213,7 @@ pub(super) fn measure(
             let credit_left = queue.iter().any(is_credit);
             due |= due::is_due(ctx, snap, &m);
             if stays && due {
-                // A standing block: the live login has to be left, so the
+                // A limit event: the live login has to be left, so the
                 // walk reads on as for any due swap.
                 stays = false;
                 continue;

@@ -160,19 +160,19 @@ fn a_live_429_well_below_the_line_stays_and_reads_no_further_login() {
     });
 }
 
-/// The live login last read well below the line, under a recorded limit
-/// block, then 429: it cannot run, so the walk reads every plan login and
+/// The live login last read well below the line, then a spend limit event
+/// on it and a read answering 429: it cannot run, so the walk reads every plan login and
 /// the host leaves.
 #[test]
-fn a_live_429_under_a_recorded_block_is_left() {
-    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+fn a_live_429_with_a_limit_event_is_left() {
+    use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
     let f = fleet(&["alder", "birch"], &[]);
     private_run(&f, |t0| {
         let mut c = watch(&f);
         set("work", rd(t0, 20.0, 20.0));
         others_have_room(t0);
         assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
-        f.block("work", SPEND_LIMIT, t0 + 4 * 3600);
+        f.limit("work", SPEND_LIMIT, t0 + 4 * 3600);
         refuse("work");
         let (outcome, got) = counted(&mut c, t0 + 60, Mode::Watch);
         assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
@@ -240,18 +240,17 @@ fn kept_twenty_minutes_ago(c: &mut Ctx, t: i64) {
 }
 
 /// An event cycle, the live login near the line on its last reading and
-/// answering 429, or under a recorded block. `alder`'s kept reading said 0%,
+/// answering 429, or with a spend limit event this cycle. `alder`'s kept reading said 0%,
 /// but another host has used it since: the read before the move says 98%, so
 /// the next candidate is read too, and the host moves onto that read.
-fn an_event_cycle_moves_onto_the_first_target_that_reads_with_room(blocked: bool) {
-    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+fn an_event_cycle_moves_onto_the_first_target_that_reads_with_room(limited: bool) {
+    use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
     let f = fleet(&["alder", "birch"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
-        c.call_check = Some(end::call_blocked_live);
         kept_twenty_minutes_ago(&mut c, t);
-        if blocked {
-            f.block("work", SPEND_LIMIT, t + 4 * 3600);
+        if limited {
+            f.limit("work", SPEND_LIMIT, t + 4 * 3600);
             set("work", rd(t, 20.0, 20.0));
         } else {
             f.history("work", 60, 84, 40);
@@ -276,7 +275,7 @@ fn an_event_cycle_off_a_live_429_reads_its_targets_until_one_has_room() {
 }
 
 #[test]
-fn an_event_cycle_off_a_blocked_login_reads_its_targets_until_one_has_room() {
+fn an_event_cycle_off_a_limited_login_reads_its_targets_until_one_has_room() {
     an_event_cycle_moves_onto_the_first_target_that_reads_with_room(true);
 }
 

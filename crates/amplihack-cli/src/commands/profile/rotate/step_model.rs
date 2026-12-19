@@ -2,32 +2,30 @@
 //! such as the Fable limit, and the lines it gives when it writes none.
 //! Wired from `step_block.rs`, which is at its line budget.
 //!
-//! A limit on one model writes no block (#3537): the login can still serve
-//! every other model. It is still evidence that the login has no room for
-//! that model, so the step records it in the rotate ledger's
-//! `model_limits` (`ledger::model_limit`), in the order and under the lock
-//! [`super::note_limit_block`] uses: the ledger exists, the end is checked,
-//! the lock is waited for at most `CLEAR_LOCK_WAIT` and the record is handed
-//! to the rotator when it is held, the ledger is loaded, ended records are
-//! pruned, a record already held for the login and model is kept as it is,
-//! the cap is met, the ledger is saved and the line is logged outside the
-//! lock.
+//! A limit on one model is no event for the login (#3537): the login can
+//! still serve every other model. It is still evidence that the login has
+//! no room for that model, so the step records it in the rotate ledger's
+//! `model_limits` (`ledger::model_limit`), in this order: the ledger exists,
+//! the end is checked, the lock is waited for at most `CLEAR_LOCK_WAIT` and
+//! the record is handed to the rotator when it is held, the ledger is
+//! loaded, ended records are pruned, a record already held for the login
+//! and model is kept as it is, the cap is met, the ledger is saved and the
+//! line is logged outside the lock.
 //!
 //! The record ends at the reset the message stated, moved onto the real
 //! clock by the caller, or seven days after the limit was met, whichever
 //! comes first, whatever the message's kind. A message that states no reset
 //! gives the seven days, and its record also ends once a reading of the
 //! login shows a week for the model. A stated reset already passed or out
-//! of the span the loader accepts writes nothing, as for a block.
+//! of the span the loader accepts writes nothing.
 //!
 //! Every path that records nothing gives one line naming the model: no
 //! limit on one model is dropped in silence.
 
 use super::super::control::CLEAR_LOCK_WAIT;
 use super::super::ledger::model_limit::{self, MODEL_LIMIT_SECS, ModelLimit};
-use super::super::ledger::{OverflowBlock, RotateState};
+use super::super::ledger::{MAX_RECORD_SECS, RotateState};
 use super::super::log::msg;
-use super::super::spend_blocks::valid_span;
 use super::attribution::LIVE_UNKNOWN;
 use super::{ALREADY_PASSED, BUSY, NOT_WRITTEN, OUT_OF_RANGE, UNREADABLE, handoff, report};
 use crate::commands::profile::auto_switch::kit::{State, exists};
@@ -56,7 +54,7 @@ pub fn note_model_limit(
 
 /// Issue #3768: as [`note_model_limit`], for a step whose attempt started on
 /// a credit login. The record is marked `credit` and ends at the reset the
-/// message stated, within the span the loader accepts for a block, or seven
+/// message stated, within the span the loader accepts for a record, or seven
 /// days after `at` when it stated none.
 ///
 /// True when the call left a standing record for `login` and `model` in the
@@ -121,8 +119,8 @@ fn note(
 
 /// The record for a limit met at `at` that stated `until`, or the fixed
 /// reason none is written. The stated reset must pass the order of
-/// `bounded`: one already reached is named apart, and one outside the span
-/// the loader accepts for a block is out of range. The end is then the
+/// the span rule: one already reached is named apart, and one more than
+/// [`MAX_RECORD_SECS`] after `at` is out of range. The end is then the
 /// stated reset or seven days after `at`, whichever comes first. Issue
 /// #3768: a credit login's record ends at the stated reset itself, as a
 /// monthly credit limit would otherwise be cut short.
@@ -136,7 +134,7 @@ pub(super) fn end(at: i64, until: Option<i64>, credit: bool) -> Result<ModelLimi
             credit,
         },
         Some(reset) if reset <= at => return Err(ALREADY_PASSED),
-        Some(reset) if !valid_span(&OverflowBlock::spend_limit_until(at, reset)) => {
+        Some(reset) if !within_span(at, reset) => {
             return Err(OUT_OF_RANGE);
         }
         Some(reset) => ModelLimit {
@@ -151,6 +149,17 @@ pub(super) fn end(at: i64, until: Option<i64>, credit: bool) -> Result<ModelLimi
     } else {
         Err(OUT_OF_RANGE)
     }
+}
+
+/// The span rule for a stated reset: recorded at a positive time, ending
+/// after it, and within [`MAX_RECORD_SECS`] of it. An end that cannot be
+/// computed counts as out of range.
+fn within_span(at: i64, until: i64) -> bool {
+    at > 0
+        && at < until
+        && at
+            .checked_add(MAX_RECORD_SECS)
+            .is_some_and(|max| until <= max)
 }
 
 /// Issue #3818: the record for a limit answer to the rotator's own entry

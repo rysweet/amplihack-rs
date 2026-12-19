@@ -18,16 +18,14 @@
 //!   capacity wait ([`plan_capacity`]), which may also move the retry to
 //!   another login with room, and still ends at its reset plus [`MARGIN`].
 //!   A weekly limit days away is waited for once, to its reset. The reset is
-//!   first held to its kind's window ([`held`]), as the rotate ledger holds
-//!   a block, so a forged or misread message cannot hold a step longer than
-//!   the window it names allows.
+//!   first held to its kind's window ([`held`]), so a forged or misread
+//!   message cannot hold a step longer than the window it names allows.
 //! - **A limit with no usable reset** (none stated, Codex credits, a reset
 //!   already behind the clock, a bare 429 another login could take over, or
-//!   a spend limit stating none, and a spend limit met on a credit login
-//!   that writes a block there, [`credit_login_wait`]) has no deadline
-//!   ([`Plan::until`] is `None`). Nothing records when such a limit lifts,
-//!   so the wait waits for the events that can be seen: a login with room,
-//!   a login change, or the end of that block. It
+//!   a spend limit stating none) has no deadline ([`Plan::until`] is
+//!   `None`). Nothing records when such a limit lifts, so the wait waits
+//!   for the events that can be seen: a login with room or a login change.
+//!   It
 //!   says so plainly as it starts (`waiting_for_capacity ... until=none`),
 //!   so an operator can see that it is waiting and why (issue #2911: "when
 //!   nothing can be known about when room returns, it still waits, and says
@@ -53,9 +51,8 @@
 //! step's own YAML `timeout:`, so a row built from it ended only steps that
 //! were waiting on a limit.
 
-use super::super::rotate::ledger::MAX_BLOCK_SECS;
-use super::super::rotate::step_block::writes_block;
-use crate::commands::recipe::run::limit_patterns::{Harness, LimitKind, LimitMessage, LimitModel};
+use super::super::rotate::ledger::MAX_RECORD_SECS;
+use crate::commands::recipe::run::limit_patterns::{Harness, LimitKind, LimitMessage};
 
 /// Added to a reset still in the future.
 pub(crate) const MARGIN: i64 = 120;
@@ -72,8 +69,7 @@ pub(crate) const SEVEN_DAYS: i64 = 7 * 86_400;
 /// A session window is five hours and a weekly window seven days, so no
 /// genuine reset of either lies further away. A spend or credit limit lifts
 /// on a billing date or when someone adds funds, which has no fixed
-/// distance. The rotate ledger holds a block to the same windows
-/// (`rotate::step_block`).
+/// distance.
 pub(crate) fn window(kind: LimitKind) -> Option<i64> {
     match kind {
         LimitKind::Session => Some(FIVE_HOURS),
@@ -87,14 +83,14 @@ pub(crate) fn window(kind: LimitKind) -> Option<i64> {
 /// The step cannot tell the harness's own message from a model that printed
 /// one as its last line, so a stated reset is never trusted further than
 /// the window its kind allows. A kind with no window is held to the rotate
-/// ledger's span rule ([`MAX_BLOCK_SECS`]), so no message can hold a step
-/// for longer than a block may last. A genuine reset always falls inside, so
+/// ledger's span rule ([`MAX_RECORD_SECS`]), so no message can hold a step
+/// for longer than a ledger record may last. A genuine reset always falls inside, so
 /// a genuine message is never shortened. `kind` is `None` for a reset read
 /// from the auto-switch readings, which say only that a window is
 /// exhausted; it is held to the longest window, the weekly one.
 pub(crate) fn held(reset: i64, now: i64, kind: Option<LimitKind>) -> i64 {
     let longest = match kind {
-        Some(k) => window(k).unwrap_or(MAX_BLOCK_SECS),
+        Some(k) => window(k).unwrap_or(MAX_RECORD_SECS),
         None => SEVEN_DAYS,
     };
     reset.min(now.saturating_add(longest))
@@ -197,9 +193,7 @@ pub(crate) enum WaitFor {
         limit: Option<LimitKind>,
     },
     /// The login in `$HOME/.claude` changing (issue #2731): a spend limit
-    /// that states no reset, or a spend limit met on a credit login that
-    /// writes a block there ([`credit_login_wait`], issue #3627), which the
-    /// end of that block also ends. No reading reports an organisation's
+    /// that states no reset. No reading reports an organisation's
     /// credit, so such a wait is never ended by one
     /// ([`Plan::capacity_may_end`]).
     LoginChange {
@@ -290,75 +284,6 @@ pub(crate) fn wait_for_message(message: Option<LimitMessage>, now: i64) -> WaitF
     }
 }
 
-/// The wait a `$HOME/.claude` step's attempt that started on a credit login
-/// takes instead of [`wait_for_message`]'s (issue #3627), or `None` when it
-/// takes that one. A credit login is a login in the `overflow=` order that
-/// is not an API-key profile. `model` is the one model the message names, if
-/// any (`limit_patterns::limit_model`).
-///
-/// A spend limit on a credit login is that login's own limit (a member's
-/// individual spend limit, or its organisation's), and other logins go on
-/// answering calls while it stands. When the limit writes a block on the
-/// login (`rotate::step_block::writes_block`), the wait is a login-change
-/// wait with no deadline, whatever reset the message states: the step does
-/// not wait for the date in the message, and no reading of room ends the
-/// wait, because logins that answer calls can read 100%. The block keeps
-/// the rotator off the login until a call on it is accepted, so the rotator
-/// moves another login in and that change ends the wait. When the rotator
-/// cannot move and stays on the login, the call it makes on each cycle while
-/// the block stands lifts the block once one is accepted, and that ends the
-/// wait as well (`credit_block`, `End::BlockLifted`).
-///
-/// The wait never outlives that block (the maintainer's ruling on #3634).
-/// When no call is accepted while it stands, the block ends by the
-/// rotator's own rule, at its `until`, and the rotator makes no more calls
-/// for it; the wait reads the rotator's save that drops it and ends too
-/// (`End::BlockEnded`). The wait is never timed on the message's date and
-/// no reading of room ends it; it ends on what the rotator records.
-///
-/// A spend limit that writes no block is `None`, and the step takes
-/// [`wait_for_message`]'s wait as on a plan login, because nothing would end
-/// a wait for a block that is never written: every spend-limit wait has
-/// something that can end it (the maintainer's ruling of 4 December). Read
-/// from the message alone, by the rules the write applies, never from the
-/// ledger the step has just written. Three such limits:
-///
-/// - a limit on one model, such as the Fable limit, which leaves the login
-///   free for every other model: a reset wait or a capacity wait to the
-///   stated reset, held to the 62-day span ([`held`]);
-/// - a stated reset already reached: a capacity wait with no deadline,
-///   `passed_reset`, which a reading of another login's room or a login
-///   change ends;
-/// - a stated reset more than 62 days away: a capacity wait held to 62
-///   days, `reset_too_far`, which a reading of room also ends.
-///
-/// A step under an inherited profile takes the credit wait only while a
-/// rotator will make the calls that lift the block (`auto_switch::rerun`,
-/// `Waiter::credit_wait_can_end`): the rotator swaps logins into
-/// `$HOME/.claude` and no other directory, so for that step the block is the
-/// one end. With no running rotator, or one the settings leave idle, such a
-/// step keeps [`wait_for_message`]'s wait.
-///
-/// A `$HOME/.claude` step on a host with no running rotator has nothing that
-/// ends such a wait but a person (`amplihack profile switch`, a stop
-/// signal). That is intended: #2911 rules out a timed bound, which would run
-/// the step again on a clock against a login that declines calls. The
-/// `waiting_for_capacity reason=spend_limit ... until=none` line says that
-/// the step is waiting and why.
-///
-/// Any other limit on a credit login, and every limit on a plan login, is
-/// `None` and routed by [`wait_for_message`] unchanged: plan logins keep
-/// their capacity waits, which a reading of room ends.
-pub(crate) fn credit_login_wait(
-    message: Option<LimitMessage>,
-    model: Option<LimitModel>,
-    now: i64,
-) -> Option<WaitFor> {
-    message
-        .filter(|m| m.spend() && writes_block(now, m.reset, m.kind, model))
-        .map(|m| WaitFor::LoginChange { harness: m.harness })
-}
-
 /// The wait for a limit read from the auto-switch readings rather than an
 /// attempt's output: the inherited account was already exhausted, so the
 /// step never ran under it. `reset` is when its exhausted window resets; a
@@ -412,11 +337,6 @@ pub(crate) enum Bound {
     /// The limit's own reset plus [`MARGIN`]: the recorded reset passing,
     /// which is a limit event.
     ResetMargin,
-    /// The earliest end of a limit block recorded on another login the step
-    /// could move to, plus [`MARGIN`] (issue #2967): that login recovering
-    /// is a limit event as much as the failed login's own reset is. Set by
-    /// [`earliest`] alone.
-    EarliestReset,
     /// No deadline: the limit stated no usable reset, so the wait ends only
     /// on a login with room or a login change (see the module docs). Written
     /// `bound=none`, beside `until=none`.
@@ -427,7 +347,6 @@ impl Bound {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Bound::ResetMargin => "reset+margin",
-            Bound::EarliestReset => "earliest_reset+margin",
             Bound::Unbounded => "none",
         }
     }
@@ -447,14 +366,12 @@ pub(crate) enum PlanKind {
 /// end of its session, which no token names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EndsOn {
-    /// A deadline (the limit's reset, or an earlier recorded reset, plus
-    /// [`MARGIN`]), or before it a login with room: the rotator's recorded
+    /// A deadline (the limit's reset plus [`MARGIN`]), or before it a login with room: the rotator's recorded
     /// room, a change to a login with room, or another login's room.
     ResetOrRoom,
     /// No deadline: only a login with room ends it.
     Room,
-    /// A login-change wait (issue #2731): only the login changing, or the
-    /// end of the block on a credit login (issue #3627).
+    /// A login-change wait (issue #2731): only the login changing.
     LoginChange,
 }
 
@@ -487,9 +404,7 @@ pub(crate) struct Plan {
     /// Issue #3757: this wait kept its deadline from the wait it replaced
     /// when the login swapped to a full one ([`after_full_login`]). Reaching
     /// that deadline says nothing about the login now live, so the wait then
-    /// ends `inherited deadline` rather than `reset reached`. Never set on a
-    /// [`Bound::EarliestReset`] deadline, which is another login's recorded
-    /// block end, or on one equal to the new login's own. Set by
+    /// ends `inherited deadline` rather than `reset reached`. Set by
     /// [`after_full_login`] alone, which is why it is private.
     inherited: bool,
 }
@@ -624,99 +539,28 @@ pub(crate) fn plan_login_change() -> Plan {
     }
 }
 
-/// `p`, ending at `other` plus [`MARGIN`] when that comes before `p` would
-/// end (issue #2967).
-///
-/// On 21 November 2026 a step waited two hours for its own login's reset
-/// while other stored logins had room or were about to. Another login's
-/// window resetting writes no file this wait watches, so no file event ends
-/// the wait there. This adds no timer: it only moves the one deadline a
-/// wait already blocks on earlier, and never gives a deadline to a wait that
-/// `p` says may not have one for its own reasons.
-///
-/// `other` is the earliest end, on the wait's clock, of a limit block the
-/// rotate ledger records on another login the step could move to, whether
-/// or not it has run there (`auto_switch::rerun::earliest_block`). It is held to the weekly window
-/// ([`held`]), as any reset not read from the message is. It counts when it
-/// is strictly after `now` and its deadline comes strictly before `p.until`,
-/// or `p` has none. Then `bound=` reads `earliest_reset+margin`; the plan's
-/// kind and its `reset=`, the limit's own reset, are kept.
-///
-/// A login-change wait is returned as it was: it waits for one
-/// organisation's spend limit to be replaced, and no other login's window
-/// restores an organisation's credit (issue #2731). The comparison never
-/// subtracts, so no input overflows.
-pub(crate) fn earliest(p: Plan, other: Option<i64>, now: i64) -> Plan {
-    if p.is_login_change() {
-        return p;
-    }
-    let Some(other) = other.filter(|o| *o > now).map(|o| held(o, now, None)) else {
-        return p;
-    };
-    let until = other.saturating_add(MARGIN);
-    if p.until.is_some_and(|own| own <= until) {
-        return p;
-    }
-    Plan {
-        until: Some(until),
-        bound: Bound::EarliestReset,
-        ..p
-    }
-}
-
 /// The plan for the wait a step starts when the login in `$HOME/.claude`
 /// changed, during `replaced` or just before it, to a login the rotator
 /// records with no room (issue #3754).
 ///
-/// The step now waits for that login. Its deadline is the earlier of
-/// `login_reset`, the end the rotate ledger records for a block on that
-/// login, held to the weekly window ([`held`]) and with [`MARGIN`] added,
-/// and `replaced`'s own deadline. With neither there is none. No timer is
-/// added: the wait still blocks on the files it watches, and only a
-/// deadline the replaced wait already had, or one the ledger records, can
-/// end it on time. A recorded reset at or before `now` is not a deadline.
+/// The step now waits for that login, with `replaced`'s deadline, or none
+/// when it had none. No timer is added: the wait still blocks on the files
+/// it watches, and only a deadline the replaced wait already had can end it
+/// on time. The kind is `replaced`'s, so a capacity wait's retry may still
+/// move to another login. A login-change wait is never replaced this way
+/// (its room gate is open), and is returned as it was.
 ///
-/// The kind is `replaced`'s, so a capacity wait's retry may still move to
-/// another login. The `reset=` the line shows is the new login's recorded
-/// reset when it times the wait, and otherwise `replaced`'s. A login-change
-/// wait is never replaced this way (its room gate is open), and is returned
-/// as it was.
-///
-/// Issue #3757: a plan that keeps `replaced`'s deadline is marked
+/// Issue #3757: a plan that keeps a deadline from `replaced` is marked
 /// [`Plan::is_inherited`], and a plan built from a marked one stays marked.
 /// Its end at that deadline is then `inherited deadline`, because nothing
-/// recorded room on the login now live. Three deadlines are not marked:
-///
-/// - one from that login's own recorded reset, including a reset whose
-///   deadline equals `replaced`'s. That happens when the rotator swaps onto
-///   the very login whose recorded block end set `replaced`'s
-///   `earliest_reset+margin` deadline: both are mapped onto the wait's clock
-///   the same way and held the same way, so they agree, and the deadline is
-///   that login's own. It is taken as the new login's, with `bound=` and
-///   `reset=` saying so;
-/// - one with `bound=earliest_reset+margin` ([`Bound::EarliestReset`]). It is
-///   the end of a block the rotate ledger records on another login, which is
-///   a recorded signal to try now, and the retry at it moves to that login
-///   (`reached_earliest_reset`), not to the full one now live. It ends
-///   `reset reached`, and a limit on that retry is logged `reentered`;
-/// - a plan with no deadline.
-pub(crate) fn after_full_login(replaced: Plan, login_reset: Option<i64>, now: i64) -> Plan {
+/// recorded room on the login now live. A plan with no deadline is not
+/// marked.
+pub(crate) fn after_full_login(replaced: Plan) -> Plan {
     if replaced.is_login_change() {
         return replaced;
     }
-    let own = login_reset.filter(|r| *r > now).map(|r| held(r, now, None));
-    match own {
-        Some(r) if replaced.until.is_none_or(|u| r.saturating_add(MARGIN) <= u) => Plan {
-            until: Some(r.saturating_add(MARGIN)),
-            bound: Bound::ResetMargin,
-            reset: Some(r),
-            inherited: false,
-            ..replaced
-        },
-        _ => Plan {
-            inherited: replaced.inherited
-                || (replaced.until.is_some() && replaced.bound != Bound::EarliestReset),
-            ..replaced
-        },
+    Plan {
+        inherited: replaced.inherited || replaced.until.is_some(),
+        ..replaced
     }
 }

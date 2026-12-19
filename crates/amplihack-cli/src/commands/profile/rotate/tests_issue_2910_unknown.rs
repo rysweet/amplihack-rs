@@ -646,10 +646,10 @@ fn e5b_a_healthy_overflow_login_does_not_leave_for_a_login_known_only_from_histo
 }
 
 #[test]
-fn e5b_a_blocked_overflow_login_takes_no_unconfirmed_move_either() {
+fn e5b_a_limited_overflow_login_takes_no_unconfirmed_move_either() {
     let f = fleet(&["login-al"], &[]);
     f.mark_overflow("work");
-    f.block("work", "spend_limit", clock() + 3600);
+    f.limit("work", "spend_limit", clock() + 3600);
     f.history("login-al", 1800, 20, 30);
     let out = run(
         &f,

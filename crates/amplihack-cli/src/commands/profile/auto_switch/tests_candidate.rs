@@ -224,7 +224,7 @@ fn eligibility_filter_is_only_asked_about_other_profiles() {
 //   plan profile is exhausted and the earliest plan reset is beyond the wait;
 // - back to a plan profile as soon as one has capacity, whether or not the
 //   overflow profile is exhausted; otherwise it stays on the overflow profile;
-// - an overflow profile's own plan reading never counts: only a spend block
+// - an overflow profile's own plan reading never counts: only being kept out
 //   makes it unusable (issue #1694).
 
 use super::candidate::OverflowPool;
@@ -399,7 +399,7 @@ fn a_session_on_a_credit_profile_at_its_plan_limit_stays() {
 }
 
 #[test]
-fn only_a_spend_block_moves_a_session_to_the_next_overflow_profile() {
+fn only_being_kept_out_moves_a_session_to_the_next_overflow_profile() {
     let mut o = Over::new(&["cred", "cred2"]);
     let mut c = all_plan_out(4 * 3600)
         .with("cred", credit_used_up())
@@ -411,7 +411,7 @@ fn only_a_spend_block_moves_a_session_to_the_next_overflow_profile() {
     assert_eq!(
         o.pick(&c, "work").as_deref(),
         Some("cred2"),
-        "never onto a blocked one"
+        "never onto one kept out"
     );
 }
 

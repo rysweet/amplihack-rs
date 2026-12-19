@@ -64,14 +64,14 @@
 //! persistent re-read failure is recorded in the log only (the `kept_live`
 //! line each cycle), not in the advisory file: the cycle is a stay.
 //!
-//! Issue #3488: a live login with an active spend or limit block in the
-//! ledger is known to have no room, so after a failed re-read the cycle's
-//! decision, made with that block counted as no room, stands: a swap to a
-//! usable target, else the no-room ALERT. No `kept_live` line is written for
-//! it. A block on an overflow profile is not counted as no room by the
-//! decision, so it does not end the keep.
+//! Issue #3488: a live login with a limit event this cycle (issue #3997, a
+//! hand-off from the step that met it) is known to have no room, so after a
+//! failed re-read the cycle's decision, made with that event counted as no
+//! room, stands: a swap to a usable target, else the no-room ALERT. No
+//! `kept_live` line is written for it. A limit event on an overflow profile
+//! is not counted as no room by the decision, so it does not end the keep.
 //!
-//! Issue #3489: with no block, the cycle weighs the high-use evidence #3413
+//! Issue #3489: with no event, the cycle weighs the high-use evidence #3413
 //! weighs after a failed probe in the hold, on the readings it already has
 //! (`failed_reread::on_evidence`). With evidence it decides as for a live
 //! login at its threshold, and a swap ends its line with the evidence. With
@@ -215,7 +215,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 }
                 // Issue #3458: the live login was read again and the read
                 // failed, so the held reading never stands in. Issue #3488:
-                // a login with an active recorded block, counted as no room,
+                // a login with a limit event this cycle, counted as no room,
                 // keeps the cycle's decision. Issue #3489: otherwise high-use
                 // evidence decides as at the threshold. Else the login stays
                 // live this cycle and the next cycle reads again.

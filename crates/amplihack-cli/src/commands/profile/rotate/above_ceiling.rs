@@ -25,7 +25,7 @@
 //!   login, since it has no room for that model;
 //! - the live login is a plan login, not an overflow login;
 //! - the live login is due to move and does not hold the per-token tiers on
-//!   its own account: it has no room as measured (a standing block, a window
+//!   its own account: it has no room as measured (a limit event this cycle, a window
 //!   at 100%, or an exhausted, excluded or ended-owner reading, or a spend
 //!   limit on a known reading), or it has a reading and is not room for the
 //!   overflow rule (`overflow_near::live_is_room`), as when its session is at or
@@ -34,12 +34,12 @@
 //!   the gate and this move agree (issue #3765). A live login that is itself
 //!   room (below `--session-at` and eligible, or above the ceiling with room)
 //!   stays, as the gate keeps it;
-//! - no eligible, unblocked plan login under the ceiling is room for the
+//! - no eligible plan login with room this cycle under the ceiling is room for the
 //!   overflow gate (`overflow_near::plan_room`, which the gate reads too):
 //!   such a login comes first, even when the hold keeps it out.
 //!
 //! It then takes the plan login above the ceiling with the most room: one the
-//! decision found eligible, with no standing block, that is weekly room for
+//! decision found eligible, with room this cycle, that is weekly room for
 //! the overflow rule (`overflow_near::above_room`: `fit` rules it out only
 //! for the ceiling, both windows below 100%, session room by the margin, and
 //! no model week at or above `--week-at`). The move and the hold on credits
@@ -99,11 +99,11 @@ pub(in crate::commands::profile::rotate) fn last_resort(
     if !spent && !(verdict.above_held && held_in_pool(snap, input, may_cross)) {
         return verdict;
     }
-    let blocked = |n: &ProfileName| target::standing_block(input.blocks, n, input.now).is_some();
+    let out = |n: &ProfileName| input.no_room.contains(n);
     let plan: Vec<&Measured> = measured
         .iter()
         .zip(eligible)
-        .filter(|(c, ok)| **ok && !is_overflow(&c.name) && !blocked(&c.name))
+        .filter(|(c, ok)| **ok && !is_overflow(&c.name) && !out(&c.name))
         .filter(|(c, _)| input.live_name != Some(&c.name))
         .map(|(c, _)| c)
         .collect();
@@ -178,8 +178,8 @@ fn held_in_pool(snap: &Snap, input: &OverflowInput<'_>, may_cross: bool) -> bool
     !affinity_pool::pool(snap.source_org(), may_cross, &held).is_empty()
 }
 
-/// Whether the live login is a plan login with no room: a standing block on
-/// it, a reading with no room now, or a spend limit on a known reading.
+/// Whether the live login is a plan login with no room: a limit event on it
+/// this cycle, a reading with no room now, or a spend limit on a known reading.
 fn live_spent(input: &OverflowInput<'_>) -> bool {
     let Some(live) = input.live_name else {
         return false;
@@ -187,7 +187,7 @@ fn live_spent(input: &OverflowInput<'_>) -> bool {
     if input.overflow.iter().any(|e| &e.name == live) {
         return false;
     }
-    target::standing_block(input.blocks, live, input.now).is_some()
+    input.no_room.contains(live)
         || target::live_room(&input.live.reading, false) == LiveRoom::NoRoom
         || (input.live.spend_limit && !input.live.unknown)
 }

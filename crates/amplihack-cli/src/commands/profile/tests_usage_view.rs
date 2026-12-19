@@ -84,9 +84,7 @@ fn row(name: &str, rep: UsageReport) -> Row {
         leased_to: None,
         live_in: false,
         overflow: false,
-        overflow_blocked_until: None,
         api_key: false,
-        api_key_blocked: None,
         report: rep,
         stale: false,
         error: None,
@@ -833,25 +831,16 @@ fn raw_blocks_and_old_footers_come_before_times_and_order() {
 }
 
 #[test]
-fn the_api_key_live_and_blocked_footers_are_kept() {
+fn the_api_key_live_footer_is_kept() {
     let mut api = api_key_row("console");
     api.live_in = true;
-    api.api_key_blocked = Some(("spend limit".into(), nov5_2330()));
     let out = render_bars(&[api], &TimeView::Utc, false);
     assert!(
         out.contains("live: work is running on the API key (billed per token)\n"),
         "{out}"
     );
-    assert!(
-        out.contains("blocked: the API key until 2026-11-05T23:30:00Z (spend limit)\n"),
-        "{out}"
-    );
     let l = line_of(&out, "console");
     assert!(l.starts_with("console (live)"), "{l}");
-    assert!(
-        l.contains("blocked until 2026-11-05T23:30:00Z (spend limit)"),
-        "{l}"
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -868,17 +857,9 @@ fn hostile_names_and_accounts_cannot_inject_escapes() {
         stdout: format!("out{evil}\nline2"),
         stderr: format!("err{evil}"),
     });
-    // The block reason comes from the rotate ledger on disk.
-    r.api_key_blocked = Some((format!("why{evil}"), nov5_2330()));
     for colour in [false, true] {
         let out = render_bars(std::slice::from_ref(&r), &TimeView::Utc, colour);
         let without = strip_sgr(&out);
-        let footer = without
-            .lines()
-            .find(|l| l.starts_with("blocked: the API key until"))
-            .unwrap_or_else(|| panic!("no blocked footer: {out:?}"));
-        assert!(footer.contains("why"), "{footer:?}");
-        assert!(!footer.chars().any(char::is_control), "{footer:?}");
         assert!(
             !without.contains('\x1b'),
             "escape outside the fixed codes: {out:?}"

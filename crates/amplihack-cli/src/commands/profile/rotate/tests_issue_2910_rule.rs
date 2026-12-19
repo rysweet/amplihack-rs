@@ -13,7 +13,7 @@
 //! enum Unfit { SpendLimit, NoReading, Full, AboveCeiling }
 //! fit(m: &Measured, week_max: u8) -> Result<u8 /* room now */, Unfit>
 //! enum LiveRoom { NoRoom, Failed, Room(u8) }
-//! live_room(live: &Reading, blocked: bool) -> LiveRoom
+//! live_room(live: &Reading, limited: bool) -> LiveRoom
 //! relief_floor(live: LiveRoom, margin: u8) -> u16
 //! upgrade_floor(live_room: u8, upgrade_margin: u8) -> u16
 //! ranked<'a>(s: &Settings, candidates: &'a [Measured], floor: u16)
@@ -255,11 +255,11 @@ fn fit_never_lets_a_hostile_figure_rank() {
 // --- live_room, relief_floor, upgrade_floor (F2, D1, D2) -------------------------
 
 #[test]
-fn the_live_login_has_no_room_at_a_full_window_or_with_a_block() {
+fn the_live_login_has_no_room_at_a_full_window_or_with_a_limit_event() {
     assert_eq!(live_room(&live_out(100.0, 67.0), false), LiveRoom::NoRoom);
     assert_eq!(live_room(&live(100.0, 67.0), false), LiveRoom::NoRoom);
     assert_eq!(live_room(&live(10.0, 100.0), false), LiveRoom::NoRoom);
-    // E11: a recorded block means no room, whatever the probe shows.
+    // E11: a limit event this cycle means no room, whatever the probe shows.
     assert_eq!(live_room(&live(10.0, 10.0), true), LiveRoom::NoRoom);
     assert_eq!(live_room(&Reading::Failed, true), LiveRoom::NoRoom);
 }

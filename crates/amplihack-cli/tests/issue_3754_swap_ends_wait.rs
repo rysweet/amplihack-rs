@@ -93,7 +93,8 @@ pub(crate) fn cycle(
 }
 
 /// The swap record of a swap from X to `live`, with its reading and, for a
-/// marked overflow login, whether a spend block stood on it.
+/// marked overflow login, whether it met a spend limit that cycle (the
+/// record's `spend_block` field).
 pub(crate) fn swap_record(
     profiles: &Path,
     live: &str,
@@ -361,7 +362,7 @@ fn a_weekly_limit_wait_ends_when_the_rotator_swaps_to_a_plan_login_with_room() {
 
 /// The second swap of the issue: onto a credit-backed overflow login, which
 /// reads 100% of its plan week while in use. The rotator records its room as
-/// whether a spend block stands on it, and none does.
+/// whether it met a spend limit that cycle, and it did not.
 #[test]
 fn a_wait_ends_when_the_rotator_moves_onto_an_overflow_login_with_room() {
     let f = with_profiles();
@@ -492,9 +493,9 @@ fn a_full_logins_wait_ends_when_the_rotator_swaps_to_another_login_with_room() {
     );
 }
 
-/// An overflow login under a spend block is full; its wait is for spend.
+/// An overflow login that met a spend limit is full; its wait is for spend.
 #[test]
-fn a_swap_onto_a_blocked_overflow_login_starts_a_spend_wait() {
+fn a_swap_onto_a_spend_limited_overflow_login_starts_a_spend_wait() {
     let f = with_profiles();
     let (mut c, log) = home_step(&f, &session_message());
     let (p1, p2) = (f.profiles.clone(), f.profiles.clone());

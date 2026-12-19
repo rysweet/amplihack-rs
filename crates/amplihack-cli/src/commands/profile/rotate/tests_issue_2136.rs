@@ -2,9 +2,12 @@
 //! directly injected. No CLI, network, process scan, timer or real HOME.
 use super::super::cycle::{Ctx, MeasureFn, Mode, run_cycle};
 use super::super::observe::{Measurement, Snap, decide_measured};
+use super::super::spend_blocks::SPEND_LIMIT;
+use super::super::step_block::handoff;
 use super::super::tests_revalidate_cause::{add_stored, ctx_with, log_of, ok, probes_for};
 use super::super::tests_swap::{CREDS, Env, env, ino_at, login, private};
 use crate::commands::profile::ProfileError;
+use crate::commands::profile::name::ProfileName;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -264,7 +267,7 @@ fn plan_recovers(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 
 /// Crusty round 1 on #2295: a session on a paid overflow login whose
 /// organisation was never recorded must still go back to a plan login once
-/// one recovers. Before the fix it stayed on overflow until blocked.
+/// one recovers. Before the fix it stayed on overflow until it ran out.
 #[test]
 fn unknown_organisation_on_overflow_returns_to_the_recovered_plan_login() {
     for plan_org in [Value::Null, json!("org-a")] {
@@ -314,7 +317,7 @@ fn swap_affinity(e: &Env) -> Value {
 /// Crusty round 7 on #2295: leaving a paid overflow login is cost relief,
 /// so with the overflow organisation recorded and no same-organisation plan
 /// login with capacity, the session crosses back to a recovered plan login
-/// rather than paying until the overflow login is blocked.
+/// rather than paying until the overflow login runs out.
 #[test]
 fn known_organisation_overflow_crosses_back_to_a_recovered_plan_login() {
     let e = fixture(json!("org-b"), json!("org-a"), json!("org-a"));
@@ -335,31 +338,28 @@ fn overflow_exit_prefers_a_same_organisation_plan_login() {
     assert_eq!(live_after(&e, plan_recovers), "spare", "{}", log_of(&e));
 }
 
-/// Crusty round 7 on #2295, minor: a blocked overflow login whose only way
-/// off is a cross-organisation plan login with room (no strict capacity)
-/// moves there; it does not alert and stay on the blocked login. Issue
+/// Crusty round 7 on #2295, minor: an overflow login with no room whose only
+/// way off is a cross-organisation plan login with room (no strict capacity)
+/// moves there; it does not alert and stay. Issue #3997: no room here is a
+/// limit event on it, handed to the cycle that runs. Issue
 /// #1906: the plan logins read 80%, which has session room; at 84% neither
 /// is a way off (`a_plan_login_without_session_room_is_no_way_off_overflow`).
 #[test]
-fn blocked_overflow_crosses_to_a_plan_login_with_room() {
-    for blocked in [false, true] {
+fn overflow_with_no_room_crosses_to_a_plan_login_with_room() {
+    for limited in [false, true] {
         let e = fixture(json!("org-b"), json!("org-a"), json!("org-a"));
         mark_overflow(&e, "work");
-        if blocked {
-            let mut ledger = e.rs.load_ledger().unwrap().unwrap();
-            ledger.overflow_blocked.insert(
-                "work".into(),
-                super::super::ledger::OverflowBlock::spend_limit(at()),
-            );
-            e.rs.save_ledger(&ledger).unwrap();
+        if limited {
+            let work = ProfileName::parse("work").unwrap();
+            assert!(handoff::hand_on(&e.rs, &work, at(), None, SPEND_LIMIT));
         }
         let live = live_after(&e, plan_room_off_overflow);
         let log = log_of(&e);
         assert!(
             live == "spare" || live == "third",
-            "blocked={blocked}: {log}"
+            "limited={limited}: {log}"
         );
-        assert_eq!(swap_affinity(&e), "crossing", "blocked={blocked}: {log}");
+        assert_eq!(swap_affinity(&e), "crossing", "limited={limited}: {log}");
     }
 }
 

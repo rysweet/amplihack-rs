@@ -54,8 +54,8 @@ pub(super) fn full_login(
 }
 
 /// The limit the rotator's swap record read on `login`, for the new wait's
-/// `limit=`: a spend limit for a marked overflow login a spend block stood
-/// on, the weekly limit when the week was at or above 100%, and otherwise
+/// `limit=`: a spend limit for a marked overflow login that met a limit in
+/// the cycle that moved onto it, the weekly limit when the week was at or above 100%, and otherwise
 /// the session limit. `None` when the record under `root` cannot be read or
 /// is not the swap onto `login`.
 pub(super) fn recorded_limit(root: Option<&Path>, login: &str, now: i64) -> Option<LimitKind> {

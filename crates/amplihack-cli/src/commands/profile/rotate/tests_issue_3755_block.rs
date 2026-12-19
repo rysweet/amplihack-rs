@@ -1,7 +1,7 @@
-//! Issue #3755, change 1: a declined `$HOME/.claude` step whose spend limit
-//! applies to the live overflow login blocks that login in the ledger the
-//! running rotator reads, and the next cycle leaves it. A step that stores
-//! no block says why. Wired from `tests.rs`.
+//! Issues #3755 and #3997: a declined `$HOME/.claude` step whose spend limit
+//! applies to the live overflow login hands that login's limit to the
+//! running rotator, under its root, and the next cycle leaves it. A step
+//! that hands on nothing says why. Wired from `tests.rs`.
 //!
 //! The rotator root is the #1804 cycle fixture's (a private HOME and profile
 //! root under the test's temporary folder, `first-credits` made live by the
@@ -13,19 +13,18 @@
 //! makes (`note_attempt_login` before launch, `refused_profile` and the
 //! writer after the limit). The usage source is a stand-in. No login is
 //! read, no `claude` starts and no request is made. The tests assert on the
-//! ledger, the live login and the outcome; they pin no wording.
+//! hand-offs, the ledger, the live login and the outcome; they pin no
+//! wording.
 
 use super::super::cycle::{CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Probed, Reading};
 use super::super::ledger::{RotateLedger, RotateState};
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
 use super::super::step_block::{
-    SAID, note_limit_block, note_no_kind, note_no_login, note_unattributed,
+    SAID, handoff, note_limit, note_no_kind, note_no_login, note_unattributed,
 };
 use super::super::tests_issue_1804_cycle::{CREDITS, Fx, WORK, n};
-use super::tests_issue_3504_cycle::{
-    TIER1, listed, live_login, probed, swapped_earlier, tier1_live,
-};
+use super::tests_issue_3504_cycle::{TIER1, live_login, probed, swapped_earlier, tier1_live};
 use crate::commands::agent::procfs::override_proc_root;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::ProfileStore;
@@ -142,22 +141,32 @@ pub(super) fn step(step_root: &Path, home: &Path) -> Waiter {
 /// A harness's spend-limit message, as a declined step's stderr carries it.
 pub(super) const SPEND_TEXT: &str = "You've hit your org's monthly spend limit \u{b7} run /usage-credits to raise it, or visit claude.ai/admin-settings/usage\n";
 
+/// The number of limit hand-offs waiting under the fixture's root that name
+/// `name`.
+pub(super) fn handed(f: &Fx, name: &str) -> usize {
+    let prefix = format!("{name}.");
+    handoff::pending(&f.rs)
+        .iter()
+        .filter(|p| p.starts_with(&prefix))
+        .count()
+}
+
 /// What `auto_switch::rerun` does with a step declined by a spend limit: the
 /// limit is read from the harness's own text, as `attempts` reads it, and
-/// the login the attempt started on is blocked in the ledger the step reads
-/// until `until`, the reset the rerun hands over.
+/// the login the attempt started on is handed to the rotator under the root
+/// the step reads, with `until`, the reset the rerun hands over.
 fn spend_limit(w: &Waiter, until: i64) -> PathBuf {
     let lim = Output::failed_with(SPEND_TEXT)
         .usage_limited(now())
         .expect("the spend-limit text is read as a usage limit");
-    let (kind, _) = lim.block.expect("a block value for the limit");
+    let (kind, _) = lim.block.expect("a kind for the limit");
     assert_eq!(kind, LimitKind::Spend, "the text is read as a spend limit");
     let root = w.ledger_root().expect("a ledger root");
     let login = w
         .refused_profile(None)
         .expect("a login to name")
         .expect("the login the attempt started on");
-    note_limit_block(&root, &login, now(), Some(until), kind);
+    note_limit(&root, &login, now(), Some(until), kind);
     root
 }
 
@@ -205,12 +214,12 @@ fn a_spend_limit_on_the_live_overflow_login_reaches_the_rotators_ledger_and_the_
     let until = now() + 3 * DAY;
     let root = spend_limit(&w, until);
     assert_eq!(root, f.root, "the step follows the running rotator");
-    assert!(listed(&f, TIER1).is_some(), "tier 1 is blocked");
+    assert_eq!(handed(&f, TIER1), 1, "tier 1's limit is handed on");
     assert!(
         !RotateState::new(&s.step_root).ledger.exists(),
         "no ledger is created under the step's own root"
     );
-    // The next cycle leaves the blocked credit login for tier 2. The
+    // The next cycle reads the event and leaves the credit login for tier 2. The
     // stand-in rotator process is taken away first: the cycle under test is
     // the rotator, and reads the real `/proc` for sessions on its logins.
     // A ledger saved while a rotator runs that cannot be told to be this
@@ -229,17 +238,18 @@ fn a_spend_limit_on_the_live_overflow_login_reaches_the_rotators_ledger_and_the_
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
     assert_eq!(f.home_login(), tier2, "tier 2 is live");
+    assert_eq!(handed(&f, TIER1), 0, "the event is read once and removed");
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_stale_record_under_the_steps_own_root_does_not_take_the_block() {
+fn a_stale_record_under_the_steps_own_root_does_not_take_the_event() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, c, s) = host();
     let _env = private_env(&c.home, &f.root);
     let _proc = override_proc_root(&s.proc);
     // The step's root keeps a ledger naming another login, with no rotator
-    // running there: the block still goes to the login the running rotator
+    // running there: the event still names the login the running rotator
     // recorded as live.
     let rs = RotateState::new(&s.step_root);
     rs.ensure().unwrap();
@@ -249,16 +259,20 @@ fn a_stale_record_under_the_steps_own_root_does_not_take_the_block() {
     })
     .unwrap();
     let w = step(&s.step_root, &c.home);
-    // The wait's mark and its `account=` lines name the blocked login too.
+    // The wait's mark and its `account=` lines name the same login too.
     assert_eq!(w.mark().as_deref(), Some(TIER1), "the wait names tier 1");
     spend_limit(&w, now() + 3 * DAY);
-    assert!(listed(&f, TIER1).is_some(), "tier 1 is blocked");
-    assert_eq!(listed(&f, WORK), None, "the stale login is not blocked");
+    assert_eq!(handed(&f, TIER1), 1, "tier 1's limit is handed on");
+    assert_eq!(handed(&f, WORK), 0, "the stale login is not named");
+    assert!(
+        handoff::pending(&rs).is_empty(),
+        "nothing under the step's root"
+    );
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_step_on_a_single_root_still_blocks_its_start_login() {
+fn a_step_on_a_single_root_still_hands_on_its_start_login() {
     // No rotator recorded elsewhere: the store root is the ledger root, and
     // the start login is read there, as before #3755.
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
@@ -267,7 +281,7 @@ fn a_step_on_a_single_root_still_blocks_its_start_login() {
     let w = step(&f.root, &c.home);
     assert_eq!(w.ledger_root(), Some(f.root.clone()));
     spend_limit(&w, now() + 3 * DAY);
-    assert!(listed(&f, TIER1).is_some());
+    assert_eq!(handed(&f, TIER1), 1);
 }
 
 /// Runs `body` and returns the stderr lines the step writers wrote on this
@@ -289,7 +303,7 @@ fn a_step_with_no_login_to_name_says_so_on_stderr_and_not_in_the_rotate_log() {
     let lines = stderr_of(|| note_no_login(LimitKind::Spend));
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(f.logged().len(), before, "{:?}", f.logged());
-    assert!(listed(&f, TIER1).is_none(), "nothing is blocked");
+    assert!(handoff::pending(&f.rs).is_empty(), "nothing is handed on");
     let lines = stderr_of(note_no_kind);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(f.logged().len(), before, "{:?}", f.logged());
@@ -297,16 +311,16 @@ fn a_step_with_no_login_to_name_says_so_on_stderr_and_not_in_the_rotate_log() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_step_that_cannot_write_the_ledger_says_so_on_stderr() {
+fn a_step_with_no_ledger_says_so_on_stderr() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let s = side();
     // No ledger anywhere: nothing is written and stderr says so, for each
-    // path that stores no block.
+    // path that hands on nothing.
     let lines = stderr_of(|| {
         note_no_login(LimitKind::Spend);
         note_no_kind();
         note_unattributed(&s.step_root, &n(TIER1), now(), LimitKind::Spend);
-        note_limit_block(
+        note_limit(
             &s.step_root,
             &n(TIER1),
             now(),
@@ -315,25 +329,24 @@ fn a_step_that_cannot_write_the_ledger_says_so_on_stderr() {
         );
     });
     assert_eq!(lines.len(), 4, "{lines:?}");
-    assert!(!RotateState::new(&s.step_root).ledger.exists());
-    // A block that already stands is kept and the second step says so.
+    let rs = RotateState::new(&s.step_root);
+    assert!(!rs.ledger.exists());
+    assert!(handoff::pending(&rs).is_empty());
+}
+
+/// Issue #3997: each step's limit is its own event; a second step on the
+/// same login hands on a second file, and the ledger is never written.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_second_step_on_the_same_login_hands_on_its_own_event() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, c) = tier1_live(&format!("{TIER1}:1"));
     let _env = private_env(&c.home, &f.root);
-    note_limit_block(
-        &f.root,
-        &n(TIER1),
-        now(),
-        Some(now() + DAY),
-        LimitKind::Spend,
-    );
-    let again = stderr_of(|| {
-        note_limit_block(
-            &f.root,
-            &n(TIER1),
-            now(),
-            Some(now() + DAY),
-            LimitKind::Spend,
-        );
-    });
-    assert_eq!(again.len(), 1, "{again:?}");
+    let ledger = fs::read(&f.rs.ledger).unwrap();
+    let at = now();
+    for i in 0..2 {
+        note_limit(&f.root, &n(TIER1), at + i, Some(at + DAY), LimitKind::Spend);
+    }
+    assert_eq!(handed(&f, TIER1), 2);
+    assert_eq!(fs::read(&f.rs.ledger).unwrap(), ledger);
 }

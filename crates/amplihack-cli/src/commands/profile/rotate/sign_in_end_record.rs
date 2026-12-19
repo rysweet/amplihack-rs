@@ -4,7 +4,7 @@
 //! `model_limits` and `login_files` are.
 
 use super::cycle::Ctx;
-use super::ledger::MAX_BLOCKS;
+use super::ledger::MAX_RECORDS;
 use super::log::Sink;
 use crate::commands::profile::name::ProfileName;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -24,12 +24,12 @@ pub struct SignInEndAlert {
 
 /// The ledger's records, split into those kept and the names of those
 /// dropped: an entry is dropped when its name is no profile name, when it
-/// is no record, or when [`MAX_BLOCKS`] records are already kept.
+/// is no record, or when [`MAX_RECORDS`] records are already kept.
 fn sort(stored: Map<String, Value>) -> (BTreeMap<String, SignInEndAlert>, Vec<String>) {
     let mut kept = BTreeMap::new();
     let mut dropped = Vec::new();
     for (name, entry) in stored {
-        let usable = ProfileName::parse(&name).is_ok() && kept.len() < MAX_BLOCKS;
+        let usable = ProfileName::parse(&name).is_ok() && kept.len() < MAX_RECORDS;
         match serde_json::from_value::<SignInEndAlert>(entry)
             .ok()
             .filter(|_| usable)

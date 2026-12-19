@@ -103,6 +103,7 @@ pub fn locked_prelude(
     hand_change: bool,
 ) -> Result<(Sink, Prelude), ProfileError> {
     ctx.identity_budget.reset();
+    ctx.limited.clear(); // Issue #3997: events count for the cycle that reads them.
     // Issue #3945: a swap's own reads may renew an expired login once, as
     // the snapshot's do; never in a read-only run.
     if !ctx.read_only {
@@ -156,11 +157,13 @@ pub fn locked_prelude(
         let line = ledger_stop(ctx, &e);
         return Ok((out, Prelude::LedgerUnreadable { line }));
     }
-    // Issue #3515: a rotate cycle applies the limit blocks steps handed on
-    // while it held the lock, before the snapshot, so this cycle reads them.
-    if hand_change {
-        super::step_block::handoff::apply_pending(&ctx.rs, now(), &mut out);
-    }
+    // Issue #3997: a rotate cycle reads the limit events handed on since the
+    // last one, before the snapshot, and counts them for this cycle only.
+    ctx.limited = if hand_change {
+        super::step_block::handoff::apply_pending(&ctx.rs, now(), &mut out)
+    } else {
+        Default::default()
+    };
     // Issue #1693: after swap recovery, so the ledger it reads is settled,
     // and before the snapshot, so the snapshot reads the recovered ledger.
     // Issue #2218: not on local evidence alone, which may be stale.

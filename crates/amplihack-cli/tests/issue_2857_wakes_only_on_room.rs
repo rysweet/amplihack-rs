@@ -27,7 +27,7 @@
 //! the old wait's deadline. Its end is what these tests pin as before: no
 //! retry until the deadline or a record of room, so a full login still never
 //! triggers a retry. Issue #3757: as that deadline is the replaced wait's,
-//! and nothing recorded a block on the login now live, the wait ends
+//! and nothing recorded a limit on the login now live, the wait ends
 //! `inherited deadline` there rather than `reset reached`.
 //!
 //! Each "does not wake" test carries a positive control on an identical

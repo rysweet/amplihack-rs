@@ -2,8 +2,7 @@
 //! the writers recipe and agent steps use, but no one reads its stderr: the
 //! `limit-resume` hook starts it with stderr closed and does not wait for
 //! it. While [`every_outcome_logged`] runs, an outcome those writers give
-//! on stderr only (a block that already stands, a ledger gone before the
-//! load, a block or model record handed to a busy rotator) is written to
+//! on stderr only (a model record handed to a busy rotator) is written to
 //! the rotate log as well. A step's own run is unchanged.
 
 use super::super::ledger::RotateState;

@@ -19,6 +19,8 @@ use super::{Ctx, CycleOutcome, save};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
+use amplihack_utils::rotator_status::swap_record::OverflowTarget;
+use std::collections::BTreeMap;
 
 /// Everything a finished cycle measured, decided and did, in the one place
 /// where all of it is in hand.
@@ -49,6 +51,8 @@ pub(super) struct Done<'a> {
     /// Issue #3867: the login live after this cycle is the credit fallback,
     /// taken or kept for want of plan room, so it is on credits.
     pub on_credit: bool,
+    /// The limit events read at the start of this cycle, by login.
+    pub limited: &'a BTreeMap<ProfileName, &'static str>,
 }
 
 impl Done<'_> {
@@ -70,28 +74,39 @@ impl Done<'_> {
     ///
     /// Issue #3754: a marked overflow profile left live by the cycle (tag
     /// `in` or `on`) is billed per token, and its plan figures, often at
-    /// 100% or unread, say nothing about room. Its room is whether no spend
-    /// block stands on it in `l` at the decision time, by the swap record's
-    /// own test ([`swap_record::spend_blocked`], issue #3484).
-    fn live_room(&self, l: &RotateLedger, session_at: u8) -> Option<bool> {
+    /// 100% or unread, say nothing about room. Its room is whether it met no
+    /// limit this cycle ([`Done::overflow_target`], issue #3484).
+    fn live_room(&self, session_at: u8) -> Option<bool> {
         if self.swapped.is_none() && self.first.ended_owner.is_some() {
             return Some(false);
         }
         let to = self.swapped.map(|[to, _]| to);
         let live = to.or_else(|| live_name(&self.first.live));
-        // Issue #3867: as for a marked credit login, room on the credit
-        // fallback is that no spend-limit or credit-limit block stands on it.
+        // Issue #3867: room on the credit fallback is that it met no spend
+        // limit or credit limit this cycle.
         if self.on_credit {
-            return live.map(|n| credit_room(l, n, self.t));
+            return live.map(|n| credit_room(self.limited, n));
         }
         let marked = live
             .filter(|_| Tag::on_overflow(self.tag))
             .and_then(|n| self.first.overflow.iter().find(|e| &e.name == n));
         if let Some(e) = marked {
-            return Some(!swap_record::spend_blocked(l, &e.name, e.tier, self.t));
+            return Some(!self.overflow_target(&e.name, e.tier).spend_block);
         }
         let after = overflow_record::live_reading(to, self.live, self.others);
         after.map(|r| plan_room::has_room_under(r, session_at))
+    }
+
+    /// How the swap record names `to` at `tier`: it has no room to spend
+    /// when it met a limit this cycle, or, for the credit fallback, a spend
+    /// limit or credit limit.
+    fn overflow_target(&self, to: &ProfileName, tier: u8) -> OverflowTarget {
+        let spend_block = if tier == swap_record::FALLBACK_TIER {
+            !credit_room(self.limited, to)
+        } else {
+            self.limited.contains_key(to)
+        };
+        OverflowTarget { tier, spend_block }
     }
 }
 
@@ -174,7 +189,7 @@ pub(super) fn record(
     }
     l.high_water.prune(t);
     let at = capacity::recorded_at(d.outcome, d.probed, d.measured_at);
-    let live_room = d.live_room(l, ctx.settings.session_at);
+    let live_room = d.live_room(ctx.settings.session_at);
     // Issue #3774: the switch this cycle read the live login again for is
     // done with; a newer switch keeps its own marker.
     if ctx.switch_read.is_some() && l.switch_reread == ctx.switch_read {
@@ -205,7 +220,7 @@ pub(super) fn record(
             d.measured_at,
             d.swapped_at,
             (d.first.source_org(), d.first.org_of(to)),
-            tier,
+            tier.map(|tier| d.overflow_target(to, tier)),
             (target.map(|(_, p)| &p.windows), ctx.settings.week_at),
             // Issues #3777 and #3851: the move-resume hook acts only on these.
             // Issue #3867: the credit fallback (tier 0) is not a marked

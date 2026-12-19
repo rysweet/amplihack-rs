@@ -7,9 +7,9 @@
 //! source is a stand-in (`Ctx.measure`) that hands fixed readings to the
 //! real decision with the calls the cycle made, as `event_decide` gathers
 //! them. The model check is a stub (`Ctx.model_check`) that answers by
-//! model and keeps the calls it was asked to make; the accepted-call check
-//! is a stub as well. No `claude` starts and no request is made. The tests
-//! assert on the records in the ledger, the blocks and the stub's calls.
+//! model and keeps the calls it was asked to make. No `claude` starts and
+//! no request is made. The tests assert on the records in the ledger, the
+//! hand-offs and the stub's calls.
 //! The test of a call that gets no answer runs the real measure step instead,
 //! with the test guard refusing every request, so that the lines
 //! `event_decide` adds reach the rotate log, and asserts on that log.
@@ -19,10 +19,10 @@ use super::super::decide::target_seen::Extra;
 use super::super::decide::{Probed, Reading};
 use super::super::ledger::model_limit::{self, ModelLimit};
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
-use super::super::spend_blocks::{call_check, model_check};
-use super::super::step_block::note_limit_block;
+use super::super::spend_blocks::model_check;
+use super::super::step_block::{handoff, note_limit};
 use super::super::tests_issue_1804_cycle::{CREDITS, Fx, n};
-use super::tests_issue_3504_cycle::{TIER1, listed, probed, tier1_live};
+use super::tests_issue_3504_cycle::{TIER1, probed, tier1_live};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
@@ -55,10 +55,6 @@ fn model_stub(_: &Ctx, who: &ProfileName, _: bool, model: LimitModel, _: Duratio
     }
 }
 
-fn accept_all(_: &Ctx, _: &ProfileName, _: bool, _: Duration) -> CallAnswer {
-    CallAnswer::Accepted
-}
-
 fn model_calls() -> Vec<(ProfileName, LimitModel)> {
     std::mem::take(&mut *MODEL_CALLS.lock().unwrap())
 }
@@ -79,10 +75,10 @@ pub(super) fn both_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileEr
         .iter()
         .map(|c| (c.clone(), room()))
         .collect();
-    let calls = call_check::for_cycle(ctx, snap);
+    let (models, _) = model_check::for_cycle(ctx, snap);
     let extra = Extra {
-        accepted: calls.accepted,
-        model_accepted: calls.models,
+        model_accepted: models,
+        limited: ctx.limited.clone(),
         ..Extra::default()
     };
     assert!(live_name(&snap.live).is_some());
@@ -149,7 +145,7 @@ fn an_accepted_call_naming_the_model_ends_the_credit_record() {
     cycle(&mut c);
     assert_eq!(model_calls(), vec![(n(CREDITS), LimitModel::Fable)]);
     assert!(!stands(&f, CREDITS, LimitModel::Fable));
-    assert_eq!(listed(&f, CREDITS), None, "no block is written");
+    assert!(handoff::pending(&f.rs).is_empty(), "nothing is handed on");
 }
 
 #[test]
@@ -167,23 +163,22 @@ fn a_declined_call_naming_the_model_leaves_the_credit_record_standing() {
     assert!(stands(&f, TIER1, LimitModel::Fable));
 }
 
+/// Issue #3997: a limit naming no model is a one-time event for the cycle
+/// that reads it; it neither ends nor writes a model record.
 #[test]
-fn an_accepted_call_naming_no_model_leaves_the_credit_record_standing() {
+fn a_limit_event_naming_no_model_leaves_the_credit_record_standing() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(None);
     let _env = private_env(&f, &c);
     c.model_check = None;
-    c.call_check = Some(accept_all);
     record(&f, CREDITS, LimitModel::Fable, true);
-    note_limit_block(&f.root, &n(CREDITS), now() - 120, None, LimitKind::Spend);
-    assert!(listed(&f, CREDITS).is_some());
+    note_limit(&f.root, &n(CREDITS), now() - 120, None, LimitKind::Spend);
+    assert_eq!(handoff::pending(&f.rs).len(), 1);
+    let before = f.rs.load_ledger().unwrap().unwrap().model_limits;
     cycle(&mut c);
-    assert_eq!(
-        listed(&f, CREDITS),
-        None,
-        "the accepted call lifted the block"
-    );
+    assert!(handoff::pending(&f.rs).is_empty(), "read once and removed");
     assert!(stands(&f, CREDITS, LimitModel::Fable));
+    assert_eq!(f.rs.load_ledger().unwrap().unwrap().model_limits, before);
 }
 
 #[test]

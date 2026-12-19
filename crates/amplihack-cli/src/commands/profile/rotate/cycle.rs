@@ -5,17 +5,16 @@
 use super::alert::{
     alert, alert_key, alert_once, budget_declined, is_budget_decline, refusal_kind,
 };
-use super::capacity::{self, Room};
+use super::capacity::Room;
 use super::decide::{Decision, target_msg};
 use super::fresh::{self, Reread};
 use super::identify::excluded_offline::{exclude_paused, unproven_live};
 use super::ledger::RotateLedger;
 use super::log::{cycle_shown, msg, shown, shown_of};
-use super::observe::{Measurement, Snap, live_name, platform_block_reason};
+use super::observe::{Measurement, Snap, live_name, platform_reason};
 use super::overflow::Tag;
 use super::overflow_record::{
-    self, block_spend_limited, note_home_key, note_live, note_move, note_per_token, refuse_key,
-    stay_note, target_check,
+    self, note_home_key, note_live, note_move, note_per_token, refuse_key, stay_note, target_check,
 };
 use super::pin::{self, Gate as PinGate}; // the switch-hold gate
 pub use super::prelude::prototype_guard;
@@ -24,7 +23,7 @@ use super::revalidate::{self, Verdict};
 use super::settings::credit_fallback_hook::stay_room as credit_stay_room;
 use super::swap::{self, Source};
 use super::{credit_pointer, dry_run::dry_run, held::held_cycle, identify::LiveId};
-use super::{history, spend_blocks::window_reset::lift_locked};
+use super::{history, spend_blocks::model_check};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::{config::hold_shared_reads, kit::now};
 use crate::commands::profile::shared_dirs;
@@ -121,8 +120,8 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     // Issue #1691: a pin stops the cycle before measuring (an end time, #3750, is
     // still read). It wins over every overflow rule (#1606), not a login that cannot serve (#3981).
     let (pin_live, at) = (live_name(&first.live), (ctx.now)());
-    let blocks = pin::blocks(&ctx.rs, &first.pin, pin_live, at); // #3981: ledger and readings
-    let (line, held) = match pin::gate(&first.pin, pin_live, &blocks, at) {
+    let out_map = pin::unserving(&ctx.rs, &first.pin, pin_live, &ctx.limited, at); // #3981
+    let (line, held) = match pin::gate(&first.pin, pin_live, &out_map) {
         PinGate::Open => (None, false),
         PinGate::Ignored(line) => (Some(line), false),
         PinGate::Held(line) => (Some(line), true),
@@ -216,7 +215,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
         decision,
         note,
         mut tag,
-        new_blocks,
+        key_spent,
         next_plan_reset,
         key_held,
         overflow_held,
@@ -228,8 +227,11 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     ctx.note_decided(saw.why.as_ref(), &saw.credit_fallback); // For behaviour tests only.
     let (spent, kept_above) = (&saw.extra.spent, &saw.extra.kept_above[..]); // #3717, #3860.
     let probes = probed.as_ref();
-    let (mut l, lifted) = lift_locked(ctx, &mut out, &first, probes, &saw.extra, measured_at, t)?;
-    let blocked = capacity::spend_blocked(&l, live_name(&first.live), &new_blocks, t);
+    let mut l = model_check::locked(ctx, &mut out, &first, probes, &saw.extra.model_accepted, t)?;
+    key_spent
+        .iter()
+        .for_each(|n| out.emit(t, &msg::key_spend_limit(n)));
+    let limited = live_name(&first.live).is_some_and(|n| saw.extra.limited.contains_key(n));
     // Issue #3867: the fallback's line and room, for the decision the cycle ends with.
     let fb = saw
         .credit_fallback
@@ -240,15 +242,12 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
         // capacity or turn the no-target recovery ALERT into an advisory.
         Room::Unread
     } else if fb.on_credit {
-        credit_stay_room(&l, live_name(&first.live), t) // #3867: on credits
+        credit_stay_room(&saw.extra.limited, live_name(&first.live)) // #3867: on credits
     } else {
-        Room::live(probed.as_ref(), &live, first.platform_live(), tag, blocked)
+        Room::live(probed.as_ref(), &live, first.platform_live(), tag, limited)
     };
     let at = (next_plan_reset, &saw.extra.near[..], &unread[..]); // #3538, #3689.
     let stay_line = stay_note(tag, live_name(&first.live), saw.leave_due(), at);
-    if block_spend_limited(&mut out, &mut l, &new_blocks, t) || lifted {
-        ctx.rs.save_ledger(&l)?; // Before any swap, which reloads the ledger.
-    }
     let mut swapped = None;
     // Issue #2085: the swap record's time is when the swap finished, not the cycle's `t`,
     // taken before the swap, or the limit-resume hook judges a session stopped between stale.
@@ -357,15 +356,15 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
                 note_live(&mut l, &first, t);
             }
             let (s, held) = (&ctx.settings, (&key_held[..], &overflow_held[..]));
-            let reason = || platform_block_reason(ctx);
+            let reason = || platform_reason(&first, &saw.extra);
             let line = target_msg::alert_line(&first, tag, &live, held, &saw, s, reason);
-            let line = credit_pointer::point(ctx, &first, (&saw, room), &l, line)?;
+            let line = credit_pointer::point(ctx, &first, (&saw, room), line)?;
             let key = alert_key(line.key_kind, live_name(&first.live));
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)
         }
     };
     super::sign_in_end::alerts(ctx, &mut out, &mut l, &first)?; // Issue #3750.
-    credit_pointer::end(ctx, (&mut out, t), outcome, &saw)?; // #3733, #3987: at the next move.
+    credit_pointer::end(ctx, (&mut out, t), outcome, &saw)?; // #3733, #3987, #3997
     let used = saw.used(&others, probed.as_ref().map(|(_, p)| &p[..])); // #3728: swap record.
     record::record(
         ctx,
@@ -384,6 +383,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             swapped: swapped.as_ref(),
             swapped_at,
             on_credit: fb.on_credit && outcome != CycleOutcome::Alerted,
+            limited: &saw.extra.limited,
         },
     )?;
     super::prelude::shared_live::release(ctx, lock); // #3157: the record at once

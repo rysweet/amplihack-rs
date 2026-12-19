@@ -185,7 +185,7 @@ fn hook(
     let s = settings();
     let live = n(live);
     let no = |_: &ProfileName| false;
-    let none = |_: &ProfileName| None;
+    let limited = Default::default();
     let out = |_: &Measured| false;
     let read = |_: &ProfileName| Read::Now;
     let cy = Cycle {
@@ -199,7 +199,7 @@ fn hook(
         skips,
         measured: candidates,
         overflow: &no,
-        block: &none,
+        limited: &limited,
         kept_out: &out,
         read: &read,
         now: now(),

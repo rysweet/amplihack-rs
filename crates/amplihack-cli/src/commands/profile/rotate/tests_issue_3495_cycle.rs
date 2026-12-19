@@ -91,6 +91,17 @@ fn scanning(f: &Fleet) -> Ctx {
     ctx
 }
 
+/// The accepted-call check a real cycle makes on a credit login before a
+/// move to it or a pointer at it (issue #3997, R5): every call is accepted.
+fn accepted(
+    _: &Ctx,
+    _: &crate::commands::profile::ProfileName,
+    _: bool,
+    _: std::time::Duration,
+) -> crate::commands::profile::usage_cmd::CallAnswer {
+    crate::commands::profile::usage_cmd::CallAnswer::Accepted
+}
+
 fn snap_of(ctx: &Ctx) -> Snap {
     snapshot(ctx, &State::new(ctx.store.root()).unwrap()).unwrap()
 }

@@ -80,7 +80,7 @@ fn prefer(
 }
 
 /// Apply lifetime to the plan targets in the selected organisation pool.
-/// `allowed` already passed each target's capacity, session, hold and block
+/// `allowed` already passed each target's capacity, session, hold and limit
 /// rules. First decide on the whole pool so billing and overflow precedence
 /// remain intact; preference applies only when that decision moves to plan.
 pub(super) fn decide(snap: &Snap, input: &OverflowInput<'_>, allowed: &[ProfileName]) -> Verdict {

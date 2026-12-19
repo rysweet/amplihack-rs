@@ -20,7 +20,7 @@
 //! test stubs the entry call to stand for a stop during it. No real `claude`
 //! starts and no request is made.
 //!
-//! The tests assert on the ledger's records and blocks, the swap record,
+//! The tests assert on the ledger's records, the hand-offs waiting, the swap record,
 //! the live login, the outcome and the calls per login. The one count of
 //! log lines compares a run with a run without the setting; no test pins
 //! the wording of a line, and none uses a timer, a sleep or a retry.
@@ -252,10 +252,11 @@ fn record(f: &Fleet, who: &str, model: LimitModel) -> Option<ModelLimit> {
     l.model_limits.get(who, model).copied()
 }
 
-/// Whether the ledger holds a block on `who`.
-fn blocked(f: &Fleet, who: &str) -> bool {
-    let l = f.e.rs.load_ledger().unwrap().unwrap();
-    l.overflow_blocked.contains_key(who)
+/// Whether a limit event for `who` waits for a later cycle (issue #3997).
+fn handed_on(f: &Fleet, who: &str) -> bool {
+    let prefix = format!("{who}.");
+    let pending = super::super::step_block::handoff::pending(&f.e.rs);
+    pending.iter().any(|n| n.starts_with(&prefix))
 }
 
 /// The login the rotator's swap record shows live.
@@ -299,7 +300,7 @@ fn a_spend_limit_answer_writes_a_record_and_the_same_cycle_moves_to_the_next_tar
         assert_eq!(swapped_to(f).as_deref(), Some("other"));
         let rec = record(f, "spare", Fable).expect("a Fable record for spare");
         assert!(!rec.credit, "a plan login's record");
-        assert!(!blocked(f, "spare"), "a record, never a block");
+        assert!(!handed_on(f, "spare"), "a record, never an event");
         let got = calls(dir);
         assert_eq!(got.len(), 1, "one call, on spare only: {got:?}");
         assert_eq!(got[0].0, "spare");
@@ -343,7 +344,7 @@ fn a_bare_failed_exit_or_no_claude_moves_with_one_line_and_writes_nothing() {
             assert!(f.live_is("spare"), "no_claude {no_claude}: {}", f.log());
             assert_eq!(swapped_to(f).as_deref(), Some("spare"));
             assert_eq!(record(f, "spare", Fable), None, "nothing recorded");
-            assert!(!blocked(f, "spare"), "nothing blocked");
+            assert!(!handed_on(f, "spare"), "no event");
             let want = if no_claude { 0 } else { 1 };
             assert_eq!(called(dir).len(), want, "no_claude {no_claude}");
             assert_eq!(
@@ -422,14 +423,14 @@ fn a_credit_login_reached_after_a_model_refusal_gets_one_call_that_governs_entry
             if credit_answer == "accept" {
                 assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
                 assert!(f.live_is("credit"));
-                assert!(!blocked(f, "credit"));
+                assert!(!handed_on(f, "credit"));
                 assert_eq!(record(f, "credit", Fable), None);
             } else {
                 // #3824: a named-model limit keeps the credit login out
                 // this cycle and writes only an ordinary model record.
                 assert_ne!(got, CycleOutcome::Swapped, "{}", f.log());
                 assert!(f.live_is("work"));
-                assert!(!blocked(f, "credit"), "{}", f.log());
+                assert!(!handed_on(f, "credit"), "{}", f.log());
                 assert!(record(f, "credit", Fable).is_some_and(|r| !r.credit));
             }
         });
@@ -469,7 +470,7 @@ fn a_credit_login_whose_model_call_fails_bare_is_entered_on_its_own_call() {
             assert!(on_credit[0].ends_with("--model fable"), "{on_credit:?}");
             assert_eq!(on_credit[1], "", "then the bare call: {on_credit:?}");
             assert_eq!(record(f, "credit", Fable), None, "nothing recorded");
-            assert!(!blocked(f, "credit"), "nothing blocked");
+            assert!(!handed_on(f, "credit"), "no event");
             assert!(record(f, "spare", Fable).is_some_and(|r| !r.credit));
             if bare_accepts {
                 assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());

@@ -7,18 +7,18 @@
 //! fails while the plan still serves every other model, and the message
 //! names no model. Such a stop on a plan login is therefore recorded as the
 //! #3706 record for the step's own model (`note_model_limit`), with its
-//! ends, and writes no block. The rotator's #3706 rules then move the live
+//! ends, and hands on no limit event. The rotator's #3706 rules then move the live
 //! login off for that model.
 //!
 //! It applies only when all of these hold, and every other case is
 //! dispatched as before:
 //!
 //! - the limit is a spend limit whose message names no model and states no
-//!   window's reset (a stated window keeps the #3702 block);
+//!   window's reset (a stated window keeps the #3702 event);
 //! - the login is positively a plan login: the settings and the profile
 //!   kinds were read, and it is neither an entry of `overflow=` nor an
 //!   API-key profile (`credit::not_plan`). A credit login keeps #3627 and
-//!   #3768, and a login whose kind cannot be read keeps its block;
+//!   #3768, and a login whose kind cannot be read keeps its event;
 //! - the step's own model can be told ([`of_tail`]): the last `--model` on
 //!   its Claude tail, resolved as the launch resolves it, names exactly one
 //!   model. With no `--model`, nothing else is read.
@@ -92,7 +92,7 @@ fn on_plan_login(
 
 /// A limit whose message named no model, met on `login`: the #3706 record
 /// for the step's own model on a plan login (see the module docs), else the
-/// block it wrote before (`note_window_block`).
+/// limit event it hands on otherwise (`note_window_limit`).
 pub fn note_on_login(
     root: &Path,
     login: &ProfileName,
@@ -103,7 +103,7 @@ pub fn note_on_login(
 ) {
     match on_plan_login(root, login, kind, window, step) {
         Some(model) => super::note_model_limit(root, login, at, until, model),
-        None => super::super::note_window_block(root, login, at, until, kind, window),
+        None => super::super::note_window_limit(root, login, at, until, kind, window),
     }
 }
 

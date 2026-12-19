@@ -1,7 +1,7 @@
 //! The lines of target choice (issue #2910, D9 to D11): the ALERT a cycle
 //! with no move writes (the no-target line, in one of two wordings, or a stay
 //! note), the `reject:` lines (issue #3105: also one for each plan login
-//! with a standing block), and the reason a login carries on the `cycle`
+//! that met a limit this cycle), and the reason a login carries on the `cycle`
 //! line. See "Rotate no target" and "Rotate confirmation" in
 //! docs/reference/profile-command.md.
 //!
@@ -18,6 +18,7 @@ use super::super::measure::ProbeLabel;
 use super::super::observe::{Snap, live_name};
 use super::super::overflow::{Hold, Tag};
 use super::super::settings::Settings;
+use super::super::spend_blocks::kind_label;
 use super::Reading;
 use super::target::{NoMove, Unfit};
 use super::target_confirm::Unconfirmed;
@@ -33,7 +34,7 @@ pub(in crate::commands::profile::rotate) use tally::tally;
 pub(in crate::commands::profile::rotate) mod ceiling;
 #[path = "target_msg_reject.rs"]
 mod reject;
-pub use reject::{blocked, reject};
+pub use reject::{limited, reject};
 
 /// The ALERT key kind of the no-target line when no login has capacity.
 pub const KEY_NO_CAPACITY: &str = NO_CAPACITY;
@@ -124,7 +125,8 @@ pub fn stay_note(m: &NoMove, s: &Settings) -> Option<String> {
 }
 
 /// The counts of the no-target line (D9) and whether every login counted is
-/// known to have no room (a window at 100%, a spend limit or a block).
+/// known to have no room (a window at 100%, a spend limit or a limit event
+/// this cycle).
 fn counts(seen: &Seen) -> (String, bool) {
     let t = tally(seen);
     let mut parts: Vec<String> = t
@@ -142,8 +144,7 @@ fn counts(seen: &Seen) -> (String, bool) {
     };
     push(t.sign_in, "needs sign-in".to_string());
     push(t.failed, "failed".to_string());
-    let when = t.earliest.map_or_else(|| NO_TIME.to_string(), utc_minute);
-    push(t.blocked, format!("blocked until {when}"));
+    push(t.limited, "hit a limit this cycle".to_string());
     push(t.exhausted, "exhausted".to_string());
     push(t.above, format!("above week ceiling {}%", seen.week_max));
     let known = t.unknown.is_empty() && t.not_read.is_empty() && t.failed + t.above + t.other == 0;
@@ -171,10 +172,10 @@ pub fn summary(live: &str, reading: &Reading, seen: &Seen) -> (&'static str, Str
 
 /// The line of a cycle that ends on [`super::Decision::Alert`]: the
 /// excluded live login, the plan logins that kept work off the API key and
-/// the blocked API key as before; then a stay note when the live login has
+/// the API key with no room as before; then a stay note when the live login has
 /// room and a reason not to move; else the no-target line. Issue #3601: a
 /// session on a credit login adds [`credit::suffix`] to the hold and
-/// platform-blocked lines, and [`credit::session_alert`] replaces the
+/// API-key lines, and [`credit::session_alert`] replaces the
 /// no-target line. Issue #3736: every one ends with the plan logins the
 /// session line held back (`Seen::session_line`), so none goes unlogged.
 pub fn alert_line(
@@ -237,7 +238,7 @@ fn alert_body(
         && snap.platform_live()
     {
         return other(
-            "platform-blocked",
+            "platform-no-room",
             msg::alert_platform_stuck(&reason(), n) + &full,
         );
     }
@@ -271,8 +272,8 @@ fn alert_body(
 }
 
 /// The reason `name` carries on the `cycle` line (D11): an unknown reading
-/// with its label and any last good reading, or, after the figures, an
-/// active block with its fixed kind label, or a week above the ceiling.
+/// with its label and any last good reading, or, after the figures, a limit
+/// event this cycle with its fixed kind label, or a week above the ceiling.
 pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
     let Some(st) = seen.logins.get(name) else {
         return;
@@ -296,8 +297,8 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
         // its `skip:` line says why, and the no-target counts carry it.
         Basis::Failed | Basis::NotRead(_) | Basis::IdentityUnavailable | Basis::NeedsSignIn => {}
         Basis::Probe => {
-            if let Some((until, kind)) = st.block {
-                shown.note = Some(format!("blocked until {} ({kind})", utc_minute(until)));
+            if let Some(kind) = seen.extra.limited.get(name) {
+                shown.note = Some(format!("hit its {} this cycle", kind_label(kind)));
             } else if st.fit == Err(Unfit::AboveCeiling) {
                 shown.note = Some(format!("above ceiling {}%", seen.week_max));
             }
@@ -313,7 +314,7 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
 /// evidence. Issue #2820, kept for a live login that cannot run (#3848
 /// ruling): a target taken on the reading the decision used, with no
 /// candidate confirmed, ends with ` unconfirmed (<why>, reading <n>s old)`
-/// and, for a live login with a standing block, which block and until when.
+/// and, for a live login with a limit event this cycle, which limit.
 /// Issue
 /// #3601: a fallback onto a plan login at or above `--session-at` adds
 /// [`credit::fallback`]. Issue #3689: a target taken ahead of overflow adds
@@ -339,9 +340,9 @@ pub fn swap_line(
     line.push_str(&hold_end::suffix(seen.hold_ended.as_ref(), from));
     if let Some((_, why)) = seen.unconfirmed.as_ref().filter(|(n, _)| n == to) {
         line.push_str(&format!(" unconfirmed ({})", why.text()));
-        if let Some((until, kind)) = seen.live_blocked {
-            let until = utc_minute(until);
-            line.push_str(&format!("; live {from} has no room: {kind} until {until}"));
+        if let Some(kind) = seen.live_limited {
+            let kind = kind_label(kind);
+            line.push_str(&format!("; live {from} has no room: {kind} this cycle"));
         }
     }
     line

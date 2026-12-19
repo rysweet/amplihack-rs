@@ -48,7 +48,7 @@ fn decided(measured_at: i64) -> Measurement {
         note: None,
         failed: 0,
         tag: None,
-        new_blocks: Vec::new(),
+        key_spent: Vec::new(),
         next_plan_reset: None,
         unknown_plan: Vec::new(),
         key_held: Vec::new(),

@@ -1,6 +1,6 @@
 //! The rotator's overflow policy (issue #1606): a pure function of the
 //! settings, the readings with their reset times, the overflow entries, the
-//! spend blocks and the clock. See `tests_overflow` for the contract and
+//! logins with no room this cycle and the clock. See `tests_overflow` for the contract and
 //! "Rotate overflow" in docs/reference/profile-command.md.
 //!
 //! - With no overflow profiles the verdict is exactly `decide` (P1).
@@ -31,19 +31,19 @@
 //!   judged by the plan logins' lines; see [`credit`].
 //! - A `profile switch` pin (`rotate::pin`, #1691) wins over every rule here:
 //!   the cycle stops on it before measuring, so none runs (`tests_pin_overflow`).
-//! - A spend-limit reading on the API-key profile blocks it, once per block.
-//!   Issue #3627: a credit login's reading never blocks it and never leaves
-//!   it out, and #3778: nor does a failed probe. A full session or week window
+//! - A spend-limit reading on the API-key profile leaves it out for the
+//!   cycle that read it, with one line. Issue #3627: a credit login's reading
+//!   never leaves it out, and #3778: nor does a failed probe. A full session or week window
 //!   is not a limit on a credit login, whose extra usage pays past the plan
 //!   windows, and the probe's spend state is a phrase match over the usage
 //!   page, which does not show a member's spend limit. A credit login is
-//!   blocked only by a declined call (`step_block`, `credit_entry`), and a
-//!   later accepted call ends the block (`call_check`).
+//!   left out only for a cycle: one with a limit event on it (issue #3997)
+//!   or a call on it not accepted (`credit_entry`).
 //! - Issue #1700: the API-key profile is the entry at [`PLATFORM_TIER`],
-//!   after every credit tier, and the API-key block covers it. Off the API
+//!   after every credit tier, and an event on it leaves it out. Off the API
 //!   key, every cycle and ignoring the hold: a plan login that is room, else a
 //!   usable credit profile, else a plan login (#3538, #3758: `serve_way`);
-//!   blocked with none, an ALERT that stays (no swap, no loop).
+//!   with no room and none, an ALERT that stays (no swap, no loop).
 //! - Issue #1804: the API-key entry exists only when `overflow=` marks it,
 //!   and every per-token profile waits for plan logins. Off a plan login
 //!   the order is `decide`, then the marked per-token profiles by tier, then
@@ -72,18 +72,18 @@ use super::decide::{Decision, Measured, Reading, Reason, session_room};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{OverflowEntry, PLATFORM_TIER};
 
-#[path = "overflow_blocked.rs"]
-mod blocked_room;
 #[path = "overflow_capacity.rs"]
 mod capacity;
 #[path = "overflow_credit.rs"]
 pub(super) mod credit;
 #[path = "overflow_near.rs"]
 pub(in crate::commands::profile::rotate) mod near;
+#[path = "overflow_no_room.rs"]
+mod no_room_set;
 #[path = "overflow_verdict.rs"]
 mod verdict;
-use blocked_room::{active, key_blocks, key_spent, no_room, unblocked};
 pub use capacity::{earliest_plan_reset, gate, regains, reset_passed};
+use no_room_set::{key_spent, key_spent_now, known, no_room};
 pub use verdict::{Fallback, Hold, OverflowInput, ServeWay, Tag, Unserving, Verdict};
 
 #[cfg(test)]
@@ -107,17 +107,15 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let order: Vec<&ProfileName> = order.into_iter().map(|e| &e.name).collect();
     let is_overflow = |n: &ProfileName| order.contains(&n);
     let live_over = i.live_name.is_some_and(is_overflow);
-    let platform_blocked = i.platform_block.is_some_and(|b| i.now < b.until);
     let live_platform = platform.is_some() && i.live_name == platform;
 
-    // Issue #2890: a plan login with an active spend block reads no room,
+    // Issue #2890: a plan login with no room this cycle reads no room,
     // whatever its probe said: one substitution, on the live login here and
     // the plan candidates in `plan` below. Overflow profiles keep their own
-    // block rules (`blocked` below), hence `!is_overflow`.
+    // rules (`no_room_now` below), hence `!is_overflow`.
+    let kept_out = |n: &ProfileName| i.no_room.contains(n);
     let mut live = i.live.clone();
-    if i.live_name
-        .is_some_and(|n| !is_overflow(n) && active(i.blocks, n, i.now))
-    {
+    if i.live_name.is_some_and(|n| !is_overflow(n) && kept_out(n)) {
         (live.reading, live.windows) = no_room();
     }
 
@@ -129,7 +127,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         .filter(|c| !is_overflow(&c.name))
         .map(|c| {
             let mut c = c.clone();
-            if active(i.blocks, &c.name, i.now) {
+            if kept_out(&c.name) {
                 (c.reading, c.windows) = no_room();
                 c.unknown = false; // Issue #3494: known to have no room.
             }
@@ -141,20 +139,18 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     // reset neither starts nor ends a wait, and hides no passed reset.
     let plan_apart: Vec<Measured> = plan.iter().map(|c| near::named_apart(s, c)).collect();
     // Issue #3736: the plan-room guard (`near::guard`), and what it held back.
-    let not_run = live_over || i.live_name.is_some_and(|n| active(i.blocks, n, i.now));
+    let not_run = live_over || i.live_name.is_some_and(kept_out);
     let (mut targets, mut session_line) = near::guard(s, i.live, not_run, &plan);
     targets.retain(|c| allowed(&c.name));
     session_line.retain(|n| allowed(n));
     let spent = |c: &ProfileName, spend_limit: bool| key_spent(c, spend_limit, platform);
-    // Spend-limit evidence on the API-key profile, live or candidate, blocks it once.
-    let new_blocks = key_blocks(i, &order, platform, live_over);
-    let blocked = |n: &ProfileName| {
-        active(i.blocks, n, i.now)
-            || new_blocks.contains(n)
-            || (platform_blocked && Some(n) == platform)
-    };
+    // Spend-limit evidence on the API-key profile, live or candidate, leaves
+    // it out this cycle (issue #3997: read again each cycle, never stored).
+    let key_spent_now = key_spent_now(i, &order, platform, live_over);
+    let no_room_now = |n: &ProfileName| kept_out(n) || key_spent_now.contains(n);
+    let platform_out = platform.is_some_and(no_room_now);
     // The first overflow profile by tier, then given order, that may be
-    // moved to: a candidate, not live, not blocked. Issues #3627 and #3778:
+    // moved to: a candidate, not live, with room this cycle. Issues #3627 and #3778:
     // no reading of a credit login, a failed probe included, leaves it out;
     // the entry call decides. Only the API key's failed probe does. `credit_only`
     // leaves the API key out. Issue #3728: only a credit login that `credit::takes`
@@ -164,7 +160,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             .iter()
             .copied()
             .filter(|o| !(credit_only && Some(*o) == platform))
-            .filter(|o| Some(*o) != i.live_name && !blocked(o))
+            .filter(|o| Some(*o) != i.live_name && !no_room_now(o))
             .filter(|o| allowed(o))
             .find_map(|o| {
                 i.candidates.iter().find(|c| {
@@ -186,17 +182,17 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
         next_where(true, true).or_else(at_or_above).or_else(key)
     };
     let trigger = credit::trigger(s, i.live, i.live_projected);
-    let live_spent = live_over && i.live_name.is_some_and(blocked);
+    let live_spent = live_over && i.live_name.is_some_and(no_room_now);
     let move_due = live_over && trigger.is_some();
     // Issue #2910 (F7): a probe that said nothing is unknown even when its
-    // last good reading stands in for it. Issue #3494: a plan login with an
-    // active block is never unknown, whatever its probe or skip returned.
-    let declined: Vec<ProfileName> = unblocked(i.refused, i.blocks, i.now)
+    // last good reading stands in for it. Issue #3494: a plan login with no
+    // room this cycle is never unknown, whatever its probe or skip returned.
+    let declined: Vec<ProfileName> = known(i.refused, i.no_room)
         .filter(|n| !is_overflow(n))
         .cloned()
         .collect();
     let passed = capacity::passed(s, (&plan, &plan_apart), i.now);
-    let unknown_plan: Vec<ProfileName> = unblocked(i.unmeasured_plan, i.blocks, i.now)
+    let unknown_plan: Vec<ProfileName> = known(i.unmeasured_plan, i.no_room)
         .cloned()
         .chain(
             plan.iter()
@@ -216,7 +212,7 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let verdict = |decision, tag, next_plan_reset| Verdict {
         decision,
         tag,
-        new_blocks: new_blocks.clone(),
+        key_spent: key_spent_now.clone(),
         next_plan_reset,
         unknown_plan: unknown_plan.clone(),
         passed: Vec::new(),
@@ -296,7 +292,9 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
             return verdict(d, None, None);
         }
         // Issue #3689: session and all-models room comes before overflow.
-        let tiers = order.iter().any(|o| Some(*o) != i.live_name && !blocked(o));
+        let tiers = order
+            .iter()
+            .any(|o| Some(*o) != i.live_name && !no_room_now(o));
         if tiers && let Some((d, way)) = near::model_way(s, (&live, not_run), &targets, &d) {
             let model_way = Some(way);
             return Verdict {
@@ -352,17 +350,17 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     let pool = plan_apart.iter().map(|c| (&c.reading, &c.windows));
     let earliest = earliest_plan_reset(s, pool, i.now);
     if live_platform {
-        // On the API key: a cheaper credit login, else `last`; blocked, `serve_way`, else ALERT.
-        if let Some(to) = next_by_line(true, (platform_blocked && held) || near_out.is_some()) {
+        // On the API key: a cheaper credit login, else `last`; with no room, `serve_way`, else ALERT.
+        if let Some(to) = next_by_line(true, (platform_out && held) || near_out.is_some()) {
             return verdict(swap(to, Reason::OverflowOut), Some(Tag::Out), None);
         }
-        if platform_blocked {
+        if platform_out {
             let alert = || verdict(Decision::Alert, Some(Tag::On), None);
-            return reread(serve(Unserving::KeyBlocked).map_or_else(alert, off));
+            return reread(serve(Unserving::KeySpent).map_or_else(alert, off));
         }
         return reread(last(verdict(Decision::Stay, Some(Tag::On), earliest)));
     }
-    if i.live_name.is_some_and(blocked) {
+    if i.live_name.is_some_and(no_room_now) {
         // The live overflow cannot spend and no plan login is room: the next
         // tier if the wait holds, else `serve_way` (#3568, #3758).
         if gate.far(earliest, i.now)

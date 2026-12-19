@@ -206,7 +206,8 @@ pub(super) use decided::decide_with;
 /// Step 5 of a cycle: the overflow-aware decision on this cycle's probes,
 /// the live profile's and each candidate's, measured from `measured_at`,
 /// with nothing substituted. Tests that stub probing call this, so they run
-/// the real decision.
+/// the real decision. Issue #3997: with this cycle's limit events (`Ctx::limited`), as
+/// the cycle's own measure passes them.
 #[cfg(test)]
 pub(in crate::commands::profile::rotate) fn decide_measured(
     ctx: &Ctx,
@@ -215,7 +216,10 @@ pub(in crate::commands::profile::rotate) fn decide_measured(
     probes: Vec<(ProfileName, Probed)>,
     measured_at: i64,
 ) -> Result<Measurement, crate::commands::profile::ProfileError> {
-    let extra = super::decide::target_seen::Extra::default();
+    let extra = super::decide::target_seen::Extra {
+        limited: ctx.limited.clone(),
+        ..Default::default()
+    };
     decide_with(ctx, snap, probe, probes, measured_at, &extra)
 }
 #[path = "observe_snapshot.rs"]
@@ -315,8 +319,9 @@ pub struct Measurement {
     pub failed: u32,
     /// What the cycle records about overflow.
     pub tag: Option<Tag>,
-    /// Overflow profiles to block for a spend limit.
-    pub new_blocks: Vec<ProfileName>,
+    /// Issue #3997: the API-key profile when this cycle's reading of it
+    /// shows the spend limit, for one log line; nothing is stored.
+    pub key_spent: Vec<ProfileName>,
     /// The earliest plan reset, for the `overflow:` log lines.
     pub next_plan_reset: Option<i64>,
     /// Plan logins whose state is unknown this cycle.
@@ -344,13 +349,11 @@ pub struct Measurement {
 // Steps 4 and 5 together, `measure_and_decide`, are in `event_read.rs`
 // (issue #2909): an event cycle reads less than an interval cycle.
 
-/// The reason of the API-key block in the ledger, for the ALERT that stays
-/// on a blocked API key.
-pub fn platform_block_reason(ctx: &Ctx) -> String {
-    ctx.rs
-        .load_ledger()
-        .ok()
-        .flatten()
-        .and_then(|l| l.platform_block)
-        .map_or_else(|| "blocked".to_string(), |b| b.reason)
+/// Why the live API-key profile of `snap` has no room this cycle, for the
+/// ALERT that stays on it: the kind of this cycle's limit event on it
+/// (`Extra::limited`), else the spend limit its reading shows.
+pub fn platform_reason(snap: &Snap, extra: &super::decide::target_seen::Extra) -> String {
+    let event = snap.platform().and_then(|p| extra.limited.get(p)).copied();
+    let kind = event.unwrap_or(super::spend_blocks::SPEND_LIMIT);
+    super::spend_blocks::kind_label(kind).to_string()
 }

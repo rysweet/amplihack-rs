@@ -104,10 +104,7 @@ fn a_fable_record_on_the_live_login_makes_a_swap_due_to_a_login_with_fable_room(
         let outcome = cycle(ctx, start, raw.clone(), &table);
         assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
         assert!(f.live_is("other"));
-        // (4) The record is no block, and the login's session and all-models
-        // figures are as read.
-        let l = f.e.rs.load_ledger().unwrap().unwrap();
-        assert!(l.overflow_blocked.is_empty(), "{:?}", l.overflow_blocked);
+        // (4) The login's session and all-models figures are as read.
         let live = decided_live();
         assert_eq!(live.aggregate_reading(), raw.aggregate_reading());
         assert!(matches!(live.reading, Reading::Exhausted { .. }));
@@ -178,7 +175,7 @@ fn a_record_whose_end_has_passed_no_longer_stands() {
         let other = reading(start, 20.0, 60.0, &[(40.0, start + 2 * DAY)]);
         let table = [("other", other)];
         // At its end the login has Fable room again. (The ledger is pruned
-        // on the real clock, as blocks are; `prune` is tested on its own.)
+        // on the real clock; `prune` is tested on its own.)
         let at = start + HOUR;
         let outcome = cycle(ctx, at, live_without_fable_week(at), &table);
         assert_ne!(outcome, CycleOutcome::Swapped);

@@ -371,7 +371,7 @@ fn a_held_cycle_records_no_measurement() {
         held.contains("CycleOutcome::Held,t,None"),
         "held_cycle must record a held cycle with measured_at None"
     );
-    // Its spend-limit check records a block and nothing else: no cycle
+    // Its spend-limit check hands on a limit event and nothing else: no cycle
     // record, so no `measured_at`, and no swap.
     let watch = body_of(&source("held.rs"), "watch_pinned_spend");
     for f in ["save(", "swap::", "last_cycle"] {

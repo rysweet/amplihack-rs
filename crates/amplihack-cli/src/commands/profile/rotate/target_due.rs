@@ -1,5 +1,5 @@
 //! Issue #3691: whether a swap is due. A due swap is one the live login
-//! needs: it has a standing recorded block (`Seen::live_blocked`), or the
+//! needs: it has a limit event this cycle (`Seen::live_limited`), or the
 //! decision moves it at its threshold (`Reason::Threshold`) or on its
 //! projected session use (`Reason::Projected`). An upgrade, a plan-room
 //! move, a failed-probe move and an overflow move are not due.
@@ -17,7 +17,7 @@ use crate::commands::profile::rotate::observe::Measurement;
 
 /// Whether the swap `m` decided is due.
 pub(in crate::commands::profile::rotate) fn due(m: &Measurement) -> bool {
-    m.seen.live_blocked.is_some()
+    m.seen.live_limited.is_some()
         || matches!(
             m.decision,
             Decision::Swap {
@@ -27,8 +27,8 @@ pub(in crate::commands::profile::rotate) fn due(m: &Measurement) -> bool {
         )
 }
 
-/// Whether the live login of `m` cannot run: it has a standing recorded
-/// block (`Seen::live_blocked`: its own or the API key's), or the reading
+/// Whether the live login of `m` cannot run: it has a limit event this
+/// cycle (`Seen::live_limited`), or the reading
 /// the decision used shows a window at 100% (an exhausted reading, or a
 /// session or week figure of 100 or more). A login at its threshold below
 /// 100% can still run. The caller leaves out a live credit login, whose move
@@ -39,5 +39,5 @@ pub(in crate::commands::profile::rotate) fn cannot_run(m: &Measurement) -> bool 
         Reading::Measured { session, week } => session >= 100.0 || week >= 100.0,
         Reading::Failed => false,
     };
-    full || m.seen.live_blocked.is_some()
+    full || m.seen.live_limited.is_some()
 }

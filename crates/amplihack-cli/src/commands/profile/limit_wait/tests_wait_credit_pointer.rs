@@ -30,7 +30,7 @@ fn a_week_wait_ends_when_the_rotator_points_at_the_credit_login() {
 }
 
 /// A wait with no deadline ends on it too, as does a login-change wait (a
-/// spend block on the live login is one case the rotator points for).
+/// spend limit on the live login is one case the rotator points for).
 #[test]
 fn open_and_login_change_waits_end_on_the_pointer() {
     for plan in [open_capacity_plan(), login_change_plan()] {

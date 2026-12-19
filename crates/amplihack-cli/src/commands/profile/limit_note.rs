@@ -9,14 +9,13 @@
 //! ([`limit_patterns::positioned`]), because a line earlier in a message
 //! may be the model quoting a limit. A recognised limit is recorded under
 //! [`ledger_root`] by the writers recipe and agent steps use, by the same
-//! rules: a limit on one model ([`limit_patterns::limit_model`]) writes no
-//! block and is recorded for the login and that model ([`note_model_limit`],
-//! or [`note_credit_model_limit`] on a credit login), as the step path does
-//! (issue #3537); any other limit goes to [`note_limit_block`], where no
-//! ledger writes nothing, a stop that states no reset writes no block, a
-//! busy rotator is handed the block, and a standing block is not extended.
-//! The rotator's watch wakes on the new block (issue #2909) and moves at
-//! once.
+//! rules: a limit on one model ([`limit_patterns::limit_model`]) is
+//! recorded for the login and that model ([`note_model_limit`], or
+//! [`note_credit_model_limit`] on a credit login), as the step path does
+//! (issue #3537); any other limit goes to [`note_limit`], which hands it to
+//! the next rotate cycle as a one-time event (issue #3997), and with no
+//! ledger writes nothing. The rotator's watch wakes on the hand-off (issue
+//! #2909) and the cycle acts on it at once.
 //!
 //! The hook starts this command and does not wait for it, so the command
 //! records its own outcome. With no rotate ledger it writes nothing to any
@@ -31,7 +30,7 @@
 //! the first check and the write records nothing. The exit status says
 //! which case it met ([`amplihack_utils::rotator_status::note_limit`]).
 //!
-//! [`note_limit_block`]: super::rotate::step_block::note_limit_block
+//! [`note_limit`]: super::rotate::step_block::note_limit
 //! [`note_model_limit`]: super::rotate::step_block::note_model_limit
 //! [`note_credit_model_limit`]: super::rotate::step_block::note_credit_model_limit
 //! [`every_outcome_logged`]: super::rotate::step_block::every_outcome_logged
@@ -40,7 +39,7 @@
 use super::auto_switch::fsx::exists;
 use super::name::ProfileName;
 use super::rotate::ledger::RotateState;
-use super::rotate::step_block::{self as sb, ledger_root, note_limit_block, report};
+use super::rotate::step_block::{self as sb, ledger_root, note_limit, report};
 use crate::commands::recipe::run::limit_patterns;
 use amplihack_utils::rotator_status::note_limit::{NOTE_LIMIT_NO_LEDGER, NOTE_LIMIT_UNRECOGNISED};
 use std::io::Read;
@@ -89,7 +88,7 @@ pub(super) fn run(root: &Path, login: &str, stdin: impl Read) -> anyhow::Result<
             sb::note_credit_model_limit(&root, &login, at, until, model);
         }
         Some(model) => sb::note_model_limit(&root, &login, at, until, model),
-        None => note_limit_block(&root, &login, at, until, message.kind),
+        None => note_limit(&root, &login, at, until, message.kind),
     });
     Ok(0)
 }

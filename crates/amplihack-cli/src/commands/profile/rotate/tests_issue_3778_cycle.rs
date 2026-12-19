@@ -10,7 +10,7 @@
 //! fixture's home, and `AMPLIHACK_HOME`, `CODEX_HOME` and every credential
 //! variable are removed. The usage source is a stand-in (`Ctx.measure`)
 //! that hands the test's readings to the real decision with the cycle's
-//! accepted calls, and the accepted-call check is a stub (`Ctx.call_check`)
+//! limit events the prelude read, and the accepted-call check is a stub (`Ctx.call_check`)
 //! that counts its calls. The ledger and the swap record are the real ones
 //! under the fixture root. No login is read, no `claude` starts and no
 //! request is made.
@@ -20,7 +20,7 @@
 //! whose probe failed, through the freshness gate and the entry call.
 //!
 //! The tests assert on the outcome, the live login, the swap record, the
-//! stub's calls, the blocks `profile overflow list` reads, and the unknown
+//! stub's calls, the hand-off folder, and the unknown
 //! plan logins the decision names. None checks the wording of a line. The
 //! last test checks that the rotate log carries the line the cycle builds
 //! (`credit_why::line`) for each credit login whose probe failed, and how
@@ -29,14 +29,14 @@
 use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Probed, Reading};
+use super::super::ledger::RotateState;
 use super::super::measure::ProbeLabel;
 use super::super::measure::probe_reading::credit_why;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
-use super::super::spend_blocks::call_check;
-use super::super::step_block::note_limit_block;
+use super::super::step_block::{handoff, note_limit};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{login, private};
-use super::tests_issue_3504_cycle::{TIER1, listed, live_login, probed, swapped_earlier};
+use super::tests_issue_3504_cycle::{TIER1, live_login, probed, swapped_earlier};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
@@ -111,7 +111,7 @@ fn reading_of(who: &ProfileName) -> Probed {
 }
 
 /// The stand-in usage source: the test's readings, decided on by the real
-/// decision with the accepted calls the cycle's check gathers. The live
+/// decision with the limit events the cycle's prelude read. The live
 /// login is `work`, spent, or the API key with its synthetic reading.
 fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let live = if snap.platform_live() {
@@ -126,7 +126,7 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
         .map(|c| (c.clone(), reading_of(c)))
         .collect();
     let extra = Extra {
-        accepted: call_check::for_cycle(ctx, snap).accepted,
+        limited: ctx.limited.clone(),
         ..Extra::default()
     };
     let m = decide_with(ctx, snap, live, others, now(), &extra)?;
@@ -185,9 +185,14 @@ fn swapped_to(f: &Fx) -> Option<String> {
     read_swap(&f.root, now()).map(|r| r.live_login)
 }
 
-/// A step's spend limit on `who`, a minute ago: a standing block.
-fn blocked(f: &Fx, who: &str) {
-    note_limit_block(&f.root, &n(who), now() - 60, None, LimitKind::Spend);
+/// A step's spend limit on `who`, a minute ago, handed to the next cycle.
+fn limited(f: &Fx, who: &str) {
+    note_limit(&f.root, &n(who), now() - 60, None, LimitKind::Spend);
+}
+
+/// Whether no hand-off waits for a cycle.
+fn none_pending(f: &Fx) -> bool {
+    handoff::pending(&RotateState::new(&f.root)).is_empty()
 }
 
 #[test]
@@ -234,9 +239,7 @@ fn with_every_credit_call_declined_no_credit_login_is_entered() {
         assert_eq!(called(), vec![TIER1.to_string(), CREDITS.to_string()]);
         assert_eq!(f.home_login(), Some(f.live), "work stays live");
         assert_eq!(swapped_to(&f), None, "no swap");
-        let spend = matches!(tier1, CallAnswer::SpendLimit { .. });
-        assert_eq!(listed(&f, TIER1).is_some(), spend, "{tier1:?}");
-        assert_eq!(listed(&f, CREDITS), None, "a declined call writes no block");
+        assert!(none_pending(&f), "a declined call hands nothing on");
     }
 }
 
@@ -288,22 +291,20 @@ fn off_the_api_key_failed_credit_logins_with_declined_calls_keep_the_key() {
 #[test]
 fn an_api_key_whose_probe_failed_is_not_moved_onto() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
-    for credits_blocked in [false, true] {
+    for credits_limited in [false, true] {
         let (f, mut c) = start(true);
         let _env = private_env(&f, &c);
         readings(Probed::failed(), spent());
-        if credits_blocked {
-            blocked(&f, TIER1);
-            blocked(&f, CREDITS);
+        if credits_limited {
+            limited(&f, TIER1);
+            limited(&f, CREDITS);
         }
         let got = run_cycle(&mut c, Mode::Watch).unwrap();
         let log = f.logged();
-        assert_ne!(got, CycleOutcome::Swapped, "{credits_blocked}: {log:?}");
+        assert_ne!(got, CycleOutcome::Swapped, "{credits_limited}: {log:?}");
         assert_eq!(f.home_login(), Some(f.live), "work stays live: {log:?}");
-        assert_eq!(swapped_to(&f), None, "{credits_blocked}: no swap");
-        if credits_blocked {
-            assert!(listed(&f, TIER1).is_some() && listed(&f, CREDITS).is_some());
-        }
+        assert_eq!(swapped_to(&f), None, "{credits_limited}: no swap");
+        assert!(none_pending(&f), "the cycle read its events: {log:?}");
     }
 }
 
@@ -313,8 +314,8 @@ fn a_plan_login_whose_probe_failed_still_holds_the_api_key() {
     let (f, mut c) = start(true);
     let _env = private_env(&f, &c);
     readings(Probed::platform(), Probed::failed());
-    blocked(&f, TIER1);
-    blocked(&f, CREDITS);
+    limited(&f, TIER1);
+    limited(&f, CREDITS);
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = f.logged();
     assert_ne!(got, CycleOutcome::Swapped, "{log:?}");

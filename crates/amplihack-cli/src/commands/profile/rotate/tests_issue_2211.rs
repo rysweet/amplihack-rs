@@ -494,7 +494,7 @@ fn verdict(decision: Decision) -> Verdict {
     Verdict {
         decision,
         tag: None,
-        new_blocks: Vec::new(),
+        key_spent: Vec::new(),
         next_plan_reset: None,
         unknown_plan: vec![n("busy")],
         passed: Vec::new(),

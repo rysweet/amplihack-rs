@@ -20,7 +20,7 @@ use super::decide::target::{NoMove, Unfit, fit};
 use super::decide::target_confirm::{
     Facts, Limit, Step, Unconfirmed, Why, confirmation_spent, next,
 };
-use super::decide::target_msg::{blocked, reject};
+use super::decide::target_msg::{limited, reject};
 use super::decide::target_seen::Extra;
 use super::decide::{Decision, Measured, Probed, Reading};
 use super::fresh_msg;
@@ -53,8 +53,6 @@ pub(super) mod regain;
 mod reread;
 #[cfg(test)]
 pub(super) use reread::{configured_env, reread_env};
-// Issue #3505: when a reading was taken, for `spend_blocks::window_reset`.
-pub(super) use reread::taken_at;
 pub use reread::{reread_as_configured, reread_live_as_configured};
 
 /// The oldest a target's reading may be. It equals the default passive
@@ -79,7 +77,7 @@ pub type RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLab
 /// issue #3965). Locked
 /// revalidation reuses a read made in this cycle; it never reads another
 /// target. The existing budget and stop handling apply. Ledger read failures
-/// remain errors; standing blocks add no probe and the failed live count is
+/// remain errors; limit events add no probe and the failed live count is
 /// unchanged.
 pub fn gate(
     ctx: &Ctx,
@@ -96,7 +94,7 @@ pub fn gate(
         measure::timeout_quiet(),
         |live, probes, extra, at| decide_with(ctx, snap, live, probes, at, extra),
     )?;
-    m.fresh_lines.extend(blocked(&m.seen, &decision));
+    m.fresh_lines.extend(limited(&m.seen, &decision));
     Ok(m)
 }
 
