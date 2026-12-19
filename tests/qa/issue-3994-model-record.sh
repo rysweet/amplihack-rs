@@ -437,6 +437,12 @@ watch_start
 cycle_wait 1 $((INTERVAL * 3 + 30)) || soft "case D: no second cycle"
 sleep "$SETTLE"
 swapped && soft "case D: the watch moved before the stop"
+# The stop comes just after a cycle, and from then on the live login reads
+# a full session, as it does after a real session limit. A reading after
+# the stop that still showed room would end the block by the plan-login
+# rule, and whether one landed first would depend on timing.
+cycle_wait "$(cycle_lines)" $((INTERVAL * 2 + 30)) || soft "case D: no cycle before the stop"
+write_usage live 100 40
 print_mode_stop D yes
 sleep "$SETTLE"
 watch_stop
