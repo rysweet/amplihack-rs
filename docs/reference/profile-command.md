@@ -13764,14 +13764,6 @@ path, with or without a session, while a plan login is refused.
 `switch --none` clears the pointer. The rotator still does not move onto such
 a login.
 
-The profile named as the [credit fallback](#rotate-credit-fallback) is such a
-credit login here too, though it is not marked overflow (issue
-[#3987](https://github.com/rysweet/amplihack-rs/issues/3987)). The switch
-reads the name the running rotator recorded at its start, or
-`AMPLIHACK_ROTATE_CREDIT_FALLBACK` when no rotator runs. With a session
-running in its folder, `profile switch <fallback>` takes the same
-pointer-only path, with the same checks.
-
 The steps run in this order. A step that refuses ends the command with
 status 1 and the reason on stderr. It writes nothing: no `.default`, no pin,
 no ledger record or ALERT and no swap. The default pointer is written only

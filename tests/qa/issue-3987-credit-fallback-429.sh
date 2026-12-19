@@ -28,13 +28,9 @@
 #      and its record. The live read still answers 429, and by #3879 a 429
 #      read never moves the host, so whether the watch also swaps to `spare`
 #      is printed, not judged.
-#   H. The hand route, with no watch: the same holder on the fallback's
-#      folder, `AMPLIHACK_ROTATE_CREDIT_FALLBACK=reserve`, and
-#      `amplihack profile switch reserve`. The pointer names the fallback,
-#      no login file moves and the holder still reads its login.
 #
 # The stand-in process table holds only this process's own `self` entry and,
-# in B and H, a link to the holder's real `/proc` entry, so the host's own
+# in B, a link to the holder's real `/proc` entry, so the host's own
 # processes play no part.
 #
 # Needs socat (Linux). Runs locally and is not part of CI.
@@ -230,11 +226,10 @@ cli_env() { # the environment every amplihack run gets
 run_cli() { # args; stdout to $WORK/stdout, stderr to $WORK/stderr, status in $STATUS
   set +e
   # shellcheck disable=SC2046
-  (cd "$WORK" && env -i $(cli_env) $EXTRA_ENV "$BIN" "$@") > "$WORK/stdout" 2> "$WORK/stderr"
+  (cd "$WORK" && env -i $(cli_env) "$BIN" "$@") > "$WORK/stdout" 2> "$WORK/stderr"
   STATUS=$?
   set -e
 }
-EXTRA_ENV=""
 token_in() { tr -d ' \n' < "$1/.credentials.json" | sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p'; }
 live_token() { token_in "$QA_HOME/.claude"; }
 # Inode and digest of a login file.
@@ -475,42 +470,6 @@ grep -q "reserve" <<< "$status_line" || soft "case B: rotate status names no cre
 [[ $holder_end == yes ]] || soft "case B: the holder did not read its login at the end"
 [[ "$(live_token)" != "qa-reserve" ]] || soft "case B: ~/.claude holds qa-reserve"
 pass "case B: with a session on the fallback's folder the watch pointed launches at it, moved no login, and ended the pointer when spare had room"
-fi
-
-# --- Case H: the hand switch with a session on the fallback's folder ------------
-if want H; then
-new_home hand live spare reserve
-write_usage "$LIVE" 10 40
-write_usage spare 0 100
-write_usage reserve 0 100
-holder_start reserve
-reserve_before="$(stamp "$ROOT/reserve/.credentials.json")"
-live_before="$(stamp "$QA_HOME/.claude/.credentials.json")"
-EXTRA_ENV="AMPLIHACK_ROTATE_CREDIT_FALLBACK=reserve"
-run_cli profile switch reserve
-EXTRA_ENV=""
-switch_status=$STATUS
-echo "  $ AMPLIHACK_ROTATE_CREDIT_FALLBACK=reserve amplihack profile switch reserve   (exit $switch_status)"
-sed -e "s|$WORK|<work>|g" -e 's/^/  stdout: /' "$WORK/stdout"
-sed -e "s|$WORK|<work>|g" -e 's/^/  stderr: /' "$WORK/stderr"
-pointed="$(pointer)"
-reserve_after="$(stamp "$ROOT/reserve/.credentials.json")"
-live_after="$(stamp "$QA_HOME/.claude/.credentials.json")"
-holder_reads qa-reserve && holder_ok=yes || holder_ok=no
-launch_now
-holder_stop
-echo "  pointer: $pointed"
-echo "  reserve login file before/after: $reserve_before / $reserve_after"
-echo "  ~/.claude login file before/after: $live_before / $live_after"
-echo "  holder read qa-reserve after the switch: $holder_ok"
-[[ $switch_status -eq 0 ]] || soft "case H: the switch exited $switch_status"
-[[ "$pointed" == reserve ]] || soft "case H: the pointer is $pointed, not reserve"
-[[ "$reserve_before" == "$reserve_after" ]] || soft "case H: the fallback's login file changed"
-[[ "$live_before" == "$live_after" ]] || soft "case H: the live login file changed"
-[[ "$(live_token)" == "qa-$LIVE" ]] || soft "case H: ~/.claude holds $(live_token)"
-[[ $holder_ok == yes ]] || soft "case H: the holder did not read its login after the switch"
-[[ "$LAUNCHED" == "$ROOT/reserve" ]] || soft "case H: the launch ran from ${LAUNCHED/#$ROOT/<root>}, not <root>/reserve"
-pass "case H: the hand switch pointed at the fallback with a session on its folder and moved no login"
 fi
 
 [[ $FAILED -eq 0 ]] || fail "one or more cases failed"

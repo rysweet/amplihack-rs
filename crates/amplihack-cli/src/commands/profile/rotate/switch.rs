@@ -27,6 +27,7 @@
 //! snapshot finds NAME live; see "Rotate switch" in
 //! docs/reference/profile-command.md.
 
+use super::TuneFlags;
 use super::alert::clear_alert;
 use super::cycle::Ctx;
 use super::identify::LiveId;
@@ -36,10 +37,11 @@ use super::observe::{Snap, live_alert_for};
 use super::pin;
 use super::platform_block;
 use super::prelude::{Prelude, locked_prelude};
+use super::settings;
 use super::sign_in_end::leave_out;
 use super::swap::{self, Source};
 use super::swap_record;
-use super::switch_credit::{auto_switch_held, hand_credit_session, hand_settings};
+use super::switch_credit::{auto_switch_held, credit_session};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::kind::{self, Kind};
@@ -126,8 +128,8 @@ pub(crate) fn switch_live(
     name: &ProfileName,
     claude: Claude,
 ) -> Result<Result<Switched, AfterSwapFailure>, ProfileError> {
-    // Defaults, and the credit fallback (issue #3987): a switch decides nothing else.
-    let s = hand_settings(store.root())?;
+    // Defaults only: a switch decides nothing, so no tuning applies.
+    let s = settings::resolve(&TuneFlags::default(), None, &|_| None)?;
     // No re-read hook: the freshness gate (#1870) applies only to decisions.
     let mut ctx = Ctx::new(store.clone(), home.to_path_buf(), s);
     ctx.sign_in_claude = claude;
@@ -225,7 +227,7 @@ pub(super) fn switch_in(
             out.emit(now(), &msg::switched_already_live(name));
             Switched::AlreadyLive(name.clone())
         }
-        Some(_) if hand_credit_session(&ctx.settings, &first, name) => {
+        Some(_) if credit_session(&first, name) => {
             // Issue #3769: moving this login would log its session out, but
             // launches through the pointer use its folder directly. Only
             // the running-session refusal is lifted: the snapshot records

@@ -4,27 +4,19 @@
 //! pointer use its folder directly. Only the running-session refusal is
 //! lifted: auto-switch's hold on the login still refuses, and an earlier
 //! rotation pin, which this switch neither writes nor clears, is printed.
-//!
-//! Issue #3987: the login `--credit-fallback` names is a credit login here
-//! too, though it is not marked overflow. The name is the running rotator's
-//! (its start-up record), or the variable's when no rotator runs.
 
-use super::TuneFlags;
 use super::candidates::auto_switch_skip;
-use super::control::credit_fallback;
 use super::identify::Skip;
 use super::ledger::RotateState;
 use super::log::msg;
 use super::observe::Snap;
 use super::pin;
-use super::settings::{self, Settings};
 use super::switch::skip_refusal;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
 use crate::commands::profile::store::ProfileStore;
-use std::path::Path;
 
 /// `name` is a credit login (not at the API-key tier) that the locked
 /// snapshot skips for a running session. When `/proc` cannot be scanned
@@ -38,24 +30,6 @@ pub(super) fn credit_session(snap: &Snap, name: &ProfileName) -> bool {
             .skips
             .iter()
             .any(|(n, s)| n == name && *s == Skip::SessionRunning)
-}
-
-/// [`credit_session`] for a hand switch: also the named credit fallback
-/// (issue #3987) when the snapshot skips it for a running session.
-pub(super) fn hand_credit_session(s: &Settings, snap: &Snap, name: &ProfileName) -> bool {
-    credit_session(snap, name)
-        || (s.credit_fallback.is(name)
-            && (snap.skips.iter()).any(|(n, k)| n == name && *k == Skip::SessionRunning))
-}
-
-/// The settings a hand switch decides with: the defaults, and the credit
-/// fallback by [`credit_fallback`]. A name that is no longer valid is none.
-pub(super) fn hand_settings(root: &Path) -> Result<Settings, ProfileError> {
-    let tune = TuneFlags {
-        credit_fallback: credit_fallback(root).map(|n| n.to_string()),
-        ..TuneFlags::default()
-    };
-    settings::resolve(&tune, None, &|_| None)
 }
 
 /// The refusal for such a login when auto-switch has also lent it away, put
