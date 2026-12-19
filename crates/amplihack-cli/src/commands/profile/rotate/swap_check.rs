@@ -37,6 +37,9 @@ mod tests_issue_3988_renew;
 #[path = "tests_issue_3988_swap.rs"]
 mod tests_issue_3988_swap;
 #[cfg(test)]
+#[path = "tests_issue_3988_switch.rs"]
+mod tests_issue_3988_switch;
+#[cfg(test)]
 #[path = "tests_issue_3988_words.rs"]
 mod tests_issue_3988_words;
 
