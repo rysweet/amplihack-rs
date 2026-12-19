@@ -23,9 +23,14 @@ pub(super) mod credit_link_back;
 pub(super) mod credit_link_move;
 #[path = "credit_link_recover.rs"]
 pub(super) mod credit_link_recover;
+#[path = "credit_link_renew.rs"]
+pub(super) mod credit_link_renew;
 #[cfg(test)]
 #[path = "tests_issue_3988_back.rs"]
 mod tests_issue_3988_back;
+#[cfg(test)]
+#[path = "tests_issue_3988_renew.rs"]
+mod tests_issue_3988_renew;
 #[cfg(test)]
 #[path = "tests_issue_3988_swap.rs"]
 mod tests_issue_3988_swap;

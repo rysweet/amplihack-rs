@@ -62,6 +62,10 @@ pub struct Ctx {
     /// is read (`live_refresh::refresh_direct`); tests set a stand-in.
     pub(in crate::commands::profile::rotate) refresh:
         super::super::prelude::live_refresh::RefreshFn,
+    /// Issue #3988, point 4: the renewal ahead of a linked host login
+    /// (`credit_link_renew::renew_direct`); tests set a stand-in.
+    pub(in crate::commands::profile::rotate) renew_ahead:
+        super::super::swap_check::credit_link_renew::RenewAheadFn,
     /// Bounded login identity reader, injected by tests.
     pub(in crate::commands::profile::rotate) identity: ReadFn,
     pub(in crate::commands::profile::rotate) identity_budget: super::super::login_identity::Budget,
@@ -192,6 +196,7 @@ impl Ctx {
             home_key: None,
             in_flight: None,
             refresh: super::super::prelude::live_refresh::DEFAULT_REFRESH,
+            renew_ahead: super::super::swap_check::credit_link_renew::DEFAULT_RENEW_AHEAD,
             identity: DEFAULT_READ,
             identity_budget: super::super::login_identity::Budget::new(),
             token_reports: super::super::token_reports::Reports::default(),

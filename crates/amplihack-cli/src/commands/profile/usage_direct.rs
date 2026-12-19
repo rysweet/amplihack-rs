@@ -1604,6 +1604,43 @@ pub(super) fn refresh_expired_noted(
     }
 }
 
+/// Issue #3988, point 4: [`refresh_expired_noted`] made `lead_ms` early.
+/// The login in `req.creds_dir` (the host folder) is renewed when its
+/// `expiresAt` is at or before `req.now_ms + lead_ms`. Claude's
+/// `.oauth_refresh.lock` is taken in `also_locked` (the linked fallback's
+/// folder) before the one in `req.creds_dir`, so a session on either folder
+/// waits, and the new file is renamed over the host path, which the link in
+/// `also_locked` names. Every refusal of [`refresh_expired_noted`] applies,
+/// and a fallback folder others can write is refused.
+pub(super) fn refresh_due_ahead(
+    ep: &Endpoints,
+    req: &Request<'_>,
+    ctx: &Ctx<'_>,
+    lead_ms: i64,
+    also_locked: &Path,
+) -> Result<bool, Refused> {
+    let deadline = ctx.deadline(req.timeout);
+    let creds = load(req.creds_dir)?;
+    if !expired_at(creds.expires_at_ms, req.now_ms.saturating_add(lead_ms)) {
+        return Ok(false);
+    }
+    if !ep.usable() {
+        return Err(reason::TRANSPORT.into());
+    }
+    if !req.allow_refresh {
+        return Err(reason::EXPIRED.into());
+    }
+    if !dir_private(also_locked) {
+        return Err(reason::REFRESH_REFUSED.into());
+    }
+    let _also = Held::take(also_locked, req.cancel, ctx.refreshing)?;
+    let mut rejection = None;
+    match refresh(ep, req, ctx, &creds.access, deadline, Some(&mut rejection)) {
+        Ok(_) => Ok(true),
+        Err(why) => Err(Refused { why, rejection }),
+    }
+}
+
 /// Issue #2378: the `expiresAt` (epoch milliseconds) the login in
 /// `creds_dir` records, for an alert to show; `None` when the file cannot be
 /// read or holds none. Nothing else of the file leaves this function.
