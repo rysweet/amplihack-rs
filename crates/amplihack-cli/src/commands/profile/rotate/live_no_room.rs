@@ -59,7 +59,7 @@ impl Evidence {
 }
 
 /// Whether the model `m`'s week counts for the host's room.
-fn counts(s: &Settings, m: LimitModel) -> bool {
+pub(super) fn counts(s: &Settings, m: LimitModel) -> bool {
     (s.models.is_empty() || s.models.contains(m))
         && !s.overflow_ignores_model_week.contains(m.noun())
 }

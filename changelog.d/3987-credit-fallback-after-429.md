@@ -12,6 +12,10 @@ Part of [#3987](https://github.com/rysweet/amplihack-rs/issues/3987).
   The taken line names the reason.
 - A live login with unknown room, no standing record and no full last
   reading keeps the old line and decision.
+- A plan login the cycle did not read, kept from a stored reading whose week
+  of a counted model is at 100% until a reset still ahead, no longer keeps
+  the fallback out as unknown room. A login with no stored reading, or whose
+  stored windows have reset, stays unknown.
 - With a session running in the credit fallback's folder, `profile switch
   <fallback>` writes only the default pointer, as for a credit login marked
   overflow (#3769), and a cycle that would take the fallback but for that

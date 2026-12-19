@@ -70,9 +70,10 @@ use super::super::ledger::{RotateLedger, SPEND_LIMIT};
 use super::super::overflow::near::above_room;
 use super::super::spend_blocks::{CREDIT_LIMIT, kind_label};
 use super::Settings;
-use super::live_no_room::Evidence;
+use super::live_no_room::{Evidence, counts};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::candidates::Skip;
+use amplihack_utils::limit_model::LimitModel;
 #[path = "credit_fallback_read.rs"]
 mod read;
 pub use read::{Read, read_of};
@@ -226,11 +227,17 @@ fn live_none(cy: &Cycle<'_>) -> bool {
 }
 
 /// A stored window of `c` whose own reset is after `now` shows no room: the
-/// session outside rule 1, or either window at 100%.
+/// session outside rule 1, either window at 100%, or (issue #3987) the week
+/// of a model the host counts at 100% (`live_no_room::counts`).
 fn stored_none(s: &Settings, c: &Measured, now: i64) -> bool {
-    let open = |w: &Option<Win>| w.filter(|w| w.resets_at.is_some_and(|r| r > now));
+    let ahead = |r: Option<i64>| r.is_some_and(|r| r > now);
+    let open = |w: &Option<Win>| w.filter(|w| ahead(w.resets_at));
     let session = open(&c.windows.session).is_some_and(|w| !session_fits(s, w.used));
-    session || open(&c.windows.week).is_some_and(|w| w.used >= 100.0)
+    let model = c.windows.week_models.iter().any(|w| {
+        let counted = LimitModel::parse(&w.label).is_some_and(|m| counts(s, m));
+        counted && w.used_percentage >= 100.0 && ahead(w.resets_at)
+    });
+    session || model || open(&c.windows.week).is_some_and(|w| w.used >= 100.0)
 }
 
 /// The first plan login other than the live one and the fallback that has
