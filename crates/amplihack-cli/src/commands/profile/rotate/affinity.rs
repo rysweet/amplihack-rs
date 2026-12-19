@@ -54,6 +54,15 @@ impl Snap {
             .and_then(|(_, a)| a.as_ref())
             .and_then(Account::org)
     }
+
+    /// The organisation-affinity log line for a move from `from` to `to`.
+    pub fn affinity_line(&self, from: &ProfileName, to: &ProfileName) -> Option<String> {
+        amplihack_utils::organisation_affinity::Affinity::between(
+            self.source_org(),
+            self.org_of(to),
+        )
+        .log_line(from.as_str(), to.as_str())
+    }
 }
 
 /// The overflow-aware decision, restricted by organisation affinity before

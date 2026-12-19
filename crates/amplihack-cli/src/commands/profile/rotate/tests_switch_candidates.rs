@@ -259,6 +259,8 @@ fn snap_with(skip: Skip, sees_sessions: bool) -> Snap {
         live_excluded: false,
         sign_in_ends: Default::default(),
         sign_in_logins: Default::default(),
+        linked_session: None,
+        link_refused: None,
     }
 }
 

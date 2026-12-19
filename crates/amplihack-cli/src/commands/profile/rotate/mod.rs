@@ -133,7 +133,7 @@ mod swap_authorize;
 #[cfg(unix)]
 mod swap_back;
 #[cfg(unix)]
-mod swap_check;
+pub(crate) mod swap_check;
 #[cfg(unix)]
 mod swap_expect;
 #[cfg(unix)]

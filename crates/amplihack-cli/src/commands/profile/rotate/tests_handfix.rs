@@ -447,6 +447,7 @@ fn a_confirmed_suspicion_moves_the_duplicate_aside_and_swaps_to_capacity() {
         exclude: Vec::new(),
         liveness: Liveness::Known(BTreeSet::new()),
         auto_switch: Ledger::default(),
+        linkable: None,
     };
     let (ok, skips) = candidates(&f.store, &input).unwrap();
     assert_eq!(ok, vec![n(C), n(L)]);
@@ -837,6 +838,7 @@ fn a_pending_journal_means_no_read_and_no_move() {
         started_at: T - 60,
         pid: 1,
         identity: None,
+        link: None,
     })
     .unwrap();
     assert_eq!(f.step(&seam(), T), Step::Clear);

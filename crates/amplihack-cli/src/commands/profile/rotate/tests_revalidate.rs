@@ -250,6 +250,7 @@ fn journal_appears(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> 
             started_at: at,
             pid: std::process::id(),
             identity: None,
+            link: None,
         })
         .unwrap();
     decide_measured(ctx, snap, spent(), probes, at)

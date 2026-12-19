@@ -148,6 +148,12 @@ pub fn locked_prelude(
         }
         Err(e) => return Err(e),
     }
+    // Issue #3988: a write in the linked fallback's folder goes to the host
+    // before the live refresh reads the host file.
+    super::swap_check::credit_link_back::in_cycle(ctx, &mut out);
+    // Issue #3988, point 4: while the link stands, the host file is renewed
+    // before the agent CLI's own window, so the renewal is made at the host.
+    super::swap_check::credit_link_renew::in_cycle(ctx, &mut out);
     // Issue #1753 (R1): after swap recovery, so no journal is pending, and
     // before anything reads the live login's identity, which never refreshes.
     live_refresh::refresh_expired_live(ctx, &mut out);
@@ -295,6 +301,12 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
                 && let Some(line) = super::sign_in_end::skip_line(n, snap)
             {
                 out.emit(t, &line); // Issue #3750.
+            }
+            if let Some((p, why)) = snap.link_refused.as_ref().filter(|(p, _)| p == n) {
+                out.emit(
+                    t,
+                    &super::swap_check::credit_link_words::not_used(p.as_str(), why),
+                );
             }
         }
         ctx.last_skips = Some(skips);

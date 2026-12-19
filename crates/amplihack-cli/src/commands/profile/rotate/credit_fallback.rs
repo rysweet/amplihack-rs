@@ -75,6 +75,13 @@ impl CreditFallback {
         self.0 == Some(name.as_str())
     }
 
+    /// Issue #3988: the fallback a hand switch takes from the running
+    /// rotator's record, or from the variable when none runs, so the switch
+    /// takes the link route the rotator would.
+    pub fn named(name: &ProfileName) -> Self {
+        Self(Some(Box::leak(name.to_string().into_boxed_str())), FLAG.0)
+    }
+
     /// A setting naming `name`, for tests.
     #[cfg(test)]
     pub fn of(name: &'static str) -> Self {

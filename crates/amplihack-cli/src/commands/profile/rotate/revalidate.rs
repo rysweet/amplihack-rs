@@ -146,6 +146,9 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
         sign_in_logins: _,
         // Read from config; not compared (#2218 decision 11).
         live_excluded: _,
+        // Issue #3988: only logs, from the cycle's first snapshot.
+        link_refused: _,
+        linked_session,
     } = first;
     let mut why = Vec::new();
     if journal {
@@ -173,6 +176,9 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
             why.push(Changed::Target(skip));
         } else if !still_eligible(first, fresh, to) {
             why.push(Changed::TargetIdentity);
+        } else if fresh.linked_session.as_ref() == Some(to) && linked_session.as_ref() != Some(to) {
+            // Issue #3988: a session started on the target: only a link may move it.
+            why.push(Changed::Target(Some(super::identify::Skip::SessionRunning)));
         }
     }
     why

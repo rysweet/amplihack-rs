@@ -57,6 +57,8 @@ fn base() -> Snap {
         live_excluded: false,
         sign_in_ends: Default::default(),
         sign_in_logins: Default::default(),
+        linked_session: None,
+        link_refused: None,
     }
 }
 

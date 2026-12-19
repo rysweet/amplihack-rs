@@ -37,6 +37,10 @@ pub(in crate::commands::profile::rotate) fn candidate(
     let dir = store.verify_profile_dir(&name).ok()?;
     match std::fs::symlink_metadata(dir.join(CREDS)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(name),
+        // Issue #3988: the rotator's recorded link is no login of its own.
+        Ok(_) if crate::commands::profile::rotate::swap_check::credit_linked(&dir.join(CREDS)) => {
+            Some(name)
+        }
         _ => None,
     }
 }

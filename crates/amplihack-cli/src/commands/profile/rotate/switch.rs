@@ -35,16 +35,15 @@ use super::ledger::{LastCycle, RotateState, SWITCHED, active_blocks};
 use super::log::msg;
 use super::observe::{Snap, live_alert_for};
 use super::pin;
-use super::platform_block;
 use super::prelude::{Prelude, locked_prelude};
 use super::settings;
 use super::sign_in_end::leave_out;
 use super::swap::{self, Source};
+use super::swap_check::credit_link_words as words;
 use super::swap_record;
 use super::switch_credit::{auto_switch_held, credit_session};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
-use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer;
 use crate::commands::profile::shared_dirs;
@@ -133,6 +132,11 @@ pub(crate) fn switch_live(
     // No re-read hook: the freshness gate (#1870) applies only to decisions.
     let mut ctx = Ctx::new(store.clone(), home.to_path_buf(), s);
     ctx.sign_in_claude = claude;
+    // Issue #3988: the named fallback, so a switch onto it while a session
+    // runs on its folder takes the link route, as the rotator's swap does.
+    if let Some(name) = super::credit_fallback(store.root()) {
+        ctx.settings.credit_fallback = settings::CreditFallback::named(&name);
+    }
     let done = switch_in(ctx, name);
     let moved = matches!(done, Ok(Ok(Switched::Moved { .. }) | Err(_))); // Issue #3916.
     super::swap::account_moves::after_command(store, moved.then_some(home));
@@ -156,7 +160,7 @@ pub(super) fn switch_in(
         prelude,
         Prelude::LockBusy | Prelude::LedgerUnreadable { .. }
     ) {
-        platform_blocked(&ctx.rs, store, home, name)?;
+        switch_platform::platform_blocked(&ctx.rs, store, home, name)?;
     }
     let (lock, mut first) = match prelude {
         Prelude::Ready { lock, first, .. } => (lock, *first),
@@ -245,6 +249,7 @@ pub(super) fn switch_in(
             }
             // A swap refusal changes nothing (see `swap::swap`), so it is
             // returned as it is, before the pin and the pointer.
+            let linked = words::standing(&ctx.rs); // Issue #3988, point 7.
             let from = swap::swap_with(
                 store,
                 &ctx.rs,
@@ -260,6 +265,7 @@ pub(super) fn switch_in(
                 ctx.exchange.as_ref(),
             )?;
             out.emit(now(), &msg::switched(&from, name));
+            words::emit_after(&mut out, now(), &ctx.rs, linked, name);
             Switched::Moved {
                 from,
                 to: name.clone(),
@@ -345,32 +351,6 @@ pub(super) fn spend_blocked(
         .map(|b| msg::switch_spend_blocked(name, b.until)))
 }
 
-/// `PlatformBlocked` when `name` is an API-key profile and the API-key
-/// block is active (issue #1700). One block covers every API-key profile,
-/// since they share the one Claude Platform credential. A ledger that
-/// cannot be read fails the switch, since the block is then unknown.
-fn platform_blocked(
-    rs: &RotateState,
-    store: &ProfileStore,
-    home: &Path,
-    name: &ProfileName,
-) -> Result<(), ProfileError> {
-    if kind::kind_of(store, name, home) != Kind::Platform {
-        return Ok(());
-    }
-    let Some(l) = rs.load_ledger()? else {
-        return Ok(());
-    };
-    match platform_block::active(&l, now()) {
-        Some(b) => Err(ProfileError::PlatformBlocked {
-            name: name.to_string(),
-            reason: b.reason.clone(),
-            until: b.until,
-        }),
-        None => Ok(()),
-    }
-}
-
 /// Records the switch as the ledger's last cycle: outcome
 /// [`SWITCHED`], measured now, and no alert. The person chose this login, so
 /// the limit-resume hook treats it as capacity measured at the switch: a
@@ -390,6 +370,9 @@ fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
     l.switch_reread = Some(t); // Issue #3774.
     rs.save_ledger(&l)
 }
+
+#[path = "switch_platform.rs"]
+mod switch_platform;
 
 #[cfg(all(test, unix))]
 #[path = "tests_issue_3771_switch.rs"]
