@@ -133,6 +133,7 @@ fn kind_label_never_echoes_what_it_was_given() {
 
 fn block(reason: &str) -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at: NOW - 10,
         until: NOW + 3600,
         reason: reason.to_string(),
@@ -168,6 +169,7 @@ fn a_weekly_block_of_62_days_still_fits() {
     l.overflow_blocked.insert(
         "a".into(),
         OverflowBlock {
+            model: None,
             at: NOW - 10,
             until: NOW + 7 * 86_400,
             reason: WEEK_LIMIT.into(),

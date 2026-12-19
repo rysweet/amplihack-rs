@@ -242,6 +242,7 @@ fn ledger_with(live: &str, blocks: &[&str], key_blocked: bool) -> (tempfile::Tem
     let rs = RotateState::new(tmp.path());
     rs.ensure().unwrap();
     let block = || OverflowBlock {
+        model: None,
         at: T - 60,
         until: T + 3600,
         reason: "spend_limit".into(),

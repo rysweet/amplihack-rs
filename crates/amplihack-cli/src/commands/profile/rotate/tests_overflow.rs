@@ -185,6 +185,7 @@ fn swap(to: &str, reason: Reason) -> Decision {
 
 fn block(at: i64, until: i64) -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at,
         until,
         reason: "spend_limit".into(),

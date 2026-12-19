@@ -45,6 +45,7 @@ fn root() -> (tempfile::TempDir, RotateState) {
 
 fn block(reason: &str, at: i64, until: i64) -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at,
         until,
         reason: reason.into(),

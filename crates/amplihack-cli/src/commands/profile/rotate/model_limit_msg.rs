@@ -23,6 +23,17 @@ pub fn step_model_limit(name: &ProfileName, model: LimitModel, until: i64) -> St
     )
 }
 
+/// Issue #3994: a reading ended a step's block on `name` that stated the
+/// step's `model`, and the rotator now counts the login as without room for
+/// that model until `until`, the block's own end.
+pub fn block_left_model_limit(name: &ProfileName, model: LimitModel, until: i64) -> String {
+    let m = model.noun();
+    format!(
+        "note: step block on plan login {name} ended with room in both windows; the step ran on {m}, so no room for {m} until {} (not blocked)",
+        timestamp(until)
+    )
+}
+
 /// Issue #3706: the rotator applied a model record a step handed on.
 pub fn handed_on_model_limit(name: &ProfileName, model: LimitModel, until: i64) -> String {
     let m = model.noun();

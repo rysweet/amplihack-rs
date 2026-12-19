@@ -330,6 +330,7 @@ fn only_a_block_on_a_login_that_was_not_live_when_it_was_written_is_contradicted
     ];
     for (case, live, ends) in cases {
         let block = OverflowBlock {
+            model: None,
             at: START,
             until: START + DAY,
             reason: "spend_limit".into(),
@@ -352,6 +353,7 @@ fn only_a_block_on_a_login_that_was_not_live_when_it_was_written_is_contradicted
     }
     // A login outside the credit set is never ended here.
     let block = OverflowBlock {
+        model: None,
         at: START,
         until: START + DAY,
         reason: "spend_limit".into(),
@@ -401,6 +403,7 @@ fn a_spend_block_on_the_live_refused_login_stands_until_its_end() {
 #[test]
 fn only_a_later_reading_with_room_in_both_windows_contradicts_a_step_credit_block() {
     let block = |kind: Option<&str>, reason: &str| OverflowBlock {
+        model: None,
         at: START,
         until: START + DAY,
         reason: reason.into(),

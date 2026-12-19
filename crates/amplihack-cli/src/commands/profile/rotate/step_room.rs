@@ -146,6 +146,7 @@ pub(crate) fn full_window(r: &Reading, now: i64) -> Option<OverflowBlock> {
     let week = full(r.seven_day).map(|u| (WEEK_LIMIT, u));
     let (kind, until) = session.into_iter().chain(week).max_by_key(|(_, u)| *u)?;
     Some(OverflowBlock {
+        model: None,
         at: r.observed_at,
         until,
         reason: kind.to_string(),

@@ -218,6 +218,7 @@ fn a_ledger_for_an_older_reader_keeps_overflow_blocked() {
     l.overflow_blocked.insert(
         "held".into(),
         OverflowBlock {
+            model: None,
             at: NOW - 3600,
             until: NOW + 3600,
             reason: "spend_limit".into(),
@@ -241,6 +242,7 @@ fn a_block_ends_exactly_at_its_recorded_time() {
     use crate::commands::profile::rotate::spend_blocks::active_blocks;
     let mut l = RotateLedger::default();
     let b = OverflowBlock {
+        model: None,
         at: NOW - 60,
         until: NOW,
         reason: "spend_limit".into(),
@@ -429,6 +431,7 @@ fn after_an_in_place_upgrade_the_watch_counts_as_foreign_to_everyone_and_the_blo
     // So `save_ledger` writes the older-reader form, which keeps the block.
     let mut l = RotateLedger::default();
     let block = OverflowBlock {
+        model: None,
         at: NOW - 1077,
         until: NOW + 15_822,
         reason: "spend_limit".into(),

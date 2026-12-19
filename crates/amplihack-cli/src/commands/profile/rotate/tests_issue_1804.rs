@@ -192,6 +192,7 @@ impl Case {
         self.blocks.insert(
             name.into(),
             OverflowBlock {
+                model: None,
                 at: NOW - 60,
                 until: NOW + 10 * 86_400,
                 reason: "spend_limit".into(),
