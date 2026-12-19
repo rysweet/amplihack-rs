@@ -67,7 +67,7 @@ pub struct TuneFlags {
     /// Never swap to a login whose weekly usage is above N%; a login at exactly N% may be chosen (default 95)
     #[arg(long, value_name = "N")]
     pub target_week_max: Option<String>,
-    /// Move onto an overflow profile only when the earliest plan reset is more than SECS away; 0 means at once; it does not gate --credit-fallback (default 1800)
+    /// Move onto an overflow profile only when the earliest plan reset is more than SECS away; 0 means at once (default 1800)
     #[arg(long, value_name = "SECS")]
     pub overflow_wait: Option<String>,
     /// 1: a plan reset no reading reports counts as far away, so an unknown reset can move onto an overflow profile and spend money; 0: it never does (default 0)
@@ -88,7 +88,7 @@ pub struct TuneFlags {
     /// Shared directory where each rotator records its live login; a login live in another rotator ranks after every other login of its kind with room and is taken only when no other of its kind has room (default: off)
     #[arg(long, value_name = "DIR")]
     pub shared_live_dir: Option<String>,
-    /// Profile to take, even with its usage reading full, when no plan login has room; it leaves as soon as one has; --overflow-wait does not gate it unless it is also marked overflow (default: none)
+    /// Profile to take, even with its usage reading full, when no plan login has room; it leaves as soon as one has (default: none)
     #[arg(long, value_name = "PROFILE")]
     pub credit_fallback: Option<String>,
     /// on or 1: the rotator adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to ~/.claude.json and each profile's .claude.json, at each move and after each cycle; off or 0: it adds none; any other value counts as off (default on)

@@ -54,7 +54,7 @@ use super::decide::target::standing_block;
 use super::decide::target_msg::Line;
 use super::decide::target_seen::Seen;
 use super::decide::{Decision, Measured, Probed};
-use super::identify::{Account, excluded_offline::local_account};
+use super::identify::{Account, Skip, excluded_offline::local_account};
 use super::ledger::{RotateLedger, active_blocks};
 use super::observe::{Snap, affinity, live_name};
 use super::overflow::OverflowInput;
@@ -113,16 +113,58 @@ fn sign_in_ending(s: &Settings, snap: &Snap, name: &ProfileName, now: i64) -> bo
 /// `.claude.json` says so here, with no request: a confirmed crossing that
 /// `may_cross` does not allow gives no pointer, as it makes no move. An
 /// organisation not stated there is not a crossing.
+///
+/// Issue #3987: `fallback` is the `--credit-fallback` login when the fallback
+/// hook would have moved onto it but for its running session. It is pointed
+/// at by the same checks, with no overflow replay (the hook has decided),
+/// unless the overflow rule names another login: then neither is.
 pub(super) fn pointable(
     ctx: &Ctx,
     snap: &Snap,
-    (input, measured, eligible): (&OverflowInput<'_>, &[Measured], &[bool]),
-    may_cross: bool,
+    facts: (&OverflowInput<'_>, &[Measured], &[bool]),
+    (may_cross, fallback): (bool, Option<&ProfileName>),
     decision: &Decision,
 ) -> Result<Option<ProfileName>, ProfileError> {
     if *decision != Decision::Alert {
         return Ok(None);
     }
+    let marked = overflow_pointable(ctx, snap, facts, may_cross)?;
+    let named = match fallback {
+        Some(n) if named_usable(ctx, snap, facts.0, may_cross, n)? => Some(n.clone()),
+        _ => None,
+    };
+    Ok(match (marked, named) {
+        (Some(a), Some(b)) if a != b => None,
+        (a, b) => a.or(b),
+    })
+}
+
+/// Issue #3987: the named fallback `n` is skipped only for a session
+/// running in its folder, and passes the checks of [`overflow_pointable`]:
+/// no standing block, no auto-switch hold, its sign-in not ending, and no
+/// confirmed organisation crossing that `may_cross` does not allow.
+fn named_usable(
+    ctx: &Ctx,
+    snap: &Snap,
+    input: &OverflowInput<'_>,
+    may_cross: bool,
+    n: &ProfileName,
+) -> Result<bool, ProfileError> {
+    let running = (snap.skips.iter()).any(|(s, k)| s == n && *k == Skip::SessionRunning);
+    Ok(running
+        && standing_block(input.blocks, n, input.now).is_none()
+        && !sign_in_ending(input.settings, snap, n, input.now)
+        && auto_switch_held(&ctx.store, snap, n)?.is_none()
+        && (may_cross || !crossing(ctx, snap, n)))
+}
+
+/// The #3733 rule for credit logins marked overflow.
+fn overflow_pointable(
+    ctx: &Ctx,
+    snap: &Snap,
+    (input, measured, eligible): (&OverflowInput<'_>, &[Measured], &[bool]),
+    may_cross: bool,
+) -> Result<Option<ProfileName>, ProfileError> {
     let mut usable = Vec::new();
     for e in &snap.overflow {
         let n = &e.name;

@@ -1,7 +1,9 @@
 //! Real explicit switches with isolated homes, synthetic logins and no network.
 use super::*;
 use crate::commands::profile::auto_switch::kit::{CREDS, FakeExchange, Liveness, State};
+use crate::commands::profile::rotate::TuneFlags;
 use crate::commands::profile::rotate::identify::Account;
+use crate::commands::profile::rotate::settings;
 use crate::commands::profile::rotate::tests::tests_fixture_identity;
 use crate::commands::profile::rotate::tests_swap::{Env, env, ino, login, n, private};
 use crate::commands::profile::sign_in_end::Claude;

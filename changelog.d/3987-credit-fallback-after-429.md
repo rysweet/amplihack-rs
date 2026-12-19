@@ -1,6 +1,6 @@
 ### The credit fallback is taken when the live login's read fails at its limit
 
-Fixes [#3987](https://github.com/rysweet/amplihack-rs/issues/3987).
+Part of [#3987](https://github.com/rysweet/amplihack-rs/issues/3987).
 
 #### Fixed
 
@@ -12,9 +12,9 @@ Fixes [#3987](https://github.com/rysweet/amplihack-rs/issues/3987).
   The taken line names the reason.
 - A live login with unknown room, no standing record and no full last
   reading keeps the old line and decision.
-
-#### Changed
-
-- The `--credit-fallback` and `--overflow-wait` help, and the reference,
-  state that `--overflow-wait` does not gate the credit fallback unless the
-  profile is also marked overflow.
+- With a session running in the credit fallback's folder, `profile switch
+  <fallback>` writes only the default pointer, as for a credit login marked
+  overflow (#3769), and a cycle that would take the fallback but for that
+  session points new launches at it through the default pointer (#3733).
+  No login file is moved, so the running session keeps working. Sessions
+  already running on the login in `~/.claude` stay on it.

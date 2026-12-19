@@ -122,6 +122,10 @@ pub struct Outcome {
     /// The decision as [`apply`] left it, which the line and `on_credit`
     /// describe; `None` when no fallback is set.
     pub decided: Option<Decision>,
+    /// Issue #3987: the fallback, when the move onto it is kept out only by
+    /// a session running in its folder. `credit_pointer::pointable` may then
+    /// point new launches at it, with no login file moved.
+    pub pointer: Option<ProfileName>,
 }
 
 impl Outcome {
@@ -151,6 +155,7 @@ impl Outcome {
             line: Some(line),
             on_credit: false,
             decided: Some(now.clone()),
+            pointer: None,
         }
     }
 }
@@ -281,6 +286,7 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         line: Some(line + &unread),
         on_credit,
         decided: Some(decision.clone()),
+        pointer: None,
     };
     if let Some(live) = cy.live.filter(|n| s.credit_fallback.is(n)) {
         let why = match (&*decision, cy.live_room, other_room(s, cy)) {
@@ -325,10 +331,16 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
     }
     let Some(c) = cy.measured.iter().find(|c| s.credit_fallback.is(&c.name)) else {
         let skip = cy.skips.iter().find(|(n, _)| s.credit_fallback.is(n));
-        return not_taken(match skip {
+        let mut out = not_taken(match skip {
             Some((_, why)) => format!("it is not a candidate this cycle: {}", why.as_str()),
             None => "it is not a candidate this cycle".into(),
         });
+        // Issue #3987: only its running session keeps it out.
+        out.pointer = skip
+            .filter(|(n, why)| *why == Skip::SessionRunning && !(cy.overflow)(n))
+            .filter(|(n, _)| refused(cy, n, false).is_none())
+            .map(|(n, _)| n.clone());
+        return out;
     };
     if (cy.overflow)(&c.name) {
         return not_taken("it is marked overflow".into());
