@@ -926,12 +926,10 @@ numbers on a `hosts:` row belong to the hosted account. See
 for when a reading is not recorded.
 
 A profile marked as credit-backed overflow
-(`amplihack profile overflow add <name>`) shows the mark `overflow`, and
-`overflow, blocked until <time>` after the rotator has blocked it on a spend
-limit. When its login is the one in `~/.claude` and its probe shows the
-session or all-models weekly limit reached, the rows are followed by
-`running on overflow: <name>`. In `--json`, every row has `overflow` and
-`overflow_blocked_until`. See
+(`amplihack profile overflow add <name>`) shows the mark `overflow`. When
+its login is the one in `~/.claude` and its probe shows the session or
+all-models weekly limit reached, the rows are followed by
+`running on overflow: <name>`. In `--json`, every row has `overflow`. See
 [Use usage credits when every plan login is exhausted](claude-profile-rotation.md#use-usage-credits-when-every-plan-login-is-exhausted).
 
 Below the bars, a six-line summary gives the weekly headroom across all
@@ -2062,16 +2060,13 @@ times: Europe/London
 order: rotator pick (most room in the worse of session and week, then name)
 ```
 
-If the key runs out of funds or is revoked, every API-key profile is
-blocked with one ALERT until you clear the block. A rate limit blocks it
-until the time the error gives, or for one hour. While blocked, `usage`
-prints `blocked: the API key until <time> (<reason>)`. Fund or replace the
-key, then clear the block:
-
-```
-$ amplihack profile overflow clear --platform
-overflow: cleared the API-key block (key_exhausted)
-```
+If a step on the API-key profile finds the key out of funds, revoked or
+rate limited, it hands that error to the rotator as one event, with one
+ALERT line in the rotate log ending `handed to the next rotate cycle`. The
+next cycle counts the API-key profile as having no room for that cycle only
+and moves off it if a plan or credit profile can be used. Later cycles
+decide from their own readings, so there is nothing to clear: fund or
+replace the key.
 
 ### Subscription profiles with no login are refused
 
@@ -2183,13 +2178,7 @@ limit is passed back at once.
      the exhausted profile's reset. Only a status line or the
      [login rotator](claude-profile-rotation.md) records such readings, so
      in an unattended run with neither, the wait usually still goes to the
-     reset;
-   - with auto-switch on, the earliest end of a limit block recorded on
-     any other login auto-switch could move the step to, whether or not the
-     step has run there, plus two minutes (`bound=earliest_reset+margin`);
-     the step then retries on that login without checking it first, so a
-     block end that was wrong about the login costs one attempt
-     ([The earliest-reset deadline](../reference/usage-limit-waits.md#the-earliest-reset-deadline)).
+     reset.
 
    No timer ends a wait. A limit whose message states no usable reset gives
    the wait no deadline: it waits for a login with room or a login change.
@@ -2254,10 +2243,11 @@ Three things follow, and all of them apply only to a step that runs on
   with `end reason=login full`, and a wait for the new login starts at once.
 
 - **A move onto an overflow login is a move onto a login with room**, unless
-  a spend block stands on it. A credit-backed overflow login in use often
-  reads 100% of its plan week, so the rotator records its room from the
-  spend block and not from those figures (issue #3754). Such a move ends a
-  waiting step's wait, and the step runs again on the overflow login.
+  it met a limit in the cycle that made the move. A credit-backed overflow
+  login in use often reads 100% of its plan week, so the rotator records its
+  room from that cycle's limits and not from those figures (issue #3754).
+  Such a move ends a waiting step's wait, and the step runs again on the
+  overflow login.
 
 - **Every wait says what it waits for.** The `start` line ends with
   `limit=` (`session`, `weekly`, `spend`, `credits` or `unknown`) and
@@ -2312,8 +2302,9 @@ but it is not ignored (issue #3754). The wait for the old login ends with
 `end reason=login full`, which earns no retry, and a wait for the login now
 live starts at once. In the run's recipe log it names that login in
 `account=`, and the limit the rotator's swap record read on it in `limit=`:
-`weekly` when its week was at 100%, `spend` for an overflow login under a
-spend block, `session` otherwise, and `unknown` with no swap record:
+`weekly` when its week was at 100%, `spend` for an overflow login that met
+a limit in the cycle that moved onto it, `session` otherwise, and `unknown`
+with no swap record:
 
 ```
 amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=2026-11-16 13:00:00 +00:00 until=2026-11-16 13:02:00 +00:00 bound=reset+margin limit=session ends_on=reset_or_room
@@ -2322,15 +2313,12 @@ amplihack.recipe.usage_limit_wait start reason=usage_limit account=research rese
 amplihack.recipe.usage_limit_wait end reason=rotator capacity
 ```
 
-The new wait keeps the old wait's deadline, or ends at the reset the rotate
-ledger records for the new login if that is sooner. It ends when the reset
-arrives, when a cycle that has capacity records that the login in
-`~/.claude` has room, or when the rotator moves in a login with room. At a
-deadline kept from the old wait it ends `end reason=inherited deadline`
-(issue #3757), and a limit on the retry that follows is not logged as a
-re-entry. A kept deadline set by the end of another login's recorded block
-(`bound=earliest_reset+margin`) still ends `reset reached`. A swap onto another full login repeats this. Only then does the
-step run again.
+The new wait keeps the old wait's deadline. It ends at that deadline, when
+a cycle that has capacity records that the login in `~/.claude` has room,
+or when the rotator moves in a login with room. At the deadline kept from
+the old wait it ends `end reason=inherited deadline` (issue #3757), and a
+limit on the retry that follows is not logged as a re-entry. A swap onto
+another full login repeats this. Only then does the step run again.
 
 Switching the login by hand still wakes a waiting step. `amplihack profile
 switch` records the outcome `switched` with no `live_room`, which counts as
@@ -2534,10 +2522,10 @@ take. Work through these:
 - **The step chose its own login.** A step launched with an explicit
   `CLAUDE_CONFIG_DIR` is left where it was put. A step on `~/.claude` ends
   on `rotator capacity` or `login changed` instead.
-- **The other login is not one auto-switch would choose.** A spend block,
-  a weekly-limit record, a reading over the auto-switch threshold, a login
-  for another platform, a leased or hosting directory, and an API-key
-  profile that `overflow=` does not mark all keep a profile out. The rules
+- **The other login is not one auto-switch would choose.** A reading over
+  the auto-switch threshold, a login for another platform, a leased or
+  hosting directory, and an API-key profile that `overflow=` does not mark
+  all keep a profile out. The rules
   are in
   [Capacity for a profile step](../reference/profile-command.md#capacity-for-a-profile-step).
 - **The limit was an organisation spend limit with no reset.** Room on
@@ -2583,8 +2571,8 @@ The login is picked twice, once to end the wait and once to build the retry.
 If it was taken in between, the retry runs on the exhausted login the step
 started with and fails again. What takes it is either an in-session swap on
 this host, the one move that leases the login it goes to, or a newer reading
-that disqualifies the login, by putting it back over the threshold or by
-recording a spend block. That case says so in place of the line above:
+that disqualifies the login by putting it back over the threshold. That
+case says so in place of the line above:
 
 ```
 amplihack.recipe.usage_limit_wait end reason=login capacity

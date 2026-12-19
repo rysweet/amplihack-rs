@@ -15,37 +15,37 @@ description: >
   a dry run at the 05:48Z readings, where the live login still has room and
   nothing it may move to qualifies, which says it would stay, with the note;
   the stand-in's own guards, where a bad bearer token, a missing one and
-  an oversized request line are refused and serve no fixture; a login
-  carrying a recorded spend block, which is passed over for the next login
-  the ranking gives until the block's reset, with one "reject: login-al blocked
-  until <time> (spend limit)" line at 85/90 and at 95/98, and chosen again
-  after it; the
-  same readings at the thresholds the hosts run (--session-at 95 --week-at 98),
-  where the dry run and the one-shot cycle choose login-ar with reason=threshold
-  and no ALERT, the ledger records room for a waiting step, and the 05:48Z
-  readings give a plain stay; and the 23 November replay (issue #3105), where a
-  login with a spend block, failing live probes and an old, roomy reading in the
-  history is never swapped to across two one-shot cycles (95/98, then 85/90)
-  while a stand-in rotator from another build makes each ledger save take the
-  form for older readers: each cycle logs one "reject: login-al blocked until
-  <time> (spend limit)" line and the block stays in the ledger, and with no
-  block at all the old reading is rejected at confirmation and nothing moves;
-  and a usage block (issue #3105), where a session-limit block on login-ar makes
-  the one-shot cycle at 95/98 move to login-bh instead, with one "reject:
-  login-ar blocked until <time> (session limit)" line and the block kept in the
-  ledger, and a week-limit block on login-al makes the dry run at 85/90 pass it
-  over for login-ar, with one "(week limit)" reject line; and a step-written
-  session block (issue #3505) on login-ar, met three hours earlier, whose
-  reading shows a new session window with room: the one-shot cycle at 95/98
-  moves to login-ar and the block is gone from the ledger, and (issue #3537)
-  a spend block written the same way on that plan login, with the same
-  reading, ends too: the cycle moves to login-ar, the block is gone and the
-  log has one "unblock:" line; and plan logins near their session limit (issue
-  #3538): at 85/90, with the live login at 100% session, every plan login whose
-  week is under the ceiling at 94 to 100% session, the others past the week
-  ceiling, and a marked credit login, the one-shot cycle moves to the credit
-  login with reason=overflow-in and not to the login at 98%, and with one plan
-  login at 30/40 it moves to that login instead.
+  an oversized request line are refused and serve no fixture; a spend limit
+  met on login-al and handed to the next rotate cycle as one hand-off file
+  (issue #3997), where the one-shot cycle does not move to login-al, logs
+  one "limit: login login-al hit its spend limit; no room this cycle" line
+  and removes the file, and the next cycle,
+  with no event, moves to login-al on its reading; the same readings at the
+  thresholds the hosts run (--session-at 95 --week-at 98), where the dry run
+  and the one-shot cycle choose login-ar with reason=threshold and no ALERT,
+  the ledger records room for a waiting step, and the 05:48Z readings give a
+  plain stay; the 23 November replay (issue #3105) on a ledger an older
+  binary wrote, still holding the old overflow_blocked map, where failing
+  live probes and an old, roomy reading of login-al in the history lead to
+  no swap across two one-shot cycles (95/98, then 85/90) while a stand-in
+  rotator from another build makes each ledger save take the form for older
+  readers: each cycle loads the ledger, rejects login-al at confirmation, and
+  saves a ledger without the old map; limit events of other kinds (issue
+  #3105), where a session limit on login-ar handed on by `profile
+  note-limit`, which writes one hand-off and not the ledger, makes the
+  one-shot cycle at 95/98 move to login-bh with one "limit: login login-ar
+  hit its session limit; no room this cycle" line, and a week limit on
+  login-al handed on as a file keeps the one-shot cycle at 85/90 off
+  login-al, with one "(week limit)" limit line; an older binary's ledger
+  holding overflow_blocked, with a step-written spend mark on login-ar, and
+  platform_block, where the one-shot cycle at 95/98 moves to login-ar on its
+  reading with no limit line and the saved ledger holds neither old map; and
+  plan logins near their session limit (issue #3538): at 85/90, with the live
+  login at 100% session, every plan login whose week is under the ceiling at
+  94 to 100% session, the others past the week ceiling, and a marked credit
+  login, the one-shot cycle moves to the credit login with
+  reason=overflow-in and not to the login at 98%, and with one plan login at
+  30/40 it moves to that login instead.
   Needs socat; runs locally and is not part of CI.
 version: "1.0"
 environment:

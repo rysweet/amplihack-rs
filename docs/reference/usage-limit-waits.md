@@ -15,9 +15,8 @@ login with room or a login change, and says so
 ([A wait with no deadline](#a-wait-with-no-deadline)).
 
 A wait is the last resort. Before any wait an auto-switch step moves to
-another stored login under the auto-switch threshold, and when it does wait,
-the wait also ends when a limit block recorded on another login it could move
-to ends, whether or not it has run there ([Other logins](#other-logins)).
+another stored login under the auto-switch threshold
+([Other logins](#other-logins)).
 
 This page owns the tables for limit kinds, the limit record, which wait a
 limit starts and the `waiting_for_capacity` line. The log grammar is in the
@@ -44,13 +43,12 @@ task-oriented guidance is in the
     - [What ends a wait with no deadline](#what-ends-a-wait-with-no-deadline)
 - [Other logins](#other-logins)
     - [Moving to another login before a wait](#moving-to-another-login-before-a-wait)
-    - [The earliest-reset deadline](#the-earliest-reset-deadline)
     - [The login a wait names](#the-login-a-wait-names)
     - [A swap onto a full login](#a-swap-onto-a-full-login)
 - [What a start line says it waits for](#what-a-start-line-says-it-waits-for)
 - [The timed parts that remain](#the-timed-parts-that-remain)
 - [A wait has no length setting](#a-wait-has-no-length-setting)
-- [Codex credit exhaustion](#codex-credit-exhaustion)
+- [Codex limit messages](#codex-limit-messages)
 - [Removed endings](#removed-endings)
 - [Harness overflow](#harness-overflow)
     - [When a step overflows](#when-a-step-overflows)
@@ -171,30 +169,54 @@ Unrecognised wording is read as `session`, the shortest window.
 
 ## The limit record
 
-Every limit the supervisor sees is written to the rotator's ledger, for the
-login the attempt ran under, before the wait is planned
-(`note_limit_block` in `crates/amplihack-cli/src/commands/profile/rotate/step_block.rs`).
-It returns nothing, so the record can never delay, refuse or end a step.
+Every limit the supervisor sees is handed to the rotator for the login the
+attempt ran under, before the wait is planned
+(`note_limit` in `crates/amplihack-cli/src/commands/profile/rotate/step_block.rs`).
+It returns nothing, so the hand-off can never delay, refuse or end a step.
 
-Two limits write no record, each with one `note:` line on stderr and in the
-rotate log:
+The hand-off is one file in `<root>/.auto-switch.d/rotate/handoff/` naming
+the login, the time and the limit kind. Nothing is written to the rotate
+ledger, and no lock is taken. The rotator's watch on that folder wakes it,
+and the next cycle reads every pending hand-off, counts each login named as
+having no room for that cycle only, removes the file and logs one line per
+login. Later cycles decide from their own readings. A limit naming no model
+is never stored as anything that keeps a login out.
 
-- a limit met on a credit login, an entry of the overflow order that is not
-  an API-key profile. The rotator's own probe of that login decides whether
-  it can serve. When the settings or the profile kinds cannot be read, the
-  record is written as before;
+```
+2026-11-21T18:05:00Z ALERT: login work hit its week limit; handed to the next rotate cycle
+2026-11-21T18:05:01Z limit: login work hit its week limit; no room this cycle
+```
+
+The first line is the step's, on its stderr and in the rotate log. The
+second is the cycle's. A hand-off that cannot be written gives
+`ALERT: login work week limit not handed to the rotator (hand-off not written)`
+in place of the first, and the cycle sees nothing.
+
+Two limits hand on no event, each with one line on stderr and in the rotate
+log:
+
+- a session, weekly or credits limit met on a credit login, an entry of the
+  overflow order that is not an API-key profile, that the rotate ledger does
+  not record as live
+  (`note: login <name> <kind> not counted (credit login; its own probe decides)`).
+  The rotator's own probe of that login decides whether it can serve. A
+  spend limit on a credit login is handed on like any other;
 - a limit on one model, a message about the Fable, Opus or Sonnet
   limit. The login can still serve every other model. The step records the
   limit for the login and model instead, and the rotator reads the login as
   having no room for that model while the record stands (issue #3706; see
   [A limit on one model](./profile-command.md#a-limit-on-one-model)).
 
+A host with no rotate ledger under the root has no rotator to read a
+hand-off, so nothing is written and the step says so on stderr only
+(`amplihack: login <name> <kind> not handed to the rotator (no rotate ledger)`).
+
 A stop in a session that no step supervises reaches the same writers
 through the `limit-resume` hook, which hands a limit stop on the rotator's
 live login of a `~/.claude` session to `amplihack profile note-limit`
 (issue #3392). It does so for a repeat delivery of a stop it has already
 seen and for a print-mode session too, which it then leaves without a wait
-(issue #3896). A record or block that already stands is kept as it is. See
+(issue #3896). A model record that already stands is kept as it is. See
 [Resume decision](./profile-command.md#resume-decision).
 
 A supervised step is left to the supervisor alone. Each supervised attempt
@@ -204,80 +226,25 @@ whose Claude process is a child of that launch. The supervisor knows
 the step's `--model` and the hook does not, so only the supervisor can
 apply the step's own rules: a spend limit that names no model, met on a
 plan login by a step on one model, is recorded as a limit on that model
-with no block (issue #3817), and a spend limit that states a window writes
-a block of that window's kind (issue #3702). `note-limit` would write a
-spend block for either, and the rotator would move off a login that still
-serves every other model. An `amplihack` launch that is not itself a
-supervised attempt removes the variable, so a step nested inside a
-supervised one does not inherit it. A `claude` started directly from inside
-a supervised step (by a tool call, or by a program that runs `claude`
-itself) does inherit it, but its parent is a shell, Claude Code or that
-program, not the launch the variable names. The supervisor never sees that
-session's output, so the hook is its one witness and hands its print-mode
-stop on.
+and hands on no event (issue #3817), and a spend limit that states a
+window's reset is handed on as that window's limit (issue #3702).
+`note-limit` would hand on a spend limit for either, and in the first case
+the rotator would move off a login that still serves every other model. An
+`amplihack` launch that is not itself a supervised attempt removes the
+variable, so a step nested inside a supervised one does not inherit it. A
+`claude` started directly from inside a supervised step (by a tool call, or
+by a program that runs `claude` itself) does inherit it, but its parent is
+a shell, Claude Code or that program, not the launch the variable names.
+The supervisor never sees that session's output, so the hook is its one
+witness and hands its print-mode stop on.
 
 A launch whose `claude` is a wrapper that starts Claude Code as a child,
 rather than replacing itself with it, puts the wrapper between the launch
 and Claude Code. The hook then does not count the session as the attempt,
 and hands its print-mode stop on as well as the supervisor recording it.
 
-```json
-"overflow_blocked": {
-  "work": { "at": 1792826100, "until": 1792843200, "reason": "spend_limit", "kind": "session_limit" }
-}
-```
-
-| Field | Meaning |
-|-------|---------|
-| `at` | Epoch second the limit was met. |
-| `until` | The stated reset, on the real clock, held to the kind's window (rule 3). |
-| `reason` | Always `spend_limit`, the one value every version of the rotator accepts. |
-| `kind` | The limit met: `session_limit`, `week_limit`, `spend_limit` or `credit_limit`. Every reader of a block ignores a field it does not know, so an older rotator still loads the record. |
-
-Rules the writer keeps:
-
-1. The ledger must already exist; a host with no rotator gains no file.
-   A credit login is then asked about, before the reset is read.
-2. The span must satisfy the ledger's rule (`until` after `at`, at most 62
-   days), or nothing is written (`stated reset out of range`).
-3. A `session` record ends at most five hours after `at` and a `weekly`
-   record at most seven days after it. A genuine reset always lies inside its
-   window. `spend` and `credits` keep the stated reset, within rule 2.
-4. It waits at most 10 seconds for the ledger's lock. If the rotator still
-   holds it, the step hands the block to the rotator, which applies it under
-   the lock at its next cycle by these rules. Only a hand-off that cannot be
-   written is reported as `rotator busy`.
-5. An active block is not extended and raises no second alert.
-6. At most 256 blocks are kept; expired ones are pruned first.
-7. The write is atomic and keeps the ledger's owner-only permissions.
-
-A `spend` limit stating no reset is recorded until the rotator's own spend
-reset (00:00 UTC on the 1st of the next month). A `session`, `weekly` or
-`credits` limit stating no reset writes no record (`no stated reset`).
-
-A `session_limit` or `week_limit` record ends before its `until` as soon as
-the rotator reads that login after `at` and the reading shows the window has
-reset: that window resets more than five hours (session) or seven days (week)
-after `at`, and both its figure and the reading's figure for it are below
-100%. The cycle then treats the login by the ordinary rules and removes the
-record, writing one `unblock:` line in the rotate log.
-
-On a plan login, a record of any of the four kinds also ends as soon as a
-reading of that login taken after `at` shows both its session and its week
-below 100%, and the probe saw no spend limit: a plan login spends credit
-only once a window is full, so with room in both no spend limit can reject
-it. The cycle removes it with one `unblock:` line. Auto-switch applies the
-same test to the login's entry in `usage.json`, read-only, so its takeover
-check, its selection and the earliest-reset deadline below treat the record
-as ended even on a host with no running rotator; there the record stays in
-the ledger until its `until`. A record without `kind` stands until its
-`until`. A rotator from an older binary that saves the ledger drops `kind`,
-and the record then stands until its `until`. See
-[A spend limit blocks the login the step ran under](./profile-command.md#a-spend-limit-blocks-the-login-the-step-ran-under).
-
-```
-2026-11-21T18:05:00Z ALERT: login work hit its weekly limit; blocked until 2026-11-23T00:00:00Z
-```
+The rotator's side is in the
+[profile reference](./profile-command.md#limit-events-from-steps).
 
 ## Which wait a limit starts
 
@@ -289,8 +256,6 @@ and the record then stands until its `until`. See
 | Reset already behind the clock | capacity wait | a login with room, or a login change | none (`none`) |
 | A bare `429` that another login could take over | capacity wait | a login with room, or a login change | none (`none`) |
 | Spend limit stating no reset | login-change wait | the login in `~/.claude` changing | none (`none`) |
-| Spend limit met on a credit login by a step on `~/.claude` that writes a block there, whatever reset it states | login-change wait | the login in `~/.claude` changing, or the block on the credit login no longer standing | none (`none`) |
-| Spend limit met by a step under an inherited profile that is a credit login, that writes a block there, whatever reset it states, while a rotator is running for the profile root | login-change wait | the block on the credit login no longer standing | none (`none`) |
 | Credits (Codex) reaching the Claude supervisor | capacity wait | a login with room, or a login change | none (`none`) |
 
 Every wait also ends on a stop signal or the end of the step's session, which
@@ -299,82 +264,26 @@ end the step rather than retry it.
 The `start` line of each wait names the limit and the events in this table:
 see [What a start line says it waits for](#what-a-start-line-says-it-waits-for).
 
-The rows above the credit-login row are for a step whose attempt started on a
-plan login, and they are unchanged for plan logins. A credit login is an
-entry of the `overflow=` order that is not an API-key profile. A spend limit
-met on one is that login's own limit (a member's individual spend limit, for
-example), and other logins go on answering calls while it stands, so a step on
-`~/.claude` waits for the rotator to move another login in
-([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)). It does not
-wait for the date in the message, and a reading that shows room does not end
-the wait, because logins that answer calls can read 100%. The limit writes a
-block on the credit login, which keeps the rotator off it until a call on it
-is accepted. The rotator makes that call on each cycle while the block
-stands, and when it is accepted it lifts the block. The wait reads the block
-after each write to the rotate ledger, by the rule the rotator itself uses
-(a block stands until its end), and it ends when the block it read standing
-no longer stands:
+A step whose attempt started on a credit login, an entry of the `overflow=`
+order that is not an API-key profile, takes the same rows as a step on a plan
+login, on `~/.claude` and under an inherited profile alike. A spend limit met
+there is handed to the rotator like any other limit
+([The limit record](#the-limit-record)), so the next cycle counts that login
+as having no room and moves off it if it can. The wait itself is the one the
+message gives: a spend limit stating no reset takes the login-change wait,
+and one stating a reset is waited for to that reset, held to the 62-day span,
+and also ends on a login with room or a login change. A limit on one model
+is the exception described in
+[A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login).
 
-- `block lifted` when it stopped standing before its own end, so a step
-  whose login stayed live runs again once that login answers calls;
-- `block ended` when it reached its own end with no call on the login
-  accepted. The rotator calls a login only while its block stands, so it
-  makes no more calls for this one, and the wait does not outlive the block.
-  The rotator's next write to the ledger wakes the wait; no timer is set.
+The step's limit is attributed to the login it started on, and only when
+that login did not move while the attempt ran (issue #3783). When a swap
+record was written during the attempt, or the live login at the limit
+differs or cannot be read, the limit is attributed to no login and the step
+takes the wait for an unknown login, so a credit login's limit never starts
+a wait keyed on a plan login moved in while the attempt ran.
 
-A block the step handed to a busy rotator, because the rotator held the
-state lock, is the wait's baseline from the moment it is handed on, so a
-cycle that applies it and lifts it before the wait next reads still ends the
-wait. On a host with no other login to move to, no accepted call and a block
-that has not reached its end, nothing ends the wait except
-`amplihack profile switch` or a stop signal: no other timed bound is added,
-for the reason given in [A wait with no deadline](#a-wait-with-no-deadline).
-The step is attributed to the login it started on, and only when that login
-did not move while the attempt ran (issue #3783). When a swap record was
-written during the attempt, or the live login at the limit differs or cannot
-be read, the limit is attributed to no login and the step takes the wait for
-an unknown login, so a credit login's limit never starts a wait keyed on a
-plan login moved in while the attempt ran.
-
-The credit-login wait exists because of the block, so a spend limit that
-writes no block on the credit login never takes it: nothing would end a wait
-for a block that is never written. Whether the limit writes one is read from
-the message, by the rules the block write applies, and never from the ledger
-the step has just written to. Three spend limits write none, and each takes
-the plan-login rows above, on `~/.claude` and under an inherited profile
-alike:
-
-- a limit on one model, such as the Fable limit, which leaves the login free
-  for every other model: a reset wait, or a capacity wait to the stated
-  reset held to the 62-day span (`reset_too_far`). The record it writes for
-  the login and model adds an end to that wait and holds back a login
-  change; see
-  [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login);
-- a stated reset already behind the clock: a capacity wait with no deadline
-  (`passed_reset`), which a login with room or a login change ends;
-- a stated reset more than 62 days away, beyond the span a block may cover: a
-  capacity wait held to 62 days (`reset_too_far`), which a login with room
-  also ends.
-
-A step under an inherited profile that is a credit login takes the
-credit-login wait as well. It keeps its login whatever the rotator does,
-because the rotator swaps logins into `~/.claude` and no other directory, so
-for that step the end of the block is the one end of the wait. It does not
-wait for the date in the message either. The wait also watches the rotate
-ledger, where the block is kept. Such a step takes the wait only while a
-rotator will make the calls that lift the block, which is read from the
-rotator's own state and never from the block the step has just written: a
-rotator is running for the profile root, the settings file does not turn
-rotation off, and the rotate ledger exists. The step's own
-`AMPLIHACK_CLAUDE_AUTO_SWITCH` is not read for this, because it says whether
-the step moves to another profile, not whether the rotator runs its cycles.
-With no rotator running, or one the settings file leaves idle, nothing would
-lift the block, and a spend limit met there takes the plan-login rows above
-even though the step's block stands: a stated reset is waited for, held to
-the spend span, and a login with room ends the wait. A step under an
-explicit `CLAUDE_CONFIG_DIR` takes the plan-login rows too.
-
-A stated reset is held to its kind's window, as the limit record holds it:
+A stated reset is held to its kind's window:
 five hours for `session`, seven days for `weekly`, and the 62-day span for
 `spend`. A weekly limit days away is therefore waited for once, to its reset,
 and the agent runs again there. The step cannot tell the harness's message
@@ -396,7 +305,7 @@ limit in a loop.
 
 A step whose attempt started on a credit login and met a limit on one model,
 such as the Fable limit, keeps the wait the rows above give it: a reset wait
-to the stated reset, or a capacity wait. It writes no block. It records the
+to the stated reset, or a capacity wait. It hands on no limit event. It records the
 limit for the login and the model in the rotate ledger, with `credit` set, and
 that record ends at the reset the message stated, which can be up to a month
 away ([#3768](https://github.com/rysweet/amplihack-rs/issues/3768); see
@@ -508,7 +417,7 @@ amplihack.recipe.usage_limit_wait waiting_for_capacity reason=no_reset account=w
 |-----------|------------------------------|----------|
 | `reset_too_far` | The stated reset is more than five hours away; the wait still ends at it. | the held reset plus 120 s |
 | `no_reset` | The message states no readable reset, or a bare `429` that another login could take over. | `none` |
-| `spend_limit` | A spend limit stating no reset, or a spend limit met on a credit login that writes a block there. | `none` |
+| `spend_limit` | A spend limit stating no reset. | `none` |
 | `credits` | A credit-exhaustion message. | `none` |
 | `passed_reset` | The stated reset is already behind the clock. | `none` |
 
@@ -525,11 +434,9 @@ grep 'usage_limit_wait waiting_for_capacity' "$AMPLIHACK_RECIPE_LOG"
 A limit that states no usable reset gives its wait no deadline. That covers a
 message stating no readable reset, Codex credit exhaustion, a stated reset
 already behind the clock, a bare `429` that another login could take over,
-and a spend limit stating no reset or met on a credit login that writes a
-block there (the login-change wait). Nothing records when such a limit
-lifts, so the wait waits for the events it can see: a login with room, a
-login change, or, for a credit login, the end of its block. It does not end
-on a timer.
+and a spend limit stating no reset (the login-change wait). Nothing records
+when such a limit lifts, so the wait waits for the events it can see: a
+login with room or a login change. It does not end on a timer.
 
 This follows the rule in
 [#2911](https://github.com/rysweet/amplihack-rs/issues/2911): "When nothing
@@ -572,25 +479,19 @@ amplihack: nothing records when this limit lifts, so this step waits with no dea
 | A reading shows another stored login with room (a step under an inherited profile with auto-switch on) | `login capacity` | the step runs again under that profile |
 | The credit login the step started on no longer holds the record of the one-model limit that started the wait, after a reading showed it standing: a call naming the model on it was accepted, or the record reached its `until` (a credit login's one-model wait only; see [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login)) | `record ended` | the step runs again on the login now live, or under its inherited profile |
 | The login in the step's directory changes | `login changed` | the step runs again on the login now live |
-| The block on the credit login the step started on ends before its own end: the rotator lifted it after a call on the login was accepted, or a person ran `amplihack profile overflow clear` (a credit login's spend-limit wait only) | `block lifted` | the step runs again on the login now live, or under its inherited profile |
-| The block on the credit login the step started on reaches its own end with no call on the login accepted, read at the rotator's next write to the ledger (a credit login's spend-limit wait only) | `block ended` | the step runs again on the login now live, or under its inherited profile |
 | The rotator points new launches at an in-use credit login through the default pointer, and the pointer did not name that login when the step's attempt was launched (a step on `$HOME/.claude`; see [#3733](https://github.com/rysweet/amplihack-rs/issues/3733)) | `credit pointer` | the step runs again on that credit login, since the retry resolves its launch again; the login in `~/.claude` stays as it was |
 | The login in `~/.claude` changes to a login the rotator records with no room (a step on `$HOME/.claude` with a rotate ledger) | `login full` | no retry: a wait for that login starts at once ([A swap onto a full login](#a-swap-onto-a-full-login)) |
 | A stop signal | `signal` | the step ends |
 | The process that started the step exits | `session ended` | the step ends |
 
-A login-change wait takes only `login changed`, `block lifted`,
-`block ended`, `credit pointer`, `login full`, `signal` and
-`session ended`: no capacity reading ends it
-([Login-change wait](./profile-command.md#login-change-wait)). Of those,
-`block lifted` and `block ended` end only a credit login's spend-limit wait.
-A login change in the same write as the block's end names the end
-`login changed`. A login change, or another login's room, seen in the same
-pass as the credit pointer names the end too; `credit pointer` comes before
-`login full`, so a step is moved to the credit login rather than made to
-wait for a full one. A step whose attempt already ran on the credit pointer
-and met a limit there is not ended `credit pointer` by the same pointer. A retry after `block ended` does not claim the login takes
-calls again, because no call on it was accepted.
+A login-change wait takes only `login changed`, `credit pointer`,
+`login full`, `signal` and `session ended`: no capacity reading ends it
+([Login-change wait](./profile-command.md#login-change-wait)). A login
+change, or another login's room, seen in the same pass as the credit pointer
+names the end; `credit pointer` comes before `login full`, so a step is
+moved to the credit login rather than made to wait for a full one. A step
+whose attempt already ran on the credit pointer and met a limit there is not
+ended `credit pointer` by the same pointer.
 
 One rotator write can both change the login and record room. Such a write
 ends the wait `rotator capacity`. Before a wait that reads capacity ends
@@ -635,58 +536,10 @@ never moved again. The moves end because each one adds a login to the step's
 tried set; then the step waits. A step with auto-switch off, or on
 `~/.claude`, does not move itself.
 
-### The earliest-reset deadline
-
-Every limit a step meets records a block on its login in the rotate ledger,
-ending at the reset the message stated
-([The limit record](#the-limit-record)), and the rotator records blocks of
-its own. The rotator wakes when a block ends. While auto-switch is on, a
-step's wait also ends at the earliest block end recorded on any other login
-the step could move to, plus 120 s, when that comes before its own deadline
-or it has none. Its start line then says `bound=earliest_reset+margin`, and
-its `reset=` field is still the step's own limit's reset. The retry runs on
-that login.
-
-The logins whose blocks count are:
-
-- every login the step has run on, each of which the
-  [candidate selection](./profile-command.md#candidate-selection) chose for
-  it;
-- every other stored login the candidate selection could move the step onto
-  once its block ends, whether or not the step has run there: a plan login
-  (never an overflow or API-key profile, whose spend the overflow gate
-  decides), not excluded, not holding another account's login nor leased to
-  another directory, and holding its own login.
-
-A step's record on a plan login that the login's stored reading shows has
-ended ([The limit record](#the-limit-record)) is not read here: the login can
-take the step now, through the selection, so its block does not time a wait.
-
-The inherited login is never one: its own reset already times the wait. In
-the reported run the step had run on one login of 23, so the second list is
-the one that ends its wait.
-
-```
-amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=2026-11-21 23:50:00 -08:00 until=2026-11-21 22:32:00 -08:00 bound=earliest_reset+margin limit=session ends_on=reset_or_room
-amplihack.recipe.usage_limit_wait end reason=reset reached
-amplihack.recipe.usage_limit_wait resume attempt=2
-amplihack: the earliest recorded reset among this step's logins has passed; rerunning this step under profile "lab" (auto-switch)
-```
-
-The retry is not checked first: no reading is taken after the block ends,
-and none is required. That has a cost when the block's end is wrong about
-the login, for example when its weekly window is still used up. The retry
-then spends one whole attempt, with the prompt's tokens, before it meets the
-limit. That limit is recorded like any other, the login joins the step's
-tried set, its new block times the next wait, and the step goes back to the
-move-or-wait loop. A block that has ended cannot end a second wait.
-
-Nothing is predicted from a usage reading. A host the rotator has never run
-on has no rotate ledger and records no block, so its waits end at their own
-reset. With auto-switch off the step may not move, so no other login's block
-ends its wait. Another login whose window resets is still seen through the
-wait's existing checks: a reading with room, or a rotator cycle with
-capacity. A login-change wait is never shortened.
+Once it waits, nothing is predicted from a usage reading. Another login
+whose window resets is seen through the wait's existing checks: a reading
+with room, or a rotator cycle with capacity. A login-change wait is never
+shortened.
 
 ### The login a wait names
 
@@ -707,16 +560,16 @@ either login ([#3754](https://github.com/rysweet/amplihack-rs/issues/3754)).
 
 Two changes follow.
 
-**The rotator records an overflow login's room from its spend block.** A
+**The rotator records an overflow login's room from this cycle's limits.** A
 cycle that leaves a marked overflow profile live (its `last_cycle.overflow`
-is `in` or `on`) writes `live_room: true` unless a spend block stands on that
-profile: its own block, or the API-key block for the API-key profile. This is
-the test the swap record already used for `overflow.spend_block` (#3484). A
-credit profile in use often reads 100% of its plan week, so its plan figures
-say nothing about room. Every other login keeps the plan rule: its session
-below `--session-at` and its week below 100%. A wait therefore ends, and the
-step runs again, when the rotator moves onto an overflow login or stays on one
-with no block standing.
+is `in` or `on`) writes `live_room: true` unless that profile met a limit in
+the same cycle. This is the test the swap record uses for
+`overflow.spend_block` (#3484), a field name its readers keep; it is never a
+stored mark. A credit profile in use often reads 100% of its plan week, so
+its plan figures say nothing about room. Every other login keeps the plan
+rule: its session below `--session-at` and its week below 100%. A wait
+therefore ends, and the step runs again, when the rotator moves onto an
+overflow login or stays on one that met no limit in that cycle.
 
 **A swap onto a full login starts that login's own wait.** The room gate
 still holds such a swap back from running the step again. When a wait for a
@@ -730,26 +583,21 @@ login change to a login the rotate ledger records with no room (its
    claims nothing about the login, and a wait for the new login starts at
    once. That wait's recipe-log `account=` is the new login, and its `limit=`
    comes from the rotator's swap record (`<rotate dir>/swap.json`) for that
-   login: `spend` for an overflow login a spend block stood on, `weekly` when
+   login: `spend` for an overflow login that met a limit in the cycle that
+   moved onto it, `weekly` when
    the week read 100% or more, otherwise `session`, and `unknown` when no swap
    record names that login.
-3. Its deadline is the earlier of the reset the rotate ledger records for a
-   block on the new login and the replaced wait's own deadline, and there is
-   none when neither exists. No timer is added.
+3. Its deadline is the replaced wait's own deadline, and there is none when
+   that wait had none. No timer is added.
 4. It ends when the rotator records room for the login now live
    (`rotator capacity`), when the login changes again to one with room
    (`login changed`), at its deadline, on a stop signal or at the end of the
-   session. At a deadline from the reset the rotate ledger records for a
-   block on the new login it ends `reset reached`. At the deadline it kept
-   from the replaced wait it ends `inherited deadline`
+   session. At the deadline it kept from the replaced wait it ends
+   `inherited deadline`
    ([#3757](https://github.com/rysweet/amplihack-rs/issues/3757)): nothing
    recorded room on the new login, so the step runs again once, and a limit
-   on that retry is not logged `reentered`. Two kept deadlines still end
-   `reset reached`: one equal to the new login's own recorded reset plus the
-   margin, which is taken as that login's, and one with
-   `bound=earliest_reset+margin`, the recorded end of another login's block,
-   where the retry moves to that login and a limit on it is logged
-   `reentered`. A further change to another full login repeats these steps.
+   on that retry is not logged `reentered`. A further change to another full
+   login repeats these steps.
 
 A capacity reading counts for the new wait if it was taken after the step met
 its limit, as it would have for the wait it replaced.
@@ -768,7 +616,7 @@ Every `start` line ends with two fields, in both sinks
 | Field | Values | Meaning |
 |-------|--------|---------|
 | `limit=` | `session`, `weekly`, `spend`, `credits`, `unknown` | The limit the wait is for, as the limit message named it. A login-change wait is always `spend`. A wait for a limit read from the auto-switch readings, or a bare `429`, is `unknown`. A wait started for a full login takes the kind the swap record read |
-| `ends_on=` | `reset_or_room`, `room`, `login_change` | What may end the wait. `reset_or_room`: its deadline, or before it a login with room or a change to one. `room`: no deadline; only a login with room or a change to one. `login_change`: a login-change wait, ended by the login changing or, on a credit login, by the end of its block |
+| `ends_on=` | `reset_or_room`, `room`, `login_change` | What may end the wait. `reset_or_room`: its deadline, or before it a login with room or a change to one. `room`: no deadline; only a login with room or a change to one. `login_change`: a login-change wait, ended by the login changing |
 
 Both are closed sets; no text from the harness reaches either. The fields are
 appended after `bound=`, so a reader that matched the line up to `bound=`
@@ -785,7 +633,6 @@ In the recipe log `account=<login>` takes the place of `harness=`, as before.
 | Part | What it is | What it does not do |
 |------|------------|---------------------|
 | The reset deadline | A wait whose limit stated a reset still ahead ends at that reset plus 120 s (`bound=reset+margin`), the reset held to its kind's window. The reset passing is a limit event: the failed login has recovered. | It never applies to a wait whose limit stated no usable reset. |
-| The earliest reset of another login | With auto-switch on, a wait ends at the earliest end of a limit block recorded on another login the step could move to, plus 120 s, when that comes first (`bound=earliest_reset+margin`), and the retry runs on that login ([The earliest-reset deadline](#the-earliest-reset-deadline)). | It never applies to a login-change wait, and it never makes a deadline later. |
 | The progress line | The wait wakes once a minute to write `progress remaining=<n>s`, or `progress remaining=none` for a wait with no deadline. | It reads no file, checks no account, launches nothing and ends nothing. |
 
 Nothing else in a wait is timed. Where no file event can be had, the wait
@@ -1044,10 +891,11 @@ output, login, host or path.
 
 - A Codex step launched directly is not supervised and does not wait
   ([#2949](https://github.com/rysweet/amplihack-rs/issues/2949)).
-- A forged `session` or `weekly` line can keep a login out of rotation, and a
-  step waiting, for up to five hours or seven days, and a forged `spend` line
-  until its stated reset, within 62 days
-  ([#3005](https://github.com/rysweet/amplihack-rs/issues/3005)).
+- A forged `session` or `weekly` line can keep a step waiting for up to five
+  hours or seven days, and a forged `spend` line until its stated reset,
+  within 62 days
+  ([#3005](https://github.com/rysweet/amplihack-rs/issues/3005)). It keeps
+  the login out of rotation for one rotate cycle.
 - No line reports how long a step has waited in total
   ([#3003](https://github.com/rysweet/amplihack-rs/issues/3003)).
 - A piped prompt is kept in memory for the life of the step and is not
@@ -1059,9 +907,3 @@ output, login, host or path.
 - Where no file event can be had, the wait cannot see a login gain room or
   the login change. It ends at its reset, on a stop signal or when its
   session ends ([A wait with no file events](#a-wait-with-no-file-events)).
-- On a host the rotator has never run on, no block is recorded, so a wait
-  ends at its own reset or on a reading with room, not at another login's
-  reset.
-- The retry after an earliest-reset wait takes no reading first. A block end
-  that was wrong about its login costs one attempt
-  ([The earliest-reset deadline](#the-earliest-reset-deadline)).

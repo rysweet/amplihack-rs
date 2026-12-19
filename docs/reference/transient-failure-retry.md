@@ -152,12 +152,13 @@ its table there.
 - **Spend limit on a credit-backed profile.** The classifier files it as
   `usage_limit` like any other limit. Separately, when the
   [login rotator](./profile-command.md#rotate-overflow) reads this message in
-  `claude -p /usage` for a profile marked as overflow, it blocks that profile
-  until the 1st of the next month and moves work elsewhere; see
+  `claude -p /usage` for a profile marked as overflow, it passes over that
+  profile while the reading shows the spend limit and moves work elsewhere;
+  see
   [Use usage credits when every plan login is exhausted](../howto/claude-profile-rotation.md#use-usage-credits-when-every-plan-login-is-exhausted).
-  The retry rules here do not change, and neither the classifier nor the
-  usage-limit wait ever writes an overflow block: only the rotator's probe
-  does (see [Overflow spend-limit block](./profile-command.md#overflow-spend-limit-block)).
+  The retry rules here do not change. Nothing here stores a mark that keeps
+  the profile out: a limit a step meets is handed to the next rotate cycle
+  once (see [Overflow spend limit](./profile-command.md#overflow-spend-limit)).
 - **Checked after work and environmental, before transient.** The order is
   `work` → `environmental` → `usage_limit` → `agent_api` →
   `transient_transport` → `indeterminate`, and the first class with a match

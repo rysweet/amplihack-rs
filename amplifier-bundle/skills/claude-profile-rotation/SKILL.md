@@ -178,9 +178,13 @@ directory.
   it. Tell the user when you see either line.
 - `profile switch <name>` onto it pins rotation there and keeps billing until
   `amplihack profile switch --none`. Do not switch onto it without asking.
-- An out-of-funds, revoked or rate-limited key blocks every API-key profile
-  with one ALERT. After the user has funded or replaced the key, clear it
-  with `amplihack profile overflow clear --platform`.
+- An out-of-funds, revoked or rate-limited key that a step meets is handed
+  to the next rotate cycle with one ALERT, for example
+  `ALERT: login <name> hit its API key exhausted; handed to the next rotate cycle`.
+  That cycle leaves the API-key profile out; later cycles decide from its
+  readings again. A cycle whose reading of the API-key profile shows a spend
+  limit logs `limit: API-key profile <name> hit its spend limit; no room this cycle`.
+  Tell the user to fund or replace the key.
 - A subscription profile with no OAuth login of its own is refused by `run`,
   `switch` and `--profile` launches with
   `error: profile <name> is a subscription profile with no login of its own; ...`,
@@ -200,10 +204,10 @@ grep -E ' (swap|ALERT:) ' ~/.claude-profiles/.auto-switch.d/rotate/rotate.log | 
 
 | ALERT | What to tell the user |
 |-------|-----------------------|
-| `no profile has capacity` | Every other plan login is known to be full or blocked, by a fresh reading or a last good one. Wait for a reset (the line gives the earliest block end as `blocked until <time>`) or add a profile. |
+| `no profile has capacity` | Every other plan login is known to have no room, by a fresh reading, a last good one, or a limit met this cycle (counted as `hit a limit this cycle`). Wait for a reset or add a profile. |
 | `no capacity known` | The rotator could not show that no login has room. The line counts why, for example `(candidates: 6 unknown (HTTP 429), 3 failed)`: `unknown` logins were not read (rate-limited, transport, identity unavailable, timeout, still running, probe error), `failed` logins have an expired or refused token, and `above week ceiling` logins are over `--target-week-max`. The probes failed, not the accounts, when they are unknown: run `amplihack profile usage`. Never tell the user no account has capacity from this line. |
 | `stay: live room <R>, ...` (not an ALERT) | The live login has room and no other login has `--margin` more. Nothing is wrong. `only a login in another organisation has room` means a login with room exists elsewhere, and the rotator moves to it once the live login has no room. `live room unknown` means the live probe failed: run `amplihack profile usage` for the live login. A `held after last swap` note means `--hold` is keeping a login at or above `--session-at` from taking over for now. |
-| `reject: <name> <reason>` (not an ALERT) | A target's fresh reading showed no room, so the rotator tried the next one. |
+| `reject: <name> <reason>` (not an ALERT) | A target's fresh reading showed no room, so the rotator tried the next one. `reject: <name> hit its <limit> this cycle` means a step, the stop hook or `profile note-limit` handed that limit to this cycle. |
 | `no login in ~/.claude` | Log in with plain `claude` first. |
 | `the account in ~/.claude is not the one the ledger names` | Someone ran `/login` in `~/.claude`. Log the named profile in again with `amplihack profile login <name>`, then delete `<root>/.auto-switch.d/rotate/ledger.json`. |
 | `rotate recovery is inconsistent` | Follow manual recovery below. |
@@ -218,8 +222,8 @@ included, is below 100% on both windows, and the next plan reset is known
 and more than `--overflow-wait` seconds away (default 1800). Until then the
 plan-room swap (`reason=plan-room`) moves `~/.claude` to the plan-room target
 with the most room it can use now. A target is a plan login below 100% on both
-windows with its week at or below `--target-week-max` (95%), no recorded
-block and a valid token; a login above the ceiling is never a target, however
+windows with its week at or below `--target-week-max` (95%), no limit met
+this cycle and a valid token; a login above the ceiling is never a target, however
 low its session reads. Targets are ranked by session use below `--session-at`
 first, then the most room, then the lowest weekly use, then name. While the
 live login has room, a target needs `--margin` more room than it, and a
@@ -236,8 +240,9 @@ the next plan reset is beyond the wait. Earlier releases used credits once
 every plan login reached `--session-at` or `--week-at`; tell users who
 notice credits starting later that this is intended.
 The overflow profile's own plan reading does not count: a credit account at
-100% of its plan limits is still used, and only a spend block moves work
-to the next overflow profile.
+100% of its plan limits is still used. Only a spend limit that a step meets
+on it, or a call on it that is not accepted, moves work to the next
+overflow profile, and only for that cycle.
 
 An unknown plan reset (no reading reports one) does **not** move work onto
 overflow unless the user opts in with `--overflow-unknown-reset 1`
@@ -336,7 +341,8 @@ interactive sessions onto a login whose plan windows read 100%.
 
 | ALERT | What to tell the user |
 |-------|-----------------------|
-| `overflow profile <name> hit its spend limit; blocked until <time>` | The probe read `You've hit your org's monthly spend limit` or `... has reached its monthly spend limit`: the credits are used up or turned off. The profile is not used until 00:00 UTC on the 1st of next month. After raising the limit or adding credits, run `amplihack profile overflow clear <name>`. If it says `rotator busy, retry`, run it again. |
+| `ALERT: login <name> hit its spend limit; handed to the next rotate cycle` | A step on the credit login met its spend limit: the credits are used up or turned off. The next cycle leaves the login out once. Tell the user to raise the limit or add credits. |
+| `overflow: credit login <name> not entered this cycle; a call on it was answered with a spend limit` (not an ALERT) | Before moving onto a credit login, the rotator makes one call on it. That call met the spend limit, so the login is passed over for this cycle and called again the next time a move to it is due. |
 
 A plan login *has capacity* when its probe gave `ok` and its session and
 week use are below `--session-at` and `--week-at`; `--margin` does not
@@ -347,9 +353,8 @@ mark, or `rotate stop`, does not stop spending while that login is in
 `~/.claude` and no plan login has the margin: the login stays there. To stop
 spending at once, tell the user to turn off usage credits or lower the spend
 limit at https://claude.ai/settings/usage, then remove the mark. If sessions
-on the overflow profile fail with the spend-limit message but `overflow list`
-shows no block: after `remove`, the rotator swaps it out only after three
-failed probes in a row; after `rotate stop`, nothing moves it.
+on the overflow profile fail with the spend-limit message after `remove`,
+the rotator swaps it out only after three failed probes in a row; after `rotate stop`, nothing moves it.
 
 ## API key as the last resort
 
@@ -405,7 +410,7 @@ What to tell the user:
 
 | ALERT | What to tell the user |
 |-------|-----------------------|
-| `the API key is blocked (<reason>) until <time>; API-key profiles are not used` | A supervised agent step failed with a key error: `key_exhausted` (out of funds), `key_revoked` (invalid key) or `key_rate_limited`. The first two last until cleared (stored as 62 days). After fixing the key: `amplihack profile overflow clear --platform`. |
+| `login <name> hit its API key exhausted; handed to the next rotate cycle` | A supervised agent step failed with a key error: `API key exhausted` (out of funds), `API key revoked` (invalid key) or `API key rate limited`. The next cycle leaves the API-key profile out once; later cycles decide from readings. Tell the user to fund or replace the key. `<limit> not handed to the rotator (API-key profile unknown)` means no API-key profile could be named, so nothing was handed on. |
 | `swap refused: <name> has no oauth login and is not an API-key profile` | The profile's login file has no OAuth login. Log it in again, or `kind set <name> api-key` if it is meant to bill per token. |
 | `API key profile <name> failed its login check (<reason>); not moving onto it` | No key is where plain `claude` will read it after the move. Report it to the user. On a host that bills only plan logins, unmark the profile with `amplihack profile overflow remove <name>`. Otherwise the user can put the key in `primaryApiKey` (`~/.claude.json`) or `env.ANTHROPIC_API_KEY` or `apiKeyHelper` (`~/.claude/settings.json`), but it then applies to plan logins too; never ask for the key value itself. |
 | `more than one API-key profile could be live in ~/.claude; no swap` | `~/.claude` holds a login without OAuth and the ledger does not say which API-key profile it belongs to. They all share one key, so the user needs only one: suggest `amplihack profile remove <extra> --yes` for the others, after asking. |
