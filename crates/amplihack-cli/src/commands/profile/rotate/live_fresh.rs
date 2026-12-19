@@ -114,6 +114,8 @@ use crate::commands::profile::ProfileError;
 
 #[path = "live_series.rs"]
 mod series;
+#[cfg(test)]
+pub use series::Fig;
 use series::week_ahead;
 pub use series::{Held, Point, Series, Weeks, Window, week_resets, window};
 use series::{session_resets, stale_at};
@@ -140,7 +142,7 @@ mod outlook;
 #[path = "live_stored.rs"]
 mod stored;
 pub use outlook::{Basis, Outlook, projected, with_outlook};
-pub(in crate::commands::profile::rotate) use stored::{aged, last_due, restored};
+pub(in crate::commands::profile::rotate) use stored::{aged, last_due, last_reading, restored};
 // Used inside the outlook and `stored`; the tests check them on their own.
 #[cfg(test)]
 pub use outlook::{map_reason, near};
