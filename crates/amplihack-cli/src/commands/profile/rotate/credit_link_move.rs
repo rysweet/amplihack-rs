@@ -40,10 +40,28 @@ pub(in crate::commands::profile::rotate) fn route(
     {
         return Ok(Route::Out(r));
     }
-    if basis.is_some_and(|s| s.linked_session.as_ref() == Some(to)) {
+    if basis.is_some_and(|s| s.linked_session.as_ref() == Some(to)) || link_in_for_tests(to) {
         return Ok(Route::In);
     }
     Ok(Route::Exchange)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The profile a lib test's swap takes the move in for, as a snapshot
+    /// with `linked_session` would give it.
+    pub(in crate::commands::profile::rotate) static LINK_IN: std::cell::RefCell<Option<ProfileName>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn link_in_for_tests(to: &ProfileName) -> bool {
+    LINK_IN.with(|c| c.borrow().as_ref() == Some(to))
+}
+
+#[cfg(not(test))]
+fn link_in_for_tests(_: &ProfileName) -> bool {
+    false
 }
 
 impl Route {

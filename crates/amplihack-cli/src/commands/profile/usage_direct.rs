@@ -615,7 +615,7 @@ pub(super) fn expires_in(v: &Value) -> Option<i64> {
 fn load(dir: &Path) -> Result<Creds, &'static str> {
     // Issue #3988: a folder holding the rotator's recorded credit link has
     // no login of its own; its login is the host file, read from there.
-    if super::rotate::credit_linked(&dir.join(CREDS)) {
+    if super::rotate::swap_check::credit_linked(&dir.join(CREDS)) {
         return Err(reason::NO_FILE);
     }
     match read_bounded_nofollow(&dir.join(CREDS), MAX_BODY) {

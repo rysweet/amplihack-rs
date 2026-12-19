@@ -226,10 +226,11 @@ pub fn authorize(
         let dir = store
             .verify_profile_dir(name)
             .map_err(|_| refused(UNAVAILABLE))?;
+        let creds = dir.join(crate::commands::profile::auto_switch::kit::CREDS);
+        // Issue #3988: the rotator's recorded link is no login of its own.
         if dir != outgoing_dir
-            && crate::commands::profile::auto_switch::kit::exists(
-                &dir.join(crate::commands::profile::auto_switch::kit::CREDS),
-            )
+            && crate::commands::profile::auto_switch::kit::exists(&creds)
+            && !super::swap_check::credit_linked(&creds)
         {
             return Err(refused(UNAVAILABLE));
         }

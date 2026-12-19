@@ -212,7 +212,7 @@ impl Ended {
 
 fn absent(path: &Path) -> bool {
     fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        || crate::commands::profile::rotate::credit_linked(path)
+        || crate::commands::profile::rotate::swap_check::credit_linked(path)
 }
 
 #[cfg(test)]

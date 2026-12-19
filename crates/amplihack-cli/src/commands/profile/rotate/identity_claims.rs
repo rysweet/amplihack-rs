@@ -132,7 +132,7 @@ type MetadataProbe<'a> = &'a dyn Fn(&std::path::Path) -> std::io::Result<std::fs
 fn absent(path: &std::path::Path, probe: MetadataProbe<'_>) -> Result<bool, &'static str> {
     match probe(path) {
         // Issue #3988: the rotator's recorded link is no login of its own.
-        Ok(m) if m.file_type().is_symlink() && super::credit_linked(path) => Ok(true),
+        Ok(m) if m.file_type().is_symlink() && super::swap_check::credit_linked(path) => Ok(true),
         Ok(_) => Ok(false),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(_) => Err(UNAVAILABLE),
