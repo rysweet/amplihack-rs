@@ -22,3 +22,7 @@ Part of [#3987](https://github.com/rysweet/amplihack-rs/issues/3987).
   session points new launches at it through the default pointer (#3733).
   No login file is moved, so the running session keeps working. Sessions
   already running on the login in `~/.claude` stay on it.
+- The rotator's pointer to the credit fallback ends at the first cycle that
+  no longer wants it, even when that cycle makes no move: for example when a
+  plan login has room while the live login's read still answers 429. Before,
+  new launches stayed on credits until the next swap.

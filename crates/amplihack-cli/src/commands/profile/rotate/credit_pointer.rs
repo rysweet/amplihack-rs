@@ -273,11 +273,20 @@ pub(super) fn point(
 /// (`fresh`, `Seen::live_fresh`), though the week at 100% makes the stay
 /// [`CycleOutcome::StayedUnread`]. Clears the pointer only while it still
 /// names the recorded login, then the record.
-pub(super) fn end(ctx: &Ctx, outcome: CycleOutcome, fresh: bool) -> Result<(), ProfileError> {
-    if !fresh && !matches!(outcome, CycleOutcome::Swapped | CycleOutcome::Stayed) {
+///
+/// Issue #3987: a pointer to the `--credit-fallback` login lasts only while
+/// the cycle wants it (`Seen::credit_pointable`). A stay on a live login
+/// whose read failed is no move, but when a plan login has room, or the
+/// evidence that the live login has none is gone, the hook no longer points,
+/// and new launches go back to `~/.claude`.
+pub(super) fn end(ctx: &Ctx, outcome: CycleOutcome, seen: &Seen) -> Result<(), ProfileError> {
+    let root = ctx.store.root();
+    let moved = seen.live_fresh || matches!(outcome, CycleOutcome::Swapped | CycleOutcome::Stayed);
+    let fallback = ctx.settings.credit_fallback;
+    let unwanted = |h: &ProfileName| fallback.is(h) && seen.credit_pointable.as_ref() != Some(h);
+    if !moved && !(fallback.name().is_some() && ours_or_warn(root).is_some_and(|h| unwanted(&h))) {
         return Ok(());
     }
-    let root = ctx.store.root();
     if ours_or_warn(root).is_some() {
         pointer::clear(root)?;
     }

@@ -50,11 +50,21 @@ fn reading(full: bool) -> Probed {
 /// One cycle: `work` live and full, `spare` full unless `spare_room`, and
 /// `fallback` named as the credit fallback when given.
 fn cycle(f: &Fleet, spare_room: bool, fallback: Option<&'static str>) -> CycleOutcome {
+    cycle_live(f, reading(true), spare_room, fallback)
+}
+
+/// [`cycle`] with the live login's reading `live`.
+fn cycle_live(
+    f: &Fleet,
+    live: Probed,
+    spare_room: bool,
+    fallback: Option<&'static str>,
+) -> CycleOutcome {
     let table = [("spare", reading(!spare_room))];
     run_tuned(
         f,
         reporter(),
-        reading(true),
+        live,
         &table,
         &[],
         Mode::Watch,
@@ -119,6 +129,27 @@ fn a_plan_login_with_room_ends_the_pointer() {
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("spare"), "{log}");
+    assert_eq!(pointed(&f), None, "{log}");
+    assert_eq!(marker(&f), None, "{log}");
+    assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+}
+
+/// The live read fails while a plan login has room, so the cycle stays and
+/// makes no move. The pointer for the named fallback ends all the same: the
+/// cycle no longer wants it. On the QA run, a live login whose read kept
+/// answering 429 kept new launches on credit while a plan login had room.
+#[test]
+fn a_failed_live_read_with_a_plan_login_with_room_ends_the_pointer() {
+    let (f, t) = host();
+    let _proc = override_proc_root(&t.root);
+    let before = login_file(&f, "credit-a");
+    cycle(&f, false, Some("credit-a"));
+    assert_eq!(pointed(&f), Some(name("credit-a")), "{}", f.log());
+    set_clock(clock() + 6 * 3600);
+    let outcome = cycle_live(&f, Probed::failed(), true, Some("credit-a"));
+    let log = f.log();
+    assert_ne!(outcome, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("work"), "{log}");
     assert_eq!(pointed(&f), None, "{log}");
     assert_eq!(marker(&f), None, "{log}");
     assert_eq!(login_file(&f, "credit-a"), before, "{log}");
