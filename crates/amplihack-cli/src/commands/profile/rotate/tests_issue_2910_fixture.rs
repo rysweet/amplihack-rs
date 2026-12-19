@@ -248,6 +248,7 @@ impl Fleet {
         l.overflow_blocked.insert(
             who.into(),
             OverflowBlock {
+                model: None,
                 at: clock() - 60,
                 until,
                 reason: kind.into(),

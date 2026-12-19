@@ -68,10 +68,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         measured_at,
         t,
     );
-    // Issues #3505, #3277, #3537, #3568: blocks this cycle shows have ended.
+    // Issues #3505, #3277, #3537, #3568, #3994: blocks this cycle shows have ended.
     if let Some(l) = ledger.as_mut() {
-        let at = (measured_at, t);
-        lift_blocks::lift_ended(l, snap, (&probe, &probes), &extra.accepted, at);
+        let at = (measured_at, t, s.models);
+        lift_blocks::lift_ended(l, snap, (&mut probe, &mut probes), &extra.accepted, at);
     }
     // Issue #3181: a reading below the window's highest is decided at that highest; probes stay.
     let high = ledger.as_ref().map(|l| &l.high_water);

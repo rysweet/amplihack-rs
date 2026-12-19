@@ -23,6 +23,16 @@
 //!   its Claude tail, resolved as the launch resolves it, names exactly one
 //!   model. With no `--model`, nothing else is read.
 //!
+//! Issue #3994: a session or weekly limit whose message names no model and
+//! states no spend window, met on a positively plan login by a step whose
+//! own model can be told, writes the block it wrote before, with the same
+//! end and reason, and also states the step's model in it
+//! (`note_model_block`). The reading that ends such a block leaves a #3706
+//! record for that model in its place (`spend_blocks::block_model`), so a
+//! limit that was on the step's model is not lost when the login's two
+//! windows show room. A stop whose model cannot be told writes the block
+//! with no model, as before.
+//!
 //! The model is resolved only at such a stop, so a step that meets no limit
 //! makes no extra read. Where no login can be checked (no profile root, no
 //! login to name), the line names the step's model with no plan check;
@@ -73,6 +83,20 @@ pub fn model(
     named.or_else(|| applies(kind, window).then(step).flatten())
 }
 
+/// Issue #3994: whether a stop of `kind` stating `window` writes a block
+/// that states the step's own model: a session or weekly limit stating no
+/// spend window.
+fn window_stop(kind: LimitKind, window: Option<LimitKind>) -> bool {
+    matches!(kind, LimitKind::Session | LimitKind::Weekly) && window.is_none()
+}
+
+/// Whether `login` under `root` is positively a plan login: the settings
+/// and the profile kinds were read, and it is in neither set
+/// (`credit::not_plan`).
+fn plan_login(root: &Path, login: &ProfileName) -> bool {
+    not_plan(root, home_dir().as_deref()).is_some_and(|not| !not.contains(login))
+}
+
 /// The model a stop on `login` under `root` is recorded for when its
 /// message named none: the step's own, for a spend limit stating no window
 /// on a plan login. `step` is called only then.
@@ -83,16 +107,16 @@ fn on_plan_login(
     window: Option<LimitKind>,
     step: impl FnOnce() -> Option<LimitModel>,
 ) -> Option<LimitModel> {
-    if !applies(kind, window) {
-        return None;
-    }
-    let plan = not_plan(root, home_dir().as_deref()).is_some_and(|not| !not.contains(login));
-    plan.then(step).flatten()
+    (applies(kind, window) && plan_login(root, login))
+        .then(step)
+        .flatten()
 }
 
 /// A limit whose message named no model, met on `login`: the #3706 record
 /// for the step's own model on a plan login (see the module docs), else the
-/// block it wrote before (`note_window_block`).
+/// block it wrote before (`note_window_block`). Issue #3994: a session or
+/// weekly block on a plan login also states the step's own model when it
+/// can be told. `step` is called at most once, and only at such a stop.
 pub fn note_on_login(
     root: &Path,
     login: &ProfileName,
@@ -101,6 +125,12 @@ pub fn note_on_login(
     (kind, window): (LimitKind, Option<LimitKind>),
     step: impl FnOnce() -> Option<LimitModel>,
 ) {
+    if window_stop(kind, window) && plan_login(root, login) {
+        return match step() {
+            Some(model) => super::super::note_model_block(root, login, at, until, kind, model),
+            None => super::super::note_window_block(root, login, at, until, kind, window),
+        };
+    }
     match on_plan_login(root, login, kind, window, step) {
         Some(model) => super::note_model_limit(root, login, at, until, model),
         None => super::super::note_window_block(root, login, at, until, kind, window),

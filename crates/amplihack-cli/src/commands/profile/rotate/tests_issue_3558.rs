@@ -163,6 +163,7 @@ impl Case {
 
 fn spend_block() -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at: NOW - HOUR,
         until: NOW + DAY,
         reason: "spend_limit".into(),

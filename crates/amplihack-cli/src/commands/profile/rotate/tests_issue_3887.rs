@@ -255,6 +255,7 @@ fn ledger_at_every_limit() -> RotateLedger {
     }
     for name in names.iter().take(MAX_BLOCKS) {
         let block = OverflowBlock {
+            model: None,
             at: now,
             until: now + 86_400,
             reason: kind.clone(),

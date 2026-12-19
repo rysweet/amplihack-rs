@@ -125,6 +125,7 @@ fn log_text(r: &Root) -> String {
 
 fn spend(at: i64, until: i64) -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at,
         until,
         reason: SPEND_LIMIT.into(),

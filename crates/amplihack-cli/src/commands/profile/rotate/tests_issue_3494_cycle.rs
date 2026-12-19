@@ -119,6 +119,7 @@ fn block(f: &Fx, who: &str) {
     l.overflow_blocked.insert(
         who.into(),
         OverflowBlock {
+            model: None,
             at: now() - 60,
             until: now() + 3600,
             reason: "spend_limit".into(),
