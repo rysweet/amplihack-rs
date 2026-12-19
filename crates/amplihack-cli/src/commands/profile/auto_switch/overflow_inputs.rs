@@ -12,7 +12,9 @@
 //! reading in `usage.json`, taken after the block, shows has room in both
 //! windows is not in the blocked list (`step_block::standing_blocks`). The
 //! rotate ledger is not rewritten: the rotator's next cycle removes it, or
-//! it lapses at its end.
+//! it lapses at its end. Issue #3994: a block that states the step's model
+//! stays in the blocked list, because only the rotator's cycle leaves the
+//! record of a limit on that model when it ends the block.
 //!
 //! Issue #1700: the order is the rotator's (`overflow::tiers_of`): the credit
 //! profiles, then the first API-key profile, whose block counts as one of

@@ -26,6 +26,16 @@
 //! file, kinds, ledger or `usage.json` that cannot be read leaves every
 //! block standing. Blocks with no kind, blocks of a kind this binary does
 //! not know, and blocks on a login that is not a plan login are unchanged.
+//!
+//! Issue #3994: a step's block that states the step's model
+//! (`OverflowBlock::model`) is never ended here. When the rotator's cycle
+//! ends such a block it leaves a record of a limit on that model in its
+//! place (`block_model::convert`). These readers write nothing, so ending it
+//! here would leave no record, and the selection could put the next step on
+//! that model back on the login. It stands until the rotator's cycle ends
+//! it or until its `until`, which is never later than the record would have
+//! ended. On a host with no running rotator the login is so held for every
+//! model until then, not only for the step's own.
 
 use super::super::ledger::{OverflowBlock, RotateLedger, RotateState, active_blocks};
 use super::super::spend_blocks::window_reset::{Room, room_seen, step_written};
@@ -40,7 +50,7 @@ use std::path::Path;
 
 /// The blocks of `ledger` in force at `now`, less each step's block on a
 /// plan login that the login's reading in `usage.json` under `root` shows
-/// has ended. `not_plan` gives every login that is not a plan login (the
+/// has ended. A block that states a model always stands (issue #3994). `not_plan` gives every login that is not a plan login (the
 /// overflow order and the API-key profiles), and is asked only when a
 /// step's block stands; `None` from it leaves every block standing.
 pub(crate) fn standing_blocks(
@@ -52,7 +62,7 @@ pub(crate) fn standing_blocks(
     let mut blocks = active_blocks(ledger, now);
     let step: Vec<String> = blocks
         .iter()
-        .filter(|(_, b)| step_written(b))
+        .filter(|(_, b)| step_written(b) && b.model.is_none())
         .map(|(n, _)| n.clone())
         .collect();
     if step.is_empty() {

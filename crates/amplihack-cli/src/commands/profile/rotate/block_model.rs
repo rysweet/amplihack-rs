@@ -27,9 +27,17 @@
 //! the login's probe at once, so the same cycle decides on it; the cycle
 //! converts again under the lock on the ledger it saves, with one line for
 //! each record written.
+//!
+//! A step that finds the rotator holding the lock hands it the block
+//! (`step_handoff`), and with it the record the block leaves ([`hand_on`]),
+//! as a second hand-off: the hand-off format has no block that states a
+//! model, and an earlier binary's rotator still applies the block. The
+//! record has the block's own `at` and end, as [`record`] gives, so it never
+//! outlives the block and changes nothing while the block stands.
 
-use super::super::ledger::RotateLedger;
 use super::super::ledger::model_limit::{self, ModelLimit};
+use super::super::ledger::{RotateLedger, RotateState};
+use super::super::step_block::handoff;
 use super::OverflowBlock;
 use crate::commands::profile::name::ProfileName;
 use amplihack_utils::limit_model::LimitModel;
@@ -74,6 +82,27 @@ pub(in crate::commands::profile::rotate) fn convert(
         }
     }
     wrote
+}
+
+/// Hands the rotator the record of a limit on `model` that the block
+/// `(at, until)` just handed on for `login` leaves when it ends. A hand-off
+/// that cannot be written says so on stderr, and the block still stands.
+pub(in crate::commands::profile::rotate) fn hand_on(
+    rs: &RotateState,
+    login: &ProfileName,
+    at: i64,
+    until: i64,
+    model: LimitModel,
+) {
+    let rec = ModelLimit {
+        at,
+        until,
+        stated: true,
+        credit: false,
+    };
+    if rec.valid() {
+        handoff::hand_on_model(rs, login, model, rec);
+    }
 }
 
 #[cfg(test)]

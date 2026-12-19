@@ -54,7 +54,7 @@ use super::ledger::{
 use super::log::{msg, timestamp};
 use super::overflow::{OverflowInput, decide_overflow};
 use super::settings::Settings;
-use super::step_block::{handoff, note_limit_block, writes_block};
+use super::step_block::{handoff, note_limit_block, note_model_block, writes_block};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
@@ -379,6 +379,54 @@ fn a_busy_rotator_is_handed_the_block_and_the_step_never_stalls() {
     assert_eq!(handoff::pending(&r.rs).len(), 1, "one hand-off waits");
     drop(_held);
     assert!(loaded(&r).overflow_blocked.is_empty());
+}
+
+#[test]
+fn issue_3994_a_busy_rotator_is_handed_the_blocks_model_with_the_block() {
+    // A weekly stop naming no model, met by a step on Fable, while the
+    // rotator holds the lock: the block is handed on as before, and so is
+    // the record its end would leave, so the model is not lost.
+    let r = root();
+    let state = State::new(&r.rs.root).unwrap();
+    let held = state
+        .try_lock(Duration::from_secs(1))
+        .unwrap()
+        .expect("the test takes the lock first");
+    let until = NOW + 3 * DAY;
+    note_model_block(
+        &r.path,
+        &n("login-bf"),
+        NOW,
+        Some(until),
+        LimitKind::Weekly,
+        LimitModel::Fable,
+    );
+    assert_eq!(handoff::pending(&r.rs).len(), 2, "two hand-offs wait");
+    drop(held);
+    let mut out = super::log::Sink::new(None, false, true);
+    handoff::apply_pending(&r.rs, NOW + 1, &mut out);
+    let l = loaded(&r);
+    let b = l.overflow_blocked.get("login-bf").expect("the block");
+    assert_eq!((b.at, b.until), (NOW, until));
+    let rec = l
+        .model_limits
+        .get("login-bf", LimitModel::Fable)
+        .expect("the record");
+    assert_eq!(
+        (rec.at, rec.until, rec.stated, rec.credit),
+        (NOW, until, true, false)
+    );
+    assert!(handoff::pending(&r.rs).is_empty());
+    // The same stop with the model unknown hands on the block alone.
+    let r = root();
+    let held = State::new(&r.rs.root)
+        .unwrap()
+        .try_lock(Duration::from_secs(1))
+        .unwrap()
+        .expect("free");
+    note_limit_block(&r.path, &n("login-bf"), NOW, Some(until), LimitKind::Weekly);
+    assert_eq!(handoff::pending(&r.rs).len(), 1, "one hand-off waits");
+    drop(held);
 }
 
 #[test]

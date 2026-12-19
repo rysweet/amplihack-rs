@@ -93,6 +93,8 @@
 //!    The block is then handed to the rotator instead ([`handoff`], issue
 //!    #3515), which applies it under the lock at its next cycle by the same
 //!    rules ([`apply`]). Only a hand-off that cannot be written is lost.
+//!    Issue #3994: a block that states the step's model is handed on with
+//!    the record it would leave when it ends (`block_model::hand_on`).
 //! 4. **Load**; a ledger that disappeared between 0 and 3 is left alone,
 //!    with a line on stderr (issue #3755).
 //! 5. **Expired blocks are pruned**, so that a block left for this login is
@@ -260,6 +262,9 @@ fn note_block(
         // Issue #3515: the rotator held the lock; the block is handed to it,
         // not lost, and the rotator logs one line when it applies the block.
         Err(BUSY) if handoff::hand_on(&rs, login, at, until, kind) => {
+            if let Some(model) = model {
+                super::spend_blocks::block_model::hand_on(&rs, login, at, until, model);
+            }
             logged(&msg::step_limit_block_handed_on(login, kind))
         }
         Err(why) => report(
