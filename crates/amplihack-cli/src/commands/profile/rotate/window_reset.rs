@@ -71,7 +71,9 @@
 
 use super::super::decide::{Probed, Reading, Win};
 use super::super::fresh::taken_at;
+use super::super::ledger::model_limit::ModelLimits;
 use super::super::observe::Snap;
+use super::block_model::without_stated_since;
 use super::{CREDIT_LIMIT, OverflowBlock, SESSION_LIMIT, SPEND_LIMIT, WEEK_LIMIT};
 use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
@@ -224,10 +226,16 @@ pub(crate) fn step_written(b: &OverflowBlock) -> bool {
 /// Issue #3537: when `p`, a reading of the plan login `b` is on, shows room
 /// in both windows ([`room_seen`]): the time it was taken. `None` for a
 /// block no step wrote. Issue #3994: a block that states its model is read
-/// on the session and all-models week alone ([`Room::aggregate`]).
+/// on the session and all-models week alone ([`Room::aggregate`]). A block
+/// that states none is read without the weeks presented for `limits`'
+/// stated records on `login` written at or after its `at`
+/// (`block_model::without_stated_since`): a later step's model, kept beside
+/// the block, holds that model, and never the whole login, once a reading
+/// would end the block.
 pub(in crate::commands::profile::rotate) fn plan_room(
     b: &OverflowBlock,
-    p: &Probed,
+    (login, p): (&ProfileName, &Probed),
+    limits: &ModelLimits,
     measured_at: i64,
 ) -> Option<i64> {
     if !step_written(b) {
@@ -235,18 +243,22 @@ pub(in crate::commands::profile::rotate) fn plan_room(
     }
     let room = match b.model {
         Some(_) => Room::aggregate(p, measured_at)?,
-        None => Room::of(p, measured_at)?,
+        None => {
+            let p = without_stated_since(p, limits, login.as_str(), b.at);
+            Room::of(&p, measured_at)?
+        }
     };
     room_seen(b, &room)
 }
 
 /// Issue #3537: ends each standing block a step wrote on a plan login (any
 /// login not in `overflow`, the cycle's overflow order) that a reading in
-/// `readings` shows has room ([`plan_room`]), at the cycle's clock `now`, as
-/// [`lift`] ends a block, and returns those logins. A block an earlier rule
-/// ended this cycle already ends at or before `now`, so it is skipped.
+/// `readings` shows has room ([`plan_room`], beside the ledger's model
+/// records `limits`), at the cycle's clock `now`, as [`lift`] ends a block,
+/// and returns those logins. A block an earlier rule ended this cycle
+/// already ends at or before `now`, so it is skipped.
 pub(in crate::commands::profile::rotate) fn lift_plan<'a>(
-    blocks: &mut BTreeMap<String, OverflowBlock>,
+    (blocks, limits): (&mut BTreeMap<String, OverflowBlock>, &ModelLimits),
     readings: impl IntoIterator<Item = (&'a ProfileName, &'a Probed)>,
     overflow: &[ProfileName],
     measured_at: i64,
@@ -263,7 +275,7 @@ pub(in crate::commands::profile::rotate) fn lift_plan<'a>(
         if now >= b.until || b.at >= now {
             continue;
         }
-        let Some(read) = plan_room(b, p, measured_at) else {
+        let Some(read) = plan_room(b, (name, p), limits, measured_at) else {
             continue;
         };
         b.until = read.min(now).max(b.at.saturating_add(1));

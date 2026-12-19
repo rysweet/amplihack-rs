@@ -15648,6 +15648,12 @@ rounded down. It is read once, after the `stop_hook_active` check in step 3 of
 | Entry | Only the `timestamp` field is read. Lines are read from the last complete one back, and the first JSON line whose `timestamp` is an RFC 3339 string in range gives the stop time. A line with a number, a missing field or no JSON is passed over (issue #3994): current clients write untimed lines, such as `last-prompt` and `cost-state`, after the limit error when a session ends. With no such line in the tail there is no stop time. |
 | Range | Accepted only when it is after 1970 and not after the hook's start (`0 < stop <= start`). A line outside the range is passed over. |
 
+A time from an earlier timed line can be earlier than the true stop. The
+block written from the stop then starts earlier too, and a reading taken
+between that line and the true stop that still showed room in both windows
+would end it by the plan-login room test. The gap is usually a moment, and
+a window that is full reads full after the stop.
+
 When `transcript_path` is absent, or any rule fails, there is no stop time
 and the hook decides exactly as it would without one. The stop time is
 never logged and never reaches `resume.log`, stderr, stdout, the resume

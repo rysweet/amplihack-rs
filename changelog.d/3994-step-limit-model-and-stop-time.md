@@ -11,7 +11,8 @@
   reading, since only the rotator's cycle writes the record. A block handed
   to a busy rotator is handed on with that record. A step that finds a
   block already standing on the login keeps its model as the same record,
-  ending at that step's stated reset
+  ending at that step's stated reset. That record holds only its model: a
+  reading with room still ends the standing block, which states no model
   ([#3994](https://github.com/rysweet/amplihack-rs/issues/3994)).
 - The `StopFailure` hook takes a print-mode stop's time from the last
   transcript line that carries a timestamp, not only from the last line.

@@ -17,6 +17,7 @@ use super::super::cycle::CycleOutcome;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{Fleet, lines_with, name};
 use super::super::decide::{Decision, Probed};
 use super::super::ledger::OverflowBlock;
+use super::super::ledger::model_limit::{self, ModelLimit};
 use super::super::log::msg;
 use super::super::settings::HostModels;
 use super::super::step_block::spend::note_on_login;
@@ -159,8 +160,9 @@ fn a_fable_stop_on_a_login_whose_block_stands_keeps_its_model_and_moves() {
     // step on Fable meets the same stop a moment later and finds that block
     // standing. Its model is kept as the record its block would have left,
     // so the next reading moves off `work` for Fable, as it does when a busy
-    // rotator is handed the same stop, and the model is not lost to a reading
-    // that would otherwise have ended the first block.
+    // rotator is handed the same stop. The record holds Fable only: the
+    // reading shows room, so the first block ends as it does on main, and
+    // `work` is back for every other model.
     exercise(&["other"], |f, ctx, start| {
         step_stop(f, "work", start, None);
         assert_eq!(step_stop(f, "work", start, Some(FABLE)), 1);
@@ -181,15 +183,50 @@ fn a_fable_stop_on_a_login_whose_block_stands_keeps_its_model_and_moves() {
         let outcome = cycle(ctx, start, live, &table);
         assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
         assert!(f.live_is("other"), "{}", f.log());
-        // The record is read as a full Fable week on `work`, so this reading
-        // does not end the first block either (`window_reset::figures` takes
-        // the largest week): both stand until the stop's stated reset, as
-        // they do when a busy rotator is handed the same stop.
+        // The record is set aside when the block's room test reads `work`
+        // (`block_model::without_stated_since`), so the 55% reading ends the
+        // block, and the record alone stays, to its stated reset.
+        let l = f.e.rs.load_ledger().unwrap().unwrap();
+        let standing = l.overflow_blocked.get("work");
+        assert!(
+            standing.is_none_or(|b| b.until <= start),
+            "{standing:?}\n{}",
+            f.log()
+        );
+        let ended = msg::block_room_seen(&name("work"));
+        assert_eq!(lines_with(&f.log(), &ended).len(), 1, "{}", f.log());
+        let kept = l.model_limits.get("work", FABLE).expect("the record stays");
+        assert_eq!((kept.at, kept.until), (at, until));
+    });
+}
+
+#[test]
+fn a_stated_record_older_than_the_block_still_counts_in_its_room_test() {
+    // A Fable record written before a model-less block is not what a later
+    // step stated beside that block, so it is read as before (#3706): the
+    // full Fable week it presents keeps the block standing, as on main.
+    exercise(&["other"], |f, ctx, start| {
+        let (at, until) = stop_at(start);
+        let mut l = f.e.rs.load_ledger().unwrap().unwrap();
+        let rec = ModelLimit {
+            at: at - 60,
+            until,
+            stated: true,
+            credit: false,
+        };
+        assert_eq!(
+            model_limit::insert(&mut l, &name("work"), FABLE, rec, start),
+            Ok(true)
+        );
+        f.e.rs.save_ledger(&l).unwrap();
+        step_stop(f, "work", start, None);
+        assert_eq!(block(f, "work").map(|b| b.at), Some(at));
+        let (live, table) = readings(start);
+        confirm_with(&table[1].1);
+        cycle(ctx, start, live, &table);
         let l = f.e.rs.load_ledger().unwrap().unwrap();
         let standing = l.overflow_blocked.get("work").expect("the block");
         assert_eq!((standing.at, standing.until), (at, until), "{}", f.log());
-        let kept = l.model_limits.get("work", FABLE).expect("the record stays");
-        assert_eq!((kept.at, kept.until), (at, until));
     });
 }
 

@@ -33,25 +33,59 @@
 //! as a second hand-off: the hand-off format has no block that states a
 //! model, and an earlier binary's rotator still applies the block. The
 //! record has the block's own `at` and end, as [`record`] gives, so it never
-//! outlives the block and changes nothing while the block stands.
+//! outlives the block.
 //!
 //! A step whose block finds one already standing on the login writes no
 //! block, but keeps its model the same way, as that record, under the same
 //! lock ([`on_stand`]). Otherwise the model would be lost when a reading
 //! ends the standing block, and the same stop would leave a different
-//! ledger depending only on whether the rotator held the lock. While that
-//! record stands, a reading presents its model's week as full, so it does
-//! not end the standing block either (`window_reset::figures` takes the
-//! largest week); both end by time, as on the hand-off path.
+//! ledger depending only on whether the rotator held the lock.
+//!
+//! On both paths the record stands beside a block that states no model.
+//! A reading presents the record's model as a full week, so the #3537 room
+//! test of that block reads the login without the weeks of stated records
+//! written at or after the block's `at` (`window_reset::plan_room`,
+//! [`without_stated_since`]). A reading with room then ends the
+//! block as it would with no record, and the record alone holds its model
+//! to its end; the login is back for every other model.
 
-use super::super::ledger::model_limit::{self, ModelLimit};
+use super::super::decide::Probed;
+use super::super::ledger::model_limit::{self, ModelLimit, ModelLimits};
 use super::super::ledger::{RotateLedger, RotateState};
 use super::super::log::msg;
 use super::super::step_block::{self, handoff};
 use super::OverflowBlock;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_parse::UsageWindow;
 use amplihack_utils::limit_model::LimitModel;
 use std::collections::BTreeMap;
+
+/// `probe` without the weeks `model_limit::apply` added for `login`'s
+/// stated records written at or after `since`, the `at` of a step's block
+/// that states no model. Such a record is what a later step on that login
+/// stated for its own model ([`on_stand`], [`hand_on`]), and it is that
+/// model's limit, not the login's: the room test of the block (#3537)
+/// reads the login without it, so the record cannot keep the whole login
+/// blocked. A record written before the block is read as before (#3706).
+pub(in crate::commands::profile::rotate) fn without_stated_since(
+    probe: &Probed,
+    limits: &ModelLimits,
+    login: &str,
+    since: i64,
+) -> Probed {
+    let set_aside = |w: &UsageWindow| {
+        limits
+            .of_login(login)
+            .any(|(m, rec)| rec.stated && rec.at >= since && rec.added(m, w))
+    };
+    let weeks = &probe.windows.week_models;
+    let kept: Vec<UsageWindow> = weeks.iter().filter(|w| !set_aside(w)).cloned().collect();
+    let mut out = probe.clone();
+    if kept.len() != weeks.len() {
+        out.set_model_weeks(kept);
+    }
+    out
+}
 
 /// The record a block `b` that stated a model leaves when a reading ends it
 /// before `t`, with its model, or `None` when it leaves none.

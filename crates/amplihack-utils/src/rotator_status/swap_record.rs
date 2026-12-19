@@ -314,8 +314,19 @@ struct LastEntry {
 /// within `0 < t <= start` gives the time. Lines without one are passed
 /// over (issue #3994): current clients write untimed lines such as
 /// `last-prompt` and `cost-state` after the limit error when a session
-/// ends, and a print-mode session ends while its hook starts. An earlier
-/// time than the true stop errs the cheap way (see [`STOP_SLACK_SECS`]).
+/// ends, and a print-mode session ends while its hook starts.
+///
+/// A time taken from an earlier timed line can be earlier than the true
+/// stop, and that has two costs. For a swap record it errs the cheap way
+/// (see [`STOP_SLACK_SECS`]): a swap between that line and the stop is read
+/// as after the stop, and the session gets one `continue` it may not need.
+/// For the block the rotator writes from the stop (`profile note-limit`),
+/// the earlier time is the block's `at`, and a reading taken after that
+/// `at` but before the true stop that still showed room ends the new block
+/// by the #3537 room test, which asks only that a reading follow `at`. The
+/// gap is the time between the last timed line and the stop, usually a
+/// moment, and a session or week that is in fact full reads full after
+/// the stop, but a reading inside that gap is not ruled out.
 ///
 /// `None` when the file is missing, a symlink, not a regular file, not
 /// owned by the current user or writable by the group or others, or when no

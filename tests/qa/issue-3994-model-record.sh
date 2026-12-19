@@ -22,6 +22,11 @@
 #      is left, and the watch stays.
 #   U. As A, with `--models Opus`: the record is left, but Fable is not
 #      counted by this host, so the watch stays.
+#   S. A block that states no model stands on `live`, and beside it the
+#      record a second step on Fable kept (`block_model::on_stand`, or the
+#      busy-rotator hand-off): stated, with the block's own `at` and end.
+#      The reading ends the block as it would with no record, the Fable
+#      record stays, and the same cycle moves to `other`.
 #   D. Part (d). The real `amplihack-hooks limit-resume` runs under a
 #      stand-in `claude -p` on `~/.claude` after a session limit stop on the
 #      live login. The transcript ends, as current clients write it, in
@@ -312,10 +317,22 @@ put_block() { # model
   echo "  step block on live: $(jq -c '.overflow_blocked.live | {reason, kind, model, until_minus_at: (.until - .at)}' "$(LEDGER)")"
 }
 
+# The record a second step on Fable keeps beside a standing block that
+# states no model: stated, with the block's own `at` and end.
+put_record() { # model
+  local tmp; tmp="$(LEDGER).qa"
+  jq --arg m "$1" --argjson at "$BLOCK_AT" --argjson until "$BLOCK_UNTIL" \
+    '.model_limits = ((.model_limits // {}) + {"live": {($m): {at: $at, until: $until, stated: true}}})' \
+    "$(LEDGER)" > "$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$(LEDGER)"
+  echo "  step record on live: $(jq -c '.model_limits.live' "$(LEDGER)")"
+}
+
 # One case: the watch's first cycle stays on `live` with room; the watch is
 # stopped, the step's block written, and the watch started again for one
 # more cycle on the reading that ends it.
-run_case() { # name model flags...
+run_case() { # name model flags...; RECORD_MODEL adds a stated record beside the block
   local name=$1 model=$2
   shift 2
   new_home "$name" live spare other
@@ -329,6 +346,7 @@ run_case() { # name model flags...
   swapped && soft "case $name: the watch moved before the step's block"
   [[ -f "$(LEDGER)" ]] || fail "case $name: the watch left no ledger"
   put_block "$model"
+  [[ -z "${RECORD_MODEL:-}" ]] || put_record "$RECORD_MODEL"
   mark_log
   watch_start "$@"
   cycle_wait 0 $((INTERVAL * 3 + 30)) || soft "case $name: no cycle line after the block"
@@ -377,6 +395,18 @@ run_case model-u Fable --models Opus
 ! grep -Eq " swap live->" <<< "$LOG" || soft "case U: the watch moved for a model it does not count"
 [[ "$(live_token)" == "qa-live" ]] || soft "case U: ~/.claude holds $(live_token)"
 pass "case U: with --models Opus the Fable record was left and the watch stayed"
+fi
+
+# --- Case S: a block with no model, and a step's Fable record beside it ---
+if want S; then
+RECORD_MODEL=Fable run_case model-s ""
+[[ -z "$STANDING" ]] || soft "case S: the block with no model still stands: $STANDING"
+[[ "$(jq -r '.Fable.until // empty' <<< "$RECORD")" == "$BLOCK_UNTIL" ]] || soft "case S: the Fable record did not stay with its end"
+grep -q "unblock: step block on plan login live ended; a later reading shows both windows below 100%" <<< "$LOG" || soft "case S: no line for the ended block"
+grep -q " swap live->other " <<< "$LOG" || soft "case S: no swap live->other"
+! grep -q " swap live->spare " <<< "$LOG" || soft "case S: the move went to spare, whose Fable week is full"
+[[ "$(live_token)" == "qa-other" ]] || soft "case S: ~/.claude holds $(live_token)"
+pass "case S: the reading ended the block with no model, the step's Fable record stayed, and the same cycle moved live->other"
 fi
 
 # --- Cases D and E: a print-mode stop whose transcript ends in untimed lines --

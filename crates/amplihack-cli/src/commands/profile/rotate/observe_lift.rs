@@ -76,5 +76,6 @@ fn lift_read(
     lift_contradicted(&mut l.overflow_blocked, read, &credit, on, measured_at, t);
     // Issue #3537: a step's block on a plan login with room in both.
     let read = readings(live, probe, probes);
-    lift_plan(&mut l.overflow_blocked, read, &credit, measured_at, t);
+    let blocks = (&mut l.overflow_blocked, &l.model_limits);
+    lift_plan(blocks, read, &credit, measured_at, t);
 }

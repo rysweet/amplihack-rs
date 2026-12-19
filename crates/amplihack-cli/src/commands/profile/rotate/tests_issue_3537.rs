@@ -370,12 +370,24 @@ fn only_a_step_block_on_a_plan_login_is_ended_by_room() {
     for (case, b, p, ends) in cases {
         let plan = n("plan");
         let mut blocks = BTreeMap::from([("plan".to_string(), b.clone())]);
-        let ended = lift_plan(&mut blocks, [(&plan, &p)], &[], measured, now);
+        let ended = lift_plan(
+            (&mut blocks, &Default::default()),
+            [(&plan, &p)],
+            &[],
+            measured,
+            now,
+        );
         assert_eq!(ended.len() == 1, ends, "{case}");
         // A login in the overflow order is never ended by this rule.
         let mut blocks = BTreeMap::from([("plan".to_string(), b)]);
         let order = [plan.clone()];
-        let ended = lift_plan(&mut blocks, [(&plan, &p)], &order, measured, now);
+        let ended = lift_plan(
+            (&mut blocks, &Default::default()),
+            [(&plan, &p)],
+            &order,
+            measured,
+            now,
+        );
         assert!(ended.is_empty(), "{case}");
     }
 }

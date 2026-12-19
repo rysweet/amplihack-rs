@@ -53,7 +53,13 @@ pub(in crate::commands::profile::rotate) fn lift_locked(
     }
     // Issue #3537: a step's block on a plan login with room in both windows.
     let read = readings(snap.measured_live(), probe, probes);
-    let plan = lift_plan(&mut l.overflow_blocked, read, &credit, measured_at, t);
+    let plan = lift_plan(
+        (&mut l.overflow_blocked, &l.model_limits),
+        read,
+        &credit,
+        measured_at,
+        t,
+    );
     for name in &plan {
         out.emit(t, &msg::block_room_seen(name));
     }
