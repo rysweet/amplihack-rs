@@ -15362,7 +15362,7 @@ shows how to use it. The hook reads the rotate ledger, the
 and may run `tmux` against the session's own pane. When its environment
 names no pane, it also reads the tmux pane ids and ttys from one
 `list-panes` listing, matches them to the session's terminal and drops
-them. From the session's transcript it reads only the `timestamp` of the last entry (see
+them. From the session's transcript it reads only the `timestamp` of the last timed entry (see
 [Stop time](#stop-time)). It never moves a login, never reads any other part
 of the transcript, and never opens `.credentials.json`, a token file or
 anything under a profile directory.
@@ -15596,8 +15596,8 @@ onto a login with no room for Fable, and waits for the next swap (issue
 
 The threshold is the earlier of two times, both whole seconds:
 
-- the [stop time](#stop-time), the `timestamp` of the last entry in the
-  session's transcript, rounded down;
+- the [stop time](#stop-time), the `timestamp` of the last timed entry in
+  the session's transcript, rounded down;
 - one second before the hook's start (`STOP_SLACK_SECS`, 1 second).
 
 The rotator takes `swapped_at` when the swap has finished. A swap in the
@@ -15634,8 +15634,8 @@ trusts the reading in the record.
 
 #### Stop time
 
-The stop time is the `timestamp` of the last complete entry in the
-transcript named by the payload's `transcript_path`, as whole epoch seconds,
+The stop time is the `timestamp` of the last complete entry that has one in
+the transcript named by the payload's `transcript_path`, as whole epoch seconds,
 rounded down. It is read once, after the `stop_hook_active` check in step 3 of
 [Resume decision](#resume-decision) passes, by
 `swap_record::read_stop_time` in `amplihack_utils::rotator_status`:
@@ -15644,9 +15644,9 @@ rounded down. It is read once, after the `stop_hook_active` check in step 3 of
 |------|--------|
 | Open | `O_NOFOLLOW`, `O_NONBLOCK` and `O_CLOEXEC`. A symlink as the last path component is refused; symlinks in parent directories are allowed, because the checks below apply to the opened file. A FIFO does not block the open. |
 | File | A regular file owned by you and not writable by group or others (`mode & 0o022 == 0`), checked on the open file. A transcript need not be `0600` or have a single link. |
-| Size | At most the last 65 536 bytes (`STOP_TAIL_BYTES`) are read. A partial last line is ignored, and so is a partial first line when the read did not start at the beginning of the file. A last entry longer than 65 536 bytes gives no stop time. |
-| Entry | Only the `timestamp` field of the last non-empty complete line is read. It must be an RFC 3339 string; a number, a missing field or a line that is not JSON gives no stop time. |
-| Range | Accepted only when it is after 1970 and not after the hook's start (`0 < stop <= start`). |
+| Size | At most the last 65 536 bytes (`STOP_TAIL_BYTES`) are read. A partial last line is ignored, and so is a partial first line when the read did not start at the beginning of the file. A line longer than 65 536 bytes is not read. |
+| Entry | Only the `timestamp` field is read. Lines are read from the last complete one back, and the first JSON line whose `timestamp` is an RFC 3339 string in range gives the stop time. A line with a number, a missing field or no JSON is passed over (issue #3994): current clients write untimed lines, such as `last-prompt` and `cost-state`, after the limit error when a session ends. With no such line in the tail there is no stop time. |
+| Range | Accepted only when it is after 1970 and not after the hook's start (`0 < stop <= start`). A line outside the range is passed over. |
 
 When `transcript_path` is absent, or any rule fails, there is no stop time
 and the hook decides exactly as it would without one. The stop time is
@@ -16275,7 +16275,12 @@ up no watch and logs `watch-lost` with `not-interactive`; this applies to
 `limit-resume` as well (issue #3791), except for a print-mode session that
 no step supervisor started whose limit stop is handed to the rotator. That
 session waits for the move and is woken by exit 2, with no keys (issue
-#3977).
+#3977). When such a session's limit stop, on `~/.claude`, is not handed
+on, the `watch-lost` line names the condition it failed in place of
+`not-interactive` (issue #3994): `no-stop-time` when no timed entry was
+read from the transcript, `live-login-unknown` when the ledger names no
+live login, and `outgoing-login` when the session stopped on the login the
+rotator has since left.
 
 #### Event wait
 

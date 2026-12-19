@@ -304,7 +304,8 @@ fn a_guard_fault_does_not_hide_a_print_mode_stop_on_the_outgoing_login() {
         ..print_mode_on_outgoing_with_guard_fault()
     };
     let out = run_with(&limit_input("s", STOP), &mut d);
-    assert_limit_ended_at_once(out, &d);
+    // Issue #3994: the line names the unmet condition.
+    assert_limit_ended_at_once_with(out, &d, amplihack_hooks::limit_resume::OUTGOING_LOGIN);
     assert!(d.notes.is_empty(), "notes: {:?}", d.notes);
     assert!(
         !d.guard.order.iter().any(|o| o == "note"),
