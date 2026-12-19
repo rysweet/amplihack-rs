@@ -357,3 +357,30 @@ fn a_session_renewing_in_the_fallback_folder_holds_the_renewal_ahead_off() {
     assert!(held.exists(), "the session's lock is not taken away");
     assert!(!e.home.join(".claude").join(LOCK).exists());
 }
+
+/// The session on the fallback's folder renewed after the cycle saw the
+/// link standing and before the renewal ahead took its locks: the link is
+/// now its plain file, and the host file holds a refresh token already
+/// spent. Under the locks the link is checked again and nothing is sent.
+#[test]
+fn a_profile_side_renewal_before_the_locks_holds_the_renewal_ahead_off() {
+    let e = env();
+    link_in(&e);
+    host_expiring_in(&e, 600);
+    let p = e.slot("spare");
+    let tmp = p.with_file_name(".credentials.json.tmp.3");
+    fs::write(&tmp, fs::read_to_string(e.live()).unwrap()).unwrap();
+    fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    fs::rename(&tmp, &p).unwrap();
+    assert_eq!(credit_link::load(&e.rs).unwrap().unwrap().at(), At::Plain);
+    let old = ino_at(&e.live());
+    let (r, posts) = renew(&e, T0, 1200);
+    assert_eq!(r.map_err(|r| r.why), Err(reason::REFRESH_BUSY));
+    assert_eq!(posts, 0, "the spent refresh token is not sent");
+    assert_eq!(ino_at(&e.live()), old);
+    for dir in [e.home.join(".claude"), e.root.join("spare")] {
+        for lock in [LOCK, STORAGE_LOCK] {
+            assert!(!dir.join(lock).exists(), "{lock} left in {}", dir.display());
+        }
+    }
+}

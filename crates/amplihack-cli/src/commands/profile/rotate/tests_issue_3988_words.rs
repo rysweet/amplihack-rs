@@ -60,6 +60,8 @@ fn every_credit_link_line_is_in_the_reference_word_for_word() {
         renewed_line(p),
         failed_line(p, "<reason>"),
         format!("credit link: {p} folder holds a newer sign-in; put back at the next cycle"),
+        super::credit_link_guard::stale_line(p),
+        super::credit_link_guard::unverified_line(p, "<cause>"),
     ];
     for line in lines {
         assert!(
@@ -74,6 +76,22 @@ fn every_credit_link_line_is_in_the_reference_word_for_word() {
             "missing from the reference: {line}"
         );
     }
+    let rec = super::credit_link::Record {
+        version: 1,
+        profile: p.into(),
+        path: "<path>".into(),
+        target: "<host>".into(),
+        dev: 0,
+        ino: 0,
+    };
+    let stop = super::credit_link_guard::foreign_reason(&rec, "<why>");
+    let head = stop.split("; ").next().unwrap();
+    assert!(
+        REFERENCE.contains(&format!(
+            "ALERT: rotate recovery is inconsistent: {head}; ..."
+        )),
+        "missing from the reference: {head}"
+    );
     assert!(REFERENCE.contains("#### The credit link"));
     assert!(REFERENCE.contains("| `credit link` |"), "status table row");
 }

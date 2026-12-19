@@ -12206,10 +12206,32 @@ that writes.
 - Renew ahead. While the link stands, the rotator renews the host file once
   its `expiresAt` is within `max(1200, 300 + --interval + 60)` seconds, so
   the renewal is made at the host before Claude's own window of about five
-  minutes opens in either session. No existing setting gives this lead:
-  the refresh margin of 60 seconds is inside Claude's window,
+  minutes opens in either session. Once it holds the locks it checks again
+  that the link stands: a renewal in the profile's folder in between has
+  already spent the host file's refresh token, so nothing is sent
+  (`refresh busy`) and the next put back brings that renewal to the host.
+  No existing setting gives this lead: the refresh margin of 60 seconds is
+  inside Claude's window,
   `--sign-in-end-margin` is about the refresh token's end, and `--interval`
   is a cadence. With no link, the at-or-after-expiry refresh is unchanged.
+- Host login changed outside the rotator. The link names the host path, so
+  it follows whatever login is there. Each cycle and each `profile switch`
+  first checks, after recovery and before the put back and the renewal
+  ahead, that the ledger still records the linked profile as live and that
+  the host login signs in to the account the ledger authorised for it (read
+  without a refresh). A host-side `/login` to another account, or
+  hand-change handling recording another profile live, fails that check.
+  While the link stands, the cycle then stops with
+  `ALERT: rotate recovery is inconsistent: the credit link at <path> (<name> folder) follows the host sign-in, which <why>; ...`,
+  which names the link and asks for it to be removed (`rm <path>`) and for
+  a new sign-in in that folder. No swap, put back or renewal runs until
+  then, and a swap from any other profile while the link stands is
+  refused. Once the link is gone, the next cycle ends the record with
+  `credit link: ended for <name>: the link is gone and the host sign-in is no longer <name>'s`,
+  so the folder again counts as holding a login of its own, and hand-change
+  handling deals with the host. When the host login cannot be read, the
+  put back and the renewal ahead wait a cycle with
+  `credit link: the host sign-in could not be read (<cause>); put back and renewal ahead for <name> wait`.
 - Move away. When the cycle or a `profile switch` leaves the linked
   fallback, the credit login gets its name back in its folder by a second
   name and a rename over the link, then the plan login is renamed to the
@@ -14418,6 +14440,8 @@ run and prints their `reread:` lines; see
 | `credit link: <name> sign-in path is not the recorded link; left for hand-change handling` | The record stands but the profile's path is missing or holds a link the rotator did not make. Nothing is done. |
 | `credit link: put back waits: <reason>` / `credit link: put back failed: <error>` | The put back could not run this cycle. |
 | `credit link: renewed the host sign-in for <name> ahead of the agent CLI` / `credit link: renewal ahead failed for <name> (<reason>)` | The renewal ahead of Claude's own window, while the link stands. |
+| `credit link: ended for <name>: the link is gone and the host sign-in is no longer <name>'s` | The link was removed or replaced after the host login stopped being the fallback's; the record is cleared. |
+| `credit link: the host sign-in could not be read (<cause>); put back and renewal ahead for <name> wait` | The check of the host login could not read it this cycle. |
 | `skip: <name> (session running) by process <pid> (<exe>)` | The readable process that makes `<name>` live: the one with the lowest pid when several do. Written when a profile is first skipped this way and again when another process holds it (issue #3495). |
 | `unreadable process <pid> (<exe>) "<command>": <verdict>` | A process of yours whose environment the liveness scan could not read, and what it counted for: `counted as a session on <a>, <b>`, `not counted (not a Claude executable)` or `not counted (profile cannot be told)`. Written once per process; see [Unreadable process lines](#unreadable-process-lines). |
 | `unreadable processes: <N> more not listed` | More than 32 unreadable processes were noted in one cycle; every one was still judged. |

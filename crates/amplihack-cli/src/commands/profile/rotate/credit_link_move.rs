@@ -27,18 +27,28 @@ pub(in crate::commands::profile::rotate) enum Route {
 
 /// The route for a swap from `from` to `to`: away from the linked fallback
 /// while its recorded link stands, onto the fallback the snapshot found a
-/// session on (`Snap::linked_session`), and otherwise the exchange.
+/// session on (`Snap::linked_session`), and otherwise the exchange. A swap
+/// from any other source while the link stands is refused: the host login
+/// is then not the fallback's, and an exchange would leave the link
+/// following the next login (`credit_link_guard` stops such a cycle first).
 pub(in crate::commands::profile::rotate) fn route(
     rs: &RotateState,
     from: &crate::commands::profile::rotate::swap::Source,
     to: &ProfileName,
     basis: Option<&crate::commands::profile::rotate::observe::Snap>,
 ) -> Result<Route, ProfileError> {
-    if let crate::commands::profile::rotate::swap::Source::Profile(n) = from
-        && let Some(r) = load(rs)?
-        && r.stands_for(n.as_str())
-    {
-        return Ok(Route::Out(r));
+    if let Some(r) = load(rs)?.filter(|r| r.at() == At::Standing) {
+        let name = match from {
+            crate::commands::profile::rotate::swap::Source::Profile(n) => n.as_str(),
+            crate::commands::profile::rotate::swap::Source::Adopt => "",
+        };
+        if r.stands_for(name) {
+            return Ok(Route::Out(r));
+        }
+        return Err(refused(format!(
+            "{LINK_CHANGED}: the credit link for {} stands while the host login is not {}'s",
+            r.profile, r.profile
+        )));
     }
     if basis.is_some_and(|s| s.linked_session.as_ref() == Some(to)) || link_in_for_tests(to) {
         return Ok(Route::In);

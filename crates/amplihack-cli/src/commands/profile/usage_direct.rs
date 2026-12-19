@@ -1641,6 +1641,13 @@ pub(super) fn refresh_due_ahead(
     let _also = Held::take(also_locked, req.cancel, ctx.refreshing)?;
     let _also_storage = StorageHeld::take(also_locked)?;
     let _host_storage = StorageHeld::take(req.creds_dir)?;
+    // Issue #3988: the cycle saw the link standing before these locks. A
+    // renewal in the fallback's folder in that gap replaced the link with
+    // its own file and spent the refresh token the host file still holds;
+    // that file is the next put back's, and nothing is sent now.
+    if !super::rotate::swap_check::credit_linked(&also_locked.join(CREDS)) {
+        return Err(reason::REFRESH_BUSY.into());
+    }
     let mut rejection = None;
     match refresh(ep, req, ctx, &creds.access, deadline, Some(&mut rejection)) {
         Ok(_) => Ok(true),
