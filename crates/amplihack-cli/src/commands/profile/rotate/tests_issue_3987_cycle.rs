@@ -7,8 +7,14 @@
 //! has room. On main the hook logged "the live login's room is unknown" and
 //! the host stayed. The real `run_cycle` runs on the #3867 fixture (`work`
 //! live, `spare` a plan login, `reserve` the credit fallback). The stand-in
-//! usage source hands the test's readings to the real decision with the
-//! live read labelled `HTTP 429`, as the gate labels a refused read.
+//! usage source hands the test's readings to the real decision.
+//!
+//! The last reading goes through the live step: a first cycle reads the
+//! live login, records the reading in `usage.json` as the real probe does
+//! (`auto_switch::record_taken`, a direct read), and moves nothing, because
+//! `spare`'s read fails and an unknown plan login holds the fallback back.
+//! The next cycle's live read is labelled `HTTP 429`, as the gate labels a
+//! refused read. No test puts a point into the series.
 //!
 //! The tests assert decisions, reasons, the swap record and which login is
 //! live; a line is checked only for which branch it came from.
@@ -16,9 +22,8 @@
 use super::super::cycle::{Ctx, Mode, run_cycle};
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reason};
-use super::super::fresh::live::{Fig, Weeks};
 use super::super::measure::ProbeLabel;
-use super::super::observe::{Measurement, Snap, decide_with, live_name};
+use super::super::observe::{Measurement, Snap, decide_measured, decide_with, live_name};
 use super::super::step_block::note_model_limit;
 use super::super::tests_issue_1804_cycle::{Fx, WORK, n};
 use super::tests_issue_3867_cycle::{
@@ -27,12 +32,46 @@ use super::tests_issue_3867_cycle::{
 };
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
+use crate::commands::profile::auto_switch::{self, Observation, Taken};
+use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::commands::recipe::run::limit_patterns::LimitModel;
 use crate::test_support::env_lock;
+use std::sync::Mutex;
 
 const DAY: i64 = 86_400;
 /// The unknown-room line's reason, as main writes it.
 const UNKNOWN: &str = "the live login's room is unknown";
+
+/// The live login's report for the first cycle's read.
+static LIVE_REPORT: Mutex<Option<UsageReport>> = Mutex::new(None);
+
+/// The #3867 stand-in for a good live read: the live login reads
+/// [`LIVE_REPORT`], recorded in `usage.json` as the probe records a direct
+/// read.
+fn measure_read(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    let live = live_name(&snap.live).expect("a known live login");
+    let report = LIVE_REPORT.lock().unwrap().clone().expect("a live report");
+    let root = ctx.store.root();
+    let view = auto_switch::lease_view(root)?.unwrap_or_default();
+    let o = Observation {
+        profile: live.to_string(),
+        account: view.account_in(live.as_str()).to_string(),
+        report: report.clone(),
+    };
+    let t = now();
+    let taken = Taken {
+        direct: true,
+        at: Some(t),
+        ..Taken::default()
+    };
+    auto_switch::record_taken(root, [(&o, taken)])?;
+    let others = (snap.candidates.iter())
+        .map(|c| (c.clone(), reading_of(c.as_str())))
+        .collect();
+    let m = decide_measured(ctx, snap, Probed::from_report(&report), others, t)?;
+    keep(&m);
+    Ok(m)
+}
 
 /// The #3867 stand-in, with the live read refused (`HTTP 429`).
 fn measure_429(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
@@ -68,25 +107,36 @@ fn fable_note(f: &Fx) {
     );
 }
 
-/// The live login's last good reading, 22 seconds old: session 0%,
-/// all-models week 99%, the Fable week at `fable` per cent.
-fn last_reading(c: &mut Ctx, fable: f64) {
+/// A first cycle that reads the live login: session 0%, all-models week
+/// 99%, the Fable week at `fable` per cent. `spare`'s read fails, so its
+/// room is unknown and nothing moves. Then the live read is refused.
+fn read_live(f: &Fx, c: &mut Ctx, fable: f64) {
     let t = now();
-    let fig = |used, days| {
-        Some(Fig {
-            used,
-            resets: Some(t + days * DAY),
-        })
+    let window = |label: &str, used, resets| UsageWindow {
+        label: label.into(),
+        used_percentage: used,
+        resets_at: Some(resets),
+        resets_text: None,
+        observed_at: None,
     };
-    let weeks = Weeks {
-        all: fig(99.0, 4),
-        models: [fig(fable, 3), None, None],
+    let state = match fable >= 100.0 {
+        true => UsageState::WeeklyExhausted,
+        false => UsageState::Ok,
     };
-    let at = t - 22;
-    assert!(
-        c.live_series
-            .note_weeks(&n(WORK), at, 0.0, Some(t + 3600), weeks, t)
-    );
+    *LIVE_REPORT.lock().unwrap() = Some(UsageReport {
+        session: Some(window("session", 0.0, t + 3600)),
+        week_all: Some(window("all models", 99.0, t + 4 * DAY)),
+        week_models: vec![window("Fable", fable, t + 3 * DAY)],
+        ..UsageReport::empty(state)
+    });
+    readings(&[(SPARE, Probed::failed()), (RESERVE, spent())]);
+    c.measure = Some(measure_read);
+    run_cycle(c, Mode::Watch).unwrap();
+    let (decision, _, on_credit) = decided();
+    assert!(!took_fallback(&decision), "{decision:?} {:?}", f.logged());
+    assert!(!on_credit);
+    assert_eq!(live_after(f).as_deref(), Some(WORK), "{:?}", f.logged());
+    c.measure = Some(measure_429);
 }
 
 fn took_fallback(d: &Decision) -> bool {
@@ -96,8 +146,8 @@ fn took_fallback(d: &Decision) -> bool {
     }
 }
 
-/// (a) The issue's cycle: the note, the reading at the Fable week limit,
-/// the 429 read, no plan login with room. The fallback is taken in that
+/// (a) The issue's cycle: the note, a read at the Fable week limit, then
+/// the 429 read with no plan login with room. The fallback is taken in that
 /// cycle and the line gives the reason. On main: "room is unknown", stay.
 #[test]
 fn a_429_after_a_model_week_limit_takes_the_fallback() {
@@ -105,7 +155,7 @@ fn a_429_after_a_model_week_limit_takes_the_fallback() {
     let (f, mut c) = start_429();
     let _env = private_env(&f, &c);
     fable_note(&f);
-    last_reading(&mut c, 100.0);
+    read_live(&f, &mut c, 100.0);
     readings(&[
         (WORK, Probed::failed()),
         (SPARE, spent()),
@@ -142,13 +192,15 @@ fn a_429_with_a_standing_limit_record_alone_takes_the_fallback() {
     assert_eq!(live_after(&f).as_deref(), Some(RESERVE));
 }
 
-/// (a3) No record: the last reading's Fable week at 100% alone.
+/// (a3) No record: a read with the Fable week at 100%, then the 429. The
+/// live step adds no series point for that read; the stored reading
+/// carries the week to the next cycle.
 #[test]
 fn a_429_after_a_full_model_week_reading_takes_the_fallback() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start_429();
     let _env = private_env(&f, &c);
-    last_reading(&mut c, 100.0);
+    read_live(&f, &mut c, 100.0);
     readings(&[
         (WORK, Probed::failed()),
         (SPARE, spent()),
@@ -169,7 +221,7 @@ fn a_plan_login_with_room_keeps_the_fallback_out_after_a_429() {
     let (f, mut c) = start_429();
     let _env = private_env(&f, &c);
     fable_note(&f);
-    last_reading(&mut c, 100.0);
+    read_live(&f, &mut c, 100.0);
     readings(&[
         (WORK, Probed::failed()),
         (SPARE, room(5.0, 40.0)),
@@ -192,7 +244,7 @@ fn a_429_with_no_record_and_no_full_reading_keeps_the_unknown_line() {
         let (f, mut c) = start_429();
         let _env = private_env(&f, &c);
         if with_reading {
-            last_reading(&mut c, 80.0);
+            read_live(&f, &mut c, 80.0);
         }
         readings(&[
             (WORK, Probed::failed()),

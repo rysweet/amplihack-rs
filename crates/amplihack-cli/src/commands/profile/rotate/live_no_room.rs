@@ -66,7 +66,8 @@ pub(super) fn counts(s: &Settings, m: LimitModel) -> bool {
 
 /// What the last good reading `p` of the live login shows full at `t`, if
 /// anything. The caller gives a point whose session window is open at `t`
-/// (`Series::last_known`, `live_stored::restored`).
+/// (`live_stored::last_reading`: the stored reading in `usage.json`, the
+/// series' last point, else the usage history's).
 pub fn full(s: &Settings, p: &Point, t: i64) -> Option<Evidence> {
     let ahead = |r: Option<i64>| r.is_none_or(|r| r > t);
     if p.session >= 100.0 && p.open_at(t) {
