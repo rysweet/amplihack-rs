@@ -12164,6 +12164,71 @@ in `rotate status` and no mark in `profile usage`. When no rotator runs,
 both read `AMPLIHACK_ROTATE_CREDIT_FALLBACK`, the setting a rotator started
 from that shell would take.
 
+#### The credit link
+
+Issue [#3988](https://github.com/rysweet/amplihack-rs/issues/3988). A
+session running on the named fallback's own folder no longer keeps the
+fallback out as `session running`. The swap moves the fallback's sign-in
+file to `~/.claude/.credentials.json`, as every swap does, and leaves a
+symbolic link to it at `<root>/<name>/.credentials.json`. The sessions on
+`~/.claude` and the session on the profile's folder then read one file.
+The real file lives at the host path because Claude writes its sign-in
+store by a temporary file and a rename, which replaces a link on the side
+that writes.
+
+- The link route is taken only for the profile named by `--credit-fallback`,
+  only while a session runs on its folder and it is not live, and only when
+  `~/.claude` and the profile's folder are on one file system and the host
+  has the atomic exchange. Otherwise the profile stays skipped as `session
+  running`, as before, and the log says why after its `skip:` line:
+
+  - `credit link: not used for <name>: different file systems`
+  - `credit link: not used for <name>: atomic exchange not supported`
+
+  Overflow credit logins keep the default pointer route.
+- Move in. The outgoing plan login gets a second name in its own folder.
+  The credit login gets a second name beside the host path and is renamed
+  over it. A link is made under a temporary name in the profile's folder and
+  renamed over the profile's file. No step leaves either path without a
+  login, and nothing is copied. The swap also takes Claude's
+  `.storage-write.lock` in `~/.claude` and in the profile's folder.
+- The rotator keeps a private record of the link in
+  `<root>/.auto-switch.d/rotate/credit-link.json`. A link counts as the
+  rotator's only when the record exists, the link's target is the recorded
+  host path byte for byte, and its device and inode are the recorded ones.
+  Readers that ask whether the profile's folder holds a login of its own
+  follow only that link. Any other link is not followed.
+- Put back. A write by the session on the profile's folder replaces the
+  link with a plain file holding the newer login. Each cycle, after
+  recovery, the rotator gives that file its name at the host path and makes
+  the link again, under Claude's locks in both folders. A write on the host
+  side changes the file the link resolves to, and nothing is done.
+- Renew ahead. While the link stands, the rotator renews the host file once
+  its `expiresAt` is within `max(1200, 300 + --interval + 60)` seconds, so
+  the renewal is made at the host before Claude's own window of about five
+  minutes opens in either session. No existing setting gives this lead:
+  the refresh margin of 60 seconds is inside Claude's window,
+  `--sign-in-end-margin` is about the refresh token's end, and `--interval`
+  is a cadence. With no link, the at-or-after-expiry refresh is unchanged.
+- Move away. When the cycle or a `profile switch` leaves the linked
+  fallback, the credit login gets its name back in its folder by a second
+  name and a rename over the link, then the plan login is renamed to the
+  host path. The record is cleared.
+- Each step is journalled. Recovery decides by where the recorded inodes
+  are: it finishes a step whose incoming file already stands at its
+  destination and otherwise rolls it back, removes only a temporary name
+  whose file has another name, and stops as inconsistent when it cannot
+  tell.
+
+`rotate status` prints the record after `credit pointer`:
+
+| Line | When |
+| --- | --- |
+| `credit link: <name> folder links to the host sign-in` | The recorded link stands. |
+| `credit link: <name> folder holds a newer sign-in; put back at the next cycle` | A write in the profile's folder replaced the link. |
+| `credit link: <name> sign-in path is not the recorded link; left for hand-change handling` | The path is missing or holds a link the rotator did not make. |
+| `credit link: record unreadable (<error>)` | The record cannot be read. |
+
 ### Rotate live profile
 
 The live profile is the one whose login is in `~/.claude`. The ledger may
@@ -14346,6 +14411,13 @@ run and prints their `reread:` lines; see
 | `skip: login file record: <n> profiles left out; it holds at most 64, and a login of theirs that changes gives no ALERT` | More profiles are stored than the [login file record](#a-login-changed-outside-amplihack) holds. Written once per cycle. |
 | `skip: login file record: dropped <n> entries it cannot use (<names>); the rest of the rotate ledger is kept` | The stored [login file record](#a-login-changed-outside-amplihack) had entries the cycle cannot use. They were dropped when the ledger loaded and the ledger is saved without them. |
 | `skip: state lock busy` / `skip: <name> (<reason>)` / `skip: cannot see running sessions; no candidates` | The cycle or a candidate was skipped. |
+| `credit link: <name> folder links to the host sign-in` | A swap or `profile switch` moved onto the named credit fallback and left the [credit link](#the-credit-link) in its folder. |
+| `credit link: ended for <name>` | A swap or `profile switch` moved off the linked fallback; its login is back in its folder and the record is cleared. |
+| `credit link: not used for <name>: <reason>` | Written after `skip: <name> (session running)` for the named credit fallback when the [credit link](#the-credit-link) cannot be taken. `<reason>` is `different file systems` or `atomic exchange not supported`. |
+| `credit link: put back <name> link after a write in its folder` | The session on the fallback's folder wrote a newer login there; the rotator gave it its name at the host path and made the link again. |
+| `credit link: <name> sign-in path is not the recorded link; left for hand-change handling` | The record stands but the profile's path is missing or holds a link the rotator did not make. Nothing is done. |
+| `credit link: put back waits: <reason>` / `credit link: put back failed: <error>` | The put back could not run this cycle. |
+| `credit link: renewed the host sign-in for <name> ahead of the agent CLI` / `credit link: renewal ahead failed for <name> (<reason>)` | The renewal ahead of Claude's own window, while the link stands. |
 | `skip: <name> (session running) by process <pid> (<exe>)` | The readable process that makes `<name>` live: the one with the lowest pid when several do. Written when a profile is first skipped this way and again when another process holds it (issue #3495). |
 | `unreadable process <pid> (<exe>) "<command>": <verdict>` | A process of yours whose environment the liveness scan could not read, and what it counted for: `counted as a session on <a>, <b>`, `not counted (not a Claude executable)` or `not counted (profile cannot be told)`. Written once per process; see [Unreadable process lines](#unreadable-process-lines). |
 | `unreadable processes: <N> more not listed` | More than 32 unreadable processes were noted in one cycle; every one was still judged. |
@@ -14672,6 +14744,7 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 | `no session window` | Printed only when the list is not empty: the profiles whose current auto-switch [reading](#readings) has `seven_day` and no `five_hour`, sorted by name and separated by `, `. These profiles are ranked on their week. The line does not say `no session limit`: a stored reading also loses its `five_hour` when a session window was not recorded (see the known limitations under [No session limit](#no-session-limit)). Only profiles that exist now are listed. The line comes after `on overflow` and after the `~/.claude is on API key profile ...` line when that is printed, and before `default` and `hold`. It is read from `usage.json` without a lock; if the file is missing, unreadable or unsafe, the line is left out and nothing is printed to stderr. |
 | `default` | Printed only when the [default pointer](#clearing-the-default) names an overflow profile: `<name> (overflow; launches use it directly)`. |
 | `credit pointer` | Printed only when the rotator wrote the default pointer and the pointer still names the login its record names (issue #3733): `<name> (written by the rotator; ends at its next move)`. A record that cannot be read prints `record unreadable (<error>)`. |
+| `credit link` | Printed only while the rotator's [credit link](#the-credit-link) record exists (issue #3988): `<name> folder links to the host sign-in` while its link stands; otherwise the record's other lines in that section. |
 | `log` | The log path. |
 | `note` | Zero or one. The current [hand-change note](#hand-change-notes), without its `note: ` prefix. |
 | `alert` | Zero or more. A current [hand-change](#rotate-hand-change-recovery) ALERT or `fix` line. |

@@ -80,6 +80,9 @@ pub struct Snap {
     /// Issue #3988: the named credit fallback, a candidate although a
     /// session runs on its folder: a swap onto it leaves a link there.
     pub linked_session: Option<ProfileName>,
+    /// Issue #3988, point 8: the named fallback a session runs on, skipped
+    /// as before because the link route cannot be taken, and the reason.
+    pub link_refused: Option<(ProfileName, &'static str)>,
 }
 
 impl Snap {

@@ -302,6 +302,12 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
             {
                 out.emit(t, &line); // Issue #3750.
             }
+            if let Some((p, why)) = snap.link_refused.as_ref().filter(|(p, _)| p == n) {
+                out.emit(
+                    t,
+                    &super::swap_check::credit_link_words::not_used(p.as_str(), why),
+                );
+            }
         }
         ctx.last_skips = Some(skips);
     }

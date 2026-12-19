@@ -78,8 +78,13 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
     let exclude = crate::commands::profile::usage_cmd::exclude_list(root, |_| {})?;
     let live_excluded = live_name.as_ref().is_some_and(|n| exclude.contains(n));
     let (overflow, ignored) = tiers_detail(&ctx.store, Some(&ctx.home));
-    let linkable =
-        super::super::swap_check::credit_link_move::linkable(ctx, &liveness, live_name.as_ref());
+    let route = super::super::swap_check::credit_link_move::link_route;
+    let route = route(ctx, &liveness, live_name.as_ref());
+    let (linkable, link_refused) = match route {
+        Some(Ok(n)) => (Some(n), None),
+        Some(Err(refused)) => (None, Some(refused)),
+        None => (None, None),
+    };
     let input = CandidateInput {
         live: live_name.as_ref(),
         exclude,
@@ -191,6 +196,7 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         sign_in_ends,
         sign_in_logins,
         linked_session,
+        link_refused,
     })
 }
 

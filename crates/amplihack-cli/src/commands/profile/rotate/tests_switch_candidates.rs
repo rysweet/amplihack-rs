@@ -260,6 +260,7 @@ fn snap_with(skip: Skip, sees_sessions: bool) -> Snap {
         sign_in_ends: Default::default(),
         sign_in_logins: Default::default(),
         linked_session: None,
+        link_refused: None,
     }
 }
 

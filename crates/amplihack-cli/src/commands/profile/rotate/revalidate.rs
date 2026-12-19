@@ -146,6 +146,8 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
         sign_in_logins: _,
         // Read from config; not compared (#2218 decision 11).
         live_excluded: _,
+        // Issue #3988: only logs, from the cycle's first snapshot.
+        link_refused: _,
         linked_session,
     } = first;
     let mut why = Vec::new();

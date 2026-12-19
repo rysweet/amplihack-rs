@@ -178,12 +178,13 @@ pub const NO_EXCHANGE: &str = "atomic exchange not supported";
 /// The named credit fallback, when it is not live and a session runs on its
 /// folder, and a swap onto it may leave a link there: the host folder and
 /// the profile's folder are on one file system and the host has the
-/// atomic exchange. `Err` gives the reason the link route is not used.
+/// atomic exchange. `Err` gives the profile and the reason the link route
+/// is not used, so the snapshot keeps its `session running` skip.
 pub(in crate::commands::profile::rotate) fn link_route(
     ctx: &crate::commands::profile::rotate::cycle::Ctx,
     liveness: &crate::commands::profile::auto_switch::kit::Liveness,
     live: Option<&ProfileName>,
-) -> Option<Result<ProfileName, &'static str>> {
+) -> Option<Result<ProfileName, (ProfileName, &'static str)>> {
     let name = ProfileName::parse(ctx.settings.credit_fallback.name()?).ok()?;
     if live == Some(&name) || !liveness.is_live(&name) {
         return None;
@@ -194,19 +195,10 @@ pub(in crate::commands::profile::rotate) fn link_route(
         ctx.store.root().join(name.as_str()),
     );
     if dev(&home).is_none() || dev(&home) != dev(&dir) {
-        return Some(Err(DIFFERENT_FILE_SYSTEMS));
+        return Some(Err((name, DIFFERENT_FILE_SYSTEMS)));
     }
     if !ctx.exchange.supported() {
-        return Some(Err(NO_EXCHANGE));
+        return Some(Err((name, NO_EXCHANGE)));
     }
     Some(Ok(name))
-}
-
-/// [`link_route`] as the snapshot takes it: the profile, or none.
-pub(in crate::commands::profile::rotate) fn linkable(
-    ctx: &crate::commands::profile::rotate::cycle::Ctx,
-    liveness: &crate::commands::profile::auto_switch::kit::Liveness,
-    live: Option<&ProfileName>,
-) -> Option<ProfileName> {
-    link_route(ctx, liveness, live).and_then(Result::ok)
 }
