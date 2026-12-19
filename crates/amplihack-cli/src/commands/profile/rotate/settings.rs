@@ -16,6 +16,9 @@ pub use host_models::HostModels;
 pub(super) mod credit_fallback;
 #[path = "credit_fallback_hook.rs"]
 pub(super) mod credit_fallback_hook;
+/// Issue #3987: no room on the live login although its read failed.
+#[path = "live_no_room.rs"]
+pub(super) mod live_no_room;
 pub use super::prelude::shared_live::SharedLive;
 pub use credit_fallback::CreditFallback;
 #[path = "approve_moves.rs"]

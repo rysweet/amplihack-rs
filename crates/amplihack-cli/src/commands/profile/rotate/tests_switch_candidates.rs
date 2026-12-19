@@ -34,6 +34,9 @@ use crate::test_support::proc::FAKE_PID_BASE;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+#[path = "tests_issue_3987_switch.rs"]
+mod tests_issue_3987_switch;
+
 /// A fake running `claude` whose `CLAUDE_CONFIG_DIR` is profile `name`'s
 /// directory, in `e`'s synthetic process table. Returns its pid, for
 /// [`end_session`].
