@@ -25,7 +25,7 @@ use super::super::super::measure::ProbeLabel;
 use super::super::super::observe::Measurement;
 use super::outlook::near;
 use super::read_at;
-use super::series::{Held, Point, stale_at};
+use super::series::{Fig, Held, Point, SESSION_WINDOW_SECS, Weeks, stale_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::passive_max_age_from_env;
 use crate::commands::profile::usage_passive;
@@ -110,6 +110,56 @@ pub(in crate::commands::profile::rotate) fn restored(
         ..Point::default()
     };
     (at <= t && point.open_at(t) && week.is_finite()).then_some((point, week))
+}
+
+/// Issue #3987: the live login `name`'s last good reading at `t`. First the
+/// newer of its stored reading in `usage.json` ([`stored_full`]) and the
+/// series' last point, each while its session window is open
+/// (`Point::open_at`, the bound of `Series::last_known`); else the usage
+/// history's ([`restored`]), which keeps the all-models week with no reset
+/// time and no per-model weeks.
+///
+/// The live step adds no series point for a reading it judges exhausted,
+/// so a figure at 100% reaches this only through the stored reading: the
+/// rotator records every live read there, with its reset times and its
+/// per-model weeks, and the cycle line shows it as `last`.
+pub(in crate::commands::profile::rotate) fn last_reading(
+    ctx: &Ctx,
+    name: &ProfileName,
+    t: i64,
+) -> Option<Point> {
+    let series = ctx.live_series.last_known(name, t);
+    let newest = match (stored_full(ctx, name, t), series) {
+        (Some(s), Some(p)) => Some(if s.at >= p.at { s } else { p }),
+        (s, p) => s.or(p),
+    };
+    newest.or_else(|| {
+        let (point, week) = restored(ctx, name, t)?;
+        let all = Some(Fig {
+            used: week,
+            resets: None,
+        });
+        let weeks = Weeks { all, ..point.weeks };
+        Some(Point { weeks, ..point })
+    })
+}
+
+/// Issue #3987: the live login `name`'s stored reading in `usage.json` as a
+/// point, with its session reset and its weekly figures, when it was taken
+/// no later than `t` and its session window is still open at `t`. One read
+/// of the file; nothing is written.
+fn stored_full(ctx: &Ctx, name: &ProfileName, t: i64) -> Option<Point> {
+    let max_age = u64::try_from(SESSION_WINDOW_SECS).ok()?;
+    let report = usage_passive::fresh(ctx.store.root(), name, max_age, t)?;
+    let at = report.observed_at?;
+    let session = report.session.as_ref();
+    let point = Point {
+        at,
+        session: session.map_or(0.0, |w| w.used_percentage),
+        resets: session.and_then(|w| w.resets_at),
+        weeks: Weeks::of(&Probed::from_report(&report)),
+    };
+    (at <= t && point.open_at(t)).then_some(point)
 }
 
 /// Issue #3962: why a swap off the live login is due on what is known of it

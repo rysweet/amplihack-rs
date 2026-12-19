@@ -12035,7 +12035,10 @@ starts no rotator.
     or, issue [#3977](https://github.com/rysweet/amplihack-rs/issues/3977),
     it cannot last to the next move: a window it reports reaches 99% at
     its measured rate over the projection's `ahead`, as for a
-    [plan target that cannot last](#projected-swap), and
+    [plan target that cannot last](#projected-swap), or, issue
+    [#3987](https://github.com/rysweet/amplihack-rs/issues/3987), its read
+    in this cycle failed (for example with HTTP 429) and what the rotator
+    already knows of it shows no room (see below), and
   - no other plan login has room. A plan target that cannot last is no
     room here, and the named profile itself is never passed over on that
     ground, since credits carry it on. A plan login has room when the cycle's
@@ -12065,10 +12068,33 @@ starts no rotator.
   whose directory could not be used) does not keep the profile out; the
   line names it. A plan
   login whose probe read nothing has unknown room otherwise, even when its
-  last good reading was full, and unknown room keeps the fallback out, as
-  does a failed probe on the live login (the
+  last good reading was full, and unknown room keeps the fallback out.
+
+  A failed read of the live login (issue
+  [#3987](https://github.com/rysweet/amplihack-rs/issues/3987)) leaves its
+  room unknown, and unknown room keeps the fallback out, unless one of
+  these shows the live login has no room:
+  - its last good reading, the one the cycle line shows as `last`, has
+    the session at 100% in a window still open, the all-models week at
+    100%, or the week of a counted model at 100%, each with its reset
+    unknown or still ahead. A model counts when `--models` names it (every
+    model when `--models` is unset) and `--overflow-ignores-model-week`
+    does not. After a restart the usage history stands in for the last
+    reading, with its session and all-models week only;
+  - a step's limit record for the live login stands (the `note: login
+    <name> hit its <Model> limit` line), for a model `--models` counts and
+    `--overflow-ignores-model-week` does not name. This is the test a
+    good reading of the live login meets the record by.
+
+  The fallback is then taken as for a live login with no room, and the
+  taken line ends with the reason: `; the live login's read failed and its
+  last reading shows its session full` (or `week full`, or `<Model> week
+  full`), or `; the live login's read failed and it hit its <Model> limit
+  until <time>`. Such a live login also counts as having no room for the
+  issue #3965 rule below. Without either, the line is still `credit
+  fallback <name> not taken: the live login's room is unknown`, and the
   [failed-probe damping](#rotate-reading-freshness-and-swap-back-damping)
-  decides that case).
+  decides the cycle.
 
   One case is apart (issue #3965, by the maintainer's rulings on pull
   request [#3967](https://github.com/rysweet/amplihack-rs/pull/3967)).
@@ -12154,6 +12180,30 @@ starts no rotator.
 - Overflow marks, `--overflow-wait` and auto-switch are unchanged. Because
   the fallback acts only on an ALERT, an overflow move that would be made
   without the setting is still made.
+- A session running in the named profile's folder keeps it from being a
+  candidate, since a move would put its login file under that session. When
+  that session is the only thing that keeps the move from being taken (the
+  live login has no room, no plan login has room, the profile is not marked
+  overflow and no spend-limit or credit-limit block stands on it), the cycle
+  points new launches at the profile through the default pointer instead, as
+  for an in-use credit login (issue #3733), and moves no login file (issue
+  [#3987](https://github.com/rysweet/amplihack-rs/issues/3987)). The checks
+  of #3733 apply: no standing block, no auto-switch hold, its sign-in not
+  ending, and no organisation crossing that is not allowed. The overflow
+  rule is not run again for it. When an overflow-marked credit login would
+  also get the pointer and it is another login, neither gets it. Where the
+  host can keep a [credit link](#the-credit-link) (issue #3988), the
+  fallback is a candidate for the link route instead: measured, the cycle
+  moves onto it and leaves the link, and writes no pointer; not measured
+  in that cycle, it gets the pointer as above. Sessions
+  already running on the login in `~/.claude` stay on that login; only
+  launches resolved after the pointer is written use the fallback. The
+  pointer and its record are cleared at the rotator's next move, and also at
+  the first cycle that no longer takes the fallback, for example when a plan
+  login has room again while the live login's read still fails; the rotate
+  log then says `credit pointer to <name> cleared`. Where the process table
+  cannot be read, every profile counts as in use and the fallback gets no
+  pointer.
 
 `rotate status` prints the profile as `credit fallback:`, and `profile
 usage` marks its row `credit fallback`. While a rotator runs, both take the
@@ -14377,7 +14427,8 @@ run and prints their `reread:` lines; see
 | `damp: <name> later reading shows room; swap-back allowed` | A reading of `<name>` taken after the rotator swapped away from it shows room, so its `swapped_away` entry was removed. Written in the [record step](#rotate-cycle), after the cycle's `swap`, stay or ALERT line, and never by `--dry-run`. |
 | `ALERT: no profile has capacity live=<name> s=<n>% w=<n>% (candidates: <counts>)` / `ALERT: no capacity known live=<name> s=<n>% w=<n>% (candidates: <counts>)` | No login is eligible and the live login is past a threshold or has no room. The first wording is written only when every other plan login is known, by a fresh or last good reading, to have a window at 100%, a spend limit or an active block; a login the cycle skipped before probing it is never read, so it keeps the second wording. The second is written in every other case. `<counts>` lists, in this order and leaving out any zero count, `<N> unknown (<label>)` for each [label](#rotate-unknown-readings) in the order `HTTP 429`, `transport`, `identity unavailable`, `timeout`, `still running`, `probe error`; `<N> not read (<reason>)` for each plan login skipped before any probe, in the wording of that login's `skip:` line (written when the set of skipped logins changes, so often in an earlier cycle); `<N> failed`; `<N> blocked until <time>`, the earliest block end as UTC to the minute; `<N> exhausted`; `<N> above week ceiling <n>%`; and `unknown (timeout)` when the confirmation deadline left a target unread. With nothing to count it is `candidates: none`. The line holds no profile names. The ALERT kind stays `no-capacity`, and the key is `no-capacity` for the first wording and `no-capacity/known` for the second, so a change of wording writes a new line and a change in the counts does not. `--dry-run` prints it as `would alert: no profile has capacity live=<name> s=<n>% w=<n>% (candidates: <counts>)`, or `would alert: no capacity known ...`, without the `ALERT: ` prefix. See [Rotate no target](#rotate-no-target). |
 | `ALERT: credit logins unavailable (session running): <profiles>; staying on <name> (candidates: <counts>)` | Written in place of the two lines above when a session runs on a credit login, no other ALERT applies and the rotator does not point new launches at that login (next line). `<profiles>` lists the credit logins with a running session, and `<counts>` is as above. Such a credit login is not a target: after a swap, the session and the live login would both use the same login, and either could refresh its token. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-session`. In the same case, the `API key not used`, `overflow marked but held` and `the API key is blocked` ALERTs end with `; credit logins unavailable (session running): <profiles>`. |
-| `ALERT: new launches use credit login <credit> through the default pointer, since a session runs in its folder; <name> stays in ~/.claude` | Written in place of the line above when the live login `<name>` has no room, exactly one usable credit login is kept out only by a session running in its folder, and the overflow rule would move onto it were it free (issue #3733). The rotator writes the default pointer naming `<credit>` and a record that it wrote it; no login file moves. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-pointed`. The pointer is cleared at the rotator's next move, and at any cycle in which the live login has fresh room on its session and all-models week, read with no week of a model that `--overflow-ignores-model-week` names counted and under no standing block, on any host and whatever the cycle decides, a refused swap included (issue #3885). |
+| `ALERT: new launches use credit login <credit> through the default pointer, since a session runs in its folder; <name> stays in ~/.claude` | Written in place of the line above when the live login `<name>` has no room, exactly one usable credit login is kept out only by a session running in its folder, and the overflow rule would move onto it were it free (issue #3733), or `<credit>` is the [credit fallback](#rotate-credit-fallback), which the cycle would take but for that session (issue #3987). The rotator writes the default pointer naming `<credit>` and a record that it wrote it; no login file moves. The ALERT kind stays `no-capacity`, and the key is `no-capacity/credit-pointed`. The pointer is cleared at the rotator's next move, and at any cycle in which the live login has fresh room on its session and all-models week, read with no week of a model that `--overflow-ignores-model-week` names counted and under no standing block, on any host and whatever the cycle decides, a refused swap included (issue #3885). A pointer to the credit fallback also ends at the first cycle that no longer takes it, with or without a move (issue #3987). |
+| `credit pointer to <credit> cleared: the cycle no longer takes the credit fallback; new launches use ~/.claude` | Written when a pointer the rotator wrote to the [credit fallback](#rotate-credit-fallback) is cleared in a cycle that makes no move, for example a stay after a failed live read while a plan login has room (issue #3987). A pointer cleared by a move writes no such line. |
 | `stay: live room <R>, best other login has room <M>, a move needs <N>` | The live login has room, a login is eligible, and none has the `N = R + max(--margin, 1)` room that a move needs. When only a login in another organisation has room, `best other login has room <M>` reads `only a login in another organisation has room`. When the live probe read nothing usable, `<R>` is `unknown` and `<N>` is `--margin`. Written once per key `no-capacity/stay`, advisory when the live reading qualifies (see [Rotate advisory alert](#rotate-advisory-alert)). It is not an ALERT. `--dry-run` prints `would stay (live room <R>, ...)`. |
 | `stay: held after last swap (<S>s of <H>s): <name> is at s=<n>%, at or above --session-at` | The [hold](#rotate-hold) kept the rotator on the live login, which has room, instead of moving to `<name>`. Written once per key `no-capacity/held`, advisory when the live reading qualifies. |
 | `stay: no candidate confirmed by a fresh reading` | Every qualifying login was rejected at [confirmation](#rotate-confirmation), at least one of them unknown or superseded, whatever room the live login has. When every rejection showed no room, the no-target line is written instead. Written once per key `no-capacity/unconfirmed`, advisory or hard as the [advisory rule](#rotate-advisory-alert) says. |
@@ -14767,7 +14818,7 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 | `shared live dir` | Printed after `credit fallback`: the running rotator's [`--shared-live-dir`](#rotate-commands) folder, from its record (`rotator.json`); `off` when that rotator runs without one; `unknown` when its record cannot be read; `-` when no rotator runs. |
 | `no session window` | Printed only when the list is not empty: the profiles whose current auto-switch [reading](#readings) has `seven_day` and no `five_hour`, sorted by name and separated by `, `. These profiles are ranked on their week. The line does not say `no session limit`: a stored reading also loses its `five_hour` when a session window was not recorded (see the known limitations under [No session limit](#no-session-limit)). Only profiles that exist now are listed. The line comes after `on overflow` and after the `~/.claude is on API key profile ...` line when that is printed, and before `default` and `hold`. It is read from `usage.json` without a lock; if the file is missing, unreadable or unsafe, the line is left out and nothing is printed to stderr. |
 | `default` | Printed only when the [default pointer](#clearing-the-default) names an overflow profile: `<name> (overflow; launches use it directly)`. |
-| `credit pointer` | Printed only when the rotator wrote the default pointer and the pointer still names the login its record names (issue #3733): `<name> (written by the rotator; ends at its next move)`. A record that cannot be read prints `record unreadable (<error>)`. |
+| `credit pointer` | Printed only when the rotator wrote the default pointer and the pointer still names the login its record names (issue #3733): `<name> (written by the rotator; ends at its next move, or when the cycle no longer takes the credit fallback)`. A record that cannot be read prints `record unreadable (<error>)`. |
 | `credit link` | Printed only while the rotator's [credit link](#the-credit-link) record exists (issue #3988): `<name> folder links to the host sign-in` while its link stands; otherwise the record's other lines in that section. |
 | `log` | The log path. |
 | `note` | Zero or one. The current [hand-change note](#hand-change-notes), without its `note: ` prefix. |
