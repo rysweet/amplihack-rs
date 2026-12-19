@@ -154,6 +154,46 @@ fn t_a_twin_with_the_model_unknown_the_block_is_as_before_and_nothing_is_left() 
 }
 
 #[test]
+fn a_fable_stop_on_a_login_whose_block_stands_keeps_its_model_and_moves() {
+    // A first step, its model unknown, blocks `work` with no model. A second
+    // step on Fable meets the same stop a moment later and finds that block
+    // standing. Its model is kept as the record its block would have left,
+    // so the next reading moves off `work` for Fable, as it does when a busy
+    // rotator is handed the same stop, and the model is not lost to a reading
+    // that would otherwise have ended the first block.
+    exercise(&["other"], |f, ctx, start| {
+        step_stop(f, "work", start, None);
+        assert_eq!(step_stop(f, "work", start, Some(FABLE)), 1);
+        let (at, until) = stop_at(start);
+        let b = block(f, "work").expect("the first step's block");
+        assert_eq!(b.model, None, "the standing block is kept as it is");
+        let rec = f.e.rs.load_ledger().unwrap().unwrap();
+        let rec = *rec.model_limits.get("work", FABLE).expect("the record");
+        assert_eq!(
+            (rec.at, rec.until, rec.stated, rec.credit),
+            (at, until, true, false)
+        );
+        let line = msg::step_model_limit(&name("work"), FABLE, until);
+        assert_eq!(lines_with(&f.log(), &line).len(), 1, "{}", f.log());
+
+        let (live, table) = readings(start);
+        confirm_with(&table[1].1);
+        let outcome = cycle(ctx, start, live, &table);
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("other"), "{}", f.log());
+        // The record is read as a full Fable week on `work`, so this reading
+        // does not end the first block either (`window_reset::figures` takes
+        // the largest week): both stand until the stop's stated reset, as
+        // they do when a busy rotator is handed the same stop.
+        let l = f.e.rs.load_ledger().unwrap().unwrap();
+        let standing = l.overflow_blocked.get("work").expect("the block");
+        assert_eq!((standing.at, standing.until), (at, until), "{}", f.log());
+        let kept = l.model_limits.get("work", FABLE).expect("the record stays");
+        assert_eq!((kept.at, kept.until), (at, until));
+    });
+}
+
+#[test]
 fn a_model_the_host_does_not_count_does_not_move_it() {
     exercise(&["other"], |f, ctx, start| {
         ctx.settings.models = HostModels::of(&[LimitModel::Opus]);

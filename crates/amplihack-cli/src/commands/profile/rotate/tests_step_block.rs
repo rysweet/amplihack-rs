@@ -430,6 +430,69 @@ fn issue_3994_a_busy_rotator_is_handed_the_blocks_model_with_the_block() {
 }
 
 #[test]
+fn issue_3994_a_standing_block_keeps_the_steps_model_as_a_busy_rotator_would() {
+    // The direct path and the hand-off leave the same ledger for the same
+    // stop: a block standing on the login, a weekly stop naming no model met
+    // by a step on Fable. The standing block is kept as it is, and the
+    // record is kept beside it.
+    let until = NOW + 3 * DAY;
+    let stop = |r: &Root, model: Option<LimitModel>| match model {
+        Some(m) => note_model_block(
+            &r.path,
+            &n("login-bf"),
+            NOW,
+            Some(until),
+            LimitKind::Weekly,
+            m,
+        ),
+        None => note_limit_block(&r.path, &n("login-bf"), NOW, Some(until), LimitKind::Weekly),
+    };
+    let direct = root();
+    stop(&direct, None);
+    stop(&direct, Some(LimitModel::Fable));
+    let handed = root();
+    stop(&handed, None);
+    let held = State::new(&handed.rs.root)
+        .unwrap()
+        .try_lock(Duration::from_secs(1))
+        .unwrap()
+        .expect("free");
+    stop(&handed, Some(LimitModel::Fable));
+    drop(held);
+    let mut out = super::log::Sink::new(None, false, true);
+    handoff::apply_pending(&handed.rs, NOW + 1, &mut out);
+    for r in [&direct, &handed] {
+        let l = loaded(r);
+        let b = l.overflow_blocked.get("login-bf").expect("the block");
+        assert_eq!((b.at, b.until, b.model.as_deref()), (NOW, until, None));
+        let rec = l
+            .model_limits
+            .get("login-bf", LimitModel::Fable)
+            .expect("the record");
+        assert_eq!(
+            (rec.at, rec.until, rec.stated, rec.credit),
+            (NOW, until, true, false)
+        );
+        assert_eq!(l.model_limits.len(), 1);
+    }
+    let line = msg::step_model_limit(&n("login-bf"), LimitModel::Fable, until);
+    assert_eq!(
+        log_text(&direct).matches(&line).count(),
+        1,
+        "{}",
+        log_text(&direct)
+    );
+    // A second Fable stop finds the record held and writes nothing more.
+    stop(&direct, Some(LimitModel::Fable));
+    assert_eq!(log_text(&direct).matches(&line).count(), 1);
+    // A stop with the model unknown on a standing block leaves no record.
+    let r = root();
+    stop(&r, None);
+    stop(&r, None);
+    assert!(loaded(&r).model_limits.is_empty());
+}
+
+#[test]
 fn an_unreadable_ledger_is_left_alone() {
     let r = root();
     fs::write(&r.rs.ledger, b"{ not json").unwrap();

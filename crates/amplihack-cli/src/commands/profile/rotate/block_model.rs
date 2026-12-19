@@ -34,10 +34,20 @@
 //! model, and an earlier binary's rotator still applies the block. The
 //! record has the block's own `at` and end, as [`record`] gives, so it never
 //! outlives the block and changes nothing while the block stands.
+//!
+//! A step whose block finds one already standing on the login writes no
+//! block, but keeps its model the same way, as that record, under the same
+//! lock ([`on_stand`]). Otherwise the model would be lost when a reading
+//! ends the standing block, and the same stop would leave a different
+//! ledger depending only on whether the rotator held the lock. While that
+//! record stands, a reading presents its model's week as full, so it does
+//! not end the standing block either (`window_reset::figures` takes the
+//! largest week); both end by time, as on the hand-off path.
 
 use super::super::ledger::model_limit::{self, ModelLimit};
 use super::super::ledger::{RotateLedger, RotateState};
-use super::super::step_block::handoff;
+use super::super::log::msg;
+use super::super::step_block::{self, handoff};
 use super::OverflowBlock;
 use crate::commands::profile::name::ProfileName;
 use amplihack_utils::limit_model::LimitModel;
@@ -84,6 +94,64 @@ pub(in crate::commands::profile::rotate) fn convert(
     wrote
 }
 
+/// The record a step's block `(at, until)` that stated a model leaves,
+/// or `None` when [`ModelLimit::valid`] refuses it.
+fn stated((at, until): (i64, i64)) -> Option<ModelLimit> {
+    let rec = ModelLimit {
+        at,
+        until,
+        stated: true,
+        credit: false,
+    };
+    rec.valid().then_some(rec)
+}
+
+/// Writes, in `l` under the lock, and saves, the record of a limit on
+/// `model` that a step's block `span` would have left, when that block was
+/// not written because one already stands for `login` (`step_block::apply`).
+/// Without it the model would be lost once a reading ends the standing
+/// block, while the same stop handed to a busy rotator keeps it
+/// ([`hand_on`]). The insert rules are a step's own (`model_limit::insert`);
+/// `Ok(true)` wrote it, and `Ok(false)` kept one already held or met a
+/// record `valid` refuses, and saved nothing.
+pub(in crate::commands::profile::rotate) fn on_stand(
+    rs: &RotateState,
+    l: &mut RotateLedger,
+    login: &ProfileName,
+    span: (i64, i64),
+    model: LimitModel,
+) -> Result<bool, &'static str> {
+    let Some(rec) = stated(span) else {
+        return Ok(false);
+    };
+    if !model_limit::insert(l, login, model, rec, span.0)? {
+        return Ok(false);
+    }
+    rs.save_ledger(l).map_err(|e| {
+        eprintln!("amplihack: could not write the rotate ledger: {e}");
+        step_block::NOT_WRITTEN
+    })?;
+    Ok(true)
+}
+
+/// The line for what [`on_stand`] did, after the lock is released: the
+/// step's record line when it wrote one, the step's not-recorded line with
+/// the fixed reason when it could not, nothing for a record already held.
+pub(in crate::commands::profile::rotate) fn said_on_stand(
+    rs: &RotateState,
+    login: &ProfileName,
+    (at, until): (i64, i64),
+    model: LimitModel,
+    kept: Result<bool, &'static str>,
+) {
+    let line = match kept {
+        Ok(true) => msg::step_model_limit(login, model, until),
+        Ok(false) => return,
+        Err(why) => msg::step_model_limit_not_recorded(login, model, why),
+    };
+    step_block::report(rs, at, &line);
+}
+
 /// Hands the rotator the record of a limit on `model` that the block
 /// `(at, until)` just handed on for `login` leaves when it ends. A hand-off
 /// that cannot be written says so on stderr, and the block still stands.
@@ -94,13 +162,7 @@ pub(in crate::commands::profile::rotate) fn hand_on(
     until: i64,
     model: LimitModel,
 ) {
-    let rec = ModelLimit {
-        at,
-        until,
-        stated: true,
-        credit: false,
-    };
-    if rec.valid() {
+    if let Some(rec) = stated((at, until)) {
         handoff::hand_on_model(rs, login, model, rec);
     }
 }

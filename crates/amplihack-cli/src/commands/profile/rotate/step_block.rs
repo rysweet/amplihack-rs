@@ -108,6 +108,7 @@ use super::control::CLEAR_LOCK_WAIT;
 pub use super::control::ledger_root;
 use super::ledger::{MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, prune_blocks};
 use super::log::msg;
+use super::spend_blocks::block_model;
 use crate::commands::profile::auto_switch::kit::{State, exists};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::home_dir;
@@ -178,7 +179,7 @@ const ALREADY_PASSED: &str = "stated reset already passed";
 const NO_RESET: &str = "no stated reset";
 const BUSY: &str = "rotator busy";
 const UNREADABLE: &str = "ledger unreadable";
-const NOT_WRITTEN: &str = "ledger not written";
+pub(super) const NOT_WRITTEN: &str = "ledger not written";
 const TOO_MANY: &str = "too many blocks";
 /// Issue #3568: under the lock, the credit login was not live; it gives its own line.
 const NOT_LIVE: &str = "credit login not live";
@@ -255,15 +256,22 @@ fn note_block(
     test_hook::before_store(&rs);
     let logged = |line: &str| logged::stderr_only(&rs, at, line, no_login::stderr_line);
     match store(&rs, login, at, until, (kind, model), credit) {
-        Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
-        Ok(None) => logged(&no_login::not_stored_line(login, kind, no_login::STANDS)),
+        Ok(Stored::Block(until)) => {
+            report(&rs, at, &msg::alert_step_limit_block(login, kind, until))
+        }
+        Ok(Stored::Stands(kept)) => {
+            logged(&no_login::not_stored_line(login, kind, no_login::STANDS));
+            if let Some((model, kept)) = kept {
+                block_model::said_on_stand(&rs, login, (at, until), model, kept);
+            }
+        }
         Err(no_login::GONE) => logged(&no_login::not_stored_line(login, kind, no_login::GONE)),
         Err(NOT_LIVE) => report(&rs, at, &msg::step_limit_on_credit_login(login, kind)),
         // Issue #3515: the rotator held the lock; the block is handed to it,
         // not lost, and the rotator logs one line when it applies the block.
         Err(BUSY) if handoff::hand_on(&rs, login, at, until, kind) => {
             if let Some(model) = model {
-                super::spend_blocks::block_model::hand_on(&rs, login, at, until, model);
+                block_model::hand_on(&rs, login, at, until, model);
             }
             logged(&msg::step_limit_block_handed_on(login, kind))
         }
@@ -275,9 +283,16 @@ fn note_block(
     }
 }
 
+/// What [`store`] did: stored the block until its end, or found one
+/// standing, with what became of the step's model when it stated one.
+enum Stored {
+    Block(i64),
+    Stands(Option<(LimitModel, Result<bool, &'static str>)>),
+}
+
 /// Steps 3 to 7, for an end [`bounded`] has already checked.
-/// `Ok(Some(until))` stored a block, `Ok(None)` found one standing,
-/// `Err(why)` is one of the fixed reasons above (issue #3755: a ledger
+/// `Ok(Stored::Block(until))` stored a block, `Ok(Stored::Stands(_))` found
+/// one standing, `Err(why)` is one of the fixed reasons above (issue #3755: a ledger
 /// gone since step 0 is `GONE`, and gets a stderr line only). The lock is released on
 /// every path before this returns, so the log append never holds it.
 /// `credit`: `login` is a credit login, stored only while it is live.
@@ -288,7 +303,7 @@ fn store(
     until: i64,
     (kind, model): (LimitKind, Option<LimitModel>),
     credit: bool,
-) -> Result<Option<i64>, &'static str> {
+) -> Result<Stored, &'static str> {
     // 3. The rotate state lock, as `profile overflow clear` takes it. No
     //    retry loop: a rotator that holds it longer is handed the block
     //    (issue #3515).
@@ -319,8 +334,11 @@ fn store(
         return Err(NOT_LIVE);
     }
     // 5. and 6., shared with the rotator's hand-off path.
+    //    Issue #3994: a block standing keeps the step's model as the record
+    //    its own block would have left, as a busy rotator is handed it.
     if !apply(&mut l, login.as_str(), at, until, (kind, model), at)? {
-        return Ok(None);
+        let kept = model.map(|m| (m, block_model::on_stand(rs, &mut l, login, (at, until), m)));
+        return Ok(Stored::Stands(kept));
     }
     // 7. Save. The lock is released as this returns, before the log
     //    append in `report`.
@@ -328,7 +346,7 @@ fn store(
         eprintln!("amplihack: could not write the rotate ledger: {e}");
         NOT_WRITTEN
     })?;
-    Ok(Some(until))
+    Ok(Stored::Block(until))
 }
 
 /// Steps 5 and 6 on a ledger loaded under the lock: `Ok(true)` inserted
