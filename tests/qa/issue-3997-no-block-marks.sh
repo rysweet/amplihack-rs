@@ -27,8 +27,12 @@
 #      balance too low). The real `amplihack claude --subprocess-safe` step
 #      hands it on. The cycle that reads the event does not move onto the
 #      API key. The next cycle decides from readings alone and moves onto
-#      it, since no plan login has room. That re-entry is printed, not
-#      judged: it is an open decision for the maintainer.
+#      it, since no plan login has room. The case then runs QA_LOOP_CYCLES
+#      (default 3) more cycles, each releasing one waiting step onto the
+#      live login while it holds the key, and prints each cycle's moves and
+#      the number of calls that reached the exhausted key. That re-entry and
+#      its loop are printed, not judged: they are an open decision for the
+#      maintainer.
 #
 # Every case checks that the ledger holds no `overflow_blocked` or
 # `platform_block` map, that the hand-off folder is empty after the cycle
@@ -549,14 +553,55 @@ mark_log
 next_cycle "case C, the cycle after the event"
 show "the cycle after the event cycle"
 log="$(rotate_log)"
-watch_stop
 if grep -qE " swap $LIVE->console " <<< "$log"; then
   echo "  observed: the next cycle moved onto the API key, as no plan login had room (open decision)"
 else
   echo "  observed: the next cycle made no move onto the API key"
 fi
 no_marks C
-pass "case C: the key error was one event, kept the API key out for the cycle that read it, and stored nothing"
+# The loop the re-entry starts. The login check after the move confirms only
+# that a key is set; it cannot see that the key is exhausted. A step that was
+# waiting for room is now released onto ~/.claude, which holds the key, and
+# the key still refuses. Each later cycle runs one such step while the key
+# is live, then waits for the cycle after it, and records what happened. The
+# cost is printed, not judged: it is an open decision for the maintainer.
+LOOP_CYCLES="${QA_LOOP_CYCLES:-3}"
+cp "$WORK/step-error.console" "$WORK/step-error.home"
+rm -f -- "$WORK/step-calls"
+dead_calls=0
+loop_swaps=0
+echo "  --- the loop after the re-entry: $LOOP_CYCLES cycles, one waiting step released per cycle while the key is live ---"
+for n in $(seq 1 "$LOOP_CYCLES"); do
+  mark_log
+  before="$(live_token)"
+  if [[ -z "$before" ]]; then
+    set +e
+    # shellcheck disable=SC2046
+    (cd "$WORK" && env -i $(cli_env) AMPLIHACK_NONINTERACTIVE=1 \
+      AMPLIHACK_CLAUDE_BINARY_PATH="$QA_BIN_DIR/claude" AMPLIHACK_NO_FRESHNESS_CHECK=1 \
+      AMPLIHACK_SKIP_POWER_STEERING=1 AMPLIHACK_SKIP_REFLECTION=1 AMPLIHACK_ROTATE_AUTOSTART=0 \
+      AMPLIHACK_GOVERNOR=off "$BIN" claude --subprocess-safe -- -p step) \
+      > "$WORK/step.out" 2> "$WORK/step.err" < /dev/null
+    loop_status=$?
+    set -e
+    ran="step on the live login (the key), exit $loop_status, hand-off files $(handoffs)"
+  else
+    ran="no step: ~/.claude holds $before, a plan login with no room"
+  fi
+  next_cycle "case C, loop cycle $n"
+  log="$(rotate_log)"
+  moved="$(grep -oE " swap [a-z0-9-]+->[a-z0-9-]+ .*reason=[a-z-]+" <<< "$log" | sed 's/^ //' | paste -sd ';' - || true)"
+  read_event="$(grep -c "limit: login console hit its" <<< "$log" || true)"
+  loop_swaps=$((loop_swaps + $(swaps)))
+  after="$(live_token)"
+  echo "  loop cycle $n: $ran; limit events read: ${read_event:-0}; moves: ${moved:-none}; live after: ${after:-the key}"
+  show "loop cycle $n"
+done
+watch_stop
+dead_calls=$(grep -cE '^(home|console)$' "$WORK/step-calls" 2>/dev/null || true)
+echo "  loop summary over $LOOP_CYCLES cycles: calls that reached the exhausted key: ${dead_calls:-0}; moves: $loop_swaps"
+no_marks C
+pass "case C: the key error was one event, kept the API key out for the cycle that read it, and stored nothing; the loop after the re-entry is printed above"
 fi
 
 [[ ! -s "$WORK/claude-calls" ]] || { echo "  unexpected claude calls:"; sed 's/^/  | /' "$WORK/claude-calls"; }

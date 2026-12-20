@@ -238,6 +238,28 @@ fn an_older_binarys_hand_off_with_until_is_read_as_one_event() {
     assert!(handoff::pending(rs).is_empty(), "read once and removed");
 }
 
+#[test]
+fn a_hand_off_read_by_a_cycle_that_stops_before_deciding_is_kept() {
+    // The prelude reads the event, then stops (hand-fix guidance, a live
+    // login it cannot use, an error): the file stays for the next cycle.
+    let f = fleet(&[], &[]);
+    let rs = &f.e.rs;
+    note_limit(&f.e.root, &name("spare"), clock(), None, LimitKind::Session);
+    assert_eq!(waiting(&f).len(), 1);
+    let mut out = Sink::new(None, false, true);
+    let read = handoff::read_pending(rs, clock(), &mut out);
+    assert!(!read.is_empty());
+    assert_eq!(waiting(&f).len(), 1, "reading alone removes nothing");
+    read.keep(clock(), &mut out);
+    assert_eq!(waiting(&f).len(), 1, "kept for the next cycle");
+
+    // The next cycle that decides reads the same event and removes it.
+    let events = handoff::read_pending(rs, clock(), &mut out).consume(rs, clock(), &mut out);
+    assert_eq!(events.len(), 1);
+    assert!(events.contains_key(&name("spare")));
+    assert!(waiting(&f).is_empty(), "removed once the cycle decides");
+}
+
 // --- Case C: an API-key error is one event, never a stored mark --------------
 
 /// Sets the saved ledger's live login to an API-key profile, as a cycle

@@ -9,12 +9,15 @@
 //! which nothing here reads.
 //!
 //! The rotator reads every finished hand-off in its cycle's prelude, under
-//! the lock, before the snapshot ([`apply_pending`]). A limit event is
-//! returned to the cycle, which counts the login as having no room for that
-//! cycle only (`Extra::limited`), with one line, and the file is removed
-//! once read, whether or not the cycle moves. Nothing of it is stored. The
-//! watch loop wakes for a new hand-off (`daemon::wake`), so a rotator that
-//! is waiting reads it at once.
+//! the lock, before the snapshot ([`read_pending`]). A limit event is used
+//! once: the cycle that decides counts the login as having no room for that
+//! cycle only (`Extra::limited`), with one line, and only then is the file
+//! removed ([`Pending::consume`]), whether or not the cycle moves. A prelude
+//! that stops before the decision (hand-fix guidance, a live login it cannot
+//! use, an error) removes nothing and says so in one line, so the next cycle
+//! that decides reads the event. Nothing of it is stored. The watch loop
+//! wakes for a new hand-off (`daemon::wake`), so a rotator that is waiting
+//! reads it at once.
 //!
 //! Issue #3537: an event for a credit login that the ledger does not record
 //! as live is removed with one line and never counted, by the rule the step
@@ -184,16 +187,62 @@ pub fn pending(rs: &RotateState) -> BTreeSet<String> {
 /// [`apply_pending`] returns, and the cycle's `Extra::limited`.
 pub type Events = BTreeMap<ProfileName, &'static str>;
 
+/// This cycle's limit events as read, with the hand-off files they came
+/// from. The files stay until [`Pending::consume`], so an event a cycle read
+/// but did not decide on is read again by the next one (issue #3997).
+#[derive(Default)]
+pub struct Pending {
+    events: Events,
+    files: Vec<String>,
+}
+
+impl Pending {
+    /// No limit event was read.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// The cycle decides on these events: one line for each login, the files
+    /// removed, and the events returned for `Extra::limited`.
+    pub fn consume(self, rs: &RotateState, now: i64, out: &mut Sink) -> Events {
+        for (login, token) in &self.events {
+            out.emit(now, &msg::limit_event(login, token));
+        }
+        for name in &self.files {
+            remove(rs, name);
+        }
+        self.events
+    }
+
+    /// The cycle stopped before its decision: the files are left for the next
+    /// cycle, with one line saying how many.
+    pub fn keep(self, now: i64, out: &mut Sink) {
+        if !self.is_empty() {
+            out.emit(now, &msg::limit_events_kept(self.files.len()));
+        }
+    }
+}
+
+/// Reads the waiting hand-offs under `rs` and consumes the limit events at
+/// once ([`read_pending`] then [`Pending::consume`]): what the prelude does
+/// on its way to a decision, for tests that stand in for it.
+#[cfg(test)]
+pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) -> Events {
+    read_pending(rs, now, out).consume(rs, now, out)
+}
+
 /// Reads the waiting hand-offs under `rs`, oldest first and at most
 /// [`MAX_RECORDS`] of them. The caller holds the rotate state lock.
 ///
-/// Issue #3997: each limit event is returned, with one line naming the login
-/// and the kind ([`msg::limit_event`]), and its file is removed; a later
-/// event for the same login replaces an earlier one. Issue #3706: model
-/// records are applied to the ledger and saved once; a ledger that is
-/// missing, cannot be read or cannot be saved leaves those files waiting.
-pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) -> Events {
-    let mut events = Events::new();
+/// Issue #3997: each limit event is returned in [`Pending`], its file left in
+/// place until the cycle consumes it; a later event for the same login
+/// replaces an earlier one. A malformed file, and an event for a credit login
+/// that is not live, are removed here with their line, since nothing decides
+/// on them. Issue #3706: model records are applied to the ledger and saved
+/// once; a ledger that is missing, cannot be read or cannot be saved leaves
+/// those files waiting.
+pub fn read_pending(rs: &RotateState, now: i64, out: &mut Sink) -> Pending {
+    let mut events = Pending::default();
     let names = pending(rs);
     if names.is_empty() {
         return events;
@@ -214,14 +263,15 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) -> Events {
                 out.emit(now, msg::HANDOFF_REMOVED);
             }
             Some((_, login, What::Limit(token))) => {
-                remove(rs, &name);
                 let live = ledger
                     .as_ref()
                     .is_some_and(|l| is_live(rs, l, login.as_str()));
                 if token != SPEND_LIMIT && credit.contains(&login) && !live {
+                    remove(rs, &name);
                     out.emit(now, &msg::limit_on_credit_login(&login, token));
                 } else {
-                    events.insert(login, token);
+                    events.events.insert(login, token);
+                    events.files.push(name);
                 }
             }
             Some((h, login, What::Model(model))) => {
@@ -236,9 +286,6 @@ pub fn apply_pending(rs: &RotateState, now: i64, out: &mut Sink) -> Events {
                 }
             }
         }
-    }
-    for (login, token) in &events {
-        out.emit(now, &msg::limit_event(login, token));
     }
     let Some(l) = ledger.filter(|_| !inserted.is_empty()) else {
         return events;

@@ -158,9 +158,12 @@ pub fn locked_prelude(
         return Ok((out, Prelude::LedgerUnreadable { line }));
     }
     // Issue #3997: a rotate cycle reads the limit events handed on since the
-    // last one, before the snapshot, and counts them for this cycle only.
-    ctx.limited = if hand_change {
-        super::step_block::handoff::apply_pending(&ctx.rs, now(), &mut out)
+    // last one, before the snapshot, and counts them for this cycle only. The
+    // files are removed only when the cycle goes on to decide (`Ready`); an
+    // exit before that keeps them for the next cycle, with one line. An
+    // error that propagates keeps them too, without one.
+    let pending = if hand_change {
+        super::step_block::handoff::read_pending(&ctx.rs, now(), &mut out)
     } else {
         Default::default()
     };
@@ -172,6 +175,7 @@ pub fn locked_prelude(
         && handfix::step(ctx, &state, &mut out, (ctx.now)())? == handfix::Step::Guided
     {
         super::login_files::settle(ctx, &mut out);
+        pending.keep(now(), &mut out);
         return Ok((out, Prelude::Guided));
     }
     let live_dir = ctx.home.join(".claude");
@@ -208,6 +212,7 @@ pub fn locked_prelude(
     if let Some(line) = seeded {
         let live = live_name(&first.live).cloned();
         let kind = seed::SAME_ACCOUNT;
+        pending.keep(now(), &mut out);
         return Ok((out, Prelude::LiveUnusable { kind, live, line }));
     }
     if let Some((kind, line)) = live_alert(&first) {
@@ -217,8 +222,10 @@ pub fn locked_prelude(
             kind
         };
         let live = live_name(&first.live).cloned();
+        pending.keep(now(), &mut out);
         return Ok((out, Prelude::LiveUnusable { kind, live, line }));
     }
+    ctx.limited = pending.consume(&ctx.rs, now(), &mut out);
     let first = Box::new(first);
     Ok((out, Prelude::Ready { lock, state, first }))
 }

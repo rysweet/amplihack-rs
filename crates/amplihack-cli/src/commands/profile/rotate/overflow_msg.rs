@@ -275,6 +275,17 @@ pub fn limit_event(name: &ProfileName, kind: &str) -> String {
     )
 }
 
+/// Issue #3997: the cycle read `n` limit events and stopped before its
+/// decision; the hand-offs are kept for the next cycle that decides.
+pub fn limit_events_kept(n: usize) -> String {
+    let what = if n == 1 {
+        "limit hand-off"
+    } else {
+        "limit hand-offs"
+    };
+    format!("skip: {n} {what} kept for the next cycle; this cycle stopped before deciding")
+}
+
 /// Issue #3997: this cycle's reading of the API-key profile `name` shows the
 /// spend limit: it has no room for this cycle only.
 pub fn key_spend_limit(name: &ProfileName) -> String {

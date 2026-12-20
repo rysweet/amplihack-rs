@@ -15,6 +15,16 @@
 //! this cycle only and is stored nowhere; the next cycle that would move to
 //! it calls it again.
 //!
+//! The cost of storing nothing: while every plan login is full and a credit
+//! login's calls are declined, every cycle makes one real `claude` call on
+//! that login, and nothing but the watch interval spaces those calls. With a
+//! plan reset four hours away that is about 24 calls at the default
+//! `--interval` of 600 s, and about 960 at 15 s. No pointer is written or
+//! cleared in turn, and the calls stop once a plan login has room or the
+//! credit login's call is accepted. Issue #3997 forbids an interval probe;
+//! whether this per-cycle check counts as one is an open decision for the
+//! maintainer, recorded in the changelog entry for #3997.
+//!
 //! Issue #3997 (R5): the same check comes before a move onto the credit
 //! fallback for want of plan room (`Reason::CreditFallback`), and before an
 //! ALERT cycle points new launches at a credit login (`credit_pointer`,
