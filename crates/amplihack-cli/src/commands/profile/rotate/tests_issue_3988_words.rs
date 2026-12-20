@@ -61,6 +61,10 @@ fn every_credit_link_line_is_in_the_reference_word_for_word() {
         super::credit_link_guard::stale_line(p),
         super::credit_link_guard::unverified_line(p, "<cause>"),
         super::credit_link_guard::removed_line(p, "<why>"),
+        // Issue #4007: a replaced link's status lines.
+        super::credit_link_words::replaced(p),
+        super::credit_link_words::replaced_needs_rotator(p),
+        super::credit_link_words::replaced_waits(p),
     ];
     for line in lines {
         assert!(

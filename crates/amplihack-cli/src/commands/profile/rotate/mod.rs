@@ -288,7 +288,10 @@ pub fn run(store: &ProfileStore, source: RootSource, args: RotateArgs) -> anyhow
                     cycle::Mode::OneShot
                 };
                 let mut ctx = cycle::Ctx::new(store.clone(), home?, s).with_rereads();
-                hook_heal::after_cycle(cycle::run_cycle(&mut ctx, mode)?, &ctx);
+                let outcome = cycle::run_cycle(&mut ctx, mode)?;
+                hook_heal::after_cycle(outcome, &ctx);
+                // #4007: a one-shot cycle that leaves a link starts a rotator or warns.
+                swap_check::credit_link_watch::after_cycle_on_host(store.root(), &ctx.home, mode);
             }
             Some(RotateAction::Start(w)) => {
                 if w.supervised.is_some() {
