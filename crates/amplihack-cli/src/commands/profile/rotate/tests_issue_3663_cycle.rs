@@ -20,7 +20,7 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
 };
 use crate::commands::profile::rotate::ledger::LastCycle;
 use crate::commands::profile::rotate::measure::ProbeLabel;
-use crate::commands::profile::rotate::settings::Settings;
+use crate::commands::profile::rotate::settings::{HostModels, Settings};
 use crate::commands::profile::rotate::step_block::{handoff, note_limit, note_model_limit};
 use crate::commands::profile::rotate::tests_issue_1870::rd;
 use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
@@ -217,8 +217,9 @@ fn a_step_limit_on_the_live_login_moves_through_the_hold() {
     }
 }
 
-/// (b) A limit on one model hands on no event, so the failed probe ends the
-/// hold (issue #3728, point 13).
+/// (b) A limit on one model hands on no event. A record for a model the
+/// host does not count (`--models`) is no evidence of no room, so the failed
+/// probe ends the hold (issue #3728, point 13).
 #[test]
 fn a_model_limit_on_the_live_login_leaves_the_failed_probe_as_the_cause() {
     for (label, s) in BOTH {
@@ -226,7 +227,32 @@ fn a_model_limit_on_the_live_login_leaves_the_failed_probe_as_the_cause() {
         as_step(&f, || {
             note_model_limit(&f.e.root, &name("work"), clock(), None, LimitModel::Fable);
         });
-        assert_probe_ended(label, &f, held_cycle(&f, s()));
+        let mut s = s();
+        s.models = HostModels::of(&[LimitModel::Opus]);
+        assert_probe_ended(label, &f, held_cycle(&f, s));
+    }
+}
+
+/// (b2) Issue #3994: a standing record for a counted model is evidence that
+/// the live login has no room although its read failed. The cycle moves on
+/// it, as on a limit event, so the failed probe is not what ended the hold,
+/// and the swap line names the record.
+#[test]
+fn a_counted_model_record_with_a_failed_read_moves_on_the_record() {
+    for (label, s) in BOTH {
+        let f = fleet(&["aa"], &[]);
+        as_step(&f, || {
+            note_model_limit(&f.e.root, &name("work"), clock(), None, LimitModel::Fable);
+        });
+        let (out, ends) = held_cycle(&f, s());
+        assert_swapped(label, &f, out);
+        assert_eq!(ends, Vec::new(), "{label}: no hold-end cause");
+        let log = f.log();
+        assert!(
+            log.contains("the live login's read failed and it hit its Fable limit until"),
+            "{label}: {log}"
+        );
+        assert!(!log.contains("held after last swap"), "{label}: {log}");
     }
 }
 

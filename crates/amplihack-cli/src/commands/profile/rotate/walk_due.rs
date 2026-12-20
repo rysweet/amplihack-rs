@@ -64,15 +64,16 @@ pub(super) fn bound(ctx: &Ctx, snap: &Snap, m: &Measurement) -> Option<f64> {
     Some(rule_2.unwrap_or(f64::INFINITY))
 }
 
-/// Whether the live login of `m` is a credit login or has a limit event
-/// this cycle: the guard does not apply to a move off it.
+/// Whether the live login of `m` is a credit login, has a limit event this
+/// cycle, or has no room after a failed read (#3994): the guard does not
+/// apply to a move off it.
 fn not_run(snap: &Snap, m: &Measurement) -> bool {
     let live = snap.measured_live();
     let credit_live = snap
         .decision_overflow()
         .iter()
         .any(|e| Some(&e.name) == live);
-    credit_live || m.seen.live_limited.is_some()
+    credit_live || m.seen.live_limited.is_some() || m.seen.live_no_room.is_some()
 }
 
 /// The reading the watch kept of the plan login `name`, at `at`, when it

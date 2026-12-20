@@ -206,10 +206,11 @@ pub struct Seen {
     /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
     /// the swap target taken on the reading the decision used, and why.
     pub unconfirmed: Option<(ProfileName, Unconfirmed)>,
-    /// Issue #3997: the limit kind token of this cycle's limit event on the
-    /// live plan login, set by the caller. It makes a swap due (`fresh::due`);
-    /// a target is still taken only on a read made for the swap (#3848).
+    /// Issue #3997: the limit kind token of this cycle's limit event on the live plan login. It
+    /// makes a swap due (`fresh::due`); a target is still taken only on a read for the swap (#3848).
     pub live_limited: Option<&'static str>,
+    /// Issue #3994: the live plan login's read failed and this shows it has no room; as `live_limited`.
+    pub live_no_room: Option<super::super::settings::live_no_room::Evidence>,
     /// Issue #3558: the plan logins whose stored reset has passed that the
     /// decision waits on (`overflow::Verdict::passed`), for the target
     /// confirmation to read again before it settles the decision.

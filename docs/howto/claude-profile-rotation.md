@@ -1267,7 +1267,22 @@ A live read that answers HTTP 429, or that is declined under the retry
 deadline an earlier 429 set, is not counted as a failure and never leads to
 this swap, however many come in a row. The rotator stays and logs
 `stay: live read answered HTTP 429, not counted as a failed probe`. A limit
-handed to the cycle, such as a step's limit stop, still moves it. Two live
+handed to the cycle, such as a step's limit stop, still moves it. So does
+what the rotator already knows of a live plan login whose read failed,
+HTTP 429 or any other failure (issue
+[#3994](https://github.com/rysweet/amplihack-rs/issues/3994)): a step's limit
+record for a counted model that still stands, or a last good reading with
+the session, the all-models week or a counted model's week at 100%. The
+cycle then moves in that cycle to a plan login with room for that model, as
+after a good read, and the swap line ends with the reason, for example:
+
+```
+2026-10-20T09:00:05Z stay: live read answered HTTP 429, not counted as a failed probe
+2026-10-20T09:00:10Z note: login work hit its Fable limit; no room for Fable until 2026-10-23T09:00:00Z (not blocked)
+2026-10-20T09:00:10Z swap work->spare live unknown, HTTP 429, last s=10% w=40% cached=15s target s=0% w=20% reason=threshold; the live login's read failed and it hit its Fable limit until 2026-10-23T09:00:00Z
+```
+
+Without such evidence a failed live read is decided as before. Two live
 logins are not given this exception: the credit fallback
 (`--credit-fallback`), and a login whose sign-in ends within
 `--sign-in-end-margin`. On those a 429 read counts as any failed probe, and

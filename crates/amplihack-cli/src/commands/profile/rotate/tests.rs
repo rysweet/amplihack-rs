@@ -167,6 +167,9 @@ mod tests_issue_3987_hook;
 #[path = "tests_issue_3987_stored.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3987_stored;
+#[path = "tests_issue_3994_failed_read.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3994_failed_read;
 #[path = "tests_issue_3997.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_3997;
