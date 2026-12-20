@@ -2274,8 +2274,28 @@ fn run_attempt(mut cmd: Command, input: Option<&[u8]>, deadline: Instant) -> Att
 /// long in its answer.
 const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
 
-/// Issue #3568: whether one short call under `name`'s login, against
-/// `~/.claude` when `live`, is accepted: `claude -p` with a fixed prompt,
+/// Issue #3997: which files a call of the accepted-call check runs with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallVia {
+    /// The login in the profile's own directory (`CLAUDE_CONFIG_DIR`).
+    Profile,
+    /// The login live in `~/.claude`.
+    Live,
+    /// The API key in the home files the rotator's login check reads, which
+    /// a move onto the API-key profile makes the one `claude` uses. The
+    /// call runs with `~/.claude` like [`Self::Live`], but it is a call on
+    /// the key, not on the plan login whose login file is there:
+    /// a key `key_check::reachable` accepts wins over that login, so the
+    /// call makes no refresh of it, and whether that login's refresh token
+    /// has ended says nothing about the key. So the refresh guard of issue
+    /// #3854 is not applied. The call runs only while such a key is set
+    /// ([`CallFault::NoHomeKey`]); without one it would be a call on the
+    /// plan login.
+    HomeKey,
+}
+
+/// Issue #3568: whether one short call under `name`'s login, run with the
+/// files `via` names ([`CallVia`]), is accepted: `claude -p` with a fixed prompt,
 /// one turn, no tools and no session log, through the probe's own spawn
 /// ([`probe_sandbox::wrap`], [`attempt`]) and within `timeout`. With no
 /// `model`, no `--model` is passed, so the call uses the model the login's
@@ -2295,11 +2315,11 @@ const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
 pub(super) fn call_accepted(
     store: &ProfileStore,
     name: &ProfileName,
-    live: bool,
+    via: CallVia,
     model: Option<&str>,
     timeout: Duration,
 ) -> CallAnswer {
-    call_reply(store, name, live, model, timeout).into()
+    call_reply(store, name, via, model, timeout).into()
 }
 
 /// Issue #3818: the run of [`call_accepted`], with any limit message told
@@ -2307,7 +2327,7 @@ pub(super) fn call_accepted(
 pub(super) fn call_reply(
     store: &ProfileStore,
     name: &ProfileName,
-    live: bool,
+    via: CallVia,
     model: Option<&str>,
     timeout: Duration,
 ) -> CallReply {
@@ -2315,11 +2335,16 @@ pub(super) fn call_reply(
     // its recorded time limit. It would try a refresh of its own once its
     // access token is due for one, fail and empty the login file. No answer
     // comes from the login, so it stays out this cycle or its record stands,
-    // and an entry check does not enter it.
-    let dir = if live {
-        home_dir().map(|h| h.join(".claude"))
-    } else {
-        Some(store.root().join(name.as_str()))
+    // and an entry check does not enter it. Issue #3997: a call on the home
+    // key reads no login there, so it runs only while the key is set, and
+    // the plan login's refresh token is not its concern ([`CallVia`]).
+    let dir = match via {
+        CallVia::Live => home_dir().map(|h| h.join(".claude")),
+        CallVia::Profile => Some(store.root().join(name.as_str())),
+        CallVia::HomeKey if !home_key_set() => {
+            return CallReply::Unanswered(CallFault::NoHomeKey);
+        }
+        CallVia::HomeKey => None,
     };
     if dir.is_some_and(|d| super::usage_direct::refresh_ended_now(&d)) {
         return CallReply::Unanswered(CallFault::RefreshEnded);
@@ -2327,10 +2352,9 @@ pub(super) fn call_reply(
     let Ok(binary) = run::resolve_claude_binary() else {
         return CallReply::Unanswered(CallFault::NoClaude);
     };
-    let build = if live {
-        run::build_default_dir_command
-    } else {
-        run::build_profile_command
+    let build = match via {
+        CallVia::Live | CallVia::HomeKey => run::build_default_dir_command,
+        CallVia::Profile => run::build_profile_command,
     };
     let args = [
         "-p",
@@ -2354,6 +2378,20 @@ pub(super) fn call_reply(
         probe_sandbox::NOTICE.note(f);
     }
     reply(&attempt(cmd, None, Instant::now() + timeout), now_secs())
+}
+
+/// Issue #3997: whether a key the rotator's login check accepts is set in
+/// the home files `claude` reads with no `CLAUDE_CONFIG_DIR` ([`CallVia::HomeKey`]).
+fn home_key_set() -> bool {
+    #[cfg(unix)]
+    {
+        let home = home_dir().unwrap_or_default();
+        super::rotate::key_check::reachable(&home).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
 }
 
 /// Issue #3750: why [`run_for_stdout`] gave no stdout.
@@ -2458,6 +2496,10 @@ pub(crate) enum CallFault {
     /// Issue #3854: the login's refresh token is past its recorded time
     /// limit, so no call was started.
     RefreshEnded,
+    /// Issue #3997: a call on the home key ([`CallVia::HomeKey`]) found no
+    /// key set where `claude` reads it, so no call was started: the run
+    /// would have been a call on the plan login in `~/.claude`.
+    NoHomeKey,
 }
 
 impl CallFault {
@@ -2472,6 +2514,7 @@ impl CallFault {
             Self::Deadline => "the call did not end within the probe deadline",
             Self::Cancelled => "the call was cancelled",
             Self::RefreshEnded => "its refresh token is past its time limit",
+            Self::NoHomeKey => "no API key is set in the home files claude reads",
         }
     }
 

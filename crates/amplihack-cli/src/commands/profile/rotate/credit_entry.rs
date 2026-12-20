@@ -43,7 +43,13 @@
 //! <name> not entered this cycle; ...` line. The call runs with `~/.claude`
 //! (no `CLAUDE_CONFIG_DIR`), so it uses the key in `~/.claude.json` or
 //! `~/.claude/settings.json` that the login check reads and that wins over
-//! a plan login there: the key the move would make live. Its cost
+//! a plan login there: the key the move would make live
+//! (`usage_cmd::CallVia::HomeKey`). It is not a call on that plan login,
+//! so the refresh guard of issue #3854, which reads that login's file, is
+//! not applied to it: a live plan login whose refresh token has ended,
+//! the case where a move onto the key is most needed, does not keep the
+//! key out. With no key set there, no call starts and the key stays out
+//! (`CallFault::NoHomeKey`). Its cost
 //! is the credit login's: one real call on the key in each cycle that would
 //! move onto it, at most one per cycle, billed a few tokens when accepted.
 //!

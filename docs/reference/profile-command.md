@@ -11576,7 +11576,14 @@ cycle that would move onto the API-key profile, by any rule, first makes the
 same accepted-call check, at most once per cycle. The call runs with
 `~/.claude` (no `CLAUDE_CONFIG_DIR`), so it uses the key in `~/.claude.json`
 or `~/.claude/settings.json` that the login check reads and that the move
-would make live. An accepted call lets the move go ahead. Any other answer
+would make live. That key wins over the plan login in `~/.claude`, so the
+call is not a call on that login: it runs even when that login's refresh
+token is past its time limit, which keeps a call on a login out (`its
+refresh token is past its time limit`; see
+[the accepted-call check](#the-accepted-call-check)). The
+call is started only while such a key is set; with none, the key stays out
+with `no answer to a call on it: no API key is set in the home files claude
+reads`. An accepted call lets the move go ahead. Any other answer
 keeps the API-key profile out for the rest of that cycle, with one line:
 
 ```

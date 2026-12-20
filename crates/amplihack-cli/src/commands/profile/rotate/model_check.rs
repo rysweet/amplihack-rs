@@ -31,7 +31,7 @@ use super::super::log::{Sink, msg};
 use super::super::measure::timeout_quiet;
 use super::super::observe::{Probes, Snap};
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_cmd::{self, CallAnswer, CallFault};
+use crate::commands::profile::usage_cmd::{self, CallAnswer, CallFault, CallVia};
 use amplihack_utils::limit_model::LimitModel;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -84,7 +84,12 @@ pub(in crate::commands::profile::rotate) fn check(
     timeout: Duration,
 ) -> CallAnswer {
     let model = model.noun().to_ascii_lowercase();
-    usage_cmd::call_accepted(&ctx.store, name, live, Some(&model), timeout)
+    let via = if live {
+        CallVia::Live
+    } else {
+        CallVia::Profile
+    };
+    usage_cmd::call_accepted(&ctx.store, name, via, Some(&model), timeout)
 }
 
 /// One call on each credit login of `snap` for each standing credit record

@@ -136,6 +136,7 @@ fn each_cause_has_its_own_fixed_words() {
         CallFault::WaitFailed,
         CallFault::Deadline,
         CallFault::Cancelled,
+        CallFault::NoHomeKey,
     ];
     let words: std::collections::BTreeSet<&str> = all.iter().map(|f| f.as_str()).collect();
     assert_eq!(words.len(), all.len(), "{words:?}");
@@ -153,6 +154,7 @@ fn a_call_not_started_for_an_ended_refresh_token_has_its_own_words() {
         CallFault::WaitFailed,
         CallFault::Deadline,
         CallFault::Cancelled,
+        CallFault::NoHomeKey,
     ];
     let words = CallFault::RefreshEnded.as_str();
     assert!(!words.is_empty());

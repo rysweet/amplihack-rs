@@ -51,7 +51,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// The entry call: what one call naming the model on the login showed.
-/// `live` says the login is the one in `~/.claude`.
+/// `key` says the login is the API-key profile (issue #3997), called on
+/// the home key as `call_check::CallCheckFn` has it.
 pub(in crate::commands::profile::rotate) type EntryCheckFn =
     fn(&Ctx, &ProfileName, bool, LimitModel, Duration) -> CallReply;
 
@@ -61,12 +62,13 @@ pub(in crate::commands::profile::rotate) type EntryCheckFn =
 pub(in crate::commands::profile::rotate) fn check(
     ctx: &Ctx,
     name: &ProfileName,
-    live: bool,
+    key: bool,
     model: LimitModel,
     timeout: Duration,
 ) -> CallReply {
     let model = model.noun().to_ascii_lowercase();
-    usage_cmd::call_reply(&ctx.store, name, live, Some(&model), timeout)
+    let via = super::call_check::via(key);
+    usage_cmd::call_reply(&ctx.store, name, via, Some(&model), timeout)
 }
 
 /// The logins this cycle's entry calls allowed, and those they refused.

@@ -53,6 +53,8 @@ These follow from storing nothing between cycles.
   login check shows only that a key is set, so a cycle that would move onto
   the API key first makes one accepted-call check on it, with the key in
   `~/.claude.json` or `~/.claude/settings.json` that the move would use.
+  The call does not read the plan login live in `~/.claude`, so that
+  login's ended refresh token does not keep the key out.
   An exhausted key then stays out on every such cycle, not only on the
   cycle that reads the key error, and steps waiting for room are not
   released onto it. The cost is the credit login's: one call on the key
