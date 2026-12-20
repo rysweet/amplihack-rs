@@ -297,7 +297,9 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
         .cloned()
         .collect();
     if ctx.last_skips.as_ref() != Some(&skips) {
-        if !snap.sees_sessions {
+        // Issue #3988: where a link can be made, an unread process table
+        // keeps nothing out, so the line would be false.
+        if !snap.sees_sessions && snap.link_unavailable.is_some() {
             out.emit(t, msg::NO_LIVENESS);
         }
         for (n, s) in skips
