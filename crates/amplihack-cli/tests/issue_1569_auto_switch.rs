@@ -2342,7 +2342,7 @@ fn each_candidate_is_tried_once_then_the_last_failure_is_passed_back() {
         .find(|l| {
             !l.trim().is_empty()
                 && !l.starts_with("amplihack.recipe.usage_limit_wait ")
-                && !l.ends_with(" not blocked (no rotate ledger)")
+                && !l.ends_with(" not handed to the rotator (no rotate ledger)")
         })
         .unwrap();
     assert!(
