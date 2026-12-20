@@ -31,14 +31,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const REFERENCE: &str = include_str!("../../../../../../docs/reference/profile-command.md");
-const EXE: &str = "amplihack-watch-test";
+pub(super) const EXE: &str = "amplihack-watch-test";
 /// Above `PID_MAX_LIMIT`: never a real process.
-const FAKE_PID: u32 = 4_200_100;
-const RUNNING_PID: u32 = 4_200_200;
+pub(super) const FAKE_PID: u32 = 4_200_100;
+pub(super) const RUNNING_PID: u32 = 4_200_200;
 
 /// A hand switch onto `spare`, the named fallback, with a session on its
 /// folder: the move in leaves a link.
-fn hand_switch_onto_spare(e: &Env) {
+pub(super) fn hand_switch_onto_spare(e: &Env) {
     let s = settings::resolve(&super::super::TuneFlags::default(), None, &|_| None).unwrap();
     let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), s);
     ctx.settings.credit_fallback = CreditFallback::named(&n("spare"));
@@ -52,7 +52,7 @@ fn hand_switch_onto_spare(e: &Env) {
 }
 
 /// A rotator process in `proc`, as `state_at` checks it.
-fn rotator_process(proc: &FakeProc, pid: u32) {
+pub(super) fn rotator_process(proc: &FakeProc, pid: u32) {
     let exe = format!("/usr/bin/{EXE}");
     proc.process(pid)
         .cmdline(&[&exe, "profile", "rotate", "watch", "--spawned"]);
@@ -60,7 +60,7 @@ fn rotator_process(proc: &FakeProc, pid: u32) {
 
 /// Auto-switch turned off by its settings file under `e.root`, so a watch
 /// there is paused and runs no cycle, and so no renewal ahead.
-fn auto_switch_off_in(e: &Env) {
+pub(super) fn auto_switch_off_in(e: &Env) {
     use std::os::unix::fs::PermissionsExt;
     let path = e.root.join(".auto-switch");
     fs::write(&path, "enabled=off\nthreshold=90\nexclude=\n").unwrap();
@@ -72,7 +72,7 @@ fn auto_switch_off_in(e: &Env) {
 }
 
 /// A rotator process recorded under `e` and present in `proc`.
-fn rotator_running(e: &Env, proc: &FakeProc) {
+pub(super) fn rotator_running(e: &Env, proc: &FakeProc) {
     e.rs.ensure().unwrap();
     fs::write(&e.rs.pid, format!("{RUNNING_PID}\n")).unwrap();
     rotator_process(proc, RUNNING_PID);

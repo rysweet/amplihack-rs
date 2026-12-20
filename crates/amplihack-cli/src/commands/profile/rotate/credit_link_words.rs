@@ -32,6 +32,42 @@ pub fn standing(rs: &RotateState) -> Option<String> {
         .map(|r| r.profile)
 }
 
+/// Issue #4007: the profile and state of the recorded link, whether it
+/// stands intact ([`At::Standing`]) or a write on the profile's side
+/// replaced it ([`At::Plain`]). `None` without a record, with an unreadable
+/// record, or with something else at the profile path ([`At::Other`]).
+pub fn recorded(rs: &RotateState) -> Option<(String, At)> {
+    match load(rs) {
+        Ok(Some(r)) => match r.at() {
+            at @ (At::Standing | At::Plain) => Some((r.profile, at)),
+            At::Other => None,
+        },
+        _ => None,
+    }
+}
+
+/// `rotate status` while a write on the profile's side replaced the link
+/// and a rotator runs to put it back.
+pub fn replaced(profile: &str) -> String {
+    format!("credit link: {profile} folder holds a newer sign-in; put back at the next cycle")
+}
+
+/// Issue #4007: `rotate status` while the link is replaced, auto-switch is
+/// on and no rotator runs to put it back.
+pub fn replaced_needs_rotator(profile: &str) -> String {
+    format!(
+        "credit link: {profile} folder holds a newer sign-in; the put back waits for a running rotator, and none is running; 'amplihack profile rotate start' starts one"
+    )
+}
+
+/// Issue #4007: `rotate status` while the link is replaced and auto-switch
+/// is off, so no rotator cycle runs to put it back.
+pub fn replaced_waits(profile: &str) -> String {
+    format!(
+        "credit link: {profile} folder holds a newer sign-in; the put back waits for a rotator cycle"
+    )
+}
+
 /// The lines for a swap that finished: the end when the link that stood
 /// before is gone, then the move in when the record now stands for `to`.
 pub fn after_swap(rs: &RotateState, before: Option<String>, to: &ProfileName) -> Vec<String> {
@@ -65,10 +101,7 @@ pub fn status_line(rs: &RotateState) -> Option<String> {
         Ok(None) => None,
         Ok(Some(r)) => Some(match r.at() {
             At::Standing => linked(&r.profile),
-            At::Plain => format!(
-                "credit link: {} folder holds a newer sign-in; put back at the next cycle",
-                r.profile
-            ),
+            At::Plain => replaced(&r.profile),
             At::Other => format!(
                 "credit link: {} sign-in path is not the recorded link; left for hand-change handling",
                 r.profile
