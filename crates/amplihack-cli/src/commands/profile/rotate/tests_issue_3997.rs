@@ -17,8 +17,8 @@ use super::decide::target_seen::tests_issue_2910_fixture::{
 use super::decide::{Probed, Reading, Win, Windows};
 use super::ledger::RotateState;
 use super::log::Sink;
-use super::spend_blocks::SPEND_LIMIT;
-use super::step_block::{handoff, note_limit};
+use super::spend_blocks::{KEY_EXHAUSTED, KEY_RATE_LIMITED, SPEND_LIMIT};
+use super::step_block::{handoff, note_key_limit, note_limit};
 use crate::commands::profile::rotate::cycle::CycleOutcome;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use serde_json::{Value, json};
@@ -236,4 +236,65 @@ fn an_older_binarys_hand_off_with_until_is_read_as_one_event() {
     assert_eq!(events.get(&name("spare")), Some(&SPEND_LIMIT));
     assert_eq!(events.len(), 1);
     assert!(handoff::pending(rs).is_empty(), "read once and removed");
+}
+
+// --- Case C: an API-key error is one event, never a stored mark --------------
+
+/// Sets the saved ledger's live login to an API-key profile, as a cycle
+/// that moved onto one records it.
+fn live_on_the_key(rs: &RotateState) {
+    let mut l = raw(rs);
+    l["live_kind"] = json!("platform");
+    fs::write(&rs.ledger, serde_json::to_vec_pretty(&l).unwrap()).unwrap();
+}
+
+#[test]
+fn an_api_key_error_writes_one_hand_off_and_no_ledger_change() {
+    let f = fleet(&[], &[]);
+    let before = fs::read(&f.e.rs.ledger).unwrap();
+    note_key_limit(
+        &f.e.root,
+        Some(&name("spare")),
+        clock(),
+        None,
+        KEY_EXHAUSTED,
+    );
+    assert_eq!(waiting(&f).len(), 1);
+    assert!(handed_on(&BTreeSet::new(), &f.e.rs));
+    assert_eq!(
+        fs::read(&f.e.rs.ledger).unwrap(),
+        before,
+        "the ledger is untouched"
+    );
+    let log = f.log();
+    let lines: Vec<&str> = log.lines().filter(|l| l.contains("spare")).collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    assert!(!log.to_lowercase().contains("block"), "{log}");
+
+    // The cycle's prelude reads it as one event on the key and removes it.
+    let mut out = Sink::new(None, false, true);
+    let events = handoff::apply_pending(&f.e.rs, clock(), &mut out);
+    assert_eq!(events.get(&name("spare")), Some(&KEY_EXHAUSTED));
+    assert!(waiting(&f).is_empty());
+    assert!(!holds_a_mark(&f.e.rs), "{}", raw(&f.e.rs));
+}
+
+#[test]
+fn an_api_key_error_naming_no_profile_goes_to_the_live_api_key_profile_only() {
+    // Live on the API key: the event names the live profile.
+    let f = fleet(&[], &[]);
+    live_on_the_key(&f.e.rs);
+    note_key_limit(&f.e.root, None, clock(), None, KEY_RATE_LIMITED);
+    let mut out = Sink::new(None, false, true);
+    let events = handoff::apply_pending(&f.e.rs, clock(), &mut out);
+    assert_eq!(events.get(&name("work")), Some(&KEY_RATE_LIMITED));
+    assert_eq!(events.len(), 1);
+
+    // Live on a plan login: no profile to name, so nothing is handed on.
+    let f = fleet(&[], &[]);
+    let before = fs::read(&f.e.rs.ledger).unwrap();
+    note_key_limit(&f.e.root, None, clock(), None, KEY_EXHAUSTED);
+    assert!(waiting(&f).is_empty());
+    assert_eq!(fs::read(&f.e.rs.ledger).unwrap(), before);
+    assert!(!f.log().to_lowercase().contains("block"), "{}", f.log());
 }
