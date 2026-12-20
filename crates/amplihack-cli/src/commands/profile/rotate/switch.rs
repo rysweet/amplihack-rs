@@ -10,8 +10,10 @@
 //! (issue #3769) moves nothing and writes no pin: only `.default` and the
 //! switch record, so launches through the pointer use its folder directly.
 //! `release` removes the pin and the default together, under the same lock,
-//! for `profile switch --none`. Prints nothing to stdout and never starts
-//! the rotator. Issue #3812: when the cache holds no sign-in end and no kept
+//! for `profile switch --none`. Prints nothing to stdout and starts no
+//! rotator itself; `rotate::switch_live` then starts one when a credit link
+//! stands and none runs (issue #3988, review finding 1).
+//! Issue #3812: when the cache holds no sign-in end and no kept
 //! failed read for NAME's login file, the switch runs `claude auth status`
 //! once for NAME's login in its profile folder, through the rotator's reader
 //! and before it takes the lock. A kept failure is not read again until the

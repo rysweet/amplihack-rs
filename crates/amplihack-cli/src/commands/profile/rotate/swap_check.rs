@@ -27,6 +27,8 @@ pub(super) mod credit_link_move;
 pub(super) mod credit_link_recover;
 #[path = "credit_link_renew.rs"]
 pub(super) mod credit_link_renew;
+#[path = "credit_link_watch.rs"]
+pub(super) mod credit_link_watch;
 #[path = "credit_link_words.rs"]
 pub(super) mod credit_link_words;
 #[cfg(test)]
@@ -53,6 +55,9 @@ mod tests_issue_3988_swap;
 #[cfg(test)]
 #[path = "tests_issue_3988_switch.rs"]
 mod tests_issue_3988_switch;
+#[cfg(test)]
+#[path = "tests_issue_3988_watch.rs"]
+mod tests_issue_3988_watch;
 #[cfg(test)]
 #[path = "tests_issue_3988_words.rs"]
 mod tests_issue_3988_words;

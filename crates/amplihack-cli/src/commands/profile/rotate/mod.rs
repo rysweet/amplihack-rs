@@ -333,31 +333,35 @@ pub(in crate::commands::profile) fn switch_live(
                 println!("{}", log::msg::switch_platform_note(name));
             }
         };
-        match switch::switch_live(store, &home, name, super::sign_in_end::Claude::Host)? {
-            Ok(switch::Switched::Moved { from, to }) => {
-                println!("Live login moved: {from} -> {to}");
-                print_held(store, name);
-                note();
-                Ok(())
-            }
-            Ok(switch::Switched::PointedOnly(n)) => {
-                switch_credit::print_pointed(store, &n);
-                Ok(())
-            }
-            Ok(switch::Switched::AlreadyLive(n)) => {
-                println!("{n} is already the live login; nothing moved.");
-                print_held(store, name);
-                note();
-                Ok(())
-            }
-            Err(f) => Err(anyhow::anyhow!(
-                "the live login moved to {to}, but writing the {what} failed: {err}; \
+        let result =
+            match switch::switch_live(store, &home, name, super::sign_in_end::Claude::Host)? {
+                Ok(switch::Switched::Moved { from, to }) => {
+                    println!("Live login moved: {from} -> {to}");
+                    switch_credit::print_held(store, name);
+                    note();
+                    Ok(())
+                }
+                Ok(switch::Switched::PointedOnly(n)) => {
+                    switch_credit::print_pointed(store, &n);
+                    Ok(())
+                }
+                Ok(switch::Switched::AlreadyLive(n)) => {
+                    println!("{n} is already the live login; nothing moved.");
+                    switch_credit::print_held(store, name);
+                    note();
+                    Ok(())
+                }
+                Err(f) => Err(anyhow::anyhow!(
+                    "the live login moved to {to}, but writing the {what} failed: {err}; \
                  run `amplihack profile switch {to}` again",
-                to = f.to,
-                what = f.what,
-                err = f.err
-            )),
-        }
+                    to = f.to,
+                    what = f.what,
+                    err = f.err
+                )),
+            };
+        // #3988 finding 1: after the hold check above, which a new rotator would race.
+        swap_check::credit_link_watch::after_switch_on_host(store.root(), &home);
+        result
     }
     #[cfg(not(unix))]
     {
@@ -365,13 +369,6 @@ pub(in crate::commands::profile) fn switch_live(
         let _ = (store, name);
         Err(super::ProfileError::RotateUnsupported.into())
     }
-}
-
-#[cfg(unix)]
-fn print_held(store: &ProfileStore, name: &ProfileName) {
-    println!("Default for new launches: {name}");
-    println!("Rotation held on {name} until `amplihack profile switch --none`.");
-    warn_switch_hold(store.root());
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

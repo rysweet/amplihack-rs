@@ -12281,7 +12281,7 @@ the side that writes.
   recovery, the rotator gives that file its name at the host path and makes
   the link again, under Claude's locks in both folders. A write on the host
   side changes the file the link resolves to, and nothing is done.
-  The file must pass the move in.s own checks under those locks: owned by
+  The file must pass the move in's own checks under those locks: owned by
   the user, private to it (no group or other bits), and with one name. A
   file that fails them, such as a `0644` file or one with a second hard link
   elsewhere, is not put in front of the host sessions: nothing moves, and
@@ -12301,6 +12301,28 @@ the side that writes.
   inside Claude's window,
   `--sign-in-end-margin` is about the refresh token's end, and `--interval`
   is a cadence. With no link, the at-or-after-expiry refresh is unchanged.
+- A running rotator. The renewal ahead runs only in a cycle, so a link with
+  no rotator running leaves the session on `~/.claude` and the session on
+  the profile's folder to reach Claude's own window together, each under
+  the refresh lock of its own folder. No skip or stop for a running session
+  comes back for this. Instead:
+
+  - When a `profile switch` ends with a link standing and no rotator
+    running, it starts the rotator in the background by the same steps a
+    launch takes (see [Rotate autostart](#rotate-autostart)), with every
+    gate. It then prints the same `started Claude login rotator` line on
+    stderr. When those steps start none, for example with autostart off,
+    auto-switch off or inside a recipe run, the switch writes on stderr
+    `warning: credit link: the <name> link's renewal ahead needs a running rotator, and none is running; 'amplihack profile rotate start' starts one`.
+    The switch itself stands either way.
+  - `rotate status` prints the same line,
+    `credit link: the <name> link's renewal ahead needs a running rotator, and none is running; 'amplihack profile rotate start' starts one`,
+    after the `credit link:` line while the link stands and no rotator
+    runs.
+  - A watch that exits while the link stands logs
+    `credit link: the rotator stopped while the <name> link stands; its renewal ahead waits for the next rotator`.
+    The link stays. A watch that is killed writes nothing; the next
+    `rotate status` shows the line above.
 - Host login changed outside the rotator. The link names the host path, so
   it follows whatever login is there. Each cycle and each `profile switch`
   first checks, after recovery and before the put back, the renewal ahead
@@ -12337,6 +12359,7 @@ the side that writes.
 | `credit link: <name> folder holds a newer sign-in; put back at the next cycle` | A write in the profile's folder replaced the link. |
 | `credit link: <name> sign-in path is not the recorded link; left for hand-change handling` | The path is missing or holds a link the rotator did not make. |
 | `credit link: record unreadable (<error>)` | The record cannot be read. |
+| `credit link: the <name> link's renewal ahead needs a running rotator, and none is running; 'amplihack profile rotate start' starts one` | The recorded link stands and no rotator runs. |
 
 ### Rotate live profile
 
@@ -13855,6 +13878,9 @@ so it refuses every profile the rotator would refuse, and the result is
 exactly what a rotate swap to `<name>` would leave. Switching moves that profile's login file away from sessions started with
 `--profile <name>`, so those sessions lose their login while the pin stands. Then it pins rotation to `<name>` (see [Rotate pin](#rotate-pin)) and
 makes `<name>` the default for new launches. No rotator needs to be running.
+When the switch ends with a [credit link](#the-credit-link) standing and no
+rotator running, it starts one by the autostart steps, or says on stderr that
+the link's renewal ahead needs one.
 When the sign-in end cache holds neither an end nor a kept failed read for
 `<name>`'s login file, the switch runs `claude auth status` once for the
 login in its profile folder before it takes the lock, so a login whose
@@ -14527,11 +14553,12 @@ run and prints their `reread:` lines; see
 | `credit link: removed the <name> link, because <why>` | The host login stopped being `<name>`'s outside the rotator while the link stood; the link and its record are removed. See [The credit link](#the-credit-link). |
 | `credit link: put back <name> link after a write in its folder` | The session on the fallback's folder wrote a newer login there; the rotator gave it its name at the host path and made the link again. |
 | `credit link: <name> sign-in path is not the recorded link; left for hand-change handling` | The record stands but the profile's path is missing or holds a link the rotator did not make. Nothing is done. |
-| `credit link: <name> sign-in file is not private or has another name; left for hand-change handling` | The file a write left at the profile.s path is readable by others, is not owned by the user, or has a second hard link, so the put back does not move it to the host. Nothing is done. |
+| `credit link: <name> sign-in file is not private or has another name; left for hand-change handling` | The file a write left at the profile's path is readable by others, is not owned by the user, or has a second hard link, so the put back does not move it to the host. Nothing is done. |
 | `credit link: put back waits: <reason>` / `credit link: put back failed: <error>` | The put back could not run this cycle. |
 | `credit link: renewed the host sign-in for <name> ahead of the agent CLI` / `credit link: renewal ahead failed for <name> (<reason>)` | The renewal ahead of Claude's own window, while the link stands. |
 | `credit link: ended for <name>: the link is gone and the host sign-in is no longer <name>'s` | The link was removed or replaced after the host login stopped being the fallback's; the record is cleared. |
 | `credit link: the host sign-in could not be read (<cause>); put back and renewal ahead for <name> wait` | The check of the host login could not read it this cycle. |
+| `credit link: the rotator stopped while the <name> link stands; its renewal ahead waits for the next rotator` | A watch exited while the link stood. The link stays; see [The credit link](#the-credit-link). |
 | `skip: <name> (link not possible) by process <pid> (<exe>)` | The readable process that makes `<name>` live, on a host that cannot make the [credit link](#the-credit-link): the one with the lowest pid when several do. Written when a profile is first skipped this way and again when another process holds it (issue #3495). Where the link can be made, no profile is skipped for a session (issue #3988). |
 | `unreadable process <pid> (<exe>) "<command>": <verdict>` | A process of yours whose environment the liveness scan could not read, and what it counted for: `counted as a session on <a>, <b>`, `not counted (not a Claude executable)` or `not counted (profile cannot be told)`. Written once per process; see [Unreadable process lines](#unreadable-process-lines). |
 | `unreadable processes: <N> more not listed` | More than 32 unreadable processes were noted in one cycle; every one was still judged. |

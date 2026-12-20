@@ -58,3 +58,11 @@ pub(super) fn print_pointed(store: &ProfileStore, name: &ProfileName) {
         println!("{line}");
     }
 }
+
+/// The stdout of a switch that moved or found the login live, and the
+/// warning when the running rotator may not honour the hold.
+pub(super) fn print_held(store: &ProfileStore, name: &ProfileName) {
+    println!("Default for new launches: {name}");
+    println!("Rotation held on {name} until `amplihack profile switch --none`.");
+    super::warn_switch_hold(store.root());
+}

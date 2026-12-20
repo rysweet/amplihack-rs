@@ -265,3 +265,66 @@ fn a_put_back_stopped_after_the_host_step_keeps_the_newer_login_and_links_again(
     ok(&f, &["profile", "rotate"]);
     assert_link_stands(&f, newer);
 }
+
+/// Review finding 1: the line a switch and `rotate status` give while the
+/// link stands and no rotator runs.
+fn needs_rotator(name: &str) -> String {
+    format!(
+        "credit link: the {name} link's renewal ahead needs a running rotator, and none is running; 'amplihack profile rotate start' starts one"
+    )
+}
+
+/// Review finding 1: a hand switch that leaves a link with no rotator
+/// running and autostart off (the fixture's setting) says on stderr that
+/// the renewal ahead needs a rotator, and `rotate status` says the same.
+/// A switch that leaves no link says nothing of it.
+#[test]
+fn a_hand_switch_leaving_a_link_with_autostart_off_says_a_rotator_is_needed() {
+    let f = Fixture::new();
+    let _fake = session_on_spare(&f);
+    let out = command(&f, &["profile", "switch", "spare"], None);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_link_stands(&f, f.spare_ino);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains(&format!("warning: {}", needs_rotator("spare"))),
+        "stderr: {err}"
+    );
+    assert!(!err.contains("started Claude login rotator"), "{err}");
+    let status = ok(&f, &["profile", "rotate", "status"]);
+    assert!(
+        status.contains("credit link: spare folder links to the host sign-in"),
+        "{status}"
+    );
+    assert!(status.contains(&needs_rotator("spare")), "{status}");
+    let status_end = status.find(&needs_rotator("spare")).unwrap();
+    let linked_end = status
+        .find("credit link: spare folder links to the host sign-in")
+        .unwrap();
+    assert!(linked_end < status_end, "beside the credit link line");
+}
+
+/// Review finding 1: with autostart on, a test process still starts no real
+/// rotator (the test guard is the autostart route's first gate), so the
+/// switch takes the same route as a launch and, starting none, warns.
+#[test]
+fn a_hand_switch_leaving_a_link_with_autostart_on_takes_the_launch_route() {
+    let f = Fixture::new();
+    let _fake = session_on_spare(&f);
+    let mut c = f.cmd(&["profile", "switch", "spare"]);
+    c.env(FALLBACK_VAR, "spare")
+        .env("AMPLIHACK_ROTATE_AUTOSTART", "1");
+    let out = c.output().unwrap();
+    assert_no_secrets(&out);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_link_stands(&f, f.spare_ino);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains(&format!("warning: {}", needs_rotator("spare"))),
+        "stderr: {err}"
+    );
+    assert!(
+        !f.rotate_dir().join("rotate.pid").exists(),
+        "no rotator was started"
+    );
+}

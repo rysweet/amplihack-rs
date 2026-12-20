@@ -347,6 +347,7 @@ pub fn watch(
             "stop: a token refresh was still running; remove .oauth_refresh.lock if it stays",
         );
     }
+    super::swap_check::credit_link_watch::log_on_exit(&rs); // #3988 finding 1
     remove_own_pid(&rs);
     Ok(())
 }
