@@ -526,6 +526,19 @@ show "the first cycle, $LIVE with room"
 write_usage live 100 40
 printf '%s\n' 'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}' \
   > "$WORK/step-error.console"
+# A nested launch on an overflow profile moves to a plan login that the
+# auto-switch readings (`usage.json`) show with room, and the watch's reads
+# write those readings. One cycle reads live at 100 per cent first, so the
+# step stays on console. That cycle has no plan room either: its
+# accepted-call check on the key (run with ~/.claude, which the fake names
+# `home`) meets the key error, and it keeps the key out.
+cp "$WORK/step-error.console" "$WORK/step-error.home"
+mark_log
+next_cycle "case C, $LIVE read at 100 per cent before the step"
+show "the cycle that read $LIVE at 100 per cent, before the step"
+log="$(rotate_log)"
+! grep -qE " swap $LIVE->console " <<< "$log" || soft "case C: the watch moved onto the exhausted key before the step"
+no_marks C
 mark_log
 stepped=$SECONDS
 set +e
