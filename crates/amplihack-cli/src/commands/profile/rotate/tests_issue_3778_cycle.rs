@@ -64,6 +64,11 @@ static READINGS: Mutex<Vec<(String, Probed)>> = Mutex::new(Vec::new());
 static NAMED: Mutex<(Vec<ProfileName>, Vec<ProfileName>)> = Mutex::new((Vec::new(), Vec::new()));
 
 fn stub(_: &Ctx, who: &ProfileName, _live: bool, _: std::time::Duration) -> CallAnswer {
+    // Issue #3997: a move onto the API key makes the same call. The key here
+    // serves, and its call is not counted.
+    if who.as_str() == KEY {
+        return CallAnswer::Accepted;
+    }
     CALLED.lock().unwrap().push(who.to_string());
     ANSWERS
         .lock()

@@ -240,6 +240,11 @@ fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel
 /// The stand-in test call: counted with the time it was given, and accepted
 /// when [`ACCEPT`] says so.
 fn call(_: &Ctx, who: &ProfileName, live: bool, timeout: Duration) -> CallAnswer {
+    // Issue #3997: a move onto the API key makes the same call, with the
+    // key in `~/.claude`. The key here serves, and its call is not counted.
+    if who.as_str() == KEY {
+        return CallAnswer::Accepted;
+    }
     assert!(!live, "the test call is never made on the live login");
     CALLS.with(|c| c.borrow_mut().push(who.to_string()));
     GIVEN.with(|g| g.borrow_mut().push(timeout));
