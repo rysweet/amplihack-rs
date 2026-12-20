@@ -115,6 +115,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let read_room = target::live_room(&decided.reading, live_out);
     let ev = passes::failed_read_evidence(ctx, (on, live_name, read_room), limits, &probe, t);
     let due_models = passes::with_due_model(due_models, ev);
+    // `live_out` alone stays below on purpose: the credit fallback's room
+    // (#3989), overflow plan lists (`ev` needs a plan live login), the
+    // `live_limited` event and the stay wording (`seen.live_no_room` names it).
     let (gone, no_ev) = (live_out || ev.is_some(), ev.is_none());
     let live_reading = if gone { NO_ROOM } else { decided.reading };
     let room = target::live_room(&decided.reading, gone);

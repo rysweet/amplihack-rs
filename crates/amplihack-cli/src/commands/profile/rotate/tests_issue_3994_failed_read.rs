@@ -448,3 +448,26 @@ fn a_live_login_with_an_ended_owner_is_left_out_of_the_evidence_rule() {
     run_cycle(&mut c, Mode::Watch).unwrap();
     assert_no_evidence(&f);
 }
+
+/// Review round 3, minor finding 1: with the evidence and no login with
+/// room, the cycle alerts as after a limit event. The log names the record
+/// and drops the 429 stay note, and no swap line is written.
+#[test]
+fn a_429_with_evidence_and_no_room_anywhere_alerts_and_names_the_record() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start_failed(Some(ProbeLabel::Http429));
+    let _env = private_env(&f, &c);
+    fable_note(&f);
+    readings(&[(SPARE, spent()), (RESERVE, spent()), (CREDITS, spent())]);
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    let (decision, note, ev) = kept();
+    let lines = f.logged();
+    assert_eq!(got, CycleOutcome::Alerted, "{decision:?} {lines:?}");
+    assert!(ev.is_some_and(fable_limit), "{ev:?}");
+    assert_ne!(note, Some(msg::stay_live_429()), "{lines:?}");
+    assert!(!lines.contains(&msg::stay_live_429()), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.starts_with("swap ")), "{lines:?}");
+    let named = |l: &String| l.starts_with("note: login work hit its Fable limit");
+    assert!(lines.iter().any(named), "{lines:?}");
+    assert_eq!(live_after(&f).as_deref(), Some(WORK), "{lines:?}");
+}
