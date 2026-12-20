@@ -140,3 +140,32 @@ pub(super) fn live_evidence(
     let weeks = &probe.windows.week_models;
     judge(&ctx.settings, last.as_ref(), limits, live, weeks, t)
 }
+
+/// Issue #3994: the evidence of no room ([`live_evidence`]) that moves the
+/// live login after its read failed, as a limit event does (E11). `on` is
+/// whether it may apply: a live plan login not kept out this cycle, not the
+/// credit fallback, with no ended owner. Its `room` is the decision's.
+pub(super) fn failed_read_evidence(
+    ctx: &crate::commands::profile::rotate::cycle::Ctx,
+    (on, live, room): (bool, Option<&ProfileName>, LiveRoom),
+    limits: Option<&crate::commands::profile::rotate::ledger::model_limit::ModelLimits>,
+    probe: &crate::commands::profile::rotate::decide::Probed,
+    t: i64,
+) -> Option<Evidence> {
+    let failed = on && probe.reading == Reading::Failed;
+    failed.then(|| live_evidence(ctx, live, room, limits, probe, t))?
+}
+
+/// Issue #3994: the due models with the model of `ev` added, so the move
+/// goes to a plan login with room for it (`live_model_week::sideways`). A
+/// session or all-models week adds none.
+pub(super) fn with_due_model(mut due: Vec<String>, ev: Option<Evidence>) -> Vec<String> {
+    let model = match ev {
+        Some(Evidence::ModelWeek(m) | Evidence::Limit(m, _)) => m.noun(),
+        _ => return due,
+    };
+    if !due.iter().any(|d| d.eq_ignore_ascii_case(model)) {
+        due.push(model.to_string());
+    }
+    due
+}

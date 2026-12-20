@@ -334,6 +334,9 @@ pub fn swap_line(
     line.push_str(&msg::model_way(seen.model_way.as_ref(), to));
     line.push_str(&msg::serve_way(seen.serve_way.as_ref(), to)); // #3758.
     line.push_str(&ceiling::suffix(seen.above_ceiling.as_ref(), to)); // #3860.
+    if let Some(ev) = seen.live_no_room {
+        line.push_str(&ev.clause()); // Issue #3994: why a failed read moved it.
+    }
     if let Some(evidence) = &seen.failed_probe_use {
         line.push_str(&format!("; {evidence}"));
     }

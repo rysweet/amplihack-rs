@@ -109,8 +109,18 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     // E11: a live plan login with a limit event this cycle has no room,
     // whatever its probe reads, so the move needs no margin and may cross.
     let live_out = live_name.is_some_and(|n| !is_overflow(n) && kept_out(n));
-    let live_reading = if live_out { NO_ROOM } else { decided.reading };
-    let room = target::live_room(&decided.reading, live_out);
+    // Issue #3994: a failed live read with evidence of no room is decided as E11.
+    let exempt_fb = live_name.is_some_and(|n| s.credit_fallback.is(n));
+    let on = plan_live && !exempt_fb && snap.ended_owner.is_none();
+    let read_room = target::live_room(&decided.reading, live_out);
+    let ev = passes::failed_read_evidence(ctx, (on, live_name, read_room), limits, &probe, t);
+    let due_models = passes::with_due_model(due_models, ev);
+    // `live_out` alone stays below on purpose: the credit fallback's room
+    // (#3989), overflow plan lists (`ev` needs a plan live login), the
+    // `live_limited` event and the stay wording (`seen.live_no_room` names it).
+    let (gone, no_ev) = (live_out || ev.is_some(), ev.is_none());
+    let live_reading = if gone { NO_ROOM } else { decided.reading };
+    let room = target::live_room(&decided.reading, gone);
     let uncounted_room = target::live_room(&j.uncounted, live_out); // #3885: fallback, #3860.
     let by = (on_overflow, probe.reading == Reading::Failed);
     let may_cross = passes::crosses(s, by, &live_reading, room);
@@ -144,7 +154,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     };
     let swapped_at = ledger.as_ref().and_then(|l| l.swapped_at);
     // Issue #3885: for the overflow rule, a login with no way back has no room.
-    let mut closed = no_room.clone();
+    let mut out_now = no_room.clone(); // #3994: with the live login when `ev` applies.
+    out_now.extend(live_name.filter(|_| !no_ev).cloned());
+    let mut closed = out_now.clone();
     closed.extend(back.iter().cloned());
     let (unmeasured_plan, refused) = (snap.unmeasured_plan(), snap.refused_plan());
     let regains_first = extra.regains_first.clone(); // #3860: `fresh_regain::kept`.
@@ -156,7 +168,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         unmeasured_plan: &unmeasured_plan,
         refused: &refused,
         overflow: &overflow,
-        no_room: &no_room,
+        no_room: &out_now,
         live_projected: ctx.live_outlook.as_ref().and_then(|o| {
             let mine = live_over && live_name == Some(&o.name) && !snap.platform_live();
             (mine && o.basis == super::super::fresh::live::Basis::Projected).then_some(o.session)
@@ -296,6 +308,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     seen.live_limited = live_name
         .filter(|_| !on_overflow && live_out)
         .and_then(|n| seen.extra.limited.get(n).copied());
+    seen.live_no_room = ev; // Issue #3994: due, and the swap line's clause.
     let leave = must_leave((exempt, ending), &probe.reading, live_label, &decision);
     (seen.may_cross, seen.credit_fallback, seen.live_exempt) = (may_cross, fb, leave); // #3867.
     let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.

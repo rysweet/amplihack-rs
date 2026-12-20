@@ -1548,7 +1548,11 @@ credit login can still run unless the cycle counts it as having no room
 window is not a limit on it. A live plan login can still run unless it has
 a limit event in the cycle or its session or all-models week is at
 100%; one model's week at 100% does not stop it, and nor does a read of it
-that failed, which is no evidence that it cannot serve. When nothing is left of the time
+that failed, which is no evidence that it cannot serve. A failed read with
+evidence of no room (issue
+[#3994](https://github.com/rysweet/amplihack-rs/issues/3994), see
+[failed probes](#failed-probes-and-old-readings)) does stop it, as a limit
+event does, so the move onto an unread credit login stands. When nothing is left of the time
 limit the login is treated the same way, logged as `reread: <name> time
 limit reached; treated as unknown`. The check under the lock takes no
 reading, so a credit login not read in the cycle has no reading there
@@ -8696,7 +8700,10 @@ neither raised nor reset, and it never causes the failed-probe swap, whatever
 `k` is. The live login keeps its place for the cycle, and the log says
 `stay: live read answered HTTP 429, not counted as a failed probe`. Evidence
 still moves the host: a limit event in the cycle, such as a step's limit
-stop, and a spend-limit report each move it. So does the
+stop, and a spend-limit report each move it. So does a standing step limit
+record or a full last good reading of the live login (issue
+[#3994](https://github.com/rysweet/amplihack-rs/issues/3994), first row of
+the table below). So does the
 near-threshold swap below, with `reason=projected`, which is decided on the
 last known reading and not on the failed read, also on a login whose
 [sign-in end](#rotate-sign-in-end) is within the margin. Every other failed live probe
@@ -8735,6 +8742,7 @@ reading is within the age limit, stays, and the 429 is not counted.
 
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
+| The live plan login's read failed, HTTP 429 included, and what the rotator knows shows it has no room (issue [#3994](https://github.com/rysweet/amplihack-rs/issues/3994)) | Decided as a limit event in the cycle, on the row below. The evidence is that of the [credit fallback](#rotate-credit-fallback): its last good reading shows the session, the all-models week or a counted model's week at 100% with its reset unknown or still ahead, or a step's limit record for a counted model stands. For a model's week or record the move goes to a plan login with room for that model. With no plan login with room, a move onto a credit login the cycle did not read is not held after the 429, since the live login cannot still run. The credit fallback, a live overflow login and a login whose owner has ended are not moved this way. Without such evidence the rows below apply as before, and a 429 is still the stay above. | the swap line, ending `; the live login's read failed and its last reading shows its session full` (or `week full`, or `<Model> week full`), or `; the live login's read failed and it hit its <Model> limit until <time>` |
 | The live login has a limit event in the cycle | None of these rules applies, including the home-key stay below: the limit event is evidence of no room, so a failed live probe does not hold the move off. A target is still taken only on a read made in the cycle; see [Rotate confirmation](#rotate-confirmation). A session or weekly limit that a step hands on for the live plan login therefore moves the rotator on the cycle that reads it, inside the post-swap hold or not. A limit on one model is no limit event, and the rules below apply. | as the swap line |
 | `k < 3` | Stay. | `stay: live probe failed (<k>/3)` |
 | The [API-key login check](#api-key-login-check) passes on the `$HOME` files and the API key is not live | Stay. | `stay: live probe failed; home key (<detail>) applies to every login once live, a swap changes nothing`; see [API-key login check](#api-key-login-check) |

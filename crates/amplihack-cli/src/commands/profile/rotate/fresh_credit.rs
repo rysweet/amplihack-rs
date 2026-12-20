@@ -203,7 +203,9 @@ pub(super) fn live(snap: &Snap) -> Live {
 /// or week window is not a limit on a credit login. A live plan login is
 /// stopped by a limit event this cycle (`Seen::live_limited`) or by its session or all-models
 /// week at 100%; one model's week at 100% does not stop it, and nor does a
-/// read of it that failed, which is no evidence that it cannot serve.
+/// read of it that failed, which is no evidence that it cannot serve, unless
+/// the cycle found evidence of no room on it (`Seen::live_no_room`, #3994),
+/// which stops it as a limit event does.
 fn live_can_run(m: &Measurement, live: Live) -> bool {
     if live.gone {
         return false;
@@ -217,7 +219,8 @@ fn live_can_run(m: &Measurement, live: Live) -> bool {
             matches!(live.reading, Reading::Exhausted { session: Some(s), .. } if s >= 100.0);
         session || full(live.windows.session) || full(live.windows.week)
     });
-    !m.seen.live_spent && m.seen.live_limited.is_none() && !spent
+    let stopped = m.seen.live_limited.is_some() || m.seen.live_no_room.is_some();
+    !m.seen.live_spent && !stopped && !spent
 }
 
 /// Issue #3734: `m` made a stay on the unconfirmed note, with the overflow
