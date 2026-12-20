@@ -48,8 +48,10 @@
 //! so the refresh guard of issue #3854, which reads that login's file, is
 //! not applied to it: a live plan login whose refresh token has ended,
 //! the case where a move onto the key is most needed, does not keep the
-//! key out. With no key set there, no call starts and the key stays out
-//! (`CallFault::NoHomeKey`). Its cost
+//! key out. With no key set there, as the login check reads it, no call is
+//! made and the move goes on to that check, which refuses it with its own
+//! line and ALERT; should the key go between the two reads, the call does
+//! not start and the key stays out (`CallFault::NoHomeKey`). Its cost
 //! is the credit login's: one real call on the key in each cycle that would
 //! move onto it, at most one per cycle, billed a few tokens when accepted.
 //!
@@ -114,7 +116,7 @@ use amplihack_utils::limit_model::LimitModel;
 /// order whose tier is not the API key's, as `decide_with` counts it), the
 /// credit fallback taken for want of plan room, or, issue #3997, the
 /// API-key profile ([`key_move`]).
-fn unchecked_move<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
+fn unchecked_move<'a>(ctx: &Ctx, snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
     let fallback = match &m.decision {
         Decision::Swap {
             to,
@@ -124,19 +126,21 @@ fn unchecked_move<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName
     };
     super::model_avoid::credit_move(snap, m)
         .or(fallback)
-        .or_else(|| key_move(snap, m))
+        .or_else(|| key_move(ctx, snap, m))
         .filter(|to| !m.seen.extra.accepted.contains_key(*to))
 }
 
 /// Issue #3997: the API-key profile `m` moves to, an entry of `snap`'s
 /// decision order with the API key's tier. Its login check reads only that
 /// a key is set, so an accepted call is the only evidence in a cycle that
-/// the key still serves.
-fn key_move<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
+/// the key still serves. With no key set where the move would deliver it
+/// (`ctx.key_check` refuses), no call is made: the move goes on to that
+/// login check, which refuses it with its own line and ALERT, as before.
+fn key_move<'a>(ctx: &Ctx, snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
     let Decision::Swap { to, .. } = &m.decision else {
         return None;
     };
-    is_key(snap, to).then_some(to)
+    (is_key(snap, to) && (ctx.key_check)(&ctx.home).is_ok()).then_some(to)
 }
 
 /// Whether `name` is the API-key profile of `snap`'s decision order.
@@ -149,12 +153,12 @@ fn is_key(snap: &Snap, name: &ProfileName) -> bool {
 /// [`unchecked_move`], or, for an ALERT decision, the credit login the
 /// cycle would point new launches at when it has no accepted call this
 /// cycle.
-fn unchecked<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
+fn unchecked<'a>(ctx: &Ctx, snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
     let pointed = (m.decision == Decision::Alert)
         .then_some(m.seen.credit_pointable.as_ref())
         .flatten()
         .filter(|to| !m.seen.extra.accepted.contains_key(*to));
-    unchecked_move(snap, m).or(pointed)
+    unchecked_move(ctx, snap, m).or(pointed)
 }
 
 /// The decision `m`, after the accepted-call check on each credit login it
@@ -177,7 +181,7 @@ pub(in crate::commands::profile::rotate) fn check(
         return Ok(m);
     }
     loop {
-        let credit = ctx.call_check.zip(unchecked(snap, &m).cloned());
+        let credit = ctx.call_check.zip(unchecked(ctx, snap, &m).cloned());
         let need = model_entry::needed(ctx, snap, &m);
         if ctx.stopping() || (credit.is_none() && need.is_none()) {
             break;
@@ -264,7 +268,8 @@ pub(in crate::commands::profile::rotate) fn hold(
     snap: &Snap,
     mut m: Box<Measurement>,
 ) -> Box<Measurement> {
-    let credit = ctx.call_check.is_some() && !ctx.read_only && unchecked_move(snap, &m).is_some();
+    let credit =
+        ctx.call_check.is_some() && !ctx.read_only && unchecked_move(ctx, snap, &m).is_some();
     // Issue #3818: no call under the lock either for a model entry.
     if credit || model_entry::needed(ctx, snap, &m).is_some() {
         m.decision = Decision::Stay;
