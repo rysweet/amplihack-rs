@@ -21,3 +21,8 @@
 - The renewal ahead checks again, once it holds the sign-in locks, that the
   link still stands, so it never sends a refresh token that a renewal in the
   profile's folder has already spent.
+- A `profile switch` that leaves the link with auto-switch off, and
+  `rotate status` while it stands, say that the rotator does not renew the
+  link ahead and that `amplihack profile auto-switch on` turns it on. A
+  rotator with auto-switch off runs no cycle, so a running one no longer
+  silences the warning, and the switch does not start an idle one.

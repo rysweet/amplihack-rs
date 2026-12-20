@@ -9,7 +9,8 @@
 //! `PID_MAX_LIMIT`, so no real rotator is started or named.
 
 use super::credit_link_watch::{
-    after_switch, exit_line, log_on_exit, needs_rotator, status_line, status_lines, watch_ended,
+    after_switch, auto_switch_off, exit_line, log_on_exit, needs_rotator, status_line,
+    status_lines, watch_ended,
 };
 use super::credit_link_words::standing;
 use crate::commands::profile::ProfileError;
@@ -55,6 +56,26 @@ fn rotator_process(proc: &FakeProc, pid: u32) {
     let exe = format!("/usr/bin/{EXE}");
     proc.process(pid)
         .cmdline(&[&exe, "profile", "rotate", "watch", "--spawned"]);
+}
+
+/// Auto-switch turned off by its settings file under `e.root`, so a watch
+/// there is paused and runs no cycle, and so no renewal ahead.
+fn auto_switch_off_in(e: &Env) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = e.root.join(".auto-switch");
+    fs::write(&path, "enabled=off\nthreshold=90\nexclude=\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(
+        crate::commands::profile::rotate::exhausted::paused(&e.root),
+        "the fixture's auto-switch is off"
+    );
+}
+
+/// A rotator process recorded under `e` and present in `proc`.
+fn rotator_running(e: &Env, proc: &FakeProc) {
+    e.rs.ensure().unwrap();
+    fs::write(&e.rs.pid, format!("{RUNNING_PID}\n")).unwrap();
+    rotator_process(proc, RUNNING_PID);
 }
 
 struct Run {
@@ -135,14 +156,48 @@ fn a_hand_switch_leaving_a_link_with_a_rotator_running_starts_nothing_and_says_n
     let e = env();
     hand_switch_onto_spare(&e);
     let proc = Arc::new(FakeProc::new());
-    e.rs.ensure().unwrap();
-    fs::write(&e.rs.pid, format!("{RUNNING_PID}\n")).unwrap();
-    rotator_process(&proc, RUNNING_PID);
+    rotator_running(&e, &proc);
     for autostart in ["on", "off"] {
         let r = after(&e, &proc, autostart);
         assert_eq!(r.outcome, None);
         assert_eq!(r.spawned, 0);
         assert_eq!(r.stderr, "");
+    }
+}
+
+/// A watch with auto-switch off runs no cycle, so a live rotator process
+/// does not renew the link: the switch says so and starts nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hand_switch_leaving_a_link_with_auto_switch_off_and_a_paused_rotator_warns() {
+    let e = env();
+    hand_switch_onto_spare(&e);
+    auto_switch_off_in(&e);
+    let proc = Arc::new(FakeProc::new());
+    rotator_running(&e, &proc);
+    for autostart in ["on", "off"] {
+        let r = after(&e, &proc, autostart);
+        assert_eq!(r.outcome, Some(Outcome::Running));
+        assert_eq!(r.spawned, 0);
+        assert_eq!(r.stderr, format!("warning: {}\n", auto_switch_off("spare")));
+    }
+}
+
+/// With auto-switch off and no rotator, `rotate start` would start one just
+/// as idle, so the warning names the auto-switch setting instead.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hand_switch_leaving_a_link_with_auto_switch_off_and_no_rotator_names_the_setting() {
+    let e = env();
+    hand_switch_onto_spare(&e);
+    auto_switch_off_in(&e);
+    let proc = Arc::new(FakeProc::new());
+    for autostart in ["on", "off"] {
+        let r = after(&e, &proc, autostart);
+        assert_eq!(r.outcome, Some(Outcome::Off));
+        assert_eq!(r.spawned, 0, "an idle rotator renews nothing");
+        assert_eq!(r.stderr, format!("warning: {}\n", auto_switch_off("spare")));
+        assert!(!r.stderr.contains("rotate start"), "{}", r.stderr);
     }
 }
 
@@ -177,6 +232,26 @@ fn rotate_status_says_a_standing_link_needs_a_running_rotator() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn rotate_status_says_auto_switch_off_leaves_the_link_unrenewed_even_with_a_rotator_running() {
+    let e = env();
+    auto_switch_off_in(&e);
+    assert_eq!(
+        status_line(&e.rs, DaemonState::Running(RUNNING_PID)),
+        None,
+        "no link"
+    );
+    hand_switch_onto_spare(&e);
+    for state in [
+        DaemonState::Running(RUNNING_PID),
+        DaemonState::Stopped,
+        DaemonState::Stale,
+    ] {
+        assert_eq!(status_line(&e.rs, state), Some(auto_switch_off("spare")));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_watch_that_exits_while_the_link_stands_says_so_in_its_log() {
     let e = env();
     log_on_exit(&e.rs);
@@ -191,7 +266,11 @@ fn a_watch_that_exits_while_the_link_stands_says_so_in_its_log() {
 
 #[test]
 fn the_rotator_lines_are_in_the_reference_word_for_word() {
-    for line in [needs_rotator("<name>"), watch_ended("<name>")] {
+    for line in [
+        needs_rotator("<name>"),
+        auto_switch_off("<name>"),
+        watch_ended("<name>"),
+    ] {
         assert!(
             REFERENCE.contains(&line),
             "missing from the reference: {line}"
