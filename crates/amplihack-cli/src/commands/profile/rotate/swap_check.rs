@@ -61,6 +61,9 @@ mod tests_issue_3988_watch;
 #[cfg(test)]
 #[path = "tests_issue_3988_words.rs"]
 mod tests_issue_3988_words;
+#[cfg(test)]
+#[path = "tests_issue_4007.rs"]
+mod tests_issue_4007;
 
 fn refused(msg: impl Into<String>) -> ProfileError {
     ProfileError::RotateRefused(msg.into())

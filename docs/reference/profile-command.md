@@ -12305,33 +12305,45 @@ the side that writes.
   no rotator running leaves the session on `~/.claude` and the session on
   the profile's folder to reach Claude's own window together, each under
   the refresh lock of its own folder. No skip or stop for a running session
-  comes back for this. Instead:
+  comes back for this. The checks below are keyed on the link record, not
+  on the command that made the link: they apply while the link stands and
+  also once a write in the profile's folder has replaced it, since the put
+  back and then the renewal ahead both wait for a cycle (issue #4007).
+  Instead:
 
-  - When a `profile switch` ends with a link standing and no rotator
-    running, it starts the rotator in the background by the same steps a
-    launch takes (see [Rotate autostart](#rotate-autostart)), with every
-    gate. It then prints the same `started Claude login rotator` line on
-    stderr. When those steps start none, for example with autostart off
-    or inside a recipe run, the switch writes on stderr
+  - When a `profile switch`, or a one-shot `amplihack profile rotate`
+    (no `watch`), ends with a link recorded and no rotator running, it
+    starts the rotator in the background by the same steps a launch takes
+    (see [Rotate autostart](#rotate-autostart)), with every gate. It then
+    prints the same `started Claude login rotator` line on stderr. When
+    those steps start none, for example with autostart off or inside a
+    recipe run, the command writes on stderr
     `warning: credit link: the <name> link's renewal ahead needs a running rotator, and none is running; 'amplihack profile rotate start' starts one`.
-    The switch itself stands either way.
+    The command itself stands either way, with the same exit status. A
+    `rotate --dry-run` moves nothing and runs no check.
   - `rotate status` prints the same line,
     `credit link: the <name> link's renewal ahead needs a running rotator, and none is running; 'amplihack profile rotate start' starts one`,
     after the `credit link:` line while the link stands and no rotator
-    runs.
+    runs. When a write in the profile's folder replaced the link and no
+    rotator runs, it prints one line in place of both,
+    `credit link: <name> folder holds a newer sign-in; the put back waits for a running rotator, and none is running; 'amplihack profile rotate start' starts one`.
+    With a rotator running it prints
+    `credit link: <name> folder holds a newer sign-in; put back at the next cycle`.
   - A running rotator is not enough when auto-switch is off (by its
     settings file, `AMPLIHACK_CLAUDE_AUTO_SWITCH=0`, or a damaged settings
     file). The watch then stays idle and runs no cycle, so it never renews
     the link ahead, and a rotator started then would be just as idle. While
-    the link stands and auto-switch is off, a `profile switch` starts no
-    rotator and writes on stderr
+    a link is recorded and auto-switch is off, a `profile switch` or a
+    one-shot `profile rotate` starts no rotator and writes on stderr
     `warning: credit link: auto-switch is off, so the rotator does not renew the <name> link ahead of the agent CLI; 'amplihack profile auto-switch on' turns it on`,
     and `rotate status` prints
     `credit link: auto-switch is off, so the rotator does not renew the <name> link ahead of the agent CLI; 'amplihack profile auto-switch on' turns it on`
     in place of the line above, whether or not a rotator process is alive.
-    A hand switch with auto-switch off can still leave a link.
-  - A watch that exits while the link stands logs
-    `credit link: the rotator stopped while the <name> link stands; its renewal ahead waits for the next rotator`.
+    For a replaced link, `rotate status` then prints
+    `credit link: <name> folder holds a newer sign-in; the put back waits for a rotator cycle`
+    before it. A hand switch with auto-switch off can still leave a link.
+  - A watch that exits while a link is recorded, intact or replaced, logs
+    `credit link: the rotator stopped while the <name> link is recorded; its put back and renewal ahead wait for the next rotator`.
     The link stays. A watch that is killed writes nothing; the next
     `rotate status` shows the line above.
 - Host login changed outside the rotator. The link names the host path, so
@@ -12367,11 +12379,13 @@ the side that writes.
 | Line | When |
 | --- | --- |
 | `credit link: <name> folder links to the host sign-in` | The recorded link stands. |
-| `credit link: <name> folder holds a newer sign-in; put back at the next cycle` | A write in the profile's folder replaced the link. |
+| `credit link: <name> folder holds a newer sign-in; put back at the next cycle` | A write in the profile's folder replaced the link, and a rotator runs. |
+| `credit link: <name> folder holds a newer sign-in; the put back waits for a running rotator, and none is running; 'amplihack profile rotate start' starts one` | A write in the profile's folder replaced the link, auto-switch is on and no rotator runs. No second line follows. |
+| `credit link: <name> folder holds a newer sign-in; the put back waits for a rotator cycle` | A write in the profile's folder replaced the link and auto-switch is off. The auto-switch line below follows. |
 | `credit link: <name> sign-in path is not the recorded link; left for hand-change handling` | The path is missing or holds a link the rotator did not make. |
 | `credit link: record unreadable (<error>)` | The record cannot be read. |
 | `credit link: the <name> link's renewal ahead needs a running rotator, and none is running; 'amplihack profile rotate start' starts one` | The recorded link stands and no rotator runs. |
-| `credit link: auto-switch is off, so the rotator does not renew the <name> link ahead of the agent CLI; 'amplihack profile auto-switch on' turns it on` | The recorded link stands and auto-switch is off, so no rotator renews it, running or not. |
+| `credit link: auto-switch is off, so the rotator does not renew the <name> link ahead of the agent CLI; 'amplihack profile auto-switch on' turns it on` | A link is recorded, intact or replaced, and auto-switch is off, so no rotator puts it back or renews it, running or not. |
 
 ### Rotate live profile
 
@@ -14571,7 +14585,7 @@ run and prints their `reread:` lines; see
 | `credit link: renewed the host sign-in for <name> ahead of the agent CLI` / `credit link: renewal ahead failed for <name> (<reason>)` | The renewal ahead of Claude's own window, while the link stands. |
 | `credit link: ended for <name>: the link is gone and the host sign-in is no longer <name>'s` | The link was removed or replaced after the host login stopped being the fallback's; the record is cleared. |
 | `credit link: the host sign-in could not be read (<cause>); put back and renewal ahead for <name> wait` | The check of the host login could not read it this cycle. |
-| `credit link: the rotator stopped while the <name> link stands; its renewal ahead waits for the next rotator` | A watch exited while the link stood. The link stays; see [The credit link](#the-credit-link). |
+| `credit link: the rotator stopped while the <name> link is recorded; its put back and renewal ahead wait for the next rotator` | A watch exited while a link was recorded, intact or replaced. The link stays; see [The credit link](#the-credit-link). |
 | `skip: <name> (link not possible) by process <pid> (<exe>)` | The readable process that makes `<name>` live, on a host that cannot make the [credit link](#the-credit-link): the one with the lowest pid when several do. Written when a profile is first skipped this way and again when another process holds it (issue #3495). Where the link can be made, no profile is skipped for a session (issue #3988). |
 | `unreadable process <pid> (<exe>) "<command>": <verdict>` | A process of yours whose environment the liveness scan could not read, and what it counted for: `counted as a session on <a>, <b>`, `not counted (not a Claude executable)` or `not counted (profile cannot be told)`. Written once per process; see [Unreadable process lines](#unreadable-process-lines). |
 | `unreadable processes: <N> more not listed` | More than 32 unreadable processes were noted in one cycle; every one was still judged. |
