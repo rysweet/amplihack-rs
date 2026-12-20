@@ -343,6 +343,7 @@ interactive sessions onto a login whose plan windows read 100%.
 |-------|-----------------------|
 | `ALERT: login <name> hit its spend limit; handed to the next rotate cycle` | A step on the credit login met its spend limit: the credits are used up or turned off. The next cycle leaves the login out once. Tell the user to raise the limit or add credits. |
 | `overflow: credit login <name> not entered this cycle; a call on it was answered with a spend limit` (not an ALERT) | Before moving onto a credit login, the rotator makes one call on it. That call met the spend limit, so the login is passed over for this cycle and called again the next time a move to it is due. |
+| `overflow: API-key profile <name> not entered this cycle; a call on it was declined` (not an ALERT) | Before moving onto the API-key profile, the rotator makes one call with the key it would make live. The call was not accepted, for example because the key's balance is spent, so the key stays out for this cycle and is called again the next time a move to it is due. |
 
 A plan login *has capacity* when its probe gave `ok` and its session and
 week use are below `--session-at` and `--week-at`; `--margin` does not

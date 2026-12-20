@@ -37,35 +37,27 @@ Fixes [#3997](https://github.com/rysweet/amplihack-rs/issues/3997).
   on a plan login: until the login changes, or until the rotator measures
   room on the live login after the limit.
 
-#### Known costs (open decisions)
+#### Known costs
 
-These follow from storing nothing between cycles. They are bounded and
-left for the maintainer to accept or change.
+These follow from storing nothing between cycles.
 
-- **A spent credit login is called on every cycle.** While every plan login
-  is full and a credit login's accepted-call check is declined (for
-  example by a spend limit), each cycle makes one real `claude` call on it
-  and passes it over. Nothing but `--interval` spaces those calls: with a
-  plan reset four hours away, that is about 24 calls at the default 600 s
-  and about 960 at 15 s. The calls stop when a plan login has room or the
-  call is accepted. Issue #3997 forbids an interval probe; this check runs
-  only when a cycle would move onto the login, but it does recur with the
-  interval.
-- **An exhausted API key is re-entered after one cycle.** A key error from a
-  step keeps the API-key profile out for the cycle that reads it. The
-  cycle after that decides from readings, and the API key has none that
-  shows the error: its login check confirms only that a key is set. So when
-  no plan login has room, that cycle moves onto the key again, steps that
-  were waiting are released onto it and refused, and each refusal hands on
-  a new event. `tests/qa/issue-3997-no-block-marks.sh` case C runs three
-  cycles of this loop and prints the moves and the number of calls that
-  reached the key. With one waiting step at `--interval 15` it showed the
-  live login moving onto the key and off it on alternate cycles (`swap
-  live->console reason=overflow-in`, then the step's refusal, then `swap
-  console->live reason=overflow-out`): three moves and two refused calls in
-  three cycles. Until a plan login has room, each pair of cycles costs two
-  moves of `~/.claude` and one refused call for every step released while
-  the key is live.
+- **A spent credit login is called on every cycle that would move onto
+  it.** While every plan login is full and a credit login's accepted-call
+  check is not accepted (for example for a spend limit), each cycle that
+  would move onto it makes one real `claude` call on it and passes it over.
+  Nothing but `--interval` spaces those calls: with a plan reset four hours
+  away, that is about 24 calls at the default 600 s and about 960 at 15 s.
+  The calls stop when a plan login has room or the call is accepted. The
+  call is evidence for that cycle's move, not a timed probe.
+- **An API-key profile gets the same call before each move onto it.** Its
+  login check shows only that a key is set, so a cycle that would move onto
+  the API key first makes one accepted-call check on it, with the key in
+  `~/.claude.json` or `~/.claude/settings.json` that the move would use.
+  An exhausted key then stays out on every such cycle, not only on the
+  cycle that reads the key error, and steps waiting for room are not
+  released onto it. The cost is the credit login's: one call on the key
+  per cycle while it would be the target, billed a few tokens when
+  accepted.
 - A limit hand-off is removed only by the cycle that decides on it. A cycle
   that stops first (hand-fix guidance, a live login it cannot use, an
   error) leaves the file for the next cycle and logs one `skip:` line.

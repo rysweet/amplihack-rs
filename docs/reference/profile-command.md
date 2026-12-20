@@ -11489,7 +11489,8 @@ login and cycle, and never in a [`--dry-run`](#one-shot-and-dry-run) cycle.
 There is no timer, interval or retry beyond the cycle the rotator already
 runs. Each call costs one process start and one request. A declined request
 is not expected to be billed; an accepted one is billed once, a few tokens
-and the cached system prompt. No call is made on the API-key profile.
+and the cached system prompt. The same call comes before a move onto the
+[API-key profile](#entering-the-api-key-profile).
 
 #### Entering a credit login
 
@@ -11536,8 +11537,8 @@ through the default pointer. The pointer is written only for a login whose
 call was accepted in that cycle. A login whose call is not accepted is passed
 over as for a move, and a pointer the rotator holds on it is cleared.
 
-No call is made for a move to a plan login or to the API-key profile, by a
-cycle that does not reach a move, or by a [`--dry-run`](#one-shot-and-dry-run)
+No call is made for a move to a plan login, by a cycle that does not reach
+a move, or by a [`--dry-run`](#one-shot-and-dry-run)
 cycle, which reports the move it would make. Each cycle that reaches a move to
 a credit login makes one short call on each credit login it considers. When
 the check under the lock changes the target to a credit login with no
@@ -11566,6 +11567,28 @@ call, since the model named may be what failed it, so it does not decide
 entry. The cycle writes the model line for it, and then makes this
 section's call on the login with no model named, which decides entry as
 above. Only then does a credit login get two calls in a cycle.
+
+#### Entering the API-key profile
+
+The [login check](#api-key-login-check) on the API-key profile shows only that
+a key is set. Nothing the cycle reads shows that the key is exhausted. So a
+cycle that would move onto the API-key profile, by any rule, first makes the
+same accepted-call check, at most once per cycle. The call runs with
+`~/.claude` (no `CLAUDE_CONFIG_DIR`), so it uses the key in `~/.claude.json`
+or `~/.claude/settings.json` that the login check reads and that the move
+would make live. An accepted call lets the move go ahead. Any other answer
+keeps the API-key profile out for the rest of that cycle, with one line:
+
+```
+2026-12-20T06:10:15Z overflow: API-key profile console not entered this cycle; a call on it was declined
+```
+
+After a key error from a step, the cycle that reads the event keeps the key
+out, and each later cycle that would move onto it calls it again. An
+exhausted key stays out on each of them, and no waiting step is released
+onto it. Nothing is stored. The cost is one call on the key in each cycle
+that would move onto it, billed a few tokens when accepted; nothing but
+`--interval` spaces those calls.
 
 #### A model this host uses
 

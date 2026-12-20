@@ -26,13 +26,13 @@
 #   C. A recipe step on the API-key profile meets a key error (credit
 #      balance too low). The real `amplihack claude --subprocess-safe` step
 #      hands it on. The cycle that reads the event does not move onto the
-#      API key. The next cycle decides from readings alone and moves onto
-#      it, since no plan login has room. The case then runs QA_LOOP_CYCLES
-#      (default 3) more cycles, each releasing one waiting step onto the
-#      live login while it holds the key, and prints each cycle's moves and
-#      the number of calls that reached the exhausted key. That re-entry and
-#      its loop are printed, not judged: they are an open decision for the
-#      maintainer.
+#      API key. In each of the next QA_LOOP_CYCLES cycles (default 3) no
+#      plan login has room, so the cycle would move onto the key, and it
+#      first makes the accepted-call check on it. The key still answers with
+#      its error, so each of those cycles keeps it out. The case counts the
+#      calls that reached the exhausted key: one check per cycle and no
+#      step. Once the key serves again, the next cycle's call is accepted
+#      and the cycle moves onto it.
 #
 # Every case checks that the ledger holds no `overflow_blocked` or
 # `platform_block` map, that the hand-off folder is empty after the cycle
@@ -89,7 +89,9 @@ chmod 700 "$WORK/tmp"
 #   --version, and `auth status` (fails: the sign-in end stays unread);
 #   `-p /usage` under a credit login: $WORK/usage-text.<login>;
 #   the accepted-call check: a spend limit while $WORK/spent.<login> exists,
-#     else `ok`; each call is recorded in $WORK/entry-calls;
+#     else the text of $WORK/step-error.<login> on stderr and exit 1 while
+#     that exists (the key error of case C), else `ok`; each call is
+#     recorded in $WORK/entry-calls;
 #   any other `-p` run (a recipe step, its prompt on stdin): the text of
 #     $WORK/step-error.<login> on
 #     stderr and exit 1 when it exists, else `done`; recorded in
@@ -109,6 +111,11 @@ if [[ "\${1:-} \${2:-}" == "-p Reply with the single word ok." ]]; then
   if [[ -f "$WORK/spent.\$who" ]]; then
     printf '%s spend-limit\n' "\$who" >> "$WORK/entry-calls"
     echo "You've hit your individual spend limit · run /usage-credits to raise it"
+    exit 1
+  fi
+  if [[ -f "$WORK/step-error.\$who" ]]; then
+    printf '%s key-error\n' "\$who" >> "$WORK/entry-calls"
+    cat "$WORK/step-error.\$who" >&2
     exit 1
   fi
   printf '%s ok\n' "\$who" >> "$WORK/entry-calls"
@@ -326,13 +333,9 @@ add_api_key() {
   chmod 600 "$ROOT/console/.credentials.json"
   printf '{"primaryApiKey":"qa-stand-in-not-a-key","numStartups":3}' > "$ROOT/console/.claude.json"
   chmod 600 "$ROOT/console/.claude.json"
-  python3 -I - "$QA_HOME/.claude.json" <<'PY'
-import json, sys
-p = sys.argv[1]
-d = json.load(open(p))
-d["primaryApiKey"] = "qa-stand-in-not-a-key"
-open(p, "w").write(json.dumps(d))
-PY
+  jq -c '.primaryApiKey = "qa-stand-in-not-a-key"' "$QA_HOME/.claude.json" > "$WORK/claude.json.new"
+  cat "$WORK/claude.json.new" > "$QA_HOME/.claude.json"
+  rm -f -- "$WORK/claude.json.new"
   run_cli profile overflow add console
   [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "profile overflow add console"; }
   auto_switch_on
@@ -389,7 +392,7 @@ show() { # label
   [[ -z "$lines" ]] || grep -v 'sessions archive' <<< "$lines" | sed 's/^/  | /' || true
   echo "  --- ledger, $1 ---"
   if [[ -f "$(ledger_file)" ]]; then
-    python3 -I -m json.tool "$(ledger_file)" | sed 's/^/  | /'
+    jq . "$(ledger_file)" | sed 's/^/  | /'
   else
     echo "  | (no ledger)"
   fi
@@ -548,60 +551,47 @@ grep -q "limit: login console hit its .*; no room this cycle" <<< "$log" \
 ! grep -qE " swap $LIVE->console " <<< "$log" || soft "case C: the watch moved onto the API key in the event cycle"
 [[ "$(live_token)" == "qa-$LIVE" ]] || soft "case C: ~/.claude holds $(live_token) after the event cycle"
 no_marks C
-# The next cycle decides from readings alone.
-mark_log
-next_cycle "case C, the cycle after the event"
-show "the cycle after the event cycle"
-log="$(rotate_log)"
-if grep -qE " swap $LIVE->console " <<< "$log"; then
-  echo "  observed: the next cycle moved onto the API key, as no plan login had room (open decision)"
-else
-  echo "  observed: the next cycle made no move onto the API key"
-fi
-no_marks C
-# The loop the re-entry starts. The login check after the move confirms only
-# that a key is set; it cannot see that the key is exhausted. A step that was
-# waiting for room is now released onto ~/.claude, which holds the key, and
-# the key still refuses. Each later cycle runs one such step while the key
-# is live, then waits for the cycle after it, and records what happened. The
-# cost is printed, not judged: it is an open decision for the maintainer.
+# The cycles after the event decide from readings and from this cycle's
+# calls. No plan login has room, so each would move onto the API key, and
+# each first makes the accepted-call check on it. The key still answers
+# with its error, so each keeps it out. Nothing is stored between cycles.
 LOOP_CYCLES="${QA_LOOP_CYCLES:-3}"
+# The key's call runs with ~/.claude, where the key wins (the fake names it
+# `home`), so it meets the same error.
 cp "$WORK/step-error.console" "$WORK/step-error.home"
-rm -f -- "$WORK/step-calls"
-dead_calls=0
-loop_swaps=0
-echo "  --- the loop after the re-entry: $LOOP_CYCLES cycles, one waiting step released per cycle while the key is live ---"
+rm -f -- "$WORK/step-calls" "$WORK/entry-calls"
+echo "  --- the $LOOP_CYCLES cycles after the event cycle, the key still exhausted ---"
 for n in $(seq 1 "$LOOP_CYCLES"); do
   mark_log
-  before="$(live_token)"
-  if [[ -z "$before" ]]; then
-    set +e
-    # shellcheck disable=SC2046
-    (cd "$WORK" && env -i $(cli_env) AMPLIHACK_NONINTERACTIVE=1 \
-      AMPLIHACK_CLAUDE_BINARY_PATH="$QA_BIN_DIR/claude" AMPLIHACK_NO_FRESHNESS_CHECK=1 \
-      AMPLIHACK_SKIP_POWER_STEERING=1 AMPLIHACK_SKIP_REFLECTION=1 AMPLIHACK_ROTATE_AUTOSTART=0 \
-      AMPLIHACK_GOVERNOR=off "$BIN" claude --subprocess-safe -- -p step) \
-      > "$WORK/step.out" 2> "$WORK/step.err" < /dev/null
-    loop_status=$?
-    set -e
-    ran="step on the live login (the key), exit $loop_status, hand-off files $(handoffs)"
-  else
-    ran="no step: ~/.claude holds $before, a plan login with no room"
-  fi
-  next_cycle "case C, loop cycle $n"
+  next_cycle "case C, cycle $n after the event"
   log="$(rotate_log)"
   moved="$(grep -oE " swap [a-z0-9-]+->[a-z0-9-]+ .*reason=[a-z-]+" <<< "$log" | sed 's/^ //' | paste -sd ';' - || true)"
-  read_event="$(grep -c "limit: login console hit its" <<< "$log" || true)"
-  loop_swaps=$((loop_swaps + $(swaps)))
-  after="$(live_token)"
-  echo "  loop cycle $n: $ran; limit events read: ${read_event:-0}; moves: ${moved:-none}; live after: ${after:-the key}"
-  show "loop cycle $n"
+  key_calls="$(grep -c '^home key-error$' "$WORK/entry-calls" 2>/dev/null || true)"
+  echo "  cycle $n after the event: moves: ${moved:-none}; live after: $(live_token); calls on the key so far: ${key_calls:-0}"
+  show "cycle $n after the event"
+  ! grep -qE " swap $LIVE->console " <<< "$log" || soft "case C: cycle $n after the event moved onto the exhausted key"
+  grep -q "API-key profile console not entered this cycle" <<< "$log" \
+    || soft "case C: cycle $n after the event made no accepted-call check on the key"
+  [[ "$(live_token)" == "qa-$LIVE" ]] || soft "case C: ~/.claude holds $(live_token) in cycle $n after the event"
+  no_marks C
 done
+key_calls=$(grep -c '^home key-error$' "$WORK/entry-calls" 2>/dev/null || true)
+step_calls=$(grep -cE '^(home|console)$' "$WORK/step-calls" 2>/dev/null || true)
+echo "  summary over $LOOP_CYCLES cycles: calls that reached the exhausted key: ${key_calls:-0} accepted-call checks and ${step_calls:-0} steps; moves: $(swaps)"
+[[ "${key_calls:-0}" -eq "$LOOP_CYCLES" ]] || soft "case C: expected one call on the key per cycle, got ${key_calls:-0}"
+[[ "${step_calls:-0}" -eq 0 ]] || soft "case C: a step reached the exhausted key"
+# The key serves again (its balance topped up): the next cycle's call is
+# accepted and the cycle moves onto it, on that call alone.
+rm -f -- "$WORK/step-error.console" "$WORK/step-error.home"
+mark_log
+next_cycle "case C, the key serves again"
+show "the cycle after the key serves again"
+log="$(rotate_log)"
 watch_stop
-dead_calls=$(grep -cE '^(home|console)$' "$WORK/step-calls" 2>/dev/null || true)
-echo "  loop summary over $LOOP_CYCLES cycles: calls that reached the exhausted key: ${dead_calls:-0}; moves: $loop_swaps"
+grep -qE " swap $LIVE->console " <<< "$log" || soft "case C: no move onto the key once its call was accepted"
+grep -q '^home ok$' "$WORK/entry-calls" 2>/dev/null || soft "case C: no accepted call on the key before the move"
 no_marks C
-pass "case C: the key error was one event, kept the API key out for the cycle that read it, and stored nothing; the loop after the re-entry is printed above"
+pass "case C: the key error was one event, each later cycle kept the exhausted key out on a call made in that cycle, nothing was stored, and the key was taken once its call was accepted"
 fi
 
 [[ ! -s "$WORK/claude-calls" ]] || { echo "  unexpected claude calls:"; sed 's/^/  | /' "$WORK/claude-calls"; }

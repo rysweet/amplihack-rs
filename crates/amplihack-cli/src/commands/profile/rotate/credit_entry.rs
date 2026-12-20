@@ -32,6 +32,21 @@
 //! call was accepted in this cycle; a declined login is passed over like a
 //! declined move, and a pointer the rotator holds on it is cleared.
 //!
+//! Issue #3997: the same check comes before a move onto the API-key
+//! profile. Its login check (`key_check::reachable`) shows only that a key
+//! is set, and nothing the cycle reads shows that the key is exhausted. So
+//! the cycle after a key error, with no plan login that has room, would
+//! move onto the key again, and a step released onto it would meet the
+//! error again: two moves of `~/.claude` and one failed call per released
+//! step in every pair of cycles. With the check, a key whose call is not
+//! accepted stays out on that cycle too, with an `overflow: API-key profile
+//! <name> not entered this cycle; ...` line. The call runs with `~/.claude`
+//! (no `CLAUDE_CONFIG_DIR`), so it uses the key in `~/.claude.json` or
+//! `~/.claude/settings.json` that the login check reads and that wins over
+//! a plan login there: the key the move would make live. Its cost
+//! is the credit login's: one real call on the key in each cycle that would
+//! move onto it, at most one per cycle, billed a few tokens when accepted.
+//!
 //! When to move, and which login is next, are decided as before. A login
 //! whose call was already accepted this cycle is not called again. No call
 //! is made by a read-only cycle (`--dry-run`), without a check installed,
@@ -84,13 +99,15 @@ use super::super::observe::{Measurement, Snap};
 use super::model_entry;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::overflow::PLATFORM_TIER;
 use crate::commands::profile::usage_cmd::{CallAnswer, CallReply};
 use amplihack_utils::limit_model::LimitModel;
 
-/// The login `m` moves to on credits, when it has no accepted call this
-/// cycle: a credit login (an entry of `snap`'s decision order whose tier is
-/// not the API key's, as `decide_with` counts it), or the credit fallback
-/// taken for want of plan room.
+/// The login `m` moves to on credits or on the API key, when it has no
+/// accepted call this cycle: a credit login (an entry of `snap`'s decision
+/// order whose tier is not the API key's, as `decide_with` counts it), the
+/// credit fallback taken for want of plan room, or, issue #3997, the
+/// API-key profile ([`key_move`]).
 fn unchecked_move<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
     let fallback = match &m.decision {
         Decision::Swap {
@@ -101,7 +118,26 @@ fn unchecked_move<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName
     };
     super::model_avoid::credit_move(snap, m)
         .or(fallback)
+        .or_else(|| key_move(snap, m))
         .filter(|to| !m.seen.extra.accepted.contains_key(*to))
+}
+
+/// Issue #3997: the API-key profile `m` moves to, an entry of `snap`'s
+/// decision order with the API key's tier. Its login check reads only that
+/// a key is set, so an accepted call is the only evidence in a cycle that
+/// the key still serves.
+fn key_move<'a>(snap: &Snap, m: &'a Measurement) -> Option<&'a ProfileName> {
+    let Decision::Swap { to, .. } = &m.decision else {
+        return None;
+    };
+    is_key(snap, to).then_some(to)
+}
+
+/// Whether `name` is the API-key profile of `snap`'s decision order.
+fn is_key(snap: &Snap, name: &ProfileName) -> bool {
+    snap.decision_overflow()
+        .iter()
+        .any(|e| &e.name == name && e.tier == PLATFORM_TIER)
 }
 
 /// [`unchecked_move`], or, for an ALERT decision, the credit login the
@@ -146,7 +182,7 @@ pub(in crate::commands::profile::rotate) fn check(
             // naming the model is its accepted-call check too, when the
             // login answered it.
             (credit, Some((to, model)), Some(call)) => {
-                let reply = call(ctx, &to, false, model, timeout_quiet());
+                let reply = call(ctx, &to, is_key(snap, &to), model, timeout_quiet());
                 if ctx.stopping() {
                     break;
                 }
@@ -160,7 +196,7 @@ pub(in crate::commands::profile::rotate) fn check(
                 }
             }
             (Some((call, to)), _, _) => {
-                let answer = call(ctx, &to, false, timeout_quiet());
+                let answer = call(ctx, &to, is_key(snap, &to), timeout_quiet());
                 if ctx.stopping() {
                     break;
                 }
@@ -196,7 +232,8 @@ fn entered(
         m.seen.extra.accepted.insert(to, t);
         return Ok(m);
     }
-    out.emit(t, &not_entered(&to, answer, model.map(|(m, _)| m)));
+    let key = is_key(snap, &to);
+    out.emit(t, &not_entered(&to, key, answer, model.map(|(m, _)| m)));
     if let Some((model, CallReply::Limit { reset, .. })) = model {
         let record = model_entry::record(ctx, &to, model, reset, t);
         out.emit(t, &msg::model_entry_recorded(&to, model, record));
@@ -230,16 +267,22 @@ pub(in crate::commands::profile::rotate) fn hold(
     m
 }
 
-/// The line for a call on `name`, a credit login the cycle would move to,
-/// that was not accepted. A call that got no answer names its cause, which
+/// The line for a call on `name`, a credit login or, with `key`, the API-key
+/// profile (issue #3997) the cycle would move to, that was not accepted. A call that got no answer names its cause, which
 /// is this host's or the run's, not the login's. Issue #3818: a call that
 /// named `model` (the entry call) says so.
 pub(in crate::commands::profile::rotate) fn not_entered(
     name: &ProfileName,
+    key: bool,
     answer: CallAnswer,
     model: Option<LimitModel>,
 ) -> String {
-    let head = format!("overflow: credit login {name} not entered this cycle;");
+    let kind = if key {
+        "API-key profile"
+    } else {
+        "credit login"
+    };
+    let head = format!("overflow: {kind} {name} not entered this cycle;");
     let call = match model {
         Some(m) => format!("a call on it naming {}", m.noun()),
         None => "a call on it".to_string(),

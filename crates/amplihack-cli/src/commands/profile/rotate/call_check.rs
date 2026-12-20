@@ -1,5 +1,6 @@
 //! Issue #3627: the accepted-call check, one short call on a credit login
-//! before the cycle moves to it (`credit_entry`).
+//! before the cycle moves to it (`credit_entry`), and, issue #3997, on the
+//! API-key profile before a move onto it.
 //!
 //! The cycle's probe of a credit login reads its windows and its spend state
 //! only: it cannot tell a login that accepts calls from one that declines
@@ -19,9 +20,10 @@ use std::time::Duration;
 
 /// The accepted-call check: what one call on the login showed (issue
 /// #3627: accepted, a spend limit, or declined).
-/// `live` says the login is the one in `~/.claude`, and the call runs for
-/// `timeout` at most: the probe timeout (`measure::timeout_quiet`), or less
-/// when the caller has less time left.
+/// `live` says the call runs with `~/.claude`: the login there, or, for the
+/// API-key profile (issue #3997), the key there that a move would use. The
+/// call runs for `timeout` at most: the probe timeout
+/// (`measure::timeout_quiet`), or less when the caller has less time left.
 pub(in crate::commands::profile::rotate) type CallCheckFn =
     fn(&Ctx, &ProfileName, bool, Duration) -> CallAnswer;
 
