@@ -99,6 +99,48 @@ fn a_key_whose_call_is_accepted_is_moved_onto_after_one_call() {
     assert_eq!(called(), vec![KEY.to_string()], "one call on the key");
 }
 
+/// Issue #3997, case C: the cycle that reads a step's key event passes the
+/// key over on that event alone. It makes no call on the key, so a call
+/// that would be accepted cannot bring it back in that cycle; the next
+/// cycle, with no event, makes its one call and moves onto the key.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_cycle_that_reads_a_key_event_passes_the_key_over_with_no_call() {
+    use super::spend_blocks::KEY_EXHAUSTED;
+    use super::step_block::{handoff, note_key_limit};
+    use crate::commands::profile::auto_switch::kit::now;
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let f = fx();
+    *ANSWER.lock().unwrap() = CallAnswer::Accepted;
+    called();
+    let key = ProfileName::parse(KEY).unwrap();
+    note_key_limit(&f.root, Some(&key), now() - 60, None, KEY_EXHAUSTED);
+    assert_eq!(handoff::pending(&f.rs).len(), 1, "one hand-off on the key");
+    let mut c = f.ctx(|_| Ok("fake"));
+    c.call_check = Some(stub);
+
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_ne!(got, CycleOutcome::Swapped, "{:?}", f.logged());
+    assert_eq!(f.home_login(), Some(f.live), "work stays live");
+    assert!(
+        called().is_empty(),
+        "the event cycle makes no call on the key"
+    );
+    assert!(
+        handoff::pending(&f.rs).is_empty(),
+        "the hand-off is read once"
+    );
+
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
+    assert_eq!(f.home_login(), Some(f.key), "the key's login is live");
+    assert_eq!(called(), vec![KEY.to_string()], "one call on the key");
+    let raw = std::fs::read_to_string(&f.rs.ledger).unwrap();
+    for k in OLD_KEYS {
+        assert!(!raw.contains(k), "the ledger stores no mark: {raw}");
+    }
+}
+
 // --- The production check, with the live plan login's refresh token ended ---
 
 use super::super::spend_blocks::call_check;

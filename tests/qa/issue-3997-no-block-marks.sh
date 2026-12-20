@@ -26,12 +26,14 @@
 #   C. A recipe step on the API-key profile meets a key error (credit
 #      balance too low). The real `amplihack claude --subprocess-safe` step
 #      hands it on. The cycle that reads the event does not move onto the
-#      API key. In each of the next QA_LOOP_CYCLES cycles (default 3) no
+#      API key and makes no call on it: the event alone keeps it out. In each of the next QA_LOOP_CYCLES cycles (default 3) no
 #      plan login has room, so the cycle would move onto the key, and it
 #      first makes the accepted-call check on it. The key still answers with
 #      its error, so each of those cycles keeps it out. The case counts the
-#      calls that reached the exhausted key: one check per cycle and no
-#      step. Once the key serves again, the next cycle's call is accepted
+#      calls that reached the exhausted key from the first key error to the
+#      recovery: one check in the cycle before the step, the step itself,
+#      none in the event cycle, one check per later cycle and no later step.
+#      Once the key serves again, the next cycle's call is accepted
 #      and the cycle moves onto it.
 #
 # Every case checks that the ledger holds no `overflow_blocked` or
@@ -526,19 +528,28 @@ show "the first cycle, $LIVE with room"
 write_usage live 100 40
 printf '%s\n' 'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}' \
   > "$WORK/step-error.console"
-# A nested launch on an overflow profile moves to a plan login that the
-# auto-switch readings (`usage.json`) show with room, and the watch's reads
-# write those readings. One cycle reads live at 100 per cent first, so the
-# step stays on console. That cycle has no plan room either: its
-# accepted-call check on the key (run with ~/.claude, which the fake names
-# `home`) meets the key error, and it keeps the key out.
+# Since #3990 (main's behaviour, not this change), a nested launch pinned
+# to an overflow profile is started on a plan login that the auto-switch
+# readings (`usage.json`) show with room, and the watch's reads write those
+# readings. So a stale reading with room sends a step pinned to the API key
+# onto that plan login instead. One cycle therefore reads live at 100 per
+# cent first, so the step stays on console. That cycle has no plan room
+# either: its accepted-call check on the key (run with ~/.claude, which the
+# fake names `home`) meets the key error, and it keeps the key out. Its
+# call is counted, and the files are cleared before the step, so the event
+# cycle's calls are counted on their own.
 cp "$WORK/step-error.console" "$WORK/step-error.home"
+rm -f -- "$WORK/step-calls" "$WORK/entry-calls"
 mark_log
 next_cycle "case C, $LIVE read at 100 per cent before the step"
 show "the cycle that read $LIVE at 100 per cent, before the step"
 log="$(rotate_log)"
 ! grep -qE " swap $LIVE->console " <<< "$log" || soft "case C: the watch moved onto the exhausted key before the step"
+pre_calls=$(grep -c '^home key-error$' "$WORK/entry-calls" 2>/dev/null || true)
+echo "  calls on the key in the cycle before the step: ${pre_calls:-0}"
+[[ "${pre_calls:-0}" -eq 1 ]] || soft "case C: expected one call on the key before the step, got ${pre_calls:-0}"
 no_marks C
+rm -f -- "$WORK/entry-calls"
 mark_log
 stepped=$SECONDS
 set +e
@@ -563,6 +574,12 @@ grep -q "limit: login console hit its .*; no room this cycle" <<< "$log" \
   || soft "case C: the cycle did not read the key event"
 ! grep -qE " swap $LIVE->console " <<< "$log" || soft "case C: the watch moved onto the API key in the event cycle"
 [[ "$(live_token)" == "qa-$LIVE" ]] || soft "case C: ~/.claude holds $(live_token) after the event cycle"
+# The event alone keeps the key out of this cycle: it makes no call on the
+# key (and the step's own run is in step-calls, not entry-calls).
+event_calls=$(grep -c '^home ' "$WORK/entry-calls" 2>/dev/null || true)
+step_runs=$(grep -cE '^(home|console)$' "$WORK/step-calls" 2>/dev/null || true)
+echo "  calls on the key in the event cycle: ${event_calls:-0}; step runs on the key: ${step_runs:-0}"
+[[ "${event_calls:-0}" -eq 0 ]] || soft "case C: the event cycle made ${event_calls:-0} calls on the key"
 no_marks C
 # The cycles after the event decide from readings and from this cycle's
 # calls. No plan login has room, so each would move onto the API key, and
@@ -590,9 +607,13 @@ for n in $(seq 1 "$LOOP_CYCLES"); do
 done
 key_calls=$(grep -c '^home key-error$' "$WORK/entry-calls" 2>/dev/null || true)
 step_calls=$(grep -cE '^(home|console)$' "$WORK/step-calls" 2>/dev/null || true)
-echo "  summary over $LOOP_CYCLES cycles: calls that reached the exhausted key: ${key_calls:-0} accepted-call checks and ${step_calls:-0} steps; moves: $(swaps)"
+echo "  over the $LOOP_CYCLES cycles after the event: ${key_calls:-0} accepted-call checks and ${step_calls:-0} steps reached the exhausted key; moves: $(swaps)"
 [[ "${key_calls:-0}" -eq "$LOOP_CYCLES" ]] || soft "case C: expected one call on the key per cycle, got ${key_calls:-0}"
 [[ "${step_calls:-0}" -eq 0 ]] || soft "case C: a step reached the exhausted key"
+total=$(( ${pre_calls:-0} + ${step_runs:-0} + ${event_calls:-0} + ${key_calls:-0} + ${step_calls:-0} ))
+echo "  calls that reached the exhausted key, from the first key error to the recovery: $total" \
+  "(${pre_calls:-0} check before the step, ${step_runs:-0} step, ${event_calls:-0} in the event cycle," \
+  "${key_calls:-0} checks in the $LOOP_CYCLES cycles after it, ${step_calls:-0} later steps)"
 # The key serves again (its balance topped up): the next cycle's call is
 # accepted and the cycle moves onto it, on that call alone.
 rm -f -- "$WORK/step-error.console" "$WORK/step-error.home"
@@ -603,8 +624,9 @@ log="$(rotate_log)"
 watch_stop
 grep -qE " swap $LIVE->console " <<< "$log" || soft "case C: no move onto the key once its call was accepted"
 grep -q '^home ok$' "$WORK/entry-calls" 2>/dev/null || soft "case C: no accepted call on the key before the move"
+echo "  then 1 accepted call on the key, and the move onto it"
 no_marks C
-pass "case C: the key error was one event, each later cycle kept the exhausted key out on a call made in that cycle, nothing was stored, and the key was taken once its call was accepted"
+pass "case C: the key error was one event that kept the key out of its cycle with no call, each later cycle kept the exhausted key out on a call made in that cycle, nothing was stored, and the key was taken once its call was accepted"
 fi
 
 [[ ! -s "$WORK/claude-calls" ]] || { echo "  unexpected claude calls:"; sed 's/^/  | /' "$WORK/claude-calls"; }

@@ -66,6 +66,14 @@ These follow from storing nothing between cycles.
   released onto it. The cost is the credit login's: one call on the key
   per cycle while it would be the target, billed a few tokens when
   accepted.
+  The cycle that reads a step's key error passes the key over on that
+  event alone and makes no call on it.
+- **A step pinned to the API-key profile can start on a plan login.**
+  Since #3990, a nested launch pinned to an overflow profile is started on
+  a plan login that the auto-switch readings (`usage.json`) show with room.
+  This change does not alter that, but with no stored mark nothing else
+  holds such a step on the key: a stale reading with room sends it to the
+  plan login.
 - A limit hand-off is removed only by the cycle that decides on it. A cycle
   that stops first (hand-fix guidance, a live login it cannot use, an
   error) leaves the file for the next cycle and logs one `skip:` line.
