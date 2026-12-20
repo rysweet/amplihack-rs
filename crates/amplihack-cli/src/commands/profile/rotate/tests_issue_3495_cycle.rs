@@ -33,6 +33,10 @@ mod tests_issue_3728_call;
 mod tests_issue_3733_cycle;
 #[path = "tests_issue_3885_pointer.rs"]
 mod tests_issue_3885_pointer;
+#[path = "tests_issue_3987_pointer.rs"]
+mod tests_issue_3987_pointer;
+#[path = "tests_issue_3988_widened.rs"]
+mod tests_issue_3988_widened;
 
 /// The first pid of the stand-in processes: above the largest `pid_max`
 /// (2^22), so it is never this test's own process.
@@ -83,9 +87,12 @@ fn write_process(root: &Path, pid: u32, comm: &str, argv: &[&str], config: &Path
 }
 
 /// A context that reads sessions through the real scan of the stand-in table.
+/// A cycle context with the real process scan, on a host where no link
+/// can be made (issue #3988): only there does a session skip its profile.
 fn scanning(f: &Fleet) -> Ctx {
     let mut ctx = ctx_with(&f.e, stub);
     ctx.scan = scan_system;
+    ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     ctx
 }
 
@@ -96,7 +103,7 @@ fn snap_of(ctx: &Ctx) -> Snap {
 fn running(snap: &Snap, who: &str) -> bool {
     snap.skips
         .iter()
-        .any(|(n, s)| *n == name(who) && *s == Skip::SessionRunning)
+        .any(|(n, s)| *n == name(who) && *s == Skip::NoLink)
 }
 
 /// The shell and tmux server left from an earlier launch pinned to `busy`,

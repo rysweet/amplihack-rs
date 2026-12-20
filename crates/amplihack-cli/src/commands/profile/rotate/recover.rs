@@ -10,6 +10,7 @@ use super::swap::{
     LOGINS_MISPLACED, describe, drop_locks, finish, ino_at, remove_unused_adoption, show,
 };
 use super::swap_authorize::authorize;
+use super::swap_check::credit_link_recover::Settled;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, move_login};
 use crate::commands::profile::kind::{self, Kind};
@@ -111,12 +112,31 @@ pub(super) fn recover_with(
             "a profile directory failed the directory check",
         );
     };
+    // Issue #3988: a credit link step settles first, by its own inodes.
+    let settled = super::swap_check::credit_link_recover::settle(rs, home, &j, &from_dir, &to_dir)?;
+    match settled {
+        Settled::Freeze(why) => return freeze(store, rs, home, j, why),
+        Settled::Back => {
+            drop_locks(store, rs, home, &mut j)?;
+            rs.delete_journal()?;
+            remove_unused_adoption(store, &j);
+            return Ok(RecoverOutcome::RolledBack { from, to });
+        }
+        Settled::Done => {
+            drop_locks(store, rs, home, &mut j)?;
+            rs.delete_journal()?;
+            return Ok(RecoverOutcome::None);
+        }
+        Settled::Forward | Settled::NotLinked => {}
+    }
     let l = home.join(".claude").join(CREDS);
     if !fs::symlink_metadata(&l).is_ok_and(|m| m.is_file()) {
         return freeze(store, rs, home, j, "no login in ~/.claude");
     }
     let (t, s) = (to_dir.join(CREDS), from_dir.join(CREDS));
-    let (at_t, at_s) = (ino_at(&t), ino_at(&s));
+    // A forward link step leaves the incoming profile's path a link, read as no login.
+    let at_t = ino_at(&t).filter(|_| settled != Settled::Forward);
+    let at_s = ino_at(&s);
     if at_t == Some(j.target_ino) && at_s.is_none() {
         drop_locks(store, rs, home, &mut j)?;
         rs.delete_journal()?;
@@ -217,6 +237,7 @@ pub(super) fn recover_with(
     // an excluded live login falls back to `swapped_at`, the swap's start,
     // which is earlier than any such write.
     finish(rs, home, &j, &auth.incoming, None, None)?;
+    super::swap_check::credit_link_recover::link_after_forward(rs, home, &j, &to_dir)?;
     drop_locks(store, rs, home, &mut j)?;
     rs.delete_journal()?;
     super::swap_expect::settle(store, &from, auth.pending);

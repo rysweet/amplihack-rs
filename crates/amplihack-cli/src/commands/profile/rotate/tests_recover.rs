@@ -56,7 +56,7 @@ fn a_j0_journal_after_the_exchange_rolls_forward() {
             to: n("spare")
         }
     );
-    e.assert_finished();
+    e.assert_recovered();
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn after_s2_recovery_finishes_s3_and_s4() {
         e.recover().unwrap(),
         RecoverOutcome::RolledForward { .. }
     ));
-    e.assert_finished();
+    e.assert_recovered();
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn s3_and_s4_are_safe_to_repeat() {
             e.recover().unwrap(),
             RecoverOutcome::RolledForward { .. }
         ));
-        e.assert_finished();
+        e.assert_recovered();
     }
 }
 

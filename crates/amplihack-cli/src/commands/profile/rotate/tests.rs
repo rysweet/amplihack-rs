@@ -158,6 +158,15 @@ mod tests_issue_3884_cycle;
 mod tests_issue_3884_rulings;
 #[path = "tests_issue_3977_cycle.rs"]
 mod tests_issue_3977_cycle;
+#[path = "tests_issue_3987_cycle.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3987_cycle;
+#[path = "tests_issue_3987_hook.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3987_hook;
+#[path = "tests_issue_3987_stored.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3987_stored;
 #[path = "tests_ledger.rs"]
 mod tests_ledger;
 #[path = "tests_live_readers.rs"]

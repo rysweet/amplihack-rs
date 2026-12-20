@@ -74,21 +74,32 @@ fn ledger_bytes(e: &Env) -> Vec<u8> {
 
 // --- end to end -------------------------------------------------------------
 
+/// Issue #3988: a running session no longer refuses a switch where the
+/// move can leave a link; the incoming folder holds the link.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_profile_with_a_running_session_is_refused() {
+fn a_profile_with_a_running_session_is_switched_to_with_a_link() {
     let e = env();
-    let pid = session_in(&e, 1, "spare");
+    session_in(&e, 1, "spare");
+    super::tests_switch::switch(&e, "spare").unwrap();
+    e.assert_finished();
+}
+
+/// Where no link can be made, the session refuses as before, with the
+/// reason the link cannot be made.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_profile_with_a_running_session_is_refused_where_no_link_can_be_made() {
+    let e = env();
+    super::tests_switch::without_link(true);
+    session_in(&e, 1, "spare");
     assert_refused(
         &e,
         "spare",
-        "profile spare is not a rotate candidate (session running): \
-         a running process has CLAUDE_CONFIG_DIR set to it",
+        "profile spare is not a rotate candidate (link not possible): \
+         a running process has CLAUDE_CONFIG_DIR set to it, and a move cannot \
+         leave a link (atomic exchange not supported)",
     );
-    // Negative check: with the session gone, the same switch goes through.
-    end_session(&e, pid);
-    super::tests_switch::switch(&e, "spare").unwrap();
-    e.assert_finished();
 }
 
 #[cfg(target_os = "linux")]
@@ -136,17 +147,17 @@ fn a_profile_whose_login_is_leased_is_refused() {
 fn a_profile_hosting_another_login_is_refused() {
     let e = env();
     // spare's directory holds another account's login for a session running
-    // in it. The rotator checks the running session first, so that is the
-    // reason given; `hosting` itself is checked below.
+    // in it. Issue #3988: the session refuses nothing where a link can be
+    // made, so `hosting` is the reason given.
     e.store.add(&n("other")).unwrap();
     let pid = session_in(&e, 1, "spare");
     hosts(&e, &[("spare", "other")]);
     let before = ledger_bytes(&e);
-    assert_refused(&e, "spare", "(session running)");
+    assert_refused(&e, "spare", "(hosting)");
     assert_eq!(ledger_bytes(&e), before, "the hosted login is untouched");
     // Negative check: without the session, recovery gives the hosted login
     // back to `other`, so the refusal is spare's missing login instead of
-    // `session running`.
+    // `hosting`.
     end_session(&e, pid);
     match super::tests_switch::switch(&e, "spare") {
         Err(ProfileError::RotateRefused(reason)) => {
@@ -259,6 +270,7 @@ fn snap_with(skip: Skip, sees_sessions: bool) -> Snap {
         live_excluded: false,
         sign_in_ends: Default::default(),
         sign_in_logins: Default::default(),
+        link_unavailable: None,
     }
 }
 
@@ -269,7 +281,7 @@ fn every_skip_reason_but_live_refuses_with_the_rotator_reason() {
         Skip::Refused,
         Skip::NoLogin,
         Skip::Excluded,
-        Skip::SessionRunning,
+        Skip::NoLink,
         Skip::Leased,
         Skip::Hosting,
         Skip::Parked,
@@ -306,18 +318,17 @@ fn a_hosting_directory_is_refused() {
 
 #[test]
 fn unseen_sessions_refuse_rather_than_guess() {
-    // `/proc` unreadable: the rotator marks every profile `session running`.
+    // `/proc` unreadable on a host where no link can be made: the rotator
+    // marks every profile `link not possible` (issue #3988).
     let e = env();
+    let mut snap = snap_with(Skip::NoLink, false);
+    snap.link_unavailable = Some("atomic exchange not supported");
     assert_eq!(
-        not_a_candidate(
-            &e.store,
-            &snap_with(Skip::SessionRunning, false),
-            &n("spare")
-        )
-        .as_deref(),
+        not_a_candidate(&e.store, &snap, &n("spare")).as_deref(),
         Some(
-            "profile spare is not a rotate candidate (session running): \
-             running sessions cannot be seen here, so its login may be in use"
+            "profile spare is not a rotate candidate (link not possible): \
+             running sessions cannot be seen here, and a move cannot leave a \
+             link (atomic exchange not supported)"
         )
     );
 }
@@ -343,12 +354,23 @@ fn a_profile_with_no_recorded_skip_is_a_candidate() {
 // --- a refused live move changes nothing, the default included (#3732) -------
 
 /// The whole switch with `/proc` unscannable: `Liveness::Unsupported`, what
-/// `scan_system` returns on macOS and every other non-Linux system.
+/// `scan_system` returns on macOS and every other non-Linux system, which
+/// also have no atomic exchange, so no link can be made (issue #3988).
 fn switch_without_liveness(e: &Env, name: &str) -> Result<Switched, ProfileError> {
+    switch_unscanned(e, name, false)
+}
+
+/// [`switch_without_liveness`], on a host where a link can be made
+/// (`linkable`): Linux with `/proc` unreadable.
+fn switch_unscanned(e: &Env, name: &str, linkable: bool) -> Result<Switched, ProfileError> {
     let s = settings::resolve(&TuneFlags::default(), None, &|_| None).unwrap();
     let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), s);
     ctx.scan = |_| Liveness::Unsupported;
-    ctx.exchange = FakeExchange::working();
+    ctx.exchange = if linkable {
+        FakeExchange::working()
+    } else {
+        FakeExchange::absent()
+    };
     match switch_in(ctx, &n(name)) {
         Ok(Ok(s)) => Ok(s),
         Ok(Err(f)) => panic!("unexpected partial failure: {}", f.what),
@@ -378,6 +400,21 @@ fn without_liveness_the_live_login_stays_and_the_default_is_not_set() {
     assert!(!e.rs.journal.exists(), "no swap was started");
 }
 
+/// Issue #3988: where a link can be made, a process table that cannot be
+/// read stops nothing; the switch moves and leaves the link.
+#[test]
+fn an_unreadable_process_table_still_moves_where_a_link_can_be_made() {
+    let e = env();
+    assert_eq!(
+        switch_unscanned(&e, "spare", true).unwrap(),
+        Switched::Moved {
+            from: n("work"),
+            to: n("spare")
+        }
+    );
+    e.assert_finished();
+}
+
 #[test]
 fn without_liveness_a_credit_login_gets_only_the_pointer() {
     // Issue #3769 on macOS: a credit login counts as having a running
@@ -400,7 +437,7 @@ fn without_liveness_a_credit_login_gets_only_the_pointer() {
 }
 
 /// Issue #3769: `spare` is a credit login with a running session, so the
-/// snapshot records it only as `session running`.
+/// snapshot records it only as `link not possible` where no link can be made.
 #[cfg(target_os = "linux")]
 fn credit_spare_in_session(e: &Env) -> u32 {
     private(
@@ -446,12 +483,16 @@ fn a_hosting_credit_login_with_a_session_is_refused() {
          its directory holds another account's login for auto-switch",
     );
     // Negative check: the hold is what refuses. Without the lease the same
-    // credit login with a session gets the pointer.
+    // credit login with a session is moved in, with a link (issue #3988).
     fs::remove_file(e.root.join(".auto-switch.d/ledger.json")).unwrap();
     assert_eq!(
         super::tests_switch::switch(&e, "spare").unwrap(),
-        Switched::PointedOnly(n("spare"))
+        Switched::Moved {
+            from: n("work"),
+            to: n("spare")
+        }
     );
+    e.assert_finished();
     end_session(&e, pid);
 }
 
@@ -484,18 +525,21 @@ fn a_refused_switch_keeps_an_earlier_hold_and_says_so() {
         super::tests_switch::switch(&e, "work").unwrap(),
         Switched::AlreadyLive(n("work"))
     );
-    let pid = session_in(&e, 1, "spare");
-    let held = assert_refused(&e, "spare", "(session running)");
+    // Issue #3988: only where no link can be made does the session refuse.
+    super::tests_switch::without_link(true);
+    session_in(&e, 1, "spare");
+    let held = assert_refused(&e, "spare", "(link not possible)");
     assert_eq!(held, Some(n("work")));
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("work")));
     assert_eq!(pointer::read(&e.root).unwrap(), Some(n("work")));
-    // Negative check: with the session gone, spare is switched to.
-    end_session(&e, pid);
+    // Negative check: where a link can be made, the same session refuses
+    // nothing and spare is switched to.
+    super::tests_switch::without_link(false);
     assert!(
         matches!(
             super::tests_switch::switch(&e, "spare"),
             Ok(Switched::Moved { .. })
         ),
-        "the refusal came from the running session"
+        "the refusal came from the host that cannot make a link"
     );
 }

@@ -544,7 +544,8 @@ fn rotate_moves_onto_the_api_key_and_off_it_at_the_next_cycle() {
     // The `{}` was renamed into ~/.claude; work's login went home.
     assert_eq!(ino(&f.home_login()), Some(console));
     assert_eq!(ino(&f.root.join("work").join(CREDS)), Some(f.live_ino));
-    assert!(!f.root.join("console").join(CREDS).exists());
+    // Issue #3988: console's folder holds the link, not a login.
+    assert!(is_link(&f.root.join("console").join(CREDS)));
     assert!(
         !f.rotate_dir().join("journal.json").exists(),
         "journal done"
@@ -751,7 +752,7 @@ fn switch_onto_an_api_key_profile_renames_its_login_in_pins_and_says_it_bills() 
     // back in work's directory: renamed, never copied.
     assert_eq!(ino(&f.home_login()), Some(console), "{}", f.log());
     assert_eq!(ino(&f.slot("work")), Some(f.live_ino));
-    assert_eq!(ino(&f.slot("console")), None, "moved, not copied");
+    assert!(is_link(&f.slot("console")), "moved, not copied: a link");
     assert_eq!(f.where_is(console).as_deref(), Some("~/.claude"));
     assert!(
         !f.rotate_dir().join("journal.json").exists(),

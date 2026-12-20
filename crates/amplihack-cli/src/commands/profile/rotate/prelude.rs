@@ -148,6 +148,20 @@ pub fn locked_prelude(
         }
         Err(e) => return Err(e),
     }
+    // Issue #3988: a link that follows a host login other than the
+    // fallback's stops the cycle; one already gone ends its record.
+    let link_steps = match super::swap_check::credit_link_guard::in_cycle(ctx, &mut out) {
+        Ok(go) => go,
+        Err(reason) => return Ok((out, Prelude::Inconsistent(reason))),
+    };
+    if link_steps {
+        // A write in the linked fallback's folder goes to the host before
+        // the live refresh reads the host file.
+        super::swap_check::credit_link_back::in_cycle(ctx, &mut out);
+        // Point 4: while the link stands, the host file is renewed before
+        // the agent CLI's own window, so the renewal is made at the host.
+        super::swap_check::credit_link_renew::in_cycle(ctx, &mut out);
+    }
     // Issue #1753 (R1): after swap recovery, so no journal is pending, and
     // before anything reads the live login's identity, which never refreshes.
     live_refresh::refresh_expired_live(ctx, &mut out);
@@ -283,12 +297,14 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
         .cloned()
         .collect();
     if ctx.last_skips.as_ref() != Some(&skips) {
-        if !snap.sees_sessions {
+        // Issue #3988: where a link can be made, an unread process table
+        // keeps nothing out, so the line would be false.
+        if !snap.sees_sessions && snap.link_unavailable.is_some() {
             out.emit(t, msg::NO_LIVENESS);
         }
         for (n, s) in skips
             .iter()
-            .filter(|(_, s)| snap.sees_sessions || *s != Skip::SessionRunning)
+            .filter(|(_, s)| snap.sees_sessions || *s != Skip::NoLink)
         {
             out.emit(t, &format!("skip: {n} ({})", s.as_str()));
             if *s == Skip::SignInEnd
@@ -296,18 +312,21 @@ fn log_skips(ctx: &mut Ctx, out: &mut Sink, snap: &Snap) {
             {
                 out.emit(t, &line); // Issue #3750.
             }
+            if let Some(why) = snap.link_unavailable.filter(|_| *s == Skip::NoLink) {
+                out.emit(
+                    t,
+                    &super::swap_check::credit_link_words::not_used(n.as_str(), why),
+                );
+            }
         }
         ctx.last_skips = Some(skips);
     }
     // Issue #2820: from the cycle's first snapshot only, never from
     // revalidation, and once for each process.
     ctx.note_unreadable(out, t, msg::unreadable_lines(&snap.unreadable));
-    // Issue #3495: the process that holds each profile skipped as `session
-    // running`, once for each change of that process.
-    let running = snap
-        .skips
-        .iter()
-        .filter(|(_, s)| *s == Skip::SessionRunning);
+    // Issue #3495: the process that holds each profile skipped as `link not
+    // possible` (a session runs in it), once for each change of that process.
+    let running = snap.skips.iter().filter(|(_, s)| *s == Skip::NoLink);
     let counters = running.filter_map(|(n, _)| snap.counted.get(n.as_str()).map(|c| (n, c)));
     ctx.note_counted(
         out,

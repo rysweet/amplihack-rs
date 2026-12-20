@@ -858,7 +858,8 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
 
 /// The launch guard (issue #1700): refuses a subscription profile with no
 /// login of its own, before anything is set or spawned, unless its login is
-/// held for it: leased or hosted by auto-switch, or, with `rotator_live`,
+/// held for it: leased or hosted by auto-switch, its folder holding the
+/// rotator's recorded credit link (issue #3988), or, with `rotator_live`,
 /// the rotator's identified live login.
 #[cfg(unix)]
 fn kind_guard(
@@ -869,6 +870,7 @@ fn kind_guard(
 ) -> Result<(), ProfileError> {
     kind::launch_guard(store, name, home, || {
         auto_switch::login_held_elsewhere(store, name)
+            || rotate::identify::credit_linked(store, name)
             || (rotator_live && rotate::is_live(store, home, name))
     })
 }

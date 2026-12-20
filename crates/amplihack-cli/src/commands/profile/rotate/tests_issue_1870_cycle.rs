@@ -748,6 +748,9 @@ fn sr3_revalidation_treats_a_stale_retry_target_as_unknown_without_reading() {
     add_stored(&e, "spare2");
     let mut c = ctx(&e, measure_sr3, Some(confirm_before_lock));
     c.scan = scan_busy;
+    // Issue #3988: only where no link can be made does a session make a
+    // target ineligible.
+    c.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = log_of(&e);
     assert_ne!(got, CycleOutcome::Swapped, "{log}");

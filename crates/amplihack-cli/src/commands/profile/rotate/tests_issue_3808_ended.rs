@@ -41,7 +41,7 @@ fn missing_tokens_are_authorized_only_by_the_retained_owner_and_inode() {
     assert_eq!(proof.account.key(), "u-spare");
     assert!(proof.current(&e.store, &e.rs));
     assert_eq!(fs::read(e.live()).unwrap(), before);
-    assert!(!e.slot("spare").exists());
+    assert!(e.linked("spare"), "the link stands");
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn absent_legacy_and_conflicting_ledger_evidence_refuses_without_writes() {
         let body = fs::read(e.live()).unwrap();
         assert!(read(&e, reason::SIGN_IN_ENDED).is_err(), "mode {mode}");
         assert_eq!(fs::read(e.live()).unwrap(), body);
-        assert!(!e.slot("spare").exists());
+        assert!(e.linked("spare"), "the link stands");
     }
 }
 
@@ -179,13 +179,14 @@ fn successful_token_refresh_does_not_rewrite_last_swap_proof() {
     );
     assert_eq!(fs::read(e.live()).unwrap(), refreshed);
     assert_eq!(fs::read(&e.rs.ledger).unwrap(), ledger);
-    assert!(!e.slot("spare").exists());
+    assert!(e.linked("spare"), "the link stands");
 }
 
 #[test]
 fn occupied_or_symlink_preservation_destination_refuses_and_keeps_both_files() {
     for symlink in [false, true] {
         let e = installed();
+        e.unlink("spare");
         if symlink {
             std::os::unix::fs::symlink(e.home.join("absent"), e.slot("spare")).unwrap();
         } else {
@@ -212,7 +213,7 @@ fn conflicting_expected_owner_or_other_profile_claim_refuses() {
             expected::save(e.store.root(), &n("spare"), &wrong, false);
         }
         assert!(read(&e, reason::SIGN_IN_ENDED).is_err());
-        assert!(!e.slot("spare").exists());
+        assert!(e.linked("spare"), "the link stands");
     }
 }
 

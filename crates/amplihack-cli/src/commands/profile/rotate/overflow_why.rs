@@ -5,12 +5,12 @@
 //!
 //! The reasons, first that applies:
 //!
-//! - the login was skipped as a candidate: `session running`, `leased`,
+//! - the login was skipped as a candidate: `link not possible`, `leased`,
 //!   `hosting`, `parked`, `no account` or `directory refused`. A `session
 //!   running` login is named with the process that holds it, when the
 //!   liveness scan recorded one (issue #3495). The rotator's own calls
 //!   and usage reads carry the probe marker, which the scan skips (issue
-//!   #3601), so they never make a login `session running`;
+//!   #3601), so they never make a login `link not possible`;
 //! - its stated reset has passed and no read of it after the reset
 //!   succeeded in the cycle (`reset passed, not read again`);
 //! - its read said nothing: the read's label, such as `HTTP 429`. Issue
@@ -39,7 +39,7 @@ fn why(snap: &Snap, seen: &Seen, name: &ProfileName) -> String {
     if let Some((_, skip)) = snap.skips.iter().find(|(n, _)| n == name) {
         let holder = snap.counted.get(name.as_str());
         return match holder {
-            Some(c) if *skip == Skip::SessionRunning => format!("session running {}", held_by(c)),
+            Some(c) if *skip == Skip::NoLink => format!("link not possible {}", held_by(c)),
             _ => skip.as_str().to_string(),
         };
     }

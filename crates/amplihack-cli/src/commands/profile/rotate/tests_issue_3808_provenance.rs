@@ -48,7 +48,7 @@ fn every_post_exchange_phase_retains_the_journalled_inode() {
         assert_eq!(proof.profile, "spare", "{phase:?}");
         assert_eq!(proof.ino, j.target_ino, "{phase:?}");
         assert_eq!(Some(proof.dev), j.target_dev, "{phase:?}");
-        e.assert_finished();
+        e.assert_recovered();
     }
 }
 

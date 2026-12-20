@@ -336,6 +336,7 @@ fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none()
             live: Some(&live),
             live_marked: false,
             live_room,
+            live_evidence: None,
             live_spend_limit: false,
             live_ended: false,
             unread: &[],

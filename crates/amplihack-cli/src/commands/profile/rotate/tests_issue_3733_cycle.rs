@@ -4,6 +4,10 @@
 //! the running session), and new launches use the credit login through the
 //! default pointer instead. The pointer ends at the rotator's next move.
 //!
+//! Issue #3988: that holds only on a host where no link can be made (such a
+//! host cannot swap either); elsewhere the move onto the credit login leaves
+//! a link in its folder. The tests below choose the host with [`linkable`].
+//!
 //! Built on the stand-in `/proc` of `tests_issue_3495_cycle` and the fleet of
 //! `tests_issue_2910_fixture`. Nothing starts, and no real HOME is touched.
 
@@ -84,14 +88,38 @@ fn cycle_read(
     table.extend(credit);
     run_tuned(f, reporter(), live, &table, &[], mode, &|ctx| {
         ctx.scan = scan_system;
+        ctx.exchange = exchange();
         tune(ctx);
     })
+}
+
+thread_local! {
+    /// Issue #3988: whether the host can make a link. Only a host that
+    /// cannot keeps a session's profile out and points at it; such a host
+    /// also cannot swap, so a test whose later cycle swaps calls
+    /// [`linkable`] before it.
+    static LINKABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn exchange() -> std::sync::Arc<dyn crate::commands::profile::auto_switch::kit::LoginExchange> {
+    use crate::commands::profile::auto_switch::kit::FakeExchange;
+    if LINKABLE.with(std::cell::Cell::get) {
+        FakeExchange::working()
+    } else {
+        FakeExchange::absent()
+    }
+}
+
+/// From the next cycle on, the host can make a link (and swap).
+fn linkable() {
+    LINKABLE.with(|c| c.set(true));
 }
 
 /// The T1 host: `work` live, spent and blocked; `spare` full; `credit-a`
 /// the only credit login, with a session running from its own folder.
 /// Each name in `extra` is another credit login, with no session.
 fn host(extra: &[&str]) -> (Fleet, Table) {
+    LINKABLE.with(|c| c.set(false));
     let mut names = vec!["credit-a"];
     names.extend(extra);
     let f = fleet(&names, &[]);
@@ -221,6 +249,7 @@ fn t2_the_next_swap_ends_the_pointer_and_never_moves_the_credit_login() {
     cycle(&f, Mode::Watch, false, false);
     assert_eq!(marker(&f).as_deref(), Some("credit-a"), "{}", f.log());
     next_window();
+    linkable();
     let outcome = cycle(&f, Mode::Watch, false, true);
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
@@ -277,13 +306,23 @@ fn t3_room_on_the_live_or_a_plan_login_writes_no_pointer() {
 fn t3_a_free_second_credit_login_is_swapped_onto_and_no_pointer_is_written() {
     let (f, t) = host(&["credit-b"]);
     let _proc = override_proc_root(&t.root);
-    let before = login_file(&f, "credit-a");
+    // Issue #3988: on a host that can make a link, the session on
+    // `credit-a` keeps nothing out; the move leaves a link in the incoming
+    // folder and no pointer is written.
+    linkable();
     let outcome = cycle(&f, Mode::Watch, false, false);
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
-    assert!(f.live_is("credit-b"), "{log}");
+    let to = ["credit-a", "credit-b"]
+        .into_iter()
+        .find(|who| f.live_is(who))
+        .expect("a credit login is live");
+    assert!(
+        crate::commands::profile::rotate::swap_check::credit_linked(&f.e.root.join(to).join(CREDS)),
+        "{log}"
+    );
     assert_eq!(pointed(&f), None, "{log}");
-    assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+    assert!(!log.contains("(link not possible)"), "{log}");
 }
 
 /// T3: a pointer a person set is left as it was by the stuck cycle, and is
@@ -299,6 +338,7 @@ fn t3_a_pointer_set_by_hand_is_never_changed_or_cleared() {
     assert_eq!(marker(&f), None, "{}", f.log());
     assert_eq!(login_file(&f, "credit-a"), before, "{}", f.log());
     next_window();
+    linkable();
     let outcome = cycle(&f, Mode::Watch, false, true);
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
@@ -450,6 +490,7 @@ fn t11_switch_none_clears_the_marker_so_a_later_hand_pointer_is_the_persons() {
     pointer::write(&f.e.root, &name("credit-a")).unwrap();
     assert_eq!(rotator_pointed(&f.e.root), None);
     next_window();
+    linkable();
     let outcome = cycle(&f, Mode::Watch, false, true);
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
@@ -534,6 +575,7 @@ fn t12_saving_the_ledger_keeps_the_rotators_pointer_its_own() {
         .unwrap();
     assert_eq!(rotator_pointed(&f.e.root), Some(name("credit-a")));
     next_window();
+    linkable();
     assert_eq!(
         cycle(&f, Mode::Watch, false, true),
         CycleOutcome::Swapped,

@@ -14,9 +14,9 @@ use crate::commands::profile::store::ProfileStore;
 /// under the lock just before the swap. "Whatever the rotator refuses, the
 /// switch refuses as well" (issue #1691): every skip reason refuses, the
 /// `excluded` and `parked` ones included, so a switch never moves a login
-/// that a running session, an auto-switch lease or a hosted login depends
-/// on. When `/proc` cannot be scanned every profile counts as having a
-/// running session, as it does for the rotator. The swap repeats the file
+/// that an auto-switch lease or a hosted login depends
+/// on. Issue #3988: a running session refuses only where no move can leave
+/// a link in its folder. The swap repeats the file
 /// checks behind `no login` and `no account`.
 pub(in crate::commands::profile::rotate) fn not_a_candidate(
     store: &ProfileStore,
@@ -52,12 +52,14 @@ pub(in crate::commands::profile::rotate) fn skip_refusal(
         }
         Skip::NoLogin => LOGIN_NOT_MOVABLE.to_string(),
         Skip::NotOAuth => "its login file holds no subscription login".to_string(),
-        Skip::SessionRunning if !snap.sees_sessions => {
-            "running sessions cannot be seen here, so its login may be in use".to_string()
-        }
-        Skip::SessionRunning => {
-            "a running process has CLAUDE_CONFIG_DIR set to it; end that session first".to_string()
-        }
+        Skip::NoLink if !snap.sees_sessions => format!(
+            "running sessions cannot be seen here, and a move cannot leave a link ({})",
+            snap.link_unavailable.unwrap_or("unknown")
+        ),
+        Skip::NoLink => format!(
+            "a running process has CLAUDE_CONFIG_DIR set to it, and a move cannot leave a link ({})",
+            snap.link_unavailable.unwrap_or("unknown")
+        ),
         Skip::Excluded => format!(
             "it is in the auto-switch exclude list; remove it with \
              `amplihack profile auto-switch exclude --remove {name}`, or from \

@@ -158,7 +158,7 @@ fn issue_3808_cycle_without_capacity_reports_no_target_and_preserves_all_files()
     );
     assert_eq!(fs::read(e.live()).unwrap(), dead);
     assert_eq!(fs::read(e.slot("work")).unwrap(), incoming);
-    assert!(!e.slot("spare").exists());
+    assert!(e.linked("spare"), "the link stands");
     assert!(!e.rs.journal.exists());
     assert!(
         log_of(&e).contains("no profile has capacity"),
@@ -189,7 +189,10 @@ fn issue_3808_cycle_refuses_unproven_or_inconclusive_dead_logins() {
             0 => ledger.live_credentials = None,
             1 => ledger.live_credentials.as_mut().unwrap().ino += 1,
             2 => ledger.account = Some("other-owner".into()),
-            3 => private(&e.slot("spare"), "retained-login"),
+            3 => {
+                e.unlink("spare");
+                private(&e.slot("spare"), "retained-login");
+            }
             4 => CAUSE.with(|c| c.set(reason::TRANSPORT)),
             _ => unreachable!(),
         }
@@ -237,7 +240,7 @@ fn issue_3808_cycle_revalidates_ownership_after_measurement() {
     );
     assert_eq!(fs::read(e.live()).unwrap(), dead);
     assert!(e.slot("work").exists());
-    assert!(!e.slot("spare").exists());
+    assert!(e.linked("spare"), "the link stands");
     assert!(!e.rs.journal.exists());
 }
 
@@ -311,7 +314,7 @@ fn issue_3808_cycle_replacement_api_key_and_legacy_ledgers_converge_to_platform(
                 assert_eq!(fs::read_to_string(e.live()).unwrap(), "{}");
                 assert_eq!(fs::read(&retained).unwrap(), retained_bytes);
                 assert_eq!(fs::read(e.slot("work")).unwrap(), incoming);
-                assert!(!e.slot("spare").exists());
+                assert!(e.linked("spare"), "the link stands");
                 assert!(!e.rs.journal.exists());
                 assert!(
                     !log_of(&e).contains("ended login recovery"),
