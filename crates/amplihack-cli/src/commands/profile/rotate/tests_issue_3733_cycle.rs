@@ -19,8 +19,11 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
     clock, reporter, run_tuned, set_clock,
 };
 use crate::commands::profile::rotate::decide::{Probed, Reading, Win, Windows};
+use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
 use crate::commands::profile::rotate::tests_swap::{CREDS, ino_at};
+use crate::commands::profile::usage_cmd::CallAnswer;
 use crate::commands::profile::{ProfileName, pointer};
+use std::time::Duration;
 
 /// A reading at 100% (`full`) or with room.
 fn reading(full: bool) -> Probed {
@@ -74,8 +77,14 @@ fn cycle_live(f: &Fleet, mode: Mode, live: Probed, spare_room: bool) -> CycleOut
     cycle_read(f, mode, live, reading(!spare_room), &|_| {})
 }
 
-/// One cycle with the live login's and `spare`'s readings given, and `tune`
-/// applied to the context after the real process scan is set.
+/// The accepted-call check with every call declined.
+fn declined(_: &Ctx, _: &ProfileName, _: bool, _: Duration) -> CallAnswer {
+    CallAnswer::Declined
+}
+
+/// One cycle with the live login's and `spare`'s readings given, every
+/// credit call accepted, and `tune` applied to the context after the real
+/// process scan is set.
 fn cycle_read(
     f: &Fleet,
     mode: Mode,
@@ -88,6 +97,7 @@ fn cycle_read(
     table.extend(credit);
     run_tuned(f, reporter(), live, &table, &[], mode, &|ctx| {
         ctx.scan = scan_system;
+        ctx.call_check = Some(accepted);
         ctx.exchange = exchange();
         tune(ctx);
     })
@@ -115,16 +125,24 @@ fn linkable() {
     LINKABLE.with(|c| c.set(true));
 }
 
-/// The T1 host: `work` live, spent and blocked; `spare` full; `credit-a`
-/// the only credit login, with a session running from its own folder.
-/// Each name in `extra` is another credit login, with no session.
+/// The T1 host: `work` live and spent, with a spend limit event its next
+/// cycle reads (issue #3997); `spare` full; `credit-a` the only credit
+/// login, with a session running from its own folder. Each name in `extra`
+/// is another credit login, with no session.
 fn host(extra: &[&str]) -> (Fleet, Table) {
+    host_with(extra, true)
+}
+
+/// [`host`], with the spend limit event on `work` only when `limited`.
+fn host_with(extra: &[&str], limited: bool) -> (Fleet, Table) {
     LINKABLE.with(|c| c.set(false));
     let mut names = vec!["credit-a"];
     names.extend(extra);
     let f = fleet(&names, &[]);
     names.iter().for_each(|n| f.mark_overflow(n));
-    f.block("work", "spend_limit", clock() + 86_400);
+    if limited {
+        f.limit("work", SPEND_LIMIT, clock() + 86_400);
+    }
     let t = Table::new();
     t.process(&f, PID, "claude", &["claude", "--resume"], "credit-a");
     (f, t)
@@ -266,9 +284,7 @@ fn t2_a_stay_with_room_ends_the_pointer() {
     let _proc = override_proc_root(&t.root);
     cycle(&f, Mode::Watch, false, false);
     assert_eq!(pointed(&f), Some(name("credit-a")), "{}", f.log());
-    let mut l = f.e.rs.load_ledger().unwrap().unwrap();
-    l.overflow_blocked.remove("work");
-    f.e.rs.save_ledger(&l).unwrap();
+    // The first cycle read the limit event; the second has none.
     let outcome = cycle(&f, Mode::Watch, true, false);
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Stayed, "{log}");
@@ -277,18 +293,13 @@ fn t2_a_stay_with_room_ends_the_pointer() {
     assert_eq!(marker(&f), None, "{log}");
 }
 
-/// T3: the live login with room (no block), or a plan login with room,
+/// T3: the live login with room (no limit event), or a plan login with room,
 /// leaves the pointer absent and the credit login's file as it was.
 #[test]
 fn t3_room_on_the_live_or_a_plan_login_writes_no_pointer() {
     for (live_room, spare_room) in [(true, false), (false, true)] {
-        let (f, t) = host(&[]);
+        let (f, t) = host_with(&[], !live_room);
         let _proc = override_proc_root(&t.root);
-        if live_room {
-            let mut l = f.e.rs.load_ledger().unwrap().unwrap();
-            l.overflow_blocked.remove("work");
-            f.e.rs.save_ledger(&l).unwrap();
-        }
         let before = login_file(&f, "credit-a");
         cycle(&f, Mode::Watch, live_room, spare_room);
         let log = f.log();
@@ -377,18 +388,18 @@ fn t5_one_line_for_the_occurrence_and_none_on_an_identical_cycle() {
     assert!(f.live_is("work"), "{second}");
 }
 
-/// T1, then the credit login gets a spend block while the live login is
-/// still spent and no plan login has room. The cycle still alerts, but the
+/// T1, then a spend limit event names the credit login while the live login
+/// is still spent and no plan login has room. The cycle still alerts, but the
 /// pointer and the marker are cleared in that cycle, so new launches stop
 /// going to a credit login that no longer answers. Its file is not moved.
 #[test]
-fn t7_a_spend_block_on_the_pointed_credit_login_ends_the_pointer() {
+fn t7_a_spend_limit_event_on_the_pointed_credit_login_ends_the_pointer() {
     let (f, t) = host(&[]);
     let _proc = override_proc_root(&t.root);
     let before = login_file(&f, "credit-a");
     cycle(&f, Mode::Watch, false, false);
     assert_eq!(pointed(&f), Some(name("credit-a")), "{}", f.log());
-    f.block("credit-a", "spend_limit", clock() + 86_400);
+    f.limit("credit-a", SPEND_LIMIT, clock() + 86_400);
     let outcome = cycle(&f, Mode::Watch, false, false);
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
@@ -398,13 +409,6 @@ fn t7_a_spend_block_on_the_pointed_credit_login_ends_the_pointer() {
     assert!(f.live_is("work"), "{log}");
 }
 
-/// Lifts the live login's spend block that [`host`] sets.
-fn unblock_live(f: &Fleet) {
-    let mut l = f.e.rs.load_ledger().unwrap().unwrap();
-    l.overflow_blocked.remove("work");
-    f.e.rs.save_ledger(&l).unwrap();
-}
-
 /// The kind of the advisory ALERT the ledger records.
 fn advisory_kind(f: &Fleet) -> Option<String> {
     let l = f.e.rs.load_ledger().unwrap().unwrap();
@@ -412,7 +416,7 @@ fn advisory_kind(f: &Fleet) -> Option<String> {
         .map(|k| k.split(':').next().unwrap().to_string())
 }
 
-/// The live login with no spend block, read fresh at 97%: past the default
+/// The live login with no limit event, read fresh at 97%: past the default
 /// `--session-at` of 95%, so the cycle alerts, but below 100%, so the ALERT
 /// is advisory and the cycle is a stay with room. That stay is a move that
 /// ends the arrangement, so the cycle never points at the credit login: no
@@ -420,9 +424,8 @@ fn advisory_kind(f: &Fleet) -> Option<String> {
 /// one, not the credit-pointer one.
 #[test]
 fn t9_a_live_login_near_its_limit_but_below_100_gets_no_pointer() {
-    let (f, t) = host(&[]);
+    let (f, t) = host_with(&[], false);
     let _proc = override_proc_root(&t.root);
-    unblock_live(&f);
     let before = login_file(&f, "credit-a");
     let outcome = cycle_live(&f, Mode::Watch, reading_at(97.0), false);
     let log = f.log();
@@ -438,15 +441,14 @@ fn t9_a_live_login_near_its_limit_but_below_100_gets_no_pointer() {
     assert!(f.live_is("work"), "{log}");
 }
 
-/// T1, then the live login's block is lifted and it reads 97%: it has room,
-/// so the pointer the rotator wrote ends in that cycle.
+/// T1, then a cycle with no limit event in which the live login reads 97%:
+/// it has room, so the pointer the rotator wrote ends in that cycle.
 #[test]
-fn t9_a_pointer_ends_when_the_live_login_reads_below_100_unblocked() {
+fn t9_a_pointer_ends_when_the_live_login_reads_below_100_with_no_event() {
     let (f, t) = host(&[]);
     let _proc = override_proc_root(&t.root);
     cycle(&f, Mode::Watch, false, false);
     assert_eq!(pointed(&f), Some(name("credit-a")), "{}", f.log());
-    unblock_live(&f);
     let outcome = cycle_live(&f, Mode::Watch, reading_at(97.0), false);
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Stayed, "{log}");
@@ -454,10 +456,10 @@ fn t9_a_pointer_ends_when_the_live_login_reads_below_100_unblocked() {
     assert_eq!(marker(&f), None, "{log}");
 }
 
-/// The live login at 97% with a spend block has no room: the pointer is
+/// The live login at 97% with a spend limit event has no room: the pointer is
 /// written and survives the cycle, which is a hard ALERT, not a stay.
 #[test]
-fn t9_a_blocked_live_login_below_100_keeps_the_pointer() {
+fn t9_a_limited_live_login_below_100_keeps_the_pointer() {
     let (f, t) = host(&[]);
     let _proc = override_proc_root(&t.root);
     let before = login_file(&f, "credit-a");
@@ -467,6 +469,28 @@ fn t9_a_blocked_live_login_below_100_keeps_the_pointer() {
     assert_eq!(pointed(&f), Some(name("credit-a")), "{log}");
     assert_eq!(marker(&f).as_deref(), Some("credit-a"), "{log}");
     assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+}
+
+/// Issue #3997 (R5): the pointer is written only for a credit login whose
+/// call was accepted in the cycle. With the call declined, the T1 cycle
+/// writes no pointer; after T1 wrote one, a cycle whose call on that login
+/// is declined clears it and its marker. The login's file is never moved.
+#[test]
+fn t13_a_declined_call_writes_no_pointer_and_clears_one_held() {
+    let (f, t) = host(&[]);
+    let _proc = override_proc_root(&t.root);
+    let before = login_file(&f, "credit-a");
+    let decline = |ctx: &mut Ctx| ctx.call_check = Some(declined);
+    cycle_read(&f, Mode::Watch, reading(true), reading(true), &decline);
+    assert_eq!((pointed(&f), marker(&f)), (None, None), "{}", f.log());
+    cycle(&f, Mode::Watch, false, false);
+    assert_eq!(pointed(&f), Some(name("credit-a")), "{}", f.log());
+    let outcome = cycle_read(&f, Mode::Watch, reading(true), reading(true), &decline);
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+    assert_eq!((pointed(&f), marker(&f)), (None, None), "{log}");
+    assert_eq!(login_file(&f, "credit-a"), before, "{log}");
+    assert!(f.live_is("work"), "{log}");
 }
 
 /// `profile switch --none` after T1 removes the pointer and the marker. A
@@ -565,7 +589,7 @@ fn t12_saving_the_ledger_keeps_the_rotators_pointer_its_own() {
     let mut older = saved.as_object().unwrap().clone();
     // The fields an earlier release knows: it saves these and drops the rest.
     let known = ["version", "live", "alert", "account", "login_identity"];
-    let known = [&known[..], &["live_credentials", "overflow_blocked"]].concat();
+    let known = [&known[..], &["live_credentials"]].concat();
     older.retain(|k, _| known.contains(&k.as_str()));
     f.e.rs
         .write(

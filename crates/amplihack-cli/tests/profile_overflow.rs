@@ -9,26 +9,22 @@
 //!   name is also excluded or is the `.default` profile. Prints the cost
 //!   note (real money, https://claude.ai/settings/usage).
 //! - `profile overflow remove <name>`: idempotent, any valid name.
-//! - `profile overflow list`: the names in config order, with any block.
-//! - `profile overflow clear <name>`: lifts a spend block under the rotate
-//!   state lock (`<root>/.auto-switch.d/lock`), retrying ~10 s, then fails
-//!   with "rotator busy, retry". No block: exit 0, ledger untouched.
+//! - `profile overflow list`: the names in config order, with their tiers.
 //! - A corrupt `.auto-switch` is an error and is never rewritten.
 //! - `profile rotate` moves onto an overflow profile only when every plan
 //!   login is out (`reason=overflow-in`, `last_cycle.overflow = "in"`),
 //!   stays on it (`"on"`), and moves off as soon as a plan login has
 //!   capacity (`reason=overflow-out`, `"out"`).
-//! - A spend-limit reading on a credit login writes no block (issue #3627).
-//!   A spend-limit answer to the call before a move onto it stores one block in
-//!   `overflow_blocked` with `reason: "spend_limit"` and writes one log line
+//! - A spend-limit reading on a credit login does not leave it out (issue
+//!   #3627). A spend-limit answer to the call before a move onto it keeps
+//!   the rotator off it for that cycle only (issue #3997), with one log line
 //!   containing `ALERT` and `spend limit`; Claude's own text is never logged.
 //! - With no plan reset known, nothing moves onto overflow unless
 //!   `--overflow-unknown-reset 1` is given.
 //! - `profile overflow add <name> --tier N` sets the tier; `list` prints
 //!   `name  tier N  marked` in tier order (issue #1804).
 //! - `rotate status` prints `overflow:` and `on overflow:` lines;
-//!   `profile usage --json` rows carry `overflow` and
-//!   `overflow_blocked_until`.
+//!   `profile usage --json` rows carry `overflow`.
 
 #![cfg(target_os = "linux")]
 
@@ -36,7 +32,6 @@ use crate::support::profile_rotate::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 const SPEND_LIMIT_OUT: &str = "You've hit your org's monthly spend limit · contact your admin\n";
 
@@ -232,49 +227,6 @@ fn auto_switch_exclude_keeps_the_overflow_mark() {
     assert!(raw.ends_with("overflow=extra\n"), "{raw}");
 }
 
-// --- clear -----------------------------------------------------------------
-
-#[test]
-fn clear_without_a_block_is_a_no_op() {
-    let f = Fixture::new();
-    f.ok(&["profile", "overflow", "clear", "extra"]);
-    f.ok(&["profile", "overflow", "clear", "not-a-profile"]);
-    assert!(f.ledger().is_none(), "clear never creates the ledger");
-}
-
-#[test]
-fn clear_while_the_state_lock_is_held_fails_busy() {
-    use fs4::fs_std::FileExt;
-    let f = Fixture::new();
-    f.ok(&["profile", "rotate"]); // creates the state directory and ledger
-    let before = fs::read(f.rotate_dir().join("ledger.json")).unwrap();
-    let lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(f.root.join(".auto-switch.d").join("lock"))
-        .unwrap();
-    assert!(FileExt::try_lock_exclusive(&lock).unwrap());
-    let start = Instant::now();
-    let out = f.run(&["profile", "overflow", "clear", "extra"]);
-    assert!(!out.status.success());
-    assert!(
-        stderr(&out).contains("rotator busy, retry"),
-        "{}",
-        stderr(&out)
-    );
-    assert!(
-        start.elapsed() >= Duration::from_secs(5),
-        "it retries first"
-    );
-    assert_eq!(
-        fs::read(f.rotate_dir().join("ledger.json")).unwrap(),
-        before,
-        "never written without the lock"
-    );
-}
-
 // --- Rotator policy --------------------------------------------------------
 
 #[test]
@@ -412,9 +364,9 @@ fn unmarking_mid_run_takes_effect_next_cycle() {
 }
 
 #[test]
-fn a_spend_reading_on_the_live_credit_login_writes_no_block() {
+fn a_spend_reading_on_the_live_credit_login_does_not_move_it() {
     // Issue #3627: the probe cannot see a member's individual spend limit,
-    // so a credit login is blocked only by a declined call, never by its
+    // so a credit login is left out only by a declined call, never by its
     // reading.
     let f = Fixture::new();
     all_plan_logins_out(&f);
@@ -425,8 +377,6 @@ fn a_spend_reading_on_the_live_credit_login_writes_no_block() {
     for _ in 0..3 {
         f.ok(&["profile", "rotate"]);
     }
-    let ledger = f.ledger().unwrap();
-    assert!(ledger.get("overflow_blocked").is_none(), "{ledger}");
     assert_eq!(ino(&f.home_login()), Some(f.extra_ino));
     let log = f.log();
     assert!(
@@ -438,8 +388,8 @@ fn a_spend_reading_on_the_live_credit_login_writes_no_block() {
 #[test]
 fn a_spend_limit_answer_to_the_entry_call_keeps_the_rotator_off_a_candidate() {
     // Issue #3627: the fake `claude` answers the entry call on `extra` with
-    // the spend-limit text. The first cycle has no ledger yet, so the block
-    // is handed on and the next cycle applies it.
+    // the spend-limit text, so no cycle moves onto it. Issue #3997: nothing
+    // is stored, so once the call is accepted the next cycle moves.
     let f = Fixture::new();
     all_plan_logins_out(&f);
     spend_limited(&f, "extra");
@@ -448,20 +398,10 @@ fn a_spend_limit_answer_to_the_entry_call_keeps_the_rotator_off_a_candidate() {
         assert!(!stdout(&out).contains("swap "), "{}", stdout(&out));
     }
     assert_eq!(ino(&f.home_login()), Some(f.live_ino));
-    let ledger = f.ledger().unwrap();
-    assert_eq!(
-        ledger["overflow_blocked"]["extra"]["reason"], "spend_limit",
-        "{ledger}"
-    );
-    let block = &ledger["overflow_blocked"]["extra"];
-    assert!(block["until"].as_i64().unwrap() > block["at"].as_i64().unwrap());
 
-    // list shows the block; clear lifts it.
-    let s = stdout(&f.ok(&["profile", "overflow", "list"]));
-    assert!(s.contains("extra") && s.contains("spend_limit"), "{s}");
-    f.ok(&["profile", "overflow", "clear", "extra"]);
-    let ledger = f.ledger().unwrap();
-    assert!(ledger.get("overflow_blocked").is_none(), "{ledger}");
+    f.usage("extra", 100, 100); // the call on extra is accepted again
+    f.ok(&["profile", "rotate"]);
+    assert_eq!(ino(&f.home_login()), Some(f.extra_ino), "{}", f.log());
 }
 
 // --- Display ---------------------------------------------------------------
@@ -492,8 +432,6 @@ fn profile_usage_json_marks_overflow_rows() {
     for row in rows {
         let name = row["profile"].as_str().unwrap();
         assert_eq!(row["overflow"], (name == "extra"), "{row}");
-        assert!(row.get("overflow_blocked_until").is_some(), "{row}");
-        assert!(row["overflow_blocked_until"].is_null(), "{row}");
     }
 }
 
@@ -561,7 +499,7 @@ fn rotate_help_documents_overflow_wait_and_the_subcommand_exists() {
     let s = stdout(&f.ok(&["profile", "rotate", "--help"]));
     assert!(s.contains("--overflow-wait"), "{s}");
     let s = stdout(&f.ok(&["profile", "overflow", "--help"]));
-    for sub in ["add", "remove", "list", "clear"] {
+    for sub in ["add", "remove", "list"] {
         assert!(s.contains(sub), "{sub}: {s}");
     }
 }
@@ -795,7 +733,7 @@ fn list_marks_a_profile_with_no_directory_as_missing() {
 }
 
 #[test]
-fn list_with_a_damaged_ledger_warns_and_still_lists() {
+fn list_reads_no_ledger_so_a_damaged_one_changes_nothing() {
     let f = Fixture::new();
     mark(&f, "extra");
     f.ok(&["profile", "rotate", "--dry-run"]);
@@ -803,18 +741,18 @@ fn list_with_a_damaged_ledger_warns_and_still_lists() {
     private_file(&f.rotate_dir().join("ledger.json"), "{not json");
     let out = f.ok(&["profile", "overflow", "list"]);
     assert!(stdout(&out).contains("extra"), "{}", stdout(&out));
-    assert!(stderr(&out).contains("warning"), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("warning"), "{}", stderr(&out));
 }
 
 #[test]
-fn rotate_status_with_a_damaged_ledger_says_blocks_are_unknown() {
+fn rotate_status_with_a_damaged_ledger_still_names_the_overflow_profiles() {
     let f = Fixture::new();
     mark(&f, "extra");
     f.ok(&["profile", "rotate", "--dry-run"]);
     fs::create_dir_all(f.rotate_dir()).unwrap();
     private_file(&f.rotate_dir().join("ledger.json"), "{not json");
     let s = stdout(&f.ok(&["profile", "rotate", "status"]));
-    assert!(s.contains("overflow: extra (blocks unknown)\n"), "{s}");
+    assert!(s.contains("overflow: extra\n"), "{s}");
     assert!(s.contains("live: - (ledger unreadable)"), "{s}");
 }
 

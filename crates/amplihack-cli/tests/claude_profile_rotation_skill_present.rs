@@ -128,11 +128,8 @@ fn every_flag_the_skill_cites_exists() {
     assert!(!cited.is_empty());
     for f in cited {
         // Flags of other amplihack commands the skill mentions (`--tier` is
-        // `profile overflow add`, `--platform` is `profile overflow clear`, `--profile` is `launch`).
-        if matches!(
-            f,
-            "--json" | "--yes" | "--none" | "--tier" | "--platform" | "--profile"
-        ) {
+        // `profile overflow add`, `--profile` is `launch`).
+        if matches!(f, "--json" | "--yes" | "--none" | "--tier" | "--profile") {
             continue;
         }
         assert!(

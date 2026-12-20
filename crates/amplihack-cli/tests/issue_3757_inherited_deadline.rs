@@ -8,10 +8,6 @@
 //! still retries once, and a limit on that retry is not a re-entry after a
 //! wrong signal, so no `reentered` line is written.
 //!
-//! The contrast: the same swap with a block recorded on the new login that
-//! ends before the replaced deadline. That deadline is the login's own, the
-//! wait ends `reset reached`, and a limit on the retry is a re-entry.
-//!
 //! The harness is issue #3754's: a private fixture HOME, a stand-in rotator
 //! that writes the rotate ledger and swap record privately and by rename,
 //! a sped-up test clock, and stages fired by lines the step writes, never by
@@ -22,10 +18,9 @@
 
 use crate::issue_1618_fixture::{Fixture, describe};
 use crate::issue_1618_wait_profiles::with_profiles;
-use crate::issue_1801_capacity_wait::real_now;
 use crate::issue_3754_swap_ends_wait::{
-    Line, On, Stage, ends, home_step, recipe_lines, replace, run_on_lines, session_message, starts,
-    stderr_lines, swap, swap_record,
+    Line, On, Stage, ends, home_step, recipe_lines, run_on_lines, session_message, starts,
+    stderr_lines, swap,
 };
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -38,22 +33,6 @@ fn events<'a>(lines: &'a [Line], event: &str) -> Vec<&'a Line> {
 /// records no room for it.
 fn full_swap(profiles: &Path) {
     swap(profiles, "Y", "swapped", None, false, (95, 40), None);
-}
-
-/// The same swap with a block on Y recorded in the rotate ledger, ending
-/// `ends_in` seconds from now: a reset of Y's own that the ledger records.
-fn full_swap_with_block(profiles: &Path, ends_in: i64) {
-    swap_record(profiles, "Y", 95, 40, None);
-    let at = real_now();
-    let until = at + ends_in;
-    replace(
-        profiles,
-        "ledger.json",
-        &format!(
-            r#"{{"version":1,"live":"Y","alert":null,"last_cycle":{{"at":{at},"measured_at":{at},"outcome":"swapped","live_room":false}},"overflow_blocked":{{"Y":{{"at":{},"until":{until},"reason":"spend_limit"}}}}}}"#,
-            at - 60
-        ),
-    );
 }
 
 // --- (a) the inherited deadline ---------------------------------------------
@@ -146,15 +125,4 @@ fn a_limit_on_the_retry_after_an_inherited_deadline_is_not_a_reentry() {
         "{}",
         describe(&out)
     );
-}
-
-#[test]
-fn a_limit_on_the_retry_after_the_logins_own_reset_is_a_reentry() {
-    // Y's block ends five minutes on, before the replaced wait's deadline.
-    let (_f, out, recipe) = limited_again_with(|p| Box::new(move || full_swap_with_block(&p, 300)));
-    let e = ends(&recipe);
-    assert_eq!(&e[..2], ["login full", "reset reached"], "{recipe:?}");
-    assert_eq!(events(&recipe, "reentered").len(), 1, "{recipe:?}");
-    let stderr = stderr_lines(&out);
-    assert_eq!(events(&stderr, "reentered").len(), 1, "{}", describe(&out));
 }

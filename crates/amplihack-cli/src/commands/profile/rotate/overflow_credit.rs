@@ -19,7 +19,7 @@
 //!   (#1700). A candidate's session is not projected (only the live login
 //!   has a series of readings), so it is judged on its reading. Issue
 //!   #3627 still holds in that last case: a full session on a credit login
-//!   is no block, so one at 100% is taken when nothing else can be.
+//!   is no limit event, so one at 100% is taken when nothing else can be.
 //! - While the live login is a credit login, each cycle applies the plan
 //!   login's tests to it ([`trigger`]): its session or week at a threshold,
 //!   per-model weeks counted as above, or its projected session (#2211)

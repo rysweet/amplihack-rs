@@ -1,13 +1,13 @@
-//! The `reject:` lines of target choice (issue #2910, D11; issue #3105: also
-//! one for each plan login with a standing block). Re-exported from
+//! The `reject:` lines of target choice (issue #2910, D11; issue #3997: also
+//! one for each plan login with a limit event this cycle). Re-exported from
 //! `target_msg`.
 
 use super::super::Decision;
 use super::super::target::Unfit;
 use super::super::target_confirm::Why;
 use super::super::target_seen::Seen;
-use super::utc_minute;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::spend_blocks::kind_label;
 
 /// `reject: <name> <reason>` (D11).
 pub fn reject(who: &ProfileName, why: &Why, week_max: u8) -> String {
@@ -19,28 +19,22 @@ pub fn reject(who: &ProfileName, why: &Why, week_max: u8) -> String {
         }
         Why::Unfit(Unfit::SpendLimit) => "spend limit on a fresh reading".to_string(),
         Why::Unfit(Unfit::NoReading) => "no usable reading".to_string(),
-        Why::Unfit(Unfit::Blocked { until, kind }) => {
-            format!("blocked until {} ({kind})", utc_minute(*until))
-        }
         Why::Unknown(label) => format!("reading unknown ({})", label.as_str()),
         Why::Older(secs) => format!("reading {secs}s older than one already held"),
     };
     format!("reject: {who} {reason}")
 }
 
-/// Issue #3105: `reject: <name> blocked until <minute> (<kind>)` for each
-/// plan login with a standing block, in name order, when `decision` looked
-/// for a target (a swap or an ALERT). A stay looked for none and writes none.
-pub fn blocked(seen: &Seen, decision: &Decision) -> Vec<String> {
+/// Issue #3997: `reject: <name> hit its <limit> this cycle` for each plan
+/// login with a limit event this cycle (`Extra::limited`), in name order,
+/// when `decision` looked for a target (a swap or an ALERT). A stay looked
+/// for none and writes none.
+pub fn limited(seen: &Seen, decision: &Decision) -> Vec<String> {
     if *decision == Decision::Stay {
         return Vec::new();
     }
-    seen.logins
-        .iter()
-        .filter_map(|(name, st)| {
-            let (until, kind) = st.block?;
-            let why = Why::Unfit(Unfit::Blocked { until, kind });
-            Some(reject(name, &why, seen.week_max))
-        })
+    (seen.extra.limited.iter())
+        .filter(|(name, _)| seen.logins.contains_key(*name))
+        .map(|(name, kind)| format!("reject: {name} hit its {} this cycle", kind_label(kind)))
         .collect()
 }

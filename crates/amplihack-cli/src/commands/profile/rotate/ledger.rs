@@ -23,13 +23,8 @@ pub mod high_water;
 #[path = "model_limit.rs"]
 pub mod model_limit;
 use super::plan_room::no_room::{self, NoRoom};
-#[cfg(test)]
-pub use super::spend_blocks::KEY_REASONS;
+pub use super::spend_blocks::LIVE_KIND_PLATFORM;
 use super::spend_blocks::valid_overflow;
-pub use super::spend_blocks::{
-    KEY_EXHAUSTED, KEY_RATE_LIMITED, KEY_REVOKED, LIVE_KIND_PLATFORM, OverflowBlock, active_blocks,
-    prune_blocks, spend_reset,
-};
 const VERSION: u32 = 1;
 #[path = "ledger_bound.rs"]
 pub(crate) mod bound;
@@ -70,14 +65,12 @@ pub struct LastCycle {
 
 /// The tags `LastCycle.overflow` may hold.
 pub const OVERFLOW_TAGS: [&str; 3] = ["in", "out", "on"];
-/// The only reason an overflow profile is blocked.
-pub const SPEND_LIMIT: &str = "spend_limit";
-/// The most overflow blocks a ledger may hold.
-pub const MAX_BLOCKS: usize = 256;
-/// The longest a loaded block may last. The writer uses the next spend
-/// reset, at most 31 days away; the slack lets a later change take the
-/// reset from Claude's message without invalidating older ledgers.
-pub const MAX_BLOCK_SECS: i64 = 62 * 86_400;
+/// The most entries a per-login record of the ledger may hold: the sign-in
+/// end ALERTs, and the hand-offs one cycle reads.
+pub const MAX_RECORDS: usize = 256;
+/// The longest a stored record of a limit may last: a per-model limit
+/// record, and the longest wait a stated reset may set.
+pub const MAX_RECORD_SECS: i64 = 62 * 86_400;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RotateLedger {
@@ -121,9 +114,6 @@ pub struct RotateLedger {
     pub advisory_alert: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_cycle: Option<LastCycle>,
-    /// Overflow profiles blocked by a spend limit, by profile name.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub overflow_blocked: BTreeMap<String, OverflowBlock>,
     /// The current hand-change note, or ALERT and `fix` lines (#1693, #1886).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guidance: Option<Vec<String>>,
@@ -142,9 +132,6 @@ pub struct RotateLedger {
     /// Repaired each cycle for readers that cannot detect kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_kind: Option<String>,
-    /// The API-key block (issue #1700): it covers every API-key profile.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub platform_block: Option<OverflowBlock>,
     /// The logins the last measuring cycle found with no room (issue
     /// #1804), for auto-switch, which cannot read the login in `~/.claude`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,7 +142,7 @@ pub struct RotateLedger {
     /// Issue #3181: the highest reading of each login in its window.
     #[serde(default, skip_serializing_if = "high_water::HighWater::is_empty")]
     pub high_water: high_water::HighWater,
-    /// Issue #3706: a step's limit on one model, by login and model. Never a block.
+    /// Issue #3706: a step's limit on one model, by login and model. Per model only.
     #[serde(default, skip_serializing_if = "model_limit::ModelLimits::is_empty")]
     pub model_limits: model_limit::ModelLimits,
     /// Issue #3750: the sign-in end ALERTs written, by login. Entries it

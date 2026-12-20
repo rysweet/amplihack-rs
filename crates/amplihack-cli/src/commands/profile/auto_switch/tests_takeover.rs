@@ -1,7 +1,7 @@
 //! Whether another login could take over (issue #1801): the one cheap check,
 //! which writes nothing, that decides if a capacity wait starts. True when the store
 //! holds a profile on another account than the step's that the selection could
-//! choose: not excluded, no spend block, a plan login or a usable overflow
+//! choose: not excluded, a plan login or a usable overflow
 //! profile, and passing the login checks (issue #1804's rule for API keys). A profile's readings do not matter, because it may recover
 //! during the wait. Every read error is `false`, which keeps today's skip.
 //!
@@ -199,8 +199,10 @@ fn an_excluded_profile_does_not_count() {
     assert!(!could_take_over(Some(&store), Some("a")));
 }
 
+/// Issue #3997: a mark an older binary left in the rotate ledger keeps no
+/// profile out.
 #[test]
-fn a_spend_blocked_profile_does_not_count() {
+fn an_old_ledger_mark_keeps_no_profile_out() {
     let tmp = tempfile::tempdir().unwrap();
     let store = store(&tmp, &["a", "b"]);
     let now = fsx::now();
@@ -213,7 +215,7 @@ fn a_spend_blocked_profile_does_not_count() {
         ),
         0o600,
     );
-    assert!(!could_take_over(Some(&store), Some("a")));
+    assert!(could_take_over(Some(&store), Some("a")));
 }
 
 // World write only: `writable_by_others` trusts group write when the group is
@@ -271,8 +273,8 @@ fn a_reading_is_fresh_only_after_the_start_and_near_now() {
 }
 
 // S4 (issue #1804 on main): an API-key profile counts only as the selection
-// would use it, marked `overflow=`, with the gate open, no API-key block and a
-// key Claude can read. An unmarked one never counts, so a capacity wait never
+// would use it, marked `overflow=`, with the gate open and a key Claude can
+// read. An unmarked one never counts, so a capacity wait never
 // starts for a login nothing will choose.
 
 /// `b` is an API-key profile with a `{}` login, as on the host; `overflow`
@@ -393,8 +395,10 @@ fn a_marked_api_key_that_fails_its_login_check_does_not_count() {
     );
 }
 
+/// Issue #3997: an API-key mark an older binary left in the rotate ledger
+/// keeps no API-key profile out.
 #[test]
-fn a_platform_blocked_profile_does_not_count() {
+fn an_old_ledger_key_mark_keeps_no_api_key_out() {
     let tmp = tempfile::tempdir().unwrap();
     let store = store(&tmp, &["a", "b"]);
     api_key_b(&store, "b");
@@ -406,26 +410,6 @@ fn a_platform_blocked_profile_does_not_count() {
             r#"{{"version":1,"live":"a","alert":null,"platform_block":{{"at":{},"until":{},"reason":"key_exhausted"}}}}"#,
             now - 10,
             now + 3600
-        ),
-        0o600,
-    );
-    assert!(!takes_over_with_gate(&store, "a", Some(GATE)));
-    assert!(!could_take_over(Some(&store), Some("a")));
-}
-
-#[test]
-fn an_expired_platform_block_does_not_exclude() {
-    let tmp = tempfile::tempdir().unwrap();
-    let store = store(&tmp, &["a", "b"]);
-    api_key_b(&store, "b");
-    key_for_b(&store);
-    let now = fsx::now();
-    ledger(
-        &store,
-        &format!(
-            r#"{{"version":1,"live":"a","alert":null,"platform_block":{{"at":{},"until":{},"reason":"key_rate_limited"}}}}"#,
-            now - 7200,
-            now - 3600
         ),
         0o600,
     );

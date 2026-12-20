@@ -94,41 +94,21 @@ fn a_wait_that_sees_no_change_never_asks() {
 // --- the deadline of the new login's wait -----------------------------------
 
 #[test]
-fn the_new_wait_ends_at_the_earlier_of_its_logins_reset_and_the_old_deadline() {
+fn the_new_wait_keeps_the_old_deadline_and_is_marked_inherited() {
     let old = plan_in(3600, Bound::ResetMargin);
-    let earlier = after_full_login(old, Some(T0 + 600), T0);
-    assert_eq!(earlier.until, Some(T0 + 600 + 120));
-    assert_eq!(earlier.reset, Some(T0 + 600));
-    assert_eq!(earlier.bound, Bound::ResetMargin);
-    assert_eq!(earlier.kind, old.kind);
-    // Issue #3757: each of these keeps the old deadline, and is marked so.
-    for (login_reset, case) in [
-        (Some(T0 + 7200), "later"),
-        (None, "none recorded"),
-        (Some(T0 - 1), "passed"),
-    ] {
-        let kept = after_full_login(old, login_reset, T0);
-        assert_eq!(
-            (kept.until, kept.bound, kept.kind, kept.reset),
-            (old.until, old.bound, old.kind, old.reset),
-            "{case}"
-        );
-        assert!(kept.is_inherited(), "{case}");
-    }
+    let kept = after_full_login(old);
+    assert_eq!(
+        (kept.until, kept.bound, kept.kind, kept.reset),
+        (old.until, old.bound, old.kind, old.reset)
+    );
+    // Issue #3757: a kept deadline is marked.
+    assert!(kept.is_inherited());
     let open = plan_capacity(T0, None);
-    let timed = after_full_login(open, Some(T0 + 600), T0);
-    assert_eq!(
-        timed.until,
-        Some(T0 + 720),
-        "a recorded reset is a deadline"
-    );
-    assert_eq!(
-        after_full_login(open, None, T0).until,
-        None,
-        "and nothing else"
-    );
+    let untimed = after_full_login(open);
+    assert_eq!(untimed.until, None, "no deadline is added");
+    assert!(!untimed.is_inherited());
     let change = plan_login_change();
-    assert_eq!(after_full_login(change, Some(T0 + 600), T0), change);
+    assert_eq!(after_full_login(change), change);
 }
 
 // --- the readers ------------------------------------------------------------
@@ -225,8 +205,8 @@ fn the_swap_record_names_the_new_logins_limit() {
         recorded_limit(Some(root), "b", now),
         Some(LimitKind::Weekly)
     );
-    let blocked = r#","overflow":{"tier":2,"spend_block":true}"#;
-    swap_record(root, "b", 0, 100, blocked);
+    let spent = r#","overflow":{"tier":2,"spend_block":true}"#;
+    swap_record(root, "b", 0, 100, spent);
     assert_eq!(recorded_limit(Some(root), "b", now), Some(LimitKind::Spend));
     let open = r#","overflow":{"tier":2,"spend_block":false}"#;
     swap_record(root, "b", 0, 40, open);

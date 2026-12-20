@@ -560,9 +560,6 @@ fn overflow_ledger(outcome: &str, tag: serde_json::Value, alert: bool) -> Vec<u8
         "version": 1,
         "live": "cred",
         "last_cycle": { "at": NOW - 5, "outcome": outcome, "overflow": tag },
-        "overflow_blocked": {
-            "cred2": { "at": NOW - 60, "until": NOW + 86_400, "reason": "spend_limit" }
-        }
     });
     if alert {
         v["alert"] = "all-over:cred".into();
@@ -585,7 +582,7 @@ fn overflow_moves_and_stays_are_capacity() {
 }
 
 #[test]
-fn a_blocked_overflow_with_no_fallback_is_no_capacity() {
+fn an_alert_on_overflow_with_no_fallback_is_no_capacity() {
     let s = parse_cycle(&overflow_ledger("alerted", "on".into(), true), NOW).unwrap();
     assert!(!s.has_capacity());
 }

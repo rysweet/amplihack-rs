@@ -33,7 +33,7 @@ use super::TuneFlags;
 use super::alert::clear_alert;
 use super::cycle::Ctx;
 use super::identify::LiveId;
-use super::ledger::{LastCycle, RotateState, SWITCHED, active_blocks};
+use super::ledger::{LastCycle, RotateState, SWITCHED};
 use super::log::msg;
 use super::observe::{Snap, live_alert_for};
 use super::pin;
@@ -109,9 +109,8 @@ fn lock_busy() -> ProfileError {
 
 /// Moves `name`'s login into `~/.claude` and pins rotation to it. Every
 /// refusal is an error and writes nothing: lock busy, prototype,
-/// inconsistent recovery, an unreadable ledger, a platform block on `name`
-/// (issue #1700), `LiveUnusable`, a spend block, a candidate skip reason
-/// (a running session included) and a swap refusal. `.default` is written
+/// inconsistent recovery, an unreadable ledger, `LiveUnusable`, a
+/// candidate skip reason (a running session included) and a swap refusal. `.default` is written
 /// only after the switch has succeeded, with the pin and still under the
 /// lock (issue #3732), so a refusal never leaves the default naming a login
 /// that was not switched to. No refusal writes a pin, `.default`, a ledger
@@ -155,15 +154,6 @@ pub(super) fn switch_in(
     // No `claude` runs under the lock, so the end is read first.
     let read = read_end(&ctx, name);
     let (mut out, prelude) = locked_prelude(&mut ctx, false, false)?;
-    // Issue #1700: a pinned API key that cannot work would hold the login
-    // there, and `.default` would launch it directly, so a blocked key
-    // refuses the whole switch and writes nothing.
-    if !matches!(
-        prelude,
-        Prelude::LockBusy | Prelude::LedgerUnreadable { .. }
-    ) {
-        switch_platform::platform_blocked(&ctx.rs, store, home, name)?;
-    }
     let (lock, mut first) = match prelude {
         Prelude::Ready { lock, first, .. } => (lock, *first),
         Prelude::LockBusy => return Err(lock_busy()),
@@ -222,12 +212,6 @@ pub(super) fn switch_in(
             return Err(refused(&line));
         }
     };
-    // A pin stops every rotator move, so pinning an overflow profile whose
-    // credits are known to be spent would hold the login where it cannot
-    // work. Refused like a skip reason, for the already-live case too.
-    if let Some(reason) = spend_blocked(&ctx.rs, &first, name)? {
-        return Err(ProfileError::RotateRefused(reason));
-    }
     let switched = match source {
         None => {
             out.emit(now(), &msg::switched_already_live(name));
@@ -333,26 +317,6 @@ pub(super) fn switch_in(
     Ok(Ok(switched))
 }
 
-/// Why `name` may not be pinned for its spend, if it may not: it is an
-/// overflow profile in the prelude's snapshot and the ledger holds an active
-/// spend block for it (#1606). A ledger that cannot be read fails the
-/// switch, since the blocks are then unknown.
-pub(super) fn spend_blocked(
-    rs: &RotateState,
-    snap: &Snap,
-    name: &ProfileName,
-) -> Result<Option<String>, ProfileError> {
-    if !snap.overflow.iter().any(|e| &e.name == name) {
-        return Ok(None);
-    }
-    let Some(l) = rs.load_ledger()? else {
-        return Ok(None);
-    };
-    Ok(active_blocks(&l, now())
-        .get(name.as_str())
-        .map(|b| msg::switch_spend_blocked(name, b.until)))
-}
-
 /// Records the switch as the ledger's last cycle: outcome
 /// [`SWITCHED`], measured now, and no alert. The person chose this login, so
 /// the limit-resume hook treats it as capacity measured at the switch: a
@@ -372,9 +336,6 @@ fn record_switch(rs: &RotateState) -> Result<(), ProfileError> {
     l.switch_reread = Some(t); // Issue #3774.
     rs.save_ledger(&l)
 }
-
-#[path = "switch_platform.rs"]
-mod switch_platform;
 
 #[cfg(all(test, unix))]
 #[path = "tests_issue_3771_switch.rs"]

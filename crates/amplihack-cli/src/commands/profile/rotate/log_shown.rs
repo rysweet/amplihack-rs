@@ -35,7 +35,7 @@ pub struct Shown {
     /// Issue #2910 (D11): why the probe said nothing about the login's room,
     /// shown as `unknown, <label>` in place of the figures.
     pub label: Option<&'static str>,
-    /// Issue #2910 (D11): what follows the figures (a block, a week above the
+    /// Issue #2910 (D11): what follows the figures (a limit, a week above the
     /// ceiling, the age of a last good reading), or the label.
     pub note: Option<String>,
 }
@@ -117,7 +117,7 @@ fn cached_age(live: &Probed, measured_at: i64, now: i64) -> Option<u64> {
 ///
 /// Issue #2910 (D11): each candidate carries the reason the cycle saw for it
 /// (`target_msg::annotate`): an unknown reading with its label and any last
-/// good reading, or an active block or a week above the ceiling.
+/// good reading, or a limit this cycle or a week above the ceiling.
 pub fn shown(m: &Measurement, live_excluded: bool, now: i64) -> (Shown, Vec<(ProfileName, Shown)>) {
     let (mut live, mut others) = shown_all(m);
     for (n, s) in &mut others {

@@ -1,5 +1,5 @@
 //! Issues #3537 and #3706: the lines about a limit a step met on one model,
-//! such as the Fable limit, which writes a record and never a block.
+//! such as the Fable limit, which writes a record, never a whole-login limit.
 //! Re-exported from `log::msg` through `overflow_msg`.
 //!
 //! Every line carries only closed-set words: the model's own noun
@@ -13,23 +13,12 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::LimitModel;
 
 /// Issue #3706: a step met `model`'s limit on `name`, and the rotator now
-/// counts the login as without room for that model until `until`. No block
-/// is written: the login keeps its room for every other model.
+/// counts the login as without room for that model until `until`. The login
+/// is not otherwise limited: it keeps its room for every other model.
 pub fn step_model_limit(name: &ProfileName, model: LimitModel, until: i64) -> String {
     let m = model.noun();
     format!(
         "note: login {name} hit its {m} limit; no room for {m} until {} (not blocked)",
-        timestamp(until)
-    )
-}
-
-/// Issue #3994: a reading ended a step's block on `name` that stated the
-/// step's `model`, and the rotator now counts the login as without room for
-/// that model until `until`, the block's own end.
-pub fn block_left_model_limit(name: &ProfileName, model: LimitModel, until: i64) -> String {
-    let m = model.noun();
-    format!(
-        "note: step block on plan login {name} ended with room in both windows; the step ran on {m}, so no room for {m} until {} (not blocked)",
         timestamp(until)
     )
 }

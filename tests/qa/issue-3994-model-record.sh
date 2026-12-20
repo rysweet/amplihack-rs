@@ -7,33 +7,31 @@
 # profile endpoints (`socat`, bound to 127.0.0.1 only). No real login, no
 # network, no real profile root.
 #
-# A step stopped by a weekly limit message that names no model, on the plan
-# login `live`, while it ran on Fable, writes a block that states the model
-# (the unit tests in tests_issue_3994_cycle.rs drive the step's own writer).
-# This script puts that block in the ledger as the step writes it, with the
-# watch stopped, and starts the watch again. The live login then reads a
-# low session and a week at 55%, so the reading ends the block.
+# Issue #3997: the rotator stores no block. A step stopped by a weekly limit
+# message that names no model, on the plan login `live`, while it ran on
+# Fable, hands the rotator two files in `rotate/handoff/`: the one-time
+# limit event and the record of a limit on Fable (the unit tests in
+# tests_issue_3994_cycle.rs drive the step's own writer). This script writes
+# those files as the step writes them, with the watch stopped, and starts
+# the watch again. The live login reads a low session and a week at 55%.
 #
-#   A. The block states Fable. The reading leaves a record of a limit on
-#      Fable for `live` in its place, with the block's end, logs one line
-#      naming the login and the model, and the same cycle moves to `other`,
-#      which has Fable room, passing over `spare`, whose Fable week is full.
-#   T. The twin: the block states no model. The reading ends it, no record
-#      is left, and the watch stays.
-#   U. As A, with `--models Opus`: the record is left, but Fable is not
-#      counted by this host, so the watch stays.
-#   S. A block that states no model stands on `live`, and beside it the
-#      record a second step on Fable kept (`block_model::on_stand`, or the
-#      busy-rotator hand-off): stated, with the block's own `at` and end.
-#      The reading ends the block as it would with no record, the Fable
-#      record stays, and the same cycle moves to `other`.
+#   A. The event and the Fable record. The next cycle counts `live` as
+#      having no room for that cycle, writes the Fable record with the
+#      stop's time and stated reset, logs one line for each, removes both
+#      files, and moves to `other`, which has Fable room, passing over
+#      `spare`, whose Fable week is full. The cycle after it reads no event.
+#   T. The twin: the event alone, the step's model unknown. The cycle moves
+#      off `live` once and no record is written.
+#   U. As A, with `--models Opus`: the record is written, and the event
+#      alone moves off `live`, to the login with the most room.
 #   D. Part (d). The real `amplihack-hooks limit-resume` runs under a
 #      stand-in `claude -p` on `~/.claude` after a session limit stop on the
 #      live login. The transcript ends, as current clients write it, in
 #      three untimed lines after the timed error line. The hook reads the
 #      stop time from the timed line, hands the stop to the real
-#      `amplihack profile note-limit`, and the rotate log holds the record
-#      line; the watch moves and the hook exits 2.
+#      `amplihack profile note-limit`, which hands the rotator the limit
+#      event; the watch moves, the ledger holds no block, and the hook
+#      exits 2.
 #   E. The twin of D: the transcript has only untimed lines. The hook hands
 #      nothing on and its resume log line names `no-stop-time`.
 #
@@ -55,7 +53,7 @@ abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 [[ -n "${AMPLIHACK_QA_BINARY:-}" && -x "${AMPLIHACK_QA_BINARY:-}" ]] \
   || fail "AMPLIHACK_QA_BINARY must name an executable candidate amplihack binary"
 command -v socat >/dev/null 2>&1 || fail "socat is required for the stand-in endpoints"
-command -v jq >/dev/null 2>&1 || fail "jq is required to write the step's block"
+command -v jq >/dev/null 2>&1 || fail "jq is required to read the ledger"
 BIN="$(abs "$AMPLIHACK_QA_BINARY")"
 HOOKS=""
 if [[ -n "${AMPLIHACK_QA_HOOKS_BINARY:-}" ]]; then
@@ -300,39 +298,37 @@ LEDGER() { echo "$ROOT/.auto-switch.d/rotate/ledger.json"; }
 show() {
   sed 's/^/  | /' <<< "$(rotate_log | grep -v 'sessions archive')"
 }
-# The block a step on Fable writes for a weekly stop naming no model, ten
-# minutes ago, stating a reset three days on (step_block::note_model_block).
-# `model` is empty for the twin, whose block states none.
-BLOCK_AT=0
-BLOCK_UNTIL=0
-put_block() { # model
-  BLOCK_AT=$(( $(date +%s) - 600 ))
-  BLOCK_UNTIL=$(( $(date +%s) + 3 * 86400 ))
-  local tmp; tmp="$(LEDGER).qa"
-  jq --arg m "$1" --argjson at "$BLOCK_AT" --argjson until "$BLOCK_UNTIL" \
-    '.overflow_blocked = ((.overflow_blocked // {}) + {"live": ({at: $at, until: $until, reason: "spend_limit", kind: "week_limit"} + (if $m == "" then {} else {model: $m} end))})' \
-    "$(LEDGER)" > "$tmp"
-  chmod 600 "$tmp"
-  mv "$tmp" "$(LEDGER)"
-  echo "  step block on live: $(jq -c '.overflow_blocked.live | {reason, kind, model, until_minus_at: (.until - .at)}' "$(LEDGER)")"
-}
-
-# The record a second step on Fable keeps beside a standing block that
-# states no model: stated, with the block's own `at` and end.
-put_record() { # model
-  local tmp; tmp="$(LEDGER).qa"
-  jq --arg m "$1" --argjson at "$BLOCK_AT" --argjson until "$BLOCK_UNTIL" \
-    '.model_limits = ((.model_limits // {}) + {"live": {($m): {at: $at, until: $until, stated: true}}})' \
-    "$(LEDGER)" > "$tmp"
-  chmod 600 "$tmp"
-  mv "$tmp" "$(LEDGER)"
-  echo "  step record on live: $(jq -c '.model_limits.live' "$(LEDGER)")"
+HANDOFF() { echo "$ROOT/.auto-switch.d/rotate/handoff"; }
+# The files a step on Fable hands on for a weekly stop naming no model, ten
+# minutes ago, stating a reset three days on (`step_block::note_limit` and
+# `handoff::hand_on_model`, through `spend::note_model_event`). `model` is
+# empty for the twin, whose step model is unknown: the event alone.
+STOP_AT=0
+STOP_UNTIL=0
+put_handoff() { # model
+  STOP_AT=$(( $(date +%s) - 600 ))
+  STOP_UNTIL=$(( $(date +%s) + 3 * 86400 ))
+  local dir; dir="$(HANDOFF)"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  printf '{"version":1,"login":"live","at":%s,"until":%s,"kind":"weekly"}' \
+    "$STOP_AT" "$STOP_UNTIL" > "$dir/.live.tmp"
+  chmod 600 "$dir/.live.tmp"
+  mv "$dir/.live.tmp" "$dir/live.$STOP_AT.1.json"
+  if [[ -n "$1" ]]; then
+    printf '{"version":1,"login":"live","at":%s,"until":%s,"model":"%s","stated":true}' \
+      "$STOP_AT" "$STOP_UNTIL" "$1" > "$dir/.live.tmp"
+    chmod 600 "$dir/.live.tmp"
+    mv "$dir/.live.tmp" "$dir/live.$STOP_AT.$1.1.json"
+  fi
+  echo "  hand-off files: $(cd "$dir" && ls | tr '\n' ' ')"
+  for f in "$dir"/*.json; do echo "    $(basename "$f"): $(jq -c '{kind, model, stated, until_minus_at: (.until - .at)}' "$f")"; done
 }
 
 # One case: the watch's first cycle stays on `live` with room; the watch is
-# stopped, the step's block written, and the watch started again for one
-# more cycle on the reading that ends it.
-run_case() { # name model flags...; RECORD_MODEL adds a stated record beside the block
+# stopped, the step's hand-off written, and the watch started again for two
+# more cycles: the one that reads the hand-off and the one after it.
+run_case() { # name model flags...
   local name=$1 model=$2
   shift 2
   new_home "$name" live spare other
@@ -343,70 +339,66 @@ run_case() { # name model flags...; RECORD_MODEL adds a stated record beside the
   cycle_wait 0 $((INTERVAL * 3 + 30)) || soft "case $name: no first cycle line"
   sleep "$SETTLE"
   watch_stop
-  swapped && soft "case $name: the watch moved before the step's block"
+  swapped && soft "case $name: the watch moved before the step's hand-off"
   [[ -f "$(LEDGER)" ]] || fail "case $name: the watch left no ledger"
-  put_block "$model"
-  [[ -z "${RECORD_MODEL:-}" ]] || put_record "$RECORD_MODEL"
+  put_handoff "$model"
   mark_log
   watch_start "$@"
-  cycle_wait 0 $((INTERVAL * 3 + 30)) || soft "case $name: no cycle line after the block"
+  cycle_wait 1 $((INTERVAL * 4 + 30)) || soft "case $name: not two cycle lines after the hand-off"
   sleep "$SETTLE"
   watch_stop
   LOG="$(rotate_log)"
   show
   RECORD="$(jq -c '.model_limits.live // {}' "$(LEDGER)")"
-  STANDING="$(jq -c --argjson now "$(date +%s)" '.overflow_blocked.live // null | select(. != null and .until > $now)' "$(LEDGER)")"
-  echo "  ledger: model_limits.live=$RECORD standing block on live: ${STANDING:-none}"
+  LEFT="$(find "$(HANDOFF)" -name '*.json' | wc -l)"
+  echo "  ledger: model_limits.live=$RECORD; overflow_blocked: $(jq -c '.overflow_blocked // "absent"' "$(LEDGER)"); hand-off files left: $LEFT"
 }
 
 want() { [[ -z "${QA_ONLY:-}" || "$QA_ONLY" == *"$1"* ]]; }
 
-# --- Case A: the block states Fable ------------------------------------------
+no_block() { # case
+  [[ "$(jq -r 'has("overflow_blocked") or has("platform_block")' "$(LEDGER)")" == false ]] \
+    || soft "case $1: the ledger holds a block"
+}
+
+# --- Case A: the event and the Fable record ----------------------------------
 if want A; then
 run_case model-a Fable
-until_rec="$(jq -r '.Fable.until // empty' <<< "$RECORD")"
-[[ "$until_rec" == "$BLOCK_UNTIL" ]] || soft "case A: the Fable record ends at '${until_rec}', not the block's end $BLOCK_UNTIL"
-[[ "$(jq -r '.Fable.at // empty' <<< "$RECORD")" == "$BLOCK_AT" ]] || soft "case A: the record's at is not the block's"
+[[ "$(jq -r '.Fable.until // empty' <<< "$RECORD")" == "$STOP_UNTIL" ]] || soft "case A: the Fable record does not end at the stated reset $STOP_UNTIL"
+[[ "$(jq -r '.Fable.at // empty' <<< "$RECORD")" == "$STOP_AT" ]] || soft "case A: the record's at is not the stop's"
 [[ "$(jq -r '.Fable.stated' <<< "$RECORD")" == true ]] || soft "case A: the record is not stated"
-[[ -z "$STANDING" ]] || soft "case A: the block still stands"
-[[ "$(grep -c "step block on plan login live ended with room in both windows; the step ran on Fable" <<< "$LOG" || true)" -eq 1 ]] \
-  || soft "case A: not one line naming live and Fable"
+[[ "$(grep -c "limit: login live hit its week limit; no room this cycle" <<< "$LOG" || true)" -eq 1 ]] \
+  || soft "case A: not one limit line for live"
+[[ "$(grep -c "note: login live hit its Fable limit; no room for Fable until" <<< "$LOG" || true)" -eq 1 ]] \
+  || soft "case A: not one record line naming live and Fable"
 grep -q " swap live->other " <<< "$LOG" || soft "case A: no swap live->other"
 ! grep -q " swap live->spare " <<< "$LOG" || soft "case A: the move went to spare, whose Fable week is full"
+[[ "$LEFT" -eq 0 ]] || soft "case A: $LEFT hand-off files left"
+no_block A
 [[ "$(live_token)" == "qa-other" ]] || soft "case A: ~/.claude holds $(live_token)"
-pass "case A: the reading ended the block, left a Fable record with the block's end, and the same cycle moved live->other"
+pass "case A: one cycle read the event and wrote the Fable record with the stated reset, moved live->other, and the next cycle read no event"
 fi
 
-# --- Case T: the twin, with no model -----------------------------------------
+# --- Case T: the twin, with the step's model unknown -------------------------
 if want T; then
 run_case model-t ""
-[[ "$RECORD" == "{}" ]] || soft "case T: a record was left: $RECORD"
-[[ -z "$STANDING" ]] || soft "case T: the block still stands"
-! grep -q "the step ran on" <<< "$LOG" || soft "case T: a model line was written"
-! grep -Eq " swap live->" <<< "$LOG" || soft "case T: the watch moved"
-[[ "$(live_token)" == "qa-live" ]] || soft "case T: ~/.claude holds $(live_token)"
-pass "case T: the block with no model ended with no record left, and the watch stayed"
+[[ "$RECORD" == "{}" ]] || soft "case T: a record was written: $RECORD"
+[[ "$(grep -c "limit: login live hit its week limit; no room this cycle" <<< "$LOG" || true)" -eq 1 ]] \
+  || soft "case T: not one limit line for live"
+! grep -q "no room for Fable" <<< "$LOG" || soft "case T: a model line was written"
+[[ "$(grep -c " swap live->" <<< "$LOG" || true)" -eq 1 ]] || soft "case T: not one move off live"
+[[ "$LEFT" -eq 0 ]] || soft "case T: $LEFT hand-off files left"
+no_block T
+pass "case T: the event alone moved off live once, and no record was written"
 fi
 
 # --- Case U: Fable is not one of this host's models --------------------------
 if want U; then
 run_case model-u Fable --models Opus
-[[ "$(jq -r '.Fable.until // empty' <<< "$RECORD")" == "$BLOCK_UNTIL" ]] || soft "case U: no Fable record with the block's end"
-! grep -Eq " swap live->" <<< "$LOG" || soft "case U: the watch moved for a model it does not count"
-[[ "$(live_token)" == "qa-live" ]] || soft "case U: ~/.claude holds $(live_token)"
-pass "case U: with --models Opus the Fable record was left and the watch stayed"
-fi
-
-# --- Case S: a block with no model, and a step's Fable record beside it ---
-if want S; then
-RECORD_MODEL=Fable run_case model-s ""
-[[ -z "$STANDING" ]] || soft "case S: the block with no model still stands: $STANDING"
-[[ "$(jq -r '.Fable.until // empty' <<< "$RECORD")" == "$BLOCK_UNTIL" ]] || soft "case S: the Fable record did not stay with its end"
-grep -q "unblock: step block on plan login live ended; a later reading shows both windows below 100%" <<< "$LOG" || soft "case S: no line for the ended block"
-grep -q " swap live->other " <<< "$LOG" || soft "case S: no swap live->other"
-! grep -q " swap live->spare " <<< "$LOG" || soft "case S: the move went to spare, whose Fable week is full"
-[[ "$(live_token)" == "qa-other" ]] || soft "case S: ~/.claude holds $(live_token)"
-pass "case S: the reading ended the block with no model, the step's Fable record stayed, and the same cycle moved live->other"
+[[ "$(jq -r '.Fable.until // empty' <<< "$RECORD")" == "$STOP_UNTIL" ]] || soft "case U: no Fable record with the stated reset"
+[[ "$(grep -c " swap live->" <<< "$LOG" || true)" -eq 1 ]] || soft "case U: not one move off live"
+no_block U
+pass "case U: with --models Opus the Fable record was written and the event alone moved off live once"
 fi
 
 # --- Cases D and E: a print-mode stop whose transcript ends in untimed lines --
@@ -468,9 +460,7 @@ cycle_wait 1 $((INTERVAL * 3 + 30)) || soft "case D: no second cycle"
 sleep "$SETTLE"
 swapped && soft "case D: the watch moved before the stop"
 # The stop comes just after a cycle, and from then on the live login reads
-# a full session, as it does after a real session limit. A reading after
-# the stop that still showed room would end the block by the plan-login
-# rule, and whether one landed first would depend on timing.
+# a full session, as it does after a real session limit.
 cycle_wait "$(cycle_lines)" $((INTERVAL * 2 + 30)) || soft "case D: no cycle before the stop"
 write_usage live 100 40
 print_mode_stop D yes
@@ -479,13 +469,14 @@ watch_stop
 LOG="$(rotate_log)"
 show
 sed 's/^/  resume.log: /' <<< "$(resume_log)"
-echo "  ledger: overflow_blocked.live=$(jq -c '.overflow_blocked.live // null | if . == null then null else {reason, kind, until_minus_at: (.until - .at)} end' "$(LEDGER)")"
-[[ "$(jq -r ".overflow_blocked.live.kind // empty" "$(LEDGER)")" == session_limit ]] || soft "case D: the ledger holds no session-limit block on live"
-grep -q "ALERT: login $LIVE hit its session limit; blocked until " <<< "$LOG" || soft "case D: the rotate log holds no record line for the stop"
+echo "  ledger: overflow_blocked: $(jq -c '.overflow_blocked // "absent"' "$(LEDGER)")"
+no_block D
+grep -q "ALERT: login $LIVE hit its session limit; handed to the next rotate cycle" <<< "$LOG" || soft "case D: the rotate log holds no hand-off line for the stop"
+grep -q "limit: login $LIVE hit its session limit; no room this cycle" <<< "$LOG" || soft "case D: no cycle read the stop"
 grep -q " swap $LIVE->spare " <<< "$LOG" || soft "case D: no swap $LIVE->spare"
 [[ $HOOK_STATUS -eq 2 ]] || soft "case D: the hook exited $HOOK_STATUS, not 2"
 ! grep -q "no-stop-time" <<< "$(resume_log)" || soft "case D: the hook found no stop time"
-pass "case D: the stop time came from the timed line before three untimed lines, the stop was recorded and the watch moved"
+pass "case D: the stop time came from the timed line before three untimed lines, the stop was handed on and the watch moved"
 fi
 
 if want E; then

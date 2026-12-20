@@ -9,14 +9,12 @@
 //!   `on overflow: yes (<name>, held by switch)`.
 //! - A pin on a plan login never moves onto overflow, even when every plan
 //!   login is exhausted. Nothing is spent until the pin is released.
-//! - Issue #3981: a pin on a login with a standing block in the ledger is
-//!   not followed until the block ends (`tests_issue_3981_cycle`).
+//! - Issue #3981: a pin on a login whose reading this cycle shows no room
+//!   is not followed (`tests_issue_3981_cycle`).
 //! - Moves the rotator makes itself (onto or off overflow) never write a pin.
 //! - Issue #3627: a held cycle probes no pinned credit login for its spend,
-//!   since a reading never blocks a credit login. A pinned plan login is
+//!   since a reading never leaves a credit login out. A pinned plan login is
 //!   never probed either.
-//! - `profile switch` refuses an overflow profile with an active spend
-//!   block, as it refuses a skip reason: `.default` only, no pin.
 //!
 //! "The hold" in `overflow.rs` ("off overflow ... ignoring the hold") is the
 //! `--hold` minimum time after a rotator swap, not this pin.
@@ -30,7 +28,6 @@
 use super::control::on_overflow_line;
 use super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::decide::{Decision, Reading, Reason};
-use super::ledger::OverflowBlock;
 use super::observe::Measurement;
 use super::overflow::Tag;
 use super::pin::{self, PinState};
@@ -126,7 +123,7 @@ fn off_overflow(_: &Ctx, _: &super::observe::Snap) -> Result<Measurement, Profil
         note: None,
         failed: 0,
         tag: Some(Tag::Out),
-        new_blocks: Vec::new(),
+        key_spent: Vec::new(),
         next_plan_reset: None,
         unknown_plan: Vec::new(),
         key_held: Vec::new(),
@@ -165,7 +162,6 @@ fn a_pin_on_an_overflow_profile_holds_it_while_a_plan_login_has_capacity() {
         0,
         "a pinned credit login is not probed for its spend (#3627)"
     );
-    assert!(json(&e.rs.ledger)["overflow_blocked"]["spare"].is_null());
     assert!(json(&e.rs.ledger)["last_cycle"]["overflow"].is_null());
     assert_eq!(on_overflow(&e), "yes (spare, held by switch)");
 
@@ -214,7 +210,7 @@ fn onto_overflow(_: &Ctx, _: &super::observe::Snap) -> Result<Measurement, Profi
         note: None,
         failed: 0,
         tag: Some(Tag::In),
-        new_blocks: Vec::new(),
+        key_spent: Vec::new(),
         next_plan_reset: Some(now() + 4 * 3600),
         unknown_plan: Vec::new(),
         key_held: Vec::new(),
@@ -267,9 +263,9 @@ fn spent_probe(_: &Ctx, name: &ProfileName) -> Result<bool, ProfileError> {
 }
 
 #[test]
-fn a_pinned_credit_login_is_not_probed_for_its_spend_and_not_blocked() {
-    // Issue #3627: a reading never blocks a credit login, so a held cycle
-    // does not probe a pinned one. A step's limit answer blocks it.
+fn a_pinned_credit_login_is_not_probed_for_its_spend() {
+    // Issue #3627: a reading never leaves a credit login out, so a held
+    // cycle does not probe a pinned one.
     let e = env();
     mark_overflow(&e, "spare");
     switch_to(&e, "spare");
@@ -285,63 +281,5 @@ fn a_pinned_credit_login_is_not_probed_for_its_spend_and_not_blocked() {
         assert_eq!(ino_at(&e.live()), held, "cycle {i} moved the login");
     }
     assert_eq!(SPENT_PROBED.load(Ordering::SeqCst), 0, "never probed");
-    let ledger = json(&e.rs.ledger);
-    assert!(ledger["overflow_blocked"]["spare"].is_null(), "{ledger}");
-    assert_eq!(pin::read(&e.rs), PinState::Pinned(n("spare")));
-
-    // Blocked by a step's spend-limit answer, a second switch to it is
-    // refused and changes nothing (issue #3732).
-    let mut l = e.rs.load_ledger().unwrap().unwrap();
-    l.overflow_blocked
-        .insert("spare".into(), OverflowBlock::spend_limit(now() - 60));
-    e.rs.save_ledger(&l).unwrap();
-    let default_before = fs::read(e.root.join(".default")).ok();
-    match switch_live(&e.store, &e.home, &n("spare"), Claude::CacheOnly) {
-        Err(ProfileError::RotateRefused(reason)) => {
-            assert!(reason.contains("blocked for its spend limit"), "{reason}");
-        }
-        other => panic!("expected a refusal, got {other:?}"),
-    }
-    assert_eq!(
-        pin::read(&e.rs),
-        PinState::Pinned(n("spare")),
-        "the hold stays"
-    );
-    assert_eq!(fs::read(e.root.join(".default")).ok(), default_before);
-}
-
-#[test]
-fn switch_refuses_an_overflow_profile_with_an_active_spend_block() {
-    let e = env();
-    mark_overflow(&e, "spare");
-    let mut l = e.rs.load_ledger().unwrap().unwrap_or_default();
-    l.overflow_blocked
-        .insert("spare".into(), OverflowBlock::spend_limit(now()));
-    e.rs.save_ledger(&l).unwrap();
-    let before = ino_at(&e.live());
-
-    match switch_live(&e.store, &e.home, &n("spare"), Claude::CacheOnly) {
-        Err(ProfileError::RotateRefused(reason)) => {
-            assert!(
-                reason.starts_with("overflow profile spare is blocked for its spend limit until "),
-                "{reason}"
-            );
-            assert!(
-                reason.contains("amplihack profile overflow clear spare"),
-                "{reason}"
-            );
-        }
-        other => panic!("expected a refusal, got {other:?}"),
-    }
-    assert_eq!(pin::read(&e.rs), PinState::None, "no pin written");
-    assert!(!e.root.join(".default").exists(), "no default written");
-    assert_eq!(ino_at(&e.live()), before, "no login moved");
-    let ledger = json(&e.rs.ledger);
-    assert!(ledger["last_cycle"].is_null(), "no switch record: {ledger}");
-
-    // Once the block is gone the switch goes through.
-    l.overflow_blocked.clear();
-    e.rs.save_ledger(&l).unwrap();
-    switch_to(&e, "spare");
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("spare")));
 }

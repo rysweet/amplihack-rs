@@ -90,10 +90,6 @@ fn assert_x_has_a_credit_fable_record(profiles: &Path) {
     let rec = &l["model_limits"]["X"]["Fable"];
     assert_eq!(rec["credit"], true, "{l}");
     assert!(rec["until"].as_i64().is_some_and(|u| u > real_now()), "{l}");
-    assert!(
-        l["overflow_blocked"].get("X").is_none(),
-        "no block on X: {l}"
-    );
 }
 
 /// The step on `$HOME/.claude`, with X live and a credit login, whose

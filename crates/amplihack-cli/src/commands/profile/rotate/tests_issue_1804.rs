@@ -24,18 +24,17 @@
 //!
 //! Live on a per-token profile: the best eligible plan login (the one
 //! ranking), `OverflowOut`; then, off the API key with no plan login, a
-//! usable credit profile (`OverflowOut`); off a blocked profile, the next
+//! usable credit profile (`OverflowOut`); off a profile with no room, the next
 //! usable per-token one only when no plan login has room.
 
 use super::decide::target::{NoMove, no_move, past_session_at, ranked};
 use super::decide::{Decision, Measured, Probed, Reading, Reason, Win, Windows, decide};
-use super::ledger::OverflowBlock;
 use super::overflow::{OverflowInput, Tag, Verdict, decide_overflow};
 use super::plan_room::{has_room, has_room_under, room_under};
 use super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::OverflowEntry;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 const NOW: i64 = 1_793_389_376; // 2026-10-30T19:42:56Z
 const HOUR: i64 = 3600;
@@ -132,7 +131,7 @@ struct Case {
     live: Probed,
     candidates: Vec<Measured>,
     overflow: Vec<OverflowEntry>,
-    blocks: BTreeMap<String, OverflowBlock>,
+    no_room: BTreeSet<ProfileName>,
     unmeasured: Vec<ProfileName>,
     refused: Vec<ProfileName>,
 }
@@ -145,7 +144,7 @@ impl Case {
             live,
             candidates: Vec::new(),
             overflow: Vec::new(),
-            blocks: BTreeMap::new(),
+            no_room: BTreeSet::new(),
             unmeasured: Vec::new(),
             refused: Vec::new(),
         }
@@ -188,17 +187,9 @@ impl Case {
         self
     }
 
-    fn spend_blocked(mut self, name: &str) -> Self {
-        self.blocks.insert(
-            name.into(),
-            OverflowBlock {
-                model: None,
-                at: NOW - 60,
-                until: NOW + 10 * 86_400,
-                reason: "spend_limit".into(),
-                kind: None,
-            },
-        );
+    /// Issue #3997: a limit event or a declined call on `name` this cycle.
+    fn no_room(mut self, name: &str) -> Self {
+        self.no_room.insert(n(name));
         self
     }
 
@@ -210,8 +201,7 @@ impl Case {
             live: &self.live,
             candidates: &self.candidates,
             overflow: &self.overflow,
-            blocks: &self.blocks,
-            platform_block: None,
+            no_room: &self.no_room,
             unmeasured_plan: &self.unmeasured,
             refused: &self.refused,
             live_projected: None,
@@ -944,12 +934,12 @@ fn credit_tiers_do_not_wait_for_a_busy_login_or_a_read_state_and_report_the_coun
 }
 
 #[test]
-fn blocked_credits_do_not_move_to_the_api_key_past_a_busy_plan_login() {
+fn credits_with_no_room_do_not_move_to_the_api_key_past_a_busy_plan_login() {
     let mut c = Case::new("credits", measured(10.0, 10.0, FAR))
         .cand("work", exhausted(FAR))
         .busy("login-ac")
         .marked_key()
-        .spend_blocked("credits");
+        .no_room("credits");
     c.overflow.push(OverflowEntry::new(n("credits"), 1));
     let v = c.run();
     assert_ne!(v.decision, swap("api-key", Reason::OverflowIn), "{v:?}");
@@ -974,7 +964,7 @@ fn credits_still_come_before_the_api_key() {
     assert_eq!(v.decision, swap("credits", Reason::OverflowIn), "{v:?}");
 }
 
-// --- Off the API key and off blocked credits -----------------------------------------
+// --- Off the API key and off credits with no room ----------------------------
 
 #[test]
 fn on_the_api_key_a_plan_login_with_room_is_a_way_off() {
@@ -1087,7 +1077,7 @@ fn on_a_credit_profile_with_no_plan_room_it_stays() {
 }
 
 #[test]
-fn on_a_credit_profile_a_marked_api_key_is_never_a_way_off_while_unblocked() {
+fn on_a_credit_profile_a_marked_api_key_is_never_a_way_off_while_it_has_room() {
     let mut c = Case::new("credits", measured(10.0, 10.0, FAR))
         .cand("work", exhausted(FAR))
         .marked_key();
@@ -1108,13 +1098,13 @@ fn on_the_api_key_with_no_plan_room_it_stays() {
 }
 
 #[test]
-fn blocked_credits_move_to_a_plan_login_with_room_not_to_the_api_key() {
+fn credits_with_no_room_move_to_a_plan_login_with_room_not_to_the_api_key() {
     // work is at 60/95: no capacity (its week is past --week-at), but
     // eligible, at the week ceiling (95, inclusive).
     let mut c = Case::new("credits", measured(10.0, 10.0, FAR))
         .cand("work", measured(60.0, 95.0, FAR))
         .marked_key()
-        .spend_blocked("credits");
+        .no_room("credits");
     c.overflow.push(OverflowEntry::new(n("credits"), 1));
     let got = c.run();
     assert_ne!(got.decision, swap("api-key", Reason::OverflowIn), "{got:?}");
@@ -1122,17 +1112,17 @@ fn blocked_credits_move_to_a_plan_login_with_room_not_to_the_api_key() {
 }
 
 /// Issue #2910 made the plan login at 95% session the way off the
-/// spend-blocked credit profile, before the marked API key (ruling D2).
+/// credit profile with no room, before the marked API key (ruling D2).
 /// Issue #1906 moved it to the marked API key instead (rule 1). Issue #3758
 /// changed this expectation back and kept the fixture: the credit login
 /// cannot spend, so rule 1 is set aside off it. The plan login below 100% is
 /// the way off, and it holds the API key, as before #1906.
 #[test]
-fn blocked_credits_with_the_only_plan_login_past_session_at_move_to_it() {
+fn credits_with_no_room_with_the_only_plan_login_past_session_at_move_to_it() {
     let mut c = Case::new("credits", measured(10.0, 10.0, FAR))
         .cand("work", measured(95.0, 40.0, FAR))
         .marked_key()
-        .spend_blocked("credits");
+        .no_room("credits");
     c.overflow.push(OverflowEntry::new(n("credits"), 1));
     let got = c.run();
     assert_eq!(got.decision, swap("work", Reason::OverflowOut), "{got:?}");
@@ -1140,11 +1130,11 @@ fn blocked_credits_with_the_only_plan_login_past_session_at_move_to_it() {
 }
 
 #[test]
-fn blocked_credits_move_to_the_api_key_when_no_plan_login_has_room() {
+fn credits_with_no_room_move_to_the_api_key_when_no_plan_login_has_room() {
     let mut c = Case::new("credits", measured(10.0, 10.0, FAR))
         .cand("work", exhausted(FAR))
         .marked_key()
-        .spend_blocked("credits");
+        .no_room("credits");
     c.overflow.push(OverflowEntry::new(n("credits"), 1));
     let v = c.run();
     assert_eq!(v.decision, swap("api-key", Reason::OverflowIn), "{v:?}");

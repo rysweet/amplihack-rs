@@ -1,4 +1,5 @@
-//! Issue #2910 in a real cycle: the 22 November day, blocks of every kind,
+//! Issue #2910 in a real cycle: the 22 November day, limit events of every
+//! kind (issue #3997: one-time hand-offs the next cycle reads),
 //! the hold, the ceiling, the 429 storm and the lines a cycle writes.
 //! Wired from `target_seen.rs`.
 //!
@@ -12,7 +13,7 @@
 
 use super::tests_issue_2910_fixture::{
     Fleet, NAMES, STILL_RUNNING, alerts, clock, expired, fleet, lines_with, name, nov22_table,
-    reporter, run, run_mode, set_clock, unread,
+    reporter, run, run_mode, unread,
 };
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::rotate::cycle::{CycleOutcome, Mode};
@@ -463,11 +464,11 @@ fn ac3_leaving_an_overflow_login_takes_a_plan_login_at_the_ceiling() {
     assert!(f.log().contains("reason=overflow-out"), "{}", f.log());
 }
 
-// --- AC4: recorded blocks of every kind -------------------------------------------------------------
+// --- AC4: limit events of every kind ---------------------------------------------------------------
 
 const KINDS: &[&str] = &["spend_limit", "session_limit", "week_limit"];
 
-fn block_table() -> Vec<(&'static str, Probed)> {
+fn event_table() -> Vec<(&'static str, Probed)> {
     vec![
         ("login-al", rd(0.0, 40.0, None)),
         ("login-ar", rd(10.0, 50.0, None)),
@@ -475,49 +476,46 @@ fn block_table() -> Vec<(&'static str, Probed)> {
 }
 
 #[test]
-fn ac4_a_login_with_a_block_is_never_chosen_before_its_reset() {
+fn ac4_a_login_with_a_limit_event_is_never_chosen_in_that_cycle() {
     for kind in KINDS {
         let f = fleet(&["login-al", "login-ar"], &[]);
-        f.block("login-al", kind, clock() + 3600);
-        let out = run(&f, reporter(), exh(100.0, 40.0), &block_table(), &[]);
+        f.limit("login-al", kind, clock() + 3600);
+        let out = run(&f, reporter(), exh(100.0, 40.0), &event_table(), &[]);
         let log = f.log();
         assert_eq!(out, CycleOutcome::Swapped, "{kind}: {log}");
-        assert!(f.live_is("login-ar"), "{kind}: login-al is blocked:\n{log}");
+        assert!(
+            f.live_is("login-ar"),
+            "{kind}: login-al hit a limit:\n{log}"
+        );
         assert!(log.contains("swap work->login-ar"), "{kind}: {log}");
     }
 }
 
 #[test]
-fn ac4_a_login_with_a_block_is_chosen_once_its_reset_has_come() {
+fn ac4_the_next_cycle_decides_on_the_reading_alone() {
     for kind in KINDS {
         let f = fleet(&["login-al", "login-ar"], &[]);
-        let until = clock() + 3600;
-        f.block("login-al", kind, until);
-        // The decision clock reaches the reset exactly: `now >= until`.
-        set_clock(until);
-        let out = run(&f, reporter(), exh(100.0, 40.0), &block_table(), &[]);
+        f.limit("login-al", kind, clock() + 3600);
+        run(&f, reporter(), exh(100.0, 40.0), &event_table(), &[]);
+        assert!(f.live_is("login-ar"), "{kind}: {}", f.log());
+        // The event was read once; login-al's reading has room.
+        let table = [
+            ("login-al", rd(0.0, 40.0, None)),
+            ("work", exh(100.0, 40.0)),
+        ];
+        let out = run(&f, reporter(), exh(100.0, 50.0), &table, &[]);
         let log = f.log();
         assert_eq!(out, CycleOutcome::Swapped, "{kind}: {log}");
-        assert!(f.live_is("login-al"), "{kind}: the block has ended:\n{log}");
+        assert!(f.live_is("login-al"), "{kind}: {log}");
     }
 }
 
 #[test]
-fn ac4_one_second_before_the_reset_the_block_still_holds() {
-    let f = fleet(&["login-al", "login-ar"], &[]);
-    let until = clock() + 3600;
-    f.block("login-al", "week_limit", until);
-    set_clock(until - 1);
-    run(&f, reporter(), exh(100.0, 40.0), &block_table(), &[]);
-    assert!(f.live_is("login-ar"), "{}", f.log());
-}
-
-#[test]
-fn ac4_a_blocked_live_login_has_no_room_whatever_its_probe_shows() {
-    // `work` reads 40% and 40%, but a session limit is recorded for it until
-    // later: it cannot run work, so the move needs no margin.
+fn ac4_a_limited_live_login_has_no_room_whatever_its_probe_shows() {
+    // `work` reads 40% and 40%, but a step met its session limit on it: it
+    // cannot run work, so the move needs no margin.
     let f = fleet(&["login-al"], &[]);
-    f.block("work", "session_limit", clock() + 3600);
+    f.limit("work", "session_limit", clock() + 3600);
     let out = run(
         &f,
         reporter(),
@@ -531,23 +529,16 @@ fn ac4_a_blocked_live_login_has_no_room_whatever_its_probe_shows() {
 }
 
 #[test]
-fn ac4_the_summary_counts_blocked_logins_with_the_earliest_reset() {
+fn ac4_the_summary_counts_logins_with_a_limit_event() {
     let f = fleet(&["login-al", "login-ar"], &[]);
     let t = clock();
-    f.block("login-al", "session_limit", t + 7200);
-    f.block("login-ar", "week_limit", t + 3600);
-    let out = run(&f, reporter(), exh(100.0, 40.0), &block_table(), &[]);
+    f.limit("login-al", "session_limit", t + 7200);
+    f.limit("login-ar", "week_limit", t + 3600);
+    let out = run(&f, reporter(), exh(100.0, 40.0), &event_table(), &[]);
     let log = f.log();
     assert_eq!(out, CycleOutcome::Alerted, "{log}");
-    // The reset is shown as UTC to the minute, of the earliest block.
-    let when = chrono::DateTime::from_timestamp(t + 3600, 0)
-        .unwrap()
-        .format("%Y-%m-%dT%H:%MZ")
-        .to_string();
-    let want = format!(
-        "ALERT: no profile has capacity live=work s=100% w=40% (candidates: 2 blocked until {when})"
-    );
-    assert!(log.contains(&want), "{log}");
+    let want = "ALERT: no profile has capacity live=work s=100% w=40% (candidates: 2 hit a limit this cycle)";
+    assert!(log.contains(want), "{log}");
 }
 
 // --- AC6: no eligible login -------------------------------------------------------------------------
@@ -825,29 +816,23 @@ fn cycle_displays_dated_history_through_each_logins_age_limit() {
 
 #[test]
 fn d11_the_cycle_line_says_why_a_login_is_not_a_target() {
-    let f = fleet(&["above", "blocked", "fine"], &[]);
-    f.block("blocked", "week_limit", clock() + 3600);
+    let f = fleet(&["above", "limited", "fine"], &[]);
+    f.limit("limited", "week_limit", clock() + 3600);
     run(
         &f,
         reporter(),
         exh(100.0, 20.0),
         &[
             ("above", rd(0.0, 98.0, None)),
-            ("blocked", rd(0.0, 10.0, None)),
+            ("limited", rd(0.0, 10.0, None)),
             ("fine", rd(0.0, 10.0, None)),
         ],
         &[],
     );
     let log = f.log();
     assert!(log.contains("above:s=0%,w=98% above ceiling 95%"), "{log}");
-    let until = chrono::DateTime::from_timestamp(clock() + 3600, 0)
-        .unwrap()
-        .format("%Y-%m-%dT%H:%MZ")
-        .to_string();
     assert!(
-        log.contains(&format!(
-            "blocked:s=0%,w=10% blocked until {until} (week limit)"
-        )),
+        log.contains("limited:s=0%,w=10% hit its week limit this cycle"),
         "{log}"
     );
     // A login that is a target carries no reason after its figures.
@@ -856,7 +841,7 @@ fn d11_the_cycle_line_says_why_a_login_is_not_a_target() {
         .find(|l| l.contains("fine:s=0%,w=10%"))
         .expect("fine is in the cycle line");
     assert!(
-        !fine.contains("fine:s=0%,w=10% above") && !fine.contains("fine:s=0%,w=10% blocked"),
+        !fine.contains("fine:s=0%,w=10% above") && !fine.contains("fine:s=0%,w=10% hit"),
         "{fine}"
     );
 }

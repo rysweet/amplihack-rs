@@ -1,6 +1,8 @@
 //! Issue #2820: the rotator keeps switching logins when it cannot read every
-//! process, and never stays on a blocked live login. Wired from
-//! `prelude.rs`.
+//! process, and never stays on a live login that met a limit. Wired from
+//! `prelude.rs`. Issue #3997: a limit a step met is a one-time event, handed
+//! to the next cycle (`Fleet::limit`), which counts the login as having no
+//! room for that cycle only.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real swap, ledger and log
 //! under a temporary HOME and profile root (0700), a stubbed probe, a
@@ -26,17 +28,16 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use crate::commands::profile::rotate::decide::target::LiveRoom;
 use crate::commands::profile::rotate::decide::target_confirm::Unconfirmed;
-use crate::commands::profile::rotate::decide::target_msg::utc_minute;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     BOTH, Fleet, clock, expired, fleet, name, run, run_full, run_tuned, set_clock, stub, unread,
 };
 use crate::commands::profile::rotate::decide::{Decision, Probed};
 use crate::commands::profile::rotate::fresh::{self, Reread};
-use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
 use crate::commands::profile::rotate::log::{Sink, msg, open_or_warn};
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{decide_with, snapshot};
+use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
 use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
 use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
 use amplihack_utils::rotator_status::{CycleStatus, parse_cycle};
@@ -45,8 +46,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Four hours: the spend block of 23 November (11:03Z to 15:20Z).
-const BLOCK: i64 = 4 * 3600;
+/// Four hours: the reset the spend limit of 23 November stated (11:03Z to
+/// 15:20Z).
+const RESET_IN: i64 = 4 * 3600;
 
 // --- The stand-in process table -------------------------------------------------------
 
@@ -145,8 +147,10 @@ fn real_scan(ctx: &mut Ctx) {
     ctx.scan = scan_system;
 }
 
-fn block(f: &Fleet, who: &str, until: i64) {
-    f.block(who, SPEND_LIMIT, until);
+/// A step's spend limit on `who`, stating the reset `until`, handed to the
+/// next cycle.
+fn limit(f: &Fleet, who: &str, until: i64) {
+    f.limit(who, SPEND_LIMIT, until);
 }
 
 /// Issue #3347: a stored per-model week below `--week-at` for each of
@@ -158,12 +162,20 @@ fn known_weeks(f: &Fleet, who: &[&str]) {
     }
 }
 
-/// The live login's spend block on 23 November: until four hours from now.
-fn block_live(f: &Fleet) -> i64 {
-    let until = clock() + BLOCK;
-    block(f, "work", until);
-    until
+/// The live login's spend limit on 23 November, stating a reset four hours
+/// from now.
+fn limit_live(f: &Fleet) {
+    limit(f, "work", clock() + RESET_IN);
 }
+
+/// This cycle's spend-limit event on the live login, as the prelude reads it.
+fn live_limited(extra: &mut Extra) {
+    extra.limited.insert(name("work"), SPEND_LIMIT);
+}
+
+/// The tail of a swap line the cycle took unconfirmed off the live login
+/// with this cycle's spend-limit event on it.
+const LIVE_TAIL: &str = "; live work has no room: spend limit this cycle";
 
 fn count(log: &str, needle: &str) -> usize {
     log.lines().filter(|l| l.contains(needle)).count()
@@ -173,14 +185,14 @@ fn count(log: &str, needle: &str) -> usize {
 
 /// The 23 November cycle with the stand-in processes: before #2820 every
 /// login was `not read (session running)` and the rotator stayed on the
-/// spend-blocked live login. Now only `busy`, the profile the unreadable
+/// live login that met its spend limit. Now only `busy`, the profile the unreadable
 /// `claude` names, is skipped; the others are read, and the rotator moves to
 /// the best of them on the first cycle.
 #[test]
 fn ac2_one_unreadable_process_leaves_the_other_profiles_readable_and_the_rotator_moves() {
     for (label, s) in BOTH {
         let f = fleet(&["busy", "free1", "free2"], &[]);
-        block_live(&f);
+        limit_live(&f);
         let table = nov23_table(&f);
         let _proc = override_proc_root(&table.root);
         let out = run_tuned(
@@ -219,7 +231,7 @@ fn ac2_one_unreadable_process_leaves_the_other_profiles_readable_and_the_rotator
 fn ac4_each_unreadable_process_is_named_once_and_no_environment_reaches_the_log() {
     for (label, s) in BOTH {
         let f = fleet(&["busy", "free1", "free2"], &[]);
-        block_live(&f);
+        limit_live(&f);
         let table = nov23_table(&f);
         table.readable(
             PID + 3,
@@ -320,7 +332,7 @@ fn note_unreadable_logs_only_the_lines_the_last_cycle_did_not_give() {
     assert_eq!(ctx.unreadable_notes, ["a", "b"]);
 }
 
-// --- AC5: a blocked live login moves, on the first cycle -------------------------------
+// --- AC5: a live login with a limit event moves, on the first cycle -------------------------------
 
 fn assert_moved(label: &str, f: &Fleet, out: CycleOutcome, to: &str) -> String {
     let log = f.log();
@@ -343,14 +355,14 @@ fn assert_stayed(label: &str, f: &Fleet, out: CycleOutcome) -> String {
 }
 
 /// AC5 (i): every candidate's probe failed with a label (429) and has a
-/// last good reading. The live login is spend-blocked, so the rotator moves
+/// last good reading. The live login met its spend limit, so the rotator moves
 /// to the best last good reading at once, and the swap line says why the
 /// move was not confirmed and why the live login has no room.
 #[test]
-fn ac5_i_a_blocked_live_login_moves_on_the_last_good_readings_of_unread_candidates() {
+fn ac5_i_a_limited_live_login_moves_on_the_last_good_readings_of_unread_candidates() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
-        let until = block_live(&f);
+        limit_live(&f);
         known_weeks(&f, &["aa", "bb"]);
         f.history("aa", 1800, 30, 40);
         f.history("bb", 1800, 50, 50);
@@ -366,23 +378,20 @@ fn ac5_i_a_blocked_live_login_moves_on_the_last_good_readings_of_unread_candidat
             log.contains("target s=30% w=40% last 30m ago at "),
             "{label}: {log}"
         );
-        let tail = format!(
-            " unconfirmed (HTTP 429, reading 1800s old); live work has no room: spend limit until {}",
-            utc_minute(until)
-        );
+        let tail = format!(" unconfirmed (HTTP 429, reading 1800s old){LIVE_TAIL}");
         assert!(log.contains(&tail), "{label}: {tail}\n{log}");
     }
 }
 
-/// AC5 (ii), stay route 2: the blocked live login's own probe failed. Before
+/// AC5 (ii), stay route 2: the limited live login's own probe failed. Before
 /// #2820 the failed-probe damping held the move (`stay: live probe failed
-/// (1/3)`) although the recorded block is evidence of no room. Now it moves
+/// (1/3)`) although the limit event is evidence of no room. Now it moves
 /// on the first cycle, onto a login read fresh.
 #[test]
-fn ac5_ii_a_blocked_live_login_whose_probe_failed_moves_at_once() {
+fn ac5_ii_a_limited_live_login_whose_probe_failed_moves_at_once() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
-        block_live(&f);
+        limit_live(&f);
         let out = run(
             &f,
             s(),
@@ -440,40 +449,37 @@ fn route3_on(f: &Fleet, s: SettingsFn, live: Probed, table: &[(&str, Probed)]) -
     )
 }
 
-/// AC5 (iii), with issue #3962: the blocked live login cannot run, so a
+/// AC5 (iii), with issue #3962: the limited live login cannot run, so a
 /// failed confirming read does not stop the reads: each candidate is read
 /// once. Every read answers 429, so the live login moves, unconfirmed, onto
 /// the most recent good reading: `a1`, `a2` and `a3` were read 15 minutes
 /// ago and `d` 20, so the first of the three.
 #[test]
-fn ac5_iii_a_blocked_live_login_reads_each_target_and_moves_on_the_most_recent_reading() {
+fn ac5_iii_a_limited_live_login_reads_each_target_and_moves_on_the_most_recent_reading() {
     for (label, s) in BOTH {
         let f = fleet(&["a1", "a2", "a3", "d"], &[]);
-        let until = block_live(&f);
+        limit_live(&f);
         let out = route3(&f, s, rd(94.0, 75.0, None));
         let log = assert_moved(label, &f, out, "a1");
         assert_eq!(count(&log, "reject: a"), 2, "{label}: {log}");
         assert_eq!(TARGET_READS.with(Cell::get), 4, "{label}");
         assert!(log.contains("target s=10% w=10% reason="), "{label}: {log}");
-        let tail = format!(
-            " unconfirmed (HTTP 429, reading 900s old); live work has no room: spend limit until {}",
-            utc_minute(until)
-        );
+        let tail = format!(" unconfirmed (HTTP 429, reading 900s old){LIVE_TAIL}");
         assert!(log.contains(&tail), "{label}: {tail}\n{log}");
         assert!(!log.contains("reread: d limit reached"), "{label}: {log}");
     }
 }
 
-// --- AC6: never a blocked target ------------------------------------------------------
+// --- AC6: never a limited target ------------------------------------------------------
 
 /// AC6: the best last good reading belongs to a login that is itself
-/// spend-blocked. It is never chosen; the move goes to the next login.
+/// at its spend limit. It is never chosen; the move goes to the next login.
 #[test]
-fn ac6_a_blocked_candidate_is_never_chosen_on_its_last_good_reading() {
+fn ac6_a_limited_candidate_is_never_chosen_on_its_last_good_reading() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
-        block_live(&f);
-        block(&f, "aa", clock() + BLOCK);
+        limit_live(&f);
+        limit(&f, "aa", clock() + RESET_IN);
         known_weeks(&f, &["aa", "bb"]);
         f.history("aa", 1800, 5, 5);
         f.history("bb", 1800, 50, 50);
@@ -489,32 +495,32 @@ fn ac6_a_blocked_candidate_is_never_chosen_on_its_last_good_reading() {
     }
 }
 
-/// AC6: the blocked target is never chosen. After every confirming read
-/// fails, recovery moves to the unblocked target with the most recent
+/// AC6: the limited target is never chosen. After every confirming read
+/// fails, recovery moves to the target with room with the most recent
 /// reading (issue #3962).
 #[test]
-fn ac6_a_blocked_candidate_is_never_accepted_at_the_reread_cap() {
+fn ac6_a_limited_candidate_is_never_accepted_at_the_reread_cap() {
     for (label, s) in BOTH {
-        let f = fleet(&["blocked", "a1", "a2", "a3", "d"], &[]);
-        block_live(&f);
-        block(&f, "blocked", clock() + BLOCK);
-        let mut table = vec![("blocked", rd(1.0, 1.0, Some(clock() - 900)))];
+        let f = fleet(&["spent", "a1", "a2", "a3", "d"], &[]);
+        limit_live(&f);
+        limit(&f, "spent", clock() + RESET_IN);
+        let mut table = vec![("spent", rd(1.0, 1.0, Some(clock() - 900)))];
         table.extend(stale_four());
         let out = route3_on(&f, s, rd(94.0, 75.0, None), &table);
         let log = assert_moved(label, &f, out, "a1");
-        assert!(!log.contains("swap work->blocked"), "{label}: {log}");
+        assert!(!log.contains("swap work->spent"), "{label}: {log}");
         assert!(
-            !log.contains("reread: blocked"),
+            !log.contains("reread: spent"),
             "{label}: never tried: {log}"
         );
     }
 }
 
-// --- AC7: no change when the live login is not blocked --------------------------------
+// --- AC7: no change when the live login met no limit ---------------------------------
 
-/// AC7, stay route 2: with no block, a failed live probe is still damped.
+/// AC7, stay route 2: with no limit event, a failed live probe is still damped.
 #[test]
-fn ac7_without_a_block_a_failed_live_probe_is_still_damped() {
+fn ac7_without_a_limit_event_a_failed_live_probe_is_still_damped() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         let out = run(
@@ -534,11 +540,11 @@ fn ac7_without_a_block_a_failed_live_probe_is_still_damped() {
     }
 }
 
-/// Issue #3691: a live login at its threshold with no recorded block needs
+/// Issue #3691: a live login at its threshold with no limit event needs
 /// a swap. Issue #3848: when the one confirmation fails, the next target is
 /// not taken on its stored reading; the rotator stays.
 #[test]
-fn a_threshold_swap_with_no_block_stays_when_the_confirmation_fails() {
+fn a_threshold_swap_with_no_limit_event_stays_when_the_confirmation_fails() {
     for (label, s) in BOTH {
         let f = fleet(&["a1", "a2", "a3", "d"], &[]);
         let out = route3(&f, s, rd(96.0, 40.0, None));
@@ -564,12 +570,12 @@ fn ac7_with_room_on_the_live_login_the_reread_cap_still_leaves_the_target_unknow
 }
 
 /// Issue #3691, which replaces the #3105 stay pinned here: the live login is
-/// full (session at 100%) with no recorded block, so the swap is due, and
+/// full (session at 100%) with no limit event, so the swap is due, and
 /// every candidate is known only from a last good reading with a known
 /// per-model week. The rotator moves on the best one, unconfirmed, with the
 /// reading's age. Without a known per-model week it still stays (#3347).
 #[test]
-fn ac7_a_full_live_login_with_no_block_moves_on_last_good_readings() {
+fn ac7_a_full_live_login_with_no_limit_event_moves_on_last_good_readings() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         f.history("aa", 1800, 30, 40);
@@ -637,14 +643,14 @@ fn assert_waits_held(what: &str, v: &CycleStatus, hits: [i64; 3]) {
     assert!(!(v.has_capacity() && v.says_room()), "{what}: {v:?}");
 }
 
-/// AC8 T3a: a move off the blocked live login confirmed by a fresh reading
+/// AC8 T3a: a move off the limited live login confirmed by a fresh reading
 /// below `--session-at` records room in its own cycle record, so every
 /// waiting run wakes on it.
 #[test]
-fn t3a_a_confirmed_move_off_a_blocked_live_login_wakes_the_waits_on_its_own_record() {
+fn t3a_a_confirmed_move_off_a_limited_live_login_wakes_the_waits_on_its_own_record() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
-        block_live(&f);
+        limit_live(&f);
         let hits = limit_hits();
         let out = run(
             &f,
@@ -669,8 +675,7 @@ fn t3b_an_unconfirmed_move_holds_the_waits_until_a_cycle_reads_the_new_login_wit
     for (label, s) in BOTH {
         let f = fleet(&["a1", "a2", "a3", "d"], &[]);
         set_clock(now() - 600);
-        let until = clock() + BLOCK;
-        block(&f, "work", until);
+        limit_live(&f);
         let hits = limit_hits();
         let out = route3(&f, s, rd(94.0, 75.0, None));
         assert_moved(label, &f, out, "a1");
@@ -697,40 +702,14 @@ fn t3b_an_unconfirmed_move_holds_the_waits_until_a_cycle_reads_the_new_login_wit
 
 // --- The pure parts of the stay-or-leave decision -------------------------------------
 
+/// The decision records this cycle's limit event on the live login, with
+/// its kind, only for an event: a live login that is only full (a window at
+/// 100%) has none, so issue #3105's rule holds for it and nothing is taken
+/// unread.
 #[test]
-fn taken_at_dates_the_reading_the_decision_used() {
-    use crate::commands::profile::rotate::decide::last_good::LastGood;
-    let t = 1_000_000;
-    let lg = LastGood {
-        reading: rd(10.0, 10.0, None).reading,
-        at: t - 1800,
-        observed_at: None,
-    };
-    assert_eq!(fresh::taken_at(&unread(), t, Some(&lg)), Some(t - 1800));
-    assert_eq!(fresh::taken_at(&unread(), t, None), None);
-    let carried = Probed {
-        carried: true,
-        ..rd(10.0, 10.0, None)
-    };
-    assert_eq!(
-        fresh::taken_at(&carried, t, None),
-        None,
-        "no time of its own"
-    );
-    assert_eq!(
-        fresh::taken_at(&rd(1.0, 1.0, Some(t - 60)), t, None),
-        Some(t - 60)
-    );
-    assert_eq!(fresh::taken_at(&rd(1.0, 1.0, None), t, None), Some(t));
-}
-
-/// The decision records the live login's standing block, with its kind and
-/// end, only for a block: a live login that is only full (a window at 100%)
-/// has none, so issue #3105's rule holds for it and nothing is taken unread.
-#[test]
-fn the_decision_records_only_a_standing_block_on_the_live_login() {
+fn the_decision_records_only_a_limit_event_on_the_live_login() {
     let f = fleet(&["aa"], &[]);
-    let decide = |live: Probed| {
+    let decide = |live: Probed, extra: &Extra| {
         let mut ctx = ctx_with(&f.e, stub);
         ctx.now = clock;
         let snap = snapshot(
@@ -739,20 +718,26 @@ fn the_decision_records_only_a_standing_block_on_the_live_login() {
         )
         .unwrap();
         let probes = vec![(name("aa"), rd(10.0, 10.0, None))];
-        decide_with(&ctx, &snap, live, probes, clock(), &Extra::default()).unwrap()
+        decide_with(&ctx, &snap, live, probes, clock(), extra).unwrap()
     };
+    let none = Extra::default();
     assert_eq!(
-        decide(exh(100.0, 50.0)).seen.live_blocked,
+        decide(exh(100.0, 50.0), &none).seen.live_limited,
         None,
         "only full"
     );
-    assert_eq!(decide(unread()).seen.live_blocked, None, "probe failed");
-    let until = block_live(&f);
+    assert_eq!(
+        decide(unread(), &none).seen.live_limited,
+        None,
+        "probe failed"
+    );
+    let mut limited = Extra::default();
+    live_limited(&mut limited);
     for live in [exh(100.0, 50.0), rd(10.0, 10.0, None), unread()] {
         assert_eq!(
-            decide(live).seen.live_blocked,
-            Some((until, "spend limit")),
-            "a block, whatever the probe"
+            decide(live, &limited).seen.live_limited,
+            Some(SPEND_LIMIT),
+            "an event, whatever the probe"
         );
     }
 }
@@ -799,28 +784,24 @@ fn swap_to(m: &crate::commands::profile::rotate::observe::Measurement) -> Option
 }
 
 /// C11, the time limit: with the re-read hook set and no time left, a
-/// recent reading is accepted when the live login is blocked.
+/// recent reading is accepted when the live login met a limit this cycle.
 #[test]
-fn at_the_time_limit_a_blocked_live_login_moves_on_a_recent_reading() {
+fn at_the_time_limit_a_limited_live_login_moves_on_a_recent_reading() {
     let f = fleet(&["aa"], &[]);
-    block_live(&f);
     known_weeks(&f, &["aa"]);
     TARGET_READS.with(|reads| reads.set(0));
     let m = gate_out_of_time(
         &f,
         rd(94.0, 75.0, None),
         vec![(name("aa"), rd(30.0, 30.0, Some(clock() - 900)))],
-        |_| {},
+        live_limited,
     );
     assert_eq!(swap_to(&m), Some(&name("aa")), "{:?}", m.decision);
     assert_eq!(
         m.seen.unconfirmed,
         Some((name("aa"), Unconfirmed::TimeLimit { age: 900 }))
     );
-    assert_eq!(
-        m.seen.live_blocked.map(|(_, kind)| kind),
-        Some("spend limit")
-    );
+    assert_eq!(m.seen.live_limited, Some(SPEND_LIMIT));
     // No read was made: the time limit left `aa` unread.
     assert_eq!(TARGET_READS.with(Cell::get), 0);
 }
@@ -831,7 +812,6 @@ fn at_the_time_limit_a_blocked_live_login_moves_on_a_recent_reading() {
 #[test]
 fn a_reading_from_before_the_target_was_left_never_moves_back_onto_it() {
     let f = fleet(&["aa"], &[]);
-    block_live(&f);
     known_weeks(&f, &["aa"]);
     let mut l = f.e.rs.load_ledger().unwrap().unwrap();
     l.previous = Some("aa".into());
@@ -841,7 +821,7 @@ fn a_reading_from_before_the_target_was_left_never_moves_back_onto_it() {
         &f,
         rd(94.0, 75.0, None),
         vec![(name("aa"), rd(30.0, 30.0, Some(clock() - 900)))],
-        |_| {},
+        live_limited,
     );
     assert_eq!(swap_to(&m), None, "{:?}", m.decision);
     assert_eq!(m.seen.unconfirmed, None);
@@ -849,7 +829,7 @@ fn a_reading_from_before_the_target_was_left_never_moves_back_onto_it() {
         &f,
         rd(94.0, 75.0, None),
         vec![(name("aa"), rd(30.0, 30.0, Some(clock() - 120)))],
-        |_| {},
+        live_limited,
     );
     assert_eq!(swap_to(&m), Some(&name("aa")), "read after it was left");
 }
@@ -883,7 +863,7 @@ fn under_the_lock_a_target_on_a_stored_reading_is_unknown() {
         "without the gate: {:?}",
         m.decision
     );
-    assert_eq!(m.seen.live_blocked, None);
+    assert_eq!(m.seen.live_limited, None);
     let got = fresh::settle(
         &ctx,
         &snap,
@@ -901,10 +881,11 @@ fn under_the_lock_a_target_on_a_stored_reading_is_unknown() {
     );
 }
 
-/// The live room the decision reads for a blocked live login is no room,
+/// The live room the decision reads for a live login with no room this
+/// cycle is no room,
 /// whatever its probe, so the failed-probe rules cannot hold it (route 2).
 #[test]
-fn a_blocked_live_login_has_no_room_whatever_its_probe() {
+fn a_limited_live_login_has_no_room_whatever_its_probe() {
     use crate::commands::profile::rotate::decide::target::live_room;
     for probe in [unread(), rd(10.0, 10.0, None), exh(100.0, 50.0)] {
         assert_eq!(live_room(&probe.reading, true), LiveRoom::NoRoom);

@@ -12,7 +12,7 @@
 //!    only when `may_cross` is true.
 //!
 //! `may_cross` is true when the live login is an overflow login being left,
-//! when the live login has no room now (a window at 100%, or a recorded block),
+//! when the live login has no room now (a window at 100%, or a limit event),
 //! or when its probe failed (the failed-probe swap, which `damp` holds until
 //! three failures in a row). It is false for an upgrade and for a live login
 //! that still has room. With no known source organisation the pool is

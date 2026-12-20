@@ -10,8 +10,8 @@
 //!     not carried, unknown, still running or spend-limited. NaN and exactly
 //!     100.0 are not below 100. Everything else is `Unread`.
 //!   - With no probe (`None`), `reading` alone decides, by the same rule.
-//! - `Room::live(probed, reading, platform, tag, spend_blocked)`: an active
-//!   spend block on the live login is `Unread`, whatever else holds.
+//! - `Room::live(probed, reading, platform, tag, limited)`: a limit event
+//!   on the live login this cycle is `Unread`, whatever else holds.
 //! - `seen_at(probed, measured_at)`: the live reading's own time, never
 //!   later than `measured_at`; what a `stayed` cycle records.
 //! - `Room::stay(self, l: &mut RotateLedger) -> CycleOutcome`: `Fresh` and
@@ -113,7 +113,7 @@ fn an_active_spend_block_makes_any_reading_unread() {
         None,
         true,
     );
-    assert_eq!(got, Room::Unread, "an API-key login with a block");
+    assert_eq!(got, Room::Unread, "an API-key login with a limit event");
     assert_eq!(
         Room::live(None, &fresh.reading, false, None, true),
         Room::Unread
@@ -307,10 +307,10 @@ fn every_other_alert_is_hard() {
     let cases = [
         (Room::Unread, NO_CAPACITY),
         (Room::Platform, NO_CAPACITY),
-        (Room::Fresh, "platform-blocked"),
+        (Room::Fresh, "credit-session"),
         (Room::Fresh, "key-held"),
         (Room::Fresh, "refused swap"),
-        (Room::Platform, "platform-blocked"),
+        (Room::Platform, "credit-session"),
         (Room::Unread, "key-held"),
     ];
     for (r, kind) in cases {

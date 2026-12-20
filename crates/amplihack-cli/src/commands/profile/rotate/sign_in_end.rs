@@ -32,7 +32,7 @@ use super::cycle::Ctx;
 use super::decide::target::{self, LiveRoom};
 use super::decide::{Decision, Measured, Reading, Reason, session_room};
 use super::identify::Skip;
-use super::ledger::{MAX_BLOCKS, RotateLedger};
+use super::ledger::{MAX_RECORDS, RotateLedger};
 use super::log::Sink;
 use super::observe::Snap;
 use super::overflow::{OverflowInput, Verdict};
@@ -241,7 +241,7 @@ pub(super) fn leave_out(
 /// used, is [`Reading::Failed`], becomes a swap to the top of the threshold
 /// ranking. On a failed reading the caller applies the outlook first, so the
 /// threshold swap left is one damping would make a stay or a `failed-probe`
-/// swap, neither due. A `projected` swap and one on a measured or blocked
+/// swap, neither due. A `projected` swap and one on a measured or no-room
 /// reading are due (`target_due::due`) and pass, as any other verdict does.
 /// Never across organisations. Elapsed ends are included.
 ///
@@ -334,7 +334,7 @@ pub(super) fn no_target(
 /// read with it released may belong to a login file since replaced.
 /// Records of profiles no longer in the store are dropped. A record for
 /// another end time is replaced, since that is another sign-in. These
-/// ALERTs end nothing: the cycle goes on. No more than [`MAX_BLOCKS`]
+/// ALERTs end nothing: the cycle goes on. No more than [`MAX_RECORDS`]
 /// records are kept: a login passed over for that reason is named in one
 /// log line for the cycle.
 pub(super) fn alerts(
@@ -357,10 +357,10 @@ pub(super) fn alerts(
             margin: false,
         };
         let old = l.sign_in_end_alerts.get(name).copied();
-        // A ledger with more than MAX_BLOCKS records does not load. An ALERT
+        // A ledger with more than MAX_RECORDS records does not load. An ALERT
         // that cannot be recorded would be written again at each cycle, so a
-        // login with no record is passed over when there are MAX_BLOCKS.
-        if old.is_none() && l.sign_in_end_alerts.len() >= MAX_BLOCKS {
+        // login with no record is passed over when there are MAX_RECORDS.
+        if old.is_none() && l.sign_in_end_alerts.len() >= MAX_RECORDS {
             passed_over.push(name);
             continue;
         }
@@ -391,7 +391,7 @@ pub(super) fn alerts(
         out.emit(
             t,
             &format!(
-                "sign-in end: {MAX_BLOCKS} records held; no ALERT for {}",
+                "sign-in end: {MAX_RECORDS} records held; no ALERT for {}",
                 passed_over.join(", ")
             ),
         );

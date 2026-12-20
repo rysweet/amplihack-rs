@@ -167,7 +167,7 @@ fn issue_3301_reconsideration_waits_for_another_cycle_to_confirm_an_alternative(
 /// confirming read that fails with a label.
 fn blocked_live_unread_target(stored_model: Option<f64>) -> (Fleet, CycleOutcome) {
     let f = fleet(&["top"], &[]);
-    f.block("work", "week", clock() + 3600);
+    f.limit("work", "week", clock() + 3600);
     SCENE.with(|s| {
         *s.borrow_mut() = Scene {
             mode: ProbeMode::Text,
@@ -303,7 +303,7 @@ fn issue_3301_failed_confirmation_respects_a_model_limit_recorded_after_selectio
         Ok(m)
     }
     let f = fleet(&["top"], &[]);
-    f.block("work", "week", clock() + 3600);
+    f.limit("work", "week", clock() + 3600);
     SCENE.with(|s| {
         *s.borrow_mut() = Scene {
             mode: ProbeMode::Text,

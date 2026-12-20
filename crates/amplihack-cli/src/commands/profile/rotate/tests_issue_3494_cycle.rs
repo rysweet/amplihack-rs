@@ -1,7 +1,8 @@
-//! Issue #3494: a plan login with an active block in the ledger is never
-//! counted as unknown or unmeasured by the overflow decision, whatever its
-//! usage read returned. A plan login without a block whose read is unknown
-//! still holds the move onto overflow (issue #1698).
+//! Issue #3494: a plan login with no room this cycle (issue #3997: a limit
+//! event the cycle read) is never counted as unknown or unmeasured by the
+//! overflow decision, whatever its usage read returned. A plan login with no
+//! event whose read is unknown still holds the move onto overflow (issue
+//! #1698).
 //!
 //! The real `run_cycle` runs on the #1804 cycle fixture: a private HOME and
 //! profile root under the test's temporary folder, `work` live and out of
@@ -17,9 +18,10 @@
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Probed, Reading, Win, Windows};
-use super::super::ledger::OverflowBlock;
 use super::super::observe::{Measurement, Snap, decide_measured};
 use super::super::overflow::Hold;
+use super::super::spend_blocks::SPEND_LIMIT;
+use super::super::step_block::handoff;
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, fx_credits, n};
 use super::super::tests_swap::{ino_at, login};
 use crate::commands::profile::ProfileError;
@@ -34,8 +36,8 @@ const SPARE: &str = "spare";
 type Seen = Option<(Vec<ProfileName>, Vec<(ProfileName, Hold)>)>;
 
 /// One record for each test, so that the two can run side by side.
-static BLOCKED_SEEN: Mutex<Seen> = Mutex::new(None);
-static UNBLOCKED_SEEN: Mutex<Seen> = Mutex::new(None);
+static LIMITED_SEEN: Mutex<Seen> = Mutex::new(None);
+static FREE_SEEN: Mutex<Seen> = Mutex::new(None);
 
 fn win(used: f64, resets_at: i64) -> Option<Win> {
     Some(Win {
@@ -97,12 +99,12 @@ fn measure_into(ctx: &Ctx, snap: &Snap, seen: &Mutex<Seen>) -> Result<Measuremen
     Ok(m)
 }
 
-fn measure_blocked(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
-    measure_into(ctx, snap, &BLOCKED_SEEN)
+fn measure_limited(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    measure_into(ctx, snap, &LIMITED_SEEN)
 }
 
-fn measure_unblocked(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
-    measure_into(ctx, snap, &UNBLOCKED_SEEN)
+fn measure_free(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+    measure_into(ctx, snap, &FREE_SEEN)
 }
 
 /// The #1804 fixture with the plan login `spare` added.
@@ -113,20 +115,15 @@ fn fleet() -> Fx {
     f
 }
 
-/// Records an active spend block for `who` in the profile root's ledger.
-fn block(f: &Fx, who: &str) {
-    let mut l = f.rs.load_ledger().unwrap().unwrap();
-    l.overflow_blocked.insert(
-        who.into(),
-        OverflowBlock {
-            model: None,
-            at: now() - 60,
-            until: now() + 3600,
-            reason: "spend_limit".into(),
-            kind: None,
-        },
-    );
-    f.rs.save_ledger(&l).unwrap();
+/// A step's spend limit on `who`, handed to the next cycle as an event.
+fn limit(f: &Fx, who: &str) {
+    assert!(handoff::hand_on(
+        &f.rs,
+        &n(who),
+        now() - 60,
+        None,
+        SPEND_LIMIT
+    ));
 }
 
 fn ctx(f: &Fx, measure: super::super::cycle::MeasureFn) -> Ctx {
@@ -138,12 +135,12 @@ fn ctx(f: &Fx, measure: super::super::cycle::MeasureFn) -> Ctx {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_blocked_plan_login_with_an_unknown_read_does_not_hold_the_overflow_move() {
+fn a_limited_plan_login_with_an_unknown_read_does_not_hold_the_overflow_move() {
     let f = fleet();
-    block(&f, SPARE);
+    limit(&f, SPARE);
     let credits_login = ino_at(&f.root.join(CREDITS).join(CREDS));
     assert!(credits_login.is_some());
-    let mut c = ctx(&f, measure_blocked);
+    let mut c = ctx(&f, measure_limited);
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = f.logged();
     assert_eq!(got, CycleOutcome::Swapped, "{log:?}");
@@ -152,21 +149,21 @@ fn a_blocked_plan_login_with_an_unknown_read_does_not_hold_the_overflow_move() {
         credits_login,
         "team-credits is live: {log:?}"
     );
-    let (unknown, held) = BLOCKED_SEEN.lock().unwrap().clone().expect("measured");
+    let (unknown, held) = LIMITED_SEEN.lock().unwrap().clone().expect("measured");
     assert!(!unknown.contains(&n(SPARE)), "{unknown:?}");
     assert!(!held.iter().any(|(who, _)| who == &n(SPARE)), "{held:?}");
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn an_unblocked_plan_login_with_an_unknown_read_still_holds_the_overflow_move() {
+fn a_plan_login_with_no_event_and_an_unknown_read_still_holds_the_overflow_move() {
     let f = fleet();
-    let mut c = ctx(&f, measure_unblocked);
+    let mut c = ctx(&f, measure_free);
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = f.logged();
     assert_ne!(got, CycleOutcome::Swapped, "{log:?}");
     assert_eq!(f.home_login(), Some(f.live), "work stays live: {log:?}");
-    let (unknown, held) = UNBLOCKED_SEEN.lock().unwrap().clone().expect("measured");
+    let (unknown, held) = FREE_SEEN.lock().unwrap().clone().expect("measured");
     assert!(unknown.contains(&n(SPARE)), "{unknown:?}");
     assert!(held.contains(&(n(SPARE), Hold::NotMeasured)), "{held:?}");
 }

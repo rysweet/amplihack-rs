@@ -353,7 +353,7 @@ fn a_change_of_whole_seconds_alone_counts_as_a_new_version() {
 //
 // A session on a credit account at its plan limit is not worth the full
 // check (recovery and the `/proc` scan): its own reading does not count.
-// Only a spend block, or a plan profile it may move back to, is.
+// Only a profile kept out, or a plan profile it may move back to, is.
 
 mod overflow_precheck {
     use super::super::super::config::Config;
@@ -436,7 +436,7 @@ mod overflow_precheck {
     }
 
     #[test]
-    fn a_spend_block_is_worth_the_full_check() {
+    fn a_profile_kept_out_is_worth_the_full_check() {
         let r = readings(reading(95.0, 10.0));
         assert!(overflow_may_move(
             &n("cred"),

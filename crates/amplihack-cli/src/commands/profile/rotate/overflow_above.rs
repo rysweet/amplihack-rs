@@ -129,7 +129,7 @@ pub(in crate::commands::profile::rotate) fn named_apart(s: &Settings, c: &Measur
 
 /// Review round 6 item 2: the move `d` the overflow rule returns off a live
 /// plan login that holds the per-token tiers (`tiers`: a credit login or the
-/// API key, not blocked, in any organisation pool). When the hold is the live
+/// API key, not limited, in any organisation pool). When the hold is the live
 /// login's own weekly room above the ceiling (`Rooms::live_above`), `d` can
 /// only be a move onto a login at or above `--session-at` or with a model
 /// week at or above `--week-at` (`overflow_near::onto_near`): the live login

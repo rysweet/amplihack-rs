@@ -1,8 +1,7 @@
 //! `amplihack profile overflow` (issue #1606): marks profiles as overflow,
 //! the one reader of those marks, and the [`Gate`] that decides when work
 //! may move onto one. The marks are the `overflow=` key of
-//! `<root>/.auto-switch`, each with a tier; spend blocks live in the rotate
-//! ledger. See "Overflow commands" in docs/reference/profile-command.md.
+//! `<root>/.auto-switch`, each with a tier. See "Overflow commands" in docs/reference/profile-command.md.
 //!
 //! An overflow profile is a login that costs money per use (today: a Claude
 //! account billed to usage credits). The rotator and auto-switch move onto
@@ -117,16 +116,8 @@ pub enum OverflowCommand {
     },
     /// Remove the overflow mark from a profile
     Remove { name: String },
-    /// List the overflow profiles in the order they are tried, with tier and any spend block
+    /// List the overflow profiles in the order they are tried, with tier
     List,
-    /// Lift the rotator's spend-limit block on a profile, or the API-key block with --platform
-    #[command(group(clap::ArgGroup::new("target").required(true).args(["name", "platform"])))]
-    Clear {
-        name: Option<String>,
-        /// Lift the API-key block instead
-        #[arg(long)]
-        platform: bool,
-    },
 }
 
 /// The overflow entries under `root`, in the order they are tried (tier,
@@ -314,18 +305,6 @@ pub fn run(store: &ProfileStore, cmd: OverflowCommand) -> Result<(), ProfileErro
                 println!("overflow: none");
                 return Ok(());
             }
-            let ledger = super::rotate::ledger::RotateState::new(root).load_ledger();
-            let blocks = match super::rotate::overflow_blocks(root, now()) {
-                Ok(b) => b,
-                Err(e) => {
-                    eprintln!("warning: spend blocks not shown: {e}");
-                    Default::default()
-                }
-            };
-            let key_block = ledger
-                .ok()
-                .flatten()
-                .and_then(|l| super::rotate::platform_block::active(&l, now()).cloned());
             let marked: Vec<&ProfileName> = platforms.iter().filter(|p| c.is_overflow(p)).collect();
             for e in c.overflow_order() {
                 let n = &e.name;
@@ -336,12 +315,6 @@ pub fn run(store: &ProfileStore, cmd: OverflowCommand) -> Result<(), ProfileErro
                 if store.resolve(n).is_err() {
                     line.push_str("  missing (no profile directory)");
                 }
-                if let Some(until) = blocks.get(n.as_str()) {
-                    line.push_str(&format!(
-                        "  blocked until {} (spend_limit)",
-                        super::rotate::timestamp(*until)
-                    ));
-                }
                 println!("{line}");
             }
             for p in &platforms {
@@ -350,32 +323,10 @@ pub fn run(store: &ProfileStore, cmd: OverflowCommand) -> Result<(), ProfileErro
                     continue;
                 }
                 let mut line = format!("{p}  api-key tier  marked");
-                match (&key_block, marked.first()) {
-                    (_, Some(first)) if *first != p => {
-                        line.push_str(&format!("  not used ({first} comes first)"));
-                    }
-                    (Some(b), _) => line.push_str(&format!(
-                        "  blocked until {} ({})",
-                        super::rotate::timestamp(b.until),
-                        b.reason
-                    )),
-                    _ => {}
+                if let Some(first) = marked.first().filter(|f| **f != p) {
+                    line.push_str(&format!("  not used ({first} comes first)"));
                 }
                 println!("{line}");
-            }
-        }
-        OverflowCommand::Clear { platform: true, .. } => {
-            match super::rotate::platform_block::clear_reason(root)? {
-                Some(reason) => println!("overflow: cleared the API-key block ({reason})"),
-                None => println!("overflow: the API key is not blocked"),
-            }
-        }
-        OverflowCommand::Clear { name, .. } => {
-            let name = ProfileName::parse(name.as_deref().unwrap_or_default())?;
-            if super::rotate::clear_overflow_block(root, &name)? {
-                println!("overflow: cleared the spend block on {name}");
-            } else {
-                println!("overflow: {name} has no spend block");
             }
         }
     }
@@ -385,9 +336,4 @@ pub fn run(store: &ProfileStore, cmd: OverflowCommand) -> Result<(), ProfileErro
 #[cfg(not(unix))]
 pub fn run(_store: &ProfileStore, _cmd: OverflowCommand) -> Result<(), ProfileError> {
     Err(ProfileError::RotateUnsupported)
-}
-
-#[cfg(unix)]
-fn now() -> i64 {
-    super::auto_switch::kit::now()
 }

@@ -51,9 +51,7 @@ pub(super) fn row(name: &str, rep: UsageReport) -> Row {
         leased_to: None,
         live_in: false,
         overflow: false,
-        overflow_blocked_until: None,
         api_key: false,
-        api_key_blocked: None,
         report: rep,
         stale: false,
         error: None,
@@ -790,7 +788,6 @@ fn json_claude_is_an_array_of_rows_with_the_exact_keys() {
             keys(r),
             [
                 "account",
-                "api_key_blocked",
                 "credit_fallback",
                 "default",
                 "error",
@@ -798,7 +795,6 @@ fn json_claude_is_an_array_of_rows_with_the_exact_keys() {
                 "leased_to",
                 "live_in",
                 "overflow",
-                "overflow_blocked_until",
                 "profile",
                 "session",
                 "session_limit",
@@ -1378,40 +1374,16 @@ fn swap_warning_is_one_line_that_is_not_a_warning() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn overflow_rows_are_marked_with_any_block() {
+fn overflow_rows_are_marked_overflow() {
     let mut r = ok("cred", Some((10.0, None)), Some((20.0, None)));
     r.overflow = true;
     assert_eq!(marks(&r), "overflow");
-    r.overflow_blocked_until = Some(1_793_491_200);
-    assert_eq!(marks(&r), "overflow, blocked until 2026-11-01T00:00:00Z");
     r.default = true;
-    assert_eq!(marks(&r), "* overflow, blocked until 2026-11-01T00:00:00Z");
-}
-
-// Issues #2890/#2882: a step's spend-limit failure blocks a plan login, which
-// is not marked overflow. Any login with an active block carries the same
-// `blocked until <time>` wording; no new column or JSON key.
-
-#[test]
-fn a_blocked_plan_login_carries_the_blocked_until_mark() {
-    let mut r = ok("login-bf", Some((10.0, None)), Some((20.0, None)));
-    assert!(!r.overflow);
-    r.overflow_blocked_until = Some(1_793_491_200);
-    assert_eq!(marks(&r), "blocked until 2026-11-01T00:00:00Z");
-    r.default = true;
-    assert_eq!(marks(&r), "* blocked until 2026-11-01T00:00:00Z");
+    assert_eq!(marks(&r), "* overflow");
 }
 
 #[test]
-fn a_blocked_overflow_login_keeps_its_existing_wording() {
-    let mut r = ok("cred", Some((10.0, None)), Some((20.0, None)));
-    r.overflow = true;
-    r.overflow_blocked_until = Some(1_793_491_200);
-    assert_eq!(marks(&r), "overflow, blocked until 2026-11-01T00:00:00Z");
-}
-
-#[test]
-fn an_unblocked_plan_login_has_no_blocked_mark() {
+fn a_plan_login_has_no_mark() {
     let r = ok("login-bf", Some((10.0, None)), Some((20.0, None)));
     assert_eq!(marks(&r), "-");
 }
@@ -1503,13 +1475,10 @@ fn a_failed_probe_on_the_live_marked_login_is_not_shown_as_overflow() {
 fn json_rows_carry_the_overflow_fields() {
     let mut cred = ok("cred", Some((10.0, None)), Some((20.0, None)));
     cred.overflow = true;
-    cred.overflow_blocked_until = Some(1_793_491_200);
     let v = json(&[cred, ok("work", None, Some((5.0, None)))]);
     let arr = v.as_array().expect("the `claude` array");
     assert_eq!(arr[0]["overflow"], true);
-    assert_eq!(arr[0]["overflow_blocked_until"], 1_793_491_200);
     assert_eq!(arr[1]["overflow"], false);
-    assert!(arr[1]["overflow_blocked_until"].is_null());
 }
 
 /// Issue #3867: the credit fallback's row carries a flag in JSON and a mark
@@ -2334,9 +2303,9 @@ mod request {
 
 /// Every kind of row `--json` can print, in display order, with the
 /// `source` field #1844 added (this PR adds none): a default,
-/// leased row with per-model windows; an exhausted overflow row with a
-/// block; a timed-out error row; the `~/.claude` row; an API-key row with a
-/// block; and a row whose text needs JSON escaping.
+/// leased row with per-model windows; an exhausted overflow row; a
+/// timed-out error row; the `~/.claude` row; an API-key row; and a row
+/// whose text needs JSON escaping.
 fn golden_rows() -> Vec<Row> {
     let mut work = ok(
         "work",
@@ -2367,7 +2336,6 @@ fn golden_rows() -> Vec<Row> {
         ),
     );
     extra.overflow = true;
-    extra.overflow_blocked_until = Some(NOW + 5 * HOUR);
     let mut slow = row("slow", UsageReport::empty(UsageState::Timeout));
     slow.error = Some(ErrorReason::ReadFailed);
     let mut key = row(
@@ -2375,7 +2343,6 @@ fn golden_rows() -> Vec<Row> {
         report(UsageState::Ok, Some((0.0, None)), Some((0.0, None))),
     );
     key.api_key = true;
-    key.api_key_blocked = Some(("spend limit".to_string(), NOW + DAY));
     let mut odd = ok("odd", Some((1.25, None)), Some((2.0, None)));
     odd.account = "quote\"back\\slash\u{1b}[0m".to_string();
     // Issue #1844's `source`: each step once, and `null` for the API-key

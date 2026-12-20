@@ -9,13 +9,12 @@ use super::fresh::{self, Reread};
 use super::handfix;
 use super::identify::excluded_offline;
 use super::ledger::Phase;
-use super::log::{Sink, msg, timestamp};
-use super::observe::{Measurement, live_alert, live_name, platform_block_reason, snapshot};
+use super::log::{Sink, msg};
+use super::observe::{Measurement, live_alert, live_name, platform_reason, snapshot};
 use super::overflow_record::target_check;
 use super::pin::{self, Gate as PinGate};
 use super::prelude::ledger_stop;
 use super::seed;
-use super::spend_blocks::spend_reset;
 use super::swap;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, exists, now};
@@ -103,8 +102,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
     match pin::gate(
         &snap.pin,
         live,
-        &pin::blocks(&ctx.rs, &snap.pin, live, at),
-        at,
+        &pin::unserving(&ctx.rs, &snap.pin, live, &ctx.limited, at),
     ) {
         PinGate::Open => {}
         PinGate::Ignored(line) => out.emit(0, &line),
@@ -147,21 +145,19 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
         live,
         decision,
         note,
-        new_blocks,
+        key_spent,
         tag,
         key_held,
         overflow_held,
         seen,
         ..
     } = m;
-    let t = now();
     // Issue #3867: the credit fallback's line, for the decision the cycle ends with.
     let fb = seen.credit_fallback.settle(&ctx.settings, name, &decision);
     fb.line.iter().for_each(|line| out.emit(0, line));
-    // The end the cycle's writer would store.
-    for n in &new_blocks {
-        let until = timestamp(spend_reset(t));
-        out.emit(0, &format!("would block {n} (spend limit) until {until}"));
+    // Issue #3997: the line a cycle gives for the API key's spend-limit reading.
+    for n in &key_spent {
+        out.emit(0, &msg::key_spend_limit(n));
     }
     let outcome = would(&decision);
     // A stay note is printed as `would stay (<the note without its prefix>)`,
@@ -173,7 +169,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
             None => out.emit(0, "would stay"),
         },
         Decision::Alert => {
-            let reason = || platform_block_reason(ctx);
+            let reason = || platform_reason(&snap, &seen.extra);
             let s = &ctx.settings;
             let line = target_msg::alert_line(
                 &snap,

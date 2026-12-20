@@ -9,7 +9,7 @@
 //!   live plan login, and nor does a read of it that failed. The real
 //!   decision makes no move on a failed live reading, so that case is tested
 //!   on the confirmation step itself.
-//! - A live login that is blocked, whose all-models week is at 100%, or that
+//! - A live login with a limit event this cycle, whose all-models week is at 100%, or that
 //!   is on the exclude list cannot still run, so issue #3778's rule stands:
 //!   the unread `damson` is a target and its accepted entry call decides.
 //!
@@ -19,7 +19,7 @@
 use super::unread_logins::unread_credit_with;
 use super::*;
 use crate::commands::profile::auto_switch::config::{self, ReadMode};
-use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
 use crate::commands::profile::usage_parse::UsageWindow;
 
 /// Puts the live login `work` on the exclude list, with the proof that lets
@@ -155,14 +155,14 @@ fn a_credit_login_read_with_no_figures_counts_as_read_so_the_move_stands() {
     assert_eq!(settled(false, no_figures), onto_damson());
 }
 
-/// `work` reads 50% of its session and has a recorded block. The call that
-/// checks whether the block has ended is declined, so the block holds.
+/// `work` reads 50% of its session, and a spend limit event on it is read
+/// this cycle (issue #3997).
 #[test]
-fn a_blocked_live_plan_login_cannot_run_so_the_unread_credit_login_is_entered_on_its_call() {
+fn a_live_plan_login_with_a_limit_event_cannot_run_so_the_unread_credit_login_is_entered_on_its_call()
+ {
     for kept in [false, true] {
-        let out = unread_credit_with(kept, |f, c, t| {
-            c.call_check = Some(super::end::call_blocked_live);
-            f.block("work", SPEND_LIMIT, t + 4 * 3600);
+        let out = unread_credit_with(kept, |f, _, t| {
+            f.limit("work", SPEND_LIMIT, t + 4 * 3600);
             set("work", rd(t, 50.0, 20.0));
         });
         moves(kept, out);
@@ -194,19 +194,18 @@ fn an_excluded_live_plan_login_cannot_run_so_the_unread_credit_login_is_entered_
 }
 
 /// Round 6, finding 29: the live login `work` is a credit login with a
-/// standing block, so it cannot run. The plan login `alder` answers HTTP 429
+/// spend limit event this cycle, so it cannot run. The plan login `alder` answers HTTP 429
 /// and has a reading kept from four minutes before with room. Issue #3962:
 /// the walk reads on after that 429, and `birch` and `spare` answer 429 as
 /// well. The cycle moves onto `alder` on its kept reading, unconfirmed, as
 /// it would for a live plan login that cannot run. Each login is read once.
 #[test]
-fn a_blocked_live_credit_login_takes_the_unconfirmed_move_after_a_429() {
+fn a_live_credit_login_with_a_limit_event_takes_the_unconfirmed_move_after_a_429() {
     let f = fleet(&["alder", "birch"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
-        c.call_check = Some(super::end::call_blocked_live);
         f.mark_overflow("work");
-        f.block("work", SPEND_LIMIT, t + 3600);
+        f.limit("work", SPEND_LIMIT, t + 3600);
         set("work", rd(t, 40.0, 20.0));
         refuse("alder");
         refuse("spare");

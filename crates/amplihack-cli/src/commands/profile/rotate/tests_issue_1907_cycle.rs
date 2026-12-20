@@ -371,18 +371,18 @@ fn f2_a_passive_reading_taken_after_the_limit_is_fresh_capacity() {
     assert!(v.fresh_capacity(read - 1), "{v:?}");
 }
 
-// --- (g) A live credit login with an active spend block --------------------
+// --- (g) A live credit login with a spend limit event ---------------------
 
-/// `work` is a credit (overflow) profile with an unexpired spend block in
-/// the ledger; its reading is below 100% and shows no spend limit this
+/// `work` is a credit (overflow) profile on which a step met its spend
+/// limit, handed to this cycle (issue #3997); its reading is below 100% and shows no spend limit this
 /// cycle. `spare` is full, so there is nowhere to go.
-fn measure_blocked_credit_live(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+fn measure_limited_credit_live(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     let at = now();
     let probes = probes_for(snap, &[("spare", exh(100.0, 100.0))]);
     decide_measured(ctx, snap, rd(40.0, 30.0, None), probes, at)
 }
 
-fn block_live_credit_profile(e: &Env) {
+fn limit_live_credit_profile(e: &Env) {
     use crate::commands::profile::auto_switch::config::{self, ReadMode};
     use crate::commands::profile::overflow::OverflowEntry;
     config::update(&e.root, ReadMode::Editable, |c| {
@@ -391,29 +391,20 @@ fn block_live_credit_profile(e: &Env) {
         Ok(())
     })
     .unwrap();
-    let mut l = e.rs.load_ledger().unwrap().unwrap_or_default();
-    let at = now();
-    l.overflow_blocked.insert(
-        "work".into(),
-        super::super::ledger::OverflowBlock {
-            model: None,
-            at,
-            until: at + 86_400,
-            reason: "spend_limit".into(),
-            kind: None,
-        },
-    );
-    e.rs.save_ledger(&l).unwrap();
+    let work = super::super::tests_swap::n("work");
+    let spend = super::super::spend_blocks::SPEND_LIMIT;
+    let handed = super::super::step_block::handoff::hand_on(&e.rs, &work, now(), None, spend);
+    assert!(handed, "the event is handed on");
 }
 
-/// A spend block means the live login cannot spend, whatever its plan
+/// A spend limit event means the live login cannot spend, whatever its plan
 /// windows read: the ALERT is hard, never an advisory stay with capacity.
 #[test]
-fn g_an_active_spend_block_on_the_live_credit_login_keeps_the_alert_hard() {
+fn g_a_spend_limit_event_on_the_live_credit_login_keeps_the_alert_hard() {
     let e = env();
-    block_live_credit_profile(&e);
+    limit_live_credit_profile(&e);
     let start = limit_hit();
-    let got = run(&e, measure_blocked_credit_live);
+    let got = run(&e, measure_limited_credit_live);
     assert_eq!(got, CycleOutcome::Alerted, "{}", log_of(&e));
     let v = hook_view(&e);
     assert!(v.alert, "{v:?}");
@@ -424,6 +415,6 @@ fn g_an_active_spend_block_on_the_live_credit_login_keeps_the_alert_hard() {
     assert!(j["alert"].is_string(), "{j}");
     assert!(
         j.get("advisory_alert").is_none_or(|a| a.is_null()),
-        "a blocked login's ALERT is never advisory: {j}"
+        "the ALERT of a login with no room is never advisory: {j}"
     );
 }

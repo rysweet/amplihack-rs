@@ -19,7 +19,7 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
 use crate::commands::profile::rotate::decide::{Decision, Reading, Reason};
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::settings::Settings;
-use crate::commands::profile::rotate::step_block::note_limit_block;
+use crate::commands::profile::rotate::step_block::note_limit;
 use crate::commands::profile::rotate::tests_issue_1870::rd;
 use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
@@ -112,8 +112,8 @@ fn a_live_429_read_at_the_limit_does_not_swap() {
     }
 }
 
-/// Writes a step's session limit stop for `who`, as a step on the same host
-/// writes it.
+/// Hands a step's session limit on `who` to the next cycle, as a step on
+/// the same host hands it on (issue #3997: a one-time event).
 fn step_limit(fleet: &Fleet, who: &str) {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let mut g = EnvGuard::set([
@@ -130,7 +130,7 @@ fn step_limit(fleet: &Fleet, who: &str) {
         g.clear(var);
     }
     let until = clock() + 3600;
-    note_limit_block(
+    note_limit(
         &fleet.e.root,
         &name(who),
         clock(),
@@ -139,8 +139,8 @@ fn step_limit(fleet: &Fleet, who: &str) {
     );
 }
 
-/// (b) The same 429 cycles with a step's limit stop recorded for the live
-/// login move the host off it.
+/// (b) The same 429 cycles with a step's limit on the live login handed on
+/// move the host off it in the cycle that reads it.
 #[test]
 fn a_limit_stop_on_the_live_login_still_moves_the_host_on_429_reads() {
     for (at, s) in BOTH {
@@ -227,8 +227,8 @@ fn other_failed_live_probes_count_and_a_reading_resets() {
     assert_eq!(counted(2, &NO_ROOM, Some(ProbeLabel::Http429)), 0);
 }
 
-/// On a 429 cycle the failed-probe swap is a stay. With a standing block the
-/// live reading is no room, so the swap off it goes ahead.
+/// On a 429 cycle the failed-probe swap is a stay. With a limit event this
+/// cycle the live reading is no room, so the swap off it goes ahead.
 #[test]
 fn a_429_cycle_turns_the_failed_probe_swap_into_a_stay_only_on_a_failed_reading() {
     let label = Some(ProbeLabel::Http429);

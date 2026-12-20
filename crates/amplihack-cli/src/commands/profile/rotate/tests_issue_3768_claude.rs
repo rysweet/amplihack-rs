@@ -92,7 +92,12 @@ fn start(model: LimitModel) -> (Fx, Ctx) {
 /// The production accepted-call check with no `--model`: what
 /// `call_check::check` runs, put where the model check runs.
 fn no_model(c: &Ctx, n: &ProfileName, live: bool, _: LimitModel, t: Duration) -> CallAnswer {
-    usage_cmd::call_accepted(&c.store, n, live, None, t)
+    let via = if live {
+        usage_cmd::CallVia::Live
+    } else {
+        usage_cmd::CallVia::Profile
+    };
+    usage_cmd::call_accepted(&c.store, n, via, None, t)
 }
 
 #[test]

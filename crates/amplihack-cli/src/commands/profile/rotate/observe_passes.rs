@@ -11,9 +11,8 @@ use crate::commands::profile::rotate::overflow::near::above_room;
 use crate::commands::profile::rotate::overflow::{OverflowInput, Verdict};
 use crate::commands::profile::rotate::settings::Settings;
 use crate::commands::profile::rotate::settings::live_no_room::{Evidence, judge};
-use crate::commands::profile::rotate::spend_blocks::OverflowBlock;
 use amplihack_utils::organisation_affinity::{Affinity, Need};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// Whether a move off the live login, read as `r` with `room`, may make a
 /// confirmed crossing. Relief crosses only with no room, week use at
@@ -67,7 +66,7 @@ impl Passes<'_> {
     /// The verdict of the passes, and what it was made on.
     ///
     /// Issue #3885: the logins of `back` are no target, and read as having
-    /// no room (`closed`: the blocks with theirs added), while the live login
+    /// no room (`closed`: the cycle's no-room set with theirs added), while the live login
     /// is itself room. Otherwise they are kept out only when the decision
     /// without them takes a login above the ceiling this cycle
     /// (`above_ceiling::last_resort`). When it does not, they stay targets.
@@ -76,12 +75,12 @@ impl Passes<'_> {
     pub fn decide<'i>(
         &self,
         input: OverflowInput<'i>,
-        closed: &'i BTreeMap<String, OverflowBlock>,
+        closed: &'i BTreeSet<ProfileName>,
     ) -> Passed<'i> {
         let mut credit_wait = false;
         if !self.back.is_empty() {
             let without = OverflowInput {
-                blocks: closed,
+                no_room: closed,
                 ..input
             };
             let (v, eligible) = self.ranked(&without, self.back);

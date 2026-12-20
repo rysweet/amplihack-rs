@@ -7,9 +7,8 @@
 //! the rotate ledger's `model_limits`, until the reset its message stated,
 //! held to seven days, or for seven days when it stated none.
 //!
-//! A record is not a block (#3537 stands): nothing is written to
-//! `overflow_blocked`, and the login keeps its session and all-models room
-//! and every other model. While a record stands, the login's per-model
+//! A record keeps no login out (#3537 stands): the login keeps its session
+//! and all-models room and every other model. While a record stands, the login's per-model
 //! weeks present the model as a week at 100% ending at the record's end
 //! ([`apply`]), after the model evidence of #3689 is merged, so every rule
 //! that already reads a spent model week reads it the same way: a swap off
@@ -28,7 +27,7 @@
 use super::super::decide::{Probed, Reading, Windows};
 use super::super::log::{Sink, msg};
 use super::super::settings::HostModels;
-use super::{MAX_BLOCK_SECS, RotateLedger};
+use super::{MAX_RECORD_SECS, RotateLedger};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
 use amplihack_utils::limit_model::LimitModel;
@@ -64,10 +63,10 @@ pub struct ModelLimit {
 impl ModelLimit {
     /// Recorded at a positive time, ending after it and within
     /// [`MODEL_LIMIT_SECS`] of it, or, for a credit login's record (#3768),
-    /// within the span the loader accepts for a block ([`MAX_BLOCK_SECS`]).
+    /// within the span the loader accepts for a record ([`MAX_RECORD_SECS`]).
     pub fn valid(&self) -> bool {
         let span = if self.credit {
-            MAX_BLOCK_SECS
+            MAX_RECORD_SECS
         } else {
             MODEL_LIMIT_SECS
         };

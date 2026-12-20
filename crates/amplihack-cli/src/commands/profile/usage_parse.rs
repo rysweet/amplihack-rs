@@ -30,8 +30,8 @@ pub const SPEND_LIMIT: &[&str] = &[
     "organization has reached",
 ];
 
-/// Issue #1700: the API-key errors that block the API key, matched without
-/// regard to case. Keep in step with the key-error table in
+/// Issue #1700: the API-key errors handed on as a limit event, matched
+/// without regard to case. Keep in step with the key-error table in
 /// docs/reference/profile-command.md.
 const KEY_EXHAUSTED_TEXT: &[&str] = &["credit balance is too low", "insufficient funds"];
 const KEY_REVOKED_TEXT: &[&str] = &["invalid x-api-key", "authentication_error"];
@@ -39,7 +39,7 @@ const KEY_REVOKED_TEXT: &[&str] = &["invalid x-api-key", "authentication_error"]
 static RETRY_AFTER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"retry-after["']?\s*[:=]?\s*["']?(\d+)"#).expect("valid regex"));
 
-/// The API-key block reason in a failed session's output, and the
+/// The API-key limit reason in a failed session's output, and the
 /// `retry-after` seconds a rate limit gives: `key_exhausted`,
 /// `key_revoked` or `key_rate_limited` (`rate_limit_error`, or `429`
 /// together with `rate limit`). `None` for anything else, a spend limit

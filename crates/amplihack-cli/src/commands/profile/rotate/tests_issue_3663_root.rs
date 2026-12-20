@@ -1,5 +1,6 @@
-//! Issue #3663, part 2: a step writes its limit block into the ledger the
-//! running rotator reads. A step whose own root has no ledger and no running
+//! Issue #3663, part 2: a step hands its limit to the running rotator, under
+//! the root that rotator reads (issue #3997: as a one-time event in its
+//! hand-off folder). A step whose own root has no ledger and no running
 //! rotator follows `~/.amplihack/rotate-root` when the rotator recorded
 //! there runs, by the rule `rotate status` and `rotate stop` use
 //! (`control::locate`). Wired from `tests_issue_3663_cycle.rs`.
@@ -14,7 +15,8 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::root_config::{ROTATE_ROOT_FILE, config_dir, save};
 use crate::commands::profile::rotate::control::ledger_root_in;
 use crate::commands::profile::rotate::ledger::{RotateLedger, RotateState};
-use crate::commands::profile::rotate::step_block::note_limit_block;
+use crate::commands::profile::rotate::log::Sink;
+use crate::commands::profile::rotate::step_block::{handoff, note_limit};
 use crate::commands::recipe::run::limit_patterns::LimitKind;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -105,18 +107,23 @@ impl Host {
     fn step_limit(&self, kind: LimitKind) -> PathBuf {
         let root = ledger_root_in(&self.step_root, Some(&self.home));
         let work = ProfileName::parse("work").unwrap();
-        note_limit_block(&root, &work, NOW, Some(NOW + 3_600), kind);
+        note_limit(&root, &work, NOW, Some(NOW + 3_600), kind);
         root
     }
 }
 
-fn blocked(root: &Path) -> Option<String> {
-    let l = RotateState::new(root).load_ledger().unwrap()?;
-    l.overflow_blocked.get("work").and_then(|b| b.kind.clone())
+/// The kind of the limit event on `work` a cycle under `root` reads, if any.
+fn event(root: &Path) -> Option<&'static str> {
+    let rs = RotateState::new(root);
+    let mut out = Sink::new(None, false, true);
+    let work = ProfileName::parse("work").unwrap();
+    handoff::apply_pending(&rs, NOW + 1, &mut out)
+        .get(&work)
+        .copied()
 }
 
 #[test]
-fn a_step_under_a_root_with_no_ledger_writes_into_the_recorded_rotators_ledger() {
+fn a_step_under_a_root_with_no_ledger_hands_on_to_the_recorded_rotator() {
     let h = host();
     let _proc = override_proc_root(&h.proc);
     h.ledger(&h.rotator_root);
@@ -134,10 +141,7 @@ fn a_step_under_a_root_with_no_ledger_writes_into_the_recorded_rotators_ledger()
             root, h.rotator_root,
             "{kind:?}: the step follows the record"
         );
-        assert!(
-            blocked(&h.rotator_root).is_some(),
-            "{kind:?}: block written"
-        );
+        assert!(event(&h.rotator_root).is_some(), "{kind:?}: handed on");
         assert!(
             !RotateState::new(&h.step_root).ledger.exists(),
             "{kind:?}: no ledger is created under the step's own root"
@@ -157,11 +161,7 @@ fn a_record_whose_rotator_is_not_running_keeps_the_steps_root() {
     fs::set_permissions(&rs.pid, fs::Permissions::from_mode(0o600)).unwrap();
     let root = h.step_limit(LimitKind::Session);
     assert_eq!(root, h.step_root);
-    assert_eq!(
-        blocked(&h.rotator_root),
-        None,
-        "a stale record gets no block"
-    );
+    assert_eq!(event(&h.rotator_root), None, "a stale record gets no event");
     assert!(!RotateState::new(&h.step_root).ledger.exists());
 }
 
@@ -176,8 +176,8 @@ fn a_rotator_running_under_the_steps_own_root_keeps_that_root() {
     h.record(&h.rotator_root);
     let root = h.step_limit(LimitKind::Session);
     assert_eq!(root, h.step_root);
-    assert!(blocked(&h.step_root).is_some());
-    assert_eq!(blocked(&h.rotator_root), None);
+    assert!(event(&h.step_root).is_some());
+    assert_eq!(event(&h.rotator_root), None);
 }
 
 #[test]

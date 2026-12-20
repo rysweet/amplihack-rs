@@ -259,13 +259,8 @@ pub(super) struct Row {
     pub(super) live_in: bool,
     /// Marked as credit-backed overflow in `<root>/.auto-switch`.
     pub(super) overflow: bool,
-    /// The end of the rotator's active spend block on this overflow
-    /// profile, epoch seconds.
-    pub(super) overflow_blocked_until: Option<i64>,
     /// An API-key profile (issue #1700): not probed, billed per token.
     pub(super) api_key: bool,
-    /// The API-key block on an API-key row: its reason and end.
-    pub(super) api_key_blocked: Option<(String, i64)>,
     pub(super) report: UsageReport,
     /// The original reading was below the rotator's high-water mark.
     pub(super) stale: bool,
@@ -1049,13 +1044,11 @@ fn swapped_live(
 }
 
 /// The default profile and the auto-switch leases, each `None` (with a
-/// warning) when it cannot be read, and the overflow profiles with the
-/// rotator's active spend blocks.
+/// warning) when it cannot be read, and the overflow profiles.
 struct Marks {
     default: Option<ProfileName>,
     lease: Option<auto_switch::LeaseView>,
     overflow: Vec<ProfileName>,
-    blocked: std::collections::BTreeMap<String, i64>,
     /// Issue #3867: the credit fallback, as `rotate status` shows it.
     credit_fallback: Option<ProfileName>,
 }
@@ -1070,12 +1063,10 @@ fn read_marks(store: &ProfileStore) -> Marks {
         None
     });
     let overflow = super::overflow::overflow_names(store.root());
-    let blocked = overflow_blocks(store);
     Marks {
         default,
         lease,
         overflow,
-        blocked,
         credit_fallback: credit_fallback(store),
     }
 }
@@ -1092,32 +1083,12 @@ fn credit_fallback(_: &ProfileStore) -> Option<ProfileName> {
     None
 }
 
-/// The active spend blocks, by profile name.
-///
-/// Issue #2890: read for every run, not only when something is marked
-/// overflow. A failed agent step blocks the plan login it ran under, and
-/// such a login is in no overflow list, so an early return on an empty list
-/// would hide exactly the blocks this reads for.
-#[cfg(unix)]
-fn overflow_blocks(store: &ProfileStore) -> std::collections::BTreeMap<String, i64> {
-    super::rotate::overflow_blocks(store.root(), now_secs()).unwrap_or_else(|e| {
-        eprintln!("warning: could not read the rotate ledger ({e}); no spend-block marks");
-        Default::default()
-    })
-}
-
-#[cfg(not(unix))]
-fn overflow_blocks(_store: &ProfileStore) -> std::collections::BTreeMap<String, i64> {
-    Default::default()
-}
-
 /// The selected API-key profiles (issue #1700), which of them is live in
-/// `~/.claude`, and the API-key block.
+/// `~/.claude`.
 #[derive(Default)]
 pub(super) struct ApiKeys {
     pub(super) names: Vec<ProfileName>,
     live: Option<ProfileName>,
-    block: Option<(String, i64)>,
 }
 
 impl ApiKeys {
@@ -1131,7 +1102,7 @@ impl ApiKeys {
             .load_ledger()
             .unwrap_or_else(|e| {
                 eprintln!(
-                    "warning: could not read the rotate ledger ({e}); no API-key block shown"
+                    "warning: could not read the rotate ledger ({e}); API-key profiles not checked for an ended sign-in"
                 );
                 None
             });
@@ -1157,11 +1128,7 @@ impl ApiKeys {
             .iter()
             .find(|n| super::rotate::is_live(store, home, n))
             .cloned();
-        let block = ledger.and_then(|l| {
-            super::rotate::platform_block::active(&l, now_secs())
-                .map(|b| (b.reason.clone(), b.until))
-        });
-        Self { names, live, block }
+        Self { names, live }
     }
 
     #[cfg(not(unix))]
@@ -1182,9 +1149,7 @@ impl ApiKeys {
                     leased_to: None,
                     live_in: self.live.as_ref() == Some(name),
                     overflow: false,
-                    overflow_blocked_until: None,
                     api_key: true,
-                    api_key_blocked: self.block.clone(),
                     report: UsageReport::empty(UsageState::Ok),
                     stale: false,
                     error: None,
@@ -1220,7 +1185,6 @@ fn build_rows(
         default,
         lease,
         overflow,
-        blocked,
         credit_fallback,
     } = marks;
     profiles
@@ -1238,11 +1202,7 @@ fn build_rows(
                     .map(str::to_string),
                 live_in: live == Some(name),
                 overflow: overflow.contains(name),
-                // Issue #2890: any login with an active block, not only a
-                // marked overflow profile.
-                overflow_blocked_until: blocked.get(n).copied(),
                 api_key: false,
-                api_key_blocked: None,
                 report: p.report,
                 stale: false,
                 error: p.error,
@@ -2314,8 +2274,28 @@ fn run_attempt(mut cmd: Command, input: Option<&[u8]>, deadline: Instant) -> Att
 /// long in its answer.
 const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
 
-/// Issue #3568: whether one short call under `name`'s login, against
-/// `~/.claude` when `live`, is accepted: `claude -p` with a fixed prompt,
+/// Issue #3997: which files a call of the accepted-call check runs with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallVia {
+    /// The login in the profile's own directory (`CLAUDE_CONFIG_DIR`).
+    Profile,
+    /// The login live in `~/.claude`.
+    Live,
+    /// The API key in the home files the rotator's login check reads, which
+    /// a move onto the API-key profile makes the one `claude` uses. The
+    /// call runs with `~/.claude` like [`Self::Live`], but it is a call on
+    /// the key, not on the plan login whose login file is there:
+    /// a key `key_check::reachable` accepts wins over that login, so the
+    /// call makes no refresh of it, and whether that login's refresh token
+    /// has ended says nothing about the key. So the refresh guard of issue
+    /// #3854 is not applied. The call runs only while such a key is set
+    /// ([`CallFault::NoHomeKey`]); without one it would be a call on the
+    /// plan login.
+    HomeKey,
+}
+
+/// Issue #3568: whether one short call under `name`'s login, run with the
+/// files `via` names ([`CallVia`]), is accepted: `claude -p` with a fixed prompt,
 /// one turn, no tools and no session log, through the probe's own spawn
 /// ([`probe_sandbox::wrap`], [`attempt`]) and within `timeout`. With no
 /// `model`, no `--model` is passed, so the call uses the model the login's
@@ -2335,11 +2315,11 @@ const CALL_CHECK_PROMPT: &str = "Reply with the single word ok.";
 pub(super) fn call_accepted(
     store: &ProfileStore,
     name: &ProfileName,
-    live: bool,
+    via: CallVia,
     model: Option<&str>,
     timeout: Duration,
 ) -> CallAnswer {
-    call_reply(store, name, live, model, timeout).into()
+    call_reply(store, name, via, model, timeout).into()
 }
 
 /// Issue #3818: the run of [`call_accepted`], with any limit message told
@@ -2347,19 +2327,24 @@ pub(super) fn call_accepted(
 pub(super) fn call_reply(
     store: &ProfileStore,
     name: &ProfileName,
-    live: bool,
+    via: CallVia,
     model: Option<&str>,
     timeout: Duration,
 ) -> CallReply {
     // Issue #3854: no `claude -p` for a login whose refresh token is past
     // its recorded time limit. It would try a refresh of its own once its
     // access token is due for one, fail and empty the login file. No answer
-    // comes from the login, so its block or record stands and an entry
-    // check does not enter it.
-    let dir = if live {
-        home_dir().map(|h| h.join(".claude"))
-    } else {
-        Some(store.root().join(name.as_str()))
+    // comes from the login, so it stays out this cycle or its record stands,
+    // and an entry check does not enter it. Issue #3997: a call on the home
+    // key reads no login there, so it runs only while the key is set, and
+    // the plan login's refresh token is not its concern ([`CallVia`]).
+    let dir = match via {
+        CallVia::Live => home_dir().map(|h| h.join(".claude")),
+        CallVia::Profile => Some(store.root().join(name.as_str())),
+        CallVia::HomeKey if !home_key_set() => {
+            return CallReply::Unanswered(CallFault::NoHomeKey);
+        }
+        CallVia::HomeKey => None,
     };
     if dir.is_some_and(|d| super::usage_direct::refresh_ended_now(&d)) {
         return CallReply::Unanswered(CallFault::RefreshEnded);
@@ -2367,10 +2352,9 @@ pub(super) fn call_reply(
     let Ok(binary) = run::resolve_claude_binary() else {
         return CallReply::Unanswered(CallFault::NoClaude);
     };
-    let build = if live {
-        run::build_default_dir_command
-    } else {
-        run::build_profile_command
+    let build = match via {
+        CallVia::Live | CallVia::HomeKey => run::build_default_dir_command,
+        CallVia::Profile => run::build_profile_command,
     };
     let args = [
         "-p",
@@ -2394,6 +2378,20 @@ pub(super) fn call_reply(
         probe_sandbox::NOTICE.note(f);
     }
     reply(&attempt(cmd, None, Instant::now() + timeout), now_secs())
+}
+
+/// Issue #3997: whether a key the rotator's login check accepts is set in
+/// the home files `claude` reads with no `CLAUDE_CONFIG_DIR` ([`CallVia::HomeKey`]).
+fn home_key_set() -> bool {
+    #[cfg(unix)]
+    {
+        let home = home_dir().unwrap_or_default();
+        super::rotate::key_check::reachable(&home).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
 }
 
 /// Issue #3750: why [`run_for_stdout`] gave no stdout.
@@ -2498,6 +2496,10 @@ pub(crate) enum CallFault {
     /// Issue #3854: the login's refresh token is past its recorded time
     /// limit, so no call was started.
     RefreshEnded,
+    /// Issue #3997: a call on the home key ([`CallVia::HomeKey`]) found no
+    /// key set where `claude` reads it, so no call was started: the run
+    /// would have been a call on the plan login in `~/.claude`.
+    NoHomeKey,
 }
 
 impl CallFault {
@@ -2512,6 +2514,7 @@ impl CallFault {
             Self::Deadline => "the call did not end within the probe deadline",
             Self::Cancelled => "the call was cancelled",
             Self::RefreshEnded => "its refresh token is past its time limit",
+            Self::NoHomeKey => "no API key is set in the home files claude reads",
         }
     }
 
@@ -2738,7 +2741,7 @@ fn back_at(r: &UsageReport) -> Option<i64> {
 }
 
 /// `*` for the default, `leased→<dir>`, `hosts:<account>`, `live in
-/// ~/.claude`, `overflow[, blocked until <time>]`, then, last, `not signed
+/// ~/.claude`, `overflow`, then, last, `not signed
 /// in (<reason>)` (issue #2271); `-` for none. The bar view shows that text
 /// in place of the bars, so [`marks_parts`] leaves it out.
 pub(super) fn marks(row: &Row) -> String {
@@ -2771,16 +2774,8 @@ pub(super) fn marks_parts(row: &Row, with_live: bool) -> Vec<String> {
         // The wording auto-switch uses for a login live in another directory.
         parts.push(format!("live in {}", default_live::LABEL));
     }
-    if let Some((reason, until)) = &row.api_key_blocked {
-        parts.push(format!("blocked until {} ({reason})", utc_time(*until)));
-    }
-    match (row.overflow, row.overflow_blocked_until) {
-        (true, Some(t)) => parts.push(format!("overflow, blocked until {}", utc_time(t))),
-        (true, None) => parts.push("overflow".to_string()),
-        // Issue #2890: a plan login a step blocked carries the same
-        // wording without the `overflow` prefix, which would be untrue.
-        (false, Some(t)) => parts.push(format!("blocked until {}", utc_time(t))),
-        (false, None) => {}
+    if row.overflow {
+        parts.push("overflow".to_string());
     }
     if row.credit_fallback {
         parts.push("credit fallback".to_string()); // Issue #3867.
@@ -2938,7 +2933,7 @@ pub(super) fn raw_lines(out: &mut String, row: &Row) {
     }
 }
 
-/// The overflow, API-key `live:` and `blocked:` lines after the rows of
+/// The overflow and API-key `live:` lines after the rows of
 /// either human view.
 pub(super) fn footers(rows: &[Row]) -> String {
     let mut out = String::new();
@@ -2953,13 +2948,6 @@ pub(super) fn footers(rows: &[Row]) -> String {
     }
     if rows.iter().any(|r| r.api_key && r.live_in) {
         out.push_str("live: work is running on the API key (billed per token)\n");
-    }
-    if let Some((reason, until)) = rows.iter().find_map(|r| r.api_key_blocked.as_ref()) {
-        out.push_str(&format!(
-            "blocked: the API key until {} ({})\n",
-            utc_time(*until),
-            sanitize_display(reason, false)
-        ));
     }
     out
 }
@@ -3029,12 +3017,6 @@ fn raw_block(out: &mut String, name: &str, text: &str) {
 }
 
 #[derive(Serialize)]
-struct ApiKeyBlock<'a> {
-    reason: &'a str,
-    until: i64,
-}
-
-#[derive(Serialize)]
 struct JsonRow<'a> {
     profile: &'a str,
     /// `null` for an excluded row (issue #2218), whose account is not read.
@@ -3043,7 +3025,6 @@ struct JsonRow<'a> {
     leased_to: Option<&'a str>,
     live_in: Option<&'static str>,
     overflow: bool,
-    overflow_blocked_until: Option<i64>,
     /// Issue #3867: the rotator's credit fallback.
     credit_fallback: bool,
     kind: &'static str,
@@ -3052,7 +3033,6 @@ struct JsonRow<'a> {
     /// Issue #3750: why `sign_in_ends` is `unknown`, when a read said.
     #[serde(skip_serializing_if = "Option::is_none")]
     sign_in_end_cause: Option<&'static str>,
-    api_key_blocked: Option<ApiKeyBlock<'a>>,
     state: &'static str,
     source: Option<&'static str>,
     /// Issue #1856: always present. The `extra_usage` shape never is.
@@ -3145,18 +3125,10 @@ fn json_rows(rows: &[Row]) -> Vec<JsonRow<'_>> {
             leased_to: r.leased_to.as_deref(),
             live_in: r.live_in.then_some(default_live::LABEL),
             overflow: r.overflow,
-            overflow_blocked_until: r.overflow_blocked_until,
             credit_fallback: r.credit_fallback,
             kind: if r.api_key { "api-key" } else { "subscription" },
             sign_in_ends: sign_in_end_text(r.sign_in_ends),
             sign_in_end_cause: r.sign_in_end_cause,
-            api_key_blocked: r
-                .api_key_blocked
-                .as_ref()
-                .map(|(reason, until)| ApiKeyBlock {
-                    reason,
-                    until: *until,
-                }),
             state: state_label(r),
             source: r.source.map(Source::as_str),
             spend: r.spend.as_str(),

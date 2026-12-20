@@ -16,9 +16,8 @@ pub(in crate::commands::profile::rotate) struct Tally {
     /// Issue #2378: logins only a fresh sign-in can renew, apart from unknown.
     pub sign_in: usize,
     pub failed: usize,
-    pub blocked: usize,
-    /// The earliest end of a block, epoch seconds.
-    pub earliest: Option<i64>,
+    /// Issue #3997: logins with a limit event this cycle (`Extra::limited`).
+    pub limited: usize,
     pub exhausted: usize,
     pub above: usize,
     pub other: usize,
@@ -27,10 +26,9 @@ pub(in crate::commands::profile::rotate) struct Tally {
 /// Counts the logins of `seen` for the no-target line.
 pub(in crate::commands::profile::rotate) fn tally(seen: &Seen) -> Tally {
     let mut t = Tally::default();
-    for st in seen.logins.values() {
-        if let Some((until, _)) = st.block {
-            t.blocked += 1;
-            t.earliest = Some(t.earliest.map_or(until, |e| e.min(until)));
+    for (name, st) in &seen.logins {
+        if seen.extra.limited.contains_key(name) {
+            t.limited += 1;
             continue;
         }
         match (&st.basis, st.fit) {
@@ -43,7 +41,7 @@ pub(in crate::commands::profile::rotate) fn tally(seen: &Seen) -> Tally {
             (Basis::NotRead(reason), _) => *t.not_read.entry(reason).or_insert(0) += 1,
             (Basis::NeedsSignIn, _) => t.sign_in += 1,
             (Basis::Failed, _) | (_, Err(Unfit::NoReading)) => t.failed += 1,
-            (_, Err(Unfit::Full | Unfit::SpendLimit | Unfit::Blocked { .. })) => t.exhausted += 1,
+            (_, Err(Unfit::Full | Unfit::SpendLimit)) => t.exhausted += 1,
             (_, Err(Unfit::AboveCeiling)) => t.above += 1,
             (_, Ok(_)) => t.other += 1,
         }

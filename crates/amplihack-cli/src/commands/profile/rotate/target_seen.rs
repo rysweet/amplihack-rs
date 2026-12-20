@@ -18,9 +18,9 @@ use super::super::damp::hold_end::HoldEnd;
 use super::super::identify::Skip;
 use super::super::measure::ProbeLabel;
 use super::super::observe::Snap;
-use super::super::{ledger::OverflowBlock, overflow::ServeWay};
+use super::super::overflow::ServeWay;
 use super::last_good::{LastGood, last_good};
-use super::target::{Block, NoMove, Unfit, fit_blocked, standing_block};
+use super::target::{NoMove, Unfit, fit};
 use super::target_confirm::Unconfirmed;
 use super::{Measured, Probed, Reading, Windows};
 use crate::commands::profile::name::ProfileName;
@@ -76,9 +76,16 @@ pub struct Extra {
     /// the live one included, at or above `--session-at` that it passed over
     /// (`target::near_names`), which its `per-token` line names.
     pub near: Vec<ProfileName>,
-    /// Issue #3568: the credit logins whose call was accepted this cycle,
-    /// with when (`spend_blocks::call_check::for_cycle`).
+    /// Issue #3627: the credit logins whose call before a move to them was
+    /// accepted this cycle, with when (`credit_entry::check`). Each is called
+    /// at most once a cycle.
     pub accepted: BTreeMap<ProfileName, i64>,
+    /// Issue #3997: the logins a limit event names this cycle, each with its
+    /// limit kind token (`spend_blocks::kind_label` names it): a limit a step,
+    /// the stop hook, `profile note-limit` or an API-key error handed to this
+    /// cycle (`step_handoff::apply_pending`). Each has no room for this cycle
+    /// only (`Extra::kept_out`); nothing is stored.
+    pub limited: BTreeMap<ProfileName, &'static str>,
     /// Issue #3627: the credit logins whose call before a move to them was
     /// not accepted this cycle (`credit_entry::check`). The decision counts
     /// each as a login without room.
@@ -176,11 +183,8 @@ impl Extra {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Standing {
     pub basis: Basis,
-    /// Its room now, or why it is not eligible, on the reading used (a
-    /// blocked login is [`Unfit::Blocked`] whatever the reading).
+    /// Its room now, or why it is not eligible, on the reading used.
     pub fit: Result<u8, Unfit>,
-    /// An active recorded block.
-    pub block: Option<Block>,
 }
 
 /// What the cycle saw, for its lines and for the swap step.
@@ -190,8 +194,7 @@ pub struct Seen {
     /// Evidence for a failed-probe swap made during the post-swap hold, or
     /// for a swap after a failed live re-read (issue #3489).
     pub(in crate::commands::profile::rotate) failed_probe_use: Option<Evidence>,
-    /// Issue #3663: a step's limit block on the live login, not a reading,
-    /// let a swap through the post-swap hold.
+    /// Issue #3728, point 13: what let a swap through the post-swap hold.
     pub hold_ended: Option<HoldEnd>,
     /// Every plan login the cycle measured, and every one it skipped without
     /// reading (issue #2910), so a login whose room was never read is counted.
@@ -203,10 +206,10 @@ pub struct Seen {
     /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
     /// the swap target taken on the reading the decision used, and why.
     pub unconfirmed: Option<(ProfileName, Unconfirmed)>,
-    /// Issue #2820: the live plan login's standing recorded block (its own, or
-    /// the API key's), set by the caller. It makes a swap due (`fresh::due`);
+    /// Issue #3997: the limit kind token of this cycle's limit event on the
+    /// live plan login, set by the caller. It makes a swap due (`fresh::due`);
     /// a target is still taken only on a read made for the swap (#3848).
-    pub live_blocked: Option<Block>,
+    pub live_limited: Option<&'static str>,
     /// Issue #3558: the plan logins whose stored reset has passed that the
     /// decision waits on (`overflow::Verdict::passed`), for the target
     /// confirmation to read again before it settles the decision.
@@ -226,7 +229,7 @@ pub struct Seen {
     pub above_ceiling: Option<ProfileName>,
     /// `--target-week-max`, for the lines.
     pub week_max: u8,
-    /// Issue #3728: the live login is a blocked credit login
+    /// Issue #3728: the live login is a credit login with no room this cycle
     /// (`overflow::Verdict::live_spent`), so it cannot still run.
     pub live_spent: bool,
     /// Issue #3736: the live credit login is at a threshold or projected to
@@ -256,7 +259,7 @@ pub struct Seen {
 }
 
 impl Seen {
-    /// Issue #3736: the live credit login is blocked or a move off it is due.
+    /// Issue #3736: the live credit login has no room or a move off it is due.
     pub fn leave_due(&self) -> bool {
         self.live_spent || self.move_due
     }
@@ -313,7 +316,6 @@ pub fn build(
     snap: &Snap,
     extra: Extra,
     probes: &[(ProfileName, Probed)],
-    blocks: &BTreeMap<String, OverflowBlock>,
     week_max: u8,
     now: i64,
 ) -> Seen {
@@ -321,7 +323,6 @@ pub fn build(
     let is_overflow = |n: &ProfileName| overflow.iter().any(|e| &e.name == n);
     let mut logins = BTreeMap::new();
     for (name, p) in probes.iter().filter(|(n, _)| !is_overflow(n)) {
-        let block = standing_block(blocks, name, now);
         let label = extra.labels.get(name).copied();
         let basis = match (extra.substitute(name, p), label) {
             (Some(lg), Some(label)) => Basis::LastGood {
@@ -337,8 +338,8 @@ pub fn build(
         };
         let mut m = Measured::new(name.clone(), p);
         m.reading = reading_used(&extra, name, p);
-        let fit = fit_blocked(&m, block, week_max);
-        logins.insert(name.clone(), Standing { basis, fit, block });
+        let fit = fit(&m, week_max);
+        logins.insert(name.clone(), Standing { basis, fit });
     }
     // Issue #2910: every plan login the cycle did not read, with the reason the cycle's own
     // `skip:` line gives. Without these a cycle could log `skip: x (directory refused)` and then
@@ -360,7 +361,6 @@ pub fn build(
         logins.entry(name).or_insert(Standing {
             basis,
             fit: Err(Unfit::NoReading),
-            block: None,
         });
     }
     // Issue #2378: plan logins that need a fresh sign-in, counted apart.
@@ -368,7 +368,6 @@ pub fn build(
         logins.entry(name).or_insert(Standing {
             basis: Basis::NeedsSignIn,
             fit: Err(Unfit::NoReading),
-            block: None,
         });
     }
     Seen {

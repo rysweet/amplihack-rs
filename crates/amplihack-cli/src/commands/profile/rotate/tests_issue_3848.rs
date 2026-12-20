@@ -257,6 +257,7 @@ fn gate_on(
     if bb_confirmed {
         extra.confirmed.insert(name("bb"));
     }
+    extra.limited = ctx.limited.clone(); // This cycle's limit events (#3997).
     let m = decide_with(&ctx, &snap, live, probes, at, &extra).unwrap();
     assert!(
         matches!(&m.decision, Decision::Swap { to, .. } if to == &name(first)),
@@ -732,7 +733,8 @@ fn a_read_of_the_credit_fallback_login_that_answered_rules_out_the_blind_move() 
 }
 
 /// Issue #3965, part 3, with a credit login read inside the gate. The live
-/// login `work` is a credit login under a standing block, so it cannot run.
+/// login `work` is a credit login with a spend limit event this cycle, so it
+/// cannot run.
 /// `rr`, refused, is chosen on its stored reading and rejected without a
 /// read. The decision then moves onto `cc`, another credit login, on a
 /// reading carried from an earlier cycle, so the gate reads `cc` before that
@@ -741,13 +743,12 @@ fn a_read_of_the_credit_fallback_login_that_answered_rules_out_the_blind_move() 
 /// made onto `rr`, and the cycle ends in an ALERT.
 #[test]
 fn a_credit_login_read_in_the_gate_that_answered_rules_out_the_blind_move() {
-    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+    use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
     use crate::commands::profile::usage_parse::UsageWindow;
     reset_reader();
     let f = fleet(&["rr", "cc"], &[]);
     f.mark_overflow("work");
     f.mark_overflow("cc");
-    f.block("work", SPEND_LIMIT, clock() + 3600);
     stored_low(&f, "rr", 60);
     answer("rr", Answer::Http429);
     // Read, `cc` shows its one model's week used up, so it is no target.
@@ -768,7 +769,10 @@ fn a_credit_login_read_in_the_gate_that_answered_rules_out_the_blind_move() {
     let probes = vec![(name("rr"), unread()), (name("cc"), carried)];
     let labels = vec![(name("rr"), ProbeLabel::Http429)];
     // No plan login reports a reset, so only this lets the move onto `cc`.
-    let tune = |ctx: &mut Ctx| ctx.settings.overflow_unknown_reset = true;
+    let tune = |ctx: &mut Ctx| {
+        ctx.settings.overflow_unknown_reset = true;
+        ctx.limited.insert(name("work"), SPEND_LIMIT);
+    };
     let live = rd(40.0, 20.0, None);
     let m = gate_on(&f, live, false, (probes, labels), "rr", tune);
     assert_eq!(calls("cc"), 1, "cc is read once, before the move onto it");
@@ -805,18 +809,21 @@ fn a_move_restored_at_the_time_limit_drops_its_line() {
     assert!(lines.contains(&time_limit(&name("bb"))), "{lines:?}");
 }
 
-/// Issue #3965: the gate off `work`, which cannot run, under a recorded
-/// spend-limit block. `rr` is chosen first on a stored reading with room
+/// Issue #3965: the gate off `work`, which cannot run: a spend limit event
+/// names it this cycle. `rr` is chosen first on a stored reading with room
 /// taken a minute before, which only a read made may confirm, and the
 /// gate's time budget is spent, so `rr` is left unread at the time limit.
 /// `reserve` was read in the cycle at 100%. That read answered, so no move
 /// is made onto `rr` on its stored reading. `tune` names the fallback, or
 /// leaves none.
-fn time_limited_off_a_blocked_login(tune: impl FnOnce(&mut Ctx)) -> Measurement {
-    use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
+fn time_limited_off_a_limited_login(tune: impl FnOnce(&mut Ctx)) -> Measurement {
+    use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
     reset_reader();
     let f = fleet(&["rr", "reserve"], &[]);
-    f.block("work", SPEND_LIMIT, clock() + 3600);
+    let tune = |ctx: &mut Ctx| {
+        ctx.limited.insert(name("work"), SPEND_LIMIT);
+        tune(ctx);
+    };
     f.model_week("rr", 10.0);
     let probes = vec![
         (name("rr"), rd(10.0, 10.0, Some(clock() - 60))),
@@ -838,14 +845,14 @@ fn time_limited_off_a_blocked_login(tune: impl FnOnce(&mut Ctx)) -> Measurement 
 /// live login has no room now, a candidate the cycle ruled out of the
 /// last-resort move does not keep the credit fallback out, as a read that
 /// failed does not: its room is unknown and nothing in this cycle shows it
-/// has room. In [`time_limited_off_a_blocked_login`] that is `rr`, left
+/// has room. In [`time_limited_off_a_limited_login`] that is `rr`, left
 /// unread at the time limit, so with `reserve` named the gate ends with the
 /// move onto it. At f345ec0c9 `rr`'s unknown room kept the fallback out and
-/// the gate ended in an ALERT on the blocked login.
+/// the gate ended in an ALERT on the login with no room.
 #[test]
 fn a_candidate_left_unread_at_the_time_limit_leaves_the_credit_fallback_to_be_taken() {
     let fallback = |ctx: &mut Ctx| ctx.settings.credit_fallback = CreditFallback::of("reserve");
-    let m = time_limited_off_a_blocked_login(fallback);
+    let m = time_limited_off_a_limited_login(fallback);
     let onto_reserve = Decision::Swap {
         to: name("reserve"),
         reason: Reason::CreditFallback,
@@ -856,10 +863,10 @@ fn a_candidate_left_unread_at_the_time_limit_leaves_the_credit_fallback_to_be_ta
 /// The control of
 /// [`a_candidate_left_unread_at_the_time_limit_leaves_the_credit_fallback_to_be_taken`]:
 /// with no credit fallback named, the gate ends in an ALERT and the host
-/// stays on the blocked login.
+/// stays on the login with no room.
 #[test]
 fn with_no_credit_fallback_a_candidate_left_unread_at_the_time_limit_leaves_the_host_staying() {
-    let m = time_limited_off_a_blocked_login(|_| {});
+    let m = time_limited_off_a_limited_login(|_| {});
     assert_eq!(m.decision, Decision::Alert, "{:?}", m.fresh_lines);
 }
 

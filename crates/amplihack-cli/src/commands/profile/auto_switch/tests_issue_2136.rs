@@ -27,7 +27,7 @@ fn pick_with_threshold(
 }
 
 /// The source `work` (organisation `org-a`) is a paid overflow login that
-/// is not blocked; `same` (org-a) and `other` (org-b) are plan logins, and
+/// is not kept out; `same` (org-a) and `other` (org-b) are plan logins, and
 /// `hosted` (org-b) is exhausted.
 fn pick_from_overflow(same_reading: Option<f64>, other_reading: f64) -> Option<String> {
     pick_from(same_reading, other_reading, false, false, 90, true)
@@ -210,7 +210,7 @@ fn configured_threshold_is_exclusive_for_same_org_relief() {
 /// Crusty round 7 on #2295: leaving a paid overflow login is cost relief.
 /// With the source organisation recorded and no same-organisation plan login
 /// with capacity, the session goes back to a plan login in another
-/// organisation rather than paying until the overflow login is blocked.
+/// organisation rather than paying until the overflow login is kept out.
 #[test]
 fn known_organisation_overflow_returns_to_a_cross_organisation_plan_login() {
     assert_eq!(

@@ -128,8 +128,8 @@ pub struct Ctx {
     pub(in crate::commands::profile::rotate) stored: super::event_read::Stored,
     /// The clock of the decision; tests set a synthetic one.
     pub(in crate::commands::profile::rotate) now: fn() -> i64,
-    /// Issue #3568: the accepted-call check on a blocked credit login; None
-    /// makes no call, and the block stands until its reset.
+    /// Issue #3627: the accepted-call check before a move to a credit login;
+    /// None makes no call.
     pub(in crate::commands::profile::rotate) call_check:
         Option<super::super::spend_blocks::call_check::CallCheckFn>,
     /// Issue #3768: the model check on a credit login with a standing
@@ -151,6 +151,10 @@ pub struct Ctx {
     /// move, so a lasting cause is one line and not one every cycle.
     pub(in crate::commands::profile::rotate) approval_skips:
         super::super::swap::account_moves::SkipLog,
+    /// Issue #3997: this cycle's limit events, read from the hand-offs by the
+    /// prelude (`step_handoff::apply_pending`) and counted for this cycle
+    /// only (`Extra::limited`). Empty on a cycle that read none.
+    pub(in crate::commands::profile::rotate) limited: super::super::step_block::handoff::Events,
     /// Issue #3157: the shared live record a ledger write left to write
     /// once the rotate lock is released (`shared_live::stage`).
     pub(in crate::commands::profile::rotate) shared_pending:
@@ -228,12 +232,13 @@ impl Ctx {
             probe_whys: ProbeWhys::default(),
             approval_skips: Default::default(),
             shared_pending: Default::default(),
+            limited: Default::default(),
         }
     }
 
     /// Installs the configured re-read hooks for the profile copies (issue
     /// #1870) and for the live login (issue #2211), the accepted-call check
-    /// (issue #3568), and the model entry call (issue #3818).
+    /// (issue #3627), and the model entry call (issue #3818).
     pub(in crate::commands::profile::rotate) fn with_rereads(mut self) -> Self {
         self.reread = Some(super::super::fresh::reread_as_configured);
         self.reread_live = Some(super::super::fresh::reread_live_as_configured);

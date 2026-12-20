@@ -1,7 +1,8 @@
 //! Issue #3484: a swap onto a marked overflow profile writes the swap
-//! record, with `overflow` giving the target's tier and whether a spend
-//! block stood on it, and the limit-resume hook's rule resumes a stopped
-//! session on such a record unless a block stood.
+//! record, with `overflow` giving the target's tier and whether it has no
+//! room to spend (`spend_block`; issue #3997: a limit met this cycle, never
+//! a stored mark), and the limit-resume hook's rule resumes a stopped
+//! session on such a record unless it has no room.
 //!
 //! The cycle tests run the real `run_cycle` on the #1804 cycle fixture: a
 //! private HOME and profile root under the test's temporary folder, `work`
@@ -19,9 +20,11 @@
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Probed, Reading, Win, Windows};
 use super::super::identify::LiveId;
-use super::super::ledger::{KEY_EXHAUSTED, OverflowBlock, RotateLedger, RotateState};
+use super::super::ledger::{RotateLedger, RotateState};
 use super::super::log::Sink;
 use super::super::observe::{Measurement, Snap, decide_measured};
+use super::super::spend_blocks::SPEND_LIMIT;
+use super::super::step_block::handoff;
 use super::super::swap_record::{RotatorMove, after_swap};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{ino_at, login, private};
@@ -129,7 +132,7 @@ fn judged(r: &SwapRecord) -> Judgement {
     judge_at(None, r, start, Some(start - 2), None)
 }
 
-fn unblocked(tier: u8) -> Option<OverflowTarget> {
+fn with_room(tier: u8) -> Option<OverflowTarget> {
     Some(OverflowTarget {
         tier,
         spend_block: false,
@@ -175,7 +178,7 @@ fn an_overflow_in_cycle_writes_a_record_the_hook_resumes_on() {
         (r.from_login.as_str(), r.live_login.as_str()),
         (WORK, CREDITS)
     );
-    assert_eq!(r.overflow, unblocked(2));
+    assert_eq!(r.overflow, with_room(2));
     assert_eq!((r.reading.session, r.reading.week), (0, 100));
     assert!(r.has_room());
     assert_eq!(judged(&r), Judgement::Resume);
@@ -188,12 +191,15 @@ fn a_move_from_one_overflow_profile_to_another_writes_the_record() {
     let more_login = ino_at(&f.root.join(MORE).join(CREDS));
     cycle(&f);
     let first = on_disk(&f.rs);
-    // Issue #3627: a declined call, not the spend reading, blocks the live
-    // credit login, and the next cycle moves on.
-    let mut l = f.rs.load_ledger().unwrap().unwrap();
-    let block = OverflowBlock::spend_limit(now() - 60);
-    l.overflow_blocked.insert(CREDITS.into(), block);
-    f.rs.save_ledger(&l).unwrap();
+    // Issue #3627: a limit event, not the spend reading, leaves the live
+    // credit login without room, and the next cycle moves on.
+    assert!(handoff::hand_on(
+        &f.rs,
+        &n(CREDITS),
+        now() - 60,
+        None,
+        SPEND_LIMIT
+    ));
     cycle(&f);
     assert_eq!(f.home_login(), more_login, "{:?}", f.logged());
     let r = on_disk(&f.rs);
@@ -201,14 +207,14 @@ fn a_move_from_one_overflow_profile_to_another_writes_the_record() {
         (r.from_login.as_str(), r.live_login.as_str()),
         (CREDITS, MORE)
     );
-    assert_eq!(r.overflow, unblocked(3));
+    assert_eq!(r.overflow, with_room(3));
     assert_eq!(r.seq, first.seq + 1);
     assert_eq!(judged(&r), Judgement::Resume);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn the_same_record_with_a_spend_block_on_the_target_is_no_room() {
+fn the_same_record_with_no_room_to_spend_on_the_target_is_no_room() {
     let f = fleet();
     cycle(&f);
     let mut v: serde_json::Value = serde_json::from_slice(&raw_record(&f.rs)).unwrap();
@@ -235,30 +241,25 @@ fn an_older_hook_reads_the_new_record_and_waits() {
 
 const T: i64 = 1_792_592_000;
 
-/// A rotate dir whose ledger shows `live` live, with `blocks` standing on
-/// profiles and the API-key block standing when `key_blocked`.
-fn ledger_with(live: &str, blocks: &[&str], key_blocked: bool) -> (tempfile::TempDir, RotateState) {
+/// A rotate dir whose ledger shows `live` live.
+fn ledger_with(live: &str) -> (tempfile::TempDir, RotateState) {
     let tmp = tempfile::tempdir().unwrap();
     let rs = RotateState::new(tmp.path());
     rs.ensure().unwrap();
-    let block = || OverflowBlock {
-        model: None,
-        at: T - 60,
-        until: T + 3600,
-        reason: "spend_limit".into(),
-        kind: None,
-    };
     rs.save_ledger(&RotateLedger {
         live: Some(live.into()),
-        overflow_blocked: blocks.iter().map(|b| (b.to_string(), block())).collect(),
-        platform_block: key_blocked.then(|| OverflowBlock::key(KEY_EXHAUSTED, T - 60, T + 3600)),
         ..RotateLedger::default()
     })
     .unwrap();
     (tmp, rs)
 }
 
-fn record_after(rs: &RotateState, to: &str, reading: Option<Reading>, tier: Option<u8>) {
+fn record_after(
+    rs: &RotateState,
+    to: &str,
+    reading: Option<Reading>,
+    overflow: Option<OverflowTarget>,
+) {
     let others: Vec<(ProfileName, Reading)> = reading.map(|r| (n(to), r)).into_iter().collect();
     let mut quiet = Sink::new(None, false, false);
     after_swap(
@@ -270,7 +271,7 @@ fn record_after(rs: &RotateState, to: &str, reading: Option<Reading>, tier: Opti
         T - 30,
         T,
         (None, None),
-        tier,
+        overflow,
         (None, 90),
         RotatorMove::None,
     );
@@ -281,41 +282,30 @@ fn credits_reading() -> Reading {
 }
 
 #[test]
-fn a_standing_spend_block_on_the_target_is_recorded_and_is_no_room() {
-    let (_tmp, rs) = ledger_with(CREDITS, &[CREDITS], false);
-    record_after(&rs, CREDITS, Some(credits_reading()), Some(2));
-    let r = parse_swap(&raw_record(&rs), T).unwrap();
-    let blocked = Some(OverflowTarget {
+fn a_target_with_no_room_to_spend_is_recorded_and_is_no_room() {
+    let (_tmp, rs) = ledger_with(CREDITS);
+    let spent = Some(OverflowTarget {
         tier: 2,
         spend_block: true,
     });
-    assert_eq!(r.overflow, blocked);
+    record_after(&rs, CREDITS, Some(credits_reading()), spent);
+    let r = parse_swap(&raw_record(&rs), T).unwrap();
+    assert_eq!(r.overflow, spent);
     assert_eq!(judged(&r), Judgement::NoRoom);
     assert!(!older_hook_resumes(&raw_record(&rs)));
 }
 
 #[test]
-fn the_api_key_block_is_recorded_for_the_api_key_profile_only() {
+fn an_api_key_target_with_room_is_recorded_and_resumes() {
     let platform = Reading::Measured {
         session: 0.0,
         week: 0.0,
     };
-    let (_tmp, rs) = ledger_with(KEY, &[], true);
-    record_after(&rs, KEY, Some(platform), Some(PLATFORM_TIER));
-    let r = parse_swap(&raw_record(&rs), T).unwrap();
-    assert_eq!(r.overflow.map(|o| o.spend_block), Some(true));
-    assert_eq!(judged(&r), Judgement::NoRoom);
-    let (_tmp, rs) = ledger_with(CREDITS, &[], true);
-    record_after(&rs, CREDITS, Some(credits_reading()), Some(2));
-    assert_eq!(
-        parse_swap(&raw_record(&rs), T).unwrap().overflow,
-        unblocked(2)
-    );
-    let (_tmp, rs) = ledger_with(KEY, &[], false);
-    record_after(&rs, KEY, Some(platform), Some(PLATFORM_TIER));
+    let (_tmp, rs) = ledger_with(KEY);
+    record_after(&rs, KEY, Some(platform), with_room(PLATFORM_TIER));
     let raw = raw_record(&rs);
     let r = parse_swap(&raw, T).unwrap();
-    assert_eq!(r.overflow, unblocked(PLATFORM_TIER));
+    assert_eq!(r.overflow, with_room(PLATFORM_TIER));
     assert_eq!(judged(&r), Judgement::Resume);
     assert!(older_hook_resumes(&raw), "0% on both windows, as before");
 }
@@ -341,8 +331,8 @@ fn an_unknown_figure_of_a_marked_target_is_written_as_full() {
         ),
     ];
     for (reading, want) in cases {
-        let (_tmp, rs) = ledger_with(CREDITS, &[], false);
-        record_after(&rs, CREDITS, reading, Some(2));
+        let (_tmp, rs) = ledger_with(CREDITS);
+        record_after(&rs, CREDITS, reading, with_room(2));
         let raw = raw_record(&rs);
         let r = parse_swap(&raw, T).unwrap();
         assert_eq!((r.reading.session, r.reading.week), want, "{reading:?}");
@@ -353,7 +343,7 @@ fn an_unknown_figure_of_a_marked_target_is_written_as_full() {
 
 #[test]
 fn a_plan_login_swap_is_recorded_whether_measured_or_not() {
-    let (_tmp, rs) = ledger_with(CREDITS, &[CREDITS], false);
+    let (_tmp, rs) = ledger_with(CREDITS);
     // Issue #3798: a plan target that is not measured is still recorded,
     // its unknown week as 100.
     record_after(&rs, CREDITS, Some(credits_reading()), None);

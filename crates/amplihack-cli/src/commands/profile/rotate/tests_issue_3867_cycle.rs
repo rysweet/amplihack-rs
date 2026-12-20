@@ -16,10 +16,10 @@ use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Reason};
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
 use super::super::settings::CreditFallback;
-use super::super::step_block::note_limit_block;
+use super::super::step_block::{handoff, note_limit};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{login, private};
-use super::tests_issue_3504_cycle::{RESET_IN, listed, probed, swapped_earlier};
+use super::tests_issue_3504_cycle::{RESET_IN, probed, swapped_earlier};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
@@ -164,6 +164,22 @@ pub(super) fn all_spent() {
     readings(&[(WORK, spent()), (SPARE, spent()), (RESERVE, spent())]);
 }
 
+/// Issue #3997: a step met the limit of `kind` on `who` a minute ago and
+/// handed it to the next cycle, stating a reset some hours away.
+pub(super) fn limit_on(f: &Fx, who: &str, kind: LimitKind) {
+    let until = Some(now() + RESET_IN);
+    note_limit(&f.root, &n(who), now() - 60, until, kind);
+    assert!(
+        !handoff::pending(&f.rs).is_empty(),
+        "the event is handed on"
+    );
+}
+
+/// Whether a hand-off still waits for a cycle under `f`.
+pub(super) fn pending(f: &Fx) -> bool {
+    !handoff::pending(&f.rs).is_empty()
+}
+
 /// Review round 1 of #3873, finding 3: the fallback's line names the
 /// profile and was written to the rotate log. Its wording is not checked.
 pub(super) fn logged(f: &Fx, line: &Option<String>) -> bool {
@@ -260,15 +276,11 @@ fn on_the_fallback_a_plan_login_with_room_takes_the_host_back() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_fallback_with_a_standing_spend_limit_block_is_not_taken() {
+fn a_fallback_with_a_spend_limit_event_this_cycle_is_not_taken() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(Some(RESERVE));
     let _env = private_env(&f, &c);
-    // Review round 1 of #3873, finding 6 (b): a stated end, so the block
-    // does not end at a month boundary the test may run across.
-    let until = Some(now() + RESET_IN);
-    note_limit_block(&f.root, &n(RESERVE), now() - 60, until, LimitKind::Spend);
-    assert!(listed(&f, RESERVE).is_some(), "the spend block stands");
+    limit_on(&f, RESERVE, LimitKind::Spend);
     all_spent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let (decision, line, on_credit) = decided();
@@ -277,6 +289,7 @@ fn a_fallback_with_a_standing_spend_limit_block_is_not_taken() {
     assert_eq!(got, CycleOutcome::Alerted);
     assert_ne!(swapped_to(&f).as_deref(), Some(RESERVE));
     assert_eq!(live_after(&f).as_deref(), Some(WORK));
+    assert!(!pending(&f), "the cycle read the event and removed it");
 }
 
 #[cfg(target_os = "linux")]
@@ -349,18 +362,17 @@ fn a_live_login_with_room_below_the_relief_floor_keeps_the_fallback_out() {
     assert_eq!(runs[0], runs[1], "naming a fallback changes nothing here");
 }
 
-/// Review of #3873, problem 2: a session block, recorded when a step hit
-/// the fallback's session window, is the usual way the fallback fills. Only
-/// a spend-limit block keeps it out, so the cycle still moves onto it.
+/// Review of #3873, problem 2: a session limit, which a step meets when it
+/// hits the fallback's session window, is the usual way the fallback fills.
+/// Only a spend-limit or credit-limit event keeps it out, so the cycle
+/// still moves onto it.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_fallback_with_a_session_block_is_still_taken() {
+fn a_fallback_with_a_session_limit_event_is_still_taken() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = start(Some(RESERVE));
     let _env = private_env(&f, &c);
-    let until = Some(now() + RESET_IN);
-    note_limit_block(&f.root, &n(RESERVE), now() - 60, until, LimitKind::Session);
-    assert!(listed(&f, RESERVE).is_some(), "the session block stands");
+    limit_on(&f, RESERVE, LimitKind::Session);
     all_spent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let (decision, line, on_credit) = decided();

@@ -11,7 +11,7 @@ use super::super::cycle::CycleOutcome;
 use super::super::tests_issue_1804_cycle::n;
 use super::super::tests_issue_1804_cycle::{CREDITS, WORK};
 use super::tests_issue_3504_cycle::{
-    TIER1, live_login, run, seed_step_block, swapped_earlier, tier1_full, tier1_full_alone,
+    TIER1, live_login, run, spend_limit_event, swapped_earlier, tier1_full, tier1_full_alone,
     tier1_live,
 };
 use super::tests_issue_3777_cycle::{at, cycle, fleet, full, private_env, swap_record};
@@ -50,7 +50,7 @@ fn a_rotator_move_from_a_credit_login_to_another_is_a_credit_move() {
 fn a_rotator_move_from_a_credit_login_back_to_a_plan_login_is_a_credit_move() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = tier1_live(&format!("{TIER1}:1"));
-    seed_step_block(&f, TIER1);
+    spend_limit_event(&f, TIER1);
     let work = live_login(&f, WORK);
     c.reread = Some(|_, _, _| (super::tests_issue_3504_cycle::plan_out(), None));
     swapped_earlier(&f);

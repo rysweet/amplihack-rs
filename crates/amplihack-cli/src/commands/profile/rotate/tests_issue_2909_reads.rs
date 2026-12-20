@@ -214,9 +214,8 @@ fn a_stored_reading_is_never_a_swap_target_without_a_read() {
 }
 
 #[test]
-fn only_a_limit_event_or_a_reset_narrows_the_next_cycle() {
+fn only_a_limit_event_narrows_the_next_cycle() {
     assert!(Reason::Ledger.event());
-    assert!(Reason::Reset.event());
     assert!(!Reason::Interval.event());
 }
 

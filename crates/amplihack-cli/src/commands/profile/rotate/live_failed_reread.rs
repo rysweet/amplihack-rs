@@ -1,9 +1,9 @@
 //! What a failed live re-read leaves to the cycle's decision, for `step` in
 //! `live_fresh.rs`.
 //!
-//! Issue #3488: a live login with an active recorded block is known to have
-//! no room, so the decision made with that block counted stands
-//! ([`live_block_counted`]).
+//! Issue #3488: a live login with a limit event this cycle is known to have
+//! no room, so the decision made with that event counted stands
+//! ([`live_limit_counted`]).
 //!
 //! Issue #3489: otherwise the cycle asks the question #3413 asks after a
 //! failed probe in the hold: do the readings it already has show high use
@@ -17,40 +17,20 @@
 use super::super::super::cycle::Ctx;
 use super::super::super::damp::high_use::{Evidence, known_high_by};
 use super::super::super::decide::Decision;
-use super::super::super::decide::target::standing_block;
 use super::super::super::fresh_msg;
 use super::super::super::observe::{Measurement, Snap, decide_with};
-use super::super::super::spend_blocks::window_reset::{lift, readings};
 use super::forced::Why;
 use super::{Basis, Outlook};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 
-/// Issue #3488: whether the decision `m` made for this cycle counted an
-/// active block in the ledger on the live login `name` as no room. This is
-/// the same test as `decide_with` makes (`live_blocked`): a standing block on
-/// a login that is not an overflow profile, after the blocks that `m`'s
-/// readings show have reset are ended (issue #3505). A missing ledger means
-/// no block; a ledger that cannot be read is an error, as it is for the
-/// decision.
-pub(super) fn live_block_counted(
-    ctx: &Ctx,
-    snap: &Snap,
-    name: &ProfileName,
-    t: i64,
-    m: &Measurement,
-) -> Result<bool, ProfileError> {
-    if snap.decision_overflow().iter().any(|e| &e.name == name) {
-        return Ok(false);
-    }
-    let Some(mut l) = ctx.rs.load_ledger()? else {
-        return Ok(false);
-    };
-    if let Some((probe, probes)) = &m.probed {
-        let read = readings(snap.measured_live(), probe, probes);
-        lift(&mut l.overflow_blocked, read, m.measured_at, t);
-    }
-    Ok(standing_block(&l.overflow_blocked, name, t).is_some())
+/// Issue #3488: whether the decision `m` made for this cycle counted a limit
+/// event on the live login `name` as no room (issue #3997: an event this
+/// cycle read, `Extra::limited`). This is the same test as `decide_with`
+/// makes: an event on a login that is not an overflow profile.
+pub(super) fn live_limit_counted(snap: &Snap, name: &ProfileName, m: &Measurement) -> bool {
+    !snap.decision_overflow().iter().any(|e| &e.name == name)
+        && m.seen.extra.limited.contains_key(name)
 }
 
 /// Issue #3489: the decision for `m` after a failed live re-read of `name`
@@ -71,7 +51,7 @@ pub(super) fn live_block_counted(
 /// measured, as for any outlook (`affinity::with_outlook`):
 ///
 /// - a swap: returned, and its line ends with the evidence;
-/// - the ALERT, or its stay note: returned, as for a recorded block (#3488);
+/// - the ALERT, or its stay note: returned, as for a limit event (#3488);
 /// - a stay, which affinity gives when only a confirmed crossing has
 ///   capacity: the outlook is cleared and `None` keeps the login.
 ///
@@ -133,12 +113,12 @@ pub(super) fn on_evidence(
 ///
 /// - Issue #3774, a reset that has passed ([`Why::Passed`]): the stale
 ///   figures come from a window that has ended, so they are no evidence.
-///   A recorded block keeps the decision (#3488); otherwise the login is
+///   A limit event keeps the decision (#3488); otherwise the login is
 ///   kept for the cycle and the next cycle reads again.
 /// - A full reading read again for another reason: its figures stand as
 ///   evidence, as before #3774, so the decision made on them stands.
 /// - Otherwise the rules of #3458, #3488 and #3489: a model week at
-///   `--week-at` or a recorded block keeps the decision, high-use evidence
+///   `--week-at` or a limit event keeps the decision, high-use evidence
 ///   decides as at the threshold ([`on_evidence`]), else the login is kept.
 pub(super) fn after(
     ctx: &mut Ctx,
@@ -150,7 +130,7 @@ pub(super) fn after(
     mut m: Measurement,
 ) -> Result<Measurement, ProfileError> {
     if why == Some(Why::Passed) {
-        if live_block_counted(ctx, snap, name, t, &m)? {
+        if live_limit_counted(snap, name, &m) {
             return Ok(m);
         }
         kept(name, &mut m);
@@ -161,7 +141,7 @@ pub(super) fn after(
     };
     let model_week = (m.probed.as_ref())
         .is_some_and(|(p, _)| p.windows.model_week_reached(ctx.settings.week_at));
-    if model_week || live_block_counted(ctx, snap, name, t, &m)? {
+    if model_week || live_limit_counted(snap, name, &m) {
         return Ok(m);
     }
     if let Some(again) = on_evidence(ctx, snap, name, t, stale, &mut m)? {

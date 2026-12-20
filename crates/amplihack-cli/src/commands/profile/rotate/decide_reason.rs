@@ -47,7 +47,7 @@ impl Reason {
     /// Issue #3181: a swap the live login needs, because it is at or near
     /// its limit or its reading near the threshold cannot be trusted. Such a
     /// swap is not rejected for the identity read budget. Issue #3514: nor is
-    /// an overflow move: a blocked overflow login cannot spend, and staying on
+    /// an overflow move: a limited overflow login cannot spend, and staying on
     /// credit when a plan login has room spends credit for nothing. Issue
     /// #3867: nor is a move onto the credit fallback, which is made only when
     /// the live login has no room and no plan login has room either.

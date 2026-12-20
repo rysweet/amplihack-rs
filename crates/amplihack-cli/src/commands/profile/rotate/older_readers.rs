@@ -19,7 +19,7 @@ use std::path::Path;
 ///   binary's auto-switch reads it, as advice on whether a plan login was
 ///   measured. Without it auto-switch counts the rotator's live login as
 ///   unread and holds the API key back, which fails safe. Unlike
-///   `platform_block` and `live_kind`, nothing is gained by keeping it for a
+///   `live_kind`, nothing is gained by keeping it for a
 ///   rotator that would refuse the whole ledger;
 /// - `advisory_alert` (issue #1907). Without it an older rotator logs the
 ///   advisory ALERT once more; `alert` stays empty, so no hook is blocked;
@@ -52,17 +52,17 @@ use std::path::Path;
 /// `needs_sign_in` is kept. A preserved login must stay ineligible; older
 /// strict readers must refuse rather than silently lose that protection.
 ///
-/// `overflow_blocked` is kept (issue #3105, which reverses the trade-off
-/// #2890 accepted). A block a failed agent step records for a plan login
-/// cannot be derived again: the `/usage` probe cannot see an individual spend
-/// limit. Dropping it here, which every save beside a rotator from another
-/// binary did, let the rotator swap to a login whose spend block stood. The
-/// cost falls on older rotators only, and only while a block is held, since
-/// an empty map is not written. One built before #1659 refuses the ledger,
-/// and one built from #1695 to before #2890 refuses any kind but a spend
-/// limit; both refuse loudly until restarted, which the note below already
-/// asks for. One built between #1659 and #1695 ignores the field and drops
-/// it when it saves, which this binary cannot prevent.
+/// The two limit maps older binaries kept are no longer written at all
+/// (issue #3997, which ends the trade-off of #2890 and #3105). A limit a
+/// failed agent step meets is handed to the next cycle as a one-time limit
+/// event in `rotate/handoff/`, read and removed there, and nothing about it
+/// is stored in the ledger, so there is nothing to keep or drop here. An
+/// older rotator finds neither field and so holds no stored block on any
+/// login: it decides on its readings alone, and may move onto a login that
+/// met a limit until it reads that login itself. One built before #1659
+/// still refuses the other new fields, and refuses loudly until restarted,
+/// which the note below already asks for. One built between #1659 and #1695
+/// ignores the fields it does not know, which this binary cannot prevent.
 pub fn for_older_readers(l: &RotateLedger, older: bool) -> RotateLedger {
     let mut out = l.clone();
     if older {

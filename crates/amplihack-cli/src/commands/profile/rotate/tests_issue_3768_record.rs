@@ -52,7 +52,7 @@ fn n(s: &str) -> ProfileName {
 }
 
 #[test]
-fn a_credit_login_record_ends_at_the_stated_reset_and_writes_no_block() {
+fn a_credit_login_record_ends_at_the_stated_reset_and_hands_on_no_event() {
     let r = root();
     let at = now();
     assert!(
@@ -64,7 +64,7 @@ fn a_credit_login_record_ends_at_the_stated_reset_and_writes_no_block() {
         (rec.until, rec.stated, rec.credit),
         (at + 20 * DAY, true, true)
     );
-    assert!(r.ledger().overflow_blocked.is_empty(), "never a block");
+    assert!(handoff::pending(&r.rs).is_empty(), "never a limit event");
     // A plan login's record is still held to seven days.
     note_model_limit(&r.rs.root, &n("plan"), at, Some(at + 20 * DAY), FABLE);
     let plan = r.record("plan").expect("recorded");
@@ -84,7 +84,7 @@ fn a_credit_login_record_with_no_stated_reset_lasts_seven_days() {
 }
 
 #[test]
-fn a_credit_login_reset_past_the_block_span_is_not_recorded() {
+fn a_credit_login_reset_past_the_record_span_is_not_recorded() {
     let r = root();
     let at = now();
     assert!(!note_credit_model_limit(
@@ -134,7 +134,7 @@ fn a_busy_rotator_is_handed_the_credit_record_with_its_flag() {
     handoff::apply_pending(&r.rs, at + 1, &mut out);
     let rec = r.record("credit").expect("applied");
     assert_eq!((rec.until, rec.credit), (at + 20 * DAY, true));
-    assert!(r.ledger().overflow_blocked.is_empty());
+    assert!(handoff::pending(&r.rs).is_empty());
 }
 
 // --- How the ledger loads it ----------------------------------------------------------------

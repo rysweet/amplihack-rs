@@ -7,7 +7,8 @@
 //!
 //! Issue #3484: a swap onto a marked overflow profile is always recorded
 //! once the ledger shows it live, with `overflow` saying its tier and
-//! whether a spend block stood on it. Its room is that block state, not its
+//! whether it met a limit this cycle (`spend_block`, a name the record's
+//! readers keep; issue #3997: never a stored mark). Its room is that, not its
 //! plan figures, which a credit profile in use often has at 100%.
 //!
 //! Issue #3706: the record lists the models the login made live had no room
@@ -19,19 +20,15 @@
 //! measured reading is written with [`plan_figures`]: its known session
 //! figure and all-models week, and 100 for each unknown figure.
 
-use super::decide::target::standing_block;
 use super::decide::{Reading, Windows};
 use super::ledger::high_water;
 use super::ledger::model_limit::no_room_models;
 use super::ledger::{RotateLedger, RotateState};
 use super::log::Sink;
 use super::plan_room::no_room;
-use super::platform_block;
-use super::settings::credit_fallback_hook::credit_room;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::overflow::PLATFORM_TIER;
 use amplihack_utils::rotator_status::swap_record::{
     OverflowTarget, SWAP_FILE, SwapReading, SwapRecord,
 };
@@ -104,16 +101,6 @@ fn plan_figures(reading: &Reading, windows: Option<&Windows>) -> (u8, u8) {
 /// fallback for want of plan room, written as the record's overflow tier.
 /// No marked overflow profile has it (they are 1 to 9, or 10 for the API key).
 pub(super) use amplihack_utils::rotator_status::swap_record::CREDIT_FALLBACK_TIER as FALLBACK_TIER;
-
-/// Whether a spend block stands on the marked overflow profile `to`, at
-/// `tier`, at `now`: its own block in `overflow_blocked`, or the API-key
-/// block for the API-key profile. These are the decision's own tests of a
-/// standing block. A cycle that leaves such a profile live records its room
-/// with this same test (issue #3754).
-pub(super) fn spend_blocked(l: &RotateLedger, to: &ProfileName, tier: u8, now: i64) -> bool {
-    standing_block(&l.overflow_blocked, to, now).is_some()
-        || (tier == PLATFORM_TIER && platform_block::active(l, now).is_some())
-}
 
 /// Which rotator move a swap record says the cycle made (issues #3777 and
 /// #3851). A hand switch and an API-key move are [`RotatorMove::None`].
@@ -239,9 +226,9 @@ fn record_with_affinity(
 /// `Reading::Failed`, with the figures from its probe windows.
 /// `swapped_at` is when `swap_with` returned, never the cycle's start time.
 ///
-/// `tier` is `to`'s tier when it is a marked overflow profile (issue #3484).
-/// Such a target is recorded with whether a spend block stands on it in the
-/// ledger just loaded.
+/// `overflow` is `to`'s tier when it is a marked overflow profile (issue
+/// #3484) or the credit fallback (issue #3867), with whether the cycle found
+/// it without room on credits (`cycle_record`).
 ///
 /// Issue #3706: `models` is `to`'s probe windows from the cycle, if it was
 /// read, and `--week-at`; with the ledger's records they give the models
@@ -263,7 +250,7 @@ pub(super) fn after_swap(
     measured_at: i64,
     swapped_at: i64,
     organisations: (Option<&str>, Option<&str>),
-    tier: Option<u8>,
+    overflow: Option<OverflowTarget>,
     models: (Option<&Windows>, u8),
     rotator_move: RotatorMove,
 ) {
@@ -281,16 +268,6 @@ pub(super) fn after_swap(
         );
         return;
     };
-    // Issue #3867: the credit fallback, taken for want of plan room, is on
-    // credits: only a spend-limit or credit-limit block takes its room.
-    let overflow = tier.map(|tier| OverflowTarget {
-        tier,
-        spend_block: if tier == FALLBACK_TIER {
-            !credit_room(&l, to, swapped_at)
-        } else {
-            spend_blocked(&l, to, tier, swapped_at)
-        },
-    });
     let reading = others
         .iter()
         .find(|(n, _)| n == to)
@@ -347,8 +324,8 @@ fn switch_figures(l: &RotateLedger, to: &ProfileName, t: i64) -> (u8, u8) {
 /// those waits logged nothing until a person typed.
 ///
 /// The figures are [`switch_figures`]. `tier` is `to`'s tier when it is a
-/// marked overflow profile, recorded with whether a spend block stands on
-/// it. `no_room_models` is the ledger's standing model records for `to`.
+/// marked overflow profile. A switch is the person's choice and meets no
+/// limit, so the record never says the profile cannot spend (issue #3997). `no_room_models` is the ledger's standing model records for `to`.
 /// No organisation outcome is written: a hand switch has no organisation
 /// rule. Any reason it is not written is one log line, and the switch
 /// stands.
@@ -371,7 +348,7 @@ pub(super) fn after_switch(
     let (session, week) = switch_figures(&l, to, t);
     let overflow = tier.map(|tier| OverflowTarget {
         tier,
-        spend_block: spend_blocked(&l, to, tier, t),
+        spend_block: false,
     });
     let reading = Reading::Measured {
         session: f64::from(session),

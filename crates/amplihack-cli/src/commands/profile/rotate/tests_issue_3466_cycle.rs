@@ -1,12 +1,12 @@
 //! Issue #3466 in real cycles: a plan login the target rule would never pick
-//! (its week is above `--target-week-max`, or it has a recorded block) does
-//! not keep a marked overflow profile unused. Wired from `target_seen.rs`.
+//! (its week is above `--target-week-max`, or a limit event names it this
+//! cycle) does not keep a marked overflow profile unused. Wired from `target_seen.rs`.
 //!
 //! The fleet, the stub measurement and the clock are in
 //! `tests_issue_2910_fixture`: the real swap, ledger and log under a temporary
 //! HOME and profile root, with the stand-in usage source. `work` is live.
-//! `ceiling` is above the week ceiling at 0% of its session, `blocked` has a
-//! recorded block and reads below 100%, `full` is at 100% of its session and
+//! `ceiling` is above the week ceiling at 0% of its session, `limited` has a
+//! limit event each cycle reads (issue #3997) and reads below 100%, `full` is at 100% of its session and
 //! `credits` is the overflow profile. The clock is set by the test, so
 //! nothing sleeps.
 
@@ -45,21 +45,21 @@ const DAY: i64 = 86_400;
 fn logins_the_target_rule_would_not_pick_do_not_hold_overflow_closed() {
     let s = reporter();
     let wait = i64::try_from(s.overflow_wait).unwrap();
-    let f = fleet(&["ceiling", "blocked", "full", "credits"], &[]);
+    let f = fleet(&["ceiling", "limited", "full", "credits"], &[]);
     f.mark_overflow("credits");
-    f.block("blocked", "spend_limit", clock() + 3 * DAY);
+    f.limit("limited", "spend_limit", clock() + 3 * DAY);
     let t = clock();
     // Issue #3860: above the ceiling and without session room, so the
     // target rule would not pick it. With session room it is weekly room
     // and is taken before credits (`tests_issue_3860_cycle`).
     let ceiling = || probe(90.0, 98.0, Some(t + 600), Some(t + 5 * DAY));
-    let blocked = || probe(10.0, 10.0, None, None);
+    let limited = || probe(10.0, 10.0, None, None);
     let credits = || probe(0.0, 0.0, None, None);
 
     // A plan login resets inside the wait: nothing moves, and the log names it.
     let table = [
         ("ceiling", ceiling()),
-        ("blocked", blocked()),
+        ("limited", limited()),
         (
             "full",
             probe(100.0, 40.0, Some(t + wait / 3), Some(t + 3 * DAY)),
@@ -78,11 +78,12 @@ fn logins_the_target_rule_would_not_pick_do_not_hold_overflow_closed() {
         "the line names the holding login: {log}"
     );
     assert!(!held[0].contains("ceiling"), "{log}");
-    assert!(!held[0].contains("blocked"), "{log}");
+    assert!(!held[0].contains("limited"), "{log}");
 
     // Later, no plan login is a usable target and the next reset is past the
     // wait: the rotator moves onto the overflow profile.
     set_clock(t + wait + 60);
+    f.limit("limited", "spend_limit", clock() + 3 * DAY);
     let t2 = clock();
     let far = Some(t2 + 3 * DAY);
     let table = [
@@ -90,7 +91,7 @@ fn logins_the_target_rule_would_not_pick_do_not_hold_overflow_closed() {
             "ceiling",
             probe(90.0, 98.0, Some(t2 + 600), Some(t2 + 5 * DAY)),
         ),
-        ("blocked", blocked()),
+        ("limited", limited()),
         ("full", probe(100.0, 40.0, far, far)),
         ("credits", credits()),
     ];
@@ -102,17 +103,17 @@ fn logins_the_target_rule_would_not_pick_do_not_hold_overflow_closed() {
 
 /// The same fleet with the overflow profile live (`work`): the first cycle in
 /// which a plan login is a target moves back onto it. The ceiling login has
-/// come down to a week within the ceiling; the blocked one is still blocked.
+/// come down to a week within the ceiling; the limited one meets its limit again.
 #[test]
 fn the_rotator_moves_back_in_the_first_cycle_a_plan_login_is_a_target() {
-    let f = fleet(&["ceiling", "blocked", "full"], &[]);
+    let f = fleet(&["ceiling", "limited", "full"], &[]);
     f.mark_overflow("work");
     let t = clock();
-    f.block("blocked", "spend_limit", clock() + 3 * DAY);
+    f.limit("limited", "spend_limit", clock() + 3 * DAY);
     let far = Some(t + 3 * DAY);
     let table = [
         ("ceiling", probe(0.0, 50.0, None, Some(t + 5 * DAY))),
-        ("blocked", probe(10.0, 10.0, None, None)),
+        ("limited", probe(10.0, 10.0, None, None)),
         ("full", probe(100.0, 40.0, far, far)),
     ];
     let out = run(&f, reporter(), probe(0.0, 0.0, None, None), &table, &[]);

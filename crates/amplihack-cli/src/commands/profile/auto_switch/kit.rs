@@ -29,6 +29,6 @@ pub use super::swap::{
 #[cfg(test)]
 pub use super::usage::ModelWeek;
 pub use super::usage::ReadingSource;
-// Issue #3537: the stored readings a step's block on a plan login is read
-// against (`rotate::step_block::standing_blocks`).
+// Issue #3981: the stored readings the pin gate and the auto-switch readers
+// read for a full window (`rotate::step_block::full_reading`).
 pub use super::usage::{Reading, Window, plausible};

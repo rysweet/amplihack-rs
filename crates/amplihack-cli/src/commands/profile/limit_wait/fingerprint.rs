@@ -352,7 +352,7 @@ impl Watch {
 /// The login key [`Watch::login`] reads, under `root`: the rotate ledger's
 /// `live` profile, else the swap record's live login; `None` when neither
 /// can be read. Issue #3755: a `$HOME/.claude` step also reads it under the
-/// root it writes its limit block to (`Waiter::note_attempt_login`).
+/// root it hands its limit events to (`Waiter::note_attempt_login`).
 pub(crate) fn login_under(root: &Path) -> Option<(Source, String)> {
     let now = fsx::now();
     if let Some(live) = read_cycle(root, now).and_then(|c| c.live) {

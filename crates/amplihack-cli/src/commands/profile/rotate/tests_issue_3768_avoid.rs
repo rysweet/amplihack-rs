@@ -5,11 +5,12 @@
 //! The real `run_cycle` runs on the #3504 cycle fixture: a private HOME and
 //! profile root under the test's temporary folder, with the credit logins
 //! `first-credits` (tier 1, live), `team-credits` (tier 2) and
-//! `more-credits` (tier 3). A step's spend block on tier 1 is the swap
-//! point. The usage source is a stand-in (`Ctx.measure`) that hands fixed
-//! readings to the real decision, and the accepted-call check is a stub
-//! that accepts every login but tier 1 and keeps the logins it was asked
-//! about. `--overflow-ignores-model-week` names Fable, so the per-model rule
+//! `more-credits` (tier 3). A step's spend limit on tier 1, handed to the
+//! cycle as an event, is the swap point. The usage source is a stand-in
+//! (`Ctx.measure`) that hands fixed readings and this cycle's events to the
+//! real decision, and the entry-call check is a stub that accepts every
+//! login but tier 1 and keeps the logins it was asked about.
+//! `--overflow-ignores-model-week` names Fable, so the per-model rule
 //! of #3689 does not already pass over a login with a Fable record. A step
 //! waiting on Fable is stood in for by a marker this test process holds
 //! (`model_wait::hold`), as a waiting step does. The tests assert on the
@@ -21,8 +22,8 @@ use super::super::decide::{Probed, Reading};
 use super::super::ledger::model_limit::{self, ModelLimit};
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
 use super::super::settings::ModelSet;
-use super::super::spend_blocks::{call_check, model_wait};
-use super::super::step_block::note_limit_block;
+use super::super::spend_blocks::model_wait;
+use super::super::step_block::note_limit;
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, n};
 use super::super::tests_swap::{login, private};
 use super::tests_issue_3504_cycle::{TIER1, live_login, probed, tier1_live};
@@ -86,7 +87,7 @@ fn two_with_room(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
         .map(|c| (c.clone(), pick(c)))
         .collect();
     let extra = Extra {
-        accepted: call_check::for_cycle(ctx, snap).accepted,
+        limited: ctx.limited.clone(),
         ..Extra::default()
     };
     decide_with(ctx, snap, live, others, now(), &extra)
@@ -140,10 +141,10 @@ fn fable_record(f: &Fx, who: &str) {
     f.rs.save_ledger(&l).unwrap();
 }
 
-/// Runs one cycle after a spend block on tier 1, and returns which of
+/// Runs one cycle after a spend limit on tier 1, and returns which of
 /// tier 2 and tier 3 is live.
 fn moved_to(f: &Fx, c: &mut Ctx) -> Option<&'static str> {
-    note_limit_block(&f.root, &n(TIER1), now() - 60, None, LimitKind::Spend);
+    note_limit(&f.root, &n(TIER1), now() - 60, None, LimitKind::Spend);
     let (tier2, tier3) = (live_login(f, CREDITS), live_login(f, MORE));
     assert_eq!(run_cycle(c, Mode::Watch).unwrap(), CycleOutcome::Swapped);
     let home = f.home_login();

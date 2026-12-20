@@ -138,8 +138,10 @@ fn platform_live_needs_a_valid_live_name() {
     assert!(!s.platform_live);
 }
 
+/// Issue #3997: a ledger an older binary wrote may still hold its API-key
+/// mark; the reader ignores it.
 #[test]
-fn a_platform_block_in_the_ledger_does_not_change_capacity_or_overflow() {
+fn an_older_ledgers_api_key_mark_does_not_change_capacity_or_overflow() {
     let raw = format!(
         r#"{{"version":1,"live":"console","live_kind":"platform",
             "platform_block":{{"at":{a},"until":{u},"reason":"key_exhausted"}},

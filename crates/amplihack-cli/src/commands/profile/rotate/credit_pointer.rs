@@ -11,8 +11,11 @@
 //! treated as free: the pointer is written only when the rule would then
 //! move onto it. So every overflow rule, the overflow wait included, applies
 //! to the pointer exactly as it applies to a move onto a free credit login.
-//! A credit login with a standing block, an auto-switch hold, or a sign-in
-//! that has ended or ends inside `--sign-in-end-margin` is not usable.
+//! A credit login that has no room this cycle (a limit event, or a call on
+//! it not accepted), an auto-switch hold, or a sign-in that has ended or
+//! ends inside `--sign-in-end-margin` is not usable. Issue #3997 (R5): the
+//! pointer is written only for a login whose accepted-call check
+//! (`credit_entry`) was accepted in this cycle.
 //!
 //! The rotator acts only when no pointer exists, and records that it wrote
 //! the pointer in a file beside it (`pointer::rotator`), never in the shared
@@ -26,9 +29,10 @@
 //! live login with room, read with no named model week counted (issue #3885).
 //! Then the pointer is cleared if it still names that
 //! login, and the record is cleared either way. It also ends in any alerting
-//! cycle in which that login stops being pointable, for example when it gets
-//! a block: a recipe step that meets a session, weekly or spend limit on the
-//! pointed login writes that block (`step_block`).
+//! cycle in which that login stops being pointable, for example when a
+//! recipe step hands on a session, weekly or spend limit it met on the
+//! pointed login (`step_block`). Any cycle in which a call on that login is
+//! not accepted clears it too ([`end`]).
 //!
 //! Issue #3987: a pointer to the `--credit-fallback` login also ends at the
 //! first cycle that no longer takes the fallback, with or without a move
@@ -54,12 +58,10 @@
 use super::alert::NO_CAPACITY;
 use super::capacity::Room;
 use super::cycle::{Ctx, CycleOutcome};
-use super::decide::target::standing_block;
 use super::decide::target_msg::Line;
 use super::decide::target_seen::Seen;
 use super::decide::{Decision, Measured, Probed};
 use super::identify::{Account, Skip, excluded_offline::local_account};
-use super::ledger::{RotateLedger, active_blocks};
 use super::log::Sink;
 use super::observe::{Snap, affinity, live_name};
 use super::overflow::OverflowInput;
@@ -108,7 +110,7 @@ fn sign_in_ending(s: &Settings, snap: &Snap, name: &ProfileName, now: i64) -> bo
 
 /// The one credit login new launches should use, decided on the cycle's own
 /// facts in the decision step, for an ALERT decision only: exactly one
-/// credit login is kept out only by its running session (no standing block,
+/// credit login is kept out only by its running session (room this cycle,
 /// no auto-switch hold, its sign-in not ending), and the overflow rule, run
 /// again with that login as a candidate that read nothing, moves onto it.
 /// `None` otherwise, so two or more such logins give no pointer.
@@ -148,7 +150,8 @@ pub(super) fn pointable(
 /// running in its folder, on a host whose process table the cycle can read
 /// (`Snap::sees_sessions`; where it cannot, every profile is skipped as in
 /// use, and none is pointed at), and passes the checks of [`overflow_pointable`]:
-/// no standing block, no auto-switch hold, its sign-in not ending, and no
+/// no limit event or declined call this cycle, no auto-switch hold, its
+/// sign-in not ending, and no
 /// confirmed organisation crossing that `may_cross` does not allow.
 fn named_usable(
     ctx: &Ctx,
@@ -162,7 +165,7 @@ fn named_usable(
     let running = (snap.skips.iter()).any(|(s, k)| s == n && *k == Skip::NoLink);
     Ok(snap.sees_sessions
         && running
-        && standing_block(input.blocks, n, input.now).is_none()
+        && !input.no_room.contains(n)
         && !sign_in_ending(input.settings, snap, n, input.now)
         && auto_switch_held(&ctx.store, snap, n)?.is_none()
         && (may_cross || !crossing(ctx, snap, n)))
@@ -179,7 +182,7 @@ fn overflow_pointable(
     for e in &snap.overflow {
         let n = &e.name;
         if credit_session(snap, n)
-            && standing_block(input.blocks, n, input.now).is_none()
+            && !input.no_room.contains(n)
             && !sign_in_ending(input.settings, snap, n, input.now)
             && auto_switch_held(&ctx.store, snap, n)?.is_none()
             && !usable.contains(n)
@@ -216,8 +219,8 @@ fn crossing(ctx: &Ctx, snap: &Snap, to: &ProfileName) -> bool {
 }
 
 /// The login [`pointable`] named, while the live login has no room by
-/// [`Room`]'s rule and the cycle's ledger `l` (which holds the blocks this
-/// cycle recorded) has no standing block on it.
+/// [`Room`]'s rule, that met no limit this cycle and whose call was
+/// accepted in this cycle (issue #3997).
 ///
 /// A live login read fresh below 100% has room ([`Room::Fresh`]): its ALERT
 /// is advisory and the cycle is a stay, which [`end`] treats as the next
@@ -225,10 +228,11 @@ fn crossing(ctx: &Ctx, snap: &Snap, to: &ProfileName) -> bool {
 /// as measured. The same test on the reading with no named model week counted
 /// (`Seen::live_fresh`) has already been made: with that room the decision
 /// gives no login in `Seen::credit_pointable`.
-fn wanted(ctx: &Ctx, (seen, room): (&Seen, Room), l: &RotateLedger) -> Option<ProfileName> {
+fn wanted((seen, room): (&Seen, Room)) -> Option<ProfileName> {
     let to = seen.credit_pointable.as_ref()?;
-    let blocked = active_blocks(l, (ctx.now)()).contains_key(to.as_str());
-    (room != Room::Fresh && !blocked).then(|| to.clone())
+    let x = &seen.extra;
+    let usable = x.accepted.contains_key(to) && !x.limited.contains_key(to);
+    (room != Room::Fresh && usable).then(|| to.clone())
 }
 
 /// The ALERT-branch line of a real cycle. When [`wanted`] names a login and
@@ -242,11 +246,10 @@ pub(super) fn point(
     ctx: &Ctx,
     snap: &Snap,
     seen: (&Seen, Room),
-    l: &RotateLedger,
     line: Line,
 ) -> Result<Line, ProfileError> {
     let root = ctx.store.root();
-    let wanted = wanted(ctx, seen, l);
+    let wanted = wanted(seen);
     let mut held = ours_or_warn(root);
     if held.is_some() && held != wanted {
         pointer::clear(root)?;
@@ -281,8 +284,10 @@ pub(super) fn point(
 /// [`wanted`] never points in a cycle that ends in one. Issue #3885: so does
 /// any cycle whose live login has that room with no named model week counted
 /// (`fresh`, `Seen::live_fresh`), though the week at 100% makes the stay
-/// [`CycleOutcome::StayedUnread`]. Clears the pointer only while it still
-/// names the recorded login, then the record.
+/// [`CycleOutcome::StayedUnread`]. Issue #3997: so does any cycle in which
+/// a call on the pointed login was not accepted (`Extra::declined`). Clears
+/// the pointer only while it still names the recorded login, then the
+/// record.
 ///
 /// Issue #3987: a pointer to the `--credit-fallback` login lasts only while
 /// the cycle wants it (`Seen::credit_pointable`). A stay on a live login
@@ -300,12 +305,14 @@ pub(super) fn end(
     let moved = seen.live_fresh || matches!(outcome, CycleOutcome::Swapped | CycleOutcome::Stayed);
     let fallback = ctx.settings.credit_fallback;
     let unwanted = |h: &ProfileName| fallback.is(h) && seen.credit_pointable.as_ref() != Some(h);
-    if !moved && fallback.name().is_none() {
+    let declined = &seen.extra.declined;
+    if !moved && fallback.name().is_none() && declined.is_empty() {
         return Ok(());
     }
     let held = ours_or_warn(root);
     let early = !moved && held.as_ref().is_some_and(unwanted);
-    if !moved && !early {
+    let refused = held.as_ref().is_some_and(|h| declined.contains(h));
+    if !moved && !early && !refused {
         return Ok(());
     }
     if let Some(h) = &held {

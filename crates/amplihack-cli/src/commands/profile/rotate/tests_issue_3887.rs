@@ -15,8 +15,8 @@ use crate::commands::profile::rotate::identify::Account;
 use crate::commands::profile::rotate::ledger::bound::MAX_STATE;
 use crate::commands::profile::rotate::ledger::model_limit::{self, MAX_MODEL_LIMITS, ModelLimit};
 use crate::commands::profile::rotate::ledger::{
-    HandSuspect, LastCycle, MAX_ACCOUNT, MAX_BLOCKS, MAX_GUIDANCE_LINE, MAX_GUIDANCE_LINES,
-    OverflowBlock, RotateLedger,
+    HandSuspect, LastCycle, MAX_ACCOUNT, MAX_GUIDANCE_LINE, MAX_GUIDANCE_LINES, MAX_RECORDS,
+    RotateLedger,
 };
 use crate::commands::profile::rotate::login_identity::Identity;
 use crate::commands::profile::rotate::needs_sign_in::Login;
@@ -197,7 +197,6 @@ fn ledger_at_every_limit() -> RotateLedger {
     let now = chrono::Utc::now().timestamp();
     let names: Vec<String> = (0..MAX_PROFILES).map(long_name).collect();
     let free = |len: usize| "\"".repeat(len);
-    let kind = "k".repeat(32);
     let mut l = RotateLedger {
         live: Some(names[0].clone()),
         previous: Some(names[1].clone()),
@@ -253,15 +252,7 @@ fn ledger_at_every_limit() -> RotateLedger {
         };
         l.needs_sign_in.insert(name.clone(), ended);
     }
-    for name in names.iter().take(MAX_BLOCKS) {
-        let block = OverflowBlock {
-            model: None,
-            at: now,
-            until: now + 86_400,
-            reason: kind.clone(),
-            kind: Some(kind.clone()),
-        };
-        l.overflow_blocked.insert(name.clone(), block);
+    for name in names.iter().take(MAX_RECORDS) {
         let alert = SignInEndAlert {
             end: i64::MIN,
             days: false,

@@ -42,8 +42,8 @@
 //! ([`hold_unread`]); a login the cycle read counts as read even when the
 //! read showed no figures. A live login whose sign-in has ended, or that is
 //! excluded, cannot still run. Otherwise a live credit login can still run
-//! unless it is blocked: a full session or week window is not a limit on it.
-//! A live plan login can still run unless it is blocked or its session or
+//! unless it has no room this cycle: a full session or week window is not a limit on it.
+//! A live plan login can still run unless it has a limit event this cycle or its session or
 //! all-models week is at 100%; one model's week at 100% does not stop it,
 //! and nor does a read of it that failed.
 //!
@@ -199,9 +199,9 @@ pub(super) fn live(snap: &Snap) -> Live {
 
 /// Issue #3734: whether the live login of `m` can still run. A live login
 /// whose sign-in has ended or that is excluded cannot. A live overflow login
-/// is otherwise stopped only by a block (`Seen::live_spent`): a full session
+/// is otherwise stopped only by having no room this cycle (`Seen::live_spent`): a full session
 /// or week window is not a limit on a credit login. A live plan login is
-/// stopped by a block (`Seen::live_blocked`) or by its session or all-models
+/// stopped by a limit event this cycle (`Seen::live_limited`) or by its session or all-models
 /// week at 100%; one model's week at 100% does not stop it, and nor does a
 /// read of it that failed, which is no evidence that it cannot serve.
 fn live_can_run(m: &Measurement, live: Live) -> bool {
@@ -217,7 +217,7 @@ fn live_can_run(m: &Measurement, live: Live) -> bool {
             matches!(live.reading, Reading::Exhausted { session: Some(s), .. } if s >= 100.0);
         session || full(live.windows.session) || full(live.windows.week)
     });
-    !m.seen.live_spent && m.seen.live_blocked.is_none() && !spent
+    !m.seen.live_spent && m.seen.live_limited.is_none() && !spent
 }
 
 /// Issue #3734: `m` made a stay on the unconfirmed note, with the overflow

@@ -14,7 +14,8 @@
 //! ```
 //!
 //! A swap onto a marked overflow profile (issue #3484) adds `overflow`, with
-//! the profile's tier and whether a spend block stood on it:
+//! the profile's tier and whether it met a limit in the cycle that moved
+//! onto it (`spend_block`, a name kept for the record's readers):
 //!
 //! ```json
 //! {"seq":8,"live_login":"team-credits","from_login":"work",
@@ -75,18 +76,18 @@ pub const API_KEY_TIER: u8 = 10;
 /// The login made live is a marked overflow profile (issue #3484). It is
 /// billed per token, so its plan figures say nothing about whether it can
 /// be used: a credit profile in use is often at 100% of its plan week. What
-/// decides is whether a spend block stood on it.
+/// decides is whether it met a limit in the cycle that moved onto it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverflowTarget {
     /// Its tier in `overflow=`: 1 to 9 for a credit profile, 10 for the
     /// API-key profile, and [`CREDIT_FALLBACK_TIER`] (0) for the rotator's
     /// credit fallback taken for want of plan room (issue #3867), whose
-    /// `spend_block` is an active spend-limit or credit-limit block. Only
+    /// `spend_block` is a spend limit or credit limit met that cycle. Only
     /// [`SwapRecord::rotator_move_between_logins`] reads it, to tell that
     /// move from a move onto a marked overflow profile.
     pub tier: u8,
-    /// A spend block stood on it when the record was written: its own, or
-    /// the API-key block for the API-key profile.
+    /// It met a limit in the cycle that wrote the record, so it has no room
+    /// to spend. The name is kept so older and newer records read alike.
     pub spend_block: bool,
 }
 
@@ -172,8 +173,8 @@ impl SwapRecord {
     }
 
     /// Whether the login this record made live has room. For a marked
-    /// overflow profile ([`SwapRecord::overflow`]), that no spend block
-    /// stood on it; for any other login, both windows under 100%. The one
+    /// overflow profile ([`SwapRecord::overflow`]), that it met no limit in
+    /// the cycle that moved onto it; for any other login, both windows under 100%. The one
     /// rule [`judge_at`] and a standing session's relaunch (issue #2912)
     /// both use.
     pub fn has_room(&self) -> bool {
@@ -210,8 +211,8 @@ pub enum Judgement {
     /// that stops in between stopped on the login swapped away from.
     Stale,
     /// The login swapped to has no room ([`SwapRecord::has_room`]): a
-    /// window at or above 100%, or, for a marked overflow profile, a spend
-    /// block. Issue #3706: for a stop on one model's limit
+    /// window at or above 100%, or, for a marked overflow profile, a limit
+    /// met in the cycle that moved onto it. Issue #3706: for a stop on one model's limit
     /// ([`judge_model_at`]), also no room for that model.
     NoRoom,
     /// A new swap after the stop, onto a login with room.

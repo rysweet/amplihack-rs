@@ -51,7 +51,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// The entry call: what one call naming the model on the login showed.
-/// `live` says the login is the one in `~/.claude`.
+/// `key` says the login is the API-key profile (issue #3997), called on
+/// the home key as `call_check::CallCheckFn` has it.
 pub(in crate::commands::profile::rotate) type EntryCheckFn =
     fn(&Ctx, &ProfileName, bool, LimitModel, Duration) -> CallReply;
 
@@ -61,12 +62,13 @@ pub(in crate::commands::profile::rotate) type EntryCheckFn =
 pub(in crate::commands::profile::rotate) fn check(
     ctx: &Ctx,
     name: &ProfileName,
-    live: bool,
+    key: bool,
     model: LimitModel,
     timeout: Duration,
 ) -> CallReply {
     let model = model.noun().to_ascii_lowercase();
-    usage_cmd::call_reply(&ctx.store, name, live, Some(&model), timeout)
+    let via = super::call_check::via(key);
+    usage_cmd::call_reply(&ctx.store, name, via, Some(&model), timeout)
 }
 
 /// The logins this cycle's entry calls allowed, and those they refused.
@@ -89,7 +91,8 @@ impl Entries {
 impl Extra {
     /// The logins the decision counts as without room this cycle: credit
     /// logins whose call was declined (#3627) or passed over for a model
-    /// record (#3768), and logins an entry call refused (#3818).
+    /// record (#3768), logins an entry call refused (#3818), and logins a
+    /// limit event names this cycle (#3997).
     pub(in crate::commands::profile::rotate) fn kept_out(
         &self,
     ) -> impl Iterator<Item = &ProfileName> {
@@ -97,10 +100,12 @@ impl Extra {
             .iter()
             .chain(&self.model_avoided)
             .chain(&self.model_entry.refused)
+            .chain(self.limited.keys())
     }
 
-    /// Whether [`kept_out`](Self::kept_out) holds `name`.
-    pub(in crate::commands::profile::rotate) fn keeps_out(&self, name: &ProfileName) -> bool {
+    /// Whether a call this cycle keeps `name` out: [`kept_out`](Self::kept_out)
+    /// without the limit events, which the credit fallback weighs by kind.
+    pub(in crate::commands::profile::rotate) fn called_out(&self, name: &ProfileName) -> bool {
         self.declined.contains(name)
             || self.model_avoided.contains(name)
             || self.model_entry.refused.contains(name)

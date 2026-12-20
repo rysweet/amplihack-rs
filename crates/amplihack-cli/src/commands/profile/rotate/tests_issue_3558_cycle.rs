@@ -258,7 +258,7 @@ fn a_passed_reset_whose_re_read_fails_is_unknown_as_a_failed_probe_is() {
 #[test]
 fn with_credit_blocked_the_plan_login_with_fresh_capacity_is_chosen() {
     let f = issue_fleet(&[]);
-    f.block("credit", "spend_limit", clock() + DAY);
+    f.limit("credit", "spend_limit", clock() + DAY);
     let out = cycle(&f, &issue_table(), &[("p6", roomy())]);
     let log = f.log();
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
@@ -407,9 +407,9 @@ fn make_key(f: &Fleet, who: &str) {
 }
 
 #[test]
-fn off_a_blocked_credit_login_plan_logins_near_their_limit_give_way_to_a_credit_login_not_the_api_key()
+fn off_a_limited_credit_login_plan_logins_near_their_limit_give_way_to_a_credit_login_not_the_api_key()
  {
-    // `work` is a credit login with a spend block, in `org-a` with `p2`, a
+    // `work` is a credit login with a spend limit event, in `org-a` with `p2`, a
     // plan login near its limit. `c2` is a usable credit login in `org-b`,
     // and `key` a marked API key with no organisation.
     let f = fleet(
@@ -420,7 +420,7 @@ fn off_a_blocked_credit_login_plan_logins_near_their_limit_give_way_to_a_credit_
     f.mark_overflow("work");
     f.mark_overflow("c2");
     f.mark_overflow("key");
-    f.block("work", "spend_limit", clock() + DAY);
+    f.limit("work", "spend_limit", clock() + DAY);
     READS.with(|r| r.borrow_mut().clear());
     FRESH.with(|g| g.borrow_mut().clear());
     let table = [

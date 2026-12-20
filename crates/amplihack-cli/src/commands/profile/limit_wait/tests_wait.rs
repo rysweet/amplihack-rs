@@ -12,7 +12,7 @@
 //! Wired from `limit_wait/mod.rs` with `#[cfg(test)] mod tests_wait;`.
 
 use super::plan::{Bound, Plan, PlanKind};
-use super::wait::{BlockEnd, End, WaitDeps, wait};
+use super::wait::{End, WaitDeps, wait};
 
 /// 2026-10-18 08:00:00 -07:00.
 pub(super) const T0: i64 = 1_792_335_600;
@@ -72,16 +72,6 @@ pub(super) struct Fake {
     /// Virtual seconds at which a watched file is written without anything
     /// the checks read changing.
     pub(super) writes: Vec<i64>,
-    /// Virtual second from which the block on the credit login the wait is
-    /// for reads as lifted (issue #3627): the rotator's write after a call
-    /// on that login was accepted.
-    pub(super) lifted_from: Option<i64>,
-    /// Virtual second from which that block reads as ended at its own end
-    /// (issue #3627): the rotator's save that dropped it with no call
-    /// accepted.
-    pub(super) ended_from: Option<i64>,
-    /// The virtual second of each reading of that block.
-    pub(super) lift_probes: Vec<i64>,
     /// Virtual second from which the rotator's credit pointer names a login
     /// the attempt's launch did not resolve (issue #3733).
     pub(super) pointed_from: Option<i64>,
@@ -111,9 +101,6 @@ impl Fake {
             full_from: None,
             full_probes: Vec::new(),
             writes: Vec::new(),
-            lifted_from: None,
-            ended_from: None,
-            lift_probes: Vec::new(),
             pointed_from: None,
             pointer_probes: Vec::new(),
         }
@@ -125,7 +112,7 @@ impl Fake {
 
     /// Every virtual second at which a watched file is written: a change of
     /// fingerprint, of either capacity source, of the login key, of the
-    /// room the rotator records or of a credit login's block, and the bare
+    /// room the rotator records or of the credit pointer, and the bare
     /// writes.
     fn file_writes(&self) -> Vec<i64> {
         let mut at: Vec<i64> = self.prints.iter().map(|(t, _)| *t).collect();
@@ -133,8 +120,6 @@ impl Fake {
         at.extend(self.other_from);
         at.extend(self.login_changed_from);
         at.extend(self.change_room_from);
-        at.extend(self.lifted_from);
-        at.extend(self.ended_from);
         at.extend(self.pointed_from);
         at.extend(self.writes.iter().copied());
         at
@@ -229,18 +214,6 @@ impl WaitDeps for Fake {
         self.other_from.is_some_and(|t| self.elapsed() >= t)
     }
 
-    fn block_ended(&mut self) -> Option<BlockEnd> {
-        self.lift_probes.push(self.elapsed());
-        let from = |at: Option<i64>| at.is_some_and(|t| self.elapsed() >= t);
-        if from(self.lifted_from) {
-            Some(BlockEnd::Lifted)
-        } else if from(self.ended_from) {
-            Some(BlockEnd::Ended)
-        } else {
-            None
-        }
-    }
-
     fn credit_pointed(&mut self) -> bool {
         self.pointer_probes.push(self.elapsed());
         self.pointed_from.is_some_and(|t| self.elapsed() >= t)
@@ -297,28 +270,6 @@ fn a_deadline_reached_is_the_reset_reached() {
         assert_eq!(wait(&plan, &mut f), End::ResetReached, "{:?}", plan.kind);
         assert_eq!(f.elapsed(), 75, "{:?} ended at {}", plan.kind, f.elapsed());
     }
-}
-
-/// Issue #2967: a deadline another login's reset set (`earliest_reset+margin`)
-/// is a reset passing too, so reaching it is `reset reached`, on a reset wait
-/// and a capacity wait alike; the retry then runs on that login. It is not a
-/// login-change wait, so a login with room written before the deadline still
-/// ends it early, and the wait reads its files no more often than any other.
-#[test]
-fn a_deadline_another_logins_reset_set_is_the_reset_reached() {
-    for kind in [PlanKind::Reset, PlanKind::Capacity] {
-        let plan = Plan::for_test(T0 + 75, Bound::EarliestReset, kind, Some(T0 + 3_600));
-        let mut f = Fake::new();
-        assert_eq!(wait(&plan, &mut f), End::ResetReached, "{kind:?}");
-        assert_eq!(f.elapsed(), 75, "{kind:?} ended at {}", f.elapsed());
-        assert_eq!(f.other_probes, vec![0], "{kind:?}: read once, as it began");
-    }
-    let plan = Plan::for_test(T0 + 600, Bound::EarliestReset, PlanKind::Reset, None);
-    assert!(plan.capacity_may_end());
-    let mut f = Fake::new();
-    f.other_from = Some(40);
-    assert_eq!(wait(&plan, &mut f), End::OtherCapacity);
-    assert_eq!(f.elapsed(), 40, "ended on the write, not the deadline");
 }
 
 /// Issue #2911: a wait with no deadline is ended by no clock. With nothing

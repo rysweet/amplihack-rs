@@ -1,25 +1,27 @@
-//! Issue #3994 (a): a step stopped by a session or weekly limit message that
-//! names no model, on a plan login, with its own model known, does not lose
-//! the limit when the next reading shows both windows below 100%. The block
-//! it writes states its model, and the reading that ends the block leaves
-//! the #3706 record for that model in its place, so the same cycle moves to
-//! a plan login with room for the model.
+//! Issue #3994 (a) with no block (#3997): a step stopped by a session or
+//! weekly limit message that names no model, on a plan login, with its own
+//! model known, does not lose the limit when the next reading shows both
+//! windows below 100%. The step hands the rotator its one-time limit event
+//! and, with it, the #3706 record of a limit on its model. The next cycle
+//! counts the login as having no room for that cycle only, writes the
+//! record, and moves to a plan login with room for the model. Nothing that
+//! keeps the whole login out is stored.
 //!
-//! Each test writes the step's block with the real step writer
-//! (`step_block::spend::note_on_login`) into the fixture's own rotate
-//! ledger, then runs the real `run_cycle` on the shared scenario fixture: a
+//! Each test hands the stop on with the real step writer
+//! (`step_block::spend::note_on_login`) under the fixture's own rotate
+//! state, then runs the real `run_cycle` on the shared scenario fixture: a
 //! private HOME and profile root in a temporary folder, `work` live, and
 //! scripted readings on a synthetic clock. The tests assert on decisions,
-//! the live login, the ledger and the number of lines. Logins are generic
-//! names. Wired from `observe.rs`.
+//! the live login, the ledger, the hand-off folder and the number of lines.
+//! Logins are generic names. Wired from `observe.rs`.
 
 use super::super::cycle::CycleOutcome;
+use super::super::decide::Probed;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{Fleet, lines_with, name};
-use super::super::decide::{Decision, Probed};
-use super::super::ledger::OverflowBlock;
-use super::super::ledger::model_limit::{self, ModelLimit};
 use super::super::log::msg;
 use super::super::settings::HostModels;
+use super::super::spend_blocks::WEEK_LIMIT;
+use super::super::step_block::handoff;
 use super::super::step_block::spend::note_on_login;
 use super::tests_issue_3670::{SCENARIO, cycle, exercise, reading};
 use crate::commands::recipe::run::limit_patterns::LimitKind;
@@ -35,10 +37,20 @@ fn stop_at(start: i64) -> (i64, i64) {
     (start - 600, start + 3 * DAY)
 }
 
-/// Writes the step's block on `who` for a weekly stop naming no model, the
-/// step's own model being `model`, and returns how often the step's model
-/// was asked for.
+/// Hands on the step's stop on `who` for a weekly limit naming no model,
+/// the step's own model being `model`, and returns how often the step's
+/// model was asked for.
 fn step_stop(f: &Fleet, who: &str, start: i64, model: Option<LimitModel>) -> u32 {
+    step_stop_as(f, who, start, model, (LimitKind::Weekly, None))
+}
+
+fn step_stop_as(
+    f: &Fleet,
+    who: &str,
+    start: i64,
+    model: Option<LimitModel>,
+    window: (LimitKind, Option<LimitKind>),
+) -> u32 {
     let mut l = f.e.rs.load_ledger().unwrap().unwrap();
     if l.live.is_none() {
         l.live = Some("work".into());
@@ -50,24 +62,8 @@ fn step_stop(f: &Fleet, who: &str, start: i64, model: Option<LimitModel>) -> u32
         asked.set(asked.get() + 1);
         model
     };
-    note_on_login(
-        &f.e.root,
-        &name(who),
-        at,
-        Some(until),
-        (LimitKind::Weekly, None),
-        step,
-    );
+    note_on_login(&f.e.root, &name(who), at, Some(until), window, step);
     asked.get()
-}
-
-fn block(f: &Fleet, who: &str) -> Option<OverflowBlock> {
-    let l = f.e.rs.load_ledger().unwrap().unwrap();
-    l.overflow_blocked.get(who).cloned()
-}
-
-fn decisions() -> Vec<Decision> {
-    SCENARIO.with(|s| s.borrow().decisions.iter().map(|d| d.1.clone()).collect())
 }
 
 fn confirm_with(p: &Probed) {
@@ -91,17 +87,20 @@ fn readings(start: i64) -> (Probed, [(&'static str, Probed); 2]) {
     (live, table)
 }
 
+fn waiting(f: &Fleet) -> usize {
+    handoff::pending(&f.e.rs).len()
+}
+
 #[test]
-fn t_a_a_weekly_stop_naming_no_model_on_fable_moves_once_a_reading_shows_room() {
+fn t_a_a_weekly_stop_naming_no_model_on_fable_moves_and_keeps_the_record() {
     exercise(&["other"], |f, ctx, start| {
         assert_eq!(step_stop(f, "work", start, Some(FABLE)), 1);
         let (at, until) = stop_at(start);
-        // The block is today's, with its end and reason, and states Fable.
-        let b = block(f, "work").expect("the step's block");
-        assert_eq!((b.at, b.until), (at, until));
-        assert_eq!(b.model.as_deref(), Some("Fable"));
-        assert_eq!(b.kind.as_deref(), Some("week_limit"));
-        assert_eq!(b.reason, "spend_limit");
+        // The step stores nothing: an event and a model record wait in the
+        // hand-off folder for the next cycle.
+        assert_eq!(waiting(f), 2, "{}", f.log());
+        let l = f.e.rs.load_ledger().unwrap().unwrap();
+        assert_eq!(l.model_limits.len(), 0);
 
         let (live, table) = readings(start);
         confirm_with(&table[1].1);
@@ -109,183 +108,124 @@ fn t_a_a_weekly_stop_naming_no_model_on_fable_moves_once_a_reading_shows_room() 
         assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
         assert!(f.live_is("other"), "{}", f.log());
 
-        // The ledger holds the #3706 record with the block's end, and no
-        // standing block.
+        // The cycle wrote the #3706 record as #3995's would be, with the
+        // stop's own time and the stated reset, and removed both files.
         let l = f.e.rs.load_ledger().unwrap().unwrap();
         let rec = l.model_limits.get("work", FABLE);
         let rec = rec.unwrap_or_else(|| panic!("{l:?}\n{}", f.log()));
         assert_eq!((rec.at, rec.until), (at, until));
         assert!(rec.stated && !rec.credit);
-        assert!(rec.until <= b.until);
-        let standing = l.overflow_blocked.get("work");
-        assert!(standing.is_none_or(|b| b.until <= start), "{standing:?}");
-        // One line names the login and the model.
-        let line = msg::block_left_model_limit(&name("work"), FABLE, until);
-        assert_eq!(lines_with(&f.log(), &line).len(), 1, "{}", f.log());
+        assert_eq!(waiting(f), 0);
+        let log = f.log();
+        let event = msg::limit_event(&name("work"), WEEK_LIMIT);
+        assert_eq!(lines_with(&log, &event).len(), 1, "{log}");
+        let record = msg::handed_on_model_limit(&name("work"), FABLE, until);
+        assert_eq!(lines_with(&log, &record).len(), 1, "{log}");
     });
 }
 
 #[test]
-fn t_a_twin_with_the_model_unknown_the_block_is_as_before_and_nothing_is_left() {
+fn the_event_is_read_by_one_cycle_and_the_record_outlasts_it() {
+    exercise(&["other"], |f, ctx, start| {
+        step_stop(f, "work", start, Some(FABLE));
+        let (live, table) = readings(start);
+        confirm_with(&table[1].1);
+        assert_eq!(cycle(ctx, start, live, &table), CycleOutcome::Swapped);
+        // The next cycle reads no event. `other` has room, so it stays, and
+        // the record on `work` still stands.
+        let later = start + 600;
+        let live = reading(later, 20.0, 60.0, &[(40.0, later + 2 * DAY)]);
+        let table = [
+            ("spare", reading(later, 20.0, 40.0, &[(100.0, later + DAY)])),
+            ("work", reading(later, 10.0, 55.0, &[])),
+        ];
+        let outcome = cycle(ctx, later, live, &table);
+        assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        assert!(f.live_is("other"));
+        let log = f.log();
+        let event = msg::limit_event(&name("work"), WEEK_LIMIT);
+        assert_eq!(lines_with(&log, &event).len(), 1, "{log}");
+        let l = f.e.rs.load_ledger().unwrap().unwrap();
+        assert!(l.model_limits.get("work", FABLE).is_some(), "{log}");
+    });
+}
+
+#[test]
+fn t_a_twin_with_the_model_unknown_the_event_alone_is_handed_on() {
     exercise(&["other"], |f, ctx, start| {
         assert_eq!(step_stop(f, "work", start, None), 1);
-        let (at, until) = stop_at(start);
-        let b = block(f, "work").expect("the step's block");
-        assert_eq!((b.at, b.until), (at, until));
-        let json = serde_json::to_value(&b).unwrap();
-        let mut keys: Vec<&str> = json
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(|k| k.as_str())
-            .collect();
-        keys.sort_unstable();
-        assert_eq!(keys, ["at", "kind", "reason", "until"]);
-
+        assert_eq!(waiting(f), 1);
         let (live, table) = readings(start);
+        confirm_with(&table[1].1);
         let outcome = cycle(ctx, start, live, &table);
-        assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("work"));
-        assert_eq!(decisions()[0], Decision::Stay);
+        // The event moves off `work` once, as for any limit naming no model.
+        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
         let l = f.e.rs.load_ledger().unwrap().unwrap();
         assert_eq!(l.model_limits.len(), 0);
-        let standing = l.overflow_blocked.get("work");
-        assert!(standing.is_none_or(|b| b.until <= start), "{standing:?}");
+        assert_eq!(waiting(f), 0);
     });
 }
 
 #[test]
-fn a_fable_stop_on_a_login_whose_block_stands_keeps_its_model_and_moves() {
-    // A first step, its model unknown, blocks `work` with no model. A second
-    // step on Fable meets the same stop a moment later and finds that block
-    // standing. Its model is kept as the record its block would have left,
-    // so the next reading moves off `work` for Fable, as it does when a busy
-    // rotator is handed the same stop. The record holds Fable only: the
-    // reading shows room, so the first block ends as it does on main, and
-    // `work` is back for every other model.
-    exercise(&["other"], |f, ctx, start| {
-        step_stop(f, "work", start, None);
-        assert_eq!(step_stop(f, "work", start, Some(FABLE)), 1);
-        let (at, until) = stop_at(start);
-        let b = block(f, "work").expect("the first step's block");
-        assert_eq!(b.model, None, "the standing block is kept as it is");
-        let rec = f.e.rs.load_ledger().unwrap().unwrap();
-        let rec = *rec.model_limits.get("work", FABLE).expect("the record");
-        assert_eq!(
-            (rec.at, rec.until, rec.stated, rec.credit),
-            (at, until, true, false)
-        );
-        let line = msg::step_model_limit(&name("work"), FABLE, until);
-        assert_eq!(lines_with(&f.log(), &line).len(), 1, "{}", f.log());
-
-        let (live, table) = readings(start);
-        confirm_with(&table[1].1);
-        let outcome = cycle(ctx, start, live, &table);
-        assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("other"), "{}", f.log());
-        // The record is set aside when the block's room test reads `work`
-        // (`block_model::without_stated_since`), so the 55% reading ends the
-        // block, and the record alone stays, to its stated reset.
-        let l = f.e.rs.load_ledger().unwrap().unwrap();
-        let standing = l.overflow_blocked.get("work");
-        assert!(
-            standing.is_none_or(|b| b.until <= start),
-            "{standing:?}\n{}",
-            f.log()
-        );
-        let ended = msg::block_room_seen(&name("work"));
-        assert_eq!(lines_with(&f.log(), &ended).len(), 1, "{}", f.log());
-        let kept = l.model_limits.get("work", FABLE).expect("the record stays");
-        assert_eq!((kept.at, kept.until), (at, until));
-    });
-}
-
-#[test]
-fn a_stated_record_older_than_the_block_still_counts_in_its_room_test() {
-    // A Fable record written before a model-less block is not what a later
-    // step stated beside that block, so it is read as before (#3706): the
-    // full Fable week it presents keeps the block standing, as on main.
-    exercise(&["other"], |f, ctx, start| {
-        let (at, until) = stop_at(start);
-        let mut l = f.e.rs.load_ledger().unwrap().unwrap();
-        let rec = ModelLimit {
-            at: at - 60,
-            until,
-            stated: true,
-            credit: false,
-        };
-        assert_eq!(
-            model_limit::insert(&mut l, &name("work"), FABLE, rec, start),
-            Ok(true)
-        );
-        f.e.rs.save_ledger(&l).unwrap();
-        step_stop(f, "work", start, None);
-        assert_eq!(block(f, "work").map(|b| b.at), Some(at));
-        let (live, table) = readings(start);
-        confirm_with(&table[1].1);
-        cycle(ctx, start, live, &table);
-        let l = f.e.rs.load_ledger().unwrap().unwrap();
-        let standing = l.overflow_blocked.get("work").expect("the block");
-        assert_eq!((standing.at, standing.until), (at, until), "{}", f.log());
-    });
-}
-
-#[test]
-fn a_model_the_host_does_not_count_does_not_move_it() {
-    exercise(&["other"], |f, ctx, start| {
-        ctx.settings.models = HostModels::of(&[LimitModel::Opus]);
-        step_stop(f, "work", start, Some(FABLE));
-        let (live, table) = readings(start);
-        let outcome = cycle(ctx, start, live, &table);
-        assert_ne!(outcome, CycleOutcome::Swapped, "{}", f.log());
-        assert!(f.live_is("work"));
-        assert_eq!(decisions()[0], Decision::Stay);
-    });
-}
-
-#[test]
-fn a_block_that_no_reading_ends_leaves_no_record() {
+fn a_full_week_reading_moves_as_before_and_the_record_is_still_written() {
     exercise(&["other"], |f, ctx, start| {
         step_stop(f, "work", start, Some(FABLE));
-        // The week is still full: the block stands, and the login has no
-        // room at all, as before.
         let live = reading(start, 10.0, 100.0, &[]);
         let (_, table) = readings(start);
         confirm_with(&table[1].1);
         cycle(ctx, start, live, &table);
+        assert!(f.live_is("other"), "{}", f.log());
         let l = f.e.rs.load_ledger().unwrap().unwrap();
-        assert_eq!(l.model_limits.len(), 0);
-        assert!(
-            l.overflow_blocked
-                .get("work")
-                .is_some_and(|b| b.until > start)
-        );
+        assert_eq!(l.model_limits.len(), 1);
     });
 }
 
 #[test]
-fn a_credit_login_keeps_its_block_and_the_step_model_is_not_read() {
-    exercise(&["other"], |f, _ctx, start| {
-        f.mark_overflow("work");
-        assert_eq!(step_stop(f, "work", start, Some(FABLE)), 0);
-        let b = block(f, "work").expect("the step's block");
-        assert_eq!(b.model, None);
+fn a_model_the_host_does_not_count_is_recorded_and_moves_nothing_on_its_own() {
+    exercise(&["other"], |f, ctx, start| {
+        ctx.settings.models = HostModels::of(&[LimitModel::Opus]);
+        step_stop(f, "work", start, Some(FABLE));
+        let (live, table) = readings(start);
+        confirm_with(&table[1].1);
+        // The event moves off `work` for this cycle. The record is kept, and
+        // the host does not count Fable, so later cycles decide without it.
+        assert_eq!(cycle(ctx, start, live, &table), CycleOutcome::Swapped);
+        let l = f.e.rs.load_ledger().unwrap().unwrap();
+        assert!(l.model_limits.get("work", FABLE).is_some());
     });
 }
 
 #[test]
-fn a_spend_stop_stating_a_week_keeps_its_block_with_no_model() {
+fn a_stop_with_no_stated_reset_hands_on_the_event_alone() {
     exercise(&["other"], |f, _ctx, start| {
         let mut l = f.e.rs.load_ledger().unwrap().unwrap();
         l.live = Some("work".into());
         f.e.rs.save_ledger(&l).unwrap();
-        let (at, until) = stop_at(start);
-        let window = (LimitKind::Spend, Some(LimitKind::Weekly));
-        note_on_login(&f.e.root, &name("work"), at, Some(until), window, || {
-            panic!("the step's model is not read for a spend stop stating a window")
+        let window = (LimitKind::Weekly, None);
+        note_on_login(&f.e.root, &name("work"), start - 600, None, window, || {
+            Some(FABLE)
         });
-        let b = block(f, "work").expect("the step's block");
-        assert_eq!(b.model, None);
+        assert_eq!(waiting(f), 1);
+    });
+}
+
+#[test]
+fn a_credit_login_hands_on_no_record_and_the_step_model_is_not_read() {
+    exercise(&["other"], |f, _ctx, start| {
+        f.mark_overflow("work");
+        assert_eq!(step_stop(f, "work", start, Some(FABLE)), 0);
+        let l = f.e.rs.load_ledger().unwrap().unwrap();
+        assert_eq!(l.model_limits.len(), 0);
+    });
+}
+
+#[test]
+fn a_spend_stop_stating_a_week_hands_on_its_event_with_no_record() {
+    exercise(&["other"], |f, _ctx, start| {
+        let window = (LimitKind::Spend, Some(LimitKind::Weekly));
+        let asked = step_stop_as(f, "work", start, None, window);
+        assert_eq!(asked, 0, "the step's model is not read for this stop");
+        assert_eq!(waiting(f), 1);
         let l = f.e.rs.load_ledger().unwrap().unwrap();
         assert_eq!(l.model_limits.len(), 0);
     });

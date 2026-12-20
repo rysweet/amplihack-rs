@@ -49,7 +49,7 @@ pub(super) fn newer_than(last: Option<&super::super::ledger::LastCycle>, measure
 /// measurement's lines only the `wake: read` line, which says what the walk
 /// did not read, is written, then the stop line. A cut cycle concludes
 /// nothing, so it writes no cycle line and no decision line, and acts on
-/// nothing: no swap, no block and no ledger save.
+/// nothing: no swap, no limit event taken and no ledger save.
 pub(super) fn stopped(
     out: &mut super::super::log::Sink,
     m: &super::super::observe::Measurement,

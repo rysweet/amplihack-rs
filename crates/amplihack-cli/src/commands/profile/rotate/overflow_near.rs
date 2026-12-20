@@ -20,14 +20,14 @@
 //! - On a credit tier, such a login is not a way off, so the rotator does not
 //!   leave credits for a login it would leave again a cycle later. Issue
 //!   #1906, rule 1: every way off a working overflow login onto a plan
-//!   login (`overflow-out`, and `last` off the API key without a block)
+//!   login (`overflow-out`, and `last` off the API key with no limit event)
 //!   takes only a login with session room (`session_room::with_room`): its
 //!   session below `--session-at` and at or below `--session-at` minus
 //!   `--margin`. With `--session-at 95 --margin 3` a login at 93% or 98% is
 //!   never taken; the per-token tiers, a stay or the ALERT apply instead.
 //!
 //! - Issues #3538, #3568 and #3758: off a live login that cannot serve (a
-//!   credit login that cannot spend, or the API key while blocked), when no
+//!   credit login that cannot spend, or the API key while limited), when no
 //!   credit login or API key can take the work, the way off is
 //!   [`serve_way`]: a plan login with session room; else, rule 1 set aside,
 //!   the best eligible plan login below 100% of both windows
@@ -283,7 +283,7 @@ pub(super) fn model_way(
 /// Issue #3736: the session use of a live plan login that can still run,
 /// which a move off it must not fall below when its target is at or above
 /// `--session-at` ([`past_live`]). It can still run when its probe read it,
-/// it has no standing block (`blocked` false) and its session and
+/// it has no limit event (`blocked` false) and its session and
 /// all-models week are below 100%; a spent per-model week does not stop it.
 /// The session is the one the decision reads: a measured reading's, which
 /// is the projected or substituted figure on an outlook (#2211), else the
@@ -299,7 +299,7 @@ fn run_line(live: &Probed, blocked: bool) -> Option<f64> {
 }
 
 /// Issue #3736: the plan candidates `plan` without those [`past_live`] for
-/// the live login `live` (`blocked` when it is a credit login or blocked),
+/// the live login `live` (`blocked` when it is a credit login or limited),
 /// and the names of the eligible ones ([`fits`]) it left out, for the
 /// no-move line. Only the targets are guarded: a login left out still
 /// counts in [`rooms`], so it holds the API-key tier as any eligible login
@@ -352,7 +352,7 @@ pub(super) fn last_way_off(s: &Settings, targets: &[Measured]) -> Option<Decisio
 }
 
 /// Issue #3758: the way off a live login that cannot serve (`live`: a
-/// credit login that cannot spend, or the blocked API key) when no plan
+/// credit login that cannot spend, or the limited API key) when no plan
 /// login is room and no credit login or API key takes the work. First the
 /// best eligible login of `ways`, the plan logins with session room
 /// (`session_room::with_room`). Else rule 1 is set aside, since the live

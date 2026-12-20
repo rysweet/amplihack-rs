@@ -62,10 +62,8 @@
 //!
 //! Issue #2967 adds no timer. Whenever an attempt meets a limit, waited or
 //! not, an auto-switch step first moves to another login the candidate rule
-//! allows (`auto_switch::rerun`), and waits only when none can run it. That
-//! wait's one deadline moves earlier when a limit block recorded on another
-//! login the step could move to ends sooner (`plan::earliest`), and the
-//! retry then runs on that login. Every wait names its login
+//! allows (`auto_switch::rerun`), and waits only when none can run it.
+//! Every wait names its login
 //! (`Waiter::note_attempt_login`).
 //!
 //! Issue #3754: a swap of `$HOME/.claude` onto a login the rotator records
@@ -79,7 +77,6 @@
 
 pub(crate) mod claude_args;
 mod clock;
-pub(crate) mod credit_block;
 mod ending;
 mod events;
 pub(crate) mod fingerprint;
@@ -141,8 +138,6 @@ mod tests_wait_credit_pointer;
 #[cfg(test)]
 mod tests_wait_ends;
 #[cfg(test)]
-mod tests_wait_lift;
-#[cfg(test)]
 mod tests_wait_mid_pass;
 #[cfg(test)]
 mod tests_wait_room;
@@ -155,21 +150,20 @@ use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use amplihack_utils::rotator_status::Ledger;
 use anyhow::Result;
 use clock::Clock;
-use credit_block::CreditBlock;
 use ending::the_prompt_was_lost;
 pub(crate) use events::Met;
 use events::{Event, Shape, Skip, log, recipe_line};
 use fingerprint::{Fingerprint, Source, Watch};
 use marks::Marks;
 use model_record::ModelRecord;
-use plan::{Bound, NoWait, PlanKind, WaitFor, plan, plan_capacity, plan_login_change};
+use plan::{NoWait, PlanKind, WaitFor, plan, plan_capacity, plan_login_change};
 pub(crate) use recipe_log::{
     RECIPE_LOG_ENV, RECIPE_LOG_RELAY_ENV, append_checked as append_recipe_log,
 };
 pub(crate) use settings::WaitSettings;
 use std::path::PathBuf;
 use std::time::Duration;
-use wait::{BlockEnd, End, WaitDeps};
+use wait::{End, WaitDeps};
 use wake::Wake;
 
 /// How the attempt whose limit is being judged came to run (issue #2857).
@@ -219,10 +213,6 @@ struct RealDeps<'a> {
     /// The wait being made, for the room gate (issue #2857): a login-change
     /// wait is exempt, and [`change_may_end`] reads that from the plan.
     plan: &'a plan::Plan,
-    /// Issue #3627: the block on the credit login a step's spend-limit wait
-    /// is for, on `$HOME/.claude` or under an inherited credit profile;
-    /// `None` for every other wait.
-    credit_block: Option<CreditBlock>,
     /// Issue #3768: the record of a one-model limit on the credit login a
     /// step's attempt started on; `None` for every other wait.
     model_record: Option<ModelRecord>,
@@ -293,10 +283,6 @@ impl WaitDeps for RealDeps<'_> {
     fn login_full(&mut self) -> bool {
         self.full = full_login::full_login(self.plan, self.watch, self.attempt_login);
         self.full.is_some()
-    }
-
-    fn block_ended(&mut self) -> Option<BlockEnd> {
-        self.credit_block.as_mut().and_then(CreditBlock::ended)
     }
 
     fn record_ended(&mut self) -> bool {
@@ -383,11 +369,11 @@ pub(crate) struct Waiter {
     /// runs in the credit login's folder, so the attempt is that login's:
     /// [`Waiter::attempt_profile`] names it, and a limit the attempt meets is
     /// booked on it ([`Waiter::refused_profile`]), not on the spent login in
-    /// `~/.claude`. A spend block there is what tells the rotator the credit
-    /// login no longer answers (`rotate::credit_pointer`).
+    /// `~/.claude`. A spend limit handed on for it is what tells the rotator
+    /// the credit login no longer answers (`rotate::credit_pointer`).
     attempt_pointed: Option<ProfileName>,
     /// Issue #3755: the same key read before the attempt started, under
-    /// [`Waiter::ledger_root`], the root this step writes its limit block
+    /// [`Waiter::ledger_root`], the root this step hands its limit events
     /// to. `None` when that is the store root, or when it has no readable
     /// record. In the first case [`Waiter::refused_profile`] uses
     /// `attempt_login`; in the second it names no login (issue #3763).
@@ -428,34 +414,17 @@ pub(crate) struct Waiter {
     /// login. Written once, when the wait returns; `None` leaves the retry
     /// on the inherited profile.
     retry_move: Option<RetryMove>,
-    /// The earliest end, on the wait's clock, of a limit block recorded on
-    /// another login this step could move to (issue #2967). Offered by the
-    /// supervisor for the one wait it is about to plan and taken by
-    /// [`Waiter::after_limit`] on every call, so no later wait inherits it.
-    earliest_reset: Option<i64>,
-    /// Whether the wait that last ran ended at that instant (issue #2967).
-    /// Written and cleared with `retry_move`. It is not a second record of
-    /// the deadline: it is computed in one expression where the wait ends,
-    /// from that wait's own plan (`p.bound == Bound::EarliestReset`) and how
-    /// it ended, so it cannot disagree with the bound the start line wrote.
-    reached_earliest_reset: bool,
     /// Whether the retry [`Waiter::after_limit`] last asked for was earned
     /// by a wait that ended on a positive signal (issue #2857). Read and
     /// consumed by the supervisor for the attempt that retry launches.
     said_try_now: bool,
     /// Whether the supervisor has a harness this step may run on instead of
     /// the capacity wait it is about to plan (issue #1621). Offered for one
-    /// call of [`Waiter::after_limit`] and taken by it, as `earliest_reset`.
+    /// call of [`Waiter::after_limit`] and taken by it.
     overflow_offered: bool,
     /// The step's overflow context, held here from the gate to the
     /// supervisor (issue #1621); `None` while overflow is off.
     overflow: Option<super::harness_overflow::Step>,
-    /// Issue #3627: the credit login whose spend limit the wait about to be
-    /// planned is for, on a `$HOME/.claude` step or under an inherited
-    /// credit profile. Offered by the supervisor
-    /// for one call of [`Waiter::after_limit`] and taken by it, as
-    /// `earliest_reset`.
-    credit_block: Option<ProfileName>,
     /// Issue #3768: the model the limit the wait about to be planned is for
     /// named, on any login. Offered for one call of [`Waiter::after_limit`]
     /// and taken by it; while that wait runs, the step holds a marker the
@@ -502,12 +471,9 @@ impl Waiter {
             args,
             home_takeover,
             retry_move: None,
-            earliest_reset: None,
-            reached_earliest_reset: false,
             said_try_now: false,
             overflow_offered: false,
             overflow: None,
-            credit_block: None,
             model_wait: None,
             model_login: None,
             model_written: false,
@@ -548,16 +514,6 @@ impl Waiter {
     /// where it would otherwise start a capacity wait.
     pub(crate) fn offer_overflow(&mut self, offered: bool) {
         self.overflow_offered = offered;
-    }
-
-    /// Offers the wait about to be planned the credit login a step's
-    /// attempt started on, when that wait is the login's spend-limit wait
-    /// (issue #3627). Such a wait also ends when the block on that login no
-    /// longer stands: lifted by an accepted call, or ended by the rotator's
-    /// own rule ([`credit_block`]). The next call to [`Waiter::after_limit`]
-    /// takes the offer whatever it does.
-    pub(crate) fn offer_credit_block(&mut self, login: Option<ProfileName>) {
-        self.credit_block = login;
     }
 
     /// Offers the wait about to be planned the model the limit named, when
@@ -624,14 +580,14 @@ impl Waiter {
     ///
     /// Issue #3755: a `$HOME/.claude` step also reads the key under
     /// [`Waiter::ledger_root`] when that is not its store root, so a limit
-    /// is blocked on the login the running rotator recorded as live, in the
-    /// ledger the block is written to.
+    /// is handed on for the login the running rotator recorded as live,
+    /// under the root that rotator reads.
     ///
     /// Issue #3733: a `$HOME/.claude` step whose attempt the launch puts on
     /// the rotator's credit pointer is marked with the credit login, read
     /// here as the launch reads it (`attempt_pointed`). It is read here, before the launch;
     /// a swap made while the attempt runs is detected at the limit by
-    /// [`Waiter::refused_profile`], which then books no block (issue #3783).
+    /// [`Waiter::refused_profile`], which then hands nothing on (issue #3783).
     pub(crate) fn note_attempt_login(&mut self, profile: Option<&ProfileName>) {
         let started_at = super::fsx::now();
         self.attempt_login = self.watch.login();
@@ -656,9 +612,9 @@ impl Waiter {
     /// Issue #3755: the login key the attempt started on: the one read under
     /// [`Waiter::ledger_root`] when there was one, else the one read under
     /// the store root. The wait's mark and its `account=` lines name this
-    /// login. Issue #3763: the block names it too, except where the ledger
-    /// root is split from the store root and nothing was read under it; the
-    /// block then names no login ([`Waiter::refused_profile`]).
+    /// login. Issue #3763: the limit event names it too, except where the
+    /// ledger root is split from the store root and nothing was read under
+    /// it; the event then names no login ([`Waiter::refused_profile`]).
     fn start_key(&self) -> Option<&(Source, String)> {
         self.block_login.as_ref().or(self.attempt_login.as_ref())
     }
@@ -679,8 +635,8 @@ impl Waiter {
         self.watch.store_root()
     }
 
-    /// Issue #3663: the root whose rotate ledger this step writes its limit
-    /// block to and reads blocks from. It is [`Waiter::store_root`] unless the
+    /// Issue #3663: the root whose rotator this step hands its limit events
+    /// and model records to. It is [`Waiter::store_root`] unless the
     /// rotator runs under the root recorded in `~/.amplihack/rotate-root` and
     /// not there (`rotate::step_block::ledger_root`), so a step and the
     /// running rotator read one ledger. Resolved once per step.
@@ -691,25 +647,6 @@ impl Waiter {
                     .map(crate::commands::profile::rotate::step_block::ledger_root)
             })
             .clone()
-    }
-
-    /// Issue #3627: whether a spend-limit wait for a credit login has
-    /// something that can end it. On `$HOME/.claude`, the one directory the
-    /// rotator swaps logins into, a login change can. A step under an
-    /// explicit or inherited profile keeps its login whatever the rotator
-    /// does, so only the end of the block on its login can end its wait, and
-    /// only a rotator ends that block. So such a step takes the wait only
-    /// while a rotator will make the calls that lift it
-    /// ([`credit_block::rotator_lifts`]), which reads the rotator's own state
-    /// and not the block this step has just written. With no rotator, or one
-    /// left idle, the step keeps the wait a plan login takes. With a busy
-    /// rotator, which this step handed its block to, the wait reads the
-    /// handed-on block as standing until that rotator applies it.
-    pub(crate) fn credit_wait_can_end(&self) -> bool {
-        self.watch.is_home()
-            || self
-                .ledger_root()
-                .is_some_and(|root| credit_block::rotator_lifts(&root))
     }
 
     /// Which login the attempt now running ran under (issue #2890), as a
@@ -740,7 +677,7 @@ impl Waiter {
     }
 
     /// Which login a limit the attempt met was met on (issues #3277 and
-    /// #3627). `Some(Ok(login))` is the login to block; `Some(Err(began))`
+    /// #3627). `Some(Ok(login))` is the login the limit is handed on for; `Some(Err(began))`
     /// means the login cannot be told, and `began` is the login the attempt
     /// was launched on, for the line that reports it; `None` when there is no
     /// login to name at all.
@@ -754,10 +691,9 @@ impl Waiter {
     /// Issue #3763: when the running rotator's root is not the step's store
     /// root, the login is the one read under the rotator's root alone. If
     /// that root had no readable record of the live login, this is `None`,
-    /// and the step stores no block and says why (`live login unknown`). The
-    /// login recorded under the step's own root is not used for the block:
-    /// it may be stale, and a spend block on it lasts until the spend reset.
-    /// `None` is chosen over `Some(Err(_))` because the latter would name
+    /// and the step hands nothing on and says why (`live login unknown`). The
+    /// login recorded under the step's own root is not used for the event:
+    /// it may be stale. `None` is chosen over `Some(Err(_))` because the latter would name
     /// that stale login in the rotate log.
     ///
     /// Issue #3783: a running session takes the account of the credentials
@@ -860,27 +796,6 @@ impl Waiter {
         self.retry_move
     }
 
-    /// Offers the wait about to be planned the earliest end, on the wait's
-    /// clock, of a limit block recorded on another login this step could
-    /// move to (issue #2967); `None` when there is none. The next call to
-    /// [`Waiter::after_limit`] takes it, whatever that call does, and moves
-    /// the wait's deadline there when it is sooner (`plan::earliest`).
-    pub(crate) fn offer_earliest_reset(&mut self, at: Option<i64>) {
-        self.earliest_reset = at;
-    }
-
-    /// Whether the wait that last ran ended at the instant
-    /// [`Waiter::offer_earliest_reset`] gave it: `end reason=reset reached`
-    /// with `bound=earliest_reset+margin` (issue #2967). The retry then runs
-    /// on the login whose block ended there. Cleared as each wait is
-    /// planned, so it only ever describes the wait that just ran. A full
-    /// login's wait that keeps that deadline is not marked inherited
-    /// (`plan::after_full_login`, issue #3757), so it too ends
-    /// `reset reached` there.
-    pub(crate) fn reached_earliest_reset(&self) -> bool {
-        self.reached_earliest_reset
-    }
-
     /// The wait's clock, for reading a reset relative to it.
     pub(crate) fn now(&self) -> i64 {
         self.clock.now()
@@ -947,14 +862,9 @@ impl Waiter {
         // Cleared here, so only a `Retry` below can leave it set and no
         // later attempt can inherit what an earlier wait claimed.
         self.said_try_now = false;
-        // Issue #2967: taken on every call, so an instant offered for this
-        // wait can never time a later one.
-        let other_reset = self.earliest_reset.take();
         // Issue #1621: taken on every call too, so an offer made for this
         // limit can never move a later one.
         let overflow_offered = std::mem::take(&mut self.overflow_offered);
-        // Issue #3627: taken on every call too.
-        let credit_login = self.credit_block.take();
         let model_wait = self.model_wait.take();
         let model_login = self.model_login.take();
         let model_written = std::mem::take(&mut self.model_written);
@@ -1010,11 +920,6 @@ impl Waiter {
                 return AfterLimit::Finish(None);
             }
         };
-        // Issue #2967: a block recorded on another login ending is a limit
-        // event too, and one this login's own files never record. Its end
-        // moves the deadline earlier when it is sooner; the kind of wait,
-        // and so what may end it, is unchanged.
-        let p = plan::earliest(p, other_reset, now);
         // Issue #3768: a one-model limit met on a credit login is also read
         // from that login's record, for the whole wait.
         let model_record = model_wait
@@ -1034,7 +939,6 @@ impl Waiter {
                 return finish;
             }
             self.retry_move = None;
-            self.reached_earliest_reset = false;
             return AfterLimit::Overflow {
                 why,
                 until: p.until,
@@ -1047,11 +951,8 @@ impl Waiter {
         // value an earlier wait left behind can never pick the login a
         // later retry runs on: its freshness floor is older and would admit
         // readings taken before this limit was hit (issue #2731). It is
-        // written again only by a wait that actually ran. The same holds
-        // for the earliest-reset flag (issue #2967), which names the login a
-        // retry runs on in the same way.
+        // written again only by a wait that actually ran.
         self.retry_move = None;
-        self.reached_earliest_reset = false;
         // Issue #2857: one line per re-entry, before the wait's own `start`,
         // so a re-entry whose limit the planner skipped writes nothing.
         if let Some(met) = reentry {
@@ -1077,7 +978,7 @@ impl Waiter {
                 eprintln!("{NO_DEADLINE}");
             }
         }
-        let (mut p, mut limit, mut credit_login) = (p, waiting.limit(), credit_login);
+        let (mut p, mut limit) = (p, waiting.limit());
         // Issue #3754: one pass per login waited on. A pass ends with a
         // retry, a finish, or `login full`, after which the next pass waits
         // for the full login the rotator moved in. Each such pass needs a
@@ -1096,23 +997,9 @@ impl Waiter {
                 },
                 account.as_deref(),
             );
-            // Issue #3627: only a credit login's login-change wait reads the
-            // block on that login, on `$HOME/.claude` or under an inherited
-            // profile; any other wait already ends on room or its reset. The
-            // block is in the rotate ledger, which the wait then also
-            // watches: a step under an inherited profile watches it for
-            // nothing else. A block the step handed to a busy rotator is the
-            // baseline from the start, read from the hand-off until that
-            // rotator applies it.
-            let credit_block = credit_login
-                .take()
-                .filter(|_| p.is_login_change())
-                .zip(self.ledger_root())
-                .map(|(login, root)| CreditBlock::new(root, login));
-            let also = credit_block
-                .as_ref()
-                .map(CreditBlock::ledger_file)
-                .or_else(|| model_record.as_ref().map(ModelRecord::ledger_file));
+            // Issue #3768: a one-model wait on a credit login also watches
+            // the rotate ledger that holds its record.
+            let also = model_record.as_ref().map(ModelRecord::ledger_file);
             let (end, full) = {
                 // The watches are made before the login is read below, so a
                 // change that lands after that reading wakes the wait.
@@ -1177,7 +1064,6 @@ impl Waiter {
                         attempt_login: &self.attempt_login,
                         attempt_pointed: &self.attempt_pointed,
                         plan: &p,
-                        credit_block,
                         model_record: model_record.clone(),
                         full: None,
                         since: now,
@@ -1207,11 +1093,6 @@ impl Waiter {
                 start: now,
                 room_was_seen,
             });
-            // Issue #2967: the other login's block ended, so the retry runs
-            // on it. A full login's wait that kept this deadline ends
-            // `reset reached` too (issue #3757).
-            self.reached_earliest_reset =
-                end == End::ResetReached && p.bound == Bound::EarliestReset;
             emit(&Event::End(end), account.as_deref());
             return match end {
                 End::Signal(sig) => AfterLimit::Finish(Some(128 + sig)),
@@ -1225,8 +1106,6 @@ impl Waiter {
                 | End::LoginChanged
                 | End::RotatorCapacity
                 | End::OtherCapacity
-                | End::BlockLifted
-                | End::BlockEnded
                 | End::RecordEnded
                 | End::CreditPointer
                 | End::LoginFull => {
@@ -1236,8 +1115,7 @@ impl Waiter {
                     log(&Event::Resume {
                         attempt: n.saturating_add(1),
                     });
-                    // Issue #2857: each of these ends but a credit login's
-                    // block that ended at its own end and a deadline kept
+                    // Issue #2857: each of these ends but a deadline kept
                     // from a replaced wait (issue #3757) claimed the retry
                     // would work, so a limit on it contradicts that claim.
                     self.said_try_now = end.said_try_now();
@@ -1255,8 +1133,7 @@ impl Waiter {
     /// the rotate ledger, and `attempt_name`), so the new wait's login
     /// change is a change away from it, and it is recorded in [`Marks`].
     /// The limit is the one the swap record read on it
-    /// ([`full_login::recorded_limit`]). The deadline is the earlier of the
-    /// reset the rotate ledger records for a block on it and `replaced`'s
+    /// ([`full_login::recorded_limit`]). The deadline is `replaced`'s
     /// ([`plan::after_full_login`]).
     fn wait_for_full_login(
         &mut self,
@@ -1265,15 +1142,10 @@ impl Waiter {
     ) -> (plan::Plan, Option<LimitKind>) {
         let real_now = super::fsx::now();
         let limit = full_login::recorded_limit(self.watch.store_root(), login, real_now);
-        let now = self.clock.now();
-        let reset = self.ledger_root().and_then(|root| {
-            rotate::step_block::earliest_end(&root, &[login], real_now)
-                .map(|(_, until)| now.saturating_add(until.saturating_sub(real_now)))
-        });
         self.attempt_login = Some((Source::Cycle, login.to_string()));
         self.attempt_name = Some(login.to_string());
         self.marks.record(Some(login.to_string()));
-        (plan::after_full_login(replaced, reset, now), limit)
+        (plan::after_full_login(replaced), limit)
     }
 
     /// The input for the retry this wait earned, asked of `replay` the

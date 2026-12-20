@@ -1036,7 +1036,7 @@ fn stay_on_h(_: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
         note: None,
         failed: 0,
         tag: None,
-        new_blocks: Vec::new(),
+        key_spent: Vec::new(),
         next_plan_reset: None,
         unknown_plan: Vec::new(),
         key_held: Vec::new(),

@@ -1,55 +1,44 @@
 //! Issue #2909: when the rotator's watch loop wakes.
 //!
 //! A limit hit is an event. Whatever meets a usage, spend or credit limit
-//! records it for the login it ran under, in the ledger's
-//! `overflow_blocked`, and the rotator must act on that record at once
-//! rather than find it on its next tick. On 21 November 2026 about
+//! hands it to the rotator as a one-time event in the hand-off folder
+//! (`step_block::handoff`, issue #3997), and the rotator must act on it at
+//! once rather than find it on its next tick. On 21 November 2026 about
 //! twenty-five runs on host-b used one login's five-hour window in about
 //! twenty minutes; every one of them then met the limit and waited for a
 //! six-hundred-second cycle that already had the answer.
 //!
-//! So the watch loop blocks in one `Waiter::wait` (`amplihack-utils`),
-//! which polls an inotify watch on `ledger.json`, this process's pidfd and
-//! a stop pipe together. It wakes when:
+//! So the watch loop waits in one `Waiter::wait` (`amplihack-utils`),
+//! which polls an inotify watch on `ledger.json`, one on the hand-off
+//! folder, this process's pidfd and a stop pipe together. It wakes when:
 //!
-//! - the blocks the ledger records differ from those the last cycle began
-//!   with ([`moved`], [`Blocks::differ_at`]): a step or hook recorded a
-//!   limit, `profile overflow clear` removed one, or the last cycle
-//!   recorded one itself. A write that leaves the blocks as they were, which
-//!   is every save the rotator makes for its own records, gives the next
-//!   cycle nothing new to decide on and does not wake it;
-//! - the earliest recorded reset passes ([`deadline`]), or passed while the
-//!   last cycle ran ([`Blocks::fell_due`]), so a login comes back the
-//!   moment its block ends;
-//! - a step hands on a limit block it could not store while a cycle held
-//!   the lock (issue #3515, `step_block::handoff`), or handed one on while
-//!   the last cycle ran. Only a hand-off the last cycle did not begin with
-//!   counts, so one the cycle could not apply never starts another;
+//! - a hand-off is written that the last cycle did not begin with, or was
+//!   written while the last cycle ran. Only a hand-off the last cycle did
+//!   not begin with counts, so one the cycle could not apply never starts
+//!   another;
+//! - the records of a limit on one model in the ledger differ from those
+//!   the last cycle began with ([`moved`], [`Records::differ_at`]). A write
+//!   that leaves them as they were, which is every save the rotator makes
+//!   for its own records, gives the next cycle nothing new to decide on and
+//!   does not wake it;
 //! - SIGTERM or SIGINT arrives, through the stop pipe, so `rotate stop`
 //!   keeps the ten-second latency `control.rs` requires;
 //! - `--interval` passes, which remains only as the outer bound of the
-//!   wait. No timer, retry or polling loop is added here; the one-second
-//!   sleep loop the watch used to run is gone.
+//!   wait. No timer, retry or polling loop is added here.
 //!
-//! How many cycles events can cause. Every writer of a block keeps a block
-//! in force as it is: `step_block::store`, `platform_block::record` and the
-//! rotator's own `overflow_record::block_with` all leave an active block
-//! unchanged (pinned by `an_active_block_is_neither_extended_nor_alerted_twice`
-//! and `the_first_record_creates_the_block_and_the_second_does_not`). A login
-//! therefore gains at most one block per reset window, and so starts at most
-//! one cycle when the block is recorded and one when it falls due. Blocks
-//! written while a cycle runs are all taken by the one cycle after it, so a
-//! burst coalesces without a wall-clock floor. A block the rotator records
-//! itself costs one extra cycle, once: the cycle after it begins with that
-//! block, and the rotator does not record it again while it is in force.
+//! How many cycles events can cause. A cycle reads every hand-off waiting
+//! when it begins and removes each limit event it reads, so events written
+//! while a cycle runs are all taken by the one cycle after it, and a burst
+//! coalesces without a wall-clock floor. Nothing is stored, so no stored
+//! end falls due and wakes the loop later.
 //!
 //! What a woken cycle reads. [`Waker::wait`] returns why it stopped
-//! waiting, and the cycle after a limit event or a reset reads the live
-//! login and takes the other logins' figures from their last reading
-//! (#2909, "Wanted" item 3; `cycle::event_read` says when a reading can
-//! stand). The freshness gate reads the chosen target before a swap, as in
-//! every cycle. The cycle after an interval wake reads every login, so a
-//! quiet rotator still reads each login once per `--interval`.
+//! waiting, and the cycle after a limit event reads the live login and
+//! takes the other logins' figures from their last reading (#2909,
+//! "Wanted" item 3; `cycle::event_read` says when a reading can stand). The
+//! freshness gate reads the chosen target before a swap, as in every cycle.
+//! The cycle after an interval wake reads every login, so a quiet rotator
+//! still reads each login once per `--interval`.
 //!
 //! Nothing in this module returns an error to the loop. An intake that
 //! cannot be built or that fails later logs one fixed line and leaves the
@@ -68,49 +57,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// The blocks a cycle began with, and the resets that passed since.
+/// The model records a cycle began with.
 #[path = "wake_blocks.rs"]
 mod blocks;
-pub use blocks::Blocks;
+pub use blocks::Records;
 #[path = "step.rs"]
 mod step; // Issue #3914: the test-only step pipes.
 
-/// The earliest recorded reset after `now_unix`, over every block in the
-/// ledger: the per-login `overflow_blocked` entries and the API-key
-/// `platform_block`. A reset already passed does not contribute, so a
-/// ledger `prune_blocks` has not yet reached cannot pin the wait to the
-/// past.
-fn earliest_reset(l: &RotateLedger, now_unix: i64) -> Option<i64> {
-    l.overflow_blocked
-        .values()
-        .chain(l.platform_block.iter())
-        .map(|b| b.until)
-        .filter(|until| *until > now_unix)
-        .min()
-}
-
-/// When the next cycle runs at the latest: the earlier of `now + interval`
-/// and the earliest recorded reset.
-///
-/// The reset only ever shortens a wait. One beyond `--interval` changes
-/// nothing, and `--interval 1` still ticks at one second. The wall-clock
-/// reset becomes an `Instant` by saturating subtraction from `now_unix`, so
-/// a clock that jumps forward cannot lengthen the wait past the interval
-/// bound and one that jumps back cannot make it negative.
-pub fn deadline(now: Instant, now_unix: i64, interval: Duration, l: &RotateLedger) -> Instant {
-    let bound = now + interval;
-    match earliest_reset(l, now_unix) {
-        Some(at) => {
-            let secs = u64::try_from(at.saturating_sub(now_unix)).unwrap_or(0);
-            (now + Duration::from_secs(secs)).min(bound)
-        }
-        None => bound,
-    }
-}
-
-/// Whether a change to the ledger file runs a cycle: the blocks in force
-/// at `now_unix` in `read` differ from `seen`, the blocks the last cycle
-/// began with.
+/// Whether a change to the ledger file runs a cycle: the model records in
+/// force at `now_unix` in `read` differ from `seen`, the ones the last
+/// cycle began with.
 ///
 /// `read` is the ledger as loaded now: `Some` for a ledger that loaded
 /// (a missing one is an empty ledger), `None` for one that could not be
@@ -120,11 +76,11 @@ pub fn deadline(now: Instant, now_unix: i64, interval: Duration, l: &RotateLedge
 /// so this costs one cycle per change to the file, and nothing writes one.
 ///
 /// Who wrote the file does not matter, only what it now says. The rotator's
-/// own saves keep the blocks as they were and so start nothing; a block
-/// recorded while a cycle measured, which that cycle's own save then kept,
+/// own saves keep the records as they were and so start nothing; a record
+/// stored while a cycle measured, which that cycle's own save then kept,
 /// still differs from what the cycle began with and so still starts one.
-pub fn moved(seen: &Blocks, read: Option<&RotateLedger>, now_unix: i64) -> bool {
-    read.is_none_or(|l| seen.differ_at(&Blocks::of(l), now_unix))
+pub fn moved(seen: &Records, read: Option<&RotateLedger>, now_unix: i64) -> bool {
+    read.is_none_or(|l| seen.differ_at(&Records::of(l), now_unix))
 }
 
 /// The watch loop's intake: the waiter, the stop pipe behind it, and the
@@ -138,15 +94,12 @@ pub struct Waker {
     /// once.
     said: Vec<&'static str>,
     /// Why the last wait ended, so a quiet rotator does not write one
-    /// `wake: interval` line per tick. A limit event and a reset are rare
-    /// and always said, because they are the evidence that the event
-    /// intake is doing its work.
+    /// `wake: interval` line per tick. A limit event is rare and always
+    /// said, because it is the evidence that the event intake is doing its
+    /// work.
     last: Option<Reason>,
-    /// When the cycle before this wait began, in unix seconds, for
-    /// [`Blocks::fell_due`].
-    cycle_from: i64,
-    /// The blocks when the cycle before this wait began, for [`Blocks`].
-    seen: Blocks,
+    /// The model records when the cycle before this wait began.
+    seen: Records,
     /// The hand-offs waiting when the cycle before this wait began.
     handoffs: BTreeSet<String>,
     /// Issue #3914: the step pipes of a rotator a test drives cycle by
@@ -171,8 +124,7 @@ impl Waker {
             interrupt: None,
             said: Vec::new(),
             last: None,
-            cycle_from: now(),
-            seen: Blocks::of(&current(rs)),
+            seen: Records::of(&current(rs)),
             handoffs: handoff::pending(rs),
             step: step::Step::arm(),
         };
@@ -191,8 +143,8 @@ impl Waker {
         w
     }
 
-    /// Waits until the next cycle is due: a change in the recorded blocks,
-    /// the earliest recorded reset, a stop signal, or `--interval`. Returns
+    /// Waits until the next cycle is due: a new hand-off, a change in the
+    /// model records, a stop signal, or `--interval`. Returns
     /// why the wait ended, having changed nothing; a wait a stop signal ended
     /// returns the reason it would have logged.
     pub fn wait(&mut self, rs: &RotateState, interval: u64, stop: &AtomicBool) -> Reason {
@@ -202,33 +154,12 @@ impl Waker {
                 step::Next::Cycle | step::Next::Stop => return Reason::Interval,
             }
         }
-        let interval = Duration::from_secs(interval);
-        let ledger = current(rs);
-        // One clock for both, so the comparison below is exact.
-        let (start, now_unix) = (Instant::now(), now());
-        let mut until = deadline(start, now_unix, interval, &ledger);
-        // A reset is the reason only where it is the earlier of the two,
-        // which is what `deadline` has just worked out.
-        let mut why = if until < start + interval {
-            Reason::Reset
-        } else {
-            Reason::Interval
-        };
-        let blocks = Blocks::of(&ledger);
-        // A block recorded while the last cycle ran, and kept by its save.
-        if self.seen.differ_at(&blocks, now_unix) {
+        let start = Instant::now();
+        let (mut until, mut why) = (start + Duration::from_secs(interval), Reason::Interval);
+        // A model record stored while the last cycle ran and kept by its
+        // save, or a hand-off written while it ran.
+        if self.seen.differ_at(&Records::of(&current(rs)), now()) || self.new_handoff(rs) {
             (until, why) = (start, Reason::Ledger);
-        }
-        // A hand-off written while the last cycle ran.
-        if self.new_handoff(rs) {
-            (until, why) = (start, Reason::Ledger);
-        }
-        // A reset that passed while the last cycle ran. Asked of the blocks
-        // that cycle began with too, because its own save pruned the block.
-        if self.seen.fell_due(self.cycle_from, now_unix)
-            || blocks.fell_due(self.cycle_from, now_unix)
-        {
-            (until, why) = (start, Reason::Reset);
         }
         while !stop.load(Ordering::SeqCst) && Instant::now() < until {
             let woke = match self.waiter.as_mut() {
@@ -251,10 +182,10 @@ impl Waker {
                     }
                 }
                 // A lost watch or a dropped event may have hidden a limit
-                // record. The ledger still holds every block in force, so
-                // reading it once the new watch is in place finds any such
-                // record, and a write made in between raises an event on
-                // the new watch.
+                // event. The hand-off folder and the ledger still hold it,
+                // so reading them once the new watch is in place finds it,
+                // and a write made in between raises an event on the new
+                // watch.
                 Ok(Woke::Lost(_) | Woke::Overflow) => {
                     self.rebuild(rs);
                     if self.moved(rs) || self.new_handoff(rs) {
@@ -269,8 +200,7 @@ impl Waker {
             }
         }
         self.said_why(rs, why, stop);
-        self.cycle_from = now();
-        self.seen = Blocks::of(&current(rs));
+        self.seen = Records::of(&current(rs));
         self.handoffs = handoff::pending(rs);
         why
     }
@@ -280,15 +210,14 @@ impl Waker {
         handed_on(&self.handoffs, rs)
     }
 
-    /// [`moved`] for the ledger as it is now, against the blocks the last
-    /// cycle began with.
+    /// [`moved`] for the ledger as it is now, against the model records the
+    /// last cycle began with.
     fn moved(&self, rs: &RotateState) -> bool {
         let read = rs.load_ledger().ok().map(Option::unwrap_or_default);
         moved(&self.seen, read.as_ref(), now())
     }
 
-    /// Writes why the wait ended. A limit event and a reset are always
-    /// said; `wake: interval` is latched like the `idle` line, so a quiet
+    /// Writes why the wait ended. A limit event is always said; `wake: interval` is latched like the `idle` line, so a quiet
     /// rotator writes it once and not once per tick. Nothing is written
     /// when the rotator is stopping: the cycle after it is abandoned.
     fn said_why(&mut self, rs: &RotateState, why: Reason, stop: &AtomicBool) {
@@ -337,7 +266,7 @@ pub fn handed_on(seen: &BTreeSet<String>, rs: &RotateState) -> bool {
 }
 
 /// The ledger as it is now. One that cannot be read reads as empty: it
-/// contributes no reset and no block, so the wait is the interval. Not
+/// holds no model record, so the wait is the interval. Not
 /// reported here: the cycle loads the same ledger and logs the refusal
 /// itself, once per cycle, with its reason.
 fn current(rs: &RotateState) -> RotateLedger {

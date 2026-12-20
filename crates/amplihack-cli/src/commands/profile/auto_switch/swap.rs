@@ -535,7 +535,7 @@ pub(super) fn swap_check_seeing(
     // the `/proc` scan. The status-line wrapper ran recovery moments ago in
     // this same update. On a plan profile, the reading alone decides. On an
     // overflow profile its own reading does not count (issue #1606: a credit
-    // account at its plan limit is still usable); only a spend block or a
+    // account at its plan limit is still usable); only a profile kept out or a
     // plan profile to move back to is worth the full check.
     let exhausted =
         candidate::is_exhausted(Some(&usage::reading_from(rl, now)), cfg.threshold, now);
@@ -627,14 +627,7 @@ pub(super) fn swap_check_seeing(
         return Ok(());
     };
     // `eligible` keeps every API-key profile out, so no login check applies.
-    let reason = per_token::reason(
-        &pool,
-        &overflow,
-        cfg,
-        &current,
-        &target,
-        CheckNote::NoSpendBlock,
-    );
+    let reason = per_token::reason(&pool, &overflow, cfg, &current, &target, CheckNote::Marked);
     per_token::record(&state.root, reason.as_deref());
     let j = Journal {
         version: 1,
@@ -690,7 +683,7 @@ pub(super) fn swap_check_seeing(
 /// `owner`'s directory is an overflow profile: `Some(true)` when the full
 /// check may move it, `Some(false)` when it cannot, `None` when the account
 /// is not an overflow profile (the reading alone decides then). It may move
-/// when the profile has a spend block, or when some plan profile may be
+/// when the profile is kept out, or when some plan profile may be
 /// moved back to ([`candidate::way_off`]): the tests the selection applies
 /// ([`candidate::overflow_usable`] and steps 1 and 2 of
 /// `select_with_overflow`), on the same inputs ([`OverflowInputs`]), so the
@@ -699,8 +692,8 @@ pub(super) fn swap_check_seeing(
 /// login whose last probe failed on authentication (`probe-failed.json`,
 /// issue #3645) is no way off, as the selection leaves it out; a damaged
 /// record leaves none out here, and the full check reports it.
-/// Reads the ledger, `usage.json`, `probe-failed.json`, the spend blocks and
-/// the gate; no recovery, no `/proc` scan.
+/// Reads the ledger, `usage.json`, `probe-failed.json`, the overflow inputs
+/// and the gate; no recovery, no `/proc` scan.
 fn overflow_precheck(state: &State, owner: &ProfileName, cfg: &Config, now: i64) -> Option<bool> {
     // Nothing marked means no overflow account: skip reading every login.
     if cfg.overflow_order().is_empty() {

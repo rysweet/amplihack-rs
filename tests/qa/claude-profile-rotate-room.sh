@@ -21,44 +21,41 @@
 #   6. dry run at the 05:48Z readings (live room 14): would stay, with the note;
 #   7. the stand-in's own guards: a bad bearer token, a missing one and an
 #      oversized request line are refused and serve no fixture;
-#   8. a recorded spend block on login-al: it is passed over for login-ar, the
-#      next login the ranking gives, with `reject: login-al blocked until
-#      <time> (spend limit)` at 85/90 and at 95/98 (issue #3105), and chosen
-#      again once the block ended;
+#   8. a spend limit met on login-al, handed to the next rotate cycle as one
+#      hand-off file in `rotate/handoff/` (issue #3997): the one-shot cycle
+#      does not move to login-al, logs `limit: login login-al hit its spend
+#      limit; no room this cycle` once and removes the file. The next cycle,
+#      with no event, decides from the readings and moves to login-al;
 #   9. the thresholds the hosts run, --session-at 95 --week-at 98: the dry run
 #      and the one-shot cycle choose login-ar (every login below 95% of its
 #      session is in the first tier, and login-ar has the most room now), with
 #      no ALERT, the ledger records room for a waiting step, and at the 05:48Z
 #      readings the dry run would stay with no note;
-#  10. the 23 November replay (issue #3105): login-al carries a spend block,
-#      every live probe but the live login's fails with HTTP 429, and the
-#      history holds an old, roomy reading of login-al (0/33). With a rotator
-#      from another build running, so that each ledger save takes the form
-#      for older readers, two one-shot cycles (95/98, then 85/90) never swap,
-#      log `reject: login-al blocked until <time> (spend limit)` each time and
-#      keep the block in the ledger. With no block at all, the old reading
-#      still leads to no swap at 95/98: the target is rejected at
-#      confirmation.
-#  11. a usage block (issue #3105: a standing spend *or usage* block): with a
-#      session-limit block on login-ar, the one-shot cycle at 95/98 moves to
-#      login-bh, logs `reject: login-ar blocked until <time> (session limit)`
-#      and keeps the block in the ledger; with a week-limit block on login-al,
-#      the dry run at 85/90 passes it over for login-ar with a `(week limit)`
-#      reject line.
-#  12. a step-written session block that a reading shows has reset (issue
-#      #3505): login-ar carries the block a failed step writes for a session
-#      limit (`kind: session_limit`), met three hours ago and stating a reset
-#      two hours ahead, and its reading shows a new session window with room.
-#      The one-shot cycle at 95/98 moves ~/.claude to login-ar and the block
-#      is gone from the ledger. Issue #3537: the same reading with a
-#      step-written spend block (`kind: spend_limit`) on that plan login ends
-#      it too, since both windows are below 100%: the cycle moves to login-ar,
-#      the ledger no longer has the block and the log has one `unblock:`
-#      line.
+#  10. the 23 November replay (issue #3105), on a ledger an older binary
+#      wrote: it still holds the old `overflow_blocked` map, with a spend
+#      mark on login-al. Every live probe but the live login's fails with
+#      HTTP 429, and the history holds an old, roomy reading of login-al
+#      (0/33). With a rotator from another build running, so that each
+#      ledger save takes the form for older readers, two one-shot cycles
+#      (95/98, then 85/90) load the ledger, never swap, reject login-al at
+#      confirmation each time, and save a ledger without the old map.
+#  11. limit events of other kinds (issue #3105: a spend *or usage* limit):
+#      a session limit on login-ar handed over by `profile note-limit`, as the
+#      `limit-resume` hook runs it, makes the one-shot cycle at 95/98 move to
+#      login-bh with one `limit: login login-ar hit its session limit; no
+#      room this cycle` line, and leaves the ledger as it was until the
+#      cycle; a week limit on login-al handed over as a file keeps the
+#      one-shot cycle at 85/90 off login-al, with one `(week limit)` line.
+#  12. an older binary's marks on a login whose reading has room (issue
+#      #3997): the ledger holds `overflow_blocked`, with a step-written spend
+#      mark on login-ar, and `platform_block`. The one-shot cycle at 95/98
+#      moves ~/.claude to login-ar on its reading, logs no limit line for it,
+#      and saves a ledger with neither old map.
 #  13. plan logins near their session limit (issue #3538, 1 December): at
 #      85/90 the live login is at 100% session, every plan login whose week is
 #      under the 95% ceiling is at 94 to 100% session, every other plan login
-#      has its week at 98% or more, and login-al is a credit login marked in
+#      has its week at 100% (a login above the ceiling with session room is
+#      taken before credits, issue #3982), and login-al is a credit login marked in
 #      the overflow order. The one-shot cycle moves ~/.claude to login-al with
 #      reason=overflow-in and makes no swap to the login at 98%. With login-bh
 #      at 30/40 instead, the cycle swaps to login-bh.
@@ -110,9 +107,19 @@ mkdir -p "$FX/usage" "$FX/profile" "$QA_BIN_DIR" "$WORK/tmp"
 cat > "$QA_BIN_DIR/claude" <<CLAUDE
 #!/usr/bin/env bash
 if [[ "\${1:-}" == "--version" ]]; then echo "2.1.319 (Claude Code)"; exit 0; fi
+# Issue #3750: every switch reads the sign-in end with `auth status`. It
+# fails here, so the end stays unread and the switch goes on.
+if [[ "\${1:-} \${2:-}" == "auth status" ]]; then exit 1; fi
 if [[ "\${1:-} \${2:-}" == "-p /usage" && -f "$WORK/usage-text" ]]; then
   printf '%s\n' "\$*" >> "$WORK/usage-calls"
   cat "$WORK/usage-text"
+  exit 0
+fi
+# Issue #3627: the accepted-call check before a move onto a credit login. It
+# is accepted while `usage-text` exists, and recorded apart.
+if [[ "\${1:-} \${2:-}" == "-p Reply with the single word ok." && -f "$WORK/usage-text" ]]; then
+  printf '%s\n' "\$*" >> "$WORK/entry-calls"
+  echo ok
   exit 0
 fi
 printf '%s\n' "\$*" >> "$WORK/claude-calls"
@@ -325,24 +332,42 @@ write_history() { # name session week age
   chmod 600 "$ROOT/.auto-switch.d/usage-history.jsonl"
 }
 
-# A recorded block on $1, as a limit event leaves behind: in force from $2
-# seconds ago until $3 seconds from now, with the reason $4 and, when $5 is
-# given, the `kind` a failed step states (issue #3505). A negative $3 is a
-# block that has already ended. The ledger is the rotator's own
-# `.auto-switch.d/rotate/ledger.json`, written before the cycle starts.
-write_block() { # name from_ago until_in reason [kind]
-  local now at until dir kind=""
-  now=$(date +%s)
-  at=$((now - $2))
-  until=$((now + $3))
-  dir="$ROOT/.auto-switch.d/rotate"
+# A limit met on $1, handed to the next rotate cycle as a step, the stop hook
+# or `profile note-limit` hands it on (issue #3997): one private file in
+# `.auto-switch.d/rotate/handoff/`, named `<login>.<at>.<pid>.json`, met a
+# minute ago. $2 is the word the file gives the kind: spend, session, weekly
+# or credits. The file is written under a dot name and then renamed, as the
+# writer does, so a cycle never reads it half written.
+hand_off() { # name kind
+  local at dir
+  at=$(( $(date +%s) - 60 ))
+  dir="$ROOT/.auto-switch.d/rotate/handoff"
   mkdir -p "$dir"
-  chmod 700 "$ROOT/.auto-switch.d" "$dir"
-  [[ -z "${5:-}" ]] || kind=$(printf ',"kind":"%s"' "$5")
-  printf '{"version":1,"overflow_blocked":{"%s":{"at":%s,"until":%s,"reason":"%s"%s}}}\n' \
-    "$1" "$at" "$until" "$4" "$kind" > "$dir/ledger.json"
-  chmod 600 "$dir/ledger.json"
+  chmod 700 "$ROOT/.auto-switch.d" "$ROOT/.auto-switch.d/rotate" "$dir"
+  printf '{"version":1,"login":"%s","at":%s,"until":%s,"kind":"%s"}' "$1" "$at" "$at" "$2" > "$dir/.qa-$1"
+  chmod 600 "$dir/.qa-$1"
+  mv -- "$dir/.qa-$1" "$dir/$1.$at.$$.json"
 }
+# The finished hand-offs waiting for the next cycle.
+handoffs_waiting() {
+  find "$ROOT/.auto-switch.d/rotate/handoff" -maxdepth 1 -name '*.json' ! -name '.*' 2>/dev/null | wc -l
+}
+# Adds to the rotate ledger the setup wrote the maps an older binary stored
+# its marks in: `overflow_blocked`, with a spend mark on $1 from $2 seconds
+# ago until $3 seconds from now (and the `kind` $4 a failed step stated, when
+# given), and, when $5 is `platform`, `platform_block` on the API key.
+old_marks() { # name from_ago until_in [kind] [platform]
+  local ledger="$ROOT/.auto-switch.d/rotate/ledger.json" now kind="" platform=""
+  [[ -f "$ledger" ]] || fail "the setup wrote no rotate ledger to add the old maps to"
+  now=$(date +%s)
+  [[ -z "${4:-}" ]] || kind=$(printf ',"kind":"%s"' "$4")
+  [[ "${5:-}" != platform ]] \
+    || platform=$(printf '"platform_block":{"at":%s,"until":%s,"reason":"key_exhausted"},' "$((now - $2))" "$((now + $3))")
+  sed -i "0,/{/s//{\"overflow_blocked\":{\"$1\":{\"at\":$((now - $2)),\"until\":$((now + $3)),\"reason\":\"spend_limit\"$kind}},$platform/" "$ledger"
+  grep -q '"overflow_blocked"' "$ledger" || fail "the old map was not added to the ledger"
+}
+# Whether the rotate ledger holds either map an older binary stored marks in.
+holds_old_marks() { grep -qE '"(overflow_blocked|platform_block)"' "$ROOT/.auto-switch.d/rotate/ledger.json"; }
 
 # The usage endpoint answers 429 for every login but the live one, as the
 # reporter's did from 23:58Z on 21 November.
@@ -465,7 +490,7 @@ write_usage "$LIVE" 86 65
 before="$(live_token)"
 run_cli profile rotate --dry-run "${FLAGS[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 6: dry run exited $STATUS"; }
-grep -q "would stay (live room 14, only a login in another organisation has room, a move needs 17)" "$WORK/stdout" \
+grep -qE "^would stay \(live room 14, only a login in another organisation has room, a move needs 17[;)]" "$WORK/stdout" \
   || { cat "$WORK/stdout" >&2; fail "case 6: the dry run did not say it would stay, with the note"; }
 ! grep -qE "would (alert|swap)" "$WORK/stdout" || fail "case 6: the dry run would move or alert"
 [[ "$(live_token)" == "$before" ]] || fail "case 6: the dry run moved ~/.claude"
@@ -523,64 +548,50 @@ CASE7+=("oversized request line: $line")
 echo "PASS: case 7: a bad or missing token is refused and an oversized request serves no fixture"
 printf '  | %s\n' "${CASE7[@]}"
 
-# --- Case 8: a recorded block is kept out until its reset ----------------------------------
-# The first behaviour the issue asks for: never a login with a recorded block
-# before its reset. On 21 November at 07:20:31Z the rotator moved to a login
-# whose organisation had hit its spend limit until 26 November, and the next
-# request met it. Here login-al, which every case above chooses, carries a spend
-# block: the rotator must pass over it for the next login the ranking gives
-# (login-ar, which has more room now than login-bh at the same session and a lower
-# week), say why login-al was passed over, and choose login-al again once the
-# block has ended. Both halves run as dry runs, so the readings are the same
-# for each and nothing moves between them.
-new_home blocked
-before="$(live_token)"
-write_block login-al 3600 3600 spend_limit
-run_cli profile rotate --dry-run "${FLAGS[@]}"
-[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 8: the blocked dry run exited $STATUS"; }
-blocked_out="$(cat "$WORK/stdout")"
-! grep -q "would swap $LIVE->login-al " <<< "$blocked_out" \
-  || { echo "$blocked_out" >&2; fail "case 8: the rotator chose login-al while its block was in force"; }
-grep -q "would swap $LIVE->login-ar " <<< "$blocked_out" \
-  || { echo "$blocked_out" >&2; fail "case 8: the rotator did not choose login-ar, the next login the ranking gives"; }
-grep -q "login-al:.*blocked until .*(spend limit)" <<< "$blocked_out" \
-  || { echo "$blocked_out" >&2; fail "case 8: the cycle line does not say why login-al was passed over"; }
-rejects="$(grep -cE "^reject: login-al blocked until [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z \(spend limit\)$" <<< "$blocked_out" || true)"
-[[ "$rejects" == "1" ]] \
-  || { echo "$blocked_out" >&2; fail "case 8: expected one 'reject: login-al blocked until <time> (spend limit)' line, found $rejects"; }
-! grep -q "no profile has capacity" <<< "$blocked_out" \
-  || fail "case 8: the dry run said no profile has capacity"
-[[ "$(live_token)" == "$before" ]] || fail "case 8: the blocked dry run moved ~/.claude"
+# --- Case 8: a spend limit handed on is counted for one cycle (issue #3997) ----------------
+# The first behaviour the issue asks for: never a login that has just met its
+# limit. On 21 November at 07:20:31Z the rotator moved to a login whose
+# organisation had hit its spend limit, and the next request met it. Here a
+# step on login-al, which every case above chooses, met its spend limit and
+# handed it on. The one-shot cycle reads the hand-off, does not move to
+# login-al, logs one line naming the limit, and removes the file. Nothing is
+# stored: the next cycle has no event and moves to login-al on its reading.
+new_home limit-event
+hand_off login-al spend
+[[ "$(handoffs_waiting)" == "1" ]] || fail "case 8: the setup left no hand-off for login-al"
+run_cli profile rotate "${FLAGS[@]}"
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 8: rotate exited $STATUS"; }
+event_log="$(rotate_log)"
+[[ "$(live_token)" != "qa-login-al" ]] \
+  || { echo "$event_log" >&2; fail "case 8: the cycle that read login-al's spend limit moved ~/.claude to it"; }
+! grep -q " swap $LIVE->login-al " <<< "$event_log" \
+  || { echo "$event_log" >&2; fail "case 8: the rotator chose login-al in the cycle that read its spend limit"; }
+limits="$(grep -c " limit: login login-al hit its spend limit; no room this cycle$" <<< "$event_log" || true)"
+[[ "$limits" == "1" ]] \
+  || { echo "$event_log" >&2; fail "case 8: expected one 'limit: login login-al hit its spend limit; no room this cycle' line, found $limits"; }
+[[ "$(handoffs_waiting)" == "0" ]] || fail "case 8: the cycle left the hand-off in place"
+! holds_old_marks || fail "case 8: the ledger the cycle saved stores a mark"
 
-# The same block at the thresholds the hosts run: login-al is still passed
-# over, with the same one reject line.
-run_cli profile rotate --dry-run --session-at 95 --week-at 98 --margin 3 --upgrade-margin 30 --hold 3600
-[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 8: the blocked dry run at 95/98 exited $STATUS"; }
-blocked_hosts="$(cat "$WORK/stdout")"
-! grep -q "would swap $LIVE->login-al " <<< "$blocked_hosts" \
-  || { echo "$blocked_hosts" >&2; fail "case 8: at 95/98 the rotator chose login-al while its block was in force"; }
-rejects="$(grep -cE "^reject: login-al blocked until [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z \(spend limit\)$" <<< "$blocked_hosts" || true)"
-[[ "$rejects" == "1" ]] \
-  || { echo "$blocked_hosts" >&2; fail "case 8: at 95/98 expected one block reject line for login-al, found $rejects"; }
-[[ "$(live_token)" == "$before" ]] || fail "case 8: the blocked dry run at 95/98 moved ~/.claude"
-
-# The same readings with the block already ended: login-al is chosen again.
-write_block login-al 7200 -60 spend_limit
-run_cli profile rotate --dry-run "${FLAGS[@]}"
-[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 8: the dry run after the reset exited $STATUS"; }
-after_out="$(cat "$WORK/stdout")"
-grep -q "would swap $LIVE->login-al " <<< "$after_out" \
-  || { echo "$after_out" >&2; fail "case 8: the rotator did not choose login-al once its block had ended"; }
-! grep -q "login-al:.*blocked until" <<< "$after_out" \
-  || { echo "$after_out" >&2; fail "case 8: the cycle line still calls login-al blocked after its reset"; }
-! grep -q "^reject: login-al blocked" <<< "$after_out" \
-  || { echo "$after_out" >&2; fail "case 8: a reject line still calls login-al blocked after its reset"; }
-[[ "$(live_token)" == "$before" ]] || fail "case 8: the dry run after the reset moved ~/.claude"
-echo "PASS: case 8: a blocked login is passed over until its reset and chosen after it"
-evidence '^(would (swap|stay|alert)|reject: )' <<< "$blocked_out"
-evidence 'login-al:' <<< "$blocked_out"
-evidence '^(would (swap|stay|alert)|reject: )' <<< "$blocked_hosts"
-evidence '^would (swap|stay|alert)' <<< "$after_out"
+# The next cycle has no event: login-al is chosen on its reading and no
+# limit line is written. When the first cycle moved, the live login is put
+# back first, so the next cycle starts where the first did.
+if [[ "$(live_token)" != "qa-$LIVE" ]]; then
+  run_cli profile switch "$LIVE"
+  [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 8: profile switch $LIVE"; }
+  run_cli profile switch --none
+  [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 8: profile switch --none"; }
+fi
+lines=$(wc -l < "$ROOT/.auto-switch.d/rotate/rotate.log")
+run_cli profile rotate "${FLAGS[@]}"
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 8: the next rotate exited $STATUS"; }
+next_log="$(rotate_log | tail -n +$((lines + 1)))"
+[[ "$(live_token)" == "qa-login-al" ]] \
+  || { echo "$next_log" >&2; fail "case 8: the next cycle left ~/.claude holding $(live_token), not qa-login-al"; }
+! grep -q " limit: " <<< "$next_log" \
+  || { echo "$next_log" >&2; fail "case 8: the next cycle counted the spend limit again"; }
+echo "PASS: case 8: a spend limit handed on keeps login-al out of the cycle that reads it, once, and the next cycle decides from the reading"
+evidence ' (limit:|reject:|stay:|swap) ' <<< "$event_log"
+evidence ' (limit:|reject:|stay:|swap) ' <<< "$next_log"
 
 # --- Case 9: the thresholds the hosts run, 95/98 -------------------------------------------
 # Cases 1 to 8 use the reporter's flags. The hosts run --session-at 95
@@ -627,30 +638,28 @@ evidence '^would (swap|stay|alert)' <<< "$deployed_out"
 evidence ' (swap|affinity:) ' <<< "$log"
 evidence '^would (swap|stay|alert)' <<< "$stay_out"
 
-# --- Case 10: the 23 November replay (issue #3105) ------------------------------------------
-# On 23 November a login (here login-al) hit its spend limit at 06:00:21Z and
-# was blocked until 10:40Z. Its live probes then failed, and the history still
-# held its reading from 05:44:55Z, 0/33, which looks roomy. The rotator had
-# been upgraded in place, so it ran another build than the one on disk, and
-# every ledger save wrote the form for older readers, which dropped the block.
-# At 06:18:29Z it swapped to the blocked login on the old reading, unconfirmed.
+# --- Case 10: the 23 November replay (issue #3105), on an older binary's ledger ----------
+# On 23 November a login (here login-al) hit its spend limit at 06:00:21Z.
+# Its live probes then failed, and the history still held its reading from
+# 05:44:55Z, 0/33, which looks roomy. The rotator had been upgraded in place,
+# so it ran another build than the one on disk. At 06:18:29Z it swapped to
+# that login on the old reading, unconfirmed.
 #
-# Here the block is in the ledger, every probe but the live login's answers
-# 429, and the old reading is in the history, 2006 seconds old. The rotator
-# from another build is a stand-in process this driver starts: its command
-# line reads as `profile rotate watch` and its executable is not the
-# candidate's. It never cycles; it only makes each save take the older form.
-# Two one-shot cycles run, at the hosts' 95/98 and then at 85/90. The second
-# reads the ledger the first saved, which is where the block was lost before.
+# Here every probe but the live login's answers 429, and the old reading is
+# in the history, 2006 seconds old. The ledger is one an older binary wrote:
+# it still holds the `overflow_blocked` map, with a spend mark on login-al.
+# The rotator from another build is a stand-in process this driver starts:
+# its command line reads as `profile rotate watch` and its executable is not
+# the candidate's. It never cycles; it only makes each save take the form for
+# older readers. Two one-shot cycles run, at the hosts' 95/98 and then at
+# 85/90. Each loads the ledger, rejects login-al at confirmation for want of
+# a fresh reading, moves nothing, and saves a ledger without the old map.
+# The 95/98 cycle ends on the no-candidate-confirmed note.
 new_home replay
 before="$(live_token)"
-write_block login-al 1077 15822 spend_limit
+old_marks login-al 1077 15822
 storm
 write_history login-al 0 33 2006
-ledger="$ROOT/.auto-switch.d/rotate/ledger.json"
-block_until() { tr -d ' \n' < "$ledger" | sed -n 's/.*"overflow_blocked":{"login-al":{[^}]*"until":\([0-9]*\).*/\1/p'; }
-until_before="$(block_until)"
-[[ -n "$until_before" ]] || fail "case 10: the setup left no block on login-al in the ledger"
 # The stand-in says it is up only once it runs as `bash -c`, so its command
 # line is the one the rotator checks before the pid file names it.
 mkfifo "$WORK/standin.ready" "$WORK/standin.hold"
@@ -660,146 +669,113 @@ read -r _ < "$WORK/standin.ready"
 printf '%s\n' "$STANDIN_PID" > "$ROOT/.auto-switch.d/rotate/rotate.pid"
 chmod 600 "$ROOT/.auto-switch.d/rotate/rotate.pid"
 replay_cycle() { # label flags...
-  local label=$1 seen
+  local label=$1
   shift
   run_cli profile rotate "$@"
   [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 10 ($label): rotate exited $STATUS"; }
   grep -q "runs another amplihack binary" "$WORK/stderr" \
     || { cat "$WORK/stderr" >&2; fail "case 10 ($label): the cycle did not see the stand-in as a rotator from another build"; }
   [[ "$(live_token)" == "$before" ]] || fail "case 10 ($label): ~/.claude changed to $(live_token)"
-  seen="$(block_until)"
-  [[ "$seen" == "$until_before" ]] \
-    || fail "case 10 ($label): the ledger saved for older readers holds '${seen}' for login-al's block, not $until_before"
+  ! holds_old_marks || fail "case 10 ($label): the ledger saved for older readers still holds an old map"
 }
 replay_cycle 95/98 "${DEPLOYED[@]}"
 replay_cycle 85/90 "${FLAGS[@]}"
 log="$(rotate_log)"
-rejects="$(grep -cE " reject: login-al blocked until [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z \(spend limit\)$" <<< "$log" || true)"
+rejects="$(grep -c " reject: login-al reading unknown (HTTP 429)" <<< "$log" || true)"
 [[ "$rejects" == "2" ]] \
-  || { echo "$log" >&2; fail "case 10: expected one 'reject: login-al blocked until <time> (spend limit)' line per cycle, found $rejects in two"; }
+  || { echo "$log" >&2; fail "case 10: expected one 'reject: login-al reading unknown (HTTP 429)' line per cycle, found $rejects in two"; }
+grep -q "stay: no candidate confirmed by a fresh reading" <<< "$log" \
+  || { echo "$log" >&2; fail "case 10: the 95/98 cycle did not end on the no-candidate-confirmed note"; }
 ! grep -q " swap $LIVE->" <<< "$log" || { echo "$log" >&2; fail "case 10: the rotator swapped"; }
 ! grep -q "unconfirmed (" <<< "$log" || { echo "$log" >&2; fail "case 10: the log has an unconfirmed swap"; }
 kill "$STANDIN_PID" 2>/dev/null || true
 wait "$STANDIN_PID" 2>/dev/null || true
 STANDIN_PID=""
-replay_log="$log"
-
-# The same old reading with no block at all, as if the block had been lost:
-# at 95/98 the target is still rejected at confirmation and nothing moves.
-new_home replay-unblocked
-before="$(live_token)"
-storm
-write_history login-al 0 33 2006
-run_cli profile rotate "${DEPLOYED[@]}"
-[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 10: the unblocked cycle exited $STATUS"; }
-[[ "$(live_token)" == "$before" ]] || fail "case 10: ~/.claude changed to $(live_token) on a reading nobody confirmed"
-log="$(rotate_log)"
-grep -q "reject: login-al reading unknown (HTTP 429)" <<< "$log" \
-  || { echo "$log" >&2; fail "case 10: login-al was not rejected at confirmation"; }
-grep -q "stay: no candidate confirmed by a fresh reading" <<< "$log" \
-  || { echo "$log" >&2; fail "case 10: the cycle did not end on the no-candidate-confirmed note"; }
-! grep -q " swap $LIVE->" <<< "$log" || { echo "$log" >&2; fail "case 10: the unblocked cycle swapped"; }
-! grep -q "unconfirmed (" <<< "$log" || { echo "$log" >&2; fail "case 10: the unblocked cycle has an unconfirmed swap"; }
 echo ok > "$FX/usage-mode"
 : > "$FX/usage-ok"
-echo "PASS: case 10: the 23 November replay never swaps to the blocked login or on its old reading, at 95/98 and 85/90"
-evidence ' (reject:|stay:|swap|ALERT:) ' <<< "$replay_log"
-evidence ' (reject:|stay:|swap) ' <<< "$log"
+echo "PASS: case 10: the 23 November replay loads an older binary's ledger, never swaps on the old reading at 95/98 and 85/90, and saves no old map"
+evidence ' (reject:|stay:|swap|ALERT:) ' <<< "$log"
 
-# --- Case 11: a usage block is kept out as a spend block is (issue #3105) ---------------
-# The issue asks that a login with a standing spend *or usage* block is never
-# chosen. Cases 8 and 10 use a spend block; here the ledger holds a usage
-# block instead, on the login each threshold setting would choose first.
+# --- Case 11: limit events of other kinds count as a spend limit does (issue #3105) -------
+# The issue asks that a login that has met its spend *or usage* limit is
+# never chosen. Case 8 hands on a spend limit; here the events are usage
+# limits, on the login each threshold setting would choose first.
 #
-# At the hosts' 95/98, login-ar (88/20) is the first choice (case 9). With a
-# session-limit block on it, the one-shot cycle must pass it over for login-bh
-# (88/71: the same room now, 12, and the next week), move ~/.claude there with
-# reason=threshold, log one `reject: login-ar blocked until <time> (session
-# limit)` line, and keep the block in the ledger it saves.
-new_home usage-blocked
-before="$(live_token)"
-write_block login-ar 600 7200 session_limit
+# At the hosts' 95/98, login-ar (88/20) is the first choice (case 9). A
+# session on it stops at its session limit, and `profile note-limit` hands
+# the stop on, as the `limit-resume` hook runs it: the stop text on standard
+# input, the login as its argument. It writes one hand-off and one rotate-log
+# line, and not the ledger. The one-shot cycle must pass login-ar over for
+# login-bh (88/71: the same room now, 12, and the next week), move ~/.claude
+# there with reason=threshold, log one limit line and remove the hand-off.
+new_home session-event
 ledger="$ROOT/.auto-switch.d/rotate/ledger.json"
-login_ar_until() { tr -d ' \n' < "$ledger" | sed -n 's/.*"overflow_blocked":{[^}]*"login-ar":{[^}]*"until":\([0-9]*\).*/\1/p'; }
-until_before="$(login_ar_until)"
-[[ -n "$until_before" ]] || fail "case 11: the setup left no block on login-ar in the ledger"
+ledger_before="$(od -An -c "$ledger")"
+printf "You've hit your session limit · resets %s (UTC)\n" \
+  "$(date -u -d "@$(( $(date +%s) + 2 * 3600 ))" '+%-I:%M%P')" > "$WORK/stop.txt"
+run_cli profile note-limit login-ar < "$WORK/stop.txt"
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 11: profile note-limit login-ar exited $STATUS"; }
+[[ "$(handoffs_waiting)" == "1" ]] || fail "case 11: note-limit left $(handoffs_waiting) hand-offs, not 1"
+[[ "$(od -An -c "$ledger")" == "$ledger_before" ]] || fail "case 11: note-limit wrote the rotate ledger"
+grep -q " ALERT: login login-ar hit its session limit; handed to the next rotate cycle$" "$ROOT/.auto-switch.d/rotate/rotate.log" \
+  || { rotate_log >&2 || true; fail "case 11: note-limit did not log that the session limit was handed on"; }
 run_cli profile rotate "${DEPLOYED[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 11: rotate at 95/98 exited $STATUS"; }
 [[ "$(live_token)" == "qa-login-bh" ]] \
   || { rotate_log >&2 || true; fail "case 11: ~/.claude holds $(live_token), not qa-login-bh"; }
 usage_log="$(rotate_log)"
 ! grep -q " swap $LIVE->login-ar " <<< "$usage_log" \
-  || { echo "$usage_log" >&2; fail "case 11: the rotator swapped to login-ar while its session-limit block stood"; }
+  || { echo "$usage_log" >&2; fail "case 11: the rotator swapped to login-ar in the cycle that read its session limit"; }
 grep -q " swap $LIVE->login-bh .*reason=threshold" <<< "$usage_log" \
   || { echo "$usage_log" >&2; fail "case 11: no threshold swap line to login-bh"; }
-rejects="$(grep -cE " reject: login-ar blocked until [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z \(session limit\)$" <<< "$usage_log" || true)"
-[[ "$rejects" == "1" ]] \
-  || { echo "$usage_log" >&2; fail "case 11: expected one 'reject: login-ar blocked until <time> (session limit)' line, found $rejects"; }
-[[ "$(login_ar_until)" == "$until_before" ]] \
-  || fail "case 11: the ledger the cycle saved holds '$(login_ar_until)' for login-ar's block, not $until_before"
+limits="$(grep -c " limit: login login-ar hit its session limit; no room this cycle$" <<< "$usage_log" || true)"
+[[ "$limits" == "1" ]] \
+  || { echo "$usage_log" >&2; fail "case 11: expected one 'limit: login login-ar hit its session limit; no room this cycle' line, found $limits"; }
+[[ "$(handoffs_waiting)" == "0" ]] || fail "case 11: the cycle left the session limit's hand-off in place"
 
-# At 85/90, login-al (0/95) is the first choice (case 1). With a week-limit
-# block on it, the dry run passes it over for login-ar, as case 8 does for a
-# spend block, with one `(week limit)` reject line, and moves nothing.
-new_home week-blocked
-before="$(live_token)"
-write_block login-al 600 7200 week_limit
-run_cli profile rotate --dry-run "${FLAGS[@]}"
-[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 11: the week-blocked dry run exited $STATUS"; }
-week_out="$(cat "$WORK/stdout")"
-! grep -q "would swap $LIVE->login-al " <<< "$week_out" \
-  || { echo "$week_out" >&2; fail "case 11: the rotator chose login-al while its week-limit block stood"; }
-grep -q "would swap $LIVE->login-ar " <<< "$week_out" \
-  || { echo "$week_out" >&2; fail "case 11: the rotator did not choose login-ar, the next login the ranking gives"; }
-rejects="$(grep -cE "^reject: login-al blocked until [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z \(week limit\)$" <<< "$week_out" || true)"
-[[ "$rejects" == "1" ]] \
-  || { echo "$week_out" >&2; fail "case 11: expected one 'reject: login-al blocked until <time> (week limit)' line, found $rejects"; }
-[[ "$(live_token)" == "$before" ]] || fail "case 11: the week-blocked dry run moved ~/.claude"
-echo "PASS: case 11: a session-limit or week-limit block keeps a login out, at 95/98 and 85/90, as a spend block does"
-evidence ' (reject:|swap) ' <<< "$usage_log"
-evidence '^(would (swap|stay|alert)|reject: )' <<< "$week_out"
+# At 85/90, login-al (0/95) is the first choice (case 1). A week limit on it,
+# handed on as a file, keeps the one-shot cycle off it, as case 8 does for a
+# spend limit, with one `(week limit)` line.
+new_home week-event
+hand_off login-al weekly
+run_cli profile rotate "${FLAGS[@]}"
+[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 11: rotate at 85/90 exited $STATUS"; }
+week_log="$(rotate_log)"
+[[ "$(live_token)" != "qa-login-al" ]] \
+  || { echo "$week_log" >&2; fail "case 11: the cycle that read login-al's week limit moved ~/.claude to it"; }
+! grep -q " swap $LIVE->login-al " <<< "$week_log" \
+  || { echo "$week_log" >&2; fail "case 11: the rotator chose login-al in the cycle that read its week limit"; }
+limits="$(grep -c " limit: login login-al hit its week limit; no room this cycle$" <<< "$week_log" || true)"
+[[ "$limits" == "1" ]] \
+  || { echo "$week_log" >&2; fail "case 11: expected one 'limit: login login-al hit its week limit; no room this cycle' line, found $limits"; }
+[[ "$(handoffs_waiting)" == "0" ]] || fail "case 11: the cycle left the week limit's hand-off in place"
+echo "PASS: case 11: a session limit handed on by note-limit and a week limit handed on as a file each keep a login out of one cycle, at 95/98 and 85/90"
+evidence ' (ALERT:|limit:|reject:|swap) ' <<< "$usage_log"
+evidence ' (limit:|reject:|stay:|swap) ' <<< "$week_log"
 
-# --- Case 12: a step-written session block ends once its window has reset (#3505) ------
-# login-ar is the first choice at 95/98 (case 9). A failed step met its session
-# limit three hours ago and wrote a block stating a reset two hours ahead. The
-# reading now shows a new session window: it resets in four hours, more than
-# one window after the limit was met, and is at 88%. The block ends on that
-# reading, so the one-shot cycle moves ~/.claude to login-ar and the ledger it
-# saves no longer has the block. Issue #3537: a spend block written the same
-# way on this plan login ends on the same reading, because both its windows are
-# below 100%, so the cycle moves to login-ar too, with one `unblock:` line.
-now=$(date +%s)
-printf '{"five_hour":{"utilization":88,"resets_at":"%s"},"seven_day":{"utilization":20,"resets_at":"%s"}}' \
-  "$(rfc3339 $((now + 4 * 3600)))" "$RESET_WEEK" > "$FX/usage/login-ar.json"
-new_home session-reset
-write_block login-ar 10800 7200 spend_limit session_limit
-ledger="$ROOT/.auto-switch.d/rotate/ledger.json"
-[[ -n "$(login_ar_until)" ]] || fail "case 12: the setup left no block on login-ar in the ledger"
+# --- Case 12: an older binary's marks keep no login with room out (issue #3997) ---------
+# login-ar is the first choice at 95/98 (case 9). The ledger is one an older
+# binary wrote: `overflow_blocked` holds the spend mark a failed step stated
+# on login-ar three hours ago, ending two hours from now, and
+# `platform_block` holds a mark on the API key. login-ar's reading has room,
+# so the one-shot cycle loads the ledger, moves ~/.claude to login-ar on that
+# reading with no limit line for it, and saves a ledger with neither map.
+new_home old-marks
+old_marks login-ar 10800 7200 spend_limit platform
+grep -q '"platform_block"' "$ROOT/.auto-switch.d/rotate/ledger.json" \
+  || fail "case 12: the setup left no platform_block map in the ledger"
 run_cli profile rotate "${DEPLOYED[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 12: rotate at 95/98 exited $STATUS"; }
+marks_log="$(rotate_log)"
 [[ "$(live_token)" == "qa-login-ar" ]] \
-  || { rotate_log >&2 || true; fail "case 12: ~/.claude holds $(live_token), not qa-login-ar"; }
-[[ -z "$(login_ar_until)" ]] \
-  || fail "case 12: the ledger the cycle saved still holds a block on login-ar until $(login_ar_until)"
-reset_log="$(rotate_log)"
-
-new_home spend-ends
-write_block login-ar 10800 7200 spend_limit spend_limit
-ledger="$ROOT/.auto-switch.d/rotate/ledger.json"
-[[ -n "$(login_ar_until)" ]] || fail "case 12: the setup left no spend block on login-ar in the ledger"
-run_cli profile rotate "${DEPLOYED[@]}"
-[[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 12: the spend-blocked cycle exited $STATUS"; }
-[[ "$(live_token)" == "qa-login-ar" ]] \
-  || { rotate_log >&2 || true; fail "case 12: ~/.claude has $(live_token), not qa-login-ar"; }
-[[ -z "$(login_ar_until)" ]] \
-  || fail "case 12: the ledger the cycle saved still has login-ar's spend block until $(login_ar_until)"
-spend_log="$(rotate_log)"
-unblocks=$(grep -c ' unblock: ' <<< "$spend_log" || true)
-[[ "$unblocks" -eq 1 ]] || fail "case 12: the spend block's cycle wrote $unblocks unblock lines, not 1"
-write_usage login-ar 88 20
-echo "PASS: case 12: a step-written session block ends once a reading shows a new window with room, and so does a spend block on a plan login"
-evidence ' (unblock:|reject:|swap) ' <<< "$reset_log"
-evidence ' (unblock:|reject:|swap) ' <<< "$spend_log"
+  || { echo "$marks_log" >&2; fail "case 12: ~/.claude holds $(live_token), not qa-login-ar"; }
+grep -q " swap $LIVE->login-ar .*reason=threshold" <<< "$marks_log" \
+  || { echo "$marks_log" >&2; fail "case 12: no threshold swap line to login-ar"; }
+! grep -q " limit: login login-ar " <<< "$marks_log" \
+  || { echo "$marks_log" >&2; fail "case 12: the cycle counted an old mark as a limit on login-ar"; }
+! holds_old_marks || fail "case 12: the ledger the cycle saved still holds an old map"
+echo "PASS: case 12: an older binary's ledger loads, its marks keep no login with room out, and the next save holds neither old map"
+evidence ' (limit:|reject:|swap) ' <<< "$marks_log"
 
 # --- Case 13: plan logins near their session limit give way to a credit login (#3538) ---
 # Every window resets after the cycle: sessions in four hours, weeks in three
@@ -819,7 +795,7 @@ near_fleet() { # login-bh's session and week
   write_usage ddrake 100 74
   write_usage login-ag 100 12
   write_usage login-ao 100 50
-  write_usage login-aa 10 98
+  write_usage login-aa 10 100
   write_usage login-ab 0 100
 }
 # login-al's own `/usage` text: its session at 0% and its week at 41%.
@@ -863,6 +839,7 @@ evidence ' (per-token|swap|overflow:) ' <<< "$room_log"
 
 PROBE_MODE=direct
 [[ -s "$WORK/usage-calls" ]] || fail "case 13: the credit login was never read with claude -p /usage"
+[[ -s "$WORK/entry-calls" ]] || fail "case 13: the credit login had no accepted-call check"
 rm -f -- "$WORK/usage-text"
 
 [[ ! -s "$WORK/claude-calls" ]] || fail "claude was started: $(cat "$WORK/claude-calls")"

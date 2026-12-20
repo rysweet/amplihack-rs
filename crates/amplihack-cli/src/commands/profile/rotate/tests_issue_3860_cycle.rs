@@ -154,7 +154,7 @@ fn above_ceiling_logins_that_cannot_take_work_are_never_chosen() {
     for (what, third) in cases {
         let f = fleet(&["third"], &[]);
         if what == "blocked" {
-            f.block("third", "week_limit", clock() + 3600);
+            f.limit("third", "week_limit", clock() + 3600);
         }
         let out = cycle(
             &f,
@@ -477,12 +477,12 @@ fn a_login_above_the_ceiling_with_session_room_beats_one_under_it_without() {
     assert_eq!(decided().1, Some(name("third")), "{log}");
 }
 
-/// A standing block on the live login leaves it no room, whatever its probe
-/// reads, so the last resort applies.
+/// A limit event on the live login this cycle leaves it no room, whatever
+/// its probe reads, so the last resort applies.
 #[test]
-fn a_standing_block_on_the_live_login_triggers_the_last_resort() {
+fn a_limit_event_on_the_live_login_triggers_the_last_resort() {
     let f = fleet(&[], &[]);
-    f.block("work", "session_limit", clock() + 3600);
+    f.limit("work", "session_limit", clock() + 3600);
     let out = cycle(&f, rd(40.0, 40.0, None), &[("spare", rd(10.0, 97.0, None))]);
     let log = f.log();
     assert_eq!(out, CycleOutcome::Swapped, "{log}");

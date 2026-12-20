@@ -349,29 +349,20 @@ pub(crate) fn run_attempt_with_recovery(
 pub(crate) struct Limited {
     /// For the auto-switch ledger: the stated reset or five hours from now.
     pub(crate) ledger_reset: i64,
-    /// Whether, and until when, the usage-limit wait may wait, for an
-    /// attempt that started on a plan login.
+    /// Whether, and until when, the usage-limit wait may wait, on any login
+    /// (issue #3997: a credit login's spend limit takes the same wait).
     pub(crate) wait: WaitFor,
-    /// The wait an attempt that started on a credit login takes instead of
-    /// `wait` (issue #3627), or `None` when it takes `wait`: a spend limit
-    /// that writes a block on the login waits for the login to change, or
-    /// for that block to stop standing, and for nothing else
-    /// (`plan::credit_login_wait`). A spend limit that writes no block (one
-    /// naming a model, a stated reset already reached or more than 62 days
-    /// away) is `None`. A step under an inherited profile takes it only
-    /// while a rotator would lift the block (`auto_switch::rerun`).
-    pub(crate) credit_wait: Option<WaitFor>,
-    /// What the limit says for the rotator's ledger (issues #2911, #2909):
+    /// What the limit says for the rotator (issues #2911, #2909, #3997):
     /// the kind of limit, and the reset the message stated, handed to
-    /// `rotate::step_block::note_limit_block`. `None` only when the output
+    /// `rotate::step_block::note_limit`. `None` only when the output
     /// carried no limit message at all.
     pub(crate) block: Option<(LimitKind, Option<i64>)>,
     /// Issue #3702: the usage window whose reset a spend-limit message
-    /// states ([`limit_patterns::spend_window`]). A plan login's block then
-    /// names that window; a credit login's stays a spend limit.
+    /// states ([`limit_patterns::spend_window`]). On a plan login the event
+    /// then names that window; on a credit login it stays a spend limit.
     pub(crate) window: Option<LimitKind>,
     /// Issue #3537: the one model whose limit the message states, such as the
-    /// Fable limit. Such a limit writes no block on the login.
+    /// Fable limit. Such a limit is no event for the whole login.
     pub(crate) model: Option<LimitModel>,
 }
 
@@ -467,7 +458,6 @@ impl Output {
         Some(Limited {
             ledger_reset,
             wait: plan::wait_for_message(message, now),
-            credit_wait: plan::credit_login_wait(message, model, now),
             block: message.map(|m| (m.kind, m.reset)),
             window: limit_patterns::spend_window(err, out),
             model,
@@ -508,8 +498,9 @@ fn login_line(line: &str) -> bool {
 /// Issue #1700: when a failed attempt ran on an API-key profile (`profile`,
 /// else the inherited `AMPLIHACK_CLAUDE_PROFILE`, else `~/.claude` holding
 /// a login without OAuth) and its output says the key is out of funds,
-/// revoked or rate-limited, records the API-key block under `root` (else
-/// the resolved profile root), with one ALERT for a new block. The output
+/// revoked or rate-limited, hands that to the next rotate cycle under
+/// `root` (else the resolved profile root) as a one-time event on the
+/// API-key profile, with one line (issue #3997). The output
 /// is matched and dropped: never stored, logged or printed. A subscription
 /// attempt is never read here, since `authentication_error` there means
 /// "not logged in".
@@ -536,8 +527,8 @@ pub(crate) fn note_key_error(
             .ok()
             .and_then(|v| ProfileName::parse(&v).ok())
     });
-    let platform = match named {
-        Some(p) => Ctx::load(&store, home.as_deref()).kind(&store, &p) == Kind::Platform,
+    let platform = match &named {
+        Some(p) => Ctx::load(&store, home.as_deref()).kind(&store, p) == Kind::Platform,
         None => home.as_deref().is_some_and(|h| {
             login_kind(&h.join(".claude").join(super::auto_switch::CREDS)) == LoginKind::NoOAuth
         }),
@@ -551,7 +542,8 @@ pub(crate) fn note_key_error(
     };
     let now = fsx::now();
     let until = retry_after.and_then(|s| now.checked_add(s));
-    super::rotate::platform_block::record_and_alert(store.root(), reason, until, now);
+    let note = super::rotate::step_block::note_key_limit;
+    note(store.root(), named.as_ref(), now, until, reason);
 }
 
 /// An attempt hit its usage limit only when it was not killed by a signal,

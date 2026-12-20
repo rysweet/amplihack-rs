@@ -5,10 +5,10 @@
 //! when the test gave one, and a stand-in call that raises the stop when the
 //! test gave one and is cancelled. Tests (c) and (d) lower the stop again
 //! after each read, so it is raised after measurement: by the call in (c),
-//! by the live login's re-read in (d). The live
-//! login `work` is above `--session-at`, so a swap is due, and the credit
-//! login `damson` has a step's block standing, so the cycle calls it. The
-//! ledger is the fixture's, under the test's folder. No login is read, no
+//! by the live login's re-read in (d). In (d) the live login `work` is above
+//! `--session-at`, so a swap is due; in (c) and (e) the decision moves to
+//! the credit login `damson`, so the cycle calls it. The ledger is the
+//! fixture's, under the test's folder. No login is read, no
 //! `claude` starts and no request is made.
 //!
 //! The lines a stopped cycle writes are those after the log's length when
@@ -16,16 +16,11 @@
 //! the cycle wrote before it, such as the prelude's notes, are not counted.
 
 use super::*;
-use crate::commands::profile::rotate::ledger::OverflowBlock;
 use crate::commands::profile::rotate::log::{msg, wake_msg};
-use crate::commands::profile::rotate::step_block::note_limit_block;
 use crate::commands::profile::usage_cmd::CallFault;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
 
-/// The credit login with a standing block.
+/// The credit login.
 const CREDIT: &str = "damson";
-/// A second credit login with a standing block, for test (a).
-const SECOND: &str = "elder";
 
 thread_local! {
     /// The log's length in bytes when the cycle's first read began.
@@ -78,8 +73,8 @@ fn cancelled(ctx: &Ctx, _: &ProfileName, _: bool, _: Duration) -> CallAnswer {
     CallAnswer::Unanswered(CallFault::Cancelled)
 }
 
-/// The fleet with a swap due off `work` and a block standing on the credit
-/// login, and a watch on it. The cycle is due at `t`.
+/// The fleet with a swap due off `work` and a credit login, and a watch on
+/// it. The cycle is due at `t`.
 fn due_swap(f: &Fleet, names: &[String], t: i64) -> Ctx {
     let mut c = watch(f);
     c.measure = Some(marked);
@@ -89,7 +84,6 @@ fn due_swap(f: &Fleet, names: &[String], t: i64) -> Ctx {
     c.call_check = Some(cancelled);
     f.mark_overflow(CREDIT);
     set(CREDIT, rd(t, 5.0, 10.0));
-    note_limit_block(&f.e.root, &name(CREDIT), t - 60, None, LimitKind::Spend);
     set("work", rd(t, 96.0, 20.0));
     first_two_busy(t, names);
     c
@@ -98,7 +92,7 @@ fn due_swap(f: &Fleet, names: &[String], t: i64) -> Ctx {
 /// The fleet with `work`'s week at 96% and its session at 90% (issue #3860:
 /// at `--session-at`, so not weekly room above the ceiling), every other
 /// plan login's week spent
-/// and the credit login unblocked, so the decision moves to the credit
+/// and the credit login with room, so the decision moves to the credit
 /// login and the credit-entry check calls it. `f` holds the credit login as
 /// a profile. The stop is raised by
 /// that call only. The cycle is due at `t`.
@@ -118,10 +112,6 @@ fn due_credit(f: &Fleet, names: &[String], t: i64) -> Ctx {
     c
 }
 
-fn blocks(f: &Fleet) -> BTreeMap<String, OverflowBlock> {
-    f.e.rs.load_ledger().unwrap().unwrap().overflow_blocked
-}
-
 /// The message part of each log line written after the first `before`
 /// bytes, without its timestamp.
 fn written(f: &Fleet, before: usize) -> Vec<String> {
@@ -132,58 +122,11 @@ fn written(f: &Fleet, before: usize) -> Vec<String> {
         .collect()
 }
 
-/// (a) A stop requested during the call on the first of two credit logins
-/// with a standing block: no call is started on the second, and the cycle
-/// writes its `wake: read` line and the stop line, and nothing else. No swap is made,
-/// no swap record is written, and the blocks are as they were.
-#[test]
-fn a_stopped_cycle_writes_only_its_read_line_and_the_stop_line() {
-    let (names, f) = forty();
-    private_run(&f, |t| {
-        let mut c = due_swap(&f, &names, t);
-        f.mark_overflow(SECOND);
-        note_limit_block(&f.e.root, &name(SECOND), t - 60, None, LimitKind::Spend);
-        c.stop = Some(Arc::new(AtomicBool::new(false)));
-        let held = blocks(&f);
-        assert!(
-            held.contains_key(CREDIT) && held.contains_key(SECOND),
-            "both blocks stand before the cycle"
-        );
-        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stopped);
-        let called = CALLED.with(|c| c.borrow().len());
-        assert_eq!(called, 1, "no call is started after the stop");
-        let lines = written(&f, MARK.with(|m| m.borrow().expect("a read")));
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(wake_msg::is_read(&lines[0]), "{lines:?}");
-        assert_eq!(lines[1], msg::STOPPED, "{lines:?}");
-        assert!(f.live_is("work"));
-        assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
-        assert_eq!(blocks(&f), held, "no block added or removed");
-    });
-}
-
-/// (b) The same cycle with no stop request runs to its end and writes its
-/// decision lines: the due swap's walk and the block the call left standing.
-#[test]
-fn the_same_cycle_without_a_stop_writes_its_decision_lines() {
-    let (names, f) = forty();
-    private_run(&f, |t| {
-        let mut c = due_swap(&f, &names, t);
-        c.stop = None;
-        let outcome = cycle(&mut c, t, Mode::Watch);
-        assert_ne!(outcome, CycleOutcome::Stopped);
-        let log = f.log();
-        assert_eq!(lines_with(&log, "wake: swap due").len(), 1, "{log}");
-        assert_eq!(lines_with(&log, "not lifted").len(), 1, "{log}");
-        assert!(lines_with(&log, msg::STOPPED).is_empty(), "{log}");
-    });
-}
-
 /// (c) A stop requested during the credit-entry call on the credit login,
 /// after measurement and the cycle line: the call is the only one made, the cancelled call writes no
 /// `not entered` line, and after the call the cycle writes at most its
-/// `wake: read` line, then the stop line. No due swap's walk line, no swap
-/// and no block change. This is the check after the credit-entry call; with
+/// `wake: read` line, then the stop line. No due swap's walk line and no
+/// swap. This is the check after the credit-entry call; with
 /// it gone, the revalidation would turn the move into a stay and the walk
 /// line would be written.
 #[test]
@@ -194,7 +137,6 @@ fn a_stop_during_the_credit_call_writes_no_decision_line() {
     private_run(&f, |t| {
         let mut c = due_credit(&f, &names, t);
         c.stop = Some(Arc::new(AtomicBool::new(false)));
-        let held = blocks(&f);
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stopped);
         let called = CALLED.with(|c| c.borrow().clone());
         assert_eq!(called.len(), 1, "no call after the stop: {called:?}");
@@ -208,7 +150,6 @@ fn a_stop_during_the_credit_call_writes_no_decision_line() {
         assert!(lines_with(&log, "wake: swap due").is_empty(), "{log}");
         assert!(f.live_is("work"));
         assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
-        assert_eq!(blocks(&f), held, "no block added or removed");
     });
 }
 
@@ -294,7 +235,6 @@ fn a_stop_during_the_gate_starts_no_entry_call() {
         };
         set(CREDIT, carried);
         c.stop = Some(Arc::new(AtomicBool::new(false)));
-        let held = blocks(&f);
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stopped);
         let called = CALLED.with(|c| c.borrow().clone());
         assert!(called.is_empty(), "no call after the stop: {called:?}");
@@ -310,6 +250,5 @@ fn a_stop_during_the_gate_starts_no_entry_call() {
         assert!(lines_with(&log, "not entered").is_empty(), "{log}");
         assert!(f.live_is("work"));
         assert!(!f.e.rs.dir.join("swap.json").exists(), "no swap record");
-        assert_eq!(blocks(&f), held, "no block added or removed");
     });
 }

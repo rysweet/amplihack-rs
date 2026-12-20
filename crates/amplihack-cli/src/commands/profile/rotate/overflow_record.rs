@@ -1,5 +1,5 @@
 //! What a cycle records and says beyond the swap itself (issue #1606):
-//! spend blocks with their one ALERT, the `credits:` log lines, and the
+//! the `credits:` log lines and the
 //! no-capacity file, which reads `ok` while the live login runs on credits.
 
 use super::alert::{alert_key, should_alert};
@@ -8,10 +8,7 @@ use super::decide::Reading;
 use super::decide::target_seen::Extra;
 use super::identify::LiveId;
 use super::key_check;
-use super::ledger::{
-    LIVE_KIND_PLATFORM, LastCycle, MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState,
-    active_blocks, prune_blocks,
-};
+use super::ledger::{LIVE_KIND_PLATFORM, LastCycle, RotateLedger, RotateState};
 use super::log::{RotateLog, Sink, msg};
 use super::observe::Snap;
 use super::overflow::Tag;
@@ -25,72 +22,6 @@ use std::path::Path;
 #[path = "overflow_why.rs"]
 mod why;
 pub use why::unmeasured;
-
-/// Stores a spend block for each of `names` that has no active one, with
-/// one ALERT per block. The block record, not `ledger.alert`, prevents a
-/// repeat, so the hook still sees capacity when the cycle moves elsewhere.
-/// A block that would not end after it starts (a time outside chrono's
-/// range) is not stored, since the ledger would then fail to load. Returns
-/// whether the ledger changed. A cycle calls it with the blocks it decided
-/// on. Issue #3627: only the API-key profile is blocked on a reading.
-pub fn block_spend_limited(
-    out: &mut Sink,
-    l: &mut RotateLedger,
-    names: &[ProfileName],
-    t: i64,
-) -> bool {
-    block_with(out, l, names, t, |_| {
-        (OverflowBlock::spend_limit(t), msg::alert_spend_limit)
-    })
-}
-
-/// [`block_spend_limited`] for the overflow profile a `profile switch` pin
-/// holds the live login on: the one ALERT also says that the rotator will
-/// not move off it, and names `profile switch --none`.
-pub fn block_pinned_spend_limited(
-    out: &mut Sink,
-    l: &mut RotateLedger,
-    name: &ProfileName,
-    t: i64,
-) -> bool {
-    block_with(out, l, std::slice::from_ref(name), t, |_| {
-        (OverflowBlock::spend_limit(t), msg::alert_spend_limit_pinned)
-    })
-}
-
-/// The ALERT written with a stored block: the profile and the block's end.
-type AlertFn = fn(&ProfileName, i64) -> String;
-
-/// Stores the block `plan` gives each of `names` that has no active one,
-/// with the ALERT `plan` gives it.
-fn block_with(
-    out: &mut Sink,
-    l: &mut RotateLedger,
-    names: &[ProfileName],
-    t: i64,
-    plan: impl Fn(&ProfileName) -> (OverflowBlock, AlertFn),
-) -> bool {
-    let mut changed = false;
-    for n in names {
-        if active_blocks(l, t).contains_key(n.as_str()) {
-            continue;
-        }
-        prune_blocks(l, t);
-        if l.overflow_blocked.len() >= MAX_BLOCKS {
-            out.emit(t, &msg::spend_limit_not_blocked(n, "too many blocks"));
-            continue;
-        }
-        let (block, alert) = plan(n);
-        if block.until <= block.at {
-            out.emit(t, &msg::spend_limit_not_blocked(n, "no end time"));
-            continue;
-        }
-        out.emit(t, &alert(n, block.until));
-        l.overflow_blocked.insert(n.to_string(), block);
-        changed = true;
-    }
-    changed
-}
 
 /// The login check for a swap onto `to` (issue #1804): under the lock, after
 /// revalidation and before the journal. Only the API-key profile has one.
@@ -207,7 +138,7 @@ pub fn note_move(
 
 /// Issue #3728, point 2: the `overflow:` line of every cycle that stays on
 /// the overflow profile `live` (`msg::stay_on_credit`). `spent` when the
-/// login is blocked or at a threshold (`Seen::live_spent`, `Seen::move_due`).
+/// login met a limit this cycle or is at a threshold (`Seen::live_spent`, `Seen::move_due`).
 pub fn stay_note(
     tag: Option<Tag>,
     live: Option<&ProfileName>,
@@ -225,8 +156,7 @@ pub fn stay_note(
 /// as somewhere to go only when the rotator's login check passes, and a live
 /// API-key profile that fails it is no reason to say `ok` (issue #1804).
 ///
-/// `t` is the time the file is written and the time spend blocks are judged
-/// expired by; it is not a capacity timestamp. The limit-resume hook never
+/// `t` is the time the file is written; it is not a capacity timestamp. The limit-resume hook never
 /// reads this file: it resumes only on the ledger's `last_cycle.measured_at`,
 /// which a `stayed` cycle records at the time the live reading was taken
 /// ([`super::capacity::recorded_at`], issue #1907).
@@ -269,8 +199,8 @@ pub fn live_reading<'a>(
 }
 
 /// Records the cycle as ended at `t` with `outcome`, after measuring from
-/// `measured_at`, with its overflow tag and `live_room`, drops expired
-/// spend blocks, and saves the ledger.
+/// `measured_at`, with its overflow tag and `live_room`, and saves the
+/// ledger.
 ///
 /// `live_room` is the rotator's own reading of whether the login live after
 /// this cycle has plan room (issue #2857), for the usage-limit wait. `None`
@@ -292,7 +222,6 @@ pub fn record(
         overflow: tag.map(|t| t.as_str().to_string()),
         live_room,
     });
-    prune_blocks(l, t);
     rs.save_ledger(l)
 }
 

@@ -734,7 +734,10 @@ fn under_the_lock_a_due_swap_is_not_taken_on_a_stored_reading() {
         "without the gate the stale reading wins: {:?}",
         m.decision
     );
-    assert_eq!(m.seen.live_blocked, None, "the live login has no block");
+    assert_eq!(
+        m.seen.live_limited, None,
+        "the live login has no limit event"
+    );
     let got = fresh::settle(
         &c,
         &s,

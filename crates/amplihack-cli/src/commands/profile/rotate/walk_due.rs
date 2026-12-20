@@ -1,7 +1,7 @@
 //! Issue #1906: a watch cycle whose swap is due reads every plan login it
 //! may read before it chooses (`walk_read.rs`). A swap is due when the
 //! decision moves the live login at its threshold or on its projected
-//! session, when the live login has a standing block (`fresh::due`), or
+//! session, when the live login has a limit event this cycle (`fresh::due`), or
 //! when the live figures need a swap and the decision found no target. From
 //! the first such decision the walk no longer stops at a confirmed
 //! candidate: it reads the plan logins left, each once, and decides again
@@ -64,15 +64,15 @@ pub(super) fn bound(ctx: &Ctx, snap: &Snap, m: &Measurement) -> Option<f64> {
     Some(rule_2.unwrap_or(f64::INFINITY))
 }
 
-/// Whether the live login of `m` is a credit login or has a standing
-/// block: the guard does not apply to a move off it.
+/// Whether the live login of `m` is a credit login or has a limit event
+/// this cycle: the guard does not apply to a move off it.
 fn not_run(snap: &Snap, m: &Measurement) -> bool {
     let live = snap.measured_live();
     let credit_live = snap
         .decision_overflow()
         .iter()
         .any(|e| Some(&e.name) == live);
-    credit_live || m.seen.live_blocked.is_some()
+    credit_live || m.seen.live_limited.is_some()
 }
 
 /// The reading the watch kept of the plan login `name`, at `at`, when it
@@ -109,7 +109,7 @@ pub(super) fn plan<'a>(
 /// names is judged on its session and all-models week
 /// (`Windows::judged_live`) only when the decision judged it so
 /// (`Seen::live_judged`): a live plan login that a profile owns, that is not
-/// excluded and that has no standing block. The decision sets that flag from
+/// excluded and that has no limit event this cycle. The decision sets that flag from
 /// the same test it applies, so the walk does not keep a copy of the rule.
 ///
 /// Issue #3962: a stay on a live 429 ([`stays_on_429`]) is not due.
@@ -136,7 +136,7 @@ pub(super) fn is_due(ctx: &Ctx, snap: &Snap, m: &Measurement) -> bool {
 /// so the walk reads no further candidate for it. Never for a live credit
 /// login or the API key, which have no swap point, nor for one the #3879
 /// exemptions make leave on a 429 (the credit fallback, a sign-in ending
-/// within the margin). A standing block is the decision's to count: the swap
+/// within the margin). A limit event is the decision's to count: the swap
 /// is then due (`fresh::due`), and the walk reads on.
 pub(super) fn stays_on_429(
     ctx: &Ctx,
@@ -182,8 +182,8 @@ pub(super) fn finish(
 /// The line for the decision `m` of a cycle whose swap was due, with `plan`
 /// the plan logins it could decide on, `read` the number it read in the
 /// cycle and `kept` the number left unread on a kept reading with no room;
-/// `not_run` is a live credit login or a standing block on the live
-/// login. `end` is the sign-in end the lifetime preference ranks a login
+/// `not_run` is a live credit login or a limit event on the live login
+/// this cycle. `end` is the sign-in end the lifetime preference ranks a login
 /// by. `None` when the decision kept no probes (a test stub).
 fn line(
     s: &Settings,

@@ -99,7 +99,7 @@ mod pin;
 #[cfg(unix)]
 pub(super) mod plan_room;
 #[cfg(unix)]
-pub(super) mod platform_block;
+mod platform_live;
 #[cfg(unix)]
 mod precheck;
 #[cfg(unix)]
@@ -232,11 +232,11 @@ use super::{name::ProfileName, root_config::RootSource, store::ProfileStore};
 
 // Issue #1797: `Probes` is what the usage history records from a cycle.
 #[cfg(unix)]
-pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*, log::timestamp};
+pub(super) use self::{autostart::autostart_line, identify::excluded_offline::*};
 #[cfg(unix)]
-pub(super) use self::{identify::is_live, observe::Probes, platform_block::platform_live_line};
+pub(super) use self::{identify::is_live, observe::Probes, platform_live::platform_live_line};
 #[cfg(unix)]
-pub(super) use control::{clear_overflow_block, credit_fallback, overflow_blocks};
+pub(super) use control::credit_fallback;
 #[cfg(all(test, unix))]
 pub(super) use gate_record::effective_at as overflow_gate_at;
 #[cfg(unix)]

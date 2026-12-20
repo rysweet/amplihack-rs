@@ -101,7 +101,7 @@ pub fn model_way(way: Option<&(ProfileName, String)>, to: &ProfileName) -> Strin
 
 /// Issue #3728, point 2: the `overflow:` line of every cycle that stays on
 /// the credit login `live`. It says why: `spent` when the login is at a
-/// threshold or blocked and no login has room, else that it is below its
+/// threshold or limited and no login has room, else that it is below its
 /// thresholds; then the plan logins passed over, with why each was not
 /// measured, and the earliest plan reset.
 pub fn stay_on_credit(
@@ -131,7 +131,7 @@ pub fn serve_way(way: Option<&ServeWay>, to: &ProfileName) -> String {
     };
     let live = match way.live {
         Unserving::CreditCannotSpend => "the live credit login cannot spend",
-        Unserving::KeyBlocked => "the live API key is blocked",
+        Unserving::KeySpent => "the live API key has no room",
     };
     let fallback = match way.fallback {
         Fallback::BelowFull => "the best plan login below 100% of both windows",

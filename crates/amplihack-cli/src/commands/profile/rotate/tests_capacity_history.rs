@@ -297,7 +297,7 @@ fn stay(probed: Option<super::super::observe::Probes>) -> Measurement {
         note: None,
         failed: 0,
         tag: None,
-        new_blocks: Vec::new(),
+        key_spent: Vec::new(),
         next_plan_reset: None,
         measured_at: now(),
         probed,

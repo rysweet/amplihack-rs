@@ -4,14 +4,13 @@
 //! tmux session is touched.
 //!
 //! Cases:
-//! - (a) a blocked login with a roomy reading, fresh, stale or kept, is never
-//!   chosen, and the cycle logs one `reject: <login> blocked until <minute>
-//!   (<kind>)` line for it, however many times the decision runs; a cycle
-//!   that looks for no target writes none;
+//! - (a) a login with a limit event this cycle (issue #3997) and a roomy
+//!   reading, fresh, stale or kept, is never chosen, and the cycle logs one
+//!   `reject: <login> hit its <limit> this cycle` line for it, however many
+//!   times the decision runs; a cycle that looks for no target writes none;
 //! - (b) the 23 November replay: an old reading (0/33) held in the history
 //!   while the watch keeps a newer one (100/44) does not lead to a swap,
-//!   with the block in the ledger, with the block passed through a save for
-//!   an older reader (which now keeps it), and with no block at all;
+//!   with a limit event on it this cycle and with none;
 //! - (c) a confirming read older than one already held is rejected; on a
 //!   due swap the next login read in this cycle is taken on that reading
 //!   (issues #3691 and #3707); a passive reading older than the kept one is
@@ -19,16 +18,14 @@
 //! - (d) no swap is made onto a target whose probe failed and whose
 //!   per-model weeks cannot be told (issue #3347), and no swap line then
 //!   says `unconfirmed`;
-//! - (e) a block whose end has come no longer applies.
+//! - (e) a limit event counts for the cycle that reads it and no other.
 
 use super::tests_issue_2910_fixture::{
-    BOTH, Fleet, Labelled, clock, fleet, lines_with, run, run_full, run_tuned, set_clock, stub,
-    unread,
+    BOTH, Fleet, Labelled, clock, fleet, lines_with, run, run_full, run_tuned, stub, unread,
 };
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode};
 use crate::commands::profile::rotate::decide::Probed;
-use crate::commands::profile::rotate::ledger::for_older_readers;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::tests_issue_1870::{exh, rd};
 use std::cell::Cell;
@@ -41,27 +38,27 @@ thread_local! {
 }
 
 #[test]
-fn a_blocked_login_with_a_roomy_reading_is_not_chosen_and_is_logged_as_rejected() {
+fn a_login_with_a_limit_event_and_a_roomy_reading_is_not_chosen_and_is_logged_as_rejected() {
     for (label, s) in BOTH {
         for kind in KINDS {
             let f = fleet(&["held", "other"], &[]);
-            f.block("held", kind, clock() + 3600);
+            f.limit("held", kind, clock() + 3600);
             let table = [("held", rd(0.0, 33.0, None)), ("other", exh(100.0, 50.0))];
             let out = run(&f, s(), exh(100.0, 44.0), &table, &[]);
             let log = f.log();
             assert_ne!(out, CycleOutcome::Swapped, "{label} {kind}: {log}");
             assert!(f.live_is("work"), "{label} {kind}: {log}");
-            let rejects = lines_with(&log, "reject: held blocked until ");
+            let rejects = lines_with(&log, "reject: held hit its ");
             assert_eq!(rejects.len(), 1, "{label} {kind}: one line:\n{log}");
         }
     }
 }
 
 #[test]
-fn a_blocked_login_is_passed_over_for_the_next_candidate() {
+fn a_login_with_a_limit_event_is_passed_over_for_the_next_candidate() {
     for (label, s) in BOTH {
         let f = fleet(&["held", "other"], &[]);
-        f.block("held", "spend_limit", clock() + 3600);
+        f.limit("held", "spend_limit", clock() + 3600);
         let table = [
             ("held", rd(0.0, 33.0, None)),
             ("other", rd(10.0, 50.0, None)),
@@ -81,15 +78,13 @@ fn a_blocked_login_is_passed_over_for_the_next_candidate() {
 // nothing else had room. Before #3105 that point stood in, ranked `held`
 // first, and D7 took it unconfirmed eight seconds later.
 
-/// How the block stands in the replayed cycle.
+/// Whether a step's limit on `held`, met at 06:00:21Z, reaches the replayed
+/// cycle as a limit event.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Block {
-    /// In the ledger, as the step recorded it at 06:00:21Z.
-    Held,
-    /// Recorded, then the ledger saved for an older reader, as every save
-    /// beside the replaced binary did (P1).
-    ThroughOlderSave,
-    /// Never there (a ledger an older build saved without it).
+enum Event {
+    /// Handed to this cycle.
+    Handed,
+    /// None this cycle.
     Missing,
 }
 
@@ -130,36 +125,26 @@ fn replay_cycle(f: &Fleet, s: Labelled, keep: bool) -> CycleOutcome {
     )
 }
 
-fn replay(block: Block, keep: bool) {
+fn replay(event: Event, keep: bool) {
     for s in BOTH {
         let label = s.0;
         let f = fleet(&["held", "other"], &[]);
         f.history("held", 2006, 0, 33);
-        if block != Block::Missing {
-            f.block("held", "spend_limit", clock() + 15_822);
-        }
-        if block == Block::ThroughOlderSave {
-            let l = f.e.rs.load_ledger().unwrap().unwrap();
-            f.e.rs.save_ledger(&for_older_readers(&l, true)).unwrap();
-            let back = f.e.rs.load_ledger().unwrap().unwrap();
-            assert_eq!(
-                back.overflow_blocked.len(),
-                1,
-                "{label}: R2 keeps the block"
-            );
+        if event == Event::Handed {
+            f.limit("held", "spend_limit", clock() + 15_822);
         }
         let out = replay_cycle(&f, s, keep);
         let log = f.log();
-        let what = format!("{label} {block:?} keep={keep}");
+        let what = format!("{label} {event:?} keep={keep}");
         assert_ne!(out, CycleOutcome::Swapped, "{what}: {log}");
         assert!(f.live_is("work"), "{what}: {log}");
         assert!(lines_with(&log, " swap ").is_empty(), "{what}: {log}");
         assert!(!log.contains("unconfirmed ("), "{what}: {log}");
-        let rejects = lines_with(&log, "reject: held blocked until ");
-        let want = usize::from(block != Block::Missing);
+        let rejects = lines_with(&log, "reject: held hit its ");
+        let want = usize::from(event == Event::Handed);
         assert_eq!(rejects.len(), want, "{what}:\n{log}");
         if let Some(line) = rejects.first() {
-            assert!(line.ends_with("(spend limit)"), "{what}: {line}");
+            assert!(line.ends_with("spend limit this cycle"), "{what}: {line}");
         }
         if keep {
             // The old point is older than the kept reading: it never stands
@@ -169,7 +154,7 @@ fn replay(block: Block, keep: bool) {
                 !log.contains("reject: held reading unknown"),
                 "{what}: {log}"
             );
-        } else if block == Block::Missing {
+        } else if event == Event::Missing {
             // Nothing newer is held: the old point ranks `held`, and the
             // confirmation, which fails closed, rejects it.
             assert!(
@@ -185,21 +170,15 @@ fn replay(block: Block, keep: bool) {
 }
 
 #[test]
-fn the_replay_does_not_swap_with_the_block_in_the_ledger() {
-    replay(Block::Held, true);
-    replay(Block::Held, false);
+fn the_replay_does_not_swap_with_a_limit_event_this_cycle() {
+    replay(Event::Handed, true);
+    replay(Event::Handed, false);
 }
 
 #[test]
-fn the_replay_does_not_swap_when_the_block_went_through_an_older_reader_save() {
-    replay(Block::ThroughOlderSave, true);
-    replay(Block::ThroughOlderSave, false);
-}
-
-#[test]
-fn the_replay_does_not_swap_on_an_old_reading_when_the_block_is_missing() {
-    replay(Block::Missing, true);
-    replay(Block::Missing, false);
+fn the_replay_does_not_swap_on_an_old_reading_with_no_limit_event() {
+    replay(Event::Missing, true);
+    replay(Event::Missing, false);
 }
 
 #[test]
@@ -242,44 +221,45 @@ fn a_target_with_no_room_for_a_confirming_read_is_not_taken_unconfirmed() {
 }
 
 #[test]
-fn a_block_whose_end_has_come_no_longer_applies() {
+fn a_limit_event_counts_for_the_cycle_that_reads_it_and_no_other() {
     for (label, s) in BOTH {
         let f = fleet(&["held"], &[]);
-        let until = clock() + 3600;
-        f.block("held", "spend_limit", until);
-        set_clock(until);
-        let out = run(
-            &f,
-            s(),
-            exh(100.0, 44.0),
-            &[("held", rd(0.0, 33.0, None))],
-            &[],
-        );
+        f.limit("held", "spend_limit", clock() + 3600);
+        let table = [("held", rd(0.0, 33.0, None))];
+        let out = run(&f, s(), exh(100.0, 44.0), &table, &[]);
+        let log = f.log();
+        assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
+        assert!(f.live_is("work"), "{label}: {log}");
+        // The next cycle decides on its reading alone.
+        let out = run(&f, s(), exh(100.0, 44.0), &table, &[]);
         let log = f.log();
         assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
         assert!(f.live_is("held"), "{label}: {log}");
-        assert!(!log.contains("reject: held blocked"), "{label}: {log}");
     }
 }
 
-// --- (a) The block line, once per cycle --------------------------------------------------
+// --- (a) The limit line, once per cycle --------------------------------------------------
 
 /// `top` ranks first on a stale reading, is read again and found full; the
 /// decision runs again and, the live login being full, takes `next` on its
 /// reading of this cycle with no second read (issues #3691 and #3707). Two
-/// blocked logins with roomy readings are left out of every pass, and each
+/// logins with a limit event and roomy readings are left out of every pass, and each
 /// has exactly one line.
 #[test]
-fn each_blocked_login_has_one_line_however_many_times_the_decision_runs() {
+fn each_login_with_a_limit_event_has_one_line_however_many_times_the_decision_runs() {
     fn reread(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
-        assert_eq!(who.as_str(), "top", "a blocked login is never read again");
+        assert_eq!(
+            who.as_str(),
+            "top",
+            "a login with a limit event is never read again"
+        );
         CONFIRMATIONS.with(|count| count.set(count.get() + 1));
         (exh(100.0, 40.0), None)
     }
     for (label, s) in BOTH {
         let f = fleet(&["aheld", "zheld", "top", "next"], &[]);
-        f.block("aheld", "spend_limit", clock() + 3600);
-        f.block("zheld", "week_limit", clock() + 7200);
+        f.limit("aheld", "spend_limit", clock() + 3600);
+        f.limit("zheld", "week_limit", clock() + 7200);
         let table = [
             ("aheld", rd(0.0, 5.0, None)),
             ("zheld", rd(0.0, 5.0, Some(clock() - 600))),
@@ -305,21 +285,25 @@ fn each_blocked_login_has_one_line_however_many_times_the_decision_runs() {
             log.contains("reject: top no room on a fresh reading"),
             "{label}: {log}"
         );
-        let a = lines_with(&log, "reject: aheld blocked until ");
-        let z = lines_with(&log, "reject: zheld blocked until ");
+        let a = lines_with(&log, "reject: aheld hit its ");
+        let z = lines_with(&log, "reject: zheld hit its ");
         assert_eq!((a.len(), z.len()), (1, 1), "{label}:\n{log}");
-        assert!(a[0].ends_with("(spend limit)"), "{label}: {}", a[0]);
-        assert!(z[0].ends_with("(week limit)"), "{label}: {}", z[0]);
+        assert!(
+            a[0].ends_with("spend limit this cycle"),
+            "{label}: {}",
+            a[0]
+        );
+        assert!(z[0].ends_with("week limit this cycle"), "{label}: {}", z[0]);
     }
 }
 
 /// A kept reading, as an event cycle takes it (`carried`), is never a
-/// reason to choose a blocked login either.
+/// reason to choose a login with a limit event either.
 #[test]
-fn a_blocked_login_with_a_roomy_kept_reading_is_not_chosen() {
+fn a_login_with_a_limit_event_and_a_roomy_kept_reading_is_not_chosen() {
     for (label, s) in BOTH {
         let f = fleet(&["held", "other"], &[]);
-        f.block("held", "session_limit", clock() + 3600);
+        f.limit("held", "session_limit", clock() + 3600);
         let kept = Probed {
             carried: true,
             observed_at: Some(clock() - 30),
@@ -330,10 +314,10 @@ fn a_blocked_login_with_a_roomy_kept_reading_is_not_chosen() {
         let log = f.log();
         assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
         assert!(f.live_is("other"), "{label}: {log}");
-        let rejects = lines_with(&log, "reject: held blocked until ");
+        let rejects = lines_with(&log, "reject: held hit its ");
         assert_eq!(rejects.len(), 1, "{label}:\n{log}");
         assert!(
-            rejects[0].ends_with("(session limit)"),
+            rejects[0].ends_with("session limit this cycle"),
             "{label}: {}",
             rejects[0]
         );
@@ -341,12 +325,12 @@ fn a_blocked_login_with_a_roomy_kept_reading_is_not_chosen() {
 }
 
 /// A cycle whose live login is below both thresholds and has no better
-/// login to move to looks for no target: it writes no block line.
+/// login to move to looks for no target: it writes no reject line.
 #[test]
-fn a_cycle_that_looks_for_no_target_writes_no_block_line() {
+fn a_cycle_that_looks_for_no_target_writes_no_reject_line() {
     for (label, s) in BOTH {
         let f = fleet(&["held"], &[]);
-        f.block("held", "spend_limit", clock() + 3600);
+        f.limit("held", "spend_limit", clock() + 3600);
         let out = run(
             &f,
             s(),

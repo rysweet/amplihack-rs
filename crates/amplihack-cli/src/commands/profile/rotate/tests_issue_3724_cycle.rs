@@ -1,4 +1,4 @@
-//! Issue #3724: a spend-blocked live login moves while every usage reading
+//! Issue #3724: a live login with a spend limit event moves while every usage reading
 //! of the cycle answers HTTP 429, onto a candidate whose recent reading
 //! showed room and no per-model week. Wired from `prelude.rs`.
 //!
@@ -21,10 +21,10 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
 };
 use crate::commands::profile::rotate::decide::{Decision, Probed};
 use crate::commands::profile::rotate::fresh::{self, Reread};
-use crate::commands::profile::rotate::ledger::SPEND_LIMIT;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, decide_with, snapshot};
 use crate::commands::profile::rotate::settings::Settings;
+use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
 use crate::commands::profile::rotate::tests_issue_1870::rd;
 use crate::commands::profile::rotate::tests_revalidate_cause::ctx_with;
 use std::time::Duration;
@@ -37,9 +37,10 @@ fn reread_429(_: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLab
     (unread(), Some(ProbeLabel::Http429))
 }
 
-/// The live login `work` is blocked by a recorded spend limit for four hours.
-fn block_live(f: &Fleet) {
-    f.block("work", SPEND_LIMIT, clock() + 4 * 3600);
+/// A step met a spend limit on the live login `work`, stating a reset four
+/// hours away, and handed it to the next cycle (issue #3997).
+fn limit_live(f: &Fleet) {
+    f.limit("work", SPEND_LIMIT, clock() + 4 * 3600);
 }
 
 /// `aa` was read `age` seconds ago at session 0% and week 0%, with no
@@ -101,15 +102,15 @@ fn cycle_kept(f: &Fleet, s: Settings, kept: Probed, kept_age: i64) -> CycleOutco
 /// that stayed, then two minutes.
 const CASE_AGES: [i64; 4] = [33, 86, 165, RECENT];
 
-/// T1: the live login is spend-blocked, every reading answers 429, and the
-/// candidate's last good reading has room and is as old as in each cycle of
-/// the case. The first cycle after the block swaps to the candidate.
+/// T1: a spend limit event names the live login, every reading answers 429,
+/// and the candidate's last good reading has room and is as old as in each
+/// cycle of the case. The cycle that reads the event swaps to the candidate.
 #[test]
-fn a_spend_blocked_live_login_swaps_on_a_recent_reading_when_every_reading_answers_429() {
+fn a_spend_limited_live_login_swaps_on_a_recent_reading_when_every_reading_answers_429() {
     for (label, s) in BOTH {
         for age in CASE_AGES {
             let f = fleet(&["aa"], &[]);
-            block_live(&f);
+            limit_live(&f);
             last_good(&f, age);
             let out = cycle(&f, s(), rd(94.0, 75.0, None), age);
             let log = f.log();
@@ -122,11 +123,11 @@ fn a_spend_blocked_live_login_swaps_on_a_recent_reading_when_every_reading_answe
 /// T2: the same, with the candidate's last good reading older than
 /// `LAST_GOOD_MAX_AGE_SECS`. The cycle stays on the live login.
 #[test]
-fn a_spend_blocked_live_login_stays_when_the_candidates_reading_is_too_old() {
+fn a_spend_limited_live_login_stays_when_the_candidates_reading_is_too_old() {
     let old = LAST_GOOD_MAX_AGE_SECS + 60;
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
-        block_live(&f);
+        limit_live(&f);
         last_good(&f, old);
         let out = cycle(&f, s(), rd(94.0, 75.0, None), old);
         let log = f.log();
@@ -135,7 +136,7 @@ fn a_spend_blocked_live_login_stays_when_the_candidates_reading_is_too_old() {
     }
 }
 
-/// T3: the live login has room and no block, and every reading answers
+/// T3: the live login has room and no limit event, and every reading answers
 /// 429. A move would be an upgrade, which is not due, so it still needs a
 /// fresh reading: the cycle stays on the live login.
 #[test]
@@ -155,7 +156,6 @@ fn a_live_login_with_room_stays_when_every_reading_answers_429() {
 #[test]
 fn the_accepted_swap_is_unconfirmed_on_the_429_with_the_readings_age() {
     let f = fleet(&["aa"], &[]);
-    block_live(&f);
     last_good(&f, RECENT);
     let m = gate(&f, RECENT);
     assert!(
@@ -185,7 +185,7 @@ fn gate(f: &Fleet, age: i64) -> Measurement {
     keep_aa(&mut ctx, age);
     let snap = snapshot(&ctx, &State::new(ctx.store.root()).unwrap()).unwrap();
     let at = clock();
-    let extra = Extra::for_cycle(
+    let mut extra = Extra::for_cycle(
         ctx.store.root(),
         [(name("aa"), ProbeLabel::Http429)].into_iter().collect(),
         ctx.stored.times(at),
@@ -193,6 +193,8 @@ fn gate(f: &Fleet, age: i64) -> Measurement {
         snap.measured_live(),
         at,
     );
+    // The spend limit event on the live login that T1's prelude reads.
+    extra.limited.insert(name("work"), SPEND_LIMIT);
     let probes = vec![(name("aa"), unread())];
     let m = decide_with(&ctx, &snap, rd(94.0, 75.0, None), probes, at, &extra).unwrap();
     fresh::settle_timed(
@@ -208,12 +210,12 @@ fn gate(f: &Fleet, age: i64) -> Measurement {
 }
 
 /// A kept reading from the status line, not one the rotator made, shows
-/// nothing about per-model weeks: the spend-blocked live login stays.
+/// nothing about per-model weeks: the live login with the event stays.
 #[test]
 fn a_passive_kept_reading_does_not_stand_for_the_candidate() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
-        block_live(&f);
+        limit_live(&f);
         last_good(&f, RECENT);
         let kept = rd(0.0, 0.0, Some(clock() - RECENT));
         let out = cycle_kept(&f, s(), kept, RECENT);
@@ -224,12 +226,12 @@ fn a_passive_kept_reading_does_not_stand_for_the_candidate() {
 }
 
 /// A kept reading older than the reading the decision used does not stand
-/// for the candidate: the spend-blocked live login stays.
+/// for the candidate: the live login with the event stays.
 #[test]
 fn a_kept_reading_older_than_the_used_one_does_not_stand_for_the_candidate() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
-        block_live(&f);
+        limit_live(&f);
         last_good(&f, RECENT);
         let out = cycle_kept(&f, s(), rd(0.0, 0.0, None), RECENT + 180);
         let log = f.log();
@@ -238,11 +240,11 @@ fn a_kept_reading_older_than_the_used_one_does_not_stand_for_the_candidate() {
     }
 }
 
-/// One watch cycle with `live` as the live probe, no block on it, and the
+/// One watch cycle with `live` as the live probe, no event on it, and the
 /// candidate `aa` last read `age` seconds ago at session `s`% and week `w`%
 /// (its history point and the watch's kept reading), with every reading and
 /// re-read answering 429.
-fn cycle_unblocked(
+fn cycle_no_event(
     f: &Fleet,
     settings: Settings,
     live: Probed,
@@ -265,7 +267,7 @@ fn cycle_unblocked(
     )
 }
 
-/// The live login is at its session threshold with week 3% and no block.
+/// The live login is at its session threshold with week 3% and no event.
 /// The only candidate last showed session 73% and week 8%, 32 seconds ago,
 /// and every reading answers 429. Its week use is above the live login's,
 /// so the swap cannot go ahead unconfirmed: the cycle stays.
@@ -273,7 +275,7 @@ fn cycle_unblocked(
 fn an_unconfirmed_swap_does_not_take_a_candidate_with_more_use_than_the_live_login() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
-        let out = cycle_unblocked(&f, s(), rd(96.0, 3.0, None), 32, 73, 8);
+        let out = cycle_no_event(&f, s(), rd(96.0, 3.0, None), 32, 73, 8);
         let log = f.log();
         assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
         assert!(f.live_is("work"), "{label}: {log}");
@@ -287,7 +289,7 @@ fn an_unconfirmed_swap_does_not_take_a_candidate_with_more_use_than_the_live_log
 fn a_swap_with_no_read_of_a_candidate_with_less_use_than_the_live_login_stays() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
-        let out = cycle_unblocked(&f, s(), rd(96.0, 10.0, None), 32, 73, 8);
+        let out = cycle_no_event(&f, s(), rd(96.0, 10.0, None), 32, 73, 8);
         let log = f.log();
         assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
         assert!(f.live_is("work"), "{label}: {log}");
@@ -297,7 +299,7 @@ fn a_swap_with_no_read_of_a_candidate_with_less_use_than_the_live_login_stays() 
 /// How long before the cycle the live login `work` was last read.
 const LIVE_AGE: i64 = 40;
 
-/// One watch cycle with no block on the live login and every reading and
+/// One watch cycle with no event on the live login and every reading and
 /// re-read answering 429, the live login's included, as in the 16:36Z case.
 /// The live login was last read `LIVE_AGE` seconds ago, one point below
 /// `--session-at` and at week `lw`%: the reading the watch keeps of it and

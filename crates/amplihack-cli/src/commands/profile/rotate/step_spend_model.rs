@@ -7,31 +7,34 @@
 //! fails while the plan still serves every other model, and the message
 //! names no model. Such a stop on a plan login is therefore recorded as the
 //! #3706 record for the step's own model (`note_model_limit`), with its
-//! ends, and writes no block. The rotator's #3706 rules then move the live
+//! ends, and hands on no limit event. The rotator's #3706 rules then move the live
 //! login off for that model.
 //!
 //! It applies only when all of these hold, and every other case is
 //! dispatched as before:
 //!
 //! - the limit is a spend limit whose message names no model and states no
-//!   window's reset (a stated window keeps the #3702 block);
+//!   window's reset (a stated window keeps the #3702 event);
 //! - the login is positively a plan login: the settings and the profile
 //!   kinds were read, and it is neither an entry of `overflow=` nor an
 //!   API-key profile (`credit::not_plan`). A credit login keeps #3627 and
-//!   #3768, and a login whose kind cannot be read keeps its block;
+//!   #3768, and a login whose kind cannot be read keeps its event;
 //! - the step's own model can be told ([`of_tail`]): the last `--model` on
 //!   its Claude tail, resolved as the launch resolves it, names exactly one
 //!   model. With no `--model`, nothing else is read.
 //!
-//! Issue #3994: a session or weekly limit whose message names no model and
-//! states no spend window, met on a positively plan login by a step whose
-//! own model can be told, writes the block it wrote before, with the same
-//! end and reason, and also states the step's model in it
-//! (`note_model_block`). The reading that ends such a block leaves a #3706
-//! record for that model in its place (`spend_blocks::block_model`), so a
-//! limit that was on the step's model is not lost when the login's two
-//! windows show room. A stop whose model cannot be told writes the block
-//! with no model, as before.
+//! Issue #3994, with no block (#3997): a session or weekly limit whose
+//! message names no model and states no spend window, met on a positively
+//! plan login by a step whose own model can be told, hands on the limit
+//! event it hands on for any such stop, and with it the #3706 record of a
+//! limit on the step's model ([`note_model_event`]). The record goes by the
+//! model hand-off route (`step_handoff`), so the next cycle writes it into
+//! `model_limits` under its lock, with one line. A limit that was on the
+//! step's model is then not lost when the login's two windows show room
+//! again. The record is stated, with the step's `at` and the stated reset
+//! held to the kind's window and to seven days, so it ends no later than
+//! the limit could. A stop that states no reset, or a stop whose model
+//! cannot be told, hands on the event alone.
 //!
 //! The model is resolved only at such a stop, so a step that meets no limit
 //! makes no extra read. Where no login can be checked (no profile root, no
@@ -40,7 +43,10 @@
 
 use super::super::credit::not_plan;
 use crate::commands::launch::model_tiers::step_model_id;
+use crate::commands::profile::auto_switch::kit::exists;
+use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::rotate::ledger::RotateState;
 use crate::commands::profile::usage_cmd::home_dir;
 use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use std::path::Path;
@@ -83,8 +89,8 @@ pub fn model(
     named.or_else(|| applies(kind, window).then(step).flatten())
 }
 
-/// Issue #3994: whether a stop of `kind` stating `window` writes a block
-/// that states the step's own model: a session or weekly limit stating no
+/// Issue #3994: whether a stop of `kind` stating `window` also hands on a
+/// record for the step's own model: a session or weekly limit stating no
 /// spend window.
 fn window_stop(kind: LimitKind, window: Option<LimitKind>) -> bool {
     matches!(kind, LimitKind::Session | LimitKind::Weekly) && window.is_none()
@@ -114,9 +120,10 @@ fn on_plan_login(
 
 /// A limit whose message named no model, met on `login`: the #3706 record
 /// for the step's own model on a plan login (see the module docs), else the
-/// block it wrote before (`note_window_block`). Issue #3994: a session or
-/// weekly block on a plan login also states the step's own model when it
-/// can be told. `step` is called at most once, and only at such a stop.
+/// limit event it hands on otherwise (`note_window_limit`). Issue #3994: a
+/// session or weekly limit on a plan login also hands on the record of a
+/// limit on the step's own model when it can be told ([`note_model_event`]).
+/// `step` is called at most once, and only at such a stop.
 pub fn note_on_login(
     root: &Path,
     login: &ProfileName,
@@ -127,13 +134,13 @@ pub fn note_on_login(
 ) {
     if window_stop(kind, window) && plan_login(root, login) {
         return match step() {
-            Some(model) => super::super::note_model_block(root, login, at, until, kind, model),
-            None => super::super::note_window_block(root, login, at, until, kind, window),
+            Some(model) => note_model_event(root, login, at, until, kind, model),
+            None => super::super::note_window_limit(root, login, at, until, kind, window),
         };
     }
     match on_plan_login(root, login, kind, window, step) {
         Some(model) => super::note_model_limit(root, login, at, until, model),
-        None => super::super::note_window_block(root, login, at, until, kind, window),
+        None => super::super::note_window_limit(root, login, at, until, kind, window),
     }
 }
 
@@ -152,4 +159,33 @@ pub fn note_unattributed(
         Some(model) => super::note_unattributed_model(root, began, at, model),
         None => super::super::note_unattributed(root, began, at, kind),
     }
+}
+
+/// Issue #3994 under #3997: a session or weekly limit of `kind` naming no
+/// model, met at `at` on the plan login `login` by a step on `model`. The
+/// limit event is handed on as for any such stop (`note_window_limit`),
+/// and with it the record of a limit on `model`: the step's own record
+/// (`model::end`) with its end held to `kind`'s window as well. The next
+/// cycle writes the record by the step's insert rules. With no stated
+/// reset, or a reset the record's rules refuse, only the event is handed on.
+fn note_model_event(
+    root: &Path,
+    login: &ProfileName,
+    at: i64,
+    until: Option<i64>,
+    kind: LimitKind,
+    model: LimitModel,
+) {
+    super::super::note_window_limit(root, login, at, until, kind, None);
+    let rs = RotateState::new(root);
+    if !exists(&rs.ledger) {
+        return;
+    }
+    let Some(mut rec) = until.and_then(|u| super::end(at, Some(u), false).ok()) else {
+        return;
+    };
+    if let Some(w) = window(kind) {
+        rec.until = rec.until.min(at.saturating_add(w));
+    }
+    super::super::handoff::hand_on_model(&rs, login, model, rec);
 }

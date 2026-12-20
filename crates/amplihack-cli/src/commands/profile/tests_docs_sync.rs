@@ -301,8 +301,7 @@ fn rotate_log_grammar_is_documented() {
         "ALERT: no capacity known live=<name> s=<n>% w=<n>% (candidates: <counts>)",
         "reason=plan-room",
         "reject: <name> <reason>",
-        // Issue #3105: the block and the superseded reading.
-        "reject: <name> blocked until <utc_minute> (<kind>)",
+        // Issue #3105: the superseded reading.
         "reject: <name> reading <n>s older than one already held",
         "stay: live room <R>, best other login has room <M>, a move needs <N>",
         "stay: held after last swap (<S>s of <H>s): <name> is at s=<n>%, at or above --session-at",
@@ -340,7 +339,7 @@ fn rotate_log_grammar_is_documented() {
         assert!(REFERENCE.contains(line), "reference is missing `{line}`");
     }
     // Issue #2820: the unreadable process lines, and a move off a live login
-    // with a standing block on a reading the gate left unread.
+    // with a limit event on a reading the gate left unread.
     for line in [
         "#### Unreadable process lines",
         "unreadable process <pid> (<exe>) \"<command>\": <verdict>",

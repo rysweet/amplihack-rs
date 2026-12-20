@@ -27,7 +27,7 @@ use crate::commands::profile::auto_switch::{
 };
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{Gate, OverflowEntry};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -410,8 +410,7 @@ fn rotator_spends(s: &Settings, live: f64, spare: f64, resets_in: i64) -> bool {
         candidates: &candidates,
         refused: &[],
         overflow: &[OverflowEntry::new(n("cred"), 1)],
-        blocks: &BTreeMap::new(),
-        platform_block: None,
+        no_room: &BTreeSet::new(),
         unmeasured_plan: &[],
         live_projected: None,
         regains_first: None,
@@ -526,8 +525,7 @@ fn rotator_returns(s: &Settings, session: f64, week: f64) -> bool {
         candidates: &candidates,
         refused: &[],
         overflow: &[OverflowEntry::new(n("cred"), 1)],
-        blocks: &BTreeMap::new(),
-        platform_block: None,
+        no_room: &BTreeSet::new(),
         unmeasured_plan: &[],
         live_projected: None,
         regains_first: None,

@@ -1,28 +1,28 @@
 //! A cycle held by a `profile switch` pin (#1691), and its spend-limit check
 //! (#1606). The pin stops every rotator move, but not that check: while the
-//! pin holds the live login on the API-key profile with no active spend
-//! block, each held cycle probes that login, and a spend limit blocks it
-//! with one ALERT that names `profile switch --none`. Issue #3981: from the
-//! next cycle the pin gate ignores the pin while that block stands, so the
-//! cycle measures and can move off the blocked login. See "Rotate pin" and
-//! "Pin and overflow" in docs/reference/profile-command.md, and
-//! `tests_pin_overflow`.
+//! pin holds the live login on the API-key profile, each held cycle probes
+//! that login, and a spend limit is handed to the next cycle as a one-time
+//! event (issue #3997) with one line. Issue #3981: the next cycle's pin gate
+//! ignores the pin for that event, so the cycle measures and can move off
+//! the login. See "Rotate pin" and "Pin and overflow" in
+//! docs/reference/profile-command.md, and `tests_pin_overflow`.
 //!
-//! Issue #3627: a pinned credit login is not probed for its spend, since a
-//! reading never blocks a credit login. A step's limit answer blocks it.
+//! Issue #3627: a pinned credit login is not probed for its spend here; its
+//! own probe in a measuring cycle and a step's limit answer decide for it.
 
 use super::alert::clear_alert;
 use super::cycle::{Ctx, CycleOutcome, LOCK_WAIT, prototype_guard, save};
 use super::decide::Decision;
 use super::identify::LiveId;
-use super::ledger::{RotateLedger, SWITCHED, active_blocks};
+use super::ledger::SWITCHED;
 use super::log::{Sink, msg};
 use super::measure::{self, Live};
 use super::observe::{Snap, snapshot};
-use super::overflow_record::block_pinned_spend_limited;
 use super::overflow_record::note_live;
 use super::pin::PinState;
 use super::revalidate::changed;
+use super::spend_blocks::SPEND_LIMIT;
+use super::step_block::handoff;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{Lock, State, exists, now};
 use crate::commands::profile::name::ProfileName;
@@ -35,7 +35,7 @@ use crate::commands::profile::usage_cmd::exclude_list;
 pub(super) type HeldProbeFn = fn(&Ctx, &ProfileName) -> Result<bool, ProfileError>;
 
 /// Records a held cycle under `lock`, then releases it and, for a pinned
-/// live overflow profile with no active block, runs the spend-limit check.
+/// live API-key profile, runs the spend-limit check.
 /// Measures nothing else and never swaps.
 pub(super) fn held_cycle(
     ctx: &Ctx,
@@ -51,7 +51,7 @@ pub(super) fn held_cycle(
     // Issue #3750: an end time is no usage, so a pin does not stop its
     // ALERTs. These are the cached times: no `claude` runs under the lock.
     super::sign_in_end::alerts(ctx, out, &mut l, first)?;
-    let watch = pinned_overflow_unblocked(first, &l, t);
+    let watch = pinned_key(first);
     if l.last_cycle.as_ref().is_some_and(|c| c.outcome == SWITCHED) {
         // The switch's record stands for the whole hold: it is what lets
         // the limit-resume hook wake sessions stopped before the switch.
@@ -91,9 +91,9 @@ fn record_discovered_ends(ctx: &Ctx, out: &mut Sink, state: &State) -> Result<()
 }
 
 /// The pinned profile, when the pin holds the live login on the API-key
-/// profile with no active spend block: a held cycle probes it for the spend
-/// limit, and nothing else. A credit login is never probed here (#3627).
-fn pinned_overflow_unblocked(snap: &Snap, l: &RotateLedger, t: i64) -> Option<ProfileName> {
+/// profile: a held cycle probes it for the spend limit, and nothing else.
+/// A credit login is never probed here (#3627).
+fn pinned_key(snap: &Snap) -> Option<ProfileName> {
     let PinState::Pinned(p) = &snap.pin else {
         return None;
     };
@@ -102,16 +102,16 @@ fn pinned_overflow_unblocked(snap: &Snap, l: &RotateLedger, t: i64) -> Option<Pr
         .overflow
         .iter()
         .any(|e| &e.name == p && e.tier == PLATFORM_TIER);
-    (live && key && !active_blocks(l, t).contains_key(p.as_str())).then(|| p.clone())
+    (live && key).then(|| p.clone())
 }
 
 /// A held cycle on a pinned overflow profile (#1606 with #1691): the pin
 /// stops every move, but not the spend-limit check, so a login held on
-/// credits that run out is still blocked with one ALERT, which names
-/// `profile switch --none`. Probes the live login only, without the lock,
-/// as a measuring cycle does; then, under the lock and only if nothing a
-/// stay depends on changed meanwhile, records the block. Never swaps. A
-/// probe that fails or reads anything but a spend limit records nothing.
+/// credits that run out is still reported. Probes the live login only,
+/// without the lock, as a measuring cycle does; then, under the lock and
+/// only if nothing a stay depends on changed meanwhile, hands the spend
+/// limit to the next cycle as a one-time event, with one line. Never swaps.
+/// A probe that fails or reads anything but a spend limit hands on nothing.
 fn watch_pinned_spend(
     ctx: &Ctx,
     out: &mut Sink,
@@ -142,7 +142,7 @@ fn watch_pinned_spend(
         return Ok(());
     };
     prototype_guard(ctx.store.root())?;
-    // Only what the live login's block depends on, as for a stay (#1721):
+    // Only what the live login's event depends on, as for a stay (#1721):
     // another profile's churn does not stop it.
     let fresh = snapshot(ctx, state)?;
     let why = changed(first, &fresh, &Decision::Stay, exists(&ctx.rs.journal));
@@ -152,9 +152,11 @@ fn watch_pinned_spend(
         return Ok(());
     }
     let t = now();
-    let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
-    if block_pinned_spend_limited(out, &mut l, name, t) {
-        ctx.rs.save_ledger(&l)?;
-    }
+    let line = if handoff::hand_on(&ctx.rs, name, t, None, SPEND_LIMIT) {
+        msg::limit_noted(name, SPEND_LIMIT)
+    } else {
+        msg::limit_not_noted(name, SPEND_LIMIT, super::step_block::NOT_HANDED_ON)
+    };
+    out.emit(t, &line);
     Ok(())
 }

@@ -1,5 +1,5 @@
 //! Issue #3758: off a live login that cannot serve (a credit login that
-//! cannot spend, or the blocked API key), when no plan login has session
+//! cannot spend, or the API key with no room), when no plan login has session
 //! room by the margin, the rotator takes the best plan login below 100% of
 //! both windows, else the plan login that regains first. A working credit
 //! login keeps the session-room rule of #1906 and stays.
@@ -20,16 +20,17 @@
 //! fallback taken, or `None` when the target had session room or is a
 //! credit login), and that the one swap line the cycle wrote to the
 //! fixture's rotate log carries the suffix `msg::serve_way` gives for that
-//! reason. No test pins the wording of a message (#3758, item 5). The blocked API key
-//! passes over a credit login at or above `--session-at` while a plan login
+//! reason. No test pins the wording of a message (#3758, item 5). The API key with no
+//! room passes over a credit login at or above `--session-at` while a plan login
 //! below 100% of both windows is eligible, and takes it when none is.
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Reason};
-use super::super::ledger::{KEY_EXHAUSTED, OverflowBlock};
 use super::super::log::msg;
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
 use super::super::overflow::{Fallback, ServeWay, Unserving};
+use super::super::spend_blocks::{KEY_EXHAUSTED, SPEND_LIMIT};
+use super::super::step_block::handoff;
 use super::super::swap::{Source, swap};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, n};
 use super::super::tests_swap::{login, private};
@@ -135,16 +136,16 @@ fn fleet(overflow: &str) -> (Fx, Ctx) {
     (f, c)
 }
 
-/// A spend block on the credit login `who`, from now to the month's end:
-/// it cannot spend.
-fn block_credit(f: &Fx, who: &str) {
-    let mut l = f.rs.load_ledger().unwrap().unwrap();
-    let block = OverflowBlock {
-        kind: Some("spend_limit".into()),
-        ..OverflowBlock::spend_limit(now())
-    };
-    l.overflow_blocked.insert(who.into(), block);
-    f.rs.save_ledger(&l).unwrap();
+/// Issue #3997: a spend limit a step met on the credit login `who`, handed
+/// to the next cycle: it cannot spend this cycle.
+fn credit_spent(f: &Fx, who: &str) {
+    assert!(handoff::hand_on(
+        &f.rs,
+        &n(who),
+        now() - 60,
+        None,
+        SPEND_LIMIT
+    ));
 }
 
 /// The plan logins `work`, `team-credits` and `spare` at `plans`.
@@ -233,13 +234,13 @@ fn assert_no_reason(f: &Fx, to: &str) {
     the_swap_line(f, to);
 }
 
-/// A blocked credit login moves to the plan login the readings give,
+/// A credit login that cannot spend moves to the plan login the readings give,
 /// although none has session room by the margin.
-fn blocked_credit_moves(readings: [Probed; 3], to: &str) -> Fx {
+fn spent_credit_moves(readings: [Probed; 3], to: &str) -> Fx {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet(&format!("{TIER1}:1"));
     let _env = private_env(&f, &c);
-    block_credit(&f, TIER1);
+    credit_spent(&f, TIER1);
     let target = live_login(&f, to);
     let got = cycle(&f, &mut c, credit_in_use(), plans(readings));
     assert_eq!(decided(), swap_to(to), "the decision");
@@ -251,8 +252,8 @@ fn blocked_credit_moves(readings: [Probed; 3], to: &str) -> Fx {
 /// (a) Plan logins only at 96, 97 and 98% of the session: the move is to
 /// the one at 96%.
 #[test]
-fn a_blocked_credit_login_moves_to_the_lowest_plan_login_without_session_room() {
-    let f = blocked_credit_moves([plan(97.0), plan(96.0), plan(98.0)], CREDITS);
+fn a_spent_credit_login_moves_to_the_lowest_plan_login_without_session_room() {
+    let f = spent_credit_moves([plan(97.0), plan(96.0), plan(98.0)], CREDITS);
     assert_reason(
         &f,
         CREDITS,
@@ -263,21 +264,21 @@ fn a_blocked_credit_login_moves_to_the_lowest_plan_login_without_session_room() 
 
 /// (b) The same with one plan login at 90%: the move is to that one.
 #[test]
-fn a_blocked_credit_login_moves_to_a_plan_login_at_90_percent() {
-    let f = blocked_credit_moves([plan(97.0), plan(96.0), plan(90.0)], SPARE);
+fn a_spent_credit_login_moves_to_a_plan_login_at_90_percent() {
+    let f = spent_credit_moves([plan(97.0), plan(96.0), plan(90.0)], SPARE);
     assert_no_reason(&f, SPARE);
 }
 
 /// (e) Every plan login at 100% of its session, with different resets: the
 /// move is to the one that resets first.
 #[test]
-fn a_blocked_credit_login_with_every_plan_login_full_moves_to_the_earliest_reset() {
+fn a_spent_credit_login_with_every_plan_login_full_moves_to_the_earliest_reset() {
     let readings = [
         plan_full_for(RESET_IN),
         plan_full_for(RESET_IN / 2),
         plan_full_for(RESET_IN / 4),
     ];
-    let f = blocked_credit_moves(readings, SPARE);
+    let f = spent_credit_moves(readings, SPARE);
     assert_reason(
         &f,
         SPARE,
@@ -286,7 +287,7 @@ fn a_blocked_credit_login_with_every_plan_login_full_moves_to_the_earliest_reset
     );
 }
 
-/// (c) A working credit login, with no block, keeps the session-room rule:
+/// (c) A working credit login, with no limit event, keeps the session-room rule:
 /// with every plan login at 96% it stays.
 #[test]
 fn a_working_credit_login_with_plan_logins_at_96_percent_stays() {
@@ -301,25 +302,30 @@ fn a_working_credit_login_with_plan_logins_at_96_percent_stays() {
     assert_eq!(f.home_login(), tier1, "the credit login stays live");
 }
 
-/// The API key, marked with `first-credits`, made live and blocked;
-/// `first-credits` blocked too when `credit_blocked`.
-fn key_blocked(f: &Fx, c: &Ctx, credit_blocked: bool) {
+/// The API key, marked with `first-credits`, made live, with an exhausted
+/// key handed to the next cycle; `first-credits` spent too when
+/// `credit_out`.
+fn key_out(f: &Fx, c: &Ctx, credit_out: bool) {
     let from = Source::Profile(n(TIER1));
     swap(&f.store, &f.rs, &c.home, from, &n(KEY), now()).unwrap();
-    if credit_blocked {
-        block_credit(f, TIER1);
+    if credit_out {
+        credit_spent(f, TIER1);
     }
-    let mut l = f.rs.load_ledger().unwrap().unwrap();
-    l.platform_block = Some(OverflowBlock::key(KEY_EXHAUSTED, now() - 60, now() + 3600));
-    f.rs.save_ledger(&l).unwrap();
+    assert!(handoff::hand_on(
+        &f.rs,
+        &n(KEY),
+        now() - 60,
+        None,
+        KEY_EXHAUSTED
+    ));
 }
 
-/// One cycle on the blocked API key with `credit` as `first-credits`'s
+/// One cycle on the API key with no room with `credit` as `first-credits`'s
 /// reading and the plan logins at `readings`; the move is to `to`.
-fn key_moves(credit_blocked: bool, credit: Probed, readings: [Probed; 3], to: &str) -> Fx {
+fn key_moves(credit_out: bool, credit: Probed, readings: [Probed; 3], to: &str) -> Fx {
     let (f, mut c) = fleet(&format!("{TIER1}:1,{KEY}"));
     let _env = private_env(&f, &c);
-    key_blocked(&f, &c, credit_blocked);
+    key_out(&f, &c, credit_out);
     let target = live_login(&f, to);
     let mut others = plans(readings);
     others.push((n(TIER1), credit));
@@ -330,20 +336,20 @@ fn key_moves(credit_blocked: bool, credit: Probed, readings: [Probed; 3], to: &s
     f
 }
 
-/// (d) The blocked API key, with plan logins at 96 and 97% and no usable
+/// (d) The API key with no room, with plan logins at 96 and 97% and no usable
 /// credit login: the move is to the one at 96%.
 #[test]
-fn a_blocked_api_key_moves_to_the_lowest_plan_login_without_session_room() {
+fn an_api_key_with_no_room_moves_to_the_lowest_plan_login_without_session_room() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let readings = [plan(96.0), plan(97.0), plan_full_for(RESET_IN)];
     let f = key_moves(true, credit_in_use(), readings, WORK);
-    assert_reason(&f, WORK, Unserving::KeyBlocked, Fallback::BelowFull);
+    assert_reason(&f, WORK, Unserving::KeySpent, Fallback::BelowFull);
 }
 
-/// (f) The blocked API key, every plan login at 100% of its session and no
+/// (f) The API key with no room, every plan login at 100% of its session and no
 /// usable credit login: the move is to the one that resets first.
 #[test]
-fn a_blocked_api_key_with_every_plan_login_full_moves_to_the_earliest_reset() {
+fn an_api_key_with_no_room_with_every_plan_login_full_moves_to_the_earliest_reset() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let readings = [
         plan_full_for(RESET_IN / 2),
@@ -351,7 +357,7 @@ fn a_blocked_api_key_with_every_plan_login_full_moves_to_the_earliest_reset() {
         plan_full_for(RESET_IN),
     ];
     let f = key_moves(true, credit_in_use(), readings, CREDITS);
-    assert_reason(&f, CREDITS, Unserving::KeyBlocked, Fallback::RegainsFirst);
+    assert_reason(&f, CREDITS, Unserving::KeySpent, Fallback::RegainsFirst);
 }
 
 /// A usable credit login whose session is at 96%, at or above `--session-at`.
@@ -363,23 +369,23 @@ fn credit_at_line() -> Probed {
     probed(reading, 96.0, 100.0)
 }
 
-/// (g) The blocked API key, a usable credit login at 96% of its session and
+/// (g) The API key with no room, a usable credit login at 96% of its session and
 /// a plan login at 96%: the plan login is taken. A credit login at or above
 /// `--session-at` meets its own limit as soon as the plan login does, and
 /// costs money; it is passed over while a plan login below 100% of both
 /// windows is eligible, as before #1906.
 #[test]
-fn a_blocked_api_key_passes_over_a_credit_login_at_the_line_for_a_plan_login() {
+fn an_api_key_with_no_room_passes_over_a_credit_login_at_the_line_for_a_plan_login() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let readings = [plan(96.0), plan(97.0), plan_full_for(RESET_IN)];
     let f = key_moves(false, credit_at_line(), readings, WORK);
-    assert_reason(&f, WORK, Unserving::KeyBlocked, Fallback::BelowFull);
+    assert_reason(&f, WORK, Unserving::KeySpent, Fallback::BelowFull);
 }
 
 /// (h) The same credit login with every plan login at 100%: the credit
 /// login is taken, ahead of the plan login that regains first.
 #[test]
-fn a_blocked_api_key_takes_a_credit_login_at_the_line_when_every_plan_login_is_full() {
+fn an_api_key_with_no_room_takes_a_credit_login_at_the_line_when_every_plan_login_is_full() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let readings = [
         plan_full_for(RESET_IN / 2),
@@ -402,13 +408,13 @@ fn the_serve_way_suffix_names_only_the_recorded_target() {
         live,
         fallback,
     };
-    let key_regains = way(Unserving::KeyBlocked, Fallback::RegainsFirst);
+    let key_regains = way(Unserving::KeySpent, Fallback::RegainsFirst);
     let suffix = |w: &ServeWay| msg::serve_way(Some(w), &n(WORK));
     assert!(!suffix(&key_regains).is_empty(), "the recorded target");
     assert_eq!(msg::serve_way(Some(&key_regains), &n(SPARE)), "");
     assert_eq!(msg::serve_way(None, &n(WORK)), "");
     let credit_regains = way(Unserving::CreditCannotSpend, Fallback::RegainsFirst);
-    let key_below = way(Unserving::KeyBlocked, Fallback::BelowFull);
+    let key_below = way(Unserving::KeySpent, Fallback::BelowFull);
     assert_ne!(
         suffix(&key_regains),
         suffix(&credit_regains),

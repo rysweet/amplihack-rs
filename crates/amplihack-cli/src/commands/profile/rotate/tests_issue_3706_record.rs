@@ -11,7 +11,7 @@
 //!
 //! Wired from `model_limit.rs`.
 
-use super::super::super::daemon::wake::Blocks;
+use super::super::super::daemon::wake::Records;
 use super::super::super::decide::{Probed, Reading};
 use super::super::super::log::Sink;
 use super::super::super::step_block::{
@@ -60,6 +60,11 @@ impl Root {
     fn log_lines(&self) -> usize {
         fs::read_to_string(&self.rs.log).map_or(0, |l| l.lines().count())
     }
+
+    /// Issue #3997: no limit event was handed on.
+    fn no_event(&self) -> bool {
+        handoff::pending(&self.rs).is_empty()
+    }
 }
 
 fn n(s: &str) -> ProfileName {
@@ -69,7 +74,7 @@ fn n(s: &str) -> ProfileName {
 // --- The write ------------------------------------------------------------------------------
 
 #[test]
-fn a_stated_reset_is_recorded_until_that_reset_and_writes_no_block() {
+fn a_stated_reset_is_recorded_until_that_reset_and_hands_on_no_event() {
     let r = root();
     let at = now();
     note_model_limit(&r.rs.root, &n("plan"), at, Some(at + 2 * DAY), FABLE);
@@ -83,8 +88,7 @@ fn a_stated_reset_is_recorded_until_that_reset_and_writes_no_block() {
             credit: false
         }
     );
-    assert!(r.ledger().overflow_blocked.is_empty());
-    assert!(r.ledger().platform_block.is_none());
+    assert!(r.no_event());
     // No other model loses room.
     for other in [LimitModel::Opus, LimitModel::Sonnet] {
         assert_eq!(r.record("plan", other), None);
@@ -113,7 +117,7 @@ fn a_reset_already_passed_or_out_of_range_writes_nothing() {
     note_model_limit(&r.rs.root, &n("plan"), at, Some(at - HOUR), FABLE);
     note_model_limit(&r.rs.root, &n("plan"), at, Some(at + 90 * DAY), FABLE);
     assert!(r.ledger().model_limits.is_empty());
-    assert!(r.ledger().overflow_blocked.is_empty());
+    assert!(r.no_event());
     assert_eq!(r.log_lines(), 3, "one line for each, naming the model");
     let log = fs::read_to_string(&r.rs.log).unwrap();
     assert!(log.lines().all(|l| l.contains(FABLE.noun())), "{log}");
@@ -164,14 +168,12 @@ fn a_busy_rotator_is_handed_the_record_and_applies_it_as_a_record() {
     note_model_limit(&r.rs.root, &n("plan"), at, None, FABLE);
     assert_eq!(handoff::pending(&r.rs).len(), 1, "one hand-off waits");
     assert_eq!(r.record("plan", FABLE), None);
-    // The spend wait's reader ignores it: it is not a block.
-    assert_eq!(handoff::waiting_for(&r.rs, &n("plan")), None);
     drop(held);
     let mut out = Sink::new(None, false, true);
     handoff::apply_pending(&r.rs, at + 1, &mut out);
     let rec = r.record("plan", FABLE).expect("applied");
     assert_eq!((rec.until, rec.stated), (at + 7 * DAY, false));
-    assert!(r.ledger().overflow_blocked.is_empty(), "never a block");
+    assert!(r.no_event(), "never a limit event");
     assert!(handoff::pending(&r.rs).is_empty());
 }
 
@@ -201,7 +203,7 @@ fn a_model_limit_on_a_login_that_cannot_be_told_gives_one_line_and_no_record() {
     let log = fs::read_to_string(&r.rs.log).unwrap();
     assert!(log.lines().all(|l| l.contains(FABLE.noun())), "{log}");
     assert!(r.ledger().model_limits.is_empty());
-    assert!(r.ledger().overflow_blocked.is_empty());
+    assert!(r.no_event());
 }
 
 #[test]
@@ -262,7 +264,7 @@ fn a_ledger_written_for_an_older_rotator_leaves_the_records_out() {
 }
 
 #[test]
-fn a_new_record_wakes_the_watch_as_a_new_block_does() {
+fn a_new_record_wakes_the_watch() {
     let at = now();
     let before = RotateLedger::default();
     let mut after = before.clone();
@@ -273,9 +275,9 @@ fn a_new_record_wakes_the_watch_as_a_new_block_does() {
         credit: false,
     };
     insert(&mut after, &n("plan"), FABLE, rec, at).unwrap();
-    assert!(Blocks::of(&before).differ_at(&Blocks::of(&after), at));
+    assert!(Records::of(&before).differ_at(&Records::of(&after), at));
     // One that has ended by then is no change.
-    assert!(!Blocks::of(&before).differ_at(&Blocks::of(&after), at + DAY));
+    assert!(!Records::of(&before).differ_at(&Records::of(&after), at + DAY));
 }
 
 // --- How a reading presents it --------------------------------------------------------------

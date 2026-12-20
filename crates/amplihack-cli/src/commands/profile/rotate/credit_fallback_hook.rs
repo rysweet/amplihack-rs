@@ -11,10 +11,10 @@
 //! target rules would take it, apart from the week ceiling: its session is
 //! below `--session-at` and at or below `--session-at` minus `--margin`
 //! (rule 1 of #1906, `session_room::session_fits`), no window is at 100%, it
-//! has no standing block and no rule keeps it out this cycle. A login above
-//! the ceiling has room only when the move above the ceiling would take it
-//! (`overflow_near::above_room`): it also has no per-model week at or above
-//! `--week-at` (issue #3860, review round 8). A login whose
+//! met no limit this cycle and no rule keeps it out this cycle. A login
+//! above the ceiling has room only when the move above the ceiling would
+//! take it (`overflow_near::above_room`): it also has no per-model week at
+//! or above `--week-at` (issue #3860, review round 8). A login whose
 //! room is not known keeps the fallback out: credits are not spent on a
 //! guess. Its room is known to be none only from a reading taken in this
 //! cycle, or from a stored window whose own reset is still ahead; a last
@@ -41,20 +41,20 @@
 //! unknown, as does every such login while the live login has room or its
 //! own room is unknown.
 //!
-//! Only an active spend-limit or credit-limit block, or a spend-limit report
-//! from its probe this cycle, keeps the fallback out; a session or week block
-//! does not, since a full window is the usual way it fills and credits are
-//! what carry it on. The rules that keep any login out this cycle (a
-//! declined call, a model it cannot serve, the organisation rule) still
+//! Only a spend-limit or credit-limit event this cycle (issue #3997), or a
+//! spend-limit report from its probe this cycle, keeps the fallback out; a
+//! session or week event does not, since a full window is the usual way it
+//! fills and credits are what carry it on. The rules that keep any login
+//! out this cycle (a declined call, a model it cannot serve, the organisation rule) still
 //! apply. A fallback that is also marked overflow is left to the overflow
 //! rules. It needs no rule to leave: once a plan login has room, the
 //! ordinary relief move takes the host there.
 //!
 //! While the host is on the fallback for want of plan room, it is on
 //! credits, as on a marked credit login (#3484, #3754): the move and each
-//! later cycle that stays there record its room as whether such a block is
-//! active, not its plan figures ([`Outcome::on_credit`]), and the stay is
-//! not a no-capacity ALERT. Every decision gives one line for the log
+//! later cycle that stays there record its room as whether such an event
+//! named it this cycle, not its plan figures ([`Outcome::on_credit`]), and
+//! the stay is not a no-capacity ALERT. Every decision gives one line for the log
 //! ([`Outcome::line`]): taken, not taken and why, or live and why. Damping,
 //! the live re-read, the entry calls and revalidation may still change the
 //! decision, so the cycle takes the line and `on_credit` from the decision
@@ -64,11 +64,11 @@
 
 use super::super::capacity::Room;
 use super::super::decide::session_room::session_fits;
-use super::super::decide::target::{Block, LiveRoom, Unfit, fit, standing_block};
+use super::super::decide::target::{LiveRoom, Unfit, fit};
 use super::super::decide::{Decision, Measured, Reading, Reason, Win};
-use super::super::ledger::{RotateLedger, SPEND_LIMIT};
 use super::super::overflow::near::above_room;
-use super::super::spend_blocks::{CREDIT_LIMIT, kind_label};
+use super::super::spend_blocks::{CREDIT_LIMIT, SPEND_LIMIT, kind_label};
+use super::super::step_block::handoff::Events as Limited;
 use super::Settings;
 use super::live_no_room::{Evidence, counts};
 use crate::commands::profile::name::ProfileName;
@@ -84,7 +84,7 @@ pub struct Cycle<'a> {
     pub live: Option<&'a ProfileName>,
     /// The live login is a marked overflow profile.
     pub live_marked: bool,
-    /// The live login's room now (no room with a standing block, E11).
+    /// The live login's room now (no room with a limit event this cycle, E11).
     pub live_room: LiveRoom,
     /// Issue #3987: why the live login has no room though its read failed.
     pub live_evidence: Option<Evidence>,
@@ -101,8 +101,9 @@ pub struct Cycle<'a> {
     pub measured: &'a [Measured],
     /// Whether a login is marked overflow.
     pub overflow: &'a dyn Fn(&ProfileName) -> bool,
-    /// A login's standing block, if any (`target::standing_block`).
-    pub block: &'a dyn Fn(&ProfileName) -> Option<Block>,
+    /// The logins a limit event names this cycle, with its kind token
+    /// (`Extra::limited`).
+    pub limited: &'a Limited,
     /// Whether another rule keeps a login out this cycle.
     pub kept_out: &'a dyn Fn(&Measured) -> bool,
     /// How the cycle read a login ([`read_of`]).
@@ -161,17 +162,18 @@ impl Outcome {
     }
 }
 
-/// Whether the fallback `name` has room on credits at `now`: no active
-/// spend-limit or credit-limit block stands on it in `l`.
-pub fn credit_room(l: &RotateLedger, name: &ProfileName, now: i64) -> bool {
-    credit_block(standing_block(&l.overflow_blocked, name, now)).is_none()
+/// Whether the fallback `name` has room on credits this cycle: no
+/// spend-limit or credit-limit event names it in `limited`.
+pub fn credit_room(limited: &Limited, name: &ProfileName) -> bool {
+    credit_stop(limited, name).is_none()
 }
 
-/// The label of `block` when it keeps credits from carrying a login on.
-fn credit_block(block: Option<Block>) -> Option<&'static str> {
-    let (_, kind) = block?;
-    let stops = [SPEND_LIMIT, CREDIT_LIMIT].map(kind_label);
-    stops.contains(&kind).then_some(kind)
+/// The label of the event on `name` this cycle when it keeps credits from
+/// carrying the login on: a spend limit or a credit limit.
+fn credit_stop(limited: &Limited, name: &ProfileName) -> Option<&'static str> {
+    let kind = *limited.get(name)?;
+    let stops = matches!(kind, SPEND_LIMIT | CREDIT_LIMIT);
+    stops.then(|| kind_label(kind))
 }
 
 /// Why plan room may exist: a plan login has room, or its room is unknown.
@@ -194,7 +196,7 @@ impl Held<'_> {
 /// when its own read failed in this cycle (issue #3965), `None` when that is
 /// not known.
 fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
-    if (cy.block)(&c.name).is_some() || (cy.kept_out)(c) {
+    if cy.limited.contains_key(&c.name) || (cy.kept_out)(c) {
         return Some(false);
     }
     match (cy.read)(&c.name) {
@@ -274,8 +276,8 @@ fn unread_note(s: &Settings, cy: &Cycle<'_>) -> String {
 
 /// Why credits cannot carry the fallback `c` on, if they cannot.
 fn refused(cy: &Cycle<'_>, name: &ProfileName, spend_limit: bool) -> Option<String> {
-    if let Some(kind) = credit_block((cy.block)(name)) {
-        return Some(format!("it has an active {kind} block"));
+    if let Some(kind) = credit_stop(cy.limited, name) {
+        return Some(format!("it met the {kind} this cycle"));
     }
     spend_limit.then(|| "its probe reported the spend limit".to_string())
 }
@@ -370,10 +372,10 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
 
 /// The room of a stay on the credit fallback `live` for want of plan room:
 /// as for a stay on a marked credit login, room when no spend-limit or
-/// credit-limit block stands on it at `now`, whatever its plan figures.
-pub fn stay_room(l: &RotateLedger, live: Option<&ProfileName>, now: i64) -> Room {
+/// credit-limit event names it this cycle, whatever its plan figures.
+pub fn stay_room(limited: &Limited, live: Option<&ProfileName>) -> Room {
     match live {
-        Some(n) if credit_room(l, n, now) => Room::Platform,
+        Some(n) if credit_room(limited, n) => Room::Platform,
         _ => Room::Unread,
     }
 }

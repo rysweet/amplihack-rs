@@ -560,7 +560,7 @@ fn never_probed(
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_pinned_credit_login_is_held_unprobed_and_unblocked_while_an_unrelated_profile_parks() {
+fn a_pinned_credit_login_is_held_unprobed_while_an_unrelated_profile_parks() {
     let (e, _, _) = env3();
     config::update(&e.root, ReadMode::Editable, |c| {
         c.overflow.push(OverflowEntry::new(n("spare"), 1));
@@ -580,8 +580,6 @@ fn a_pinned_credit_login_is_held_unprobed_and_unblocked_while_an_unrelated_profi
     );
     let log = log_of(&e);
     assert!(!log.contains(msg::CHANGED), "{log}");
-    let ledger = json(&e.rs.ledger);
-    assert!(ledger["overflow_blocked"]["spare"].is_null(), "{ledger}");
 }
 
 // --- Target identity: the target holds another account (#1721 review) -------

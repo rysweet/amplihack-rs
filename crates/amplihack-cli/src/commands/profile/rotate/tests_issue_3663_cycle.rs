@@ -1,14 +1,15 @@
-//! Issue #3663: a step's session or week limit block on the live login ends
-//! the post-swap hold of a failed live probe. Issue #3728, point 13: the
-//! failed live probe ends the hold itself, and the swap line names it.
-//! Wired from `prelude.rs`.
+//! Issue #3663: a step's limit on the live login moves the rotator off it
+//! inside the post-swap hold of a failed live probe. Issue #3728, point 13:
+//! the failed live probe ends the hold itself, and the swap line names it.
+//! Issue #3997: the step's limit is a one-time event the next cycle reads;
+//! it counts as no room on the live login (E11), so the move needs no hold
+//! cause of its own. Wired from `prelude.rs`.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real swap, ledger and log
 //! under a temporary HOME and profile root, a stubbed probe and a synthetic
-//! decision clock. The block is written by the step's own writer,
-//! `step_block::note_limit_block`, under the same guarded environment the
-//! cycle runs in. Every case runs at 85/90 and at the deployed 95/98
-//! (`BOTH`).
+//! decision clock. The event is handed on by the step's own writer,
+//! `step_block::note_limit`, under the same guarded environment the cycle
+//! runs in. Every case runs at 85/90 and at the deployed 95/98 (`BOTH`).
 
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::rotate::cycle::{CycleOutcome, Mode};
@@ -20,8 +21,7 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
 use crate::commands::profile::rotate::ledger::LastCycle;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::settings::Settings;
-use crate::commands::profile::rotate::spend_blocks::{SESSION_LIMIT, WEEK_LIMIT};
-use crate::commands::profile::rotate::step_block::{handoff, note_limit_block, note_model_limit};
+use crate::commands::profile::rotate::step_block::{handoff, note_limit, note_model_limit};
 use crate::commands::profile::rotate::tests_issue_1870::rd;
 use crate::commands::profile::usage_cmd::ENV_CREDENTIAL_VARS;
 use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
@@ -51,23 +51,17 @@ fn as_step(fleet: &Fleet, f: impl FnOnce()) {
     f();
 }
 
-/// When every step block in these tests ends.
-fn until() -> i64 {
-    clock() + 3600
-}
-
-fn step_block(fleet: &Fleet, who: &str, kind: LimitKind) {
+/// A step's limit of `kind` on `who`, with a reset an hour ahead.
+fn step_event(fleet: &Fleet, who: &str, kind: LimitKind) {
     as_step(fleet, || {
-        note_limit_block(&fleet.e.root, &name(who), clock(), Some(until()), kind);
+        note_limit(
+            &fleet.e.root,
+            &name(who),
+            clock(),
+            Some(clock() + 3600),
+            kind,
+        );
     });
-}
-
-/// The cause a step's `kind` block on the live login records.
-fn step_end(kind: &'static str) -> Vec<HoldEnd> {
-    vec![HoldEnd::StepLimit {
-        kind,
-        until: until(),
-    }]
 }
 
 /// One cycle inside the hold, with the live probe failed for the
@@ -109,23 +103,20 @@ fn assert_swapped(label: &str, f: &Fleet, out: CycleOutcome) {
     assert!(f.live_is("aa"), "{label}: {log}");
 }
 
-/// A swap that a step's block let through the hold, with its cause, and
-/// the swap line ending as `suffix` writes that cause.
-fn assert_ended(label: &str, f: &Fleet, got: (CycleOutcome, Vec<HoldEnd>), want: Vec<HoldEnd>) {
-    assert_swapped(label, f, got.0);
-    assert_eq!(got.1, want, "{label}: the recorded cause");
-    let line = suffix(want.first(), &name("work"));
+/// A swap a step's event let through the hold, with the event read once and
+/// removed. Issue #3997: no stored mark is left for a later cycle.
+fn assert_moved_off(label: &str, f: &Fleet, out: CycleOutcome) {
+    assert_swapped(label, f, out);
     assert!(
-        f.log().contains(&line),
-        "{label}: the swap line: {}",
-        f.log()
+        handoff::pending(&f.e.rs).is_empty(),
+        "{label}: the event is read once"
     );
 }
 
-/// The baseline, issue #3728 point 13: with no block, the failed live
+/// The baseline, issue #3728 point 13: with no event, the failed live
 /// probe ends the hold.
 #[test]
-fn without_a_block_the_failed_live_probe_ends_the_hold() {
+fn without_an_event_the_failed_live_probe_ends_the_hold() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         assert_probe_ended(label, &f, held_cycle(&f, s()));
@@ -138,10 +129,10 @@ fn without_a_block_the_failed_live_probe_ends_the_hold() {
 /// (`FAILED_PROBE_LIMIT`, which predates the issue) moves the rotator, as
 /// outside the hold. The first two failures stay, since one refused read
 /// says nothing of the live login's room; the third moves at once, its swap
-/// line naming the failed probe. No cycle writes a held stay. A recorded
-/// limit on the live login moves it at the next cycle with no count, inside
-/// the hold or not (`tests_step_block`, the swap off a blocked login is not
-/// held; `tests_issue_2820_cycle`, AC5 (ii)).
+/// line naming the failed probe. No cycle writes a held stay. A limit event
+/// on the live login moves it at the next cycle with no count, inside the
+/// hold or not (`tests_step_block`, the swap off a login with an event is
+/// not held; `tests_issue_2820_cycle`, AC5 (ii)).
 #[test]
 fn a_swap_then_a_failed_live_probe_inside_the_hold_moves_and_names_it() {
     for (label, s) in BOTH {
@@ -212,30 +203,22 @@ fn a_swap_then_a_failed_live_probe_inside_the_hold_moves_and_names_it() {
     }
 }
 
-/// (a) A step's session block on the live login ends the hold.
+/// (a), (d) A step's session, week or spend limit on the live login moves
+/// the rotator off it inside the hold.
 #[test]
-fn a_step_session_block_on_the_live_login_ends_the_hold() {
-    for (label, s) in BOTH {
-        let f = fleet(&["aa"], &[]);
-        step_block(&f, "work", LimitKind::Session);
-        let got = held_cycle(&f, s());
-        assert_ended(label, &f, got, step_end(SESSION_LIMIT));
+fn a_step_limit_on_the_live_login_moves_through_the_hold() {
+    for kind in [LimitKind::Session, LimitKind::Weekly, LimitKind::Spend] {
+        for (label, s) in BOTH {
+            let f = fleet(&["aa"], &[]);
+            step_event(&f, "work", kind);
+            let (out, _) = held_cycle(&f, s());
+            assert_moved_off(&format!("{label} {kind:?}"), &f, out);
+        }
     }
 }
 
-/// (d) A step's week block on the live login ends the hold.
-#[test]
-fn a_step_week_block_on_the_live_login_ends_the_hold() {
-    for (label, s) in BOTH {
-        let f = fleet(&["aa"], &[]);
-        step_block(&f, "work", LimitKind::Weekly);
-        let got = held_cycle(&f, s());
-        assert_ended(label, &f, got, step_end(WEEK_LIMIT));
-    }
-}
-
-/// (b) A limit on one model writes no block, so no step cause: the failed
-/// probe ends the hold (issue #3728, point 13).
+/// (b) A limit on one model hands on no event, so the failed probe ends the
+/// hold (issue #3728, point 13).
 #[test]
 fn a_model_limit_on_the_live_login_leaves_the_failed_probe_as_the_cause() {
     for (label, s) in BOTH {
@@ -247,22 +230,22 @@ fn a_model_limit_on_the_live_login_leaves_the_failed_probe_as_the_cause() {
     }
 }
 
-/// (c) A step's block on a login that is not live is no step cause: the
-/// failed probe ends the hold (issue #3728, point 13).
+/// (c) A step's limit on a login that is not live leaves the failed probe
+/// as the cause (issue #3728, point 13).
 #[test]
-fn a_step_block_on_a_login_that_is_not_live_leaves_the_failed_probe_as_the_cause() {
+fn a_step_limit_on_a_login_that_is_not_live_leaves_the_failed_probe_as_the_cause() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
-        step_block(&f, "bb", LimitKind::Session);
+        step_event(&f, "bb", LimitKind::Session);
         assert_probe_ended(label, &f, held_cycle(&f, s()));
     }
 }
 
 /// The second host's case, part one: the step meets the limit while the
-/// rotator holds the lock, so the block is handed on and applied in the
-/// next cycle's prelude.
+/// rotator holds the lock; the hand-off is read in the next cycle's
+/// prelude.
 #[test]
-fn a_step_block_handed_on_under_the_lock_ends_the_hold() {
+fn a_step_limit_written_while_the_lock_is_held_moves_through_the_hold() {
     for (label, s) in BOTH {
         let f = fleet(&["aa"], &[]);
         let held = State::new(&f.e.root)
@@ -270,18 +253,18 @@ fn a_step_block_handed_on_under_the_lock_ends_the_hold() {
             .try_lock(Duration::from_secs(1))
             .unwrap()
             .expect("the test takes the lock first");
-        step_block(&f, "work", LimitKind::Session);
+        step_event(&f, "work", LimitKind::Session);
         assert_eq!(handoff::pending(&f.e.rs).len(), 1, "{label}: one hand-off");
         drop(held);
-        let got = held_cycle(&f, s());
-        assert_ended(label, &f, got, step_end(SESSION_LIMIT));
+        let (out, _) = held_cycle(&f, s());
+        assert_moved_off(label, &f, out);
     }
 }
 
 /// The second host's case, part two: every candidate's probe returns HTTP
 /// 429, and only their last good readings show room.
 #[test]
-fn a_step_block_with_every_candidate_at_429_ends_the_hold() {
+fn a_step_limit_with_every_candidate_at_429_moves_through_the_hold() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         for w in ["aa", "bb"] {
@@ -289,9 +272,9 @@ fn a_step_block_with_every_candidate_at_429_ends_the_hold() {
         }
         f.history("aa", 1800, 30, 40);
         f.history("bb", 1800, 50, 50);
-        step_block(&f, "work", LimitKind::Session);
+        step_event(&f, "work", LimitKind::Session);
         f.set_swapped_at(clock() - SINCE_SWAP);
-        let got = run_traced(
+        let (out, _) = run_traced(
             &f,
             s(),
             unread(),
@@ -300,15 +283,15 @@ fn a_step_block_with_every_candidate_at_429_ends_the_hold() {
             Mode::Watch,
             &|ctx| ctx.failed_live = FAILED_PROBE_LIMIT - 1,
         );
-        assert_ended(label, &f, got, step_end(SESSION_LIMIT));
+        assert_moved_off(label, &f, out);
     }
 }
 
 /// The same case outside the hold, on a rotator that has run a cycle
 /// before: the #3181 bound (the previous cycle's measurement) must not undo
-/// the #2820 move on last good readings off a blocked live login.
+/// the #2820 move on last good readings off a live login with an event.
 #[test]
-fn a_step_block_after_an_earlier_cycle_moves_on_last_good_readings() {
+fn a_step_limit_after_an_earlier_cycle_moves_on_last_good_readings() {
     for (label, s) in BOTH {
         let f = fleet(&["aa", "bb"], &[]);
         for w in ["aa", "bb"] {
@@ -316,7 +299,7 @@ fn a_step_block_after_an_earlier_cycle_moves_on_last_good_readings() {
         }
         f.history("aa", 1800, 30, 40);
         f.history("bb", 1800, 50, 50);
-        step_block(&f, "work", LimitKind::Session);
+        step_event(&f, "work", LimitKind::Session);
         let mut l = f.e.rs.load_ledger().unwrap().unwrap();
         l.last_cycle = Some(LastCycle {
             at: clock() - 60,
@@ -339,32 +322,6 @@ fn a_step_block_after_an_earlier_cycle_moves_on_last_good_readings() {
     }
 }
 
-/// A step's spend-limit block on the live login keeps today's behaviour:
-/// any standing block is no room (E11), so the swap goes ahead, and it
-/// records no step session or week cause.
-#[test]
-fn a_step_spend_block_on_the_live_login_records_no_hold_end() {
-    for (label, s) in BOTH {
-        let f = fleet(&["aa"], &[]);
-        step_block(&f, "work", LimitKind::Spend);
-        let (out, ends) = held_cycle(&f, s());
-        assert_swapped(label, &f, out);
-        assert!(ends.is_empty(), "{label}: {ends:?}");
-    }
-}
-
-/// A block with no kind, as the rotator writes, keeps today's behaviour.
-#[test]
-fn a_block_with_no_kind_on_the_live_login_records_no_hold_end() {
-    for (label, s) in BOTH {
-        let f = fleet(&["aa"], &[]);
-        f.block("work", SESSION_LIMIT, until());
-        let (out, ends) = held_cycle(&f, s());
-        assert_swapped(label, &f, out);
-        assert!(ends.is_empty(), "{label}: {ends:?}");
-    }
-}
-
-/// Part 2: the root a step writes its block under.
+/// Part 2: the root a step hands its limit on under.
 #[path = "tests_issue_3663_root.rs"]
 mod root;

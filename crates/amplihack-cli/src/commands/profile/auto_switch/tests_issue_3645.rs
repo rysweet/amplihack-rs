@@ -326,7 +326,7 @@ fn a_start_over_the_threshold_is_not_moved_to_a_login_that_failed_its_probe() {
 }
 
 /// The credit-login choice of a session in `current`, on the view, with
-/// `blocked` the credit logins with a standing spend block.
+/// `blocked` the credit logins the read keeps out.
 fn pick_overflow(
     profiles: &[ProfileName],
     readings: &BTreeMap<String, Reading>,
@@ -387,7 +387,7 @@ fn a_credit_login_with_a_failed_probe_is_not_a_target_and_a_spend_block_still_ho
         pick_overflow(&profiles, &readings, &cred_failed, &order, &[], "work").as_deref(),
         Some("cred2")
     );
-    // The next one has a standing spend block: no credit login is a target.
+    // The read keeps the next one out: no credit login is a target.
     let cred2_blocked = vec!["cred2".to_string()];
     assert_eq!(
         pick_overflow(
@@ -400,7 +400,7 @@ fn a_credit_login_with_a_failed_probe_is_not_a_target_and_a_spend_block_still_ho
         ),
         None
     );
-    // A block on the first and a failed probe on the second: none either.
+    // The first kept out and a failed probe on the second: none either.
     let cred_blocked = vec!["cred".to_string()];
     let cred2_failed = BTreeMap::from([("cred2".to_string(), NOW - 60)]);
     assert_eq!(
@@ -414,7 +414,7 @@ fn a_credit_login_with_a_failed_probe_is_not_a_target_and_a_spend_block_still_ho
         ),
         None
     );
-    // Once a probe reads the first login and its block ends, it is a target again.
+    // Once a probe reads the first login and nothing keeps it out, it is a target again.
     assert_eq!(
         pick_overflow(&profiles, &readings, &cred2_failed, &order, &[], "work").as_deref(),
         Some("cred")

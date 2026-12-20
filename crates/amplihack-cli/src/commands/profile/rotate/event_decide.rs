@@ -22,8 +22,7 @@ use super::super::super::fresh::made_read;
 use super::super::super::log::wake_msg::{self, Unread};
 use super::super::super::measure::Gathered;
 use super::super::super::observe::{Measurement, Snap, decide_with};
-use super::super::super::spend_blocks::call_check::{self, Calls};
-use super::super::super::spend_blocks::model_check;
+use super::super::super::spend_blocks::model_check::{self, Calls};
 use super::super::Ctx;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -31,8 +30,8 @@ use crate::commands::profile::usage_history::Spent;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// What a cycle decides with besides its reads: the candidates it could
-/// read, whether the live login is read, the calls made on blocked credit
-/// logins (issue #3568), when it started measuring, and the spent marks of
+/// read, whether the live login is read, the calls naming a model made on
+/// credit logins (issue #3768), when it started measuring, and the spent marks of
 /// the candidates the spent rule took from a kept reading (issue #3717).
 pub(super) struct Cycle<'a> {
     pub to_probe: &'a [ProfileName],
@@ -128,16 +127,13 @@ pub(super) fn on(
         kept,
         c.at,
     );
-    extra.accepted = c.calls.accepted.clone();
-    extra.model_accepted = c.calls.models.clone();
+    extra.model_accepted = c.calls.0.clone();
+    extra.limited = ctx.limited.clone(); // Issue #3997: this cycle's limit events.
     extra.confirmed.extend(read_now);
     let mut m = decide_with(ctx, snap, probe, probes, c.at, &extra)?;
     // Written after the cycle line, before the freshness gate's lines.
     m.fresh_lines.extend(line);
-    let unanswered = c.calls.unanswered.iter();
-    m.fresh_lines
-        .extend(unanswered.map(|(n, fault)| call_check::not_lifted(n, *fault)));
-    let model_unanswered = c.calls.model_unanswered.iter();
+    let model_unanswered = c.calls.1.iter();
     m.fresh_lines.extend(
         model_unanswered.map(|(n, model, fault)| model_check::not_ended(n, *model, *fault)),
     );

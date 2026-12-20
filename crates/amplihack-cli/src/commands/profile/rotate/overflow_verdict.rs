@@ -4,11 +4,10 @@
 //! [`Verdict`].
 
 use super::super::decide::{Decision, Measured, Probed};
-use super::super::ledger::OverflowBlock;
 use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::OverflowEntry;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 pub struct OverflowInput<'a> {
     pub settings: &'a Settings,
@@ -27,11 +26,11 @@ pub struct OverflowInput<'a> {
     /// The overflow entries, in any order: they are tried by tier, then in
     /// the order given within a tier.
     pub overflow: &'a [OverflowEntry],
-    /// The ledger's spend blocks, by profile name; expired ones are ignored.
-    pub blocks: &'a BTreeMap<String, OverflowBlock>,
-    /// The API-key block (issue #1700); it covers the entry at
-    /// `PLATFORM_TIER` while `now < until`.
-    pub platform_block: Option<&'a OverflowBlock>,
+    /// Issue #3997: the logins with no room this cycle whatever their
+    /// reading: a limit event this cycle, a call not accepted this cycle, or
+    /// (issue #3885) no way back. The API-key profile among them covers the
+    /// entry at `PLATFORM_TIER`.
+    pub no_room: &'a BTreeSet<ProfileName>,
     /// Issue #3728: the live login's session use projected one interval
     /// ahead (#2211), set only for a live credit login; `credit::trigger`.
     pub live_projected: Option<f64>,
@@ -94,9 +93,10 @@ pub enum Hold {
 pub struct Verdict {
     pub decision: Decision,
     pub tag: Option<Tag>,
-    /// Overflow profiles that reported a spend limit and have no active
-    /// block yet: each is blocked, with one ALERT, by the cycle.
-    pub new_blocks: Vec<ProfileName>,
+    /// Issue #3997: the API-key profile, when this cycle's reading of it
+    /// shows a spend limit. It has no room this cycle, and the cycle logs one
+    /// line for it; nothing is stored.
+    pub key_spent: Vec<ProfileName>,
     /// The earliest plan reset, for the `overflow:` log lines; `None` when
     /// unknown or when the verdict does not use overflow.
     pub next_plan_reset: Option<i64>,
@@ -112,7 +112,7 @@ pub struct Verdict {
     /// The plan logins that keep a usable marked overflow profile unused
     /// this cycle, each with its reason; empty when none does.
     pub overflow_held: Vec<(ProfileName, Hold)>,
-    /// An eligible, unblocked credit candidate exists, even if the reset
+    /// An eligible credit candidate with room exists, even if the reset
     /// wait or another overflow rule defers moving to it.
     pub credit_available: bool,
     /// Issue #3689: the model whose week alone would have moved the live
@@ -122,7 +122,8 @@ pub struct Verdict {
     /// its week for the named model is at or above `--week-at`; its session
     /// and all-models week pass `plan_capacity`. `None` otherwise.
     pub model_way: Option<(ProfileName, String)>,
-    /// Issue #3728: the live login is a blocked credit login, so it cannot
+    /// Issue #3728: the live login is a credit login with no room this
+    /// cycle, so it cannot
     /// still run. Issue #3736: a threshold never sets it ([`Self::move_due`]).
     pub live_spent: bool,
     /// Issue #3736: the live login is a credit login at a threshold or
@@ -190,10 +191,10 @@ impl Verdict {
 /// Issue #3758: a live overflow login that cannot serve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unserving {
-    /// A credit login that cannot spend: it has a block.
+    /// A credit login that cannot spend: it has no room this cycle.
     CreditCannotSpend,
-    /// The API key while its block stands.
-    KeyBlocked,
+    /// The API key with no room this cycle.
+    KeySpent,
 }
 
 /// Issue #3758: which way a move off a login that cannot serve took when no

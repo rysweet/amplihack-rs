@@ -25,7 +25,7 @@
 //! target is still read.
 //!
 //! A live login that cannot run keeps the #2820 rule, by the maintainer's
-//! ruling on #3848: it has a standing recorded block, or its reading shows
+//! ruling on #3848: it met a limit this cycle (#3997), or its reading shows
 //! a window at 100% (`cannot_run` in `target_due.rs`), and it is not a
 //! credit login. There a stay is a certain stop. The gate reads candidates
 //! on past the one confirmation. When it ends with no move, or only the
@@ -185,7 +185,7 @@ mod tests_issue_2910_unknown;
 impl super::target_seen::Extra {
     /// Issue #3734: a usage read of the cycle was refused ([`refused_read`]).
     /// Issue #3962: it no longer stops other reads; it holds a move onto an
-    /// unread credit login (`fresh_credit::hold_unread`) and lets a blocked
+    /// unread credit login (`fresh_credit::hold_unread`) and lets a spent
     /// live credit login take the unconfirmed move. In memory only.
     pub fn refused(&self) -> bool {
         self.live_label.is_some_and(refused_read) || self.refusals().next().is_some()

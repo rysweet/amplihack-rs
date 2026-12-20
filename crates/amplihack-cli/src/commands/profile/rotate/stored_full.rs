@@ -31,7 +31,7 @@
 //! bounds it, and no clock is read but `now`.
 //!
 //! The decision applies the result ([`apply`]) only to a plan candidate
-//! whose probe failed or was unknown and that has no active block. Its
+//! whose probe failed or was unknown and that met no limit this cycle. Its
 //! reading becomes no room, with the stored windows, so its stated reset
 //! still enters the overflow gate (`--overflow-wait`), and it is no longer
 //! unknown. Nothing is written back to the history, the capacity file or the
@@ -201,7 +201,7 @@ fn usage<'a>(
 }
 
 /// Counts full each candidate in `measured` that `full` lists, whose probe
-/// failed or was unknown and that `skip` (an active block, an overflow
+/// failed or was unknown and that `skip` (a limit event, an overflow
 /// profile, the live login) does not leave out. Returns those logins.
 pub(in crate::commands::profile::rotate) fn apply(
     measured: &mut [Measured],

@@ -11,14 +11,14 @@
 //! - a pointer a person set is still skipped, as #3406 wants;
 //! - its usage-limit wait follows `~/.claude`, so the rotator's next move
 //!   ends it and the retry runs on `~/.claude`, not on the old pointer;
-//! - a session, weekly or spend limit the step meets there is booked on the
+//! - a session, weekly or spend limit the step meets there is handed on for the
 //!   credit login, not on the spent login in `~/.claude`, so the rotator
 //!   sees when the credit login stops answering;
 //! - a step that inherits a `CLAUDE_CONFIG_DIR` set by hand keeps it, and so
 //!   does a launch outside a recipe run;
 //! - a `CLAUDE_CONFIG_DIR` naming `~/.claude` is no folder of the step's own:
-//!   the step takes the pointer, and the spent login's limit is not booked
-//!   on the credit login;
+//!   the step takes the pointer, and the spent login's limit is not handed on
+//!   for the credit login;
 //! - a check that refuses the pointer's login leaves the step to run with
 //!   no profile, as it did before the pointer existed;
 //! - the step's Claude is not pinned to the credit login
@@ -106,27 +106,36 @@ fn config_dir_of(f: &Fixture, attempt: u32) -> String {
     f.call("0", attempt)["CLAUDE_CONFIG_DIR"].clone()
 }
 
-/// The logins the rotate ledger holds a block for.
-fn blocked_logins(f: &Fixture) -> Vec<String> {
-    let text = fs::read_to_string(rotate_dir(f).join("ledger.json")).unwrap();
-    let l: serde_json::Value = serde_json::from_str(&text).unwrap();
-    l["overflow_blocked"]
-        .as_object()
-        .map(|m| m.keys().cloned().collect())
-        .unwrap_or_default()
+/// The logins the limit hand-offs waiting for the rotator name (issue
+/// #3997), sorted.
+fn handed_on_logins(f: &Fixture) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(rotate_dir(f).join("handoff")) else {
+        return Vec::new();
+    };
+    let mut logins: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .map(|e| {
+            let v: serde_json::Value =
+                serde_json::from_slice(&fs::read(e.path()).unwrap()).unwrap();
+            v["login"].as_str().unwrap().to_string()
+        })
+        .collect();
+    logins.sort();
+    logins
 }
 
 /// What the step left before the rotator's next move: the attempts made,
-/// and the logins the rotate ledger then held a block for.
+/// and the logins it handed a limit on for.
 #[derive(Debug, Default, PartialEq)]
 struct BeforeMove {
     attempts: Vec<u32>,
-    blocked: Vec<String>,
+    limited: Vec<String>,
 }
 
 /// Runs the step until its first wait, then makes the rotator's next move:
 /// a swap onto `Z`, a login with room, which clears its pointer and its
-/// record and rewrites the ledger. The ledger's blocks are read just before that.
+/// record and rewrites the ledger. The hand-offs are read just before that.
 fn run_until_the_rotators_next_move(
     f: &Fixture,
     cmd: &mut Command,
@@ -136,7 +145,7 @@ fn run_until_the_rotators_next_move(
     let out = f.run_watching(cmd, |line| {
         if line.starts_with(&progress) && before.attempts.is_empty() {
             before.attempts.push(f.count("0"));
-            before.blocked = blocked_logins(f);
+            before.limited = handed_on_logins(f);
             copy_login_to_host(f, "Z");
             fs::remove_file(f.profiles.join(".default")).unwrap();
             fs::remove_file(f.profiles.join(".default.rotator")).unwrap();
@@ -268,7 +277,7 @@ fn recipe_step_still_skips_a_pointer_a_person_set() {
 }
 
 /// The credit login is marked as overflow, as every login the rotator
-/// points at is. A session limit met there writes its block on that login,
+/// points at is. A session limit met there is handed on for that login,
 /// which ends the pointer at the rotator's next alerting cycle.
 #[test]
 fn recipe_step_wait_on_the_credit_pointer_ends_at_the_rotators_next_move() {
@@ -289,7 +298,7 @@ fn recipe_step_wait_on_the_credit_pointer_ends_at_the_rotators_next_move() {
     assert!(out.status.success(), "{}", describe(&out));
     assert_eq!(before.attempts, [1], "{}", describe(&out));
     // Attempt 1 ran on Y, so its limit is Y's, not the spent X's.
-    assert_eq!(before.blocked, ["Y"], "{}", describe(&out));
+    assert_eq!(before.limited, ["Y"], "{}", describe(&out));
     assert_eq!(f.count("0"), 2);
     assert_eq!(
         config_dir_of(&f, 1),
@@ -300,11 +309,11 @@ fn recipe_step_wait_on_the_credit_pointer_ends_at_the_rotators_next_move() {
 }
 
 /// The case the rotator's arrangement must see end: the credit login meets
-/// its spend limit. The step books the block on that login, where the
+/// its spend limit. The step hands the limit on for that login, where the
 /// rotator reads it (`credit_pointer::pointable`), not on the spent plan
 /// login in `~/.claude`.
 #[test]
-fn a_spend_limit_on_the_credit_pointer_blocks_the_credit_login() {
+fn a_spend_limit_on_the_credit_pointer_is_handed_on_for_the_credit_login() {
     let f = fixture();
     let out = f.run(&mut f.cmd(&["profile", "overflow", "add", "Y"]));
     assert!(out.status.success(), "overflow add Y: {}", describe(&out));
@@ -321,7 +330,7 @@ fn a_spend_limit_on_the_credit_pointer_blocks_the_credit_login() {
         config_dir_of(&f, 1),
         f.profiles.join("Y").display().to_string()
     );
-    assert_eq!(before.blocked, ["Y"], "{}", describe(&out));
+    assert_eq!(before.limited, ["Y"], "{}", describe(&out));
     assert_eq!(login_file(&f.profiles.join("Y")), credit);
 }
 
@@ -355,7 +364,7 @@ fn a_launch_outside_a_recipe_run_keeps_a_config_dir_a_person_set() {
 /// Ruling 2 on review round 2: a step whose `CLAUDE_CONFIG_DIR` names
 /// `~/.claude` takes the pointer, as its wait expects. The stand-in meets
 /// a session limit only in `~/.claude`, where the spent login is; the step
-/// runs on the credit login instead and no block is written on it.
+/// runs on the credit login instead and nothing is handed on for it.
 #[test]
 fn a_config_dir_naming_the_home_folder_takes_the_pointer_and_books_nothing_on_the_credit_login() {
     let f = fixture();
@@ -383,12 +392,12 @@ fn a_config_dir_naming_the_home_folder_takes_the_pointer_and_books_nothing_on_th
         describe(&out)
     );
     assert!(
-        !before.blocked.contains(&"Y".to_string()),
+        !before.limited.contains(&"Y".to_string()),
         "{}",
         describe(&out)
     );
     assert!(
-        !blocked_logins(&f).contains(&"Y".to_string()),
+        !handed_on_logins(&f).contains(&"Y".to_string()),
         "{}",
         describe(&out)
     );

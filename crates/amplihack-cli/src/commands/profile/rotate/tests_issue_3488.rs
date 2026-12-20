@@ -1,5 +1,5 @@
-//! Issue #3488: a failed live re-read does not keep a live login that has an
-//! active block recorded in the ledger.
+//! Issue #3488: a failed live re-read does not keep a live login that has a
+//! limit event this cycle (issue #3997: a step's limit handed to the cycle).
 //!
 //! The real `run_cycle` runs on a temporary profile root with the #2211
 //! stand-in usage source (`lane!`), the same set-up as the #3458 tests. The
@@ -9,7 +9,8 @@
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::fresh_msg;
-use super::super::ledger::OverflowBlock;
+use super::super::spend_blocks::SPEND_LIMIT;
+use super::super::step_block::handoff;
 use super::super::tests_issue_1870::rd;
 use super::super::tests_revalidate_cause::{ctx_with, log_of};
 use super::super::tests_swap::{Env, env, ino_at};
@@ -20,8 +21,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const INTERVAL: i64 = 120;
-/// Seconds a block recorded for the live login stays in force.
-const BLOCK_SECS: i64 = 3600;
 
 /// A reading as the stand-in lanes expect it; no reset time is supplied.
 fn in_window(p: super::super::decide::Probed, _resets: i64) -> super::super::decide::Probed {
@@ -32,9 +31,9 @@ fn work() -> ProfileName {
     ProfileName::parse("work").unwrap()
 }
 
-lane!(blocked_swap);
-lane!(unblocked);
-lane!(blocked_alone);
+lane!(limited_swap);
+lane!(no_event);
+lane!(limited_alone);
 
 /// The live re-read that always fails.
 fn live_fails(
@@ -64,20 +63,10 @@ fn cycle_with(
     (e, c)
 }
 
-/// Records an active block for `who` in the profile root's ledger.
-fn block(e: &Env, who: &str) {
-    let mut l = e.rs.load_ledger().unwrap().unwrap();
-    l.overflow_blocked.insert(
-        who.into(),
-        OverflowBlock {
-            model: None,
-            at: now() - 60,
-            until: now() + BLOCK_SECS,
-            reason: "spend_limit".into(),
-            kind: None,
-        },
-    );
-    e.rs.save_ledger(&l).unwrap();
+/// Hands a spend limit a step met on `who` to the next cycle.
+fn limit_event(e: &Env, who: &str) {
+    let who = ProfileName::parse(who).unwrap();
+    assert!(handoff::hand_on(&e.rs, &who, now() - 60, None, SPEND_LIMIT));
 }
 
 /// The cached live reading is old and under the swap point, so the cycle
@@ -88,21 +77,21 @@ fn live_script(lane_live: &std::sync::Mutex<Vec<Live>>, lane_clock: &std::sync::
 }
 
 #[test]
-fn a_failed_live_reread_with_a_recorded_block_swaps_to_a_usable_target() {
-    live_script(&blocked_swap::LIVE, &blocked_swap::CLOCK);
-    *blocked_swap::OTHERS.lock().unwrap() = vec![("spare", rd(0.0, 0.0, None))];
+fn a_failed_live_reread_with_a_limit_event_swaps_to_a_usable_target() {
+    live_script(&limited_swap::LIVE, &limited_swap::CLOCK);
+    *limited_swap::OTHERS.lock().unwrap() = vec![("spare", rd(0.0, 0.0, None))];
     let (e, mut c) = cycle_with(
-        blocked_swap::clock,
-        blocked_swap::measure,
-        blocked_swap::confirm,
+        limited_swap::clock,
+        limited_swap::measure,
+        limited_swap::confirm,
     );
-    block(&e, "work");
+    limit_event(&e, "work");
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = log_of(&e);
     assert_eq!(
         got,
         CycleOutcome::Swapped,
-        "no swap off a blocked login: {log}"
+        "no swap off a login with a limit event: {log}"
     );
     assert_ne!(
         ino_at(&e.live()),
@@ -113,10 +102,10 @@ fn a_failed_live_reread_with_a_recorded_block_swaps_to_a_usable_target() {
 }
 
 #[test]
-fn a_failed_live_reread_with_no_block_keeps_the_live_login() {
-    live_script(&unblocked::LIVE, &unblocked::CLOCK);
-    *unblocked::OTHERS.lock().unwrap() = vec![("spare", rd(0.0, 0.0, None))];
-    let (e, mut c) = cycle_with(unblocked::clock, unblocked::measure, unblocked::confirm);
+fn a_failed_live_reread_with_no_limit_event_keeps_the_live_login() {
+    live_script(&no_event::LIVE, &no_event::CLOCK);
+    *no_event::OTHERS.lock().unwrap() = vec![("spare", rd(0.0, 0.0, None))];
+    let (e, mut c) = cycle_with(no_event::clock, no_event::measure, no_event::confirm);
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = log_of(&e);
     assert_ne!(got, CycleOutcome::Swapped, "{log}");
@@ -128,21 +117,21 @@ fn a_failed_live_reread_with_no_block_keeps_the_live_login() {
 }
 
 #[test]
-fn a_failed_live_reread_with_a_recorded_block_and_no_usable_target_alerts() {
-    live_script(&blocked_alone::LIVE, &blocked_alone::CLOCK);
-    *blocked_alone::OTHERS.lock().unwrap() = vec![("spare", rd(100.0, 100.0, None))];
+fn a_failed_live_reread_with_a_limit_event_and_no_usable_target_alerts() {
+    live_script(&limited_alone::LIVE, &limited_alone::CLOCK);
+    *limited_alone::OTHERS.lock().unwrap() = vec![("spare", rd(100.0, 100.0, None))];
     let (e, mut c) = cycle_with(
-        blocked_alone::clock,
-        blocked_alone::measure,
-        blocked_alone::confirm,
+        limited_alone::clock,
+        limited_alone::measure,
+        limited_alone::confirm,
     );
-    block(&e, "work");
+    limit_event(&e, "work");
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = log_of(&e);
     assert_eq!(
         got,
         CycleOutcome::Alerted,
-        "a stay on a blocked login: {log}"
+        "a stay on a login with a limit event: {log}"
     );
     assert_eq!(ino_at(&e.live()), Some(e.l), "nothing to swap to: {log}");
     assert!(!log.contains(&fresh_msg::kept_live(&work())), "{log}");

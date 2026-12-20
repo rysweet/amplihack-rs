@@ -1,26 +1,26 @@
 //! Issue #3763: three paths left from #3760. Wired from `tests.rs`.
 //!
 //! 1. A `$HOME/.claude` step whose running rotator's root has no readable
-//!    record of the live login stores no block, and does not fall back to a
-//!    stale login recorded under its own root.
-//! 2. The lines a step writes when it has no login or no kind to block, or
-//!    a limit on one model with no login, stay off the rotate log, however
-//!    many steps write them.
-//! 3. A ledger removed between the step's existence check and its lock is
-//!    left alone, with one stderr line and nothing in the rotate log.
+//!    record of the live login hands on no event, and does not fall back to
+//!    a stale login recorded under its own root.
+//! 2. The lines a step writes when it has no login or no kind to hand on,
+//!    or a limit on one model with no login, stay off the rotate log,
+//!    however many steps write them.
+//! 3. A missing ledger is left alone, with one stderr line and nothing in
+//!    the rotate log (issue #3997: the step takes no lock).
 //!
 //! The setup is #3755's: the #1804 fixture under a private HOME, a stand-in
 //! rotator read through `override_proc_root`, and a second profile root for
 //! the step. No login is read, no `claude` starts and no request is made.
-//! The tests count lines and read the ledger; they pin no wording.
+//! The tests count lines, the hand-offs and read the ledger; they pin no
+//! wording.
 
 use super::super::ledger::{RotateLedger, RotateState};
 use super::super::step_block::{
-    BEFORE_STORE, note_limit_block, note_model_no_login, note_no_kind, note_no_login,
-    note_window_block,
+    handoff, note_limit, note_model_no_login, note_no_kind, note_no_login, note_window_limit,
 };
 use super::super::tests_issue_1804_cycle::{Fx, WORK, n};
-use super::tests_issue_3504_cycle::{TIER1, listed, tier1_live};
+use super::tests_issue_3504_cycle::{TIER1, tier1_live};
 use super::tests_issue_3755_block::{DAY, host, private_env, stderr_of, step};
 use crate::commands::agent::procfs::override_proc_root;
 use crate::commands::profile::attempt::Output;
@@ -52,7 +52,7 @@ fn seed_log(f: &Fx) {
 }
 
 #[test]
-fn a_split_root_with_no_live_record_blocks_no_stale_login() {
+fn a_split_root_with_no_live_record_hands_on_no_stale_login() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, c, s) = host();
     let _env = private_env(&c.home, &f.root);
@@ -79,18 +79,22 @@ fn a_split_root_with_no_live_record_blocks_no_stale_login() {
     assert_eq!(root, f.root, "the step follows the running rotator");
     let at = now();
     let refused = w.refused_profile(None);
-    // The supervisor's arms: a block only for a login to name.
+    // The supervisor's arms: an event only for a login to name.
+    let ledger = fs::read(&f.rs.ledger).unwrap();
     let lines = stderr_of(|| match &refused {
         Some(Ok(login)) => {
-            note_window_block(&root, login, at, Some(at + 3 * DAY), LimitKind::Spend, None)
+            note_window_limit(&root, login, at, Some(at + 3 * DAY), LimitKind::Spend, None)
         }
         Some(Err(_)) => panic!("no login to name is expected, got {refused:?}"),
         None => note_no_login(LimitKind::Spend),
     });
-    assert_eq!(refused, None, "no login is named for the block");
-    assert_eq!(listed(&f, WORK), None, "the stale login is not blocked");
-    let l = f.rs.load_ledger().unwrap().unwrap();
-    assert!(l.overflow_blocked.is_empty(), "{:?}", l.overflow_blocked);
+    assert_eq!(refused, None, "no login is named for the event");
+    assert!(handoff::pending(&f.rs).is_empty(), "nothing is handed on");
+    assert!(
+        handoff::pending(&step_rs).is_empty(),
+        "nothing is handed on"
+    );
+    assert_eq!(fs::read(&f.rs.ledger).unwrap(), ledger);
     assert_eq!(
         fs::read(&step_rs.ledger).unwrap(),
         step_ledger,
@@ -107,6 +111,7 @@ fn steps_with_no_login_or_no_kind_add_nothing_to_the_rotate_log() {
     let _env = private_env(&c.home, &f.root);
     seed_log(&f);
     let before = log_size(&f);
+    let ledger = fs::read(&f.rs.ledger).unwrap();
     let lines = stderr_of(|| {
         for i in 0..STEPS {
             if i % 2 == 0 {
@@ -118,8 +123,8 @@ fn steps_with_no_login_or_no_kind_add_nothing_to_the_rotate_log() {
     });
     assert_eq!(log_size(&f), before, "the rotate log is unchanged");
     assert_eq!(lines.len(), STEPS, "{lines:?}");
-    let l = f.rs.load_ledger().unwrap().unwrap();
-    assert!(l.overflow_blocked.is_empty(), "{:?}", l.overflow_blocked);
+    assert_eq!(fs::read(&f.rs.ledger).unwrap(), ledger);
+    assert!(handoff::pending(&f.rs).is_empty());
 }
 
 /// A split root with no live record routes a limit on one model to
@@ -141,47 +146,30 @@ fn model_limits_with_no_login_add_nothing_to_the_rotate_log() {
     assert_eq!(log_size(&f), before, "the rotate log is unchanged");
     assert_eq!(lines.len(), STEPS, "{lines:?}");
     let l = f.rs.load_ledger().unwrap().unwrap();
-    assert!(l.overflow_blocked.is_empty(), "{:?}", l.overflow_blocked);
     assert!(l.model_limits.is_empty(), "{:?}", l.model_limits);
-}
-
-/// Clears [`BEFORE_STORE`] when dropped, so a failing test leaves no hook
-/// for the next one on this thread.
-struct Hook;
-
-impl Hook {
-    fn set(f: fn(&RotateState)) -> Self {
-        BEFORE_STORE.with(|h| h.set(Some(f)));
-        Hook
-    }
-}
-
-impl Drop for Hook {
-    fn drop(&mut self) {
-        BEFORE_STORE.with(|h| h.set(None));
-    }
+    assert!(handoff::pending(&f.rs).is_empty());
 }
 
 #[test]
-fn a_ledger_removed_before_the_lock_is_not_recreated() {
+fn a_missing_ledger_is_not_recreated() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, c) = tier1_live(&format!("{TIER1}:1"));
     let _env = private_env(&c.home, &f.root);
     seed_log(&f);
     let before = log_size(&f);
-    let _hook = Hook::set(|rs| fs::remove_file(&rs.ledger).unwrap());
+    fs::remove_file(&f.rs.ledger).unwrap();
     let at = now();
     let lines = stderr_of(|| {
-        note_limit_block(&f.root, &n(WORK), at, Some(at + DAY), LimitKind::Spend);
+        note_limit(&f.root, &n(WORK), at, Some(at + DAY), LimitKind::Spend);
     });
     assert!(!f.rs.ledger.exists(), "no ledger is created");
-    assert_eq!(listed(&f, WORK), None, "nothing is blocked");
+    assert!(handoff::pending(&f.rs).is_empty(), "nothing is handed on");
     assert_eq!(log_size(&f), before, "the rotate log is unchanged");
     assert_eq!(lines.len(), 1, "{lines:?}");
 }
 
 /// The output `issue_3763_rerun_notes` uses for a limit whose kind is not
-/// read: a usage limit, with no block value.
+/// read: a usage limit, with no kind to hand on.
 #[test]
 fn a_quota_error_is_a_usage_limit_with_no_kind() {
     let lim = Output::failed_with("Error: quota exceeded\n")

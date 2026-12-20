@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Issue #2820: acceptance test for the rotator when it cannot read every
-# process, and when the live login is spend-blocked.
+# process, and when the live login has just met its spend limit.
 #
 # The candidate amplihack binary runs against a temporary HOME, a fake
 # `claude`, a loopback stand-in for the usage and profile endpoints (`socat`,
@@ -13,7 +13,10 @@
 #
 # It replays 19 and 23 November 2026: a Tailscale SSH child whose remote
 # command mentions amplihack made every login count as live, and the rotator
-# stayed on a spend-blocked live login while other logins had room. Cases:
+# stayed on a live login that had met its spend limit while other logins had
+# room. A limit met on the live login reaches the rotator as one hand-off
+# file in `rotate/handoff/` (issue #3997), which the next one-shot cycle
+# reads, counts for that cycle only, and removes. Cases:
 #
 #   1. at the deployed --session-at 95 --week-at 98: the unreadable
 #      `tailscaled`, an unreadable `claude` naming `busy`, an unreadable
@@ -21,21 +24,26 @@
 #      an unreadable `claude` naming no profile whose session file Claude
 #      Code wrote under `xxavier` (`sessions/<pid>.json`). The one-shot
 #      cycle names each unreadable process once, skips only `busy`, `held`
-#      and `xxavier`, and moves the spend-blocked live login to `login-bf`;
+#      and `xxavier`, logs `limit: login login-ag hit its spend limit; no
+#      room this cycle` once, removes the hand-off, and moves the live login
+#      to `login-bf`;
 #   2. the same at 85/90;
 #   3. no secret reaches the log: an assignment and a `--token` value in an
 #      unreadable process's arguments are masked, and no process environment
 #      is logged;
 #   4. HTTP 429 for every candidate, with a last good reading of `login-bf`: the
-#      spend-blocked live login still moves, `unconfirmed (HTTP 429)`, and the
-#      swap line says why the live login has no room and until when;
-#   5. the dry run names the same move and moves nothing;
+#      live login with a spend limit this cycle still moves, `unconfirmed
+#      (HTTP 429)`, and the swap line says why the live login has no room;
+#   5. the dry run reads no hand-off: with the live login's own reading at
+#      100% of its session, it names the same move, moves nothing, and
+#      leaves a waiting hand-off for the next real cycle;
 #   6. a waiting step wakes on the move. A real supervised step
 #      (`amplihack claude --subprocess-safe -p`, with a stand-in `claude`
 #      that meets a usage limit four hours from its reset on its first call)
-#      parks in its usage-limit wait on the blocked live login. Once its
-#      `start` line is written, the one-shot rotator cycle of cases 1 and 2
-#      moves the login, and the wait ends `rotator capacity`, at 95/98 and
+#      hands that limit to the rotator as one hand-off and parks in its
+#      usage-limit wait on the live login. Once its `start` line is written,
+#      the one-shot rotator cycle of cases 1 and 2 reads the hand-off, moves
+#      the login, and the wait ends `rotator capacity`, at 95/98 and
 #      at 85/90; the retry runs on `login-bf`. When the move is made on a last
 #      good reading (case 4), the wait reads the move and stays, because no
 #      room was read (#2857). The next cycle, which reads `login-bf` with room,
@@ -152,7 +160,7 @@ echo "stand-in listening on 127.0.0.1:$PORT"
 
 # --- The fleet -----------------------------------------------------------------
 # The live login is login-ag at 94% / 75%, as on 23 November at 11:00Z, with a
-# spend block written in each case. `busy` has the most room but an unreadable
+# limit on it handed to the rotator in each case. `busy` has the most room but an unreadable
 # `claude` names it; `held` is used by a readable `claude`. Every login is in
 # one organisation, so no move is a crossing.
 LIVE=login-ag
@@ -290,18 +298,27 @@ nov23_processes() {
   printf '{}' > "$ROOT/xxavier/sessions/4200005.json"
 }
 
-# The live login's spend block on 23 November, added to the rotate ledger the
-# setup wrote: from a minute ago until four hours from now. Prints the end as
-# the swap line shows it.
-block_live() {
-  local ledger="$ROOT/.auto-switch.d/rotate/ledger.json" now until
-  [[ -f "$ledger" ]] || fail "the setup wrote no rotate ledger to add the block to"
-  ! grep -q '"overflow_blocked"' "$ledger" || fail "the setup's ledger already holds a block"
-  now=$(date +%s)
-  until=$((now + 4 * 3600))
-  sed -i "0,/{/s//{\"overflow_blocked\":{\"$LIVE\":{\"at\":$((now - 60)),\"until\":$until,\"reason\":\"spend_limit\"}},/" "$ledger"
-  date -u -d "@$until" +%Y-%m-%dT%H:%MZ
+# The live login's spend limit on 23 November, handed to the next rotate
+# cycle as a step or the stop hook hands it on (issue #3997): one private
+# file in `.auto-switch.d/rotate/handoff/`, named `<login>.<at>.<pid>.json`,
+# met a minute ago. It is written under a dot name and then renamed, as the
+# writer does, so a cycle never reads it half written.
+limit_live() {
+  local at dir
+  [[ -f "$ROOT/.auto-switch.d/rotate/ledger.json" ]] || fail "the setup wrote no rotate ledger"
+  at=$(( $(date +%s) - 60 ))
+  dir="$ROOT/.auto-switch.d/rotate/handoff"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  printf '{"version":1,"login":"%s","at":%s,"until":%s,"kind":"spend"}' "$LIVE" "$at" "$at" > "$dir/.qa-$LIVE"
+  chmod 600 "$dir/.qa-$LIVE"
+  mv -- "$dir/.qa-$LIVE" "$dir/$LIVE.$at.$$.json"
 }
+# The finished hand-offs waiting for the next cycle.
+handoffs_waiting() {
+  find "$ROOT/.auto-switch.d/rotate/handoff" -maxdepth 1 -name '*.json' ! -name '.*' 2>/dev/null | wc -l
+}
+LIMIT_LINE="limit: login $LIVE hit its spend limit; no room this cycle"
 
 rfc3339() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -328,13 +345,13 @@ evidence() { grep -E "$1" | sed 's/^/  | /' || true; }
 DEPLOYED=(--session-at 95 --week-at 98 --margin 3 --upgrade-margin 30 --hold 3600)
 REPORTER=(--session-at 85 --week-at 90 --margin 3 --upgrade-margin 30 --hold 3600)
 
-# --- Cases 1 to 3: unreadable processes, a spend-blocked live login ------------------------
+# --- Cases 1 to 3: unreadable processes, a spend limit on the live login -------------------
 check_unreadable_case() { # label flags...
-  local label=$1 log until
+  local label=$1 log
   shift
   new_home "unreadable-${label//\//-}"
   nov23_processes
-  until="$(block_live)"
+  limit_live
   run_cli profile rotate "$@"
   [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "$label: rotate exited $STATUS"; }
   log="$(rotate_log)"
@@ -352,6 +369,9 @@ check_unreadable_case() { # label flags...
   [[ "$(count "skip: xxavier (session running)" "$log")" == "1" ]] \
     || { echo "$log" >&2; fail "$label: xxavier, tied by its session file to the unreadable claude, was not skipped once"; }
   ! grep -q "skip: login-bf " <<< "$log" || { echo "$log" >&2; fail "$label: login-bf was skipped"; }
+  [[ "$(count "$LIMIT_LINE" "$log")" == "1" ]] \
+    || { echo "$log" >&2; fail "$label: expected exactly one line: $LIMIT_LINE"; }
+  [[ "$(handoffs_waiting)" == "0" ]] || fail "$label: the cycle left the hand-off in place"
   local want
   for want in \
     'unreadable process 4200001 (tailscaled) "tailscaled be-child ssh --remote-ip=192.0.2.10 amplihack recipe run wait": not counted (not a Claude executable)' \
@@ -370,8 +390,8 @@ check_unreadable_case() { # label flags...
     ! grep -qF -- "$secret" "$WORK/stdout" "$WORK/stderr" || fail "$label: the output holds '$secret'"
   done
   ! grep -q " ALERT: " <<< "$log" || { echo "$log" >&2; fail "$label: the cycle wrote an ALERT"; }
-  echo "PASS: $label: each unreadable process is named once, only busy, held and xxavier are skipped, and the spend-blocked live login moves to login-bf"
-  evidence ' (unreadable process|skip:|swap) ' <<< "$log"
+  echo "PASS: $label: each unreadable process is named once, only busy, held and xxavier are skipped, and the live login with a spend limit this cycle moves to login-bf"
+  evidence ' (unreadable process|skip:|limit:|swap) ' <<< "$log"
 }
 check_unreadable_case "case 1 (95/98)" "${DEPLOYED[@]}"
 check_unreadable_case "case 2 (85/90)" "${REPORTER[@]}"
@@ -380,7 +400,7 @@ echo "PASS: case 3: no argument secret, environment or profile path reached the 
 # --- Case 4: HTTP 429 for every candidate, a last good reading of login-bf ------------------------
 new_home h429
 nov23_processes
-until="$(block_live)"
+limit_live
 echo 429 > "$FX/usage-mode"
 printf '%s\n' "$LIVE" > "$FX/usage-ok"
 write_history login-bf 30 40 1800
@@ -388,36 +408,43 @@ run_cli profile rotate "${DEPLOYED[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; cat "$WORK/stdout" >&2; fail "case 4: rotate exited $STATUS"; }
 log="$(rotate_log)"
 [[ "$(live_token)" == "qa-login-bf" ]] || { echo "$log" >&2; fail "case 4: ~/.claude holds $(live_token), not qa-login-bf"; }
-tail_text=" unconfirmed (HTTP 429); live $LIVE has no room: spend limit until $until"
+tail_text=" unconfirmed (HTTP 429); live $LIVE has no room: spend limit this cycle"
 grep -qF -- "$tail_text" <<< "$log" \
   || { echo "$log" >&2; fail "case 4: the swap line does not end '$tail_text'"; }
 ! grep -q "stay: no candidate confirmed by a fresh reading" <<< "$log" \
-  || { echo "$log" >&2; fail "case 4: the rotator stayed on the blocked live login"; }
+  || { echo "$log" >&2; fail "case 4: the rotator stayed on the live login with a spend limit this cycle"; }
 echo ok > "$FX/usage-mode"
 : > "$FX/usage-ok"
-echo "PASS: case 4: with every candidate unread, the spend-blocked live login moves on login-bf's last good reading and says why"
-evidence ' swap ' <<< "$log"
+[[ "$(count "$LIMIT_LINE" "$log")" == "1" ]] || { echo "$log" >&2; fail "case 4: expected exactly one line: $LIMIT_LINE"; }
+echo "PASS: case 4: with every candidate unread, the live login with a spend limit this cycle moves on login-bf's last good reading and says why"
+evidence ' (limit:|swap) ' <<< "$log"
 
 # --- Case 5: the dry run ------------------------------------------------------------------------
+# A dry run reads no hand-off: only a real cycle counts and removes one. Here
+# the live login's own reading shows its session at 100%, so the dry run has
+# the same reason to move, and the hand-off waits for the next real cycle.
 new_home dry
 nov23_processes
-block_live > /dev/null
+limit_live
+write_usage "$LIVE" 100 75
 before="$(live_token)"
 run_cli profile rotate --dry-run "${DEPLOYED[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 5: dry run exited $STATUS"; }
 grep -q "would swap $LIVE->login-bf " "$WORK/stdout" \
   || { cat "$WORK/stdout" >&2; fail "case 5: the dry run did not name the swap to login-bf"; }
 [[ "$(live_token)" == "$before" ]] || fail "case 5: the dry run moved ~/.claude"
+[[ "$(handoffs_waiting)" == "1" ]] || fail "case 5: the dry run did not leave the hand-off waiting"
+write_usage "$LIVE" 94 75
 for secret in qa-sentinel-argv-secret qa-sentinel-flag-secret qa-sentinel-environ-secret; do
   ! grep -qF -- "$secret" "$WORK/stdout" "$WORK/stderr" || fail "case 5: the output holds '$secret'"
 done
-echo "PASS: case 5: the dry run names the move to login-bf and moves nothing"
+echo "PASS: case 5: the dry run names the move to login-bf, moves nothing and leaves the hand-off"
 evidence '^would (swap|stay|alert)' < "$WORK/stdout"
 
 # --- Case 6: a waiting step wakes on the move ---------------------------------------------------
 # A supervised step on the live login (a `$HOME/.claude` step) meets a usage
-# limit whose reset is four hours away, as the steps of 23 November did, and
-# waits. Its stand-in `claude` notes which stand-in login ~/.claude holds at
+# limit whose reset is four hours away, as the steps of 23 November did,
+# hands it to the next rotate cycle as one hand-off, and waits. Its stand-in `claude` notes which stand-in login ~/.claude holds at
 # each call, meets the limit on its first call and succeeds on the next.
 # Auto-switch is off, so the step waits rather than rerunning on another
 # profile, and no rotator is autostarted. The step's stderr comes through a
@@ -508,14 +535,22 @@ step_fail() { # label, message
   [[ -z "$STEP_PID" ]] || kill "$STEP_PID" 2>/dev/null || true
   fail "$1: $2"
 }
-# The step is parked: its wait began on the blocked live login and, a minute
-# in, wrote its first progress line with nothing having woken it.
+# The step is parked: its wait began on the live login and, a minute in,
+# wrote its first progress line with nothing having woken it. The limit it
+# met is waiting for the next rotate cycle as one hand-off.
 await_parked() { # label
   next_wait_line || step_fail "$1" "the step ended without starting a usage-limit wait"
   [[ "$NEXT" == "start reason=usage_limit "* ]] || step_fail "$1" "the first wait line is '$NEXT', not a usage-limit start"
   next_wait_line || step_fail "$1" "the step ended while it should be waiting"
   [[ "$NEXT" == "progress remaining="* ]] || step_fail "$1" "the wait wrote '$NEXT' before anything moved"
   [[ "$(cat "$STEP_RECORD/count")" == "1" ]] || step_fail "$1" "the stand-in claude ran more than once before the move"
+  [[ "$(handoffs_waiting)" == "1" ]] || step_fail "$1" "the step left $(handoffs_waiting) hand-offs, not 1"
+}
+# The cycle read the step's limit once and removed the hand-off.
+assert_step_limit_read() { # label log
+  [[ "$(grep -cE " limit: login $LIVE hit its [a-z ]+; no room this cycle$" <<< "$2" || true)" == "1" ]] \
+    || { echo "$2" >&2; step_fail "$1" "expected one limit line for the step's limit on $LIVE"; }
+  [[ "$(handoffs_waiting)" == "0" ]] || step_fail "$1" "the cycle left the step's hand-off in place"
 }
 # The step ran again on login-bf after its wait ended on the rotator's record,
 # and succeeded.
@@ -533,20 +568,20 @@ check_wake_case() { # label flags...
   shift
   new_home "wake-${label//[^a-z0-9]/-}"
   nov23_processes
-  block_live > /dev/null
   start_step "wake-${label//[^a-z0-9]/-}"
   await_parked "$label"
   run_cli profile rotate "$@"
   [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; step_fail "$label" "rotate exited $STATUS"; }
   log="$(rotate_log)"
   grep -q " swap $LIVE->login-bf " <<< "$log" || { echo "$log" >&2; step_fail "$label" "no swap line to login-bf"; }
+  assert_step_limit_read "$label" "$log"
   next_wait_line || step_fail "$label" "the step ended without ending its wait"
   [[ "$NEXT" == "end reason=rotator capacity" ]] \
     || step_fail "$label" "after the move the wait wrote '$NEXT', not 'end reason=rotator capacity'"
   assert_resumed_on_login_bf "$label"
-  echo "PASS: $label: a step parked on the spend-blocked live login wakes on the rotator's move and runs again on login-bf"
+  echo "PASS: $label: a step parked on the live login hands on its limit, wakes on the rotator's move and runs again on login-bf"
   evidence "$WAIT_PREFIX (start|end|resume)" < "$STEP_ERR"
-  evidence ' swap ' <<< "$log"
+  evidence ' (limit:|swap) ' <<< "$log"
 }
 check_wake_case "case 6a (95/98)" "${DEPLOYED[@]}"
 check_wake_case "case 6b (85/90)" "${REPORTER[@]}"
@@ -557,7 +592,6 @@ check_wake_case "case 6b (85/90)" "${REPORTER[@]}"
 label="case 6c (95/98, last good reading)"
 new_home wake-h429
 nov23_processes
-block_live > /dev/null
 echo 429 > "$FX/usage-mode"
 printf '%s\n' "$LIVE" > "$FX/usage-ok"
 write_history login-bf 30 40 1800
@@ -569,6 +603,7 @@ log="$(rotate_log)"
 grep -q " swap $LIVE->login-bf .* unconfirmed (HTTP 429)" <<< "$log" \
   || { echo "$log" >&2; step_fail "$label" "no unconfirmed swap line to login-bf"; }
 [[ "$(live_token)" == "qa-login-bf" ]] || step_fail "$label" "~/.claude holds $(live_token), not qa-login-bf"
+assert_step_limit_read "$label" "$log"
 next_wait_line || step_fail "$label" "the step ended after the unconfirmed move"
 [[ "$NEXT" == "progress remaining="* ]] \
   || step_fail "$label" "after a move with no room read the wait wrote '$NEXT', not a progress line"

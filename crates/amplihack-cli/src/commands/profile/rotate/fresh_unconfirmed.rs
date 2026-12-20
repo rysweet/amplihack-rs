@@ -1,13 +1,13 @@
 //! Issue #2820, kept for a live login that cannot run by the maintainer's
 //! ruling on #3848. While the live login can still run, a swap target is
 //! taken only on a read made for the swap. A live login cannot run when it
-//! has a standing recorded block or a window at 100% (`cannot_run` in
+//! has a limit event this cycle or a window at 100% (`cannot_run` in
 //! `target_due.rs`), or when its own read answered 429 and it has to be left
 //! (`Seen::live_exempt`): on a #3879 exemption (the credit fallback, or a
 //! sign-in ending within the margin), or, by issues #3962 and #3943, on a
 //! swap due from its last good reading, its projection to the clock, or a
 //! reading older than the age limit (`Reason::Projected`). After a 429 in the
-//! cycle, a live credit login with a standing block cannot run either
+//! cycle, a live credit login that met a limit cannot run either
 //! (round 6, finding 29). Otherwise a move off a live credit login keeps the
 //! rules of #3728.
 //!
@@ -27,8 +27,8 @@
 //! left unread), otherwise the stay or ALERT.
 //!
 //! Review finding 1 on #3962: when the live login is left only for the age
-//! of its reading ([`aged`]: not near its line, not at 100%, not under a
-//! block, and with no sign-in ending within the margin), a candidate whose
+//! of its reading ([`aged`]: not near its line, not at 100%, with no limit
+//! event, and with no sign-in ending within the margin), a candidate whose
 //! good reading is no newer than the live login's own is not taken
 //! ([`newer`]). When the gate then ends with no move, the login stays and the
 //! log says why. A login whose sign-in ends within the margin is left
@@ -78,7 +78,7 @@ pub(super) struct Kept {
     at: i64,
     age: u64,
     /// The move needs a refused read in the cycle: the live login is a
-    /// blocked credit login that does not have to be left on its own 429.
+    /// spent credit login that does not have to be left on its own 429.
     credit: bool,
 }
 
@@ -103,7 +103,7 @@ pub(super) fn before(
     (to, p): (&ProfileName, &Probed),
     left_or_damped: Option<i64>,
 ) -> Option<Kept> {
-    // A blocked credit login's move waits for a refusal at [`settle`]: the
+    // A spent credit login's move waits for a refusal at [`settle`]: the
     // candidate's own confirming read may be the cycle's first 429.
     if !stuck(m, live_credit, true) {
         return None;
@@ -125,9 +125,9 @@ pub(super) fn before(
 }
 
 /// Whether the live login of `m` cannot run, so a stay is a certain stop:
-/// a live credit login (`live_credit`) when it is blocked (`Seen::live_spent`),
+/// a live credit login (`live_credit`) when it is spent (`Seen::live_spent`),
 /// since a full window is no limit on it; a plan login as `cannot_run` says.
-/// A blocked credit login takes the move only in a cycle with a refused read
+/// A spent credit login takes the move only in a cycle with a refused read
 /// ([`settle`], `refused`): otherwise it keeps the rules of #3728. A live
 /// login whose own read answered 429 and that has to be left
 /// (`Seen::live_exempt`) counts whatever the other reads did (issue #3962).
@@ -140,8 +140,8 @@ pub(super) fn stuck(m: &Measurement, live_credit: bool, refused: bool) -> bool {
         }
 }
 
-/// Whether the live login cannot run whatever its 429: a blocked credit
-/// login, or a plan login as `cannot_run` says (a standing block, a window
+/// Whether the live login cannot run whatever its 429: a spent credit
+/// login, or a plan login as `cannot_run` says (a limit event, a window
 /// at 100%).
 fn blocked_or_full(m: &Measurement, live_credit: bool) -> bool {
     if live_credit {

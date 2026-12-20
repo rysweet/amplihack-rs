@@ -42,7 +42,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
 
 pub(super) const CREDS: &str = ".credentials.json";
-const KEY: &str = "api-key";
+pub(super) const KEY: &str = "api-key";
 pub(super) const WORK: &str = "work";
 
 const MOVED: &str = "moved ~/.claude onto API key profile api-key (billed per token)";
@@ -76,10 +76,10 @@ pub(super) struct Fx {
     /// `work`'s OAuth login, live in `~/.claude`.
     pub(super) live: u64,
     /// `api-key`'s `{}` login file.
-    key: u64,
+    pub(super) key: u64,
 }
 
-fn fx() -> Fx {
+pub(super) fn fx() -> Fx {
     let tmp = tempfile::tempdir().unwrap();
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let base = tmp.path().canonicalize().unwrap();

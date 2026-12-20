@@ -132,25 +132,26 @@ fn a_plan_login_read_again_with_its_named_week_spent_is_taken_before_credits() {
     });
 }
 
-/// Round 6's ruling 2, the wait off a blocked credit login: the live credit
-/// login has a block and its plan windows are full, and another is marked. `aspen` has its session at 100%
+/// Round 6's ruling 2, the wait off a limited credit login: the live credit
+/// login has a spend limit event this cycle and its plan windows are full,
+/// and another is marked. `aspen` has its session at 100%
 /// and its Fable week spent until two days from now; `spare` is full with no
 /// known reset. Whether `aspen`'s session reset is ten minutes ahead, within
 /// `--overflow-wait 1800`, or ten minutes past, which leaves no plan reset
 /// known, the wait holds, and the named reset does not end it: no move onto
 /// the next credit login.
 #[test]
-fn a_named_reset_does_not_end_the_wait_off_a_blocked_credit_login() {
+fn a_named_reset_does_not_end_the_wait_off_a_limited_credit_login() {
     for reset in [600, -600] {
         let f = fleet(&["aspen", "damson"], &[]);
         private_run(&f, |t| {
             f.mark_overflow("work");
             f.mark_overflow("damson");
-            f.block("work", "spend_limit", t + DAY);
+            f.limit("work", "spend_limit", t + DAY);
             let mut c = watch_3885(&f, false);
             c.settings.overflow_wait = 1800;
-            c.call_check = None; // The block stands: no call ends it.
-            // Full on its plan windows, so no reading lifts the block (#3277).
+            c.call_check = None;
+            // Full on its plan windows as well as limited this cycle.
             set("work", fable(t, 100.0, 100.0, None));
             let aspen = fable(t, 100.0, 20.0, Some(100.0));
             set("aspen", session_reset(aspen, t + reset));

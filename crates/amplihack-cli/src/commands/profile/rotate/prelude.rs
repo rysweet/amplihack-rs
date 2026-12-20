@@ -103,6 +103,7 @@ pub fn locked_prelude(
     hand_change: bool,
 ) -> Result<(Sink, Prelude), ProfileError> {
     ctx.identity_budget.reset();
+    ctx.limited.clear(); // Issue #3997: events count for the cycle that reads them.
     // Issue #3945: a swap's own reads may renew an expired login once, as
     // the snapshot's do; never in a read-only run.
     if !ctx.read_only {
@@ -170,11 +171,14 @@ pub fn locked_prelude(
         let line = ledger_stop(ctx, &e);
         return Ok((out, Prelude::LedgerUnreadable { line }));
     }
-    // Issue #3515: a rotate cycle applies the limit blocks steps handed on
-    // while it held the lock, before the snapshot, so this cycle reads them.
-    if hand_change {
-        super::step_block::handoff::apply_pending(&ctx.rs, now(), &mut out);
-    }
+    // Issue #3997: limit events handed on since the last cycle count for this
+    // cycle only. Their files go once it decides (`Ready`); an earlier exit
+    // keeps them for the next cycle with one line, an error without one.
+    let pending = if hand_change {
+        super::step_block::handoff::read_pending(&ctx.rs, now(), &mut out)
+    } else {
+        Default::default()
+    };
     // Issue #1693: after swap recovery, so the ledger it reads is settled,
     // and before the snapshot, so the snapshot reads the recovered ledger.
     // Issue #2218: not on local evidence alone, which may be stale.
@@ -183,6 +187,7 @@ pub fn locked_prelude(
         && handfix::step(ctx, &state, &mut out, (ctx.now)())? == handfix::Step::Guided
     {
         super::login_files::settle(ctx, &mut out);
+        pending.keep(now(), &mut out);
         return Ok((out, Prelude::Guided));
     }
     let live_dir = ctx.home.join(".claude");
@@ -219,6 +224,7 @@ pub fn locked_prelude(
     if let Some(line) = seeded {
         let live = live_name(&first.live).cloned();
         let kind = seed::SAME_ACCOUNT;
+        pending.keep(now(), &mut out);
         return Ok((out, Prelude::LiveUnusable { kind, live, line }));
     }
     if let Some((kind, line)) = live_alert(&first) {
@@ -228,8 +234,10 @@ pub fn locked_prelude(
             kind
         };
         let live = live_name(&first.live).cloned();
+        pending.keep(now(), &mut out);
         return Ok((out, Prelude::LiveUnusable { kind, live, line }));
     }
+    ctx.limited = pending.consume(&ctx.rs, now(), &mut out);
     let first = Box::new(first);
     Ok((out, Prelude::Ready { lock, state, first }))
 }

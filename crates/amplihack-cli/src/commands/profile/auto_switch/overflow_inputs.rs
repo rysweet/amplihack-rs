@@ -1,24 +1,21 @@
 //! What auto-switch reads to consider overflow profiles (issue #1606): their
-//! order from `.auto-switch`, the spend blocks from the rotate ledger, and
-//! the overflow gate from the running rotator's record (`rotate::gate_record`;
-//! the `AMPLIHACK_ROTATE_*` variables only when no rotator runs). The
-//! decision itself is `candidate::select_with_overflow`, which is pure.
+//! order from `.auto-switch` and the overflow gate from the running
+//! rotator's record (`rotate::gate_record`; the `AMPLIHACK_ROTATE_*`
+//! variables only when no rotator runs). The decision itself is
+//! `candidate::select_with_overflow`, which is pure.
 //!
-//! Every failure closes the gate: an unreadable rotate ledger (spend blocks
-//! unknown), a running rotator without a usable record, or an invalid
-//! variable means no overflow profile is chosen.
+//! Every failure closes the gate: an unreadable rotate ledger, a running
+//! rotator without a usable record, or an invalid variable means no
+//! overflow profile is chosen.
 //!
-//! Issue #3537: a step's block on a plan login that the login's stored
-//! reading in `usage.json`, taken after the block, shows has room in both
-//! windows is not in the blocked list (`step_block::standing_blocks`). The
-//! rotate ledger is not rewritten: the rotator's next cycle removes it, or
-//! it lapses at its end. Issue #3994: a block that states the step's model
-//! stays in the blocked list, because only the rotator's cycle leaves the
-//! record of a limit on that model when it ends the block.
+//! Issue #3997: nothing stored keeps a profile out. `blocked` starts empty
+//! and holds only what this read finds: the API-key profile when its login
+//! check fails ([`OverflowInputs::refuse_key`]) and profiles with no login
+//! ([`OverflowInputs::refuse_no_login`]).
 //!
 //! Issue #1700: the order is the rotator's (`overflow::tiers_of`): the credit
-//! profiles, then the first API-key profile, whose block counts as one of
-//! the spend blocks. A corrupt `.auto-switch` gives no order at all.
+//! profiles, then the first API-key profile. A corrupt `.auto-switch` gives
+//! no order at all.
 //! Issue #1804: only an API-key profile that `overflow=` marks is in it, and
 //! every API-key profile is in `not_plan`, so none counts as a plan login.
 //! Kinds that cannot be read mean no profile is known to be free of per-token
@@ -35,7 +32,6 @@ use crate::commands::profile::kind::{self, Ctx, Resolved};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::{self, Gate};
 use crate::commands::profile::rotate::ledger::RotateState;
-use crate::commands::profile::rotate::step_block::standing_blocks;
 use crate::commands::profile::rotate::{self, CheckNote};
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd;
@@ -237,7 +233,7 @@ fn order_of(root: &Path, cfg: &Config, home: Option<&Path>, now: i64) -> Option<
 impl OverflowInputs {
     /// Reads what `cfg` needs. Kinds are always read, since an API-key
     /// profile must stay out of the plan logins with nothing marked; the gate
-    /// and spend blocks are read only with overflow profiles.
+    /// is read only with overflow profiles.
     pub fn load(root: &Path, cfg: &Config, now: i64) -> Self {
         Self::load_at(root, cfg, now, usage_cmd::home_dir().as_deref())
     }
@@ -252,7 +248,7 @@ impl OverflowInputs {
             return Self::without_order(o);
         }
         let (gate, source) = rotate::overflow_gate(root);
-        Self::with_gate(root, o, gate, &source, now)
+        Self::with_gate(root, o, gate, &source)
     }
 
     /// [`Self::load`] with the gate already resolved (tests resolve it
@@ -271,7 +267,7 @@ impl OverflowInputs {
         if o.order.is_empty() {
             return Self::without_order(o);
         }
-        Self::with_gate(root, o, gate.0, &gate.1, now)
+        Self::with_gate(root, o, gate.0, &gate.1)
     }
 
     fn with_gate(
@@ -284,38 +280,22 @@ impl OverflowInputs {
         }: Order,
         gate: Option<Gate>,
         source: &rotate::GateSource,
-        now: i64,
     ) -> Self {
         if let rotate::GateSource::Closed(why) = source {
             tracing::debug!(op = "overflow gate", closed = %why);
         }
         match rotate::ledger::RotateState::new(root).load_ledger() {
-            Ok(l) => {
-                // Issue #3537: a step's block on a plan login that the
-                // login's stored reading shows has ended is left out.
-                let others = || Some(order.iter().chain(&not_plan).cloned().collect());
-                let mut blocked: Vec<String> = l
-                    .as_ref()
-                    .map(|l| standing_blocks(root, l, others, now).into_keys().collect())
-                    .unwrap_or_default();
-                if let Some(p) = &platform
-                    && l.as_ref()
-                        .is_some_and(|l| rotate::platform_block::active(l, now).is_some())
-                {
-                    blocked.push(p.to_string());
-                }
-                Self {
-                    order,
-                    blocked,
-                    gate,
-                    platform,
-                    not_plan,
-                    no_login,
-                    kinds_unknown: false,
-                }
-            }
+            Ok(_) => Self {
+                order,
+                blocked: Vec::new(),
+                gate,
+                platform,
+                not_plan,
+                no_login,
+                kinds_unknown: false,
+            },
             Err(e) => {
-                tracing::debug!(op = "overflow spend blocks", error = %e);
+                tracing::debug!(op = "overflow rotate ledger", error = %e);
                 Self {
                     order,
                     blocked: Vec::new(),
@@ -357,14 +337,14 @@ impl OverflowInputs {
 
     /// What a move onto `target` passed, or `None` when the login check
     /// refuses it (issue #1804). Only the API-key profile has that check: any
-    /// other profile passes, as [`CheckNote::NoSpendBlock`]. Auto-switch runs
+    /// other profile passes, as [`CheckNote::Marked`]. Auto-switch runs
     /// an API-key profile only with `CLAUDE_CONFIG_DIR` set to its directory,
     /// so the profile's own files are the right ones here; the rotator, which
     /// moves into `~/.claude`, uses `key_check::reachable`. A failure is
     /// logged with the profile and the reason, never a value.
     pub fn check_note(&self, root: &Path, target: &ProfileName) -> Option<CheckNote> {
         if self.platform.as_ref() != Some(target) {
-            return Some(CheckNote::NoSpendBlock);
+            return Some(CheckNote::Marked);
         }
         let store = ProfileStore::new(root.to_path_buf());
         match rotate::key_check::configured(&store, target) {
@@ -396,8 +376,7 @@ impl OverflowInputs {
         home.is_some_and(|h| rotate::key_check::reachable(h).is_ok())
     }
 
-    /// Takes the API-key profile out of what the capacity file counts, as a
-    /// block does. Only the capacity writers call this; the selection runs
+    /// Takes the API-key profile out of what the capacity file counts. Only the capacity writers call this; the selection runs
     /// its own check.
     pub fn refuse_key(&mut self) {
         if let Some(key) = &self.platform {

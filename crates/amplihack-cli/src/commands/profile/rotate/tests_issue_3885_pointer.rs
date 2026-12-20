@@ -94,6 +94,7 @@ fn cycle_with(f: &Fleet, live: Probed, listed: bool) -> CycleOutcome {
     let table = [("spare", plain(true)), ("credit-a", plain(false))];
     run_tuned(f, reporter(), live, &table, &[], Mode::Watch, &|ctx| {
         ctx.scan = scan_system;
+        ctx.call_check = Some(accepted);
         // Issue #3988: a host where no link can be made keeps the pointer.
         ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
         ctx.settings.overflow_ignores_model_week = ModelSet::of(&["fable"]);
@@ -103,7 +104,7 @@ fn cycle_with(f: &Fleet, live: Probed, listed: bool) -> CycleOutcome {
     })
 }
 
-/// `work` live with no block, `spare`, and `credit-a` marked, with a session
+/// `work` live with no limit event, `spare`, and `credit-a` marked, with a session
 /// running from its own folder.
 fn host() -> (Fleet, Table) {
     host_in(&[])
@@ -205,6 +206,7 @@ fn a_host_without_the_flag_points_at_no_credit_login_in_another_organisation() {
         let table = [("spare", plain(true)), ("credit-a", plain(false))];
         run_tuned(&f, reporter(), live, &table, &[], Mode::Watch, &|ctx| {
             ctx.scan = scan_system;
+            ctx.call_check = Some(accepted);
             // Issue #3988: a host where no link can be made keeps the pointer.
             ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
         });
@@ -216,23 +218,25 @@ fn a_host_without_the_flag_points_at_no_credit_login_in_another_organisation() {
     }
 }
 
-/// Round 7's ruling 1, the credit-login twin of the #3733 blocked-login
-/// test: `work` is a live credit login with a spend block, `spare` full
-/// and blocked, so no plan login has room and no plan reset is known
-/// (`--overflow-unknown-reset` lets the overflow rule go on), and the other
-/// credit login, `credit-a`, in use. A live login under a
-/// standing block has no room whatever its windows read, so the pointer is
+/// Round 7's ruling 1, the credit-login twin of the #3733 limited-login
+/// test: `work` is a live credit login with a spend limit event each cycle,
+/// `spare` full with one too, so no plan login has room and no plan reset is
+/// known (`--overflow-unknown-reset` lets the overflow rule go on), and the
+/// other credit login, `credit-a`, in use. A live login with a limit event
+/// has no room in that cycle whatever its windows read, so the pointer is
 /// written at a session of 97%, and one written at 100% stays once the
 /// session resets to 97%.
 #[test]
-fn a_blocked_live_credit_login_below_100_keeps_the_pointer() {
+fn a_limited_live_credit_login_below_100_keeps_the_pointer() {
     for first in [None, Some(100.0)] {
         let (f, t) = host();
         let _proc = override_proc_root(&t.root);
         f.mark_overflow("work");
-        f.block("work", "spend_limit", clock() + 3 * 86_400);
-        f.block("spare", "spend_limit", clock() + 3 * 86_400);
+        // A step meets each limit again before each cycle; an event counts
+        // for the cycle that reads it only (issue #3997).
         let cycle = |session: f64| {
+            f.limit("work", "spend_limit", clock() + 3 * 86_400);
+            f.limit("spare", "spend_limit", clock() + 3 * 86_400);
             let mut live = plain(session >= 100.0);
             if session < 100.0 {
                 live.reading = Reading::Measured {
@@ -244,6 +248,7 @@ fn a_blocked_live_credit_login_below_100_keeps_the_pointer() {
             let table = [("spare", plain(true)), ("credit-a", plain(false))];
             run_tuned(&f, reporter(), live, &table, &[], Mode::Watch, &|ctx| {
                 ctx.scan = scan_system;
+                ctx.call_check = Some(accepted);
                 // Issue #3988: a host where no link can be made keeps the pointer.
                 ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
                 ctx.settings.overflow_unknown_reset = true;
