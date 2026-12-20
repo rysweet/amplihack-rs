@@ -19,6 +19,7 @@ fn ledger(kind: &str) -> RotateLedger {
     l.overflow_blocked.insert(
         "work".into(),
         OverflowBlock {
+            model: None,
             at: NOW - 60,
             until: UNTIL,
             reason: "step".into(),

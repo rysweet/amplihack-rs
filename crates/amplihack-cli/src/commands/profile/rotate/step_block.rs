@@ -93,6 +93,8 @@
 //!    The block is then handed to the rotator instead ([`handoff`], issue
 //!    #3515), which applies it under the lock at its next cycle by the same
 //!    rules ([`apply`]). Only a hand-off that cannot be written is lost.
+//!    Issue #3994: a block that states the step's model is handed on with
+//!    the record it would leave when it ends (`block_model::hand_on`).
 //! 4. **Load**; a ledger that disappeared between 0 and 3 is left alone,
 //!    with a line on stderr (issue #3755).
 //! 5. **Expired blocks are pruned**, so that a block left for this login is
@@ -104,16 +106,13 @@
 
 use super::control::CLEAR_LOCK_WAIT;
 pub use super::control::ledger_root;
-use super::ledger::{
-    MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, SPEND_LIMIT, prune_blocks, spend_reset,
-};
+use super::ledger::{MAX_BLOCKS, OverflowBlock, RotateLedger, RotateState, prune_blocks};
 use super::log::msg;
-use super::spend_blocks::{CREDIT_LIMIT, SESSION_LIMIT, WEEK_LIMIT, valid_span};
+use super::spend_blocks::block_model;
 use crate::commands::profile::auto_switch::kit::{State, exists};
-use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::home_dir;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
+use crate::commands::recipe::run::limit_patterns::{LimitKind, LimitModel};
 use std::path::Path;
 
 /// Issue #3515: the block a step could not store because the rotator held
@@ -165,6 +164,11 @@ pub(crate) mod room;
 pub use room::earliest_end;
 pub(crate) use room::{full_reading, standing_blocks};
 
+/// The end of the block a step writes, held to its kind's window.
+#[path = "step_bounds.rs"]
+mod bounds;
+use bounds::{bounded, kind_token, resolved_until};
+
 /// Why a block was not stored. A closed set of fixed strings: the ALERT
 /// lines interpolate one of these, a parsed [`ProfileName`], a
 /// [`LimitKind`]'s own noun and a formatted time, and nothing else. No
@@ -175,7 +179,7 @@ const ALREADY_PASSED: &str = "stated reset already passed";
 const NO_RESET: &str = "no stated reset";
 const BUSY: &str = "rotator busy";
 const UNREADABLE: &str = "ledger unreadable";
-const NOT_WRITTEN: &str = "ledger not written";
+pub(super) const NOT_WRITTEN: &str = "ledger not written";
 const TOO_MANY: &str = "too many blocks";
 /// Issue #3568: under the lock, the credit login was not live; it gives its own line.
 const NOT_LIVE: &str = "credit login not live";
@@ -196,6 +200,31 @@ pub fn note_limit_block(
     at: i64,
     until: Option<i64>,
     kind: LimitKind,
+) {
+    note_block(root, login, at, until, (kind, None));
+}
+
+/// Issue #3994: as [`note_limit_block`], for a session or week limit naming
+/// no model, met by a step on `model` on a plan login. The block, its end
+/// and its line are the same; it also states `model`, so the reading that
+/// ends it leaves a record of a limit on that model in its place.
+pub(in crate::commands::profile) fn note_model_block(
+    root: &Path,
+    login: &ProfileName,
+    at: i64,
+    until: Option<i64>,
+    kind: LimitKind,
+    model: LimitModel,
+) {
+    note_block(root, login, at, until, (kind, Some(model)));
+}
+
+fn note_block(
+    root: &Path,
+    login: &ProfileName,
+    at: i64,
+    until: Option<i64>,
+    (kind, model): (LimitKind, Option<LimitModel>),
 ) {
     let rs = RotateState::new(root);
     // 0. No ledger: the rotator has never run under this root, so there is
@@ -226,14 +255,24 @@ pub fn note_limit_block(
     #[cfg(test)]
     test_hook::before_store(&rs);
     let logged = |line: &str| logged::stderr_only(&rs, at, line, no_login::stderr_line);
-    match store(&rs, login, at, until, kind, credit) {
-        Ok(Some(until)) => report(&rs, at, &msg::alert_step_limit_block(login, kind, until)),
-        Ok(None) => logged(&no_login::not_stored_line(login, kind, no_login::STANDS)),
+    match store(&rs, login, at, until, (kind, model), credit) {
+        Ok(Stored::Block(until)) => {
+            report(&rs, at, &msg::alert_step_limit_block(login, kind, until))
+        }
+        Ok(Stored::Stands(kept)) => {
+            logged(&no_login::not_stored_line(login, kind, no_login::STANDS));
+            if let Some((model, kept)) = kept {
+                block_model::said_on_stand(&rs, login, (at, until), model, kept);
+            }
+        }
         Err(no_login::GONE) => logged(&no_login::not_stored_line(login, kind, no_login::GONE)),
         Err(NOT_LIVE) => report(&rs, at, &msg::step_limit_on_credit_login(login, kind)),
         // Issue #3515: the rotator held the lock; the block is handed to it,
         // not lost, and the rotator logs one line when it applies the block.
         Err(BUSY) if handoff::hand_on(&rs, login, at, until, kind) => {
+            if let Some(model) = model {
+                block_model::hand_on(&rs, login, at, until, model);
+            }
             logged(&msg::step_limit_block_handed_on(login, kind))
         }
         Err(why) => report(
@@ -244,61 +283,16 @@ pub fn note_limit_block(
     }
 }
 
-/// The end of the block to write, or `None` when none can be known.
-///
-/// A spend limit that states no reset falls back to [`spend_reset`], the
-/// month boundary the rotator already assumes for one; that is the only
-/// assumption made anywhere here. Every other kind writes nothing rather
-/// than invent an end, because a block that outlives the limit keeps a
-/// healthy login out of rotation.
-fn resolved_until(until: Option<i64>, at: i64, kind: LimitKind) -> Option<i64> {
-    match (until, kind) {
-        (Some(u), _) => Some(u),
-        (None, LimitKind::Spend) => Some(spend_reset(at)),
-        (None, _) => None,
-    }
-}
-
-/// Step 2: the end of the block to store, or one of the fixed reasons
-/// above.
-///
-/// The loader's span rule is applied to the reset as stated, before the
-/// kind's window shortens it, so a reset the loader would refuse is still
-/// reported as out of range. The window then gives the end that is stored:
-/// the stated reset or the kind's [`window`] from `at`, whichever comes
-/// first. The usage-limit wait holds a stated reset to the same windows.
-fn bounded(at: i64, until: i64, kind: LimitKind) -> Result<i64, &'static str> {
-    // A reset the clock has already gone past is named separately:
-    // `valid_span` refuses it for the same reason it refuses a reset beyond
-    // its 62 days, but the two read nothing alike to whoever finds the
-    // ALERT, so the lapsed one is taken first and `OUT_OF_RANGE` keeps the
-    // rest.
-    if until <= at {
-        return Err(ALREADY_PASSED);
-    }
-    if !valid_span(&OverflowBlock::spend_limit_until(at, until)) {
-        return Err(OUT_OF_RANGE);
-    }
-    Ok(match window(kind) {
-        Some(window) => until.min(at.saturating_add(window)),
-        None => until,
-    })
-}
-
-/// The token the record states its limit with (issue #3505): the kinds
-/// `spend_blocks` already names.
-fn kind_token(kind: LimitKind) -> &'static str {
-    match kind {
-        LimitKind::Session => SESSION_LIMIT,
-        LimitKind::Weekly => WEEK_LIMIT,
-        LimitKind::Spend => SPEND_LIMIT,
-        LimitKind::Credits => CREDIT_LIMIT,
-    }
+/// What [`store`] did: stored the block until its end, or found one
+/// standing, with what became of the step's model when it stated one.
+enum Stored {
+    Block(i64),
+    Stands(Option<(LimitModel, Result<bool, &'static str>)>),
 }
 
 /// Steps 3 to 7, for an end [`bounded`] has already checked.
-/// `Ok(Some(until))` stored a block, `Ok(None)` found one standing,
-/// `Err(why)` is one of the fixed reasons above (issue #3755: a ledger
+/// `Ok(Stored::Block(until))` stored a block, `Ok(Stored::Stands(_))` found
+/// one standing, `Err(why)` is one of the fixed reasons above (issue #3755: a ledger
 /// gone since step 0 is `GONE`, and gets a stderr line only). The lock is released on
 /// every path before this returns, so the log append never holds it.
 /// `credit`: `login` is a credit login, stored only while it is live.
@@ -307,9 +301,9 @@ fn store(
     login: &ProfileName,
     at: i64,
     until: i64,
-    kind: LimitKind,
+    (kind, model): (LimitKind, Option<LimitModel>),
     credit: bool,
-) -> Result<Option<i64>, &'static str> {
+) -> Result<Stored, &'static str> {
     // 3. The rotate state lock, as `profile overflow clear` takes it. No
     //    retry loop: a rotator that holds it longer is handed the block
     //    (issue #3515).
@@ -340,8 +334,11 @@ fn store(
         return Err(NOT_LIVE);
     }
     // 5. and 6., shared with the rotator's hand-off path.
-    if !apply(&mut l, login.as_str(), at, until, kind, at)? {
-        return Ok(None);
+    //    Issue #3994: a block standing keeps the step's model as the record
+    //    its own block would have left, as a busy rotator is handed it.
+    if !apply(&mut l, login.as_str(), at, until, (kind, model), at)? {
+        let kept = model.map(|m| (m, block_model::on_stand(rs, &mut l, login, (at, until), m)));
+        return Ok(Stored::Stands(kept));
     }
     // 7. Save. The lock is released as this returns, before the log
     //    append in `report`.
@@ -349,7 +346,7 @@ fn store(
         eprintln!("amplihack: could not write the rotate ledger: {e}");
         NOT_WRITTEN
     })?;
-    Ok(Some(until))
+    Ok(Stored::Block(until))
 }
 
 /// Steps 5 and 6 on a ledger loaded under the lock: `Ok(true)` inserted
@@ -361,7 +358,7 @@ fn apply(
     login: &str,
     at: i64,
     until: i64,
-    kind: LimitKind,
+    (kind, model): (LimitKind, Option<LimitModel>),
     now: i64,
 ) -> Result<bool, &'static str> {
     // 5. Pruning first leaves only blocks in force at `now`, so the
@@ -377,8 +374,10 @@ fn apply(
         return Err(TOO_MANY);
     }
     // Issue #3505: the record states its kind; older readers ignore it.
+    // Issue #3994: and the step's model, when it was given.
     let block = OverflowBlock {
         kind: Some(kind_token(kind).to_string()),
+        model: model.map(|m| m.noun().to_string()),
         ..OverflowBlock::spend_limit_until(at, until)
     };
     l.overflow_blocked.insert(login.to_string(), block);

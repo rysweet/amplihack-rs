@@ -54,7 +54,7 @@ use super::ledger::{
 use super::log::{msg, timestamp};
 use super::overflow::{OverflowInput, decide_overflow};
 use super::settings::Settings;
-use super::step_block::{handoff, note_limit_block, writes_block};
+use super::step_block::{handoff, note_limit_block, note_model_block, writes_block};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::State;
 use crate::commands::profile::name::ProfileName;
@@ -125,6 +125,7 @@ fn log_text(r: &Root) -> String {
 
 fn spend(at: i64, until: i64) -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at,
         until,
         reason: SPEND_LIMIT.into(),
@@ -378,6 +379,117 @@ fn a_busy_rotator_is_handed_the_block_and_the_step_never_stalls() {
     assert_eq!(handoff::pending(&r.rs).len(), 1, "one hand-off waits");
     drop(_held);
     assert!(loaded(&r).overflow_blocked.is_empty());
+}
+
+#[test]
+fn issue_3994_a_busy_rotator_is_handed_the_blocks_model_with_the_block() {
+    // A weekly stop naming no model, met by a step on Fable, while the
+    // rotator holds the lock: the block is handed on as before, and so is
+    // the record its end would leave, so the model is not lost.
+    let r = root();
+    let state = State::new(&r.rs.root).unwrap();
+    let held = state
+        .try_lock(Duration::from_secs(1))
+        .unwrap()
+        .expect("the test takes the lock first");
+    let until = NOW + 3 * DAY;
+    note_model_block(
+        &r.path,
+        &n("login-bf"),
+        NOW,
+        Some(until),
+        LimitKind::Weekly,
+        LimitModel::Fable,
+    );
+    assert_eq!(handoff::pending(&r.rs).len(), 2, "two hand-offs wait");
+    drop(held);
+    let mut out = super::log::Sink::new(None, false, true);
+    handoff::apply_pending(&r.rs, NOW + 1, &mut out);
+    let l = loaded(&r);
+    let b = l.overflow_blocked.get("login-bf").expect("the block");
+    assert_eq!((b.at, b.until), (NOW, until));
+    let rec = l
+        .model_limits
+        .get("login-bf", LimitModel::Fable)
+        .expect("the record");
+    assert_eq!(
+        (rec.at, rec.until, rec.stated, rec.credit),
+        (NOW, until, true, false)
+    );
+    assert!(handoff::pending(&r.rs).is_empty());
+    // The same stop with the model unknown hands on the block alone.
+    let r = root();
+    let held = State::new(&r.rs.root)
+        .unwrap()
+        .try_lock(Duration::from_secs(1))
+        .unwrap()
+        .expect("free");
+    note_limit_block(&r.path, &n("login-bf"), NOW, Some(until), LimitKind::Weekly);
+    assert_eq!(handoff::pending(&r.rs).len(), 1, "one hand-off waits");
+    drop(held);
+}
+
+#[test]
+fn issue_3994_a_standing_block_keeps_the_steps_model_as_a_busy_rotator_would() {
+    // The direct path and the hand-off leave the same ledger for the same
+    // stop: a block standing on the login, a weekly stop naming no model met
+    // by a step on Fable. The standing block is kept as it is, and the
+    // record is kept beside it.
+    let until = NOW + 3 * DAY;
+    let stop = |r: &Root, model: Option<LimitModel>| match model {
+        Some(m) => note_model_block(
+            &r.path,
+            &n("login-bf"),
+            NOW,
+            Some(until),
+            LimitKind::Weekly,
+            m,
+        ),
+        None => note_limit_block(&r.path, &n("login-bf"), NOW, Some(until), LimitKind::Weekly),
+    };
+    let direct = root();
+    stop(&direct, None);
+    stop(&direct, Some(LimitModel::Fable));
+    let handed = root();
+    stop(&handed, None);
+    let held = State::new(&handed.rs.root)
+        .unwrap()
+        .try_lock(Duration::from_secs(1))
+        .unwrap()
+        .expect("free");
+    stop(&handed, Some(LimitModel::Fable));
+    drop(held);
+    let mut out = super::log::Sink::new(None, false, true);
+    handoff::apply_pending(&handed.rs, NOW + 1, &mut out);
+    for r in [&direct, &handed] {
+        let l = loaded(r);
+        let b = l.overflow_blocked.get("login-bf").expect("the block");
+        assert_eq!((b.at, b.until, b.model.as_deref()), (NOW, until, None));
+        let rec = l
+            .model_limits
+            .get("login-bf", LimitModel::Fable)
+            .expect("the record");
+        assert_eq!(
+            (rec.at, rec.until, rec.stated, rec.credit),
+            (NOW, until, true, false)
+        );
+        assert_eq!(l.model_limits.len(), 1);
+    }
+    let line = msg::step_model_limit(&n("login-bf"), LimitModel::Fable, until);
+    assert_eq!(
+        log_text(&direct).matches(&line).count(),
+        1,
+        "{}",
+        log_text(&direct)
+    );
+    // A second Fable stop finds the record held and writes nothing more.
+    stop(&direct, Some(LimitModel::Fable));
+    assert_eq!(log_text(&direct).matches(&line).count(), 1);
+    // A stop with the model unknown on a standing block leaves no record.
+    let r = root();
+    stop(&r, None);
+    stop(&r, None);
+    assert!(loaded(&r).model_limits.is_empty());
 }
 
 #[test]

@@ -24,6 +24,11 @@ use std::collections::BTreeMap;
 #[path = "window_reset.rs"]
 pub(super) mod window_reset;
 
+/// Issue #3994: the record of a limit on one model that an ended step block
+/// on a plan login leaves in its place.
+#[path = "block_model.rs"]
+pub(super) mod block_model;
+
 /// Issue #3568: the accepted-call check on a blocked credit login.
 #[path = "call_check.rs"]
 pub(super) mod call_check;
@@ -65,6 +70,14 @@ pub struct OverflowBlock {
     /// this field existed; such a block is never ended by a reading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Issue #3994: the model a step ran on when a session or week limit
+    /// naming no model stopped it on a plan login, as the model's noun.
+    /// Absent otherwise. When a reading ends the block, a record of a limit
+    /// on this model takes its place (`block_model`). Older readers ignore
+    /// it, as they ignore `kind`; a noun this binary does not know leaves
+    /// no record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl OverflowBlock {
@@ -75,6 +88,7 @@ impl OverflowBlock {
             until,
             reason: reason.to_string(),
             kind: None,
+            model: None,
         }
     }
 
@@ -111,6 +125,7 @@ impl OverflowBlock {
             until,
             reason: SPEND_LIMIT.to_string(),
             kind: None,
+            model: None,
         }
     }
 }

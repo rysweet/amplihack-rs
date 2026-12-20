@@ -69,14 +69,12 @@
 //! (`msg::block_room_seen`). The auto-switch readers apply the same test to
 //! the stored readings in `usage.json` (`step_block::standing_blocks`).
 
-use super::super::cycle::Ctx;
 use super::super::decide::{Probed, Reading, Win};
 use super::super::fresh::taken_at;
-use super::super::ledger::RotateLedger;
-use super::super::log::{Sink, msg};
-use super::super::observe::{Probes, Snap};
-use super::{CREDIT_LIMIT, OverflowBlock, SESSION_LIMIT, SPEND_LIMIT, WEEK_LIMIT, prune_blocks};
-use crate::commands::profile::ProfileError;
+use super::super::ledger::model_limit::ModelLimits;
+use super::super::observe::Snap;
+use super::block_model::without_stated_since;
+use super::{CREDIT_LIMIT, OverflowBlock, SESSION_LIMIT, SPEND_LIMIT, WEEK_LIMIT};
 use crate::commands::profile::limit_wait::plan::window;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::recipe::run::limit_patterns::LimitKind;
@@ -180,8 +178,21 @@ impl Room {
     /// has no reading time (`fresh::taken_at`): a failed, unknown or
     /// still-running probe, with no last good reading standing in.
     fn of(p: &Probed, measured_at: i64) -> Option<Self> {
+        Self::with(p, p.reading, measured_at)
+    }
+
+    /// Issue #3994: as [`Room::of`], on the session and all-models week
+    /// alone (`Probed::aggregate_reading`), for a step's block that states
+    /// its model: a week on one model at 100%, measured or presented from a
+    /// record, is that model's limit, which the record the block leaves
+    /// carries, and not the login's.
+    fn aggregate(p: &Probed, measured_at: i64) -> Option<Self> {
+        Self::with(p, p.aggregate_reading(), measured_at)
+    }
+
+    fn with(p: &Probed, reading: Reading, measured_at: i64) -> Option<Self> {
         let used = |w: Option<Win>| w.map(|w| w.used);
-        let (session, week) = figures(&p.reading);
+        let (session, week) = figures(&reading);
         Some(Self {
             at: taken_at(p, measured_at, None)?,
             session: [used(p.windows.session), session],
@@ -214,25 +225,40 @@ pub(crate) fn step_written(b: &OverflowBlock) -> bool {
 
 /// Issue #3537: when `p`, a reading of the plan login `b` is on, shows room
 /// in both windows ([`room_seen`]): the time it was taken. `None` for a
-/// block no step wrote.
+/// block no step wrote. Issue #3994: a block that states its model is read
+/// on the session and all-models week alone ([`Room::aggregate`]). A block
+/// that states none is read without the weeks presented for `limits`'
+/// stated records on `login` written at or after its `at`
+/// (`block_model::without_stated_since`): a later step's model, kept beside
+/// the block, holds that model, and never the whole login, once a reading
+/// would end the block.
 pub(in crate::commands::profile::rotate) fn plan_room(
     b: &OverflowBlock,
-    p: &Probed,
+    (login, p): (&ProfileName, &Probed),
+    limits: &ModelLimits,
     measured_at: i64,
 ) -> Option<i64> {
     if !step_written(b) {
         return None;
     }
-    room_seen(b, &Room::of(p, measured_at)?)
+    let room = match b.model {
+        Some(_) => Room::aggregate(p, measured_at)?,
+        None => {
+            let p = without_stated_since(p, limits, login.as_str(), b.at);
+            Room::of(&p, measured_at)?
+        }
+    };
+    room_seen(b, &room)
 }
 
 /// Issue #3537: ends each standing block a step wrote on a plan login (any
 /// login not in `overflow`, the cycle's overflow order) that a reading in
-/// `readings` shows has room ([`plan_room`]), at the cycle's clock `now`, as
-/// [`lift`] ends a block, and returns those logins. A block an earlier rule
-/// ended this cycle already ends at or before `now`, so it is skipped.
+/// `readings` shows has room ([`plan_room`], beside the ledger's model
+/// records `limits`), at the cycle's clock `now`, as [`lift`] ends a block,
+/// and returns those logins. A block an earlier rule ended this cycle
+/// already ends at or before `now`, so it is skipped.
 pub(in crate::commands::profile::rotate) fn lift_plan<'a>(
-    blocks: &mut BTreeMap<String, OverflowBlock>,
+    (blocks, limits): (&mut BTreeMap<String, OverflowBlock>, &ModelLimits),
     readings: impl IntoIterator<Item = (&'a ProfileName, &'a Probed)>,
     overflow: &[ProfileName],
     measured_at: i64,
@@ -249,7 +275,7 @@ pub(in crate::commands::profile::rotate) fn lift_plan<'a>(
         if now >= b.until || b.at >= now {
             continue;
         }
-        let Some(read) = plan_room(b, p, measured_at) else {
+        let Some(read) = plan_room(b, (name, p), limits, measured_at) else {
             continue;
         };
         b.until = read.min(now).max(b.at.saturating_add(1));
@@ -319,73 +345,11 @@ pub(in crate::commands::profile::rotate) fn readings<'a>(
         .chain(probes.iter().map(|(n, p)| (n, p)))
 }
 
-/// The ledger a cycle saves, loaded under the lock at `t`, with every block
-/// that the readings the cycle acts on (`probed`, measured from
-/// `measured_at`, the live login's being `snap`'s) show has reset ended and
-/// pruned, with each block whose login's call `extra.accepted` records
-/// (issue #3568) and each credit record whose model call
-/// `extra.model_accepted` records (issue #3768), and one log line for each. `true` when one was ended, so the
-/// cycle saves the ledger before any swap.
-pub(in crate::commands::profile::rotate) fn lift_locked(
-    ctx: &Ctx,
-    out: &mut Sink,
-    snap: &Snap,
-    probed: Option<&Probes>,
-    extra: &super::super::decide::target_seen::Extra,
-    measured_at: i64,
-    t: i64,
-) -> Result<(RotateLedger, bool), ProfileError> {
-    let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
-    let (accepted, model_accepted) = (&extra.accepted, &extra.model_accepted);
-    // Issue #3768: a credit record whose model call was accepted.
-    let model_call = super::model_check::end_locked(&mut l, model_accepted, t, out);
-    let Some((probe, probes)) = probed else {
-        return Ok((l, model_call));
-    };
-    let live = snap.measured_live();
-    let ended = lift(
-        &mut l.overflow_blocked,
-        readings(live, probe, probes),
-        measured_at,
-        t,
-    );
-    for (name, limit) in &ended {
-        out.emit(t, &msg::block_window_reset(name, limit));
-    }
-    let credit = credit_logins(snap);
-    let read = readings(live, probe, probes);
-    let live = l.live.clone().zip(l.since);
-    let live = live.as_ref().map(|(n, at)| (n.as_str(), *at));
-    let contra = lift_contradicted(&mut l.overflow_blocked, read, &credit, live, measured_at, t);
-    for name in &contra {
-        out.emit(t, &msg::block_contradicted(name));
-    }
-    // Issue #3537: a step's block on a plan login with room in both windows.
-    let read = readings(snap.measured_live(), probe, probes);
-    let plan = lift_plan(&mut l.overflow_blocked, read, &credit, measured_at, t);
-    for name in &plan {
-        out.emit(t, &msg::block_room_seen(name));
-    }
-    // Issue #3568: a step's block on a credit login whose call was accepted.
-    let call = super::call_check::lift_accepted(&mut l.overflow_blocked, accepted, &credit, t);
-    for name in &call {
-        out.emit(t, &msg::block_call_accepted(name));
-    }
-    // Issue #3706: step records of a limit on one model that have ended.
-    let read = readings(snap.measured_live(), probe, probes);
-    let models = super::super::ledger::model_limit::prune(&mut l, read, t, out);
-    if ended.is_empty()
-        && contra.is_empty()
-        && plan.is_empty()
-        && call.is_empty()
-        && !models
-        && !model_call
-    {
-        return Ok((l, false));
-    }
-    prune_blocks(&mut l, t);
-    Ok((l, true))
-}
+/// The cycle's lift under its lock (moved to its own file for the line
+/// budget). Issue #3994: it also converts a step's block that states a model.
+#[path = "window_lift_locked.rs"]
+mod locked;
+pub(in crate::commands::profile::rotate) use locked::lift_locked;
 
 #[cfg(test)]
 #[path = "tests_issue_3505.rs"]

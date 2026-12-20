@@ -70,6 +70,7 @@ fn block(e: &Env, who: &str) {
     l.overflow_blocked.insert(
         who.into(),
         OverflowBlock {
+            model: None,
             at: now() - 60,
             until: now() + BLOCK_SECS,
             reason: "spend_limit".into(),

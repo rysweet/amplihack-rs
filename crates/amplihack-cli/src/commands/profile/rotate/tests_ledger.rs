@@ -292,6 +292,7 @@ fn utc(y: i32, m: u32, d: u32, h: u32, mi: u32, sec: u32) -> i64 {
 
 fn ob(at: i64) -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at,
         until: spend_reset(at),
         reason: "spend_limit".into(),

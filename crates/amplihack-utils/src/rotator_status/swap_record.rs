@@ -304,17 +304,33 @@ struct LastEntry {
 }
 
 /// When the session stopped, in whole epoch seconds (rounded down): the
-/// `timestamp` of the last complete entry in the session's transcript.
+/// `timestamp` of the last complete entry in the session's transcript that
+/// has one.
 ///
 /// Only the last [`STOP_TAIL_BYTES`] of the file are read. A partial last
 /// line (no newline yet) is ignored, and so is a partial first line when the
-/// read starts inside the file. Only the last non-empty complete line is
-/// looked at; there is no fallback to an earlier one.
+/// read starts inside the file. The complete lines are read from the last
+/// one back, and the first that is JSON with an RFC 3339 `timestamp` string
+/// within `0 < t <= start` gives the time. Lines without one are passed
+/// over (issue #3994): current clients write untimed lines such as
+/// `last-prompt` and `cost-state` after the limit error when a session
+/// ends, and a print-mode session ends while its hook starts.
+///
+/// A time taken from an earlier timed line can be earlier than the true
+/// stop, and that has two costs. For a swap record it errs the cheap way
+/// (see [`STOP_SLACK_SECS`]): a swap between that line and the stop is read
+/// as after the stop, and the session gets one `continue` it may not need.
+/// For the block the rotator writes from the stop (`profile note-limit`),
+/// the earlier time is the block's `at`, and a reading taken after that
+/// `at` but before the true stop that still showed room ends the new block
+/// by the #3537 room test, which asks only that a reading follow `at`. The
+/// gap is the time between the last timed line and the stop, usually a
+/// moment, and a session or week that is in fact full reads full after
+/// the stop, but a reading inside that gap is not ruled out.
 ///
 /// `None` when the file is missing, a symlink, not a regular file, not
-/// owned by the current user or writable by the group or others, when the
-/// last entry is not JSON with an RFC 3339 `timestamp` string, or when the
-/// time is not within `0 < t <= start`. Nothing is logged and no error is
+/// owned by the current user or writable by the group or others, or when no
+/// complete line in the tail has such a time. Nothing is logged and no error is
 /// returned, so no byte of the transcript can reach a log or a message.
 /// Symlinks in parent directories are followed; the checks apply to the
 /// opened file. A FIFO never blocks the open.
@@ -345,15 +361,13 @@ pub fn read_stop_time(transcript: &Path, start: i64) -> Option<i64> {
         let first = complete.iter().position(|&b| b == b'\n')?;
         complete = complete.get(first + 1..)?;
     }
-    let last = complete
-        .split(|&b| b == b'\n')
-        .rev()
-        .find(|l| !l.iter().all(u8::is_ascii_whitespace))?;
-    let entry: LastEntry = serde_json::from_slice(last).ok()?;
-    let t = chrono::DateTime::parse_from_rfc3339(&entry.timestamp)
-        .ok()?
-        .timestamp();
-    (t > 0 && t <= start).then_some(t)
+    complete.split(|&b| b == b'\n').rev().find_map(|line| {
+        let entry: LastEntry = serde_json::from_slice(line).ok()?;
+        let t = chrono::DateTime::parse_from_rfc3339(&entry.timestamp)
+            .ok()?
+            .timestamp();
+        (t > 0 && t <= start).then_some(t)
+    })
 }
 
 /// Off Unix there is no rotator, so no stop time is needed.
