@@ -121,6 +121,7 @@ fn alert(name: &str) -> String {
 fn each_login_once_with_console(f: &Fixture, console: u64) {
     let mut inos: Vec<u64> = f.logins().iter().map(|(_, i)| *i).collect();
     inos.sort();
+    inos.dedup();
     let mut want = vec![f.live_ino, f.spare_ino, f.extra_ino, console];
     want.sort();
     assert_eq!(inos, want, "logins: {:?}", f.logins());

@@ -833,8 +833,8 @@ fn a_move_onto_credits_writes_the_per_token_line_with_its_tier_and_no_login_chec
 }
 
 /// Crusty round 13, through a whole cycle: every measured plan login is at
-/// 100% and the API key is marked, but `busy` has a session on it, so it is
-/// skipped and may have room. The key stays out and the ALERT names it.
+/// 100% and the API key is marked, but `busy` has a session on it on a host
+/// where no link can be made, so it is skipped and may have room. The key stays out and the ALERT names it.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_plan_login_with_a_session_on_it_keeps_the_rotator_off_the_api_key() {
@@ -843,6 +843,8 @@ fn a_plan_login_with_a_session_on_it_keeps_the_rotator_off_the_api_key() {
     login(&f.root.join("busy").join(CREDS));
     let mut c = f.ctx(|_| panic!("no login check: the key must not be a target"));
     c.scan = |_| Liveness::Known(BTreeSet::from(["busy".to_string()]));
+    // Issue #3988: only where no link can be made does a session skip.
+    c.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     let got = run_cycle(&mut c, Mode::Watch).unwrap();
     let log = f.logged();
     assert_eq!(got, CycleOutcome::Alerted, "{log:?}");

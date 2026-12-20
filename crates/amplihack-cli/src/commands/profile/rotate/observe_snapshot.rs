@@ -78,11 +78,13 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
     let exclude = crate::commands::profile::usage_cmd::exclude_list(root, |_| {})?;
     let live_excluded = live_name.as_ref().is_some_and(|n| exclude.contains(n));
     let (overflow, ignored) = tiers_detail(&ctx.store, Some(&ctx.home));
+    let link_unavailable = super::super::swap_check::credit_link_move::link_unavailable(ctx);
     let input = CandidateInput {
         live: live_name.as_ref(),
         exclude,
         liveness,
         auto_switch: state.load_ledger()?,
+        link_unavailable,
     };
     let (mut candidates, mut skips) = identify::candidates(&ctx.store, &input)?;
     // Issue #3750: every stored OAuth login that is not excluded has its end
@@ -97,7 +99,7 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
             .filter(|(_, why)| {
                 matches!(
                     why,
-                    Skip::SessionRunning | Skip::Leased | Skip::Hosting | Skip::Parked
+                    Skip::NoLink | Skip::Leased | Skip::Hosting | Skip::Parked
                 )
             })
             .map(|(n, _)| n.clone()),
@@ -186,6 +188,7 @@ pub fn snapshot(ctx: &Ctx, state: &State) -> Result<Snap, ProfileError> {
         live_excluded,
         sign_in_ends,
         sign_in_logins,
+        link_unavailable,
     })
 }
 

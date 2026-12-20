@@ -339,6 +339,8 @@ impl Fx {
     fn all_logins(&self) -> Vec<u64> {
         let mut v: Vec<u64> = [self.live(), self.slot(L), self.slot(M), self.slot(C)]
             .iter()
+            // A link is no login (issue #3988).
+            .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
             .filter_map(|p| ino_at(p))
             .chain(self.backed_up())
             .collect();
@@ -447,6 +449,7 @@ fn a_confirmed_suspicion_moves_the_duplicate_aside_and_swaps_to_capacity() {
         exclude: Vec::new(),
         liveness: Liveness::Known(BTreeSet::new()),
         auto_switch: Ledger::default(),
+        link_unavailable: None,
     };
     let (ok, skips) = candidates(&f.store, &input).unwrap();
     assert_eq!(ok, vec![n(C), n(L)]);
@@ -837,6 +840,7 @@ fn a_pending_journal_means_no_read_and_no_move() {
         started_at: T - 60,
         pid: 1,
         identity: None,
+        link: None,
     })
     .unwrap();
     assert_eq!(f.step(&seam(), T), Step::Clear);

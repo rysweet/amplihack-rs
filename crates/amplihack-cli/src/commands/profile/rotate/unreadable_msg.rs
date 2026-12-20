@@ -93,15 +93,16 @@ pub fn lines(all: &[Unreadable]) -> Vec<String> {
     out
 }
 
-/// Issue #3495: `skip: <profile> (session running) by process <pid>
-/// (<exe>)`, for a profile skipped as `session running`. The executable is
+/// Issue #3495: `skip: <profile> (link not possible) by process <pid>
+/// (<exe>)`, for a profile a session runs on where no link can be made
+/// (issue #3988). The executable is
 /// escaped and cut as in [`line`].
 pub fn counted_line(name: &ProfileName, c: &Counter) -> String {
-    format!("skip: {name} (session running) {}", held_by(c))
+    format!("skip: {name} (link not possible) {}", held_by(c))
 }
 
 /// `by process <pid> (<exe>)`: the process [`counted_line`] names. Issue
-/// #3728 names it beside a login passed over as `session running`.
+/// #3728 names it beside a login passed over as `link not possible`.
 pub fn held_by(c: &Counter) -> String {
     format!("by process {} ({})", c.pid, cut(&c.exe, MAX_EXE))
 }

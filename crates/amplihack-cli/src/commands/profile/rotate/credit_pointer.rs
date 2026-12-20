@@ -160,7 +160,9 @@ fn named_usable(
     may_cross: bool,
     n: &ProfileName,
 ) -> Result<bool, ProfileError> {
-    let running = (snap.skips.iter()).any(|(s, k)| s == n && *k == Skip::SessionRunning);
+    // Issue #3988: a running session skips it only where no link can be
+    // made; elsewhere the move onto it leaves a link.
+    let running = (snap.skips.iter()).any(|(s, k)| s == n && *k == Skip::NoLink);
     Ok(snap.sees_sessions
         && running
         && !input.no_room.contains(n)

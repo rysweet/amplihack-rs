@@ -41,7 +41,7 @@ pub struct Snap {
     /// Issue #2820: the processes whose environment the liveness scan could
     /// not read and that it noted, in pid order, for the `unreadable
     /// process` lines. Only logs; the profiles they count for are already
-    /// in `skips` as `session running`.
+    /// in `skips` as `link not possible` when no link can be made.
     pub unreadable: Vec<Unreadable>,
     /// Issue #3495: the process that made each live profile live, when the
     /// view recorded it. Only logs, from the cycle's first snapshot.
@@ -77,10 +77,14 @@ pub struct Snap {
     /// file is. The snapshot reads only the cache; the cycle reads these
     /// with the lock released (`sign_in_end::read_unlocked`).
     pub(crate) sign_in_logins: Vec<(ProfileName, crate::commands::profile::sign_in_end::Place)>,
+    /// Issue #3988: why a move on this host cannot leave a link in a
+    /// profile's folder, if it cannot. Only then does a running session
+    /// skip a profile, as [`Skip::NoLink`].
+    pub link_unavailable: Option<&'static str>,
 }
 
 impl Snap {
-    /// Credit logins excluded because a session is using their configuration.
+    /// Credit logins a session runs on, on a host where no link can be made.
     pub fn credit_sessions(&self) -> String {
         self.overflow
             .iter()
@@ -88,7 +92,7 @@ impl Snap {
             .filter(|e| {
                 self.skips
                     .iter()
-                    .any(|(name, why)| name == &e.name && *why == Skip::SessionRunning)
+                    .any(|(name, why)| name == &e.name && *why == Skip::NoLink)
             })
             .map(|e| e.name.as_str())
             .collect::<Vec<_>>()
@@ -134,11 +138,7 @@ impl Snap {
             .filter(|(_, s)| {
                 matches!(
                     s,
-                    Skip::SessionRunning
-                        | Skip::Leased
-                        | Skip::Hosting
-                        | Skip::Parked
-                        | Skip::NoAccount
+                    Skip::NoLink | Skip::Leased | Skip::Hosting | Skip::Parked | Skip::NoAccount
                 )
             })
             .map(|(n, _)| n)
@@ -250,6 +250,9 @@ mod tests_issue_3736_cycle;
 #[cfg(test)]
 #[path = "tests_issue_3798_cycle.rs"]
 mod tests_issue_3798_cycle;
+#[cfg(test)]
+#[path = "tests_issue_3994_cycle.rs"]
+mod tests_issue_3994_cycle;
 
 pub fn live_name(id: &LiveId) -> Option<&ProfileName> {
     match id {

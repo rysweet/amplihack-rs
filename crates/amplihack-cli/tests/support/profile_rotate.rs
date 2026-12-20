@@ -172,6 +172,12 @@ pub fn login(path: &Path) -> u64 {
     ino(path).unwrap()
 }
 
+/// Whether `path` is a symbolic link: issue #3988, the link a move leaves
+/// in the incoming profile's folder.
+pub fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 pub fn ino(path: &Path) -> Option<u64> {
     fs::symlink_metadata(path).ok().map(|m| m.ino())
 }
@@ -573,6 +579,12 @@ impl Fixture {
         for e in fs::read_dir(&self.root).unwrap() {
             let e = e.unwrap();
             let name = e.file_name().to_string_lossy().into_owned();
+            // Issue #3988: the link a move leaves in a profile's folder is
+            // no login of its own.
+            if fs::symlink_metadata(e.path().join(CREDS)).is_ok_and(|m| m.file_type().is_symlink())
+            {
+                continue;
+            }
             if let Some(i) = ino(&e.path().join(CREDS)) {
                 v.push((name, i));
             }
@@ -582,9 +594,12 @@ impl Fixture {
     }
 
     /// Each setup login is in exactly one place and nothing else exists.
+    /// Issue #3988: a move in gives a login a second name for one step; a
+    /// second name is not a copy, so each inode counts once.
     pub fn assert_each_login_once(&self) {
         let mut inos: Vec<u64> = self.logins().iter().map(|(_, i)| *i).collect();
         inos.sort();
+        inos.dedup();
         let mut want = vec![self.live_ino, self.spare_ino, self.extra_ino];
         want.sort();
         assert_eq!(inos, want, "logins: {:?}", self.logins());
@@ -940,6 +955,8 @@ pub fn assert_text_has_no_secrets(s: &str) {
 ///
 /// Issue #3997: `limit:` names a login a limit event handed to the cycle
 /// counts as having no room for that cycle only.
+/// Issue #3988: `credit link:` lines say where a move left its link and what
+/// became of it; see "The credit link" in docs/reference/profile-command.md.
 pub fn assert_log_grammar(line: &str, timed: bool) {
     let msg = if timed {
         let re = regex::Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z (.+)$").unwrap();
@@ -951,7 +968,7 @@ pub fn assert_log_grammar(line: &str, timed: bool) {
         line.to_string()
     };
     let kinds = regex::Regex::new(
-        r"^(cycle live=\S+( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?|failed|per-token|unknown, still running))?( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?( above ceiling \d+%)?|failed|per-token|unknown, (HTTP 429|HTTP 429 \(usage retry deadline not passed\)|not read after HTTP 429|not read by the cycle's deadline|not read after a stop request|transport|identity unavailable|timeout|still running|probe error)(, last s=\d+%,w=\d+% \d+m ago)?))*|swap \S+->\S+ live (s=\d+% w=(\d+%|\?)( cached=\d+s)?|failed|unknown, still running) target s=\d+% w=(\d+%|\?)( last \d+m ago)? reason=(threshold|projected|upgrade|plan-room|failed-probe|overflow-in|overflow-out)( unconfirmed \((HTTP 429|transport|identity unavailable|timeout|still running|probe error)\))?|stay: .+|reject: \S+ .+|stale live reading; re-read|switch \S+->\S+|switch \S+: sign-in end not read: .+; the end was not checked(; `amplihack profile usage --sign-in-ends` reads it again)?|ALERT: .+|recovery: (rolled back|finished) an interrupted swap \S+->\S+|skip: .+|change: \S+ \S+ -> \S+ by pid=\d+ ppid=\d+ parent=\x22[^\x22]*\x22( recipe_run=\S+)?( invocation=\S+)?|stop: signal received; cycle abandoned|idle: auto-switch is off|sessions archive: .+|reread: \S+ (reading stale .+; fresh .+|live (stored direct reading|direct re-read) ((exhausted )?s=\d+% w=(\d+%|\?)(\([^)]+\))?|failed|unknown, still running) observed (\d+|none)|(failed|limit reached|time limit reached); treated as unknown)|affinity: (crossing|unresolved) \S+->\S+: .+|wake: .+|limit: (login|API-key profile) \S+ hit its .+; no room this cycle|approvedAccountMoves( in profile \S+)?: (\d+ pair\(s\) added, \d+ already present|no pair added, .+)|shared live: .+|would .+)$",
+        r"^(cycle live=\S+( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?|failed|per-token|unknown, still running))?( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?( above ceiling \d+%)?|failed|per-token|unknown, (HTTP 429|HTTP 429 \(usage retry deadline not passed\)|not read after HTTP 429|not read by the cycle's deadline|not read after a stop request|transport|identity unavailable|timeout|still running|probe error)(, last s=\d+%,w=\d+% \d+m ago)?))*|swap \S+->\S+ live (s=\d+% w=(\d+%|\?)( cached=\d+s)?|failed|unknown, still running) target s=\d+% w=(\d+%|\?)( last \d+m ago)? reason=(threshold|projected|upgrade|plan-room|failed-probe|overflow-in|overflow-out)( unconfirmed \((HTTP 429|transport|identity unavailable|timeout|still running|probe error)\))?|stay: .+|reject: \S+ .+|stale live reading; re-read|switch \S+->\S+|switch \S+: sign-in end not read: .+; the end was not checked(; `amplihack profile usage --sign-in-ends` reads it again)?|ALERT: .+|recovery: (rolled back|finished) an interrupted swap \S+->\S+|skip: .+|change: \S+ \S+ -> \S+ by pid=\d+ ppid=\d+ parent=\x22[^\x22]*\x22( recipe_run=\S+)?( invocation=\S+)?|stop: signal received; cycle abandoned|idle: auto-switch is off|sessions archive: .+|reread: \S+ (reading stale .+; fresh .+|live (stored direct reading|direct re-read) ((exhausted )?s=\d+% w=(\d+%|\?)(\([^)]+\))?|failed|unknown, still running) observed (\d+|none)|(failed|limit reached|time limit reached); treated as unknown)|affinity: (crossing|unresolved) \S+->\S+: .+|wake: .+|limit: (login|API-key profile) \S+ hit its .+; no room this cycle|approvedAccountMoves( in profile \S+)?: (\d+ pair\(s\) added, \d+ already present|no pair added, .+)|shared live: .+|credit link: .+|would .+)$",
     )
     .unwrap();
     assert!(kinds.is_match(&msg), "line outside the grammar: {line:?}");

@@ -8,9 +8,13 @@ use super::login_identity::{Reader, UNAVAILABLE};
 pub use super::recover::{RecoverOutcome, recover};
 pub(super) use super::swap_authorize::Mover;
 use super::swap_authorize::{Proof, authorize};
+#[path = "swap_move.rs"]
+mod mv;
 #[path = "swap_prepare.rs"]
 mod prepare;
 pub(super) use super::swap_check::check_home;
+use super::swap_check::credit_link::{self};
+use super::swap_check::credit_link_move::{self as link_move, Route};
 pub use super::swap_check::{adoption_name, is_no_oauth};
 pub(super) use super::swap_check::{ino_at, show};
 use super::swap_check::{may_go_live, no_oauth};
@@ -20,8 +24,8 @@ pub(super) use super::swap_finish::{account_moves, finish, remove_unused_adoptio
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{
     CLAUDE_JSON, CREDS, LoginExchange, MoveError, REFRESH_LOCK, abort_point, check_root_private,
-    exchange_logins, exists, movable_login, move_login, read_claude_json, release_refresh_lock_at,
-    take_refresh_lock_at, write_private_atomic,
+    exists, movable_login, read_claude_json, release_refresh_lock_at, take_refresh_lock_at,
+    write_private_atomic,
 };
 use crate::commands::profile::kind::{self, Kind};
 use crate::commands::profile::name::ProfileName;
@@ -140,11 +144,12 @@ pub(super) fn swap_with(
     if exists(&dot.join(REFRESH_LOCK)) || exists(&to_dir.join(REFRESH_LOCK)) {
         return Err(refused(REFRESHING));
     }
+    let route = link_move::route(rs, &from, to, basis)?;
     if let Source::Profile(name) = &from {
         let dir = store
             .verify_profile_dir(name)
             .map_err(|_| refused(format!("profile {name} failed the directory check")))?;
-        if name == to || exists(&dir.join(CREDS)) {
+        if name == to || (exists(&dir.join(CREDS)) && !matches!(route, Route::Through(_))) {
             return Err(refused(format!("profile {name} {ALREADY_LOGGED_IN}")));
         }
     }
@@ -231,58 +236,29 @@ pub(super) fn swap_with(
         remove_unused_adoption(store, &j);
         return Err(e);
     }
+    // Issue #3988: the agent CLI's storage write locks for a link step are
+    // taken only now, after every identity request, so no session's sign-in
+    // write waits on the network; the recheck below then runs under them.
+    if let Some((kind, name)) = route.linked(to)
+        && let Err(e) = credit_link::lock(rs, home, &store.root().join(&name), &mut j, kind, &name)
+    {
+        return Err(abandon(store, rs, home, &mut j, e));
+    }
     let (live_ino, target_ino) = (j.live_ino, j.target_ino);
     // Recheck every material ownership dependency immediately before movement.
     if ino_at(&t) != Some(target_ino)
         || ino_at(&l) != Some(live_ino)
         || !auth.current_ignoring(store, j.adopt.then_some(&from))
         || store.verify_profile_dir(&from).is_err()
-        || exists(&store.root().join(from.as_str()).join(CREDS))
+        || (exists(&store.root().join(from.as_str()).join(CREDS)) && route.kind().is_none())
     {
         return Err(abandon(store, rs, home, &mut j, refused(LOGIN_NOT_MOVABLE)));
     }
     if !may_go_live(&t, platform) {
         return Err(abandon(store, rs, home, &mut j, no_oauth(to)));
     }
-    abort_point("rotate-J0");
-
-    if let Err(e) = exchange_logins(exchange, &t, &l) {
-        // Only a target that still holds its own login was not exchanged.
-        // A failed sync after the exchange still exchanged the logins: go
-        // on as journalled, or they would be filed under the wrong profiles
-        // with no journal to say so.
-        match ino_at(&t) {
-            Some(ino) if ino == target_ino => {
-                return Err(abandon(store, rs, home, &mut j, refused(describe(e))));
-            }
-            // Cannot tell: the journal stays at J0 for recovery to settle.
-            None => {
-                return Err(ProfileError::RotateInconsistent(format!(
-                    "the target login could not be checked after the exchange failed: {}",
-                    describe(e)
-                )));
-            }
-            Some(_) => {}
-        }
-        eprintln!("warning: {}; the swap goes on", describe(e));
-    }
-    // Issue #2218: the install time, read before anything else can write
-    // the login. The refresh locks are still held, and they are held until
-    // `finish` has recorded it.
-    let live_login_at = super::swap_finish::installed_at(home);
-    step(rs, &mut j, Phase::S1)?;
     let s = store.root().join(from.as_str()).join(CREDS);
-    if let Err(e) = move_login(&t, &s, &show) {
-        // `~/.claude` already holds the incoming login, as after a finished
-        // swap, so Claude may refresh it again. The journal stays at S1 and
-        // the next recovery retries the move.
-        drop_locks(store, rs, home, &mut j)?;
-        return Err(ProfileError::RotateInconsistent(format!(
-            "the outgoing login could not be moved from {to} to {from}: {}",
-            describe(e)
-        )));
-    }
-    step(rs, &mut j, Phase::S2)?;
+    let live_login_at = mv::move_logins(store, rs, home, &mut j, &route, exchange, (&l, &t, &s))?;
     let incoming = auth
         .incoming
         .moved_to(&dot)
@@ -316,7 +292,7 @@ pub(super) fn take_lock(dir: &Path) -> Result<u64, ProfileError> {
 /// Undoes a swap that stopped before any login moved: releases the locks
 /// it took, deletes the journal and removes a profile it adopted, which
 /// still holds no login. Returns `err`, or the error that stopped the undo.
-fn abandon(
+pub(super) fn abandon(
     store: &ProfileStore,
     rs: &RotateState,
     home: &Path,
@@ -378,10 +354,12 @@ pub(super) fn drop_locks(
     j: &mut RotateJournal,
 ) -> Result<(), ProfileError> {
     let held = j.clone();
-    if held.home_lock_ino.is_none() && held.to_lock_ino.is_none() {
+    let linked = held.link.as_ref().is_some_and(|k| !k.locks.is_empty());
+    if held.home_lock_ino.is_none() && held.to_lock_ino.is_none() && !linked {
         return Ok(());
     }
     (j.home_lock_ino, j.to_lock_ino) = (None, None);
+    j.link.iter_mut().for_each(|k| k.locks.clear());
     rs.save_journal(j)?;
     release_locks(store, home, &held);
     Ok(())
@@ -394,4 +372,5 @@ pub(super) fn release_locks(store: &ProfileStore, home: &Path, j: &RotateJournal
     if let Some(ino) = j.to_lock_ino {
         release_refresh_lock_at(&store.root().join(&j.to), ino);
     }
+    credit_link::release(store, home, j);
 }

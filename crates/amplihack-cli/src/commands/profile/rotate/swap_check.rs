@@ -13,6 +13,55 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+#[path = "credit_link.rs"]
+pub(super) mod credit_link;
+/// Issue #3988: a login path that holds the rotator's recorded credit link.
+pub(crate) use credit_link::linked as credit_linked;
+#[path = "credit_link_back.rs"]
+pub(super) mod credit_link_back;
+#[path = "credit_link_guard.rs"]
+pub(super) mod credit_link_guard;
+#[path = "credit_link_move.rs"]
+pub(super) mod credit_link_move;
+#[path = "credit_link_recover.rs"]
+pub(super) mod credit_link_recover;
+#[path = "credit_link_renew.rs"]
+pub(super) mod credit_link_renew;
+#[path = "credit_link_watch.rs"]
+pub(super) mod credit_link_watch;
+#[path = "credit_link_words.rs"]
+pub(super) mod credit_link_words;
+#[cfg(test)]
+#[path = "tests_issue_3988_back.rs"]
+mod tests_issue_3988_back;
+#[cfg(test)]
+#[path = "tests_issue_3988_guard.rs"]
+mod tests_issue_3988_guard;
+#[cfg(test)]
+#[path = "tests_issue_3988_live.rs"]
+mod tests_issue_3988_live;
+#[cfg(test)]
+#[path = "tests_issue_3988_locks.rs"]
+mod tests_issue_3988_locks;
+#[cfg(test)]
+#[path = "tests_issue_3988_movable.rs"]
+mod tests_issue_3988_movable;
+#[cfg(test)]
+#[path = "tests_issue_3988_renew.rs"]
+mod tests_issue_3988_renew;
+#[cfg(test)]
+#[path = "tests_issue_3988_swap.rs"]
+mod tests_issue_3988_swap;
+#[cfg(test)]
+#[path = "tests_issue_3988_switch.rs"]
+mod tests_issue_3988_switch;
+#[cfg(test)]
+#[path = "tests_issue_3988_watch.rs"]
+mod tests_issue_3988_watch;
+#[cfg(test)]
+#[path = "tests_issue_3988_words.rs"]
+mod tests_issue_3988_words;
+
 fn refused(msg: impl Into<String>) -> ProfileError {
     ProfileError::RotateRefused(msg.into())
 }

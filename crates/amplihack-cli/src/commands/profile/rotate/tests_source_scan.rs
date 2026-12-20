@@ -383,7 +383,7 @@ fn a_held_cycle_records_no_measurement() {
 fn the_hold_warning_follows_the_success_lines_only() {
     // D4: warn after the switch is known to have succeeded, never on the
     // after-swap failure path or a refusal.
-    let held = body_of(&source("mod.rs"), "print_held");
+    let held = body_of(&source("switch_credit.rs"), "print_held");
     assert_before(&held, "Rotation held on", "warn_switch_hold", "print_held");
     assert_eq!(held.matches("warn_switch_hold").count(), 1);
     let facade = body_of(&source("mod.rs"), "switch_live");

@@ -4,6 +4,10 @@
 //! room), the rotator points new launches at it through the default pointer
 //! (#3733) and moves no login file. The next swap ends the arrangement.
 //!
+//! Issue #3988: that holds only on a host where no link can be made (such a
+//! host cannot swap either); elsewhere the move onto the fallback leaves a
+//! link in its folder. The tests below choose the host with [`linkable`].
+//!
 //! Built on the stand-in `/proc` of `tests_issue_3495_cycle` and the fleet of
 //! `tests_issue_2910_fixture`. Nothing starts, and no real HOME is touched.
 
@@ -72,14 +76,38 @@ fn cycle_live(
         &|ctx: &mut Ctx| {
             ctx.scan = scan_system;
             ctx.call_check = Some(accepted);
+            ctx.exchange = exchange();
             ctx.settings.credit_fallback = fallback.map(CreditFallback::of).unwrap_or_default();
         },
     )
 }
 
+thread_local! {
+    /// Issue #3988: whether the host can make a link. Only a host that
+    /// cannot keeps a session's profile out and points at it; such a host
+    /// also cannot swap, so a test whose later cycle swaps calls
+    /// [`linkable`] before it.
+    static LINKABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn exchange() -> std::sync::Arc<dyn crate::commands::profile::auto_switch::kit::LoginExchange> {
+    use crate::commands::profile::auto_switch::kit::FakeExchange;
+    if LINKABLE.with(std::cell::Cell::get) {
+        FakeExchange::working()
+    } else {
+        FakeExchange::absent()
+    }
+}
+
+/// From the next cycle on, the host can make a link (and swap).
+fn linkable() {
+    LINKABLE.with(|c| c.set(true));
+}
+
 /// `work` live, `spare` a plan login, and `credit-a`, marked nothing, with
 /// a session running from its own folder.
 fn host() -> (Fleet, Table) {
+    LINKABLE.with(|c| c.set(false));
     let f = fleet(&["credit-a"], &[]);
     let t = Table::new();
     t.process(&f, PID, "claude", &["claude", "--resume"], "credit-a");
@@ -127,6 +155,7 @@ fn a_plan_login_with_room_ends_the_pointer() {
     cycle(&f, false, Some("credit-a"));
     assert_eq!(pointed(&f), Some(name("credit-a")), "{}", f.log());
     set_clock(clock() + 2 * 86_400);
+    linkable();
     let outcome = cycle(&f, true, Some("credit-a"));
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
@@ -167,6 +196,7 @@ fn a_failed_live_read_with_a_plan_login_with_room_ends_the_pointer() {
 fn a_plan_login_with_room_writes_no_pointer() {
     let (f, t) = host();
     let _proc = override_proc_root(&t.root);
+    linkable();
     let outcome = cycle(&f, true, Some("credit-a"));
     let log = f.log();
     assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
@@ -257,4 +287,38 @@ fn a_failed_live_read_with_a_limit_record_points_at_the_fallback_in_use() {
         assert_eq!(marker(&f), want, "{recorded}: {log}");
         assert_eq!(login_file(&f, "credit-a"), before, "{recorded}: {log}");
     }
+}
+
+/// Issue #3988 beside #3987: where the host can keep a credit link (one file
+/// system and the atomic exchange), a fallback with a session in its folder
+/// is a candidate for the link route. Measured, the cycle moves onto it and
+/// leaves a link in its folder, and no pointer is written. Left unmeasured,
+/// as in the tests above, it keeps the pointer.
+#[test]
+fn a_measured_fallback_in_use_takes_the_credit_link_and_no_pointer() {
+    let (f, t) = host();
+    let _proc = override_proc_root(&t.root);
+    let table = [("spare", reading(true)), ("credit-a", reading(false))];
+    let outcome = run_tuned(
+        &f,
+        reporter(),
+        reading(true),
+        &table,
+        &[],
+        Mode::Watch,
+        &|ctx: &mut Ctx| {
+            ctx.scan = scan_system;
+            ctx.settings.credit_fallback = CreditFallback::of("credit-a");
+        },
+    );
+    let log = f.log();
+    assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("credit-a"), "{log}");
+    let slot = f.e.root.join("credit-a").join(CREDS);
+    assert!(
+        fs::symlink_metadata(&slot).is_ok_and(|m| m.file_type().is_symlink()),
+        "{log}"
+    );
+    assert_eq!(pointed(&f), None, "{log}");
+    assert_eq!(marker(&f), None, "{log}");
 }

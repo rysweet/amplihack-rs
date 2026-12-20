@@ -210,17 +210,12 @@ fn ac2_one_unreadable_process_leaves_the_other_profiles_readable_and_the_rotator
         );
         let log = f.log();
         assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(f.live_is("free1"), "{label}: {log}");
+        // Issue #3988: a session no longer skips its profile; the move
+        // leaves a link in `busy`'s folder.
+        assert!(f.live_is("busy"), "{label}: {log}");
         assert!(!log.contains(msg::NO_LIVENESS), "{label}: {log}");
-        assert!(
-            !log.contains("not read (session running)"),
-            "{label}: {log}"
-        );
-        assert_eq!(
-            count(&log, "skip: busy (session running)"),
-            1,
-            "{label}: {log}"
-        );
+        assert!(!log.contains("not read ("), "{label}: {log}");
+        assert!(!log.contains("skip: busy"), "{label}: {log}");
         assert!(!log.contains("skip: free1"), "{label}: {log}");
         assert!(!log.contains("skip: free2"), "{label}: {log}");
         assert!(!log.contains("unconfirmed"), "{label}: read fresh: {log}");
@@ -262,10 +257,8 @@ fn ac4_each_unreadable_process_is_named_once_and_no_environment_reaches_the_log(
         );
         let log = f.log();
         assert_eq!(out, CycleOutcome::Swapped, "{label}: {log}");
-        assert!(
-            f.live_is("free1"),
-            "{label}: free2 is live by its environment: {log}"
-        );
+        // Issue #3988: a session no longer skips its profile.
+        assert!(f.live_is("free2"), "{label}: {log}");
         let tailscaled = format!(
             "unreadable process {PID} (tailscaled) \"tailscaled be-child ssh --remote-ip=192.0.2.10 amplihack recipe run wait\": not counted (not a Claude executable)"
         );

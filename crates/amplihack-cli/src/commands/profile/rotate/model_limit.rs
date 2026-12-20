@@ -95,7 +95,11 @@ impl ModelLimit {
     }
 
     /// Whether `w` is the week [`apply`] added for this record.
-    fn added(&self, model: LimitModel, w: &UsageWindow) -> bool {
+    pub(in crate::commands::profile::rotate) fn added(
+        &self,
+        model: LimitModel,
+        w: &UsageWindow,
+    ) -> bool {
         LimitModel::parse(&w.label) == Some(model)
             && w.used_percentage == 100.0
             && w.resets_text.is_none()

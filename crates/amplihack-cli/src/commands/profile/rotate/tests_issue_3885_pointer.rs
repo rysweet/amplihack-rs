@@ -95,6 +95,8 @@ fn cycle_with(f: &Fleet, live: Probed, listed: bool) -> CycleOutcome {
     run_tuned(f, reporter(), live, &table, &[], Mode::Watch, &|ctx| {
         ctx.scan = scan_system;
         ctx.call_check = Some(accepted);
+        // Issue #3988: a host where no link can be made keeps the pointer.
+        ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
         ctx.settings.overflow_ignores_model_week = ModelSet::of(&["fable"]);
         if listed {
             ctx.settings.models = HostModels::of(&[LimitModel::Fable]);
@@ -205,6 +207,8 @@ fn a_host_without_the_flag_points_at_no_credit_login_in_another_organisation() {
         run_tuned(&f, reporter(), live, &table, &[], Mode::Watch, &|ctx| {
             ctx.scan = scan_system;
             ctx.call_check = Some(accepted);
+            // Issue #3988: a host where no link can be made keeps the pointer.
+            ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
         });
         let log = f.log();
         let want = points.then(|| ProfileName::parse("credit-a").unwrap());
@@ -245,6 +249,8 @@ fn a_limited_live_credit_login_below_100_keeps_the_pointer() {
             run_tuned(&f, reporter(), live, &table, &[], Mode::Watch, &|ctx| {
                 ctx.scan = scan_system;
                 ctx.call_check = Some(accepted);
+                // Issue #3988: a host where no link can be made keeps the pointer.
+                ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
                 ctx.settings.overflow_unknown_reset = true;
             })
         };

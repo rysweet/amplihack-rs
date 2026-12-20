@@ -10,7 +10,7 @@
 use crate::issue_1753_login_identity::{Endpoint, LIVE_REFRESH, direct_cycle, fixture};
 #[cfg(target_os = "linux")]
 use crate::support::fake_proc::{FAKE_PID_BASE, FakeProc};
-use crate::support::profile_rotate::{Fixture, ino, private_file, text};
+use crate::support::profile_rotate::{Fixture, ino, is_link, private_file, text};
 use std::sync::atomic::Ordering;
 
 /// The fixture with the live login in `~/.claude` past its `expiresAt`,
@@ -63,7 +63,7 @@ fn expired_refreshable_live_login_is_refreshed_identified_then_rotated() {
     // The incoming login is the one that was in `to`'s slot; the other
     // candidate is untouched. The refresh wrote a new file in `~/.claude`,
     // so the outgoing login has a new inode, and there are still three.
-    assert!(ino(&f.slot(&to)).is_none());
+    assert!(is_link(&f.slot(&to)), "the incoming folder holds the link");
     for (name, inode) in candidates {
         let want = if name == to {
             &f.home_login()
@@ -193,7 +193,7 @@ fn lease_barred_live_login_is_still_refreshed_and_the_cycle_goes_on() {
     assert_eq!(work["accessToken"], "fake-task1753-work");
     assert!(work["expiresAt"].as_i64().unwrap() > chrono::Utc::now().timestamp_millis());
     assert_eq!(ino(&f.home_login()), Some(f.extra_ino));
-    assert_eq!(ino(&f.slot("extra")), None);
+    assert!(is_link(&f.slot("extra")), "extra's folder holds the link");
     assert_eq!(ino(&f.slot("spare")), Some(f.spare_ino));
     assert_eq!(f.logins().len(), 3, "{:?}", f.logins());
 }

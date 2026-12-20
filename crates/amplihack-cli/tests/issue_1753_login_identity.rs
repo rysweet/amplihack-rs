@@ -4,7 +4,7 @@
 
 #![cfg(unix)]
 
-use crate::support::profile_rotate::{Fixture, account_json, ino, private_file, text};
+use crate::support::profile_rotate::{Fixture, account_json, ino, is_link, private_file, text};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -306,7 +306,14 @@ fn review_interrupted_unrecorded_target_cannot_be_replaced_with_another_account(
         "uuid": "uuid-unmeasured-d", "email": "d@example.com"
     }, "organization": {"uuid": "org-d"}}),
     );
-    let before = f.logins();
+    // Issue #3988: at S1 extra's folder holds a second name of the host
+    // file; recovery replaces it by the link before it reads the identity,
+    // which moves no login. Every login file stays where it was.
+    let before: Vec<_> = f
+        .logins()
+        .into_iter()
+        .filter(|(p, _)| p != "extra")
+        .collect();
     let ledger = f.ledger().unwrap();
     let out = run(&f, &ep, &["profile", "switch", "extra"]);
     assert!(!out.status.success(), "recovery must reject unmeasured D");
@@ -370,7 +377,10 @@ fn stale_session_b_does_not_refuse_swapping_credential_a_to_c() {
     assert_eq!(ino(&f.home_login()), Some(f.extra_ino));
     assert_eq!(ino(&f.slot("work")), Some(f.live_ino));
     assert_eq!(ino(&f.slot("spare")), Some(f.spare_ino));
-    assert_eq!(ino(&f.slot("extra")), None);
+    assert!(
+        is_link(&f.slot("extra")),
+        "the incoming folder holds the link"
+    );
     f.assert_each_login_once();
     assert!(!f.root.join(".rejected-logins").exists());
     assert!(!f.log().contains("recovered:"));
@@ -644,7 +654,10 @@ fn review_expired_candidate_is_refreshed_then_fresh_identity_permits_rotation() 
         "the login as it was before the refresh cannot authorize movement"
     );
     assert_eq!(ino(&f.slot("work")), Some(f.live_ino));
-    assert_eq!(ino(&f.slot("extra")), None);
+    assert!(
+        is_link(&f.slot("extra")),
+        "the incoming folder holds the link"
+    );
     assert_eq!(f.ledger().unwrap()["account"], "uuid-extra");
     assert!(!f.root.join(".rejected-logins").exists());
 }

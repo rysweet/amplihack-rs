@@ -90,8 +90,25 @@ fn switch_live_faked(
 ) -> Result<Result<Switched, AfterSwapFailure>, ProfileError> {
     let s = settings::resolve(&super::TuneFlags::default(), None, &|_| None)?;
     let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), s);
-    ctx.exchange = FakeExchange::working();
+    ctx.exchange = if NO_LINK.with(std::cell::Cell::get) {
+        FakeExchange::absent()
+    } else {
+        FakeExchange::working()
+    };
     switch_in(ctx, name)
+}
+
+thread_local! {
+    /// Issue #3988: the switches of this test thread run on a host where no
+    /// link can be made (and no swap either), or, by default, on one where
+    /// it can.
+    static NO_LINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The switches that follow run on a host where no link can be made
+/// (`true`), or on one where it can.
+pub(super) fn without_link(on: bool) {
+    NO_LINK.with(|c| c.set(on));
 }
 
 pub(super) fn switch(e: &Env, name: &str) -> Result<Switched, ProfileError> {
@@ -476,7 +493,7 @@ fn a_switch_finishes_an_interrupted_swap_before_deciding() {
         Switched::AlreadyLive(n("spare")),
         "recovery finished the swap, so spare is live"
     );
-    e.assert_finished();
+    e.assert_recovered();
     assert!(log(&e).contains("recovery: finished an interrupted swap work->spare"));
     assert_eq!(pin::read(&e.rs), PinState::Pinned(n("spare")));
 }

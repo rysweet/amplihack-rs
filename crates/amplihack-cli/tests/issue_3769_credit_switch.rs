@@ -1,9 +1,11 @@
 //! Issue #3769: `amplihack profile switch NAME` for a credit login (marked
-//! `overflow=`) with a running session moves no login and sets no pin. It
-//! writes only the default pointer and the switch record, prints one line
-//! and exits 0. A plan login with a running session is still refused, a
-//! credit login with no session still moves, and the rotator still does not
-//! move onto a credit login with a running session.
+//! `overflow=`) with a running session moved no login and set no pin; it
+//! wrote only the default pointer. Issue #3988 widened that: where the host
+//! can make the credit link (as this fixture's can), a running session
+//! keeps nothing out. The switch and the rotator move the login, plan or
+//! credit, and leave a link in its folder. The pointer-only route stays for
+//! a host that cannot make the link, which the lib tests cover
+//! (`rotate::tests_switch_candidates`). A parked login is still refused.
 //!
 //! End to end against the rotate fixture's private HOME and stand-in profile
 //! root. The stand-in session is a child the test starts, named `claude`
@@ -70,50 +72,33 @@ fn assert_log_clean(f: &Fixture) {
 }
 
 #[test]
-fn a_credit_login_with_a_session_gets_the_pointer_and_nothing_moves() {
+fn a_credit_login_with_a_session_moves_and_leaves_a_link() {
     let f = Fixture::new();
     credit(&f, "spare");
     let session = Session::start(&f, "spare");
-    let before = f.logins();
 
     let out = f.run(&["profile", "switch", "spare"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout).lines().count(),
-        1,
-        "{}",
-        text(&out.stdout)
-    );
+    assert_eq!(ino(&f.home_login()), Some(f.spare_ino), "spare is live");
+    assert!(is_link(&f.slot("spare")), "spare's folder holds the link");
+    assert_eq!(fs::read_to_string(pin(&f)).unwrap(), "spare\n");
     assert_eq!(default_of(&f).as_deref(), Some("spare\n"));
-    assert!(!pin(&f).exists(), "no rotation pin");
-    assert_eq!(f.logins(), before, "no login moved");
-    assert!(
-        !f.rotate_dir().join("swap.json").exists(),
-        "a pointer-only switch writes no swap record"
-    );
-    let ledger = f.ledger().expect("the switch record");
-    assert_eq!(ledger["last_cycle"]["outcome"], "switched");
+    f.assert_each_login_once();
     assert_log_clean(&f);
     assert_no_secrets(&out);
-
-    // `switch --none` clears the pointer written above.
-    f.ok(&["profile", "switch", "--none"]);
-    assert_eq!(default_of(&f), None);
-    assert_eq!(f.logins(), before);
     drop(session);
 }
 
 #[test]
-fn a_plan_login_with_a_session_is_still_refused() {
+fn a_plan_login_with_a_session_moves_and_leaves_a_link() {
     let f = Fixture::new();
     let session = Session::start(&f, "spare");
-    let before = f.logins();
 
     let out = f.run(&["profile", "switch", "spare"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
-    assert_eq!(default_of(&f), None);
-    assert!(!pin(&f).exists());
-    assert_eq!(f.logins(), before);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(ino(&f.home_login()), Some(f.spare_ino), "spare is live");
+    assert!(is_link(&f.slot("spare")), "spare's folder holds the link");
+    f.assert_each_login_once();
     drop(session);
 }
 
@@ -134,30 +119,26 @@ fn a_credit_login_with_no_session_still_moves_and_pins() {
 }
 
 #[test]
-fn the_rotator_does_not_move_onto_a_credit_login_with_a_session() {
+fn the_rotator_moves_onto_a_credit_login_with_a_session() {
     let f = Fixture::new();
     credit(&f, "spare");
     f.usage("work", 100, 100);
     f.usage("extra", 100, 100);
     let session = Session::start(&f, "spare");
-    let before = f.logins();
 
     // No reading here states a reset, so the overflow rule takes a credit
-    // login only with `--overflow-unknown-reset 1`; the pointer follows that
-    // same rule (#3733).
+    // login only with `--overflow-unknown-reset 1`.
     let out = f.run(&["profile", "rotate", "--overflow-unknown-reset", "1"]);
-    // The cycle reached the target choice and skipped `spare` for its
-    // session, rather than stopping earlier for some other reason: with the
-    // live login spent, it points new launches at `spare` instead (#3733).
     assert_eq!(
-        default_of(&f).as_deref(),
-        Some("spare\n"),
-        "the cycle did not reach the credit choice:\n{}\nstderr: {}",
+        ino(&f.home_login()),
+        Some(f.spare_ino),
+        "the rotator moved onto spare:\n{}\nstderr: {}",
         f.log(),
         text(&out.stderr)
     );
-    assert_eq!(f.logins(), before, "the rotator moved a login");
-    assert_eq!(ino(&f.home_login()), Some(f.live_ino));
+    assert!(is_link(&f.slot("spare")), "spare's folder holds the link");
+    assert_eq!(default_of(&f), None, "no pointer is written");
+    f.assert_each_login_once();
     drop(session);
 }
 
@@ -193,27 +174,21 @@ fn a_parked_credit_login_with_a_session_is_still_refused() {
     drop(session);
 }
 
-/// An earlier pin is neither cleared nor kept silently: the switch prints
-/// that rotation is still held.
+/// A switch onto a credit login with a session moves it and takes the hold
+/// from an earlier switch, as any switch does.
 #[test]
-fn a_pointer_only_switch_names_an_earlier_pin() {
+fn a_switch_onto_a_credit_login_with_a_session_takes_the_hold() {
     let f = Fixture::new();
     credit(&f, "spare");
     f.ok(&["profile", "switch", "extra"]);
     assert_eq!(fs::read_to_string(pin(&f)).unwrap(), "extra\n");
     let session = Session::start(&f, "spare");
-    let before = f.logins();
 
     let out = f.run(&["profile", "switch", "spare"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    let stdout = text(&out.stdout);
-    assert_eq!(stdout.lines().count(), 2, "{stdout}");
-    assert!(
-        stdout.contains("Rotation is still held on extra"),
-        "{stdout}"
-    );
-    assert_eq!(fs::read_to_string(pin(&f)).unwrap(), "extra\n");
+    assert_eq!(fs::read_to_string(pin(&f)).unwrap(), "spare\n");
     assert_eq!(default_of(&f).as_deref(), Some("spare\n"));
-    assert_eq!(f.logins(), before);
+    assert!(is_link(&f.slot("spare")), "spare's folder holds the link");
+    f.assert_each_login_once();
     drop(session);
 }

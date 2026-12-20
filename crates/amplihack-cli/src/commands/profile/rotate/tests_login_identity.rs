@@ -83,7 +83,7 @@ fn switch_uses_injected_login_identity_instead_of_the_session_account() {
     assert!(matches!(switched, Switched::Moved { .. }), "{switched:?}");
     assert_eq!(ino_at(&e.live()), Some(e.t));
     assert_eq!(ino_at(&e.slot("work")), Some(e.l));
-    assert_eq!(ino_at(&e.slot("spare")), None);
+    assert!(e.linked("spare"), "the incoming folder holds the link");
     assert_eq!(
         e.rs.load_ledger().unwrap().unwrap().account.as_deref(),
         Some("u-spare")
@@ -148,7 +148,7 @@ fn a_replaced_login_needs_fresh_evidence_but_refresh_does_not_poison_later_swaps
             "refreshed login conserved"
         );
         assert_ne!(ino_at(&e.slot("work")), Some(e.l));
-        assert_eq!(ino_at(&e.slot("spare")), None);
+        assert!(e.linked("spare"), "the incoming folder holds the link");
         assert!(
             read_fake(&e.root.join("work"))
                 .unwrap()
@@ -188,7 +188,11 @@ fn interrupted_completion_records_the_incoming_login_despite_stale_session_json(
     assert!(matches!(result, Switched::AlreadyLive(_)), "{result:?}");
     assert_eq!(ino_at(&e.live()), Some(e.t));
     assert_eq!(ino_at(&e.slot("work")), Some(e.l));
-    assert_eq!(ino_at(&e.slot("spare")), None);
+    assert_eq!(
+        ino_at(&e.slot("spare")),
+        None,
+        "a journal of the exchange leaves no link"
+    );
     assert_eq!(
         e.rs.load_ledger().unwrap().unwrap().account.as_deref(),
         Some("u-spare")

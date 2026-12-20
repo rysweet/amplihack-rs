@@ -676,6 +676,9 @@ fn the_default_pointer_does_not_change_the_rotators_verdict() {
 /// on whatever else ran on the machine.
 #[test]
 fn the_rotator_sees_sessions_only_through_the_fixtures_process_table() {
+    // Issue #3988: a session on spare no longer keeps the rotator off it
+    // where a link can be made; the move leaves the link in spare's folder.
+    // With an empty table and with a session, the rotator moves the same.
     let free = Fixture::new();
     let s = stdout(&free.ok(&["profile", "rotate"]));
     let l = free.ledger().unwrap();
@@ -697,15 +700,14 @@ fn the_rotator_sees_sessions_only_through_the_fixtures_process_table() {
     held.with_proc(&fake);
     let s = stdout(&held.ok(&["profile", "rotate"]));
     let l = held.ledger().unwrap();
-    assert_ne!(
+    assert_eq!(
         l["live"], "spare",
-        "a session holds spare, so the rotator must not move onto it: live={} outcome={}\nstdout:\n{s}",
+        "a session on spare keeps nothing out: live={} outcome={}\nstdout:\n{s}",
         l["live"], l["last_cycle"]["outcome"]
     );
-    assert_eq!(
-        held.where_is(held.spare_ino).as_deref(),
-        Some("spare"),
-        "spare's login stays in its slot\nstdout:\n{s}"
+    assert!(
+        crate::support::profile_rotate::is_link(&held.slot("spare")),
+        "spare's folder holds the link\nstdout:\n{s}"
     );
 }
 

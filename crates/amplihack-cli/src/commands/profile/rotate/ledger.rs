@@ -175,7 +175,7 @@ mod default_impl;
 
 #[path = "swap_journal.rs"]
 mod journal;
-pub use journal::{Phase, RotateJournal};
+pub use journal::{HeldLock, LinkJournal, LinkKind, LockAt, Phase, RotateJournal};
 
 /// Paths of the rotate state.
 #[derive(Debug, Clone)]

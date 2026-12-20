@@ -76,6 +76,7 @@ fn journal() -> RotateJournal {
         started_at: 1,
         pid: 2,
         identity: None,
+        link: None,
     }
 }
 

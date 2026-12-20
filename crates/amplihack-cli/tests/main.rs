@@ -815,6 +815,11 @@ mod issue_3757_inherited_deadline;
 #[path = "issue_3769_credit_switch.rs"]
 mod issue_3769_credit_switch;
 
+// Issue #3988: the credit link's steps stopped at each abort point, then
+// settled by the next rotate run.
+#[path = "issue_3988_link_recovery.rs"]
+mod issue_3988_link_recovery;
+
 // Issue #3817: a spend-limit stop on one model, on a plan login, is recorded
 // as a limit on that model and writes no block.
 #[path = "issue_3817_spend_model_limit.rs"]

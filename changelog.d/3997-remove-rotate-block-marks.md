@@ -26,6 +26,12 @@ Fixes [#3997](https://github.com/rysweet/amplihack-rs/issues/3997).
   having no room, moves off it at most once, removes the file and logs one
   `limit:` line naming the login and the kind of limit. Later cycles decide
   from readings only. Limits that name one model are recorded as before.
+- A session or week limit that names no model, met by a step on a plan
+  login whose own model is known (#3994), hands on with the event the
+  record of a limit on that model. The next cycle writes the record into
+  `model_limits`, where it ends at the stated reset, held to the kind's
+  window. Before this release that record was written only when a reading
+  ended the step's block.
 - A login is passed over only for its reading (spend limit, a full session
   or week, a full week for a model, or a stored full window whose reset is
   still ahead), a limit handed on in the same cycle, or a call declined in

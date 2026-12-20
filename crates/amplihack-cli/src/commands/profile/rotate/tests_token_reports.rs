@@ -202,7 +202,7 @@ fn an_excluded_live_login_without_a_token_still_moves_using_local_identity() {
     );
     assert_eq!(ino_at(&e.live()), Some(e.t));
     assert_eq!(ino_at(&e.slot("work")), Some(e.l));
-    assert_eq!(ino_at(&e.slot("spare")), None);
+    assert!(e.linked("spare"), "the incoming folder holds the link");
     assert_eq!(
         e.rs.load_ledger().unwrap().unwrap().live.as_deref(),
         Some("spare")

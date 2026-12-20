@@ -350,7 +350,7 @@ the rotate ledger and the live login all stay as they were, and the command
 exits with status 1 and the reason on stderr:
 
 ```
-error: swap refused: profile spare is not a rotate candidate (session running): a running process has CLAUDE_CONFIG_DIR set to it; end that session first
+error: swap refused: profile spare is not a rotate candidate (excluded): it is in the auto-switch exclude list; remove it with `amplihack profile auto-switch exclude --remove spare`, or from the shared exclude file when it is listed there, first
 hint: nothing was moved; see "Swap refused" in docs/howto/claude-profile-rotation.md
 ```
 
@@ -372,7 +372,7 @@ then refuses. Without a pending recovery, a refusal changes nothing.
 | `no login in ~/.claude; no swap` | Log in with plain `claude` first. `switch` never fills an empty `~/.claude`. |
 | `the account in ~/.claude is not the one the ledger names (live=work); no swap` | Someone ran `/login` in `~/.claude`; follow the steps in [Swap refused](#swap-refused). |
 | ``profile spare has no stored login; run `amplihack profile login spare` first`` | The profile has no `.credentials.json` of its own. Log it in, then switch. Not checked when `spare` is already live. |
-| `profile spare is not a rotate candidate (session running): ...` | A running session uses `spare` (`CLAUDE_CONFIG_DIR` set to its directory). Moving its login would log that session out. End it, then switch. The default for new launches stays as it was. A credit login (marked `overflow=`) with a running session is not refused: `switch` moves nothing, sets no pin, writes the default pointer so launches that read it use that profile's folder directly, and exits 0. It is still refused, with the `(leased)`, `(hosting)` or `(parked)` reason, when auto-switch also holds that login. A pin from an earlier switch stays in place, and `switch` prints a second line naming it. A process the rotator cannot read blocks only a profile its arguments name or that holds Claude Code's `sessions/<pid>.json` for it, and only when it is a Claude or amplihack executable; the rotate log names it with an `unreadable process` line. One tied to no profile (`profile cannot be told`) blocks none, so the login it uses is not protected; see [Leases](../reference/profile-command.md#leases). If the message says running sessions cannot be seen, `/proc` cannot be scanned here (every system but Linux, including macOS), so no login can be moved; the rotator cannot swap there either. `switch` there refuses every profile but the live one and credit logins, changes nothing and exits 1. A credit login there takes the pointer-only path above, whether or not a session uses it. |
+| `profile spare is not a rotate candidate (link not possible): ...` | Only on a host that cannot make the [credit link](../reference/profile-command.md#the-credit-link) (`~/.claude` and the profile root on different file systems, or no atomic exchange): a running session uses `spare` (`CLAUDE_CONFIG_DIR` set to its directory), and moving its login without a link would log that session out. End it, then switch. Where the link can be made, a running session refuses nothing: `switch` moves the login into `~/.claude` and leaves a link to it in `spare`'s folder, so the session keeps reading the same file (issue #3988). On a host without the link, a credit login (marked `overflow=`) with a running session is not refused: `switch` moves nothing, sets no pin, writes the default pointer so launches that read it use that profile's folder directly, and exits 0. It is still refused, with the `(leased)`, `(hosting)` or `(parked)` reason, when auto-switch also holds that login. A pin from an earlier switch stays in place, and `switch` prints a second line naming it. If the message says running sessions cannot be seen, `/proc` cannot be scanned here and no link can be made either, so `switch` refuses every profile but the live one and credit logins, changes nothing and exits 1. |
 | `profile spare is not a rotate candidate (leased): ...`, `(hosting)`, `(parked)` | Auto-switch has lent `spare`'s login to another session, or `spare`'s directory holds another account's login. Wait for that session to end; auto-switch then returns the logins. |
 | `profile spare is not a rotate candidate (excluded): ...` | `spare` is in the auto-switch exclude list, which keeps it out of rotation; a switch is a rotation done by hand. Remove it with `amplihack profile auto-switch exclude --remove spare`, then switch. If `spare` is listed in the shared exclude file, remove it there instead; this command never changes that file. |
 | `profile spare is not a rotate candidate (no account): ...` | The login has no usable trusted account evidence. Resolve the identity-read failure; editing `oauthAccount` cannot authorize the switch. |
@@ -2044,7 +2044,7 @@ in its input box.
 
 The hook trusts the rotator's reading. It never applies the thresholds
 itself and never reads a login or a credentials file. From the transcript
-it reads only the time of the last entry, which tells it when the session
+it reads only the time of the last timed entry, which tells it when the session
 stopped, and it logs nothing from it.
 
 ### The swap record
@@ -3168,8 +3168,15 @@ grep -E 'reason=overflow|^\S+ per-token |overflow: (on|off|staying)|spend limit|
 
 ### When the only credit login has a session running
 
-A credit login whose folder a running session uses (`CLAUDE_CONFIG_DIR` set
-to it) is never swapped into `~/.claude`: the swap would move its login file
+This section applies only on a host that cannot make the
+[credit link](../reference/profile-command.md#the-credit-link): `~/.claude` and
+the profile root on different file systems, or no atomic exchange. Where the
+link can be made, a session on a credit login keeps nothing out: the rotator
+moves the login into `~/.claude` and leaves a link in its folder, as for any
+other move in (issue #3988).
+
+On such a host, a credit login whose folder a running session uses
+(`CLAUDE_CONFIG_DIR` set to it) is never swapped into `~/.claude`: the swap would move its login file
 out from under that session. The rotator points new launches at it instead
 when the cycle's facts say so: the live login has no room, the overflow rule
 found no credit login it may take, and exactly one credit login is kept out

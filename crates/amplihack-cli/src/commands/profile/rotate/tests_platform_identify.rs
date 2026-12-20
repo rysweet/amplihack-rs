@@ -366,6 +366,7 @@ impl Env {
             exclude: Vec::new(),
             liveness: Liveness::Known(BTreeSet::new()),
             auto_switch: Ledger::default(),
+            link_unavailable: None,
         }
     }
 

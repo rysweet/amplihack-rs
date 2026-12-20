@@ -208,31 +208,27 @@ fn a_plan_login_short_of_the_margin_leaves_the_move_onto_credits() {
     assert_eq!(f.home_login(), tier1, "tier 1 is live");
 }
 
-/// (b) As (a), with a session running on tier 1: the move takes tier 2.
-/// The readings are those of (a), so the running session alone sets the
-/// two cases apart.
+/// (b) As (a), with a session running on tier 1. Issue #3988: the session
+/// no longer skips tier 1; the move onto it leaves a link in its folder.
 #[test]
-fn a_session_on_tier_1_leaves_the_move_to_tier_2() {
+fn a_session_on_tier_1_does_not_change_the_move() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (f, mut c) = fleet();
     let _env = private_env(&f, &c);
     c.scan = |_| Liveness::Known(BTreeSet::from([TIER1.to_string()]));
-    let tier2 = live_login(&f, CREDITS);
+    let tier1 = live_login(&f, TIER1);
     let got = cycle(&mut c, others(94.0));
     assert!(
         SKIPS
             .lock()
             .unwrap()
-            .contains(&(n(TIER1), Skip::SessionRunning)),
-        "tier 1 is skipped for its session"
+            .iter()
+            .all(|(who, _)| *who != n(TIER1)),
+        "tier 1 is not skipped for its session"
     );
-    assert_eq!(
-        decided().0,
-        onto(CREDITS, Reason::OverflowIn),
-        "the decision"
-    );
+    assert_eq!(decided().0, onto(TIER1, Reason::OverflowIn), "the decision");
     assert_eq!(got, CycleOutcome::Swapped);
-    assert_eq!(f.home_login(), tier2, "tier 2 is live");
+    assert_eq!(f.home_login(), tier1, "tier 1 is live");
 }
 
 /// (c) `spare` at 92% has session room: the cycle swaps to it, not onto

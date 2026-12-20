@@ -161,6 +161,10 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     if let Some(line) = super::credit_pointer::status_line(store.root()) {
         println!("{line}");
     }
+    // Issue #3988: the link the rotator made in the credit fallback's folder.
+    for line in super::swap_check::credit_link_watch::status_lines(&rs, state) {
+        println!("{line}");
+    }
     // Issue #1691: a hold leaves the switch as the last cycle, so say it.
     // Issue #3981: annotated while a stored reading with no room means the
     // pin is not followed. The login identified in

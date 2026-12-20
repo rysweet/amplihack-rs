@@ -40,7 +40,11 @@ fn reading(full: bool) -> Probed {
     }
 }
 
-fn cycle(f: &Fleet) -> CycleOutcome {
+/// One cycle through the real process scan. Issue #3988: on a host that
+/// can make a link (`linkable`), no session keeps a profile out; one that
+/// cannot also cannot swap.
+fn cycle(f: &Fleet, linkable: bool) -> CycleOutcome {
+    use crate::commands::profile::auto_switch::kit::FakeExchange;
     run_tuned(
         f,
         reporter(),
@@ -50,6 +54,11 @@ fn cycle(f: &Fleet) -> CycleOutcome {
         Mode::Watch,
         &|ctx| {
             ctx.scan = scan_system;
+            ctx.exchange = if linkable {
+                FakeExchange::working()
+            } else {
+                FakeExchange::absent()
+            };
         },
     )
 }
@@ -87,7 +96,7 @@ fn a_probe_or_command_helper_leaves_credit_eligible_through_the_swap() {
         let snap = snap_of(&scanning(&f));
         assert!(!running(&snap, "credit"));
         assert!(snap.candidates.contains(&name("credit")));
-        assert_eq!(cycle(&f), CycleOutcome::Swapped, "{}", f.log());
+        assert_eq!(cycle(&f, true), CycleOutcome::Swapped, "{}", f.log());
         assert!(f.live_is("credit"));
         let ledger = f.e.rs.load_ledger().unwrap().unwrap();
         assert_eq!(ledger.last_cycle.unwrap().overflow.as_deref(), Some("in"));
@@ -107,9 +116,26 @@ fn a_genuine_session_excludes_credit_and_preserves_the_limited_live_login() {
         t.process(&f, PID, "claude", argv, "credit");
         let _proc = override_proc_root(&t.root);
         assert!(running(&snap_of(&scanning(&f)), "credit"));
-        assert_eq!(cycle(&f), CycleOutcome::Alerted, "{}", f.log());
+        assert_eq!(cycle(&f, false), CycleOutcome::Alerted, "{}", f.log());
         assert!(f.live_is("work"));
         let ledger = f.e.rs.load_ledger().unwrap().unwrap();
         assert_ne!(ledger.last_cycle.unwrap().overflow.as_deref(), Some("in"));
     }
+}
+
+/// Issue #3988: on a host that can make a link, the same session keeps
+/// nothing out; the move onto credit leaves a link in its folder.
+#[test]
+fn a_genuine_session_on_a_linkable_host_takes_the_link() {
+    let f = fleet(&["credit"], &[]);
+    f.mark_overflow("credit");
+    f.limit("work", "spend_limit", clock() + 86_400);
+    let t = Table::new();
+    t.process(&f, PID, "claude", &["claude", "--resume"], "credit");
+    let _proc = override_proc_root(&t.root);
+    assert_eq!(cycle(&f, true), CycleOutcome::Swapped, "{}", f.log());
+    assert!(f.live_is("credit"));
+    assert!(crate::commands::profile::rotate::swap_check::credit_linked(
+        &f.e.root.join("credit").join(".credentials.json")
+    ));
 }

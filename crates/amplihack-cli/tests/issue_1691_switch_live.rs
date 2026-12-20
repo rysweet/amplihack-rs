@@ -105,7 +105,7 @@ fn switch_moves_the_live_login_and_says_so_in_three_lines() {
     );
     assert_eq!(ino(&f.home_login()), Some(f.spare_ino));
     assert_eq!(ino(&f.slot("work")), Some(f.live_ino));
-    assert_eq!(ino(&f.slot("spare")), None);
+    assert!(is_link(&f.slot("spare")), "spare's folder holds the link");
     f.assert_each_login_once();
     assert_eq!(f.home_account(), "uuid-spare");
 
@@ -440,33 +440,27 @@ fn session_on_spare(f: &Fixture) -> FakeProc {
     fake
 }
 
+/// Issue #3988: a session on spare no longer refuses the switch where a
+/// link can be made. The login moves, spare's folder holds the link, and
+/// the switch sets the default and the hold as any switch does.
 #[test]
-fn a_switch_refused_for_a_running_session_leaves_the_default_unchanged() {
-    // work is the default and held by an earlier switch. spare is open in
-    // a session, so its login cannot move: the switch exits non-zero and
-    // the default, the pin, the ledger and every login stay as they were.
+fn a_switch_onto_a_profile_with_a_running_session_moves_and_leaves_a_link() {
     let f = Fixture::new();
     f.ok(&["profile", "switch", "work"]);
-    let default_before = fs::read(f.root.join(".default")).unwrap();
     let _fake = session_on_spare(&f);
-    assert_refused_cleanly(&f, &["profile", "switch", "spare"], "(session running)");
-    assert_eq!(fs::read(f.root.join(".default")).unwrap(), default_before);
+    f.ok(&["profile", "switch", "spare"]);
+    assert_eq!(ino(&f.home_login()), Some(f.spare_ino), "spare is live");
+    assert_eq!(
+        ino(&f.slot("work")),
+        Some(f.live_ino),
+        "work's login went home"
+    );
+    assert!(is_link(&f.slot("spare")), "spare's folder holds the link");
     assert_eq!(
         fs::read_to_string(f.root.join(".default")).unwrap(),
-        "work\n"
+        "spare\n"
     );
-    assert_eq!(fs::read_to_string(pin_path(&f)).unwrap(), "work\n");
-    assert_eq!(ino(&f.home_login()), Some(f.live_ino), "work stays live");
-}
-
-#[test]
-fn a_switch_refused_for_a_running_session_sets_no_default() {
-    // Nothing was switched before: a refusal must not create `.default`.
-    let f = Fixture::new();
-    let _fake = session_on_spare(&f);
-    assert_refused_cleanly(&f, &["profile", "switch", "spare"], "(session running)");
-    assert!(!f.root.join(".default").exists(), "no default was set");
-    assert!(!pin_path(&f).exists(), "nothing is held");
+    assert_eq!(fs::read_to_string(pin_path(&f)).unwrap(), "spare\n");
 }
 
 #[test]

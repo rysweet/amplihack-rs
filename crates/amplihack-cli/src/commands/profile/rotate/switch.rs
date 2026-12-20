@@ -10,8 +10,10 @@
 //! (issue #3769) moves nothing and writes no pin: only `.default` and the
 //! switch record, so launches through the pointer use its folder directly.
 //! `release` removes the pin and the default together, under the same lock,
-//! for `profile switch --none`. Prints nothing to stdout and never starts
-//! the rotator. Issue #3812: when the cache holds no sign-in end and no kept
+//! for `profile switch --none`. Prints nothing to stdout and starts no
+//! rotator itself; `rotate::switch_live` then starts one when a credit link
+//! stands and none runs (issue #3988, review finding 1).
+//! Issue #3812: when the cache holds no sign-in end and no kept
 //! failed read for NAME's login file, the switch runs `claude auth status`
 //! once for NAME's login in its profile folder, through the rotator's reader
 //! and before it takes the lock. A kept failure is not read again until the
@@ -39,6 +41,7 @@ use super::prelude::{Prelude, locked_prelude};
 use super::settings;
 use super::sign_in_end::leave_out;
 use super::swap::{self, Source};
+use super::swap_check::credit_link_words as words;
 use super::swap_record;
 use super::switch_credit::{auto_switch_held, credit_session};
 use crate::commands::profile::ProfileError;
@@ -130,6 +133,11 @@ pub(crate) fn switch_live(
     // No re-read hook: the freshness gate (#1870) applies only to decisions.
     let mut ctx = Ctx::new(store.clone(), home.to_path_buf(), s);
     ctx.sign_in_claude = claude;
+    // Issue #3988: the named fallback, so a switch onto it on a host where
+    // no link can be made keeps the pointer route, as the rotator does.
+    if let Some(name) = super::credit_fallback(store.root()) {
+        ctx.settings.credit_fallback = settings::CreditFallback::named(&name);
+    }
     let done = switch_in(ctx, name);
     let moved = matches!(done, Ok(Ok(Switched::Moved { .. }) | Err(_))); // Issue #3916.
     super::swap::account_moves::after_command(store, moved.then_some(home));
@@ -227,6 +235,7 @@ pub(super) fn switch_in(
             }
             // A swap refusal changes nothing (see `swap::swap`), so it is
             // returned as it is, before the pin and the pointer.
+            let linked = words::standing(&ctx.rs); // Issue #3988, point 7.
             let from = swap::swap_with(
                 store,
                 &ctx.rs,
@@ -242,6 +251,7 @@ pub(super) fn switch_in(
                 ctx.exchange.as_ref(),
             )?;
             out.emit(now(), &msg::switched(&from, name));
+            words::emit_after(&mut out, now(), &ctx.rs, linked, name);
             Switched::Moved {
                 from,
                 to: name.clone(),
