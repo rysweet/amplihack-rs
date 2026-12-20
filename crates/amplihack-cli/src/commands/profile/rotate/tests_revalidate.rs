@@ -150,6 +150,9 @@ fn spare_busy_while_measuring_3(ctx: &Ctx, snap: &Snap) -> Result<Measurement, P
 fn a_busy_target_leaves_the_unconfirmed_alternative_for_a_later_cycle() {
     let (e, s2, _) = env3();
     let mut ctx = tracking_ctx(&e, spare_busy_while_measuring_3);
+    // Issue #3988: only where no link can be made does a session make a
+    // target ineligible.
+    ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     ctx.scan = |_| sessions(&SPARE_SESSION_3, &["spare"]);
     let outcome = run_cycle(&mut ctx, Mode::Watch).unwrap();
     let log = log_of(&e);
@@ -179,13 +182,16 @@ fn spare_busy_while_measuring_4(ctx: &Ctx, snap: &Snap) -> Result<Measurement, P
 fn a_busy_target_with_no_other_candidate_skips() {
     let e = env();
     let mut ctx = ctx_with(&e, spare_busy_while_measuring_4);
+    // Issue #3988: only where no link can be made does a session make a
+    // target ineligible.
+    ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     ctx.scan = |_| sessions(&SPARE_SESSION_4, &["spare"]);
     let outcome = run_cycle(&mut ctx, Mode::Watch).unwrap();
     let log = log_of(&e);
     assert_eq!(outcome, CycleOutcome::Skipped, "{log}");
     assert_eq!(
         changed_labels(&log),
-        ["target eligibility: session running"]
+        ["target eligibility: link not possible"]
     );
     assert_no_retry(&log);
     e.assert_unchanged();
@@ -250,6 +256,7 @@ fn journal_appears(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> 
             started_at: at,
             pid: std::process::id(),
             identity: None,
+            link: None,
         })
         .unwrap();
     decide_measured(ctx, snap, spent(), probes, at)
@@ -363,6 +370,9 @@ fn both_targets_busy(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError
 fn a_reconsideration_that_finds_no_fresh_target_skips_once() {
     let (e, s2, th) = env3();
     let mut ctx = ctx_with(&e, both_targets_busy);
+    // Issue #3988: only where no link can be made does a session make a
+    // target ineligible.
+    ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     ctx.scan = |_| sessions(&BOTH_BUSY_8, &["spare", "spare2"]);
     let outcome = run_cycle(&mut ctx, Mode::Watch).unwrap();
     let log = log_of(&e);
@@ -374,7 +384,7 @@ fn a_reconsideration_that_finds_no_fresh_target_skips_once() {
     );
     assert_eq!(
         changed_labels(&log),
-        ["target eligibility: session running"]
+        ["target eligibility: link not possible"]
     );
     assert_no_retry(&log);
     assert!(!log.contains("swap "), "{log}");
@@ -501,6 +511,9 @@ fn a_skipped_retry_counts_the_failed_live_probe_once() {
     let e = env();
     take_key_from_home(&e);
     let mut ctx = ctx_with(&e, |c, s| live_failed(&SPARE_SESSION_F1, c, s));
+    // Issue #3988: only where no link can be made does a session make a
+    // target ineligible.
+    ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     ctx.scan = |_| sessions(&SPARE_SESSION_F1, &["spare"]);
     ctx.failed_live = FAILED_PROBE_LIMIT - 1;
     let outcome = run_cycle(&mut ctx, Mode::Watch).unwrap();
@@ -518,6 +531,9 @@ fn a_failed_live_probe_is_counted_once_when_the_alternative_is_unconfirmed() {
     let (e, s2, _) = env3();
     take_key_from_home(&e);
     let mut ctx = tracking_ctx(&e, |c, s| live_failed(&SPARE_SESSION_F2, c, s));
+    // Issue #3988: only where no link can be made does a session make a
+    // target ineligible.
+    ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     ctx.scan = |_| sessions(&SPARE_SESSION_F2, &["spare"]);
     ctx.failed_live = FAILED_PROBE_LIMIT - 1;
     let outcome = run_cycle(&mut ctx, Mode::Watch).unwrap();
@@ -848,6 +864,9 @@ fn home_cut_short_and_spare_busy(ctx: &Ctx, snap: &Snap) -> Result<Measurement, 
 fn a_home_reread_does_not_authorise_an_unconfirmed_replacement_target() {
     let (e, s2, _) = env3();
     let mut ctx = tracking_ctx(&e, home_cut_short_and_spare_busy);
+    // Issue #3988: only where no link can be made does a session make a
+    // target ineligible.
+    ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     ctx.scan = |_| sessions(&SPARE_SESSION_RR, &["spare"]);
     ctx.pause = |ctx| put_home_back(&ctx.home);
     let outcome = run_cycle(&mut ctx, Mode::Watch).unwrap();

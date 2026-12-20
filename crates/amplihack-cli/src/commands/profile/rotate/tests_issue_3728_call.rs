@@ -197,6 +197,8 @@ fn the_cycle_makes_no_test_call_on_a_candidate_whose_read_failed() {
     CALLS.with(|c| c.borrow_mut().clear());
     let mut ctx = ctx_with(&f.e, measure);
     ctx.scan = scan_system;
+    // Issue #3988: only where no link can be made does a session skip.
+    ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     ctx.settings = reporter();
     ctx.now = clock;
     ctx.reread = Some(reread);

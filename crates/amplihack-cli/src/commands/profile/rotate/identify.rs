@@ -56,6 +56,11 @@ pub enum LoginKind {
 /// regular file owned by the current user that group and others cannot
 /// write.
 pub fn login_kind(path: &Path) -> LoginKind {
+    // Issue #3988: the rotator's recorded link holds no login of its own;
+    // its login is the host file, which the host's own rule reads.
+    if super::swap_check::credit_linked(path) {
+        return LoginKind::Missing;
+    }
     let (raw, meta) = match read_bounded_nofollow(path, MAX_KIND_READ) {
         Ok(None) => return LoginKind::Missing,
         Ok(Some(found)) => found,
@@ -264,4 +269,13 @@ pub fn is_live(store: &ProfileStore, home: Option<&Path>, name: &ProfileName) ->
     };
     let rs = RotateState::new(store.root());
     matches!(live(store, &rs, home), Ok((LiveId::Known(n), _)) if &n == name)
+}
+
+/// Issue #3988: whether `name`'s login path holds the rotator's recorded,
+/// standing credit link, so that its login is the host file (the launch
+/// guard's "held").
+pub fn credit_linked(store: &ProfileStore, name: &ProfileName) -> bool {
+    store
+        .resolve(name)
+        .is_ok_and(|d| super::swap_check::credit_linked(&d.join(".credentials.json")))
 }

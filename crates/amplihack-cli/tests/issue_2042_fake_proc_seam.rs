@@ -166,28 +166,23 @@ fn auto_switch_status_reports_a_tree_without_self_environ() {
     );
 }
 
+/// Issue #3988: a session the fake tree shows on spare no longer keeps its
+/// login from moving where a link can be made; spare's folder holds the
+/// link. The seam itself is shown by the status test above.
 #[test]
-fn a_fake_session_keeps_its_login_from_moving() {
+fn a_fake_session_no_longer_keeps_its_login_from_moving() {
     let f = Fixture::new();
     f.ok(&["profile", "switch", "work"]);
-    let default_before = fs::read(f.root.join(".default")).unwrap();
     let fake = FakeProc::new();
     session(&fake, &f, "spare", 'S');
     let out = run_on(&f, fake.path(), &["profile", "switch", "spare"]);
-    assert_eq!(out.status.code(), Some(1), "{}", report(&out));
+    assert!(out.status.success(), "{}", report(&out));
+    assert_eq!(ino(&f.home_login()), Some(f.spare_ino), "spare is live");
     assert!(
-        text(&out.stderr).contains("(session running)"),
-        "{}",
+        is_link(&f.slot("spare")),
+        "spare's folder holds the link: {}",
         report(&out)
     );
-    // Issue #3732: the refusal leaves the default as the earlier switch set it.
-    assert_eq!(
-        fs::read(f.root.join(".default")).unwrap(),
-        default_before,
-        "{}",
-        report(&out)
-    );
-    assert_eq!(ino(&f.home_login()), Some(f.live_ino), "work stays live");
 }
 
 #[test]

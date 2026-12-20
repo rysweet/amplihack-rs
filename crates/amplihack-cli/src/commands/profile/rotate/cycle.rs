@@ -23,6 +23,7 @@ use super::prelude::{Prelude, locked_prelude, shared_live::read_again};
 use super::revalidate::{self, Verdict};
 use super::settings::credit_fallback_hook::stay_room as credit_stay_room;
 use super::swap::{self, Source};
+use super::swap_check::credit_link_words as words;
 use super::{credit_pointer, dry_run::dry_run, held::held_cycle, identify::LiveId};
 use super::{history, spend_blocks::window_reset::lift_locked};
 use crate::commands::profile::ProfileError;
@@ -280,6 +281,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
                 LiveId::Known(n) => Source::Profile(n.clone()),
                 _ => Source::Adopt,
             };
+            let linked = words::standing(&ctx.rs); // Issue #3988, point 7.
             let from = match swap::swap_with(
                 &ctx.store,
                 &ctx.rs,
@@ -317,6 +319,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             };
             swapped_at = (ctx.now)();
             swapped = Some([to.clone(), from.clone()]);
+            words::emit_after(&mut out, now(), &ctx.rs, linked, &to);
             if first.live_excluded {
                 out.emit(now(), &msg::excluded_moving_off(&from));
             }
@@ -327,12 +330,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             let line = target_msg::swap_line(&saw, &from, &to, &live_shown, shown, reason, context);
             ctx.note_swap(&mut out, now(), &line, saw.hold_ended);
             saw.model_counted.iter().for_each(|n| out.emit(now(), n)); // #3885
-            if let Some(line) = amplihack_utils::organisation_affinity::Affinity::between(
-                first.source_org(),
-                first.org_of(&to),
-            )
-            .log_line(from.as_str(), to.as_str())
-            {
+            if let Some(line) = first.affinity_line(&from, &to) {
                 out.emit(now(), &line);
             }
             let (off_key, onto_key) = (first.platform_live(), first.platform() == Some(&to));

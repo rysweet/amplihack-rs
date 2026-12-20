@@ -87,7 +87,10 @@ fn explicit_switch_refuses_unproven_ownership_or_occupied_preservation() {
             0 => ledger.live_credentials = None,
             1 => ledger.live_credentials.as_mut().unwrap().ino += 1,
             2 => ledger.account = Some("conflicting-owner".into()),
-            3 => private(&e.slot("spare"), "retained-login"),
+            3 => {
+                e.unlink("spare");
+                private(&e.slot("spare"), "retained-login");
+            }
             4 => {
                 // Keep the original inode allocated so the replacement cannot reuse it.
                 fs::rename(e.live(), e.home.join("retained-original-login")).unwrap();
@@ -176,7 +179,7 @@ fn explicit_switch_refuses_generic_identity_failures() {
         let before = fs::read(e.live()).unwrap();
         assert!(switch_in(context(&e), &n("work")).is_err(), "{cause}");
         assert_eq!(fs::read(e.live()).unwrap(), before);
-        assert!(!e.slot("spare").exists());
+        assert!(e.linked("spare"), "the link stands");
         assert!(!e.rs.pin.exists());
     }
 }

@@ -172,7 +172,10 @@ fn target_changes(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 #[test]
-fn issue_3808_selection_reconsideration_prefers_next_known_end_after_target_starts_session() {
+fn issue_3808_selection_a_session_started_on_the_target_keeps_the_target() {
+    // Issue #3988: a session that starts on the target after measurement no
+    // longer makes it ineligible; the move leaves a link in its folder, so
+    // the cycle takes the target it chose and reconsiders nothing.
     let f = fleet(&["a-unknown", "c-earlier", "z-later"], &[]);
     private_run(&f, |t| {
         TARGET_BUSY.with(|c| c.set(false));
@@ -190,12 +193,14 @@ fn issue_3808_selection_reconsideration_prefers_next_known_end_after_target_star
             "{}",
             f.log()
         );
-        assert!(f.live_is("c-earlier"), "{}", f.log());
-        assert!(f.log().contains("reconsidered"), "{}", f.log());
-        assert_eq!(
-            reads("c-earlier"),
-            2,
-            "measurement and unlocked confirmation only"
+        assert!(f.live_is("z-later"), "{}", f.log());
+        assert!(!f.log().contains("reconsidered"), "{}", f.log());
+        assert!(
+            crate::commands::profile::rotate::swap_check::credit_linked(
+                &f.e.root.join("z-later").join(".credentials.json")
+            ),
+            "{}",
+            f.log()
         );
     });
 }

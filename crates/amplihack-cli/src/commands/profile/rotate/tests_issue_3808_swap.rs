@@ -59,7 +59,7 @@ fn missing_token_and_nonrenewable_logins_are_renamed_and_marked() {
         assert_eq!(ino(&e.slot("spare")), dead_ino);
         assert_eq!(fs::read(e.slot("spare")).unwrap(), dead);
         assert_eq!(ino(&e.live()), e.l);
-        assert!(!e.slot("work").exists());
+        assert!(e.linked("work"), "the incoming folder holds the link");
         assert!(!e.rs.journal.exists());
         let l = e.rs.load_ledger().unwrap().unwrap();
         assert_eq!(l.live.as_deref(), Some("work"));
@@ -91,7 +91,7 @@ fn missing_tokens_without_swap_provenance_cannot_be_treated_as_an_api_key() {
         assert!(error.to_string().contains("last swap"), "{error}");
         assert_eq!((ino(&e.live()), fs::read(e.live()).unwrap()), dead);
         assert_eq!(fs::read(e.slot("work")).unwrap(), incoming);
-        assert!(!e.slot("spare").exists());
+        assert!(e.linked("spare"), "the link stands");
         assert!(!e.rs.journal.exists());
         assert_eq!(e.rs.load_ledger().unwrap().unwrap(), l);
     }
@@ -135,7 +135,7 @@ fn ownership_race_during_incoming_read_refuses_before_any_movement() {
     );
     assert_eq!(fs::read(e.live()).unwrap(), before);
     assert_eq!(fs::read(e.slot("work")).unwrap(), incoming);
-    assert!(!e.slot("spare").exists());
+    assert!(e.linked("spare"), "the link stands");
     assert!(!e.rs.journal.exists());
     assert!(!e.home.join(".claude/.oauth_refresh.lock").exists());
     assert!(!e.root.join("work/.oauth_refresh.lock").exists());
@@ -170,8 +170,12 @@ fn ownership_and_destination_failures_move_nothing() {
             0 => l.live_credentials = None,
             1 => l.live_credentials.as_mut().unwrap().ino += 1,
             2 => l.account = Some("different-owner".into()),
-            3 => private(&e.slot("spare"), "retained-other-login"),
+            3 => {
+                e.unlink("spare");
+                private(&e.slot("spare"), "retained-other-login");
+            }
             4 => {
+                e.unlink("spare");
                 std::os::unix::fs::symlink(e.root.join("absent"), e.slot("spare")).unwrap();
             }
             _ => unreachable!(),
@@ -201,7 +205,7 @@ fn generic_identity_failures_never_take_the_ended_login_path() {
         let before = fs::read(e.live()).unwrap();
         assert!(ended_swap(&e, cause).is_err(), "{cause}");
         assert_eq!(fs::read(e.live()).unwrap(), before);
-        assert!(!e.slot("spare").exists());
+        assert!(e.linked("spare"), "the link stands");
         assert!(!e.rs.journal.exists());
     }
 }
@@ -210,6 +214,8 @@ fn generic_identity_failures_never_take_the_ended_login_path() {
 fn every_interrupted_ended_swap_placement_finishes_the_original_rename() {
     for phase in [Phase::J0, Phase::S1, Phase::S2, Phase::S3, Phase::S4] {
         let e = installed();
+        // A journal of the exchange, from a build before the link.
+        e.unlink("spare");
         let dead = fs::read(e.live()).unwrap();
         let dead_ino = ino(&e.live());
         let marker = super::super::needs_sign_in::Login::at(&e.home.join(".claude")).unwrap();
@@ -329,6 +335,6 @@ fn ended_live_login_scan_that_fails_names_the_profile() {
     let error = ended_swap_scanning(&e, &third, Some(reason::TRANSPORT)).unwrap_err();
     assert!(error.to_string().contains("third"), "{error}");
     assert_eq!(fs::read(e.live()).unwrap(), dead);
-    assert!(!e.slot("spare").exists());
+    assert!(e.linked("spare"), "the link stands");
     assert!(!e.rs.journal.exists());
 }

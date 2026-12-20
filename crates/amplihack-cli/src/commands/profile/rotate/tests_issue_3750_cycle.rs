@@ -300,7 +300,8 @@ fn each_alert_is_written_once_for_each_login_and_end_time() {
     assert_eq!(s.count("spare"), 2, "one run for each login file");
 }
 
-/// A session runs on `spare`, so it is no target.
+/// A session runs on `spare`, so on a host where no link can be made it
+/// is no target.
 fn spare_in_use(_: &std::path::Path) -> Liveness {
     Liveness::Known(BTreeSet::from(["spare".to_string()]))
 }
@@ -309,10 +310,12 @@ fn spare_in_use(_: &std::path::Path) -> Liveness {
 fn a_login_that_is_no_target_still_gets_its_alerts() {
     let (e, s, mut ctx) = setup();
     ctx.scan = spare_in_use;
+    // Issue #3988: only where no link can be made is it then no target.
+    ctx.exchange = crate::commands::profile::auto_switch::kit::FakeExchange::absent();
     let end = now() + 2 * DAY;
     s.answer("spare", &utc(Some(end)));
     let snap = snap_of(&e, &ctx);
-    assert!(snap.skips.contains(&(n("spare"), Skip::SessionRunning)));
+    assert!(snap.skips.contains(&(n("spare"), Skip::NoLink)));
     assert_eq!(snap.sign_in_ends.get("spare"), Some(&end));
     cycle(&mut ctx);
     cycle(&mut ctx);

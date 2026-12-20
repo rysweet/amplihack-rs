@@ -355,16 +355,10 @@ fn refuse_spawn(
     Err(ProfileError::RotateConfig(REFUSED_SPAWN.into()))
 }
 
-/// The launch hook: runs `run` with this process's environment, `/proc`
-/// and the real spawner (a refusing one in unit tests). Never fails and
-/// never writes to stdout.
-pub fn autostart_on_launch(docker_flag: bool) {
-    use crate::commands::profile::root_config::{home_from_env, store_from_env};
-    let (Ok((store, _)), Some(home), Some(exe_name)) =
-        (store_from_env(), home_from_env(), daemon::exe_name())
-    else {
-        return;
-    };
+/// `f` with this process's environment, `/proc`, stderr and the real
+/// spawner (a refusing one in unit tests); `None` without the exe name.
+pub(super) fn with_host_deps<R>(home: &Path, f: impl FnOnce(Deps<'_>) -> R) -> Option<R> {
+    let exe_name = daemon::exe_name()?;
     let env = |k: &str| std::env::var_os(k);
     let auto_switch_on = |r: &Path| crate::commands::profile::auto_switch::kit::effective(r).on;
     let docker_env = crate::commands::profile::docker_env_active;
@@ -373,21 +367,29 @@ pub fn autostart_on_launch(docker_flag: bool) {
     let spawn: &Spawner = &daemon::spawn;
     #[cfg(test)]
     let spawn: &Spawner = &refuse_spawn;
-    run(
-        store.root(),
-        docker_flag,
-        Deps {
-            env: &env,
-            auto_switch_on: &auto_switch_on,
-            docker_env: &docker_env,
-            proc_root: &super::daemon::proc_root(),
-            exe_name: &exe_name,
-            spawn,
-            home: &home,
-            euid: euid(),
-            err: &mut err,
-        },
-    );
+    let proc_root = super::daemon::proc_root();
+    Some(f(Deps {
+        env: &env,
+        auto_switch_on: &auto_switch_on,
+        docker_env: &docker_env,
+        proc_root: &proc_root,
+        exe_name: &exe_name,
+        spawn,
+        home,
+        euid: euid(),
+        err: &mut err,
+    }))
+}
+
+/// The launch hook: runs `run` with this process's environment, `/proc`
+/// and the real spawner (a refusing one in unit tests). Never fails and
+/// never writes to stdout.
+pub fn autostart_on_launch(docker_flag: bool) {
+    use crate::commands::profile::root_config::{home_from_env, store_from_env};
+    let (Ok((store, _)), Some(home)) = (store_from_env(), home_from_env()) else {
+        return;
+    };
+    with_host_deps(&home, |d| run(store.root(), docker_flag, d));
 }
 
 /// The `autostart:` status line for `root`, for `rotate status` and

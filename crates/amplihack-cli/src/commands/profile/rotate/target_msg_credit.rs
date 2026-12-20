@@ -6,14 +6,14 @@
 use super::super::Reason;
 use super::{KEY_CREDIT_SESSION, Line, NO_CAPACITY, ProfileName, Seen, Settings, Snap, counts};
 
-/// `; credit logins unavailable (session running): <profiles>`, or nothing
+/// `; credit logins unavailable (link not possible): <profiles>`, or nothing
 /// when no session runs on a credit login.
 pub(super) fn suffix(snap: &Snap) -> String {
     let occupied = snap.credit_sessions();
     if occupied.is_empty() {
         return String::new();
     }
-    format!("; credit logins unavailable (session running): {occupied}")
+    format!("; credit logins unavailable (link not possible): {occupied}")
 }
 
 /// The ALERT written in place of the no-target line when a session runs on
@@ -28,7 +28,7 @@ pub(super) fn session_alert(snap: &Snap, name: &str, seen: &Seen) -> Option<Line
         kind: NO_CAPACITY,
         key_kind: KEY_CREDIT_SESSION,
         text: format!(
-            "ALERT: credit logins unavailable (session running): {occupied}; staying on {name} (candidates: {counts})"
+            "ALERT: credit logins unavailable (link not possible): {occupied}; staying on {name} (candidates: {counts})"
         ),
         stay: false,
     })

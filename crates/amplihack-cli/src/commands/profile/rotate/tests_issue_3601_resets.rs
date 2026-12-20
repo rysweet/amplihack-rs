@@ -24,11 +24,26 @@ fn exhausted_table(p6: Probed) -> Vec<(&'static str, Probed)> {
 }
 
 fn occupied_cycle(f: &Fleet, table: &[(&str, Probed)], fresh: Probed) -> CycleOutcome {
+    occupied_cycle_on(f, table, fresh, true)
+}
+
+/// [`occupied_cycle`] on a host that can make a link (`linkable`), or on one
+/// that cannot (issue #3988): only there does the session keep credit out.
+fn occupied_cycle_on(
+    f: &Fleet,
+    table: &[(&str, Probed)],
+    fresh: Probed,
+    linkable: bool,
+) -> CycleOutcome {
+    use crate::commands::profile::auto_switch::kit::FakeExchange;
     READS.with(|r| r.borrow_mut().clear());
     FRESH.with(|g| *g.borrow_mut() = vec![("p6".to_string(), fresh)]);
     run_tuned(f, settings(), live(), table, &[], Mode::Watch, &|ctx| {
         ctx.scan = occupied_credit;
         ctx.reread = Some(reader);
+        if !linkable {
+            ctx.exchange = FakeExchange::absent();
+        }
     })
 }
 
@@ -54,7 +69,7 @@ fn a_passed_reset_recovers_capacity_with_credit_occupied_and_live_spend_blocked(
 fn occupied_credit_without_a_passed_reset_preserves_the_live_login_and_block() {
     let f = issue_fleet(&[]);
     f.block("work", "spend_limit", clock() + DAY);
-    let out = occupied_cycle(&f, &exhausted_table(still_full()), roomy());
+    let out = occupied_cycle_on(&f, &exhausted_table(still_full()), roomy(), false);
     let log = f.log();
     assert_eq!(out, CycleOutcome::Alerted, "{log}");
     assert!(f.live_is("work"), "{log}");
@@ -89,7 +104,7 @@ fn a_failed_reread_with_occupied_credit_does_not_create_capacity() {
 fn no_above_threshold_fallback_is_taken_after_rereading_with_occupied_credit() {
     let f = issue_fleet(&[]);
     f.block("work", "spend_limit", clock() + DAY);
-    let out = occupied_cycle(&f, &issue_table(), still_full());
+    let out = occupied_cycle_on(&f, &issue_table(), still_full(), false);
     let log = f.log();
     assert_eq!(out, CycleOutcome::Alerted, "{log}");
     assert!(f.live_is("work"), "{log}");

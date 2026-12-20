@@ -1,6 +1,6 @@
 //! Issue #3769: `profile switch` onto a credit login (marked `overflow=`)
-//! with a running session writes only the default pointer and the switch
-//! record. Moving that login would log its session out; launches through the
+//! with a running session, on a host where no move can leave a link (issue
+//! #3988), writes only the default pointer and the switch record. Moving that login would log its session out; launches through the
 //! pointer use its folder directly. Only the running-session refusal is
 //! lifted: auto-switch's hold on the login still refuses, and an earlier
 //! rotation pin, which this switch neither writes nor clears, is printed.
@@ -19,7 +19,8 @@ use crate::commands::profile::overflow::PLATFORM_TIER;
 use crate::commands::profile::store::ProfileStore;
 
 /// `name` is a credit login (not at the API-key tier) that the locked
-/// snapshot skips for a running session. When `/proc` cannot be scanned
+/// snapshot skips for a running session, on a host where no move can leave
+/// a link (issue #3988). When `/proc` cannot be scanned
 /// every profile counts as having one; the pointer-only switch moves and
 /// pins nothing, so that is safe.
 pub(super) fn credit_session(snap: &Snap, name: &ProfileName) -> bool {
@@ -29,7 +30,7 @@ pub(super) fn credit_session(snap: &Snap, name: &ProfileName) -> bool {
         && snap
             .skips
             .iter()
-            .any(|(n, s)| n == name && *s == Skip::SessionRunning)
+            .any(|(n, s)| n == name && *s == Skip::NoLink)
 }
 
 /// The refusal for such a login when auto-switch has also lent it away, put
@@ -56,4 +57,12 @@ pub(super) fn print_pointed(store: &ProfileStore, name: &ProfileName) {
     if let Some(line) = msg::switch_pointer_only_held(&pin::read(&RotateState::new(store.root()))) {
         println!("{line}");
     }
+}
+
+/// The stdout of a switch that moved or found the login live, and the
+/// warning when the running rotator may not honour the hold.
+pub(super) fn print_held(store: &ProfileStore, name: &ProfileName) {
+    println!("Default for new launches: {name}");
+    println!("Rotation held on {name} until `amplihack profile switch --none`.");
+    super::warn_switch_hold(store.root());
 }

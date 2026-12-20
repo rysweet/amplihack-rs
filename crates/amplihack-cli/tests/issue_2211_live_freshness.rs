@@ -3,7 +3,9 @@
 
 #![cfg(target_os = "linux")]
 
-use crate::support::profile_rotate::{amplihack_bin, assert_log_grammar, ino, private_file};
+use crate::support::profile_rotate::{
+    amplihack_bin, assert_log_grammar, ino, is_link, private_file,
+};
 use serde_json::json;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -273,7 +275,7 @@ fn one_shot_fresh_live_reading_stays_and_threshold_still_swaps() {
     }
     assert_eq!(ino(&live_path), Some(spare));
     assert_eq!(ino(&f.root.join("work/.credentials.json")), Some(live));
-    assert!(!f.root.join("spare/.credentials.json").exists());
+    assert!(is_link(&f.root.join("spare/.credentials.json")));
 }
 
 /// Issue #2211 B1/B2 out of process: a passive reading of the live login

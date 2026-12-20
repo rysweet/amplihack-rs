@@ -38,6 +38,7 @@ pub(super) fn begin(
         started_at: now,
         pid: std::process::id(),
         identity: None,
+        link: None,
     };
     let held = (|| {
         rs.save_journal(&j)?;

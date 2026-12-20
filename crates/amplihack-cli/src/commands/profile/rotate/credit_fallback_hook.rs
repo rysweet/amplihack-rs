@@ -342,11 +342,13 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
             Some((_, why)) => format!("it is not a candidate this cycle: {}", why.as_str()),
             None => "it is not a candidate this cycle".into(),
         });
-        // Issue #3987: only its running session keeps it out.
-        out.pointer = skip
-            .filter(|(n, why)| *why == Skip::SessionRunning && !(cy.overflow)(n))
-            .filter(|(n, _)| refused(cy, n, false).is_none())
-            .map(|(n, _)| n.clone());
+        // Issue #3987: only its running session keeps it out, which happens
+        // only where no link can be made (issue #3988).
+        let running = skip.filter(|(_, why)| *why == Skip::NoLink);
+        out.pointer = running
+            .map(|(n, _)| n)
+            .filter(|n| !(cy.overflow)(n) && refused(cy, n, false).is_none())
+            .cloned();
         return out;
     };
     if (cy.overflow)(&c.name) {

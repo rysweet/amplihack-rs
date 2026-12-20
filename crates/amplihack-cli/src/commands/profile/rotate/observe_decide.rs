@@ -120,8 +120,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let skip = |n: &ProfileName| blocked(n) || is_overflow(n) || Some(n) == live_name;
     let full = stored_full::apply(&mut measured, &extra.full, skip);
     let live_over = live_name.is_some_and(is_overflow);
-    // E11: a live plan login with an active block has no room, whatever its
-    // probe reads, so the move needs no margin and may cross.
+    // E11: a live plan login under an active block has no room whatever it reads: no margin, may cross.
     let live_blocked = live_name.is_some_and(|n| !is_overflow(n) && blocked(n));
     let live_reading = if live_blocked {
         NO_ROOM
