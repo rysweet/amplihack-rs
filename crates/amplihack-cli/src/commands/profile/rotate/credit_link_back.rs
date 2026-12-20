@@ -28,7 +28,7 @@ use super::credit_link::{
 };
 use super::credit_link_recover::Settled;
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::{CREDS, abort_point};
+use crate::commands::profile::auto_switch::kit::{CREDS, abort_point, movable_login};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::identify::Account;
 use crate::commands::profile::rotate::ledger::{LinkKind, Phase, RotateJournal, RotateState};
@@ -68,6 +68,21 @@ pub fn other_account_line(profile: &str) -> String {
     format!(
         "credit link: {profile} sign-in file holds another account; left for hand-change handling"
     )
+}
+
+/// The log line for a plain file at the profile's path that is not private
+/// to this user or has another name, so it is not put in front of the host.
+pub fn not_movable_line(profile: &str) -> String {
+    format!(
+        "credit link: {profile} sign-in file is not private or has another name; left for hand-change handling"
+    )
+}
+
+/// What the put back did under the locks.
+enum Done {
+    Moved,
+    NotMovable,
+    Changed,
 }
 
 /// Whether `found`, the account of the file at the profile's path, is the
@@ -185,7 +200,12 @@ pub(in crate::commands::profile::rotate) fn run(
         // A write that came after the cycle read the path wins: its file
         // is the one the next cycle puts back.
         if ino_at(&p) != Some(target_ino) || ino_at(&l) != Some(live_ino) || rec.at() != At::Plain {
-            return Ok(false);
+            return Ok(Done::Changed);
+        }
+        // The file goes to the host as a move in's incoming login does:
+        // owned by this user, private to it, and with no other name.
+        if !movable_login(&p) {
+            return Ok(Done::NotMovable);
         }
         put(&p, &l.with_file_name(IN_TMP), &l)?;
         j.phase = Phase::S1;
@@ -193,16 +213,18 @@ pub(in crate::commands::profile::rotate) fn run(
         abort_point("rotate-link-back-host");
         make_link(&l, &p)?;
         save(rs, &Record::of(&rec.profile, &p, &l)?)?;
-        Ok::<bool, ProfileError>(true)
+        Ok::<Done, ProfileError>(Done::Moved)
     })();
     match done {
-        Ok(moved) => {
+        Ok(done) => {
             super::super::swap::drop_locks(store, rs, home, &mut j)?;
             rs.delete_journal()?;
-            Ok(if moved {
-                Outcome::PutBack(put_back_line(&rec.profile))
-            } else {
-                Outcome::Deferred("the profile's login changed during the put back".into())
+            Ok(match done {
+                Done::Moved => Outcome::PutBack(put_back_line(&rec.profile)),
+                Done::NotMovable => Outcome::NotActed(not_movable_line(&rec.profile)),
+                Done::Changed => {
+                    Outcome::Deferred("the profile's login changed during the put back".into())
+                }
             })
         }
         Err(e) => {

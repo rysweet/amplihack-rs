@@ -12281,6 +12281,15 @@ the side that writes.
   recovery, the rotator gives that file its name at the host path and makes
   the link again, under Claude's locks in both folders. A write on the host
   side changes the file the link resolves to, and nothing is done.
+  The file must pass the move in.s own checks under those locks: owned by
+  the user, private to it (no group or other bits), and with one name. A
+  file that fails them, such as a `0644` file or one with a second hard link
+  elsewhere, is not put in front of the host sessions: nothing moves, and
+  the log says
+  `credit link: <name> sign-in file is not private or has another name; left for hand-change handling`.
+  The same checks apply when a write that ignored the locks replaced the
+  file during a move in, after the host step: such a file stays where it
+  is, and the move stops for recovery.
 - Renew ahead. While the link stands, the rotator renews the host file once
   its `expiresAt` is within `max(1200, 300 + --interval + 60)` seconds, so
   the renewal is made at the host before Claude's own window of about five
@@ -14518,6 +14527,7 @@ run and prints their `reread:` lines; see
 | `credit link: removed the <name> link, because <why>` | The host login stopped being `<name>`'s outside the rotator while the link stood; the link and its record are removed. See [The credit link](#the-credit-link). |
 | `credit link: put back <name> link after a write in its folder` | The session on the fallback's folder wrote a newer login there; the rotator gave it its name at the host path and made the link again. |
 | `credit link: <name> sign-in path is not the recorded link; left for hand-change handling` | The record stands but the profile's path is missing or holds a link the rotator did not make. Nothing is done. |
+| `credit link: <name> sign-in file is not private or has another name; left for hand-change handling` | The file a write left at the profile.s path is readable by others, is not owned by the user, or has a second hard link, so the put back does not move it to the host. Nothing is done. |
 | `credit link: put back waits: <reason>` / `credit link: put back failed: <error>` | The put back could not run this cycle. |
 | `credit link: renewed the host sign-in for <name> ahead of the agent CLI` / `credit link: renewal ahead failed for <name> (<reason>)` | The renewal ahead of Claude's own window, while the link stands. |
 | `credit link: ended for <name>: the link is gone and the host sign-in is no longer <name>'s` | The link was removed or replaced after the host login stopped being the fallback's; the record is cleared. |

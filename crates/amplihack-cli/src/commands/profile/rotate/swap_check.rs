@@ -42,6 +42,9 @@ mod tests_issue_3988_live;
 #[path = "tests_issue_3988_locks.rs"]
 mod tests_issue_3988_locks;
 #[cfg(test)]
+#[path = "tests_issue_3988_movable.rs"]
+mod tests_issue_3988_movable;
+#[cfg(test)]
 #[path = "tests_issue_3988_renew.rs"]
 mod tests_issue_3988_renew;
 #[cfg(test)]

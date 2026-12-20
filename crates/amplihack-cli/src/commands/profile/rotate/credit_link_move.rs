@@ -9,7 +9,7 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{abort_point, movable_login};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::ledger::{LinkKind, Phase, RotateJournal, RotateState};
-use crate::commands::profile::rotate::swap::step;
+use crate::commands::profile::rotate::swap::{LOGIN_NOT_MOVABLE, step};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -75,6 +75,21 @@ fn exchange_for_tests() -> bool {
 #[cfg(not(test))]
 fn exchange_for_tests() -> bool {
     false
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set by a lib test that stands in for a writer which ignores the
+    /// locks: it runs once, after the host step and before the link.
+    pub(in crate::commands::profile::rotate) static AFTER_HOST_STEP: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn after_host_step() {
+    #[cfg(test)]
+    if let Some(f) = AFTER_HOST_STEP.with(|h| h.borrow_mut().take()) {
+        f();
+    }
 }
 
 impl Route {
@@ -173,9 +188,15 @@ fn host_then_link(
     }
     let moved = |e: ProfileError| Stopped::Moved(e);
     step(rs, j, Phase::S1).map_err(moved)?;
+    after_host_step();
     // (iii) A write that ignored the locks replaced `p`: its newer file goes
-    // to the host first. Then the link, under a temporary name.
+    // to the host first, under the same file checks as the incoming login.
+    // A file that fails them stays where it is and the move stops as moved.
+    // Then the link, under a temporary name.
     if ino_at(p) != Some(j.target_ino) {
+        if !movable_login(p) {
+            return Err(moved(inconsistent(LOGIN_NOT_MOVABLE)));
+        }
         put(p, &tmp, l).map_err(|e| moved(inconsistent(io_in(e).to_string())))?;
         j.target_ino = ino_at(l).ok_or_else(|| moved(inconsistent(LINK_CHANGED)))?;
         rs.save_journal(j).map_err(moved)?;

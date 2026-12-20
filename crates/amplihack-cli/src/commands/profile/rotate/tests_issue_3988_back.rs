@@ -36,6 +36,8 @@ fn link_in(e: &Env) {
 fn rename_write(path: &Path, text: &str) -> u64 {
     let tmp = path.with_file_name(".credentials.json.tmp.9");
     fs::write(&tmp, text).unwrap();
+    // The agent CLI writes its sign-in store private to the user.
+    fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
     fs::rename(&tmp, path).unwrap();
     ino_at(path).unwrap()
 }
