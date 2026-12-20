@@ -54,7 +54,8 @@
 #  13. plan logins near their session limit (issue #3538, 1 December): at
 #      85/90 the live login is at 100% session, every plan login whose week is
 #      under the 95% ceiling is at 94 to 100% session, every other plan login
-#      has its week at 98% or more, and login-al is a credit login marked in
+#      has its week at 100% (a login above the ceiling with session room is
+#      taken before credits, issue #3982), and login-al is a credit login marked in
 #      the overflow order. The one-shot cycle moves ~/.claude to login-al with
 #      reason=overflow-in and makes no swap to the login at 98%. With login-bh
 #      at 30/40 instead, the cycle swaps to login-bh.
@@ -106,9 +107,19 @@ mkdir -p "$FX/usage" "$FX/profile" "$QA_BIN_DIR" "$WORK/tmp"
 cat > "$QA_BIN_DIR/claude" <<CLAUDE
 #!/usr/bin/env bash
 if [[ "\${1:-}" == "--version" ]]; then echo "2.1.319 (Claude Code)"; exit 0; fi
+# Issue #3750: every switch reads the sign-in end with `auth status`. It
+# fails here, so the end stays unread and the switch goes on.
+if [[ "\${1:-} \${2:-}" == "auth status" ]]; then exit 1; fi
 if [[ "\${1:-} \${2:-}" == "-p /usage" && -f "$WORK/usage-text" ]]; then
   printf '%s\n' "\$*" >> "$WORK/usage-calls"
   cat "$WORK/usage-text"
+  exit 0
+fi
+# Issue #3627: the accepted-call check before a move onto a credit login. It
+# is accepted while `usage-text` exists, and recorded apart.
+if [[ "\${1:-} \${2:-}" == "-p Reply with the single word ok." && -f "$WORK/usage-text" ]]; then
+  printf '%s\n' "\$*" >> "$WORK/entry-calls"
+  echo ok
   exit 0
 fi
 printf '%s\n' "\$*" >> "$WORK/claude-calls"
@@ -784,7 +795,7 @@ near_fleet() { # login-bh's session and week
   write_usage ddrake 100 74
   write_usage login-ag 100 12
   write_usage login-ao 100 50
-  write_usage login-aa 10 98
+  write_usage login-aa 10 100
   write_usage login-ab 0 100
 }
 # login-al's own `/usage` text: its session at 0% and its week at 41%.
@@ -828,6 +839,7 @@ evidence ' (per-token|swap|overflow:) ' <<< "$room_log"
 
 PROBE_MODE=direct
 [[ -s "$WORK/usage-calls" ]] || fail "case 13: the credit login was never read with claude -p /usage"
+[[ -s "$WORK/entry-calls" ]] || fail "case 13: the credit login had no accepted-call check"
 rm -f -- "$WORK/usage-text"
 
 [[ ! -s "$WORK/claude-calls" ]] || fail "claude was started: $(cat "$WORK/claude-calls")"
