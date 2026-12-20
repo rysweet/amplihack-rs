@@ -5,9 +5,9 @@
 # HOME, a fake `claude`, a stand-in process table (AMPLIHACK_TEST_PROC_ROOT)
 # and a loopback stand-in for the usage, profile and token endpoints
 # (`socat`, bound to 127.0.0.1 only). No real login, no network, no real
-# profile root. The stand-in process table holds two stand-in sessions: one
-# on the host folder (~/.claude) and one on the folder of `reserve`, the
-# named credit fallback.
+# profile root. The stand-in process table holds three stand-in sessions: one
+# on the host folder (~/.claude), one on the folder of `reserve`, the named
+# credit fallback, and one on the folder of `spare`, a plan login.
 #
 # The steps, each with what a reader of each path reads:
 #   1. Fallback taken. No plan login has room; the watch moves onto
@@ -22,9 +22,19 @@
 #   4. Renew ahead. The host login is due within the rotator's lead. The next
 #      cycle renews it at the stand-in token endpoint, ahead of the agent
 #      CLI's window; both readers read the renewed login.
-#   5. Move away. A plan login has room again. The watch moves off `reserve`:
-#      reserve's folder holds its own login again, the host path holds the
-#      plan login, and the record is gone.
+#   5. Move away onto a plan login with a session. spare has room again and
+#      a session runs on its folder. The watch moves off `reserve` onto
+#      spare: reserve's folder holds its own login again, the host path holds
+#      spare's login, and spare's folder holds the recorded link (issue
+#      #3988, widened: every move in leaves the link, and no profile is
+#      skipped for a running session).
+#   6. Renewal on spare's side, then the put back, as in step 2.
+#
+# With QA_NO_LINK=1 the script runs a different case instead: the profile
+# root is a scratch folder under /dev/shm (another file system than the host
+# folder), named by AMPLIHACK_CLAUDE_PROFILE_ROOT, so no link can be made. It records what the watch
+# does there with sessions on reserve's and spare's folders, for the
+# maintainer's open decision, and stops after that step.
 #
 # Needs socat (Linux). Runs locally and is not part of CI.
 #
@@ -51,6 +61,7 @@ SOCAT_PID=""
 DRAIN_PID=""
 WATCH_PID=""
 WORK=""
+SHM=""
 cleanup() {
   [[ -z "$WATCH_PID" ]] || kill "$WATCH_PID" 2>/dev/null || true
   [[ -z "$DRAIN_PID" ]] || kill "$DRAIN_PID" 2>/dev/null || true
@@ -58,6 +69,9 @@ cleanup() {
   wait 2>/dev/null || true
   if [[ -z "${QA_KEEP:-}" && -n "$WORK" && "$WORK" == "${TMPDIR:-/tmp}"/credit-link-qa.* && -d "$WORK" ]]; then
     rm -rf -- "$WORK"
+  fi
+  if [[ -n "$SHM" && "$SHM" == /dev/shm/credit-link-qa.* && -d "$SHM" ]]; then
+    rm -rf -- "$SHM"
   fi
 }
 trap cleanup EXIT
@@ -213,6 +227,13 @@ new_table() { # an empty stand-in process table
 
 QA_HOME="$WORK/home"
 ROOT="$QA_HOME/.amplihack/claude-profiles"
+ROOT_ENV=""
+if [[ "${QA_NO_LINK:-}" == 1 ]]; then
+  SHM="$(mktemp -d /dev/shm/credit-link-qa.XXXXXX)"
+  chmod 700 "$SHM"
+  ROOT="$SHM/claude-profiles"
+  ROOT_ENV="AMPLIHACK_CLAUDE_PROFILE_ROOT=$ROOT"
+fi
 HOST="$QA_HOME/.claude"
 cli_env() { # the environment every amplihack run gets
   echo HOME="$QA_HOME" PATH="$QA_BIN_DIR:/usr/bin:/bin" TERM=dumb TMPDIR="$WORK/tmp" \
@@ -220,7 +241,7 @@ cli_env() { # the environment every amplihack run gets
     AMPLIHACK_TEST_PROC_ROOT="$PROCT" \
     AMPLIHACK_PROFILE_USAGE_API_BASE="http://127.0.0.1:$PORT" \
     AMPLIHACK_PROFILE_USAGE_TOKEN_URL="http://127.0.0.1:$PORT/oauth/token" \
-    AMPLIHACK_PROFILE_USAGE_PROBE=direct
+    AMPLIHACK_PROFILE_USAGE_PROBE=direct "$ROOT_ENV"
 }
 run_cli() { # args; stdout to $WORK/stdout, stderr to $WORK/stderr, status in $STATUS
   set +e
@@ -256,8 +277,20 @@ readers() { # label
       echo "    <reserve>/.credentials.json -> another path"
     fi
   }
-  echo "    spare folder: $(read_path "$ROOT/spare/.credentials.json")"
-  echo "    link record: $([[ -f "$ROOT/.auto-switch.d/rotate/credit-link.json" ]] && echo present || echo absent)"
+  echo "    spare session reads <spare>/.credentials.json:     $(read_path "$ROOT/spare/.credentials.json")"
+  [[ ! -L "$ROOT/spare/.credentials.json" ]] || {
+    if [[ "$(readlink "$ROOT/spare/.credentials.json")" == "$HOST/.credentials.json" ]]; then
+      echo "    <spare>/.credentials.json -> the host sign-in path"
+    else
+      echo "    <spare>/.credentials.json -> another path"
+    fi
+  }
+  echo "    link record: $(record_names)"
+}
+record_names() { # the profile the link record names, or absent
+  local r="$ROOT/.auto-switch.d/rotate/credit-link.json"
+  [[ -f "$r" ]] || { echo absent; return; }
+  echo "names $(field "$r" profile)"
 }
 no_temporary_names() {
   local d
@@ -319,18 +352,33 @@ for who in live spare reserve; do
   write_login "$ROOT/$who" "$who"
 done
 for who in live spare reserve; do must profile seed-record "$who" --write; done
-must profile switch live
-must profile switch --none
-must profile remove default-original --yes
+if [[ "${QA_NO_LINK:-}" == 1 ]]; then
+  # Every swap is refused across file systems, on main as on this branch, so
+  # the live login is put in place by hand.
+  write_login "$HOST" live
+  mv "$HOST/.claude.json" "$QA_HOME/.claude.json"
+  run_cli profile remove default-original --yes
+else
+  must profile switch live
+  must profile switch --none
+  must profile remove default-original --yes
+fi
 [[ "$(field "$HOST/.credentials.json" accessToken)" == "qa-live" ]] || fail "the setup left ~/.claude without the live login"
 mkdir -p "$ROOT/.auto-switch.d"
 chmod 700 "$ROOT/.auto-switch.d"
-[[ "$(stat -c %d "$HOST")" == "$(stat -c %d "$ROOT/reserve")" ]] || fail "the host folder and the profile root are on different file systems"
+if [[ "${QA_NO_LINK:-}" == 1 ]]; then
+  [[ "$(stat -c %d "$HOST")" != "$(stat -c %d "$ROOT/reserve")" ]] \
+    || fail "the scratch profile root is on the host folder's file system"
+else
+  [[ "$(stat -c %d "$HOST")" == "$(stat -c %d "$ROOT/reserve")" ]] \
+    || fail "the host folder and the profile root are on different file systems"
+fi
 
 # The two stand-in sessions: one on the host folder, one on reserve's folder.
 stand_in_session "$FAKE_PID" "HOME=$QA_HOME"
 stand_in_session "$((FAKE_PID + 1))" "HOME=$QA_HOME" "CLAUDE_CONFIG_DIR=$ROOT/reserve"
-echo "stand-in sessions: one on ~/.claude, one on <reserve> (CLAUDE_CONFIG_DIR)"
+stand_in_session "$((FAKE_PID + 2))" "HOME=$QA_HOME" "CLAUDE_CONFIG_DIR=$ROOT/spare"
+echo "stand-in sessions: one on ~/.claude, one on <reserve>, one on <spare> (CLAUDE_CONFIG_DIR)"
 
 # No plan login has room: live and spare have their week spent. A login
 # with its week spent is not read again before its week resets, so spare's
@@ -341,6 +389,38 @@ write_usage live 40 100
 write_usage spare 0 100 "$(date -u -d "@$SPARE_RESET_AT" +%Y-%m-%dT%H:%M:%S+00:00)"
 write_usage reserve 0 100
 mark_log
+
+if [[ "${QA_NO_LINK:-}" == 1 ]]; then
+  # --- The case with no link possible ------------------------------------------
+  echo "== no link possible: the profile root is on another file system"
+  readers "before the watch"
+  # shellcheck disable=SC2046
+  env -C "$WORK" -i $(cli_env) "$BIN" profile rotate watch --interval "$INTERVAL" \
+    --week-at 100 --credit-fallback reserve > "$WORK/watch.out" 2> "$WORK/watch.err" &
+  WATCH_PID=$!
+  echo "  $ amplihack profile rotate watch --interval $INTERVAL --week-at 100 --credit-fallback reserve   (pid <watch>)"
+  next_cycle "no link" || true
+  next_cycle "no link" || true
+  show_since
+  readers "after two cycles"
+  since_mark | grep -q "credit link: not used for reserve: different file systems" \
+    || soft "no link: no 'credit link: not used for reserve: different file systems' line"
+  [[ ! -L "$ROOT/reserve/.credentials.json" && ! -L "$ROOT/spare/.credentials.json" ]] \
+    || soft "no link: a link was made across file systems"
+  [[ ! -f "$ROOT/.auto-switch.d/rotate/credit-link.json" ]] || soft "no link: a link record was written"
+  since_mark | grep -q "credit login reserve through the default pointer" \
+    || soft "no link: the named fallback did not take the pointer route"
+  no_temporary_names
+  must profile rotate status
+  sed 's/^/  status: /' "$WORK/stdout" | grep -i "credit\|pointer\|live\|skip" || true
+  kill "$WATCH_PID" 2>/dev/null || true
+  wait "$WATCH_PID" 2>/dev/null || true
+  WATCH_PID=""
+  [[ $FAILED -eq 0 ]] || fail "the no-link case failed"
+  pass "no link: the watch made no link across file systems and logged why"
+  echo "CREDIT_LINK_NO_LINK_QA_PASSED"
+  exit 0
+fi
 
 # --- Step 1: the fallback taken with a session on its folder -------------------
 echo "== step 1: the fallback taken with a session on its folder"
@@ -425,7 +505,7 @@ no_temporary_names
 pass "step 4: the rotator renewed the host login ahead of the agent CLI's window; both readers read it"
 
 # --- Step 5: the move away ------------------------------------------------------
-echo "== step 5: spare's week resets and it has room again"
+echo "== step 5: spare's week resets and it has room again; a session runs on spare's folder"
 mark_log
 renewed="$(host_reads)"
 write_usage spare 0 10
@@ -438,10 +518,40 @@ since_mark | grep -q "credit link: ended for reserve" || soft "step 5: no 'credi
 [[ "$(reserve_kind)" == file ]] || soft "step 5: reserve's sign-in path is not a plain file"
 [[ "$(reserve_reads)" == "$renewed" ]] || soft "step 5: reserve's folder reads $(reserve_reads), not the renewed credit login"
 [[ "$(host_reads)" == "rt-spare" ]] || soft "step 5: the host reads $(host_reads), not spare"
-[[ ! -f "$ROOT/.auto-switch.d/rotate/credit-link.json" ]] || soft "step 5: the link record is still there"
 [[ "$(stat -c %h "$ROOT/reserve/.credentials.json")" == 1 ]] || soft "step 5: reserve's login has more than one name"
+! since_mark | grep -q "spare.*session running\|skip: spare" || soft "step 5: spare was skipped for its session"
+since_mark | grep -q "credit link: spare folder links to the host sign-in" \
+  || soft "step 5: no 'credit link: spare folder links to the host sign-in' line"
+[[ -L "$ROOT/spare/.credentials.json" ]] || soft "step 5: spare's sign-in path is not a link"
+[[ "$(readlink "$ROOT/spare/.credentials.json")" == "$HOST/.credentials.json" ]] \
+  || soft "step 5: spare's link does not name the host sign-in path"
+[[ "$(record_names)" == "names spare" ]] || soft "step 5: the link record $(record_names), not spare"
+[[ "$(field "$ROOT/spare/.credentials.json" refreshToken)" == "$(host_reads)" ]] \
+  || soft "step 5: the spare session and the host session read different logins"
 no_temporary_names
-pass "step 5: the watch moved off the fallback; reserve's folder holds its renewed login and the host holds spare"
+pass "step 5: the watch moved off the fallback onto spare with a session on its folder; reserve holds its renewed login, the host holds spare, spare's folder links to it"
+
+# --- Step 6: a renewal on spare's side, then the put back ----------------------
+echo "== step 6: a renewal by the session on spare's folder"
+mark_log
+agent_write "$ROOT/spare" spare rt-spare-profile1 "$FAR"
+readers "after the write in spare's folder, before the next cycle"
+[[ ! -L "$ROOT/spare/.credentials.json" ]] || soft "step 6: the stand-in writer did not replace the link"
+echo "  the host reader reads $(host_reads) until the put back"
+next_cycle "step 6" || true
+since_mark | grep -q "credit link: put back spare link after a write in its folder" || {
+  next_cycle "step 6" || true
+}
+show_since
+readers "after the next cycle"
+since_mark | grep -q "credit link: put back spare link after a write in its folder" \
+  || soft "step 6: no put back line for spare"
+[[ "$(host_reads)" == "rt-spare-profile1" ]] || soft "step 6: the host reads $(host_reads), not the newer login"
+[[ -L "$ROOT/spare/.credentials.json" ]] || soft "step 6: the link was not made again"
+[[ "$(field "$ROOT/spare/.credentials.json" refreshToken)" == "rt-spare-profile1" ]] \
+  || soft "step 6: spare's reader does not read the newer login"
+no_temporary_names
+pass "step 6: the newer login from spare's folder went to the host path and spare's link was made again"
 
 kill "$WATCH_PID" 2>/dev/null || true
 wait "$WATCH_PID" 2>/dev/null || true
