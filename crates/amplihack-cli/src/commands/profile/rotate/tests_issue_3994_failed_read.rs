@@ -13,6 +13,7 @@
 //! goes through a first cycle that reads the live login, as in
 //! `tests_issue_3987_cycle.rs`.
 
+use super::super::account::Account;
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reason};
@@ -20,15 +21,16 @@ use super::super::log::msg;
 use super::super::measure::ProbeLabel;
 use super::super::observe::{Measurement, Snap, decide_measured, decide_with, live_name};
 use super::super::settings::live_no_room::Evidence;
-use super::super::settings::{HostModels, ModelSet};
+use super::super::settings::{CreditFallback, HostModels, ModelSet};
 use super::super::step_block::note_model_limit;
-use super::super::tests_issue_1804_cycle::{Fx, WORK, n};
+use super::super::tests_issue_1804_cycle::{CREDITS, Fx, WORK, n};
 use super::tests_issue_3867_cycle::{
     RESERVE, SPARE, live_after, private_env, reading_of, readings, room, spent, start, swapped_to,
 };
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::auto_switch::{self, Observation, Taken};
+use crate::commands::profile::overflow::OverflowEntry;
 use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::commands::recipe::run::limit_patterns::LimitModel;
 use crate::test_support::env_lock;
@@ -348,4 +350,101 @@ fn a_429_with_evidence_is_no_failed_probe_swap() {
         ),
         "{decision:?}"
     );
+}
+
+/// Review round 2, finding 1: the evidence stops the live login for the
+/// hold on an unread credit login (`fresh_credit::live_can_run`). A live 429
+/// with a standing record, no plan login with room and `team-credits` read
+/// as nothing: the move onto it stands, as after a limit event.
+#[test]
+fn a_429_with_evidence_and_no_plan_room_moves_onto_an_unread_credit_login() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start_failed(Some(ProbeLabel::Http429));
+    c.settings.overflow_wait = 0;
+    let _env = private_env(&f, &c);
+    fable_note(&f);
+    readings(&[
+        (SPARE, spent()),
+        (RESERVE, spent()),
+        (CREDITS, Probed::failed()),
+    ]);
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    let (decision, _, ev) = kept();
+    assert!(ev.is_some_and(fable_limit), "{ev:?}");
+    assert_eq!(got, CycleOutcome::Swapped, "{decision:?} {:?}", f.logged());
+    assert_eq!(live_after(&f).as_deref(), Some(CREDITS), "{:?}", f.logged());
+}
+
+/// The live snapshot changed by `tweak` before the failed read is decided,
+/// as a stand-in for the state the exclusion cases need.
+fn measure_tweaked(
+    ctx: &Ctx,
+    snap: &Snap,
+    tweak: fn(&mut Snap),
+) -> Result<Measurement, ProfileError> {
+    let mut snap = snap.clone();
+    tweak(&mut snap);
+    measure_failed(ctx, &snap)
+}
+
+/// Review round 2, finding 2: a live login left out of the evidence rule
+/// keeps no evidence on `Seen` though a standing record shows no room.
+fn assert_no_evidence(f: &Fx) {
+    let (decision, _, ev) = kept();
+    assert_eq!(ev, None, "{decision:?} {:?}", f.logged());
+}
+
+/// A live credit fallback keeps its own rules: a standing record on it
+/// moves nothing on the failed-read evidence.
+#[test]
+fn a_live_credit_fallback_is_left_out_of_the_evidence_rule() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start_failed(Some(ProbeLabel::Http429));
+    c.settings.credit_fallback = CreditFallback::of(WORK);
+    let _env = private_env(&f, &c);
+    fable_note(&f);
+    readings(&[(SPARE, with_fable(5.0, 40.0, 10.0)), (RESERVE, spent())]);
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_no_evidence(&f);
+}
+
+/// A live overflow login is under the overflow rules, not E11.
+#[test]
+fn a_live_overflow_login_is_left_out_of_the_evidence_rule() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start_failed(Some(ProbeLabel::Http429));
+    c.measure = Some(|ctx, snap| {
+        measure_tweaked(ctx, snap, |s| {
+            s.overflow.push(OverflowEntry::new(n(WORK), 3))
+        })
+    });
+    let _env = private_env(&f, &c);
+    fable_note(&f);
+    readings(&[(SPARE, with_fable(5.0, 40.0, 10.0)), (RESERVE, spent())]);
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_no_evidence(&f);
+}
+
+/// A live login whose sign-in has ended, with its owner proved, is decided
+/// by the ended-login rules (#2218, #3808), not on the evidence. Two guards
+/// hold this: the `on` term in `observe_decide`, and the excluded reading
+/// that replaces the live probe, whose room is not `Failed`. The test pins
+/// the outcome, so it fails only when both are dropped.
+#[test]
+fn a_live_login_with_an_ended_owner_is_left_out_of_the_evidence_rule() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start_failed(Some(ProbeLabel::Http429));
+    c.measure = Some(|ctx, snap| {
+        measure_tweaked(ctx, snap, |s| {
+            let raw =
+                br#"{"oauthAccount":{"accountUuid":"u-work","emailAddress":"work@example.com"}}"#;
+            s.ended_owner = Account::from_claude_json(raw);
+            assert!(s.ended_owner.is_some());
+        })
+    });
+    let _env = private_env(&f, &c);
+    fable_note(&f);
+    readings(&[(SPARE, with_fable(5.0, 40.0, 10.0)), (RESERVE, spent())]);
+    run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_no_evidence(&f);
 }

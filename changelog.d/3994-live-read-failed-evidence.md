@@ -13,7 +13,9 @@ Part of [#3994](https://github.com/rysweet/amplihack-rs/issues/3994).
 - The swap line ends with the reason, in the words the credit fallback's
   taken line uses (#3987).
 - The watch cycle reads on to the plan login with room, and the target gate
-  treats the live login as one that cannot run, as for a limit event.
+  treats the live login as one that cannot run, as for a limit event. So
+  does the hold after a 429 on a credit login the cycle did not read (#3734):
+  with no plan login with room, the move onto that credit login stands.
 - With no such evidence a failed live read is decided as before. A record
   for a model `--models` does not count, or one that
   `--overflow-ignores-model-week` names, moves nothing. The credit fallback

@@ -86,11 +86,13 @@ pub(super) fn readings(list: &[(&str, Probed)]) {
     *READINGS.lock().unwrap() = all;
 }
 
+/// The reading set for `who`; a later entry for it replaces the default.
 pub(super) fn reading_of(who: &str) -> Probed {
     READINGS
         .lock()
         .unwrap()
         .iter()
+        .rev()
         .find(|(n, _)| n == who)
         .map(|(_, p)| p.clone())
         .unwrap_or_else(|| panic!("no reading set for {who}"))
