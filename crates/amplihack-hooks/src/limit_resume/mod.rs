@@ -90,7 +90,7 @@
 //! the tmux pane ids and ttys of its server when the environment names no
 //! pane, and the visible text of its own pane (all matched and dropped;
 //! never logged), and its own resume state; it never opens a login file. Of
-//! the transcript it reads only the last entry's `timestamp`, through
+//! the transcript it reads only the last timed entry's `timestamp`, through
 //! [`swap_record::read_stop_time`] in `amplihack-utils`, to learn when the
 //! session stopped; nothing from it is logged, hashed or echoed. Besides
 //! `tmux` it starts one program, `amplihack profile note-limit`, from
@@ -176,6 +176,24 @@ pub const NOTE_NOT_STARTED: &str = "note-not-started";
 /// command started; the command logs its own outcome in the rotate log.
 /// Fixed words: the stop text and the error are never logged.
 pub const LIMIT_NOTE_FAILURES: [&str; 1] = [NOTE_NOT_STARTED];
+
+/// The `detail` logged with `watch-lost` when a print-mode limit stop in a
+/// session on `~/.claude` is not handed on because no stop time was read
+/// from its transcript (issue #3994).
+pub const NO_STOP_TIME: &str = "no-stop-time";
+
+/// As [`NO_STOP_TIME`], when the ledger names no live login.
+pub const LIVE_LOGIN_UNKNOWN: &str = "live-login-unknown";
+
+/// As [`NO_STOP_TIME`], when the session stopped on the login the rotator
+/// has since moved away from (#2235).
+pub const OUTGOING_LOGIN: &str = "outgoing-login";
+
+/// Every `detail` that says why a print-mode limit stop in a session on
+/// `~/.claude` was not handed to the rotator (issue #3994), in the order
+/// the hand-off rule checks them. Fixed words: no transcript, ledger or
+/// login text is logged.
+pub const NOT_HANDED_ON: [&str; 3] = [NO_STOP_TIME, LIVE_LOGIN_UNKNOWN, OUTGOING_LOGIN];
 
 /// Every `detail` a `moved-on` line can carry (#3771): the two screen
 /// verdicts above, [`keys::SCREEN_UNREADABLE`], `no-tmux-pane` for no pane
@@ -873,8 +891,21 @@ fn run_with_affinity<D: Deps + ?Sized>(
     // interactive session does and is woken by exit 2, never by keys
     // (`print`). Any other print-mode stop ends at once, as before.
     let print = !deps.session_interactive();
-    if print && (deps.session_supervised() || !hand_off_rule(deps)) {
-        let detail = Some(move_resume::NOT_INTERACTIVE.to_string());
+    let supervised = print && deps.session_supervised();
+    if print && (supervised || !hand_off_rule(deps)) {
+        // Issue #3994: an unsupervised limit stop on `~/.claude` that is not
+        // handed on names the condition it failed, so the log shows why no
+        // record was written. Every other case keeps `not-interactive`.
+        let unmet = if supervised || !facts.limit || !deps.session_on_home() {
+            None
+        } else if stop.is_none() {
+            Some(NO_STOP_TIME)
+        } else if live_at_start.is_none() {
+            Some(LIVE_LOGIN_UNKNOWN)
+        } else {
+            Some(OUTGOING_LOGIN)
+        };
+        let detail = Some(unmet.unwrap_or(move_resume::NOT_INTERACTIVE).to_string());
         return note(
             deps,
             start,

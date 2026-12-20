@@ -251,3 +251,13 @@ fn every_detail_the_move_path_logs_is_documented() {
     }
     assert!(HOOK_SPECS.contains("amplihack-hooks move-resume"));
 }
+
+/// Issue #3994: every word that says why a print-mode stop was not handed
+/// on is in the reference.
+#[test]
+fn every_not_handed_on_detail_is_documented() {
+    for word in amplihack_hooks::limit_resume::NOT_HANDED_ON {
+        let name = format!("`{word}`");
+        assert!(REFERENCE.contains(&name), "profile-command.md lacks {name}");
+    }
+}

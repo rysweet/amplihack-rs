@@ -1313,7 +1313,7 @@ wait. There is no limit on how many times a session is resumed: each resume
 follows a
 login with room, so a session held by a limit is resumed every time one
 appears. The hook never reads a credentials or token file, and
-reads nothing from the transcript but the last entry's `timestamp`. The
+reads nothing from the transcript but the last timed entry's `timestamp`. The
 608400-second timeout covers the 7-day wait plus a 300-second margin; Claude
 Code 2.1.307 accepts it (read at that version; not re-read at 2.1.329).
 Requires Claude Code 2.1.306 or later: `amplihack install` runs

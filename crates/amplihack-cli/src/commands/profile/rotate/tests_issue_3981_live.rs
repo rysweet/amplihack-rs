@@ -128,6 +128,7 @@ fn a_block_on_the_live_login_the_pin_holds_releases_the_pin() {
 
 fn step_block(kind: &str, at: i64, until: i64) -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at,
         until,
         reason: kind.to_string(),

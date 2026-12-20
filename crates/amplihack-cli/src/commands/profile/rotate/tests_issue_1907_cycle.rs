@@ -396,6 +396,7 @@ fn block_live_credit_profile(e: &Env) {
     l.overflow_blocked.insert(
         "work".into(),
         super::super::ledger::OverflowBlock {
+            model: None,
             at,
             until: at + 86_400,
             reason: "spend_limit".into(),

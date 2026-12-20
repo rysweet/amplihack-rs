@@ -130,6 +130,7 @@ fn spend_limited() -> Probed {
 
 fn key_block(reason: &str, until: i64) -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at: NOW - 60,
         until,
         reason: reason.into(),
@@ -139,6 +140,7 @@ fn key_block(reason: &str, until: i64) -> OverflowBlock {
 
 fn spend_block() -> OverflowBlock {
     OverflowBlock {
+        model: None,
         at: NOW - 60,
         until: NOW + 10 * 86_400,
         reason: "spend_limit".into(),

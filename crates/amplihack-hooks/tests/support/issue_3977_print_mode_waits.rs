@@ -147,29 +147,39 @@ fn a_print_mode_run_that_ends_before_its_wait_still_hands_the_stop_on() {
 
 #[test]
 fn print_mode_stops_the_rotator_is_not_handed_still_end_at_once() {
-    let cases: [(&str, Shape); 3] = [
-        ("supervised attempt", |d| Fake {
-            supervised: true,
-            ..d
-        }),
-        ("not on ~/.claude", |d| Fake {
-            home_session: false,
-            ..d
-        }),
-        ("no stop time", |d| Fake { stop: None, ..d }),
+    // Issue #3994: a stop on `~/.claude` that fails the hand-off rule names
+    // the unmet condition; the others keep `not-interactive`.
+    let cases: [(&str, Shape, &str); 3] = [
+        (
+            "supervised attempt",
+            |d| Fake {
+                supervised: true,
+                ..d
+            },
+            NOT_INTERACTIVE,
+        ),
+        (
+            "not on ~/.claude",
+            |d| Fake {
+                home_session: false,
+                ..d
+            },
+            NOT_INTERACTIVE,
+        ),
+        (
+            "no stop time",
+            |d| Fake { stop: None, ..d },
+            amplihack_hooks::limit_resume::NO_STOP_TIME,
+        ),
     ];
-    for (name, shape) in cases {
+    for (name, shape, detail) in cases {
         let mut d = shape(print_on_home()).then(Act::Swap(fresh(1)));
         let out = run_with(&limit_input("s", STOP), &mut d);
         assert_eq!(out, Outcome::WatchLost, "{name}");
         assert_eq!(d.arms, 0, "{name}: nothing armed");
         assert!(d.waits.is_empty(), "{name}: no wait");
         assert!(d.notes.is_empty(), "{name}: {:?}", d.notes);
-        assert_eq!(
-            d.last_log().detail.as_deref(),
-            Some(NOT_INTERACTIVE),
-            "{name}"
-        );
+        assert_eq!(d.last_log().detail.as_deref(), Some(detail), "{name}");
     }
 }
 

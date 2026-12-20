@@ -35,6 +35,19 @@ fn private(path: &Path, body: &str) {
 /// The store, with `b` blocked by a step's spend block written an hour ago,
 /// and `b`'s stored reading taken a minute ago with its week at `week`.
 fn fleet(tmp: &tempfile::TempDir, week: f64) -> ProfileStore {
+    let at = fsx::now() - 3_600;
+    fleet_with(
+        tmp,
+        week,
+        OverflowBlock {
+            kind: Some("spend_limit".into()),
+            ..OverflowBlock::spend_limit_until(at, spend_reset(at))
+        },
+    )
+}
+
+/// [`fleet`], with `b` blocked by `block`.
+fn fleet_with(tmp: &tempfile::TempDir, week: f64, block: OverflowBlock) -> ProfileStore {
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let store = ProfileStore::new(tmp.path().join("root"));
     for n in ["a", "b", "c"] {
@@ -50,20 +63,13 @@ fn fleet(tmp: &tempfile::TempDir, week: f64) -> ProfileStore {
         "enabled=on\nthreshold=90\nexclude=\noverflow=c\n",
     );
     let now = fsx::now();
-    let at = now - 3_600;
     let rs = RotateState::new(store.root());
     rs.ensure().unwrap();
     let mut l = RotateLedger {
         live: Some("a".into()),
         ..RotateLedger::default()
     };
-    l.overflow_blocked.insert(
-        "b".into(),
-        OverflowBlock {
-            kind: Some("spend_limit".into()),
-            ..OverflowBlock::spend_limit_until(at, spend_reset(at))
-        },
-    );
+    l.overflow_blocked.insert("b".into(), block);
     rs.save_ledger(&l).unwrap();
     let body = serde_json::json!({
         "version": 1,
@@ -122,4 +128,37 @@ fn a_later_reading_with_a_full_window_keeps_the_plan_login_blocked() {
     let (takes_over, blocked) = read(&store);
     assert!(!takes_over, "b stays blocked");
     assert!(blocked.iter().any(|n| n == "b"), "{blocked:?}");
+}
+
+/// Issue #3994: a step's weekly block that states the step's model (Fable)
+/// stands for auto-switch whatever the stored reading shows. Only the
+/// rotator's cycle ends it, and that cycle leaves the record of a limit on
+/// Fable in its place; a stored reading cannot leave that record, so ending
+/// the block here would offer `b` to the next step on Fable.
+#[test]
+fn a_block_that_states_a_model_stands_on_a_stored_reading_with_room() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = fsx::now() - 3_600;
+    let block = OverflowBlock {
+        kind: Some("week_limit".into()),
+        model: Some("Fable".into()),
+        ..OverflowBlock::spend_limit_until(at, at + 3 * 86_400)
+    };
+    let store = fleet_with(&tmp, 40.0, block.clone());
+    let (takes_over, blocked) = read(&store);
+    assert!(!takes_over, "b stays blocked for a step on Fable");
+    assert!(blocked.iter().any(|n| n == "b"), "{blocked:?}");
+    // Its twin with no model ends on the same reading, as before.
+    let tmp = tempfile::tempdir().unwrap();
+    let store = fleet_with(
+        &tmp,
+        40.0,
+        OverflowBlock {
+            model: None,
+            ..block
+        },
+    );
+    let (takes_over, blocked) = read(&store);
+    assert!(takes_over, "b can take over");
+    assert!(!blocked.iter().any(|n| n == "b"), "{blocked:?}");
 }

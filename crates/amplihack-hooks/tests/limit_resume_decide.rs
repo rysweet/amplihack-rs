@@ -269,6 +269,9 @@ struct Fake {
     stop: Option<i64>,
     /// Each `stop_time` call: the transcript path it was given and `start`.
     stop_calls: Vec<(Option<PathBuf>, i64)>,
+    /// Issue #3994: `stop_time` reads the payload's transcript with the
+    /// real reader, as the hook does, in place of returning `stop`.
+    read_transcript: bool,
     /// What `session_interactive` reports (issue #3791).
     interactive: bool,
     /// Issue #3896: what `session_supervised` reports.
@@ -319,6 +322,7 @@ impl Fake {
             gone_after_keys: None,
             stop: None,
             stop_calls: Vec::new(),
+            read_transcript: false,
             interactive: true,
             supervised: false,
             home_session: false,
@@ -493,6 +497,11 @@ impl Deps for Fake {
         // Reads nothing: the reader itself is tested in amplihack-utils.
         self.stop_calls
             .push((transcript.map(Path::to_path_buf), start));
+        if self.read_transcript {
+            return transcript.and_then(|p| {
+                amplihack_utils::rotator_status::swap_record::read_stop_time(p, start)
+            });
+        }
         self.stop
     }
     fn screen_check(&mut self, _pane: &Pane) -> ScreenCheck {
@@ -2679,6 +2688,11 @@ mod issue_3896_repeat_and_print_mode;
 #[path = "support/issue_3977_print_mode_waits.rs"]
 mod issue_3977_print_mode_waits;
 
+// Issue #3994: a transcript that ends in untimed lines still gives a stop
+// time, and a print-mode stop not handed on says why.
+#[path = "support/issue_3994_untimed_transcript.rs"]
+mod issue_3994_untimed_transcript;
+
 // ── #3104: only a resume that reached the session is recorded ───────────────
 
 #[test]
@@ -2846,6 +2860,15 @@ fn not_interactive_limit() -> (Outcome, Fake) {
 }
 
 fn assert_limit_ended_at_once(out: Outcome, d: &Fake) {
+    assert_limit_ended_at_once_with(
+        out,
+        d,
+        amplihack_hooks::limit_resume::move_resume::NOT_INTERACTIVE,
+    );
+}
+
+/// As [`assert_limit_ended_at_once`], with the `detail` the line names.
+fn assert_limit_ended_at_once_with(out: Outcome, d: &Fake, detail: &str) {
     assert_eq!(out, Outcome::WatchLost);
     assert_eq!(out.exit_code(), 0, "never wakes the session");
     assert_eq!(d.arms, 0, "no watch armed");
@@ -2854,10 +2877,7 @@ fn assert_limit_ended_at_once(out: Outcome, d: &Fake) {
     assert_eq!(d.key_attempts, 0);
     assert!(d.guard_is_empty(), "nothing recorded");
     assert_eq!(d.outcomes(), [Outcome::WatchLost]);
-    assert_eq!(
-        d.last_log().detail.as_deref(),
-        Some(amplihack_hooks::limit_resume::move_resume::NOT_INTERACTIVE)
-    );
+    assert_eq!(d.last_log().detail.as_deref(), Some(detail));
 }
 
 #[test]

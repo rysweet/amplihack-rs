@@ -195,6 +195,7 @@ fn step_spend_block(f: &Fleet, who: &str) {
     l.overflow_blocked.insert(
         who.into(),
         OverflowBlock {
+            model: None,
             at: met(),
             until: met() + 20 * DAY,
             reason: "spend_limit".into(),
@@ -312,6 +313,7 @@ fn only_a_step_block_on_a_plan_login_is_ended_by_room() {
     );
     let room = reading((20.0, now + HOUR), (41.0, now + 3 * DAY), None);
     let block = |kind: Option<&str>, reason: &str| OverflowBlock {
+        model: None,
         at,
         until: at + 20 * DAY,
         reason: reason.into(),
@@ -368,12 +370,24 @@ fn only_a_step_block_on_a_plan_login_is_ended_by_room() {
     for (case, b, p, ends) in cases {
         let plan = n("plan");
         let mut blocks = BTreeMap::from([("plan".to_string(), b.clone())]);
-        let ended = lift_plan(&mut blocks, [(&plan, &p)], &[], measured, now);
+        let ended = lift_plan(
+            (&mut blocks, &Default::default()),
+            [(&plan, &p)],
+            &[],
+            measured,
+            now,
+        );
         assert_eq!(ended.len() == 1, ends, "{case}");
         // A login in the overflow order is never ended by this rule.
         let mut blocks = BTreeMap::from([("plan".to_string(), b)]);
         let order = [plan.clone()];
-        let ended = lift_plan(&mut blocks, [(&plan, &p)], &order, measured, now);
+        let ended = lift_plan(
+            (&mut blocks, &Default::default()),
+            [(&plan, &p)],
+            &order,
+            measured,
+            now,
+        );
         assert!(ended.is_empty(), "{case}");
     }
 }
@@ -390,6 +404,7 @@ fn issue_3392_a_live_session_block_ends_on_the_cycles_fresh_reading_with_room() 
         let at = clock() - 1;
         let mut l = f.e.rs.load_ledger().unwrap().unwrap();
         let block = OverflowBlock {
+            model: None,
             at,
             until: at + 2 * HOUR,
             reason: "spend_limit".into(),

@@ -246,6 +246,9 @@ mod tests_issue_3736_cycle;
 #[cfg(test)]
 #[path = "tests_issue_3798_cycle.rs"]
 mod tests_issue_3798_cycle;
+#[cfg(test)]
+#[path = "tests_issue_3994_cycle.rs"]
+mod tests_issue_3994_cycle;
 
 pub fn live_name(id: &LiveId) -> Option<&ProfileName> {
     match id {
