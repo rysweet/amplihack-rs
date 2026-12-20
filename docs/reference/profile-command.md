@@ -12238,6 +12238,26 @@ the side that writes.
 
   On such a host the named fallback and an in-use credit login keep the
   default pointer route (issues #3733, #3769 and #3987).
+
+  For every login other than the named fallback, on such a host:
+
+  - A login with a running session is skipped as `link not possible`, with
+    the `credit link: not used for <name>: <reason>` line, and stays out of
+    the move as it was out of it before the link.
+  - It is not read for usage. A skipped candidate is not probed, so the
+    cycle has no reading for it and cannot report room on it: the ALERT
+    counts it as `not read (link not possible)`, and the capacity record
+    lists a plan login among its unknown logins (see
+    [Unmeasured plan logins](#rotate-plan-room-swap)).
+  - An overflow-marked credit login gets the default pointer under the
+    rules of #3733. A plan login gets nothing: no pointer, no move, and the
+    host stays on its live login.
+
+  This outcome is an open decision of issue #3988. Every swap is refused on
+  such a host in any case, so the skip changes which line is logged, not
+  whether a login moves. The alternatives are to probe a skipped login for
+  usage while still not moving it, so the cycle can report its room, or to
+  give a plan login the default pointer as an overflow credit login gets.
 - Move in. The outgoing login gets a second name in its own folder. The
   incoming login gets a second name beside the host path and is renamed
   over it. A link is made under a temporary name in the incoming profile's
