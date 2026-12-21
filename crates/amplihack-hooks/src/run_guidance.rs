@@ -140,7 +140,7 @@ fn trusted(meta: &std::fs::Metadata, want_dir: bool) -> bool {
 /// a closed set or a checked run id; none is guidance, argv or error text.
 fn failure_record() -> Value {
     let tool = match std::env::var("AMPLIHACK_AGENT_BINARY").as_deref() {
-        Ok(tool @ ("claude" | "codex" | "copilot" | "gemini")) => tool.to_string(),
+        Ok(tool @ ("claude" | "codex" | "copilot" | "gemini" | "agy")) => tool.to_string(),
         _ => "other".to_string(),
     };
     let run_id = std::env::var("AMPLIHACK_RECIPE_RUN_ID").unwrap_or_default();

@@ -6,6 +6,8 @@
 /// Issue #3827: the runner's generic argv as agy flags, with no prompt
 /// text in argv.
 pub(crate) mod agy_args;
+/// Issue #3827: amplihack's hooks in agy's workspace hooks file.
+pub(crate) mod agy_hooks;
 mod blarify;
 mod checkout;
 /// Issue #3642: a goal turn's goal and task text in the system prompt,
@@ -928,9 +930,28 @@ fn run_launch_core(
         } else {
             None
         };
+        // Issue #3827: an agy launch gets amplihack's hooks in the workspace
+        // `.agents/hooks.json` of the directory agy starts in.
+        let agy_hooked = matches!(agent_binary_for_tool(tool), Some(AgentBinary::Agy))
+            && match agy_hooks::prepare(
+                &extra_args,
+                &current_dir,
+                std::env::var_os("HOME")
+                    .filter(|h| !h.is_empty())
+                    .map(PathBuf::from)
+                    .as_deref(),
+            ) {
+                agy_hooks::Prepared::Applied => true,
+                agy_hooks::Prepared::Skipped(reason) => {
+                    if let Some(reason) = reason {
+                        agy_hooks::report_skip(&reason);
+                    }
+                    false
+                }
+            };
         let step_hooked = step_has_hook(
             tool,
-            hook_settings.is_some() || gemini_hooks.is_some(),
+            hook_settings.is_some() || gemini_hooks.is_some() || agy_hooked,
             matches!(agent_binary_for_tool(tool), Some(AgentBinary::Codex))
                 && codex_hook_check::codex_step_has_hook(local_model.is_some(), &extra_args),
         );

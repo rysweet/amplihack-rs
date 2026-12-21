@@ -26,6 +26,7 @@ for a in "$@"; do
   prev="$a"
 done
 pwd > "$REC/cwd"
+[ -f .agents/hooks.json ] && cp .agents/hooks.json "$REC/hooks.json"
 printf '%s\n' "$AMPLIHACK_AGENT_BINARY" "$AMPLIHACK_AGENT_BINARY_SOURCE" > "$REC/env"
 if [ -n "$ERR" ]; then cat "$ERR" >&2; exit 1; fi
 if [ -n "$OUT" ]; then cat "$OUT"; exit 0; fi
@@ -286,5 +287,87 @@ fn a_failed_agy_run_exits_non_zero() {
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("an ordinary agy error 3827"),
         "{output:?}"
+    );
+}
+
+/// The commands amplihack registered under `event` in a workspace
+/// `hooks.json` value, in either of agy's two handler shapes.
+#[cfg(unix)]
+fn owned_commands(file: &serde_json::Value, event: &str) -> Vec<String> {
+    file["amplihack"][event]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|item| match item.get("hooks") {
+            Some(serde_json::Value::Array(hooks)) => hooks.clone(),
+            _ => vec![item.clone()],
+        })
+        .filter_map(|handler| handler["command"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// A launch writes amplihack's hooks into the step's workspace
+/// `.agents/hooks.json` before agy starts, under agy's four events with the
+/// agy hook protocol, and keeps the user's own hooks in the file.
+#[cfg(unix)]
+#[test]
+fn amplihack_agy_delivers_its_hooks_in_the_workspace_file() {
+    let run = AgyRun::new();
+    fs::create_dir_all(run.work().join(".agents")).unwrap();
+    fs::write(
+        run.work().join(".agents/hooks.json"),
+        r#"{"user-own": {"Stop": [{"type": "command", "command": "true"}]}}"#,
+    )
+    .unwrap();
+    run.run(&["--subprocess-safe", "--", "-p", "hello"], &[]);
+    let seen: serde_json::Value =
+        serde_json::from_str(&run.read("hooks.json")).expect("agy saw a hooks.json");
+    assert_eq!(
+        seen["user-own"]["Stop"][0]["command"], "true",
+        "the user's hooks are kept: {seen}"
+    );
+    let hooks = run.home().join(".local/bin/amplihack-hooks");
+    for (event, sub) in [
+        ("SessionStart", "session-start"),
+        ("PreToolUse", "pre-tool-use"),
+        ("PostToolUse", "post-tool-use"),
+        ("Stop", "stop"),
+    ] {
+        let commands = owned_commands(&seen, event);
+        assert!(
+            commands
+                .iter()
+                .any(|c| c.contains("AMPLIHACK_HOOK_PROTOCOL=agy")
+                    && c.contains(&hooks.display().to_string())
+                    && c.ends_with(&format!(" {sub}"))),
+            "{event} runs {sub} under the agy protocol: {commands:?}"
+        );
+    }
+    for event in ["PreToolUse", "PostToolUse"] {
+        assert_eq!(seen["amplihack"][event][0]["matcher"], "*", "{seen}");
+    }
+    // A second launch rewrites nothing and adds no duplicate.
+    run.run(&["--subprocess-safe", "--", "-p", "again"], &[]);
+    let again: serde_json::Value = serde_json::from_str(&run.read("hooks.json")).unwrap();
+    assert_eq!(again, seen);
+}
+
+/// With amplihack's entries already in agy's global hooks file, a launch
+/// writes no workspace file, so no hook fires twice.
+#[cfg(unix)]
+#[test]
+fn amplihack_agy_skips_the_workspace_file_when_the_global_file_has_its_hooks() {
+    let run = AgyRun::new();
+    let global = run.home().join(".gemini/config");
+    fs::create_dir_all(&global).unwrap();
+    fs::write(
+        global.join("hooks.json"),
+        r#"{"amplihack": {"Stop": [{"type": "command", "command": "x stop"}]}}"#,
+    )
+    .unwrap();
+    run.run(&["--subprocess-safe", "--", "-p", "hello"], &[]);
+    assert!(
+        !run.work().join(".agents/hooks.json").exists(),
+        "no workspace hooks file when the global file holds amplihack's hooks"
     );
 }
