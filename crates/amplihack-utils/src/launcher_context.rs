@@ -19,6 +19,7 @@ pub enum LauncherKind {
     Codex,
     Amplifier,
     Gemini,
+    Agy,
     Unknown,
 }
 
@@ -30,6 +31,7 @@ impl LauncherKind {
             Self::Codex => "codex",
             Self::Amplifier => "amplifier",
             Self::Gemini => "gemini",
+            Self::Agy => "agy",
             Self::Unknown => "unknown",
         }
     }

@@ -154,13 +154,13 @@ fn launcher_context_used_when_env_unset() {
 }
 
 #[test]
-fn allowlist_contains_exactly_five_binaries() {
+fn allowlist_contains_exactly_six_binaries() {
     let _guard = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let mut sorted: Vec<&str> = ALLOWED_BINARIES.to_vec();
     sorted.sort_unstable();
     assert_eq!(
         sorted,
-        vec!["amplifier", "claude", "codex", "copilot", "gemini"]
+        vec!["agy", "amplifier", "claude", "codex", "copilot", "gemini"]
     );
 }
 

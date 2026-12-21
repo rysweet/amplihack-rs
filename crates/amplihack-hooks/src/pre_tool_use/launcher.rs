@@ -24,6 +24,7 @@ pub enum LauncherType {
     Amplifier,
     Codex,
     Gemini,
+    Agy,
     Unknown,
 }
 
@@ -46,6 +47,7 @@ pub(crate) fn detect_launcher_for_dirs(dirs: &ProjectDirs) -> LauncherType {
             LauncherKind::Claude => LauncherType::ClaudeCode,
             LauncherKind::Codex => LauncherType::Codex,
             LauncherKind::Gemini => LauncherType::Gemini,
+            LauncherKind::Agy => LauncherType::Agy,
             LauncherKind::Unknown => LauncherType::Unknown,
         };
     }
@@ -71,6 +73,7 @@ fn detect_launcher_from_env() -> Option<LauncherType> {
         Ok("copilot") => return Some(LauncherType::Copilot),
         Ok("amplifier") => return Some(LauncherType::Amplifier),
         Ok("gemini") => return Some(LauncherType::Gemini),
+        Ok("agy") => return Some(LauncherType::Agy),
         _ => {}
     }
     None
