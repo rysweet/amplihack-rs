@@ -240,6 +240,43 @@ fn gemini_auto_mode_turn_reaches_the_child_with_yolo_and_skip_trust() {
     );
 }
 
+/// Issue #3827: an auto-mode agy turn passes agy's permission flag once to
+/// the nested `amplihack agy`, and a caller's own `--mode` is kept with
+/// nothing added beside it.
+#[test]
+fn agy_auto_mode_turn_reaches_the_child_with_one_permission_flag() {
+    use crate::commands::launch::agy_args::{AgyLaunch, rewrite_agy_passthrough};
+
+    let auto = build_tool_passthrough_args(AutoModeTool::Agy, &[], "fix the build");
+    assert_eq!(
+        auto,
+        vec!["--dangerously-skip-permissions", "-p", "fix the build"]
+    );
+    let child = rewrite_agy_passthrough(&auto, &AgyLaunch::default()).unwrap();
+    assert_eq!(
+        child
+            .args
+            .iter()
+            .filter(|a| *a == "--dangerously-skip-permissions")
+            .count(),
+        1,
+        "{:?}",
+        child.args
+    );
+
+    let own = vec!["--mode".to_string(), "plan".to_string()];
+    let auto = build_tool_passthrough_args(AutoModeTool::Agy, &own, "fix the build");
+    let child = rewrite_agy_passthrough(&auto, &AgyLaunch::default()).unwrap();
+    assert!(
+        !child
+            .args
+            .iter()
+            .any(|a| a == "--dangerously-skip-permissions"),
+        "{:?}",
+        child.args
+    );
+}
+
 #[test]
 fn routed_copilot_auto_command_satisfies_gateway_policy() {
     let _env_guard = env_lock()

@@ -431,6 +431,14 @@ fn build_tool_passthrough_prefix_args(
             }
             args.push("-p".to_string());
         }
+        AutoModeTool::Agy => {
+            // Issue #3827: agy's documented flag for a run with no one to
+            // answer a permission request. A caller's own choice is kept.
+            if !crate::commands::launch::agy_args::has_permission_choice(&args) {
+                args.push(crate::commands::launch::agy_args::SKIP_PERMISSIONS.to_string());
+            }
+            args.push("-p".to_string());
+        }
         AutoModeTool::Amplifier => {}
     }
     args.into_iter().map(OsString::from).collect()
@@ -443,6 +451,7 @@ fn agent_binary_for_tool(tool: AutoModeTool) -> AgentBinary {
         AutoModeTool::Codex => AgentBinary::Codex,
         AutoModeTool::Amplifier => AgentBinary::Amplifier,
         AutoModeTool::Gemini => AgentBinary::Gemini,
+        AutoModeTool::Agy => AgentBinary::Agy,
     }
 }
 

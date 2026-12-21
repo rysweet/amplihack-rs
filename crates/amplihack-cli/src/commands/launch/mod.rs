@@ -3,6 +3,9 @@
 //! Builds the environment, finds the binary, checks nesting, and spawns
 //! a `ManagedChild` with signal forwarding.
 
+/// Issue #3827: the runner's generic argv as agy flags, with no prompt
+/// text in argv.
+pub(crate) mod agy_args;
 mod blarify;
 mod checkout;
 /// Issue #3642: a goal turn's goal and task text in the system prompt,
@@ -50,6 +53,8 @@ mod power_steering;
 /// `--append-system-prompt-file` (issue #2030: a file, never argv text).
 mod system_prompt_append;
 
+#[cfg(test)]
+mod tests_agy_args;
 #[cfg(test)]
 mod tests_blarify;
 #[cfg(test)]
@@ -511,6 +516,28 @@ fn run_launch_core(
                     guidance: guidance.block(),
                     trust_chosen: std::env::var_os("GEMINI_CLI_TRUST_WORKSPACE")
                         .is_some_and(|v| !v.is_empty()),
+                },
+            )?
+        }
+        Some(AgentBinary::Agy) => {
+            // Issue #3827: as for Gemini, the routing contract goes into the
+            // private prompt file, before the task.
+            let contract = (std::env::var(system_prompt_append::OPT_OUT_ENV).as_deref() != Ok("1"))
+                .then(|| {
+                    system_prompt_append::contract_text(
+                        if crate::user_config::routing_text_on(&current_dir) {
+                            system_prompt_append::ContractPart::Full
+                        } else {
+                            system_prompt_append::ContractPart::WithoutRouting
+                        },
+                    )
+                })
+                .flatten();
+            agy_args::rewrite_agy_passthrough(
+                &extra_args,
+                &agy_args::AgyLaunch {
+                    contract,
+                    guidance: guidance.block(),
                 },
             )?
         }

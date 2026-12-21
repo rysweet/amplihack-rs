@@ -1,0 +1,290 @@
+//! Issue #3827: `agy`, Google's Antigravity CLI, is a launch target on a par
+//! with `gemini`.
+//!
+//! Every test runs the real `amplihack` with a private HOME and a fake `agy`
+//! first on PATH. No test starts the real agy.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+/// A stand-in `agy`: records its argv, working directory, the agent binary
+/// variables and the prompt file its `-p` pointer names, then prints one
+/// line. With `OUT` set it prints that file instead; with `ERR` set it
+/// prints that file to stderr and exits 1. Written by the test; no Python.
+#[cfg(unix)]
+const FAKE_AGY: &str = r#"#!/bin/sh
+case "$1" in --version) echo 1.6.1; exit 0 ;; esac
+: > "$REC/argv"
+prev=""
+for a in "$@"; do
+  printf '%s\n' "$a" >> "$REC/argv"
+  if [ "$prev" = "-p" ]; then
+    f=$(printf '%s' "$a" | sed -e 's/^Read and follow the complete instructions in the file //' -e 's/\. Its contents are the task prompt\.$//')
+    [ -f "$f" ] && cp "$f" "$REC/prompt"
+  fi
+  prev="$a"
+done
+pwd > "$REC/cwd"
+printf '%s\n' "$AMPLIHACK_AGENT_BINARY" "$AMPLIHACK_AGENT_BINARY_SOURCE" > "$REC/env"
+if [ -n "$ERR" ]; then cat "$ERR" >&2; exit 1; fi
+if [ -n "$OUT" ]; then cat "$OUT"; exit 0; fi
+echo "fake agy ran"
+"#;
+
+/// A private HOME with a fake `agy` first on PATH and a stand-in
+/// `amplihack-hooks` where `amplihack install` deploys it.
+#[cfg(unix)]
+struct AgyRun {
+    dir: tempfile::TempDir,
+    rec: PathBuf,
+    path: String,
+}
+
+#[cfg(unix)]
+impl AgyRun {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let home = dir.path().join("home");
+        fs::create_dir_all(home.join(".amplihack")).unwrap();
+        // A `.git` boundary stops the launcher-context walk-up at the work dir.
+        fs::create_dir_all(dir.path().join("work").join(".git")).unwrap();
+        let bin = dir.path().join("bin");
+        let rec = dir.path().join("rec");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&rec).unwrap();
+        let agy = bin.join("agy");
+        fs::write(&agy, FAKE_AGY).unwrap();
+        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let user_bin = home.join(".local").join("bin");
+        fs::create_dir_all(&user_bin).unwrap();
+        let hooks = user_bin.join("amplihack-hooks");
+        fs::write(&hooks, "#!/bin/sh\necho '{}'\n").unwrap();
+        fs::set_permissions(&hooks, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        Self { dir, rec, path }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("home")
+    }
+
+    fn work(&self) -> PathBuf {
+        self.dir.path().join("work")
+    }
+
+    fn command(&self, args: &[&str], extra: &[(&str, &str)]) -> Command {
+        let mut command = crate::isolated_amplihack::isolated(env!("CARGO_BIN_EXE_amplihack"));
+        command
+            .env_clear()
+            .env(crate::isolated_amplihack::HOME_GUARD_ENV, "1")
+            .env("PATH", &self.path)
+            .env("HOME", self.home())
+            .env("TMPDIR", std::env::temp_dir())
+            .env("AMPLIHACK_NONINTERACTIVE", "1")
+            .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
+            .env("REC", &self.rec)
+            .current_dir(self.work())
+            .arg("agy")
+            .args(args);
+        for (key, value) in extra {
+            command.env(key, value);
+        }
+        command
+    }
+
+    fn run(&self, args: &[&str], extra: &[(&str, &str)]) -> Output {
+        let output = self
+            .command(args, extra)
+            .output()
+            .expect("run amplihack agy");
+        assert!(output.status.success(), "{output:?}");
+        output
+    }
+
+    fn argv(&self) -> Vec<String> {
+        self.read("argv").lines().map(str::to_string).collect()
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.rec.join(name)).unwrap_or_default()
+    }
+}
+
+/// `amplihack agy` with the runner's generic argv starts the agy found first
+/// on PATH, in the step's directory, as `agy -p <pointer>`, with no prompt
+/// text in argv, its `--add-dir` kept, the documented permission flag added,
+/// and its reply passed on when stdout is a pipe.
+#[cfg(unix)]
+#[test]
+fn amplihack_agy_starts_agy_headless_with_a_pointer_and_the_permission_flag() {
+    let run = AgyRun::new();
+    let work = run.work().to_string_lossy().into_owned();
+    let output = run.run(
+        &[
+            "--subprocess-safe",
+            "--",
+            "--add-dir",
+            &work,
+            "-p",
+            "secret step text 3827",
+        ],
+        &[],
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("fake agy ran"));
+
+    let argv = run.argv();
+    assert!(
+        !argv.iter().any(|a| a.contains("secret step text 3827")),
+        "{argv:?}"
+    );
+    let at = |flag: &str| argv.iter().position(|a| a == flag);
+    let added: Vec<&String> = argv
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i > 0 && argv[*i - 1] == "--add-dir")
+        .map(|(_, a)| a)
+        .collect();
+    assert!(
+        added.iter().any(|a| **a == work),
+        "--add-dir is kept: {argv:?}"
+    );
+    assert!(at("--dangerously-skip-permissions").is_some(), "{argv:?}");
+    let prompt = at("-p").expect("-p");
+    let pointer = &argv[prompt + 1];
+    let file = pointer
+        .split_whitespace()
+        .find(|w| w.starts_with('/'))
+        .expect("pointer names a file")
+        .trim_end_matches('.');
+    assert!(file.ends_with("agy-prompt.md"), "{pointer}");
+    assert!(run.read("prompt").contains("secret step text 3827"));
+
+    let cwd = run.read("cwd");
+    assert_eq!(
+        fs::canonicalize(cwd.trim()).unwrap(),
+        fs::canonicalize(run.work()).unwrap()
+    );
+    let env: Vec<String> = run.read("env").lines().map(str::to_string).collect();
+    assert_eq!(env, ["agy", "session:agy"]);
+}
+
+/// The runner's `-p` pointer names a file the step wrote. agy is given a
+/// private copy, with amplihack's system-prompt text in front of the task,
+/// and the runner's own file is left as it was.
+#[cfg(unix)]
+#[test]
+fn the_runner_prompt_reaches_agy_in_a_private_copy_after_the_contract() {
+    let run = AgyRun::new();
+    let outside = run.dir.path().join("runner");
+    fs::create_dir_all(&outside).unwrap();
+    let runner_file = outside.join("prompt.md");
+    fs::write(&runner_file, "the step task 3827").unwrap();
+    let pointer = format!(
+        "Read and follow the complete instructions in the file {}. Its contents are the task prompt.",
+        runner_file.display()
+    );
+    run.run(&["--subprocess-safe", "--", "-p", &pointer], &[]);
+
+    let argv = run.argv();
+    let at = argv.iter().position(|a| a == "-p").expect("-p");
+    assert!(
+        !argv[at + 1].contains(&*runner_file.to_string_lossy()),
+        "{argv:?}"
+    );
+    let prompt = run.read("prompt");
+    let task = prompt
+        .find("the step task 3827")
+        .expect("the task is in the copy");
+    assert!(task > 0, "the contract comes first: {prompt}");
+    assert!(prompt[..task].contains("amplihack"), "{prompt}");
+    assert_eq!(
+        fs::read_to_string(&runner_file).unwrap(),
+        "the step task 3827"
+    );
+}
+
+/// `AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1` leaves the copy with the task only.
+#[cfg(unix)]
+#[test]
+fn the_system_prompt_opt_out_leaves_only_the_task() {
+    let run = AgyRun::new();
+    run.run(
+        &["--subprocess-safe", "--", "-p", "only the task 3827"],
+        &[("AMPLIHACK_NO_SYSTEM_PROMPT_APPEND", "1")],
+    );
+    assert_eq!(run.read("prompt"), "only the task 3827");
+}
+
+/// A caller who chose agy's permission flag or an execution mode keeps that
+/// choice, and nothing is added beside it.
+#[cfg(unix)]
+#[test]
+fn a_callers_own_permission_choice_is_kept() {
+    let run = AgyRun::new();
+    run.run(
+        &["--subprocess-safe", "--", "--mode", "plan", "-p", "task"],
+        &[],
+    );
+    let argv = run.argv();
+    assert!(
+        !argv.iter().any(|a| a == "--dangerously-skip-permissions"),
+        "{argv:?}"
+    );
+    assert!(argv.iter().any(|a| a == "plan"), "{argv:?}");
+
+    run.run(
+        &[
+            "--subprocess-safe",
+            "--",
+            "--dangerously-skip-permissions",
+            "-p",
+            "task",
+        ],
+        &[],
+    );
+    let argv = run.argv();
+    assert_eq!(
+        argv.iter()
+            .filter(|a| *a == "--dangerously-skip-permissions")
+            .count(),
+        1,
+        "{argv:?}"
+    );
+}
+
+/// An interactive `amplihack agy` with no prompt passes its arguments on
+/// unchanged and adds no permission flag.
+#[cfg(unix)]
+#[test]
+fn an_interactive_launch_passes_its_arguments_unchanged() {
+    let run = AgyRun::new();
+    run.run(&["--subprocess-safe", "--", "--model", "m-3827"], &[]);
+    assert_eq!(run.argv(), ["--model", "m-3827"]);
+}
+
+/// agy's exit code reaches the caller, and its stderr is not swallowed.
+#[cfg(unix)]
+#[test]
+fn a_failed_agy_run_exits_non_zero() {
+    let run = AgyRun::new();
+    let err = run.dir.path().join("err.txt");
+    fs::write(&err, "an ordinary agy error 3827\n").unwrap();
+    let output = run
+        .command(
+            &["--subprocess-safe", "--", "-p", "task"],
+            &[("ERR", err.to_str().unwrap())],
+        )
+        .output()
+        .expect("run amplihack agy");
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("an ordinary agy error 3827"),
+        "{output:?}"
+    );
+}

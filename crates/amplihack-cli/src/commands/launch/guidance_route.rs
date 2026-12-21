@@ -132,6 +132,7 @@ pub(crate) fn agent_binary_for_tool(tool: &str) -> Option<AgentBinary> {
         "codex" => Some(AgentBinary::Codex),
         "amplifier" => Some(AgentBinary::Amplifier),
         "gemini" => Some(AgentBinary::Gemini),
+        "agy" => Some(AgentBinary::Agy),
         _ => None,
     }
 }
@@ -178,7 +179,7 @@ pub(crate) fn guidance_route(
             }
             PromptBlock::Absent => unsupported,
         },
-        Some(AgentBinary::Gemini) => match rewritten.prompt_block {
+        Some(AgentBinary::Gemini | AgentBinary::Agy) => match rewritten.prompt_block {
             PromptBlock::Added => GuidanceRoute::Prompt,
             PromptBlock::PromptFileNotCopied => {
                 GuidanceRoute::Undeliverable(DropReason::PromptFileNotCopied)
@@ -290,6 +291,13 @@ fn launch_form(tool: &str, args: &[String]) -> &'static str {
                 "gemini -p <prompt file>"
             } else {
                 "gemini, interactive"
+            }
+        }
+        Some(AgentBinary::Agy) => {
+            if super::agy_args::agy_has_prompt_flag(args) {
+                "agy -p <prompt file>"
+            } else {
+                "agy, interactive"
             }
         }
         None => "other",
