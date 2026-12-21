@@ -23,6 +23,8 @@ pub(crate) mod resolve;
 pub(crate) mod table;
 
 #[cfg(test)]
+mod tests_agy_tiers;
+#[cfg(test)]
 mod tests_claude_effort;
 #[cfg(test)]
 mod tests_codex_effort;
@@ -122,12 +124,17 @@ pub(crate) fn resolve_passthrough(
     }
     let pending = TierLaunch(Some(Pending {
         tool: tool.to_string(),
-        claude_effort: matches!(effort, EffortOutcome::Added(_))
-            && table::column_for(tool) != "codex",
+        claude_effort: claude_effort_added(tool, &effort),
         record: resolved.record,
         effort,
     }));
     (argv, pending)
+}
+
+/// Whether amplihack itself put Claude Code's `--effort` on this launch,
+/// so the Claude version gate in [`TierLaunch::finish`] applies to it.
+fn claude_effort_added(tool: &str, effort: &EffortOutcome) -> bool {
+    matches!(effort, EffortOutcome::Added(_)) && table::column_for(tool) == "claude"
 }
 
 /// A tier decision waiting for the launch's binary.
@@ -291,7 +298,7 @@ fn capped_from(record: &record::Record) -> Option<table::Effort> {
 /// which is the fix for the propagation defect of issue #1619's 3 November
 /// comment. Claude Code takes `--effort <level>` (issue #2916). Copilot CLI
 /// has no such control, so a declared effort there is recorded rather than
-/// written onto a command line.
+/// written onto a command line. agy takes `--effort <level>` (issue #3827).
 ///
 /// The dispatch is on the column, not the binary name, so `rusty`,
 /// `rustyclawd` and `amplifier` travel with `claude`: they already receive
@@ -312,10 +319,15 @@ fn reasoning_effort(
     };
     let injection = match column.as_str() {
         "codex" => codex_effort::inject(&args, effort),
-        // `has_effort_control` admits two columns and Codex is the other, so
-        // this is the Claude one. Written as the fall-through rather than a
-        // second name test, so the two readers of `has_effort_control` cannot
-        // disagree about which columns it admits.
+        // Issue #3827: agy 1.6.1 takes `--effort <level>` for one run, the
+        // same flag and shape as Claude Code's, so the same injection writes
+        // it. Its version is not Claude's, so `claude_effort_added` keeps the
+        // Claude version gate off it.
+        "agy" => claude_effort::inject(&args, effort),
+        // `has_effort_control` admits three columns and Codex and agy are the
+        // others, so this is the Claude one. Written as the fall-through
+        // rather than a further name test, so the two readers of
+        // `has_effort_control` cannot disagree about which columns it admits.
         _ => claude_effort::inject(&args, effort),
     };
     match injection {

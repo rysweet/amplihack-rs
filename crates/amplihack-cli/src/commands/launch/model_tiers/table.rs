@@ -101,6 +101,17 @@ const CODEX_EFFORTS: [Effort; 5] = [
     Effort::Xhigh,
 ];
 
+/// agy's own vocabulary (issue #3827), as `agy --help` 1.6.1 and its
+/// documented effort page state it. It has no `minimal`. Its help also lists
+/// `none`, which no other harness has and no tier needs.
+const AGY_EFFORTS: [Effort; 5] = [
+    Effort::Low,
+    Effort::Medium,
+    Effort::High,
+    Effort::Xhigh,
+    Effort::Max,
+];
+
 impl Effort {
     /// Every reasoning effort amplihack will write on a command line. Argv
     /// safety, not a claim about what any one harness accepts: the value
@@ -124,6 +135,7 @@ impl Effort {
         match column {
             "claude" => &CLAUDE_EFFORTS,
             "codex" => &CODEX_EFFORTS,
+            "agy" => &AGY_EFFORTS,
             _ => &Effort::ALL,
         }
     }
@@ -135,7 +147,7 @@ impl Effort {
     /// cannot be validated against a vocabulary it is never written with, nor
     /// written with a word it was never validated against.
     pub(crate) fn has_effort_control(column: &str) -> bool {
-        matches!(column, "claude" | "codex")
+        matches!(column, "claude" | "codex" | "agy")
     }
 
     /// The effort `raw` names exactly, ignoring ASCII case, or `None`.
