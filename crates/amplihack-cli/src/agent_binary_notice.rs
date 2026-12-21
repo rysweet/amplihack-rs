@@ -133,13 +133,13 @@ impl Reporter {
 }
 
 /// Why a set `AMPLIHACK_AGENT_BINARY` was not used. It never quotes the value.
-const REJECTED: &str = "AMPLIHACK_AGENT_BINARY is set but is not one of amplifier, claude, \
+const REJECTED: &str = "AMPLIHACK_AGENT_BINARY is set but is not one of agy, amplifier, claude, \
                         codex, copilot or gemini";
 
 /// What to set to choose a CLI after a rejected value: the variable and the
 /// names it accepts.
 const SET_TO_AN_ALLOWED_NAME: &str =
-    "AMPLIHACK_AGENT_BINARY to one of amplifier, claude, codex, copilot or gemini";
+    "AMPLIHACK_AGENT_BINARY to one of agy, amplifier, claude, codex, copilot or gemini";
 
 /// Print [`agent_binary_notice`] to stderr when there is one, and return
 /// [`answer_from_tmux_server_marker`] for the same resolution.
@@ -726,9 +726,9 @@ mod tests {
                 notice,
                 format!(
                     "amplihack: {lead} 'copilot' (AMPLIHACK_AGENT_BINARY is set but is not one \
-                     of amplifier, claude, codex, copilot or gemini; COPILOT_CLI, the copilot session \
+                     of agy, amplifier, claude, codex, copilot or gemini; COPILOT_CLI, the copilot session \
                      marker in this environment, answered). Set AMPLIHACK_AGENT_BINARY to one \
-                     of amplifier, claude, codex, copilot or gemini to choose an agent CLI."
+                     of agy, amplifier, claude, codex, copilot or gemini to choose an agent CLI."
                 )
             );
             // Not the tmux line: nothing says this marker is the server's.
@@ -809,12 +809,12 @@ mod tests {
                 assert_eq!(
                     notice,
                     "amplihack: agent steps will run under 'copilot' (AMPLIHACK_AGENT_BINARY is \
-                     set but is not one of amplifier, claude, codex, copilot or gemini; COPILOT_CLI is \
+                     set but is not one of agy, amplifier, claude, codex, copilot or gemini; COPILOT_CLI is \
                      set, but this tmux server's global environment holds the same value, so it \
                      may come from whatever started the server rather than from a copilot \
                      session). To hand a detached run the CLI you launch it from, prefix its \
                      command with $(amplihack agent-binary --shell -w <dir>), inside double \
-                     quotes; to choose one, set AMPLIHACK_AGENT_BINARY to one of amplifier, \
+                     quotes; to choose one, set AMPLIHACK_AGENT_BINARY to one of agy, amplifier, \
                      claude, codex, copilot or gemini."
                 );
             } else {
@@ -1210,10 +1210,10 @@ mod tests {
                 assert_eq!(
                     notice,
                     "amplihack: resolved the agent binary to 'claude' (AMPLIHACK_AGENT_BINARY \
-                     is set but is not one of amplifier, claude, codex, copilot or gemini; CLAUDECODE is \
+                     is set but is not one of agy, amplifier, claude, codex, copilot or gemini; CLAUDECODE is \
                      set, but this tmux server's global environment holds the same value, so it \
                      may come from whatever started the server rather than from a claude \
-                     session). Set AMPLIHACK_AGENT_BINARY to one of amplifier, claude, codex, \
+                     session). Set AMPLIHACK_AGENT_BINARY to one of agy, amplifier, claude, codex, \
                      copilot or gemini to choose an agent CLI."
                 );
             } else {
@@ -1290,7 +1290,7 @@ mod tests {
             assert!(!notice.contains("no AMPLIHACK_AGENT_BINARY"), "{notice}");
             assert!(
                 notice.contains(
-                    "is set but is not one of amplifier, claude, codex, copilot or gemini"
+                    "is set but is not one of agy, amplifier, claude, codex, copilot or gemini"
                 ),
                 "{notice}"
             );
