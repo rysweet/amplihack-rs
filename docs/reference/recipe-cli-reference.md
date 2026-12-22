@@ -904,13 +904,15 @@ Which launch forms have such a hook:
 | --- | --- |
 | Claude Code (interactive, `-p`, any input format) | When the launch passes amplihack's hooks settings file (`--settings <amplihack home>/runtime/launch-hooks-settings.json`). A launch that skips the file (the caller passed `--settings`, the LiteLLM proxy is in use, the binary is older than the install, no hooks binary, or the amplihack home is not private) counts as having none, even if `~/.claude/settings.json` may still run the hooks, because delivery cannot be counted on. |
 | Codex (`exec` with or without stdin, and interactive) | When `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) holds amplihack's PostToolUse and UserPromptSubmit handlers, `config.toml` does not set `[features] hooks = false`, and the arguments do not switch hooks off (`-c features.hooks=false`, `--disable hooks`). A local-model launch has none. |
+| Antigravity CLI, `agy` (`-p` and interactive) | When the launch put amplihack's hooks in the workspace's `.agents/hooks.json` or in a private folder. A launch that printed `agy starts without amplihack's hooks`, and an agy subcommand that runs no agent, count as having none. See [agy hooks](./agy-agent-binary.md#hooks). |
 | GitHub Copilot CLI | None. |
 
 A launch form that no prompt can take (an interactive Claude launch, Claude
 with an `--input-format` other than `text`, a Codex form other than
-`exec … -`) is no longer a `launch_form_unsupported` drop when it has a hook:
-its first prompt or tool call gives it the entries. A hook that runs still
-gives guidance, whatever the launch recorded.
+`exec … -`, an interactive agy launch) is no longer a
+`launch_form_unsupported` drop when it has a hook: its first prompt or tool
+call gives it the entries. A hook that runs still gives guidance, whatever the
+launch recorded.
 
 The table above is the launch's judgement, read from settings files, not
 proof that a hook fires. The hooks binary may be missing, hooks may be

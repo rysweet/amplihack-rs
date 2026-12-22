@@ -15,8 +15,9 @@
 //! What it asserts: the fake ran headless (`-p`) in the step's folder with
 //! agy's permission flag; the prompt file the pointer names holds the step's
 //! task, which is never in argv; the workspace hooks file was there before
-//! agy started; the step's output is agy's reply; and the run's tier record
-//! names the `agy` column.
+//! agy started; the step's output is agy's reply; the run's guidance log
+//! records the step as having a hook; and its tier record names the `agy`
+//! column.
 //!
 //! There is no skip path and no `#[ignore]`. The real agy is never started.
 
@@ -191,6 +192,19 @@ fn a_recipe_agent_step_runs_on_agy_through_the_pinned_runner() {
 
     let run_dirs = recorded(&rec, "run-dir.");
     let run_dir = PathBuf::from(run_dirs[0].trim());
+    let log = fs::read_to_string(run_dir.join("guidance.log")).expect("guidance log");
+    let starts: Vec<serde_json::Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .filter(|r: &serde_json::Value| {
+            r["event"]
+                .as_str()
+                .is_some_and(|e| e.starts_with("guidance_step_"))
+        })
+        .collect();
+    assert_eq!(starts.len(), 1, "{log}");
+    assert_eq!(starts[0]["event"], "guidance_step_hooked", "{log}");
+    assert_eq!(starts[0]["tool"], "agy", "{log}");
     let tiers = fs::read_to_string(run_dir.join("model-tiers.jsonl")).expect("tier record");
     let tier: serde_json::Value = serde_json::from_str(tiers.lines().last().unwrap()).unwrap();
     assert_eq!(tier["column"], "agy", "{tiers}");

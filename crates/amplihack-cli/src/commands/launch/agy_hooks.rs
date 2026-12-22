@@ -15,12 +15,13 @@
 //! each checkout means that no hook runs twice.
 //!
 //! The entry names this machine's hooks binary, so it must not be committed.
-//! A file amplihack creates is added to the checkout's `info/exclude`. When
-//! git does not ignore the file (the repository tracks it, or it is the
-//! user's and not ignored), it is left as it is. The entry then goes into a
-//! private folder that agy gets with `--add-dir` and that is removed when agy
-//! exits. agy 1.6.1 loads the hooks of an added folder as it does the
-//! workspace's.
+//! A file amplihack creates is added to the checkout's `info/exclude`, and so
+//! is an untracked one that holds only amplihack's entry, from a launch made
+//! before the folder was a repository. When git does not ignore the file (the
+//! repository tracks it, or it holds the user's hooks), it is left as it is.
+//! The entry then goes into a private folder that agy gets with `--add-dir`
+//! and that is removed when agy exits. agy 1.6.1 loads the hooks of an added
+//! folder as it does the workspace's.
 //!
 //! The entry in the checkout stays after agy exits: removing it could take
 //! the hooks from another launch running in the same checkout, and the entry
@@ -47,8 +48,10 @@
 //! `StopFailure`, and runs no hook in the background, so those entries of
 //! amplihack's table have no equivalent (`docs/reference/agy-agent-binary.md`).
 
-use super::agy_hooks_git::{checkout_root, exclude_from_git, ignored_by_git};
-use crate::commands::install::hook_block::{TableHook, hook_target, quoted_hooks_binary, table};
+use super::agy_hooks_git::{checkout_root, exclude_from_git, ignored_by_git, tracked_by_git};
+use crate::commands::install::hook_block::{
+    TableHook, find_hook_target, quoted_hooks_binary, table,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -222,31 +225,33 @@ pub(crate) fn reconcile(dir: &Path, desired: &Value) -> Result<bool> {
     Ok(true)
 }
 
+/// Whether the hooks file at `path` holds amplihack's entry and nothing else.
+fn holds_only_our_entry(path: &Path) -> bool {
+    matches!(
+        regular_json(path),
+        Ok(Some(Value::Object(map))) if map.len() == 1 && map.contains_key(OWNED_KEY)
+    )
+}
+
 /// Puts `entry` in the hooks file of the workspace holding `cwd` and returns
 /// the file. `None`: nothing was written, because git would see the file as
-/// a change to commit.
+/// a change to commit. Git is asked before an entry already in the file is
+/// accepted: the file may be older than the repository around it.
 pub(crate) fn reconcile_workspace(cwd: &Path, entry: &Value) -> Result<Option<PathBuf>> {
     let root = checkout_root(cwd);
     let dir = root.as_deref().unwrap_or(cwd).join(AGENTS_DIR);
     let file = dir.join(HOOKS_FILE);
-    if let Some(root) = &root {
-        let holds_entry = matches!(
-            regular_json(&file),
-            Ok(Some(value)) if value.get(OWNED_KEY) == Some(entry)
-        );
-        if holds_entry {
-            return Ok(Some(file));
+    if let Some(root) = &root
+        && !ignored_by_git(root)
+    {
+        let ours = fs::symlink_metadata(&file).is_err() || holds_only_our_entry(&file);
+        if !ours || tracked_by_git(root) {
+            return Ok(None);
         }
+        exclude_from_git(root)?;
+        // The repository's own rules can still bring the file back.
         if !ignored_by_git(root) {
-            // A missing file may still be a tracked one that was deleted, so
-            // git is asked again after the exclude line is there.
-            if fs::symlink_metadata(&file).is_ok() {
-                return Ok(None);
-            }
-            exclude_from_git(root)?;
-            if !ignored_by_git(root) {
-                return Ok(None);
-            }
+            return Ok(None);
         }
     }
     reconcile(&dir, entry)?;
@@ -295,8 +300,8 @@ pub(crate) enum Prepared {
     /// amplihack's hooks are in place for agy: in the workspace file, or in
     /// the private folder given here, which must live until agy exits.
     Applied(Option<TempDir>),
-    /// Not added. `Some(text)` is a warning for the user; `None` is a quiet
-    /// skip.
+    /// Not added. `Some(text)` is a warning for the user; `None` is an agy
+    /// subcommand that runs no agent and needs no hooks.
     Skipped(Option<String>),
 }
 
@@ -323,9 +328,15 @@ pub(crate) fn prepare(args: &[String], cwd: &Path) -> Prepared {
     if !wants_hooks(args) {
         return Prepared::Skipped(None);
     }
-    let Some(target) = hook_target() else {
-        tracing::debug!("no hooks binary; agy launch has no amplihack hooks");
-        return Prepared::Skipped(None);
+    let target = match find_hook_target() {
+        Ok(target) => target,
+        Err(reason) => {
+            let reason = reason.to_string();
+            return Prepared::Skipped(Some(format!(
+                "{}. `amplihack install` puts them in place",
+                reason.trim_end_matches('.')
+            )));
+        }
     };
     match deliver(args, cwd, &owned_entry(&target.bin)) {
         Ok(folder) => Prepared::Applied(folder),
@@ -348,7 +359,7 @@ pub(crate) fn with_folder(mut args: Vec<String>, folder: &Path) -> Vec<String> {
 }
 
 pub(crate) fn report_skip(reason: &str) {
-    eprintln!("amplihack: warning: amplihack hooks not added to this agy launch: {reason}.");
+    eprintln!("amplihack: warning: agy starts without amplihack's hooks: {reason}.");
 }
 
 #[cfg(test)]

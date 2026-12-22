@@ -9,6 +9,8 @@
   in the workspace `.agents/hooks.json` and keeps any other hooks there. In a
   repository that tracks that file they go into a private folder instead, so
   a launch leaves nothing to commit.
+  A launch that cannot add the hooks says so in one line on stderr and goes on.
+- `amplihack recipe guide` reaches an agy step while it runs.
 - amplihack's listed skills and agents are available in an agy session. The
   launch adds `~/.amplihack/.claude` to agy's workspace.
 - An agy quota stop is read as a usage limit with its kind and stated reset,

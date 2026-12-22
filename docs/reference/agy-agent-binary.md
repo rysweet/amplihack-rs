@@ -79,10 +79,14 @@ The entry names this machine's hooks binary, so a launch leaves no change that
 a recipe would commit:
 
 - When amplihack creates the workspace file inside a git checkout, it adds the
-  file to the checkout's `info/exclude`.
-- A file the repository tracks, or one of the user's that git does not ignore,
-  is left as it is. The hooks then go into the private folder, which is
-  removed when agy exits. agy runs them beside the workspace's own hooks.
+  file to the checkout's `info/exclude`. It does the same for an untracked
+  file that holds only amplihack's entry, which a launch leaves when the folder
+  becomes a repository afterwards.
+- Any other file that git does not ignore, because the repository tracks it or
+  it holds hooks of the user's, is left as it is. The hooks then go into the
+  private folder, which is removed when agy exits. agy runs them beside the
+  workspace's own hooks. If such a file already holds amplihack's entry, those
+  hooks can run twice.
 - An agy subcommand that takes no `--add-dir`, such as `agentview`, starts
   without amplihack's hooks in such a repository, with a warning.
 
@@ -92,7 +96,13 @@ two files use the same hook name.
 
 The write takes a lock, replaces the file by a rename and reads it back. It is
 refused when `.agents` or the file is a link, or when the file is not a JSON
-object. The launch then goes on without amplihack's hooks and prints a warning.
+object. The launch then goes on without amplihack's hooks, in headless mode
+too, and prints one line on stderr that starts
+`amplihack: warning: agy starts without amplihack's hooks` and gives the
+reason. It does the same when no hooks binary is found, or when the binary's
+path holds a character that is unsafe in a hook command; the line then names
+`amplihack install`, which puts the hooks in place.
+
 The entry in a checkout stays after agy exits, because another launch in the
 same checkout may be using it. `amplihack uninstall` leaves it, and its hooks
 then name a missing binary; agy goes on when a hook cannot run.
@@ -111,6 +121,11 @@ run, or an event that names no tool, is therefore answered with a refusal and
 exit 0. A hook binary that cannot start at all, or one that times out, does not
 stop the tool. A shell call in which the check finds no command runs, and the
 hook says so in one line on stderr.
+
+A recipe step whose hooks were put in place is recorded as having a hook, so
+guidance sent with `amplihack recipe guide` while it runs reaches it at its next
+tool call. If none of its hooks runs, `recipe guide` says that the step is
+[not yet confirmed](recipe-cli-reference.md#guidance-for-a-running-step).
 
 agy starts a hook in the folder holding its hooks file. amplihack's hooks move
 to the event's `cwd` first, so their checks and state files are about the

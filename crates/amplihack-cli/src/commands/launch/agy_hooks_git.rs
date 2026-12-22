@@ -35,6 +35,13 @@ pub(super) fn ignored_by_git(root: &Path) -> bool {
     git_line(root, &["check-ignore", "-q", "--", &file]).is_some()
 }
 
+/// Whether the index of the checkout at `root` holds the hooks file, also
+/// when it is gone from the folder.
+pub(super) fn tracked_by_git(root: &Path) -> bool {
+    let file = format!("{AGENTS_DIR}/{HOOKS_FILE}");
+    git_line(root, &["ls-files", "--error-unmatch", "--", &file]).is_some()
+}
+
 /// Adds the hooks file to the `info/exclude` of the checkout at `root`.
 pub(super) fn exclude_from_git(root: &Path) -> Result<()> {
     let exclude = git_line(

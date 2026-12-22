@@ -175,6 +175,56 @@ fn a_file_git_does_not_ignore_is_left_alone() {
 }
 
 #[test]
+fn an_entry_already_in_an_unignored_file_is_accepted_only_once_git_ignores_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join(AGENTS_DIR);
+    let file = agents.join(HOOKS_FILE);
+    let entry = owned_entry(&bin());
+    let old = owned_entry(Path::new("/old/amplihack-hooks"));
+    // Written before the folder was a repository, by this hooks binary or an
+    // older one: only amplihack's entry, so the file is excluded.
+    for first in [&entry, &old] {
+        let _ = fs::remove_dir_all(dir.path().join(".git"));
+        let _ = fs::remove_file(&file);
+        reconcile(&agents, first).unwrap();
+        assert!(git(dir.path(), &["init", "-q"]), "git init");
+        assert!(!git(
+            dir.path(),
+            &["check-ignore", "-q", ".agents/hooks.json"]
+        ));
+        assert!(reconcile_workspace(dir.path(), &entry).unwrap().is_some());
+        assert!(git(
+            dir.path(),
+            &["check-ignore", "-q", ".agents/hooks.json"]
+        ));
+        let value: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(value, json!({OWNED_KEY: entry}));
+    }
+    // The user's hooks beside it, then the same file tracked, then a tracked
+    // file with only amplihack's entry: left as they are, not excluded.
+    let exclude = dir.path().join(".git/info/exclude");
+    fs::write(&exclude, "").unwrap();
+    let mixed = json!({OWNED_KEY: entry, "user-own": {"Stop": []}}).to_string();
+    let only = json!({OWNED_KEY: entry}).to_string();
+    for (text, track) in [(&mixed, false), (&mixed, true), (&only, true)] {
+        fs::write(&file, text).unwrap();
+        if track {
+            assert!(git(dir.path(), &["add", ".agents/hooks.json"]));
+        }
+        assert_eq!(reconcile_workspace(dir.path(), &entry).unwrap(), None);
+        assert_eq!(&fs::read_to_string(&file).unwrap(), text);
+        assert_eq!(fs::read_to_string(&exclude).unwrap(), "");
+    }
+    // The repository's own rules bring the file back: git would still take it.
+    assert!(git(
+        dir.path(),
+        &["rm", "-q", "-f", "--cached", ".agents/hooks.json"]
+    ));
+    fs::write(dir.path().join(".gitignore"), "!/.agents/hooks.json\n").unwrap();
+    assert_eq!(reconcile_workspace(dir.path(), &entry).unwrap(), None);
+}
+
+#[test]
 fn an_added_folder_goes_where_agy_reads_flags() {
     let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let folder = Path::new("/f");

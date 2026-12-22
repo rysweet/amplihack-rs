@@ -491,34 +491,7 @@ fn a_tracked_hooks_file_is_not_changed_and_agy_still_gets_the_hooks() {
             .expect("run amplihack agy");
         assert!(output.status.success(), "{output:?}");
 
-        let helper = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../amplifier-bundle/tools/workflow_stage_changes.sh");
-        let staged = Command::new("bash")
-            .args(["-c", ". \"$1\" && stage_workflow_changes", "stage"])
-            .arg(&helper)
-            .current_dir(&work)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .output()
-            .expect("run the staging step");
-        assert!(staged.status.success(), "{staged:?}");
-        assert_eq!(
-            git(
-                &work,
-                &[
-                    "diff",
-                    "--cached",
-                    "--name-only",
-                    "--",
-                    ":(glob)**/.agents/**"
-                ],
-            ),
-            "",
-            "started in {below:?}"
-        );
+        assert_eq!(staged_agents_files(&work), "", "started in {below:?}");
         assert_eq!(
             fs::read_to_string(work.join(".agents/hooks.json")).unwrap(),
             theirs
@@ -538,6 +511,111 @@ fn a_tracked_hooks_file_is_not_changed_and_agy_still_gets_the_hooks() {
             "the private folder is removed: {folder}"
         );
     }
+}
+
+/// The files under an `.agents` folder that the recipes' own staging step
+/// stages in the repository at `work`.
+#[cfg(unix)]
+fn staged_agents_files(work: &std::path::Path) -> String {
+    let helper = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../amplifier-bundle/tools/workflow_stage_changes.sh");
+    let staged = Command::new("bash")
+        .args(["-c", ". \"$1\" && stage_workflow_changes", "stage"])
+        .arg(&helper)
+        .current_dir(work)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .expect("run the staging step");
+    assert!(staged.status.success(), "{staged:?}");
+    git(
+        work,
+        &[
+            "diff",
+            "--cached",
+            "--name-only",
+            "--",
+            ":(glob)**/.agents/**",
+        ],
+    )
+}
+
+/// A folder that becomes a repository after a launch wrote the hooks file in
+/// it: the next launch excludes the file, so the recipes' staging step does
+/// not stage it, and agy still gets the hooks from it.
+#[cfg(unix)]
+#[test]
+fn a_hooks_file_older_than_its_repository_is_not_staged() {
+    let run = AgyRun::new();
+    let work = run.work();
+    fs::remove_dir_all(work.join(".git")).unwrap();
+    let launch = ["--subprocess-safe", "--", "-p", "hello"];
+    run.run(&launch, &[]);
+    assert!(work.join(".agents/hooks.json").is_file());
+
+    git(&work, &["init", "-q"]);
+    fs::write(work.join("a.txt"), "a\n").unwrap();
+    fs::remove_file(run.rec.join("hooks.json")).unwrap();
+    run.run(&launch, &[]);
+
+    assert_eq!(staged_agents_files(&work), "");
+    assert_eq!(git(&work, &["diff", "--cached", "--name-only"]), "a.txt\n");
+    let seen: serde_json::Value =
+        serde_json::from_str(&run.read("hooks.json")).expect("agy saw a hooks.json");
+    assert_eq!(owned_commands(&seen, "PreToolUse").len(), 1, "{seen}");
+    assert_eq!(run.read("hooks-folder"), "", "no private folder is needed");
+}
+
+/// The lines `amplihack agy` printed about hooks it did not add.
+#[cfg(unix)]
+fn hook_warnings(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .filter(|l| l.starts_with("amplihack: warning: ") && l.contains("hooks"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// With no hooks binary, or one whose path cannot go in a hook command, the
+/// launch goes on and says in one line on stderr that agy has no amplihack
+/// hooks, why, and what puts them in place.
+#[cfg(unix)]
+#[test]
+fn a_launch_with_no_usable_hooks_binary_says_so_and_goes_on() {
+    use std::os::unix::fs::PermissionsExt;
+    let run = AgyRun::new();
+    fs::remove_file(run.home().join(".local/bin/amplihack-hooks")).unwrap();
+    let missing = run.dir.path().join("missing/amplihack-hooks");
+    let unsafe_path = run.dir.path().join("un safe/amplihack-hooks");
+    fs::create_dir_all(unsafe_path.parent().unwrap()).unwrap();
+    fs::write(&unsafe_path, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&unsafe_path, fs::Permissions::from_mode(0o755)).unwrap();
+    for bin in [&missing, &unsafe_path] {
+        let bin = bin.to_str().unwrap();
+        let env = [("AMPLIHACK_AMPLIHACK_HOOKS_BINARY_PATH", bin)];
+        for args in [
+            &["--subprocess-safe", "--", "-p", "hello"][..],
+            &["--subprocess-safe", "--", "--model", "m-3827"][..],
+        ] {
+            let _ = fs::remove_file(run.rec.join("argv"));
+            let output = run.run(args, &env);
+            assert!(!run.argv().is_empty(), "agy ran: {output:?}");
+            let lines = hook_warnings(&output);
+            assert_eq!(lines.len(), 1, "{output:?}");
+            assert!(lines[0].contains("amplihack install"), "{lines:?}");
+            assert!(lines[0].contains(bin), "the reason is named: {lines:?}");
+        }
+        // A subcommand that runs no agent needs no hooks.
+        let output = run.run(&["--subprocess-safe", "--", "models"], &env);
+        assert!(hook_warnings(&output).is_empty(), "{output:?}");
+    }
+    assert!(!run.work().join(".agents").exists());
+    // With a usable binary there is nothing to say.
+    let output = AgyRun::new().run(&["--subprocess-safe", "--", "-p", "hello"], &[]);
+    assert!(hook_warnings(&output).is_empty(), "{output:?}");
 }
 
 /// Stage two skills (one of them nested) and an agent from the default lists
