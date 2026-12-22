@@ -1,7 +1,9 @@
 //! Issue #3431: whether a usage answer is older than one already held. The
 //! `/usage` text can show figures from before the last reading, with no time
-//! of its own. Use never falls within one window, so a lower figure in the
-//! same window is the older one. Pure functions of their arguments.
+//! of its own, so a lower figure in the same window is taken as the older
+//! one. A fall is possible: an owner can reset a login's allowance in the
+//! middle of its week, and the week keeps its end. A direct reading settles
+//! which it is. Pure functions of their arguments.
 
 use super::usage_parse::{UsageReport, UsageWindow};
 
@@ -17,8 +19,8 @@ const LOWER_BY: f64 = 1.0;
 pub type Figure = (f64, Option<i64>);
 
 /// Whether `new` is lower than `last` with no later reset, so that no new
-/// window explains the fall.
-pub fn lower(last: Figure, new: Figure) -> bool {
+/// window explains the difference.
+fn lower(last: Figure, new: Figure) -> bool {
     let later = (last.1.zip(new.1)).is_some_and(|(l, n)| n > l.saturating_add(SAME_WINDOW_SECS));
     !later && last.0 - new.0 >= LOWER_BY
 }

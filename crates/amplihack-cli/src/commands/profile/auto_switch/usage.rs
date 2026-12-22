@@ -3,7 +3,6 @@
 //! `usage.json`, plus the reset time from Claude's usage-limit message. Passive
 //! only: nothing here makes a request.
 
-use super::super::usage_older::lower;
 use super::state::HostEntry;
 use crate::commands::recipe::run::limit_patterns;
 use serde::{Deserialize, Serialize};
@@ -220,8 +219,7 @@ pub fn reading_from(rl: &RateLimits, now: i64) -> Reading {
 }
 
 /// The newer reading wins; on a tie, the one with the higher usage.
-/// Retained model observations must still have a known, open reset. Of two
-/// from one window of one login, a lower one never wins (issue #3431).
+/// Retained model observations must still have a known, open reset.
 pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
     let mut models = std::collections::BTreeMap::<String, ModelWeek>::new();
     let now = old.map_or(new.observed_at, |o| o.observed_at.max(new.observed_at));
@@ -232,15 +230,6 @@ pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
         .filter(|m| m.resets_at.is_some())
     {
         let replace = models.get(&m.label).is_none_or(|previous| {
-            let fig = |w: &ModelWeek| (w.used_percentage, w.resets_at);
-            if m.login == previous.login && previous.resets_at.is_some_and(|r| r > now) {
-                if lower(fig(previous), fig(m)) {
-                    return false;
-                }
-                if lower(fig(m), fig(previous)) {
-                    return true;
-                }
-            }
             m.observed_at > previous.observed_at
                 || (m.observed_at == previous.observed_at
                     && (m.login.is_some() && m.login != previous.login
@@ -261,8 +250,7 @@ pub fn merge(old: Option<&Reading>, new: Reading) -> Reading {
 /// The reset and observation time to use for a model reading. Session and
 /// aggregate staleness can only prevent a decrease. A resetless increase
 /// inherits the date of an open model window and can otherwise stand only
-/// as part of the direct reading that supplied it. Issue #3431: in one
-/// window the higher figure stays with its own time, whichever came first.
+/// as part of the direct reading that supplied it.
 pub(in crate::commands::profile) fn update_model_week(
     previous: Option<(f64, Option<i64>, i64)>,
     incoming: (f64, Option<i64>, i64),
@@ -284,14 +272,10 @@ pub(in crate::commands::profile) fn update_model_week(
     }
     if let Some((old_used, old_reset, old_at)) = previous {
         if at < old_at {
-            let higher = reset.is_some() && lower((used, reset), (old_used, old_reset));
-            return higher.then_some((reset, at));
+            return None;
         }
         if reset.is_none() {
             return (used > old_used).then_some((old_reset, old_at));
-        }
-        if lower((old_used, old_reset), (used, reset)) {
-            return None;
         }
         if (stale || (!direct && at == old_at)) && used <= old_used {
             return None;

@@ -878,10 +878,9 @@ The weekly figure is the largest of the all-models week and every available
 model week. Request and text probes record each model's percentage, reset
 and observation time in the account's stored usage. Status-line updates also
 record model weeks when supplied. A later reading that omits a model keeps
-its previous observation until its reset, without changing its age. In one
-window a lower figure for a model does not replace a higher one: the higher
-one stays, with its own time. At the reset time the observation expires. A model percentage without a usable
-reset can affect the direct decision but is not retained for passive use.
+its previous observation until its reset, without changing its age. At the
+reset time the observation expires. A model percentage without a usable reset
+can affect the direct decision but is not retained for passive use.
 
 The usage endpoint gives no model's week. When `--models` names the models
 this host's sessions use, each cycle that reads the live login directly also

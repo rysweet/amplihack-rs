@@ -8326,9 +8326,6 @@ holds none. The `/usage` text does. With a model named:
   `reread: <name> gave no week for <models> in this cycle; judged on its other figures`
   is written, and the [call naming the model](#a-model-this-host-uses) still
   applies.
-- **A figure kept.** In one window a lower figure for a model does not
-  replace a higher one. The higher one stays, with its own time, so the
-  `cycle` line shows its age. A later reset starts a new window.
 - **No login with room.** Today's rules decide, and
   [`rotate status`](#rotate-status) prints `model room: no login has room for
   <models>`.
@@ -9333,8 +9330,7 @@ separately. When the rotate ledger cannot be read, a warning is printed on
 stderr, model windows stay unchanged, and usable session and all-models week
 figures are recorded. A stale reading with neither a usable aggregate window
 nor a model update leaves the stored observation time unchanged. With no
-rotate ledger, model windows are recorded as read, except that in one window
-a lower figure for a model does not replace a higher one (issue #3431).
+rotate ledger, model windows are recorded as read.
 
 The field holds profile names, percentages and whole epoch seconds, never an
 e-mail address, account ID or token. The map holds at most 16 entries, the
