@@ -26,7 +26,7 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::tests_fake_http::{FakeHttp, Reply};
-use crate::commands::profile::usage_cmd::{ENV_CREDENTIAL_VARS, Probe};
+use crate::commands::profile::usage_cmd::{CallReply, ENV_CREDENTIAL_VARS, Probe};
 use crate::commands::profile::usage_direct::USAGE_PATH;
 use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::commands::profile::usage_source::{Source, SourceEnv};
@@ -221,9 +221,10 @@ fn a_target_is_ranked_on_its_room_for_the_model() {
     let logins: Vec<Measured> = [
         ("aa-spent", with_model(0.0, 20.0, 98.0)),
         ("bb-unknown", rd(0.0, 5.0, None)),
-        // The more session room and the less weekly room.
+        // One all-models week: the first has more session room, the second
+        // more room for the model.
         ("cc-less", with_model(10.0, 20.0, 60.0)),
-        ("dd-more", with_model(50.0, 40.0, 30.0)),
+        ("dd-more", with_model(70.0, 20.0, 20.0)),
     ]
     .iter()
     .map(|(n, p)| Measured::new(name(n), p))
@@ -238,7 +239,7 @@ fn a_target_is_ranked_on_its_room_for_the_model() {
     };
     let by_model = ["bb-unknown", "dd-more", "cc-less", "aa-spent"];
     assert_eq!(order(settings()), by_model);
-    let today = ["bb-unknown", "dd-more", "cc-less", "aa-spent"];
+    let today = ["bb-unknown", "cc-less", "dd-more", "aa-spent"];
     assert_eq!(order(reporter_deployed()), today);
 }
 
@@ -374,6 +375,50 @@ fn an_old_text_run_of_a_target_shows_no_named_model() {
         log.contains("reread: unknown gave no week for Fable in this cycle"),
         "{log}"
     );
+}
+
+thread_local! {
+    /// The logins whose `/usage` text was run, in order.
+    static ASKED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The entry call naming the model: `aa` answers with a limit.
+fn aa_is_limited(_: &Ctx, who: &ProfileName, _: bool, _: LimitModel, _: Duration) -> CallReply {
+    match who.as_str() {
+        "aa" => CallReply::Limit {
+            spend: false,
+            reset: Some(clock() + 3600),
+        },
+        _ => CallReply::Accepted,
+    }
+}
+
+/// A login is read for the model at most once a cycle. The text of neither
+/// target shows a named model, and the entry call on `aa` meets a limit, so
+/// the choice is made again and falls on `bb`, whose text is not run again.
+#[test]
+fn a_move_refused_by_its_entry_call_runs_no_text_again() {
+    let f = fleet(&["aa", "bb"], &[]);
+    ASKED.with(|a| a.borrow_mut().clear());
+    let table = [("aa", rd(10.0, 10.0, None)), ("bb", rd(30.0, 30.0, None))];
+    let live = with_model(98.0, 50.0, 50.0);
+    let out = run_tuned(&f, settings(), live, &table, &[], Mode::Watch, &|ctx| {
+        ctx.reread = Some(|_, who, _| match who.as_str() {
+            "aa" => (rd(10.0, 10.0, None), None),
+            _ => (rd(30.0, 30.0, None), None),
+        });
+        ctx.model_read = Some(|_, who, _| {
+            ASKED.with(|a| a.borrow_mut().push(who.to_string()));
+            Some(Probed::failed())
+        });
+        ctx.entry_check = Some(aa_is_limited);
+    });
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("bb"), "{log}");
+    assert_eq!(ASKED.with(|a| a.borrow().clone()), ["aa", "bb"], "{log}");
+    let line = "reread: bb gave no week for Fable in this cycle";
+    assert_eq!(log.matches(line).count(), 1, "{log}");
 }
 
 // --- What the operator sees -------------------------------------------------------
