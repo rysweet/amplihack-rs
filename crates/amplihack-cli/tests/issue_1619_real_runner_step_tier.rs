@@ -17,7 +17,7 @@
 //! `issue-1619-child.yaml` exists in two directories: the one amplihack
 //! forwards as `-R`, and the staging directory holding the patched copy. Both
 //! steps declare `model: "strong"`; `[step_tiers]` sets both to `fast`. A
-//! launch on `claude-opus-5[1m]` means the runner read the unpatched copy.
+//! launch on `claude-opus-5-6[1m]` means the runner read the unpatched copy.
 //!
 //! The same two steps, with no `[step_tiers]`, also show what a declared tier
 //! becomes on each harness when the runner launches it: on Codex no `--model`
@@ -42,7 +42,7 @@ use std::process::{Command, Stdio};
 /// from the crate: this test is about what reaches a process, so it must
 /// fail if the shipped mapping changes under it.
 const FAST_MODEL: &str = "claude-haiku-5-5";
-const STRONG_MODEL: &str = "claude-opus-5[1m]";
+const STRONG_MODEL: &str = "claude-opus-5-6[1m]";
 
 /// The recipe named on the command line. Its own agent step is reachable
 /// only by substituting the positional argument; its sub-recipe step is

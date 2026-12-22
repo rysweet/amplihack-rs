@@ -1447,7 +1447,7 @@ Standard Unix home directory. Used to resolve `~/.amplihack`, `~/.npm-global`, a
 ### AMPLIHACK_DEFAULT_MODEL
 
 **Type:** string
-**Default:** `claude-opus-5[1m]` (a concrete model id, not an alias; issue #1421). An empty or whitespace-only value passes no `--model`.
+**Default:** `claude-opus-5-6[1m]` (a concrete model id, not an alias; issue #1421). An empty or whitespace-only value passes no `--model`.
 **Used by:** `configured_default_model()` in `commands/launch/command.rs`
 
 Sets the `--model` amplihack passes to Claude-compatible tools: `claude`,
@@ -1460,12 +1460,12 @@ column, on a launch that is not a recipe agent step; see rank 3 in
 which is a launch with `AMPLIHACK_RECIPE_RUN_ID` set as the recipe runner sets
 it, does not read this variable at all (issue #2804): a value exported in the
 shell that started `amplihack recipe run` leaves every step on its tier's model,
-and a step with no tier gets `--model claude-opus-5[1m]`. To pin one model for
+and a step with no tier gets `--model claude-opus-5-6[1m]`. To pin one model for
 every step of a run, set `AMPLIHACK_FORCE_MODEL` or `model.force`.
 
 | `AMPLIHACK_DEFAULT_MODEL` | What amplihack adds |
 |---|---|
-| unset, or not valid UTF-8 | `--model claude-opus-5[1m]` |
+| unset, or not valid UTF-8 | `--model claude-opus-5-6[1m]` |
 | a model id | `--model` with that id, trimmed of surrounding whitespace; a dotted Claude id is [rewritten to hyphens](#dotted-claude-model-ids) |
 | empty or whitespace-only | nothing; the tool picks its own default |
 
@@ -1556,8 +1556,8 @@ Any other value is passed as-is:
 
 | Passed as-is | Why |
 |---|---|
-| `claude-opus-5-5`, `claude-opus-5-5[1m]` | already hyphenated |
-| `claude-opus-5[1m]` | no minor version (this is the built-in default) |
+| `claude-opus-5-5`, `claude-opus-5-6[1m]` | already hyphenated (the second is the built-in default) |
+| `claude-opus-5` | no minor version |
 | `opus[1m]`, `sonnet` | aliases, not full ids |
 | `gpt-5.1`, `gemini-2.5-pro` | not Claude ids |
 | `claude-3.5-sonnet` | the version comes before the family |

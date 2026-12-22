@@ -94,8 +94,8 @@ fn a_tier_word_after_the_end_of_options_marker_is_not_a_tier() {
 fn a_tier_resolves_to_the_column_model_on_a_claude_compatible_harness() {
     let table = Table::shipped();
     for (tier, expected) in [
-        ("strong", "claude-opus-5[1m]"),
-        ("standard", "claude-sonnet-5-5"),
+        ("strong", "claude-opus-5-6[1m]"),
+        ("standard", "claude-sonnet-5-6"),
         ("fast", "claude-haiku-5-5"),
     ] {
         for harness in ["claude", "rusty", "rustyclawd", "amplifier"] {
@@ -178,7 +178,7 @@ fn the_attached_spelling_resolves_to_the_attached_spelling() {
     let out = resolve(&request("claude", &args, table));
     assert_eq!(
         out.argv,
-        argv(&["--model=claude-sonnet-5-5", "-p"]),
+        argv(&["--model=claude-sonnet-5-6", "-p"]),
         "a rewrite keeps the operator's spelling shape, so nothing downstream that \
          counts arguments sees a different count"
     );

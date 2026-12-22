@@ -83,7 +83,7 @@ The UVX rows describe automatic launcher injection only. Codex accepts explicit 
 
 | Variable | Effect |
 |---|---|
-| `AMPLIHACK_DEFAULT_MODEL` | Sets the model passed to Claude-compatible tools. Unset means `claude-opus-5[1m]`; empty or whitespace-only passes no `--model`; a dotted Claude id is rewritten to hyphens. A recipe agent step (`AMPLIHACK_RECIPE_RUN_ID` set) does not read it. See [`AMPLIHACK_DEFAULT_MODEL`](./environment-variables.md#amplihack_default_model) |
+| `AMPLIHACK_DEFAULT_MODEL` | Sets the model passed to Claude-compatible tools. Unset means `claude-opus-5-6[1m]`; empty or whitespace-only passes no `--model`; a dotted Claude id is rewritten to hyphens. A recipe agent step (`AMPLIHACK_RECIPE_RUN_ID` set) does not read it. See [`AMPLIHACK_DEFAULT_MODEL`](./environment-variables.md#amplihack_default_model) |
 | `AMPLIHACK_COPILOT_NO_ALLOW_ALL` | Set to `1` to suppress `--allow-all` injection for Copilot |
 
 ## Flag injection rules
@@ -97,7 +97,7 @@ The UVX rows describe automatic launcher injection only. Codex accepts explicit 
    set to an empty value outside the LiteLLM gateway path. The value is `AMPLIHACK_LITELLM_MODEL` on the LiteLLM
    gateway path, otherwise `AMPLIHACK_DEFAULT_MODEL` (a dotted Claude id
    rewritten to hyphens, issue #1527), otherwise the concrete id
-   `claude-opus-5[1m]`. The default is a concrete id rather than an alias
+   `claude-opus-5-6[1m]`. The default is a concrete id rather than an alias
    because an alias is resolved by the tool and goes stale with the tool's
    version (issue #1421).
 
@@ -191,8 +191,8 @@ its full flag capabilities.
 
 | Test case | Input | Expected flags |
 |---|---|---|
-| Claude default | `claude`, no extra args | `--model claude-opus-5[1m]` |
-| Claude skip-perms | `claude`, `--skip-permissions` | `--dangerously-skip-permissions --model claude-opus-5[1m]` |
+| Claude default | `claude`, no extra args | `--model claude-opus-5-6[1m]` |
+| Claude skip-perms | `claude`, `--skip-permissions` | `--dangerously-skip-permissions --model claude-opus-5-6[1m]` |
 | Claude pinned model | `claude`, `AMPLIHACK_DEFAULT_MODEL=sonnet` | `--model sonnet` |
 | Copilot default | `copilot`, no extra args | `--allow-all` |
 | Copilot suppressed | `copilot`, `AMPLIHACK_COPILOT_NO_ALLOW_ALL=1` | (no flags) |

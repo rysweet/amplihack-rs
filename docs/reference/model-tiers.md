@@ -61,8 +61,8 @@ no account.
 
 | Tier | Claude-compatible | Codex | Copilot CLI | Gemini CLI | agy |
 |------|-------------------|-------|-------------|------------|-----|
-| `strong` | `claude-opus-5[1m]`, effort `xhigh` | no model named, effort `high` | no model named | `gemini-2.5-pro` | no model named |
-| `standard` | `claude-sonnet-5-5` | no model named, effort `high` | no model named | `gemini-3.5-flash` | no model named |
+| `strong` | `claude-opus-5-6[1m]`, effort `xhigh` | no model named, effort `high` | no model named | `gemini-2.5-pro` | no model named |
+| `standard` | `claude-sonnet-5-6` | no model named, effort `high` | no model named | `gemini-3.5-flash` | no model named |
 | `fast` | `claude-haiku-5-5` | no model named, effort `low` | no model named | `gemini-3.1-flash-lite` | no model named |
 
 Claude ids are concrete, never aliases: an alias is resolved by the CLI, so its
@@ -195,10 +195,10 @@ word from the command line and never substitutes a model name of its own. On a
 Claude-compatible launch amplihack's existing chain then applies, exactly as
 for a launch that never mentioned a model: `AMPLIHACK_LITELLM_MODEL` on a
 gateway launch, else `AMPLIHACK_DEFAULT_MODEL`, else the built-in
-`claude-opus-5[1m]`, with an empty `AMPLIHACK_DEFAULT_MODEL` giving no
+`claude-opus-5-6[1m]`, with an empty `AMPLIHACK_DEFAULT_MODEL` giving no
 `--model` at all. A recipe agent step skips `AMPLIHACK_DEFAULT_MODEL`, so a
 step whose tier falls back, or that declares no tier, gets the built-in
-`claude-opus-5[1m]` whatever the variable is set to, blank included. On Codex and
+`claude-opus-5-6[1m]` whatever the variable is set to, blank included. On Codex and
 Copilot CLI nothing is passed, so the CLI uses its own default;
 `AMPLIHACK_DEFAULT_MODEL` is not consulted there.
 
@@ -269,12 +269,12 @@ The shipped `[claude.strong]` cell names both a model and an effort:
 
 ```toml
 [claude.strong]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 effort = "xhigh"
 ```
 
 A `strong` step on a Claude-compatible tool then launches with
-`--model claude-opus-5[1m] --effort xhigh`. `standard` and `fast` name no
+`--model claude-opus-5-6[1m] --effort xhigh`. `standard` and `fast` name no
 effort, so they launch with a `--model` and no `--effort`.
 
 To change it for one host, write the cell in your own
@@ -297,18 +297,18 @@ the shipped `xhigh` on one host:
 
 ```toml
 [claude.strong]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 ```
 
 To keep the shipped model and only lower the effort, restate the model:
 
 ```toml
 [claude.strong]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 effort = "high"
 ```
 
-A concrete model id written by hand on a step (`--model claude-opus-5[1m]`
+A concrete model id written by hand on a step (`--model claude-opus-5-6[1m]`
 rather than a tier word) gets no tier, no effort and no record line, as before:
 `--effort` appears only where a tier word was present.
 
@@ -358,7 +358,7 @@ itself. Write a cell with no `effort` key only if you want to stop the notice:
 version = 1
 
 [claude.strong]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 ```
 
 Or lower every Claude tier at once with a
@@ -456,7 +456,7 @@ version = 1
 
 # Put reviews on the strongest model, leave fast and strong alone.
 [claude.standard]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 
 # Give this install's Codex a model name, and lower fast-tier effort.
 [codex.fast]
@@ -476,7 +476,7 @@ field inside a cell such as `modle`, are each reported by name and ignored. A
 model id is held to a check of its own: at most 128 bytes, not starting with
 `-`, and drawn from ASCII letters and digits plus `.`, `_`, `-`, `[`, `]`, `@`
 and `:`.
-That admits `claude-opus-5[1m]` and excludes whitespace, control characters and
+That admits `claude-opus-5-6[1m]` and excludes whitespace, control characters and
 anything a shell or a command line would read as structure.
 
 The file is held to the trust rules of `~/.amplihack/config.toml`: one owned by
@@ -600,13 +600,13 @@ that scope on a launch you start yourself. Set to a non-blank value, it
 replaces the model a tier maps to on the `claude` column:
 
 ```sh
-AMPLIHACK_DEFAULT_MODEL='claude-opus-5[1m]' amplihack claude -- --model strong
+AMPLIHACK_DEFAULT_MODEL='claude-opus-5-6[1m]' amplihack claude -- --model strong
 ```
 
 - **A recipe agent step does not read it** (issue #2804). Each step of
   `amplihack recipe run` runs on its tier's model whatever the run inherited,
   and a step with no tier, or whose tier falls back, runs on the built-in
-  `claude-opus-5[1m]`. Use `model.force` or `AMPLIHACK_FORCE_MODEL`, below, to
+  `claude-opus-5-6[1m]`. Use `model.force` or `AMPLIHACK_FORCE_MODEL`, below, to
   pin every step of a run.
 - **It applies to the `claude` column only**: `amplihack claude`, `rusty`,
   `rustyclawd` and `amplifier`. A Codex or Copilot CLI launch does not read it
@@ -683,7 +683,7 @@ local-model Codex launch, which says so on stderr.
 ```text
 Model tiers:
   autodrive-prerequisites: fast → claude-haiku-5-5
-  step-04-design: strong → claude-opus-5[1m], effort xhigh
+  step-04-design: strong → claude-opus-5-6[1m], effort xhigh
   step-05-architecture: strong → codex default model, effort high (the `codex` entry names no model)
   step-06-documentation: standard → copilot default model (no entry in the `copilot` column)
 ```
@@ -693,7 +693,7 @@ which one, beside the model the tier asked for. With
 `AMPLIHACK_FORCE_MODEL=claude-opus-5-5` set for a run, a `standard` step reads:
 
 ```text
-  step-07-tests: standard → claude-opus-5-5 (requested: claude-sonnet-5-5; set by AMPLIHACK_FORCE_MODEL)
+  step-07-tests: standard → claude-opus-5-5 (requested: claude-sonnet-5-6; set by AMPLIHACK_FORCE_MODEL)
 ```
 
 The other two forms are `set by model.force in the user config file` and, on a
@@ -704,11 +704,11 @@ The `set by` text appears whenever one of those three settings decided the
 model, not only when the model differs from the one the tier maps to. A setting
 that happens to be set to the tier's own model still chose it, and sent the
 run's other tiers to the same model, so the line says so. Nothing differs, so
-there is no `requested:` aside. With `AMPLIHACK_FORCE_MODEL=claude-sonnet-5-5` the
+there is no `requested:` aside. With `AMPLIHACK_FORCE_MODEL=claude-sonnet-5-6` the
 same `standard` step reads:
 
 ```text
-  step-07-tests: standard → claude-sonnet-5-5 (set by AMPLIHACK_FORCE_MODEL)
+  step-07-tests: standard → claude-sonnet-5-6 (set by AMPLIHACK_FORCE_MODEL)
 ```
 
 The step status line and its `    Output: ` line are untouched, and the section
@@ -829,14 +829,14 @@ the values it would have accepted.
 
 ```text
 amplihack: model tier `fast` on `claude`: passing `--model claude-haiku-5-5`. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
-amplihack: model tier `strong` on `claude`: passing `--model claude-opus-5[1m]` and `--effort xhigh`. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
+amplihack: model tier `strong` on `claude`: passing `--model claude-opus-5-6[1m]` and `--effort xhigh`. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
 amplihack: model tier `strong` on `codex`: passing `-c model_reasoning_effort=high`; the model stays `codex`'s own. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
 amplihack: model tier `strong` on `claude`: leaving the `--effort` already on the command line alone.
 amplihack: model tier `strong` on `claude`: the installed Claude Code reports version 2.1.320, and `--effort` needs 2.1.329 or later, so this step runs without `--effort xhigh`. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
 amplihack: model tier `strong` has no entry in the `copilot` column, so `copilot` runs on its own default model. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
 amplihack: model tiers: step_tiers.step-99-polish: amplihack staged no recipe declaring a step with that id, so nothing is overridden and every step keeps the tier its recipe declares. Usually the id is mistyped; a recipe amplihack could not read, one larger than the size bound, and one past the candidate cap all look the same from here. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
 amplihack: AMPLIHACK_DEFAULT_MODEL is set, so `claude` is launched with `--model claude-sonnet-5-5` in place of the model its tier maps to. Unset it to restore the mapping. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
-amplihack: passing `--model claude-opus-5[1m]` to `claude` (from amplihack's built-in default for a recipe agent step). AMPLIHACK_DEFAULT_MODEL is not read for a recipe agent step. Set AMPLIHACK_FORCE_MODEL or model.force to pin one model for every step, or map the tier in model-tiers.toml.
+amplihack: passing `--model claude-opus-5-6[1m]` to `claude` (from amplihack's built-in default for a recipe agent step). AMPLIHACK_DEFAULT_MODEL is not read for a recipe agent step. Set AMPLIHACK_FORCE_MODEL or model.force to pin one model for every step, or map the tier in model-tiers.toml.
 amplihack: model tier `strong` on `codex`: passing `-c model_reasoning_effort=medium`; the model stays `codex`'s own. The tier asks for `high`; the column's `max_effort` lowered it. See `amplihack config get model.tier_map` and docs/reference/model-tiers.md.
 ```
 

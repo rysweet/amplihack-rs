@@ -300,7 +300,7 @@ fn a_blank_operator_default_leaves_the_table_in_force() {
     let launch = f.finish(&mut command);
     assert_eq!(
         launch.model(),
-        Some("claude-sonnet-5-5"),
+        Some("claude-sonnet-5-6"),
         "a blank value means `pass nothing and let the CLI decide`; it is not a \
          model the table should lose to. argv: {:?}",
         launch.argv
