@@ -23,7 +23,7 @@ use super::watch::wait_readable;
 use std::path::{Path, PathBuf};
 
 /// The harnesses whose steps record the event.
-pub(crate) const HARNESSES: &[&str] = &["claude", "codex", "copilot", "gemini"];
+pub(crate) const HARNESSES: &[&str] = &["claude", "codex", "copilot", "gemini", "agy"];
 
 /// The folder below the work root that holds one folder per harness.
 const EVENTS_DIR: &str = "events";

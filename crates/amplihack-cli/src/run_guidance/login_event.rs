@@ -60,6 +60,10 @@ impl LimitEnd {
 /// `oauth_creds.json` in the `.gemini` of the user's own home. `None` for
 /// another harness, or when neither variable gives a folder.
 ///
+/// agy has none here (issue #3827): its sign-in is the owner's and is never
+/// read, listed or watched, so an agy limit wait ends at the stated reset,
+/// on guidance or on the owner's stop (see `recipe guidance limit-wait`).
+///
 /// Gemini's is never the private home of one launch (issue #3819): a login
 /// made there reaches the user's home when that launch ends, and the private
 /// home is then gone.
@@ -75,6 +79,7 @@ pub(crate) fn login_file(
         "codex" => ("CODEX_HOME", ".codex", "auth.json"),
         "claude" => ("CLAUDE_CONFIG_DIR", ".claude", ".credentials.json"),
         "copilot" => ("COPILOT_HOME", ".copilot", "config.json"),
+        // "agy" falls here on purpose: see above.
         _ => return None,
     };
     let set = |k: &str| var(k).filter(|v| !v.is_empty());

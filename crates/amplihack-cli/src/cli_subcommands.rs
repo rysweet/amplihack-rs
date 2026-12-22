@@ -884,7 +884,7 @@ pub enum GuidanceCommands {
     /// or a stop signal also ends it. There is no timeout.
     #[command(hide = true)]
     HarnessWait {
-        /// claude, codex, copilot or gemini
+        /// claude, codex, copilot, gemini or agy
         #[arg(long = "harness", value_name = "HARNESS", value_parser = clap::builder::PossibleValuesParser::new(crate::run_guidance::harness_event::HARNESSES))]
         harness: String,
     },
@@ -896,7 +896,7 @@ pub enum GuidanceCommands {
     /// also ends it. It reads the login file only after a write to it.
     #[command(hide = true)]
     LimitWait {
-        /// claude, codex, copilot or gemini
+        /// claude, codex, copilot, gemini or agy
         #[arg(long = "harness", value_name = "HARNESS", value_parser = clap::builder::PossibleValuesParser::new(crate::run_guidance::harness_event::HARNESSES))]
         harness: String,
         /// The reset the limit stop itself stated, in Unix seconds. One

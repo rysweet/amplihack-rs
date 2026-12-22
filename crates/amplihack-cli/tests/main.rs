@@ -701,6 +701,10 @@ mod issue_3819_real_runner_gemini_step;
 // gemini`; a stop that lifts in hours is not.
 #[path = "issue_3819_gemini_short_stop_relaunch.rs"]
 mod issue_3819_gemini_short_stop_relaunch;
+// Issue #3827: a goal-loop limit wait on agy ends at the stated reset and
+// never watches agy's sign-in.
+#[path = "issue_3827_agy_limit_wait.rs"]
+mod issue_3827_agy_limit_wait;
 // `issue_3647_step_tiers_env` pins that AMPLIHACK_STEP_TIERS sets one run's
 // step tiers over the tier file's `[step_tiers]`, entry by entry.
 #[path = "issue_3647_step_tiers_env.rs"]
