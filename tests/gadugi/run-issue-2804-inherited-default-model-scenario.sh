@@ -16,7 +16,7 @@
 # launch says which step it was.
 #   default-model-inherited   AMPLIHACK_DEFAULT_MODEL=claude-sonnet-5-5:
 #                             fast --model claude-haiku-5-5,
-#                             strong --model claude-opus-5[1m]
+#                             strong --model claude-opus-5-6[1m]
 #   force-model-set           AMPLIHACK_FORCE_MODEL=claude-sonnet-5-5:
 #                             fast and strong --model claude-sonnet-5-5
 #
@@ -238,7 +238,7 @@ two_step_case() {
 }
 
 if [ -n "$RUNNER" ] && [ -x "$RUNNER" ]; then
-  two_step_case default-model-inherited claude-haiku-5-5 'claude-opus-5[1m]' \
+  two_step_case default-model-inherited claude-haiku-5-5 'claude-opus-5-6[1m]' \
     AMPLIHACK_DEFAULT_MODEL=claude-sonnet-5-5
   two_step_case force-model-set claude-sonnet-5-5 claude-sonnet-5-5 \
     AMPLIHACK_FORCE_MODEL=claude-sonnet-5-5

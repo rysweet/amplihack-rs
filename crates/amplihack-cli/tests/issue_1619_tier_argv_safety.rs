@@ -225,7 +225,7 @@ fn the_attached_spelling_is_resolved_too() {
     });
     assert_eq!(
         model,
-        Some("claude-sonnet-5-5"),
+        Some("claude-sonnet-5-6"),
         "`--model=<tier>` is the same request as `--model <tier>`: {argv:?}"
     );
 }

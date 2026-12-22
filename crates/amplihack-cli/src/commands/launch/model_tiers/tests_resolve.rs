@@ -94,8 +94,8 @@ fn a_tier_word_after_the_end_of_options_marker_is_not_a_tier() {
 fn a_tier_resolves_to_the_column_model_on_a_claude_compatible_harness() {
     let table = Table::shipped();
     for (tier, expected) in [
-        ("strong", "claude-opus-5[1m]"),
-        ("standard", "claude-sonnet-5-5"),
+        ("strong", "claude-opus-5-6[1m]"),
+        ("standard", "claude-sonnet-5-6"),
         ("fast", "claude-haiku-5-5"),
     ] {
         for harness in ["claude", "rusty", "rustyclawd", "amplifier"] {

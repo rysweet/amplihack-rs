@@ -33,8 +33,8 @@ use std::process::{Output, Stdio};
 /// crate: these tests are about what a process receives, so they must fail if
 /// the shipped mapping changes under them.
 const FAST_MODEL: &str = "claude-haiku-5-5";
-const STRONG_MODEL: &str = "claude-opus-5[1m]";
-const BUILT_IN_DEFAULT: &str = "claude-opus-5[1m]";
+const STRONG_MODEL: &str = "claude-opus-5-6[1m]";
+const BUILT_IN_DEFAULT: &str = "claude-opus-5-6[1m]";
 
 /// A Claude id the shell that started the run exported, which is neither
 /// tier's model.

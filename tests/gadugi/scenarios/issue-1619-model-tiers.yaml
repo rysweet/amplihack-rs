@@ -7,7 +7,7 @@ description: >
   with a fresh HOME and a fresh git project directory per case. The tools are
   stub claude, codex and copilot executables that record their argv. Each
   case runs one agent step declaring `model: "strong"`. Claude receives
-  `--model claude-opus-5[1m]`. Codex receives no --model and
+  `--model claude-opus-5-6[1m]`. Codex receives no --model and
   `-c model_reasoning_effort=high`. Copilot receives no --model. With
   AMPLIHACK_DEFAULT_MODEL set to a Claude id, Claude still receives its
   tier's model, because a recipe agent step does not read that variable

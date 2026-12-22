@@ -34,7 +34,7 @@ use super::table::{Effort, Table, Tier};
 
 /// A Claude model id an operator might export for their Claude launches. It
 /// is the shipped `standard` cell, so it passes validation everywhere.
-const CLAUDE_ID: &str = "claude-sonnet-5-5";
+const CLAUDE_ID: &str = "claude-sonnet-5-6";
 
 fn argv(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_string()).collect()
@@ -350,7 +350,7 @@ fn the_record_names_the_operator_default_as_the_effective_model() {
     let record = out.record.expect("a tiered launch records one line");
     assert_eq!(
         record.requested_model.as_deref(),
-        Some("claude-sonnet-5-5"),
+        Some("claude-sonnet-5-6"),
         "the record still says what the table asked for"
     );
     assert_eq!(
@@ -586,7 +586,7 @@ fn an_over_long_operator_default_is_refused() {
     let out = resolve(&with_default("claude", &args, table, Some(&long)));
     assert_eq!(
         model_of(&out.argv),
-        Some("claude-sonnet-5-5"),
+        Some("claude-sonnet-5-6"),
         "over the length bound, so the table applies: {:?}",
         out.argv
     );
