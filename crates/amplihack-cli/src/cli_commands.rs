@@ -113,7 +113,7 @@ pub enum Commands {
 
 MODEL SELECTION (issues #1421, #1527)
   With no `--model` on the command line, amplihack passes
-  `--model claude-opus-5[1m]`, a concrete id rather than an alias, and names
+  `--model claude-opus-5-6[1m]`, a concrete id rather than an alias, and names
   the model and where it came from on stderr. That outranks the \"model\" in
   ~/.claude/settings.json.
 

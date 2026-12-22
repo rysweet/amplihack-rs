@@ -524,7 +524,7 @@ fn validated_default(selection: ModelSelection, stderr: &mut Vec<String>) -> Mod
 /// anywhere: it was invented at resolution time.
 ///
 /// A concrete id cannot drift that way. Two CLI versions given
-/// `claude-opus-5[1m]` either both honour it or one fails naming the exact
+/// `claude-opus-5-6[1m]` either both honour it or one fails naming the exact
 /// string amplihack asked for — which is a searchable, diagnosable failure
 /// rather than a phantom. The `[1m]` suffix keeps the 1M context window that
 /// `opus[1m]` provided, so this is not a downgrade.
@@ -532,7 +532,7 @@ fn validated_default(selection: ModelSelection, stderr: &mut Vec<String>) -> Mod
 /// It will eventually need updating, and that is accepted: the failure mode of
 /// a stale concrete id is a 404 that names itself. The failure mode of a stale
 /// alias is a 404 naming something the user cannot trace. Prefer the loud one.
-pub(crate) const DEFAULT_MODEL: &str = "claude-opus-5[1m]";
+pub(crate) const DEFAULT_MODEL: &str = "claude-opus-5-6[1m]";
 
 /// A model amplihack is about to put on the command line, and where it came
 /// from, for the #1421 stderr line.

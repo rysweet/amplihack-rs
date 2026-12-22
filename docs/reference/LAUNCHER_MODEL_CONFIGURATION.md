@@ -3,7 +3,7 @@
 ## Default Model Behavior
 
 When you do not name a model, the amplihack launcher passes
-`--model claude-opus-5[1m]` to Claude Code. This is a concrete model id, not an
+`--model claude-opus-5-6[1m]` to Claude Code. This is a concrete model id, not an
 alias. Because amplihack passes a `--model`, its choice outranks the `"model"`
 in your `~/.claude/settings.json`; set `AMPLIHACK_DEFAULT_MODEL` to an empty
 value if you want that file to decide.
@@ -53,7 +53,7 @@ order:
      uses) is rewritten to the hyphenated id Claude Code accepts
      (`claude-opus-5-5`), issue #1527
 
-4. **Built-in default** (`claude-opus-5[1m]`)
+4. **Built-in default** (`claude-opus-5-6[1m]`)
    - Used when `AMPLIHACK_DEFAULT_MODEL` is unset
 
 Whenever amplihack passes a `--model` it did not get from your command line, it
@@ -64,7 +64,7 @@ prints one line to stderr naming the model and where it came from.
 ### Using the Built-in Default
 
 ```bash
-# Passes --model claude-opus-5[1m]
+# Passes --model claude-opus-5-6[1m]
 amplihack launch
 ```
 
@@ -124,7 +124,7 @@ Model selection is **per-session only**. Each time you launch amplihack, the pri
 
 - Command-line flags apply to that session only
 - Environment variables persist across shell sessions (until unset)
-- With neither set, amplihack passes its built-in default, `claude-opus-5[1m]`
+- With neither set, amplihack passes its built-in default, `claude-opus-5-6[1m]`
 
 **To permanently change your default model**, set the environment variable in your shell profile:
 
