@@ -16,6 +16,7 @@ fn s(args: &[&str]) -> Vec<String> {
 const PLAIN: AgyLaunch<'static> = AgyLaunch {
     contract: None,
     guidance: None,
+    framework: None,
 };
 
 fn pointer_target(pointer: &str) -> std::path::PathBuf {
@@ -160,6 +161,7 @@ fn an_unreadable_pointer_is_passed_on_and_the_guidance_drop_is_named() {
     let pointer = FILE_REFERENCE_TEMPLATE.replace("{path}", "/nonexistent/3827/prompt.md");
     let launch = AgyLaunch {
         guidance: Some("guidance block"),
+        framework: None,
         ..PLAIN
     };
     let out = rewrite_agy_passthrough(&s(&["-p", &pointer]), &launch).unwrap();
@@ -173,6 +175,7 @@ fn the_copy_holds_contract_then_task_then_guidance() {
     let launch = AgyLaunch {
         contract: Some("CONTRACT 3827\n"),
         guidance: Some("GUIDANCE 3827"),
+        framework: None,
     };
     let text = compose_prompt("TASK 3827", &launch);
     let c = text.find("CONTRACT 3827").unwrap();

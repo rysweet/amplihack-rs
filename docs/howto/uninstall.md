@@ -12,7 +12,7 @@ The command reads `~/.amplihack/.claude/install/amplihack-manifest.json` and rem
 
 ## What Gets Removed
 
-Uninstall proceeds in four phases:
+Uninstall proceeds in five phases:
 
 | Phase | What is removed |
 |-------|----------------|
@@ -20,6 +20,7 @@ Uninstall proceeds in four phases:
 | **Phase 2 — Tracked directories** | Every directory listed in `manifest.dirs[]` under `~/.amplihack/.claude/`, deepest first |
 | **Phase 3 — Deployed binaries** | `amplihack` and `amplihack-hooks` from `~/.local/bin/` if they appear in `manifest.binaries[]` |
 | **Phase 4 — Hook registrations** | All `amplihack-hooks` and `tools/amplihack/` entries from `~/.claude/settings.json` |
+| **Phase 5 — agy hooks** | The `amplihack` entry in `~/.gemini/config/hooks.json`, when there is one. A repository's own `.agents/hooks.json` is left |
 
 After the command completes, the terminal prints a summary:
 

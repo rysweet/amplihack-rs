@@ -6,6 +6,9 @@
 /// Issue #3827: the runner's generic argv as agy flags, with no prompt
 /// text in argv.
 pub(crate) mod agy_args;
+/// Issue #3827: amplihack's skills and agents as a folder in agy's
+/// workspace.
+pub(crate) mod agy_assets;
 /// Issue #3827: amplihack's hooks in agy's workspace hooks file.
 pub(crate) mod agy_hooks;
 /// Issue #3827: a headless agy launch's `AGY_ERROR` stop report.
@@ -537,11 +540,13 @@ fn run_launch_core(
                     )
                 })
                 .flatten();
+            let framework = agy_assets::prepare(&extra_args);
             agy_args::rewrite_agy_passthrough(
                 &extra_args,
                 &agy_args::AgyLaunch {
                     contract,
                     guidance: guidance.block(),
+                    framework: framework.as_deref(),
                 },
             )?
         }

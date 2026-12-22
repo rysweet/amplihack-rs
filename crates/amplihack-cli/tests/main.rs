@@ -705,6 +705,9 @@ mod issue_3819_gemini_short_stop_relaunch;
 // never watches agy's sign-in.
 #[path = "issue_3827_agy_limit_wait.rs"]
 mod issue_3827_agy_limit_wait;
+// Issue #3827: a recipe agent step runs on agy through the pinned runner.
+#[path = "issue_3827_real_runner_agy_step.rs"]
+mod issue_3827_real_runner_agy_step;
 // `issue_3647_step_tiers_env` pins that AMPLIHACK_STEP_TIERS sets one run's
 // step tiers over the tier file's `[step_tiers]`, entry by entry.
 #[path = "issue_3647_step_tiers_env.rs"]

@@ -1205,7 +1205,7 @@ Each error is one line, printed as `error: MESSAGE`, with exit 1.
 | Invalid `--profile` | `register`, `claude --supervise` | `--profile: names match [A-Za-z0-9][A-Za-z0-9._-]{0,63}, without '..' or a trailing '.'`. This is the text `amplihack profile` gives; a reserved name such as `CON` gets the same text. |
 | Profile directory missing | `register`, `claude --supervise` | `--profile: the profile's directory must exist under the profile root and must not be a symlink` |
 | `--env` name not allowed | `register` | `--env: only these variables can be recorded: LIST` |
-| `--env` malformed | `register` | `--env: expected KEY=VALUE`, `--env: value must be at most 4096 bytes, with no control characters`, or for `AMPLIHACK_AGENT_BINARY` `--env: value must be one of claude, copilot, codex, gemini or amplifier` |
+| `--env` malformed | `register` | `--env: expected KEY=VALUE`, `--env: value must be at most 4096 bytes, with no control characters`, or for `AMPLIHACK_AGENT_BINARY` `--env: value must be one of claude, copilot, codex, gemini, agy or amplifier` |
 | `--pid` not usable | `register` | `process PID is not a claude process of this user` |
 | Target in print mode | `register` | `process PID is a claude -p run, not an interactive session` |
 | No process and missing flags | `register` | `no claude process found; pass --session, --window, --dir and --conversation` |

@@ -176,6 +176,25 @@ pub fn run_uninstall() -> Result<()> {
         }
     }
 
+    // Issue #3827: the manifests an agy launch wrote into the staged framework
+    // name skills and agents that have just gone.
+    match fs::remove_dir_all(claude_dir.join(".agents")) {
+        Ok(()) => removed_any = true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => println!("  ⚠️  Could not remove the agy manifests: {error}"),
+    }
+
+    // Issue #3827: amplihack's hooks in agy's global hooks file name a binary
+    // that has just gone.
+    match super::agy::uninstall_hooks(&super::paths::home_dir()?) {
+        Ok(true) => {
+            removed_any = true;
+            println!("  ✅ agy hooks removed from ~/.gemini/config/hooks.json");
+        }
+        Ok(false) => {}
+        Err(error) => println!("  ⚠️  Could not clean agy hooks: {error:#}"),
+    }
+
     let _ = fs::remove_file(&manifest_path);
 
     // Issue #3220: the skills and agents index names files this uninstall has

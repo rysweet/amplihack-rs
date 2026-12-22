@@ -31,8 +31,10 @@
 //! The flags amplihack adds go before the caller's arguments, so that they
 //! are read as flags whatever agy makes of the arguments after the prompt.
 //!
-//! An interactive `amplihack agy` with no prompt gets its arguments back
-//! unchanged.
+//! `--add-dir <framework>` is added to every launch that is not one of agy's
+//! subcommands, when amplihack's skills or agents are installed
+//! ([`super::agy_assets`]). Apart from that, an interactive `amplihack agy`
+//! with no prompt gets its arguments back unchanged.
 
 use super::gemini_args::read_pointed_prompt;
 use super::passthrough_rewrite::{PromptBlock, Rewritten, write_private_file};
@@ -60,6 +62,9 @@ pub(crate) struct AgyLaunch<'a> {
     pub contract: Option<&'a str>,
     /// The run's operator-guidance block (#2535), put after the task.
     pub guidance: Option<&'a str>,
+    /// The folder holding amplihack's skills and agents, added to agy's
+    /// workspace ([`super::agy_assets`]).
+    pub framework: Option<&'a std::path::Path>,
 }
 
 /// Which prompt flag a token is, with its value when attached.
@@ -212,6 +217,10 @@ pub(crate) fn rewrite_agy_passthrough(
         i += consumed;
     }
     let mut front: Vec<String> = Vec::new();
+    if let Some(framework) = launch.framework {
+        front.push(ADD_DIR.to_string());
+        front.push(framework.to_string_lossy().into_owned());
+    }
     if headless && !has_permission_choice(args) {
         front.push(SKIP_PERMISSIONS.to_string());
     }

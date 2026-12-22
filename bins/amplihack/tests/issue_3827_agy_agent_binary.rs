@@ -452,3 +452,145 @@ fn amplihack_agy_skips_the_workspace_file_when_the_global_file_has_its_hooks() {
         "no workspace hooks file when the global file holds amplihack's hooks"
     );
 }
+
+/// Stage two skills (one of them nested) and an agent from the default lists
+/// under the private HOME's installed framework, and one of each that the
+/// default lists leave out.
+#[cfg(unix)]
+fn stage_framework(run: &AgyRun) -> PathBuf {
+    let staged = run.home().join(".amplihack/.claude");
+    for skill in ["default-workflow", "group/pr-guide", "not-listed-3827"] {
+        let dir = staged.join("skills").join(skill);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: s\ndescription: d\n---\nbody\n",
+        )
+        .unwrap();
+    }
+    for agent in ["core/reviewer", "core/not-listed-3827"] {
+        let file = staged.join("agents").join(format!("{agent}.md"));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "---\nname: a\ndescription: d\n---\nbody\n").unwrap();
+    }
+    staged
+}
+
+/// The names a discovery manifest of the staged framework lists.
+#[cfg(unix)]
+fn listed(staged: &std::path::Path, manifest: &str) -> (String, Vec<String>) {
+    let text = fs::read_to_string(staged.join(".agents").join(manifest)).expect(manifest);
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let entry = &value["entries"][0];
+    let names = entry["include_only"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.as_str().map(str::to_string))
+        .collect();
+    (
+        entry["path"].as_str().unwrap_or_default().to_string(),
+        names,
+    )
+}
+
+#[cfg(unix)]
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let output = amplihack_git::command_in(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// A launch adds the installed framework to agy's workspace, with discovery
+/// manifests that name the skills and agents on the user's lists. agy reads
+/// no skill from outside a workspace folder, so the folder itself is added.
+#[cfg(unix)]
+#[test]
+fn amplihack_agy_adds_the_installed_skills_and_agents_to_the_workspace() {
+    let run = AgyRun::new();
+    let staged = stage_framework(&run);
+    let staged_arg = staged.to_string_lossy().into_owned();
+    for args in [
+        &["--subprocess-safe", "--", "-p", "hello"][..],
+        &["--subprocess-safe", "--", "--model", "m-3827"][..],
+        &["--subprocess-safe"][..],
+    ] {
+        run.run(args, &[]);
+        let argv = run.argv();
+        assert!(
+            argv.windows(2)
+                .any(|w| w[0] == "--add-dir" && w[1] == staged_arg),
+            "{args:?}: {argv:?}"
+        );
+    }
+    assert_eq!(
+        listed(&staged, "skills.json"),
+        (
+            "skills".to_string(),
+            vec!["default-workflow".to_string(), "group/pr-guide".to_string()]
+        )
+    );
+    assert_eq!(
+        listed(&staged, "agents.json"),
+        ("agents".to_string(), vec!["core/reviewer.md".to_string()])
+    );
+
+    // A skill gone from the install leaves the manifest at the next launch.
+    fs::remove_dir_all(staged.join("skills/group")).unwrap();
+    run.run(&["--subprocess-safe", "--", "-p", "again"], &[]);
+    assert_eq!(listed(&staged, "skills.json").1, ["default-workflow"]);
+}
+
+/// A subcommand of agy's keeps its place as the first argument.
+#[cfg(unix)]
+#[test]
+fn an_agy_subcommand_gets_no_added_folder() {
+    let run = AgyRun::new();
+    stage_framework(&run);
+    for sub in ["models", "acp"] {
+        run.run(&["--subprocess-safe", "--", sub], &[]);
+        assert_eq!(run.argv(), [sub]);
+    }
+}
+
+/// What amplihack writes for agy never shows up as a change to commit, also
+/// when the step starts in a folder below the root of the checkout.
+#[cfg(unix)]
+#[test]
+fn the_files_written_for_agy_are_not_changes_to_commit() {
+    for below in ["", "crates/one"] {
+        let run = AgyRun::new();
+        stage_framework(&run);
+        let work = run.work();
+        fs::remove_dir_all(work.join(".git")).unwrap();
+        git(&work, &["init", "-q"]);
+        let cwd = work.join(below);
+        fs::create_dir_all(&cwd).unwrap();
+        let output = run
+            .command(&["--subprocess-safe", "--", "-p", "hello"], &[])
+            .current_dir(&cwd)
+            .output()
+            .expect("run amplihack agy");
+        assert!(output.status.success(), "{output:?}");
+        assert!(cwd.join(".agents/hooks.json").is_file());
+        assert_eq!(
+            git(
+                &work,
+                &[
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=all",
+                    "--",
+                    ":(glob)**/.agents/**",
+                ],
+            ),
+            "",
+            "started in {below:?}"
+        );
+    }
+}

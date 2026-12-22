@@ -253,6 +253,7 @@ Understand the philosophy and architecture behind amplihack.
 - [Stop Background Jobs by PID](howto/stop-background-jobs-by-pid.md) - Stop your own job by `$!` or process group, never by pattern, and time-box tests with the runner's options (#2582)
 - [Agent Prompt Channels Reference](reference/agent-prompt-channels.md) - Per-launch-path channels, the contract file, the Claude Code 2.1.319 version gate, the `amplihack claude` passthrough rewrite and errors
 - [Gemini Agent Binary Reference](reference/gemini-agent-binary.md) - `amplihack gemini`: resolution, launch flags, the private prompt copy, the per-launch hooks settings file, and the hooks Gemini has no equivalent for (#3819)
+- [agy Agent Binary Reference](reference/agy-agent-binary.md) - `amplihack agy`, Google's Antigravity CLI: resolution, launch flags, hooks, skills and agents, limit stops, and where agy differs from its documentation (#3827)
 - [Launcher Output Streams Reference](reference/launcher-output-streams.md) - Launcher notices go to stderr, so stdout of `amplihack <agent> -p` is only the agent's output (#2585)
 - [Check Agent Processes for Prompt Text](howto/check-agent-argv-for-prompt-text.md) - Run the `/proc` check and fix version-gate failures
 - [Large Payload Delivery Reference](reference/large-payload-delivery.md) - `file-reference` mode, sync and async stdin writers, runner value spill, UTF-8 truncation, reasoner bounds, `--prompt-file`, and `workflow_body_file.sh`

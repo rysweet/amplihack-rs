@@ -1,0 +1,180 @@
+# agy Agent Binary Reference
+
+`agy`, Google's Antigravity CLI, is an agent binary on a par with `codex` and
+`gemini` (issue #3827). This page says how amplihack resolves it, starts it,
+gives it a prompt, its hooks, its skills and its agents, and reads its limit
+stops. The flags are those of agy 1.6.1, read from `agy --help` (frozen in
+`crates/amplihack-cli/src/commands/launch/fixtures/agy-help-1.6.1.txt`).
+Everything else comes from the
+[Antigravity documentation](https://antigravity.google/docs/cli/headless), or
+from agy 1.6.1 itself where [the two differ](#where-agy-161-differs-from-its-documentation).
+
+amplihack never installs agy. `amplihack agy` runs the `agy` it finds on
+`PATH`. It stores no credential, and never reads, lists, copies or watches
+agy's sign-in.
+
+## Resolution
+
+Each layer of [Active Agent Binary](active-agent-binary.md) can name `agy`:
+
+| Layer | Names agy when |
+|---|---|
+| `AMPLIHACK_AGENT_BINARY` | the value is `agy` |
+| `agent.binary` setting | the value is `agy` |
+| Session marker | `ANTIGRAVITY_CONVERSATION_ID` is in the environment |
+| `amplihack agy` | the children it starts carry `AMPLIHACK_AGENT_BINARY=agy`, tagged `session:agy` |
+
+The marker comes after the Claude Code markers and before the Gemini ones.
+
+## Launch
+
+`amplihack agy -- <arguments>` starts agy in the current directory. Recipe
+agent steps, auto-mode and auto-drive reach agy through the same path, so
+these rules apply to them too:
+
+| Caller passes | agy receives |
+|---|---|
+| `-p`, `--print` or `--prompt` with text, or the runner's `-p <pointer sentence>` | the same flag and a pointer to a private 0600 copy, with `--add-dir <private folder>` |
+| a prompt with no `--dangerously-skip-permissions` and no `--mode` | `--dangerously-skip-permissions` as well |
+| `--add-dir`, `--model`, `--effort` | unchanged |
+| any launch that is not an agy subcommand, with amplihack installed | `--add-dir ~/.amplihack/.claude` as well, for [skills and agents](#skills-and-agents) |
+| anything after `--`, and an agy subcommand | unchanged |
+
+`--dangerously-skip-permissions` is agy's documented flag for a run with no one
+to answer a permission request. Without it agy refuses the tool and still exits
+0, so a step would look finished. A caller's own permission flag or `--mode` is
+never replaced.
+
+agy prints its reply on stdout, which amplihack leaves alone. A second prompt
+flag stops the launch.
+
+### Prompt and system-prompt text
+
+The private copy holds amplihack's routing contract, a `---` line, the task,
+and the run's operator guidance if there is any. The contract is the text
+Claude Code gets through `--append-system-prompt-file`; the same opt-out
+(`AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1`) and `text.routing` setting apply. agy
+has no flag for a system-prompt file. The copy is removed when agy exits. A
+prompt file the launcher cannot read is passed on unchanged, with a warning.
+
+## Hooks
+
+agy reads hooks from `.agents/hooks.json` in its workspace and from
+`~/.gemini/config/hooks.json`. In either file amplihack owns one key,
+`amplihack`, and keeps every other key.
+
+| Who writes | File | When |
+|---|---|---|
+| `amplihack agy` | `.agents/hooks.json` in the directory agy starts in | before each launch that runs an agent, unless the global file already holds amplihack's hooks |
+| `amplihack install` | `~/.gemini/config/hooks.json`, or the repository's `.agents/hooks.json` for the repo-local scope | when `agy` is on `PATH`; an automatic re-stage writes neither |
+
+A launch does not depend on an install having written hooks. The write takes a
+lock, replaces the file by a rename and reads it back. It is refused when
+`.agents` or the file is a link, or when the file is not a JSON object. The
+launch then goes on without amplihack's hooks and prints a warning.
+
+When amplihack creates the workspace file inside a git checkout, it adds the
+file to the checkout's `info/exclude`, so a recipe does not commit it. A file
+that was already there is not excluded. The entry stays after agy exits,
+because another launch in the same folder may be using it.
+
+`amplihack uninstall` removes the entry from the global file. It leaves
+workspace files, whose hooks then name a missing binary; agy goes on when a
+hook cannot run.
+
+Each hook runs `env AMPLIHACK_HOOK_PROTOCOL=agy <amplihack-hooks> <subcommand>`.
+
+| amplihack hook | Event | Notes |
+|---|---|---|
+| `session-start` | `SessionStart` | added context is an `injectSteps` system message |
+| `pre-tool-use` | `PreToolUse` | `run_command` is checked as `Bash`, `write_file` as `Write`, `edit_file` as `Edit`, `read_file` as `Read`; a refusal is `{"decision":"deny","reason":…}` |
+| `post-tool-use` | `PostToolUse` | added context and operator guidance are appended to the tool's result with `overwriteResult` |
+| `stop` | `Stop` | a request to go on (lock mode) is `{"decision":"continue","reason":…}` |
+
+agy runs the tool when a hook exits non-zero. A `PreToolUse` check that cannot
+run therefore answers with a refusal and exits 0. A hook binary that cannot
+start at all, or one that times out, does not stop the tool.
+
+### Hooks with no agy equivalent
+
+| amplihack hook | Claude Code event | What its absence changes |
+|---|---|---|
+| `workflow-classification-reminder`, `user-prompt-submit` | `UserPromptSubmit` | A prompt typed in an interactive session gets no routing reminder. A headless launch has the routing contract in its prompt. |
+| `session-stop-event` | `SessionEnd` | A session that joined a Signal channel does not leave it when it ends. |
+| `pre-compact` | `PreCompact` | The conversation is not exported before agy compacts it. |
+| `limit-resume` | `StopFailure` (background) | A session stopped by a usage limit is not woken inside the session at the reset. |
+| `move-resume` | `Stop` (background) | No login move is resumed inside a running session. |
+
+agy's transcript is not a Claude transcript, so its path is not read. Power
+steering and reflection, which read it, let an agy turn end; lock mode works.
+`AMPLIHACK_EXTRA_HOOKS_FILE` hooks are written for Claude Code and are not
+applied to an agy step.
+
+## Skills and agents
+
+`amplihack agy` adds the installed framework, `~/.amplihack/.claude`, to agy's
+workspace. Its `.agents/skills.json` and `.agents/agents.json` are agy
+[discovery manifests](https://antigravity.google/docs/customization-discovery)
+that name the skills and agents on the user's `lists.set` and `lists.enabled`
+settings, nested skills included. Each launch brings them up to date. Nothing
+is copied, and nothing is written in the user's checkout for them.
+
+agy gives all skills, agents and MCP tools 20,000 tokens for their
+descriptions together. With `lists.set = "all"` it may show some by name only.
+
+What has no equivalent:
+
+- Slash commands. agy makes one from each skill, so `/default-workflow` works
+  in an interactive session. amplihack's own command files
+  (`/amplihack:lock` and the rest) are not delivered.
+- `@path` includes in an agent's text. agy shows the line as it is and does not
+  read the file in.
+
+## Model tiers
+
+The shipped `agy` column has no cells, so each tier runs agy's own default
+model and the record names `agy` and the tier. An `[agy.<tier>]` cell reaches
+agy as `--model` and `--effort`. See [model tiers](model-tiers.md).
+
+## Limit stops
+
+When a headless turn ends on a model error, agy prints one `AGY_ERROR: {…}`
+line on stderr and exits 3. `amplihack agy` passes stderr on, reads that line,
+and for a quota stop prints one line of its own,
+`agy usage limit (<kind>): <message> · resets <UTC instant>`, which the limit
+readers shared by every harness recognise.
+
+| agy error | Limit kind | Reset |
+|---|---|---|
+| a quota stop that names credits | credits | none |
+| a quota stop that names a spend or spending cap | spend | none |
+| a quota stop that names a weekly window | weekly | the one the report states, if any |
+| any other quota stop | session | the one the report states, if any |
+| a capacity shortage, or a stop agy marks retryable, with no reset | not a limit | |
+| every other error | not a limit | |
+
+A quota stop is a `RESOURCE_EXHAUSTED` status, a code of 429, or one of agy's
+own phrases such as `Usage limit reached`.
+
+These shapes come from agy 1.6.1's release notes and message texts. No live
+quota stop was seen. The documentation names no keys for the report, so
+amplihack accepts several spellings of each.
+
+The recipe runner's own retry of a 429 is left as it is: `amplihack agy` does
+not start agy again after a short stop, as `amplihack gemini` does. An
+auto-drive run waits for the stated reset, for guidance or for the owner's
+stop. It does not watch agy's sign-in, so a new login does not end the wait.
+`agy` is not a value of `agent.overflow_harnesses`.
+
+No usage record is written to `agent-usage.jsonl` for an agy step.
+
+## Where agy 1.6.1 differs from its documentation
+
+| Subject | Documentation | agy 1.6.1 |
+|---|---|---|
+| Sign-in storage | the OS keyring | With no desktop keyring, agy uses a file store when it detects an SSH session (`SSH_CONNECTION` set) and otherwise stops with `authentication required`. amplihack does not set that variable. |
+| Hook environment | no variable is listed | Hooks get `ANTIGRAVITY_CONVERSATION_ID`. |
+| Paths in a workspace manifest | absolute and `~` paths work | A path outside the folder holding the manifest is refused (`escapes workspace` in agy's log), and a linked skill whose target is outside is skipped. |
+
+The global hooks file was not tried on a live agy. Its path is the one on the
+[hooks page](https://antigravity.google/docs/hooks).

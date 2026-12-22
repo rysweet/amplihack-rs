@@ -223,9 +223,9 @@ marker that a run ended abnormally.
 grep amplihack.recipe.failure_class run.log | jq -r '.class + " " + .action'
 ```
 
-A `usage_limit` marker whose evidence holds a Gemini quota stop that stated
+A `usage_limit` marker whose evidence holds a Gemini or agy quota stop that stated
 its reset has one more field, `limit_resets_at`: that reset in Unix seconds,
-counted from the stop (issue #3819). Every other marker leaves it out. The
+counted from the stop (issues #3819 and #3827). Every other marker leaves it out. The
 `reasoning` then quotes the same instant, as `it resets 2026-10-18T17:30:15Z`.
 The goal loop passes it to its usage-limit wait
 ([Waits after a repeated pre-agent failure](autodrive-goal-loop.md#waits-after-a-repeated-pre-agent-failure)).

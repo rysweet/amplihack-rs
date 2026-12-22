@@ -170,10 +170,9 @@ impl Drop for FolderLock {
     }
 }
 
-/// Sets amplihack's entry in the `hooks.json` inside `dir` (an `.agents`
-/// folder or agy's global config folder) to `desired`; see the module
-/// documentation.
-pub(crate) fn reconcile(dir: &Path, desired: &Value) -> Result<Reconciled> {
+/// Creates `dir` when it does not exist, and refuses a link or a file in its
+/// place.
+pub(crate) fn plain_dir(dir: &Path) -> Result<()> {
     fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let meta = fs::symlink_metadata(dir)?;
     ensure!(
@@ -181,6 +180,14 @@ pub(crate) fn reconcile(dir: &Path, desired: &Value) -> Result<Reconciled> {
         "refusing {}: it is not a plain folder",
         dir.display()
     );
+    Ok(())
+}
+
+/// Sets amplihack's entry in the `hooks.json` inside `dir` (an `.agents`
+/// folder or agy's global config folder) to `desired`; see the module
+/// documentation.
+pub(crate) fn reconcile(dir: &Path, desired: &Value) -> Result<Reconciled> {
+    plain_dir(dir)?;
     let _lock = FolderLock::take(dir)?;
     let path = dir.join(HOOKS_FILE);
     let original = regular_json(&path)?;
@@ -220,6 +227,37 @@ pub(crate) fn reconcile(dir: &Path, desired: &Value) -> Result<Reconciled> {
     })
 }
 
+/// Takes amplihack's entry out of the `hooks.json` inside `dir`, and says
+/// whether there was one. Other hooks stay; a file left with none is removed.
+pub(crate) fn remove_owned(dir: &Path) -> Result<bool> {
+    let path = dir.join(HOOKS_FILE);
+    if !dir.is_dir() || regular_json(&path)?.is_none_or(|v| v.get(OWNED_KEY).is_none()) {
+        return Ok(false);
+    }
+    let _lock = FolderLock::take(dir)?;
+    let Some(Value::Object(mut map)) = regular_json(&path)? else {
+        return Ok(false);
+    };
+    if map.remove(OWNED_KEY).is_none() {
+        return Ok(false);
+    }
+    if map.is_empty() {
+        fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
+        return Ok(true);
+    }
+    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+    staged
+        .as_file()
+        .set_permissions(fs::metadata(&path)?.permissions())?;
+    staged.write_all(serde_json::to_string_pretty(&map)?.as_bytes())?;
+    staged.write_all(b"\n")?;
+    staged.as_file().sync_all()?;
+    staged
+        .persist(&path)
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(true)
+}
+
 /// Whether agy's global hooks file under `home` already holds an amplihack
 /// entry. Only that file is read.
 pub(crate) fn global_holds_ours(home: &Path) -> bool {
@@ -229,27 +267,31 @@ pub(crate) fn global_holds_ours(home: &Path) -> bool {
     )
 }
 
-/// Adds the workspace hooks file to the `info/exclude` of the git checkout
+/// Adds `path`, relative to `cwd`, to the `info/exclude` of the git checkout
 /// holding `cwd`. Nothing happens outside a checkout or when git is missing.
-pub(crate) fn exclude_from_git(cwd: &Path) -> Result<()> {
-    let out = amplihack_git::command_in(cwd)
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "info/exclude",
-        ])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output();
-    let Ok(out) = out else {
+pub(crate) fn exclude_from_git(cwd: &Path, path: &str) -> Result<()> {
+    let ask = |args: &[&str]| -> Option<String> {
+        let out = amplihack_git::command_in(cwd)
+            .arg("rev-parse")
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|out| out.status.success())?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        Some(text.trim_end_matches(['\n', '\r']).to_string())
+    };
+    // `--show-prefix` is empty at the root of the checkout, else it ends
+    // with a slash.
+    let (Some(exclude), Some(prefix)) = (
+        ask(&["--path-format=absolute", "--git-path", "info/exclude"]),
+        ask(&["--show-prefix"]),
+    ) else {
         return Ok(());
     };
-    if !out.status.success() {
-        return Ok(());
-    }
-    let exclude = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    let line = format!("/{AGENTS_DIR}/{HOOKS_FILE}");
+    let exclude = PathBuf::from(exclude);
+    let line = format!("/{prefix}{path}");
     let existing = fs::read_to_string(&exclude).unwrap_or_default();
     if existing.lines().any(|l| l.trim() == line) {
         return Ok(());
@@ -267,7 +309,7 @@ pub(crate) fn exclude_from_git(cwd: &Path) -> Result<()> {
     } else {
         "\n"
     };
-    writeln!(file, "{sep}# amplihack agy hooks (issue #3827)\n{line}")?;
+    writeln!(file, "{sep}# amplihack agy launch (issue #3827)\n{line}")?;
     Ok(())
 }
 
@@ -326,7 +368,7 @@ pub(crate) fn prepare(args: &[String], cwd: &Path, home: Option<&Path>) -> Prepa
     match reconcile(&dir, &owned_entry(&target.bin)) {
         Ok(done) => {
             if done.created
-                && let Err(error) = exclude_from_git(cwd)
+                && let Err(error) = exclude_from_git(cwd, &format!("{AGENTS_DIR}/{HOOKS_FILE}"))
             {
                 tracing::warn!("agy hooks file not added to git's exclude list: {error:#}");
             }

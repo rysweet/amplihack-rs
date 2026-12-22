@@ -159,8 +159,8 @@ fn git(dir: &Path, args: &[&str]) -> bool {
 fn a_created_file_is_excluded_from_git_once() {
     let dir = tempfile::tempdir().unwrap();
     assert!(git(dir.path(), &["init", "-q"]), "git init");
-    exclude_from_git(dir.path()).unwrap();
-    exclude_from_git(dir.path()).unwrap();
+    exclude_from_git(dir.path(), ".agents/hooks.json").unwrap();
+    exclude_from_git(dir.path(), ".agents/hooks.json").unwrap();
     let exclude = fs::read_to_string(dir.path().join(".git/info/exclude")).unwrap();
     assert_eq!(
         exclude.matches("/.agents/hooks.json").count(),
@@ -169,7 +169,7 @@ fn a_created_file_is_excluded_from_git_once() {
     );
     // Outside a checkout nothing happens.
     let plain = tempfile::tempdir().unwrap();
-    exclude_from_git(plain.path()).unwrap();
+    exclude_from_git(plain.path(), ".agents/hooks.json").unwrap();
 }
 
 #[test]
