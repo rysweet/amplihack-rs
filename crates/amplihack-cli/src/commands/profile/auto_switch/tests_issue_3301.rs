@@ -248,13 +248,17 @@ fn issue_3431_an_old_text_answer_does_not_replace_open_stored_windows() {
     assert_eq!(kept.observed_at, NOW);
     assert_eq!(kept.source, ReadingSource::Direct);
 
-    // The stored session has ended: the answer's is taken, the open week
-    // stays, and the reading does not look newer than that week.
+    // The stored session has ended: an answer from that window gives nothing.
+    let ended = reading((34.0, NOW + 7200), 38.0);
+    record_usage_at(&state.root, &[ended], NOW + 7250).unwrap();
+    assert_eq!(stored(), kept);
+
+    // An answer with the next session gives that one. The open week stays.
     let next = reading((5.0, NOW + 7200 + 18_000), 38.0);
     record_usage_at(&state.root, &[next], NOW + 7300).unwrap();
     let kept = stored();
     assert_eq!(figures(&kept), (Some(5.0), Some(40.0)));
-    assert_eq!(kept.observed_at, NOW);
+    assert_eq!(kept.observed_at, NOW + 7300);
 
     // An answer that is not old is stored whole, as before.
     let newer = reading((6.0, NOW + 7200 + 18_000), 41.0);

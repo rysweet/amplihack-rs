@@ -1204,7 +1204,9 @@ no time of its own (issue #3431). A text answer whose session or all-models
 week is one point or more below the last reading, with no later reset, is
 old. For the live login it is stale and is read again once; a second such
 answer counts as a failed read. The model weeks of an old text answer are not
-taken as read in the cycle, for the live login or for a target.
+taken as read in the cycle, for the live login or for a target. Its session
+and all-models figures do not replace stored ones whose windows are still
+open.
 
 Each cycle reads the live login itself with passive readings off as well
 (issue #3392). A stored reading is the server's figure when it was taken,

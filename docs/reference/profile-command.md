@@ -9321,15 +9321,20 @@ When a session or all-models reading falls below its peak, a fresh reading
 can still report a newly observed model window or a rise in a current model's
 usage. Those model observations reach the rotation decision and are recorded
 with their own times and resets. Lower and older model figures leave the
-retained evidence alone. The same rule applies to the rotator's Claude fallback
-after an HTTP 429 response from the usage endpoint. Session and all-models
-figures are recorded as read. The display and rotator apply their peaks
+retained evidence alone. The same rule applies to the rotator's Claude
+fallback after an HTTP 429 response from the usage endpoint. Session and
+all-models figures are recorded as read, except those of an old answer from a
+`claude` fallback: one with a session or all-models week one point or more
+below the stored figure and no later reset. The stored windows that are still
+open then stay, and the answer only gives an open window where the stored one
+has ended or was never read. When it gives none, the stored reading keeps its
+own time and source (issue #3431). The display and rotator apply their peaks
 separately. When the rotate ledger cannot be read, a warning is printed on
 stderr, model windows stay unchanged, and usable session and all-models week
 figures are recorded. A stale reading with neither a usable aggregate window
-nor a model update leaves the stored observation time unchanged. With no rotate
-ledger, model windows are recorded as read, except that in one window a lower
-figure for a model does not replace a higher one (issue #3431).
+nor a model update leaves the stored observation time unchanged. With no
+rotate ledger, model windows are recorded as read, except that in one window
+a lower figure for a model does not replace a higher one (issue #3431).
 
 The field holds profile names, percentages and whole epoch seconds, never an
 e-mail address, account ID or token. The map holds at most 16 entries, the

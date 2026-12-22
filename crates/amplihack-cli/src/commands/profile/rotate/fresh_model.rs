@@ -60,7 +60,9 @@ fn read_now<'a>(ctx: &Ctx, m: &Measurement, p: &'a Probed) -> Vec<&'a UsageWindo
 }
 
 /// Reads the confirmed target `to` for the host's models when its probe
-/// holds no figure for them from this cycle, at most once (`asked`). True
+/// holds no figure for them from this cycle, at most once in the cycle: a
+/// login marked in `extra` as giving none is not read again, also by the
+/// gate that follows a refused entry call (`model_entry::again`). True
 /// when a read was due, and the decision is to be made again: a figure is in
 /// the probe and a spent week has rejected the target in `extra`, or the
 /// target is marked there as giving none.
@@ -70,17 +72,15 @@ pub(super) fn read(
     to: &ProfileName,
     (probe, extra, lines): (&mut Probed, &mut Extra, &mut Vec<String>),
     (mode, left): (Reread, Duration),
-    asked: &mut Vec<ProfileName>,
 ) -> bool {
     let s = &ctx.settings;
     let Some(reader) = ctx.model_read.filter(|_| mode == Reread::Allowed) else {
         return false;
     };
     let known = !read_now(ctx, m, probe).is_empty();
-    if s.models.is_empty() || known || asked.contains(to) || ctx.stopping() {
+    if s.models.is_empty() || known || extra.model_unread.contains(to) || ctx.stopping() {
         return false;
     }
-    asked.push(to.clone());
     if !left.is_zero() {
         let Some(mut text) = reader(ctx, to, left) else {
             return false;

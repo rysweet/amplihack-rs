@@ -176,7 +176,7 @@ pub(super) fn settle_timed(
     // one that failed, HTTP 429 included, does not, nor does a rejection
     // without a read, so the next candidate keeps its confirming read.
     let (mut confirmed_read, mut answered_read) = (false, false);
-    let (mut asked, mut must_go) = (Vec::new(), false);
+    let mut must_go = false;
     // Review finding 1 on #3962: off a live login left for the age of its
     // reading alone, no unconfirmed move onto a reading no newer than its
     // own. Not off one whose sign-in is ending (#3965, part 1).
@@ -210,7 +210,7 @@ pub(super) fn settle_timed(
             // Issue #4026: its week for the host's models, before it is taken.
             let left = budget.saturating_sub(spent());
             let state = (&mut probes[i].1, &mut extra, &mut lines);
-            if credit.contains(&to) || !model::read(ctx, &m, &to, state, (mode, left), &mut asked) {
+            if credit.contains(&to) || !model::read(ctx, &m, &to, state, (mode, left)) {
                 break;
             }
             // The next candidate, if the read moved the choice, keeps its confirming read.

@@ -14,3 +14,6 @@ Part of [#3431](https://github.com/rysweet/amplihack-rs/issues/3431).
   target.
 - In one window a lower figure for a model no longer replaces a higher one.
   The higher one stays with its own time, and the cycle line shows its age.
+- The session and all-models figures of an old text answer no longer replace
+  the stored ones whose windows are still open, so the answer is not kept as
+  the newest reading.
