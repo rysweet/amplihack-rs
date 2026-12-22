@@ -329,8 +329,8 @@ fn an_unknown_tool_gets_its_own_column_name_and_no_shipped_entries() {
 fn the_shipped_claude_column_names_concrete_ids() {
     let table = Table::shipped();
     for (tier, expected) in [
-        (Tier::Strong, "claude-opus-5[1m]"),
-        (Tier::Standard, "claude-sonnet-5-5"),
+        (Tier::Strong, "claude-opus-5-6[1m]"),
+        (Tier::Standard, "claude-sonnet-5-6"),
         (Tier::Fast, "claude-haiku-5-5"),
     ] {
         let entry = table
@@ -421,8 +421,8 @@ fn the_shipped_table_parses_and_declares_its_version() {
     let table = Table::shipped();
 
     for (tier, model, effort) in [
-        (Tier::Strong, "claude-opus-5[1m]", Some(Effort::Xhigh)),
-        (Tier::Standard, "claude-sonnet-5-5", None),
+        (Tier::Strong, "claude-opus-5-6[1m]", Some(Effort::Xhigh)),
+        (Tier::Standard, "claude-sonnet-5-6", None),
         (Tier::Fast, "claude-haiku-5-5", None),
     ] {
         let entry = table

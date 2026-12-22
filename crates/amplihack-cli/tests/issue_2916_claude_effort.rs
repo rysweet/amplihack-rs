@@ -14,7 +14,7 @@
 
 use crate::support::tier_harness::{Fixture, Launch};
 
-const STRONG: &str = "claude-opus-5[1m]";
+const STRONG: &str = "claude-opus-5-6[1m]";
 
 fn count_effort_flags(launch: &Launch) -> usize {
     launch
@@ -90,7 +90,7 @@ fn the_launch_adds_nothing_else_but_the_model_and_the_effort() {
 #[test]
 fn an_override_cell_with_no_effort_launches_without_the_flag() {
     let f = Fixture::new();
-    f.write_override("version = 1\n[claude.strong]\nmodel = \"claude-opus-5[1m]\"\n");
+    f.write_override("version = 1\n[claude.strong]\nmodel = \"claude-opus-5-6[1m]\"\n");
     let launch = f.run("claude", &["--model", "strong", "-p"]);
     assert_eq!(launch.model(), Some(STRONG), "argv: {:?}", launch.argv);
     assert_eq!(count_effort_flags(&launch), 0, "argv: {:?}", launch.argv);
@@ -135,7 +135,7 @@ fn a_callers_own_effort_is_kept_and_amplihack_says_it_left_it_alone() {
 fn an_override_can_raise_strong_to_max() {
     let f = Fixture::new();
     f.write_override(
-        "version = 1\n[claude.strong]\nmodel = \"claude-opus-5[1m]\"\neffort = \"max\"\n",
+        "version = 1\n[claude.strong]\nmodel = \"claude-opus-5-6[1m]\"\neffort = \"max\"\n",
     );
     let launch = f.run("claude", &["--model", "strong", "-p"]);
     assert_eq!(
@@ -151,7 +151,7 @@ fn an_override_can_raise_strong_to_max() {
 fn a_word_outside_claudes_list_is_reported_and_dropped_and_the_model_applies() {
     let f = Fixture::new();
     f.write_override(
-        "version = 1\n[claude.strong]\nmodel = \"claude-opus-5[1m]\"\neffort = \"minimal\"\n",
+        "version = 1\n[claude.strong]\nmodel = \"claude-opus-5-6[1m]\"\neffort = \"minimal\"\n",
     );
     let launch = f.run("claude", &["--model", "strong", "-p"]);
     assert!(
@@ -184,7 +184,7 @@ fn a_word_outside_claudes_list_is_reported_and_dropped_and_the_model_applies() {
 fn a_hostile_effort_value_never_reaches_the_command_line() {
     let f = Fixture::new();
     f.write_override(
-        "version = 1\n[claude.strong]\nmodel = \"claude-opus-5[1m]\"\n\
+        "version = 1\n[claude.strong]\nmodel = \"claude-opus-5-6[1m]\"\n\
          effort = \"xhigh --dangerously-skip-permissions\"\n",
     );
     let launch = f.run("claude", &["--model", "strong", "-p"]);
@@ -359,7 +359,7 @@ fn a_callers_effort_low_is_passed_through_with_no_duplicate() {
 fn an_override_files_high_effort_is_passed() {
     let f = Fixture::new();
     f.write_override(
-        "version = 1\n[claude.strong]\nmodel = \"claude-opus-5[1m]\"\neffort = \"high\"\n",
+        "version = 1\n[claude.strong]\nmodel = \"claude-opus-5-6[1m]\"\neffort = \"high\"\n",
     );
     let launch = f.run("claude", &["--model", "strong", "-p"]);
     assert_eq!(launch.claude_effort(), Some("high"), "{:?}", launch.argv);

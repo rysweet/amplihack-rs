@@ -35,7 +35,7 @@ can override the defaults.
 | Flag | Injected when? | Applicable tools | Override mechanism |
 |------|----------------|-------------------|-------------------|
 | `--dangerously-skip-permissions` | `--skip-permissions` passed AND tool is Claude-compatible | `claude`, `rusty`, `rustyclawd`, `amplifier` | omit `--skip-permissions` |
-| `--model <value>` | tool is Claude-compatible AND user did not pass `--model`, unless `AMPLIHACK_DEFAULT_MODEL` is set to an empty value outside the LiteLLM gateway path. Unset, the value is `claude-opus-5[1m]`; see [--model](#-model) | `claude`, `rusty`, `rustyclawd`, `amplifier` | pass `--model`, or set `AMPLIHACK_DEFAULT_MODEL=` (empty) to pass none |
+| `--model <value>` | tool is Claude-compatible AND user did not pass `--model`, unless `AMPLIHACK_DEFAULT_MODEL` is set to an empty value outside the LiteLLM gateway path. Unset, the value is `claude-opus-5-6[1m]`; see [--model](#-model) | `claude`, `rusty`, `rustyclawd`, `amplifier` | pass `--model`, or set `AMPLIHACK_DEFAULT_MODEL=` (empty) to pass none |
 | `--resume` | only when `amplihack launch --resume` | `launch` only (not `claude`) | pass `--resume` to the `launch` subcommand |
 | `--continue` | only when `amplihack launch --continue` | `launch` only (not `claude`) | pass `--continue` to the `launch` subcommand |
 | `--deny-tool shell(<prefix>:*)` | always, once per entry in the [dangerous-command policy](./dangerous-command-policy.md); nothing in your own arguments suppresses one | `copilot` | none for a shipped prefix. `policy.deny_commands` only adds, and `AMPLIHACK_COPILOT_NO_ALLOW_ALL=1` leaves these flags in place. See [--deny-tool](#-deny-tool) |
@@ -62,7 +62,7 @@ flag because they do not support it.
 amplihack launch --skip-permissions
 
 # amplihack spawns (the --model is amplihack's default; see --model below):
-claude --dangerously-skip-permissions --model claude-opus-5[1m]
+claude --dangerously-skip-permissions --model claude-opus-5-6[1m]
 ```
 
 ```sh
@@ -70,7 +70,7 @@ claude --dangerously-skip-permissions --model claude-opus-5[1m]
 amplihack claude
 
 # amplihack spawns:
-claude --model claude-opus-5[1m]
+claude --model claude-opus-5-6[1m]
 ```
 
 ```sh
@@ -113,11 +113,11 @@ Highest precedence first:
 | a [LiteLLM gateway variable](./environment-variables.md#external-litellm-gateway-variables) is set | `--model` with `AMPLIHACK_LITELLM_MODEL`, unchanged |
 | `AMPLIHACK_DEFAULT_MODEL` is empty or whitespace-only | no `--model`; the tool picks, and the `"model"` in `~/.claude/settings.json` takes effect |
 | `AMPLIHACK_DEFAULT_MODEL` is set to an id | `--model` with that id, trimmed; a dotted Claude id is rewritten to hyphens |
-| `AMPLIHACK_DEFAULT_MODEL` is unset | `--model claude-opus-5[1m]`, amplihack's built-in default |
+| `AMPLIHACK_DEFAULT_MODEL` is unset | `--model claude-opus-5-6[1m]`, amplihack's built-in default |
 
 A recipe agent step, a launch with `AMPLIHACK_RECIPE_RUN_ID` set as the recipe
 runner sets it, skips the three `AMPLIHACK_DEFAULT_MODEL` rows: with no
-`--model` it receives `--model claude-opus-5[1m]` whatever the variable is set to,
+`--model` it receives `--model claude-opus-5-6[1m]` whatever the variable is set to,
 blank included (issue #2804). `model.force` and `AMPLIHACK_FORCE_MODEL` still
 apply there; see [Model Tiers: Precedence](./model-tiers.md#precedence).
 
@@ -131,7 +131,7 @@ environment, amplihack passes its built-in default:
 amplihack claude
 
 # amplihack spawns:
-claude --model claude-opus-5[1m]
+claude --model claude-opus-5-6[1m]
 ```
 
 **Why a concrete id and not an alias (issue #1421):** amplihack used to force
@@ -141,7 +141,7 @@ install it resolved to the retired `claude-opus-4-1-20250805`, so every agent
 step failed with `API Error: 404 ... model: claude-opus-4-1-20250805`, an id
 the user had never chosen and could not find in any config file or binary. A
 concrete id cannot drift that way: a given Claude Code version either accepts
-`claude-opus-5[1m]` or fails naming that exact string.
+`claude-opus-5-6[1m]` or fails naming that exact string.
 
 Because amplihack passes `--model` by default, its choice outranks the
 `"model"` in `~/.claude/settings.json`. To let the tool and that file decide,
@@ -266,10 +266,10 @@ the `launch` subcommand. They are never injected automatically.
 
 ```sh
 amplihack launch --resume --skip-permissions
-# spawns: claude --dangerously-skip-permissions --model claude-opus-5[1m] --resume
+# spawns: claude --dangerously-skip-permissions --model claude-opus-5-6[1m] --resume
 
 amplihack launch --continue --skip-permissions
-# spawns: claude --dangerously-skip-permissions --model claude-opus-5[1m] --continue
+# spawns: claude --dangerously-skip-permissions --model claude-opus-5-6[1m] --continue
 ```
 
 The `claude`, `copilot`, `codex`, and `amplifier` subcommands do not support
@@ -590,7 +590,7 @@ verbatim to the tool subprocess after the injected flags. Order is:
 amplihack claude --print 'Fix the failing tests' --output-format json
 
 # amplihack spawns:
-claude --model claude-opus-5[1m] --print 'Fix the failing tests' --output-format json
+claude --model claude-opus-5-6[1m] --print 'Fix the failing tests' --output-format json
 ```
 
 There is no processing or escaping of `extra_args`. What the user types is what
@@ -613,7 +613,7 @@ assembles the final command line. The assembly order is:
 3. `--model <value>`: only if the tool is Claude-compatible **and** `--model`
    is not already present in `extra_args`. The value is `AMPLIHACK_LITELLM_MODEL`
    on the LiteLLM gateway path, otherwise `AMPLIHACK_DEFAULT_MODEL` (a dotted
-   Claude id rewritten to hyphens), otherwise `claude-opus-5[1m]`. An empty
+   Claude id rewritten to hyphens), otherwise `claude-opus-5-6[1m]`. An empty
    `AMPLIHACK_DEFAULT_MODEL` outside the gateway means no `--model`
 4. `--resume` (if requested — `launch` subcommand only)
 5. `--continue` (if requested — `launch` subcommand only)
@@ -635,10 +635,10 @@ subcommand with no extra args:
 
 ```sh
 amplihack claude
-# → claude --model claude-opus-5[1m]
+# → claude --model claude-opus-5-6[1m]
 
 amplihack claude --skip-permissions
-# → claude --dangerously-skip-permissions --model claude-opus-5[1m]
+# → claude --dangerously-skip-permissions --model claude-opus-5-6[1m]
 
 amplihack copilot
 # → copilot --allow-all --deny-tool shell(pkill:*) … (one --deny-tool argument
@@ -657,10 +657,10 @@ amplihack codex --local-model inkling -- exec -
 # → codex --dangerously-bypass-hook-trust -c features.hooks=true exec --sandbox danger-full-access -
 
 amplihack amplifier
-# → amplifier --model claude-opus-5[1m]
+# → amplifier --model claude-opus-5-6[1m]
 
 amplihack launch --skip-permissions
-# → claude --dangerously-skip-permissions --model claude-opus-5[1m]
+# → claude --dangerously-skip-permissions --model claude-opus-5-6[1m]
 
 AMPLIHACK_DEFAULT_MODEL=claude-sonnet-4-5 amplihack claude
 # → claude --model claude-sonnet-4-5
@@ -680,7 +680,7 @@ contract:
 | Behaviour | Python launcher | Rust launcher |
 |-----------|----------------|---------------|
 | `--dangerously-skip-permissions` | always injected | conditional: Claude-compatible tool AND `--skip-permissions` |
-| `--model <default>` | `opus[1m]` unless `AMPLIHACK_DEFAULT_MODEL` set | **intentional divergence (#1421):** the concrete id `claude-opus-5[1m]` unless `AMPLIHACK_DEFAULT_MODEL` is set; an empty value passes none; a dotted Claude id is rewritten to hyphens (#1527); Claude-compatible tools only |
+| `--model <default>` | `opus[1m]` unless `AMPLIHACK_DEFAULT_MODEL` set | **intentional divergence (#1421):** the concrete id `claude-opus-5-6[1m]` unless `AMPLIHACK_DEFAULT_MODEL` is set; an empty value passes none; a dotted Claude id is rewritten to hyphens (#1527); Claude-compatible tools only |
 | `--model` suppressed when user provides it | yes | yes |
 | `--resume` passthrough | yes | `launch` subcommand only |
 | `--continue` passthrough | yes | `launch` subcommand only |

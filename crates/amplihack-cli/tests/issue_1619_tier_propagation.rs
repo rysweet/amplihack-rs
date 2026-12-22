@@ -45,7 +45,7 @@ fn claude_strong_resolves_to_the_shipped_strong_model() {
     let launch = f.run("claude", &["--model", "strong", "-p"]);
     assert_eq!(
         launch.model(),
-        Some("claude-opus-5[1m]"),
+        Some("claude-opus-5-6[1m]"),
         "a `strong` step on a Claude-compatible harness runs on the shipped strong \
          model. argv: {:?}",
         launch.argv
@@ -56,7 +56,7 @@ fn claude_strong_resolves_to_the_shipped_strong_model() {
 fn claude_standard_and_fast_resolve_to_their_own_models() {
     let f = Fixture::new();
     for (tier, expected) in [
-        ("standard", "claude-sonnet-5-5"),
+        ("standard", "claude-sonnet-5-6"),
         ("fast", "claude-haiku-5-5"),
     ] {
         let launch = f.run("claude", &["--model", tier, "-p"]);
@@ -101,7 +101,7 @@ fn tier_words_are_matched_case_insensitively() {
     let launch = f.run("claude", &["--model", "Strong", "-p"]);
     assert_eq!(
         launch.model(),
-        Some("claude-opus-5[1m]"),
+        Some("claude-opus-5-6[1m]"),
         "a trimmed, case-insensitive match is documented; argv: {:?}",
         launch.argv
     );
@@ -259,7 +259,7 @@ fn a_claude_tier_with_no_mapping_falls_back_to_amplihacks_own_default() {
     );
     assert_eq!(
         launch.model(),
-        Some("claude-opus-5[1m]"),
+        Some("claude-opus-5-6[1m]"),
         "falling back removes the tier word and lets amplihack's existing chain decide; \
          with AMPLIHACK_DEFAULT_MODEL unset that is the built-in default. argv: {:?}",
         launch.argv
@@ -530,7 +530,7 @@ fn a_group_writable_tier_file_is_ignored_and_the_shipped_mapping_applies() {
     let launch = f.run("claude", &["--model", "strong", "-p"]);
     assert_eq!(
         launch.model(),
-        Some("claude-opus-5[1m]"),
+        Some("claude-opus-5-6[1m]"),
         "the shipped mapping applies when the override file cannot be trusted. \
          argv: {:?}",
         launch.argv
@@ -607,7 +607,7 @@ fn every_launch_appends_one_record_with_the_documented_fields() {
     assert_eq!(record["column"], serde_json::json!("claude"));
     assert_eq!(
         record["effective_model"],
-        serde_json::json!("claude-sonnet-5-5")
+        serde_json::json!("claude-sonnet-5-6")
     );
     assert_eq!(
         record["fallback"],

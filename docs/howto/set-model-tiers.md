@@ -23,7 +23,7 @@ Put reviews on a stronger model than the shipped `standard` tier gives them:
 version = 1
 
 [claude.standard]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 ```
 
 ```sh
@@ -80,7 +80,7 @@ on every `strong` step. To lower it on this host, restate the cell:
 version = 1
 
 [claude.strong]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 effort = "high"
 ```
 
@@ -109,7 +109,7 @@ To stop the line appearing, leave the effort out of the cell:
 
 ```toml
 [claude.strong]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 ```
 
 To bound every Claude tier at once, declare a ceiling:
@@ -201,10 +201,10 @@ kind of file: name a model the account has in each `[claude.<tier>]` cell.
 version = 1
 
 [claude.standard]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 
 [claude.fast]
-model = "claude-opus-5[1m]"
+model = "claude-opus-5-6[1m]"
 ```
 
 That changes the Claude column only. Codex and Copilot CLI keep their own
@@ -257,8 +257,8 @@ jq -r '[.tier // "none", .effective_model // "harness default"] | @tsv' \
 
 ```text
       9	fast	claude-haiku-5-5
-      6	standard	claude-sonnet-5-5
-      8	strong	claude-opus-5[1m]
+      6	standard	claude-sonnet-5-6
+      8	strong	claude-opus-5-6[1m]
 ```
 
 A line whose `effective_model` is `null` fell back, and its `fallback` field
@@ -287,7 +287,7 @@ column's `max_effort`.
 | A Codex or Copilot CLI step ignores `AMPLIHACK_DEFAULT_MODEL`, with no line about it | The variable applies to Claude-compatible tools only | Write a `[codex.<tier>]` cell with `model` and `effort`, or a `[copilot.<tier>]` cell with `model`, in your `model-tiers.toml` |
 | A Codex step lost its tier effort after you gave it a model | Your cell replaces the shipped cell whole and names no `effort` | Add `effort = "high"`, or the value you want, to that `[codex.<tier>]` cell |
 | A Claude-compatible step ignores `AMPLIHACK_DEFAULT_MODEL`, and a line says so | The value could act as another argument: it starts with `-`, is over 128 bytes, or uses a character outside the model-id set | Use a plain model id |
-| A removed `[claude.*]` model still launches with `--model` | The tier falls back to amplihack's own default chain on Claude-compatible tools; a recipe agent step then gets the built-in `claude-opus-5[1m]` | On an `amplihack claude` you start yourself, set `AMPLIHACK_DEFAULT_MODEL` empty, or to the id you want; for a recipe step, name the model in the cell |
+| A removed `[claude.*]` model still launches with `--model` | The tier falls back to amplihack's own default chain on Claude-compatible tools; a recipe agent step then gets the built-in `claude-opus-5-6[1m]` | On an `amplihack claude` you start yourself, set `AMPLIHACK_DEFAULT_MODEL` empty, or to the id you want; for a recipe step, name the model in the cell |
 | The summary says `launch 1` instead of a step id | The launch count does not match the agent-step count: a parallel group, a rate-limit retry or a resumed run | Read `model-tiers.jsonl`, which carries the same data per launch |
 | `model.tier_map` in a project file is ignored | Path-valued keys are user-only, so a cloned repository cannot name the file that rewrites recipe YAML | Set it in your user config |
 | A line says a patched recipe copy was dropped | The rewritten file no longer parsed as YAML, so the original ran instead | Report it: a `model:` line is the only edit made, and it should always parse |
