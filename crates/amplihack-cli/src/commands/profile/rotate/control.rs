@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 /// The ledger-derived `status` fields, split out for the line budget.
 #[path = "status_fields.rs"]
-mod status_fields;
+pub(super) mod status_fields;
 #[cfg(test)]
 pub(super) use status_fields::{Fallback, credit_fallback_line, credit_fallback_with};
 use status_fields::{api_key_line, last_cycle_line, overflow_line};
@@ -138,6 +138,9 @@ pub fn status(store: &ProfileStore, home: Option<&Path>, source: RootSource) {
     // Issue #3768: the standing records of a limit on one model.
     for line in model_limit_lines(ledger.as_ref(), at) {
         println!("{line}");
+    }
+    if let Some(line) = status_fields::model_room_line(ledger.as_ref()) {
+        println!("{line}"); // Issue #4026.
     }
     if let Some(line) = super::platform_live_line(store.root()) {
         println!("{line}");

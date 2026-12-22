@@ -37,6 +37,7 @@
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::Ctx;
 use crate::commands::profile::rotate::damp::is_429;
+use crate::commands::profile::rotate::decide::target::model_room;
 use crate::commands::profile::rotate::decide::{
     Decision, Measured, Probed, Reading, needs_swap, session_room, target,
 };
@@ -203,7 +204,7 @@ fn line(
     let kept: Vec<Measured> = probes
         .iter()
         .filter(|(n, _)| plan.contains(n))
-        .map(|(n, p)| Measured::new(n.clone(), p).elsewhere(&m.seen.extra.live_elsewhere))
+        .map(|(n, p)| Measured::new(n.clone(), p).marked(&m.seen.extra))
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();
     let floor = target::relief_floor(target::live_room(&m.live, not_run), s.margin);
@@ -259,7 +260,7 @@ fn by_lifetime(
 
 /// The step of the ranking (`target::order`) that puts `a` ahead of `b`.
 fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
-    let model_full = |m: &Measured| m.windows.model_week_reached(s.week_at);
+    let class = |m: &Measured| model_room::class(s, m);
     let figures = |m: &Measured| match m.reading {
         Reading::Measured { session, week } => (session >= f64::from(s.session_at), week),
         Reading::Exhausted { .. } | Reading::Failed => (true, f64::INFINITY),
@@ -270,10 +271,12 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
     let elsewhere = a.0.live_elsewhere != b.0.live_elsewhere;
     if elsewhere && a.0.with_room(s) && b.0.with_room(s) {
         Won::NotLiveElsewhere
-    } else if model_full(a.0) != model_full(b.0) {
+    } else if class(a.0) != class(b.0) {
         Won::ModelRoom
     } else if past_a != past_b {
         Won::SessionBelow
+    } else if model_room::weekly(s, a.0) != model_room::weekly(s, b.0) {
+        Won::ModelWeek
     } else if a.1 != b.1 {
         Won::Room
     } else if week_a != week_b {

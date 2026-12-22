@@ -232,6 +232,7 @@ fn healthy(session: f64, week: f64) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 
@@ -243,6 +244,7 @@ fn cand(name: &str, p: &Probed) -> Measured {
         spend_limit: p.spend_limit,
         unknown: p.unknown,
         live_elsewhere: false,
+        model_unread: false,
     }
 }
 

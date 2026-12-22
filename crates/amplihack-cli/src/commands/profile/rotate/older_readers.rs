@@ -88,6 +88,7 @@ pub fn for_older_readers(l: &RotateLedger, older: bool) -> RotateLedger {
         out.login_files.clear(); // Issue #3748.
         out.login_files_left_out.clear(); // Issue #3887.
         out.switch_reread = None; // Issue #3774.
+        out.models_no_room.clear(); // Issue #4026.
         out.advisory_alert = None;
         // Issue #2218: only this binary's local proof of an excluded live
         // login reads it.

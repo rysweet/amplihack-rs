@@ -62,6 +62,7 @@ mod usage_direct;
 /// Issue #3813: an excluded login's usage, read with its stored token only.
 mod usage_excluded;
 mod usage_history;
+mod usage_older;
 mod usage_parse;
 #[cfg(unix)]
 mod usage_passive;

@@ -88,6 +88,7 @@ fn measured(session: f64, week: f64, reset: Option<i64>) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 
@@ -113,6 +114,7 @@ fn exhausted(reset: Option<i64>) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 

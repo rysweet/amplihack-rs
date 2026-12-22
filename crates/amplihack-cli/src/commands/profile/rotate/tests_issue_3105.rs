@@ -62,6 +62,7 @@ fn probe(session: f64, week: f64, observed_at: Option<i64>) -> Probed {
         observed_at,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 

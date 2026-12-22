@@ -8,8 +8,10 @@ use super::decide::target_confirm::Why;
 use super::decide::{Probed, Reading};
 use super::ledger::model_limit::{self, ModelLimits};
 use super::log::Shown;
-use super::log::msg::{self, usage};
+use super::log::msg::{self, pct, usage};
+use super::settings::HostModels;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_parse::UsageWindow;
 
 /// Issue #3714: the end of the `reject:` line for `to`, whose confirming
 /// read came back unknown (`why`): each record of a limit on one model whose
@@ -84,6 +86,26 @@ pub fn kept_live(name: &ProfileName) -> String {
 /// time limit for all its re-reads is spent.
 pub fn time_limit(name: &ProfileName) -> String {
     format!("reread: {name} time limit reached; treated as unknown")
+}
+
+/// Issue #4026: `reread: <name> not read; the cycle's one confirming read
+/// answered for another login`.
+pub fn confirmation_used(name: &ProfileName) -> String {
+    format!("reread: {name} not read; the cycle's one confirming read answered for another login")
+}
+
+/// Issue #4026: `reread: <name> model week read; w=<n>%(<model>)`, one
+/// figure for each named model the `/usage` text showed.
+pub fn model_read(name: &ProfileName, weeks: &[&UsageWindow]) -> String {
+    let week = |w: &&UsageWindow| format!(" w={}%({})", pct(w.used_percentage), w.label);
+    let weeks: String = weeks.iter().map(week).collect();
+    format!("reread: {name} model week read;{weeks}")
+}
+
+/// Issue #4026: `reread: <name> gave no week for <models> in this cycle;
+/// judged on its other figures`.
+pub fn model_unread(name: &ProfileName, models: HostModels) -> String {
+    format!("reread: {name} gave no week for {models} in this cycle; judged on its other figures")
 }
 
 /// `reread: <name> not read again after its own HTTP 429; treated as

@@ -807,6 +807,7 @@ fn record_taken_at<'a>(
     now: i64,
 ) -> Result<RecordOutcome, ProfileError> {
     use super::rotate::{decide::Probed, ledger::RotateState};
+    use super::usage_older::older_of;
     use super::usage_parse::UsageWindow;
     use usage::{Reading, ReadingSource, Window};
     if !recording_enabled(root) {
@@ -874,10 +875,29 @@ fn record_taken_at<'a>(
         };
         let five_hour = report.session.as_ref().and_then(bounded);
         let seven_day = report.week_all.as_ref().and_then(bounded);
+        let file = file.get_or_insert_with(|| state.load_usage_or_warn());
+        let old = file.accounts.get(&o.account);
+        // Issue #3431: a text answer older than the stored reading. Its model
+        // weeks are as old as its other figures.
+        let fig = |w: Option<Window>| w.map(|w| (w.used_percentage, Some(w.resets_at)));
+        let old_text = old.is_some_and(|old| {
+            !taken.direct
+                && (older_of(fig(still_valid(old.five_hour)), fig(five_hour))
+                    || older_of(fig(still_valid(old.seven_day)), fig(seven_day)))
+        });
+        // The stored windows still open stay, so that an old answer is not
+        // kept as the newest reading. It only gives an open window where the
+        // stored one has ended or was never read; when it gives none, the
+        // stored reading stands with its own time and source.
+        let unless_kept = |new: Option<Window>, stored: Option<Window>| {
+            new.filter(|w| !old_text || (w.resets_at > now && still_valid(stored).is_none()))
+        };
+        let five_hour = unless_kept(five_hour, old.and_then(|r| r.five_hour));
+        let seven_day = unless_kept(seven_day, old.and_then(|r| r.seven_day));
         let week_models: Vec<_> = report
             .week_models
             .iter()
-            .filter(|w| high_water.is_ok() && w.used_percentage.is_finite())
+            .filter(|w| high_water.is_ok() && !old_text && w.used_percentage.is_finite())
             .map(|w| usage::ModelWeek {
                 label: w.label.clone(),
                 used_percentage: w.used_percentage.clamp(0.0, 100.0),
@@ -889,8 +909,6 @@ fn record_taken_at<'a>(
         if five_hour.is_none() && seven_day.is_none() && week_models.is_empty() {
             continue;
         }
-        let file = file.get_or_insert_with(|| state.load_usage_or_warn());
-        let old = file.accounts.get(&o.account);
         let reading = Reading {
             // Issue #1818: a reading with no session limit keeps a stored
             // session window until its reset passes. A 0%, reset-less

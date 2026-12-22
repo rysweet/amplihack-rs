@@ -101,6 +101,7 @@ pub(super) fn rd(session: f64, week: f64, observed_at: Option<i64>) -> Probed {
         observed_at,
         carried: false,
         passive: observed_at.is_some(),
+        text: false,
     }
 }
 
@@ -118,6 +119,7 @@ pub(super) fn exh(session: f64, week: f64) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 

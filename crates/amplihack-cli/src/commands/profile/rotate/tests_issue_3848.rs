@@ -2,9 +2,9 @@
 //! another host had spent that login. The swap target's usage figure now
 //! comes from a confirming read made for that swap. A 429 or a failed
 //! confirming read moves the rotator to a candidate already confirmed by a
-//! read in the cycle, or keeps it on its current login. A target whose
-//! probe failed in the cycle is rejected without a read, which leaves the
-//! decision's one confirming read for the next candidate. Wired from
+//! read in the cycle, or to the next one it reads (issue #4026), or keeps it
+//! on its current login. A target whose probe failed in the cycle is rejected
+//! without a read. Neither uses the decision's one confirmation. Wired from
 //! `prelude.rs`.
 //!
 //! The fixture is `tests_issue_2910_fixture`: the real cycle, swap, ledger
@@ -302,16 +302,22 @@ fn moves_to_the_confirmed_candidate(bad: Answer) {
 }
 
 /// With no other candidate confirmed, a confirming read of `rr` that gives
-/// `bad` keeps the rotator on its live login, in the gate and in a cycle.
-fn stays_with_none_confirmed(bad: Answer) {
+/// `bad` is passed over: `bb` is read in the same cycle and taken, in the
+/// gate and in a cycle (issue #4026).
+fn reads_the_next_with_none_confirmed(bad: Answer) {
     reset_reader();
     let f = fleet(&["rr", "bb"], &[]);
     answer("rr", bad.clone());
     answer("bb", Answer::Read(rd(30.0, 30.0, None)));
     let m = gate(&f, false);
-    assert_eq!(swap_target(&m), None, "{bad:?}: {:?}", m.decision);
+    assert_eq!(
+        swap_target(&m),
+        Some(&name("bb")),
+        "{bad:?}: {:?}",
+        m.decision
+    );
     assert_eq!(calls("rr"), 1, "{bad:?}");
-    assert_eq!(calls("bb"), 0, "{bad:?}: one confirmation per decision");
+    assert_eq!(calls("bb"), 1, "{bad:?}");
 
     for (label, s) in BOTH {
         reset_reader();
@@ -331,9 +337,9 @@ fn stays_with_none_confirmed(bad: Answer) {
                 ctx.reread = Some(stand_in);
             },
         );
-        assert_ne!(out, CycleOutcome::Swapped, "{label} {bad:?}: {}", f.log());
-        assert!(f.live_is("work"), "{label} {bad:?}: {}", f.log());
-        assert_eq!(calls("rr"), 1, "{label} {bad:?}");
+        assert_eq!(out, CycleOutcome::Swapped, "{label} {bad:?}: {}", f.log());
+        assert!(f.live_is("bb"), "{label} {bad:?}: {}", f.log());
+        assert_eq!((calls("rr"), calls("bb")), (1, 1), "{label} {bad:?}");
     }
 }
 
@@ -343,8 +349,8 @@ fn a_429_confirming_read_moves_to_a_candidate_already_confirmed() {
 }
 
 #[test]
-fn a_429_confirming_read_with_no_candidate_confirmed_stays() {
-    stays_with_none_confirmed(Answer::Http429);
+fn a_429_confirming_read_with_no_candidate_confirmed_reads_the_next() {
+    reads_the_next_with_none_confirmed(Answer::Http429);
 }
 
 #[test]
@@ -353,8 +359,8 @@ fn a_failed_confirming_read_moves_to_a_candidate_already_confirmed() {
 }
 
 #[test]
-fn a_failed_confirming_read_with_no_candidate_confirmed_stays() {
-    stays_with_none_confirmed(Answer::Failed);
+fn a_failed_confirming_read_with_no_candidate_confirmed_reads_the_next() {
+    reads_the_next_with_none_confirmed(Answer::Failed);
 }
 
 // --- A candidate rejected without a read ------------------------------------------
@@ -485,18 +491,18 @@ fn cannot_run() -> Probed {
 }
 
 /// Each side of the ruling at the gate. `rr`, read in the cycle with the
-/// most room, is chosen; its confirming read gives `bad`. While the live
-/// login can still run (at its threshold, below 100%), `bb` is left unread
-/// at the decision's one confirmation and the rotator stays. When it cannot
-/// run, `rr`'s failed read does not end the choice (issue #3962): `bb`, read
-/// in this cycle with room, is taken on that read, with no second one.
+/// most room, is chosen; its confirming read gives `bad`, which does not end
+/// the choice. While the live login can still run (at its threshold, below
+/// 100%), `bb` is read once and taken on that read (issue #4026). When it
+/// cannot run, `bb`, read in this cycle with room, is taken on that read, with
+/// no second one (issue #3962).
 #[test]
-fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it_cannot() {
+fn a_failed_confirming_read_passes_to_the_next_candidate() {
     for (bad, label) in [
         (Answer::Http429, ProbeLabel::Http429),
         (Answer::Failed, ProbeLabel::Transport),
     ] {
-        for (live, moves) in [(at_threshold(), false), (cannot_run(), true)] {
+        for (live, reads) in [(at_threshold(), 1), (cannot_run(), 0)] {
             reset_reader();
             let f = fleet(&["rr", "bb"], &[]);
             answer("rr", bad.clone());
@@ -506,31 +512,26 @@ fn a_failed_confirming_read_stays_while_the_live_login_can_run_and_moves_when_it
                 (name("bb"), rd(30.0, 30.0, None)),
             ];
             let m = gate_on(&f, live, false, (probes, Vec::new()), "rr", |_| {});
-            let case = format!("{bad:?}, moves={moves}");
+            let case = format!("{bad:?}, reads={reads}");
             assert_eq!(calls("rr"), 1, "{case}: rr is read once for the swap");
-            assert_eq!(calls("bb"), 0, "{case}: bb is not read again");
+            assert_eq!(calls("bb"), reads, "{case}");
             assert!(!m.seen.extra.confirmed.contains(&name("rr")), "{case}");
-            if moves {
-                assert_eq!(
-                    swap_target(&m),
-                    Some(&name("bb")),
-                    "{case}: {:?}",
-                    m.decision
-                );
-                assert!(m.seen.extra.confirmed.contains(&name("bb")), "{case}");
-                assert_eq!(m.seen.unconfirmed, None, "{case}");
-                let refused = bad == Answer::Http429;
-                assert_eq!(m.seen.extra.refused(), refused, "{case}");
-                let rejected = reject(&name("rr"), &Why::Unknown(label), 95);
-                assert!(
-                    m.fresh_lines.iter().any(|l| l.starts_with(&rejected)),
-                    "{case}: {:?}",
-                    m.fresh_lines
-                );
-            } else {
-                assert_eq!(swap_target(&m), None, "{case}: {:?}", m.decision);
-                assert_eq!(m.seen.unconfirmed, None, "{case}");
-            }
+            assert_eq!(
+                swap_target(&m),
+                Some(&name("bb")),
+                "{case}: {:?}",
+                m.decision
+            );
+            assert!(m.seen.extra.confirmed.contains(&name("bb")), "{case}");
+            assert_eq!(m.seen.unconfirmed, None, "{case}");
+            let refused = bad == Answer::Http429;
+            assert_eq!(m.seen.extra.refused(), refused, "{case}");
+            let rejected = reject(&name("rr"), &Why::Unknown(label), 95);
+            assert!(
+                m.fresh_lines.iter().any(|l| l.starts_with(&rejected)),
+                "{case}: {:?}",
+                m.fresh_lines
+            );
         }
     }
 }

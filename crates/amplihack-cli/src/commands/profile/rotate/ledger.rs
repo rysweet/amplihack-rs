@@ -168,6 +168,9 @@ pub struct RotateLedger {
     /// Last switch time, until a later cycle rereads the live login (#3774).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_reread: Option<i64>,
+    /// Issue #4026: the host's models no login has room for, by noun.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models_no_room: Vec<String>,
 }
 
 #[path = "ledger_default.rs"]

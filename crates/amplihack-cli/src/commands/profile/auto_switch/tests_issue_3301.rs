@@ -2,7 +2,7 @@
 
 use super::state::{HostEntry, Ledger, State};
 use super::usage::{self, ModelWeek, Reading, ReadingSource, Window};
-use super::{Observation, RecordOutcome, record_usage_at};
+use super::{Observation, RecordOutcome, Taken, record_taken_at, record_usage_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::usage_direct::Endpoints;
@@ -213,4 +213,58 @@ fn issue_3301_statusline_merge_preserves_each_models_observation_time() {
     assert_eq!(merged.observed_at, NOW + 10);
     let expired = usage::merge(Some(&merged), usage::reading_from(&limits, RESET));
     assert!(expired.week_models.is_empty());
+}
+
+/// Issue #3431: a `/usage` text answer older than the stored reading does not
+/// become the newest one. The stored windows that are still open stay with
+/// their own time and source; one whose reset has passed is replaced.
+#[test]
+fn issue_3431_an_old_text_answer_does_not_replace_open_stored_windows() {
+    let (_tmp, state) = state();
+    let reading = |session: (f64, i64), week: f64| {
+        let mut o = observation(&[]);
+        let w = o.report.session.as_mut().unwrap();
+        (w.used_percentage, w.resets_at) = (session.0, Some(session.1));
+        o.report.week_all.as_mut().unwrap().used_percentage = week;
+        o
+    };
+    let direct = Taken {
+        direct: true,
+        ..Taken::default()
+    };
+    let first = reading((60.0, NOW + 7200), 40.0);
+    record_taken_at(&state.root, [(&first, direct)], NOW).unwrap();
+    let stored = || state.load_usage_or_warn().accounts["spare"].clone();
+    let figures = |r: &Reading| {
+        let used = |w: Option<Window>| w.map(|w| w.used_percentage);
+        (used(r.five_hour), used(r.seven_day))
+    };
+
+    // Both windows are open: nothing of the old answer is stored.
+    let old = reading((34.0, NOW + 7200), 38.0);
+    record_usage_at(&state.root, &[old], NOW + 60).unwrap();
+    let kept = stored();
+    assert_eq!(figures(&kept), (Some(60.0), Some(40.0)));
+    assert_eq!(kept.observed_at, NOW);
+    assert_eq!(kept.source, ReadingSource::Direct);
+
+    // The stored session has ended: an answer from that window gives nothing.
+    let ended = reading((34.0, NOW + 7200), 38.0);
+    record_usage_at(&state.root, &[ended], NOW + 7250).unwrap();
+    assert_eq!(stored(), kept);
+
+    // An answer with the next session gives that one. The open week stays.
+    let next = reading((5.0, NOW + 7200 + 18_000), 38.0);
+    record_usage_at(&state.root, &[next], NOW + 7300).unwrap();
+    let kept = stored();
+    assert_eq!(figures(&kept), (Some(5.0), Some(40.0)));
+    assert_eq!(kept.observed_at, NOW + 7300);
+
+    // An answer that is not old is stored whole, as before.
+    let newer = reading((6.0, NOW + 7200 + 18_000), 41.0);
+    record_usage_at(&state.root, &[newer], NOW + 7400).unwrap();
+    let kept = stored();
+    assert_eq!(figures(&kept), (Some(6.0), Some(41.0)));
+    assert_eq!(kept.observed_at, NOW + 7400);
+    assert_eq!(kept.source, ReadingSource::Statusline);
 }

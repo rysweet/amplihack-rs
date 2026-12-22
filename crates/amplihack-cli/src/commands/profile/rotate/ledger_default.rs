@@ -34,6 +34,7 @@ impl Default for RotateLedger {
             login_files: BTreeMap::new(),
             login_files_left_out: Vec::new(),
             switch_reread: None,
+            models_no_room: Vec::new(),
         }
     }
 }

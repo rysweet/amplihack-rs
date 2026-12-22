@@ -147,6 +147,7 @@ fn probed(session: f64) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 

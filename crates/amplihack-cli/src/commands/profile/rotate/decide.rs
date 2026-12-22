@@ -169,6 +169,9 @@ pub struct Probed {
     /// none spent (#3707). Set in [`Probed::from_report`]; a #1870 re-read
     /// sets `observed_at` on the `Probed` later and leaves this false.
     pub passive: bool,
+    /// Issue #3431: a `claude` fallback answered (`Source::Fallback`), whose
+    /// figures can be older than the last reading (`live_old_text.rs`).
+    pub text: bool,
 }
 
 impl Probed {
@@ -185,6 +188,7 @@ impl Probed {
             carried: false,
             // Set only for a stored reading: passive or cached (#3726).
             passive: r.observed_at.is_some(),
+            text: false,
         }
     }
 
@@ -205,6 +209,7 @@ impl Probed {
             observed_at: None,
             carried: false,
             passive: false,
+            text: false,
         }
     }
 
@@ -235,6 +240,7 @@ impl Probed {
             observed_at: None,
             carried: false,
             passive: false,
+            text: false,
         }
     }
 }
@@ -250,6 +256,9 @@ pub struct Measured {
     pub unknown: bool,
     /// Issue #3157: another rotator records it as live (`shared_live`).
     pub live_elsewhere: bool,
+    /// Issue #4026: it was read for the host's models in this cycle and gave
+    /// no figure (`Extra::model_unread`).
+    pub model_unread: bool,
 }
 
 impl Measured {
@@ -261,6 +270,7 @@ impl Measured {
             spend_limit: p.spend_limit,
             unknown: p.unknown,
             live_elsewhere: false,
+            model_unread: false,
         }
     }
 

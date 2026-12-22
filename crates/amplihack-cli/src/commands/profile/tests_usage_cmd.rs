@@ -222,6 +222,7 @@ fn cache_reader(store: super::store::ProfileStore) -> super::usage_cmd::RowReade
         keep_raw: false,
         record_usage: false,
         live_unstored: false,
+        model_weeks: None,
     }
 }
 
