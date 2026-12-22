@@ -215,14 +215,15 @@ fn usage_preserves_existing_model_evidence_and_records_new_models_from_a_stale_r
         observed_model("Model B", 12.0, reset, &stale["observed_at"])
     );
 
-    answer_usage(&f, reset, 98, 20);
+    // Issue #3431: a model's figure never falls within one window.
+    answer_usage(&f, reset, 98, 65);
     f.ok(&["profile", "usage", "--json", "spare"]);
     let current = stored_usage(&f);
     assert_eq!(current["seven_day"]["used_percentage"], 98.0);
     assert_eq!(
         current["week_models"],
         json!([
-            observed_model("Model A", 20.0, reset, &current["observed_at"]),
+            observed_model("Model A", 65.0, reset, &current["observed_at"]),
             observed_model("Model B", 12.0, reset, &current["observed_at"]),
         ])
     );
@@ -274,10 +275,11 @@ fn usage_preserves_models_when_the_rotate_ledger_is_unreadable() {
     assert_eq!(stored["week_models"], seeded);
 
     fs::remove_file(f.rotate_dir().join("ledger.json")).unwrap();
+    answer_usage(&f, reset, 76, 65);
     f.ok(&["profile", "usage", "--json", "spare"]);
     let stored = stored_usage(&f);
     assert_eq!(stored["week_models"][0]["label"], "Model A");
-    assert_eq!(stored["week_models"][0]["used_percentage"], 20.0);
+    assert_eq!(stored["week_models"][0]["used_percentage"], 65.0);
 }
 
 #[test]

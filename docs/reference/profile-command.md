@@ -9328,7 +9328,8 @@ separately. When the rotate ledger cannot be read, a warning is printed on
 stderr, model windows stay unchanged, and usable session and all-models week
 figures are recorded. A stale reading with neither a usable aggregate window
 nor a model update leaves the stored observation time unchanged. With no rotate
-ledger, model windows are recorded as read.
+ledger, model windows are recorded as read, except that in one window a lower
+figure for a model does not replace a higher one (issue #3431).
 
 The field holds profile names, percentages and whole epoch seconds, never an
 e-mail address, account ID or token. The map holds at most 16 entries, the
