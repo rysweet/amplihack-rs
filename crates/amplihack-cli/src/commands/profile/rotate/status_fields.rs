@@ -87,6 +87,17 @@ pub(crate) fn model_limit_lines(ledger: Option<&RotateLedger>, now: i64) -> Vec<
         .collect()
 }
 
+/// Issue #4026: `model room: no login has room for <model>[, <model>]`, as
+/// the last measuring cycle found it; `None` when each named model has a
+/// login with room or with no figure.
+pub(in crate::commands::profile::rotate) fn model_room_line(
+    ledger: Option<&RotateLedger>,
+) -> Option<String> {
+    let models = &ledger?.models_no_room;
+    let line = || format!("model room: no login has room for {}", models.join(", "));
+    (!models.is_empty()).then(|| sanitize_display(&line(), false))
+}
+
 /// Issue #3867: the credit fallback, for `rotate status` and `profile
 /// usage`. While a rotator runs, its record (`rotator.json`) is final: the
 /// fallback it records, or none when it records none or its record predates

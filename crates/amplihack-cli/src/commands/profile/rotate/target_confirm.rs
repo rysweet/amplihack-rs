@@ -10,8 +10,9 @@
 //! that succeeded ranks the login but does not confirm it. A target whose
 //! probe failed in this cycle, or whose confirming read answers HTTP 429,
 //! fails, comes back unknown or is older than a reading already held, is
-//! rejected. A target the gate stops short of reading (its time is used
-//! up, or the decision has already used its one confirmation) is unknown
+//! rejected, and the next candidate is read (issue #4026). A target the gate
+//! stops short of reading (its time is used up, or the decision's one
+//! confirmation has answered) is unknown
 //! for the cycle, which is a stay unless another candidate is already
 //! confirmed by a read in the cycle.
 //!
@@ -50,9 +51,10 @@
 //! A probe that failed this cycle is never read again in it: there is
 //! nothing to read, only to decide. A rejection made without a read does
 //! not use the decision's one confirmation, so the next candidate keeps its
-//! confirming read (issue #3848). Such rejections are bounded by the
+//! confirming read (issue #3848), and nor does a read that failed (issue
+//! #4026). Such rejections are bounded by the
 //! candidates: none is rejected twice in a cycle. [`confirmation_spent`]
-//! applies once a read has been made. No retry loop, backoff or timer is
+//! applies once a read has answered. No retry loop, backoff or timer is
 //! added: the one confirmation and the shared time budget bound the step.
 //!
 //! Issue #3734: a refused read is not a reading. Issue #3962: a 429 is one
@@ -99,7 +101,7 @@ pub fn refused_read(label: ProbeLabel) -> bool {
 /// Why the gate stopped short of a candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Limit {
-    /// The decision already used its one target confirmation probe.
+    /// The decision's one target confirmation has answered.
     Confirmation,
     /// The gate's time budget is spent.
     Time,
@@ -172,7 +174,7 @@ pub fn next(f: &Facts) -> Step {
     Step::ReadAgain
 }
 
-/// The decision has already used its single target confirmation probe: the
+/// The decision's single target confirmation has already answered: the
 /// next target is unknown for the cycle.
 pub fn confirmation_spent(_f: &Facts) -> Step {
     Step::NotTried(Limit::Confirmation)

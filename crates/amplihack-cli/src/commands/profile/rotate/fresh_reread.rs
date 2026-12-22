@@ -75,7 +75,9 @@ fn reread_configured(
     left: Duration,
     live: bool,
 ) -> (Probed, Option<ProbeLabel>) {
-    let reader = measure::reader(ctx, configured_env(left), 1, now());
+    let mut reader = measure::reader(ctx, configured_env(left), 1, now());
+    // Issue #4026: the cycle's measurement has completed the live reading.
+    reader.model_weeks = None;
     let p = reader.profile(name, live);
     ctx.probe_whys.note(name, &p); // Issue #3778: a re-read's reason, for the rotate log.
     (measure::reading(name.as_str(), &p), measure::label_of(&p))

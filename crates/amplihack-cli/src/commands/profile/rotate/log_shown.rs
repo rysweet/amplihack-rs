@@ -32,6 +32,9 @@ pub struct Shown {
     /// Age in whole seconds when the cycle shows figures from a prior
     /// observation.
     pub cached: Option<u64>,
+    /// Issue #4026: age in whole seconds of the deciding model's figure when
+    /// the cycle did not read it ([`model_age`]); on the cycle line alone.
+    pub model_cached: Option<u64>,
     /// Issue #2910 (D11): why the probe said nothing about the login's room,
     /// shown as `unknown, <label>` in place of the figures.
     pub label: Option<&'static str>,
@@ -45,15 +48,11 @@ impl Shown {
     pub fn of(p: &Probed) -> Self {
         let week = p.windows.deciding_week();
         Self {
-            reading: p.reading,
             session: p.windows.session.map(|w| w.used),
             week: week.map(|w| w.used),
             week_model: week.and_then(|w| w.model.map(str::to_owned)),
             still_running: p.still_running,
-            excluded: false,
-            cached: None,
-            label: None,
-            note: None,
+            ..Self::from_reading(p.reading)
         }
     }
 
@@ -72,6 +71,7 @@ impl Shown {
             still_running: false,
             excluded: false,
             cached: None,
+            model_cached: None,
             label: None,
             note: None,
         }
@@ -104,6 +104,10 @@ fn cached_age(live: &Probed, measured_at: i64, now: i64) -> Option<u64> {
     }
     Some(u64::try_from(now.saturating_sub(read)).unwrap_or(0))
 }
+
+#[path = "log_model_age.rs"]
+mod model_age;
+use model_age::model_age;
 
 /// What the log shows for the live login and each candidate (issue #1844):
 /// the windows read when the measurement kept its probes, else the
@@ -143,8 +147,11 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
 ) -> (Shown, Vec<(ProfileName, Shown)>) {
     let (mut live, mut others) = shown(m, snap.live_excluded, now);
     let probes = m.probed.as_ref().map_or(&[][..], |(_, p)| p.as_slice());
+    let live_probe = m.probed.as_ref().map(|(p, _)| p);
+    live.model_cached = live_probe.and_then(|p| model_age(p, m.measured_at, now));
     for (name, shown) in &mut others {
         let stored = probes.iter().find(|(n, _)| n == name).map(|(_, p)| p);
+        shown.model_cached = stored.and_then(|p| model_age(p, m.measured_at, now));
         if let Some(at) = stored
             .filter(|p| p.carried && p.reading != Reading::Failed)
             .and_then(|p| p.observed_at)
@@ -333,7 +340,7 @@ fn usage_figures(r: &Shown, sep: &str) -> String {
     let origin = r
         .week_model
         .as_ref()
-        .map_or_else(String::new, |m| format!("({m})"));
+        .map_or_else(String::new, |m| format!("({m}){}", r.model_age(sep)));
     format!(
         "s={}%{sep}w={}{origin}{}{note}",
         pct(session),

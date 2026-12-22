@@ -1514,10 +1514,11 @@ alone: a kept reading has no reading time in the cycle that takes it, and the
 swap, logged as `reread: <name> reading stale ...; fresh ...`, and decides
 again on what that read finds. A target that has filled up is rejected and the
 decision is made again. An alternative waits for confirmation in a later
-cycle. The one target confirmation uses the existing probe deadline. When it says
+cycle. A target confirmation uses the existing probe deadline. When it says
 nothing about the login (an HTTP 429 or a timeout, for example), the
 confirmation fails closed: the kept target is rejected with a `reject:` line
-whatever room the live login has, and the cycle makes no swap. A kept
+whatever room the live login has, and the next candidate is read in the same
+cycle (issue #4026). A kept
 reading is also never replaced by an older one, so a figure that a newer
 reading has overtaken cannot come back as the live reading. The check under
 the lock before a swap takes no reading, so a kept target that the
@@ -3493,7 +3494,7 @@ Each row has these keys:
 | `session` | window or `null` | The session: `five_hour` from a [passive reading](#passive-readings), the [direct read](#direct-read) or the [usage request](#probe-method), or the `Current session` line from `/usage`. Always `null` for `timeout` and `error`, and when `session_limit` is `false`. |
 | `session_limit` | bool | `false` only when a reading showed no session window; `true` otherwise, including rows that could not be read. See [No session limit](#no-session-limit). Always present, immediately after `session`. |
 | `week_all` | window or `null` | The all-models week: `seven_day`, or the `Current week (all models)` line. Kept as reported when the session is exhausted. Always `null` for `timeout` and `error`. |
-| `week_models` | array of windows | Each usable `rate_limits.model_scoped` entry, or every other `Current week (<model>)` line, in the order given. Empty if none, and always empty for passive and direct rows. |
+| `week_models` | array of windows | Each usable `rate_limits.model_scoped` entry, or every other `Current week (<model>)` line, in the order given. Empty if none, and always empty for passive and direct rows: the usage endpoint's body has no model's week, so the rotator completes the live login's direct reading from the `/usage` text (see [The week of the model in use](#the-week-of-the-model-in-use)). |
 | `stale` | bool | `true` only when a measured reading is below the rotator's [highest reading in a window](#highest-reading-in-a-window), judged before the displayed figures are raised. `false` for every other row, including exhausted, failed, `timeout`, `not_logged_in` and API-key rows, and for every row when the rotate ledger is missing or cannot be read. Always present, including in `--summary-json`'s `profiles` rows. |
 | `error` | string or `null` | The [reason](#states) for an `error` row, for an unlisted [`sign-in expired`](#expired-or-missing-sign-ins) row, or for an [excluded](#excluded-profiles) row whose stored-token read failed; otherwise `null`, including a `not_logged_in` row whose direct read found [no login to use](#logins-with-no-token). |
 | `not_refreshed` | string | Present only on an [excluded](#excluded-profiles) row whose login file has a `claudeAiOauth` object with an expired or missing access token, so nothing was requested: `"token expired"` or `"no oauth token"`. Absent on every other row. |
@@ -7079,7 +7080,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--overflow-ignores-model-week MODEL[,MODEL]` | `AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK` | none | model labels, comma-separated; a spent week of a named model alone does not send the host to pay-per-token while a plan login has session and all-models room; unset, every per-model week counts; see [Rotate overflow](#rotate-overflow) |
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets, and the lifetime preference then ranks a later known sign-in end first at any distance; see [Rotate sign-in end](#rotate-sign-in-end) |
-| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
+| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. Every cycle reads the live login's week for them, targets are ranked on it, and a target is read for it before it is taken; see [The week of the model in use](#the-week-of-the-model-in-use). A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
 | `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and, when the cycle's decision is a swap, again after them and the [live reading freshness](#freshest-live-reading) step, before the confirming read; when the logins live elsewhere changed, it decides again on the readings it has. Any other decision stands as it is, as in the revalidation under the lock: a login live elsewhere is never left out, so a changed record cannot make a stay or an ALERT need a move. `--dry-run` reads the folder once, before the cycle's usage reads, so its report can differ from the next cycle's when another rotator's record changes during those reads. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every other candidate of its kind, in its organisation group, with room, and is never left out: it is taken only when no other candidate of the same kind, in the same organisation group, has room ([Ranking](#ranking), [Weekly room above the ceiling](#weekly-room-above-the-ceiling)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether amplihack adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to `~/.claude.json` and each profile's `.claude.json`, at each rotator move, after each cycle, and after `profile login`, `profile add` and a `profile switch` that moves a login. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
@@ -7197,8 +7198,10 @@ Every non-dry-run cycle runs these steps in order:
    `~/.claude` and `~/.claude.json`. Candidates are probed with
    `CLAUDE_CONFIG_DIR=<root>/<name>`. A live login or candidate marked as
    [overflow](#rotate-overflow) is probed with `/usage` only, as
-   [`profile usage`](#probe-method) does. Claude's output is parsed and dropped;
-   only percentages, reset times and states are kept, and `--raw` output is
+   [`profile usage`](#probe-method) does. On a host whose `--models` setting
+   names a model, the live login's direct reading is completed with
+   [the week of that model](#the-week-of-the-model-in-use). Claude's output is
+   parsed and dropped; only percentages, reset times and states are kept, and `--raw` output is
    never collected. No lock is held.
 5. **Decide.** See [Decision rule](#rotate-decision-rule) and
    [Rotate target choice](#rotate-target-choice). The cycle reads the usage
@@ -7537,9 +7540,10 @@ nor is a projected swap.
 Before a usage-based swap, the chosen target receives one direct
 [confirmation](#rotate-confirmation), even when the current reading is fresh.
 Passive readings are disabled. Selection runs again on the new figures; a
-different target waits until a later cycle for its own confirmation, unless
-the swap is due and the recovery rule in
-[Rotate confirmation](#rotate-confirmation) takes it on its recent reading.
+different target gets its own confirmation in the same cycle when the read of
+the one before it failed. After a read that answered it waits until a later
+cycle, unless the live login cannot run; see
+[Rotate confirmation](#rotate-confirmation).
 
 #### Rotate target choice
 
@@ -7549,8 +7553,8 @@ One rule chooses the target of every usage swap: `threshold`, `projected`,
 readings a dry run reports the swap a real cycle makes. A `watch` cycle
 reads the candidates one at a time (see [Rotate wake](#rotate-wake)). When
 a swap is due it reads every plan login left before it chooses, so on a
-full read it takes the target a dry run would. It still stops early after
-HTTP 429, at the cycle's deadline or on a stop request, and it does not read
+full read it takes the target a dry run would. It still stops early
+at the cycle's deadline or on a stop request, and it does not read
 a login whose kept reading shows it spent until a stated reset. When no swap is due it can stop at the first
 candidate with room, and for logins the rotator has not yet read it can
 then take a target that a dry run, which reads every login, ranks below
@@ -7861,14 +7865,21 @@ order:
 2. model room: a login with no per-model week at or above `--week-at`
    ranks before one with such a week (issue #3689). A login without model
    room stays in the ranking and is the target only when no login has
-   model room;
+   model room. On a host whose `--models` setting names a model, a login
+   with a known week for it below `--week-at` ranks first, then one with no
+   known figure for it, then one with a model week at or above `--week-at`
+   (issue #4026);
 3. tier: a login with session use below `--session-at` ranks before one at
    or above it;
-4. room, `floor(100 - max(session, week))`, larger first;
-5. week use, lower first;
-6. live elsewhere again, for two logins without room: one no other rotator
+4. weekly room for the models `--models` names (issue #4026): the smaller of
+   the room in the model's week and in the all-models week, larger first.
+   With several models named, the fullest of the weeks shown counts. With
+   none named, this key ranks nothing;
+5. room, `floor(100 - max(session, week))`, larger first;
+6. week use, lower first;
+7. live elsewhere again, for two logins without room: one no other rotator
    records as live first;
-7. name, ascending by byte value.
+8. name, ascending by byte value.
 
 "Room" has one meaning wherever the record is consulted: model room and
 session use below `--session-at`, as in key 1. The same rule holds where a
@@ -8283,29 +8294,64 @@ additive data through subsequent writes are tracked in
 [#3319](https://github.com/rysweet/amplihack-rs/issues/3319). This release does
 not repair readers in already released binaries.
 
+#### The week of the model in use
+
+Issue #4026. A host's `--models` setting names the models its sessions use.
+The usage endpoint answers with the session, the all-models week and the
+extra usage, and gives no model's week, so a [direct read](#direct-read)
+holds none. The `/usage` text does. With a model named:
+
+- **The live login, every cycle.** When the live login was read directly and
+  the reading has no week for a named model, the cycle runs the `/usage`
+  text once, for the live login alone, and takes only the model weeks from
+  it. The run ends after half of the cycle's wait at the latest. When it
+  gives no figure, the direct reading stands with the model week the rotator
+  holds from an earlier reading, and the `cycle` line gives that figure's age
+  as `model-cached=<n>s`. The projected move counts a model's week as it
+  counts the all-models week.
+- **The ranking.** Targets rank on their room for the model; see
+  [Ranking](#ranking).
+- **The target, before it is taken.** A confirmed plan target whose week for
+  a named model was not read in this cycle is read once by the `/usage` text,
+  within what is left of the confirmation's time limit. A week at or above
+  `--week-at` rejects it, and the next candidate is tried. A read that shows
+  no named model, or fails, does not keep the login out: the line
+  `reread: <name> gave no week for <models> in this cycle; judged on its other figures`
+  is written, and the [call naming the model](#a-model-this-host-uses) still
+  applies.
+- **No login with room.** Today's rules decide, and
+  [`rotate status`](#rotate-status) prints `model room: no login has room for
+  <models>`.
+
+The rules for credits and overflow, `--overflow-ignores-model-week` included,
+are not changed by any of this. With the [probe method](#probe-method) `direct`, which
+starts no `claude`, and in a `--dry-run`, neither text run is made. No timer, retry or poll is added.
+
 #### Rotate confirmation
 
 Every proposed usage-based swap confirms its selected target through the
 configured [probe method](#probe-method), with passive readings disabled,
 unless its measurement already failed this cycle or confirmation is unavailable.
 A fresh direct or passive measurement still gets one confirmation. While
-the live login can still run, there is at most one direct target
-confirmation probe per decision; rejecting a target does not start another
-candidate's probe. When the live login cannot run or has to be left, that
-limit does not apply: each candidate is read once (issue #3962, below).
+the live login can still run, at most one target confirmation per decision
+answers: a read that failed, HTTP 429 included, is passed over and the next
+candidate is read in the same cycle (issue #4026), and a read that answered
+is the last. When the live login cannot run or has to be left, that limit
+does not apply (issue #3962, below). In both cases each candidate is read at
+most once, within the one time limit.
 
 | Result of the confirmation | Outcome |
 |----------------------------|---------|
 | Fresh usable figures, no model week at or above `--week-at`, and the same target still qualifies | The swap goes ahead. |
 | A model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
 | Session or all-models limits make the target ineligible, or a limit event on it in the cycle prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
-| Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. While the live login can still run, the reading the decision ranked on never stands in for the confirming read (issue #3848). Off a live login that cannot run or has to be left, the next candidate is read (issue #3962). |
+| Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. While the live login can still run, the reading the decision ranked on never stands in for the confirming read (issue #3848). The next candidate is read in the same cycle (issues #3962 and #4026). |
 | The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read does not use the decision's one confirmation, so after a failed read, a 429 included, the next candidate selected keeps its confirming read however many were rejected before it (issues #3848 and #3962). |
 | The live login has to be left on its HTTP 429, or cannot run (a limit event in the cycle included) | A target read in this cycle with room is taken as confirmed on that read, with no second read (issues #3962 and #3943). Off a login left on its 429 this holds for the first target too. Any other target is read. A target whose read shows no room or fails is rejected and the next candidate is read: each login at most once in the cycle, within the time limit. The one confirmation per decision does not apply. |
-| The confirmation's time limit is used up, or, while the live login can still run, the decision has used its one confirmation | The target is unknown for this cycle. |
+| The confirmation's time limit is used up, or, while the live login can still run, a confirming read has answered for another login | The target is unknown for this cycle. The log names it: `reread: <name> time limit reached; treated as unknown`, or `reread: <name> not read; the cycle's one confirming read answered for another login`. |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
-| Selection proposes another target after the confirmation | Swap to it only when it is already confirmed by a read made in this cycle. Otherwise stay. |
+| Selection proposes another target after a confirmation that answered | Swap to it only when it is already confirmed by a read made in this cycle. Otherwise stay. |
 
 A swap target's usage figure always comes from a successful read made in
 the cycle that makes the swap. In a one-shot `rotate`, a successful probe of
@@ -8321,9 +8367,9 @@ selected gets the confirming read. A 429 on one login's read does not end
 the cycle's other reads (issue #3962): the 429 is that login's own. When a
 confirming read says nothing, the
 rotator moves to another candidate already confirmed by a read in the
-cycle, or stays on its current login. While the live login can still run,
-no further candidate is read after a confirming read, so the one
-confirmation per decision holds. A stay for this reason
+cycle, or reads the next one, until one is confirmed or none is left. While
+the live login can still run, no further candidate is read after a
+confirming read that answered. A stay for this reason
 is the `stay: no candidate confirmed by a fresh reading` line, keyed
 `no-capacity/unconfirmed`.
 
@@ -8335,7 +8381,8 @@ confirming read per decision, and the next cycle reads again.
 
 While the live login can still run, a target is taken only on a read
 made for the swap (issue #3848). A live login at its threshold below 100%
-can still run, so a failed confirming read there ends in a stay. A stored
+can still run, so when the confirming read of every candidate fails there
+the rotator stays. A stored
 reading can predate use of the login by another host, so a move on it
 could land on a login that was already spent.
 
@@ -9069,8 +9116,9 @@ be swapped to. A changed choice waits for the next cycle, unless the live
 login cannot run and the [unconfirmed move](#rotate-confirmation) takes it
 on its recent reading.
 
-There is one target confirmation per decision. A failed or still-stale
-result becomes unknown rather than exhausted; it cannot authorise a swap.
+One target confirmation per decision may answer. A failed or still-stale
+result becomes unknown rather than exhausted; it cannot authorise a swap,
+and the next candidate is read.
 The optional [live re-read](#stale-live-reading) runs before target
 confirmation and retains its separate existing probe deadline. No new
 schedule or retry is introduced. A stop received before confirmation makes
@@ -10221,7 +10269,8 @@ onto the API key while one remains.
 
 The ranking is the one in [Rotate target choice](#rotate-target-choice): model
 room (no per-model week at or above `--week-at` first), then tier (session
-below `--session-at` first), then the most room, then the lowest
+below `--session-at` first), then the most weekly room for the models
+`--models` names, then the most room, then the lowest
 week use, then the name. Ranking by room puts the login with the most to use
 now first; the tier key keeps a login whose session is nearly spent behind
 every login whose session is not, so the rotator does not trade one login at
@@ -14338,8 +14387,10 @@ The cycle line's `w=` is the weekly maximum used by selection. A model
 maximum includes its label, for example `w=100%(Fable)`. An all-models
 maximum has no model suffix. Equal maxima prefer all-models, then models
 in label order. This presentation does not replace the all-models reset
-window with the deciding model's reset. Individual retained model ages are
-available as `week_models[].observed_at` in usage JSON.
+window with the deciding model's reset. A deciding model's figure that was not read
+in the cycle is followed by its age, for example
+`w=97%(Fable),model-cached=1260s` (issue #4026). Individual retained model
+ages are available as `week_models[].observed_at` in usage JSON.
 
 Each line is `YYYY-MM-DDTHH:MM:SSZ <message>`, in UTC. The one-shot command
 writes to the log and stdout, `watch` to the log only, and `--dry-run` to
@@ -14370,6 +14421,9 @@ run and prints their `reread:` lines; see
 | `reread: <name> reading stale s=<n>% w=<n>%; fresh s=<n>% w=<n>%` | The chosen swap target received its required confirmation by the [probe method](#probe-method), with passive readings off. The first figures are those the decision used, the second those of the new read, formatted as in the `swap` line (`w=?` when no weekly window was read). The decision was then made again on the new figures. |
 | `stale live reading; re-read` | The live login's reading was [frozen, old or lagging](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |
 | `reread: <name> live <stored direct reading\|direct re-read> <figures> observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned, written as in the `swap` line (`s=<n>% w=<n>%` rounded down, `exhausted s=<n>% w=<n>%` for a full reading, `failed`, or `unknown, still running`), and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |
+| `reread: <name> model week read; w=<n>%(<model>)` | Issue #4026. The chosen target was read by the `/usage` text for the models `--models` names, one figure for each model shown. The decision was then made again. See [The week of the model in use](#the-week-of-the-model-in-use). |
+| `reread: <name> gave no week for <models> in this cycle; judged on its other figures` | Issue #4026. That read failed, showed no named model or had no time left. It does not keep the target out. |
+| `reread: <name> not read; the cycle's one confirming read answered for another login` | Issue #4026. The live login can still run and the confirming read of an earlier candidate answered, so this candidate was left unread. It is considered again in the next cycle. |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the live login met a limit this cycle. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
 | `reread: <name> not read again after its own HTTP 429; treated as unknown` | Issue #3962. A plan login whose stored reset has passed is not read again, because its own read in the cycle answered HTTP 429. A 429 on another login's read does not stop a read. |
 | `reread: <name> time limit reached; treated as unknown` | The existing target probe deadline left no time for confirmation. The target remains unconfirmed and no swap is made. The live re-read has a separate existing budget. |
@@ -14383,7 +14437,7 @@ run and prints their `reread:` lines; see
 | `stay: held after last swap (<S>s of <H>s): <name> is at s=<n>%, at or above --session-at` | The [hold](#rotate-hold) kept the rotator on the live login, which has room, instead of moving to `<name>`. Written once per key `no-capacity/held`, advisory when the live reading qualifies. |
 | `stay: no candidate confirmed by a fresh reading` | Every qualifying login was rejected at [confirmation](#rotate-confirmation), at least one of them unknown or superseded, whatever room the live login has. When every rejection showed no room, the no-target line is written instead. Written once per key `no-capacity/unconfirmed`, advisory or hard as the [advisory rule](#rotate-advisory-alert) says. |
 | `stay: <name> left only for the age of its reading (<n>s old); no candidate's last good reading is newer, so none is taken unconfirmed` | Issue #3962. The live login's read answered HTTP 429 and its last good reading is older than the age limit, but it is not near its swap point, at 100% or named by a limit event this cycle, and its sign-in does not end within the margin; no candidate was confirmed with room, and none whose read failed has a last good reading newer than the live login's, so no unconfirmed move is made. Written only when the cycle ends with no move (issue #3965). See [Rotate confirmation](#rotate-confirmation). |
-| `reject: <name> <reason>` | Confirmation rejected the selected target. The reason may be a model week at or above `--week-at`, no room, a week above the ceiling, a spend limit, unusable figures or an unknown reading. Selection is reconsidered; an alternative needs a later confirmation unless the move off a live login that cannot run accepts its recent reading. There is at most one target confirmation probe per decision. See [Rotate confirmation](#rotate-confirmation). |
+| `reject: <name> <reason>` | Confirmation rejected the selected target. The reason may be a model week at or above `--week-at`, no room, a week above the ceiling, a spend limit, unusable figures or an unknown reading. Selection is reconsidered. After a read that failed, the next candidate is read in the same cycle; after one that answered, only when the live login cannot run or has to be left. See [Rotate confirmation](#rotate-confirmation). |
 | `reject: <name> hit its <kind> this cycle` | A plan login that a limit event names this cycle, ruled out of the target choice for this cycle. One line per such login, in name order, in each cycle whose decision looks for a target (a swap or an ALERT); a stay writes none. No read, so it does not use the target confirmation probe. |
 | `reject: <name> reading <n>s older than one already held` | A confirming read was older than the newest reading held for the login, so it was not used. No swap is made on this confirmation. |
 | `note: login <name> <kind> not counted (credit login; its own probe decides)` | A step met a session, weekly or credits limit on a credit login that the rotate ledger does not record as live, or the rotator found a hand-off for one. Nothing is handed on, or the hand-off is removed and not counted. Also printed on the step's stderr. A spend limit on any credit login is handed on as an event, with its `ALERT: login <name> hit its spend limit; handed to the next rotate cycle` line. |
@@ -14453,7 +14507,7 @@ run and prints their `reread:` lines; see
 | `wake: ledger changed` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: ledger changed` follows a new hand-off in `handoff/` or a change in the ledger's records of a limit on one model. `wake: interval` is written only when the previous wake had another reason. |
 | `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event, or for a login whose week is spent until a stated reset; written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after the live login's read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. The live login's 429 ends the reads only when it may stay; any other read that answered HTTP 429 does not end them (issue #3962). Written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
-| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by the most room, by the lower week at equal room, or by name at equal room and week; or it was chosen over more room by its later sign-in end (the sign-in lifetime preference, when another login's sign-in ends within `--sign-in-end-alert-days`); or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
+| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by the most weekly room for the models `--models` names, by the most room, by the lower week at equal room, or by name at equal room and week; or it was chosen over more room by its later sign-in end (the sign-in lifetime preference, when another login's sign-in ends within `--sign-in-end-alert-days`); or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `shared live: on, folder <dir>` or `shared live: off` | `watch` only, once when it starts: whether the record of each rotator's live login ([`--shared-live-dir`](#rotate-commands)) is on, and its folder. |
 | `shared live: logins live elsewhere changed during the cycle's reads; decided again` | The cycle's decision was a swap, and the folder, read again after the cycle's usage reads and the [live reading freshness](#freshest-live-reading) step and before the confirming read, names other logins live elsewhere than it did before those reads, so the cycle decided again on the readings it has ([`--shared-live-dir`](#rotate-commands)). Never written in `--dry-run`, which reads the folder once. |
@@ -14750,6 +14804,7 @@ log: /home/you/.claude-profiles/.auto-switch.d/rotate/rotate.log
 | `hold` | Only while something is at the [pin](#rotate-pin) path: `hold: <name>`, `hold: <name> (not followed while it has no room: <kind> until <time>)` while the pinned login's stored reading shows a window at 100% that has not reset, `hold: <name> (live login <live>; not followed while <live> has no room: <kind> until <time>)` while the live login is another profile whose stored reading shows that, with `<kind>` `session limit` or `week limit` and `<time>` the window's reset. `status` reads no hand-offs, so a limit event that only a cycle sees is not shown here. The other forms are `hold: <name> (holding live login <live>, not <name>)` while the pin holds a live login it does not name (the live login is the one identified in `~/.claude`, as the cycle uses, else the ledger's record), `hold: <name> (profile missing; ignored)` and `hold: unreadable`. |
 | `overflow` | The marked overflow profiles in list order, separated by `, `; `-` when none is marked or `.auto-switch` is corrupt. |
 | `model limit` | Zero or more, after `shared live dir`: one line for each [record of a limit on one model](#a-limit-on-one-model) standing now, as `model limit: <login> <model> until <time>`, with ` (credit)` after the login for a [credit login's record](#a-limit-on-one-model-on-a-credit-login). Records that have ended are left out. Read from the ledger; none when it cannot be read. |
+| `model room` | Printed after the `model limit` lines, only when the last measuring cycle found no plan login with room for a model `--models` names: `no login has room for <model>[, <model>]` (issue #4026). See [The week of the model in use](#the-week-of-the-model-in-use). |
 | `api key` | The API-key profile the tier uses: the marked one as `<name> (marked)`, else the first by name as `<name> (not marked)`; `-` when there is no API-key profile. Printed between `overflow` and `on overflow`. |
 | `on overflow` | `yes (<name>, held by switch)` when a [pin](#rotate-pin) names the live overflow profile and holds rotation (not while its stored reading shows a window at 100% that has not reset, when the pin is not followed): a `profile switch` onto it is a choice to spend, and the rotator does not move off it until `profile switch --none` (see [Pin and overflow](#pin-and-overflow)). Otherwise `yes (<name>)` when the profile identified as live in `~/.claude` by account is an overflow profile and the ledger's `last_cycle.overflow` is `in` or `on`, which means the rotator found no plan capacity in its last cycle. `no (<name> is overflow; plan capacity remains)` when the live profile is an overflow profile but the last cycle carries no such tag, for example after the login was put in `~/.claude` by hand. `no` when it is a plan profile, `-` when the live profile cannot be identified. `status` runs no probe; the ledger is its only evidence. |
 | `credit fallback` | Printed after `on overflow`: the [credit fallback](#rotate-credit-fallback) name, followed by ` (live)` when the ledger records it as the live profile; `-` when none is set. While a rotator runs, taken only from its record (`rotator.json`), so a running rotator that records none shows `-`, and one whose record cannot be read shows `unknown`; when no rotator runs, taken from `AMPLIHACK_ROTATE_CREDIT_FALLBACK`. |

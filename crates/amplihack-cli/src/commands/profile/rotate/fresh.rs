@@ -36,6 +36,9 @@ mod credit;
 /// Issue #3734: its stale re-read still runs after a 429 (an open decision).
 #[path = "live_fresh.rs"]
 pub(in crate::commands::profile) mod live;
+/// Issue #4026: a target's week for the host's models.
+#[path = "fresh_model.rs"]
+mod model;
 /// The room a walk candidate's reading shows (`post::below`).
 #[path = "fresh_post_reset.rs"]
 pub(super) mod post;
@@ -44,6 +47,7 @@ mod time;
 #[path = "fresh_unconfirmed.rs"]
 mod unconfirmed;
 pub(super) use credit::{gated, logins as credit_logins};
+pub use model::{ModelReadFn, model_weeks_as_configured};
 pub(super) use reread::due;
 pub use time::{Reread, gated_target, live_time, made_read, read_at, stale};
 /// Issue #3860: the confirming read of the plan login that regains first.
@@ -70,7 +74,7 @@ pub type RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLab
 /// the configured direct reader. Issue #3848: while the live login can still
 /// run, a target is taken only on a read made for this swap; a stored
 /// reading never stands in for one. A 429 or a failed read rejects the
-/// target, and the decision moves to the next candidate or stays. A live
+/// target, and the next candidate is read (issue #4026). A live
 /// login that cannot run keeps the #2820 move on the reading the decision
 /// used, when no candidate is confirmed, unless another candidate's read
 /// answered in the cycle and that one's did not (`fresh_unconfirmed.rs`,
@@ -164,13 +168,15 @@ pub(super) fn settle_timed(
     let week_max = ctx.settings.target_week_max;
     let mut lines = std::mem::take(&mut m.fresh_lines);
     let mut extra = m.seen.extra.clone();
+    let how = (mode, budget);
     let mut done: Vec<ProfileName> = Vec::new();
     let mut rejected_unknown = false;
-    // Issue #3848: the decision's one confirming read. Only a read made
-    // spends it. A target rejected without a read (its probe failed in this
-    // cycle) does not, so the next candidate keeps its confirming read.
-    let mut confirmed_read = false;
-    let mut must_go = false;
+    // Issue #3848: whether a confirming read was made, and whether one
+    // answered, which spends the decision's one confirmation. Issue #4026:
+    // one that failed, HTTP 429 included, does not, nor does a rejection
+    // without a read, so the next candidate keeps its confirming read.
+    let (mut confirmed_read, mut answered_read) = (false, false);
+    let (mut asked, mut must_go) = (Vec::new(), false);
     // Review finding 1 on #3962: off a live login left for the age of its
     // reading alone, no unconfirmed move onto a reading no newer than its
     // own. Not off one whose sign-in is ending (#3965, part 1).
@@ -190,22 +196,29 @@ pub(super) fn settle_timed(
         let after = left_or_damped.max(bound);
         let t = (ctx.now)();
         let fresh = !stale(read_at(&probes[i].1, m.measured_at), live_at, after, t);
-        if extra.confirmed.contains(&to) && fresh {
-            break;
-        }
         // Issue #3962: a live login left on its own 429 takes a target this
         // cycle has read on that read; no second one is made. One the cycle
         // has not read is read below. So does a live login that cannot run
         // once the confirming read is spent: each login is read once.
         let p_now = &probes[i].1;
         let leaving = unconfirmed::stuck(&m, live_credit, true);
-        if (m.seen.live_exempt || (leaving && confirmed_read))
-            && fresh
+        let read_now = (m.seen.live_exempt || (leaving && confirmed_read))
             && made_read(p_now, m.measured_at)
-            && !reread::model_rejects(ctx, &m, &to, p_now)
-        {
-            extra.confirmed.insert(to);
-            break;
+            && !reread::model_rejects(ctx, &m, &to, p_now);
+        if fresh && (read_now || extra.confirmed.contains(&to)) {
+            extra.confirmed.insert(to.clone());
+            // Issue #4026: its week for the host's models, before it is taken.
+            let left = budget.saturating_sub(spent());
+            let state = (&mut probes[i].1, &mut extra, &mut lines);
+            if credit.contains(&to) || !model::read(ctx, &m, &to, state, (mode, left), &mut asked) {
+                break;
+            }
+            // A week found spent leaves the next candidate its confirming read.
+            answered_read &= !extra.rejected.contains(&to);
+            m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
+            let state = (&mut probes, &mut extra, &mut lines);
+            m = credit::read_on(ctx, m, &live, state, how, &mut spent, &mut decide)?;
+            continue;
         }
         // An earlier gate of this cycle took `to` unconfirmed (#2820).
         if let Some(why) = extra.unconfirmed.get(&to).copied()
@@ -245,13 +258,12 @@ pub(super) fn settle_timed(
             can_read: !remaining.is_zero(),
             label: extra.labels.get(&to).copied(),
         };
-        // After the one confirming read, a target that would need a
-        // read is a stay; one whose probe failed is still rejected
+        // After a confirming read that answered, a target that would need
+        // a read is a stay; one whose probe failed is still rejected
         // without a read, so a candidate confirmed in the cycle is reached.
-        // Issue #3962: not off a live login that has to be left or cannot
-        // run. The next candidate is read, each once, within the time limit.
+        // Issue #3962: not off a live login that has to be left or cannot run.
         must_go |= leaving;
-        let step = if confirmed_read && !failed_now && !must_go {
+        let step = if answered_read && !failed_now && !must_go {
             confirmation_spent(&facts)
         } else {
             next(&facts)
@@ -271,6 +283,7 @@ pub(super) fn settle_timed(
             // Only while the live login can run: off one that cannot, the
             // reads go on (issue #3962), so no move is noted here.
             Step::NotTried(Limit::Confirmation) => {
+                lines.push(fresh_msg::confirmation_used(&to));
                 reread::stay_unconfirmed(ctx, &mut m);
                 break;
             }
@@ -295,6 +308,7 @@ pub(super) fn settle_timed(
                     damped_at.is_some(),
                     &mut lines,
                 );
+                answered_read |= p != Probed::failed();
                 // A read that gave a reading answered, whatever it showed.
                 if made_read(&p, m.measured_at) {
                     answered.insert(to.clone());
@@ -357,17 +371,9 @@ pub(super) fn settle_timed(
             lines.push(reject(&to, &Why::Unfit(unfit), week_max));
         }
         m = again;
-        // Issue #3728, point 12: a decision made again that moves onto a
-        // credit login on a carried reading reads that login first.
-        while let Some(c) = credit::carried(&m) {
-            let left = budget.saturating_sub(spent());
-            let state = (&mut probes, &mut extra, &mut lines);
-            let read = credit::read_into(ctx, &m, &c, state, (mode, left));
-            if !credit::goes_on(&mut m, read) {
-                break;
-            }
-            m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
-        }
+        // Issue #3728, point 12: a credit login on a carried reading is read.
+        let state = (&mut probes, &mut extra, &mut lines);
+        m = credit::read_on(ctx, m, &live, state, how, &mut spent, &mut decide)?;
     }
     let aged_stay = held_back && fallback.is_none();
     // A credit login read by `credit::read_into` above answered too.

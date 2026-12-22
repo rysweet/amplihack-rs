@@ -850,7 +850,7 @@ the exact rules.
 | `--overflow-wait SECS` | `AMPLIHACK_ROTATE_OVERFLOW_WAIT` | `1800` | Use an [overflow profile](#use-usage-credits-when-every-plan-login-is-exhausted) only when the next plan reset is further away than this. |
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | Leave a login out of the choice of target from this long before its sign-in ends, and move off the live login then. A whole number with `s`, `m`, `h` or `d`; a bare number is seconds. `0` turns it off. See [Before a sign-in ends](#before-a-sign-in-ends). |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | Write an ALERT when a login's sign-in end comes within N days. `0` turns this ALERT off. |
-| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | The models this host's sessions use (`Fable`, `Opus`, `Sonnet`). Before a move onto a login whose reading has no week for one, the rotator makes one call naming it; a record of a limit on a model not named does not keep a login out. |
+| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | The models this host's sessions use (`Fable`, `Opus`, `Sonnet`). Every cycle reads the live login's week for them, so the move comes before that week is spent, and the next login is chosen on its room for them. Before a move onto a login whose reading has no week for one, the rotator makes one call naming it; a record of a limit on a model not named does not keep a login out. |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It stays an ordinary candidate otherwise, and the host leaves it as soon as a plan login has room; when the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 that move is made unconfirmed on the target's last good reading, with no read (#3734). See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | Longest wait between cycles, for `start` and `watch` only. A limit record or a recorded reset runs a cycle sooner; see [Rotate wake](../reference/profile-command.md#rotate-wake). |
 
@@ -881,6 +881,16 @@ record model weeks when supplied. A later reading that omits a model keeps
 its previous observation until its reset, without changing its age. At the
 reset time the observation expires. A model percentage without a usable
 reset can affect the direct decision but is not retained for passive use.
+
+The usage endpoint gives no model's week. When `--models` names the models
+this host's sessions use, each cycle that reads the live login directly also
+runs the `/usage` text once for that login, to read their weeks. The next
+login is then ranked on its room for them, by the smaller of the model's room
+and the all-models room, and is read for them before it is taken. A login
+whose week for the model is not known ranks after those with a known figure.
+When no login has room for the model, `rotate status` prints
+`model room: no login has room for <model>`. See
+[The week of the model in use](../reference/profile-command.md#the-week-of-the-model-in-use).
 
 The rotator moves `~/.claude` only to a login that has room now. A login is a
 *target* only if all of these hold:
@@ -981,8 +991,10 @@ or above `--week-at` rejects the target, including equality. The session
 limits and all-models weekly ceiling still apply.
 
 If the target no longer qualifies, the rotator decides again using the new
-figures. A different target waits for a later cycle to receive its own
-confirmation. The cycle makes at most one target confirmation probe and
+figures. When the target's read failed, HTTP 429 included, the next candidate
+is read in the same cycle, until one is confirmed or none is left. When the
+read answered and showed no room, a different target waits for a later cycle,
+unless the live login cannot run. The cycle reads each target at most once and
 never swaps on a failed, unusable or older confirmation. This also applies
 when a limit on the live login was handed to the current cycle. A login with
 such a limit is never a target in that cycle. See the
@@ -1525,8 +1537,8 @@ whose last reading shows its session at or above `--session-at`, or its week
 spent, is not read until the reset that reading states. When the first login
 read has room, a cycle makes two reads however many logins there are. When
 none has room, for example in a rotator that has just started, a cycle can
-still read every login its last readings do not rule out, unless a read
-answers HTTP 429: the cycle then reads no further. See
+still read every login its last readings do not rule out. A login whose read
+answers HTTP 429 is passed over for the next one. See
 [Rotate wake](../reference/profile-command.md#rotate-wake).
 
 Each cycle stores the readings it took, and later cycles use a stored
@@ -1735,7 +1747,9 @@ The cycle's `w=` figure is the same weekly maximum used for the decision.
 When a model week decides, its label follows the percentage, for example
 `w=100%(Fable)`. An all-models maximum has no model suffix. Equal maxima
 prefer all-models, then models in label order. The all-models reset window
-remains separate from the deciding model week. To inspect the age of a
+remains separate from the deciding model week. A model figure that was not
+read in this cycle is followed by its age, for example
+`w=97%(Fable),model-cached=1260s`. To inspect the age of a
 retained model observation, use its `observed_at` in the usage JSON; later
 passive readings do not refresh that time.
 

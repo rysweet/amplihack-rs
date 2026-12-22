@@ -120,6 +120,8 @@ pub enum Won {
     Only,
     /// The target ranked ahead of the next one by room in every model week.
     ModelRoom,
+    /// Issue #4026: by more weekly room for the models `--models` names.
+    ModelWeek,
     /// By a session below `--session-at`.
     SessionBelow,
     /// By more room now.
@@ -147,6 +149,7 @@ impl Won {
             Self::NoRoom => "no plan login has the session room a swap needs",
             Self::Only => "the target is the only plan login with room",
             Self::ModelRoom => "the target ranks first by room in every model week",
+            Self::ModelWeek => "the target ranks first by weekly room for this host's models",
             Self::SessionBelow => "the target ranks first by a session below --session-at",
             Self::Room => "the target ranks first by the most room",
             Self::Week => "the target ranks first by the lower week at equal room",

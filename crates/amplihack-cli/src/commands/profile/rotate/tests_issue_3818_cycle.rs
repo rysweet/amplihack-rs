@@ -280,11 +280,15 @@ fn fable_record(f: &Fleet, who: &str) {
 }
 
 /// `spare` with the most room and no Fable week; `other` with a Fable week
-/// with room.
+/// with room. Both have an Opus week, so that on a host that uses both
+/// models `spare` ranks first (issue #4026).
 fn two_targets() -> Vec<(&'static str, Probed)> {
     vec![
-        ("spare", read(10.0, 30.0, &[])),
-        ("other", read(20.0, 60.0, &[("Fable", 40.0)])),
+        ("spare", read(10.0, 30.0, &[("Opus", 10.0)])),
+        (
+            "other",
+            read(20.0, 60.0, &[("Fable", 40.0), ("Opus", 40.0)]),
+        ),
     ]
 }
 
@@ -292,7 +296,7 @@ fn two_targets() -> Vec<(&'static str, Probed)> {
 
 #[test]
 fn a_spend_limit_answer_writes_a_record_and_the_same_cycle_moves_to_the_next_target() {
-    exercise(&["other"], &[Fable], false, |f, ctx, dir| {
+    exercise(&["other"], &[Fable, Opus], false, |f, ctx, dir| {
         answers(dir, "spare", "limit");
         let got = cycle(ctx, live_out(), &two_targets(), Mode::Watch);
         assert_eq!(got, CycleOutcome::Swapped, "{}", f.log());
@@ -560,7 +564,7 @@ fn stopped_during(ctx: &Ctx, _: &ProfileName, _: bool, _: LimitModel, _: Duratio
 
 #[test]
 fn no_call_is_made_on_a_dry_run_and_an_answer_cut_short_by_a_stop_is_dropped() {
-    exercise(&["other"], &[Fable], false, |f, ctx, dir| {
+    exercise(&["other"], &[Fable, Opus], false, |f, ctx, dir| {
         answers(dir, "spare", "limit");
         cycle(ctx, live_out(), &two_targets(), Mode::DryRun);
         assert!(called(dir).is_empty(), "no call on a dry run");

@@ -47,6 +47,9 @@ pub struct Ctx {
     /// Issue #2211: re-read of the live login in `~/.claude`, never its
     /// profile directory; None reads nothing.
     pub(in crate::commands::profile::rotate) reread_live: Option<RereadFn>,
+    /// Issue #4026: the read of a swap target for the host's models; None
+    /// reads nothing.
+    pub(in crate::commands::profile::rotate) model_read: Option<super::super::fresh::ModelReadFn>,
     /// Replaces a held cycle's spend-limit probe when set; only tests do.
     pub(in crate::commands::profile::rotate) probe_held: Option<super::super::held::HeldProbeFn>,
     /// Waits before step 6 reads the state again; tests act in it instead.
@@ -194,6 +197,7 @@ impl Ctx {
             measure: None,
             reread: None,
             reread_live: None,
+            model_read: None,
             probe_held: None,
             pause: |_| std::thread::sleep(revalidate::REREAD_PAUSE),
             key_check: key_check::reachable,
@@ -242,6 +246,7 @@ impl Ctx {
     pub(in crate::commands::profile::rotate) fn with_rereads(mut self) -> Self {
         self.reread = Some(super::super::fresh::reread_as_configured);
         self.reread_live = Some(super::super::fresh::reread_live_as_configured);
+        self.model_read = Some(super::super::fresh::model_weeks_as_configured);
         self.call_check = Some(super::super::spend_blocks::call_check::check);
         self.model_check = Some(super::super::spend_blocks::model_check::check);
         self.entry_check = Some(super::super::spend_blocks::model_entry::check);
@@ -258,6 +263,13 @@ impl Ctx {
     ) -> Option<std::time::Instant> {
         let interval = std::time::Duration::from_secs(self.settings.interval);
         (!self.wait_all).then(|| super::super::measure::cycle_deadline(start, interval))
+    }
+
+    /// Issue #4026: how long the `/usage` text that completes the live
+    /// reading may take: half of a cycle's wait, so a text run that hangs
+    /// does not leave the cycle without its live reading.
+    pub(in crate::commands::profile::rotate) fn text_limit(&self) -> std::time::Duration {
+        std::time::Duration::from_secs((self.settings.interval.saturating_sub(2) / 2).max(1))
     }
 
     /// The probe mode a read-only run forces, whatever the environment says.

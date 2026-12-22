@@ -7,6 +7,7 @@
 //! endpoint, whose body has no model's week, and a stand-in for the `/usage`
 //! text. The other tests run the real cycle on the #2910 fixture.
 
+use super::super::control::status_fields::model_room_line;
 use super::super::cycle::event_read::measure_and_decide_by;
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::target::ranked;
@@ -139,7 +140,11 @@ fn a_live_login_at_56_then_97_for_the_model_moves_before_100() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
     let mut ctx = ctx_with(&f.e, measured);
-    ctx.settings = settings();
+    // No upgrade move: only the model's week can make this login leave.
+    ctx.settings = Settings {
+        upgrade_margin: 99,
+        ..settings()
+    };
     ctx.now = clock;
     for (i, (used, moves)) in [(56.0, false), (97.0, true)].into_iter().enumerate() {
         set_clock(t0 + 60 * i as i64);
@@ -229,4 +234,57 @@ fn a_429_on_the_first_candidate_takes_the_second_at_98_as_at_100() {
         assert_eq!(out, CycleOutcome::Swapped, "{session}: {}", f.log());
         assert!(f.live_is("bb"), "{session}: {}", f.log());
     }
+}
+
+/// The `/usage` text of a target: `rr`'s Fable week is spent, `bb`'s text
+/// shows no named model.
+fn text_of(_: &Ctx, who: &ProfileName, _: Duration) -> Option<Probed> {
+    Some(match who.as_str() {
+        "rr" => with_model(10.0, 10.0, 99.0),
+        _ => rd(30.0, 30.0, None),
+    })
+}
+
+/// A target is read for the model before it is taken. A spent week passes it
+/// over in the same cycle; a text with no figure does not, and has a line.
+#[test]
+fn a_target_is_read_for_the_model_before_it_is_taken() {
+    let f = fleet(&["rr", "bb"], &[]);
+    let table = [("rr", rd(10.0, 10.0, None)), ("bb", rd(30.0, 30.0, None))];
+    let live = with_model(98.0, 50.0, 50.0);
+    let out = run_tuned(&f, settings(), live, &table, &[], Mode::Watch, &|ctx| {
+        ctx.reread = Some(|_, who, _| match who.as_str() {
+            "rr" => (rd(10.0, 10.0, None), None),
+            _ => (rd(30.0, 30.0, None), None),
+        });
+        ctx.model_read = Some(text_of);
+    });
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("bb"), "{log}");
+    assert!(log.contains("reread: rr model week read; w=99%(Fable)"));
+    assert!(log.contains("reread: bb gave no week for Fable in this cycle"));
+}
+
+// --- What the operator sees -------------------------------------------------------
+
+/// The cycle line gives the age of a model figure the cycle did not read, and
+/// `rotate status` names the model that no login has room for.
+#[test]
+fn a_kept_figure_shows_its_age_and_status_names_a_model_with_no_room() {
+    let f = fleet(&["rr"], &[]);
+    let mut live = rd(10.0, 50.0, None);
+    live.set_model_weeks(vec![UsageWindow {
+        observed_at: Some(clock() - 1260),
+        ..fable(99.0)
+    }]);
+    let table = [("rr", with_model(10.0, 10.0, 99.0))];
+    run_tuned(&f, settings(), live, &table, &[], Mode::Watch, &|_| {});
+    let log = f.log();
+    assert!(log.contains("w=99%(Fable),model-cached=1260s"), "{log}");
+    let ledger = f.e.rs.load_ledger().unwrap();
+    assert_eq!(
+        model_room_line(ledger.as_ref()).as_deref(),
+        Some("model room: no login has room for Fable")
+    );
 }

@@ -37,6 +37,7 @@ use super::probe_tmp::ProbeTmp;
 #[cfg(unix)]
 use super::rotate::decide::Probed;
 use super::rotate::decide::Reading;
+use super::rotate::settings::HostModels;
 use super::store::ProfileStore;
 use super::usage_codex::{self, CodexJsonRow, CodexView};
 use super::usage_parse::{UsageReport, UsageState, UsageWindow, parse_usage};
@@ -46,6 +47,7 @@ use super::usage_view::{self, TimeView};
 use super::{ProfileError, default_live, pointer, probe_limits, run, usage_history, usage_request};
 use crate::binary_finder::BinaryInfo;
 use amplihack_utils::codex_capacity;
+use amplihack_utils::limit_model::LimitModel;
 use anyhow::Result;
 use serde::Serialize;
 use std::ffi::OsString;
@@ -459,6 +461,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         keep_raw: raw,
         record_usage: false, // The command records its rows together after output.
         live_unstored: false,
+        model_weeks: None,
     };
     let pool = match mode {
         ProbeMode::Auto | ProbeMode::Text | ProbeMode::ControlOnly => claude_bound,
@@ -1484,6 +1487,10 @@ pub(super) struct RowReader {
     /// read from the usage endpoint each cycle. A saved 429 deadline still
     /// declines the read locally. Candidates keep their stored readings.
     pub(super) live_unstored: bool,
+    /// Issue #4026: the models the rotator's host names, and how long the
+    /// `/usage` text may take that completes a direct reading of the live
+    /// login with their weeks. `None` completes nothing.
+    pub(super) model_weeks: Option<(HostModels, Duration)>,
 }
 
 impl RowReader {
@@ -1531,7 +1538,7 @@ impl RowReader {
     /// One profile, against `~/.claude` when `live`. An excluded profile is
     /// [`Probe::excluded`], decided before anything is read.
     pub(super) fn profile(&self, name: &ProfileName, live: bool) -> Probe {
-        let claude = |m: ProbeMode| {
+        let claude = |m: ProbeMode, timeout: Duration| {
             usage_source::fallback_with(&self.binary, |bin| {
                 self.gate.run(|| {
                     probe_profile(
@@ -1540,22 +1547,34 @@ impl RowReader {
                         name,
                         live,
                         m,
-                        self.env.timeout,
+                        timeout,
                         self.now,
                         self.keep_raw,
                     )
                 })
             })
         };
-        self.profile_with(name, live, claude)
+        self.profile_timed(name, live, claude)
     }
 
     /// The production reading path with an injectable text/request probe.
+    #[cfg(test)]
     pub(super) fn profile_with(
         &self,
         name: &ProfileName,
         live: bool,
         claude: impl FnOnce(ProbeMode) -> Probe,
+    ) -> Probe {
+        self.profile_timed(name, live, |mode, _| claude(mode))
+    }
+
+    /// [`Self::profile`] with the `claude` probe given, which is run at most
+    /// once and is told how long it may take.
+    fn profile_timed(
+        &self,
+        name: &ProfileName,
+        live: bool,
+        claude: impl FnOnce(ProbeMode, Duration) -> Probe,
     ) -> Probe {
         if self.is_excluded(name) {
             return Probe::excluded();
@@ -1602,14 +1621,21 @@ impl RowReader {
         } else {
             &self.env
         };
-        let p = self.finish(usage_source::read_from(
+        let mut claude = Some(claude);
+        let mut p = self.finish(usage_source::read_from(
             env,
             &plan,
             self.store.root(),
             self.home.as_deref().unwrap_or(self.store.root()),
             self.now,
-            claude,
+            |mode| match claude.take() {
+                Some(run) => run(mode, env.timeout),
+                None => Probe::failed(ErrorReason::ProfileRefused, None),
+            },
         ));
+        if live && let Some(run) = claude {
+            self.complete_models(env, &plan, &mut p, run);
+        }
         #[cfg(unix)]
         let p = {
             let mut p = p;
@@ -1645,6 +1671,39 @@ impl RowReader {
             );
         }
         p
+    }
+
+    /// Issue #4026: the usage endpoint gives no model's week, so a direct
+    /// reading of the live login without a figure for a model the host names
+    /// takes the model weeks of one `/usage` text run, and nothing else of
+    /// it. A run that fails leaves the reading as it is. None is made with
+    /// the probe method `direct`, or for a login whose sign-in has ended,
+    /// since those start no `claude`.
+    fn complete_models(
+        &self,
+        env: &SourceEnv,
+        plan: &Plan,
+        p: &mut Probe,
+        claude: impl FnOnce(ProbeMode, Duration) -> Probe,
+    ) {
+        let Some((models, limit)) = self.model_weeks.filter(|(m, _)| !m.is_empty()) else {
+            return;
+        };
+        let named =
+            |w: &UsageWindow| LimitModel::parse(&w.label).is_some_and(|m| models.contains(m));
+        if p.source != Some(Source::Direct)
+            || p.error.is_some()
+            || p.report.week_models.iter().any(named)
+            || env.mode == ProbeMode::Direct
+            || plan.overflow
+            || usage_source::refresh_ended(env, plan)
+        {
+            return;
+        }
+        let text = claude(ProbeMode::Text, env.timeout.min(limit));
+        if text.error.is_none() && !text.report.week_models.is_empty() {
+            p.report.week_models = text.report.week_models;
+        }
     }
 
     /// How `name` is read; `None` when its directory is refused.
