@@ -127,18 +127,30 @@ fn measured(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     measure_and_decide_by(ctx, snap, read)
 }
 
-/// Calls `run` with the production reader on a usage endpoint that gives a
-/// session at `session`, an all-models week at `week` and no model's week.
-/// `run` gets the time the fixture's clock starts at.
-fn on_the_reader(session: f64, week: f64, run: impl FnOnce(&Fleet, &mut Ctx, i64)) -> Fleet {
-    WEEK.with(|w| w.set(week));
+/// Calls `run` with the production reader on a usage endpoint that gives
+/// `work` and `spare` each a session and an all-models week, and no model's
+/// week. `run` gets the time the fixture's clock starts at.
+fn on_the_reader(
+    work: (f64, f64),
+    spare: (f64, f64),
+    run: impl FnOnce(&Fleet, &mut Ctx, i64),
+) -> Fleet {
+    WEEK.with(|w| w.set(work.1));
     let f = fleet(&[], &[]);
     let t0 = clock();
-    let mut body = usage_body(t0 + 3 * 3600, t0 + 3 * DAY);
-    body["five_hour"]["utilization"] = session.into();
-    body["seven_day"]["utilization"] = week.into();
+    let body = |(session, week): (f64, f64)| {
+        let mut body = usage_body(t0 + 3 * 3600, t0 + 3 * DAY);
+        body["five_hour"]["utilization"] = session.into();
+        body["seven_day"]["utilization"] = week.into();
+        body
+    };
+    let (work, spare, tokens) = (body(work), body(spare), sign_in(&f));
     let fake = FakeHttp::start(move |seen, _| match seen.path.as_str() {
-        USAGE_PATH => Reply::json(200, &body),
+        USAGE_PATH => {
+            let sent = seen.header("authorization").unwrap_or_default();
+            let of_spare = sent.contains(&tokens[1]);
+            Reply::json(200, if of_spare { &spare } else { &work })
+        }
         _ => Reply::json(404, &serde_json::json!({})),
     });
     SESSION_ENDS.with(|e| e.set(t0 + 3 * 3600));
@@ -152,7 +164,6 @@ fn on_the_reader(session: f64, week: f64, run: impl FnOnce(&Fleet, &mut Ctx, i64
             timeout: Duration::from_secs(5),
         });
     });
-    sign_in(&f);
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
     let mut ctx = ctx_with(&f.e, measured);
@@ -171,7 +182,7 @@ fn on_the_reader(session: f64, week: f64, run: impl FnOnce(&Fleet, &mut Ctx, i64
 /// `texts` is what the `/usage` text shows in each cycle: the session and
 /// Fable's week. `check` gets each cycle's outcome and the log.
 fn cycles(session: f64, texts: &[(f64, f64)], check: impl Fn(usize, &CycleOutcome, &str)) -> Fleet {
-    on_the_reader(session, 20.0, |f, ctx, t0| {
+    on_the_reader((session, 20.0), (session, 20.0), |f, ctx, t0| {
         for (i, text) in texts.iter().enumerate() {
             set_clock(t0 + 60 * i as i64);
             TEXT.with(|t| t.set(*text));
@@ -227,30 +238,8 @@ fn an_old_text_run_does_not_lower_the_week_of_the_model() {
 /// login: one above the new figures still keeps the 97% (issue #4031).
 #[test]
 fn an_allowance_reset_in_mid_week_lowers_the_week_of_the_model_at_once() {
-    on_the_reader(0.0, 0.0, |f, ctx, t0| {
-        let ends = t0 + 3 * DAY;
-        let held = Reading {
-            five_hour: None,
-            seven_day: Some(Window {
-                used_percentage: 80.0,
-                resets_at: ends,
-            }),
-            week_models: vec![ModelWeek {
-                label: "Fable".into(),
-                used_percentage: 97.0,
-                resets_at: Some(ends),
-                observed_at: t0 - 60,
-                login: None,
-            }],
-            observed_at: t0 - 60,
-            source: ReadingSource::Direct,
-        };
-        std::fs::set_permissions(&f.e.root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let state = State::new(&f.e.root).unwrap();
-        state.ensure().unwrap();
-        let mut file = state.try_load_usage().unwrap();
-        file.accounts.insert("work".into(), held);
-        state.save_usage(&file).unwrap();
+    on_the_reader((0.0, 0.0), (0.0, 0.0), |f, ctx, t0| {
+        let state = hold(f, "work", t0);
         let shown = fresh_reading(&f.e.root, "work", DAY, t0).expect("the held reading");
         assert_eq!(shown.week_models[0].used_percentage, 97.0);
         TEXT.with(|t| t.set((0.0, 0.0)));
@@ -275,16 +264,71 @@ fn an_allowance_reset_in_mid_week_lowers_the_week_of_the_model_at_once() {
     });
 }
 
-/// Gives each fixture login a token the direct read can send.
-fn sign_in(f: &Fleet) {
-    for path in [f.e.live(), f.e.root.join("spare").join(CREDS)] {
+/// Stores a reading of `who` from a minute before `t0`: 80% for all models
+/// and 97% for Fable.
+fn hold(f: &Fleet, who: &str, t0: i64) -> State {
+    let ends = t0 + 3 * DAY;
+    let held = Reading {
+        five_hour: None,
+        seven_day: Some(Window {
+            used_percentage: 80.0,
+            resets_at: ends,
+        }),
+        week_models: vec![ModelWeek {
+            label: "Fable".into(),
+            used_percentage: 97.0,
+            resets_at: Some(ends),
+            observed_at: t0 - 60,
+            login: None,
+        }],
+        observed_at: t0 - 60,
+        source: ReadingSource::Direct,
+    };
+    std::fs::set_permissions(&f.e.root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let state = State::new(&f.e.root).unwrap();
+    state.ensure().unwrap();
+    let mut file = state.try_load_usage().unwrap();
+    file.accounts.insert(who.into(), held);
+    state.save_usage(&file).unwrap();
+    state
+}
+
+/// Issue #4031, point 7: a direct reading with the all-models week below the
+/// stored one drops the stored figure of the model, so the candidate has no
+/// figure and its text is read before it is taken. A reading that is not
+/// lower leaves the 97%, which keeps the candidate out.
+#[test]
+fn a_direct_reading_after_a_reset_drops_the_stored_week_of_the_model() {
+    for (week, asked) in [(80.0, &[][..]), (0.0, &["spare"])] {
+        ASKED.with(|a| a.borrow_mut().clear());
+        let f = on_the_reader((96.0, 20.0), (0.0, week), |f, ctx, t0| {
+            hold(f, "spare", t0);
+            TEXT.with(|t| t.set((96.0, 20.0)));
+            ctx.reread = Some(|_, _, _| (rd(0.0, 0.0, None), None));
+            ctx.model_read = Some(|_, who, _| {
+                ASKED.with(|a| a.borrow_mut().push(who.to_string()));
+                Some(with_model(0.0, 0.0, 0.0))
+            });
+            run_cycle(ctx, Mode::Watch).unwrap();
+        });
+        assert_eq!(ASKED.with(|a| a.borrow().clone()), asked, "{}", f.log());
+        assert_eq!(f.live_is("spare"), !asked.is_empty(), "{}", f.log());
+    }
+}
+
+/// Gives each fixture login a token the direct read can send, and returns
+/// them: `work`'s and `spare`'s.
+fn sign_in(f: &Fleet) -> [String; 2] {
+    [f.e.live(), f.e.root.join("spare").join(CREDS)].map(|path| {
+        let token = fake_token();
         let old: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let mut new: serde_json::Value =
-            serde_json::from_str(&creds_doc(&fake_token(), 8 * 3_600_000)).unwrap();
+            serde_json::from_str(&creds_doc(&token, 8 * 3_600_000)).unwrap();
         new["task1753FakeIdentity"] = old["task1753FakeIdentity"].clone();
         private(&path, &new.to_string());
-    }
+        token
+    })
 }
 
 // --- The next login, ranked on the model -----------------------------------------
