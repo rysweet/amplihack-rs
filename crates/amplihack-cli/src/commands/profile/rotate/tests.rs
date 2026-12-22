@@ -49,6 +49,9 @@ mod tests_issue_3217;
 mod tests_issue_3301_confirmation;
 #[path = "tests_issue_3301_reading.rs"]
 mod tests_issue_3301_reading;
+#[path = "tests_issue_3431.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_3431;
 #[path = "tests_issue_3458.rs"]
 mod tests_issue_3458;
 #[path = "tests_issue_3484_cycle.rs"]

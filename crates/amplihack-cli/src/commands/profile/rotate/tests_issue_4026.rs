@@ -67,8 +67,9 @@ fn settings() -> Settings {
 
 thread_local! {
     static SOURCE: RefCell<Option<SourceEnv>> = const { RefCell::new(None) };
-    /// What the `/usage` text shows for Fable.
-    static FABLE: Cell<f64> = const { Cell::new(0.0) };
+    /// What the `/usage` text shows for the session and for Fable.
+    static TEXT: Cell<(f64, f64)> = const { Cell::new((77.0, 0.0)) };
+    static SESSION_ENDS: Cell<i64> = const { Cell::new(0) };
     /// The `/usage` text runs, by login.
     static TEXTS: RefCell<Vec<(String, ProbeMode)>> = const { RefCell::new(Vec::new()) };
 }
@@ -87,13 +88,15 @@ fn read(
     let one = |who: &ProfileName, live: bool| {
         let mut p = reader.profile_with(who, live, |mode| {
             TEXTS.with(|t| t.borrow_mut().push((who.to_string(), mode)));
+            let (session, model) = TEXT.with(Cell::get);
             let report = UsageReport {
                 // The text's own session figure is not taken.
                 session: Some(UsageWindow {
                     label: "session".into(),
-                    ..fable(77.0)
+                    resets_at: Some(SESSION_ENDS.with(Cell::get)),
+                    ..fable(session)
                 }),
-                week_models: vec![fable(FABLE.with(Cell::get))],
+                week_models: vec![fable(model)],
                 ..UsageReport::empty(UsageState::Ok)
             };
             Probe::read(report, Source::Fallback)
@@ -113,19 +116,20 @@ fn measured(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     measure_and_decide_by(ctx, snap, read)
 }
 
-/// The endpoint gives the live login's session and all-models week and no
-/// model's week. The text form gives Fable's, 56% and a cycle later 97%, so
-/// the second cycle moves before the week is spent. The text form is run
-/// once a cycle, for the live login alone.
-#[test]
-fn a_live_login_at_56_then_97_for_the_model_moves_before_100() {
+/// Runs one watch cycle a minute on the production reader, for a login the
+/// endpoint gives a session at `session` and no model's week. `texts` is what
+/// the `/usage` text shows in each cycle: the session and Fable's week.
+/// `check` gets each cycle's outcome and the log.
+fn cycles(session: f64, texts: &[(f64, f64)], check: impl Fn(usize, &CycleOutcome, &str)) -> Fleet {
     let f = fleet(&[], &[]);
     let t0 = clock();
-    let body = usage_body(t0 + 3 * 3600, t0 + 3 * DAY);
+    let mut body = usage_body(t0 + 3 * 3600, t0 + 3 * DAY);
+    body["five_hour"]["utilization"] = session.into();
     let fake = FakeHttp::start(move |seen, _| match seen.path.as_str() {
         USAGE_PATH => Reply::json(200, &body),
         _ => Reply::json(404, &serde_json::json!({})),
     });
+    SESSION_ENDS.with(|e| e.set(t0 + 3 * 3600));
     SOURCE.with(|s| {
         *s.borrow_mut() = Some(SourceEnv {
             mode: ProbeMode::Ordered,
@@ -146,18 +150,51 @@ fn a_live_login_at_56_then_97_for_the_model_moves_before_100() {
         ..settings()
     };
     ctx.now = clock;
-    for (i, (used, moves)) in [(56.0, false), (97.0, true)].into_iter().enumerate() {
+    for (i, text) in texts.iter().enumerate() {
         set_clock(t0 + 60 * i as i64);
-        FABLE.with(|u| u.set(used));
+        TEXT.with(|t| t.set(*text));
         TEXTS.with(|t| t.borrow_mut().clear());
         let out = run_cycle(&mut ctx, Mode::Watch).unwrap();
-        let log = f.log();
-        assert_eq!(out == CycleOutcome::Swapped, moves, "{used}: {log}");
         let texts = TEXTS.with(|t| t.borrow().clone());
-        assert_eq!(texts, [("work".to_string(), ProbeMode::Text)], "{used}");
-        assert!(log.contains(&format!("w={used}%(Fable)")), "{log}");
+        assert_eq!(texts, [("work".to_string(), ProbeMode::Text)], "{text:?}");
+        check(i, &out, &f.log());
     }
+    f
+}
+
+/// The endpoint gives the live login's session and all-models week and no
+/// model's week. The text form gives Fable's, 56% and a cycle later 97%, so
+/// the second cycle moves before the week is spent. The text form is run
+/// once a cycle, for the live login alone.
+#[test]
+fn a_live_login_at_56_then_97_for_the_model_moves_before_100() {
+    let texts = [(77.0, 56.0), (77.0, 97.0)];
+    let f = cycles(10.0, &texts, |i, out, log| {
+        assert_eq!(*out == CycleOutcome::Swapped, i == 1, "{log}");
+        let used = texts[i].1;
+        assert!(log.contains(&format!("w={used}%(Fable)")), "{log}");
+    });
     assert!(f.live_is("spare"), "{}", f.log());
+}
+
+/// Issue #3431: a text run with a lower session than the direct reading is
+/// old, so its 56% for the model is not read now and the earlier 90% stands
+/// with its age. A text run as new as the direct reading is taken.
+#[test]
+fn an_old_text_run_does_not_lower_the_week_of_the_model() {
+    for (second, shows) in [
+        ((40.0, 56.0), "w=90%(Fable),model-cached=60s"),
+        ((60.0, 92.0), "w=92%(Fable)"),
+    ] {
+        cycles(60.0, &[(60.0, 90.0), second], |i, out, log| {
+            assert_ne!(*out, CycleOutcome::Swapped, "{log}");
+            if i == 1 {
+                assert!(log.contains(shows), "{second:?}: {log}");
+                let aged = log.contains("model-cached");
+                assert_eq!(aged, shows.contains("model-cached"), "{log}");
+            }
+        });
+    }
 }
 
 /// Gives each fixture login a token the direct read can send.
@@ -175,8 +212,9 @@ fn sign_in(f: &Fleet) {
 // --- The next login, ranked on the model -----------------------------------------
 
 /// Room for the model comes first, by the smaller of the model's room and
-/// the all-models room; then a login with no figure for the model; then one
-/// whose week for it is spent. With no model named, the order is today's.
+/// the all-models room. A login with no figure for the model ranks beside
+/// those with one, on its all-models room. One whose week for the model is
+/// spent ranks last. With no model named, the order is today's.
 #[test]
 fn a_target_is_ranked_on_its_room_for_the_model() {
     set_clock(crate::commands::profile::auto_switch::kit::now());
@@ -198,7 +236,7 @@ fn a_target_is_ranked_on_its_room_for_the_model() {
         let found = ranked(&s, &logins, 0);
         found.iter().map(|(n, _)| n.to_string()).collect()
     };
-    let by_model = ["dd-more", "cc-less", "bb-unknown", "aa-spent"];
+    let by_model = ["bb-unknown", "dd-more", "cc-less", "aa-spent"];
     assert_eq!(order(settings()), by_model);
     let today = ["bb-unknown", "dd-more", "cc-less", "aa-spent"];
     assert_eq!(order(reporter_deployed()), today);
@@ -264,6 +302,76 @@ fn a_target_is_read_for_the_model_before_it_is_taken() {
     assert!(f.live_is("bb"), "{log}");
     assert!(log.contains("reread: rr model week read; w=99%(Fable)"));
     assert!(log.contains("reread: bb gave no week for Fable in this cycle"));
+}
+
+thread_local! {
+    /// The Fable week the known login shows, and the text of the unknown one.
+    static KNOWN: Cell<f64> = const { Cell::new(0.0) };
+    static UNKNOWN: RefCell<Option<Probed>> = const { RefCell::new(None) };
+    static READS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The login taken when `known` has Fable at that figure and `unknown`, at 5%
+/// of its all-models week and with no figure, gives `text` when it is read.
+/// It is read once for the model, whatever the read gives.
+fn taken(known: f64, text: Probed) -> (String, String) {
+    KNOWN.with(|k| k.set(known));
+    UNKNOWN.with(|u| *u.borrow_mut() = Some(text));
+    READS.with(|r| r.set(0));
+    let f = fleet(&["known", "unknown"], &[]);
+    let table = [
+        ("known", with_model(10.0, 40.0, known)),
+        ("unknown", rd(10.0, 5.0, None)),
+    ];
+    let live = with_model(98.0, 50.0, 50.0);
+    let out = run_tuned(&f, settings(), live, &table, &[], Mode::Watch, &|ctx| {
+        ctx.reread = Some(|_, who, _| match who.as_str() {
+            "known" => (with_model(10.0, 40.0, KNOWN.with(Cell::get)), None),
+            _ => (rd(10.0, 5.0, None), None),
+        });
+        ctx.model_read = Some(|_, who, _| {
+            assert_eq!(who.as_str(), "unknown", "the other has its figure");
+            READS.with(|r| r.set(r.get() + 1));
+            UNKNOWN.with(|u| u.borrow().clone())
+        });
+    });
+    let log = f.log();
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert_eq!(READS.with(Cell::get), 1, "{log}");
+    let live = ["known", "unknown"].into_iter().find(|n| f.live_is(n));
+    (live.expect("one of the two").to_string(), log)
+}
+
+/// A login with no figure for the model comes first on its all-models room
+/// and is read before it is taken; the decision is made again on what the
+/// read gives.
+#[test]
+fn a_target_with_no_figure_for_the_model_is_read_and_ranked_again() {
+    for (known, text, wanted) in [
+        (94.0, with_model(10.0, 5.0, 20.0), "unknown"),
+        (94.0, with_model(10.0, 5.0, 97.0), "known"),
+        (94.0, rd(10.0, 5.0, None), "known"),
+        (94.0, Probed::failed(), "known"),
+        // No login with a figure has room.
+        (99.0, rd(10.0, 5.0, None), "unknown"),
+        (99.0, Probed::failed(), "unknown"),
+    ] {
+        let shown = format!("known at {known}, read {text:?}");
+        let (live, log) = taken(known, text);
+        assert_eq!(live, wanted, "{shown}: {log}");
+    }
+}
+
+/// Issue #3431: a text run with a lower session than the target's direct
+/// reading is old: its 20% for the model is not taken as read now.
+#[test]
+fn an_old_text_run_of_a_target_shows_no_named_model() {
+    let (live, log) = taken(94.0, with_model(4.0, 5.0, 20.0));
+    assert_eq!(live, "known", "{log}");
+    assert!(
+        log.contains("reread: unknown gave no week for Fable in this cycle"),
+        "{log}"
+    );
 }
 
 // --- What the operator sees -------------------------------------------------------
