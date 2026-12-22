@@ -76,8 +76,10 @@ fn a_login_skipped_as_spent_is_recorded_spent_and_counted_with_no_room() {
         let times = [t0, t0 + STEP, t0 + 2 * STEP, t0 + 7 * STEP];
         for (i, t) in times.into_iter().enumerate() {
             cycle(&mut c, t, i == 2);
+            // Issue #4031: each later cycle reads it once more, in vain.
+            set("alder", Probed::failed());
         }
-        assert_eq!(reads("alder"), 1, "read once, then skipped as spent");
+        assert_eq!(reads("alder"), times.len());
 
         let (entries, warning) = usage_history::read_all(&f.e.root, clock());
         assert_eq!(warning, None);
@@ -226,8 +228,10 @@ fn a_login_skipped_for_its_session_alone_is_not_recorded_spent() {
         let times = [t0, t0 + STEP, t0 + 2 * STEP, t0 + 7 * STEP];
         for t in times {
             cycle(&mut c, t, false);
+            // Issue #4031: each later cycle reads it once more, in vain.
+            set("alder", Probed::failed());
         }
-        assert_eq!(reads("alder"), 1, "read once, then not before its reset");
+        assert_eq!(reads("alder"), times.len());
         let (entries, warning) = usage_history::read_all(&f.e.root, clock());
         assert_eq!(warning, None);
         assert_eq!(entries.len(), times.len(), "one line a cycle");

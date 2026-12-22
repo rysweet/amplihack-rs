@@ -137,8 +137,8 @@ fn onto_the_key(f: &Fleet, c: &mut Ctx, t0: i64) {
     assert_eq!(calls(), ["damson"], "its entry call was made and declined");
 }
 
-/// With the API key live, the next cycle reads no plan login, each kept as
-/// spent, and its decision on that is a stay on the key. Off the API key a
+/// With the API key live, the next cycle reads one plan login (issue #4031),
+/// each kept as spent, and its decision on that is a stay on the key. Off the API key a
 /// credit login comes first (#1700), so the walk reads `damson` before it
 /// stays, finds it below the line and moves onto it.
 #[test]
@@ -153,7 +153,7 @@ fn with_the_api_key_live_the_walk_reads_the_credit_logins_before_it_stays() {
         assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
         assert!(f.live_is("damson"), "{}", f.log());
         assert_eq!(reads("damson"), 2, "read again before a stay on the key");
-        assert_eq!((reads("work"), reads("spare")), (1, 1), "kept as spent");
+        assert_eq!((reads("work"), reads("spare")), (1, 2), "kept as spent");
     });
 }
 
@@ -252,8 +252,8 @@ fn the_walk_gives_no_time_to_a_call_on_a_candidate_whose_read_failed() {
 
 /// Issue #3778, second case: a swap is due and no plan login has room. The
 /// live plan login `work` is at `live_session` percent of its session,
-/// `spare`'s kept reading shows its week spent, so the walk does not read it
-/// again, and the usage history shows `aspen`'s week spent. The walk's first
+/// `spare`'s kept reading shows its week spent, as its read of issue #4031
+/// does again, and the usage history shows `aspen`'s week spent. The walk's first
 /// candidate read, of `aspen`, answers HTTP 429. Issue #3962: the walk reads
 /// on, and the read of the credit login `damson` answers 429 as well, so the
 /// cycle decides an `overflow-in` move onto `damson` with nothing read of it
@@ -285,7 +285,7 @@ pub(super) fn unread_credit_with(
         }
         let outcome = cycle(&mut c, t, Mode::Watch);
         assert_eq!(swaps(), [Reason::OverflowIn], "kept={kept}");
-        assert_eq!((reads("aspen"), reads("spare")), (1, 0), "kept={kept}");
+        assert_eq!((reads("aspen"), reads("spare")), (1, 1), "kept={kept}");
         assert_eq!(
             reads("damson"),
             1,

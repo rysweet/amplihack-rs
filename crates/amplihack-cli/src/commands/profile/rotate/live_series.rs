@@ -3,15 +3,15 @@
 //! their arguments: no file, process or clock.
 //!
 //! A [`Point`] is a reading time, a session figure and the session window's
-//! reset time. Session use only rises within one window, so the series tells
-//! a new window from a stale figure by the reset time ([`window`]), never by
-//! the observation time: the status line rewrites old figures with new
-//! times, and many sessions write the same cache. [`contradicts`] says when
-//! a cached figure cannot be current next to the last accepted point. The
-//! series also keeps the frozen count on the measured figures and the mark
-//! that a re-read found the cache behind. It holds a profile name, times and
-//! percentages only. See "Live reading series" in
-//! docs/reference/profile-command.md.
+//! reset time. Within one window session use falls only when the allowance is
+//! reset (issue #4031), which a direct read shows, so the series tells a new
+//! window from a stale figure by the reset time ([`window`]), never by the
+//! observation time: the status line rewrites old figures with new times, and
+//! many sessions write the same cache. [`contradicts`] says when a cached
+//! figure cannot be current next to the last accepted point. The series also
+//! keeps the frozen count on the measured figures and the mark that a re-read
+//! found the cache behind. It holds a profile name, times and percentages
+//! only. See "Live reading series" in docs/reference/profile-command.md.
 
 use super::super::super::decide::{Probed, Reading};
 use super::super::read_at;
@@ -105,9 +105,9 @@ pub fn window(last: Option<i64>, new: Option<i64>) -> Window {
 }
 
 /// Whether a figure `session`, in the window that resets at `resets`,
-/// cannot be current next to the accepted point `last`. Use never falls
-/// within one window, so a lower figure in the same window is stale. So is
-/// a lower one whose window is unknown, until a direct read confirms it,
+/// cannot be current next to the accepted point `last`. Use falls within one
+/// window only on a reset (issue #4031), so a lower figure there is stale. So
+/// is a lower one whose window is unknown, until a direct read confirms it,
 /// and any figure from an earlier window. A newer observation time proves
 /// nothing here: the status line rewrites old figures with new times.
 pub fn contradicts(last: &Point, session: f64, resets: Option<i64>) -> bool {

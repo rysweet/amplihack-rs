@@ -43,6 +43,8 @@ pub(super) struct Cycle<'a> {
     pub live_elsewhere: BTreeSet<ProfileName>,
     /// Issue #3860: the candidates kept for a week above the ceiling alone.
     pub kept_above: Vec<ProfileName>,
+    /// Issue #4031: the login read for `walk_recheck.rs`.
+    pub rechecked: Option<ProfileName>,
 }
 
 /// Issue #3728: what a watch cycle's walk of the candidates adds.
@@ -115,6 +117,7 @@ pub(super) fn on(
     extra.spent = c.spent.clone();
     extra.live_elsewhere = c.live_elsewhere.clone();
     extra.kept_above = c.kept_above.clone();
+    extra.rechecked = c.rechecked.clone();
     // Issue #3538: the stored readings of the plan logins whose probe failed.
     let kept = |n: &ProfileName| ctx.stored.kept(n).map(|(at, p)| (at, p.windows.clone()));
     let (root, overflow) = (ctx.store.root(), snap.decision_overflow());

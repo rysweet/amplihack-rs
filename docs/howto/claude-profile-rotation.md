@@ -1175,9 +1175,9 @@ figures then mean an idle login, not a frozen cache.
 Once a re-read establishes lag, older cached values remain untrusted even if
 their percentages change or match the accepted figures. The cache recovers
 only when its observation time is at least as recent as the accepted reading
-and its session figure has caught up. Session use only rises within one
-session window, so a lower session figure counts as a reset only when its
-session reset time is more than an hour later than the last reading's. A
+and its session figure has caught up. Session use rises within one
+session window, so a lower cached session figure counts as a reset only when
+its session reset time is more than an hour later than the last reading's. A
 newer observation time is not enough: the status line rewrites old figures
 with new times, so a lower cached figure in the same window, or with no
 reset time to compare, is read again. See the
@@ -1788,6 +1788,18 @@ grep -E ' (swap|ALERT:|stay:|reject:) ' ~/.claude-profiles/.auto-switch.d/rotate
 
 The `cycle` line also says why each login was left out: `unknown, HTTP 429`,
 `above ceiling 95%`, or `hit its week limit this cycle`.
+
+When the owner of a login has its allowance reset before the window ends, the
+watch sees it without a restart: each cycle reads one login that it would
+otherwise leave unread for its kept reading. A `reset:` line names the login
+once a second direct reading confirms the lower figure, and what ended with it:
+
+```
+2026-12-22T09:20:05Z reset: work allowance reset before its window's stated end, seen in two direct readings; ended: week peak 100%
+```
+
+See
+[A login reset before its window ends](../reference/profile-command.md#a-login-reset-before-its-window-ends).
 
 `change:` lines record who changed the autostart setting or the auto-switch
 toggle; see [See who turned rotation off](#see-who-turned-rotation-off).

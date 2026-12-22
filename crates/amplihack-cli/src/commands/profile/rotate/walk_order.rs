@@ -26,13 +26,13 @@
 //! reads has room, as the decision ranks it (`target::order`).
 //!
 //! A plan login whose kept reading shows its session at or above
-//! `--session-at`, or a week spent, until a stated reset is not read at all
-//! (`spent_read`): until that reset no read can show it below the lines.
+//! `--session-at`, or a week spent, until a stated reset is not in the order
+//! (`spent_read`). One such login a cycle is read first (`walk_recheck`).
 //!
-//! Within one window use only rises, so the first candidate of (2) whose
-//! read shows room is the one a cycle that read every login would rank
-//! first, unless a login of (3) has more, or a login's room fell below
-//! another's since its kept reading. A login the watch has never read is
+//! Use rises within a window, so the first candidate of (2) whose read shows
+//! room is the one a cycle that read every login would rank first, unless a
+//! login of (3) has more, a login's room fell below another's since its kept
+//! reading, or its allowance was reset since (issue #4031). A login the watch has never read is
 //! read only when the walk reaches it, so a watch that has just started
 //! takes the first login with room in name order, and `--dry-run`, which
 //! reads every login, can name another target in that case.

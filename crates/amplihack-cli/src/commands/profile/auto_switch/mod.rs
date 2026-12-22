@@ -697,6 +697,33 @@ impl StoredUsage {
     }
 }
 
+/// Issue #4031: removes the model weeks stored for the login in `dir` that
+/// were observed before `before`, from before its owner had the allowance
+/// reset. Whether any went. The caller holds the state lock.
+#[cfg(unix)]
+pub(super) fn forget_model_weeks(
+    root: &Path,
+    dir: &str,
+    before: i64,
+) -> Result<bool, ProfileError> {
+    let state = state::State::new(root)?;
+    if !state.exists() {
+        return Ok(false);
+    }
+    let ledger = state.load_ledger()?;
+    let mut file = state.try_load_usage()?;
+    let Some(reading) = file.accounts.get_mut(ledger.account_in(dir)) else {
+        return Ok(false);
+    };
+    let stored = reading.week_models.len();
+    reading.week_models.retain(|w| w.observed_at >= before);
+    if reading.week_models.len() == stored {
+        return Ok(false);
+    }
+    state.save_usage(&file)?;
+    Ok(true)
+}
+
 /// The plausible windows of a fresh stored reading (issue #1844).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreshReading {

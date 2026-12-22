@@ -13,6 +13,12 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::BTreeMap;
 
+/// Issue #4031: the figures from before a login's allowance was reset.
+#[path = "model_since.rs"]
+mod model_since;
+pub(in crate::commands::profile::rotate) use model_since::{Cuts, lift};
+use model_since::{cut_of, since};
+
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::commands::profile::rotate) struct Known {
     account: Account,
@@ -133,7 +139,7 @@ pub(super) fn apply<'a>(
     snap: &Snap,
     known: &BTreeMap<ProfileName, Known>,
     probes: impl Iterator<Item = (&'a ProfileName, &'a mut Probed)>,
-    ledger: Option<&RotateLedger>,
+    (ledger, cuts): (Option<&RotateLedger>, &Cuts),
     measured_at: i64,
     now: i64,
 ) {
@@ -148,7 +154,7 @@ pub(super) fn apply<'a>(
             snap,
             known,
             (name, &mut *probe),
-            high_water,
+            (high_water, cuts.get(name).copied()),
             measured_at,
             now,
         );
@@ -162,7 +168,7 @@ fn evidence(
     snap: &Snap,
     known: &BTreeMap<ProfileName, Known>,
     (name, probe): (&ProfileName, &mut Probed),
-    high_water: Option<&HighWater>,
+    (high_water, cut): (Option<&HighWater>, Option<i64>),
     measured_at: i64,
     now: i64,
 ) {
@@ -178,9 +184,12 @@ fn evidence(
         .get(name)
         .filter(|known| known.account.usage_key() == key)
         .map_or(&[][..], |known| known.stored.as_slice());
-    let previous = ctx.stored.models(key).map(|windows| (measured_at, windows));
+    let stored = since(stored, measured_at, cut);
+    let previous = ctx.stored.models(key).unwrap_or_default();
+    let previous = since(previous, measured_at, cut);
+    let previous = Some((measured_at, previous.as_slice()));
     let stale = high_water.is_some_and(|h| h.below_aggregate(name.as_str(), probe, now));
-    update(probe, key, stored, previous, measured_at, now, stale);
+    update(probe, key, &stored, previous, measured_at, now, stale);
 }
 
 /// A fresh reading of `name` taken after the decision, with the model
@@ -194,12 +203,15 @@ pub(in crate::commands::profile::rotate) fn reread(
     m: &Measurement,
     now: i64,
 ) {
-    let ledger = ctx.rs.load_ledger();
+    let mut ledger = ctx.rs.load_ledger();
     let limits = limits_of(&ledger);
     model_limit::strip(probe, &limits, name);
     let mut old = old.clone();
     model_limit::strip(&mut old, &limits, name);
-    evidence_again(ctx, name, &old, probe, m, &ledger, now);
+    let cut = cut_of(ctx, &mut ledger, (name, probe), m, now);
+    let at = old.observed_at.unwrap_or(m.measured_at);
+    old.windows.week_models = since(&old.windows.week_models, at, cut);
+    evidence_again(ctx, name, &old, probe, m, (&ledger, cut), now);
     model_limit::apply(probe, &limits.counted(ctx.settings.models), name, now);
 }
 
@@ -240,7 +252,7 @@ fn evidence_again(
     old: &Probed,
     probe: &mut Probed,
     m: &Measurement,
-    ledger: &Result<Option<RotateLedger>, ProfileError>,
+    (ledger, cut): (&Result<Option<RotateLedger>, ProfileError>, Option<i64>),
     now: i64,
 ) {
     let Some(known) = m
@@ -278,7 +290,7 @@ fn evidence_again(
         old.observed_at.unwrap_or(m.measured_at),
         old.windows.week_models.as_slice(),
     ));
-    let stored = stored_now(ctx, name, known, now);
+    let stored = since(&stored_now(ctx, name, known, now), now, cut);
     update(probe, key, &stored, previous, now, now, stale);
 }
 
@@ -302,7 +314,10 @@ pub(in crate::commands::profile::rotate) fn stored_for(
         .and_then(|known| known.get(name))
         .filter(|known| known.still_expected(ctx, name))
         .map_or_else(Vec::new, |known| stored_now(ctx, name, known, now));
-    let limits = limits_of(&ctx.rs.load_ledger()).counted(ctx.settings.models);
+    let mut ledger = ctx.rs.load_ledger();
+    let cut = cut_of(ctx, &mut ledger, (name, &Probed::failed()), m, now);
+    let stored = since(&stored, now, cut);
+    let limits = limits_of(&ledger).counted(ctx.settings.models);
     let more = model_limit::added(&limits, name.as_str(), &stored, now);
     stored.into_iter().chain(more).collect()
 }

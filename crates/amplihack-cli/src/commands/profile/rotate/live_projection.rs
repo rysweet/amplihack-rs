@@ -34,8 +34,8 @@ impl Series {
     /// session, the all-models week or one model's week, by the same rules.
     /// A weekly rate reads only points in the newest point's weekly window
     /// (reset times within [`SAME_WINDOW_SECS`], or a reset unknown and no
-    /// fall), and is a rate only when it is finite and above 0: a week
-    /// never falls within its window, so anything else says nothing.
+    /// fall), and is a rate only when it is finite and above 0: a fall
+    /// within a window is a reset (issue #4031), not a rate of use.
     pub fn rate_of(&self, f: Figure, min_span: i64) -> Option<f64> {
         let last = self.points.back()?;
         let end = last.figure(f)?;

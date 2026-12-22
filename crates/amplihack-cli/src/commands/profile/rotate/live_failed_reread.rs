@@ -18,7 +18,7 @@ use super::super::super::cycle::Ctx;
 use super::super::super::damp::high_use::{Evidence, known_high_by};
 use super::super::super::decide::Decision;
 use super::super::super::fresh_msg;
-use super::super::super::observe::{Measurement, Snap, decide_with};
+use super::super::super::observe::{Measurement, Snap, decide_with, model_evidence};
 use super::forced::Why;
 use super::{Basis, Outlook};
 use crate::commands::profile::ProfileError;
@@ -71,7 +71,10 @@ pub(super) fn on_evidence(
     let Some((probe, probes)) = m.probed.clone() else {
         return Ok(None);
     };
-    let ledger = ctx.rs.load_ledger()?;
+    let mut ledger = ctx.rs.load_ledger()?;
+    // Issue #4031: a peak that a reset ended is no evidence.
+    let (named, cycle) = ((name, &probe), (m.measured_at, &m.seen.extra));
+    model_evidence::lift(ctx, &mut ledger, std::iter::once(named), cycle, t);
     let since = ledger.as_ref().and_then(|l| l.swapped_at);
     let high_water = ledger.map(|l| l.high_water).unwrap_or_default();
     let s = &ctx.settings;

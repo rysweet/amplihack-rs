@@ -1,10 +1,11 @@
-//! Issue #3716: a watch does not read a login again while the last reading
-//! it took of the login shows a week spent whose stated reset is still to
-//! come. Within one window a login's use only rises until the window resets,
-//! so until then a read of such a login says nothing the stored reading does
-//! not. Above the ceiling the login is a target only as weekly room with
-//! session room (issue #3860), decided on the stored reading, which the
-//! confirmation reads again before a swap.
+//! Issue #3716: a watch leaves a login unread while the last reading it took
+//! of the login shows a week spent whose stated reset is still to come. Use
+//! rises within a window, so a read before that reset nearly always says what
+//! the stored reading does. It does not when the login's owner has its
+//! allowance reset in mid-window (issue #4031), so each cycle reads one of
+//! these logins all the same (`walk_recheck.rs`). Above the ceiling the login
+//! is a target only as weekly room with session room (issue #3860), decided
+//! on the stored reading, which the confirmation reads again before a swap.
 //!
 //! In every watch cycle, interval and event alike, a candidate is not read
 //! when its [`Stored`] reading stands under this rule at the cycle's clock
@@ -15,9 +16,9 @@
 //!   week at 100% whose model is not named in `--overflow-ignores-model-week`.
 //!   A login at exactly the ceiling can still be chosen, so it is read.
 //!   Issue #3728: so is the session at or above `--session-at` (a session at
-//!   100% included). Use only rises until the session resets, so until then
-//!   a read cannot show the login below the line, which is what a watch
-//!   cycle's walk needs to stop at it (`walk_read`). Such a login can still
+//!   100% included). Until the session resets a read is not expected to show
+//!   the login below the line, which is what a watch cycle's walk needs to
+//!   stop at it (`walk_read`). Such a login can still
 //!   be chosen as a target at or above the line when no login below it has
 //!   room: it is decided on the stored reading, and the freshness gate reads
 //!   it before any swap to it, as below;
@@ -50,11 +51,12 @@
 //! ([`kept_above`]), so `rotate status` counts the login from that line and
 //! not from an older one.
 //!
-//! No timer, retry, poll or setting ends the skip. The first cycle whose
-//! clock is at or after the reset of the reading's session or all-models
-//! window, or the reset of the last of its spending windows, reads the login
-//! once, and that reading replaces the stored one ([`Stored::keep`]). A
-//! per-model week's reset ends the skip only when no other spending window
+//! Two things end the skip; no timer, retry, poll or setting does. A read of
+//! `walk_recheck.rs` that shows room ends it at once. Otherwise the first
+//! cycle whose clock is at or after the reset of the reading's session or
+//! all-models window, or the reset of the last of its spending windows, reads
+//! the login once. Either reading replaces the stored one ([`Stored::keep`]).
+//! A per-model week's reset ends the skip only when no other spending window
 //! is left. The live login is never a candidate, so it is read in
 //! every cycle. Credit (overflow) logins are read as before: a credit login
 //! can be chosen whatever its plan week shows, and its read carries the

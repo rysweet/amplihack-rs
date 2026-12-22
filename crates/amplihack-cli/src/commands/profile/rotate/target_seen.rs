@@ -104,22 +104,22 @@ pub struct Extra {
     /// as [`declined`](Self::declined) is (`Extra::kept_out`).
     pub(in crate::commands::profile::rotate) model_entry:
         super::super::spend_blocks::model_entry::Entries,
-    /// Issue #3717: the candidates this cycle took from a kept reading that
-    /// shows a week spent until a stated reset (`spent_read.rs`), with when
-    /// no spending window of it is left and the week it then holds. The
-    /// usage history records them as spent (`history::record`); no decision
+    /// Issue #3717: the candidates this cycle took from a kept reading that shows a week spent
+    /// until a stated reset (`spent_read.rs`), with when no spending window of it is left and the
+    /// week it then holds. The usage history records them as spent (`history::record`); no decision
     /// reads it.
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
-    /// Issue #3157: the logins other rotators record as live, read once a
-    /// cycle (`shared_live::read`), and again for a swap (`read_again`); each
-    /// ranks after every other login of its kind with room.
+    /// Issue #3157: the logins other rotators record as live, read once a cycle (`shared_live::read`)
+    /// and again for a swap (`read_again`); each ranks after every login of its kind with room.
     pub live_elsewhere: BTreeSet<ProfileName>,
     /// Issue #3860: the candidates taken from a kept reading for a week above
     /// the ceiling alone (`spent_read::kept_above`), for the history line.
     pub(in crate::commands::profile::rotate) kept_above: Vec<ProfileName>,
     /// Issue #3860: the confirmed login that regains first (`fresh_regain.rs`).
     pub(in crate::commands::profile::rotate) regains_first: Option<ProfileName>,
+    /// Issue #4031: the login this cycle read for `walk_recheck.rs`, whatever the read gave.
+    pub(in crate::commands::profile::rotate) rechecked: Option<ProfileName>,
 }
 
 impl Extra {

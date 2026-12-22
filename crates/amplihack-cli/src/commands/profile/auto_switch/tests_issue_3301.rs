@@ -214,3 +214,22 @@ fn issue_3301_statusline_merge_preserves_each_models_observation_time() {
     let expired = usage::merge(Some(&merged), usage::reading_from(&limits, RESET));
     assert!(expired.week_models.is_empty());
 }
+
+/// Issue #4031: only the model weeks observed before the given time go, and
+/// the login's other stored figures stay.
+#[test]
+fn issue_4031_model_weeks_from_before_a_reset_are_removed() {
+    let (_tmp, state) = state();
+    for (at, model) in [(NOW, "Fable"), (NOW + 60, "Opus")] {
+        let seen = [observation(&[(model, 60.0, Some(RESET))])];
+        record_usage_at(&state.root, &seen, at).unwrap();
+    }
+    let forget = |before| super::forget_model_weeks(&state.root, "spare", before).unwrap();
+    assert!(forget(NOW + 60));
+    let file = state.try_load_usage().unwrap();
+    let left = &file.accounts["spare"];
+    let labels: Vec<_> = left.week_models.iter().map(|w| w.label.as_str()).collect();
+    assert_eq!(labels, ["Opus"]);
+    assert!(left.seven_day.is_some(), "the all-models week stays");
+    assert!(!forget(NOW + 60), "nothing left to remove");
+}

@@ -164,3 +164,24 @@ fn a_reading_back_at_the_peak_means_the_low_one_was_old() {
         assert_eq!(peak(&f, "alder", "session"), Some(0.0), "two in a row");
     });
 }
+
+/// `work` is left at 90% of its session for `spare`. In the next cycle `spare`
+/// is at 90% and `work` reads 40% in the same window. That may be an old
+/// answer (#3392), so the host stays; the second such reading brings it back.
+#[test]
+fn a_login_left_while_full_waits_for_the_second_low_reading() {
+    let f = fleet(&[], &[]);
+    private_run(&f, |t0| {
+        let at = |session| reading(Some((session, t0 + 4 * HOUR)), 20.0, Some(t0 + 3 * DAY));
+        set("work", at(90.0));
+        let mut c = watch(&f, reporter());
+        cycle(&mut c, t0, false);
+        assert!(f.live_is("spare"), "{}", f.log());
+        set("spare", at(90.0));
+        set("work", at(40.0));
+        cycle(&mut c, t0 + STEP, false);
+        assert!(f.live_is("spare"), "{}", f.log());
+        cycle(&mut c, t0 + 2 * STEP, false);
+        assert!(f.live_is("work"), "{}", f.log());
+    });
+}

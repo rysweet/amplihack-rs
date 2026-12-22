@@ -7,6 +7,7 @@
 use super::super::capacity;
 use super::super::decide::Reading;
 use super::super::ledger::RotateLedger;
+use super::super::ledger::high_water::reset_seen::{self, Read};
 use super::super::log::Sink;
 use super::super::observe::{Probes, Snap, live_name};
 use super::super::overflow::Tag;
@@ -53,6 +54,8 @@ pub(super) struct Done<'a> {
     pub on_credit: bool,
     /// The limit events read at the start of this cycle, by login.
     pub limited: &'a BTreeMap<ProfileName, &'static str>,
+    /// Issue #4031: the login read for `walk_recheck.rs`.
+    pub rechecked: Option<&'a ProfileName>,
 }
 
 impl Done<'_> {
@@ -176,6 +179,15 @@ pub(super) fn record(
         .swapped
         .filter(|_| !d.first.live_excluded && d.first.ended_owner.is_none())
         .map(|[_, from]| (from, d.live));
+    // Issue #4031: before damping and the figures kept below, which read the peaks.
+    let read = Read {
+        at: d.measured_at,
+        rechecked: d.rechecked,
+    };
+    let named = (d.first, recorded_live, d.probed);
+    for line in reset_seen::settle(ctx, l, named, read, d.swapped.is_some(), d.t) {
+        out.emit(now(), &line);
+    }
     let (s, m, t) = (&ctx.settings, d.measured_at, d.t);
     for line in swap_back::update(l, s, recorded_live, d.probed, left, m, t) {
         out.emit(now(), &line);

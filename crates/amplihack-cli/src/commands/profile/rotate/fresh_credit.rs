@@ -9,7 +9,7 @@
 //! takes figures from a reading taken within `--interval` (issue #2909). The
 //! live step (issue #2211) decides again after the walk, on the live login's
 //! projected session, so a live credit login's projected trigger is first
-//! seen after the walk has ended. Within a window a login's use only rises,
+//! seen after the walk has ended. Within a window a login's use rises,
 //! so a kept reading can show a credit login below `--session-at` that is
 //! now above it, and the call made before the move (issue #3627) says
 //! nothing about its session. An `overflow-in` target is chosen by tier, not

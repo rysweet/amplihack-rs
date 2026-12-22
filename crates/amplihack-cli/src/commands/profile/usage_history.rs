@@ -547,8 +547,8 @@ fn newest_points(bytes: &[u8], now: i64) -> BTreeMap<String, (i64, Point)> {
 /// the login from an earlier, lower reading and take its runway from an
 /// earlier entry (`capacity_summary::status`). The recorded figure
 /// adds nothing to the rate, because the week has not risen above it, and
-/// it is a lower bound of the true figure, which only rises within a week,
-/// so headroom is never overstated by the cached figure.
+/// it is a lower bound of the true figure, unless the login's allowance was
+/// reset since (issue #4031), so the cached figure never overstates headroom.
 ///
 /// A recorded reading is used only while its own week has not ended at
 /// `entry.at`. Without one (a reading from an ended week, with no newer

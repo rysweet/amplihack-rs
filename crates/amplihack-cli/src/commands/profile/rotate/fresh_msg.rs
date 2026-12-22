@@ -8,7 +8,8 @@ use super::decide::target_confirm::Why;
 use super::decide::{Probed, Reading};
 use super::ledger::model_limit::{self, ModelLimits};
 use super::log::Shown;
-use super::log::msg::{self, usage};
+use super::log::msg::{self, pct, usage};
+use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 
 /// Issue #3714: the end of the `reject:` line for `to`, whose confirming
@@ -98,6 +99,33 @@ pub fn refused_own(name: &ProfileName) -> String {
 pub fn aged_stay(name: &ProfileName, age: i64) -> String {
     format!(
         "stay: {name} left only for the age of its reading ({age}s old); no candidate's last good reading is newer, so none is taken unconfirmed"
+    )
+}
+
+/// Issue #4031: the allowance of `name` was reset before its window's stated
+/// end, and what ended with it: the peaks, by window, and the stored model
+/// figures when there were any.
+pub fn reset_seen(
+    name: &ProfileName,
+    session: Option<f64>,
+    week: Option<f64>,
+    models: bool,
+) -> String {
+    let peak = |window: &str, used: Option<f64>| Some(format!("{window} peak {}%", pct(used?)));
+    let models = models.then(|| "stored model figures".to_string());
+    let ended = [peak("session", session), peak("week", week), models];
+    let ended: Vec<String> = ended.into_iter().flatten().collect();
+    format!(
+        "reset: {name} allowance reset before its window's stated end, seen in two direct readings; ended: {}",
+        ended.join(", ")
+    )
+}
+
+/// Issue #4031: the stored model figures of `name` could not be removed, so
+/// its peak stays and the next low reading tries again.
+pub fn reset_not_kept(name: &ProfileName, cause: &ProfileError) -> String {
+    format!(
+        "note: {name} reads below its peak, which stays: its stored model figures were not removed ({cause})"
     )
 }
 
