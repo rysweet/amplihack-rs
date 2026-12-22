@@ -4,10 +4,10 @@
 //! classifier matches (lowercased), and whichever message shapes that
 //! harness prints. Claude Code states a reset, in an epoch form and a text
 //! form; Codex states none and prints one whole line of its own, and Gemini
-//! (issue #3819) a whole line `amplihack gemini` prints for it. Every shape
-//! field is optional, so a row carries only the shapes its harness has and a
-//! reader skips a row that has none (issue #2911). Copilot gets its own row
-//! later.
+//! (issue #3819) a whole line `amplihack gemini` prints for it, as agy
+//! (issue #3827) a whole line `amplihack agy` prints. Every shape field is
+//! optional, so a row carries only the shapes its harness has and a reader
+//! skips a row that has none (issue #2911). Copilot gets its own row later.
 //!
 //! The classifier (`failure_class`) and the auto-switch rerun supervisor
 //! decide *whether* an attempt hit a limit from the markers. The usage-limit
@@ -32,10 +32,20 @@ pub(crate) enum Harness {
     /// `amplihack gemini` turns into one whole line of its own
     /// ([`gemini_limit_line`]); the shapes are those lines, in [`GEMINI`].
     Gemini,
+    /// Google's Antigravity CLI (issue #3827). A headless turn that ends on
+    /// a model error prints `AGY_ERROR: {...}` on stderr, which `amplihack
+    /// agy` turns into one whole line of its own ([`agy_limit_line`]); the
+    /// shapes are those lines, in [`AGY`].
+    Agy,
 }
 
 impl Harness {
-    pub(crate) const ALL: &'static [Harness] = &[Harness::Claude, Harness::Codex, Harness::Gemini];
+    pub(crate) const ALL: &'static [Harness] = &[
+        Harness::Claude,
+        Harness::Codex,
+        Harness::Gemini,
+        Harness::Agy,
+    ];
 
     /// The name written in log lines.
     pub(crate) fn as_str(self) -> &'static str {
@@ -43,6 +53,7 @@ impl Harness {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
             Harness::Gemini => "gemini",
+            Harness::Agy => "agy",
         }
     }
 
@@ -51,6 +62,7 @@ impl Harness {
             Harness::Claude => &CLAUDE,
             Harness::Codex => &CODEX,
             Harness::Gemini => &GEMINI,
+            Harness::Agy => &AGY,
         }
     }
 }
@@ -70,8 +82,9 @@ struct Patterns {
     /// The text form of the reset follows the first occurrence of this.
     /// `None` for a harness whose message states no reset.
     anchor: Option<&'static str>,
-    /// Whether the line is one [`gemini_limit_line`] built, whose reset is
-    /// the instant [`stated_instant`] reads (issue #3819).
+    /// Whether the line is one [`gemini_limit_line`] or [`agy_limit_line`]
+    /// built, whose reset is the instant [`stated_instant`] reads (issues
+    /// #3819 and #3827).
     instant: bool,
     /// A line starting with this (either apostrophe) that also contains
     /// `limit` and the middle dot is the harness's own limit message. `None`
@@ -489,16 +502,200 @@ fn gemini_relative_reset(lower: &str, now: i64) -> Option<i64> {
         .find_map(|(at, anchor)| limit_reset::parse_relative(&lower[at + anchor.len()..], now))
 }
 
+/// What every line [`agy_limit_line`] builds opens with (issue #3827).
+const AGY_OPENS: &str = "agy usage limit (";
+
+/// The lines `amplihack agy` prints for agy's stops, one per kind, lower
+/// case as the whole-line reader compares them.
+const AGY_SESSION: &str = "agy usage limit (session)";
+const AGY_WEEKLY: &str = "agy usage limit (weekly)";
+const AGY_SPEND: &str = "agy usage limit (spend)";
+const AGY_CREDITS: &str = "agy usage limit (credits)";
+
+/// agy's patterns (issue #3827).
+///
+/// agy 1.6.1 reports a headless turn that ends on a model or agent error as
+/// one `AGY_ERROR: {...}` line on stderr and exits with code 3; the object
+/// carries a canonical status, an HTTP or gRPC code, whether the error is
+/// retryable, an error id, and a short message. `amplihack agy` reads it and
+/// prints one whole line of its own, built by [`agy_limit_line`]. These
+/// shapes are those lines. Each contains "usage limit", which the classifier
+/// already matches in [`CLAUDE`]'s markers, so this row adds no marker.
+const AGY: Patterns = Patterns {
+    markers: &[],
+    epoch_marker: None,
+    anchor: None,
+    instant: true,
+    message_prefix: None,
+    whole_lines: &[
+        WholeLine {
+            opens: &[AGY_SPEND],
+            ends: None,
+            kind: LimitKind::Spend,
+        },
+        WholeLine {
+            opens: &[AGY_CREDITS],
+            ends: None,
+            kind: LimitKind::Credits,
+        },
+        WholeLine {
+            opens: &[AGY_WEEKLY],
+            ends: None,
+            kind: LimitKind::Weekly,
+        },
+        WholeLine {
+            opens: &[AGY_SESSION],
+            ends: None,
+            kind: LimitKind::Session,
+        },
+    ],
+    rate_limit: &[],
+};
+
+/// agy's own words for a spent quota, lower case: the stops its 1.6.1
+/// binary names ("Usage limit reached", "5-hour usage limit reached",
+/// "Model quota exhausted", "Model quota reached", "Out of credits"). A
+/// report whose status is not `RESOURCE_EXHAUSTED` and whose code is not
+/// 429 is a quota stop only when its message has one of them.
+const AGY_LIMIT_WORDS: &[&str] = &[
+    "usage limit reached",
+    "quota exhausted",
+    "quota reached",
+    "quota exceeded",
+    "out of credits",
+];
+
+/// The longest agy message, in characters, a limit line carries.
+const AGY_MESSAGE_CHARS: usize = 400;
+
+/// The first of `keys` in `report` (or its `error` object) that is a string.
+fn agy_text<'a>(report: &'a serde_json::Value, keys: &[&str]) -> Option<&'a str> {
+    let inner = report.get("error").filter(|e| e.is_object());
+    [Some(report), inner].into_iter().flatten().find_map(|obj| {
+        keys.iter()
+            .find_map(|k| obj.get(*k).and_then(serde_json::Value::as_str))
+    })
+}
+
+/// The first of `keys` in `report` (or its `error` object) that is an
+/// integer.
+fn agy_number(report: &serde_json::Value, keys: &[&str]) -> Option<i64> {
+    let inner = report.get("error").filter(|e| e.is_object());
+    [Some(report), inner].into_iter().flatten().find_map(|obj| {
+        keys.iter()
+            .find_map(|k| obj.get(*k).and_then(serde_json::Value::as_i64))
+    })
+}
+
+/// Issue #3827: the one line `amplihack agy` prints when agy stopped on a
+/// quota, or `None` when its error is not one.
+///
+/// `report` is the JSON object after `AGY_ERROR: `. Its field names are read
+/// loosely, at the top level or in an `error` object, because agy documents
+/// what the report holds and not its keys: the message from `short_error`,
+/// `message` or `error_message`; the status from `status`,
+/// `canonical_status` or a string `code`; the code from `code`,
+/// `http_status`, `http_code` or `status_code`; `retryable`; and a reset
+/// from `reset_time` or `quota_reset_time` (RFC 3339) or
+/// `retry_after_seconds`.
+///
+/// A quota stop is a `RESOURCE_EXHAUSTED` status, a 429 code, or a message
+/// in [`AGY_LIMIT_WORDS`]. As for Gemini, two such stops are left to the
+/// runner's transient handling instead, because nothing about the account is
+/// spent: a capacity shortage, and a stop agy marks retryable, when either
+/// states no reset. agy retries short per-minute rate limits itself and
+/// marks a hard quota as not retryable.
+///
+/// The kind is read from the message: credits, then a spend or spending cap,
+/// then a weekly window, else the session window. The line is `agy usage
+/// limit (<kind>): <message>`, on one line and cut to [`AGY_MESSAGE_CHARS`].
+/// A session or weekly stop that states a reset ends with ` \u{b7} resets
+/// <instant>`, counted from `now` when the reset is relative; credits and
+/// spend get none, because no window's reset lifts them.
+pub(crate) fn agy_limit_line(report: &serde_json::Value, now: i64) -> Option<String> {
+    if !report.is_object() {
+        return None;
+    }
+    let message = agy_text(report, &["short_error", "message", "error_message"]).unwrap_or("");
+    let one_line = message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let lower = one_line.to_ascii_lowercase();
+    let status = agy_text(report, &["status", "canonical_status", "code"]).unwrap_or("");
+    let code = agy_number(report, &["code", "http_status", "http_code", "status_code"]);
+    let quota = status.eq_ignore_ascii_case("RESOURCE_EXHAUSTED")
+        || code == Some(429)
+        || AGY_LIMIT_WORDS.iter().any(|w| lower.contains(w));
+    if !quota {
+        return None;
+    }
+    let kind = if lower.contains("credit") {
+        LimitKind::Credits
+    } else if names_spend_cap(&lower) || lower.contains(SPEND_LIMIT) {
+        LimitKind::Spend
+    } else if lower.contains("weekly") || lower.contains("7-day") {
+        LimitKind::Weekly
+    } else {
+        LimitKind::Session
+    };
+    let reset = agy_text(report, &["reset_time", "quota_reset_time"])
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.timestamp())
+        .or_else(|| {
+            agy_number(report, &["retry_after_seconds"])
+                .filter(|s| *s >= 0)
+                .map(|s| now.saturating_add(s))
+        })
+        .or_else(|| gemini_relative_reset(&lower, now));
+    let retryable = report
+        .get("retryable")
+        .or_else(|| report.get("error").and_then(|e| e.get("retryable")))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    if reset.is_none() && kind == LimitKind::Session && (retryable || names_capacity(&lower)) {
+        return None;
+    }
+    let label = match kind {
+        LimitKind::Session => "session",
+        LimitKind::Weekly => "weekly",
+        LimitKind::Spend => "spend",
+        LimitKind::Credits => "credits",
+    };
+    let shown: String = if one_line.is_empty() {
+        status.chars().filter(|c| !c.is_control()).collect()
+    } else {
+        one_line
+    }
+    .chars()
+    .take(AGY_MESSAGE_CHARS)
+    .collect();
+    let resets = reset
+        .filter(|_| matches!(kind, LimitKind::Session | LimitKind::Weekly))
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .map(|at| format!("{GEMINI_RESETS}{}", at.format(INSTANT)))
+        .unwrap_or_default();
+    Some(format!("{AGY_OPENS}{label}): {shown}{resets}"))
+}
+
 /// Issue #3819: the reset instant of the last line in `text` that
-/// [`gemini_limit_line`] built, as Unix seconds and as it is written. `None`
-/// when there is no such line or it states no reset.
+/// [`gemini_limit_line`] or [`agy_limit_line`] (issue #3827) built, as Unix
+/// seconds and as it is written. `None` when there is no such line or it
+/// states no reset.
 ///
 /// The line may sit inside another, as it does when an outer step quotes a
 /// nested one's error, so it is found by its opening words and not held to a
 /// position. This reads when a stop the classifier has already named ends; it
 /// never decides that there was one.
 pub(crate) fn stated_instant(text: &str) -> Option<(i64, &str)> {
-    let line = text[text.rfind(GEMINI_OPENS)?..].lines().next()?;
+    let opens = [GEMINI_OPENS, AGY_OPENS]
+        .iter()
+        .filter_map(|o| text.rfind(o))
+        .max()?;
+    let line = text[opens..].lines().next()?;
     let at = line.find(GEMINI_RESETS)? + GEMINI_RESETS.len();
     let written = line.get(at..at + INSTANT_LEN)?;
     let instant = chrono::NaiveDateTime::parse_from_str(written, INSTANT).ok()?;

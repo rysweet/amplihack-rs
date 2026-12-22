@@ -8,6 +8,8 @@
 pub(crate) mod agy_args;
 /// Issue #3827: amplihack's hooks in agy's workspace hooks file.
 pub(crate) mod agy_hooks;
+/// Issue #3827: a headless agy launch's `AGY_ERROR` stop report.
+pub(crate) mod agy_output;
 mod blarify;
 mod checkout;
 /// Issue #3642: a goal turn's goal and task text in the system prompt,
@@ -1019,6 +1021,14 @@ fn run_launch_core(
             cmd.stdout(std::process::Stdio::piped());
             cmd.stderr(std::process::Stdio::piped());
         }
+        // Issue #3827: a headless agy launch's stderr comes back to amplihack
+        // so its `AGY_ERROR` stop report can be read; stdout stays the
+        // caller's.
+        let agy_headless = matches!(agent_binary_for_tool(tool), Some(AgentBinary::Agy))
+            && agy_args::agy_has_prompt_flag(&rewritten.args);
+        if agy_headless {
+            cmd.stderr(std::process::Stdio::piped());
+        }
         let routed_copilot = proxy_config.is_some()
             && proxy_target == Some(amplihack_utils::litellm_proxy::CliTarget::CopilotCli);
         validate_routed_copilot_workspace(&execution_dir, routed_copilot)?;
@@ -1129,6 +1139,8 @@ fn run_launch_core(
         let gemini_reader = rewritten
             .gemini_json
             .then(|| gemini_pipes::Reader::start(child.take_stdout(), child.take_stderr()));
+        let agy_reader =
+            agy_headless.then(|| gemini_pipes::Reader::start(None, child.take_stderr()));
 
         if extras_omitted && let Some(hooks) = extra_hooks.as_ref() {
             let step = guidance_step_id
@@ -1218,6 +1230,9 @@ fn run_launch_core(
 
         // Wait for child or signal
         let exit_code = wait_for_child_or_signal(&mut child, &shutdown);
+        if let Some(reader) = agy_reader {
+            agy_output::finish(reader);
+        }
         let gemini_format_chosen = matches!(agent_binary_for_tool(tool), Some(AgentBinary::Gemini))
             && !rewritten.gemini_json
             && gemini_args::gemini_has_prompt_flag(&rewritten.args)

@@ -11,7 +11,8 @@ use std::process::{Command, Output};
 /// A stand-in `agy`: records its argv, working directory, the agent binary
 /// variables and the prompt file its `-p` pointer names, then prints one
 /// line. With `OUT` set it prints that file instead; with `ERR` set it
-/// prints that file to stderr and exits 1. Written by the test; no Python.
+/// prints that file to stderr and exits `EXIT`, else 1. Written by the test;
+/// no Python.
 #[cfg(unix)]
 const FAKE_AGY: &str = r#"#!/bin/sh
 case "$1" in --version) echo 1.6.1; exit 0 ;; esac
@@ -28,7 +29,7 @@ done
 pwd > "$REC/cwd"
 [ -f .agents/hooks.json ] && cp .agents/hooks.json "$REC/hooks.json"
 printf '%s\n' "$AMPLIHACK_AGENT_BINARY" "$AMPLIHACK_AGENT_BINARY_SOURCE" > "$REC/env"
-if [ -n "$ERR" ]; then cat "$ERR" >&2; exit 1; fi
+if [ -n "$ERR" ]; then cat "$ERR" >&2; exit "${EXIT:-1}"; fi
 if [ -n "$OUT" ]; then cat "$OUT"; exit 0; fi
 echo "fake agy ran"
 "#;
@@ -288,6 +289,86 @@ fn a_failed_agy_run_exits_non_zero() {
         String::from_utf8_lossy(&output.stderr).contains("an ordinary agy error 3827"),
         "{output:?}"
     );
+    assert!(limit_lines(&output).is_empty(), "{output:?}");
+}
+
+/// The lines `amplihack agy` printed on stderr for a usage-limit stop.
+#[cfg(unix)]
+fn limit_lines(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .filter(|l| l.starts_with("agy usage limit ("))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Run a headless launch whose fake agy prints `report` after `AGY_ERROR: `
+/// on stderr and exits 3, as agy 1.6.1 does when a turn ends on a model
+/// error.
+#[cfg(unix)]
+fn stopped_on(run: &AgyRun, report: &str) -> Output {
+    let err = run.dir.path().join("err.txt");
+    fs::write(&err, format!("some progress\nAGY_ERROR: {report}\n")).unwrap();
+    run.command(
+        &["--subprocess-safe", "--", "-p", "task"],
+        &[("ERR", err.to_str().unwrap()), ("EXIT", "3")],
+    )
+    .output()
+    .expect("run amplihack agy")
+}
+
+/// Issue #3827: a quota stop in agy's `AGY_ERROR` report becomes one
+/// usage-limit line naming its kind and its reset, after agy's own stderr,
+/// which is passed on, and agy's exit code reaches the caller.
+#[cfg(unix)]
+#[test]
+fn a_quota_stop_prints_one_usage_limit_line_with_its_kind_and_reset() {
+    let run = AgyRun::new();
+    let output = stopped_on(
+        &run,
+        r#"{"status":"RESOURCE_EXHAUSTED","code":429,"retryable":false,"short_error":"Usage limit reached","retry_after_seconds":3600}"#,
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("AGY_ERROR: "), "{output:?}");
+    let lines = limit_lines(&output);
+    assert_eq!(lines.len(), 1, "{output:?}");
+    assert!(
+        lines[0].starts_with("agy usage limit (session)"),
+        "{lines:?}"
+    );
+    assert!(lines[0].contains(" resets 20"), "{lines:?}");
+}
+
+/// A credits stop names its kind and states no reset.
+#[cfg(unix)]
+#[test]
+fn a_credits_stop_names_credits_and_no_reset() {
+    let run = AgyRun::new();
+    let output = stopped_on(
+        &run,
+        r#"{"status":"RESOURCE_EXHAUSTED","retryable":false,"short_error":"Out of credits"}"#,
+    );
+    let lines = limit_lines(&output);
+    assert_eq!(lines.len(), 1, "{output:?}");
+    assert!(
+        lines[0].starts_with("agy usage limit (credits)"),
+        "{lines:?}"
+    );
+    assert!(!lines[0].contains(" resets "), "{lines:?}");
+}
+
+/// An `AGY_ERROR` report that is not a quota stop prints no limit line.
+#[cfg(unix)]
+#[test]
+fn a_non_quota_agy_error_prints_no_usage_limit_line() {
+    let run = AgyRun::new();
+    let output = stopped_on(
+        &run,
+        r#"{"status":"UNAVAILABLE","code":503,"retryable":true,"short_error":"service unavailable"}"#,
+    );
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(limit_lines(&output).is_empty(), "{output:?}");
 }
 
 /// The commands amplihack registered under `event` in a workspace
