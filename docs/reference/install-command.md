@@ -92,7 +92,7 @@ amplihack install [--interactive]
 ├── 4. verify Rust selection      — confirm selected amplihack is the Rust binary after PATH and bundle repair
 ├── 5. create_runtime_dirs()      — create runtime/ subdirs with 0o755 permissions
 ├── 6. ensure_settings_json()     — backup settings.json, register hooks, set permissions
-├── 6b. agy hooks                 — if `agy` is on PATH, write amplihack's entry to agy's hooks file for the chosen scope; warn-and-continue on failure
+├── 6b. agy hooks                 — repo-local scope with `agy` on PATH: write amplihack's entry to the checkout's .agents/hooks.json when git ignores it; the global scope writes nothing for agy; warn-and-continue on failure
 ├── 7. verify_framework_assets()  — confirm required staged framework assets exist
 ├── 8. apply_config()             — if wizard ran, write preferences to manifest and settings
 ├── 9. write_manifest()           — write amplihack-manifest.json for uninstall
@@ -261,11 +261,8 @@ amplihack uninstall
 ├── Phase 3b — Remove ~/.amplihack/amplifier-bundle link and unused releases
 │   └── keeps and lists releases that running processes still use
 │
-├── Phase 4 — Remove hook registrations from ~/.claude/settings.json
-│   └── retains XPIA and non-amplihack entries
-│
-└── Phase 5 — Remove amplihack's entry from ~/.gemini/config/hooks.json (agy)
-    └── retains every other entry; removes the file only when none is left
+└── Phase 4 — Remove hook registrations from ~/.claude/settings.json
+    └── retains XPIA and non-amplihack entries
 ```
 
 ### What Uninstall Preserves

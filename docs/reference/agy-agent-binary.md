@@ -59,28 +59,43 @@ prompt file the launcher cannot read is passed on unchanged, with a warning.
 
 ## Hooks
 
-agy reads hooks from `.agents/hooks.json` in its workspace and from
-`~/.gemini/config/hooks.json`. In either file amplihack owns one key,
-`amplihack`, and keeps every other key.
+agy reads hooks from the `.agents/hooks.json` of its workspace. amplihack owns
+one key in that file, `amplihack`, and keeps every other key.
 
 | Who writes | File | When |
 |---|---|---|
-| `amplihack agy` | `.agents/hooks.json` in the directory agy starts in | before each launch that runs an agent, unless the global file already holds amplihack's hooks |
-| `amplihack install` | `~/.gemini/config/hooks.json`, or the repository's `.agents/hooks.json` for the repo-local scope | when `agy` is on `PATH`; an automatic re-stage writes neither |
+| `amplihack agy` | `.agents/hooks.json` at the root of the git checkout, or in the starting folder outside one | before every launch that runs an agent |
+| `amplihack agy` | the same file in a private folder, passed with `--add-dir` | instead, when git does not ignore the workspace file |
+| `amplihack install`, repo-local scope | `.agents/hooks.json` at the root of the checkout | when `agy` is on `PATH` and git ignores the file |
 
-A launch does not depend on an install having written hooks. The write takes a
-lock, replaces the file by a rename and reads it back. It is refused when
-`.agents` or the file is a link, or when the file is not a JSON object. The
-launch then goes on without amplihack's hooks and prints a warning.
+A launch does not depend on an install, and `amplihack install` in its global
+scope writes nothing for agy. agy's
+[hooks page](https://antigravity.google/docs/hooks) also names a global file,
+`~/.gemini/config/hooks.json`. amplihack neither reads nor writes it, because
+no live agy has been seen to load it; [#4021](https://github.com/rysweet/amplihack-rs/issues/4021)
+is the follow-up.
 
-When amplihack creates the workspace file inside a git checkout, it adds the
-file to the checkout's `info/exclude`, so a recipe does not commit it. A file
-that was already there is not excluded. The entry stays after agy exits,
-because another launch in the same folder may be using it.
+The entry names this machine's hooks binary, so a launch leaves no change that
+a recipe would commit:
 
-`amplihack uninstall` removes the entry from the global file. It leaves
-workspace files, whose hooks then name a missing binary; agy goes on when a
-hook cannot run.
+- When amplihack creates the workspace file inside a git checkout, it adds the
+  file to the checkout's `info/exclude`.
+- A file the repository tracks, or one of the user's that git does not ignore,
+  is left as it is. The hooks then go into the private folder, which is
+  removed when agy exits. agy runs them beside the workspace's own hooks.
+- An agy subcommand that takes no `--add-dir`, such as `agentview`, starts
+  without amplihack's hooks in such a repository, with a warning.
+
+There is one file for a checkout because agy also loads the root's file when it
+starts in a folder below, and runs the hooks of every file it loads, even when
+two files use the same hook name.
+
+The write takes a lock, replaces the file by a rename and reads it back. It is
+refused when `.agents` or the file is a link, or when the file is not a JSON
+object. The launch then goes on without amplihack's hooks and prints a warning.
+The entry in a checkout stays after agy exits, because another launch in the
+same checkout may be using it. `amplihack uninstall` leaves it, and its hooks
+then name a missing binary; agy goes on when a hook cannot run.
 
 Each hook runs `env AMPLIHACK_HOOK_PROTOCOL=agy <amplihack-hooks> <subcommand>`.
 
@@ -92,8 +107,32 @@ Each hook runs `env AMPLIHACK_HOOK_PROTOCOL=agy <amplihack-hooks> <subcommand>`.
 | `stop` | `Stop` | a request to go on (lock mode) is `{"decision":"continue","reason":…}` |
 
 agy runs the tool when a hook exits non-zero. A `PreToolUse` check that cannot
-run therefore answers with a refusal and exits 0. A hook binary that cannot
-start at all, or one that times out, does not stop the tool.
+run, or an event that names no tool, is therefore answered with a refusal and
+exit 0. A hook binary that cannot start at all, or one that times out, does not
+stop the tool. A shell call in which the check finds no command runs, and the
+hook says so in one line on stderr.
+
+agy starts a hook in the folder holding its hooks file. amplihack's hooks move
+to the event's `cwd` first, so their checks and state files are about the
+session's folder.
+
+### What was seen on a live agy
+
+Checked on 2026-12-22 with agy 1.6.1, `amplihack agy -p` and the hooks binary
+of this change, once with the workspace file and once with a tracked file and
+the private folder. All four hooks ran each time.
+
+| Seen | Result |
+|---|---|
+| a `git commit` with the flag that skips the commit hooks, in a scratch repository | refused by `pre-tool-use`; no commit was made |
+| `cat` of a file | ran |
+| added context from `post-tool-use` | reached the model through `overwriteResult` |
+| argument names of a `run_command` event | `CommandLine`, `WaitMsBeforeAsync`, `toolSummary` |
+| argument names of the file tools | `Path`; `Content` and `Overwrite` for `write_file`; `Target` and `Replacement` for `edit_file` |
+
+The recorded shell event is a fixture of
+`bins/amplihack-hooks/tests/agy_native_protocol.rs`, which feeds it to the real
+hook binary. No automated test starts agy.
 
 ### Hooks with no agy equivalent
 
@@ -161,7 +200,9 @@ quota stop was seen. The documentation names no keys for the report, so
 amplihack accepts several spellings of each.
 
 The recipe runner's own retry of a 429 is left as it is: `amplihack agy` does
-not start agy again after a short stop, as `amplihack gemini` does. An
+not start agy again after a short stop, as `amplihack gemini` does
+([#4022](https://github.com/rysweet/amplihack-rs/issues/4022) is the follow-up,
+for when a real stop has been recorded). An
 auto-drive run waits for the stated reset, for guidance or for the owner's
 stop. It does not watch agy's sign-in, so a new login does not end the wait.
 `agy` is not a value of `agent.overflow_harnesses`.
@@ -174,7 +215,6 @@ No usage record is written to `agent-usage.jsonl` for an agy step.
 |---|---|---|
 | Sign-in storage | the OS keyring | With no desktop keyring, agy uses a file store when it detects an SSH session (`SSH_CONNECTION` set) and otherwise stops with `authentication required`. amplihack does not set that variable. |
 | Hook environment | no variable is listed | Hooks get `ANTIGRAVITY_CONVERSATION_ID`. |
+| Hook working directory | not stated | A hook starts in the `.agents` folder its file is in. |
+| Hooks of an added folder | not stated on the hooks page | `.agents/hooks.json` in a folder passed with `--add-dir` is loaded. |
 | Paths in a workspace manifest | absolute and `~` paths work | A path outside the folder holding the manifest is refused (`escapes workspace` in agy's log), and a linked skill whose target is outside is skipped. |
-
-The global hooks file was not tried on a live agy. Its path is the one on the
-[hooks page](https://antigravity.google/docs/hooks).

@@ -1,23 +1,34 @@
 //! Issue #3827: amplihack's hooks for an `amplihack agy` launch.
 //!
-//! agy reads hooks from `<workspace>/.agents/hooks.json` and from
-//! `~/.gemini/config/hooks.json` (<https://antigravity.google/docs/hooks.md>).
-//! The file is an object keyed by hook name; each value holds event arrays.
-//! amplihack owns one key, [`OWNED_KEY`], and never touches the others.
+//! agy reads hooks from the `.agents/hooks.json` of its workspace
+//! (<https://antigravity.google/docs/hooks.md>). The file is an object keyed
+//! by hook name; each value holds event arrays. amplihack owns one key,
+//! [`OWNED_KEY`], and never touches the others.
 //!
-//! At launch, before agy starts, amplihack writes its entry into the step's
-//! working directory with [`reconcile`]: under a lock on the `.agents`
-//! folder, refusing a linked folder or file and a file that is not a JSON
-//! object, by an atomic rename, and read back afterwards. A file that already
-//! holds the same entry is not rewritten. When agy's global file already
-//! holds amplihack's entry, the workspace write is skipped so that no hook
-//! runs twice. When amplihack creates the file in a git checkout, the file is
-//! added to the checkout's `info/exclude`, so a recipe worktree does not
-//! commit it. A file the user already had is merged and not excluded.
+//! At every launch, before agy starts, amplihack puts its entry in the file
+//! at the root of the git checkout, or in the step's folder outside a
+//! checkout, with [`reconcile`]: under a lock on the `.agents` folder,
+//! refusing a linked folder or file and a file that is not a JSON object, by
+//! an atomic rename, and read back afterwards. A file that already holds the
+//! same entry is not rewritten. agy 1.6.1 also loads the root's file when it
+//! starts in a folder below, and runs every file it loads, so one file for
+//! each checkout means that no hook runs twice.
 //!
-//! The entry stays after agy exits: removing it could take the hooks from
-//! another launch running in the same folder, and the entry is the same
-//! for every launch with the same hooks binary.
+//! The entry names this machine's hooks binary, so it must not be committed.
+//! A file amplihack creates is added to the checkout's `info/exclude`. When
+//! git does not ignore the file (the repository tracks it, or it is the
+//! user's and not ignored), it is left as it is. The entry then goes into a
+//! private folder that agy gets with `--add-dir` and that is removed when agy
+//! exits. agy 1.6.1 loads the hooks of an added folder as it does the
+//! workspace's.
+//!
+//! The entry in the checkout stays after agy exits: removing it could take
+//! the hooks from another launch running in the same checkout, and the entry
+//! is the same for every launch with the same hooks binary.
+//!
+//! agy's documentation also names a global hooks file. amplihack neither
+//! reads nor writes it: agy has not been seen to load it
+//! (`docs/reference/agy-agent-binary.md`).
 //!
 //! Each hook is `env AMPLIHACK_HOOK_PROTOCOL=agy <amplihack-hooks> <sub>`;
 //! `amplihack-hooks` maps the payloads and answers (`protocol/agy.rs`).
@@ -36,20 +47,20 @@
 //! `StopFailure`, and runs no hook in the background, so those entries of
 //! amplihack's table have no equivalent (`docs/reference/agy-agent-binary.md`).
 
+use super::agy_hooks_git::{checkout_root, exclude_from_git, ignored_by_git};
 use crate::commands::install::hook_block::{TableHook, hook_target, quoted_hooks_binary, table};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 
 /// The hook name amplihack's entry has in a `hooks.json` file.
 pub(crate) const OWNED_KEY: &str = "amplihack";
-/// The workspace hooks folder and file, relative to the working directory.
+/// The workspace hooks folder and file, relative to the workspace folder.
 pub(crate) const AGENTS_DIR: &str = ".agents";
 pub(crate) const HOOKS_FILE: &str = "hooks.json";
-/// The global hooks file, relative to the user's home.
-pub(crate) const GLOBAL_FILE: &str = ".gemini/config/hooks.json";
 
 /// agy's event for an entry of amplihack's hook table, `None` when agy has
 /// none.
@@ -122,15 +133,6 @@ pub(crate) fn merged(original: Option<Value>, desired: &Value) -> Result<Value> 
     Ok(value)
 }
 
-/// What [`reconcile`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Reconciled {
-    /// The file did not exist before.
-    pub created: bool,
-    /// The file was written.
-    pub written: bool,
-}
-
 /// The JSON in `path`, `None` when it does not exist. A link, a file that is
 /// not regular and text that is not JSON are refused.
 fn regular_json(path: &Path) -> Result<Option<Value>> {
@@ -184,19 +186,15 @@ pub(crate) fn plain_dir(dir: &Path) -> Result<()> {
 }
 
 /// Sets amplihack's entry in the `hooks.json` inside `dir` (an `.agents`
-/// folder or agy's global config folder) to `desired`; see the module
-/// documentation.
-pub(crate) fn reconcile(dir: &Path, desired: &Value) -> Result<Reconciled> {
+/// folder) to `desired`, and says whether the file was written; see the
+/// module documentation.
+pub(crate) fn reconcile(dir: &Path, desired: &Value) -> Result<bool> {
     plain_dir(dir)?;
     let _lock = FolderLock::take(dir)?;
     let path = dir.join(HOOKS_FILE);
     let original = regular_json(&path)?;
-    let created = original.is_none();
     if original.as_ref().and_then(|v| v.get(OWNED_KEY)) == Some(desired) {
-        return Ok(Reconciled {
-            created,
-            written: false,
-        });
+        return Ok(false);
     }
     let value = merged(original.clone(), desired)?;
     let mut staged = tempfile::NamedTempFile::new_in(dir)?;
@@ -221,96 +219,38 @@ pub(crate) fn reconcile(dir: &Path, desired: &Value) -> Result<Reconciled> {
         "{} did not hold amplihack's hooks after writing",
         path.display()
     );
-    Ok(Reconciled {
-        created,
-        written: true,
-    })
-}
-
-/// Takes amplihack's entry out of the `hooks.json` inside `dir`, and says
-/// whether there was one. Other hooks stay; a file left with none is removed.
-pub(crate) fn remove_owned(dir: &Path) -> Result<bool> {
-    let path = dir.join(HOOKS_FILE);
-    if !dir.is_dir() || regular_json(&path)?.is_none_or(|v| v.get(OWNED_KEY).is_none()) {
-        return Ok(false);
-    }
-    let _lock = FolderLock::take(dir)?;
-    let Some(Value::Object(mut map)) = regular_json(&path)? else {
-        return Ok(false);
-    };
-    if map.remove(OWNED_KEY).is_none() {
-        return Ok(false);
-    }
-    if map.is_empty() {
-        fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
-        return Ok(true);
-    }
-    let mut staged = tempfile::NamedTempFile::new_in(dir)?;
-    staged
-        .as_file()
-        .set_permissions(fs::metadata(&path)?.permissions())?;
-    staged.write_all(serde_json::to_string_pretty(&map)?.as_bytes())?;
-    staged.write_all(b"\n")?;
-    staged.as_file().sync_all()?;
-    staged
-        .persist(&path)
-        .with_context(|| format!("cannot write {}", path.display()))?;
     Ok(true)
 }
 
-/// Whether agy's global hooks file under `home` already holds an amplihack
-/// entry. Only that file is read.
-pub(crate) fn global_holds_ours(home: &Path) -> bool {
-    matches!(
-        regular_json(&home.join(GLOBAL_FILE)),
-        Ok(Some(value)) if value.get(OWNED_KEY).is_some()
-    )
-}
-
-/// Adds `path`, relative to `cwd`, to the `info/exclude` of the git checkout
-/// holding `cwd`. Nothing happens outside a checkout or when git is missing.
-pub(crate) fn exclude_from_git(cwd: &Path, path: &str) -> Result<()> {
-    let ask = |args: &[&str]| -> Option<String> {
-        let out = amplihack_git::command_in(cwd)
-            .arg("rev-parse")
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
-            .filter(|out| out.status.success())?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        Some(text.trim_end_matches(['\n', '\r']).to_string())
-    };
-    // `--show-prefix` is empty at the root of the checkout, else it ends
-    // with a slash.
-    let (Some(exclude), Some(prefix)) = (
-        ask(&["--path-format=absolute", "--git-path", "info/exclude"]),
-        ask(&["--show-prefix"]),
-    ) else {
-        return Ok(());
-    };
-    let exclude = PathBuf::from(exclude);
-    let line = format!("/{prefix}{path}");
-    let existing = fs::read_to_string(&exclude).unwrap_or_default();
-    if existing.lines().any(|l| l.trim() == line) {
-        return Ok(());
+/// Puts `entry` in the hooks file of the workspace holding `cwd` and returns
+/// the file. `None`: nothing was written, because git would see the file as
+/// a change to commit.
+pub(crate) fn reconcile_workspace(cwd: &Path, entry: &Value) -> Result<Option<PathBuf>> {
+    let root = checkout_root(cwd);
+    let dir = root.as_deref().unwrap_or(cwd).join(AGENTS_DIR);
+    let file = dir.join(HOOKS_FILE);
+    if let Some(root) = &root {
+        let holds_entry = matches!(
+            regular_json(&file),
+            Ok(Some(value)) if value.get(OWNED_KEY) == Some(entry)
+        );
+        if holds_entry {
+            return Ok(Some(file));
+        }
+        if !ignored_by_git(root) {
+            // A missing file may still be a tracked one that was deleted, so
+            // git is asked again after the exclude line is there.
+            if fs::symlink_metadata(&file).is_ok() {
+                return Ok(None);
+            }
+            exclude_from_git(root)?;
+            if !ignored_by_git(root) {
+                return Ok(None);
+            }
+        }
     }
-    if let Some(parent) = exclude.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&exclude)
-        .with_context(|| format!("cannot open {}", exclude.display()))?;
-    let sep = if existing.is_empty() || existing.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    writeln!(file, "{sep}# amplihack agy launch (issue #3827)\n{line}")?;
-    Ok(())
+    reconcile(&dir, entry)?;
+    Ok(Some(file))
 }
 
 /// agy 1.6.1's subcommands that manage it and run no agent
@@ -342,18 +282,44 @@ fn wants_hooks(args: &[String]) -> bool {
         .is_some_and(|arg| MANAGEMENT.contains(&arg.as_str()))
 }
 
+/// Whether agy takes `--add-dir` in a launch with `args`: as a flag of its
+/// own, or of its `acp` subcommand.
+fn takes_add_dir(args: &[String]) -> bool {
+    args.first()
+        .is_none_or(|arg| arg.starts_with('-') || arg == "acp")
+}
+
 /// What a launch did about hooks.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum Prepared {
-    /// amplihack's hooks are in place for agy.
-    Applied,
+    /// amplihack's hooks are in place for agy: in the workspace file, or in
+    /// the private folder given here, which must live until agy exits.
+    Applied(Option<TempDir>),
     /// Not added. `Some(text)` is a warning for the user; `None` is a quiet
     /// skip.
     Skipped(Option<String>),
 }
 
+/// Puts `entry` where the agy started with `args` in `cwd` reads it.
+fn deliver(args: &[String], cwd: &Path, entry: &Value) -> Result<Option<TempDir>> {
+    if reconcile_workspace(cwd, entry)?.is_some() {
+        return Ok(None);
+    }
+    ensure!(
+        takes_add_dir(args),
+        "git does not ignore this repository's {AGENTS_DIR}/{HOOKS_FILE}, and this agy \
+         subcommand takes no added folder"
+    );
+    let folder = tempfile::Builder::new()
+        .prefix("amplihack-agy-hooks-")
+        .tempdir()
+        .context("cannot create a private folder for agy's hooks")?;
+    reconcile(&folder.path().join(AGENTS_DIR), entry)?;
+    Ok(Some(folder))
+}
+
 /// Puts amplihack's hooks where the agy started in `cwd` reads them.
-pub(crate) fn prepare(args: &[String], cwd: &Path, home: Option<&Path>) -> Prepared {
+pub(crate) fn prepare(args: &[String], cwd: &Path) -> Prepared {
     if !wants_hooks(args) {
         return Prepared::Skipped(None);
     }
@@ -361,21 +327,24 @@ pub(crate) fn prepare(args: &[String], cwd: &Path, home: Option<&Path>) -> Prepa
         tracing::debug!("no hooks binary; agy launch has no amplihack hooks");
         return Prepared::Skipped(None);
     };
-    if home.is_some_and(global_holds_ours) {
-        return Prepared::Applied;
-    }
-    let dir = cwd.join(AGENTS_DIR);
-    match reconcile(&dir, &owned_entry(&target.bin)) {
-        Ok(done) => {
-            if done.created
-                && let Err(error) = exclude_from_git(cwd, &format!("{AGENTS_DIR}/{HOOKS_FILE}"))
-            {
-                tracing::warn!("agy hooks file not added to git's exclude list: {error:#}");
-            }
-            Prepared::Applied
-        }
+    match deliver(args, cwd, &owned_entry(&target.bin)) {
+        Ok(folder) => Prepared::Applied(folder),
         Err(error) => Prepared::Skipped(Some(format!("{error:#}"))),
     }
+}
+
+/// `args` with `folder` added to agy's workspace. An agy subcommand stays the
+/// first argument.
+pub(crate) fn with_folder(mut args: Vec<String>, folder: &Path) -> Vec<String> {
+    let at = usize::from(args.first().is_some_and(|arg| !arg.starts_with('-')));
+    args.splice(
+        at..at,
+        [
+            "--add-dir".to_string(),
+            folder.to_string_lossy().into_owned(),
+        ],
+    );
+    args
 }
 
 pub(crate) fn report_skip(reason: &str) {

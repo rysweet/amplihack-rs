@@ -28,6 +28,14 @@ for a in "$@"; do
 done
 pwd > "$REC/cwd"
 [ -f .agents/hooks.json ] && cp .agents/hooks.json "$REC/hooks.json"
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--add-dir" ] && [ -f "$a/.agents/hooks.json" ]; then
+    printf '%s\n' "$a" >> "$REC/hooks-folder"
+    cp "$a/.agents/hooks.json" "$REC/added-hooks.json"
+  fi
+  prev="$a"
+done
 printf '%s\n' "$AMPLIHACK_AGENT_BINARY" "$AMPLIHACK_AGENT_BINARY_SOURCE" > "$REC/env"
 if [ -n "$ERR" ]; then cat "$ERR" >&2; exit "${EXIT:-1}"; fi
 if [ -n "$OUT" ]; then cat "$OUT"; exit 0; fi
@@ -433,24 +441,103 @@ fn amplihack_agy_delivers_its_hooks_in_the_workspace_file() {
     assert_eq!(again, seen);
 }
 
-/// With amplihack's entries already in agy's global hooks file, a launch
-/// writes no workspace file, so no hook fires twice.
+/// Whatever agy's global hooks file says, a launch writes the workspace entry
+/// and leaves the global file as it is.
 #[cfg(unix)]
 #[test]
-fn amplihack_agy_skips_the_workspace_file_when_the_global_file_has_its_hooks() {
+fn the_global_hooks_file_never_replaces_the_workspace_entry() {
     let run = AgyRun::new();
-    let global = run.home().join(".gemini/config");
-    fs::create_dir_all(&global).unwrap();
-    fs::write(
-        global.join("hooks.json"),
+    let global = run.home().join(".gemini/config/hooks.json");
+    fs::create_dir_all(global.parent().unwrap()).unwrap();
+    for text in [
+        r#"{"amplihack": {}}"#,
         r#"{"amplihack": {"Stop": [{"type": "command", "command": "x stop"}]}}"#,
-    )
-    .unwrap();
-    run.run(&["--subprocess-safe", "--", "-p", "hello"], &[]);
-    assert!(
-        !run.work().join(".agents/hooks.json").exists(),
-        "no workspace hooks file when the global file holds amplihack's hooks"
-    );
+    ] {
+        fs::write(&global, text).unwrap();
+        let _ = fs::remove_dir_all(run.work().join(".agents"));
+        let _ = fs::remove_file(run.rec.join("hooks.json"));
+        run.run(&["--subprocess-safe", "--", "-p", "hello"], &[]);
+        let seen: serde_json::Value =
+            serde_json::from_str(&run.read("hooks.json")).expect("agy saw a hooks.json");
+        assert_eq!(owned_commands(&seen, "PreToolUse").len(), 1, "{seen}");
+        assert_eq!(fs::read_to_string(&global).unwrap(), text);
+    }
+}
+
+/// A repository that tracks `.agents/hooks.json` gets no change to commit
+/// from a launch: the recipes' own staging step stages nothing of it. agy still
+/// gets amplihack's hooks, in a private folder that is gone once agy exits.
+#[cfg(unix)]
+#[test]
+fn a_tracked_hooks_file_is_not_changed_and_agy_still_gets_the_hooks() {
+    for below in ["", "crates/one"] {
+        let run = AgyRun::new();
+        let work = run.work();
+        fs::remove_dir_all(work.join(".git")).unwrap();
+        git(&work, &["init", "-q"]);
+        let cwd = work.join(below);
+        fs::create_dir_all(&cwd).unwrap();
+        fs::create_dir_all(work.join(".agents")).unwrap();
+        let theirs = "{\"user-own\": {\"Stop\": []}}\n";
+        fs::write(work.join(".agents/hooks.json"), theirs).unwrap();
+        git(&work, &["add", ".agents/hooks.json"]);
+        git(&work, &["config", "user.name", "t"]);
+        git(&work, &["config", "user.email", "t@example.invalid"]);
+        git(&work, &["commit", "-q", "-m", "hooks"]);
+        let output = run
+            .command(&["--subprocess-safe", "--", "-p", "hello"], &[])
+            .current_dir(&cwd)
+            .output()
+            .expect("run amplihack agy");
+        assert!(output.status.success(), "{output:?}");
+
+        let helper = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../amplifier-bundle/tools/workflow_stage_changes.sh");
+        let staged = Command::new("bash")
+            .args(["-c", ". \"$1\" && stage_workflow_changes", "stage"])
+            .arg(&helper)
+            .current_dir(&work)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .expect("run the staging step");
+        assert!(staged.status.success(), "{staged:?}");
+        assert_eq!(
+            git(
+                &work,
+                &[
+                    "diff",
+                    "--cached",
+                    "--name-only",
+                    "--",
+                    ":(glob)**/.agents/**"
+                ],
+            ),
+            "",
+            "started in {below:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(work.join(".agents/hooks.json")).unwrap(),
+            theirs
+        );
+
+        let added: serde_json::Value = serde_json::from_str(&run.read("added-hooks.json"))
+            .expect("agy got a folder with amplihack's hooks");
+        for event in ["SessionStart", "PreToolUse", "PostToolUse", "Stop"] {
+            assert!(
+                !owned_commands(&added, event).is_empty(),
+                "{event}: {added}"
+            );
+        }
+        let folder = run.read("hooks-folder");
+        assert!(
+            !std::path::Path::new(folder.trim()).exists(),
+            "the private folder is removed: {folder}"
+        );
+    }
 }
 
 /// Stage two skills (one of them nested) and an agent from the default lists
@@ -577,7 +664,9 @@ fn the_files_written_for_agy_are_not_changes_to_commit() {
             .output()
             .expect("run amplihack agy");
         assert!(output.status.success(), "{output:?}");
-        assert!(cwd.join(".agents/hooks.json").is_file());
+        // One file for the checkout: agy reads the root's from below too.
+        assert!(work.join(".agents/hooks.json").is_file());
+        assert_eq!(cwd.join(".agents/hooks.json").is_file(), below.is_empty());
         assert_eq!(
             git(
                 &work,

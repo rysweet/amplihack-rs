@@ -32,6 +32,9 @@
 //! operator guidance for a running step) is appended to the tool result
 //! through `overwriteResult`, the only PostToolUse field agy reads.
 //!
+//! agy starts a hook in the folder holding its hooks file, so the hook moves
+//! to the event's `cwd` first.
+//!
 //! agy fails open when a hook exits non-zero, so a PreToolUse check that
 //! cannot run answers with a JSON refusal on exit 0.
 
@@ -57,6 +60,24 @@ fn claude_tool(agy: &str) -> Option<(&'static str, &'static [(&'static str, &'st
         "read_file" => ("Read", &[("Path", "file_path")]),
         _ => return None,
     })
+}
+
+/// Makes the event's `cwd`, the folder agy runs the session's commands in,
+/// this process's working directory. agy 1.6.1 starts a hook in the `.agents`
+/// folder its hooks file is in.
+pub(super) fn enter_session_folder(input_json: &str) {
+    let folder = serde_json::from_str::<Value>(input_json)
+        .ok()
+        .and_then(|event| event.get("cwd")?.as_str().map(std::path::PathBuf::from))
+        .filter(|folder| folder.is_absolute());
+    if let Some(folder) = folder
+        && let Err(error) = std::env::set_current_dir(&folder)
+    {
+        eprintln!(
+            "amplihack: warning: cannot enter {}, the folder agy names: {error}",
+            folder.display()
+        );
+    }
 }
 
 /// The payload in the fields amplihack reads. An event amplihack does not
@@ -108,7 +129,11 @@ pub(super) fn normalize_payload(input_json: &str) -> String {
             }
             None => name,
         };
-        map.insert("tool_name".to_string(), Value::String(name));
+        // A call with no name cannot be checked. Without `tool_name` the
+        // payload does not parse, and the check answers with a refusal.
+        if !name.is_empty() {
+            map.insert("tool_name".to_string(), Value::String(name));
+        }
         map.insert("tool_input".to_string(), Value::Object(args));
     }
     Value::Object(map).to_string()

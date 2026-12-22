@@ -11,6 +11,8 @@ pub(crate) mod agy_args;
 pub(crate) mod agy_assets;
 /// Issue #3827: amplihack's hooks in agy's workspace hooks file.
 pub(crate) mod agy_hooks;
+/// Issue #3827: whether git would commit that file.
+mod agy_hooks_git;
 /// Issue #3827: a headless agy launch's `AGY_ERROR` stop report.
 pub(crate) mod agy_output;
 mod blarify;
@@ -938,27 +940,28 @@ fn run_launch_core(
             None
         };
         // Issue #3827: an agy launch gets amplihack's hooks in the workspace
-        // `.agents/hooks.json` of the directory agy starts in.
-        let agy_hooked = matches!(agent_binary_for_tool(tool), Some(AgentBinary::Agy))
-            && match agy_hooks::prepare(
-                &extra_args,
-                &current_dir,
-                std::env::var_os("HOME")
-                    .filter(|h| !h.is_empty())
-                    .map(PathBuf::from)
-                    .as_deref(),
-            ) {
-                agy_hooks::Prepared::Applied => true,
+        // it starts in, or in a private folder held until the child has
+        // exited.
+        let agy_hooks = if matches!(agent_binary_for_tool(tool), Some(AgentBinary::Agy)) {
+            match agy_hooks::prepare(&extra_args, &execution_dir) {
+                agy_hooks::Prepared::Applied(folder) => Some(folder),
                 agy_hooks::Prepared::Skipped(reason) => {
                     if let Some(reason) = reason {
                         agy_hooks::report_skip(&reason);
                     }
-                    false
+                    None
                 }
-            };
+            }
+        } else {
+            None
+        };
+        let extra_args = match &agy_hooks {
+            Some(Some(folder)) => agy_hooks::with_folder(extra_args.clone(), folder.path()),
+            _ => extra_args.clone(),
+        };
         let step_hooked = step_has_hook(
             tool,
-            hook_settings.is_some() || gemini_hooks.is_some() || agy_hooked,
+            hook_settings.is_some() || gemini_hooks.is_some() || agy_hooks.is_some(),
             matches!(agent_binary_for_tool(tool), Some(AgentBinary::Codex))
                 && codex_hook_check::codex_step_has_hook(local_model.is_some(), &extra_args),
         );

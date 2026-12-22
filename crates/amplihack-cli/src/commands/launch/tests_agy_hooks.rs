@@ -76,32 +76,17 @@ fn reconcile_creates_keeps_foreign_hooks_and_does_not_rewrite() {
     let dir = tempfile::tempdir().unwrap();
     let agents = dir.path().join(AGENTS_DIR);
     let entry = owned_entry(&bin());
-    let first = reconcile(&agents, &entry).unwrap();
-    assert_eq!(
-        first,
-        Reconciled {
-            created: true,
-            written: true
-        }
-    );
+    assert!(reconcile(&agents, &entry).unwrap());
     let file = agents.join(HOOKS_FILE);
     let mut value: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     value["user-own"] = json!({"Stop": [{"type": "command", "command": "true"}]});
     value[OWNED_KEY] = json!({"Stop": [{"type": "command", "command": "old"}]});
     fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
-    let second = reconcile(&agents, &entry).unwrap();
-    assert_eq!(
-        second,
-        Reconciled {
-            created: false,
-            written: true
-        }
-    );
+    assert!(reconcile(&agents, &entry).unwrap());
     let value: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(value[OWNED_KEY], entry);
     assert_eq!(value["user-own"]["Stop"][0]["command"], "true");
-    let third = reconcile(&agents, &entry).unwrap();
-    assert!(!third.written);
+    assert!(!reconcile(&agents, &entry).unwrap());
 }
 
 #[cfg(unix)]
@@ -134,18 +119,6 @@ fn reconcile_refuses_links_and_files_it_cannot_read() {
     }
 }
 
-#[test]
-fn the_global_file_is_read_for_amplihacks_key_only() {
-    let home = tempfile::tempdir().unwrap();
-    assert!(!global_holds_ours(home.path()));
-    let config = home.path().join(".gemini/config");
-    fs::create_dir_all(&config).unwrap();
-    fs::write(config.join(HOOKS_FILE), r#"{"other": {}}"#).unwrap();
-    assert!(!global_holds_ours(home.path()));
-    fs::write(config.join(HOOKS_FILE), r#"{"amplihack": {}}"#).unwrap();
-    assert!(global_holds_ours(home.path()));
-}
-
 fn git(dir: &Path, args: &[&str]) -> bool {
     amplihack_git::command_in(dir)
         .args(args)
@@ -156,20 +129,66 @@ fn git(dir: &Path, args: &[&str]) -> bool {
 }
 
 #[test]
-fn a_created_file_is_excluded_from_git_once() {
+fn a_checkout_gets_one_ignored_file_at_its_root() {
     let dir = tempfile::tempdir().unwrap();
     assert!(git(dir.path(), &["init", "-q"]), "git init");
-    exclude_from_git(dir.path(), ".agents/hooks.json").unwrap();
-    exclude_from_git(dir.path(), ".agents/hooks.json").unwrap();
+    let below = dir.path().join("a/b");
+    fs::create_dir_all(&below).unwrap();
+    let old = owned_entry(Path::new("/old/amplihack-hooks"));
+    let root_file = dir.path().join(".agents/hooks.json");
+    for (cwd, entry) in [(&*below, &old), (dir.path(), &owned_entry(&bin()))] {
+        let file = reconcile_workspace(cwd, entry).unwrap().expect("written");
+        assert_eq!(
+            file.canonicalize().unwrap(),
+            root_file.canonicalize().unwrap()
+        );
+        let value: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!(&value[OWNED_KEY], entry);
+    }
+    assert!(!below.join(AGENTS_DIR).exists());
     let exclude = fs::read_to_string(dir.path().join(".git/info/exclude")).unwrap();
     assert_eq!(
         exclude.matches("/.agents/hooks.json").count(),
         1,
         "{exclude}"
     );
-    // Outside a checkout nothing happens.
-    let plain = tempfile::tempdir().unwrap();
-    exclude_from_git(plain.path(), ".agents/hooks.json").unwrap();
+}
+
+#[test]
+fn a_file_git_does_not_ignore_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(git(dir.path(), &["init", "-q"]), "git init");
+    let file = dir.path().join(".agents/hooks.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "{}\n").unwrap();
+    let entry = owned_entry(&bin());
+    // The user's own, not tracked and not ignored.
+    assert_eq!(reconcile_workspace(dir.path(), &entry).unwrap(), None);
+    // Tracked.
+    assert!(git(dir.path(), &["add", ".agents/hooks.json"]));
+    assert_eq!(reconcile_workspace(dir.path(), &entry).unwrap(), None);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{}\n");
+    // Tracked and deleted: writing it again would be a change to commit.
+    fs::remove_file(&file).unwrap();
+    assert_eq!(reconcile_workspace(dir.path(), &entry).unwrap(), None);
+    assert!(!file.exists());
+}
+
+#[test]
+fn an_added_folder_goes_where_agy_reads_flags() {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let folder = Path::new("/f");
+    assert_eq!(
+        with_folder(args(&["-p", "x"]), folder),
+        ["--add-dir", "/f", "-p", "x"]
+    );
+    assert_eq!(with_folder(args(&[]), folder), ["--add-dir", "/f"]);
+    assert_eq!(
+        with_folder(args(&["acp"]), folder),
+        ["acp", "--add-dir", "/f"]
+    );
+    assert!(takes_add_dir(&args(&["acp"])));
+    assert!(!takes_add_dir(&args(&["agentview"])));
 }
 
 #[test]

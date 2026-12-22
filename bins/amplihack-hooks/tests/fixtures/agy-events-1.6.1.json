@@ -1,0 +1,102 @@
+[
+  {
+    "artifactDirectoryPath": "/work/artifacts",
+    "conversationId": "conversation-3827",
+    "cwd": "/work",
+    "hookEventName": "PreToolUse",
+    "lastUserInput": "Run a command.",
+    "modelName": "gemini-helium-high",
+    "rootConversationId": "conversation-3827",
+    "stepIdx": 2,
+    "toolCall": {
+      "args": {
+        "CommandLine": "cat sample.txt",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "Read sample.txt"
+      },
+      "id": "call_3827",
+      "name": "run_command"
+    },
+    "transcriptPath": "/work/transcript.jsonl",
+    "workspacePaths": [
+      "/work",
+      "/added"
+    ]
+  },
+  {
+    "artifactDirectoryPath": "/work/artifacts",
+    "conversationId": "conversation-3827",
+    "cwd": "/work",
+    "error": "",
+    "hookEventName": "PostToolUse",
+    "lastUserInput": "Run a command.",
+    "modelName": "gemini-helium-high",
+    "result": "Command exited with code 0.\n\nCommand output:\nhello-3827\r\n",
+    "rootConversationId": "conversation-3827",
+    "stepIdx": 2,
+    "toolCall": {
+      "args": {
+        "CommandLine": "cat sample.txt",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "Read sample.txt"
+      },
+      "id": "call_3827",
+      "name": "run_command"
+    },
+    "transcriptPath": "/work/transcript.jsonl",
+    "workspacePaths": [
+      "/work",
+      "/added"
+    ]
+  },
+  {
+    "artifactDirectoryPath": "/work/artifacts",
+    "conversationId": "conversation-3827",
+    "cwd": "/work",
+    "hookEventName": "PreToolUse",
+    "lastUserInput": "Run a command.",
+    "modelName": "gemini-helium-high",
+    "rootConversationId": "conversation-3827",
+    "stepIdx": 4,
+    "toolCall": {
+      "args": {
+        "Content": "one",
+        "Overwrite": true,
+        "Path": "/work/note.txt"
+      },
+      "id": "call_3827",
+      "name": "write_file"
+    },
+    "transcriptPath": "/work/transcript.jsonl",
+    "workspacePaths": [
+      "/work",
+      "/added"
+    ]
+  },
+  {
+    "artifactDirectoryPath": "/work/artifacts",
+    "conversationId": "conversation-3827",
+    "cwd": "/work",
+    "error": "",
+    "hookEventName": "PostToolUse",
+    "lastUserInput": "Run a command.",
+    "modelName": "gemini-helium-high",
+    "result": "Created file.",
+    "rootConversationId": "conversation-3827",
+    "stepIdx": 4,
+    "toolCall": {
+      "args": {
+        "Content": "one",
+        "Overwrite": true,
+        "Path": "/work/note.txt"
+      },
+      "id": "call_3827",
+      "name": "write_file"
+    },
+    "transcriptPath": "/work/transcript.jsonl",
+    "workspacePaths": [
+      "/work",
+      "/added"
+    ]
+  }
+]

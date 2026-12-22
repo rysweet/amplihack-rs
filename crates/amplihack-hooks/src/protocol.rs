@@ -103,6 +103,11 @@ pub fn run_hook<H: Hook>(hook: H) {
 
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<()> {
         let input_json = read_stdin(native)?;
+        // agy starts a hook in the folder holding its hooks file, not in the
+        // session's, which amplihack's checks and state files are about.
+        if agy {
+            agy::enter_session_folder(&input_json);
+        }
         // Issue #3827: agy's tool output, which added context follows.
         let agy_result = if agy {
             agy::tool_result(&input_json)
