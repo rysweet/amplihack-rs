@@ -9,7 +9,7 @@ related_issues: ["#1963", "#2053", "#2361", "#2368"]
 # Hook State Root Reference
 
 The `amplihack-hooks` binary keeps its own state (tool metrics, workflow
-enforcement state, captured original requests, pre-compact transcripts,
+enforcement state, captured original requests,
 compaction metadata, classification state, Stop lock counters, power-steering
 state, reflection output and the blarify staleness marker) under one resolved
 state root. Generated hook state stays outside the project, subject to the
@@ -158,7 +158,6 @@ need them.
     │       ├── logs/
     │       │   ├── ORIGINAL_REQUEST.md
     │       │   ├── original_request.json
-    │       │   ├── transcript_pre_compact.jsonl
     │       │   ├── compaction_metadata.jsonl
     │       │   └── FEEDBACK_SUMMARY.md
     │       └── reflection/
@@ -257,7 +256,6 @@ In this table, `S` is `<state root>/runtime/sessions/<session key>` and `P` is
 | `post-tool-use`, `user-prompt-submit` (`/dev`) | `S/workflow_state.json` | Workflow enforcement state | `<cwd>/.claude/runtime/workflow_state/<sid>.json` |
 | `post-tool-use` | `P/blarify_stale` | JSON marker | `<cwd>/.amplihack/blarify_stale` |
 | `session-start`, `pre-compact` | `S/logs/ORIGINAL_REQUEST.md`, `S/logs/original_request.json` | Markdown and JSON | `<cwd>/.claude/runtime/logs/<sid>/` |
-| `pre-compact` | `S/logs/transcript_pre_compact.jsonl` | Copy of the transcript | `<cwd>/.claude/runtime/logs/<sid>/` |
 | `pre-compact` | `S/logs/compaction_metadata.jsonl` | One JSON line per compaction | `<cwd>/.claude/runtime/logs/<sid>/` |
 | `workflow-classification-reminder` | `S/classification_state.json` | Classification state; see [Coordination messages: state file](./coordination-messages.md#state-file) | `<cwd>/.claude/runtime/classification_state/<sid>.json` |
 | `stop` (lock) | `S/locks/lock_invocations.txt` | JSON counter, `{"value": N}` | `<cwd>/.claude/runtime/locks/<sid>/` |
@@ -273,11 +271,43 @@ received, never from a `session_id` field inside the captured record.
 PreCompact prints `{}` on success. Claude Code accepts no `hookSpecificOutput`
 for PreCompact, so the hook keeps its own record of the compaction on disk
 rather than in its output. Each compaction appends one line to
-`S/logs/compaction_metadata.jsonl`, and its `transcript_path` field gives the
-new location of the transcript copy:
+`S/logs/compaction_metadata.jsonl`:
 
 ```json
-{"compaction_trigger":"auto","event":"pre_compact","original_request_preserved":true,"session_id":"demo-1","timestamp":1794046502,"transcript_path":"<state root>/runtime/sessions/demo-1/logs/transcript_pre_compact.jsonl"}
+{"compaction_trigger":"auto","event":"pre_compact","original_request_preserved":true,"session_id":"demo-1","timestamp":1794046502,"transcript_bytes":48213,"transcript_path":"/home/demo/.claude/projects/demo/demo-1.jsonl"}
+```
+
+| Field | Value |
+| --- | --- |
+| `transcript_path` | The transcript's own path, as the payload gave it; `null` when the payload gave none |
+| `transcript_bytes` | The transcript's length in bytes at the compaction; `null` when there is no path, the file does not exist or its length cannot be read (the log says why) |
+
+The original request is taken from the payload when it carries one. Otherwise,
+if `S/logs/original_request.json` is already saved, the transcript is not read
+for it; if not, the transcript is read line by line up to the first request.
+
+### The transcript is the only record
+
+PreCompact does not copy the transcript. The transcript is now the only record
+of the conversation, and Claude Code deletes transcripts after its
+`cleanupPeriodDays` setting. To keep a conversation for longer, raise that
+setting or copy the transcript yourself before it is deleted.
+
+Earlier versions wrote `S/logs/transcript_pre_compact.jsonl`. The hook no longer
+opens, creates or writes that file, and existing copies are left as they are.
+Do not link that name to the transcript: an older hook on the same machine
+opens it with truncation and would empty the transcript.
+
+### How to read the conversation as it was at a compaction
+
+Claude Code only appends to a transcript, so the first `transcript_bytes` bytes
+of `transcript_path` are what it held at that compaction. For the latest
+compaction of a session:
+
+```sh
+record=$(tail -n 1 "${HOME}/.amplihack/runtime/sessions/demo-1/logs/compaction_metadata.jsonl")
+head -c "$(printf '%s' "$record" | jq .transcript_bytes)" \
+  "$(printf '%s' "$record" | jq -r .transcript_path)" > at-compaction.jsonl
 ```
 
 The hook also logs the outcome: an `info!` line on success, and a `warn!`
@@ -458,7 +488,7 @@ cannot establish that property.
 
 On Unix, every directory the hooks create under the state root, including
 `<state root>` and `runtime/` when they do not already exist, is created with
-mode `0700`. Pre-compact transcripts and original prompts are therefore not
+mode `0700`. Compaction records and original prompts are therefore not
 readable by other local accounts, even when the home directory is `0755`.
 Directories that already exist keep their modes. On other platforms the
 directories are created with the default mode.
@@ -493,7 +523,7 @@ When a state root resolves but a write fails, the outcome depends on the file:
 | Workflow state (`user-prompt-submit`, `/dev`) | Logged; the prompt is processed as usual |
 | Original request (`session-start`, `pre-compact`) | Logged and skipped; the hook succeeds |
 | Classification state (`workflow-classification-reminder`) | Logged at `debug`; a new-topic prompt gets the held-back output |
-| Transcript export or compaction metadata (`pre-compact`) | Logged; the hook prints only `systemMessage`, which shows the failure to the person in the session |
+| Compaction metadata (`pre-compact`) | Logged; the hook prints only `systemMessage`, which shows the failure to the person in the session |
 | Stop directory preparation, counter update, completion marker or summary | Propagated errors follow the hook's existing fail-open policy: exit is allowed and later feature processing is skipped |
 | Reflection feedback, history, current findings or presentation semaphore | Later write failures are logged; available findings are still presented. If the semaphore cannot be saved, a later Stop may present findings again |
 
@@ -512,7 +542,7 @@ others or present available findings. Failure to remove a presentation
 semaphore is logged and still passes through on that invocation.
 
 PreCompact prints `{}` both on success and when no state root resolves. A
-failed export or metadata write under a resolved root is an error: the hook
+failed metadata write under a resolved root is an error: the hook
 prints `{"systemMessage": "<what failed>: <error>"}` and writes no metadata
 line. It never prints `hookSpecificOutput`, which Claude Code rejects for this
 event. On Codex the output is converted to `{}` in every case, as for any
@@ -627,7 +657,8 @@ Residual cases that remain by design:
 - Existing symbolic links in the state path are followed by filesystem
   operations. The resolver does not provide protection against symlink
   redirection; the configured state path must be trusted.
-- PreCompact copies whatever file the payload's `transcript_path` names.
+- PreCompact reads whatever file the payload's `transcript_path` names, up to
+  its first user request.
 - The working-directory writes listed under
   [What still touches the working directory](#what-still-touches-the-working-directory).
 

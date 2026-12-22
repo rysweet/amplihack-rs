@@ -2,26 +2,41 @@
 
 use crate::original_request::capture_original_request;
 use serde_json::Value;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 /// Find the original user prompt and save it under `<session_dir>/logs/`.
 ///
-/// Returns `true` only when a substantial prompt was found and both files
-/// were written. Write failures are logged by `capture_original_request`.
+/// A prompt in the payload is saved. Otherwise, when the request is saved
+/// already, the transcript is not read; if not, it is read up to the first
+/// request.
+///
+/// Returns `true` when the request is saved. Write failures are logged by
+/// `capture_original_request`.
 pub(crate) fn preserve_original_request(
     session_dir: &Path,
     session_id: &str,
     transcript_path: Option<&Path>,
     extra: &Value,
 ) -> bool {
-    let prompt = extract_original_request_prompt(extra)
-        .or_else(|| transcript_path.and_then(extract_original_request_prompt_from_transcript));
-    let Some(prompt) = prompt else {
-        return false;
+    let prompt = match extract_original_request_prompt(extra) {
+        Some(prompt) => prompt,
+        None if is_saved(session_dir) => return true,
+        None => match transcript_path.and_then(extract_original_request_prompt_from_transcript) {
+            Some(prompt) => prompt,
+            None => return false,
+        },
     };
     capture_original_request(Some(session_dir), Some(session_id), &prompt)
         .is_some_and(|captured| captured.persisted)
+}
+
+/// `original_request.json` is written after `ORIGINAL_REQUEST.md`, so one that
+/// parses marks a complete save.
+fn is_saved(session_dir: &Path) -> bool {
+    fs::read(session_dir.join("logs").join("original_request.json"))
+        .is_ok_and(|bytes| serde_json::from_slice::<Value>(&bytes).is_ok())
 }
 
 fn extract_original_request_prompt(extra: &Value) -> Option<String> {
@@ -39,16 +54,15 @@ fn extract_original_request_prompt(extra: &Value) -> Option<String> {
     })
 }
 
+/// The first user prompt in the transcript. Nothing after it is read.
 fn extract_original_request_prompt_from_transcript(transcript_path: &Path) -> Option<String> {
-    let contents = fs::read_to_string(transcript_path).ok()?;
-    contents.lines().find_map(|line| {
-        let line = line.trim();
-        if line.is_empty() {
-            return None;
-        }
-        let entry = serde_json::from_str::<Value>(line).ok()?;
-        extract_user_prompt_from_entry(&entry)
-    })
+    BufReader::new(File::open(transcript_path).ok()?)
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| {
+            let entry = serde_json::from_str::<Value>(line.trim()).ok()?;
+            extract_user_prompt_from_entry(&entry)
+        })
 }
 
 fn extract_user_prompt_from_entry(entry: &Value) -> Option<String> {

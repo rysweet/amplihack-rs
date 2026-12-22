@@ -79,7 +79,7 @@ Explain the 9 hooks that enhance every session:
 | `hook-memory`         | Manages agent memory               |
 | `hook-pre-tool-use`   | Blocks dangerous operations        |
 | `hook-post-tool-use`  | Tracks metrics, detects errors     |
-| `hook-pre-compact`    | Exports transcripts                |
+| `hook-pre-compact`    | Records each compaction            |
 | `hook-user-prompt`    | Injects user preferences           |
 
 ### 5. Continuous Work Mode

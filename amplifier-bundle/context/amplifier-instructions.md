@@ -130,7 +130,7 @@ All hook modules wrap existing Claude Code hooks via lazy imports, delegating to
 | `hook-power-steering` | `power_steering`   | Session completion verification (21 considerations)              |
 | `hook-memory`         | `agent_memory`  | Persistent memory injection on prompt, extraction on session end |
 | `hook-pre-tool-use`   | `pre_tool_use`       | Block dangerous operations (--no-verify, rm -rf)                 |
-| `hook-pre-compact`    | `pre_compact`        | Export transcript before context compaction                      |
+| `hook-pre-compact`    | `pre_compact`        | Record the transcript before context compaction                  |
 | `hook-user-prompt`    | `user_prompt_submit` | Inject user preferences on every prompt                          |
 
 ### Lock Mode Hook (1)

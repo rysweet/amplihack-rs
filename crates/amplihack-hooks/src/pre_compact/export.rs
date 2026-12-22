@@ -1,13 +1,13 @@
-//! Transcript export, compaction metadata, and utility functions.
+//! Compaction metadata and utility functions.
 
 use crate::state_dir::create_private_dir_all;
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::SystemTime;
 
-/// Output for a failed export or metadata write: only the common
+/// Output for a failed metadata write: only the common
 /// `systemMessage` field, which Claude Code accepts for PreCompact and shows to
 /// the person. The failure is also logged.
 pub(crate) fn error_response(context: &str, error: &anyhow::Error) -> Value {
@@ -16,24 +16,19 @@ pub(crate) fn error_response(context: &str, error: &anyhow::Error) -> Value {
     serde_json::json!({ "systemMessage": message })
 }
 
-/// Copy the transcript to `<session_dir>/logs/transcript_pre_compact.jsonl`.
-///
-/// Returns `Ok(None)` when the source transcript does not exist.
-pub(crate) fn export_transcript(
-    session_dir: &Path,
-    transcript_path: &Path,
-) -> anyhow::Result<Option<PathBuf>> {
-    let export_dir = session_dir.join("logs");
-    create_private_dir_all(&export_dir)?;
-
-    if !transcript_path.exists() {
-        return Ok(None);
+/// The transcript's length now, or `None` (logged) when it cannot be read.
+fn transcript_bytes(transcript_path: &Path) -> Option<u64> {
+    match fs::metadata(transcript_path) {
+        Ok(metadata) => Some(metadata.len()),
+        Err(error) => {
+            tracing::warn!(
+                "Transcript length not recorded for {}: {}",
+                transcript_path.display(),
+                error
+            );
+            None
+        }
     }
-
-    let export_path = export_dir.join("transcript_pre_compact.jsonl");
-    fs::copy(transcript_path, &export_path)?;
-    tracing::info!("Exported transcript to {}", export_path.display());
-    Ok(Some(export_path))
 }
 
 /// Append one compaction record to `<session_dir>/logs/compaction_metadata.jsonl`.
@@ -52,6 +47,7 @@ pub(crate) fn save_compaction_metadata(
         "session_id": session_id,
         "timestamp": now_epoch_secs(),
         "transcript_path": transcript_path.map(|p| p.display().to_string()),
+        "transcript_bytes": transcript_path.and_then(transcript_bytes),
         "original_request_preserved": original_request_preserved,
     });
     if let Some(trigger) = extra.get("trigger").and_then(Value::as_str) {
@@ -87,7 +83,6 @@ fn now_epoch_secs() -> u64 {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::path::Path;
 
     #[test]
     fn error_response_format() {
@@ -106,35 +101,6 @@ mod tests {
         let secs_str = &id["session-".len()..];
         let secs: u64 = secs_str.parse().expect("suffix should be numeric");
         assert!(secs > 1_700_000_000, "timestamp should be recent");
-    }
-
-    #[test]
-    fn export_transcript_missing_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let session_dir = tmp.path().join("sessions").join("test-session");
-        let result = export_transcript(&session_dir, Path::new("/nonexistent/transcript.jsonl"));
-        // Should return Ok(None) when file doesn't exist
-        assert!(result.unwrap().is_none());
-    }
-
-    #[test]
-    fn export_transcript_with_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("transcript.jsonl");
-        fs::write(&src, r#"{"role":"user","content":"hello"}"#).unwrap();
-        let session_dir = tmp.path().join("sessions").join("export-test");
-
-        let exported = export_transcript(&session_dir, &src).unwrap().unwrap();
-        assert_eq!(
-            exported,
-            session_dir
-                .join("logs")
-                .join("transcript_pre_compact.jsonl")
-        );
-        assert_eq!(
-            fs::read_to_string(&exported).unwrap(),
-            r#"{"role":"user","content":"hello"}"#
-        );
     }
 
     #[test]

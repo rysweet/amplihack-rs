@@ -79,7 +79,7 @@ steps:
       | memory | Agent memory management |
       | pre-tool-use | Block dangerous operations |
       | post-tool-use | Metrics, error detection |
-      | pre-compact | Transcript export |
+      | pre-compact | Compaction record |
       | user-prompt | Preference injection |
 
       ## Your Response Style

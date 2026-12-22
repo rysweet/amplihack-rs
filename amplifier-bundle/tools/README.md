@@ -74,7 +74,7 @@ The hook system integrates with Claude Code's lifecycle events to provide sessio
 2. user_prompt_submit   → Inject user preferences (every turn)
 3. [tool operations]    → Normal Claude Code operations
 4. post_tool_use        → Track tool usage metrics
-5. pre_compact          → Export conversation before compaction
+5. pre_compact          → Record the transcript before compaction
 6. stop                 → Check lock flag, trigger reflection
 ```
 
@@ -146,24 +146,17 @@ The hook system integrates with Claude Code's lifecycle events to provide sessio
 
 #### `pre_compact`
 
-**Purpose**: Export conversation before context compaction
+**Purpose**: Record the transcript before context compaction
 
 **What it does**:
 
-- Receives full conversation history from Claude Code
-- Exports to CONVERSATION_TRANSCRIPT.md
-- Preserves original request if available
-- Creates timestamped backup copies
-- Saves compaction event metadata
+- Saves the original request, if it is not saved already
+- Appends the transcript's path and length in bytes to
+  `<state root>/runtime/sessions/<session key>/logs/compaction_metadata.jsonl`
+- Does not copy the transcript: it is the only record of the conversation, and
+  Claude Code deletes transcripts after its `cleanupPeriodDays`
 
-**Returns**: `{"status": "success", "message": "...", "transcript_path": "..."}`
-
-**Example**:
-
-```rust
-// Automatically triggered before Claude Code compacts context
-// Ensures no conversation history is lost
-```
+**Returns**: `{}`, or `{"systemMessage": "..."}` when the record cannot be written
 
 #### `stop`
 
