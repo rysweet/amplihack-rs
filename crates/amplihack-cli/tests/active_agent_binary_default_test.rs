@@ -41,6 +41,10 @@ fn run_probe(test_name: &str, env_override: Option<&str>) -> String {
         &test_path(module_path!(), test_name),
         "--nocapture",
     ]);
+    // Issue #1784: with one test thread libtest prints `test <name> ... `
+    // before the test runs, so the probe's answer shares that line and the
+    // parser below reads `ok`. The child runs one test whatever this says.
+    cmd.env("RUST_TEST_THREADS", "2");
     cmd.env_remove("AMPLIHACK_AGENT_BINARY");
     cmd.env_remove(amplihack_utils::agent_binary::SOURCE_ENV);
     // These probes assert what the LOWER layers answer, so every layer above
