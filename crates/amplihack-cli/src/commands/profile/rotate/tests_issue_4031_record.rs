@@ -16,6 +16,7 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
 };
 use crate::commands::profile::rotate::ledger::model_limit::{self, ModelLimit};
 use crate::commands::profile::rotate::settings::{HostModels, Settings};
+use crate::commands::profile::rotate::spend_blocks::SESSION_LIMIT;
 use crate::commands::profile::usage_parse::UsageWindow;
 use amplihack_utils::limit_model::LimitModel;
 use std::cell::RefCell;
@@ -186,5 +187,39 @@ fn spent_and_limited_logins_share_the_one_additional_read_of_a_cycle() {
             want[who] += 1;
             assert_eq!(read(), want, "cycle {i}: {}", f.log());
         }
+    });
+}
+
+/// Such an event makes a swap due, which does not wait for the text of
+/// another login. That login's turn comes in the next cycle.
+#[test]
+fn no_text_is_run_in_the_cycle_of_a_limit_event_on_the_live_login() {
+    with_records(&[], &["alder"], |f, c, t0| {
+        shows("alder", t0, (30.0, 40.0), None);
+        f.limit("work", SESSION_LIMIT, t0 + HOUR);
+        cycle(c, t0 + STEP, true);
+        assert_eq!(runs("alder"), 0, "{}", f.log());
+        cycle(c, t0 + 2 * STEP, false);
+        assert_eq!(runs("alder"), 1, "{}", f.log());
+    });
+}
+
+/// The turns of `alder`, of `spare` and again of `alder`, whose second low
+/// reading then comes in the cycle of the text that ends its record.
+#[test]
+fn the_reset_line_names_a_recorded_limit_that_ended_in_the_same_cycle() {
+    with_records(&[], &["alder"], |f, c, t0| {
+        shows("alder", t0, (30.0, 40.0), None);
+        cycle(c, t0 + STEP, false);
+        let (ends, end) = (Some((0.0, t0 + 4 * HOUR)), Some(t0 + 3 * DAY));
+        set("alder", reading(ends, 0.0, end));
+        shows("alder", t0, (0.0, 0.0), Some(0.0));
+        cycle(c, t0 + 2 * STEP, false);
+        assert!(recorded(f, "alder"), "{}", f.log());
+        cycle(c, t0 + 3 * STEP, false);
+        assert!(!recorded(f, "alder"), "{}", f.log());
+        let log = f.log();
+        let line = log.lines().find(|l| l.contains(" reset: alder "));
+        assert!(line.is_some_and(|l| l.contains("Fable")), "{log}");
     });
 }

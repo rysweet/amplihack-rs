@@ -185,3 +185,43 @@ fn a_login_left_while_full_waits_for_the_second_low_reading() {
         assert!(f.live_is("work"), "{}", f.log());
     });
 }
+
+/// With more logins than the ledger keeps peaks for, `alder`, whose week ends
+/// last, has none. The watch holds its Fable week when it is reset.
+#[test]
+fn a_login_without_a_peak_loses_the_model_figures_from_before_a_reset() {
+    let others: Vec<String> = (10..28).map(|i| format!("elm-{i}")).collect();
+    let mut others: Vec<&str> = others.iter().map(String::as_str).collect();
+    let f = fleet(&[&["alder"], &others[..]].concat(), &[]);
+    private_run(&f, |t0| {
+        others.push("spare");
+        for who in &others {
+            set(who, week_at(100.0, t0 + 3 * DAY));
+        }
+        let end = t0 + 4 * DAY;
+        let mut spent = week_at(60.0, end);
+        spent.set_model_weeks(vec![UsageWindow {
+            label: "Fable".into(),
+            used_percentage: 100.0,
+            resets_text: None,
+            resets_at: Some(end),
+            observed_at: None,
+        }]);
+        set("alder", spent);
+        let mut c = watch(&f, reporter_deployed());
+        cycle(&mut c, t0, false);
+        assert_eq!(decided("alder").windows.week_models.len(), 1);
+        assert_eq!(peak(&f, "alder", "aggregate_week"), None);
+        set("alder", week_at(0.0, end));
+        cycle(&mut c, t0 + STEP, false);
+        assert_eq!(reads("alder"), 2, "{}", f.log());
+        assert_eq!(decided("alder").windows.week_models, []);
+        set(
+            "work",
+            reading(Some((96.0, t0 + HOUR)), 20.0, Some(t0 + 3 * DAY)),
+        );
+        cycle(&mut c, t0 + 2 * STEP, false);
+        assert!(f.live_is("alder"), "{}", f.log());
+        assert_eq!(reset_lines(&f, "alder").len(), 1, "{}", f.log());
+    });
+}

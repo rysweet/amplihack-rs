@@ -24,12 +24,16 @@ use crate::commands::profile::usage_source::Source;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
+const HOUR: i64 = 3600;
+
 /// The live login's session and all-models week, when the session resets, and
 /// what answered.
 type Shown = (f64, f64, i64, Source);
 
 thread_local! {
     static LIVE: Cell<Shown> = const { Cell::new((0.0, 0.0, 0, Source::Direct)) };
+    /// When the live login's week resets, whatever its session does.
+    static WEEK_ENDS: Cell<i64> = const { Cell::new(0) };
 }
 
 /// The live login's reading, as the production mapping gives it.
@@ -44,7 +48,7 @@ fn live() -> Probed {
     };
     let report = UsageReport {
         session: Some(window("session", session, resets)),
-        week_all: Some(window("week", week, resets + 3 * 86_400)),
+        week_all: Some(window("week", week, WEEK_ENDS.get())),
         ..UsageReport::empty(UsageState::Ok)
     };
     measure::reading("work", &Probe::read(report, source))
@@ -82,7 +86,8 @@ fn watch(
     mut stayed: impl FnMut(&Ctx, &Fleet),
 ) -> (Option<i64>, Fleet) {
     let f = fleet(&[], &[]);
-    let (t0, resets) = (clock(), clock() + 3 * 3600);
+    let (t0, resets) = (clock(), clock() + 3 * HOUR);
+    WEEK_ENDS.set(resets + 3 * 86_400);
     let mut ctx = ctx_with(&f.e, measured);
     ctx.settings = Settings {
         upgrade_margin: 99,
@@ -124,7 +129,7 @@ fn text_answers_below_the_last_reading_do_not_hide_a_session_near_its_limit() {
 
 #[test]
 fn a_lower_text_answer_with_a_later_reset_is_a_new_window() {
-    let (at, f) = moved_at(5 * 3600);
+    let (at, f) = moved_at(5 * HOUR);
     assert_eq!(at, None, "{}", f.log());
     assert!(f.live_is("work"), "{}", f.log());
 }
@@ -174,6 +179,31 @@ fn a_rising_session_is_followed_after_the_week_was_reset() {
     let at = at.unwrap_or_else(|| panic!("no move before the limit: {}", f.log()));
     assert!(shown[at as usize / 60].0 < 100.0, "{at}: {}", f.log());
     assert!(f.live_is("spare"), "{}", f.log());
+}
+
+/// Nor can it come from a session window that ends later. The last reading's
+/// window ends and a new one starts, or the reset itself starts a new one.
+#[test]
+fn a_later_session_window_is_followed_after_the_week_was_reset() {
+    for (last, later) in [(3 * HOUR - 60, 5 * HOUR), (0, 2 * HOUR)] {
+        let session = |i: i64| i as f64 * 10.0;
+        let text = |i| {
+            (
+                last + 60 * (i + 1),
+                (session(i), 1.0, later, Source::Fallback),
+            )
+        };
+        let first = (last, (40.0, 80.0, 0, Source::Fallback));
+        let (at, f) = watch([first].into_iter().chain((1..=10).map(text)), |_, _| {});
+        let at = at.unwrap_or_else(|| panic!("{later}: no move: {}", f.log()));
+        let used = session((at - last) / 60 - 1);
+        assert!(
+            (90.0..100.0).contains(&used),
+            "{later}: {used}: {}",
+            f.log()
+        );
+        assert!(f.live_is("spare"), "{later}: {}", f.log());
+    }
 }
 
 /// Issue #3431: an old answer can be renewed in part, so one with a higher
