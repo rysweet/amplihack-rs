@@ -67,6 +67,12 @@ pub struct ModelWeek {
     /// Account and organization observed by the writer, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<[u8; 32]>,
+    /// Issue #4035: the all-models week of the reading that last gave this
+    /// model's week. How far that week has moved since says whether the
+    /// model's is read again. `None` in a file from before this field, and
+    /// from a reading without that week.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_models: Option<Window>,
 }
 
 impl Reading {
@@ -111,9 +117,10 @@ pub fn parse_statusline_input(raw: &[u8], now: i64) -> Option<RateLimits> {
     let value: serde_json::Value = serde_json::from_slice(raw).ok()?;
     let limits = value.get("rate_limits")?.as_object()?;
     let window = |key: &str| limits.get(key).and_then(|w| parse_window(w, now));
+    let seven_day = window("seven_day");
     let rl = RateLimits {
         five_hour: window("five_hour"),
-        seven_day: window("seven_day"),
+        seven_day,
         // Status-line windows use used_percentage, not the request probe's
         // utilization. Keep the same window bounds as the other meters.
         week_models: limits
@@ -135,6 +142,7 @@ pub fn parse_statusline_input(raw: &[u8], now: i64) -> Option<RateLimits> {
                     resets_at: Some(w.resets_at),
                     observed_at: now,
                     login: None,
+                    all_models: seven_day,
                 })
             })
             .collect(),
@@ -325,6 +333,18 @@ pub(super) fn merge_model_observations(
             true,
             stale,
         ) else {
+            // Issue #4035: the kept figure was checked against this reading,
+            // so the next check counts from its all-models week.
+            if let Some(kept) = previous.filter(|m| {
+                bound.is_some()
+                    && model.observed_at >= m.observed_at
+                    && model.resets_at.is_none_or(|r| r > now)
+                    && model.all_models.is_some()
+                    && model.all_models != m.all_models
+            }) {
+                kept.all_models = model.all_models;
+                changed = true;
+            }
             continue;
         };
         model.resets_at = Some(reset);

@@ -3,7 +3,9 @@
 //! of its own, so a lower figure in the same window is taken as the older
 //! one. A fall is possible: an owner can reset a login's allowance in the
 //! middle of its week, and the week keeps its end. A direct reading settles
-//! which it is. Pure functions of their arguments.
+//! which it is. Issue #4035: and how far a model's week can have risen since
+//! it was read, from the rise of the all-models week. Pure functions of
+//! their arguments.
 
 use super::usage_parse::{UsageReport, UsageWindow};
 
@@ -15,8 +17,44 @@ pub const SAME_WINDOW_SECS: i64 = 3600;
 /// whole points.
 const LOWER_BY: f64 = 1.0;
 
+/// Issue #4035: the points a model's week rises, at most, for each point of
+/// the all-models week. The most measured on real logins was below 1.8.
+const RISE: f64 = 2.0;
+
+/// Issue #4035: the points of the all-models week after which a model's week
+/// is read again whatever it was, to check it and [`RISE`].
+const READ_AGAIN: f64 = 5.0;
+
 /// One window's use, and when it resets if that is known.
 pub type Figure = (f64, Option<i64>);
+
+/// Issue #4035: the whole points the all-models week `now` is above `then`,
+/// where it was when a model's week was last read. `None` when it is lower,
+/// in another window, or a reset is not known.
+fn moved(then: Figure, now: Figure) -> Option<f64> {
+    let (a, b) = then.1.zip(now.1)?;
+    let rise = now.0 - then.0;
+    ((a - b).abs() <= SAME_WINDOW_SECS && rise >= 0.0).then(|| rise.floor())
+}
+
+/// Issue #4035: a model's week read at `kept` per cent, with the most it can
+/// have risen since: [`RISE`] for each point the all-models week has moved,
+/// and for the part of a point that whole figures do not show. A move that
+/// cannot be told counts as none.
+pub fn risen(kept: f64, then: Option<Figure>, now: Option<Figure>) -> f64 {
+    let points = then.zip(now).and_then(|(then, now)| moved(then, now));
+    kept + RISE * (points.unwrap_or(0.0) + 1.0)
+}
+
+/// Issue #4035: whether a model's week read at `kept` per cent, below or at
+/// `week_at`, has to be read again: the all-models week has moved
+/// [`READ_AGAIN`] points, is lower or is in another window, or the kept week
+/// can have reached `week_at` ([`risen`]). A week already there is due to be
+/// left on the figure kept.
+pub fn read_again(kept: f64, then: Option<Figure>, now: Option<Figure>, week_at: f64) -> bool {
+    let points = then.zip(now).and_then(|(then, now)| moved(then, now));
+    points.is_none_or(|p| p >= READ_AGAIN) || (kept < week_at && risen(kept, then, now) >= week_at)
+}
 
 /// Whether `new` is lower than `last` with no later reset, so that no new
 /// window explains the difference.

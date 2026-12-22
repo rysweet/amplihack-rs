@@ -58,6 +58,7 @@ fn issue_3301_limit_recording_preserves_model_weeks_through_passive_reconstructi
                 resets_at: reset,
                 observed_at: observed,
                 login: None,
+                all_models: None,
             });
     }
     state.save_usage(&file).unwrap();

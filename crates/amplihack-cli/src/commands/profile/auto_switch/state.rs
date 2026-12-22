@@ -34,7 +34,8 @@ pub const MAX_CLAUDE_JSON: u64 = 32 * 1024 * 1024;
 /// the journal, which did not change, share this number too. What an older
 /// build does with a `direct` entry, and the upgrade and rollback order, are
 /// in `docs/reference/profile-command.md`, "Older builds and `direct`
-/// readings".
+/// readings". Issue #4035 added `all_models` to a model's week in the same
+/// way, for the same reason.
 const VERSION: u32 = 1;
 /// The readings that passive reads, `profile rotate` and auto-switch use.
 pub const USAGE: &str = "usage.json";
@@ -483,7 +484,9 @@ impl State {
         usage
             .accounts
             .retain(|name, _| ProfileName::parse(name).is_ok());
-        let bytes = serde_json::to_vec_pretty(&usage).map_err(|e| invariant(e.to_string()))?;
+        // Issue #4035: without the line breaks and spaces, which took more of
+        // the file's 64 KiB than the figures did.
+        let bytes = serde_json::to_vec(&usage).map_err(|e| invariant(e.to_string()))?;
         self.write_state(file, &bytes)
     }
 

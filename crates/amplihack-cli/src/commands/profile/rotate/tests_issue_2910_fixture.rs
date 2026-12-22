@@ -332,6 +332,7 @@ impl Fleet {
                     resets_at: Some(clock() + 3 * 86_400),
                     observed_at: at,
                     login,
+                    all_models: None,
                 }],
                 observed_at: at,
                 source: ReadingSource::Statusline,

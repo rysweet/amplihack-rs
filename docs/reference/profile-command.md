@@ -3494,7 +3494,7 @@ Each row has these keys:
 | `session` | window or `null` | The session: `five_hour` from a [passive reading](#passive-readings), the [direct read](#direct-read) or the [usage request](#probe-method), or the `Current session` line from `/usage`. Always `null` for `timeout` and `error`, and when `session_limit` is `false`. |
 | `session_limit` | bool | `false` only when a reading showed no session window; `true` otherwise, including rows that could not be read. See [No session limit](#no-session-limit). Always present, immediately after `session`. |
 | `week_all` | window or `null` | The all-models week: `seven_day`, or the `Current week (all models)` line. Kept as reported when the session is exhausted. Always `null` for `timeout` and `error`. |
-| `week_models` | array of windows | Each usable `rate_limits.model_scoped` entry, or every other `Current week (<model>)` line, in the order given. Empty if none, and always empty for passive and direct rows: the usage endpoint's body has no model's week, so the rotator completes the live login's direct reading from the `/usage` text (see [The week of the model in use](#the-week-of-the-model-in-use)). |
+| `week_models` | array of windows | Each usable `rate_limits.model_scoped` entry, or every other `Current week (<model>)` line, in the order given. Empty if none, and always empty for passive and direct rows: the usage endpoint's body has no model's week, so the rotator completes the live login's direct reading from the `/usage` text when that week could matter (see [The week of the model in use](#the-week-of-the-model-in-use)). |
 | `stale` | bool | `true` only when a measured reading is below the rotator's [highest reading in a window](#highest-reading-in-a-window), judged before the displayed figures are raised. `false` for every other row, including exhausted, failed, `timeout`, `not_logged_in` and API-key rows, and for every row when the rotate ledger is missing or cannot be read. Always present, including in `--summary-json`'s `profiles` rows. |
 | `error` | string or `null` | The [reason](#states) for an `error` row, for an unlisted [`sign-in expired`](#expired-or-missing-sign-ins) row, or for an [excluded](#excluded-profiles) row whose stored-token read failed; otherwise `null`, including a `not_logged_in` row whose direct read found [no login to use](#logins-with-no-token). |
 | `not_refreshed` | string | Present only on an [excluded](#excluded-profiles) row whose login file has a `claudeAiOauth` object with an expired or missing access token, so nothing was requested: `"token expired"` or `"no oauth token"`. Absent on every other row. |
@@ -5892,7 +5892,9 @@ Every reader treats `direct` as it treats `statusline`. A build from before
 The `direct` source was added without changing `version`, which stays `1`.
 An amplihack build from before it cannot parse a `usage.json` with a
 `direct` entry, and rejects the whole file, for every account, not only that
-entry. A higher `version` would not help such a build, which rejects an
+entry. The same holds for the `all_models` field of a model's week (issue
+[#4035](https://github.com/rysweet/amplihack-rs/issues/4035)), added in the
+same way. A higher `version` would not help such a build, which rejects an
 unknown version in the same way; it would instead reject every file a newer
 build writes, including one with no `direct` entry. A newer build reads
 every file an older build writes.
@@ -7080,7 +7082,7 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--overflow-ignores-model-week MODEL[,MODEL]` | `AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK` | none | model labels, comma-separated; a spent week of a named model alone does not send the host to pay-per-token while a plan login has session and all-models room; unset, every per-model week counts; see [Rotate overflow](#rotate-overflow) |
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets, and the lifetime preference then ranks a later known sign-in end first at any distance; see [Rotate sign-in end](#rotate-sign-in-end) |
-| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. Every cycle reads the live login's week for them, targets are ranked on it, and a target is read for it before it is taken; see [The week of the model in use](#the-week-of-the-model-in-use). A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
+| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. The live login's week for them is read whenever it could matter, targets are ranked on it, and a target is read for it before it is taken; see [The week of the model in use](#the-week-of-the-model-in-use). A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
 | `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and, when the cycle's decision is a swap, again after them and the [live reading freshness](#freshest-live-reading) step, before the confirming read; when the logins live elsewhere changed, it decides again on the readings it has. Any other decision stands as it is, as in the revalidation under the lock: a login live elsewhere is never left out, so a changed record cannot make a stay or an ALERT need a move. `--dry-run` reads the folder once, before the cycle's usage reads, so its report can differ from the next cycle's when another rotator's record changes during those reads. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every other candidate of its kind, in its organisation group, with room, and is never left out: it is taken only when no other candidate of the same kind, in the same organisation group, has room ([Ranking](#ranking), [Weekly room above the ceiling](#weekly-room-above-the-ceiling)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether amplihack adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to `~/.claude.json` and each profile's `.claude.json`, at each rotator move, after each cycle, and after `profile login`, `profile add` and a `profile switch` that moves a login. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
@@ -8281,7 +8283,12 @@ the login it was for.
 
 Per-model observations add a nonempty `week_models` field to account readings
 in `.auto-switch.d/usage.json`. Account-bound model windows add an optional
-`login` digest inside that field. Each addition can cause older binaries to
+`login` digest inside that field, and each model's week an optional
+`all_models` window: the all-models week of the reading that last gave the
+model's week, with its reset (issue
+[#4035](https://github.com/rysweet/amplihack-rs/issues/4035)). The file is
+written without line breaks or indentation, since a file above 64 KiB is
+refused. Each addition can cause older binaries to
 reject the file because they reject unknown fields. Their usage loader
 substitutes empty readings on that error. Their
 next status-line observation, direct usage observation or limit-failure write
@@ -8304,15 +8311,37 @@ The usage endpoint answers with the session, the all-models week and the
 extra usage, and gives no model's week, so a [direct read](#direct-read)
 holds none. The `/usage` text does. With a model named:
 
-- **The live login, every cycle.** When the live login was read directly and
-  the reading has no week for a named model, the cycle runs the `/usage`
-  text once, for the live login alone, and takes only the model weeks from
-  it. This is a second usage request for the live login in every such cycle.
-  The run ends after half of the cycle's wait at the latest. When it gives no
-  figure, or is [older than the direct reading](#stale-live-reading), the direct reading stands with the model week the rotator
-  holds from an earlier reading, and the `cycle` line gives that figure's age
-  as `model-cached=<n>s`. The projected move counts a model's week as it
-  counts the all-models week.
+- **The live login, when the week could matter.** When the live login was
+  read directly and the reading has no week for a named model, the cycle can
+  run the `/usage` text once, for the live login alone, and take only the
+  model weeks from it. That is a second usage request for the live login, so
+  it is made only when the stored model week no longer answers (issue
+  [#4035](https://github.com/rysweet/amplihack-rs/issues/4035)). A model's
+  week rises by less than two points for each point of the all-models week.
+  Let `kept` be the stored model week, and `moved` the whole points by which
+  the all-models week is now above the one the model was last read at. The
+  text is run when one of these is true:
+  - `kept` is below `--week-at` and `kept + 2 × (moved + 1)` reaches it;
+  - `moved` is 5 or more;
+  - the all-models week is lower than at the model's last reading, or is in
+    another window;
+  - no open week of a named model is stored for the login, or the stored one
+    does not say at which all-models week it was read (a file from an older
+    build).
+
+  With several models named, each stored week is tested, and one run answers
+  for all. The run ends after half of the cycle's wait at the latest.
+- **The stored week, in the other cycles.** The direct reading stands with
+  the stored model week, and the `cycle` line gives that figure's age as
+  `model-cached=<n>s`. The move is decided on `kept + 2 × (moved + 1)`: when
+  that reaches `--week-at`, it is due as a [projected swap](#projected-swap).
+  This happens when the text run gives no figure or one
+  [older than the direct reading](#stale-live-reading). For example, with
+  `--week-at 95`, a model last read at 88% with the all-models week 3 points
+  higher since is judged at 96%. The next cycle runs the text again. A stored
+  week already at or above `--week-at` makes the move due as it is. Without a
+  text run to correct it, with the probe method `direct` and in a
+  `--dry-run`, the stored week is judged as it stands.
 - **The ranking.** Targets rank on their room for the model; see
   [Ranking](#ranking).
 - **The target, before it is taken.** A confirmed plan target whose week for
@@ -8325,7 +8354,11 @@ holds none. The `/usage` text does. With a model named:
   room, for that cycle. It is still taken when no such login is left: the line
   `reread: <name> gave no week for <models> in this cycle; judged on its other figures`
   is written, and the [call naming the model](#a-model-this-host-uses) still
-  applies.
+  applies. One exception (issue #4035): when the live login is left only
+  because its week is projected or can have risen to `--week-at`, a target
+  whose own stored week can have risen as far is passed over for that cycle.
+  Otherwise two such logins would change places in every cycle in which the
+  text does not answer.
 - **No login with room.** Today's rules decide, and
   [`rotate status`](#rotate-status) prints `model room: no login has room for
   <models>`.
@@ -9679,9 +9712,15 @@ the series also keeps the reading's all-models week and its per-model
 weeks. The rotator works out a rate for each of them by the formula above,
 over the points in the newest point's weekly window only: points whose week
 resets within an hour of each other, or, with a reset unknown, points whose
-week does not fall. A weekly rate of `0` or less is no rate. Each week below
+week does not fall. A model's week that was not read in a cycle is not kept
+in that cycle's point, so a rise since an earlier cycle is never taken for
+the rise of one (issue
+[#4035](https://github.com/rysweet/amplihack-rs/issues/4035)). A weekly rate
+of `0` or less is no rate. Each week below
 `--week-at` is projected by the same `ahead`, a per-model week that
-`--overflow-ignores-model-week` names excepted. When the largest projected
+`--overflow-ignores-model-week` names excepted. The stored week of a named
+model counts with the most it can have risen since it was read; see
+[The week of the model in use](#the-week-of-the-model-in-use). When the largest projected
 week reaches `--week-at`, the decision runs again with that figure as the
 live week, as for a projected session, and a threshold swap it gives is
 logged with `reason=projected`. A session and a week that both reach their
@@ -14441,6 +14480,7 @@ run and prints their `reread:` lines; see
 | `reread: <name> live <stored direct reading\|direct re-read> <figures> observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned, written as in the `swap` line (`s=<n>% w=<n>%` rounded down, `exhausted s=<n>% w=<n>%` for a full reading, `failed`, or `unknown, still running`), and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |
 | `reread: <name> model week read; w=<n>%(<model>)` | Issue #4026. The chosen target was read by the `/usage` text for the models `--models` names, one figure for each model shown. The decision was then made again. See [The week of the model in use](#the-week-of-the-model-in-use). |
 | `reread: <name> gave no week for <models> in this cycle; judged on its other figures` | Issue #4026. That read failed, showed no named model, was older than the target's own reading or had no time left. The target ranks after those with a figure and room for this cycle, and is still taken when no such login is left. |
+| `reread: <name> gave no week for <models> in this cycle; its last one can have reached <week-at>%, as the live login's; passed over` | Issue #4035. That read gave no figure either, and the live login is left only because its week is projected or can have risen to `--week-at`. The target's stored week can have risen as far, so it is no better and is not taken in this cycle. See [The week of the model in use](#the-week-of-the-model-in-use). |
 | `reread: <name> not read; the cycle's one confirming read answered for another login` | Issue #4026. The live login can still run and the confirming read of an earlier candidate answered, so this candidate was left unread. It is considered again in the next cycle. |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the live login met a limit this cycle. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
 | `reread: <name> not read again after its own HTTP 429; treated as unknown` | Issue #3962. A plan login whose stored reset has passed is not read again, because its own read in the cycle answered HTTP 429. A 429 on another login's read does not stop a read. |

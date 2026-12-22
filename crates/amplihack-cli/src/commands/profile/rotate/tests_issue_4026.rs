@@ -233,7 +233,7 @@ fn a_live_login_at_56_then_97_for_the_model_moves_before_100() {
 #[test]
 fn an_old_text_run_does_not_lower_the_week_of_the_model() {
     for (second, shows) in [
-        ((40.0, 36.0), "w=60%(Fable),model-cached=60s"),
+        ((40.0, 36.0), "w=60%(Fable),model-cached="),
         ((60.0, 62.0), "w=62%(Fable)"),
     ] {
         cycles(60.0, &[(60.0, 60.0), second], |i, out, log| {
@@ -269,6 +269,7 @@ fn an_allowance_reset_in_mid_week_lowers_the_week_of_the_model_at_once() {
                 resets_at: Some(ends),
                 observed_at: t0 - 60,
                 login: None,
+                all_models: None,
             }],
             observed_at: t0 - 60,
             source: ReadingSource::Direct,

@@ -16,7 +16,7 @@ use crate::commands::profile::auto_switch::kit::{
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::store::ProfileStore;
-use crate::commands::profile::usage_cmd::no_refresh_dirs;
+use crate::commands::profile::usage_cmd::{ModelWeeks, no_refresh_dirs};
 use crate::commands::profile::usage_source::SourceEnv;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -265,11 +265,17 @@ impl Ctx {
         (!self.wait_all).then(|| super::super::measure::cycle_deadline(start, interval))
     }
 
-    /// Issue #4026: how long the `/usage` text that completes the live
-    /// reading may take: half of a cycle's wait, so a text run that hangs
-    /// does not leave the cycle without its live reading.
-    pub(in crate::commands::profile::rotate) fn text_limit(&self) -> std::time::Duration {
-        std::time::Duration::from_secs((self.settings.interval.saturating_sub(2) / 2).max(1))
+    /// What the live reading needs to complete its model weeks from the
+    /// `/usage` text. Issue #4026: the text may take half of a cycle's wait,
+    /// so a run that hangs does not leave the cycle without its live reading.
+    /// Issue #4035: `week_at` says when a stored week is read again.
+    pub(in crate::commands::profile::rotate) fn model_weeks(&self) -> ModelWeeks {
+        let half = (self.settings.interval.saturating_sub(2) / 2).max(1);
+        ModelWeeks {
+            models: self.settings.models,
+            limit: std::time::Duration::from_secs(half),
+            week_at: f64::from(self.settings.week_at),
+        }
     }
 
     /// The probe mode a read-only run forces, whatever the environment says.

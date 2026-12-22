@@ -4,10 +4,11 @@
 //! fixture, whose stand-in for `claude` counts its runs.
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
+use super::super::decide::Probed;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{Fleet, set_clock};
 use super::super::observe::snapshot;
 use super::tests_issue_4026::{TEXT, TEXTS, measured, on_the_reader, set_week};
-use crate::commands::profile::auto_switch::kit::State;
+use crate::commands::profile::auto_switch::kit::{ModelWeek, State};
 
 const DAY: i64 = 86_400;
 
@@ -24,14 +25,15 @@ fn cycle(ctx: &mut Ctx) -> (usize, bool) {
     (runs, out == CycleOutcome::Swapped)
 }
 
-/// Runs `then` on a login whose reading is stored: 20% of the all-models
-/// week and `kept` of Fable's. `--week-at` is 95.
+/// Runs `then` a minute after a login's reading was stored: 20% of the
+/// all-models week and `kept` of Fable's. `--week-at` is 95.
 fn on_a_stored_week(kept: f64, then: impl FnOnce(&Fleet, &mut Ctx, i64)) {
     on_the_reader(10.0, 20.0, |f, ctx, t0| {
         ctx.settings.week_at = 95;
         text(Some(kept));
         let snap = snapshot(ctx, &State::new(&f.e.root).unwrap()).unwrap();
         measured(ctx, &snap).unwrap();
+        set_clock(t0 + 60);
         then(f, ctx, t0);
     });
 }
@@ -61,7 +63,7 @@ fn the_text_is_run_only_when_it_can_tell_something_new() {
             set_week(week, resets);
             assert_eq!(cycle(ctx), (runs, false), "cycle {i}: {}", f.log());
             if i == 1 {
-                let kept = "w=40%(Fable),model-cached=60s";
+                let kept = "w=40%(Fable),model-cached=";
                 assert!(f.log().contains(kept), "{}", f.log());
             }
         }
@@ -91,6 +93,38 @@ fn the_text_is_run_when_the_rise_could_reach_the_threshold() {
             assert_eq!(cycle(ctx), want, "{kept} {moved} {shows:?}: {}", f.log());
         });
     }
+}
+
+/// Two logins at 88%, and no text run answers: each week can have reached 95%.
+/// They do not change places in every cycle.
+#[test]
+fn two_logins_near_the_threshold_do_not_change_places() {
+    on_a_stored_week(88.0, |f, ctx, t0| {
+        let state = State::new(&f.e.root).unwrap();
+        let mut file = state.try_load_usage().unwrap();
+        let week = file.accounts["work"].week_models[0].clone();
+        let spare = file.accounts.get_mut("spare").unwrap();
+        spare.week_models = vec![ModelWeek {
+            login: None,
+            ..week
+        }];
+        state.save_usage(&file).unwrap();
+        ctx.reread = Some(|ctx, who, _| {
+            let m = measured(
+                ctx,
+                &snapshot(ctx, &State::new(ctx.store.root()).unwrap()).unwrap(),
+            );
+            let (_, others) = m.unwrap().probed.unwrap();
+            let read = others.into_iter().find(|(n, _)| n == who);
+            (read.unwrap().1, None)
+        });
+        ctx.model_read = Some(|_, _, _| Some(Probed::failed()));
+        set_week(23.0, t0 + 3 * DAY);
+        text(None);
+        assert!(!cycle(ctx).1, "{}", f.log());
+        let line = "its last one can have reached 95%, as the live login's";
+        assert!(f.log().contains(line), "{}", f.log());
+    });
 }
 
 /// Fable's week rises 1.6 points a cycle. The five cycles between its two
@@ -133,8 +167,9 @@ fn the_model_weeks_of_eighty_logins_are_stored() {
         let mut file = state.try_load_usage().unwrap();
         let one = file.accounts["work"].clone();
         assert_eq!(one.week_models.len(), 1);
-        file.accounts
-            .extend((0..79).map(|i| (format!("login-{i:02}"), one.clone())));
+        file.accounts = (0..80)
+            .map(|i| (format!("login-{i:02}"), one.clone()))
+            .collect();
         state.save_usage(&file).unwrap();
         assert_eq!(state.try_load_usage().unwrap().accounts.len(), 80);
     });

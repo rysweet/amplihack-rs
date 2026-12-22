@@ -10,13 +10,21 @@ use super::{Measurement, Probes, Snap};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::{self, StoredUsage, kit::State};
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_older::Figure;
 use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::BTreeMap;
+
+#[path = "model_risen.rs"]
+mod model_risen;
+pub(in crate::commands::profile::rotate) use model_risen::{kept, risen};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::commands::profile::rotate) struct Known {
     account: Account,
     stored: Vec<UsageWindow>,
+    /// Issue #4035: by model label, the all-models week when the stored week
+    /// of the model was last read.
+    all_models: BTreeMap<String, Figure>,
 }
 
 impl Known {
@@ -68,22 +76,27 @@ fn recorded_owner(ctx: &Ctx, name: &ProfileName, account: &Account) -> Result<bo
 /// The open stored model weeks that may stand for the login `key` in `name`,
 /// from the stored reading `profile usage` shows ([`StoredUsage::model_weeks`]).
 /// Cycle readings, the ranking and the confirming reread of a swap target
-/// all take a login's stored weeks here (issue #3689).
+/// all take a login's stored weeks here (issue #3689). Issue #4035: each
+/// with the all-models week when it was last read.
 fn stored_weeks(
     stored: Option<&StoredUsage>,
     name: &ProfileName,
     key: [u8; 32],
     now: i64,
-) -> Vec<UsageWindow> {
+) -> Vec<(UsageWindow, Option<Figure>)> {
     stored
         .into_iter()
         .flat_map(|s| s.model_weeks(name.as_str(), key, now))
-        .map(|window| UsageWindow {
-            label: window.label,
-            used_percentage: window.used_percentage,
-            resets_text: None,
-            resets_at: window.resets_at,
-            observed_at: Some(window.observed_at),
+        .map(|window| {
+            let week = UsageWindow {
+                label: window.label,
+                used_percentage: window.used_percentage,
+                resets_text: None,
+                resets_at: window.resets_at,
+                observed_at: Some(window.observed_at),
+            };
+            let all = window.all_models;
+            (week, all.map(|w| (w.used_percentage, Some(w.resets_at))))
         })
         .collect()
 }
@@ -92,12 +105,10 @@ fn stored_weeks(
 /// read again at confirmation time. A week recorded after the snapshot still
 /// stops a move to a target whose model week is spent.
 fn stored_now(ctx: &Ctx, name: &ProfileName, known: &Known, now: i64) -> Vec<UsageWindow> {
-    let fresh = stored_weeks(
-        StoredUsage::load(ctx.store.root()).as_ref(),
-        name,
-        known.account.usage_key(),
-        now,
-    );
+    let stored = StoredUsage::load(ctx.store.root());
+    let key = known.account.usage_key();
+    let fresh = stored_weeks(stored.as_ref(), name, key, now).into_iter();
+    let fresh = fresh.map(|(week, _)| week);
     known.stored.iter().cloned().chain(fresh).collect()
 }
 
@@ -113,11 +124,14 @@ pub(super) fn snapshot<'a>(
         .filter_map(|name| {
             let account = snap.measured_account(name)?;
             let models = stored_weeks(stored.as_ref(), name, account.usage_key(), now);
+            let read = models.iter();
+            let all_models = read.filter_map(|(w, all)| Some((w.label.clone(), (*all)?)));
             Some((
                 name.clone(),
                 Known {
                     account: account.clone(),
-                    stored: models,
+                    all_models: all_models.collect(),
+                    stored: models.into_iter().map(|(week, _)| week).collect(),
                 },
             ))
         })

@@ -9,7 +9,7 @@ use super::decide::{Probed, Reading};
 use super::ledger::model_limit::{self, ModelLimits};
 use super::log::Shown;
 use super::log::msg::{self, pct, usage};
-use super::settings::HostModels;
+use super::settings::{HostModels, Settings};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
 
@@ -106,6 +106,15 @@ pub fn model_read(name: &ProfileName, weeks: &[&UsageWindow]) -> String {
 /// judged on its other figures`.
 pub fn model_unread(name: &ProfileName, models: HostModels) -> String {
     format!("reread: {name} gave no week for {models} in this cycle; judged on its other figures")
+}
+
+/// Issue #4035: `reread: <name> gave no week for <models> in this cycle; its
+/// last one can have reached <week-at>%, as the live login's; passed over`.
+pub fn model_near(name: &ProfileName, s: &Settings) -> String {
+    format!(
+        "reread: {name} gave no week for {} in this cycle; its last one can have reached {}%, as the live login's; passed over",
+        s.models, s.week_at
+    )
 }
 
 /// `reread: <name> not read again after its own HTTP 429; treated as
