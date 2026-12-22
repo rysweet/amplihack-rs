@@ -125,3 +125,30 @@ fn codex_persisted_context_is_recognized_without_raw_input_side_effects() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), before);
     assert!(!dir.path().join("AGENTS.md").exists());
 }
+
+/// Issue #3827: agy is named by AMPLIHACK_AGENT_BINARY and by a persisted
+/// launcher context, as gemini is.
+#[test]
+fn agy_is_detected_from_the_binary_variable_and_the_persisted_context() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _copilot = crate::test_support::EnvVarGuard::unset("GITHUB_COPILOT_AGENT");
+    let _copilot_alt = crate::test_support::EnvVarGuard::unset("COPILOT_AGENT");
+    let _amplifier = crate::test_support::EnvVarGuard::unset("AMPLIFIER_SESSION");
+    let _claude = crate::test_support::EnvVarGuard::unset("CLAUDE_CODE_SESSION");
+    let _claude_alt = crate::test_support::EnvVarGuard::unset("CLAUDE_SESSION_ID");
+    {
+        let _host = crate::test_support::EnvVarGuard::set("AMPLIHACK_AGENT_BINARY", "agy");
+        assert_eq!(format!("{:?}", detect_launcher()), "Agy");
+    }
+    let _host = crate::test_support::EnvVarGuard::set("AMPLIHACK_AGENT_BINARY", "");
+    let dir = tempfile::tempdir().unwrap();
+    write_launcher_context(
+        dir.path(),
+        LauncherKind::Agy,
+        "amplihack agy",
+        BTreeMap::new(),
+    )
+    .unwrap();
+    let result = detect_launcher_for_dirs(&ProjectDirs::new(dir.path()));
+    assert_eq!(format!("{result:?}"), "Agy");
+}

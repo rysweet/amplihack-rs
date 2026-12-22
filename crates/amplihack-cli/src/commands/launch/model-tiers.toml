@@ -93,3 +93,19 @@ model = "gemini-3.5-flash"
 
 [gemini.fast]
 model = "gemini-3.1-flash-lite"
+
+# agy, Google's Antigravity CLI (issue #3827). It takes `--model <id>` and
+# `--effort <level>` for one run (`agy --help` 1.6.1, and
+# https://antigravity.google/docs/cli/commands/effort). The column ships with
+# no cells, so every tier runs agy's own default model at its own default
+# effort, and the record says `agy:<tier>` with a fall-back.
+#
+# No model is named because the models an account has depend on its plan
+# (https://antigravity.google/docs/models), and the docs list only some of
+# the ids; `agy models` lists the ids an account has. No effort is named
+# because an account's default may be Orchestrator, whose effort is not
+# adjustable, and the levels above `high` exist only on some models. An
+# instance writes its own `[agy.<tier>]` cell, with a `model` that `agy
+# models` lists and an `effort`; agy accepts `low`,
+# `medium`, `high`, `xhigh` and `max`.
+[agy]

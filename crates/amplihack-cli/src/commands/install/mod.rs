@@ -1,5 +1,6 @@
 //! Native install and uninstall commands.
 
+mod agy;
 mod binary;
 pub(crate) mod bundle_compat;
 pub(crate) mod bundle_compat_cache;
@@ -1080,6 +1081,35 @@ fn local_install_scoped(
         }
         copilot_plugin::CopilotRegistration::NotDetected => {
             println!("  ↩️  Copilot CLI not detected (~/.copilot missing) — skipping");
+        }
+    }
+
+    // Issue #3827: a repo-local install writes agy's hooks file. Not fatal: a
+    // file the user has to repair costs them agy's hooks, not the install.
+    if mode == InstallMode::Explicit {
+        println!();
+        println!("🪐 Configuring Antigravity CLI (agy) hooks (if installed):");
+        match agy::install_hooks(
+            crate::bootstrap::which("agy").is_some(),
+            effective_scope,
+            &cwd,
+            &durable_hooks_bin,
+        ) {
+            Ok(agy::AgyInstall::Installed(path)) => {
+                println!("  ✅ agy hooks written to {}", path.display());
+            }
+            Ok(agy::AgyInstall::AtLaunch) => {
+                println!("  ↩️  `amplihack agy` adds its hooks at each launch — nothing to write");
+            }
+            Ok(agy::AgyInstall::WouldBeCommitted) => println!(
+                "  ⚠️  agy hooks not written: git does not ignore .agents/hooks.json here, and \
+                 the entry names this machine's hooks binary. `amplihack agy` still adds its \
+                 hooks at each launch."
+            ),
+            Ok(agy::AgyInstall::NotDetected) => {
+                println!("  ↩️  agy not found on PATH — skipping");
+            }
+            Err(error) => println!("  ⚠️  Could not write agy hooks: {error:#}"),
         }
     }
 

@@ -158,6 +158,18 @@ expect "a gemini marker over session:codex" gemini
 run "$host_path" AMPLIHACK_AGENT_BINARY=gemini AMPLIHACK_AGENT_BINARY_SOURCE=session:gemini
 expect "session:gemini alone" gemini
 
+# --- issue #3827: the agy marker sits above gemini's, below CLAUDECODE ------
+run "$host_path" ANTIGRAVITY_CONVERSATION_ID=c1
+expect "an agy hook environment" agy
+run "$host_path" ANTIGRAVITY_CONVERSATION_ID=c1 GEMINI_CLI=1
+expect "agy over a gemini marker" agy
+run "$host_path" ANTIGRAVITY_CONVERSATION_ID=c1 CLAUDECODE=1
+expect "claude inside an agy shell" claude
+run "$host_path" AMPLIHACK_AGENT_BINARY=agy AMPLIHACK_AGENT_BINARY_SOURCE=session:agy GEMINI_CLI=1
+expect "session:agy over a gemini marker" agy
+run "$host_path" AMPLIHACK_AGENT_BINARY=agy
+expect "an explicit agy" agy
+
 out="$(
   cd "$work" || exit 1
   for entry in $shell_markers; do unset "${entry%%:*}"; done

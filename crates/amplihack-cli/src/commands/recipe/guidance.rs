@@ -172,11 +172,19 @@ fn harness_wait(harness: &str) -> Result<(), GuideError> {
 /// reading states. Only Codex has a reading; it is taken once, when the wait
 /// starts. A `reset_at` that passed before the wait began ends it at once: it
 /// was counted from the stop, so it has come.
+///
+/// agy's sign-in is never watched (issue #3827): its wait watches a file
+/// amplihack never writes, in a private folder of the work root, so only
+/// the reset, guidance or the owner's stop ends it.
 fn limit_wait(harness: &str, reset_at: Option<i64>) -> Result<(), GuideError> {
     use crate::run_guidance::login_event::{arm_limit_wait, codex_reset, login_file};
-    let (dir, name) = login_file(harness, |k| std::env::var(k).ok()).ok_or_else(|| {
-        GuideError::NotFound(format!("no login folder for {harness}: HOME is not set"))
-    })?;
+    let (dir, name) = if harness == "agy" {
+        reset_only_folder(harness)?
+    } else {
+        login_file(harness, |k| std::env::var(k).ok()).ok_or_else(|| {
+            GuideError::NotFound(format!("no login folder for {harness}: HOME is not set"))
+        })?
+    };
     let now = chrono::Utc::now().timestamp();
     let reset = reset_at.or_else(|| {
         (harness == "codex")
@@ -189,6 +197,22 @@ fn limit_wait(harness: &str, reset_at: Option<i64>) -> Result<(), GuideError> {
         event: ended.as_str(),
         ..Event::default()
     })
+}
+
+/// Issue #3827: `<work root>/events/limit/<harness>` and a file name in it
+/// that nothing writes, for a limit wait that watches no login. The folders
+/// are made private (0700) when missing.
+fn reset_only_folder(harness: &str) -> Result<(std::path::PathBuf, &'static str), GuideError> {
+    let root = crate::commands::cleanup::work_root::resolve_from_env()
+        .map_err(|e| GuideError::NotFound(format!("no work root to wait in: {e}")))?;
+    crate::run_guidance::fs_safety::ensure_private_chain(
+        &root.path,
+        &["events", "limit", harness],
+    )?;
+    Ok((
+        root.path.join("events").join("limit").join(harness),
+        "reset-only",
+    ))
 }
 
 /// The tool a hook runs under, from the closed set the launcher writes.

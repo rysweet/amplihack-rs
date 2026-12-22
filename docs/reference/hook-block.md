@@ -533,7 +533,10 @@ wins. There is no lock or retry.
 ```rust
 pub(crate) struct HookTarget { pub bin: PathBuf, pub limit_resume: bool }
 
-/// None when no hooks binary is found or its path has unsafe characters.
+/// An error when no hooks binary is found or its path has unsafe characters.
+pub(crate) fn find_hook_target() -> Result<HookTarget, NoHookTarget>;
+
+/// find_hook_target, with the reason logged when there is none.
 pub(crate) fn hook_target() -> Option<HookTarget>;
 
 pub(crate) fn block(t: &HookTarget) -> serde_json::Value;

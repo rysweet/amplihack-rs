@@ -311,13 +311,14 @@ goal_turn_dry_run() {
 # read its TD, TURN, NEWEST, GUIDE_TARGET and LIMIT_RESET and call its say,
 # passed_up, end_run and finish.
 goal_harness() { # the harness the turns run on, from the closed set the launcher writes
-  case "${AMPLIHACK_AGENT_BINARY:-}" in claude|codex|copilot|gemini) printf '%s' "$AMPLIHACK_AGENT_BINARY" ;; esac
+  case "${AMPLIHACK_AGENT_BINARY:-}" in claude|codex|copilot|gemini|agy) printf '%s' "$AMPLIHACK_AGENT_BINARY" ;; esac
 }
 goal_harness_account() { # the label of the harness's own home folder, or "default"; never a login
   local v=""
   case "$(goal_harness)" in codex) v="${CODEX_HOME:-}" ;; claude) v="${CLAUDE_CONFIG_DIR:-}" ;; copilot) v="${COPILOT_HOME:-}" ;;
     gemini) v="${GEMINI_CLI_HOME:-}" # one launch's private home stands for the user's own
       case "$v" in */gemini-home-*) v="${AMPLIHACK_GEMINI_USER_HOME:-}"; [ "$v" != "${HOME:-}" ] || v="" ;; esac ;;
+    agy) v="" ;; # #3827: agy's sign-in folder is the owner's and is never read
   esac
   [ -n "$v" ] && printf '%s' "${v%/}" | sed 's#.*/##' | goal_clean_line 100 || printf 'default'
 }

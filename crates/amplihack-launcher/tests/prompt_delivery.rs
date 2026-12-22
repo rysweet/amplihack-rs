@@ -266,6 +266,7 @@ fn prompt_delivery_report_matches_doctor_order_and_effective_modes() {
             AgentBinary::Codex,
             AgentBinary::Amplifier,
             AgentBinary::Gemini,
+            AgentBinary::Agy,
         ],
         "doctor and launcher reports must use a stable binary order"
     );
@@ -280,6 +281,7 @@ fn prompt_delivery_report_matches_doctor_order_and_effective_modes() {
             Some(DeliveryMode::Stdin),
             Some(DeliveryMode::FileReference),
             Some(DeliveryMode::Stdin),
+            Some(DeliveryMode::FileReference),
             Some(DeliveryMode::FileReference),
             Some(DeliveryMode::FileReference),
         ],

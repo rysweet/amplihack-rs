@@ -639,7 +639,7 @@ pub(crate) fn from_toml(kind: ValueKind, item: &toml_edit::Value) -> Result<Valu
 pub(crate) fn kind_requirement(kind: ValueKind) -> String {
     match kind {
         ValueKind::AgentBinary => {
-            "must be one of amplifier, claude, codex, copilot or gemini".to_string()
+            "must be one of agy, amplifier, claude, codex, copilot or gemini".to_string()
         }
         // The length comes from the checker itself, so the requirement this
         // prints cannot outlive a change to it.

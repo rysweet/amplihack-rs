@@ -35,7 +35,7 @@ pub(super) fn flatten_markdown_tree(source: &Path, dest: &Path) -> Result<usize>
     Ok(copied)
 }
 
-pub(super) fn walk_files(root: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn walk_files(root: &Path) -> Result<Vec<PathBuf>> {
     let mut result = Vec::new();
     if !root.is_dir() {
         return Ok(result);

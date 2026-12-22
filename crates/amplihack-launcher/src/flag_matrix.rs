@@ -15,6 +15,7 @@ pub enum AgentBinary {
     Codex,
     Amplifier,
     Gemini,
+    Agy,
 }
 
 impl AgentBinary {
@@ -26,6 +27,7 @@ impl AgentBinary {
             Self::Codex => "codex",
             Self::Amplifier => "amplifier",
             Self::Gemini => "gemini",
+            Self::Agy => "agy",
         }
     }
 }
@@ -187,6 +189,28 @@ pub fn flags_for(binary: AgentBinary) -> FlagSet {
             prompt_tempfile_flag: None,
             agent_binary_env: "AMPLIHACK_AGENT_BINARY",
         },
+        // agy 1.6.1 (`agy --help`, frozen in the launch fixtures): `--add-dir`,
+        // `--model`, `--conversation`/`--continue`, `-p`/`--print` for a
+        // headless run and `--dangerously-skip-permissions`. amplihack sends
+        // the task prompt as a short pointer to a 0600 file, as for Gemini,
+        // so no prompt text reaches argv (#2030).
+        AgentBinary::Agy => FlagSet {
+            binary: AgentBinary::Agy,
+            supports_append_prompt: false,
+            supports_add_dir: true,
+            supports_model: true,
+            supports_skip_permissions: true,
+            supports_resume: true,
+            supports_print: true,
+            supports_allow_all_tools: false,
+            supports_remote: false,
+            supports_prompt_argv: true,
+            supports_prompt_tempfile: false,
+            supports_prompt_stdin: false,
+            supports_prompt_file_reference: true,
+            prompt_tempfile_flag: None,
+            agent_binary_env: "AMPLIHACK_AGENT_BINARY",
+        },
     }
 }
 
@@ -287,6 +311,9 @@ fn note_for(binary: AgentBinary) -> String {
         AgentBinary::Gemini => {
             "task prompts go to `gemini -p` as a pointer to a 0600 file; no prompt text in argv".to_string()
         }
+        AgentBinary::Agy => {
+            "task prompts go to `agy -p` as a pointer to a 0600 file; no prompt text in argv".to_string()
+        }
     }
 }
 
@@ -325,6 +352,7 @@ pub const ALL_BINARIES: &[AgentBinary] = &[
     AgentBinary::Codex,
     AgentBinary::Amplifier,
     AgentBinary::Gemini,
+    AgentBinary::Agy,
 ];
 
 // ---------------------------------------------------------------------------
@@ -440,6 +468,16 @@ mod tests {
                     tempfile_flag: None,
                 },
             ),
+            (
+                AgentBinary::Agy,
+                DeliveryCaps {
+                    supports_argv: true,
+                    supports_tempfile: false,
+                    supports_stdin: false,
+                    supports_file_reference: true,
+                    tempfile_flag: None,
+                },
+            ),
         ];
         assert_eq!(expected.len(), ALL_BINARIES.len());
         for (binary, caps) in expected {
@@ -469,6 +507,20 @@ mod tests {
             effective_mode_name(Some(amplihack_utils::prompt_delivery::DeliveryMode::Stdin)),
             "stdin"
         );
+    }
+
+    /// Issue #3827: agy takes `-p`, `--add-dir`, `--model` and its
+    /// permission flag, and never a `--remote` launch flag.
+    #[test]
+    fn agy_flags_match_its_help() {
+        let flags = flags_for(AgentBinary::Agy);
+        assert!(flags.supports_print);
+        assert!(flags.supports_add_dir);
+        assert!(flags.supports_model);
+        assert!(flags.supports_skip_permissions);
+        assert!(!flags.supports_remote);
+        assert!(!flags.supports_append_prompt);
+        assert_eq!(AgentBinary::Agy.env_value(), "agy");
     }
 
     #[test]
@@ -607,6 +659,6 @@ mod tests {
 
     #[test]
     fn all_binaries_contains_every_variant() {
-        assert_eq!(ALL_BINARIES.len(), 5);
+        assert_eq!(ALL_BINARIES.len(), 6);
     }
 }

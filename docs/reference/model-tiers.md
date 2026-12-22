@@ -59,11 +59,11 @@ The defaults ship as a TOML table compiled into the binary. They are
 configuration, not a code path, and they name no host, no file-system path and
 no account.
 
-| Tier | Claude-compatible | Codex | Copilot CLI | Gemini CLI |
-|------|-------------------|-------|-------------|------------|
-| `strong` | `claude-opus-5-6[1m]`, effort `xhigh` | no model named, effort `high` | no model named | `gemini-2.5-pro` |
-| `standard` | `claude-sonnet-5-6` | no model named, effort `high` | no model named | `gemini-3.5-flash` |
-| `fast` | `claude-haiku-5-5` | no model named, effort `low` | no model named | `gemini-3.1-flash-lite` |
+| Tier | Claude-compatible | Codex | Copilot CLI | Gemini CLI | agy |
+|------|-------------------|-------|-------------|------------|-----|
+| `strong` | `claude-opus-5-6[1m]`, effort `xhigh` | no model named, effort `high` | no model named | `gemini-2.5-pro` | no model named |
+| `standard` | `claude-sonnet-5-6` | no model named, effort `high` | no model named | `gemini-3.5-flash` | no model named |
+| `fast` | `claude-haiku-5-5` | no model named, effort `low` | no model named | `gemini-3.1-flash-lite` | no model named |
 
 Claude ids are concrete, never aliases: an alias is resolved by the CLI, so its
 meaning depends on the CLI version (issue #1421). Claude `strong` carries an
@@ -87,6 +87,15 @@ list: its default pro model for `strong`, its default flash model for
 `standard` and its flash-lite model for `fast`. Gemini CLI has no launch
 control for reasoning effort, so no Gemini cell names one. A gemini step's
 record names the `gemini` column and its tier, as a codex step's names `codex`.
+
+agy, Google's Antigravity CLI (issue #3827), ships an empty column, so every
+tier runs agy's own default model at its own default effort and the record
+names `agy` and the tier with a fall-back. The models an account has depend on
+its plan, and the [Antigravity models page](https://antigravity.google/docs/models)
+lists only some ids; `agy models` lists the ids an account has. An account's
+default may be Orchestrator, whose effort is not adjustable, so no shipped cell
+names an effort either. An instance's `[agy.<tier>]` cell reaches agy as
+`--model <id>` and `--effort <level>`.
 
 The `claude` column covers every Claude-compatible tool: `amplihack claude`,
 `rusty`, `rustyclawd` and `amplifier`. A harness with no column takes the
@@ -209,6 +218,7 @@ passes the tier's value to whichever one it is launching:
 |---------|------------------|-------------------|
 | Claude-compatible (`claude`, `rusty`, `rustyclawd`, `amplifier`) | `--effort <effort>` | the pair sits inside amplihack's own options, ahead of any positional prompt |
 | Codex | `-c model_reasoning_effort=<effort>` | `exec` remains the first positional argument |
+| agy | `--effort <effort>` | the pair sits ahead of the prompt flag; the Claude version check does not apply |
 
 If your own command already carries the argument, yours is left alone, and one
 stderr line says so. On Claude that means an `--effort <value>` or an
@@ -227,6 +237,7 @@ Accepted effort values differ by harness, weakest first:
 |--------|-----------------|
 | `claude` | `low`, `medium`, `high`, `xhigh`, `max` |
 | `codex` | `minimal`, `low`, `medium`, `high`, `xhigh` |
+| `agy` | `low`, `medium`, `high`, `xhigh`, `max` |
 | any other column, including `copilot` | all six words: `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 
 Those lists are amplihack's allowlists, not ones read from the CLIs: the value
@@ -625,6 +636,7 @@ not a recipe agent step receives:
 | Codex, shipped mapping | none; the cell names no model, so Codex's own runs | `-c model_reasoning_effort=high` |
 | Codex, with the instance cell below | that cell's model | `-c model_reasoning_effort=high` |
 | Copilot CLI, shipped mapping | none | none; no launch control, so an effort there is recorded and not passed |
+| agy, shipped mapping | none; agy's own default runs | none |
 
 To give a Codex tier a model, write the cell in your own `model-tiers.toml`:
 

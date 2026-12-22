@@ -16,6 +16,7 @@ use tracing::warn;
 /// Valid delegate commands for subprocess execution: one per allowlisted
 /// agent binary (`amplihack_utils::agent_binary::ALLOWED_BINARIES`).
 pub(super) const VALID_DELEGATES: &[&str] = &[
+    "amplihack agy",
     "amplihack amplifier",
     "amplihack claude",
     "amplihack codex",

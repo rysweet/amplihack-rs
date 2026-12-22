@@ -3,9 +3,10 @@
 //! to the sender at once.
 //!
 //! Real `amplihack` launcher, real `amplihack-hooks` binary. The stand-in
-//! `claude` and `codex` executables find amplihack's PostToolUse handler the
+//! `claude`, `codex` and `agy` executables find amplihack's PostToolUse handler the
 //! way their harness does (Claude from the `--settings` file the launcher
-//! passes, Codex from `$CODEX_HOME/hooks.json`), then block on a FIFO. The
+//! passes, Codex from `$CODEX_HOME/hooks.json`, agy from its workspace), then
+//! block on a FIFO. The
 //! test appends guidance with `amplihack recipe guide` while the step is
 //! blocked, then releases it, and the stand-in runs the handler twice with a
 //! payload in its harness's shape, saving each output. There is no sleep,
@@ -88,6 +89,26 @@ HOOK_PAYLOAD='{{"hook_event_name":"PostToolUse","session_id":"s-3435","tool_name
     )
 }
 
+/// agy (issue #3827): the hooks file is the workspace's, and the prompt is in
+/// the file its `-p` pointer names.
+fn standin_agy() -> String {
+    format!(
+        r#"#!/bin/sh
+case "$1" in
+  --version) echo 1.6.1; exit 0 ;;
+esac
+: > "$RECORD_DIR/prompt"
+prev=
+for a in "$@"; do
+  [ "$prev" = "-p" ] && cat "$(printf '%s' "$a" | sed 's/^.* in the file //; s/\. Its contents .*$//')" > "$RECORD_DIR/prompt"
+  prev=$a
+done
+HOOKS_FILE="$PWD/.agents/hooks.json"
+HOOK_PAYLOAD='{{"hookEventName":"PostToolUse","conversationId":"s-3435","result":"ok","error":"","toolCall":{{"id":"1","name":"run_command","args":{{"CommandLine":"true"}}}}}}'
+{RUN_HOOKS}"#
+    )
+}
+
 pub(crate) fn executable(path: &Path, body: &str) {
     crate::support::exec_stub::write_executable(path, body, 0o700);
 }
@@ -137,8 +158,10 @@ impl Step {
         };
         let value: serde_json::Value =
             serde_json::from_str(raw.trim()).unwrap_or_else(|e| panic!("{e}: {raw:?}"));
+        // agy takes added context as the tool's new result (issue #3827).
         value["hookSpecificOutput"]["additionalContext"]
             .as_str()
+            .or_else(|| value["overwriteResult"].as_str())
             .unwrap_or_default()
             .to_string()
     }
@@ -285,6 +308,54 @@ fn start_codex(standin: &str) -> Step {
     )
     .unwrap();
     start_in(f, "codex", standin, &["exec", "-"], Some(b"codex prompt\n"))
+}
+
+#[test]
+fn an_agy_step_gets_guidance_appended_while_it_runs_at_its_next_tool_call() {
+    for tail in [&["--model", "m-3827"][..], &["-p", "agy prompt"][..]] {
+        let mut step = start("agy", &standin_agy(), tail, None);
+        assert_delivered_once(&mut step);
+        assert!(!step.f.record("prompt").contains(MARKER));
+    }
+}
+
+#[test]
+fn an_agy_step_is_judged_by_whether_its_hooks_were_delivered() {
+    // Hooks delivered, but the stand-in never runs one: the sender is told.
+    let mut step = start_with(
+        GuideFixture::new(),
+        "agy",
+        &standin_agy(),
+        &["-p", "agy prompt"],
+        None,
+        &[("HOOKS_NEVER_FIRE", "1")],
+    );
+    let id = step.step_id();
+    assert_eq!(step.records("guidance_step_hooked").len(), 1);
+    assert!(step.records("guidance_step_unhooked").is_empty());
+    let o = step.guide();
+    assert!(stdout(&o).contains(&id), "{}", show(&o));
+    assert!(step.live.finish().status.success());
+    assert!(step.records("guidance_step_hook_seen").is_empty());
+
+    // No hooks binary: agy runs without hooks, and the step is recorded so.
+    let mut step = start_with(
+        GuideFixture::new(),
+        "agy",
+        &standin_agy(),
+        &["-p", "agy prompt"],
+        None,
+        &[(
+            "AMPLIHACK_AMPLIHACK_HOOKS_BINARY_PATH",
+            "/nonexistent/amplihack-hooks",
+        )],
+    );
+    let id = step.step_id();
+    assert_eq!(step.records("guidance_step_unhooked").len(), 1);
+    assert!(step.records("guidance_step_hooked").is_empty());
+    let o = step.guide();
+    assert!(stdout(&o).contains(&id), "{}", show(&o));
+    assert!(step.live.finish().status.success());
 }
 
 #[test]

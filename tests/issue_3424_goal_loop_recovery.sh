@@ -157,6 +157,11 @@ run_class_case usage_limit_gemini usage_limit "usage limit" gemini usage-limit-w
 ok usage_limit_gemini_reset_recorded jq -e '.failure.limit_resets_at == 1792335600' "$WORK/usage_limit_gemini/state/turns/002/result.json" >/dev/null
 run_class_case usage_limit_gemini_no_reset usage_limit "usage limit" gemini usage-limit-wait "recipe guidance limit-wait --harness gemini"
 run_class_case service_connection_gemini service_connection "service connection failed" gemini service-wait "recipe guidance harness-wait --harness gemini" 1792335600
+# #3827: agy waits as the others do, with the reset its stop stated. agy has
+# no home folder of its own that amplihack reads, so its account is "default".
+run_class_case usage_limit_agy usage_limit "usage limit" agy usage-limit-wait "recipe guidance limit-wait --harness agy --reset-at=1792335600" 1792335600
+ok usage_limit_agy_account_label jq -e '.account == "default"' "$WORK/usage_limit_agy/stub/waiting.json" >/dev/null
+run_class_case service_connection_agy service_connection "service connection failed" agy service-wait "recipe guidance harness-wait --harness agy"
 account_label() { # account_label <gemini home> <user home>
   env -i PATH="$PATH" HOME=/home/u AMPLIHACK_AGENT_BINARY=gemini GEMINI_CLI_HOME="$1" AMPLIHACK_GEMINI_USER_HOME="$2" \
     bash -c '. "$1"; goal_harness_account' _ "$TOOLS/autodrive_goal_lib.sh"

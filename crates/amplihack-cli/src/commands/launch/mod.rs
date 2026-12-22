@@ -3,6 +3,18 @@
 //! Builds the environment, finds the binary, checks nesting, and spawns
 //! a `ManagedChild` with signal forwarding.
 
+/// Issue #3827: the runner's generic argv as agy flags, with no prompt
+/// text in argv.
+pub(crate) mod agy_args;
+/// Issue #3827: amplihack's skills and agents as a folder in agy's
+/// workspace.
+pub(crate) mod agy_assets;
+/// Issue #3827: amplihack's hooks in agy's workspace hooks file.
+pub(crate) mod agy_hooks;
+/// Issue #3827: whether git would commit that file.
+mod agy_hooks_git;
+/// Issue #3827: a headless agy launch's `AGY_ERROR` stop report.
+pub(crate) mod agy_output;
 mod blarify;
 mod checkout;
 /// Issue #3642: a goal turn's goal and task text in the system prompt,
@@ -50,6 +62,8 @@ mod power_steering;
 /// `--append-system-prompt-file` (issue #2030: a file, never argv text).
 mod system_prompt_append;
 
+#[cfg(test)]
+mod tests_agy_args;
 #[cfg(test)]
 mod tests_blarify;
 #[cfg(test)]
@@ -514,6 +528,30 @@ fn run_launch_core(
                 },
             )?
         }
+        Some(AgentBinary::Agy) => {
+            // Issue #3827: as for Gemini, the routing contract goes into the
+            // private prompt file, before the task.
+            let contract = (std::env::var(system_prompt_append::OPT_OUT_ENV).as_deref() != Ok("1"))
+                .then(|| {
+                    system_prompt_append::contract_text(
+                        if crate::user_config::routing_text_on(&current_dir) {
+                            system_prompt_append::ContractPart::Full
+                        } else {
+                            system_prompt_append::ContractPart::WithoutRouting
+                        },
+                    )
+                })
+                .flatten();
+            let framework = agy_assets::prepare(&extra_args);
+            agy_args::rewrite_agy_passthrough(
+                &extra_args,
+                &agy_args::AgyLaunch {
+                    contract,
+                    guidance: guidance.block(),
+                    framework: framework.as_deref(),
+                },
+            )?
+        }
         _ => passthrough_rewrite::Rewritten::unchanged(extra_args.clone()),
     };
     // Issue #3642: with the operator switch on, a marked `claude` step moves
@@ -901,9 +939,29 @@ fn run_launch_core(
         } else {
             None
         };
+        // Issue #3827: an agy launch gets amplihack's hooks in the workspace
+        // it starts in, or in a private folder held until the child has
+        // exited.
+        let agy_hooks = if matches!(agent_binary_for_tool(tool), Some(AgentBinary::Agy)) {
+            match agy_hooks::prepare(&extra_args, &execution_dir) {
+                agy_hooks::Prepared::Applied(folder) => Some(folder),
+                agy_hooks::Prepared::Skipped(reason) => {
+                    if let Some(reason) = reason {
+                        agy_hooks::report_skip(&reason);
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let extra_args = match &agy_hooks {
+            Some(Some(folder)) => agy_hooks::with_folder(extra_args.clone(), folder.path()),
+            _ => extra_args.clone(),
+        };
         let step_hooked = step_has_hook(
             tool,
-            hook_settings.is_some() || gemini_hooks.is_some(),
+            hook_settings.is_some() || gemini_hooks.is_some() || agy_hooks.is_some(),
             matches!(agent_binary_for_tool(tool), Some(AgentBinary::Codex))
                 && codex_hook_check::codex_step_has_hook(local_model.is_some(), &extra_args),
         );
@@ -969,6 +1027,14 @@ fn run_launch_core(
         // so both its pipes come back to amplihack.
         if rewritten.gemini_json {
             cmd.stdout(std::process::Stdio::piped());
+            cmd.stderr(std::process::Stdio::piped());
+        }
+        // Issue #3827: a headless agy launch's stderr comes back to amplihack
+        // so its `AGY_ERROR` stop report can be read; stdout stays the
+        // caller's.
+        let agy_headless = matches!(agent_binary_for_tool(tool), Some(AgentBinary::Agy))
+            && agy_args::agy_has_prompt_flag(&rewritten.args);
+        if agy_headless {
             cmd.stderr(std::process::Stdio::piped());
         }
         let routed_copilot = proxy_config.is_some()
@@ -1081,6 +1147,8 @@ fn run_launch_core(
         let gemini_reader = rewritten
             .gemini_json
             .then(|| gemini_pipes::Reader::start(child.take_stdout(), child.take_stderr()));
+        let agy_reader =
+            agy_headless.then(|| gemini_pipes::Reader::start(None, child.take_stderr()));
 
         if extras_omitted && let Some(hooks) = extra_hooks.as_ref() {
             let step = guidance_step_id
@@ -1170,6 +1238,9 @@ fn run_launch_core(
 
         // Wait for child or signal
         let exit_code = wait_for_child_or_signal(&mut child, &shutdown);
+        if let Some(reader) = agy_reader {
+            agy_output::finish(reader);
+        }
         let gemini_format_chosen = matches!(agent_binary_for_tool(tool), Some(AgentBinary::Gemini))
             && !rewritten.gemini_json
             && gemini_args::gemini_has_prompt_flag(&rewritten.args)

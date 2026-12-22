@@ -427,6 +427,7 @@ fn shown_version(found: &str) -> String {
 fn effort_flag(harness: &str) -> (String, &'static str) {
     match column_for(harness).as_str() {
         "codex" => (format!("-c {}", codex_effort::KEY), "="),
+        // agy's `--effort <level>` has Claude Code's spelling (issue #3827).
         _ => (claude_effort::FLAG.to_string(), " "),
     }
 }

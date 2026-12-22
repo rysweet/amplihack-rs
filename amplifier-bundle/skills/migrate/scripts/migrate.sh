@@ -347,7 +347,7 @@ _detect_cli_name() {
   value="${value#"${value%%[! ]*}"}"
   value="${value%"${value##*[! ]}"}"
   value="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')"
-  if [[ "$value" =~ ^(amplifier|claude|codex|copilot|gemini)$ ]]; then
+  if [[ "$value" =~ ^(agy|amplifier|claude|codex|copilot|gemini)$ ]]; then
     printf '%s\n' "$value"
   fi
 }
@@ -402,6 +402,7 @@ detect_cli() {
     CLAUDECODE:claude
     CLAUDE_CODE:claude
     CLAUDE_CODE_SESSION_ID:claude
+    ANTIGRAVITY_CONVERSATION_ID:agy
     GEMINI_CLI:gemini
     GEMINI_PROJECT_DIR:gemini
     CLAUDE_PROJECT_DIR:claude
@@ -414,8 +415,9 @@ detect_cli() {
   # The first marker set, in list order, is the live one. A described binary
   # ranks where its CLI's first marker sits, or after every marker for a CLI
   # with none, and answers when it ranks above the live marker's CLI
-  # (agent_binary::rank_session_markers). Gemini's markers sit between
-  # Claude's (issue #3819), so a CLI's markers need not be contiguous.
+  # (agent_binary::rank_session_markers). Gemini's markers (issue #3819)
+  # and agy's (issue #3827) sit between Claude's, so a CLI's markers need not
+  # be contiguous.
   local entry marker live=""
   for entry in "${session_markers[@]}"; do
     marker="${entry%%:*}"
@@ -452,6 +454,7 @@ detect_cli() {
       claude|claude-code)   echo claude;  return ;;
       amplifier)            echo amplifier; return ;;
       gemini)               echo gemini; return ;;
+      agy)                  echo agy; return ;;
     esac
     pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
   done

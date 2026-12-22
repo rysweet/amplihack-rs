@@ -40,6 +40,7 @@ use crate::protocol::{FailurePolicy, Hook};
 use amplihack_types::HookInput;
 use serde_json::Value;
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Error messages for blocked operations.
@@ -422,6 +423,13 @@ impl Hook for PreToolUseHook {
             .unwrap_or("");
 
         if command.is_empty() {
+            // Issues #3827 and #4020: a host that renames the argument would
+            // otherwise have every command pass unchecked and unnoticed.
+            let _ = writeln!(
+                std::io::stderr(),
+                "amplihack: warning: pre-tool-use found no command in a shell tool call; \
+                 nothing was checked"
+            );
             return Ok(Value::Object(serde_json::Map::new()));
         }
 

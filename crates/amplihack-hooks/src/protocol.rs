@@ -6,6 +6,7 @@
 //! - SIGPIPE handling (graceful pipe closure)
 //! - Telemetry (stderr JSON line per invocation)
 
+mod agy;
 mod codex;
 mod gemini;
 use crate::hook_text::{self, Action, ModelText};
@@ -84,9 +85,13 @@ pub fn run_hook<H: Hook>(hook: H) {
     let protocol = HostProtocol::from_env();
     let codex = protocol == HostProtocol::Codex;
     let gemini = protocol == HostProtocol::Gemini;
+    // Issue #3827: the Antigravity CLI (agy).
+    let agy = protocol == HostProtocol::Agy;
+    // Codex, Gemini and agy each read a native answer shape, not Claude's.
+    let native = codex || gemini || agy;
     // Issue #3819: under a native protocol a BeforeTool/PreToolUse check that
     // cannot run refuses the tool instead of letting it through.
-    let security = (codex || gemini) && hook_name == "pre_tool_use";
+    let security = native && hook_name == "pre_tool_use";
     let text_action = hook.model_text().map(|category| {
         let parsed = hook_text::from_env();
         if let Some(record) = parsed.record {
@@ -97,10 +102,23 @@ pub fn run_hook<H: Hook>(hook: H) {
     });
 
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<()> {
-        let input_json = read_stdin(codex || gemini)?;
+        let input_json = read_stdin(native)?;
+        // agy starts a hook in the folder holding its hooks file, not in the
+        // session's, which amplihack's checks and state files are about.
+        if agy {
+            agy::enter_session_folder(&input_json);
+        }
+        // Issue #3827: agy's tool output, which added context follows.
+        let agy_result = if agy {
+            agy::tool_result(&input_json)
+        } else {
+            None
+        };
         // Issue #3819: Gemini names its events after its own loop.
         let input_json = if gemini {
             gemini::rename_event(&input_json)
+        } else if agy {
+            agy::normalize_payload(&input_json)
         } else {
             input_json
         };
@@ -143,11 +161,7 @@ pub fn run_hook<H: Hook>(hook: H) {
         };
         // Unknown events are a native no-op.
         if matches!(input, HookInput::Unknown) {
-            write_stdout(if codex || gemini {
-                b"{}"
-            } else {
-                br#"{"version":1}"#
-            })?;
+            write_stdout(if native { b"{}" } else { br#"{"version":1}"# })?;
             return Ok(());
         }
 
@@ -171,7 +185,7 @@ pub fn run_hook<H: Hook>(hook: H) {
             crate::run_guidance::new_guidance(event)
         };
         let output = match (output, guidance) {
-            (None, None) if gemini => serde_json::json!({}),
+            (None, None) if gemini || agy => serde_json::json!({}),
             (None, None) => {
                 write_stdout(hook_text::APPROVE.as_bytes())?;
                 return Ok(());
@@ -190,6 +204,8 @@ pub fn run_hook<H: Hook>(hook: H) {
             codex_output(event, output)
         } else if gemini {
             gemini_output(event, output)
+        } else if agy {
+            agy::agy_output(event, output, agy_result.as_deref())
         } else {
             output
         };
@@ -267,6 +283,8 @@ pub(crate) enum HostProtocol {
     Codex,
     /// Issue #3819: Gemini CLI.
     Gemini,
+    /// Issue #3827: Antigravity CLI (`agy`).
+    Agy,
 }
 
 impl HostProtocol {
@@ -274,6 +292,7 @@ impl HostProtocol {
         match std::env::var("AMPLIHACK_HOOK_PROTOCOL").as_deref() {
             Ok("codex") => Self::Codex,
             Ok("gemini") => Self::Gemini,
+            Ok("agy") => Self::Agy,
             _ => Self::Default,
         }
     }
@@ -281,6 +300,7 @@ impl HostProtocol {
     fn security_denial(self) -> serde_json::Value {
         match self {
             Self::Gemini => gemini::security_denial(),
+            Self::Agy => agy::security_denial(),
             _ => codex::security_denial(),
         }
     }
@@ -626,5 +646,192 @@ mod codex_selector_exactness_tests {
         }
         let _guard = crate::test_support::EnvVarGuard::set("AMPLIHACK_HOOK_PROTOCOL", "codex");
         assert!(codex_hook_protocol_selected());
+    }
+}
+
+/// Issue #3827: the agy protocol end to end, through `run_hook` in a child
+/// process with `AMPLIHACK_HOOK_PROTOCOL=agy` and agy's own payloads.
+#[cfg(all(test, target_os = "linux"))]
+mod agy_protocol_tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::process::{Command, Stdio};
+
+    struct EchoHook;
+    impl Hook for EchoHook {
+        fn name(&self) -> &'static str {
+            match std::env::var("AMPLIHACK_TEST_AGY_EVENT").as_deref() {
+                Ok("PreToolUse") => "pre_tool_use",
+                _ => "echo",
+            }
+        }
+        fn process(&self, input: HookInput) -> anyhow::Result<Value> {
+            Ok(match input {
+                HookInput::PreToolUse {
+                    tool_name,
+                    tool_input,
+                    ..
+                } => {
+                    let command = tool_input["command"].as_str().unwrap_or_default();
+                    if tool_name == "Bash" && command.contains("--force") {
+                        json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                            "permissionDecision": "deny",
+                            "permissionDecisionReason": format!("refused: {command}")}})
+                    } else {
+                        json!({})
+                    }
+                }
+                HookInput::PostToolUse { tool_name, .. } => json!({"hookSpecificOutput": {
+                    "hookEventName": "PostToolUse", "additionalContext": format!("saw {tool_name}")}}),
+                HookInput::SessionStart { session_id, .. } => json!({"hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": format!("session {}", session_id.unwrap_or_default())}}),
+                HookInput::Stop {
+                    stop_hook_active, ..
+                } => {
+                    if stop_hook_active == Some(true) {
+                        json!({"decision": "approve"})
+                    } else {
+                        json!({"decision": "block", "reason": "keep going"})
+                    }
+                }
+                other => anyhow::bail!("unexpected input {other:?}"),
+            })
+        }
+    }
+
+    #[test]
+    fn agy_worker() {
+        if std::env::var_os("AMPLIHACK_TEST_AGY_WORKER").is_some() {
+            run_hook(EchoHook);
+        }
+    }
+
+    fn run(event: &str, payload: Value) -> Value {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "protocol::agy_protocol_tests::agy_worker",
+                "--nocapture",
+                "--quiet",
+            ])
+            .env("AMPLIHACK_TEST_AGY_WORKER", "1")
+            .env("AMPLIHACK_TEST_AGY_EVENT", event)
+            .env("AMPLIHACK_HOOK_PROTOCOL", "agy")
+            .env_remove("AMPLIHACK_RECIPE_RUN_ID")
+            .env_remove("AMPLIHACK_HOOK_TEXT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        stdout
+            .lines()
+            .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+            .unwrap_or_else(|| panic!("no JSON answer in {stdout:?}"))
+    }
+
+    fn common(event: &str) -> Value {
+        json!({"hookEventName": event, "conversationId": "conv-1", "cwd": "/w",
+               "transcriptPath": "/t/transcript", "workspacePaths": ["/w"],
+               "artifactDirectoryPath": "/a", "modelName": "m", "lastUserInput": "hi",
+               "rootConversationId": "conv-1"})
+    }
+
+    fn with(event: &str, extra: Value) -> Value {
+        let mut payload = common(event);
+        for (key, value) in extra.as_object().unwrap() {
+            payload[key] = value.clone();
+        }
+        payload
+    }
+
+    #[test]
+    fn a_refused_shell_call_is_a_documented_agy_deny() {
+        let out = run(
+            "PreToolUse",
+            with(
+                "PreToolUse",
+                json!({"stepIdx": 0, "toolCall": {"id": "t1", "name": "run_command",
+                    "args": {"CommandLine": "git push --force", "WaitMsBeforeAsync": 0}}}),
+            ),
+        );
+        assert_eq!(
+            out,
+            json!({"decision": "deny", "reason": "refused: git push --force"})
+        );
+        let allowed = run(
+            "PreToolUse",
+            with(
+                "PreToolUse",
+                json!({"stepIdx": 0, "toolCall": {"id": "t1", "name": "run_command",
+                    "args": {"CommandLine": "ls"}}}),
+            ),
+        );
+        assert_eq!(allowed, json!({}));
+    }
+
+    #[test]
+    fn context_reaches_agy_through_its_documented_fields() {
+        let start = run("SessionStart", common("SessionStart"));
+        assert_eq!(
+            start,
+            json!({"injectSteps": [{"systemMessage": {"systemMessage": "session conv-1"}}]})
+        );
+        let post = run(
+            "PostToolUse",
+            with(
+                "PostToolUse",
+                json!({"stepIdx": 1, "result": "file text", "error": "",
+                    "toolCall": {"id": "t2", "name": "read_file", "args": {"Path": "/w/a"}}}),
+            ),
+        );
+        assert_eq!(post, json!({"overwriteResult": "file text\n\nsaw Read"}));
+    }
+
+    #[test]
+    fn stop_keeps_working_once_and_the_loop_guard_holds() {
+        let first = run(
+            "Stop",
+            with(
+                "Stop",
+                json!({"continuationActive": false, "fullyIdle": true, "executionNum": 1,
+                       "terminationReason": "NO_TOOL_CALL", "error": ""}),
+            ),
+        );
+        assert_eq!(
+            first,
+            json!({"decision": "continue", "reason": "keep going"})
+        );
+        let again = run(
+            "Stop",
+            with(
+                "Stop",
+                json!({"continuationActive": true, "fullyIdle": true, "executionNum": 2,
+                       "terminationReason": "NO_TOOL_CALL", "error": ""}),
+            ),
+        );
+        assert_eq!(again, json!({}));
+    }
+
+    #[test]
+    fn a_tool_check_that_cannot_run_refuses_the_tool() {
+        // agy fails open on a non-zero exit, so the refusal must be JSON.
+        let out = run("PreToolUse", with("PreToolUse", json!({"stepIdx": 0})));
+        assert_eq!(out["decision"], "deny");
+    }
+
+    #[test]
+    fn invocation_events_are_no_ops() {
+        assert_eq!(run("PreInvocation", common("PreInvocation")), json!({}));
     }
 }

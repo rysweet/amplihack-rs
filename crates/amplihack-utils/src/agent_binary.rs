@@ -40,7 +40,7 @@
 //!
 //! ## Security
 //!
-//! * Allowlist is exactly `{claude, copilot, codex, gemini, amplifier}` — case-insensitive
+//! * Allowlist is exactly `{claude, copilot, codex, gemini, agy, amplifier}` — case-insensitive
 //!   on input, lowercase on output.
 //! * Env-var input is length-capped (32 bytes) and rejects path separators,
 //!   control characters, and any name not in the allowlist.
@@ -64,7 +64,7 @@ use thiserror::Error;
 use tracing::{debug, warn};
 
 /// Allowlist of valid agent binary names. Keep alphabetical and lowercase.
-pub const ALLOWED_BINARIES: &[&str] = &["amplifier", "claude", "codex", "copilot", "gemini"];
+pub const ALLOWED_BINARIES: &[&str] = &["agy", "amplifier", "claude", "codex", "copilot", "gemini"];
 
 /// Built-in default when no override is present and no launcher_context exists.
 pub const DEFAULT_BINARY: &str = "copilot";
@@ -835,6 +835,11 @@ pub const SESSION_MARKERS: &[(&str, &str)] = &[
     // CLAUDE_PROJECT_DIR as a compatibility alias. Both sit above that alias,
     // so a Gemini hook resolves to gemini, and below CLAUDECODE, so a Claude
     // Code session started from a Gemini shell is still claude.
+    // Issue #3827: agy (Google's Antigravity CLI) 1.6.1 gives its hook
+    // commands ANTIGRAVITY_CONVERSATION_ID and no GEMINI_* or CLAUDE_*
+    // variable (gate evidence on #4014). It ranks above the gemini markers
+    // and below CLAUDECODE, as gemini does.
+    ("ANTIGRAVITY_CONVERSATION_ID", "agy"),
     ("GEMINI_CLI", "gemini"),
     ("GEMINI_PROJECT_DIR", "gemini"),
     ("CLAUDE_PROJECT_DIR", "claude"),
@@ -1102,7 +1107,8 @@ fn read_launcher_field(path: &Path, anchor: &Path) -> ContextRead {
     match validate_binary_name(&parsed.launcher) {
         Some(name) => ContextRead::Usable(name),
         None => ContextRead::Unusable(
-            "does not name amplifier, claude, codex, copilot or gemini as its launcher".to_string(),
+            "does not name agy, amplifier, claude, codex, copilot or gemini as its launcher"
+                .to_string(),
         ),
     }
 }
@@ -1162,12 +1168,12 @@ mod tests {
     }
 
     #[test]
-    fn allowlist_is_exactly_the_five_known_binaries() {
+    fn allowlist_is_exactly_the_six_known_binaries() {
         let mut sorted = ALLOWED_BINARIES.to_vec();
         sorted.sort_unstable();
         assert_eq!(
             sorted,
-            vec!["amplifier", "claude", "codex", "copilot", "gemini"]
+            vec!["agy", "amplifier", "claude", "codex", "copilot", "gemini"]
         );
     }
 
@@ -1554,7 +1560,8 @@ mod tests {
         assert_eq!(
             read_raw(&format!(r#"{{"launcher":"vim","timestamp":"{now}"}}"#)),
             ContextRead::Unusable(
-                "does not name amplifier, claude, codex, copilot or gemini as its launcher".into()
+                "does not name agy, amplifier, claude, codex, copilot or gemini as its launcher"
+                    .into()
             )
         );
     }
@@ -1968,6 +1975,93 @@ mod tests {
         assert_eq!(
             export_tag("gemini", ResolutionSource::SessionMarker).as_deref(),
             Some("session:gemini")
+        );
+    }
+
+    // ---------------------------------------------------------------------
+    // Issue #3827 -- agy, Google's Antigravity CLI, is an agent binary.
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn agy_is_accepted_and_lowercased() {
+        assert_eq!(validate_binary_name("agy").as_deref(), Some("agy"));
+        assert_eq!(validate_binary_name(" AGY ").as_deref(), Some("agy"));
+        assert!(validate_binary_name("antigravity").is_none());
+    }
+
+    #[test]
+    fn every_layer_can_name_agy() {
+        let (name, source) = resolve_layers(Layers {
+            env: Some("agy".into()),
+            ..Layers::default()
+        });
+        assert_eq!((name.as_str(), source), ("agy", ResolutionSource::Env));
+        let (name, source) = resolve_layers(Layers {
+            marker: Some("agy".into()),
+            ..Layers::default()
+        });
+        assert_eq!(
+            (name.as_str(), source),
+            ("agy", ResolutionSource::SessionMarker)
+        );
+        let (name, source) = resolve_layers(Layers {
+            user_config: Some("agy".into()),
+            ..Layers::default()
+        });
+        assert_eq!(
+            (name.as_str(), source),
+            ("agy", ResolutionSource::UserConfig)
+        );
+    }
+
+    /// agy 1.6.1 gives its hook commands ANTIGRAVITY_CONVERSATION_ID and no
+    /// GEMINI_* or CLAUDE_* variable (the gate evidence on #4014). The marker
+    /// ranks above the gemini markers and below CLAUDECODE.
+    #[test]
+    fn the_agy_marker_ranks_above_gemini_and_below_claudecode() {
+        let at = |name: &str| {
+            SESSION_MARKERS
+                .iter()
+                .position(|&(variable, _)| variable == name)
+                .unwrap_or_else(|| panic!("{name} is not a marker"))
+        };
+        assert!(SESSION_MARKERS.contains(&("ANTIGRAVITY_CONVERSATION_ID", "agy")));
+        assert!(at("ANTIGRAVITY_CONVERSATION_ID") < at("GEMINI_CLI"));
+        assert!(at("ANTIGRAVITY_CONVERSATION_ID") > at("CLAUDECODE"));
+        let live =
+            first_live_marker(|name| matches!(name, "ANTIGRAVITY_CONVERSATION_ID" | "GEMINI_CLI"));
+        assert_eq!(live.map(|m| m.binary), Some("agy"));
+    }
+
+    #[test]
+    fn launchers_strip_agy_markers_like_any_other() {
+        let agy: Vec<_> = other_clis_markers("agy").collect();
+        assert!(agy.contains(&"CLAUDECODE"), "{agy:?}");
+        assert!(agy.contains(&"GEMINI_CLI"), "{agy:?}");
+        assert!(!agy.contains(&"ANTIGRAVITY_CONVERSATION_ID"), "{agy:?}");
+        for tool in ["claude", "copilot", "codex", "gemini", "amplifier"] {
+            let others: Vec<_> = other_clis_markers(tool).collect();
+            assert!(others.contains(&"ANTIGRAVITY_CONVERSATION_ID"), "{tool}");
+        }
+    }
+
+    #[test]
+    fn an_agy_description_ranks_between_claude_and_gemini() {
+        let gemini_cli = SessionMarker {
+            variable: "GEMINI_CLI",
+            binary: "gemini",
+        };
+        assert_eq!(
+            rank_session_markers(Some(gemini_cli), Some(described("agy"))),
+            Some(described("agy"))
+        );
+        assert_eq!(
+            rank_session_markers(Some(CLAUDECODE), Some(described("agy"))),
+            Some(CLAUDECODE)
+        );
+        assert_eq!(
+            export_tag("agy", ResolutionSource::SessionMarker).as_deref(),
+            Some("session:agy")
         );
     }
 }

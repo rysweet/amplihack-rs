@@ -150,6 +150,8 @@ fn each_harness_has_its_login_file_and_its_own_folder_wins() {
     );
     assert_eq!(login_file("other", env(None)), None);
     assert_eq!(login_file("codex", |_: &str| None), None);
+    // Issue #3827: agy's sign-in is never read, so no wait watches it.
+    assert_eq!(login_file("agy", env(None)), None);
 }
 
 /// Issue #3819: a drive started from inside a Gemini session inherits that

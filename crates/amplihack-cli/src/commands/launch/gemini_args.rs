@@ -163,7 +163,7 @@ pub(crate) fn has_output_format_choice(args: &[String]) -> bool {
 }
 
 /// The prompt file a pointer sentence names.
-fn pointer_path(pointer: &str) -> Option<&str> {
+pub(crate) fn pointer_path(pointer: &str) -> Option<&str> {
     let (_, suffix) = FILE_REFERENCE_TEMPLATE.split_once("{path}")?;
     pointer
         .strip_prefix(FILE_REFERENCE_PREFIX)?
@@ -173,7 +173,7 @@ fn pointer_path(pointer: &str) -> Option<&str> {
 
 /// The prompt a caller's pointer sentence names, read in full; `None` when
 /// it is not a regular UTF-8 file. Gemini could read the same file.
-fn read_pointed_prompt(pointer: &str) -> Option<String> {
+pub(crate) fn read_pointed_prompt(pointer: &str) -> Option<String> {
     let path = std::path::Path::new(pointer_path(pointer)?);
     if !std::fs::metadata(path).ok()?.is_file() {
         return None;

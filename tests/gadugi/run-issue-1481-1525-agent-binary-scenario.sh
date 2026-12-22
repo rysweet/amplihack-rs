@@ -105,7 +105,7 @@ BASE_PATH="$WORK/bin:/usr/bin:/bin"
 # (crates/amplihack-utils/src/agent_binary.rs, SESSION_MARKERS), then the
 # #1976 parent-watch variables (recipe/run/parent_watch.rs, PARENT_WATCH_ENV),
 # then the #2535 guidance folder list (AMPLIHACK_RUN_GUIDANCE_DIRS).
-UNSET_ALL="-u CLAUDECODE -u CLAUDE_CODE -u CLAUDE_CODE_SESSION_ID -u GEMINI_CLI -u GEMINI_PROJECT_DIR -u CLAUDE_PROJECT_DIR -u CLAUDE_CODE_ENTRYPOINT -u COPILOT_CLI -u GITHUB_COPILOT -u GITHUB_COPILOT_AGENT -u COPILOT_AGENT -u AMPLIHACK_PARENT_RECIPE_PID -u AMPLIHACK_PARENT_RECIPE_STARTTIME -u AMPLIHACK_AUTODRIVE_STATE_DIR -u AMPLIHACK_RUN_GUIDANCE_DIRS"
+UNSET_ALL="-u CLAUDECODE -u CLAUDE_CODE -u CLAUDE_CODE_SESSION_ID -u ANTIGRAVITY_CONVERSATION_ID -u GEMINI_CLI -u GEMINI_PROJECT_DIR -u CLAUDE_PROJECT_DIR -u CLAUDE_CODE_ENTRYPOINT -u COPILOT_CLI -u GITHUB_COPILOT -u GITHUB_COPILOT_AGENT -u COPILOT_AGENT -u AMPLIHACK_PARENT_RECIPE_PID -u AMPLIHACK_PARENT_RECIPE_STARTTIME -u AMPLIHACK_AUTODRIVE_STATE_DIR -u AMPLIHACK_RUN_GUIDANCE_DIRS"
 
 fail=0
 passed=0
@@ -185,7 +185,7 @@ expect inherited-guess 'copilot (default)' \
   "AMPLIHACK_AGENT_BINARY was inherited as a parent's default guess and no agent session marker was found" \
   AMPLIHACK_AGENT_BINARY=copilot AMPLIHACK_AGENT_BINARY_SOURCE=default:copilot -- agent-binary
 expect rejected-value 'copilot (default)' \
-  "AMPLIHACK_AGENT_BINARY is set but is not one of amplifier, claude, codex, copilot or gemini, and no agent session marker was found" \
+  "AMPLIHACK_AGENT_BINARY is set but is not one of agy, amplifier, claude, codex, copilot or gemini, and no agent session marker was found" \
   'AMPLIHACK_AGENT_BINARY=evil;touch /tmp/x' -- agent-binary
 if grep -qF 'evil' "$WORK/case-rejected-value/stderr"; then
   flunk "rejected-value-not-echoed: the notice quotes the rejected value" "$WORK/case-rejected-value/stderr"

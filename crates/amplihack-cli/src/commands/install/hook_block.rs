@@ -48,26 +48,52 @@ impl HookTarget {
     }
 }
 
-/// This process's target: the deployed hooks binary, with the resume hook
-/// unless the `claude` on PATH is too old for it. `None` when no hooks
-/// binary is found or its path is unsafe; both are logged.
-pub(crate) fn hook_target() -> Option<HookTarget> {
-    let bin = match super::binary::stable_hooks_binary() {
-        Ok(bin) => bin,
-        Err(error) => {
-            tracing::info!("no hooks binary, hooks block not written: {error:#}");
-            return None;
+/// Why this process has no [`HookTarget`]. Its text is one line.
+#[derive(Debug)]
+pub(crate) enum NoHookTarget {
+    Missing(anyhow::Error),
+    /// The path holds a character that is unsafe in a hook command.
+    Unsafe(PathBuf),
+}
+
+impl std::fmt::Display for NoHookTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing(error) => {
+                let text = format!("{error:#}");
+                f.write_str(&text.split_whitespace().collect::<Vec<_>>().join(" "))
+            }
+            Self::Unsafe(bin) => write!(
+                f,
+                "hooks binary path {} holds a shell-unsafe character",
+                bin.display()
+            ),
         }
-    };
-    let limit_resume = super::settings::claude_too_old_for_limit_resume().is_none();
-    let target = HookTarget::new(bin.clone(), limit_resume);
-    if target.is_none() {
-        tracing::warn!(
-            "hooks binary path {} holds a shell-unsafe character; hooks block not written",
-            bin.display()
-        );
     }
-    target
+}
+
+/// This process's target: the deployed hooks binary, with the resume hook
+/// unless the `claude` on PATH is too old for it. An error when no hooks
+/// binary is found or its path is unsafe.
+pub(crate) fn find_hook_target() -> Result<HookTarget, NoHookTarget> {
+    let bin = super::binary::stable_hooks_binary().map_err(NoHookTarget::Missing)?;
+    let limit_resume = super::settings::claude_too_old_for_limit_resume().is_none();
+    HookTarget::new(bin.clone(), limit_resume).ok_or(NoHookTarget::Unsafe(bin))
+}
+
+/// [`find_hook_target`], with the reason logged when there is none.
+pub(crate) fn hook_target() -> Option<HookTarget> {
+    match find_hook_target() {
+        Ok(target) => Some(target),
+        Err(reason @ NoHookTarget::Missing(_)) => {
+            tracing::info!("hooks block not written: {reason}");
+            None
+        }
+        Err(reason @ NoHookTarget::Unsafe(_)) => {
+            tracing::warn!("hooks block not written: {reason}");
+            None
+        }
+    }
 }
 
 /// What [`merge`] did.

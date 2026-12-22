@@ -103,3 +103,5 @@ mod native_registration_fixture;
 
 #[cfg(unix)]
 mod issue_2182_binary_isolation;
+#[cfg(unix)]
+mod issue_3827_agy_hooks;
