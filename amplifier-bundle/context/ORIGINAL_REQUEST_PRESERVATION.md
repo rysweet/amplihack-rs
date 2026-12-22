@@ -12,13 +12,13 @@ amplihack approach:
 
 1. **Context Preservation**: Extract and preserve original requirements
 2. **Agent Injection**: Include requirements in ALL agent prompts
-3. **Conversation Export**: Export before compaction
+3. **Compaction Record**: Record the transcript before compaction
 4. **Validation**: Check preservation at key steps
 
 ## Core Components
 
 - **context preservation module**: Extracts and structures requirements
-- **pre-compact hook** (`crates/amplihack-hooks/`): Exports conversation before compaction
+- **pre-compact hook** (`crates/amplihack-hooks/`): Records the transcript before compaction
 - **Agent injection**: Include requirements in ALL agent prompts
 
 ## Agent Context Format

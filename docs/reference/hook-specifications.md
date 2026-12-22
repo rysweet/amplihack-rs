@@ -1098,9 +1098,9 @@ When no Claude account has capacity left, it also shows a [capacity notice](#cap
 
 ### 7. PreCompact — `pre-compact`
 
-Runs before Claude Code compacts the context window. Exports the current transcript so it can be referenced after compaction.
+Runs before Claude Code compacts the context window. Records the transcript's path and length so the conversation at the compaction can be found afterwards. The transcript is not copied.
 
-The transcript copy, the original request and the compaction metadata are written to `<state root>/runtime/sessions/<session key>/logs/`; see [Hook State Root Reference](./hook-state-root.md). The hook prints `{}` on success and when no state root resolves; with no state root it writes nothing. When a state root resolves, a failed transcript export or metadata write is logged and the hook prints only the common `systemMessage` field, so the person sees the failure; see [Write failures](./hook-state-root.md#write-failures). The hook never prints `hookSpecificOutput`, which Claude Code rejects for PreCompact. The outcome and the transcript location are kept in `compaction_metadata.jsonl` and the hook log. On Codex the output is `{}`.
+The original request and the compaction metadata are written to `<state root>/runtime/sessions/<session key>/logs/`; see [Hook State Root Reference](./hook-state-root.md). The hook prints `{}` on success and when no state root resolves; with no state root it writes nothing. When a state root resolves, a failed metadata write is logged and the hook prints only the common `systemMessage` field, so the person sees the failure; see [Write failures](./hook-state-root.md#write-failures). The hook never prints `hookSpecificOutput`, which Claude Code rejects for PreCompact. The outcome, the transcript path and `transcript_bytes` are kept in `compaction_metadata.jsonl` and the hook log. On Codex the output is `{}`.
 
 ### 8. StopFailure — `limit-resume`
 

@@ -279,7 +279,7 @@ agents:
         | memory | Agent memory management |
         | pre-tool-use | Block dangerous operations |
         | post-tool-use | Metrics, error detection |
-        | pre-compact | Transcript export |
+        | pre-compact | Compaction record |
         | user-prompt | Preference injection |
 
         ## How to Guide Users
@@ -340,7 +340,7 @@ modules:
     - modules/hook-power-steering # Session completion verification
     - modules/hook-memory # Agent memory injection/extraction
     - modules/hook-pre-tool-use # Dangerous operation blocking
-    - modules/hook-pre-compact # Transcript export before compaction
+    - modules/hook-pre-compact # Compaction record before compaction
     - modules/hook-user-prompt # User preferences injection
     - modules/hook-lock-mode # Continuous work mode via context injection
 
