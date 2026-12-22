@@ -1,0 +1,166 @@
+//! Issue #4031: a login whose allowance its owner resets in the middle of a
+//! window comes back into use before the window's stated end. Wired from
+//! `spent_read.rs`.
+//!
+//! The tests run the real `run_cycle` of a watch several times on one
+//! context with the fixture of `tests_issue_3716_cycle.rs`: a stand-in
+//! reader answers from the test's table and counts the reads of each login,
+//! so no login is read, no `claude` starts and no request is made. The
+//! logins, the readings and the clock are invented.
+
+use super::super::Ctx;
+use super::tests::{DAY, STEP, cycle, decided, private_run, reading, reads, set, watch, week_at};
+use crate::commands::profile::rotate::decide::Probed;
+use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
+    Fleet, fleet, name, reporter, reporter_deployed,
+};
+use crate::commands::profile::usage_parse::UsageWindow;
+
+const HOUR: i64 = 3600;
+
+/// Dates the reading the watch keeps of `who` `secs` seconds earlier.
+fn age(c: &mut Ctx, who: &str, secs: i64) {
+    c.stored.probes.get_mut(&name(who)).expect("kept").0 -= secs;
+}
+
+/// The highest figure the ledger holds for `who` in `window`.
+fn peak(f: &Fleet, who: &str, window: &str) -> Option<f64> {
+    let raw = std::fs::read_to_string(&f.e.rs.ledger).expect("a ledger");
+    let ledger: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    ledger["high_water"][who][window]["used"].as_f64()
+}
+
+/// The log lines that say the allowance of `who` was reset.
+fn reset_lines(f: &Fleet, who: &str) -> Vec<String> {
+    let log = f.log();
+    let of = |l: &&str| l.contains(&format!(" reset: {who} "));
+    log.lines().filter(of).map(str::to_string).collect()
+}
+
+#[test]
+fn each_cycle_reads_one_spent_login_the_oldest_reading_first() {
+    let five = ["ash", "birch", "cedar", "damson", "elm"];
+    let f = fleet(&five, &[]);
+    private_run(&f, |t0| {
+        for who in five {
+            set(who, week_at(100.0, t0 + 3 * DAY));
+        }
+        let mut c = watch(&f, reporter());
+        cycle(&mut c, t0, false);
+        assert_eq!(five.map(reads), [1; 5], "no kept reading: each is read");
+        for (who, secs) in [("cedar", 50), ("elm", 40), ("ash", 30), ("damson", 20)] {
+            age(&mut c, who, secs);
+        }
+        let mut want = five.map(reads);
+        let order = ["cedar", "elm", "ash", "damson", "birch", "cedar"];
+        for (i, who) in order.into_iter().enumerate() {
+            cycle(&mut c, t0 + STEP * (i as i64 + 1), i % 2 == 1);
+            want[five.iter().position(|n| *n == who).unwrap()] += 1;
+            assert_eq!(five.map(reads), want, "cycle {i} reads {who} alone");
+        }
+    });
+}
+
+/// `work` is at its session threshold and `spare` has no room, so the cycle
+/// that reads the reset login moves to it.
+#[test]
+fn a_login_kept_at_100_that_reads_0_is_a_target_in_that_cycle() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t0| {
+        let end = t0 + 3 * DAY;
+        set("work", reading(Some((90.0, t0 + HOUR)), 20.0, Some(end)));
+        set("spare", week_at(100.0, end));
+        set("alder", week_at(100.0, end));
+        let mut c = watch(&f, reporter());
+        cycle(&mut c, t0, false);
+        assert!(f.live_is("work"), "no login has room");
+        set("alder", week_at(0.0, end));
+        cycle(&mut c, t0 + STEP, false);
+        assert!(f.live_is("alder"), "{}", f.log());
+        let kept = peak(&f, "alder", "aggregate_week");
+        assert_eq!(kept, Some(100.0), "one low reading does not end the peak");
+        cycle(&mut c, t0 + 2 * STEP, false);
+        assert_eq!(peak(&f, "alder", "aggregate_week"), Some(0.0));
+        assert!(f.live_is("alder"));
+    });
+}
+
+#[test]
+fn a_failed_read_leaves_the_kept_reading_and_the_next_cycle_reads_the_next_login() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let spent = week_at(100.0, t0 + 3 * DAY);
+        set("alder", spent.clone());
+        set("birch", spent.clone());
+        let mut c = watch(&f, reporter());
+        cycle(&mut c, t0, false);
+        // The stand-in reader labels a failed read HTTP 429.
+        set("alder", Probed::failed());
+        cycle(&mut c, t0 + STEP, false);
+        assert_eq!([reads("alder"), reads("birch")], [2, 1]);
+        let p = decided("alder");
+        assert!(p.carried, "decided on the kept reading");
+        assert_eq!(p.observed_at, Some(t0));
+        assert_eq!(p.windows.week, spent.windows.week);
+        cycle(&mut c, t0 + 2 * STEP, false);
+        assert_eq!([reads("alder"), reads("birch")], [2, 2]);
+    });
+}
+
+/// `alder` at `session` percent of its session, with its Fable week at 60%
+/// when `fable`; `spare` is spent, so the walk reads `alder` in every cycle.
+fn alder_at(t0: i64, session: f64, week: f64, fable: bool) {
+    let mut p = reading(Some((session, t0 + 4 * HOUR)), week, Some(t0 + 3 * DAY));
+    if fable {
+        p.set_model_weeks(vec![UsageWindow {
+            label: "Fable".into(),
+            used_percentage: 60.0,
+            resets_text: None,
+            resets_at: Some(t0 + 3 * DAY),
+            observed_at: None,
+        }]);
+    }
+    set("alder", p);
+}
+
+#[test]
+fn a_second_low_reading_ends_a_peak_with_the_model_figures_from_before_it() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t0| {
+        set("spare", week_at(100.0, t0 + 3 * DAY));
+        alder_at(t0, 87.0, 40.0, true);
+        let mut c = watch(&f, reporter_deployed());
+        cycle(&mut c, t0, false);
+        alder_at(t0, 0.0, 0.0, false);
+        cycle(&mut c, t0 + STEP, false);
+        assert_eq!(
+            peak(&f, "alder", "session"),
+            Some(87.0),
+            "one is not enough"
+        );
+        assert_eq!(decided("alder").windows.week_models.len(), 1);
+        assert_eq!(reset_lines(&f, "alder").len(), 0);
+        cycle(&mut c, t0 + 2 * STEP, false);
+        assert_eq!(peak(&f, "alder", "session"), Some(0.0));
+        assert_eq!(peak(&f, "alder", "aggregate_week"), Some(0.0));
+        cycle(&mut c, t0 + 3 * STEP, false);
+        assert!(decided("alder").windows.week_models.is_empty());
+        assert_eq!(reset_lines(&f, "alder").len(), 1, "{}", f.log());
+    });
+}
+
+#[test]
+fn a_reading_back_at_the_peak_means_the_low_one_was_old() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t0| {
+        set("spare", week_at(100.0, t0 + 3 * DAY));
+        let mut c = watch(&f, reporter_deployed());
+        for (i, session) in [87.0, 0.0, 87.0, 0.0].into_iter().enumerate() {
+            alder_at(t0, session, 40.0, false);
+            cycle(&mut c, t0 + STEP * i as i64, false);
+            assert_eq!(peak(&f, "alder", "session"), Some(87.0), "cycle {i}");
+        }
+        cycle(&mut c, t0 + 4 * STEP, false);
+        assert_eq!(peak(&f, "alder", "session"), Some(0.0), "two in a row");
+    });
+}

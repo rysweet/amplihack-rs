@@ -153,11 +153,17 @@ fn read(
         Live::Done => Probed::platform(),
         _ => panic!("the live login is a profile in these tests"),
     };
-    let others = candidates
+    let others: Vec<_> = candidates
         .iter()
         .map(|who| (who.clone(), answer(who.as_str(), snap)))
         .collect();
-    (live, None, others, Vec::new())
+    // Issue #4031: a read that failed answered HTTP 429.
+    let labels = others
+        .iter()
+        .filter(|(_, p)| p.reading == Reading::Failed)
+        .map(|(who, _)| (who.clone(), ProbeLabel::Http429))
+        .collect();
+    (live, None, others, labels)
 }
 
 /// The freshness gate's read of a target, counted as a read.
@@ -181,7 +187,7 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 /// The probe the last decision had for `who`.
-fn decided(who: &str) -> Probed {
+pub(super) fn decided(who: &str) -> Probed {
     DECIDED.with(|d| {
         d.borrow()
             .iter()

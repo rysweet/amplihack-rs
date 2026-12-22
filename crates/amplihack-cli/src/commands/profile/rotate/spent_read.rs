@@ -79,6 +79,9 @@ mod tests_3717;
 #[cfg(test)]
 #[path = "tests_issue_3860_status.rs"]
 mod tests_3860_status;
+#[cfg(test)]
+#[path = "tests_issue_4031_cycle.rs"]
+mod tests_4031;
 
 impl Stored {
     /// The reading kept for `name`, marked as [`Stored::usable`] marks it,
