@@ -158,7 +158,7 @@ pub(super) fn apply<'a>(
             measured_at,
             now,
         );
-        model_limit::apply(probe, &counted, name, now);
+        model_limit::apply(probe, &counted, (name, ctx.settings.week_at), now);
     }
 }
 
@@ -212,7 +212,8 @@ pub(in crate::commands::profile::rotate) fn reread(
     let at = old.observed_at.unwrap_or(m.measured_at);
     old.windows.week_models = since(&old.windows.week_models, at, cut);
     evidence_again(ctx, name, &old, probe, m, (&ledger, cut), now);
-    model_limit::apply(probe, &limits.counted(ctx.settings.models), name, now);
+    let (counted, week_at) = (limits.counted(ctx.settings.models), ctx.settings.week_at);
+    model_limit::apply(probe, &counted, (name, week_at), now);
 }
 
 /// Issue #3706: `probes` as measured, without the weeks the records of a
@@ -294,12 +295,10 @@ fn evidence_again(
     update(probe, key, &stored, previous, now, now, stale);
 }
 
-/// Stored evidence for the move kept for a live login that cannot run
-/// (issue #2820, `fresh_unconfirmed.rs`), read again as in [`reread`]. A
-/// model window can expire between measurement and confirmation. Issue
-/// #3706: with a week at 100% for each record of a limit on one model
-/// standing for `name`, so a target that could not be read still meets the
-/// model rule.
+/// Stored evidence for the move kept for a live login that cannot run (issue #2820,
+/// `fresh_unconfirmed.rs`), read again as in [`reread`]. A model window can expire between
+/// measurement and confirmation. Issue #3706: with a week at 100% for each record of a limit on one
+/// model standing for `name`, so a target that could not be read still meets the model rule.
 pub(in crate::commands::profile::rotate) fn stored_for(
     ctx: &Ctx,
     m: &Measurement,
@@ -318,7 +317,8 @@ pub(in crate::commands::profile::rotate) fn stored_for(
     let cut = cut_of(ctx, &mut ledger, (name, &Probed::failed()), m, now);
     let stored = since(&stored, now, cut);
     let limits = limits_of(&ledger).counted(ctx.settings.models);
-    let more = model_limit::added(&limits, name.as_str(), &stored, now);
+    let held_to = (stored.as_slice(), ctx.settings.week_at);
+    let more = model_limit::added(&limits, name.as_str(), held_to, now);
     stored.into_iter().chain(more).collect()
 }
 

@@ -16,14 +16,17 @@
 //! states no session reset, so there the history point is still used, as
 //! before, until a read of the login succeeds.
 
-use super::super::super::decide::Probed;
 use super::super::super::decide::target_seen::{Extra, stored_full};
+use super::super::super::decide::{Probed, Reading, Win};
+use super::super::super::fresh::live::old_text::older;
 use super::super::super::fresh::made_read;
+use super::super::super::ledger::high_water::reset_seen::Rechecked;
 use super::super::super::log::wake_msg::{self, Unread};
 use super::super::super::measure::Gathered;
 use super::super::super::observe::{Measurement, Snap, decide_with};
 use super::super::super::spend_blocks::model_check::{self, Calls};
 use super::super::Ctx;
+use super::spent::marks;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_history::Spent;
@@ -44,7 +47,9 @@ pub(super) struct Cycle<'a> {
     /// Issue #3860: the candidates kept for a week above the ceiling alone.
     pub kept_above: Vec<ProfileName>,
     /// Issue #4031: the login read for `walk_recheck.rs`.
-    pub rechecked: Option<ProfileName>,
+    pub rechecked: Option<Rechecked>,
+    /// Issue #4031: what its `/usage` text answered, when it was read by it.
+    pub text: Option<(ProfileName, Probed)>,
 }
 
 /// Issue #3728: what a watch cycle's walk of the candidates adds.
@@ -68,7 +73,10 @@ pub(super) fn on(
     stored: Vec<(ProfileName, Probed)>,
     walked: Option<&Walked>,
 ) -> Result<Measurement, ProfileError> {
-    let (probe, live_label, read_probes, labels) = g;
+    let (mut probe, live_label, mut read_probes, labels) = g;
+    let live = snap.measured_live().map(|n| (n, &mut probe));
+    let read = read_probes.iter_mut().map(|(n, p)| (&*n, p));
+    drop_old_weeks(ctx, live.into_iter().chain(read), c.at);
     // Issue #3728: a candidate the walk read is not read again by the gate.
     // Issue #3848: only a read made counts; a walk read served a stored
     // (passive or cached) reading leaves the target to the gate's read.
@@ -98,6 +106,14 @@ pub(super) fn on(
     if let Some(p) = platform.filter(|p| snap.candidates.contains(p)) {
         probes.push((p.clone(), Probed::platform()));
     }
+    let mut spent = c.spent.clone();
+    if let Some((n, text)) = &c.text
+        && let Some(read) = probes.iter_mut().find(|(name, _)| name == n)
+        && takes_weeks(&mut read.1, text, c.at)
+        && spent.remove(n).is_some()
+    {
+        spent.extend(marks(std::slice::from_ref(read), &ctx.settings, c.at));
+    }
     // Issue #2910: the cycle's one read of the usage history, for the last
     // good readings of the candidates whose probe said nothing. Issue #3105:
     // with the times of the watch's kept readings, so no older reading is
@@ -114,7 +130,7 @@ pub(super) fn on(
         points.retain(|n, lg| !ctx.stored.reset_since(n, lg.at, c.at)); // Issue #3728.
     }
     extra.live_label = live_label;
-    extra.spent = c.spent.clone();
+    extra.spent = spent;
     extra.live_elsewhere = c.live_elsewhere.clone();
     extra.kept_above = c.kept_above.clone();
     extra.rechecked = c.rechecked.clone();
@@ -141,4 +157,42 @@ pub(super) fn on(
         model_unanswered.map(|(n, model, fault)| model_check::not_ended(n, *model, *fault)),
     );
     Ok(m)
+}
+
+/// Issue #4031: takes the model weeks off each `/usage` text answer in `read`,
+/// made in the cycle at `at`, that is older than the reading the watch kept of
+/// its login (issue #3431). Its weeks are as old as its other figures, so they
+/// end no recorded limit.
+fn drop_old_weeks<'a>(
+    ctx: &Ctx,
+    read: impl Iterator<Item = (&'a ProfileName, &'a mut Probed)>,
+    at: i64,
+) {
+    // A window that has reset since says nothing about the text.
+    let open = |w: Option<Win>| w.filter(|w| w.resets_at.is_none_or(|r| at < r));
+    for (name, p) in read.filter(|(_, p)| p.text && made_read(p, at)) {
+        let old = ctx.stored.kept(name).is_some_and(|(_, held)| {
+            let mut held = held.clone();
+            held.windows.session = open(held.windows.session);
+            held.windows.week = open(held.windows.week);
+            older(&held, p)
+        });
+        if old {
+            p.set_model_weeks(Vec::new());
+        }
+    }
+}
+
+/// Issue #4031: gives the login's reading `p` the model weeks of its `/usage`
+/// text, unless the text shows none or is older than `p`, or `p` says nothing
+/// or is a text answer of the cycle itself. Whether it took them.
+fn takes_weeks(p: &mut Probed, text: &Probed, at: i64) -> bool {
+    let weeks = &text.windows.week_models;
+    let silent = p.reading == Reading::Failed || p.unknown || p.still_running;
+    if silent || weeks.is_empty() || p.text && made_read(p, at) || older(p, text) {
+        return false;
+    }
+    p.set_model_weeks(weeks.clone());
+    p.windows.model_account = text.windows.model_account;
+    true
 }

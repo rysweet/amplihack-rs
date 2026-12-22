@@ -16,6 +16,7 @@
 use super::super::damp::high_use::Evidence;
 use super::super::damp::hold_end::HoldEnd;
 use super::super::identify::Skip;
+use super::super::ledger::high_water::reset_seen::Rechecked;
 use super::super::measure::ProbeLabel;
 use super::super::observe::Snap;
 use super::super::overflow::ServeWay;
@@ -56,10 +57,9 @@ pub struct Extra {
     /// Candidates rejected at confirmation for an unknown reading: their
     /// last good reading is no longer used in this cycle.
     pub rejected: BTreeSet<ProfileName>,
-    /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
-    /// the candidate the gate took on the reading the decision used after
-    /// its read failed, with why, so the gate under the lock (revalidation)
-    /// takes it again rather than staying.
+    /// Issue #2820, kept for a live login that cannot run (#3848 ruling): the candidate the gate
+    /// took on the reading the decision used after its read failed, with why, so the gate under
+    /// the lock (revalidation) takes it again rather than staying.
     pub unconfirmed: BTreeMap<ProfileName, Unconfirmed>,
     /// Last good readings of the labelled candidates; `None` when the history
     /// was not read, so nothing is substituted.
@@ -122,7 +122,7 @@ pub struct Extra {
     /// Issue #3860: the confirmed login that regains first (`fresh_regain.rs`).
     pub(in crate::commands::profile::rotate) regains_first: Option<ProfileName>,
     /// Issue #4031: the login this cycle read for `walk_recheck.rs`, whatever the read gave.
-    pub(in crate::commands::profile::rotate) rechecked: Option<ProfileName>,
+    pub(in crate::commands::profile::rotate) rechecked: Option<Rechecked>,
 }
 
 impl Extra {

@@ -200,17 +200,17 @@ fn a_record_with_no_stated_reset_ends_when_a_later_reading_shows_a_fable_week() 
     });
 }
 
+/// Issue #4031: the stated end does not keep a record past a reset.
 #[test]
-fn a_record_with_a_stated_reset_stands_beside_a_fable_week_with_room() {
+fn a_record_with_a_stated_reset_ends_when_a_later_reading_shows_room() {
     exercise(&["other"], |f, ctx, start| {
         fable_record(f, "work", start);
         let other = reading(start, 20.0, 60.0, &[(40.0, start + 2 * DAY)]);
-        confirm_with(&other);
         let live = reading(start, 45.0, 76.0, &[(30.0, start + 2 * DAY)]);
         let outcome = cycle(ctx, start, live, &[("other", other)]);
-        assert_eq!(outcome, CycleOutcome::Swapped);
-        assert!(f.live_is("other"));
-        assert_eq!(records(f), 1);
+        assert_ne!(outcome, CycleOutcome::Swapped);
+        assert!(f.live_is("work"));
+        assert_eq!(records(f), 0);
     });
 }
 

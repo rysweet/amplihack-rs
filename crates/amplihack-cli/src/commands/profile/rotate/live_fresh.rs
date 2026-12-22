@@ -139,7 +139,7 @@ mod forced;
 #[path = "live_gap.rs"]
 mod gap;
 #[path = "live_old_text.rs"]
-pub(super) mod old_text;
+pub(in crate::commands::profile::rotate) mod old_text;
 #[path = "live_reread.rs"]
 mod reread;
 use reread::{Reread, reread_live};

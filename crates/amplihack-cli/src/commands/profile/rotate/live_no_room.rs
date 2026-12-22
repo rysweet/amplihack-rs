@@ -100,7 +100,7 @@ pub fn recorded(
     let found = limits
         .of_login(live.as_str())
         .filter(|(m, _)| !s.overflow_ignores_model_week.contains(m.noun()))
-        .find(|(m, rec)| rec.stands(*m, t, &weeks));
+        .find(|(m, rec)| rec.stands(*m, t, (&weeks, s.week_at)));
     found.map(|(m, rec)| Evidence::Limit(m, rec.until))
 }
 

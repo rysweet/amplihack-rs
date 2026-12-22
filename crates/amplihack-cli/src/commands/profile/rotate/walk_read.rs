@@ -38,7 +38,9 @@
 //! It does not read again a plan login whose kept reading already shows no
 //! session room a read could change (`walk_due::kept_no_room`), with one
 //! exception a cycle: issue #4031, the first batch also reads the login with
-//! the oldest kept reading of those left unread (`walk_recheck.rs`).
+//! the oldest kept reading of those left unread, or a login that a recorded
+//! limit on one model keeps out is read by its `/usage` text
+//! (`walk_recheck.rs`).
 //!
 //! A decision that turns on the credit logins also reads on while one is
 //! left unread ([`waits_for_credit`]). The API key is never read: its
@@ -179,11 +181,12 @@ pub(super) fn measure(
     // Only a cycle woken by `--interval` reads the logins with no bound
     // account, for the token refresh the read may make (`event_read.rs`).
     let unbound = if ctx.event { &[] } else { unbound };
-    let batch = first.iter().chain(picked.iter().map(|(n, _)| n));
+    let batch = first.iter().chain(picked.iter().filter_map(|p| p.direct()));
     let batch: Vec<ProfileName> = batch.cloned().collect();
     let (probe, live_label, mut got, mut labels): Gathered =
         read(ctx, snap, live, (&batch, unbound), at, start);
     let rechecked = recheck::settle(&mut c, picked, &mut got, &mut labels, &mut carried);
+    recheck::run_text(ctx, &mut c, deadline);
     // Issue #3962: no candidate's reading can end this stay.
     let mut stays = due::stays_on_429(ctx, snap, &probe, live_label, at);
     let mut walked = Walked::default();
@@ -360,7 +363,7 @@ use walk_end::{end, not_read};
 /// The order the walk reads the candidates in.
 #[path = "walk_order.rs"]
 mod order;
-/// Issue #4031: one login left unread for its kept reading is read.
+/// Issue #4031: one login left out unread is read.
 #[path = "walk_recheck.rs"]
 mod recheck;
 

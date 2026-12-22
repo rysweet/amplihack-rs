@@ -125,20 +125,26 @@ pub fn aged_stay(name: &ProfileName, age: i64) -> String {
 }
 
 /// Issue #4031: the allowance of `name` was reset before its window's stated
-/// end, and what ended with it: the peaks, by window, and the stored model
-/// figures when there were any.
+/// end, how that was seen (two direct readings, or the `/usage` text when
+/// `text` is set), and what ended with it: the peaks, by window, and the
+/// stored model figures when there were any.
 pub fn reset_seen(
     name: &ProfileName,
-    session: Option<f64>,
-    week: Option<f64>,
+    text: bool,
+    (session, week): (Option<f64>, Option<f64>),
     models: bool,
 ) -> String {
+    let by = if text {
+        "a usage text with a higher session"
+    } else {
+        "two direct readings"
+    };
     let peak = |window: &str, used: Option<f64>| Some(format!("{window} peak {}%", pct(used?)));
     let models = models.then(|| "stored model figures".to_string());
     let ended = [peak("session", session), peak("week", week), models];
     let ended: Vec<String> = ended.into_iter().flatten().collect();
     format!(
-        "reset: {name} allowance reset before its window's stated end, seen in two direct readings; ended: {}",
+        "reset: {name} allowance reset before its window's stated end, seen in {by}; ended: {}",
         ended.join(", ")
     )
 }

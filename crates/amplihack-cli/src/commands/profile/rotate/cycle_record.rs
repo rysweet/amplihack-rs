@@ -7,7 +7,7 @@
 use super::super::capacity;
 use super::super::decide::{Probed, Reading};
 use super::super::ledger::RotateLedger;
-use super::super::ledger::high_water::reset_seen::{self, Read};
+use super::super::ledger::high_water::reset_seen::{self, Read, Rechecked};
 use super::super::log::Sink;
 use super::super::observe::{Probes, Snap, live_name};
 use super::super::overflow::Tag;
@@ -57,7 +57,7 @@ pub(super) struct Done<'a> {
     /// The limit events read at the start of this cycle, by login.
     pub limited: &'a BTreeMap<ProfileName, &'static str>,
     /// Issue #4031: the login read for `walk_recheck.rs`.
-    pub rechecked: Option<&'a ProfileName>,
+    pub rechecked: Option<&'a Rechecked>,
 }
 
 impl Done<'_> {

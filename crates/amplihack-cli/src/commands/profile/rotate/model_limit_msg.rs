@@ -87,8 +87,9 @@ pub fn no_room_records(records: &[(LimitModel, i64)]) -> String {
         .collect()
 }
 
-/// Issue #3706: a record with no stated reset ended, because a reading of
-/// its login taken after it was written shows a week for its model.
+/// Issues #3706, #4031: a record ended before its time, because a reading of
+/// its login taken after it was written shows the week of its model below
+/// `--week-at`.
 pub fn model_limit_week_seen(name: &ProfileName, model: LimitModel) -> String {
     let m = model.noun();
     format!("unrecord: {m} limit on {name} ended; a later reading shows its {m} week")

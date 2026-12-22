@@ -834,7 +834,7 @@ fn record_taken_at<'a>(
     now: i64,
 ) -> Result<RecordOutcome, ProfileError> {
     use super::rotate::{decide::Probed, ledger::RotateState};
-    use super::usage_older::older_of;
+    use super::usage_older::{above, answer_older};
     use super::usage_parse::UsageWindow;
     use usage::{Reading, ReadingSource, Window};
     if !recording_enabled(root) {
@@ -907,11 +907,23 @@ fn record_taken_at<'a>(
         // Issue #3431: a text answer older than the stored reading. Its model
         // weeks are as old as its other figures.
         let fig = |w: Option<Window>| w.map(|w| (w.used_percentage, Some(w.resets_at)));
-        let old_text = old.is_some_and(|old| {
-            !taken.direct
-                && (older_of(fig(still_valid(old.five_hour)), fig(five_hour))
-                    || older_of(fig(still_valid(old.seven_day)), fig(seven_day)))
+        let figures = |s, w| [fig(s), fig(w)];
+        let stored = old.map(|r| figures(still_valid(r.five_hour), still_valid(r.seven_day)));
+        let read = figures(five_hour, seven_day);
+        let old_text = !taken.direct && stored.is_some_and(|stored| answer_older(stored, read));
+        // Issue #4031: a direct reading with a lower all-models week in the
+        // same window follows a reset, so the stored model figures from
+        // before it go. A login with a recorded peak above the reading keeps
+        // them until a second one (`reset_seen.rs`).
+        let reset = taken.direct
+            && !preserve_models
+            && old.is_some_and(|old| old.observed_at <= observed_at)
+            && stored.is_some_and(|stored| above(stored[1], read[1]));
+        let since_reset = old.filter(|_| reset).cloned().map(|mut old| {
+            old.week_models.retain(|w| w.observed_at >= observed_at);
+            old
         });
+        let old = since_reset.as_ref().or(old);
         // The stored windows still open stay, so that an old answer is not
         // kept as the newest reading. It only gives an open window where the
         // stored one has ended or was never read; when it gives none, the

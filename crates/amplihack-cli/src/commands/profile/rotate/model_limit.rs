@@ -16,11 +16,13 @@
 //! `--overflow-ignores-model-week`. The added week is never kept as a
 //! measured one ([`measured`]).
 //!
-//! A record stands at `now` while `at <= now < until`, and, for one whose
-//! message stated no reset, until a reading of its login taken after `at`
-//! shows a week labelled with its model: that reading says what the model's
-//! week is. Standing is judged when the record is read; there is no timer.
-//! The cycle removes records that have ended, under its lock ([`prune`]).
+//! A record stands at `now` while `at <= now < until`, and until a reading of
+//! its login taken after `at` shows a week labelled with its model below
+//! `--week-at`: the login's owner can have its allowance reset before the end
+//! the message stated (issue #4031). A credit login's record with a stated
+//! end is not ended by a reading (#3768). Standing is judged when the record
+//! is read; there is no timer. The cycle removes records that have ended,
+//! under its lock ([`prune`]).
 //!
 //! The map holds profile names, model nouns and epoch seconds only.
 
@@ -78,20 +80,26 @@ impl ModelLimit {
                 .is_some_and(|max| self.until <= max)
     }
 
-    /// Whether this record for `model` stands at `now`, judged on
-    /// `windows`, the measured per-model weeks of its login.
-    pub fn stands(&self, model: LimitModel, now: i64, windows: &[UsageWindow]) -> bool {
-        self.at <= now && now < self.until && (self.stated || !self.contradicted(model, windows))
+    /// Whether `now` is within this record's time, whatever its login reads.
+    pub fn open_at(&self, now: i64) -> bool {
+        self.at <= now && now < self.until
     }
 
-    /// A record with no stated reset ends once a reading of its login taken
-    /// after `at` shows a week labelled with its model.
-    fn contradicted(&self, model: LimitModel, windows: &[UsageWindow]) -> bool {
-        windows.iter().any(|w| {
+    /// Whether this record for `model` stands at `now`, judged on `windows`,
+    /// the measured per-model weeks of its login, against `--week-at`.
+    pub fn stands(&self, model: LimitModel, now: i64, (windows, week_at): Weeks<'_>) -> bool {
+        self.open_at(now) && !self.ended_by(model, (windows, week_at))
+    }
+
+    /// Whether a week in `windows` for `model`, read after `at`, is below
+    /// `week_at` and so ends this record (module documentation).
+    fn ended_by(&self, model: LimitModel, (windows, week_at): Weeks<'_>) -> bool {
+        let ends = |w: &UsageWindow| {
             LimitModel::parse(&w.label) == Some(model)
                 && w.observed_at.is_some_and(|seen| seen > self.at)
-                && !self.added(model, w)
-        })
+                && w.used_percentage < f64::from(week_at)
+        };
+        !(self.credit && self.stated) && windows.iter().any(ends)
     }
 
     /// Whether `w` is the week [`apply`] added for this record.
@@ -107,6 +115,9 @@ impl ModelLimit {
             && w.observed_at == Some(self.at)
     }
 }
+
+/// A login's measured per-model weeks, and the `--week-at` they are held to.
+pub type Weeks<'a> = (&'a [UsageWindow], u8);
 
 /// The records by login, then by model noun. Entries that are not valid are
 /// dropped when the ledger loads, never refusing it, so a ledger an older or
@@ -260,12 +271,12 @@ pub fn measured(limits: &ModelLimits, login: &str, windows: &[UsageWindow]) -> V
 pub fn added(
     limits: &ModelLimits,
     login: &str,
-    windows: &[UsageWindow],
+    (windows, week_at): Weeks<'_>,
     now: i64,
 ) -> Vec<UsageWindow> {
     let mut out = Vec::new();
     for (model, rec) in limits.of_login(login) {
-        if !rec.stands(model, now, windows) {
+        if !rec.stands(model, now, (windows, week_at)) {
             continue;
         }
         let same: Vec<&UsageWindow> = windows
@@ -307,17 +318,18 @@ pub fn strip(probe: &mut Probed, limits: &ModelLimits, login: &ProfileName) {
     }
 }
 
-/// Presents each record of `login` standing at `now` in `probe` as a week at
-/// 100% ([`added`]). A failed, unknown or still-running probe is left as it
-/// is, as stored model weeks leave it: the record never turns a reading the
-/// rotator could not take into one with no room. Applying it again gives
-/// the same probe.
-pub fn apply(probe: &mut Probed, limits: &ModelLimits, login: &ProfileName, now: i64) {
+/// Presents each record of a login standing at `now` in its `probe` as a week
+/// at 100% ([`added`]); `by` is the login and `--week-at`. A failed, unknown or
+/// still-running probe is left as it is: the record never turns a reading the
+/// rotator could not take into one with no room. Applying it again gives the
+/// same probe.
+pub fn apply(probe: &mut Probed, limits: &ModelLimits, by: (&ProfileName, u8), now: i64) {
+    let (login, week_at) = by;
     if probe.reading == Reading::Failed || probe.unknown || probe.still_running {
         return;
     }
     let kept = measured(limits, login.as_str(), &probe.windows.week_models);
-    let more = added(limits, login.as_str(), &kept, now);
+    let more = added(limits, login.as_str(), (&kept, week_at), now);
     if more.is_empty() && kept.len() == probe.windows.week_models.len() {
         return;
     }
@@ -325,14 +337,14 @@ pub fn apply(probe: &mut Probed, limits: &ModelLimits, login: &ProfileName, now:
 }
 
 /// Under the cycle's lock, before it saves the ledger: removes every record
-/// that has ended at `t`, by time or, for one with no stated reset, by a
-/// reading in `read` (the readings the cycle decided on), with one line on
-/// `out` for each a reading ended. `true` when one was removed, so the cycle
-/// saves the ledger before any swap reloads it.
+/// that has ended at `t`, by time or by a reading in `read` (the readings the
+/// cycle decided on), with one line on `out` for each a reading ended. `true`
+/// when one was removed, so the cycle saves the ledger before any swap
+/// reloads it.
 pub fn prune<'a>(
     l: &mut RotateLedger,
     read: impl Iterator<Item = (&'a ProfileName, &'a Probed)>,
-    t: i64,
+    (t, week_at): (i64, u8),
     out: &mut Sink,
 ) -> bool {
     let before = l.model_limits.len();
@@ -341,7 +353,7 @@ pub fn prune<'a>(
         let gone: Vec<LimitModel> = l
             .model_limits
             .of_login(name.as_str())
-            .filter(|(m, rec)| t < rec.until && !rec.stated && rec.contradicted(*m, &windows))
+            .filter(|(m, rec)| t < rec.until && rec.ended_by(*m, (&windows, week_at)))
             .map(|(m, _)| m)
             .collect();
         for model in gone {
@@ -373,7 +385,7 @@ pub fn no_room_models(
     });
     let recorded = limits
         .of_login(to.as_str())
-        .filter(|(m, rec)| rec.stands(*m, now, &weeks))
+        .filter(|(m, rec)| rec.stands(*m, now, (&weeks, week_at)))
         .map(|(m, _)| m);
     let models: BTreeSet<LimitModel> = spent.chain(recorded).collect();
     models.into_iter().map(|m| m.noun().to_string()).collect()

@@ -136,7 +136,7 @@ pub(super) fn live_is_free(
 fn stands(l: &RotateLedger, login: &str, model: LimitModel, now: i64) -> bool {
     l.model_limits
         .get(login, model)
-        .is_some_and(|r| r.stands(model, now, &[]))
+        .is_some_and(|r| r.open_at(now))
 }
 
 #[cfg(test)]

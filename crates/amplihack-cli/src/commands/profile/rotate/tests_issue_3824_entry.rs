@@ -170,10 +170,10 @@ fn entry_records_use_the_earlier_future_reset_or_seven_days() {
                     credit: false
                 }
             );
-            assert!(!rec.stands(Fable, at - 1, &[]));
-            assert!(rec.stands(Fable, at, &[]));
-            assert!(rec.stands(Fable, until - 1, &[]));
-            assert!(!rec.stands(Fable, until, &[]));
+            assert!(!rec.open_at(at - 1));
+            assert!(rec.open_at(at));
+            assert!(rec.open_at(until - 1));
+            assert!(!rec.open_at(until));
         }
     });
 }

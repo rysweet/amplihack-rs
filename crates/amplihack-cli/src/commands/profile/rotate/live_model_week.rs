@@ -201,7 +201,7 @@ fn counted(
         let host = s.models.is_empty() || s.models.contains(m);
         host && limits
             .get(live, m)
-            .is_some_and(|r| r.stands(m, t, &measured))
+            .is_some_and(|r| r.stands(m, t, (&measured, s.week_at)))
     };
     let mut out: Vec<(LimitModel, String, bool)> = Vec::new();
     for w in weeks

@@ -8,9 +8,15 @@
 //! read has returned a stored figure before (issue #3392). So the first
 //! direct reading below a peak is only noted, and a second one, made in a
 //! later cycle, ends the peak. A direct reading that is not low clears the
-//! note. A passive or kept reading, a `/usage` text answer, a failed read and
-//! a reading of an earlier window say nothing either way. The session and the
-//! week are judged apart.
+//! note. A passive or kept reading, a failed read and a reading of an earlier
+//! window say nothing either way. The session and the week are judged apart.
+//!
+//! A `/usage` text answer is not a direct reading, so it counts as neither of
+//! the two. One text answer ends the week's peak alone when its session is a
+//! point or more above the session's peak in the same window and its week is
+//! below the week's: an old answer cannot show a higher session than the
+//! last reading (`usage_older.rs`), so its lower week is a reset. The live
+//! login is often read by the text alone, which gives no direct reading.
 //!
 //! The login's model figures observed before the first low reading go with
 //! the peak: they were measured before the reset.
@@ -26,7 +32,7 @@
 //! more low reading and the ledger's format is unchanged.
 
 use super::super::RotateLedger;
-use super::{Peak, Peaks, figures, open, resets};
+use super::{Peak, Peaks, Win, figures, open, resets};
 use crate::commands::profile::auto_switch;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::Ctx;
@@ -35,6 +41,7 @@ use crate::commands::profile::rotate::fresh::live::{Window, window};
 use crate::commands::profile::rotate::fresh::made_read;
 use crate::commands::profile::rotate::fresh_msg;
 use crate::commands::profile::rotate::observe::{Probes, Snap};
+use crate::commands::profile::usage_older::above;
 use std::collections::HashMap;
 
 /// How far below a peak a reading is low, in points, so that rounding does
@@ -71,13 +78,21 @@ impl Low {
 /// The marks by login, for the life of the watch process.
 pub type Lows = HashMap<ProfileName, Low>;
 
+/// The login a cycle read for `walk_recheck.rs`, and how: by its `/usage`
+/// text, or directly.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Rechecked {
+    pub name: ProfileName,
+    pub text: bool,
+}
+
 /// The cycle a reading was made in.
 #[derive(Clone, Copy)]
 pub struct Read<'a> {
     /// When the cycle started measuring, epoch seconds.
     pub at: i64,
     /// The login it read for `walk_recheck.rs`.
-    pub rechecked: Option<&'a ProfileName>,
+    pub rechecked: Option<&'a Rechecked>,
 }
 
 /// The mark of one window after a reading of `used` in the window resetting
@@ -117,23 +132,34 @@ fn after(
 ) -> (Low, Low) {
     let peaks = l.high_water.0.get(name.as_str());
     let peaks = peaks.cloned().unwrap_or_default();
+    let (session_peak, week_peak) = (open(peaks.session, now), open(peaks.week, now));
     // Read in a session window that has since reset: an old reading.
     let old = resets(p.windows.session).is_some_and(|r| r <= now);
+    let read_now = made_read(p, read.at) && !old;
+    if read_now && p.text && text_shows_reset(session_peak, week_peak, p) {
+        let week = Some(Mark {
+            at: read.at,
+            as_read: true,
+        });
+        let session = None;
+        return (Low { week, ..low }, Low { session, week });
+    }
     // Issue #3431: a `/usage` text answer is not a direct reading.
-    let (session, week) = if made_read(p, read.at) && !p.text && !old {
+    let (session, week) = if read_now && !p.text {
         figures(p)
     } else {
         (None, None)
     };
     let left_full = l.swapped_away.contains_key(name.as_str());
+    let direct = |r: &Rechecked| !r.text && &r.name == name;
     let new = Mark {
         at: read.at,
-        as_read: read.rechecked == Some(name) && !left_full,
+        as_read: read.rechecked.is_some_and(direct) && !left_full,
     };
     let session = (session, resets(p.windows.session));
     let week = (week, resets(p.windows.week));
-    let (s, s_ends) = judge(low.session, open(peaks.session, now), session, new);
-    let (w, w_ends) = judge(low.week, open(peaks.week, now), week, new);
+    let (s, s_ends) = judge(low.session, session_peak, session, new);
+    let (w, w_ends) = judge(low.week, week_peak, week, new);
     let next = Low {
         session: s,
         week: w,
@@ -143,6 +169,14 @@ fn after(
         week: w.filter(|_| w_ends),
     };
     (next, ended)
+}
+
+/// Whether the text answer `p` shows a session above its peak and a week
+/// below its own, each in the peak's window (module documentation).
+fn text_shows_reset(session: Option<Peak>, week: Option<Peak>, p: &Probed) -> bool {
+    let peak = |p: Option<Peak>| p.map(|p| (p.used, Some(p.resets_at)));
+    let read = |w: Option<Win>| w.map(|w| (w.used, w.resets_at));
+    above(read(p.windows.session), peak(session)) && above(peak(week), read(p.windows.week))
 }
 
 /// Takes the peaks of `name` that do not bound its reading `p` out of `l`, a
@@ -179,8 +213,8 @@ fn remove(l: &mut RotateLedger, name: &ProfileName, which: Low) -> Peaks {
 }
 
 /// The record step's part: updates the marks from the cycle's readings and
-/// ends the peaks a second low reading ends, in `l`, with the model figures
-/// from before the first one, in `usage.json` and in the watch's memory.
+/// ends the peaks they end, in `l`, with the model figures from before the
+/// first low reading, in `usage.json` and in the watch's memory.
 /// Called under the state lock, before the cycle's own figures are kept.
 /// Returns a line for each login with a peak that ended.
 ///
@@ -215,7 +249,7 @@ pub fn settle(
                     }
                     let used = |p: Option<Peak>| p.map(|p| p.used);
                     let (session, week) = (used(peaks.session), used(peaks.week));
-                    lines.push(fresh_msg::reset_seen(name, session, week, models));
+                    lines.push(fresh_msg::reset_seen(name, p.text, (session, week), models));
                     next.session = next.session.filter(|_| ended.session.is_none());
                     next.week = next.week.filter(|_| ended.week.is_none());
                 }

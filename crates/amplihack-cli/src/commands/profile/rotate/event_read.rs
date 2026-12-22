@@ -58,7 +58,7 @@ use super::super::decide::target_seen::Extra;
 use super::super::decide::{ModelAccount, Probed, Win};
 use super::super::fresh::read_at;
 use super::super::identify::{Account, LiveId, Skip};
-use super::super::ledger::high_water::reset_seen::Lows;
+use super::super::ledger::high_water::reset_seen::{Lows, Rechecked};
 use super::super::measure::{self, Gathered, Live};
 use super::super::observe::{Measurement, Probes, Snap, model_evidence};
 use super::super::spend_blocks::model_check;
@@ -94,8 +94,8 @@ pub struct Stored {
     accounts: HashMap<ProfileName, Account>,
     model_weeks: HashMap<[u8; 32], Vec<UsageWindow>>,
     /// Issue #4031: when a cycle last read each login for `walk_recheck.rs`,
-    /// a read that failed included.
-    tried: HashMap<ProfileName, i64>,
+    /// by the kind of read, one that failed included.
+    tried: HashMap<Rechecked, i64>,
     /// Issue #4031: the first direct readings below a peak (`reset_seen.rs`).
     pub(in crate::commands::profile::rotate) lows: Lows,
 }
@@ -135,6 +135,9 @@ impl Stored {
                     .filter(|w| w.resets_at.is_some_and(|r| r > measured_at))
                     .cloned()
                     .collect();
+                if probe.carried {
+                    self.renew_models(name, &windows); // Issue #4031.
+                }
                 self.model_weeks.insert(key, windows);
             }
         }
@@ -366,6 +369,7 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
         live_elsewhere: super::super::prelude::shared_live::read(ctx), // Issue #3157.
         kept_above: spent::kept_above(&spent, &ctx.settings, measured_at), // Issue #3860.
         rechecked: None,
+        text: None,
     };
     if ctx.watch && !ctx.read_only {
         return walk::measure(ctx, snap, read, live, c, (to_read, spent), &unbound);

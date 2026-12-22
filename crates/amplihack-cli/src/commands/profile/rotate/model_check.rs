@@ -194,7 +194,7 @@ pub(in crate::commands::profile::rotate) fn locked(
     }
     let pruned = probed.is_some_and(|(probe, probes)| {
         let read = readings(snap.measured_live(), probe, probes);
-        super::super::ledger::model_limit::prune(&mut l, read, t, out)
+        super::super::ledger::model_limit::prune(&mut l, read, (t, ctx.settings.week_at), out)
     });
     if pruned || !ended.is_empty() {
         ctx.rs.save_ledger(&l)?;

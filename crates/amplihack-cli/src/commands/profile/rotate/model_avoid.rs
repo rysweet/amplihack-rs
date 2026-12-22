@@ -67,7 +67,7 @@ fn held(ctx: &Ctx, snap: &Snap, m: &Measurement) -> BTreeSet<ProfileName> {
             waited.iter().any(|&model| {
                 l.model_limits
                     .get(n.as_str(), model)
-                    .is_some_and(|r| r.stands(model, now, &[]))
+                    .is_some_and(|r| r.open_at(now))
             })
         })
         .collect()

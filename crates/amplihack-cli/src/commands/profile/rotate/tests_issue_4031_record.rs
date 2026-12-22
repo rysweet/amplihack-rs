@@ -125,6 +125,30 @@ fn a_record_ends_when_the_text_shows_the_week_of_the_model_reset() {
     });
 }
 
+/// The text first shows the Fable week spent, which leaves `alder` unread as a
+/// spent login. Once a text shows room it is read as any login with room is,
+/// beside the one additional read of the cycle.
+#[test]
+fn a_login_spent_for_the_model_is_read_again_after_its_text_shows_room() {
+    with_records(&[], &["alder"], |f, c, t0| {
+        shows("alder", t0, (30.0, 40.0), Some(100.0));
+        cycle(c, t0 + STEP, false);
+        let live = reading(Some((20.0, t0 + 6 * HOUR)), 20.0, Some(t0 + 3 * DAY));
+        set("work", live);
+        shows("alder", t0, (30.0, 40.0), Some(0.0));
+        let read = || [reads("alder"), reads("spare"), runs("alder")];
+        let [alder, spare, _] = read();
+        // The turn of `spare`, that of `alder` and again that of `spare`.
+        cycle(c, t0 + 2 * STEP, false);
+        assert_eq!(read(), [alder, spare + 1, 1], "{}", f.log());
+        cycle(c, t0 + 3 * STEP, false);
+        assert_eq!(read(), [alder, spare + 1, 2], "{}", f.log());
+        assert!(!recorded(f, "alder"), "{}", f.log());
+        cycle(c, t0 + 4 * STEP, false);
+        assert_eq!(read(), [alder + 1, spare + 2, 2], "{}", f.log());
+    });
+}
+
 /// 99% with `--week-at 98`, a text from before the last direct reading, and a
 /// text with no week for the model.
 #[test]
