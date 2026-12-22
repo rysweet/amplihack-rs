@@ -79,7 +79,7 @@ fn issue_3301_statusline_models_persist_with_individual_ages_and_expire() {
     assert_eq!(first.report.week_models[0].resets_at, Some(RESET));
 
     let update = json!([
-        {"display_name": "Sonnet", "used_percentage": 50, "resets_at": RESET},
+        {"display_name": "Sonnet", "used_percentage": 30, "resets_at": RESET},
         {"display_name": "", "used_percentage": 100, "resets_at": RESET},
         {"display_name": "bad\u{001b}", "used_percentage": 100, "resets_at": RESET},
         {"display_name": "unmeasured", "resets_at": RESET},
@@ -89,7 +89,7 @@ fn issue_3301_statusline_models_persist_with_individual_ages_and_expire() {
     let later = passive(&state, NOW + 11);
     assert_eq!(later.report.week_models.len(), 2);
     assert_eq!(later.report.week_models[0], first.report.week_models[0]);
-    assert_eq!(later.report.week_models[1].used_percentage, 50.0);
+    assert_eq!(later.report.week_models[1].used_percentage, 30.0);
     assert_eq!(later.report.week_models[1].observed_at, Some(NOW + 10));
 
     // Missing model data in an older status-line payload is not a measurement.

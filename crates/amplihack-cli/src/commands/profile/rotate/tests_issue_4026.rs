@@ -16,13 +16,17 @@ use super::super::decide::target_seen::tests_issue_2910_fixture::{
 };
 use super::super::decide::{Measured, Probed};
 use super::super::measure::{self, Gathered, Live, ProbeLabel};
-use super::super::observe::{Measurement, Snap};
+use super::super::observe::{Measurement, Snap, snapshot};
 use super::super::settings::{HostModels, Settings};
 use super::super::tests_issue_1870::rd;
 use super::super::tests_issue_1886::{creds_doc, endpoints, fake_token, usage_body};
 use super::super::tests_revalidate_cause::ctx_with;
 use super::super::tests_swap::{CREDS, private};
 use crate::commands::profile::ProfileError;
+use crate::commands::profile::auto_switch::fresh_reading;
+use crate::commands::profile::auto_switch::kit::{
+    ModelWeek, Reading, ReadingSource, State, Window,
+};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::tests_fake_http::{FakeHttp, Reply};
@@ -33,6 +37,7 @@ use crate::commands::profile::usage_source::{Source, SourceEnv};
 use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::limit_model::LimitModel;
 use std::cell::{Cell, RefCell};
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 const DAY: i64 = 86_400;
@@ -70,6 +75,8 @@ thread_local! {
     /// What the `/usage` text shows for the session and for Fable.
     static TEXT: Cell<(f64, f64)> = const { Cell::new((77.0, 0.0)) };
     static SESSION_ENDS: Cell<i64> = const { Cell::new(0) };
+    /// The all-models week, in the endpoint's answer and in the text.
+    static WEEK: Cell<f64> = const { Cell::new(20.0) };
     /// The `/usage` text runs, by login.
     static TEXTS: RefCell<Vec<(String, ProbeMode)>> = const { RefCell::new(Vec::new()) };
 }
@@ -96,6 +103,10 @@ fn read(
                     resets_at: Some(SESSION_ENDS.with(Cell::get)),
                     ..fable(session)
                 }),
+                week_all: Some(UsageWindow {
+                    label: "all models".into(),
+                    ..fable(WEEK.with(Cell::get))
+                }),
                 week_models: vec![fable(model)],
                 ..UsageReport::empty(UsageState::Ok)
             };
@@ -116,15 +127,16 @@ fn measured(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     measure_and_decide_by(ctx, snap, read)
 }
 
-/// Runs one watch cycle a minute on the production reader, for a login the
-/// endpoint gives a session at `session` and no model's week. `texts` is what
-/// the `/usage` text shows in each cycle: the session and Fable's week.
-/// `check` gets each cycle's outcome and the log.
-fn cycles(session: f64, texts: &[(f64, f64)], check: impl Fn(usize, &CycleOutcome, &str)) -> Fleet {
+/// Calls `run` with the production reader on a usage endpoint that gives a
+/// session at `session`, an all-models week at `week` and no model's week.
+/// `run` gets the time the fixture's clock starts at.
+fn on_the_reader(session: f64, week: f64, run: impl FnOnce(&Fleet, &mut Ctx, i64)) -> Fleet {
+    WEEK.with(|w| w.set(week));
     let f = fleet(&[], &[]);
     let t0 = clock();
     let mut body = usage_body(t0 + 3 * 3600, t0 + 3 * DAY);
     body["five_hour"]["utilization"] = session.into();
+    body["seven_day"]["utilization"] = week.into();
     let fake = FakeHttp::start(move |seen, _| match seen.path.as_str() {
         USAGE_PATH => Reply::json(200, &body),
         _ => Reply::json(404, &serde_json::json!({})),
@@ -150,16 +162,26 @@ fn cycles(session: f64, texts: &[(f64, f64)], check: impl Fn(usize, &CycleOutcom
         ..settings()
     };
     ctx.now = clock;
-    for (i, text) in texts.iter().enumerate() {
-        set_clock(t0 + 60 * i as i64);
-        TEXT.with(|t| t.set(*text));
-        TEXTS.with(|t| t.borrow_mut().clear());
-        let out = run_cycle(&mut ctx, Mode::Watch).unwrap();
-        let texts = TEXTS.with(|t| t.borrow().clone());
-        assert_eq!(texts, [("work".to_string(), ProbeMode::Text)], "{text:?}");
-        check(i, &out, &f.log());
-    }
+    TEXTS.with(|t| t.borrow_mut().clear());
+    run(&f, &mut ctx, t0);
     f
+}
+
+/// Runs one watch cycle a minute for a login with a session at `session`.
+/// `texts` is what the `/usage` text shows in each cycle: the session and
+/// Fable's week. `check` gets each cycle's outcome and the log.
+fn cycles(session: f64, texts: &[(f64, f64)], check: impl Fn(usize, &CycleOutcome, &str)) -> Fleet {
+    on_the_reader(session, 20.0, |f, ctx, t0| {
+        for (i, text) in texts.iter().enumerate() {
+            set_clock(t0 + 60 * i as i64);
+            TEXT.with(|t| t.set(*text));
+            TEXTS.with(|t| t.borrow_mut().clear());
+            let out = run_cycle(ctx, Mode::Watch).unwrap();
+            let texts = TEXTS.with(|t| t.borrow().clone());
+            assert_eq!(texts, [("work".to_string(), ProbeMode::Text)], "{text:?}");
+            check(i, &out, &f.log());
+        }
+    })
 }
 
 /// The endpoint gives the live login's session and all-models week and no
@@ -195,6 +217,62 @@ fn an_old_text_run_does_not_lower_the_week_of_the_model() {
             }
         });
     }
+}
+
+/// The owner resets a login's allowance in mid-week: the figures go to 0 and
+/// the week keeps its end. The login holds 80% for all models and 97% for
+/// Fable from a stored reading. The direct reading and the text that
+/// completes it then show 0%, so Fable's 0% is taken in that cycle and the
+/// login ranks with its full room. The rotate ledger holds no peak of the
+/// login: one above the new figures still keeps the 97% (issue #4031).
+#[test]
+fn an_allowance_reset_in_mid_week_lowers_the_week_of_the_model_at_once() {
+    on_the_reader(0.0, 0.0, |f, ctx, t0| {
+        let ends = t0 + 3 * DAY;
+        let held = Reading {
+            five_hour: None,
+            seven_day: Some(Window {
+                used_percentage: 80.0,
+                resets_at: ends,
+            }),
+            week_models: vec![ModelWeek {
+                label: "Fable".into(),
+                used_percentage: 97.0,
+                resets_at: Some(ends),
+                observed_at: t0 - 60,
+                login: None,
+            }],
+            observed_at: t0 - 60,
+            source: ReadingSource::Direct,
+        };
+        std::fs::set_permissions(&f.e.root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let state = State::new(&f.e.root).unwrap();
+        state.ensure().unwrap();
+        let mut file = state.try_load_usage().unwrap();
+        file.accounts.insert("work".into(), held);
+        state.save_usage(&file).unwrap();
+        let shown = fresh_reading(&f.e.root, "work", DAY, t0).expect("the held reading");
+        assert_eq!(shown.week_models[0].used_percentage, 97.0);
+        TEXT.with(|t| t.set((0.0, 0.0)));
+
+        assert!(
+            f.e.rs
+                .load_ledger()
+                .unwrap()
+                .is_none_or(|l| l.high_water.is_empty())
+        );
+        let snap = snapshot(ctx, &state).unwrap();
+        let (work, _) = measured(ctx, &snap).unwrap().probed.expect("a reading");
+        let weeks = &work.windows.week_models;
+        let used: Vec<f64> = weeks.iter().map(|w| w.used_percentage).collect();
+        assert_eq!(used, [0.0], "{weeks:?}");
+        let logins = [
+            Measured::new(name("other"), &with_model(0.0, 0.0, 40.0)),
+            Measured::new(name("work"), &work),
+        ];
+        let order = ranked(&ctx.settings, &logins, 0);
+        assert_eq!(order[0], (&name("work"), 100), "{order:?}");
+    });
 }
 
 /// Gives each fixture login a token the direct read can send.

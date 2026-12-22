@@ -109,7 +109,7 @@ fn issue_3301_models_update_individually_and_need_a_future_reset_for_retention()
     .unwrap();
     record_usage_at(
         &state.root,
-        &[observation(&[("Sonnet", 45.0, Some(RESET))])],
+        &[observation(&[("Sonnet", 15.0, Some(RESET))])],
         NOW + 10,
     )
     .unwrap();
@@ -117,20 +117,20 @@ fn issue_3301_models_update_individually_and_need_a_future_reset_for_retention()
     assert_eq!(p.report.week_models.len(), 2);
     assert_eq!(p.report.week_models[0].label, "Fable");
     assert_eq!(p.report.week_models[0].observed_at, Some(NOW));
-    assert_eq!(p.report.week_models[1].used_percentage, 45.0);
+    assert_eq!(p.report.week_models[1].used_percentage, 15.0);
     assert_eq!(p.report.week_models[1].observed_at, Some(NOW + 10));
     record_usage_at(
         &state.root,
         &[observation(&[
             ("Fable", 0.0, None),
-            ("Opus", 60.0, Some(NOW + 21)),
+            ("Sonnet", 0.0, Some(NOW + 20)),
         ])],
         NOW + 20,
     )
     .unwrap();
     assert_eq!(
         passive(&state, NOW + 21).report.week_models,
-        p.report.week_models
+        p.report.week_models[..1]
     );
     assert!(passive(&state, RESET).report.week_models.is_empty());
 }
