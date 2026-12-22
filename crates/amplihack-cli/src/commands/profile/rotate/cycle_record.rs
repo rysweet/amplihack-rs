@@ -5,7 +5,7 @@
 //! see "Rotate cycle" in docs/reference/profile-command.md.
 
 use super::super::capacity;
-use super::super::decide::Reading;
+use super::super::decide::{Probed, Reading};
 use super::super::ledger::RotateLedger;
 use super::super::ledger::high_water::reset_seen::{self, Read};
 use super::super::log::Sink;
@@ -13,6 +13,7 @@ use super::super::observe::{Probes, Snap, live_name};
 use super::super::overflow::Tag;
 use super::super::overflow_record::{self, refresh_capacity};
 use super::super::plan_room::{self, no_room};
+use super::super::settings::Settings;
 use super::super::settings::credit_fallback_hook::credit_room;
 use super::super::swap_back;
 use super::super::swap_record;
@@ -20,6 +21,7 @@ use super::{Ctx, CycleOutcome, save};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
+use amplihack_utils::limit_model::LimitModel;
 use amplihack_utils::rotator_status::swap_record::OverflowTarget;
 use std::collections::BTreeMap;
 
@@ -150,7 +152,7 @@ pub(super) fn record(
     let recorded_live = live_name(&d.first.live).filter(|_| !d.first.live_excluded);
     // A usage response from an ended login proves no capacity. Keep the
     // response for display, but never offer it to waiting work as room.
-    let dead = super::super::decide::Probed::excluded().reading;
+    let dead = Probed::excluded().reading;
     let capacity_live = if d.first.ended_owner.is_some() {
         &dead
     } else {
@@ -200,6 +202,8 @@ pub(super) fn record(
         }
     }
     l.high_water.prune(t);
+    // Issue #4026: for `rotate status`.
+    l.models_no_room = models_no_room(ctx.settings, d.first, d.probed);
     let at = capacity::recorded_at(d.outcome, d.probed, d.measured_at);
     let live_room = d.live_room(ctx.settings.session_at);
     // Issue #3774: the switch this cycle read the live login again for is
@@ -246,6 +250,34 @@ pub(super) fn record(
         );
     }
     Ok(())
+}
+
+/// Issue #4026: the models `--models` names that no plan login has room for:
+/// at least one login's week for the model is at `--week-at`, and none that
+/// was read has room for it or no figure for it.
+fn models_no_room(s: Settings, snap: &Snap, probes: Option<&Probes>) -> Vec<String> {
+    let Some((live, others)) = probes else {
+        return Vec::new();
+    };
+    let plan = |n: &ProfileName| !snap.overflow.iter().any(|e| &e.name == n);
+    let live = snap.measured_live().map(|n| (n, live));
+    let read: Vec<&Probed> = live
+        .into_iter()
+        .chain(others.iter().map(|(n, p)| (n, p)))
+        .filter(|(n, p)| plan(n) && p.reading != Reading::Failed)
+        .map(|(_, p)| p)
+        .collect();
+    let spent = |p: &Probed, model: LimitModel| {
+        let mut weeks = p.windows.week_models.iter();
+        weeks.any(|w| {
+            LimitModel::parse(&w.label) == Some(model) && w.used_percentage >= f64::from(s.week_at)
+        })
+    };
+    s.models
+        .iter()
+        .filter(|m| !read.is_empty() && read.iter().all(|p| spent(p, *m)))
+        .map(|m| m.noun().to_string())
+        .collect()
 }
 
 /// Which rotator move the cycle's swap from `from` to `to`, seen in `snap`,

@@ -53,6 +53,7 @@ fn login(name: &str, session: f64, week: f64, model: Option<f64>) -> Measured {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     };
     Measured::new(n(name), &p)
 }

@@ -8,8 +8,9 @@
 //! read has returned a stored figure before (issue #3392). So the first
 //! direct reading below a peak is only noted, and a second one, made in a
 //! later cycle, ends the peak. A direct reading that is not low clears the
-//! note. A passive or kept reading, a failed one and one of an earlier
-//! window say nothing either way. The session and the week are judged apart.
+//! note. A passive or kept reading, a `/usage` text answer, a failed read and
+//! a reading of an earlier window say nothing either way. The session and the
+//! week are judged apart.
 //!
 //! The login's model figures observed before the first low reading go with
 //! the peak: they were measured before the reset.
@@ -118,7 +119,8 @@ fn after(
     let peaks = peaks.cloned().unwrap_or_default();
     // Read in a session window that has since reset: an old reading.
     let old = resets(p.windows.session).is_some_and(|r| r <= now);
-    let (session, week) = if made_read(p, read.at) && !old {
+    // Issue #3431: a `/usage` text answer is not a direct reading.
+    let (session, week) = if made_read(p, read.at) && !p.text && !old {
         figures(p)
     } else {
         (None, None)

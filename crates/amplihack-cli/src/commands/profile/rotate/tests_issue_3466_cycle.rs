@@ -36,6 +36,7 @@ fn probe(session: f64, week: f64, session_reset: Option<i64>, week_reset: Option
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 

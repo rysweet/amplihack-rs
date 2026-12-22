@@ -48,6 +48,7 @@ fn roomy() -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 
@@ -65,6 +66,7 @@ fn plan_ok() -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 

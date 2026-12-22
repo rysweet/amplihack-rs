@@ -80,6 +80,7 @@ fn measured(session: f64, week: f64, reset: Option<i64>) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 
@@ -99,6 +100,7 @@ fn exhausted(reset: Option<i64>) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 
@@ -112,6 +114,7 @@ fn failed() -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 
@@ -125,6 +128,7 @@ fn spend_limited() -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 
@@ -168,6 +172,7 @@ impl Case {
             spend_limit: p.spend_limit,
             unknown: p.unknown,
             live_elsewhere: false,
+            model_unread: false,
         });
         self
     }

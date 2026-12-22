@@ -82,7 +82,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
                 reading: reading_used(&extra, name, p),
                 ..p.clone()
             };
-            Measured::new(name.clone(), &floor(name, used)).elsewhere(&extra.live_elsewhere)
+            Measured::new(name.clone(), &floor(name, used)).marked(&extra)
         })
         .collect();
     // #3627, #3768, #3997: a login in `Extra::kept_out` has no room this cycle whatever its reading:

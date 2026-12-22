@@ -23,6 +23,9 @@
 //!   only a later session reset time (`Point::resets`, compared by
 //!   `series::window`) makes a lower figure a new window. A newer observation
 //!   time does not: the status line rewrites old figures with new times;
+//! - also reads it again when a text answer is below the last accepted point
+//!   on the session or the all-models week in the same window (issue #3431,
+//!   `old_text`); a second such answer is a failed read;
 //! - projects the session use one interval ahead from a short in-memory
 //!   [`Series`] whose points span at least one `--interval`, and decides on
 //!   the projection when it reaches `--session-at` (R2); issue #3977: the
@@ -135,6 +138,8 @@ mod failed_reread;
 mod forced;
 #[path = "live_gap.rs"]
 mod gap;
+#[path = "live_old_text.rs"]
+pub(super) mod old_text;
 #[path = "live_reread.rs"]
 mod reread;
 use reread::{Reread, reread_live};
@@ -196,12 +201,11 @@ pub(in crate::commands::profile::rotate) fn step(
             .is_some_and(|(at, last)| at < last.at);
         // A cached figure lower than the last point in the same window (or
         // an unknown one), or from an earlier window, is stale, however new
-        // its observation time.
-        let contradicted = probe.passive
-            && ctx
-                .live_series
-                .last_for(&name)
-                .is_some_and(|last| series::contradicts(&last, session, session_resets(&probe)));
+        // its observation time. Issue #3431: so is a text answer below it.
+        let contradicted = ctx.live_series.last_for(&name).is_some_and(|last| {
+            probe.passive && series::contradicts(&last, session, session_resets(&probe))
+                || old_text::below_last(&last, &probe, t)
+        });
         if frozen || old || behind || regressed || contradicted || forced.is_some() {
             match reread_live(ctx, &name, t, interval, &mut m) {
                 Reread::Fresh(p) => {

@@ -115,7 +115,7 @@ mod self_record;
 #[cfg(unix)]
 mod sessions_daily;
 #[cfg(unix)]
-mod settings;
+pub(super) mod settings;
 #[cfg(unix)]
 mod sign_in_end;
 #[cfg(unix)]

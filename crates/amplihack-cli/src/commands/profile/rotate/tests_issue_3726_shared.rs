@@ -137,6 +137,7 @@ fn usage_command_reader(s: &Setup, passive_max_age: u64) -> RowReader {
         keep_raw: false,
         record_usage: false,
         live_unstored: false,
+        model_weeks: None,
     }
 }
 

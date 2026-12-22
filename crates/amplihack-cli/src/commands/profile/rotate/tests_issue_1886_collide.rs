@@ -177,6 +177,7 @@ fn work_out_spare_free(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileErr
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     };
     let work = probed(
         Reading::Exhausted {

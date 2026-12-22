@@ -213,10 +213,10 @@ fn a_reread_that_answers_429_passes_the_target_over_and_stays() {
 }
 
 /// Review of #3734: with two candidates after a 429 the cycle stays when
-/// the gate's confirming read answers 429 too. Issue #3962: the gate makes
-/// its one confirming read whether the 429 was the first candidate's own or
-/// another login's; a candidate whose own read answered 429 is not read
-/// again. Neither candidate gets a test call (#3857).
+/// the gate's confirming reads answer 429 too. Issue #3962: the gate reads
+/// whether the 429 was the first candidate's own or another login's; a
+/// candidate whose own read answered 429 is not read again. Issue #4026: each
+/// other candidate is read once. Neither gets a test call (#3857).
 #[test]
 fn with_two_candidates_after_a_429_the_cycle_stays_with_no_call() {
     for (label, s) in BOTH {
@@ -241,7 +241,8 @@ fn with_two_candidates_after_a_429_the_cycle_stays_with_no_call() {
             let log = f.log();
             assert_ne!(out, CycleOutcome::Swapped, "{label} own={own}: {log}");
             assert!(f.live_is("work"), "{label} own={own}: {log}");
-            assert_eq!(reads, 1, "{label} own={own}: one confirming read: {log}");
+            let each_once = if own { 1 } else { 2 };
+            assert_eq!(reads, each_once, "{label} own={own}: {log}");
             assert!(calls.is_empty(), "{label} own={own}: no call: {log}");
         }
     }

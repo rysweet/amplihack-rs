@@ -58,6 +58,7 @@ fn c(name: &str, reading: Reading) -> Measured {
         spend_limit: false,
         unknown: false,
         live_elsewhere: false,
+        model_unread: false,
     }
 }
 
@@ -658,6 +659,7 @@ fn probed(name: &str, text: &str) -> Measured {
         spend_limit: false,
         unknown: false,
         live_elsewhere: false,
+        model_unread: false,
     }
 }
 

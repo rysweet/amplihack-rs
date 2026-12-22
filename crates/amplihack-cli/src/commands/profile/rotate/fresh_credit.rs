@@ -298,3 +298,27 @@ pub(super) fn read(
     }
     Ok(m)
 }
+
+/// After the gate decided `m` again on `live`: each credit login of
+/// [`carried`] is read, in the gate's own state, and decided again on, as
+/// [`read`] does before the gate (issue #3728, point 12).
+pub(super) fn read_on(
+    ctx: &Ctx,
+    mut m: Measurement,
+    live: &Probed,
+    (probes, extra, lines): (&mut Probes, &mut Extra, &mut Vec<String>),
+    (mode, budget): (Reread, Duration),
+    spent: &mut impl FnMut() -> Duration,
+    decide: &mut impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
+) -> Result<Measurement, ProfileError> {
+    while let Some(to) = carried(&m) {
+        let left = budget.saturating_sub(spent());
+        let state = (&mut *probes, &mut *extra, &mut *lines);
+        let read = read_into(ctx, &m, &to, state, (mode, left));
+        if !goes_on(&mut m, read) {
+            break;
+        }
+        m = decide(live.clone(), probes.clone(), extra, m.measured_at)?;
+    }
+    Ok(m)
+}

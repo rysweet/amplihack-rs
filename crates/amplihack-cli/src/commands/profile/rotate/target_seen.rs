@@ -113,6 +113,9 @@ pub struct Extra {
     /// Issue #3157: the logins other rotators record as live, read once a cycle (`shared_live::read`)
     /// and again for a swap (`read_again`); each ranks after every login of its kind with room.
     pub live_elsewhere: BTreeSet<ProfileName>,
+    /// Issue #4026: the candidates whose read for the host's models gave no
+    /// figure this cycle (`fresh_model.rs`).
+    pub model_unread: BTreeSet<ProfileName>,
     /// Issue #3860: the candidates taken from a kept reading for a week above
     /// the ceiling alone (`spent_read::kept_above`), for the history line.
     pub(in crate::commands::profile::rotate) kept_above: Vec<ProfileName>,
@@ -342,11 +345,8 @@ pub fn build(
         let fit = fit(&m, week_max);
         logins.insert(name.clone(), Standing { basis, fit });
     }
-    // Issue #2910: every plan login the cycle did not read, with the reason the cycle's own
-    // `skip:` line gives. Without these a cycle could log `skip: x (directory refused)` and then
-    // claim `no profile has capacity` in the same breath, which is the wording the deputy
-    // reported on 22 November. `no account` keeps its own basis, which the line already reports
-    // as `unknown (identity unavailable)`.
+    // Issue #2910: every plan login the cycle did not read, with the reason its own `skip:` line
+    // gives, so `no profile has capacity` is never claimed beside one.
     let reason_of =
         |name: &ProfileName| snap.skips.iter().find(|(s, _)| s == name).map(|(_, k)| *k);
     let unread = snap

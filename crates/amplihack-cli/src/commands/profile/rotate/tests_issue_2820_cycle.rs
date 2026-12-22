@@ -541,30 +541,32 @@ fn ac7_without_a_limit_event_a_failed_live_probe_is_still_damped() {
 }
 
 /// Issue #3691: a live login at its threshold with no limit event needs
-/// a swap. Issue #3848: when the one confirmation fails, the next target is
-/// not taken on its stored reading; the rotator stays.
+/// a swap. Issue #3848: when a confirmation fails, the next target is not
+/// taken on its stored reading. Issue #4026: each is read once, and when
+/// every read fails the rotator stays.
 #[test]
 fn a_threshold_swap_with_no_limit_event_stays_when_the_confirmation_fails() {
     for (label, s) in BOTH {
         let f = fleet(&["a1", "a2", "a3", "d"], &[]);
         let out = route3(&f, s, rd(96.0, 40.0, None));
         assert_stayed(label, &f, out);
-        assert_eq!(TARGET_READS.with(Cell::get), 1, "{label}");
+        assert_eq!(TARGET_READS.with(Cell::get), 4, "{label}");
     }
 }
 
 /// AC7 and issue #3691: with room on the live login, a move is an upgrade,
-/// which is not due. A failed confirmation leaves the live login unchanged,
-/// and no alternative is accepted without confirmation.
+/// which is not due. Failed confirmations leave the live login unchanged:
+/// each candidate is read once (issue #4026), and none is accepted without
+/// confirmation.
 #[test]
-fn ac7_with_room_on_the_live_login_the_reread_cap_still_leaves_the_target_unknown() {
+fn ac7_with_room_on_the_live_login_no_target_is_taken_when_every_read_fails() {
     for (label, s) in BOTH {
         let f = fleet(&["a1", "a2", "a3", "d"], &[]);
         let out = route3(&f, s, rd(60.0, 40.0, None));
         let log = f.log();
         assert_ne!(out, CycleOutcome::Swapped, "{label}: {log}");
         assert!(f.live_is("work"), "{label}: {log}");
-        assert_eq!(TARGET_READS.with(Cell::get), 1, "{label}: {log}");
+        assert_eq!(TARGET_READS.with(Cell::get), 4, "{label}: {log}");
         assert!(!log.contains("unconfirmed"), "{label}: {log}");
     }
 }
