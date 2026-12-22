@@ -63,6 +63,7 @@ fn probed(reading: Reading, session: f64, week: f64, unknown: bool) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 

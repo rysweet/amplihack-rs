@@ -153,17 +153,18 @@ pub(super) fn cycle(
 }
 
 #[test]
-fn ordinary_cycles_keep_the_model_time_and_accept_a_lower_current_observation() {
+fn ordinary_cycles_keep_the_model_time_and_the_higher_figure_of_a_window() {
     exercise(&[], |f, ctx, start| {
         let reset = start + 60;
         let table = [("spare", reading(start, 100.0, 100.0, &[]))];
         for (offset, session, models, expected) in [
-            (0, 80.0, vec![(100.0, reset)], Some((100.0, start))),
-            (1, 81.0, vec![], Some((100.0, start))),
-            (2, 82.0, vec![(100.0, reset)], Some((100.0, start + 2))),
-            (3, 83.0, vec![], Some((100.0, start + 2))),
-            (4, 40.0, vec![(90.0, reset)], Some((100.0, start + 2))),
-            (5, 84.0, vec![(90.0, reset)], Some((90.0, start + 5))),
+            (0, 80.0, vec![(97.0, reset)], Some((97.0, start))),
+            (1, 81.0, vec![], Some((97.0, start))),
+            (2, 82.0, vec![(97.0, reset)], Some((97.0, start + 2))),
+            (3, 83.0, vec![], Some((97.0, start + 2))),
+            (4, 40.0, vec![(90.0, reset)], Some((97.0, start + 2))),
+            // Issue #3431: a week never falls within its window.
+            (5, 84.0, vec![(90.0, reset)], Some((97.0, start + 2))),
             (6, 40.0, vec![(98.0, reset)], Some((98.0, start + 6))),
             (7, 85.0, vec![(99.0, reset)], Some((99.0, start + 6))),
             (8, 86.0, vec![], Some((99.0, start + 6))),

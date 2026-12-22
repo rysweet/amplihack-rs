@@ -313,12 +313,13 @@ thread_local! {
 
 /// The login taken when `known` has Fable at that figure and `unknown`, at 5%
 /// of its all-models week and with no figure, gives `text` when it is read.
-/// It is read once for the model, whatever the read gives.
-fn taken(known: f64, text: Probed) -> (String, String) {
-    KNOWN.with(|k| k.set(known));
-    UNKNOWN.with(|u| *u.borrow_mut() = Some(text));
-    READS.with(|r| r.set(0));
+/// It is read once for the model, whatever the read gives. `text` is built on
+/// the fixture's clock, which `fleet` starts.
+fn taken(known: f64, text: impl Fn() -> Probed) -> (String, String) {
     let f = fleet(&["known", "unknown"], &[]);
+    KNOWN.with(|k| k.set(known));
+    UNKNOWN.with(|u| *u.borrow_mut() = Some(text()));
+    READS.with(|r| r.set(0));
     let table = [
         ("known", with_model(10.0, 40.0, known)),
         ("unknown", rd(10.0, 5.0, None)),
@@ -347,18 +348,19 @@ fn taken(known: f64, text: Probed) -> (String, String) {
 /// read gives.
 #[test]
 fn a_target_with_no_figure_for_the_model_is_read_and_ranked_again() {
-    for (known, text, wanted) in [
-        (94.0, with_model(10.0, 5.0, 20.0), "unknown"),
-        (94.0, with_model(10.0, 5.0, 97.0), "known"),
-        (94.0, rd(10.0, 5.0, None), "known"),
-        (94.0, Probed::failed(), "known"),
+    type Text = fn() -> Probed;
+    let rows: [(f64, Text, &str); 6] = [
+        (94.0, || with_model(10.0, 5.0, 20.0), "unknown"),
+        (94.0, || with_model(10.0, 5.0, 97.0), "known"),
+        (94.0, || rd(10.0, 5.0, None), "known"),
+        (94.0, Probed::failed, "known"),
         // No login with a figure has room.
-        (99.0, rd(10.0, 5.0, None), "unknown"),
-        (99.0, Probed::failed(), "unknown"),
-    ] {
-        let shown = format!("known at {known}, read {text:?}");
+        (99.0, || rd(10.0, 5.0, None), "unknown"),
+        (99.0, Probed::failed, "unknown"),
+    ];
+    for (row, (known, text, wanted)) in rows.into_iter().enumerate() {
         let (live, log) = taken(known, text);
-        assert_eq!(live, wanted, "{shown}: {log}");
+        assert_eq!(live, wanted, "row {row}: {log}");
     }
 }
 
@@ -366,7 +368,7 @@ fn a_target_with_no_figure_for_the_model_is_read_and_ranked_again() {
 /// reading is old: its 20% for the model is not taken as read now.
 #[test]
 fn an_old_text_run_of_a_target_shows_no_named_model() {
-    let (live, log) = taken(94.0, with_model(4.0, 5.0, 20.0));
+    let (live, log) = taken(94.0, || with_model(4.0, 5.0, 20.0));
     assert_eq!(live, "known", "{log}");
     assert!(
         log.contains("reread: unknown gave no week for Fable in this cycle"),

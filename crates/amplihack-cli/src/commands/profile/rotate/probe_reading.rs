@@ -116,6 +116,7 @@ pub(super) fn reading_to(who: &str, p: &Probe, err: &mut dyn Write) -> Probed {
         }
     }
     let mut probe = Probed::from_report(&p.report);
+    probe.text = p.source == Some(Source::Fallback);
     if !probe.windows.week_models.is_empty() {
         probe.windows.model_account = Some(
             p.model_login

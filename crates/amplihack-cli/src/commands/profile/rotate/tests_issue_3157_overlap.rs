@@ -177,6 +177,7 @@ fn full_before_reset(t: i64) -> Probed {
             no_session_limit: false,
         },
         passive: true,
+        text: false,
         observed_at: Some(t - 240),
         ..Probed::platform()
     }

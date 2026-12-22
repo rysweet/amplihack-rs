@@ -40,6 +40,7 @@ use super::rotate::decide::Reading;
 use super::rotate::settings::HostModels;
 use super::store::ProfileStore;
 use super::usage_codex::{self, CodexJsonRow, CodexView};
+use super::usage_older;
 use super::usage_parse::{UsageReport, UsageState, UsageWindow, parse_usage};
 use super::usage_request::ExtraUsageShape;
 use super::usage_source::{self, ClaudeGate, LazyBinary, Plan, Source, SourceEnv, Spend};
@@ -1676,7 +1677,8 @@ impl RowReader {
     /// Issue #4026: the usage endpoint gives no model's week, so a direct
     /// reading of the live login without a figure for a model the host names
     /// takes the model weeks of one `/usage` text run, and nothing else of
-    /// it. A run that fails leaves the reading as it is. None is made with
+    /// it. A run that fails leaves the reading as it is, and so does one
+    /// older than the reading (issue #3431). None is made with
     /// the probe method `direct`, or for a login whose sign-in has ended,
     /// since those start no `claude`.
     fn complete_models(
@@ -1701,7 +1703,10 @@ impl RowReader {
             return;
         }
         let text = claude(ProbeMode::Text, env.timeout.min(limit));
-        if text.error.is_none() && !text.report.week_models.is_empty() {
+        if text.error.is_none()
+            && !text.report.week_models.is_empty()
+            && !usage_older::report_older(&p.report, &text.report)
+        {
             p.report.week_models = text.report.week_models;
         }
     }

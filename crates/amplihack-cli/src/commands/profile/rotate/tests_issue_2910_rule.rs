@@ -89,6 +89,7 @@ fn m(who: &str, session: f64, week: f64) -> Measured {
         spend_limit: false,
         unknown: false,
         live_elsewhere: false,
+        model_unread: false,
     }
 }
 

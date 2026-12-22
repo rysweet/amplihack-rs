@@ -878,16 +878,20 @@ The weekly figure is the largest of the all-models week and every available
 model week. Request and text probes record each model's percentage, reset
 and observation time in the account's stored usage. Status-line updates also
 record model weeks when supplied. A later reading that omits a model keeps
-its previous observation until its reset, without changing its age. At the
-reset time the observation expires. A model percentage without a usable
+its previous observation until its reset, without changing its age. In one
+window a lower figure for a model does not replace a higher one: the higher
+one stays, with its own time. At the reset time the observation expires. A model percentage without a usable
 reset can affect the direct decision but is not retained for passive use.
 
 The usage endpoint gives no model's week. When `--models` names the models
 this host's sessions use, each cycle that reads the live login directly also
 runs the `/usage` text once for that login, to read their weeks. The next
 login is then ranked on its room for them, by the smaller of the model's room
-and the all-models room, and is read for them before it is taken. A login
-whose week for the model is not known ranks after those with a known figure.
+and the all-models room. A login with no figure for the model ranks beside
+those with one, on its all-models room, and is read for the model before it
+is taken. The choice is then made again on that figure. When the read fails
+or shows no named model, the login ranks after those with a figure and room,
+for that cycle. A login whose week for the model is spent ranks last.
 When no login has room for the model, `rotate status` prints
 `model room: no login has room for <model>`. See
 [The week of the model in use](../reference/profile-command.md#the-week-of-the-model-in-use).
@@ -1194,6 +1198,13 @@ newer observation time is not enough: the status line rewrites old figures
 with new times, so a lower cached figure in the same window, or with no
 reset time to compare, is read again. See the
 [cache recovery contract](../reference/profile-command.md#stale-live-reading).
+
+The `/usage` text can also show figures from before the last reading, with
+no time of its own (issue #3431). A text answer whose session or all-models
+week is one point or more below the last reading, with no later reset, is
+old. For the live login it is stale and is read again once; a second such
+answer counts as a failed read. The model weeks of an old text answer are not
+taken as read in the cycle, for the live login or for a target.
 
 Each cycle reads the live login itself with passive readings off as well
 (issue #3392). A stored reading is the server's figure when it was taken,

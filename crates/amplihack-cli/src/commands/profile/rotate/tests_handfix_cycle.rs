@@ -52,6 +52,7 @@ pub(super) fn m_spent(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileErro
             spend_limit: false,
             unknown: false,
             live_elsewhere: false,
+            model_unread: false,
         })
         .collect();
     let decision = decide(&ctx.settings, &Reading::EXHAUSTED, &measured, None, now());

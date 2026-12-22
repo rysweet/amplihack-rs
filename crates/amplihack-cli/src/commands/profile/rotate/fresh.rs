@@ -213,8 +213,8 @@ pub(super) fn settle_timed(
             if credit.contains(&to) || !model::read(ctx, &m, &to, state, (mode, left), &mut asked) {
                 break;
             }
-            // A week found spent leaves the next candidate its confirming read.
-            answered_read &= !extra.rejected.contains(&to);
+            // The next candidate, if the read moved the choice, keeps its confirming read.
+            answered_read = false;
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
             let state = (&mut probes, &mut extra, &mut lines);
             m = credit::read_on(ctx, m, &live, state, how, &mut spent, &mut decide)?;

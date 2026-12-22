@@ -807,6 +807,7 @@ fn record_taken_at<'a>(
     now: i64,
 ) -> Result<RecordOutcome, ProfileError> {
     use super::rotate::{decide::Probed, ledger::RotateState};
+    use super::usage_older::older_of;
     use super::usage_parse::UsageWindow;
     use usage::{Reading, ReadingSource, Window};
     if !recording_enabled(root) {
@@ -874,10 +875,20 @@ fn record_taken_at<'a>(
         };
         let five_hour = report.session.as_ref().and_then(bounded);
         let seven_day = report.week_all.as_ref().and_then(bounded);
+        let file = file.get_or_insert_with(|| state.load_usage_or_warn());
+        let old = file.accounts.get(&o.account);
+        // Issue #3431: the model weeks of a text answer older than the stored
+        // reading are as old as its other figures.
+        let fig = |w: Option<Window>| w.map(|w| (w.used_percentage, Some(w.resets_at)));
+        let old_text = old.is_some_and(|old| {
+            !taken.direct
+                && (older_of(fig(still_valid(old.five_hour)), fig(five_hour))
+                    || older_of(fig(still_valid(old.seven_day)), fig(seven_day)))
+        });
         let week_models: Vec<_> = report
             .week_models
             .iter()
-            .filter(|w| high_water.is_ok() && w.used_percentage.is_finite())
+            .filter(|w| high_water.is_ok() && !old_text && w.used_percentage.is_finite())
             .map(|w| usage::ModelWeek {
                 label: w.label.clone(),
                 used_percentage: w.used_percentage.clamp(0.0, 100.0),
@@ -889,8 +900,6 @@ fn record_taken_at<'a>(
         if five_hour.is_none() && seven_day.is_none() && week_models.is_empty() {
             continue;
         }
-        let file = file.get_or_insert_with(|| state.load_usage_or_warn());
-        let old = file.accounts.get(&o.account);
         let reading = Reading {
             // Issue #1818: a reading with no session limit keeps a stored
             // session window until its reset passes. A 0%, reset-less

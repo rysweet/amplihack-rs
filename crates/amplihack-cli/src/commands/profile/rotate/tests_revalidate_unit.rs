@@ -471,6 +471,7 @@ fn the_alert_counts_exhausted_candidates_whatever_their_figures() {
             spend_limit: false,
             unknown: false,
             live_elsewhere: false,
+            model_unread: false,
         };
         standing(Basis::Probe, super::decide::target::fit(&m, 95))
     };

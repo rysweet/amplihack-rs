@@ -7,14 +7,15 @@ use super::super::super::decide::{Probed, Reading};
 use super::super::super::fresh_msg;
 use super::super::super::measure;
 use super::super::super::observe::Measurement;
-use super::stored;
+use super::{old_text, stored};
 use crate::commands::profile::name::ProfileName;
 
 /// The outcome of [`reread_live`].
 pub(super) enum Reread {
     /// No read may be made: no hook, or `rotate stop`.
     Skipped,
-    /// A read was made and failed, or is older than the cycle may use.
+    /// A read was made and failed, or is older than the cycle may use, by
+    /// its time or, for a text answer, by its figures (issue #3431).
     Failed,
     /// A fresh direct reading.
     Fresh(Probed),
@@ -58,7 +59,7 @@ pub(super) fn reread_live(
     let older = ctx
         .live_series
         .last_for(name)
-        .is_some_and(|last| at < last.at);
+        .is_some_and(|last| at < last.at || old_text::below_last(&last, &p, after));
     if failed || at < t.saturating_sub(interval) || at > after || older {
         m.fresh_lines.push(fresh_msg::failed(name));
         return Reread::Failed;

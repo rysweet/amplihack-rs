@@ -7865,16 +7865,19 @@ order:
 2. model room: a login with no per-model week at or above `--week-at`
    ranks before one with such a week (issue #3689). A login without model
    room stays in the ranking and is the target only when no login has
-   model room. On a host whose `--models` setting names a model, a login
-   with a known week for it below `--week-at` ranks first, then one with no
-   known figure for it, then one with a model week at or above `--week-at`
-   (issue #4026);
+   model room. On a host whose `--models` setting names a model (issue
+   #4026): a login with no figure for the model ranks beside those with one,
+   on its all-models room, and is read for the model before it is taken. The
+   choice is then made again on that figure. When the read fails or shows no
+   named model, the login ranks after those with a figure and room, for that
+   cycle. A login whose week for the model is spent ranks last;
 3. tier: a login with session use below `--session-at` ranks before one at
    or above it;
 4. weekly room for the models `--models` names (issue #4026): the smaller of
    the room in the model's week and in the all-models week, larger first.
-   With several models named, the fullest of the weeks shown counts. With
-   none named, this key ranks nothing;
+   With several models named, the fullest of the weeks shown counts. A
+   login with no figure for them counts its all-models room, the most the
+   smaller of the two can be. With none named, this key ranks nothing;
 5. room, `floor(100 - max(session, week))`, larger first;
 6. week use, lower first;
 7. live elsewhere again, for two logins without room: one no other rotator
@@ -8304,8 +8307,9 @@ holds none. The `/usage` text does. With a model named:
 - **The live login, every cycle.** When the live login was read directly and
   the reading has no week for a named model, the cycle runs the `/usage`
   text once, for the live login alone, and takes only the model weeks from
-  it. The run ends after half of the cycle's wait at the latest. When it
-  gives no figure, the direct reading stands with the model week the rotator
+  it. This is a second usage request for the live login in every such cycle.
+  The run ends after half of the cycle's wait at the latest. When it gives no
+  figure, or is [older than the direct reading](#stale-live-reading), the direct reading stands with the model week the rotator
   holds from an earlier reading, and the `cycle` line gives that figure's age
   as `model-cached=<n>s`. The projected move counts a model's week as it
   counts the all-models week.
@@ -8313,12 +8317,18 @@ holds none. The `/usage` text does. With a model named:
   [Ranking](#ranking).
 - **The target, before it is taken.** A confirmed plan target whose week for
   a named model was not read in this cycle is read once by the `/usage` text,
-  within what is left of the confirmation's time limit. A week at or above
-  `--week-at` rejects it, and the next candidate is tried. A read that shows
-  no named model, or fails, does not keep the login out: the line
+  within what is left of the confirmation's time limit. The choice is then
+  made again on that figure, so another login is taken if it now has more
+  room. A week at or above `--week-at` rejects the target, and the next
+  candidate is tried. A read that fails, shows no named model or is older
+  than the target's own reading puts the login after those with a figure and
+  room, for that cycle. It is still taken when no such login is left: the line
   `reread: <name> gave no week for <models> in this cycle; judged on its other figures`
   is written, and the [call naming the model](#a-model-this-host-uses) still
   applies.
+- **A figure kept.** In one window a lower figure for a model does not
+  replace a higher one. The higher one stays, with its own time, so the
+  `cycle` line shows its age. A later reset starts a new window.
 - **No login with room.** Today's rules decide, and
   [`rotate status`](#rotate-status) prints `model room: no login has room for
   <models>`.
@@ -9418,7 +9428,7 @@ hours, so its reset is hours later.
 | More than one hour later (a new window) | Clears the series, then is added | Clears the series, then is added |
 | Within one hour (the same window) | Stale: not added; the series is kept | Added |
 | More than one hour earlier (an ended window) | Stale: not added | Stale: not added |
-| Unknown on either side | A cached figure is [read again](#stale-live-reading) first; a direct read clears the series, then is added | Added |
+| Unknown on either side | A cached figure, or a text answer while the last point's window is open, is [read again](#stale-live-reading) first; a direct read clears the series, then is added | Added |
 
 The series is cleared when:
 
@@ -9459,7 +9469,13 @@ The live reading is *stale* when any of these holds:
   point in the same session window, or in a window whose reset time is
   unknown, or comes from an earlier window. Its observation time does not
   matter: use never falls within one window.
-
+- **Old text answer.** A reading that a `claude` fallback answered has a
+  session or all-models week one point or more below the last point's, with
+  no reset more than one hour later (issue #3431). The `/usage` text can show
+  figures from before the last reading, with no time of its own. When the
+  live re-read gives such an answer as well, it counts as a failed re-read,
+  and the [near-threshold rule](#failed-or-stale-reading-near-the-threshold)
+  applies.
 - **Below the highest reading.** The reading is lower than the login's
   [highest reading](#highest-reading-in-a-window) in the same window. The
   decision uses the highest figure in its place.
@@ -14419,10 +14435,10 @@ run and prints their `reread:` lines; see
 | `stay: live probe failed (<k>/3)` | The live probe failed for the `k`th cycle in a row; no swap yet. |
 | `stay: live read answered HTTP 429, not counted as a failed probe` | The live read answered HTTP 429, or was declined under the retry deadline an earlier 429 set. The count of [failed live probes](#rotate-failed-live-probes) is left as it was, and the failed-probe swap is not made. |
 | `reread: <name> reading stale s=<n>% w=<n>%; fresh s=<n>% w=<n>%` | The chosen swap target received its required confirmation by the [probe method](#probe-method), with passive readings off. The first figures are those the decision used, the second those of the new read, formatted as in the `swap` line (`w=?` when no weekly window was read). The decision was then made again on the new figures. |
-| `stale live reading; re-read` | The live login's reading was [frozen, old or lagging](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |
+| `stale live reading; re-read` | The live login's reading was [frozen, old, lagging or an old text answer](#stale-live-reading) and was read again by the configured probe method, with passive readings off. A direct read uses the supplied home's live credentials and never refreshes them. Written at most once per cycle, before the decision. The line holds no name or figures. |
 | `reread: <name> live <stored direct reading\|direct re-read> <figures> observed <epoch\|none>` | Issue #3804. Written after `stale live reading; re-read`, before any `failed` line: which source answered the live re-read, the figures it returned, written as in the `swap` line (`s=<n>% w=<n>%` rounded down, `exhausted s=<n>% w=<n>%` for a full reading, `failed`, or `unknown, still running`), and the reading's observation time in epoch seconds (`none` when it carried none). See [Repeated readings after failed re-reads](#repeated-readings-after-failed-re-reads). |
 | `reread: <name> model week read; w=<n>%(<model>)` | Issue #4026. The chosen target was read by the `/usage` text for the models `--models` names, one figure for each model shown. The decision was then made again. See [The week of the model in use](#the-week-of-the-model-in-use). |
-| `reread: <name> gave no week for <models> in this cycle; judged on its other figures` | Issue #4026. That read failed, showed no named model or had no time left. It does not keep the target out. |
+| `reread: <name> gave no week for <models> in this cycle; judged on its other figures` | Issue #4026. That read failed, showed no named model, was older than the target's own reading or had no time left. The target ranks after those with a figure and room for this cycle, and is still taken when no such login is left. |
 | `reread: <name> not read; the cycle's one confirming read answered for another login` | Issue #4026. The live login can still run and the confirming read of an earlier candidate answered, so this candidate was left unread. It is considered again in the next cycle. |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the live login met a limit this cycle. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
 | `reread: <name> not read again after its own HTTP 429; treated as unknown` | Issue #3962. A plan login whose stored reset has passed is not read again, because its own read in the cycle answered HTTP 429. A 429 on another login's read does not stop a read. |

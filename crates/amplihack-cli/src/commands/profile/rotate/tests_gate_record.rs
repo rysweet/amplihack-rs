@@ -382,6 +382,7 @@ fn probed(session: f64, resets_at: i64) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 
@@ -393,6 +394,7 @@ fn measured(name: &str, p: &Probed) -> Measured {
         spend_limit: false,
         unknown: false,
         live_elsewhere: false,
+        model_unread: false,
     }
 }
 
@@ -510,6 +512,7 @@ fn probed2(session: f64, week: f64) -> Probed {
         observed_at: None,
         carried: false,
         passive: false,
+        text: false,
     }
 }
 

@@ -31,7 +31,7 @@ pub const SESSION_WINDOW_SECS: i64 = 5 * 3600;
 /// and the status line stores it to the second, so the two can differ by
 /// up to an hour. The next window starts no earlier than this one's reset
 /// and lasts [`SESSION_WINDOW_SECS`], so its reset is hours later.
-pub const SAME_WINDOW_SECS: i64 = 3600;
+pub const SAME_WINDOW_SECS: i64 = crate::commands::profile::usage_older::SAME_WINDOW_SECS;
 
 /// One live reading: when it was read, its session use, and when its
 /// session window resets (`None` when the reading gave no reset time).
