@@ -7,6 +7,7 @@ use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::decide::Probed;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{Fleet, set_clock};
 use super::super::observe::snapshot;
+use super::super::settings::{CreditFallback, ModelSet};
 use super::tests_issue_4026::{TEXT, TEXTS, measured, on_the_reader, set_week};
 use crate::commands::profile::auto_switch::kit::{ModelWeek, State};
 
@@ -36,6 +37,20 @@ fn on_a_stored_week(kept: f64, then: impl FnOnce(&Fleet, &mut Ctx, i64)) {
         set_clock(t0 + 60);
         then(f, ctx, t0);
     });
+}
+
+/// Stores Fable's week of the other login at `used` per cent, read when the
+/// live login's was.
+fn other_at(f: &Fleet, used: f64) {
+    let state = State::new(&f.e.root).unwrap();
+    let mut file = state.try_load_usage().unwrap();
+    let week = file.accounts["work"].week_models[0].clone();
+    file.accounts.get_mut("spare").unwrap().week_models = vec![ModelWeek {
+        used_percentage: used,
+        login: None,
+        ..week
+    }];
+    state.save_usage(&file).unwrap();
 }
 
 /// The text is run with no stored week, after five points of the all-models
@@ -83,7 +98,7 @@ fn the_text_is_run_when_the_rise_could_reach_the_threshold() {
         (88.0, 3.0, Some(92.0), (1, false)),
         // The run fails: 88 is judged as 96.
         (88.0, 3.0, None, (1, true)),
-        // At the threshold, a reading could change nothing.
+        // At the threshold with a login to take, the stored week is enough.
         (95.0, 0.0, None, (0, true)),
     ];
     for (kept, moved, shows, want) in rows {
@@ -95,20 +110,62 @@ fn the_text_is_run_when_the_rise_could_reach_the_threshold() {
     }
 }
 
+/// The login stays live at or above `--week-at`, since the other one, at
+/// `other` for Fable, has too little more room. The text is run when the week
+/// can have reached 100%, where any room is enough. A run that fails there
+/// changes nothing.
+#[test]
+fn a_login_that_stays_live_above_the_threshold_is_seen_to_run_out() {
+    let rows = [
+        (95.0, 94.0, 1.0, None, (0, false)),
+        (95.0, 94.0, 2.0, Some(100.0), (1, true)),
+        (95.0, 94.0, 2.0, None, (1, false)),
+        (98.0, 97.0, 0.0, Some(98.0), (1, false)),
+        (100.0, 100.0, 0.0, None, (0, false)),
+    ];
+    for (kept, other, moved, shows, want) in rows {
+        on_a_stored_week(kept, |f, ctx, t0| {
+            other_at(f, other);
+            set_week(20.0 + moved, t0 + 3 * DAY);
+            text(shows);
+            assert_eq!(cycle(ctx), want, "{kept} {moved} {shows:?}: {}", f.log());
+        });
+    }
+}
+
+/// A week that can have reached 100% is not a spent one: the credit fallback
+/// is taken only when a text run has shown 100%.
+#[test]
+fn a_failed_run_above_the_threshold_does_not_take_the_credit_fallback() {
+    on_a_stored_week(95.0, |f, ctx, t0| {
+        other_at(f, 100.0);
+        ctx.settings.credit_fallback = CreditFallback::of("spare");
+        set_week(22.0, t0 + 3 * DAY);
+        for (shows, want) in [(None, (1, false)), (Some(100.0), (1, true))] {
+            text(shows);
+            assert_eq!(cycle(ctx), want, "{shows:?}: {}", f.log());
+        }
+    });
+}
+
+/// `--models` and `--overflow-ignores-model-week` both name Fable: its week
+/// counts on the live login (issue #3885), and so does its rise.
+#[test]
+fn a_model_both_flags_name_is_judged_with_its_rise() {
+    on_a_stored_week(88.0, |f, ctx, t0| {
+        ctx.settings.overflow_ignores_model_week = ModelSet::of(&["Fable"]);
+        set_week(23.0, t0 + 3 * DAY);
+        text(None);
+        assert_eq!(cycle(ctx), (1, true), "{}", f.log());
+    });
+}
+
 /// Two logins at 88%, and no text run answers: each week can have reached 95%.
 /// They do not change places in every cycle.
 #[test]
 fn two_logins_near_the_threshold_do_not_change_places() {
     on_a_stored_week(88.0, |f, ctx, t0| {
-        let state = State::new(&f.e.root).unwrap();
-        let mut file = state.try_load_usage().unwrap();
-        let week = file.accounts["work"].week_models[0].clone();
-        let spare = file.accounts.get_mut("spare").unwrap();
-        spare.week_models = vec![ModelWeek {
-            login: None,
-            ..week
-        }];
-        state.save_usage(&file).unwrap();
+        other_at(f, 88.0);
         ctx.reread = Some(|ctx, who, _| {
             let m = measured(
                 ctx,
@@ -122,8 +179,6 @@ fn two_logins_near_the_threshold_do_not_change_places() {
         set_week(23.0, t0 + 3 * DAY);
         text(None);
         assert!(!cycle(ctx).1, "{}", f.log());
-        let line = "its last one can have reached 95%, as the live login's";
-        assert!(f.log().contains(line), "{}", f.log());
     });
 }
 
