@@ -30,6 +30,10 @@ Fixes [#4031](https://github.com/rysweet/amplihack-rs/issues/4031).
   in two cycles, are both below it. One low reading alone does not end it.
   The login's stored model figures from before the first low reading go with
   it.
+- The projection of the live login's use no longer counts readings from before
+  a reset. Its week, a model's week and a session that fell are projected from
+  the readings after it. Before this, the older figures hid the rise until they
+  had left the series.
 - The rotate log has a `reset:` line for each login whose reset was seen,
   naming what ended.
 - The `unrecord:` line for a record that a reading ended now says that the

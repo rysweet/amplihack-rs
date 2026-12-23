@@ -188,8 +188,7 @@ pub(super) fn record(
         rechecked: d.resets.0,
     };
     let named = (d.first, recorded_live, d.probed);
-    let swapped = d.swapped.is_some();
-    for line in reset_seen::settle(ctx, l, named, read, d.resets.1, swapped, d.t) {
+    for line in reset_seen::settle(ctx, l, named, read, d.resets.1, d.t) {
         out.emit(now(), &line);
     }
     let (s, m, t) = (&ctx.settings, d.measured_at, d.t);

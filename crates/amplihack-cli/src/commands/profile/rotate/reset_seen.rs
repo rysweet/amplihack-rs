@@ -286,16 +286,14 @@ fn remove(l: &mut RotateLedger, name: &ProfileName, which: Low) -> Peaks {
 /// The model figures go first. When their file cannot be written, the peak,
 /// its mark and the highest week stay, and the next low reading tries again.
 ///
-/// The live login's series refuses a lower session in the same window, so it
-/// starts again when that login's session peak ends, unless the cycle
-/// `swapped`, which started it again already.
+/// The live login's series drops its figures from before the reset too
+/// (`Series::after_reset`).
 pub fn settle(
     ctx: &mut Ctx,
     l: &mut RotateLedger,
     (snap, live, probes): (&Snap, Option<&ProfileName>, Option<&Probes>),
     read: Read<'_>,
     unrecorded: &[(ProfileName, LimitModel)],
-    swapped: bool,
     now: i64,
 ) -> Vec<String> {
     let mut lines = Vec::new();
@@ -314,9 +312,7 @@ pub fn settle(
             match forget_models(ctx, snap, name, since) {
                 Ok(models) => {
                     let peaks = remove(l, name, ended);
-                    if live == Some(name) && peaks.session.is_some() && !swapped {
-                        ctx.live_series.clear();
-                    }
+                    ctx.live_series.after_reset(name, since, p);
                     let by = match (p.text, ended.waits()) {
                         (true, _) => ResetBy::Text,
                         (false, true) => ResetBy::TwoDirect,

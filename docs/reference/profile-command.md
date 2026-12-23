@@ -9581,8 +9581,17 @@ The series is cleared when:
   with no reset time to compare, a direct read gives a lower session figure
   (a new session window). A cached figure cannot establish that reset by
   its observation time;
+- the live login's allowance is seen to have been
+  [reset](#a-login-reset-before-its-window-ends) and its session figure is
+  lower than the last point's in the same window, a figure the series had
+  refused;
 - a different login becomes live, or a swap completes;
 - the live login cannot be identified.
+
+When the session figure did not fall with the reset, the series keeps its
+points, and only their weekly figures from before the reset are dropped. The
+session keeps its rate, and the rise of each week is measured from the first
+reading after the reset.
 
 The series is not read from or written to disk. Restarting the rotator
 starts it empty.
@@ -9626,8 +9635,10 @@ The live reading is *stale* when any of these holds:
   [reset](#a-login-reset-before-its-window-ends). The text gives a session's
   end as a time of day, so the end of a window that is over reads as the next
   day's. An end more than six hours ahead, which no session window has, is
-  therefore not taken as a later window. Any other answer with a lower figure
-  is set aside. When the live re-read gives
+  therefore not taken as a later window. Where the stored reading has no open
+  session, there is none to compare with: the lower week is taken once the
+  session of the new window rises, or at the first direct reading. Any other
+  answer with a lower figure is set aside. When the live re-read gives
   an old answer as well, it counts as a failed re-read, and the [near-threshold rule](#failed-or-stale-reading-near-the-threshold)
   applies.
 - **Below the highest reading.** The reading is lower than the login's
