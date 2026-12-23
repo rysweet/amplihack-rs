@@ -8322,6 +8322,10 @@ holds none. The `/usage` text does. With a model named:
   the all-models week is now above the one the model was last read at. The
   text is run when one of these is true:
   - `kept` is below `--week-at` and `kept + 2 × (moved + 1)` reaches it;
+  - `kept` is at or above `--week-at` and below 100, and
+    `kept + 2 × (moved + 1)` reaches 100. The login is still live only
+    because no other has enough more room, and once its week is spent any
+    login with room is taken;
   - `moved` is 5 or more;
   - the all-models week is lower than at the model's last reading, or is in
     another window;
@@ -8339,9 +8343,12 @@ holds none. The `/usage` text does. With a model named:
   [older than the direct reading](#stale-live-reading). For example, with
   `--week-at 95`, a model last read at 88% with the all-models week 3 points
   higher since is judged at 96%. The next cycle runs the text again. A stored
-  week already at or above `--week-at` makes the move due as it is. Without a
-  text run to correct it, with the probe method `direct` and in a
-  `--dry-run`, the stored week is judged as it stands.
+  week already at or above `--week-at` makes the move due as it is, and is
+  judged as it stands also when the text run fails: a week that can have
+  reached 100% is not taken for a spent one, which would let the
+  [credit fallback](#rotate-credit-fallback) be taken while the login may
+  still have room. Without a text run to correct it, with the probe method
+  `direct` and in a `--dry-run`, the stored week is judged as it stands.
 - **The ranking.** Targets rank on their room for the model; see
   [Ranking](#ranking).
 - **The target, before it is taken.** A confirmed plan target whose week for
@@ -9718,8 +9725,9 @@ the rise of one (issue
 [#4035](https://github.com/rysweet/amplihack-rs/issues/4035)). A weekly rate
 of `0` or less is no rate. Each week below
 `--week-at` is projected by the same `ahead`, a per-model week that
-`--overflow-ignores-model-week` names excepted. The stored week of a named
-model counts with the most it can have risen since it was read; see
+`--overflow-ignores-model-week` names excepted. The stored week of a
+model that `--models` names counts with the most it can have risen since it
+was read, also when `--overflow-ignores-model-week` names it; see
 [The week of the model in use](#the-week-of-the-model-in-use). When the largest projected
 week reaches `--week-at`, the decision runs again with that figure as the
 live week, as for a projected session, and a threshold swap it gives is
@@ -9738,8 +9746,11 @@ fallback's check for another plan login with room included. The rate is the
 live login's: the work moves with the swap, and the series holds no other
 login. A window whose stated reset falls within `ahead` is not judged, as it
 is back to 0 before the next move. With no rate, no target is passed over
-on this ground. A cycle whose only targets cannot last has no move. The
-limit is 99%, not 100%: readings are whole per cents, and the issue's live
+on this ground. In a cycle that did not read the live login's week for a
+model there is no rate for that model, so no target is passed over on its
+week for it (issue
+[#4035](https://github.com/rysweet/amplihack-rs/issues/4035)). A cycle
+whose only targets cannot last has no move. The limit is 99%, not 100%: readings are whole per cents, and the issue's live
 login answered HTTP 429 after it read 99%. At 100%, a target at 98% with the
 live week rising 2 points a cycle sat on the boundary, and a second of clock
 decided whether it was taken.

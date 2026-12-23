@@ -10,7 +10,6 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::usage_older;
 use crate::commands::profile::usage_parse::UsageWindow;
-use amplihack_utils::limit_model::LimitModel;
 
 /// Whether the model week `w` of the probe `p` was read before it: in an
 /// earlier cycle, or before the stored reading `p` shows.
@@ -26,9 +25,13 @@ pub(in crate::commands::profile::rotate) fn kept(
 /// The week the live login `name` is judged on for the models the host names
 /// and whose week was not read in this cycle: the largest of the [`kept`]
 /// weeks below `--week-at`, each with the most it can have risen since it was
-/// read ([`usage_older::risen`]). `None` with no such week, and where no
-/// `/usage` text is run that could correct the figure (a dry run, the probe
-/// method `direct`): the kept week then stands as it is.
+/// read ([`usage_older::risen`]). One at or above it stands as it is: the
+/// move is due, and a week that can have reached 100% is not a spent one.
+/// `--overflow-ignores-model-week` changes nothing here, since a model that
+/// `--models` names counts on the live login despite it (issue #3885).
+/// `None` with no such week, and where no `/usage` text is run that could
+/// correct the figure (a dry run, the probe method `direct`): the kept week
+/// then stands as it is.
 pub(in crate::commands::profile::rotate) fn risen(
     ctx: &Ctx,
     m: &Measurement,
@@ -41,12 +44,8 @@ pub(in crate::commands::profile::rotate) fn risen(
     let s = &ctx.settings;
     let known = m.seen.extra.model_evidence.as_ref()?.get(name)?;
     let week = p.windows.week.map(|w| (w.used, w.resets_at));
-    let ignored = |w: &UsageWindow| {
-        let model = LimitModel::parse(&w.label);
-        model.is_some_and(|m| s.overflow_ignores_model_week.contains(m.noun()))
-    };
     (p.windows.week_models.iter())
-        .filter(|w| named(s.models, w) && !ignored(w) && kept(w, p, m.measured_at))
+        .filter(|w| named(s.models, w) && kept(w, p, m.measured_at))
         .filter(|w| w.used_percentage < f64::from(s.week_at))
         .map(|w| {
             let then = known.all_models.get(&w.label).copied();

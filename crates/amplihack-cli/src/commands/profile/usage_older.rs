@@ -46,14 +46,15 @@ pub fn risen(kept: f64, then: Option<Figure>, now: Option<Figure>) -> f64 {
     kept + RISE * (points.unwrap_or(0.0) + 1.0)
 }
 
-/// Issue #4035: whether a model's week read at `kept` per cent, below or at
-/// `week_at`, has to be read again: the all-models week has moved
-/// [`READ_AGAIN`] points, is lower or is in another window, or the kept week
-/// can have reached `week_at` ([`risen`]). A week already there is due to be
-/// left on the figure kept.
+/// Issue #4035: whether a model's week read at `kept` per cent has to be read
+/// again: the all-models week has moved [`READ_AGAIN`] points, is lower or is
+/// in another window, or the kept week can have reached ([`risen`]) the next
+/// figure that changes a decision. That is `week_at`, where the login is due
+/// to be left, and from there 100, where any login with room is better.
 pub fn read_again(kept: f64, then: Option<Figure>, now: Option<Figure>, week_at: f64) -> bool {
     let points = then.zip(now).and_then(|(then, now)| moved(then, now));
-    points.is_none_or(|p| p >= READ_AGAIN) || (kept < week_at && risen(kept, then, now) >= week_at)
+    let next = if kept < week_at { week_at } else { 100.0 };
+    points.is_none_or(|p| p >= READ_AGAIN) || (kept < next && risen(kept, then, now) >= next)
 }
 
 /// Whether `new` is lower than `last` with no later reset, so that no new

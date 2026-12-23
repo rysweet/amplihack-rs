@@ -887,9 +887,10 @@ this host's sessions use, the rotator also runs the `/usage` text for the
 live login, to read their weeks. It does so only in a cycle in which the
 answer could matter: when the all-models week has risen by 5 points since
 the last run, when it has fallen or started again, or when the model's week
-can have reached `--week-at`, counted at two points for each point of the
-all-models week. In the other cycles the stored model week stands, and the
-cycle line gives its age as `model-cached=<n>s`. The next
+can have reached `--week-at`, or 100% for a login that stays live above
+`--week-at`, counted at two points for each point of the all-models week. In
+the other cycles the stored model week stands, and the cycle line gives its
+age as `model-cached=<n>s`. The next
 login is then ranked on its room for them, by the smaller of the model's room
 and the all-models room. A login with no figure for the model ranks beside
 those with one, on its all-models room, and is read for the model before it
