@@ -194,7 +194,12 @@ fn a_later_session_window_is_followed_after_the_week_was_reset() {
             )
         };
         let first = (last, (40.0, 80.0, 0, Source::Fallback));
-        let (at, f) = watch([first].into_iter().chain((1..=10).map(text)), |_, _| {});
+        let mut peaks = Vec::new();
+        let (at, f) = watch([first].into_iter().chain((1..=10).map(text)), |_, f| {
+            peaks.push((week_peak(f), f.log().matches(" reset: work ").count()))
+        });
+        // The first answer that is followed ends the week's peak too.
+        assert_eq!(peaks[..2], [(80.0, 0), (1.0, 1)], "{later}: {}", f.log());
         let at = at.unwrap_or_else(|| panic!("{later}: no move: {}", f.log()));
         let used = session((at - last) / 60 - 1);
         assert!(
