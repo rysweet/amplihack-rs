@@ -16,10 +16,21 @@
 //! point or more above the session's peak in the same window and its week is
 //! below the week's: an old answer cannot show a higher session than the
 //! last reading (`usage_older.rs`), so its lower week is a reset. The live
-//! login is often read by the text alone, which gives no direct reading.
+//! login is often read by the text alone, which gives no direct reading. In a
+//! later session window the login's session peak is gone, so there the text
+//! ends the week's peak at the first answer above the session peak that the
+//! window's earlier answers left.
 //!
 //! The login's model figures observed before the first low reading go with
 //! the peak: they were measured before the reset.
+//!
+//! The ledger keeps a bounded number of logins (`high_water.rs`), so a login
+//! can have no week peak. Its model figures would then outlive a reset. The
+//! watch therefore holds the highest week it has read of each login in its
+//! window (`Low::top`), and one direct reading a point or more below that,
+//! with no peak above the reading, ends the model figures from before it. One
+//! is enough here: a login with no figure for a model is read for it before
+//! it is taken (issue #4026), so an old direct answer costs one text run.
 //!
 //! The login the cycle read for `walk_recheck.rs` is decided on that reading
 //! from the first low one. Its kept reading had no room, and so has its peak,
@@ -28,8 +39,8 @@
 //! while it was full (`swapped_away`) waits for the second, so that one old
 //! answer straight after a swap cannot bring it back (issue #3181).
 //!
-//! The notes are held in memory (`Stored::lows`), so a restart costs one
-//! more low reading and the ledger's format is unchanged.
+//! The notes and the highest weeks are held in memory (`Stored::lows`), so a
+//! restart costs one more low reading and the ledger's format is unchanged.
 
 use super::super::RotateLedger;
 use super::{Peak, Peaks, Win, figures, open, resets};
@@ -39,9 +50,10 @@ use crate::commands::profile::rotate::cycle::Ctx;
 use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::fresh::live::{Window, window};
 use crate::commands::profile::rotate::fresh::made_read;
-use crate::commands::profile::rotate::fresh_msg;
+use crate::commands::profile::rotate::fresh_msg::{self, ResetBy};
 use crate::commands::profile::rotate::observe::{Probes, Snap};
-use crate::commands::profile::usage_older::above;
+use crate::commands::profile::usage_older::{Figure, above, older_of};
+use amplihack_utils::limit_model::LimitModel;
 use std::collections::HashMap;
 
 /// How far below a peak a reading is low, in points, so that rounding does
@@ -62,9 +74,16 @@ struct Mark {
 pub struct Low {
     session: Option<Mark>,
     week: Option<Mark>,
+    /// The highest all-models week read of the login in its window.
+    top: Option<Figure>,
 }
 
 impl Low {
+    /// Whether a first low reading waits for a second one.
+    pub fn waits(&self) -> bool {
+        self.since().is_some()
+    }
+
     /// The earliest mark: model figures from before it are not counted.
     fn since(&self) -> Option<i64> {
         [self.session, self.week]
@@ -122,27 +141,51 @@ fn judge(
     }
 }
 
-/// The marks of `name` after `p`, and those of them whose peak it ends.
+/// What a reading makes of a login's marks.
+struct After {
+    /// The marks after it.
+    next: Low,
+    /// Those of them whose peak it ends.
+    ended: Low,
+    /// When its cycle started measuring, if it is a direct reading that shows
+    /// a reset of a week with no peak above it (module documentation).
+    fell: Option<i64>,
+}
+
+/// What `p` makes of the marks `low` of `name`.
 fn after(
     low: Low,
     (l, name): (&RotateLedger, &ProfileName),
     p: &Probed,
     read: Read<'_>,
     now: i64,
-) -> (Low, Low) {
+) -> After {
     let peaks = l.high_water.0.get(name.as_str());
     let peaks = peaks.cloned().unwrap_or_default();
     let (session_peak, week_peak) = (open(peaks.session, now), open(peaks.week, now));
     // Read in a session window that has since reset: an old reading.
     let old = resets(p.windows.session).is_some_and(|r| r <= now);
     let read_now = made_read(p, read.at) && !old;
+    let figure = figures(p).1.map(|used| (used, resets(p.windows.week)));
     if read_now && p.text && text_shows_reset(session_peak, week_peak, p) {
-        let week = Some(Mark {
+        let mark = Mark {
             at: read.at,
             as_read: true,
-        });
-        let session = None;
-        return (Low { week, ..low }, Low { session, week });
+        };
+        let ended = Low {
+            week: Some(mark),
+            ..Low::default()
+        };
+        let next = Low {
+            week: Some(mark),
+            top: figure,
+            ..low
+        };
+        return After {
+            next,
+            ended,
+            fell: None,
+        };
     }
     // Issue #3431: a `/usage` text answer is not a direct reading.
     let (session, week) = if read_now && !p.text {
@@ -160,21 +203,36 @@ fn after(
     let week = (week, resets(p.windows.week));
     let (s, s_ends) = judge(low.session, session_peak, session, new);
     let (w, w_ends) = judge(low.week, week_peak, week, new);
-    let next = Low {
-        session: s,
-        week: w,
+    let direct = read_now && !p.text;
+    let fell = direct && above(low.top, figure) && !above(peak(week_peak), figure);
+    // An older or lower figure leaves the highest one, unless it is a reset.
+    let top = if fell || w_ends || !older_of(low.top, figure) {
+        figure.or(low.top)
+    } else {
+        low.top
     };
-    let ended = Low {
-        session: s.filter(|_| s_ends),
-        week: w.filter(|_| w_ends),
-    };
-    (next, ended)
+    After {
+        next: Low {
+            session: s,
+            week: w,
+            top,
+        },
+        ended: Low {
+            session: s.filter(|_| s_ends),
+            week: w.filter(|_| w_ends),
+            top: None,
+        },
+        fell: fell.then_some(read.at),
+    }
+}
+
+fn peak(p: Option<Peak>) -> Option<Figure> {
+    p.map(|p| (p.used, Some(p.resets_at)))
 }
 
 /// Whether the text answer `p` shows a session above its peak and a week
 /// below its own, each in the peak's window (module documentation).
 fn text_shows_reset(session: Option<Peak>, week: Option<Peak>, p: &Probed) -> bool {
-    let peak = |p: Option<Peak>| p.map(|p| (p.used, Some(p.resets_at)));
     let read = |w: Option<Win>| w.map(|w| (w.used, w.resets_at));
     above(read(p.windows.session), peak(session)) && above(peak(week), read(p.windows.week))
 }
@@ -182,8 +240,8 @@ fn text_shows_reset(session: Option<Peak>, week: Option<Peak>, p: &Probed) -> bo
 /// Takes the peaks of `name` that do not bound its reading `p` out of `l`, a
 /// copy of the ledger a decision reads: those `p` ends, and those of a login
 /// decided on its reading as read. Returns the time before which the login's
-/// model figures do not count, when one was taken out. The ledger file and
-/// the marks change only in [`settle`].
+/// model figures do not count, when one was taken out or `p` shows a reset
+/// without one. The ledger file and the marks change only in [`settle`].
 pub fn lift(
     lows: &Lows,
     l: &mut RotateLedger,
@@ -192,13 +250,14 @@ pub fn lift(
     now: i64,
 ) -> Option<i64> {
     let low = lows.get(name).copied().unwrap_or_default();
-    let (next, ended) = after(low, (l, name), p, read, now);
+    let After { next, ended, fell } = after(low, (l, name), p, read, now);
     let lifted = Low {
         session: ended.session.or(next.session.filter(|m| m.as_read)),
         week: ended.week.or(next.week.filter(|m| m.as_read)),
+        top: None,
     };
     remove(l, name, lifted);
-    lifted.since()
+    lifted.since().max(fell)
 }
 
 /// Takes the peaks of `name` that `which` marks out of `l`.
@@ -216,10 +275,11 @@ fn remove(l: &mut RotateLedger, name: &ProfileName, which: Low) -> Peaks {
 /// ends the peaks they end, in `l`, with the model figures from before the
 /// first low reading, in `usage.json` and in the watch's memory.
 /// Called under the state lock, before the cycle's own figures are kept.
-/// Returns a line for each login with a peak that ended.
+/// Returns a line for each login that was reset, which also names the records
+/// of a limit on one model that the cycle's readings ended (`unrecorded`).
 ///
-/// The model figures go first. When their file cannot be written, the peak
-/// and its mark stay, and the next low reading tries again.
+/// The model figures go first. When their file cannot be written, the peak,
+/// its mark and the highest week stay, and the next low reading tries again.
 ///
 /// The live login's series refuses a lower session in the same window, so it
 /// starts again when that login's session peak ends, unless the cycle
@@ -229,6 +289,7 @@ pub fn settle(
     l: &mut RotateLedger,
     (snap, live, probes): (&Snap, Option<&ProfileName>, Option<&Probes>),
     read: Read<'_>,
+    unrecorded: &[(ProfileName, LimitModel)],
     swapped: bool,
     now: i64,
 ) -> Vec<String> {
@@ -239,21 +300,35 @@ pub fn settle(
     let named = live.map(|n| (n, live_probe));
     for (name, p) in named.into_iter().chain(others.iter().map(|(n, p)| (n, p))) {
         let low = ctx.stored.lows.remove(name).unwrap_or_default();
-        let (mut next, ended) = after(low, (l, name), p, read, now);
-        if let Some(since) = ended.since() {
+        let After {
+            mut next,
+            ended,
+            fell,
+        } = after(low, (l, name), p, read, now);
+        if let Some(since) = ended.since().max(fell) {
             match forget_models(ctx, snap, name, since) {
                 Ok(models) => {
                     let peaks = remove(l, name, ended);
                     if live == Some(name) && peaks.session.is_some() && !swapped {
                         ctx.live_series.clear();
                     }
+                    let by = match (p.text, ended.waits()) {
+                        (true, _) => ResetBy::Text,
+                        (false, true) => ResetBy::TwoDirect,
+                        (false, false) => ResetBy::OneDirect,
+                    };
                     let used = |p: Option<Peak>| p.map(|p| p.used);
-                    let (session, week) = (used(peaks.session), used(peaks.week));
-                    lines.push(fresh_msg::reset_seen(name, p.text, (session, week), models));
+                    let peaks = (used(peaks.session), used(peaks.week));
+                    let of = unrecorded.iter().filter(|(n, _)| n == name);
+                    let limits: Vec<LimitModel> = of.map(|(_, model)| *model).collect();
+                    lines.push(fresh_msg::reset_seen(name, by, peaks, &limits, models));
                     next.session = next.session.filter(|_| ended.session.is_none());
                     next.week = next.week.filter(|_| ended.week.is_none());
                 }
-                Err(e) => lines.push(fresh_msg::reset_not_kept(name, &e)),
+                Err(e) => {
+                    next.top = low.top;
+                    lines.push(fresh_msg::reset_not_kept(name, &e));
+                }
             }
         }
         if next != Low::default() {

@@ -54,6 +54,10 @@ pub(in crate::commands::profile::rotate) type ModelUnanswered =
 /// accepted ones, and those that got no answer.
 pub(in crate::commands::profile::rotate) type Calls = (ModelCalls, ModelUnanswered);
 
+/// Issue #4031: the records of a limit on one model that the readings of a
+/// cycle ended, by login.
+pub(in crate::commands::profile::rotate) type Unrecorded = Vec<(ProfileName, LimitModel)>;
+
 /// The credit logins of `snap`'s decision, by name (issue #3277).
 pub(in crate::commands::profile::rotate) fn credit_logins(snap: &Snap) -> Vec<ProfileName> {
     snap.decision_overflow()
@@ -178,7 +182,7 @@ pub(in crate::commands::profile::rotate) fn end_accepted(
 /// the cycle acts on (`probed`, the live login's being `snap`'s) show has
 /// ended, with one log line for each. `accepted` is `Extra::model_accepted`.
 /// When one was ended the ledger is saved here, before any swap, which
-/// reloads it.
+/// reloads it. Issue #4031: with the records a reading ended.
 pub(in crate::commands::profile::rotate) fn locked(
     ctx: &Ctx,
     out: &mut Sink,
@@ -186,20 +190,27 @@ pub(in crate::commands::profile::rotate) fn locked(
     probed: Option<&Probes>,
     accepted: &ModelCalls,
     t: i64,
-) -> Result<RotateLedger, crate::commands::profile::ProfileError> {
+) -> Result<(RotateLedger, Unrecorded), crate::commands::profile::ProfileError> {
     let mut l = ctx.rs.load_ledger()?.unwrap_or_default();
     let ended = end_accepted(&mut l, accepted, t);
     for (name, model) in &ended {
         out.emit(t, &msg::model_limit_call_accepted(name, *model));
     }
+    let mut unrecorded = Unrecorded::new();
     let pruned = probed.is_some_and(|(probe, probes)| {
-        let read = readings(snap.measured_live(), probe, probes);
-        super::super::ledger::model_limit::prune(&mut l, read, (t, ctx.settings.week_at), out)
+        let read = || readings(snap.measured_live(), probe, probes);
+        for (name, _) in read() {
+            let of = l.model_limits.of_login(name.as_str());
+            let standing = of.filter(|(_, rec)| t < rec.until);
+            unrecorded.extend(standing.map(|(model, _)| (name.clone(), model)));
+        }
+        super::super::ledger::model_limit::prune(&mut l, read(), (t, ctx.settings.week_at), out)
     });
+    unrecorded.retain(|(name, model)| l.model_limits.get(name.as_str(), *model).is_none());
     if pruned || !ended.is_empty() {
         ctx.rs.save_ledger(&l)?;
     }
-    Ok(l)
+    Ok((l, unrecorded))
 }
 
 /// The ledger the decision reads, with each credit record `accepted` ends

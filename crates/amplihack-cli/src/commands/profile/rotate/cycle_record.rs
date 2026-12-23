@@ -56,8 +56,9 @@ pub(super) struct Done<'a> {
     pub on_credit: bool,
     /// The limit events read at the start of this cycle, by login.
     pub limited: &'a BTreeMap<ProfileName, &'static str>,
-    /// Issue #4031: the login read for `walk_recheck.rs`.
-    pub rechecked: Option<&'a Rechecked>,
+    /// Issue #4031: the login read for `walk_recheck.rs`, and the records of a
+    /// limit on one model that the cycle's readings ended.
+    pub resets: (Option<&'a Rechecked>, &'a [(ProfileName, LimitModel)]),
 }
 
 impl Done<'_> {
@@ -184,10 +185,11 @@ pub(super) fn record(
     // Issue #4031: before damping and the figures kept below, which read the peaks.
     let read = Read {
         at: d.measured_at,
-        rechecked: d.rechecked,
+        rechecked: d.resets.0,
     };
     let named = (d.first, recorded_live, d.probed);
-    for line in reset_seen::settle(ctx, l, named, read, d.swapped.is_some(), d.t) {
+    let swapped = d.swapped.is_some();
+    for line in reset_seen::settle(ctx, l, named, read, d.resets.1, swapped, d.t) {
         out.emit(now(), &line);
     }
     let (s, m, t) = (&ctx.settings, d.measured_at, d.t);

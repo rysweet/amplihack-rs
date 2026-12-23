@@ -228,8 +228,8 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     } = m;
     ctx.note_decided(saw.why.as_ref(), &saw.credit_fallback); // For behaviour tests only.
     let (spent, kept_above) = (&saw.extra.spent, &saw.extra.kept_above[..]); // #3717, #3860.
-    let probes = probed.as_ref();
-    let mut l = model_check::locked(ctx, &mut out, &first, probes, &saw.extra.model_accepted, t)?;
+    let (probes, accepted) = (probed.as_ref(), &saw.extra.model_accepted);
+    let (mut l, unrecorded) = model_check::locked(ctx, &mut out, &first, probes, accepted, t)?;
     key_spent
         .iter()
         .for_each(|n| out.emit(t, &msg::key_spend_limit(n)));
@@ -383,7 +383,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             swapped_at,
             on_credit: fb.on_credit && outcome != CycleOutcome::Alerted,
             limited: &saw.extra.limited,
-            rechecked: saw.extra.rechecked.as_ref(), // Issue #4031.
+            resets: (saw.extra.rechecked.as_ref(), &unrecorded), // Issue #4031.
         },
     )?;
     super::prelude::shared_live::release(ctx, lock); // #3157: the record at once

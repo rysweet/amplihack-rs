@@ -13,6 +13,7 @@ use super::settings::HostModels;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageWindow;
+use amplihack_utils::limit_model::LimitModel;
 
 /// Issue #3714: the end of the `reject:` line for `to`, whose confirming
 /// read came back unknown (`why`): each record of a limit on one model whose
@@ -124,36 +125,51 @@ pub fn aged_stay(name: &ProfileName, age: i64) -> String {
     )
 }
 
+/// Issue #4031: how a login's reset was seen (`reset_seen.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResetBy {
+    TwoDirect,
+    Text,
+    /// One direct reading, when the ledger holds no peak above it.
+    OneDirect,
+}
+
 /// Issue #4031: the allowance of `name` was reset before its window's stated
-/// end, how that was seen (two direct readings, or the `/usage` text when
-/// `text` is set), and what ended with it: the peaks, by window, and the
+/// end, how that was seen, and what ended with it: the peaks, by window, the
+/// records of a limit on one model that ended in the same cycle, and the
 /// stored model figures when there were any.
 pub fn reset_seen(
     name: &ProfileName,
-    text: bool,
+    by: ResetBy,
     (session, week): (Option<f64>, Option<f64>),
+    limits: &[LimitModel],
     models: bool,
 ) -> String {
-    let by = if text {
-        "a usage text with a higher session"
-    } else {
-        "two direct readings"
+    let by = match by {
+        ResetBy::TwoDirect => "two direct readings",
+        ResetBy::Text => "a usage text with a higher session",
+        ResetBy::OneDirect => "one direct reading, with no peak recorded",
     };
     let peak = |window: &str, used: Option<f64>| Some(format!("{window} peak {}%", pct(used?)));
+    let peaks = [peak("session", session), peak("week", week)];
+    let limits = limits.iter().map(|m| format!("{} limit", m.noun()));
     let models = models.then(|| "stored model figures".to_string());
-    let ended = [peak("session", session), peak("week", week), models];
-    let ended: Vec<String> = ended.into_iter().flatten().collect();
-    format!(
-        "reset: {name} allowance reset before its window's stated end, seen in {by}; ended: {}",
+    let ended: Vec<String> = (peaks.into_iter().flatten().chain(limits).chain(models)).collect();
+    let ended = if ended.is_empty() {
+        "no record".to_string()
+    } else {
         ended.join(", ")
+    };
+    format!(
+        "reset: {name} allowance reset before its window's stated end, seen in {by}; ended: {ended}"
     )
 }
 
 /// Issue #4031: the stored model figures of `name` could not be removed, so
-/// its peak stays and the next low reading tries again.
+/// any peak of it stays and the next low reading tries again.
 pub fn reset_not_kept(name: &ProfileName, cause: &ProfileError) -> String {
     format!(
-        "note: {name} reads below its peak, which stays: its stored model figures were not removed ({cause})"
+        "note: {name} was reset, but its stored model figures were not removed ({cause}); the next low reading tries again"
     )
 }
 

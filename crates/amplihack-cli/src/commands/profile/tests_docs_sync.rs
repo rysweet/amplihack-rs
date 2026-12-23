@@ -334,7 +334,7 @@ fn rotate_log_grammar_is_documented() {
         "note: login <name> hit its <model> limit; no room for <model> until <time> (not blocked)",
         "note: login <name> <model> limit not recorded (<reason>)",
         "note: <model> limit recorded on no login (login unknown)",
-        "unrecord: <model> limit on <name> ended; a later reading shows its <model> week",
+        "unrecord: <model> limit on <name> ended; a later reading shows its <model> week below --week-at",
     ] {
         assert!(REFERENCE.contains(line), "reference is missing `{line}`");
     }

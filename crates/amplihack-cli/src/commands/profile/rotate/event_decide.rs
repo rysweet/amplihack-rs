@@ -17,7 +17,7 @@
 //! before, until a read of the login succeeds.
 
 use super::super::super::decide::target_seen::{Extra, stored_full};
-use super::super::super::decide::{Probed, Reading, Win};
+use super::super::super::decide::{Probed, Reading};
 use super::super::super::fresh::live::old_text::older;
 use super::super::super::fresh::made_read;
 use super::super::super::ledger::high_water::reset_seen::Rechecked;
@@ -168,16 +168,9 @@ fn drop_old_weeks<'a>(
     read: impl Iterator<Item = (&'a ProfileName, &'a mut Probed)>,
     at: i64,
 ) {
-    // A window that has reset since says nothing about the text.
-    let open = |w: Option<Win>| w.filter(|w| w.resets_at.is_none_or(|r| at < r));
     for (name, p) in read.filter(|(_, p)| p.text && made_read(p, at)) {
-        let old = ctx.stored.kept(name).is_some_and(|(_, held)| {
-            let mut held = held.clone();
-            held.windows.session = open(held.windows.session);
-            held.windows.week = open(held.windows.week);
-            older(&held, p)
-        });
-        if old {
+        let kept = ctx.stored.kept(name);
+        if kept.is_some_and(|(_, held)| older(held, p, at)) {
             p.set_model_weeks(Vec::new());
         }
     }
@@ -189,7 +182,7 @@ fn drop_old_weeks<'a>(
 fn takes_weeks(p: &mut Probed, text: &Probed, at: i64) -> bool {
     let weeks = &text.windows.week_models;
     let silent = p.reading == Reading::Failed || p.unknown || p.still_running;
-    if silent || weeks.is_empty() || p.text && made_read(p, at) || older(p, text) {
+    if silent || weeks.is_empty() || p.text && made_read(p, at) || older(p, text, at) {
         return false;
     }
     p.set_model_weeks(weeks.clone());

@@ -102,13 +102,13 @@ pub struct Stored {
 
 impl Stored {
     pub fn keep_cycle(&mut self, snap: &Snap, probes: Option<&Probes>, measured_at: i64) {
-        self.probes.retain(|name, _| {
-            let Some(account) = snap.measured_account(name) else {
-                // A skipped candidate may come back in a later cycle.
-                return true;
-            };
-            self.accounts.get(name).is_some_and(|old| old.same(account))
-        });
+        let accounts = &self.accounts;
+        let same = |name: &ProfileName| match snap.measured_account(name) {
+            Some(new) => accounts.get(name).is_some_and(|old| old.same(new)),
+            None => true, // A skipped candidate may come back in a later cycle.
+        };
+        self.probes.retain(|name, _| same(name));
+        self.lows.retain(|name, _| same(name)); // Issue #4031.
         if let Some((live, candidates)) = probes {
             let named = snap
                 .measured_live()

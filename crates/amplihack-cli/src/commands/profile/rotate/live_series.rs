@@ -24,7 +24,7 @@ pub const MAX_POINTS: usize = 4;
 
 /// The length of a session window. A figure read at `at` belongs to a
 /// window that has ended by `at + SESSION_WINDOW_SECS` at the latest.
-pub const SESSION_WINDOW_SECS: i64 = 5 * 3600;
+pub const SESSION_WINDOW_SECS: i64 = crate::commands::profile::usage_older::SESSION_WINDOW_SECS;
 
 /// Session reset times at most this far apart name the same window. A
 /// direct read prints the reset to the minute or the hour ("Resets 5pm"),

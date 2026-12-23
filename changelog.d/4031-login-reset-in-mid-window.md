@@ -18,16 +18,19 @@ Fixes [#4031](https://github.com/rysweet/amplihack-rs/issues/4031).
   read of a cycle, by its `/usage` text. Before this, a record with a stated
   reset stood until then, and a record with none ended at any week shown, a
   spent one included.
-- A `/usage` text answer with a higher session than the last reading, in the
-  same session window, is taken whole, so the live login's figures are followed
-  after a reset although its week is lower. Before this, the answer was set
-  aside as old.
-- A direct reading with a lower all-models week than the stored one, in the
-  same window, removes the stored model figures from before it, so a login
-  whose owner had it reset is no longer left out for an old model figure.
+- A `/usage` text answer with a higher session than the last reading in the
+  same session window, or with a later session window, is taken whole, so the
+  live login's figures are followed after a reset although its week is lower.
+  Before this, the answer was set aside as old.
+- A direct reading with a lower all-models week than the last one, in the
+  same window, removes the model figures from before it, in the stored usage
+  and in the watch's memory, for a login with no highest reading in the ledger.
+  Such a login is no longer left out for an old model figure after a reset.
 - A login's highest reading in a window ends when two direct readings, made
   in two cycles, are both below it. One low reading alone does not end it.
   The login's stored model figures from before the first low reading go with
   it.
 - The rotate log has a `reset:` line for each login whose reset was seen,
   naming what ended.
+- The `unrecord:` line for a record that a reading ended now says that the
+  model's week is below `--week-at`.

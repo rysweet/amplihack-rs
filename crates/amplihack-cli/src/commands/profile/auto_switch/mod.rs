@@ -910,7 +910,7 @@ fn record_taken_at<'a>(
         let figures = |s, w| [fig(s), fig(w)];
         let stored = old.map(|r| figures(still_valid(r.five_hour), still_valid(r.seven_day)));
         let read = figures(five_hour, seven_day);
-        let old_text = !taken.direct && stored.is_some_and(|stored| answer_older(stored, read));
+        let old_text = !taken.direct && stored.is_some_and(|s| answer_older(s, read, now));
         // Issue #4031: a direct reading with a lower all-models week in the
         // same window follows a reset, so the stored model figures from
         // before it go. A login with a recorded peak above the reading keeps

@@ -19,7 +19,9 @@
 //! a direct reading shows no model's week, so it cannot end the record
 //! (`model_limit.rs`). The text gives the login's model weeks only
 //! ([`run_text`]). Its other figures, and any swap to it, still rest on a
-//! direct reading, and the walk reads it directly as before.
+//! direct reading, and the walk reads it directly as before. No text is run in
+//! a cycle with a limit event on the live login: it takes longer than a direct
+//! read, and the swap off that login is due (issue #3997).
 //!
 //! The login whose last read of its kind is oldest goes first, one never
 //! read in its kind before the others, then name order. An attempt counts as
@@ -68,9 +70,13 @@ impl Picked {
 struct Limited(RotateLedger, ModelLimits);
 
 impl Limited {
-    /// `None` when no text can be read, or with no ledger.
-    fn load(ctx: &Ctx) -> Option<Self> {
+    /// `None` when no text can be read, when the live login has a limit event
+    /// in this cycle, or with no ledger.
+    fn load(ctx: &Ctx, snap: &Snap) -> Option<Self> {
         ctx.model_read?;
+        if (snap.measured_live()).is_some_and(|n| ctx.limited.contains_key(n)) {
+            return None;
+        }
         let l = ctx.rs.load_ledger().ok().flatten()?;
         let counted = l.model_limits.counted(ctx.settings.models);
         Some(Self(l, counted))
@@ -104,7 +110,7 @@ pub(super) fn pick(
     at: i64,
 ) -> Option<Picked> {
     let overflow = snap.decision_overflow();
-    let limited = Limited::load(ctx);
+    let limited = Limited::load(ctx, snap);
     // `unread`: whether the login is left unread for its kept reading.
     let picked = |n: &ProfileName, kept: Probed, unread: bool| {
         let text = limited
@@ -123,7 +129,7 @@ pub(super) fn pick(
         }
         let belongs = |p: &Probed| models_belong(ctx, snap, n, p);
         let kept = ctx.stored.usable(n, at, i64::MAX).filter(belongs)?;
-        let unread = ctx.stored.lows.contains_key(n)
+        let unread = (ctx.stored.lows.get(n)).is_some_and(|low| low.waits())
             || due::kept_no_room(ctx, n, at, f64::INFINITY, belongs).is_some();
         picked(n, kept, unread)
     };

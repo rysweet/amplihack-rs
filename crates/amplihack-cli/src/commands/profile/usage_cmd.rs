@@ -1706,7 +1706,7 @@ impl RowReader {
         let text = claude(ProbeMode::Text, env.timeout.min(limit));
         if text.error.is_none()
             && !text.report.week_models.is_empty()
-            && !usage_older::report_older(&p.report, &text.report)
+            && !usage_older::report_older(&p.report, &text.report, self.now)
         {
             p.report.week_models = text.report.week_models;
         }
