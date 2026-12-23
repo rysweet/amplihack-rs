@@ -157,12 +157,21 @@ fn stored_usage(f: &Fixture) -> Value {
     file["accounts"]["spare"].clone()
 }
 
-fn observed_model(label: &str, used: f64, reset: i64, at: &Value) -> Value {
+/// `week` is the all-models week of the same reading (issue #4035).
+fn observed_model(label: &str, used: f64, week: f64, reset: i64, at: &Value) -> Value {
     let login: [u8; 32] = Sha256::digest(b"\x01uuid-spare").into();
-    json!({
+    let model = json!({
         "label": label, "used_percentage": used, "resets_at": reset,
         "observed_at": at, "login": login,
-    })
+    });
+    beside_week(&model, week, reset)
+}
+
+/// `model` as stored beside a reading whose all-models week is `week`.
+fn beside_week(model: &Value, week: f64, reset: i64) -> Value {
+    let mut model = model.clone();
+    model["all_models"] = json!({"used_percentage": week, "resets_at": reset});
+    model
 }
 
 #[test]
@@ -209,10 +218,13 @@ fn usage_preserves_existing_model_evidence_and_records_new_models_from_a_stale_r
     assert_eq!(stale["five_hour"]["used_percentage"], 15.0);
     assert_eq!(stale["seven_day"]["used_percentage"], 76.0);
     assert_eq!(stale["week_models"][0], seeded[0]);
-    assert_eq!(stale["week_models"][1], seeded[1]);
+    assert_eq!(
+        stale["week_models"][1],
+        beside_week(&seeded[1], 76.0, reset)
+    );
     assert_eq!(
         stale["week_models"][2],
-        observed_model("Model B", 12.0, reset, &stale["observed_at"])
+        observed_model("Model B", 12.0, 76.0, reset, &stale["observed_at"])
     );
 
     answer_usage(&f, reset, 98, 20);
@@ -222,8 +234,8 @@ fn usage_preserves_existing_model_evidence_and_records_new_models_from_a_stale_r
     assert_eq!(
         current["week_models"],
         json!([
-            observed_model("Model A", 20.0, reset, &current["observed_at"]),
-            observed_model("Model B", 12.0, reset, &current["observed_at"]),
+            observed_model("Model A", 20.0, 98.0, reset, &current["observed_at"]),
+            observed_model("Model B", 12.0, 98.0, reset, &current["observed_at"]),
         ])
     );
     assert!(current["week_models"][0]["observed_at"].as_i64().unwrap() >= now);
@@ -253,7 +265,7 @@ fn usage_records_a_model_increase_when_the_session_is_below_its_peak() {
     assert_eq!(stored["week_models"][0], seeded[0]);
     assert_eq!(
         stored["week_models"][1],
-        observed_model("Model A", 98.0, reset, &stored["observed_at"])
+        observed_model("Model A", 98.0, 80.0, reset, &stored["observed_at"])
     );
     assert!(stored["week_models"][1]["observed_at"].as_i64().unwrap() >= now);
 }
@@ -329,9 +341,12 @@ fn rotator_429_fallback_records_aggregates_and_preserves_models() {
     assert_eq!(stored["five_hour"]["used_percentage"], 15.0);
     assert_eq!(stored["seven_day"]["used_percentage"], 76.0);
     assert_eq!(stored["week_models"][0], seeded[0]);
-    assert_eq!(stored["week_models"][1], seeded[1]);
+    assert_eq!(
+        stored["week_models"][1],
+        beside_week(&seeded[1], 76.0, reset)
+    );
     assert_eq!(
         stored["week_models"][2],
-        observed_model("Model B", 12.0, reset, &stored["observed_at"])
+        observed_model("Model B", 12.0, 76.0, reset, &stored["observed_at"])
     );
 }
