@@ -124,7 +124,8 @@ fn a_projected_move_off_a_credit_login_reads_the_credit_target_first() {
         assert_ne!(outcome, CycleOutcome::Swapped);
         assert!(f.live_is("work"), "{outcome:?}");
         assert!(swaps().is_empty(), "the walk decided to stay");
-        assert_eq!((reads("work"), reads("spare")), (2, 1));
+        // Issue #4031: `spare`, the one kept login, is read in each cycle.
+        assert_eq!((reads("work"), reads("spare")), (2, 2));
         assert_eq!(reads("damson"), 1, "read once, by the gate");
         assert!(calls().is_empty(), "no call before a move that is not made");
     });

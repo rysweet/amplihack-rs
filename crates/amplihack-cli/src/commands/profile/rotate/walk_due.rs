@@ -19,7 +19,8 @@
 //!
 //! A due swap does not read a plan login again when the reading the watch
 //! kept of it already shows that it has no session room ([`kept_no_room`]).
-//! A session figure only rises until its window resets. Rule 1 of
+//! A session figure rises until its window resets, unless the login's owner
+//! has it reset, which `walk_recheck.rs` finds (issue #4031). Rule 1 of
 //! `session_room` (`--session-at` minus `--margin`) holds every due swap,
 //! and rule 2's bound, the live login's session, is read in the cycle; with
 //! no rule-2 bound (a swap the week alone makes due, a failed probe, a live

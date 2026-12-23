@@ -3,15 +3,22 @@
 //! of its own, so a lower figure in the same window is taken as the older
 //! one. A fall is possible: an owner can reset a login's allowance in the
 //! middle of its week, and the week keeps its end. A direct reading settles
-//! which it is. Issue #4035: and how far a model's week can have risen since
-//! it was read, from the rise of the all-models week. Pure functions of
-//! their arguments.
+//! which it is, and so does the session (issue #4031): an old answer cannot
+//! show a higher session than the last reading in its session window, nor a
+//! later session window. An answer that shows either is current ([`current`]),
+//! and its lower week is a reset. Issue #4035: and how far a model's week can
+//! have risen since it was read, from the rise of the all-models week. Pure
+//! functions of their arguments.
 
 use super::usage_parse::{UsageReport, UsageWindow};
 
 /// Reset times at most this far apart name the same window: the text prints
 /// the reset to the minute or the hour, other sources give the second.
 pub const SAME_WINDOW_SECS: i64 = 3600;
+
+/// The length of a session window. A figure read at `at` belongs to a
+/// window that has ended by `at + SESSION_WINDOW_SECS` at the latest.
+pub const SESSION_WINDOW_SECS: i64 = 5 * 3600;
 
 /// How far a figure has to be below another to be lower: the text gives
 /// whole points.
@@ -75,10 +82,62 @@ pub fn older_of(last: Option<Figure>, new: Option<Figure>) -> bool {
     last.zip(new).is_some_and(|(last, new)| older(last, new))
 }
 
-/// Whether the text answer `text` is older than the reading `held`, by its
-/// session or its all-models week.
-pub fn report_older(held: &UsageReport, text: &UsageReport) -> bool {
+/// Issue #4031: whether `a` is a point or more above `b` in the same window.
+/// Both resets have to be known.
+pub fn above(a: Option<Figure>, b: Option<Figure>) -> bool {
+    a.zip(b).is_some_and(|((a, a_resets), (b, b_resets))| {
+        let apart = a_resets.zip(b_resets).map(|(a, b)| a.abs_diff(b));
+        apart.is_some_and(|d| d <= SAME_WINDOW_SECS.unsigned_abs()) && a - b >= LOWER_BY
+    })
+}
+
+/// Issue #4031: whether an answer read at `now` with the session `new` cannot
+/// be older than a reading with the session `last`: its session is [`above`]
+/// the last one, or its session window ends later. The text gives the end as a
+/// time of day, so the end of a window that is over is read as the next day's.
+/// An end further ahead than a session window is long is therefore no later
+/// window.
+pub fn current(last: Option<Figure>, new: Option<Figure>, now: i64) -> bool {
+    let end = |f: Option<Figure>| f.and_then(|(_, resets)| resets);
+    let latest = now.saturating_add(SESSION_WINDOW_SECS + SAME_WINDOW_SECS);
+    let later = |(l, n): (i64, i64)| n > l.saturating_add(SAME_WINDOW_SECS) && n <= latest;
+    above(new, last) || end(last).zip(end(new)).is_some_and(later)
+}
+
+/// Whether an answer read at `now` with the session and all-models week `new`
+/// is older than the reading `last` of the same login: older on either, unless
+/// its session shows it is [`current`]. A window of `last` that has ended says
+/// nothing about a figure that gives no reset time.
+pub fn answer_older(last: [Option<Figure>; 2], new: [Option<Figure>; 2], now: i64) -> bool {
+    let dated = |f: Option<Figure>| f.is_some_and(|(_, resets)| resets.is_some());
+    let open = |f: Option<Figure>| f.is_some_and(|(_, resets)| resets.is_none_or(|r| now < r));
+    let older = |i: usize| (dated(new[i]) || open(last[i])) && older_of(last[i], new[i]);
+    !current(last[0], new[0], now) && (older(0) || older(1))
+}
+
+/// Whether the text answer `text`, read at `now`, is older than the reading
+/// `held`, by its session or its all-models week.
+pub fn report_older(held: &UsageReport, text: &UsageReport, now: i64) -> bool {
     let fig = |w: &Option<UsageWindow>| w.as_ref().map(|w| (w.used_percentage, w.resets_at));
-    older_of(fig(&held.session), fig(&text.session))
-        || older_of(fig(&held.week_all), fig(&text.week_all))
+    let figures = |r: &UsageReport| [fig(&r.session), fig(&r.week_all)];
+    answer_older(figures(held), figures(text), now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: i64 = 3600;
+
+    /// Issue #4031: the text gives a session's end as a time of day, so the
+    /// end of a window that is over is read as the next day's.
+    #[test]
+    fn a_later_session_window_shows_a_current_answer_and_the_next_day_does_not() {
+        let now = 1_900_000_000;
+        let (ended, week) = (now - HOUR, Some(now + 60 * HOUR));
+        let held = [Some((30.0, Some(ended))), Some((80.0, week))];
+        let read = |ends: i64| [Some((10.0, Some(ends))), Some((20.0, week))];
+        assert!(!answer_older(held, read(now + 4 * HOUR), now));
+        assert!(answer_older(held, read(ended + 24 * HOUR), now));
+    }
 }

@@ -33,11 +33,11 @@ use crate::commands::profile::tests_sign_in_end::StandIn;
 
 const DAY: i64 = 86_400;
 
-/// How often a part 3 cycle reads `elm`, the credit fallback: never. Its
-/// kept figures are full, so it is never a target the gate reads, and the
-/// event cycle reads no login that is not one. The fallback's rules judge it
-/// on that kept reading, and take it whatever its reading shows.
-const ELM_READS: usize = 0;
+/// How often a part 3 cycle reads `elm`, the credit fallback: once, as the
+/// oldest kept reading (issue #4031). Its figures are full, so it is never a
+/// target the gate reads. The fallback's rules take it whatever its reading
+/// shows.
+const ELM_READS: usize = 1;
 
 thread_local! {
     /// The snapshot of the last measurement, to decide again on it.

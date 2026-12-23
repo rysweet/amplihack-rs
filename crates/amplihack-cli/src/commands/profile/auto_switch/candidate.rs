@@ -30,7 +30,7 @@ pub struct Pool<'a> {
 /// - A reading older than `max_age` seconds (`governor.max_reading_age_secs`),
 ///   or dated after now, counts as no reading: the login ranks after every
 ///   current reading, as one never read does. As in the governor
-///   (`governor::inputs::budgets`), use only rises until a reset, so a stale
+///   (`governor::inputs::budgets`), use rises until a reset, so a stale
 ///   reading still shows a window at the threshold whose reset is ahead, and
 ///   such a login stays out. The same holds for the overflow gate's lower
 ///   thresholds (`gate`, the rotator's `--session-at` and `--week-at`): a
@@ -94,8 +94,9 @@ pub fn ranked_on(r: &Reading, threshold: u8, gate: Option<&Gate>, max_age: u64, 
 }
 
 /// Issue #3645: a stale reading that still says the login has no room to
-/// offer. Use only rises until a window resets, so such a reading is a
-/// lower bound that still holds: either window at `threshold` with its reset
+/// offer. Use rises until a window resets, so such a reading is taken as a
+/// lower bound that still holds (a login whose owner had its allowance reset
+/// in mid-window comes back with its next reading, issue #4031): either window at `threshold` with its reset
 /// ahead, or, with an overflow gate, no gate capacity ([`gate_capacity`]).
 pub fn kept_when_stale(r: &Reading, threshold: u8, gate: Option<&Gate>, now: i64) -> bool {
     is_exhausted(Some(r), threshold, now) || gate.is_some_and(|g| !gate_capacity(r, g, now))

@@ -11,22 +11,23 @@
 //! order and only as far as `walk_read.rs` says; the one-shot `rotate` and
 //! `--dry-run` read every login. No watch cycle reads a login whose stored
 //! reading shows a week spent, or its session at or above `--session-at`,
-//! until a stated reset (issues #3716 and #3728, `spent_read.rs`).
+//! until a stated reset (issues #3716 and #3728, `spent_read.rs`), but for
+//! the one with the oldest reading (issue #4031, `walk_recheck.rs`).
 //!
 //! Why a stored reading is safe to decide on. Within one window a login's
-//! use only rises until that window resets. While every window a stored
-//! reading reports is still open, the reading never shows less use than the
-//! login has now: a login it shows full is still full, and a login it shows
-//! with room may have less room now. The first is decided on as it stands.
-//! The second is not swapped to on the stored figure alone. A stored reading
-//! has no reading time in this cycle (`carried`), so the freshness gate
-//! (`fresh::gate`, issue #1870) reads the chosen target again before the
-//! swap and decides again on what that read finds. A target that has filled
-//! up is replaced by the next, read the same way, within the gate's limits.
-//! A re-read that says nothing about the login is handled by the issue #2910
-//! confirmation (`target_confirm`) as for any stale reading: the target is
-//! rejected, whatever room the live login has, and the next one is tried
-//! (issue #3105, `tests_issue_2909_confirm`).
+//! use rises, unless its owner has the allowance reset (issue #4031). Short
+//! of that, a stored reading whose windows are all still open never shows
+//! less use than the login has now: a login it shows full is still full, and
+//! a login it shows with room may have less room now. The first is decided on
+//! as it stands. The second is not swapped to on the stored figure alone. A
+//! stored reading has no reading time in this cycle (`carried`), so the
+//! freshness gate (`fresh::gate`, issue #1870) reads the chosen target again
+//! before the swap and decides again on what that read finds. A target that
+//! has filled up is replaced by the next, read the same way, within the
+//! gate's limits. A re-read that says nothing about the login is handled by
+//! the issue #2910 confirmation (`target_confirm`) as for any stale reading:
+//! the target is rejected, whatever room the live login has, and the next one
+//! is tried (issue #3105, `tests_issue_2909_confirm`).
 //!
 //! A kept reading is never replaced by an older one (issue #3105), so what a
 //! watch keeps is the newest reading it has seen of each login. A failed,
@@ -43,9 +44,9 @@
 //! interval cycle would have used, a window with no known reset is read
 //! again, and so is a login whose window has reset since, which is how a
 //! login comes back. Each login is therefore read at most once per
-//! `--interval` for its figures (a spent one only once a window it reported
-//! resets), once when a window it reported resets, and once before it
-//! becomes the target. The live login is read every cycle.
+//! `--interval` for its figures (a spent one when its turn comes), once when
+//! a window it reported resets, and once before it becomes the target. The
+//! live login is read every cycle.
 //!
 //! Logins whose identity is not yet bound (`Skip::NoAccount`) are read by
 //! the one-shot `rotate` and `--dry-run`, and by a watch cycle woken by
@@ -53,9 +54,11 @@
 //! readings never enter a decision, and the read is only for the token
 //! refresh it may make.
 
+use super::super::decide::target_seen::Extra;
 use super::super::decide::{ModelAccount, Probed, Win};
 use super::super::fresh::read_at;
 use super::super::identify::{Account, LiveId, Skip};
+use super::super::ledger::high_water::reset_seen::{Lows, Rechecked};
 use super::super::measure::{self, Gathered, Live};
 use super::super::observe::{Measurement, Probes, Snap, model_evidence};
 use super::super::spend_blocks::model_check;
@@ -69,8 +72,7 @@ use std::time::Instant;
 /// The decision on what the reads gathered.
 #[path = "event_decide.rs"]
 mod decide;
-/// Issues #3716, #3728: a login with no room below the lines is not read
-/// again before its stated reset.
+/// Issues #3716, #3728: which logins have no room below the lines.
 #[path = "spent_read.rs"]
 mod spent;
 #[cfg(test)]
@@ -91,17 +93,22 @@ pub struct Stored {
     probes: HashMap<ProfileName, (i64, Probed)>,
     accounts: HashMap<ProfileName, Account>,
     model_weeks: HashMap<[u8; 32], Vec<UsageWindow>>,
+    /// Issue #4031: when a cycle last read each login for `walk_recheck.rs`,
+    /// by the kind of read, one that failed included.
+    tried: HashMap<Rechecked, i64>,
+    /// Issue #4031: the first direct readings below a peak (`reset_seen.rs`).
+    pub(in crate::commands::profile::rotate) lows: Lows,
 }
 
 impl Stored {
     pub fn keep_cycle(&mut self, snap: &Snap, probes: Option<&Probes>, measured_at: i64) {
-        self.probes.retain(|name, _| {
-            let Some(account) = snap.measured_account(name) else {
-                // A skipped candidate may come back in a later cycle.
-                return true;
-            };
-            self.accounts.get(name).is_some_and(|old| old.same(account))
-        });
+        let accounts = &self.accounts;
+        let same = |name: &ProfileName| match snap.measured_account(name) {
+            Some(new) => accounts.get(name).is_some_and(|old| old.same(new)),
+            None => true, // A skipped candidate may come back in a later cycle.
+        };
+        self.probes.retain(|name, _| same(name));
+        self.lows.retain(|name, _| same(name)); // Issue #4031.
         if let Some((live, candidates)) = probes {
             let named = snap
                 .measured_live()
@@ -128,6 +135,9 @@ impl Stored {
                     .filter(|w| w.resets_at.is_some_and(|r| r > measured_at))
                     .cloned()
                     .collect();
+                if probe.carried {
+                    self.renew_models(name, &windows); // Issue #4031.
+                }
                 self.model_weeks.insert(key, windows);
             }
         }
@@ -141,6 +151,24 @@ impl Stored {
                 .keys()
                 .filter_map(|name| Some((name.clone(), snap.measured_account(name)?.clone()))),
         );
+    }
+
+    /// Issue #4031: notes the login the cycle at `at` read for
+    /// `walk_recheck.rs`, whatever the read gave.
+    pub fn note_tried(&mut self, extra: &Extra, at: i64) {
+        self.tried
+            .extend(extra.rechecked.iter().map(|n| (n.clone(), at)));
+    }
+
+    /// Issue #4031: drops the model weeks of the login `key` observed before
+    /// `since`. Whether any went.
+    pub fn forget_models(&mut self, key: [u8; 32], since: i64) -> bool {
+        let Some(windows) = self.model_weeks.get_mut(&key) else {
+            return false;
+        };
+        let before = windows.len();
+        windows.retain(|w| w.observed_at.is_none_or(|at| at >= since));
+        windows.len() < before
     }
 
     pub fn models(&self, key: [u8; 32]) -> Option<&[UsageWindow]> {
@@ -340,9 +368,11 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
         spent: spent::marks(&spent, &ctx.settings, measured_at), // Issue #3717.
         live_elsewhere: super::super::prelude::shared_live::read(ctx), // Issue #3157.
         kept_above: spent::kept_above(&spent, &ctx.settings, measured_at), // Issue #3860.
+        rechecked: None,
+        text: None,
     };
     if ctx.watch && !ctx.read_only {
-        return walk::measure(ctx, snap, read, live, &c, (to_read, spent), &unbound);
+        return walk::measure(ctx, snap, read, live, c, (to_read, spent), &unbound);
     }
     let gathered = read(
         ctx,

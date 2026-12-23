@@ -151,7 +151,7 @@ pub(in crate::commands::profile::rotate) fn needed(
             .any(|w| LimitModel::parse(&w.label) == Some(model));
         let record = limits
             .get(to.as_str(), model)
-            .is_some_and(|r| r.stands(model, now, &weeks));
+            .is_some_and(|r| r.stands(model, now, (&weeks, ctx.settings.week_at)));
         let accepted = extra.model_accepted.contains_key(&(to.clone(), model));
         !week && !record && !accepted
     })?;

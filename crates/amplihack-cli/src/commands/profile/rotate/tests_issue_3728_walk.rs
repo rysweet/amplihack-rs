@@ -479,10 +479,10 @@ fn forty_logins_read_the_live_login_and_the_candidates_up_to_the_first_with_room
             assert_eq!((reads("work"), reads(&names[2])), (n, n));
             assert_eq!(
                 (reads(&names[0]), reads(&names[1])),
-                (1, 1),
-                "until the reset"
+                (2, n - 1),
+                "one kept login a cycle, in turn (#4031)"
             );
-            assert_eq!(total_reads(), 4 + 2 * (n - 1));
+            assert_eq!(total_reads(), 4 + 3 * (n - 1));
         }
         let t = t0 + 3600;
         set("work", rd(t, 10.0, 20.0));
@@ -490,10 +490,10 @@ fn forty_logins_read_the_live_login_and_the_candidates_up_to_the_first_with_room
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
         assert_eq!(
             (reads("work"), reads(&names[0])),
-            (4, 2),
+            (4, 3),
             "the reset login first"
         );
-        assert_eq!(total_reads(), 10);
+        assert_eq!(total_reads(), 12);
         assert_eq!(reads("spare"), 0);
         assert!(names[3..].iter().all(|who| reads(who) == 0));
     });
@@ -581,9 +581,9 @@ fn a_failed_read_does_not_leave_overflow_on_the_last_good_reading_and_makes_no_c
 
 /// A stay on a credit login below its thresholds needs no target. Once each
 /// plan login is known to be at or above `--session-at` until a stated
-/// reset, a cycle reads the live login only, and no credit login. When the
-/// live login reaches a threshold, the cycle reads the credit login it moves
-/// to, and still no plan login.
+/// reset, a cycle reads the live login and one of them (issue #4031), and no
+/// credit login. When the live login reaches a threshold, the cycle also
+/// reads the credit login it moves to.
 #[test]
 fn a_stay_on_a_credit_login_reads_a_credit_login_only_at_a_threshold() {
     let f = fleet(&["alder", "damson"], &[]);
@@ -608,16 +608,16 @@ fn a_stay_on_a_credit_login_reads_a_credit_login_only_at_a_threshold() {
         assert_eq!(cycle(&mut c, t1, Mode::Watch), CycleOutcome::Stayed);
         assert_eq!(
             (reads("work"), total_reads()),
-            (2, 4),
-            "the live login only"
+            (2, 5),
+            "the live login and one kept login"
         );
         let t2 = t1 + 60;
         set("work", rd(t2, 90.0, 20.0));
         set("damson", rd(t2, 5.0, 10.0));
         assert_eq!(cycle(&mut c, t2, Mode::Watch), CycleOutcome::Swapped);
         assert!(f.live_is("damson"));
-        assert_eq!((reads("damson"), reads("alder"), reads("spare")), (1, 1, 1));
-        assert_eq!(total_reads(), 6);
+        assert_eq!((reads("damson"), reads("alder"), reads("spare")), (1, 2, 2));
+        assert_eq!(total_reads(), 8);
     });
 }
 

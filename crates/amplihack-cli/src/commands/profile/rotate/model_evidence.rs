@@ -14,8 +14,14 @@ use crate::commands::profile::usage_older::Figure;
 use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::BTreeMap;
 
+/// Issue #4031: the figures from before a login's allowance was reset.
+#[path = "model_since.rs"]
+mod model_since;
+pub(in crate::commands::profile::rotate) use model_since::{Cuts, lift};
+use model_since::{cut_of, since};
 #[path = "model_risen.rs"]
 mod model_risen;
+use model_risen::stored_weeks;
 pub(in crate::commands::profile::rotate) use model_risen::{kept, risen};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -73,34 +79,6 @@ fn recorded_owner(ctx: &Ctx, name: &ProfileName, account: &Account) -> Result<bo
     Ok(record.is_none_or(|r| r.names(account)))
 }
 
-/// The open stored model weeks that may stand for the login `key` in `name`,
-/// from the stored reading `profile usage` shows ([`StoredUsage::model_weeks`]).
-/// Cycle readings, the ranking and the confirming reread of a swap target
-/// all take a login's stored weeks here (issue #3689). Issue #4035: each
-/// with the all-models week when it was last read.
-fn stored_weeks(
-    stored: Option<&StoredUsage>,
-    name: &ProfileName,
-    key: [u8; 32],
-    now: i64,
-) -> Vec<(UsageWindow, Option<Figure>)> {
-    stored
-        .into_iter()
-        .flat_map(|s| s.model_weeks(name.as_str(), key, now))
-        .map(|window| {
-            let week = UsageWindow {
-                label: window.label,
-                used_percentage: window.used_percentage,
-                resets_text: None,
-                resets_at: window.resets_at,
-                observed_at: Some(window.observed_at),
-            };
-            let all = window.all_models;
-            (week, all.map(|w| (w.used_percentage, Some(w.resets_at))))
-        })
-        .collect()
-}
-
 /// The cycle's snapshot of `known` with the weeks stored for its login now,
 /// read again at confirmation time. A week recorded after the snapshot still
 /// stops a move to a target whose model week is spent.
@@ -147,7 +125,7 @@ pub(super) fn apply<'a>(
     snap: &Snap,
     known: &BTreeMap<ProfileName, Known>,
     probes: impl Iterator<Item = (&'a ProfileName, &'a mut Probed)>,
-    ledger: Option<&RotateLedger>,
+    (ledger, cuts): (Option<&RotateLedger>, &Cuts),
     measured_at: i64,
     now: i64,
 ) {
@@ -162,11 +140,11 @@ pub(super) fn apply<'a>(
             snap,
             known,
             (name, &mut *probe),
-            high_water,
+            (high_water, cuts.get(name).copied()),
             measured_at,
             now,
         );
-        model_limit::apply(probe, &counted, name, now);
+        model_limit::apply(probe, &counted, (name, ctx.settings.week_at), now);
     }
 }
 
@@ -176,7 +154,7 @@ fn evidence(
     snap: &Snap,
     known: &BTreeMap<ProfileName, Known>,
     (name, probe): (&ProfileName, &mut Probed),
-    high_water: Option<&HighWater>,
+    (high_water, cut): (Option<&HighWater>, Option<i64>),
     measured_at: i64,
     now: i64,
 ) {
@@ -192,9 +170,12 @@ fn evidence(
         .get(name)
         .filter(|known| known.account.usage_key() == key)
         .map_or(&[][..], |known| known.stored.as_slice());
-    let previous = ctx.stored.models(key).map(|windows| (measured_at, windows));
+    let stored = since(stored, measured_at, cut);
+    let previous = ctx.stored.models(key).unwrap_or_default();
+    let previous = since(previous, measured_at, cut);
+    let previous = Some((measured_at, previous.as_slice()));
     let stale = high_water.is_some_and(|h| h.below_aggregate(name.as_str(), probe, now));
-    update(probe, key, stored, previous, measured_at, now, stale);
+    update(probe, key, &stored, previous, measured_at, now, stale);
 }
 
 /// A fresh reading of `name` taken after the decision, with the model
@@ -208,13 +189,17 @@ pub(in crate::commands::profile::rotate) fn reread(
     m: &Measurement,
     now: i64,
 ) {
-    let ledger = ctx.rs.load_ledger();
+    let mut ledger = ctx.rs.load_ledger();
     let limits = limits_of(&ledger);
     model_limit::strip(probe, &limits, name);
     let mut old = old.clone();
     model_limit::strip(&mut old, &limits, name);
-    evidence_again(ctx, name, &old, probe, m, &ledger, now);
-    model_limit::apply(probe, &limits.counted(ctx.settings.models), name, now);
+    let cut = cut_of(ctx, &mut ledger, (name, probe), m, now);
+    let at = old.observed_at.unwrap_or(m.measured_at);
+    old.windows.week_models = since(&old.windows.week_models, at, cut);
+    evidence_again(ctx, name, &old, probe, m, (&ledger, cut), now);
+    let (counted, week_at) = (limits.counted(ctx.settings.models), ctx.settings.week_at);
+    model_limit::apply(probe, &counted, (name, week_at), now);
 }
 
 /// Issue #3706: `probes` as measured, without the weeks the records of a
@@ -254,7 +239,7 @@ fn evidence_again(
     old: &Probed,
     probe: &mut Probed,
     m: &Measurement,
-    ledger: &Result<Option<RotateLedger>, ProfileError>,
+    (ledger, cut): (&Result<Option<RotateLedger>, ProfileError>, Option<i64>),
     now: i64,
 ) {
     let Some(known) = m
@@ -292,16 +277,14 @@ fn evidence_again(
         old.observed_at.unwrap_or(m.measured_at),
         old.windows.week_models.as_slice(),
     ));
-    let stored = stored_now(ctx, name, known, now);
+    let stored = since(&stored_now(ctx, name, known, now), now, cut);
     update(probe, key, &stored, previous, now, now, stale);
 }
 
-/// Stored evidence for the move kept for a live login that cannot run
-/// (issue #2820, `fresh_unconfirmed.rs`), read again as in [`reread`]. A
-/// model window can expire between measurement and confirmation. Issue
-/// #3706: with a week at 100% for each record of a limit on one model
-/// standing for `name`, so a target that could not be read still meets the
-/// model rule.
+/// Stored evidence for the move kept for a live login that cannot run (issue #2820,
+/// `fresh_unconfirmed.rs`), read again as in [`reread`]. A model window can expire between
+/// measurement and confirmation. Issue #3706: with a week at 100% for each record of a limit on one
+/// model standing for `name`, so a target that could not be read still meets the model rule.
 pub(in crate::commands::profile::rotate) fn stored_for(
     ctx: &Ctx,
     m: &Measurement,
@@ -316,8 +299,12 @@ pub(in crate::commands::profile::rotate) fn stored_for(
         .and_then(|known| known.get(name))
         .filter(|known| known.still_expected(ctx, name))
         .map_or_else(Vec::new, |known| stored_now(ctx, name, known, now));
-    let limits = limits_of(&ctx.rs.load_ledger()).counted(ctx.settings.models);
-    let more = model_limit::added(&limits, name.as_str(), &stored, now);
+    let mut ledger = ctx.rs.load_ledger();
+    let cut = cut_of(ctx, &mut ledger, (name, &Probed::failed()), m, now);
+    let stored = since(&stored, now, cut);
+    let limits = limits_of(&ledger).counted(ctx.settings.models);
+    let held_to = (stored.as_slice(), ctx.settings.week_at);
+    let more = model_limit::added(&limits, name.as_str(), held_to, now);
     stored.into_iter().chain(more).collect()
 }
 

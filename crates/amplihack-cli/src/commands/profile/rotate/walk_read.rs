@@ -36,7 +36,11 @@
 //! room were never read.
 //!
 //! It does not read again a plan login whose kept reading already shows no
-//! session room a read could change (`walk_due::kept_no_room`).
+//! session room a read could change (`walk_due::kept_no_room`), with one
+//! exception a cycle: issue #4031, the first batch also reads the login with
+//! the oldest kept reading of those left unread, or a login that a recorded
+//! limit on one model keeps out is read by its `/usage` text
+//! (`walk_recheck.rs`).
 //!
 //! A decision that turns on the credit logins also reads on while one is
 //! left unread ([`waits_for_credit`]). The API key is never read: its
@@ -155,12 +159,13 @@ pub(super) fn measure(
     snap: &Snap,
     read: ReadFn,
     live: Live<'_>,
-    c: &Cycle<'_>,
-    (to_read, spent): (Vec<ProfileName>, Vec<(ProfileName, Probed)>),
+    mut c: Cycle<'_>,
+    (mut to_read, mut spent): (Vec<ProfileName>, Vec<(ProfileName, Probed)>),
     unbound: &[ProfileName],
 ) -> Result<Measurement, ProfileError> {
     let (at, start) = (c.at, Instant::now());
     let deadline = ctx.cycle_deadline(start);
+    let picked = recheck::pick(ctx, snap, &mut to_read, &mut spent, at); // #4031
     let walk = order::order(ctx, snap, to_read, at, &c.live_elsewhere); // #3157
     let (queue, mut carried) = order::event_split(ctx, snap, walk, at);
     carried.extend(spent);
@@ -176,8 +181,12 @@ pub(super) fn measure(
     // Only a cycle woken by `--interval` reads the logins with no bound
     // account, for the token refresh the read may make (`event_read.rs`).
     let unbound = if ctx.event { &[] } else { unbound };
+    let batch = first.iter().chain(picked.iter().filter_map(|p| p.direct()));
+    let batch: Vec<ProfileName> = batch.cloned().collect();
     let (probe, live_label, mut got, mut labels): Gathered =
-        read(ctx, snap, live, (&first, unbound), at, start);
+        read(ctx, snap, live, (&batch, unbound), at, start);
+    let rechecked = recheck::settle(&mut c, picked, &mut got, &mut labels, &mut carried);
+    recheck::run_text(ctx, &mut c, deadline);
     // Issue #3962: no candidate's reading can end this stay.
     let mut stays = due::stays_on_429(ctx, snap, &probe, live_label, at);
     let mut walked = Walked::default();
@@ -186,7 +195,8 @@ pub(super) fn measure(
     let mut decide_now = confirmed || plan_done(&queue);
     // Issue #1906: once a decision finds the swap due, the walk reads every
     // plan login left before it decides again.
-    let plan: Vec<ProfileName> = due::plan(first.iter().chain(&queue), is_credit);
+    let plan = first.iter().chain(&rechecked).chain(&queue);
+    let plan: Vec<ProfileName> = due::plan(plan, is_credit);
     let mut due = false;
     // The guard's bound on the last due decision; logins left unread by it.
     let (mut bound, mut kept_no_room) = (None, 0);
@@ -209,7 +219,7 @@ pub(super) fn measure(
                 said.extend(unread.into_iter().map(|n| (n, label)));
             }
             let g = (probe.clone(), live_label, probes, said);
-            let m = decide::on(ctx, snap, c, g, stored, Some(&walked))?;
+            let m = decide::on(ctx, snap, &c, g, stored, Some(&walked))?;
             let credit_left = queue.iter().any(is_credit);
             due |= due::is_due(ctx, snap, &m);
             if stays && due {
@@ -353,6 +363,9 @@ use walk_end::{end, not_read};
 /// The order the walk reads the candidates in.
 #[path = "walk_order.rs"]
 mod order;
+/// Issue #4031: one login left out unread is read.
+#[path = "walk_recheck.rs"]
+mod recheck;
 
 #[cfg(test)]
 #[path = "tests_issue_3728_walk.rs"]

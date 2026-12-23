@@ -16,6 +16,7 @@
 use super::super::damp::high_use::Evidence;
 use super::super::damp::hold_end::HoldEnd;
 use super::super::identify::Skip;
+use super::super::ledger::high_water::reset_seen::Rechecked;
 use super::super::measure::ProbeLabel;
 use super::super::observe::Snap;
 use super::super::overflow::ServeWay;
@@ -56,10 +57,9 @@ pub struct Extra {
     /// Candidates rejected at confirmation for an unknown reading: their
     /// last good reading is no longer used in this cycle.
     pub rejected: BTreeSet<ProfileName>,
-    /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
-    /// the candidate the gate took on the reading the decision used after
-    /// its read failed, with why, so the gate under the lock (revalidation)
-    /// takes it again rather than staying.
+    /// Issue #2820, kept for a live login that cannot run (#3848 ruling): the candidate the gate
+    /// took on the reading the decision used after its read failed, with why, so the gate under
+    /// the lock (revalidation) takes it again rather than staying.
     pub unconfirmed: BTreeMap<ProfileName, Unconfirmed>,
     /// Last good readings of the labelled candidates; `None` when the history
     /// was not read, so nothing is substituted.
@@ -104,16 +104,14 @@ pub struct Extra {
     /// as [`declined`](Self::declined) is (`Extra::kept_out`).
     pub(in crate::commands::profile::rotate) model_entry:
         super::super::spend_blocks::model_entry::Entries,
-    /// Issue #3717: the candidates this cycle took from a kept reading that
-    /// shows a week spent until a stated reset (`spent_read.rs`), with when
-    /// no spending window of it is left and the week it then holds. The
-    /// usage history records them as spent (`history::record`); no decision
+    /// Issue #3717: the candidates this cycle took from a kept reading that shows a week spent
+    /// until a stated reset (`spent_read.rs`), with when no spending window of it is left and the
+    /// week it then holds. The usage history records them as spent (`history::record`); no decision
     /// reads it.
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
-    /// Issue #3157: the logins other rotators record as live, read once a
-    /// cycle (`shared_live::read`), and again for a swap (`read_again`); each
-    /// ranks after every other login of its kind with room.
+    /// Issue #3157: the logins other rotators record as live, read once a cycle (`shared_live::read`)
+    /// and again for a swap (`read_again`); each ranks after every login of its kind with room.
     pub live_elsewhere: BTreeSet<ProfileName>,
     /// Issue #4026: the candidates whose read for the host's models gave no
     /// figure this cycle (`fresh_model.rs`).
@@ -123,6 +121,8 @@ pub struct Extra {
     pub(in crate::commands::profile::rotate) kept_above: Vec<ProfileName>,
     /// Issue #3860: the confirmed login that regains first (`fresh_regain.rs`).
     pub(in crate::commands::profile::rotate) regains_first: Option<ProfileName>,
+    /// Issue #4031: the login this cycle read for `walk_recheck.rs`, whatever the read gave.
+    pub(in crate::commands::profile::rotate) rechecked: Option<Rechecked>,
 }
 
 impl Extra {

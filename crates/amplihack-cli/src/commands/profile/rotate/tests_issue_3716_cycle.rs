@@ -154,11 +154,17 @@ fn read(
         Live::Done => Probed::platform(),
         _ => panic!("the live login is a profile in these tests"),
     };
-    let others = candidates
+    let others: Vec<_> = candidates
         .iter()
         .map(|who| (who.clone(), answer(who.as_str(), snap)))
         .collect();
-    (live, None, others, Vec::new())
+    // Issue #4031: a read that failed answered HTTP 429.
+    let labels = others
+        .iter()
+        .filter(|(_, p)| p.reading == Reading::Failed)
+        .map(|(who, _)| (who.clone(), ProbeLabel::Http429))
+        .collect();
+    (live, None, others, labels)
 }
 
 /// The freshness gate's read of a target, counted as a read.
@@ -182,7 +188,7 @@ fn measure(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 /// The probe the last decision had for `who`.
-fn decided(who: &str) -> Probed {
+pub(super) fn decided(who: &str) -> Probed {
     DECIDED.with(|d| {
         d.borrow()
             .iter()
@@ -249,7 +255,7 @@ pub(super) fn private_run(f: &Fleet, body: impl FnOnce(i64)) {
 }
 
 #[test]
-fn a_spent_login_is_not_read_again_before_its_reset_and_keeps_its_stored_reading() {
+fn a_spent_login_keeps_its_stored_reading_while_no_read_of_it_answers() {
     let f = fleet(&["alder"], &[]);
     private_run(&f, |t0| {
         let spent = week_at(99.0, t0 + 3 * DAY);
@@ -258,12 +264,12 @@ fn a_spent_login_is_not_read_again_before_its_reset_and_keeps_its_stored_reading
         cycle(&mut c, t0, false);
         assert_eq!(reads("alder"), 1, "a login with no stored reading is read");
         assert_eq!(cached("alder"), None, "read in its own cycle");
-        // Were it read again, the decision would see this.
-        set("alder", week_at(50.0, t0 + 3 * DAY));
+        // Issue #4031: each cycle reads the one kept login. No read answers.
+        set("alder", Probed::failed());
         for (i, event) in [false, true, false, true].into_iter().enumerate() {
             let t = t0 + STEP * (i as i64 + 1);
             cycle(&mut c, t, event);
-            assert_eq!(reads("alder"), 1, "cycle {i}: a spent login is not read");
+            assert_eq!(reads("alder"), i + 2, "cycle {i}: read once more");
             let p = decided("alder");
             assert!(p.carried, "cycle {i}: the stored reading, marked as stored");
             assert_eq!(p.observed_at, Some(t0), "cycle {i}: dated when it was read");
@@ -273,7 +279,7 @@ fn a_spent_login_is_not_read_again_before_its_reset_and_keeps_its_stored_reading
         }
         assert!(reads("work") >= 5, "the live login is read every cycle");
         let log = log_of(&f.e);
-        // Interval cycles read the live login and `spare`, not `alder`.
+        // Interval cycles have figures of the live login and `spare` alone.
         assert!(
             log.lines().any(|l| l.ends_with(&wake_msg::stored(2, 3))),
             "{log}"
@@ -291,11 +297,11 @@ fn the_first_cycle_at_the_reset_reads_the_login_once_and_keeps_the_new_reading()
         cycle(&mut c, t0, false);
         cycle(&mut c, t0 + STEP, false);
         cycle(&mut c, t0 + 2 * STEP, true);
-        assert_eq!(reads("alder"), 1);
+        assert_eq!(reads("alder"), 3, "the one kept login, once a cycle");
         let fresh = week_at(3.0, reset + 7 * DAY);
         set("alder", fresh.clone());
         cycle(&mut c, reset, false);
-        assert_eq!(reads("alder"), 2, "read once at its reset");
+        assert_eq!(reads("alder"), 4, "read once at its reset");
         let (at, kept) = c.stored.kept(&name("alder")).expect("a stored reading");
         assert_eq!(at, reset, "the new reading replaces the stored one");
         assert_eq!(kept.windows.week, fresh.windows.week);
@@ -317,31 +323,35 @@ fn the_live_login_is_read_in_every_cycle_when_its_week_is_spent() {
             cycle(&mut c, t0 + STEP * i as i64, event);
             assert_eq!(reads("work"), i + 1, "cycle {i}: the live login is read");
         }
-        assert_eq!(reads("spare"), 1, "a spent candidate is not");
+        // Issue #4031: the one kept login is read once a cycle.
+        assert_eq!(reads("spare"), 4);
     });
 }
 
 #[test]
 fn a_login_with_no_stored_reading_is_read_after_a_restart() {
-    let f = fleet(&["alder"], &[]);
+    let f = fleet(&["alder", "birch"], &[]);
     private_run(&f, |t0| {
         set("alder", week_at(99.0, t0 + 3 * DAY));
+        set("birch", week_at(99.0, t0 + 3 * DAY));
+        let both = || (reads("alder"), reads("birch"));
         let mut c = watch(&f, reporter());
         cycle(&mut c, t0, false);
         cycle(&mut c, t0 + STEP, false);
-        assert_eq!(reads("alder"), 1);
+        assert_eq!(both(), (2, 1), "one kept login a cycle (#4031)");
         // A watch that starts again holds no stored reading.
         let mut restarted = watch(&f, reporter());
         cycle(&mut restarted, t0 + 2 * STEP, false);
-        assert_eq!(reads("alder"), 2);
+        assert_eq!(both(), (3, 2), "both in one cycle");
         cycle(&mut restarted, t0 + 3 * STEP, false);
-        assert_eq!(reads("alder"), 2);
+        assert_eq!(both(), (4, 2));
     });
 }
 
 /// Issue #3728: `spare` here is past `--session-at` until its session
-/// resets, so after its first read the walk does not read it, and no
-/// candidate stops the walk before the login the test is about.
+/// resets, so after its first read it is read in its turn only (issue
+/// #4031), and no candidate stops the walk before the login the test is
+/// about.
 fn spare_busy(t0: i64) {
     set(
         "spare",
@@ -374,10 +384,12 @@ fn a_spent_model_week_is_skipped_until_its_reset_unless_the_model_is_named() {
         cycle(&mut c, t0, false);
         cycle(&mut c, t0 + STEP, false);
         cycle(&mut c, t0 + 2 * STEP, true);
-        assert_eq!(reads("birch"), 1, "its Fable week is spent until {reset}");
+        // Issue #4031: of the two kept logins the second cycle read `birch`
+        // and the third `spare`.
+        assert_eq!(reads("birch"), 2, "its Fable week is spent until {reset}");
         assert!(decided("birch").carried);
         cycle(&mut c, reset, false);
-        assert_eq!(reads("birch"), 2, "read once its Fable week resets");
+        assert_eq!(reads("birch"), 3, "read once its Fable week resets");
 
         // A model named in --overflow-ignores-model-week does not count.
         let mut s = reporter();
@@ -387,7 +399,7 @@ fn a_spent_model_week_is_skipped_until_its_reset_unless_the_model_is_named() {
         for i in 0..3 {
             cycle(&mut named, reset + STEP * (i + 1), false);
         }
-        assert_eq!(reads("birch"), 5);
+        assert_eq!(reads("birch"), 6);
     });
 }
 
@@ -430,7 +442,7 @@ fn a_credit_login_with_a_spent_week_is_read_when_the_cycle_needs_one() {
         cycle(&mut c, t0, false);
         cycle(&mut c, t0 + STEP, false);
         assert_eq!(reads("damson"), 2);
-        assert_eq!(reads("spare"), 1, "full until its reset: read once");
+        assert_eq!(reads("spare"), 2, "the one kept login (#4031)");
         assert!(f.live_is("work"));
     });
 }
@@ -439,14 +451,18 @@ fn a_credit_login_with_a_spent_week_is_read_when_the_cycle_needs_one() {
 /// and its new reading is kept under the new account.
 #[test]
 fn a_login_with_a_new_account_is_read_again() {
-    let f = fleet(&["elm"], &[]);
+    let f = fleet(&["elm", "fir"], &[]);
     private_run(&f, |t0| {
         spare_busy(t0);
-        set("elm", week_at(99.0, t0 + 3 * DAY));
+        // Issue #4031: the cycles after the first read `elm`, `fir` and
+        // `spare` in turn as the oldest kept reading.
+        for who in ["elm", "fir"] {
+            set(who, week_at(99.0, t0 + 3 * DAY));
+        }
         let mut c = watch(&f, reporter());
         cycle(&mut c, t0, false);
         cycle(&mut c, t0 + STEP, false);
-        assert_eq!(reads("elm"), 1);
+        assert_eq!(reads("elm"), 2);
         // `elm` is logged in again under another account.
         let slot = f.e.root.join("elm");
         let account = serde_json::json!({"oauthAccount": {
@@ -456,9 +472,9 @@ fn a_login_with_a_new_account_is_read_again() {
         private(&slot.join(".claude.json"), &account.to_string());
         login(&slot.join(CREDS));
         cycle(&mut c, t0 + 2 * STEP, false);
-        assert_eq!(reads("elm"), 2);
+        assert_eq!((reads("elm"), reads("fir")), (3, 2));
         cycle(&mut c, t0 + 3 * STEP, false);
-        assert_eq!(reads("elm"), 2, "kept again under the new account");
+        assert_eq!(reads("elm"), 3, "kept again under the new account");
     });
 }
 
@@ -475,17 +491,20 @@ fn an_open_session_window_ends_the_skip_at_its_reset_once() {
         let mut c = watch(&f, reporter());
         cycle(&mut c, t0, false);
         cycle(&mut c, t0 + STEP, false);
-        assert_eq!(reads("alder"), 1);
+        assert_eq!(reads("alder"), 2, "the one kept login (#4031)");
         let next = session_reset + 5 * 3600;
         set("alder", reading(Some((2.0, next)), 99.0, Some(week_reset)));
         cycle(&mut c, session_reset, false);
-        assert_eq!(reads("alder"), 2, "read once at its session's reset");
+        assert_eq!(reads("alder"), 3, "read once at its session's reset");
         assert_eq!(
             c.stored.kept(&name("alder")).map(|k| k.0),
             Some(session_reset)
         );
+        set("alder", Probed::failed());
         cycle(&mut c, session_reset + STEP, true);
         cycle(&mut c, session_reset + 2 * STEP, false);
-        assert_eq!(reads("alder"), 2, "the new reading stands again");
+        let p = decided("alder");
+        assert!(p.carried, "the new reading stands again");
+        assert_eq!(p.observed_at, Some(session_reset));
     });
 }

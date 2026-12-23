@@ -6,10 +6,39 @@ use super::super::super::decide::Probed;
 use super::super::super::decide::target::model_room::named;
 use super::super::super::measure;
 use super::super::Measurement;
+use crate::commands::profile::auto_switch::StoredUsage;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
-use crate::commands::profile::usage_older;
+use crate::commands::profile::usage_older::{self, Figure};
 use crate::commands::profile::usage_parse::UsageWindow;
+
+/// The open stored model weeks that may stand for the login `key` in `name`,
+/// from the stored reading `profile usage` shows ([`StoredUsage::model_weeks`]).
+/// Cycle readings, the ranking and the confirming reread of a swap target
+/// all take a login's stored weeks here (issue #3689). Issue #4035: each
+/// with the all-models week when it was last read.
+pub(super) fn stored_weeks(
+    stored: Option<&StoredUsage>,
+    name: &ProfileName,
+    key: [u8; 32],
+    now: i64,
+) -> Vec<(UsageWindow, Option<Figure>)> {
+    stored
+        .into_iter()
+        .flat_map(|s| s.model_weeks(name.as_str(), key, now))
+        .map(|window| {
+            let week = UsageWindow {
+                label: window.label,
+                used_percentage: window.used_percentage,
+                resets_text: None,
+                resets_at: window.resets_at,
+                observed_at: Some(window.observed_at),
+            };
+            let all = window.all_models;
+            (week, all.map(|w| (w.used_percentage, Some(w.resets_at))))
+        })
+        .collect()
+}
 
 /// Whether the model week `w` of the probe `p` was read before it: in an
 /// earlier cycle, or before the stored reading `p` shows.

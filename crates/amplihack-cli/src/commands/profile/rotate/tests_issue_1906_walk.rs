@@ -74,9 +74,10 @@ fn plan_reads() -> (usize, usize, usize) {
 
 /// The second cycle of a stay with no session room does not read again a
 /// plan login whose kept reading, in the session window still open, shows
-/// it without room: its session can only have risen. The first in the
-/// walk's order is read with the live login, as on every cycle; the other
-/// two are not read. Once the session windows reset, each is read again.
+/// it without room, but for one (issue #4031). The first in the walk's order
+/// is read with the live login, as on every cycle, and so is the oldest kept
+/// reading of the other two; the last is not read. Once the session windows
+/// reset, each is read again.
 #[test]
 fn a_no_room_stay_does_not_reread_logins_its_kept_readings_show_without_room() {
     let f = fleet(&["aspen", "birch"], &[]);
@@ -101,12 +102,12 @@ fn a_no_room_stay_does_not_reread_logins_its_kept_readings_show_without_room() {
         let second = total_reads() - before;
         assert_eq!(
             second,
-            2,
-            "the live login and the first in order: {}",
+            3,
+            "the live login, the first in order and the oldest kept: {}",
             f.log()
         );
         let log = f.log();
-        assert!(log.contains("2 kept without session room"), "{log}");
+        assert!(log.contains("1 kept without session room"), "{log}");
 
         // Past the session resets the kept readings no longer stand.
         let later = t + 3601;
@@ -123,7 +124,8 @@ fn a_no_room_stay_does_not_reread_logins_its_kept_readings_show_without_room() {
 /// login is at 40% of its session and 99% of its week, so rule 2 does not
 /// apply, and every plan login is at 93% or more, so rule 1 leaves none.
 /// The second cycle still reads no plan login whose kept reading shows it
-/// at 93% or more in the open session window: rule 1 alone bounds the walk.
+/// at 93% or more in the open session window, but for the oldest (issue
+/// #4031): rule 1 alone bounds the walk.
 #[test]
 fn a_week_only_no_room_stay_does_not_reread_logins_kept_without_room() {
     let f = fleet(&["aspen", "birch"], &[]);
@@ -145,12 +147,12 @@ fn a_week_only_no_room_stay_does_not_reread_logins_kept_without_room() {
         let second = total_reads() - before;
         assert_eq!(
             second,
-            2,
-            "the live login and the first in order: {}",
+            3,
+            "the live login, the first in order and the oldest kept: {}",
             f.log()
         );
         let log = f.log();
-        assert!(log.contains("2 kept without session room"), "{log}");
+        assert!(log.contains("1 kept without session room"), "{log}");
     });
 }
 
@@ -164,6 +166,8 @@ fn a_kept_reading_below_the_risen_live_session_is_read_again() {
     private_run(&f, |t| {
         let mut c = watch(&f);
         c.settings = reporter_deployed();
+        // Issue #4031: `aspen`, the oldest kept reading, is read in its turn.
+        keep(&mut c, "aspen", rd(t, 93.0, 30.0), t - 30);
         keep(&mut c, "birch", rd(t, 70.0, 30.0), t);
         keep(&mut c, "spare", rd(t, 93.5, 30.0), t);
         set("work", rd(t, 97.0, 20.0));

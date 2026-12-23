@@ -3,9 +3,9 @@
 //! `--target-week-max` from the cycle's own history line, not from an older
 //! one.
 //!
-//! A watch does not read such a login again before one of its windows resets
-//! (`spent_read.rs`), and its week below 100% is not marked spent: it may be
-//! weekly room above the ceiling. Each watch cycle that keeps its reading
+//! A watch keeps the reading of such a login until one of its windows resets
+//! or a later read answers (`spent_read.rs`, issue #4031), and its week below
+//! 100% is not marked spent: it may be weekly room above the ceiling. Each watch cycle that keeps its reading
 //! records that reading in its own line, at the time it was taken, so the
 //! newest line counts the login and the runway comes from the counted
 //! figures.
@@ -16,6 +16,7 @@
 //! history lines and the status figures. None reads wording.
 
 use super::tests::{DAY, STEP, cycle, private_run, reads, set, watch, week_at};
+use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     clock, fleet, reporter,
 };
@@ -34,8 +35,10 @@ fn a_login_above_the_ceiling_is_counted_from_the_cycles_own_line() {
         let times = [t0, t0 + STEP, t0 + 2 * STEP, t0 + 7 * STEP];
         for t in times {
             cycle(&mut c, t, false);
+            // Issue #4031: each later cycle reads it once more, in vain.
+            set("alder", Probed::failed());
         }
-        assert_eq!(reads("alder"), 1, "read once, then kept until a reset");
+        assert_eq!(reads("alder"), times.len());
         let (entries, warning) = usage_history::read_all(&f.e.root, clock());
         assert_eq!(warning, None);
         assert_eq!(entries.len(), times.len(), "one line a cycle");
@@ -66,6 +69,7 @@ fn the_capacity_line_dates_a_kept_reading_by_when_it_was_taken() {
         let mut c = watch(&f, reporter());
         for t in [t0, t0 + STEP, t0 + 7 * STEP] {
             cycle(&mut c, t, false);
+            set("alder", Probed::failed()); // Issue #4031: no later read answers.
         }
         let figures = capacity_figures(&f.e.root, t0 + 7 * STEP + 60);
         assert_eq!(figures["oldest"], utc_time(t0), "{figures}");

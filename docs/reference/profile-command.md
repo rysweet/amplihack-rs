@@ -1504,9 +1504,11 @@ cycle. When the cycle took any figures from a kept reading, it writes
 `cycle` line. `<t>` counts the live login, when it is probed, and every
 candidate; `<r>` counts the ones it read.
 
-This is safe because a login's use within one window only rises until that
-window resets. While every window a kept reading reports is still open, the
-reading never shows less use than the login has now. A login it shows full is
+This is safe because a login's use rises within one window until that window
+resets, unless the login's owner has its allowance reset before then
+([A login reset before its window ends](#a-login-reset-before-its-window-ends)).
+Short of that, a kept reading whose windows are all still open never shows
+less use than the login has now. A login it shows full is
 still full, and the cycle decides on it as it stands. A login it shows with
 room may have less room now, so the cycle does not swap to it on that figure
 alone: a kept reading has no reading time in the cycle that takes it, and the
@@ -1629,8 +1631,10 @@ it spent until a stated reset is still not read. Nor is a plan login whose
 kept reading, taken in its session window that is still open, already
 shows it without the session room the swap needs: above `--session-at`
 minus `--margin` for every due swap, whatever made it due, or, for a swap
-the live session makes due, at or above the live login's session. A session figure
-only rises until its window resets, so a read now could not give it room.
+the live session makes due, at or above the live login's session. Short of a
+[reset before the window ends](#a-login-reset-before-its-window-ends), a read
+now could not give it room. The one of these logins with the oldest reading is
+read all the same.
 A no-room stay is a due swap with no target found; its first cycle reads
 the plan logins. Each later cycle of the stay reads the live login and the
 candidates up to its first decision, as any cycle does (the first in the
@@ -1639,7 +1643,7 @@ only the plan logins that may have gained room since: one whose session
 has reset, one the live login's rising session has passed, or one with no
 kept reading that can stand. With 40 logins whose kept readings show no
 room and a first login below `--session-at`, a later cycle of the stay
-makes 2 reads, not 40. Credit logins keep their order and rules. A
+makes 3 reads, not 40. Credit logins keep their order and rules. A
 stay that needs no target, a stay on a credit login below its thresholds
 included, ends the reads, and so does a move to a plan login or onto a
 credit login read in the cycle. A decision that is an ALERT, a move onto a
@@ -1716,10 +1720,10 @@ login the rules above do not rule out, a 429 on one of them included, so a
 rotator that has just started, with no kept readings, can read every login
 in its first cycles.
 
-Within one window a login's use only rises, so the first candidate of part 2
+Within one window a login's use rises, so the first candidate of part 2
 whose read shows room is the one a cycle that read every login would rank
-first, unless a login of part 3 has more room, or a login's room fell below
-another's since its kept reading. Until the rotator has read a login, the
+first, unless a login of part 3 has more room, a login's room fell below
+another's since its kept reading, or its allowance was reset since. Until the rotator has read a login, the
 cycle takes the first login with room in this order, so `--dry-run`, which
 reads every login, can name a different target from the next real cycle.
 
@@ -1744,7 +1748,9 @@ every login.
 
 A login whose week is spent, or a plan login whose session is at or above
 `--session-at`, is not read again before that window resets, in any cycle of
-a `watch`. The cycle takes the login's figures from the last reading
+a `watch`, except as
+[A login reset before its window ends](#a-login-reset-before-its-window-ends)
+says. The cycle takes the login's figures from the last reading
 the rotator took of it, with no `--interval` age limit, while all of these
 hold at the cycle's clock:
 
@@ -1763,14 +1769,15 @@ A week at exactly `--target-week-max` is not spent. The
 [target rule](#rotate-target-choice) can still choose such a login, so it is
 read. A login at 100% cannot be chosen, and one above the ceiling only as
 [weekly room above the ceiling](#weekly-room-above-the-ceiling), on this
-reading. Its use only rises until a window resets, so no read of it can make
-it a better target before then. Nor can a read of a plan
-login whose session is at or above `--session-at`: its use only rises until
+reading. Its use rises until a window resets, so a read before then is not
+expected to make it a better target. The same holds for a plan
+login whose session is at or above `--session-at`, until
 the session resets. As with any kept reading,
 the [confirmation](#rotate-confirmation) reads the login again before a swap
 to it.
 
-The reset ends the skip; no timer, retry or setting does. The first cycle
+The reset ends the skip, or a read that shows room before it; no timer, retry
+or setting does. The first cycle
 whose clock has reached the reset of the reading's session or all-models
 window, or the reset of the last of its spending windows, reads the login
 once, and that reading replaces the kept one. A per-model week's reset ends
@@ -1779,8 +1786,7 @@ reports only its weeks, so it is read again when its spending week resets.
 A login whose session window was open when it was read is read again when
 that session resets. If its week is still spent, the new reading stands in
 the same way until the next reset. A week that resets earlier than it
-stated, or a plan change, is seen at the stated reset or after the rotator
-restarts.
+stated, or a plan change, is seen when the login's turn comes to be read.
 
 The live login is read in every cycle, spent or not. A credit login (an
 [overflow](#rotate-overflow) profile) is never skipped by this rule, because
@@ -1827,6 +1833,70 @@ ran under belongs to
 [#2911](https://github.com/rysweet/amplihack-rs/issues/2911), and the
 `limit-resume` hook calls it under
 [#2912](https://github.com/rysweet/amplihack-rs/issues/2912).
+
+##### A login reset before its window ends
+
+The owner of a login can have its allowance reset in the middle of a window
+(issue #4031). The use then falls to 0% while the window's stated end is still
+days ahead. So that such a login comes back into use, every cycle of a `watch`,
+woken by `--interval` or by an event, reads one plan login that it would
+otherwise leave unread for its kept reading:
+
+- a login whose week is spent, or whose session is at or above `--session-at`,
+  under the rule above;
+- a login whose kept session is above `--session-at` minus `--margin`, which a
+  due swap passes over;
+- a login with a first reading below its
+  [highest reading](#highest-reading-in-a-window), which waits for a second;
+- a login that a [recorded limit on one model](#a-limit-on-one-model) alone
+  keeps out: it has session room and all-models room, and a record that counts
+  on this host stands.
+
+The last of these is read by its `/usage` text, because a direct read shows no
+week for a model. The others are read directly, with the live login and the
+first candidate. The cycle reads the login whose last read of its kind is
+oldest, one never read in its kind first, by name when two are equal. So a
+cycle makes one additional read at most, a request to the usage endpoint or one
+text run. With 40 such logins each is read once in 40 cycles. There is no
+setting, timer or retry for it.
+
+The text gives the login's model weeks and nothing else. It is run after the
+first reads of the cycle, for at most half of a cycle's wait and half of the
+time left to the [cycle's deadline](#rotate-wake), and only with a probe method
+that can run it (`auto` or `text`). It is compared with the login's last direct
+reading: a text that is [old](#stale-live-reading), or that shows no week for
+the model, leaves the record as it is. A week below `--week-at` ends the record
+in that cycle, and the login can be the target in the same cycle. No text is run
+for this rule in a cycle with a limit event on the live login, so that the swap
+off that login does not wait for it.
+
+A read that fails, HTTP 429 included, leaves the kept reading, its age and its
+spent mark as they were, and the login counts on the `wake: read` line among
+those taken from their last reading. The attempt counts as a reading for the
+order only, so the next cycle goes on to the next login. A read that answers
+is decided on in that cycle as any other: a login kept at 100% of its week that
+now reads 0% can be the target at once, although its highest reading still
+stands until a second reading.
+
+The one-shot `rotate`, `--dry-run`, credit logins and the live login are not
+affected.
+
+A reset can also be seen on the live login. A `/usage` text answer with a higher
+session than the last reading, or with a later session window, is
+[current](#stale-live-reading), so its lower week is followed at once. The week's
+highest reading ends in the same cycle. The stored usage keeps no session whose
+window has ended, so there an open week waits for the first answer of the new
+window whose session is above an earlier one of it.
+
+The ledger keeps the highest readings of 16 logins at most, so a login can have
+none for its week. The watch also holds in memory the highest all-models week it
+has read of each login in the window. When no recorded highest reading is above
+it, one direct reading a point or more below that week removes the login's model
+figures from before it, and the `reset:` line says so. The stored usage drops
+its model figures in the same way when it takes in a direct reading with a lower
+week than the stored one. A watch that has just started, and has itself read no
+higher week, writes no `reset:` line for that. A login with no figure for a model
+the host uses is [read for it](#rotate-confirmation) before it is taken.
 
 #### What is read
 
@@ -4257,7 +4327,8 @@ Leaving it out can underestimate usage. A `profile usage` line at the start of t
 from an earlier, lower reading and take its runway from an earlier entry.
 The recorded figure
 adds nothing to the rate, since the week has not risen above it, and the
-true figure is at least that high, because within a week it only rises.
+true figure is at least that high, unless the login's allowance was reset
+since the recorded reading was taken.
 
 The recorded reading is used only while its own week has not ended at the
 line's `at`. When it has, or when the history holds no reading of the
@@ -6001,9 +6072,10 @@ account's own reading, which decides whether to leave.
   default), or dated after now, counts as no reading: the account ranks with
   the accounts that have none, after every current reading. The governor
   applies the same limit to the readings it uses, and the setting applies
-  here whether or not the governor is on. Use only rises until a window
+  here whether or not the governor is on. Use rises until a window
   resets, so an old reading that still shows a window at the threshold with
-  its reset ahead keeps the account exhausted. With an overflow gate, an old
+  its reset ahead keeps the account exhausted until a newer reading says
+  otherwise. With an overflow gate, an old
   reading that shows no plan capacity by the gate's thresholds
   (`--session-at`, `--week-at`) is kept for the same reason, so the account
   is not counted as capacity for lack of a reading.
@@ -9249,8 +9321,9 @@ before any swap back to it.
 A reading does not lift damping when it is below the login's
 [highest reading](#highest-reading-in-a-window) for the same window. A login
 left at 91% of its session and then reported at 70% in the same window keeps
-its entry, because use does not fall within one window and the lower figure
-is stale. The same applies to the week figure. A reading taken at or before
+its entry, because one lower figure in a window is taken as stale. A second
+direct one in a later cycle ends the highest reading, and that reading can
+lift damping. The same applies to the week figure. A reading taken at or before
 the swap away does not lift damping either. A reading taken before the start
 of the previous cycle's measurement is rejected earlier, by the
 [freshness gate](#rotate-reading-freshness-and-swap-back-damping), and never
@@ -9334,6 +9407,29 @@ holds, in the [usage history](#usage-history) and in the
 - A reading with a later reset time replaces the stored figure.
 - Once the stored reset time has passed, the entry is dropped and any reading
   is accepted.
+- Two direct readings below the stored figure, in two cycles, end it (issue
+  #4031), because a login's allowance can be
+  [reset before its window ends](#a-login-reset-before-its-window-ends). Below
+  means at least one percentage point lower, in the same window or with no
+  reset time stated. One low reading is not enough: a direct read has returned
+  an old figure before (issue #3392). A direct reading back at the stored
+  figure starts the count again. Passive, kept and failed readings count for
+  neither. The session and the week are judged separately. One `/usage` text
+  answer with a lower week ends the week's figure alone when its session is one
+  point or more above the stored session figure, in the same session window, or
+  when its session window ends more than one hour later, because such an
+  answer is not [old](#stale-live-reading). The rotator holds
+  the first low reading in memory, so after a restart it needs two again.
+- The login's stored model figures observed before the first low reading are
+  removed with the highest reading it ends, from the usage store and from the
+  rotator's memory, and the rotate log says
+  `reset: <name> allowance reset before its window's stated end, ...`. When the
+  usage store cannot be written, the highest reading stays, the log has a
+  `note:` line, and the next low reading tries again.
+- The login a cycle reads directly for its old kept reading is decided on what
+  that read shows from the first low reading, while the stored figure stays. A
+  login in `swapped_away`, which the rotator left while it was full, is not: it
+  waits for the second.
 - A reading with no reset time cannot be placed in a window. It does not
   raise the stored figure. While the stored figure is live, that is, its reset
   time has not passed, the reading counts as below it: it cannot lift damping
@@ -9362,11 +9458,16 @@ retained evidence alone. The same rule applies to the rotator's Claude
 fallback after an HTTP 429 response from the usage endpoint. Session and
 all-models figures are recorded as read, except those of an old answer from a
 `claude` fallback: one with a session or all-models week one point or more
-below the stored figure and no later reset. The stored windows that are still
+below the stored figure and no later reset, unless its session is one point or
+more above the stored one in the same window, or its session window ends later
+than a stored one that is still open. The stored windows that are still
 open then stay, and the answer only gives an open window where the stored one
 has ended or was never read. When it gives none, the stored reading keeps its
-own time and source (issue #3431). The display and rotator apply their peaks
-separately. When the rotate ledger cannot be read, a warning is printed on
+own time and source (issue #3431). A direct reading with an all-models week one
+point or more below the stored one, in the same window, removes the stored
+model figures observed before it, unless the login has a recorded peak above
+the reading (issue #4031): they were measured before a reset. The display and
+rotator apply their peaks separately. When the rotate ledger cannot be read, a warning is printed on
 stderr, model windows stay unchanged, and usable session and all-models week
 figures are recorded. A stale reading with neither a usable aggregate window
 nor a model update leaves the stored observation time unchanged. With no
@@ -9455,7 +9556,9 @@ measured cache figures used to count frozen cycles:
   series takes only the re-read figures. A cached figure below the last
   point is neither added to the series nor treated as a new session window.
 
-Session use only rises within one session window, so the rotator tells a
+Session use rises within one session window, unless the login's allowance is
+[reset before the window ends](#a-login-reset-before-its-window-ends), and only
+direct readings show a lower session after one. So the rotator tells a
 new window from a stale figure by the session reset time, never by the
 observation time. The status line rewrites old figures with new
 observation times, and many sessions write the same cache, so a lower
@@ -9478,8 +9581,17 @@ The series is cleared when:
   with no reset time to compare, a direct read gives a lower session figure
   (a new session window). A cached figure cannot establish that reset by
   its observation time;
+- the live login's allowance is seen to have been
+  [reset](#a-login-reset-before-its-window-ends) and its session figure is
+  lower than the last point's in the same window, a figure the series had
+  refused;
 - a different login becomes live, or a swap completes;
 - the live login cannot be identified.
+
+When the session figure did not fall with the reset, the series keeps its
+points, and only their weekly figures from before the reset are dropped. The
+session keeps its rate, and the rise of each week is measured from the first
+reading after the reset.
 
 The series is not read from or written to disk. Restarting the rotator
 starts it empty.
@@ -9510,13 +9622,24 @@ The live reading is *stale* when any of these holds:
 - **Contradicted cache.** A cached (passive) figure is lower than the last
   point in the same session window, or in a window whose reset time is
   unknown, or comes from an earlier window. Its observation time does not
-  matter: use never falls within one window.
+  matter: a cached figure is not evidence that the login's allowance was reset
+  within the window. Direct readings are.
 - **Old text answer.** A reading that a `claude` fallback answered has a
   session or all-models week one point or more below the last point's, with
   no reset more than one hour later (issue #3431). The `/usage` text can show
-  figures from before the last reading, with no time of its own. When the
-  live re-read gives such an answer as well, it counts as a failed re-read,
-  and the [near-threshold rule](#failed-or-stale-reading-near-the-threshold)
+  figures from before the last reading, with no time of its own. An answer
+  whose session is one point or more above the last point's, in the same
+  session window, is not old, whatever its week shows (issue #4031), and
+  neither is one whose session window ends more than one hour later: an old
+  answer can show neither. It is taken whole, and its lower week is a
+  [reset](#a-login-reset-before-its-window-ends). The text gives a session's
+  end as a time of day, so the end of a window that is over reads as the next
+  day's. An end more than six hours ahead, which no session window has, is
+  therefore not taken as a later window. Where the stored reading has no open
+  session, there is none to compare with: the lower week is taken once the
+  session of the new window rises, or at the first direct reading. Any other
+  answer with a lower figure is set aside. When the live re-read gives
+  an old answer as well, it counts as a failed re-read, and the [near-threshold rule](#failed-or-stale-reading-near-the-threshold)
   applies.
 - **Below the highest reading.** The reading is lower than the login's
   [highest reading](#highest-reading-in-a-window) in the same window. The
@@ -11037,8 +11160,8 @@ does. The usage history
 states no session reset, so only its week can count, and in a usage-limit
 failure only the week counts, because its five-hour window was set from a
 step's message. A model's own week does not count. No age limit applies:
-use only rises within a window until it resets, so the stated reset bounds
-the reading.
+use rises within a window until it resets, so the stated reset bounds
+the reading, and a newer reading of the login replaces it.
 
 A login counted full is decided on as one with no room, with the stored
 windows, so its reset still enters the overflow gate. Nothing is written back
@@ -11417,7 +11540,7 @@ the line for a limit event.
 | Field | Meaning |
 |-------|---------|
 | `at` | Epoch seconds when the step recorded the limit. |
-| `until` | When the record ends. On a plan login: the reset the message stated, or seven days after `at`, whichever comes first. On a credit login (`credit` set): the reset the message stated. With no stated reset, seven days after `at` on either. |
+| `until` | When the record ends at the latest. On a plan login: the reset the message stated, or seven days after `at`, whichever comes first. On a credit login (`credit` set): the reset the message stated. With no stated reset, seven days after `at` on either. |
 | `stated` | `true` when the message stated a reset. Left out otherwise. |
 | `credit` | `true` when the attempt started on a credit login ([#3768](https://github.com/rysweet/amplihack-rs/issues/3768)). Left out otherwise. See [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login). |
 
@@ -11437,9 +11560,14 @@ all. When the rotator holds the lock, the step hands the record on in
 applies it to `model_limits` by the same rules. A model hand-off never holds a step's wait.
 
 A record stands at the cycle's time while `at` is at or before that time
-and `until` is after it. A record with no stated reset also ends once a
-reading of its login, taken after `at`, shows a week labelled with that
-model: the reading then says what that model's week is. While a record
+and `until` is after it. It also ends, whether its message stated a reset or
+not, once a reading of its login, taken after `at`, shows a week labelled with
+that model below `--week-at` (issue #4031): the login's allowance was reset, or
+the model's week was. A week at or above `--week-at` leaves the record. The
+rotator reads the `/usage` text of a login that a record alone keeps out, as
+[A login reset before its window ends](#a-login-reset-before-its-window-ends)
+says. No reading ends a credit login's record that stated a reset; its
+[model check](#a-limit-on-one-model-on-a-credit-login) does. While a record
 stands:
 
 - The login's reading shows a week for that model at 100%, ending at
@@ -11476,10 +11604,11 @@ credit logins alike, with nothing for the whole login and no recurring check. An
 unusable reset gives a seven-day record.
 
 The cycle removes ended records under its lock, before any swap. A record
-ended by a reading gives one line in the rotate log:
+ended by a reading, that is by a week below `--week-at`, gives one line in the
+rotate log:
 
 ```
-unrecord: Fable limit on login-b ended; a later reading shows its Fable week
+unrecord: Fable limit on login-b ended; a later reading shows its Fable week below --week-at
 ```
 
 A new or removed record wakes a waiting rotator. A swap onto a login records the models it has no room for in the
@@ -14216,8 +14345,8 @@ The gate also reads the stored reading of each of those two logins in
 `usage.json`, the one Claude's status line and `profile usage` record, with
 the bounds rule every reader of that file uses. A login whose reading shows
 its five-hour or seven-day window at 100%, with the window's stated reset
-still ahead, cannot serve until that reset, since use only rises within a
-window. It releases the pin with the line
+still ahead, is taken as one that cannot serve until that reset or until a
+newer reading shows room. It releases the pin with the line
 `skip: pin on <name> not followed: <who> has no room (<kind> until <time>)`,
 `<kind>` being `session limit` or `week limit` and `<time>` the reset (the
 later reset when both windows are full). A limit event of this cycle is
@@ -14495,6 +14624,8 @@ run and prints their `reread:` lines; see
 | `reread: <name> not read; the cycle's one confirming read answered for another login` | Issue #4026. The live login can still run and the confirming read of an earlier candidate answered, so this candidate was left unread. It is considered again in the next cycle. |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the live login met a limit this cycle. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
 | `reread: <name> not read again after its own HTTP 429; treated as unknown` | Issue #3962. A plan login whose stored reset has passed is not read again, because its own read in the cycle answered HTTP 429. A 429 on another login's read does not stop a read. |
+| `reset: <name> allowance reset before its window's stated end, seen in <reading>; ended: <records>` | Issue #4031. `<reading>` is `two direct readings` when a second direct reading, in a later cycle, was also below the login's [highest reading](#highest-reading-in-a-window) in the same window, `a usage text with a higher or later session` when a `/usage` text answer showed a lower week with a session above the highest one or in a later session window, and `one direct reading, with no peak recorded` when a direct reading was below the highest week the watch had read and the ledger held no highest reading above it. `<records>` names what ended: `session peak <n>%`, `week peak <n>%`, `<model> limit` for a [record](#a-limit-on-one-model) that ended in the same cycle and `stored model figures`, those that apply, or `no record`. One line for each login. |
+| `note: <name> was reset, but its stored model figures were not removed (<error>); the next low reading tries again` | Issue #4031. The login's reset was seen, but the usage store could not be read or written, so any highest reading of it stays and the next low reading tries again. |
 | `reread: <name> time limit reached; treated as unknown` | The existing target probe deadline left no time for confirmation. The target remains unconfirmed and no swap is made. The live re-read has a separate existing budget. |
 | `damp: <name> swapped away exhausted; no later reading shows room` | `<name>` is in the ledger's `swapped_away`, and its re-read shows it still at or above `--session-at` or `--week-at`, or exhausted. It stays damped. See [Swap-back damping](#swap-back-damping). |
 | `damp: <name> later reading shows room; swap-back allowed` | A reading of `<name>` taken after the rotator swapped away from it shows room, so its `swapped_away` entry was removed. Written in the [record step](#rotate-cycle), after the cycle's `swap`, stay or ALERT line, and never by `--dry-run`. |
@@ -14516,7 +14647,7 @@ run and prints their `reread:` lines; see
 | `note: login <name> <model> limit not recorded (<reason>)` | A step met a limit on one model and recorded nothing, for one of the reasons in [A limit on one model](#a-limit-on-one-model). Also printed on the step's stderr. |
 | `model limit: <model> limit on credit login <name> not ended this cycle; no answer to a call naming <model>: <cause>` | The cycle's call naming `<model>` on credit login `<name>`, made for its standing record of a limit on that model, got no answer from the login, for a cause on this host, which the line names with the causes listed for the `not entered` line below. The record stands. Written each cycle in which that call gets no answer. See [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login). |
 | `unrecord: <model> limit on credit login <name> ended; a call naming <model> was accepted` | A credit login's record of a limit on one model ended, because the cycle's call naming `<model>` on `<name>` was accepted. Written once, by the cycle that removes the record. See [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login). |
-| `unrecord: <model> limit on <name> ended; a later reading shows its <model> week` | A step's record of a limit on one model that stated no reset ended, because a reading of `<name>` taken after it shows a week for that model. Written once, by the cycle that removes the record. |
+| `unrecord: <model> limit on <name> ended; a later reading shows its <model> week below --week-at` | A step's record of a limit on one model ended before its `until`, because a reading of `<name>` taken after it shows that model's week below `--week-at`. Written once, by the cycle that removes the record. |
 | `ALERT: live profile <name> is excluded; no eligible candidate` | ALERT `excluded-live`: the live profile is in the auto-switch `exclude` list and no move off it is possible. The login stays in `~/.claude`, unprobed and unrefreshed. Written once per key. See [Rotate excluded live profile](#rotate-excluded-live-profile). |
 | `note: live profile <name> is excluded; moving off it` | Written before the `swap` line of a move off an excluded live profile. |
 | `refresh: live profile <name> is excluded; token not refreshed` | The [expired-login refresh](#an-expired-live-login) was skipped because a rule under [Local proof of an excluded live login](#local-proof-of-an-excluded-live-login) named `<name>` as the live profile. |
@@ -14574,7 +14705,7 @@ run and prints their `reread:` lines; see
 | `skip: the external rotator is running` / `skip: <error>` | `watch` only: the cycle failed with that error and the rotator carries on. |
 | `skip: prototype ledger ignored (<reason>)` | See [Rotate live profile](#rotate-live-profile). Written only when the reason changes. |
 | `wake: ledger changed` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: ledger changed` follows a new hand-off in `handoff/` or a change in the ledger's records of a limit on one model. `wake: interval` is written only when the previous wake had another reason. |
-| `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event, or for a login whose week is spent until a stated reset; written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
+| `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event, or for a login whose week is spent until a stated reset; a login read only for its [old kept reading](#a-login-reset-before-its-window-ends) whose read failed is among the others; written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after the live login's read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. The live login's 429 ends the reads only when it may stay; any other read that answered HTTP 429 does not end them (issue #3962). Written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by the most weekly room for the models `--models` names, by the most room, by the lower week at equal room, or by name at equal room and week; or it was chosen over more room by its later sign-in end (the sign-in lifetime preference, when another login's sign-in ends within `--sign-in-end-alert-days`); or no plan login has the session room a swap needs; or a rule other than the room ranking chose it. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |

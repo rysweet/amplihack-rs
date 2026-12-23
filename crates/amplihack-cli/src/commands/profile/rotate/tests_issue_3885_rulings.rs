@@ -215,14 +215,14 @@ fn a_record_for_a_model_the_host_does_not_list_makes_no_move_due() {
     });
 }
 
-/// A Fable record with no stated reset, met ten minutes before `t`. The
-/// live login reports a spent Fable week. Read before the record, the week
-/// leaves the record standing and the move is due; read after it, the
-/// reading ends the record, which stood only until then, and the named week
-/// alone makes no move due.
+/// A Fable record with no stated reset, met ten minutes before `t`. A spent
+/// Fable week of the live login leaves the record standing, read before the
+/// record or after it (issue #4031), and the move is due. A week with room
+/// read after it ends the record, and no move is due.
 #[test]
-fn a_record_with_no_stated_reset_ends_at_the_next_reading() {
-    for read_after in [false, true] {
+fn a_record_with_no_stated_reset_ends_at_a_later_reading_with_room() {
+    for (used, read_after) in [(100.0, false), (100.0, true), (40.0, true)] {
+        let ends = used < 90.0;
         let f = fleet(&["aspen"], &[]);
         private_run(&f, |t| {
             let mut l = f.e.rs.load_ledger().unwrap().unwrap();
@@ -238,15 +238,15 @@ fn a_record_with_no_stated_reset_ends_at_the_next_reading() {
             );
             f.e.rs.save_ledger(&l).unwrap();
             let mut c = watch_3885(&f, false);
-            let mut work = fable(t, 8.0, 23.0, Some(100.0));
+            let mut work = fable(t, 8.0, 23.0, Some(used));
             work.windows.week_models[0].observed_at = Some(if read_after { t } else { at - 600 });
             set("work", work);
             set("aspen", fable(t, 60.0, 20.0, Some(40.0)));
             set("spare", fable(t, 0.0, 20.0, Some(100.0)));
             let outcome = cycle(&mut c, t, Mode::Watch);
             let log = f.log();
-            assert_eq!(f.live_is("aspen"), !read_after, "{read_after}: {log}");
-            assert_eq!(outcome == CycleOutcome::Swapped, !read_after, "{log}");
+            assert_eq!(f.live_is("aspen"), !ends, "{used} {read_after}: {log}");
+            assert_eq!(outcome == CycleOutcome::Swapped, !ends, "{log}");
         });
     }
 }

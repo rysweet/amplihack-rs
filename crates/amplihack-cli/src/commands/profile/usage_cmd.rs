@@ -599,7 +599,8 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
 
 /// Issue #3181: the rows as shown. Each login's session and week figures are
 /// at no less than the highest the rotator read of it in the same window,
-/// from the rotate ledger, since within a window use never falls. The stale
+/// from the rotate ledger, until the rotator sees its allowance reset (issue
+/// #4031, `rotate::ledger::high_water`). The stale
 /// mark comes from the original reading. The original rows are unchanged.
 #[cfg(unix)]
 pub(super) fn shown_rows(store: &ProfileStore, rows: &[Row], at: i64) -> Vec<Row> {
@@ -1726,7 +1727,7 @@ impl RowReader {
         let text = claude(ProbeMode::Text, env.timeout.min(weeks.limit));
         if text.error.is_none()
             && !text.report.week_models.is_empty()
-            && !usage_older::report_older(&p.report, &text.report)
+            && !usage_older::report_older(&p.report, &text.report, self.now)
         {
             p.report.week_models = text.report.week_models;
         }

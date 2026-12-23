@@ -245,7 +245,7 @@ fn store(
     };
     if !model_limit::insert(&mut l, login, model, rec, rec.at)? {
         let held = l.model_limits.get(login.as_str(), model);
-        let stands = held.is_some_and(|r| r.stands(model, rec.at, &[]));
+        let stands = held.is_some_and(|r| r.open_at(rec.at));
         let until = held.map_or(rec.until, |r| r.until);
         return Ok(Stored::Kept { stands, until });
     }

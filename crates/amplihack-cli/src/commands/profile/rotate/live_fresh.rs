@@ -18,7 +18,8 @@
 //!   count as it was, so a frozen reading is read again each cycle;
 //! - also reads it again when a cached (passive) figure contradicts the
 //!   last accepted point: lower in the same session window, or from an
-//!   earlier one (`series::contradicts`). Use never falls within one window, so
+//!   earlier one (`series::contradicts`). A cached fall within one window is
+//!   not taken as a reset of the allowance (issue #4031); a direct one is. So
 //!   only a later session reset time (`Point::resets`, compared by
 //!   `series::window`) makes a lower figure a new window. A newer observation
 //!   time does not: the status line rewrites old figures with new times;
@@ -138,7 +139,7 @@ mod forced;
 #[path = "live_gap.rs"]
 mod gap;
 #[path = "live_old_text.rs"]
-pub(super) mod old_text;
+pub(in crate::commands::profile::rotate) mod old_text;
 #[path = "live_reread.rs"]
 mod reread;
 use reread::{Reread, reread_live};

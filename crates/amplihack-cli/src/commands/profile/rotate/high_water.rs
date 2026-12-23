@@ -1,10 +1,11 @@
 //! Issue #3181: the highest reading the rotator has taken of each login, for
 //! the session and for the week, in the window it was read in.
 //!
-//! Within one window a login's use never falls, so a lower reading in the
-//! same window, before that window resets, is stale by construction. The
-//! cycle's decision, swap-back damping and `profile usage` see a login at no
-//! less than its highest figure. Kept in the rotate ledger as `high_water`;
+//! Within one window a login's use rises, unless its owner has the allowance
+//! reset, so one lower reading before that window resets is taken as stale.
+//! The cycle's decision, swap-back damping and `profile usage` see a login at
+//! no less than its highest figure, until a second lower reading ends it
+//! (`reset_seen.rs`, issue #4031). Kept in the rotate ledger as `high_water`;
 //! see "Highest reading in a window" in docs/reference/profile-command.md.
 //!
 //! The map holds profile names, percentages and epoch seconds only, never an
@@ -16,6 +17,9 @@ use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_parse::UsageReport;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
+
+#[path = "reset_seen.rs"]
+pub mod reset_seen;
 
 /// The most logins the map keeps; those whose windows reset last go first.
 pub(crate) const MAX_ENTRIES: usize = 16;

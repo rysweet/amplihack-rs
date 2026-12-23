@@ -1196,9 +1196,9 @@ figures then mean an idle login, not a frozen cache.
 Once a re-read establishes lag, older cached values remain untrusted even if
 their percentages change or match the accepted figures. The cache recovers
 only when its observation time is at least as recent as the accepted reading
-and its session figure has caught up. Session use only rises within one
-session window, so a lower session figure counts as a reset only when its
-session reset time is more than an hour later than the last reading's. A
+and its session figure has caught up. Session use rises within one
+session window, so a lower cached session figure counts as a reset only when
+its session reset time is more than an hour later than the last reading's. A
 newer observation time is not enough: the status line rewrites old figures
 with new times, so a lower cached figure in the same window, or with no
 reset time to compare, is read again. See the
@@ -1207,11 +1207,14 @@ reset time to compare, is read again. See the
 The `/usage` text can also show figures from before the last reading, with
 no time of its own (issue #3431). A text answer whose session or all-models
 week is one point or more below the last reading, with no later reset, is
-old. For the live login it is stale and is read again once; a second such
-answer counts as a failed read. The model weeks of an old text answer are not
-taken as read in the cycle, for the live login or for a target. Its session
-and all-models figures do not replace stored ones whose windows are still
-open.
+old, unless its session is one point or more above the last reading's in the
+same session window, or its session window ends later. An old answer can show
+neither, so the lower week is a reset by the login's owner (issue #4031). For
+the live login an old answer is
+stale and is read again once; a second such answer counts as a failed read. The
+model weeks of an old text answer are not taken as read in the cycle, for the
+live login or for a target. Its session and all-models figures do not replace
+stored ones whose windows are still open.
 
 Each cycle reads the live login itself with passive readings off as well
 (issue #3392). A stored reading is the server's figure when it was taken,
@@ -1820,6 +1823,30 @@ grep -E ' (swap|ALERT:|stay:|reject:) ' ~/.claude-profiles/.auto-switch.d/rotate
 
 The `cycle` line also says why each login was left out: `unknown, HTTP 429`,
 `above ceiling 95%`, or `hit its week limit this cycle`.
+
+When the owner of a login has its allowance reset before the window ends, the
+watch sees it without a restart: each cycle reads one login that it would
+otherwise leave out unread. A `reset:` line names the login once a second
+direct reading confirms the lower figure, or a `/usage` text with a higher
+session, or a later session window, shows a lower week, and what ended with it.
+For a login with no highest
+reading in the ledger, one direct reading below the week the watch last read is
+enough:
+
+```
+2026-12-22T09:20:05Z reset: work allowance reset before its window's stated end, seen in two direct readings; ended: week peak 100%
+```
+
+A login that only a recorded limit on one model keeps out is read by its
+`/usage` text in its turn. When the text shows that model's week below
+`--week-at`, the record ends:
+
+```
+2026-12-22T09:25:05Z unrecord: Fable limit on login-b ended; a later reading shows its Fable week below --week-at
+```
+
+See
+[A login reset before its window ends](../reference/profile-command.md#a-login-reset-before-its-window-ends).
 
 `change:` lines record who changed the autostart setting or the auto-switch
 toggle; see [See who turned rotation off](#see-who-turned-rotation-off).
@@ -3448,7 +3475,8 @@ nothing is handed on, and the step logs one line:
 ```
 
 A limit on one model is not handed on as an event, but the step records it
-for the login and model, until the stated reset or for at most seven days.
+for the login and model, until the stated reset or for at most seven days, or
+until a later reading shows that model's week below `--week-at` (issue #4031).
 While the record stands, the rotator reads the login as having no room for
 that model, as it reads a login whose own week for that model is full, and
 the login keeps its room for every other model (issue #3706; see [A limit

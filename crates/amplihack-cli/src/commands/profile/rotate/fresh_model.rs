@@ -88,7 +88,7 @@ pub(super) fn read(
         let Some(mut text) = reader(ctx, to, left) else {
             return false;
         };
-        if older(probe, &text) {
+        if older(probe, &text, (ctx.now)()) {
             text.set_model_weeks(Vec::new());
             text.reading = Reading::Failed;
         }

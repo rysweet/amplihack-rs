@@ -206,6 +206,7 @@ fn live_room(f: &Fx, tag: Tag, swapped: bool, limited: &Limited) -> Option<bool>
         swapped_at: t,
         on_credit: false,
         limited,
+        resets: (None, &[]),
     };
     d.live_room(ctx.settings.session_at)
 }

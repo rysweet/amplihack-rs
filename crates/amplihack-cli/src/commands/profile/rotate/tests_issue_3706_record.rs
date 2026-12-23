@@ -322,7 +322,7 @@ fn a_standing_record_reads_as_a_spent_week_for_its_model_only() {
     let sonnet = week("Sonnet", 30.0, at + 2 * DAY, at + 5);
     let mut p = probe(at, vec![sonnet.clone()]);
     let aggregate = p.aggregate_reading();
-    apply(&mut p, &l.model_limits, &n("plan"), at + 10);
+    apply(&mut p, &l.model_limits, (&n("plan"), 90), at + 10);
     assert!(matches!(p.reading, Reading::Exhausted { .. }));
     assert_eq!(
         p.aggregate_reading(),
@@ -340,7 +340,7 @@ fn a_standing_record_reads_as_a_spent_week_for_its_model_only() {
     assert_eq!(spent, ["Fable"]);
     // Applying it again changes nothing, and the measured weeks come back.
     let once = p.clone();
-    apply(&mut p, &l.model_limits, &n("plan"), at + 10);
+    apply(&mut p, &l.model_limits, (&n("plan"), 90), at + 10);
     assert_eq!(p, once);
     assert_eq!(
         measured(&l.model_limits, "plan", &p.windows.week_models),
@@ -349,7 +349,7 @@ fn a_standing_record_reads_as_a_spent_week_for_its_model_only() {
     // Another login is not touched.
     let mut q = probe(at, Vec::new());
     let before = q.clone();
-    apply(&mut q, &l.model_limits, &n("other"), at + 10);
+    apply(&mut q, &l.model_limits, (&n("other"), 90), at + 10);
     assert_eq!(q, before);
 }
 
@@ -369,12 +369,12 @@ fn a_failed_probe_is_not_turned_into_one_with_no_room() {
     p.reading = Reading::Failed;
     p.unknown = true;
     let before = p.clone();
-    apply(&mut p, &l.model_limits, &n("plan"), at + 10);
+    apply(&mut p, &l.model_limits, (&n("plan"), 90), at + 10);
     assert_eq!(p, before);
 }
 
 #[test]
-fn a_record_stands_until_its_end_and_a_resetless_one_until_a_week_is_seen() {
+fn a_record_stands_until_its_end_or_a_later_week_with_room() {
     let at = now();
     let stated = ModelLimit {
         at,
@@ -382,41 +382,30 @@ fn a_record_stands_until_its_end_and_a_resetless_one_until_a_week_is_seen() {
         stated: true,
         credit: false,
     };
+    let weeks = |l: &RotateLedger, seen: &[UsageWindow], t| {
+        added(&l.model_limits, "plan", (seen, 90), t).len()
+    };
     let l = ledger_with("plan", stated);
-    assert_eq!(added(&l.model_limits, "plan", &[], at + DAY - 1).len(), 1);
-    assert!(added(&l.model_limits, "plan", &[], at + DAY).is_empty());
+    assert_eq!(weeks(&l, &[], at + DAY - 1), 1);
+    assert_eq!(weeks(&l, &[], at + DAY), 0);
     let open = ModelLimit {
         at,
         until: at + 7 * DAY,
         stated: false,
         credit: false,
     };
-    let l = ledger_with("plan", open);
-    let earlier = week("fable", 20.0, at + 2 * DAY, at - 60);
-    let later = week("fable", 20.0, at + 2 * DAY, at + 60);
-    assert_eq!(
-        added(
-            &l.model_limits,
-            "plan",
-            std::slice::from_ref(&earlier),
-            at + 120
-        )
-        .len(),
-        1
-    );
-    assert!(
-        added(
-            &l.model_limits,
-            "plan",
-            std::slice::from_ref(&later),
-            at + 120
-        )
-        .is_empty()
-    );
-    // A stated record is not ended by a week with room.
+    // Issue #4031: with a stated end or without one, a week below
+    // `--week-at` read after the record ends it, and no other week does.
+    for rec in [open, stated] {
+        let l = ledger_with("plan", rec);
+        let seen = |used, t| [week("fable", used, at + 2 * DAY, t)];
+        assert_eq!(weeks(&l, &seen(20.0, at - 60), at + 120), 1);
+        assert_eq!(weeks(&l, &seen(90.0, at + 60), at + 120), 1);
+        assert_eq!(weeks(&l, &seen(89.0, at + 60), at + 120), 0);
+    }
     let l = ledger_with("plan", stated);
-    let more = added(&l.model_limits, "plan", &[later], at + 120);
-    assert_eq!(more.len(), 1);
+    let high = [week("fable", 95.0, at + 2 * DAY, at + 60)];
+    let more = added(&l.model_limits, "plan", (&high, 90), at + 120);
     assert_eq!(
         more[0].label, "fable",
         "the login's own label for the model"
@@ -449,20 +438,25 @@ fn the_cycle_prunes_ended_records_with_one_line_for_a_week_seen() {
     insert(&mut l, &n("seen"), FABLE, open, at).unwrap();
     insert(&mut l, &n("kept"), FABLE, stated, at).unwrap();
     let t = at + 2 * HOUR;
-    let read = probe(t, vec![week("Fable", 10.0, at + 2 * DAY, t)]);
+    let read = |used| probe(t, vec![week("Fable", used, at + 2 * DAY, t)]);
+    let (low, high) = (read(10.0), read(95.0));
     let (seen, kept) = (n("seen"), n("kept"));
-    let probes = [(&seen, &read), (&kept, &read)];
+    let probes = [(&seen, &low), (&kept, &high)];
     let r = root();
     let log = super::super::super::log::RotateLog::open(&r.rs.log, &r.rs.log1).unwrap();
     let mut out = Sink::new(Some(log), false, false);
-    assert!(super::prune(&mut l, probes.into_iter(), t, &mut out));
+    assert!(super::prune(&mut l, probes.into_iter(), (t, 90), &mut out));
     drop(out);
-    assert_eq!(l.model_limits.len(), 1, "only the stated record stands");
+    assert_eq!(
+        l.model_limits.len(),
+        1,
+        "the record of a week with no room stands"
+    );
     assert!(l.model_limits.get("kept", FABLE).is_some());
     assert_eq!(r.log_lines(), 1, "one line, for the week seen");
     // Nothing more to prune.
     let mut out = Sink::new(None, false, false);
-    assert!(!super::prune(&mut l, std::iter::empty(), t, &mut out));
+    assert!(!super::prune(&mut l, std::iter::empty(), (t, 90), &mut out));
 }
 
 // --- The swap record ------------------------------------------------------------------------
@@ -482,7 +476,7 @@ fn the_swap_record_lists_only_the_models_the_new_login_has_no_room_for() {
     insert(&mut l, &n("spare"), FABLE, rec, t - 600).unwrap();
     r.rs.save_ledger(&l).unwrap();
     let mut p = probe(t, vec![week("Sonnet", 30.0, t + 2 * DAY, t)]);
-    apply(&mut p, &l.model_limits, &n("spare"), t);
+    apply(&mut p, &l.model_limits, (&n("spare"), 90), t);
     let others = [(n("spare"), p.aggregate_reading())];
     let mut quiet = Sink::new(None, false, false);
     let models = (Some(&p.windows), 90);

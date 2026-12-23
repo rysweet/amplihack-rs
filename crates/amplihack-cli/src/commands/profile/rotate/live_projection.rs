@@ -8,7 +8,7 @@ use super::super::super::super::fresh::{made_read, read_at};
 use super::super::super::super::observe::{Probes, model_evidence};
 use super::super::super::super::settings::Settings;
 use super::super::projected;
-use super::{Point, SAME_WINDOW_SECS, Series};
+use super::{Point, SAME_WINDOW_SECS, Series, contradicts};
 use crate::commands::profile::name::ProfileName;
 use amplihack_utils::limit_model::LimitModel;
 
@@ -34,8 +34,8 @@ impl Series {
     /// session, the all-models week or one model's week, by the same rules.
     /// A weekly rate reads only points in the newest point's weekly window
     /// (reset times within [`SAME_WINDOW_SECS`], or a reset unknown and no
-    /// fall), and is a rate only when it is finite and above 0: a week
-    /// never falls within its window, so anything else says nothing.
+    /// fall), and is a rate only when it is finite and above 0: a fall
+    /// within a window is a reset (issue #4031), not a rate of use.
     pub fn rate_of(&self, f: Figure, min_span: i64) -> Option<f64> {
         let last = self.points.back()?;
         let end = last.figure(f)?;
@@ -275,6 +275,30 @@ impl Series {
         if let (Some(at), Reading::Measured { session, .. }) = (read, p.reading) {
             let resets = p.windows.session.and_then(|w| w.resets_at);
             self.note_weeks(to, at, session, resets, Weeks::read(p, measured_at), t);
+        }
+    }
+
+    /// Issue #4031: the allowance of `name` was reset, as its reading `p`
+    /// shows, and figures from before `since` no longer count: a rate from
+    /// them would hide the rise after the reset. A series that refused `p`
+    /// for its lower session starts again. Otherwise only the weekly figures
+    /// go, and the session keeps its rate. Nothing for a login the series is
+    /// not of, such as the one a swap has just left.
+    pub(in crate::commands::profile::rotate) fn after_reset(
+        &mut self,
+        name: &ProfileName,
+        since: i64,
+        p: &Probed,
+    ) {
+        let Some(last) = self.last_for(name) else {
+            return;
+        };
+        let session = p.windows.session;
+        if session.is_some_and(|w| contradicts(&last, w.used, w.resets_at)) {
+            self.clear();
+        }
+        for point in self.points.iter_mut().filter(|point| point.at < since) {
+            point.weeks = Weeks::default();
         }
     }
 }
