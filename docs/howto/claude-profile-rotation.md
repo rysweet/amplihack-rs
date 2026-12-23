@@ -1822,7 +1822,8 @@ When the owner of a login has its allowance reset before the window ends, the
 watch sees it without a restart: each cycle reads one login that it would
 otherwise leave out unread. A `reset:` line names the login once a second
 direct reading confirms the lower figure, or a `/usage` text with a higher
-session shows a lower week, and what ended with it. For a login with no highest
+session, or a later session window, shows a lower week, and what ended with it.
+For a login with no highest
 reading in the ledger, one direct reading below the week the watch last read is
 enough:
 

@@ -147,7 +147,7 @@ pub fn reset_seen(
 ) -> String {
     let by = match by {
         ResetBy::TwoDirect => "two direct readings",
-        ResetBy::Text => "a usage text with a higher session",
+        ResetBy::Text => "a usage text with a higher or later session",
         ResetBy::OneDirect => "one direct reading, with no peak recorded",
     };
     let peak = |window: &str, used: Option<f64>| Some(format!("{window} peak {}%", pct(used?)));

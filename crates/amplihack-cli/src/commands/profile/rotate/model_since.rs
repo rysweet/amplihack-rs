@@ -7,7 +7,6 @@ use super::super::super::decide::Probed;
 use super::super::super::decide::target_seen::Extra;
 use super::super::super::ledger::RotateLedger;
 use super::super::super::ledger::high_water::reset_seen::{self, Read};
-use super::super::super::ledger::model_limit::ModelLimits;
 use super::super::Measurement;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -55,12 +54,4 @@ pub(super) fn cut_of(
     let ledger = ledger.as_mut().ok()?;
     let cycle = (m.measured_at, &m.seen.extra);
     lift(ctx, ledger, std::iter::once(named), cycle, now).remove(named.0)
-}
-
-/// The records of a ledger load; none when it is missing or unreadable.
-pub(super) fn limits_of(ledger: &Result<Option<RotateLedger>, ProfileError>) -> ModelLimits {
-    match ledger {
-        Ok(Some(l)) => l.model_limits.clone(),
-        _ => ModelLimits::default(),
-    }
 }

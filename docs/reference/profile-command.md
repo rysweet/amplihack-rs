@@ -1883,12 +1883,10 @@ affected.
 
 A reset can also be seen on the live login. A `/usage` text answer with a higher
 session than the last reading, or with a later session window, is
-[current](#stale-live-reading), so its lower week is followed at once. An answer
-whose session is above the login's highest one in the same window, and whose week
-is below its highest one, ends the week's highest reading. In a new session
-window that is the first answer above an earlier one of that window. The stored
-usage keeps no session whose window has ended, so there an open week also waits
-for that answer.
+[current](#stale-live-reading), so its lower week is followed at once. The week's
+highest reading ends in the same cycle. The stored usage keeps no session whose
+window has ended, so there an open week waits for the first answer of the new
+window whose session is above an earlier one of it.
 
 The ledger keeps the highest readings of 16 logins at most, so a login can have
 none for its week. The watch also holds in memory the highest all-models week it
@@ -9377,8 +9375,9 @@ holds, in the [usage history](#usage-history) and in the
   an old figure before (issue #3392). A direct reading back at the stored
   figure starts the count again. Passive, kept and failed readings count for
   neither. The session and the week are judged separately. One `/usage` text
-  answer ends the week's figure alone when its session is one point or more
-  above the stored session figure, in the same session window, because such an
+  answer with a lower week ends the week's figure alone when its session is one
+  point or more above the stored session figure, in the same session window, or
+  when its session window ends more than one hour later, because such an
   answer is not [old](#stale-live-reading). The rotator holds
   the first low reading in memory, so after a restart it needs two again.
 - The login's stored model figures observed before the first low reading are
@@ -14563,7 +14562,7 @@ run and prints their `reread:` lines; see
 | `reread: <name> not read; the cycle's one confirming read answered for another login` | Issue #4026. The live login can still run and the confirming read of an earlier candidate answered, so this candidate was left unread. It is considered again in the next cycle. |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the live login met a limit this cycle. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
 | `reread: <name> not read again after its own HTTP 429; treated as unknown` | Issue #3962. A plan login whose stored reset has passed is not read again, because its own read in the cycle answered HTTP 429. A 429 on another login's read does not stop a read. |
-| `reset: <name> allowance reset before its window's stated end, seen in <reading>; ended: <records>` | Issue #4031. `<reading>` is `two direct readings` when a second direct reading, in a later cycle, was also below the login's [highest reading](#highest-reading-in-a-window) in the same window, `a usage text with a higher session` when a `/usage` text answer showed a lower week with a session above the highest one, and `one direct reading, with no peak recorded` when a direct reading was below the highest week the watch had read and the ledger held no highest reading above it. `<records>` names what ended: `session peak <n>%`, `week peak <n>%`, `<model> limit` for a [record](#a-limit-on-one-model) that ended in the same cycle and `stored model figures`, those that apply, or `no record`. One line for each login. |
+| `reset: <name> allowance reset before its window's stated end, seen in <reading>; ended: <records>` | Issue #4031. `<reading>` is `two direct readings` when a second direct reading, in a later cycle, was also below the login's [highest reading](#highest-reading-in-a-window) in the same window, `a usage text with a higher or later session` when a `/usage` text answer showed a lower week with a session above the highest one or in a later session window, and `one direct reading, with no peak recorded` when a direct reading was below the highest week the watch had read and the ledger held no highest reading above it. `<records>` names what ended: `session peak <n>%`, `week peak <n>%`, `<model> limit` for a [record](#a-limit-on-one-model) that ended in the same cycle and `stored model figures`, those that apply, or `no record`. One line for each login. |
 | `note: <name> was reset, but its stored model figures were not removed (<error>); the next low reading tries again` | Issue #4031. The login's reset was seen, but the usage store could not be read or written, so any highest reading of it stays and the next low reading tries again. |
 | `reread: <name> time limit reached; treated as unknown` | The existing target probe deadline left no time for confirmation. The target remains unconfirmed and no swap is made. The live re-read has a separate existing budget. |
 | `damp: <name> swapped away exhausted; no later reading shows room` | `<name>` is in the ledger's `swapped_away`, and its re-read shows it still at or above `--session-at` or `--week-at`, or exhausted. It stays damped. See [Swap-back damping](#swap-back-damping). |

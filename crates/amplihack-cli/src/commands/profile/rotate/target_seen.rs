@@ -57,10 +57,9 @@ pub struct Extra {
     /// Candidates rejected at confirmation for an unknown reading: their
     /// last good reading is no longer used in this cycle.
     pub rejected: BTreeSet<ProfileName>,
-    /// Issue #2820, kept for a live login that cannot run (#3848 ruling):
-    /// the candidate the gate took on the reading the decision used after
-    /// its read failed, with why, so the gate under the lock (revalidation)
-    /// takes it again rather than staying.
+    /// Issue #2820, kept for a live login that cannot run (#3848 ruling): the candidate the gate
+    /// took on the reading the decision used after its read failed, with why, so the gate under
+    /// the lock (revalidation) takes it again rather than staying.
     pub unconfirmed: BTreeMap<ProfileName, Unconfirmed>,
     /// Last good readings of the labelled candidates; `None` when the history
     /// was not read, so nothing is substituted.
@@ -105,16 +104,14 @@ pub struct Extra {
     /// as [`declined`](Self::declined) is (`Extra::kept_out`).
     pub(in crate::commands::profile::rotate) model_entry:
         super::super::spend_blocks::model_entry::Entries,
-    /// Issue #3717: the candidates this cycle took from a kept reading that
-    /// shows a week spent until a stated reset (`spent_read.rs`), with when
-    /// no spending window of it is left and the week it then holds. The
-    /// usage history records them as spent (`history::record`); no decision
+    /// Issue #3717: the candidates this cycle took from a kept reading that shows a week spent
+    /// until a stated reset (`spent_read.rs`), with when no spending window of it is left and the
+    /// week it then holds. The usage history records them as spent (`history::record`); no decision
     /// reads it.
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
-    /// Issue #3157: the logins other rotators record as live, read once a
-    /// cycle (`shared_live::read`), and again for a swap (`read_again`); each
-    /// ranks after every other login of its kind with room.
+    /// Issue #3157: the logins other rotators record as live, read once a cycle (`shared_live::read`)
+    /// and again for a swap (`read_again`); each ranks after every login of its kind with room.
     pub live_elsewhere: BTreeSet<ProfileName>,
     /// Issue #4026: the candidates whose read for the host's models gave no
     /// figure this cycle (`fresh_model.rs`).
@@ -290,6 +287,29 @@ impl Seen {
                     },
                 )
             })
+            .collect()
+    }
+
+    /// Issue #3728, point 11: the readings the swap record is written from:
+    /// `others`, with the reading the swap line shows for a target taken
+    /// without a fresh reading (issue #3702, `target_msg::line_reading`), so
+    /// the record and the line agree and a move made on a stored reading
+    /// records the room it was made for. The probes are the cycle's
+    /// (`Measurement::probed`); without them `others` stand.
+    pub fn used(
+        &self,
+        others: &[(ProfileName, Reading)],
+        probes: Option<&[(ProfileName, Probed)]>,
+    ) -> Vec<(ProfileName, Reading)> {
+        let unconfirmed = self.unconfirmed.as_ref().map(|(n, _)| n);
+        let probe = |n: &ProfileName| probes?.iter().find(|(p, _)| p == n).map(|(_, p)| p);
+        let used = |n: &ProfileName, r: Reading| match probe(n) {
+            Some(p) if unconfirmed == Some(n) => super::target_msg::line_reading(self, n, p),
+            _ => r,
+        };
+        others
+            .iter()
+            .map(|(n, r)| (n.clone(), used(n, *r)))
             .collect()
     }
 }
