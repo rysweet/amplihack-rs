@@ -39,6 +39,20 @@ fn on_a_stored_week(kept: f64, then: impl FnOnce(&Fleet, &mut Ctx, i64)) {
     });
 }
 
+/// Dates the stored reading a minute back. The store takes its times from the
+/// real clock, on which the cycles of a test are in the same second.
+fn a_minute_old(f: &Fleet) {
+    let state = State::new(&f.e.root).unwrap();
+    let mut file = state.try_load_usage().unwrap();
+    let stored = file.accounts.get_mut("work").unwrap();
+    stored.observed_at -= 60;
+    stored
+        .week_models
+        .iter_mut()
+        .for_each(|w| w.observed_at -= 60);
+    state.save_usage(&file).unwrap();
+}
+
 /// Stores Fable's week of the other login at `used` per cent, read when the
 /// live login's was.
 fn other_at(f: &Fleet, used: f64) {
@@ -83,6 +97,36 @@ fn the_text_is_run_only_when_it_can_tell_something_new() {
             }
         }
     });
+}
+
+/// Issue #4031: a direct reading with a lower all-models week, in the same
+/// window, shows a reset. It leaves no stored week of the model, or the second
+/// such reading does when the ledger holds a peak above it. The text is then
+/// run once, in the next cycle, and the week from before the reset is not
+/// judged with a rise: 94% would be 96%, above `--week-at`.
+#[test]
+fn a_reset_leaves_no_stored_week_and_the_text_is_run_once_for_it() {
+    let after = [(Some(5.0), 1, vec![5.0]), (Some(5.0), 0, vec![5.0])];
+    let without_a_peak = [(None, 1, vec![])];
+    let with_a_peak = [(Some(5.0), 1, vec![40.0]), (Some(5.0), 0, vec![])];
+    for (kept, reset) in [(94.0, &without_a_peak[..]), (40.0, &with_a_peak[..])] {
+        on_a_stored_week(kept, |f, ctx, t0| {
+            a_minute_old(f);
+            if reset.len() == 2 {
+                assert_eq!(cycle(ctx), (0, false), "{}", f.log());
+            }
+            set_week(10.0, t0 + 3 * DAY);
+            for (i, (shows, runs, left)) in reset.iter().chain(&after).enumerate() {
+                set_clock(t0 + 60 * (i as i64 + 2));
+                text(*shows);
+                assert_eq!(cycle(ctx), (*runs, false), "{kept} {i}: {}", f.log());
+                let usage = State::new(&f.e.root).unwrap().try_load_usage().unwrap();
+                let weeks = usage.accounts["work"].week_models.iter();
+                let weeks: Vec<f64> = weeks.map(|w| w.used_percentage).collect();
+                assert_eq!(weeks, *left, "{kept} {i}: {}", f.log());
+            }
+        });
+    }
 }
 
 /// `kept`, the points the all-models week has moved, what the text shows, and

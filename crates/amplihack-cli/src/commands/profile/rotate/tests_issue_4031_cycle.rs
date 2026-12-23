@@ -225,3 +225,47 @@ fn a_login_without_a_peak_loses_the_model_figures_from_before_a_reset() {
         assert_eq!(reset_lines(&f, "alder").len(), 1, "{}", f.log());
     });
 }
+
+/// Takes the highest readings of `who` out of the ledger, as a ledger with
+/// more logins than it keeps does.
+fn drop_peaks(f: &Fleet, who: &str) {
+    let raw = std::fs::read_to_string(&f.e.rs.ledger).expect("a ledger");
+    let mut ledger: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let peaks = ledger["high_water"].as_object_mut().unwrap();
+    assert!(peaks.remove(who).is_some());
+    std::fs::write(&f.e.rs.ledger, ledger.to_string()).unwrap();
+}
+
+/// The live login's session and week, a cycle each half interval, so that only
+/// the whole series spans an interval. The rise after a reset is projected
+/// from the readings after it. The last reading of each row is the first that
+/// has a rate, and with it a figure projected past its threshold.
+#[test]
+fn the_live_login_is_projected_from_the_readings_after_its_reset() {
+    let week = [(10.0, 80.0), (10.0, 5.0), (10.0, 35.0), (10.0, 65.0)];
+    let session = [
+        (60.0, 40.0),
+        (5.0, 1.0),
+        (20.0, 1.0),
+        (40.0, 1.0),
+        (60.0, 1.0),
+    ];
+    for (shown, peaks) in [(&week[..], true), (&week[..], false), (&session[..], false)] {
+        let f = fleet(&[], &[]);
+        private_run(&f, |t0| {
+            let mut c = watch(&f, reporter());
+            c.settings.upgrade_margin = 99;
+            for (i, (session, week)) in shown.iter().enumerate() {
+                let ends = Some((*session, t0 + 4 * HOUR));
+                set("work", reading(ends, *week, Some(t0 + 3 * DAY)));
+                assert!(f.live_is("work"), "{shown:?} {peaks} {i}: {}", f.log());
+                cycle(&mut c, t0 + STEP / 2 * i as i64, false);
+                if i == 0 && !peaks {
+                    drop_peaks(&f, "work");
+                }
+            }
+            assert!(f.live_is("spare"), "{shown:?} {peaks}: {}", f.log());
+            assert_eq!(reset_lines(&f, "work").len(), 1, "{}", f.log());
+        });
+    }
+}
