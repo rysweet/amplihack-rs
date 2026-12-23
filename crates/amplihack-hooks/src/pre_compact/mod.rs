@@ -1,9 +1,13 @@
-//! Pre-compact hook: exports conversation transcript before context compaction.
+//! Pre-compact hook: records the transcript before context compaction.
 //!
 //! When the context window is about to be compacted, this hook:
-//! 1. Exports the current conversation to a JSONL transcript file
-//! 2. Extracts the original request for context preservation
-//! 3. Saves compaction metadata
+//! 1. Saves the original request, if it is not saved already
+//! 2. Appends compaction metadata: the transcript's path and its length in
+//!    bytes at that moment
+//!
+//! The transcript itself is not copied (#4037). Claude Code only appends to it,
+//! so its first `transcript_bytes` bytes are the conversation at the
+//! compaction.
 //!
 //! Everything is written under `<state root>/runtime/sessions/<key>/logs/`
 //! (#1963), never the working directory. Those files are the hook's record of
@@ -11,9 +15,9 @@
 //!
 //! Claude Code accepts no `hookSpecificOutput` for PreCompact (#3269), so the
 //! hook prints `{}` on success and when no state root resolves (it then writes
-//! nothing and logs a warning). When the export or the metadata write fails it
-//! prints only the common `systemMessage` field, so the person sees the
-//! failure, and logs it.
+//! nothing and logs a warning). When the metadata write fails it prints only
+//! the common `systemMessage` field, so the person sees the failure, and logs
+//! it.
 
 mod export;
 mod request;
@@ -59,19 +63,6 @@ impl Hook for PreCompactHook {
             return Ok(Value::Object(serde_json::Map::new()));
         };
 
-        let exported_path = match transcript_path.as_deref() {
-            Some(path) => match export::export_transcript(&session_dir, path) {
-                Ok(path) => path,
-                Err(error) => {
-                    return Ok(export::error_response(
-                        "Failed to export transcript",
-                        &error,
-                    ));
-                }
-            },
-            None => None,
-        };
-
         let original_request_preserved = request::preserve_original_request(
             &session_dir,
             &session_id,
@@ -82,7 +73,7 @@ impl Hook for PreCompactHook {
         if let Err(error) = export::save_compaction_metadata(
             &session_dir,
             &session_id,
-            exported_path.as_deref(),
+            transcript_path.as_deref(),
             &extra,
             original_request_preserved,
         ) {
@@ -92,13 +83,7 @@ impl Hook for PreCompactHook {
             ));
         }
 
-        match exported_path.as_ref() {
-            Some(path) => tracing::info!(
-                "Conversation exported successfully - transcript preserved at {}",
-                path.display()
-            ),
-            None => tracing::info!("Pre-compact metadata saved successfully"),
-        }
+        tracing::info!("Pre-compact metadata saved successfully");
 
         Ok(Value::Object(serde_json::Map::new()))
     }

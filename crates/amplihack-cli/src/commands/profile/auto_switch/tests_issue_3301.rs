@@ -201,6 +201,7 @@ fn issue_3301_statusline_merge_preserves_each_models_observation_time() {
             resets_at: Some(RESET),
             observed_at: NOW,
             login: None,
+            all_models: None,
         }],
     };
     let raw = serde_json::json!({"rate_limits": {

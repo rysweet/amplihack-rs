@@ -1489,10 +1489,28 @@ pub(super) struct RowReader {
     /// read from the usage endpoint each cycle. A saved 429 deadline still
     /// declines the read locally. Candidates keep their stored readings.
     pub(super) live_unstored: bool,
-    /// Issue #4026: the models the rotator's host names, and how long the
-    /// `/usage` text may take that completes a direct reading of the live
-    /// login with their weeks. `None` completes nothing.
-    pub(super) model_weeks: Option<(HostModels, Duration)>,
+    /// Issue #4026: how a direct reading of the live login is completed with
+    /// a model's week. `None` completes nothing.
+    pub(super) model_weeks: Option<ModelWeeks>,
+}
+
+/// Issue #4026: the `/usage` text run that gives the live login's week for
+/// the models the rotator's host names.
+#[derive(Clone, Copy)]
+pub(super) struct ModelWeeks {
+    pub(super) models: HostModels,
+    /// How long the run may take.
+    pub(super) limit: Duration,
+    /// Issue #4035: `--week-at`, which a week kept from an earlier run is
+    /// compared with.
+    pub(super) week_at: f64,
+}
+
+impl ModelWeeks {
+    /// Whether `label` is one of the models the host names.
+    fn named(&self, label: &str) -> bool {
+        LimitModel::parse(label).is_some_and(|m| self.models.contains(m))
+    }
 }
 
 impl RowReader {
@@ -1616,6 +1634,8 @@ impl RowReader {
         };
         #[cfg(unix)]
         let login = identity();
+        #[cfg(not(unix))]
+        let login = None;
         let unstored;
         let env = if live {
             unstored = self.live_env();
@@ -1636,7 +1656,7 @@ impl RowReader {
             },
         ));
         if live && let Some(run) = claude {
-            self.complete_models(env, &plan, &mut p, run);
+            self.complete_models(env, &plan, (name, login), &mut p, run);
         }
         #[cfg(unix)]
         let p = {
@@ -1678,38 +1698,69 @@ impl RowReader {
     /// Issue #4026: the usage endpoint gives no model's week, so a direct
     /// reading of the live login without a figure for a model the host names
     /// takes the model weeks of one `/usage` text run, and nothing else of
-    /// it. A run that fails leaves the reading as it is, and so does one
-    /// older than the reading (issue #3431). None is made with
-    /// the probe method `direct`, or for a login whose sign-in has ended,
-    /// since those start no `claude`.
+    /// it. Issue #4035: only when the weeks kept from the last run no longer
+    /// answer for it ([`Self::models_kept`]). A run that fails leaves the
+    /// reading as it is, and so does one older than the reading (issue
+    /// #3431). None is made with the probe method `direct`, or for a login
+    /// whose sign-in has ended, since those start no `claude`.
     fn complete_models(
         &self,
         env: &SourceEnv,
         plan: &Plan,
+        (name, login): (&ProfileName, Option<[u8; 32]>),
         p: &mut Probe,
         claude: impl FnOnce(ProbeMode, Duration) -> Probe,
     ) {
-        let Some((models, limit)) = self.model_weeks.filter(|(m, _)| !m.is_empty()) else {
+        let Some(weeks) = self.model_weeks.filter(|w| !w.models.is_empty()) else {
             return;
         };
-        let named =
-            |w: &UsageWindow| LimitModel::parse(&w.label).is_some_and(|m| models.contains(m));
         if p.source != Some(Source::Direct)
             || p.error.is_some()
-            || p.report.week_models.iter().any(named)
+            || p.report.week_models.iter().any(|w| weeks.named(&w.label))
             || env.mode == ProbeMode::Direct
             || plan.overflow
             || usage_source::refresh_ended(env, plan)
+            || login.is_some_and(|login| self.models_kept(weeks, name, login, &p.report))
         {
             return;
         }
-        let text = claude(ProbeMode::Text, env.timeout.min(limit));
+        let text = claude(ProbeMode::Text, env.timeout.min(weeks.limit));
         if text.error.is_none()
             && !text.report.week_models.is_empty()
             && !usage_older::report_older(&p.report, &text.report, self.now)
         {
             p.report.week_models = text.report.week_models;
         }
+    }
+
+    /// Issue #4035: whether the stored weeks of the models the host names
+    /// still answer for `login`, live as `name`, next to the all-models week
+    /// just read: there is at least one, and none has to be read again
+    /// ([`usage_older::read_again`]).
+    #[cfg(unix)]
+    fn models_kept(
+        &self,
+        weeks: ModelWeeks,
+        name: &ProfileName,
+        login: [u8; 32],
+        read: &UsageReport,
+    ) -> bool {
+        let now = now_secs().max(self.now);
+        let mut kept = auto_switch::StoredUsage::load(self.store.root())
+            .map_or_else(Vec::new, |s| s.model_weeks(name.as_str(), login, now));
+        kept.retain(|w| weeks.named(&w.label));
+        let week = (read.week_all.as_ref()).map(|w| (w.used_percentage, w.resets_at));
+        !kept.is_empty()
+            && !kept.iter().any(|w| {
+                let then = w.all_models.map(|a| (a.used_percentage, Some(a.resets_at)));
+                usage_older::read_again(w.used_percentage, then, week, weeks.week_at)
+            })
+    }
+
+    /// Nothing is stored on a host without auto-switch state.
+    #[cfg(not(unix))]
+    fn models_kept(&self, _: ModelWeeks, _: &ProfileName, _: [u8; 32], _: &UsageReport) -> bool {
+        false
     }
 
     /// How `name` is read; `None` when its directory is refused.

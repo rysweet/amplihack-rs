@@ -395,6 +395,6 @@ pub(super) fn reader(ctx: &Ctx, env: SourceEnv, claude_bound: usize, now: i64) -
         keep_raw: false,
         record_usage: !ctx.read_only,
         live_unstored: true,
-        model_weeks: Some((ctx.settings.models, ctx.text_limit())),
+        model_weeks: Some(ctx.model_weeks()),
     }
 }

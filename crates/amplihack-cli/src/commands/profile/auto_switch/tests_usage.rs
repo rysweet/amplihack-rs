@@ -429,6 +429,7 @@ fn legacy_loginless_model_window_does_not_lend_its_reset() {
         resets_at,
         observed_at,
         login,
+        all_models: None,
     };
     let reading = |models, observed_at| Reading {
         five_hour: None,

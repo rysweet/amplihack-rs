@@ -586,9 +586,9 @@ fn hostile_session_ids_stay_inside_sessions_dir() {
         );
         assert!(
             fx.session(key)
-                .join("logs/transcript_pre_compact.jsonl")
+                .join("logs/compaction_metadata.jsonl")
                 .exists(),
-            "id {id:?}: transcript not under key {key:?}"
+            "id {id:?}: compaction record not under key {key:?}"
         );
         assert!(
             !fx.state_root().join("runtime").join("escape").exists()
@@ -1111,11 +1111,11 @@ fn session_start_short_prompt_writes_nothing() {
 }
 
 // ---------------------------------------------------------------------------
-// Pre-compact: transcript export, compaction metadata, original request
+// Pre-compact: compaction metadata, original request
 // ---------------------------------------------------------------------------
 
 #[test]
-fn pre_compact_exports_transcript_and_metadata_under_session_logs() {
+fn pre_compact_writes_its_record_under_session_logs() {
     let fx = Fixture::new();
     let transcript = fx.project().join("input.jsonl");
     let body = "{\"type\":\"user\",\"message\":\"hello\"}\n";
@@ -1127,8 +1127,7 @@ fn pre_compact_exports_transcript_and_metadata_under_session_logs() {
     assert!(out.get("hookSpecificOutput").is_none(), "{out}");
     assert_eq!(out, json!({}));
     let logs = fx.session("pc-1").join("logs");
-    let exported = logs.join("transcript_pre_compact.jsonl");
-    assert_eq!(fs::read_to_string(&exported).unwrap(), body);
+    assert!(!logs.join("transcript_pre_compact.jsonl").exists());
 
     let lines = jsonl(&logs.join("compaction_metadata.jsonl"));
     assert_eq!(lines.len(), 1);
@@ -1136,9 +1135,10 @@ fn pre_compact_exports_transcript_and_metadata_under_session_logs() {
     assert_eq!(lines[0]["session_id"], "pc-1");
     assert_eq!(
         lines[0]["transcript_path"].as_str(),
-        Some(exported.to_string_lossy().as_ref()),
-        "the metadata record keeps the transcript's new location"
+        transcript.to_str(),
+        "the record names the transcript itself"
     );
+    assert_eq!(lines[0]["transcript_bytes"], body.len());
     assert_eq!(lines[0]["compaction_trigger"], "auto");
 
     assert_unchanged(fx.project(), &before, "pre-compact");

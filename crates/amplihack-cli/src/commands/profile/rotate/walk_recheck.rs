@@ -31,7 +31,7 @@
 //!
 //! The direct read goes with the first batch of the walk (`walk_read.rs`)
 //! and the text run follows it, within the limit of the live login's text
-//! (`Ctx::text_limit`) and half of what is left of the cycle's deadline. So
+//! (`Ctx::model_weeks`) and half of what is left of the cycle's deadline. So
 //! the rule adds one read to a cycle at most. No timer, retry, poll or
 //! setting is added.
 
@@ -200,7 +200,8 @@ pub(super) fn run_text(ctx: &Ctx, c: &mut Cycle<'_>, deadline: Option<Instant>) 
         return;
     };
     let half = deadline.map(|d| d.saturating_duration_since(Instant::now()) / 2);
-    let limit = half.map_or(ctx.text_limit(), |h| h.min(ctx.text_limit()));
+    let limit = ctx.model_weeks().limit;
+    let limit = half.map_or(limit, |h| h.min(limit));
     if limit.is_zero() || ctx.stopping() {
         return;
     }

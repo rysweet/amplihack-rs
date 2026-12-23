@@ -11,7 +11,10 @@
 //! (`Extra::model_unread`), with a line that says so. It can still be taken
 //! when no such login is left: a text form that does not answer must not
 //! stop every move, and the call naming the model (`model_entry`) still
-//! follows. Issue #3431: a text answer older than the target's own reading
+//! follows. Issue #4035: not when the live login is left only because its
+//! week can have reached `--week-at` and so can the target's: the two would
+//! change places in every cycle. Issue #3431: a text answer older than the
+//! target's own reading
 //! shows no named model. No read is made with no model
 //! named, for a login on credits, under the lock, on a stop request, in a
 //! dry run, or with the probe method `direct`, which starts no `claude`.
@@ -25,7 +28,7 @@ use super::super::decide::{Probed, Reading};
 use super::super::fresh_msg;
 use super::super::measure;
 use super::super::observe::{Measurement, model_evidence};
-use super::live::old_text::older;
+use super::live::{Basis, old_text::older};
 use super::{Reread, reread};
 use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
@@ -103,7 +106,24 @@ pub(super) fn read(
             return true;
         }
     }
-    lines.push(fresh_msg::model_unread(to, s.models));
+    let week_at = f64::from(s.week_at);
+    let near = model_evidence::risen(ctx, m, to, probe).is_some_and(|week| week >= week_at);
+    if near && left_for_its_week(ctx) {
+        lines.push(fresh_msg::model_near(to, s));
+        extra.confirmed.remove(to);
+        extra.rejected.insert(to.clone());
+    } else {
+        lines.push(fresh_msg::model_unread(to, s.models));
+    }
     extra.model_unread.insert(to.clone());
     true
+}
+
+/// Issue #4035: whether the live login has room as read, and its move is due
+/// only on a week that is projected or can have risen to `--week-at`.
+fn left_for_its_week(ctx: &Ctx) -> bool {
+    let outlook = ctx.live_outlook.as_ref();
+    outlook.is_some_and(|o| {
+        o.basis == Basis::Projected && o.session < f64::from(ctx.settings.session_at)
+    })
 }

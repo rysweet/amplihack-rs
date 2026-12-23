@@ -5,7 +5,7 @@
 
 use super::super::super::super::decide::{Measured, Probed, Reading, Windows};
 use super::super::super::super::fresh::{made_read, read_at};
-use super::super::super::super::observe::Probes;
+use super::super::super::super::observe::{Probes, model_evidence};
 use super::super::super::super::settings::Settings;
 use super::super::projected;
 use super::{Point, SAME_WINDOW_SECS, Series};
@@ -106,6 +106,15 @@ impl Weeks {
         Self::of_windows(&p.windows)
     }
 
+    /// Issue #4035: the weekly figures of probe `p` that were read with it.
+    /// A model's week kept from an earlier cycle is no point of the series:
+    /// the rise since then would show as the rise of one cycle.
+    pub(in crate::commands::profile::rotate) fn read(p: &Probed, measured_at: i64) -> Self {
+        let mut w = p.windows.clone();
+        (w.week_models).retain(|week| !model_evidence::kept(week, p, measured_at));
+        Self::of_windows(&w)
+    }
+
     /// The weekly figures of the windows `w`.
     pub fn of_windows(w: &Windows) -> Self {
         let fig = |used: f64, resets| used.is_finite().then_some(Fig { used, resets });
@@ -153,14 +162,16 @@ impl Point {
 /// ahead, when that reaches `--week-at`: the largest of the all-models week
 /// and each per-model week the decision reads (none that
 /// `--overflow-ignores-model-week` names), each at its own rate from the
-/// series ([`Series::rate_of`]) and by the session's [`projected`]. `None`
-/// when no figure below `--week-at` has a rate, or none reaches it.
+/// series ([`Series::rate_of`]) and by the session's [`projected`]. Issue
+/// #4035: also `risen`, the week of a model that was not read in this cycle,
+/// as it is judged (`model_evidence::risen`). `None` when no figure below
+/// `--week-at` has a rate, or none reaches it.
 pub fn week_ahead(
     series: &Series,
     live: &Probed,
+    risen: Option<f64>,
     s: &Settings,
-    span: i64,
-    look: u64,
+    (span, look): (i64, u64),
 ) -> Option<f64> {
     let week_at = f64::from(s.week_at);
     let weeks = Weeks::of(live);
@@ -178,6 +189,7 @@ pub fn week_ahead(
             let r = series.rate_of(figure, span)?;
             Some(projected(f.used, r, look))
         })
+        .chain(risen)
         .filter(|p| *p >= week_at)
         .reduce(f64::max)
 }
@@ -262,7 +274,7 @@ impl Series {
             .flatten();
         if let (Some(at), Reading::Measured { session, .. }) = (read, p.reading) {
             let resets = p.windows.session.and_then(|w| w.resets_at);
-            self.note_weeks(to, at, session, resets, Weeks::of(p), t);
+            self.note_weeks(to, at, session, resets, Weeks::read(p, measured_at), t);
         }
     }
 }

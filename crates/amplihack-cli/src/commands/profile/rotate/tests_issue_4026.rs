@@ -30,7 +30,7 @@ use crate::commands::profile::auto_switch::kit::{
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::tests_fake_http::{FakeHttp, Reply};
-use crate::commands::profile::usage_cmd::{CallReply, ENV_CREDENTIAL_VARS, Probe};
+use crate::commands::profile::usage_cmd::{CallReply, ENV_CREDENTIAL_VARS, ErrorReason, Probe};
 use crate::commands::profile::usage_direct::USAGE_PATH;
 use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::commands::profile::usage_source::{Source, SourceEnv};
@@ -38,6 +38,7 @@ use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::limit_model::LimitModel;
 use std::cell::{Cell, RefCell};
 use std::os::unix::fs::PermissionsExt;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const DAY: i64 = 86_400;
@@ -72,13 +73,20 @@ fn settings() -> Settings {
 
 thread_local! {
     static SOURCE: RefCell<Option<SourceEnv>> = const { RefCell::new(None) };
-    /// What the `/usage` text shows for the session and for Fable.
-    static TEXT: Cell<(f64, f64)> = const { Cell::new((77.0, 0.0)) };
+    /// What the `/usage` text shows for the session and for Fable. With
+    /// `None` the text run fails.
+    pub(super) static TEXT: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
     static SESSION_ENDS: Cell<i64> = const { Cell::new(0) };
-    /// The all-models week, in the endpoint's answer and in the text.
-    static WEEK: Cell<f64> = const { Cell::new(20.0) };
+    /// The all-models week and its reset, in the endpoint's answer and in
+    /// the text.
+    static WEEK: RefCell<Arc<Mutex<(f64, i64)>>> = RefCell::default();
     /// The `/usage` text runs, by login.
-    static TEXTS: RefCell<Vec<(String, ProbeMode)>> = const { RefCell::new(Vec::new()) };
+    pub(super) static TEXTS: RefCell<Vec<(String, ProbeMode)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Both answers show the all-models week at `used` per cent until `ends`.
+pub(super) fn set_week(used: f64, ends: i64) {
+    WEEK.with(|w| *w.borrow().lock().unwrap() = (used, ends));
 }
 
 /// The cycle's reads, by the production reader.
@@ -95,7 +103,10 @@ fn read(
     let one = |who: &ProfileName, live: bool| {
         let mut p = reader.profile_with(who, live, |mode| {
             TEXTS.with(|t| t.borrow_mut().push((who.to_string(), mode)));
-            let (session, model) = TEXT.with(Cell::get);
+            let Some((session, model)) = TEXT.with(Cell::get) else {
+                return Probe::failed(ErrorReason::ReadFailed, None);
+            };
+            let (week, ends) = WEEK.with(|w| *w.borrow().lock().unwrap());
             let report = UsageReport {
                 // The text's own session figure is not taken.
                 session: Some(UsageWindow {
@@ -105,9 +116,13 @@ fn read(
                 }),
                 week_all: Some(UsageWindow {
                     label: "all models".into(),
-                    ..fable(WEEK.with(Cell::get))
+                    resets_at: Some(ends),
+                    ..fable(week)
                 }),
-                week_models: vec![fable(model)],
+                week_models: vec![UsageWindow {
+                    resets_at: Some(ends),
+                    ..fable(model)
+                }],
                 ..UsageReport::empty(UsageState::Ok)
             };
             Probe::read(report, Source::Fallback)
@@ -123,35 +138,47 @@ fn read(
     (live, None, others.collect(), Vec::new())
 }
 
-fn measured(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
+pub(super) fn measured(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
     measure_and_decide_by(ctx, snap, read)
 }
 
-/// Calls `run` with the production reader on a usage endpoint that gives
-/// `work` and `spare` each a session and an all-models week, and no model's
-/// week. `run` gets the time the fixture's clock starts at.
-fn on_the_reader(
-    work: (f64, f64),
-    spare: (f64, f64),
+/// Calls `run` with the production reader on a usage endpoint that gives a
+/// session at `session`, an all-models week at `week` and no model's week.
+/// `run` gets the time the fixture's clock starts at. Readings are recorded.
+pub(super) fn on_the_reader(
+    session: f64,
+    week: f64,
     run: impl FnOnce(&Fleet, &mut Ctx, i64),
 ) -> Fleet {
-    WEEK.with(|w| w.set(work.1));
+    on_two_readers((session, week), None, run)
+}
+
+/// [`on_the_reader`], with a session and an all-models week of its own for
+/// the other login, `spare`.
+fn on_two_readers(
+    (session, week): (f64, f64),
+    spare: Option<(f64, f64)>,
+    run: impl FnOnce(&Fleet, &mut Ctx, i64),
+) -> Fleet {
     let f = fleet(&[], &[]);
+    std::fs::set_permissions(&f.e.root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    State::new(&f.e.root).unwrap().ensure().unwrap();
     let t0 = clock();
-    let body = |(session, week): (f64, f64)| {
-        let mut body = usage_body(t0 + 3 * 3600, t0 + 3 * DAY);
+    set_week(week, t0 + 3 * DAY);
+    let shown = WEEK.with(|w| w.borrow().clone());
+    let tokens = sign_in(&f);
+    let fake = FakeHttp::start(move |seen, _| {
+        let (week, ends) = *shown.lock().unwrap();
+        let sent = seen.header("authorization").unwrap_or_default();
+        let other = spare.filter(|_| sent.contains(&tokens[1]));
+        let (session, week) = other.unwrap_or((session, week));
+        let mut body = usage_body(t0 + 3 * 3600, ends);
         body["five_hour"]["utilization"] = session.into();
         body["seven_day"]["utilization"] = week.into();
-        body
-    };
-    let (work, spare, tokens) = (body(work), body(spare), sign_in(&f));
-    let fake = FakeHttp::start(move |seen, _| match seen.path.as_str() {
-        USAGE_PATH => {
-            let sent = seen.header("authorization").unwrap_or_default();
-            let of_spare = sent.contains(&tokens[1]);
-            Reply::json(200, if of_spare { &spare } else { &work })
+        match seen.path.as_str() {
+            USAGE_PATH => Reply::json(200, &body),
+            _ => Reply::json(404, &serde_json::json!({})),
         }
-        _ => Reply::json(404, &serde_json::json!({})),
     });
     SESSION_ENDS.with(|e| e.set(t0 + 3 * 3600));
     SOURCE.with(|s| {
@@ -179,13 +206,16 @@ fn on_the_reader(
 }
 
 /// Runs one watch cycle a minute for a login with a session at `session`.
-/// `texts` is what the `/usage` text shows in each cycle: the session and
-/// Fable's week. `check` gets each cycle's outcome and the log.
+/// The all-models week rises 5 points a cycle, so each cycle reads the week
+/// of the model (issue #4035). `texts` is what the `/usage` text shows in
+/// each cycle: the session and Fable's week. `check` gets each cycle's
+/// outcome and the log.
 fn cycles(session: f64, texts: &[(f64, f64)], check: impl Fn(usize, &CycleOutcome, &str)) -> Fleet {
-    on_the_reader((session, 20.0), (session, 20.0), |f, ctx, t0| {
+    on_the_reader(session, 20.0, |f, ctx, t0| {
         for (i, text) in texts.iter().enumerate() {
             set_clock(t0 + 60 * i as i64);
-            TEXT.with(|t| t.set(*text));
+            TEXT.with(|t| t.set(Some(*text)));
+            set_week(20.0 + 5.0 * i as f64, t0 + 3 * DAY);
             TEXTS.with(|t| t.borrow_mut().clear());
             let out = run_cycle(ctx, Mode::Watch).unwrap();
             let texts = TEXTS.with(|t| t.borrow().clone());
@@ -211,15 +241,15 @@ fn a_live_login_at_56_then_97_for_the_model_moves_before_100() {
 }
 
 /// Issue #3431: a text run with a lower session than the direct reading is
-/// old, so its 56% for the model is not read now and the earlier 90% stands
+/// old, so its 36% for the model is not read now and the earlier 60% stands
 /// with its age. A text run as new as the direct reading is taken.
 #[test]
 fn an_old_text_run_does_not_lower_the_week_of_the_model() {
     for (second, shows) in [
-        ((40.0, 56.0), "w=90%(Fable),model-cached=60s"),
-        ((60.0, 92.0), "w=92%(Fable)"),
+        ((40.0, 36.0), "w=60%(Fable),model-cached="),
+        ((60.0, 62.0), "w=62%(Fable)"),
     ] {
-        cycles(60.0, &[(60.0, 90.0), second], |i, out, log| {
+        cycles(60.0, &[(60.0, 60.0), second], |i, out, log| {
             assert_ne!(*out, CycleOutcome::Swapped, "{log}");
             if i == 1 {
                 assert!(log.contains(shows), "{second:?}: {log}");
@@ -238,11 +268,11 @@ fn an_old_text_run_does_not_lower_the_week_of_the_model() {
 /// login: one above the new figures still keeps the 97% (issue #4031).
 #[test]
 fn an_allowance_reset_in_mid_week_lowers_the_week_of_the_model_at_once() {
-    on_the_reader((0.0, 0.0), (0.0, 0.0), |f, ctx, t0| {
+    on_the_reader(0.0, 0.0, |f, ctx, t0| {
         let state = hold(f, "work", t0);
         let shown = fresh_reading(&f.e.root, "work", DAY, t0).expect("the held reading");
         assert_eq!(shown.week_models[0].used_percentage, 97.0);
-        TEXT.with(|t| t.set((0.0, 0.0)));
+        TEXT.with(|t| t.set(Some((0.0, 0.0))));
 
         assert!(
             f.e.rs
@@ -280,13 +310,12 @@ fn hold(f: &Fleet, who: &str, t0: i64) -> State {
             resets_at: Some(ends),
             observed_at: t0 - 60,
             login: None,
+            all_models: None,
         }],
         observed_at: t0 - 60,
         source: ReadingSource::Direct,
     };
-    std::fs::set_permissions(&f.e.root, std::fs::Permissions::from_mode(0o700)).unwrap();
     let state = State::new(&f.e.root).unwrap();
-    state.ensure().unwrap();
     let mut file = state.try_load_usage().unwrap();
     file.accounts.insert(who.into(), held);
     state.save_usage(&file).unwrap();
@@ -301,9 +330,9 @@ fn hold(f: &Fleet, who: &str, t0: i64) -> State {
 fn a_direct_reading_after_a_reset_drops_the_stored_week_of_the_model() {
     for (week, asked) in [(80.0, &[][..]), (0.0, &["spare"])] {
         ASKED.with(|a| a.borrow_mut().clear());
-        let f = on_the_reader((96.0, 20.0), (0.0, week), |f, ctx, t0| {
+        let f = on_two_readers((96.0, 20.0), Some((0.0, week)), |f, ctx, t0| {
             hold(f, "spare", t0);
-            TEXT.with(|t| t.set((96.0, 20.0)));
+            TEXT.with(|t| t.set(Some((96.0, 20.0))));
             ctx.reread = Some(|_, _, _| (rd(0.0, 0.0, None), None));
             ctx.model_read = Some(|_, who, _| {
                 ASKED.with(|a| a.borrow_mut().push(who.to_string()));

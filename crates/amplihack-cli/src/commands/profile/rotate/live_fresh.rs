@@ -112,7 +112,7 @@
 
 use super::super::cycle::Ctx;
 use super::super::decide::Reading;
-use super::super::observe::{Measurement, Snap, decide_with};
+use super::super::observe::{Measurement, Snap, decide_with, model_evidence};
 use super::read_at;
 use crate::commands::profile::ProfileError;
 
@@ -285,7 +285,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 // Held figures use the aggregate reset. Model observations
                 // are carried separately, with their own reset times.
                 // Issue #3977: the weekly figures ride on the same point.
-                let weeks = Weeks::of(&live);
+                let weeks = Weeks::read(&live, m.measured_at);
                 let clock = (ctx.now)().max(t);
                 let added =
                     (ctx.live_series).note_weeks(&name, read, session, resets, weeks, clock);
@@ -311,7 +311,8 @@ pub(in crate::commands::profile::rotate) fn step(
                 (repeat.into_iter().chain(ahead).reduce(f64::max)).filter(|p| *p >= at);
             // Issue #3977: the week and each model week the rules read, by
             // the same projection, against `--week-at`.
-            let on_week = week_ahead(&ctx.live_series, &live, s, span, look);
+            let risen = model_evidence::risen(ctx, &m, &name, &live); // Issue #4035.
+            let on_week = week_ahead(&ctx.live_series, &live, risen, s, (span, look));
             match (on_session, on_week) {
                 (None, None) => None,
                 (p, w) => Some((
