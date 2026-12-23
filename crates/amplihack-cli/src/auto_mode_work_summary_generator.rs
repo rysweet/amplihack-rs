@@ -302,6 +302,34 @@ mod tests {
         assert_eq!(summary.github_state.pr_mergeable, Some(true));
     }
 
+    /// #3628: a conclusion and a completion time finish a check left in progress.
+    #[test]
+    fn a_concluded_check_left_in_progress_reports_its_conclusion() {
+        let runner = FakeRunner::new(vec![
+            (
+                "git rev-parse --abbrev-ref HEAD".to_string(),
+                successful_output("feature/parity\n"),
+            ),
+            ("git status --porcelain".to_string(), successful_output("")),
+            (
+                "git rev-list --count @{u}..HEAD".to_string(),
+                successful_output("0\n"),
+            ),
+            (
+                "gh pr list --head feature/parity --json number,state,statusCheckRollup,mergeable"
+                    .to_string(),
+                successful_output(
+                    r#"[{"number":77,"state":"OPEN","statusCheckRollup":[{"status":"IN_PROGRESS","conclusion":"SUCCESS","completedAt":"2026-01-01T00:00:00Z"}]}]"#,
+                ),
+            ),
+        ]);
+        let generator = WorkSummaryGenerator::with_runner("/tmp", runner);
+
+        let summary = generator.generate(&AutoModeState::new("session-1", 10, "Ship parity"));
+
+        assert_eq!(summary.github_state.ci_status.as_deref(), Some("SUCCESS"));
+    }
+
     #[test]
     fn generate_gracefully_degrades_when_git_branch_lookup_fails() {
         let state = AutoModeState::new("session-1", 10, "Ship parity");

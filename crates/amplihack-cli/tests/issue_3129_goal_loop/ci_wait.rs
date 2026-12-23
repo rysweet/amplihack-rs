@@ -709,15 +709,15 @@ esac"#,
 
 #[test]
 fn a_rerun_cannot_use_cached_successes_from_an_older_attempt() {
-    assert_rerun_rejects_cached_checks("success", "passed");
+    assert_rerun_rejects_cached_checks("success", "passed", "completed");
 }
 
 #[test]
 fn a_rerun_cannot_use_cached_failures_from_an_older_attempt() {
-    assert_rerun_rejects_cached_checks("failure", "failed");
+    assert_rerun_rejects_cached_checks("failure", "failed", "completed");
 }
 
-fn assert_rerun_rejects_cached_checks(conclusion: &str, state: &str) {
+fn assert_rerun_rejects_cached_checks(conclusion: &str, state: &str, job_status: &str) {
     let h = Harness::new();
     let check = |id| {
         json!({"check_runs":[{"name":"build","status":"completed","conclusion":conclusion,
@@ -750,8 +750,8 @@ fn assert_rerun_rejects_cached_checks(conclusion: &str, state: &str) {
     fs::write(h.gh.join("completed-rerun.json"), run(2, "completed")).unwrap();
     fs::write(
         h.gh.join("attempt-jobs.json"),
-        json!({"jobs":[{"status":"completed","conclusion":conclusion,
-            "check_run_url":"https://api.github.com/repos/o/r/check-runs/101"}]})
+        json!({"jobs":[{"status":job_status,"conclusion":conclusion,
+            "completed_at":"2026-01-01T00:00:00Z","check_run_url":"https://api.github.com/repos/o/r/check-runs/101"}]})
         .to_string(),
     )
     .unwrap();
@@ -1404,4 +1404,9 @@ fi"#,
     let sleeps = sleeps(&h);
     assert_eq!(sleeps.len(), 3);
     assert!(sleeps.iter().all(|s| (21..=25).contains(s)), "{sleeps:?}");
+}
+
+#[test]
+fn a_rerun_job_left_in_progress_with_a_conclusion_is_finished() {
+    assert_rerun_rejects_cached_checks("success", "passed", "in_progress");
 }

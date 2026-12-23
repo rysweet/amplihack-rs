@@ -1031,6 +1031,16 @@ fn without_a_declared_job_the_expected_checks_are_unchanged() {
     assert_eq!((code, ci_status(&v)), (Some(0), "GREEN"), "{v}");
 }
 
+/// #3628: check runs left in progress with a conclusion and a completion time
+/// are read as finished.
+#[cfg(unix)]
+#[test]
+fn concluded_check_runs_left_in_progress_are_green() {
+    let setup = r#"ec_jq "$FX/check-runs.json" '.check_runs[] |= (.status = "in_progress" | .completed_at = "2026-01-01T00:00:00Z")'"#;
+    let (code, v, _) = expected_checks(setup, &[HEAD, "main"]);
+    assert_eq!((code, ci_status(&v)), (Some(0), "GREEN"), "{v}");
+}
+
 /// S4: a commit status with the job's name is not the job: only a check-run
 /// meets the declaration.
 #[cfg(unix)]
