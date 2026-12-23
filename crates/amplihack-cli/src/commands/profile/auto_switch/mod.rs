@@ -875,6 +875,7 @@ fn record_taken_at<'a>(
         };
         let five_hour = report.session.as_ref().and_then(bounded);
         let seven_day = report.week_all.as_ref().and_then(bounded);
+        let read_week = seven_day;
         let file = file.get_or_insert_with(|| state.load_usage_or_warn());
         let old = file.accounts.get(&o.account);
         // Issue #3431: a text answer older than the stored reading. Its model
@@ -904,6 +905,7 @@ fn record_taken_at<'a>(
                 resets_at: w.resets_at,
                 observed_at,
                 login: taken.login,
+                all_models: read_week,
             })
             .collect();
         if five_hour.is_none() && seven_day.is_none() && week_models.is_empty() {

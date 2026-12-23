@@ -182,6 +182,9 @@ mod tests_issue_3997_key;
 #[path = "tests_issue_4026.rs"]
 #[cfg(target_os = "linux")]
 mod tests_issue_4026;
+#[path = "tests_issue_4035.rs"]
+#[cfg(target_os = "linux")]
+mod tests_issue_4035;
 #[path = "tests_ledger.rs"]
 mod tests_ledger;
 #[path = "tests_live_readers.rs"]

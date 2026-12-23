@@ -280,6 +280,7 @@ fn the_reading_rule() {
         resets_at: Some(now + DAY),
         observed_at: at,
         login: None,
+        all_models: None,
     });
     assert_eq!(kind(full_window(&model, now)), None);
 }
