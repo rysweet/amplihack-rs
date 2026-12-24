@@ -370,7 +370,7 @@ fn alias_ref_made_by_other_run_is_not_removed() {
     );
     fx.write_in(&taken, "other-run-work.txt", "in progress\n");
     let bundle = fx.bundle_with_planner(
-        "#!/usr/bin/env bash\n# Answers as the real planner did before the other run won.\nprintf 'reuse %s--wt-1\\n' \"$3\"\n",
+        "#!/usr/bin/env bash\n# Answers as the real planner did before the other run won.\nprintf 'create %s--wt-1\\n' \"$3\"\n",
     );
 
     let run = fx.step4(BRANCH, &[("AMPLIHACK_HOME", bundle.to_str().unwrap())]);

@@ -215,6 +215,23 @@ run_case empty empty none
 run_case missing missing none
 run_case stale stale none
 
+# A launch side without git-identity.sh stops the step, and the copy that the
+# pull request's worktree holds does not run (#1590).
+hostile="${WORK}/hostile/repo"
+mkdir -p "${hostile}/amplifier-bundle/tools" "${WORK}/hostile/tools"
+cp -- "${WORK}/tools/autodrive_worktree_guard.sh" "${WORK}/hostile/tools/"
+printf 'touch "%s"\n' "${WORK}/hostile/ran" > "${hostile}/amplifier-bundle/tools/git-identity.sh"
+sed -e "s|{{repo_path}}|${hostile}|g" \
+    -e "s|{{autodrive_launch_tools}}|${WORK}/hostile/tools|g" \
+    -e 's|{{pr_number}}|7|g' "${WORK}/correction.template" > "${WORK}/hostile/correction.sh"
+# shellcheck source=/dev/null
+if (export REPO_PATH="${hostile}"; fix_paths=(fix.txt); . "${WORK}/hostile/correction.sh") >/dev/null 2>&1; then
+    echo "FAIL: the step went on without git-identity.sh in the launch tools" >&2
+    exit 1
+fi
+test ! -e "${WORK}/hostile/ran"
+echo "PASS: the worktree's git-identity.sh does not run"
+
 # Use the installed-bundle fallback under the private HOME, so steps with no
 # REPO_PATH lookup still resolve the real staging and identity helpers.
 mkdir -p "${HOME}/.copilot/amplifier-bundle"
