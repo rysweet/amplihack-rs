@@ -80,6 +80,9 @@ thread_local! {
     /// The all-models week and its reset, in the endpoint's answer and in
     /// the text.
     static WEEK: RefCell<Arc<Mutex<(f64, i64)>>> = RefCell::default();
+    /// Issue #4045: with a count, the endpoint answers HTTP 503 for `spare`
+    /// and adds one to it.
+    static DOWN: RefCell<Arc<Mutex<Option<usize>>>> = RefCell::default();
     /// The `/usage` text runs, by login.
     pub(super) static TEXTS: RefCell<Vec<(String, ProbeMode)>> = const { RefCell::new(Vec::new()) };
 }
@@ -127,7 +130,8 @@ fn read(
             };
             Probe::read(report, Source::Fallback)
         });
-        assert!(p.error.is_none(), "{who}: {:?}", p.error);
+        let down = DOWN.with(|d| d.borrow().lock().unwrap().is_some());
+        assert!(down || p.error.is_none(), "{who}: {:?}", p.error);
         for w in &mut p.report.week_models {
             w.observed_at.get_or_insert(now);
         }
@@ -166,11 +170,17 @@ fn on_two_readers(
     let t0 = clock();
     set_week(week, t0 + 3 * DAY);
     let shown = WEEK.with(|w| w.borrow().clone());
+    let down = DOWN.with(|d| d.borrow().clone());
+    *down.lock().unwrap() = None;
     let tokens = sign_in(&f);
     let fake = FakeHttp::start(move |seen, _| {
         let (week, ends) = *shown.lock().unwrap();
         let sent = seen.header("authorization").unwrap_or_default();
         let other = spare.filter(|_| sent.contains(&tokens[1]));
+        if let Some(n) = down.lock().unwrap().as_mut().filter(|_| other.is_some()) {
+            *n += 1;
+            return Reply::json(503, &serde_json::json!({}));
+        }
         let (session, week) = other.unwrap_or((session, week));
         let mut body = usage_body(t0 + 3 * 3600, ends);
         body["five_hour"]["utilization"] = session.into();
@@ -343,6 +353,25 @@ fn a_direct_reading_after_a_reset_drops_the_stored_week_of_the_model() {
         assert_eq!(ASKED.with(|a| a.borrow().clone()), asked, "{}", f.log());
         assert_eq!(f.live_is("spare"), !asked.is_empty(), "{}", f.log());
     }
+}
+
+/// Issue #4045: the additional read of a cycle is one request in all. `spare`,
+/// spent and left unread for it, answers HTTP 503 in its turn, and no text is
+/// run after that.
+#[test]
+fn the_additional_read_of_a_cycle_is_one_request() {
+    on_two_readers((10.0, 20.0), Some((0.0, 100.0)), |f, ctx, t0| {
+        TEXT.with(|t| t.set(Some((10.0, 20.0))));
+        run_cycle(ctx, Mode::Watch).unwrap();
+        DOWN.with(|d| *d.borrow().lock().unwrap() = Some(0));
+        TEXTS.with(|t| t.borrow_mut().clear());
+        set_clock(t0 + 60);
+        run_cycle(ctx, Mode::Watch).unwrap();
+        let requests = DOWN.with(|d| *d.borrow().lock().unwrap());
+        let texts = TEXTS.with(|t| t.borrow().clone());
+        let texts: Vec<_> = texts.iter().filter(|(who, _)| who == "spare").collect();
+        assert_eq!((requests, texts), (Some(1), vec![]), "{}", f.log());
+    });
 }
 
 /// Gives each fixture login a token the direct read can send, and returns
