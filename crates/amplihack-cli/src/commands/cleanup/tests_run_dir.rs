@@ -656,40 +656,26 @@ fn prepare_attempt_refuses_a_replaced_runtime_folder() {
     assert!(rt.join("tmp/keep").is_file(), "replacement was removed");
 }
 
-/// Issue #2676: a runtime folder that cannot be vouched for fails the run,
-/// and the end-of-run sweep still happens.
+/// Issue #2676: a runtime folder that cannot be vouched for fails the run.
+/// The end-of-run sweep still removes what an ended run left, and leaves the
+/// replacement that the error calls retained.
 #[test]
-fn finish_sweeps_even_when_the_runtime_folder_check_fails() {
+fn finish_sweeps_and_keeps_the_replaced_runtime_folder() {
     use crate::test_support::{EnvGuard, env_lock};
     let _env = env_lock().lock().unwrap_or_else(|e| e.into_inner());
     let _sweep_on = EnvGuard::unset(["AMPLIHACK_CLEANUP_ON_EXIT"]);
     let _procs = fake_proc_scope();
     let base = tempfile::tempdir().unwrap();
-    let ws = scoped_workspace(base.path());
-    let rt = ws.runtime_dir().to_path_buf();
-    std::fs::remove_dir_all(&rt).unwrap();
-    std::fs::create_dir_all(&rt).unwrap();
-    // The sweep takes the work root's cleanup lock, which creates the file.
-    let lock = base.path().join("work").join(".cleanup.lock");
-    let _ = std::fs::remove_file(&lock);
+    // Another run that ended without removing its runtime folder.
+    let mut other = scoped_workspace(base.path());
+    let left = other.runtime_dir().to_path_buf();
+    let RunWorkspace::Scoped { scope, guard } = &mut other else {
+        unreachable!()
+    };
+    scope.report.ended_at = Some(now_rfc3339());
+    scope.write_report().unwrap();
+    guard.path = None;
 
-    assert!(
-        ws.finish_checked(Outcome::Success, Vec::new(), None, true)
-            .is_err(),
-        "a replaced runtime folder fails the run"
-    );
-    assert!(lock.exists(), "the end-of-run sweep was skipped");
-}
-
-/// Issue #2676: that sweep leaves the replacement, which the error has just
-/// called retained.
-#[test]
-fn finish_keeps_the_replaced_runtime_folder_it_reports_as_retained() {
-    use crate::test_support::{EnvGuard, env_lock};
-    let _env = env_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let _sweep_on = EnvGuard::unset(["AMPLIHACK_CLEANUP_ON_EXIT"]);
-    let _procs = fake_proc_scope();
-    let base = tempfile::tempdir().unwrap();
     let ws = scoped_workspace(base.path());
     let rt = ws.runtime_dir().to_path_buf();
     std::fs::rename(&rt, base.path().join("moved")).unwrap();
@@ -702,6 +688,7 @@ fn finish_keeps_the_replaced_runtime_folder_it_reports_as_retained() {
 
     assert!(format!("{err:#}").contains("replacement retained at"));
     assert!(rt.join("notes.txt").is_file(), "replacement was removed");
+    assert!(!left.exists(), "the end-of-run sweep was skipped");
 }
 
 #[test]
