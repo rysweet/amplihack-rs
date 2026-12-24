@@ -23,8 +23,7 @@
 //! without room included, in the same order among themselves. So a walk
 //! that stops at its first confirmed candidate, when the move is not due,
 //! takes a login live in another rotator only when no other plan login it
-//! reads has room, as the decision ranks it (`target::order`). Issue #4034:
-//! the credit fallback is read after all of them, for the same reason.
+//! reads has room, as the decision ranks it (`target::order`).
 //!
 //! A plan login whose kept reading shows its session at or above
 //! `--session-at`, or a week spent, until a stated reset is not in the order
@@ -99,12 +98,10 @@ pub(super) fn order(
     // A watch can stop at its first qualifying target. Read the known
     // longest-lived logins first even before it has kept usage readings.
     // Equal lifetimes keep the established traversal and capacity order.
-    // Issue #3157: a login live in another rotator comes after all others;
-    // issue #4034: then the credit fallback.
-    let place = |n: &ProfileName| (s.credit_fallback.is(n), elsewhere.contains(n));
+    // Issue #3157: a login live in another rotator comes after all others.
     plan.sort_by_key(|n| {
         let end = crate::commands::profile::rotate::target_lifetime::ranked_end(snap, s, n, at);
-        (place(n), std::cmp::Reverse(end))
+        (elsewhere.contains(n), std::cmp::Reverse(end))
     });
     plan.extend(credit);
     plan

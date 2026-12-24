@@ -68,8 +68,7 @@ pub fn gated_target(d: &Decision) -> Option<&ProfileName> {
             | Reason::FailedProbe
             | Reason::OverflowOut
             | Reason::Projected
-            | Reason::SignInEnd
-            | Reason::CreditFallbackOut => Some(to),
+            | Reason::SignInEnd => Some(to),
             Reason::OverflowIn | Reason::CreditFallback => None,
         },
         Decision::Stay | Decision::Alert => None,

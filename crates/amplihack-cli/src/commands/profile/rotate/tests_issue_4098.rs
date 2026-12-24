@@ -71,6 +71,19 @@ fn as_an_upgrade_the_fallback_is_read_and_taken_in_its_place() {
     took_on_plan_room(&a, "aa", cycle_after(&a, &mut c, 60));
 }
 
+/// The week of the fallback is past `--week-at`, and no other login has room.
+/// The move gets its reason, `plan-room`, after the fallback's line is
+/// written, and the line still says that it is taken.
+#[test]
+fn a_move_that_gets_another_reason_later_keeps_the_line_that_it_is_taken() {
+    let (a, _) = pair();
+    let (_lock, _env, mut c) = naming(&a, "spare");
+    given(at_threshold(), full(), full(), rd(10.0, 95.0, None));
+    let (out, log) = cycle_after(&a, &mut c, 60);
+    assert!(log.contains("reason=plan-room"), "{log}");
+    took_on_plan_room(&a, "spare", (out, log));
+}
+
 /// `aa` has more room than the fallback, which has some, or none.
 #[test]
 fn a_login_with_more_room_is_taken_before_the_fallback() {

@@ -28,9 +28,6 @@ pub enum Reason {
     /// Issue #3867: no plan login has room, so the host moves onto the
     /// profile named by `--credit-fallback`; see `credit_fallback_hook`.
     CreditFallback,
-    /// Issue #4034: the host is on the credit fallback, which has plan room,
-    /// and another plan login has room; see `fallback_last::way_off`.
-    CreditFallbackOut,
 }
 
 impl Reason {
@@ -45,7 +42,6 @@ impl Reason {
             Self::Projected => "projected",
             Self::SignInEnd => "sign-in-end",
             Self::CreditFallback => "credit-fallback",
-            Self::CreditFallbackOut => "credit-fallback-out",
         }
     }
     /// Issue #3181: a swap the live login needs, because it is at or near
@@ -59,7 +55,7 @@ impl Reason {
         match self {
             Self::Threshold | Self::FailedProbe | Self::Projected | Self::SignInEnd => true,
             Self::OverflowIn | Self::OverflowOut | Self::CreditFallback => true,
-            Self::Upgrade | Self::PlanRoom | Self::CreditFallbackOut => false,
+            Self::Upgrade | Self::PlanRoom => false,
         }
     }
 }
