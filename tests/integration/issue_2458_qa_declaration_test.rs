@@ -1031,14 +1031,30 @@ fn without_a_declared_job_the_expected_checks_are_unchanged() {
     assert_eq!((code, ci_status(&v)), (Some(0), "GREEN"), "{v}");
 }
 
-/// #3628: check runs left in progress with a conclusion and a completion time
-/// are read as finished.
+/// #3628: check runs and jobs left in progress with a completion time are
+/// finished when they have a conclusion, and stay pending without one.
 #[cfg(unix)]
 #[test]
 fn concluded_check_runs_left_in_progress_are_green() {
-    let setup = r#"ec_jq "$FX/check-runs.json" '.check_runs[] |= (.status = "in_progress" | .completed_at = "2026-01-01T00:00:00Z")'"#;
-    let (code, v, _) = expected_checks(setup, &[HEAD, "main"]);
-    assert_eq!((code, ci_status(&v)), (Some(0), "GREEN"), "{v}");
+    let stuck = r#"STUCK='.status = "in_progress" | .completed_at = "2026-01-01T00:00:00Z"'
+ec_jq "$FX/check-runs.json" ".check_runs[] |= ($STUCK)"
+for f in "$FX"/jobs-*.json; do ec_jq "$f" ".jobs[] |= ($STUCK)"; done"#;
+    // `set` rewrites the Test job's conclusion in both records.
+    let set = |conclusion: &str| {
+        format!(
+            r#"{stuck}
+ec_jq "$FX/check-runs.json" '(.check_runs[] | select(.name == "Test")).conclusion = {conclusion}'
+ec_jq "$FX/jobs-1001.json" '(.jobs[] | select(.name == "Test")).conclusion = {conclusion}'"#
+        )
+    };
+    for (conclusion, want, rc) in [
+        (r#""success""#, "GREEN", 0),
+        (r#""failure""#, "RED", 1),
+        ("null", "PENDING", 1),
+    ] {
+        let (code, v, _) = expected_checks(&set(conclusion), &[HEAD, "main"]);
+        assert_eq!((code, ci_status(&v)), (Some(rc), want), "{conclusion}: {v}");
+    }
 }
 
 /// S4: a commit status with the job's name is not the job: only a check-run
