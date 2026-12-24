@@ -104,7 +104,6 @@ steps:
       # Set AMPLIHACK_HOME to an installed bundle to make that copy win.
       DECONFLICT_HELPER="${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
-      [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="$(pwd)/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${HOME:-/root}/.copilot/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       [ -n "${AMPLIHACK_BUNDLE_ROOT:-}" ] || [ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${HOME:-/root}/.amplihack/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
       TOOLS_DIR="$(dirname "$DECONFLICT_HELPER")"
@@ -158,6 +157,7 @@ steps:
         # #3829: capture the whole listing first so Git is never cut off and a Git failure stops the step.
         WT_LIST="$(git worktree list --porcelain)" || { echo "ERROR: git worktree list failed" >&2; exit 1; }
         EXISTING_WT="$(awk -v b="refs/heads/$BRANCH_NAME" '$1=="worktree" { wt=$2 } $1=="branch" && $2==b && !found { first=wt; found=1 } END { if (found) print first }' <<<"$WT_LIST")" || { echo "ERROR: cannot read the worktree listing" >&2; exit 1; }
+        case "$BRANCH_NAME${EXISTING_WT:-$WORKTREE_PATH}" in *[\"\\]*|*[[:cntrl:]]*) echo "ERROR: refusing to set up '$BRANCH_NAME': its name or worktree path holds a quote, backslash or control character, which the setup JSON cannot carry" >&2; exit 1 ;; esac
         if [ -n "$EXISTING_WT" ]; then
           # #858: never reuse the caller checkout itself as a task worktree — it
           # may carry unrelated local commits or uncommitted files.

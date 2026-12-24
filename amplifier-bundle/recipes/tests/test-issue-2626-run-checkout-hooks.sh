@@ -43,7 +43,7 @@ export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$TEST_TMP/bin" "$TEST_TMP/bundle/amplifier-bundle/tools"
 TOOLS="$TEST_TMP/bundle/amplifier-bundle/tools"
 for name in workflow_worktree_sweep workflow_worktree_deconflict workflow_pr_branch \
-    workflow_caller_branch_alias workflow_alias_reuse workflow_repo_hooks worktree_setup_path; do
+    workflow_caller_branch_alias workflow_alias_reuse workflow_alias_worktree workflow_default_branch workflow_fast_forward_kept workflow_repo_hooks worktree_setup_path; do
     cp "$SOURCE/amplifier-bundle/tools/$name.sh" "$TOOLS/"
 done
 export PATH="$TEST_TMP/bin:$PATH"

@@ -47,7 +47,7 @@ impl PluginManager {
             // The user runs `plugin install` at a terminal with their own URL,
             // so the clone may ask them for a credential (issue #1764).
             let mut git_cmd = amplihack_git::interactive_command();
-            git_cmd.arg("clone").arg(source).arg(&clone_path);
+            git_cmd.arg("clone").arg("--").arg(source).arg(&clone_path);
             // The description keeps the URL, and any token in it, out of the
             // timeout error.
             let status = match run_with_timeout_described(

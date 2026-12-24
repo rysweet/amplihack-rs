@@ -740,6 +740,8 @@ runtime resource identity changed; replacement retained at /home/you/.amplihack/
 ```
 
 See step 2.1 in [What happens when a run ends](#what-happens-when-a-run-ends).
+That folder stays when the run ends, and the cleanup of a later run removes it
+unless it holds unsaved Git work.
 
 The open folder does not count as "in use" when the run ends, because the runner
 skips its own process. Step processes do not inherit it, because it is opened

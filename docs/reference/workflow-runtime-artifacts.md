@@ -43,14 +43,14 @@ The shared resolver returns one runtime root for a workflow run.
 | Priority | Source | Example |
 | --- | --- | --- |
 | 1 | `AMPLIHACK_RUNTIME_ROOT` | `/var/tmp/amplihack-runtime/alice/run-123` |
-| 2 | `$XDG_RUNTIME_DIR/amplihack/runtime/<run-id>` | `/run/user/1000/amplihack/runtime/550e8400-e29b-41d4-a716-446655440000` |
-| 3 | `/tmp/amplihack-runtime/<user>/<run-id>` | `/tmp/amplihack-runtime/alice/550e8400-e29b-41d4-a716-446655440000` |
+| 2 | `$XDG_RUNTIME_DIR/amplihack-runtime/<branch>` | `/run/user/1000/amplihack-runtime/feat/login-fix` |
+| 3 | `${TMPDIR:-/tmp}/amplihack-runtime-<uid>/<branch>` | `/tmp/amplihack-runtime-1000/feat/login-fix` |
 
-The resolver rejects empty paths, root paths, and paths that cannot be created.
-Workflow-managed defaults are outside Git worktrees and are created with
-restrictive owner-only permissions where the platform supports them. If a caller
-explicitly sets `AMPLIHACK_RUNTIME_ROOT`, they are responsible for selecting a
-private external path.
+Folders that the resolver chooses (priorities 2 and 3) are mode 0700, and one
+that is a symlink or that another user owns is refused. A folder given in
+`AMPLIHACK_RUNTIME_ROOT` is used as it is given: missing folders are made and
+nothing that exists is changed. A caller who sets it chooses a path of their own
+outside the repository.
 
 ## Runtime directory layout
 
@@ -167,8 +167,8 @@ Behaviour:
 - The exclude file is found with `git -C "$worktree" rev-parse --git-path info/exclude`,
   run with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` unset, so an inherited
   variable cannot redirect the write to another repository.
-- Nothing is written if `info/` or `info/exclude` is a symlink. The sweep's own
-  `/worktrees/` write has the same refusal.
+- Nothing is written if `info/` or `info/exclude` is a symlink. The
+  `/worktrees/` write goes through the same code, so it has the same safeguards.
 - If every pattern is already present (`grep -qxF`), the file is not touched.
 - Otherwise an unterminated last line is ended first, so a user's own rule is
   never joined to ours, and the missing patterns are appended in a single write.

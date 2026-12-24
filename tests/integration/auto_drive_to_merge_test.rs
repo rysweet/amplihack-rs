@@ -3011,8 +3011,7 @@ fn run_auto_drive_contract_shell_test(inherited: Inherited) {
         }
     }
 
-    // Issue #2712: `isolated()` keeps a recipe run's AMPLIHACK_WORK_ROOT out
-    // of the suite, so its worktrees cannot land in the shared work root.
+    // Issue #2712: `isolated()` keeps a recipe run's variables out of the suite.
     let mut cmd = isolated("bash");
     cmd.arg(&script)
         .current_dir(&root)
@@ -3073,8 +3072,7 @@ fn the_squash_message_suite_passes_and_keeps_its_named_cases() {
     let root = workspace_root();
     let script = root.join("amplifier-bundle/recipes/tests/test-issue-2056-squash-message.sh");
     assert!(script.is_file(), "missing {}", script.display());
-    // Issue #2712: `isolated()` keeps a recipe run's AMPLIHACK_WORK_ROOT out
-    // of the suite, so its worktrees cannot land in the shared work root.
+    // Issue #2712: `isolated()` keeps a recipe run's variables out of the suite.
     let out = isolated("bash")
         .arg(&script)
         .current_dir(&root)
@@ -3196,8 +3194,7 @@ fn run_shell_test_copy(
         Ok(p) => format!("{}:{p}", path_dir.display()),
         Err(_) => path_dir.display().to_string(),
     };
-    // Issue #2712: `isolated()` keeps a recipe run's AMPLIHACK_WORK_ROOT out
-    // of the suite, so its worktrees cannot land in the shared work root.
+    // Issue #2712: `isolated()` keeps a recipe run's variables out of the suite.
     let mut cmd = isolated("bash");
     cmd.arg(&script)
         .current_dir(scratch)

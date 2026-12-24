@@ -562,11 +562,13 @@ Resolution order:
 | Priority | Source |
 | --- | --- |
 | 1 | Existing `AMPLIHACK_RUNTIME_ROOT` value |
-| 2 | `$XDG_RUNTIME_DIR/amplihack/runtime/<AMPLIHACK_RECIPE_RUN_ID>` |
-| 3 | `/tmp/amplihack-runtime/<user>/<AMPLIHACK_RECIPE_RUN_ID>` |
+| 2 | `$XDG_RUNTIME_DIR/amplihack-runtime/<branch>` |
+| 3 | `${TMPDIR:-/tmp}/amplihack-runtime-<uid>/<branch>` |
 
-The resolver creates these subdirectories with restrictive owner-only
-permissions where the platform supports them:
+The resolver creates the root and these subdirectories. Folders that it chooses
+(priorities 2 and 3) are mode 0700, and one that is a symlink or that another
+user owns is refused. A folder given in `AMPLIHACK_RUNTIME_ROOT` is used as it
+is given: missing folders are made and nothing that exists is changed.
 
 ```text
 locks/

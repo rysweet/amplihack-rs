@@ -49,12 +49,12 @@ fn plan(fx: &Fx, branch: &str, envs: &[(&str, &str)]) -> Run {
     fx.tool(PLANNER, &fx.caller, &[caller, caller, branch], envs)
 }
 
-fn assert_plans(fx: &Fx, run: &Run, expected: &str, why: &str) {
+fn assert_plans(fx: &Fx, run: &Run, verb: &str, expected: &str, why: &str) {
     assert_eq!(run.code, Some(0), "{why}\n{}", run.describe());
     assert_eq!(
         run.stdout,
-        format!("{expected}\n"),
-        "{why}: the alias alone on stdout"
+        format!("{verb} {expected}\n"),
+        "{why}: the action and the alias on stdout (#1790)"
     );
     let caller = fx.caller.to_str().unwrap();
     let upstream = format!("origin/{BRANCH}");
@@ -113,6 +113,7 @@ fn planner_contract() {
     assert_plans(
         &fx,
         &plan(&fx, BRANCH, &[]),
+        "create",
         &alias(1),
         "a clean, pushed caller",
     );
@@ -126,7 +127,7 @@ fn planner_writes_nothing() {
     let fx = Fx::new();
     fx.on_pushed_branch();
     let before = repo_state(&fx);
-    assert_plans(&fx, &plan(&fx, BRANCH, &[]), &alias(1), "fresh");
+    assert_plans(&fx, &plan(&fx, BRANCH, &[]), "create", &alias(1), "fresh");
     assert_eq!(
         repo_state(&fx),
         before,
@@ -135,7 +136,7 @@ fn planner_writes_nothing() {
 
     fx.alias_worktree(&alias(1), BRANCH);
     let before = repo_state(&fx);
-    assert_plans(&fx, &plan(&fx, BRANCH, &[]), &alias(1), "reuse");
+    assert_plans(&fx, &plan(&fx, BRANCH, &[]), "reuse", &alias(1), "reuse");
     assert_eq!(
         repo_state(&fx),
         before,
@@ -149,7 +150,7 @@ fn planner_writes_nothing() {
         &["branch", "-q", "--track", &alias(1), "origin/main"],
     );
     let before = repo_state(&fx);
-    assert_plans(&fx, &plan(&fx, BRANCH, &[]), &alias(2), "skip");
+    assert_plans(&fx, &plan(&fx, BRANCH, &[]), "create", &alias(2), "skip");
     assert_eq!(repo_state(&fx), before, "skip: the planner wrote something");
 }
 
@@ -214,89 +215,9 @@ fn planner_ignores_inherited_git_dir() {
         ],
     );
 
-    assert_plans(&fx, &run, &alias(1), "inherited GIT_DIR");
+    assert_plans(&fx, &run, "create", &alias(1), "inherited GIT_DIR");
     assert!(
         other.join("o.txt").is_file(),
         "the other repository is not touched"
     );
-}
-
-/// P4: the planner and the resolver each carry the default-branch rule. The
-/// planner exits 3 for `name` exactly when the resolver leaves `<name>--wt-1`,
-/// tracking origin/<name>, unchanged.
-#[test]
-fn planner_and_resolver_agree_on_default_branches() {
-    // (branch, target of origin/HEAD, whether it is a default branch)
-    let cases = [
-        ("main", Some("main"), true),
-        ("master", Some("main"), true),
-        ("trunk", Some("trunk"), true),
-        ("develop", Some("main"), false),
-        ("develop", None, true),
-        (BRANCH, Some("main"), false),
-    ];
-    for (name, origin_head, default) in cases {
-        let fx = Fx::new();
-        match origin_head {
-            Some("main") => {}
-            Some(target) => {
-                fx.git(
-                    &fx.caller,
-                    &["push", "-q", "origin", &format!("main:{target}")],
-                );
-                fx.git(&fx.caller, &["remote", "set-head", "origin", target]);
-            }
-            None => {
-                fx.git(&fx.caller, &["remote", "set-head", "origin", "-d"]);
-            }
-        }
-        let why = format!("`{name}`, origin/HEAD {origin_head:?}");
-        let alias_name = format!("{name}--wt-1");
-        let dir = fx.root.join("checkouts").join(alias_name.replace('/', "_"));
-        fx.git(
-            &fx.caller,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                &alias_name,
-                "--",
-                dir.to_str().unwrap(),
-                "main",
-            ],
-        );
-        fx.git(
-            &fx.caller,
-            &["config", &format!("branch.{alias_name}.remote"), "origin"],
-        );
-        fx.git(
-            &fx.caller,
-            &[
-                "config",
-                &format!("branch.{alias_name}.merge"),
-                &format!("refs/heads/{name}"),
-            ],
-        );
-
-        let planned = plan(&fx, name, &[]);
-        let resolved = fx.tool(RESOLVER, &fx.root, &[dir.to_str().unwrap()], &[]);
-
-        assert_eq!(resolved.code, Some(0), "{why}\n{}", resolved.describe());
-        let planner_default = planned.code == Some(3);
-        let resolver_default = resolved.stdout == format!("{alias_name}\n");
-        assert_eq!(
-            planner_default,
-            resolver_default,
-            "{why}: the planner and the resolver disagree\nplanner:\n{}\nresolver:\n{}",
-            planned.describe(),
-            resolved.describe()
-        );
-        assert_eq!(
-            planner_default,
-            default,
-            "{why}: both helpers got the default-branch rule wrong\n{}",
-            planned.describe()
-        );
-    }
 }

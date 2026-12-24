@@ -203,7 +203,7 @@ worktree_paths() {
 cmd_assert_not_nested() {
     local candidate="${1:-}"
     local main_root="${2:-}"
-    local cand root line p pn
+    local cand root line p pn list
     if [ -z "$candidate" ]; then
         log "ERROR: assert-not-nested requires <candidate_path>."
         usage
@@ -214,6 +214,10 @@ cmd_assert_not_nested() {
     if [ -n "$main_root" ]; then
         root="$(normalize "$main_root")"
     fi
+    list="$(worktree_paths "$root")" || {
+        log "ERROR: cannot list worktrees; refusing to judge '${cand}' (issue #2676)."
+        return 1
+    }
     while IFS= read -r line; do
         case "$line" in
             "worktree "*) p="${line#worktree }" ;;
@@ -236,7 +240,7 @@ cmd_assert_not_nested() {
                 ;;
         esac
     done <<EOF
-$(worktree_paths "$root")
+$list
 EOF
     return 0
 }

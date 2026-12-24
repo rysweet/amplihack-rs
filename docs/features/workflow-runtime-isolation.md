@@ -49,9 +49,9 @@ provenance logging, child agents, and shell helpers inherit that same value.
 Child workflows must not recompute their own runtime roots.
 
 1. If `AMPLIHACK_RUNTIME_ROOT` is set, use it.
-2. Otherwise use `$XDG_RUNTIME_DIR/amplihack/runtime/<run-id>` when
+2. Otherwise use `$XDG_RUNTIME_DIR/amplihack-runtime/<branch>` when
    `XDG_RUNTIME_DIR` is available.
-3. Otherwise use `/tmp/amplihack-runtime/<user>/<run-id>`.
+3. Otherwise use `${TMPDIR:-/tmp}/amplihack-runtime-<uid>/<branch>`.
 
 The runtime root is outside the commit worktree by default. It contains these
 standard subdirectories:
@@ -64,10 +64,11 @@ provenance/
 reflection/
 ```
 
-The runtime root and its subdirectories are created with restrictive
-owner-only permissions where the platform supports them. Custom
-`AMPLIHACK_RUNTIME_ROOT` values should point at a private external directory,
-not a shared repository path.
+Folders that the resolver chooses (items 2 and 3) are mode 0700, and one that is
+a symlink or that another user owns is refused. A root set in
+`AMPLIHACK_RUNTIME_ROOT` is used as it is given: missing folders are made and
+nothing that exists is changed. Custom values should point at a private external
+directory, not a shared repository path.
 
 See [Workflow Runtime Artifacts Reference](../reference/workflow-runtime-artifacts.md)
 for the exact resolution order, environment variables, and helper APIs.

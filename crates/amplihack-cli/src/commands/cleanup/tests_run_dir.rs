@@ -648,12 +648,47 @@ fn prepare_attempt_refuses_a_replaced_runtime_folder() {
 
     let err = format!("{:#}", ws.prepare_attempt().expect_err("must refuse"));
     assert!(err.contains("refusing to launch the step"), "{err}");
-    assert!(
-        ws.finish_checked(Outcome::Success, Vec::new(), None, false)
-            .is_err(),
-        "a replaced runtime folder fails the run"
-    );
+    let err = ws
+        .finish_checked(Outcome::Success, Vec::new(), None, false)
+        .expect_err("a replaced runtime folder fails the run");
+    let err = format!("{err:#}");
+    assert!(err.contains("runtime resource identity changed"), "{err}");
     assert!(rt.join("tmp/keep").is_file(), "replacement was removed");
+}
+
+/// Issue #2676: a runtime folder that cannot be vouched for fails the run.
+/// The end-of-run sweep still removes what an ended run left, and leaves the
+/// replacement that the error calls retained.
+#[test]
+fn finish_sweeps_and_keeps_the_replaced_runtime_folder() {
+    use crate::test_support::{EnvGuard, env_lock};
+    let _env = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _sweep_on = EnvGuard::unset(["AMPLIHACK_CLEANUP_ON_EXIT"]);
+    let _procs = fake_proc_scope();
+    let base = tempfile::tempdir().unwrap();
+    // Another run that ended without removing its runtime folder.
+    let mut other = scoped_workspace(base.path());
+    let left = other.runtime_dir().to_path_buf();
+    let RunWorkspace::Scoped { scope, guard } = &mut other else {
+        unreachable!()
+    };
+    scope.report.ended_at = Some(now_rfc3339());
+    scope.write_report().unwrap();
+    guard.path = None;
+
+    let ws = scoped_workspace(base.path());
+    let rt = ws.runtime_dir().to_path_buf();
+    std::fs::rename(&rt, base.path().join("moved")).unwrap();
+    std::fs::create_dir(&rt).unwrap();
+    std::fs::write(rt.join("notes.txt"), "not made by the run").unwrap();
+
+    let err = ws
+        .finish_checked(Outcome::Success, Vec::new(), None, true)
+        .expect_err("a replaced runtime folder fails the run");
+
+    assert!(format!("{err:#}").contains("replacement retained at"));
+    assert!(rt.join("notes.txt").is_file(), "replacement was removed");
+    assert!(!left.exists(), "the end-of-run sweep was skipped");
 }
 
 #[test]

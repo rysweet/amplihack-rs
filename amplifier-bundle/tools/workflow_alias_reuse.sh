@@ -50,6 +50,6 @@ ahead="$(git -C "$wt" rev-list --count "refs/remotes/origin/$branch..refs/heads/
   || stop "it cannot be compared with origin/$branch"
 [ "$ahead" = 0 ] \
   || stop "it has $ahead commit(s) that origin/$branch does not. Push them to '$branch' or remove the worktree, then re-run"
-git -C "$wt" merge -q --ff-only "refs/remotes/origin/$branch" >&2 \
+git -C "$wt" merge -q --ff-only --no-overwrite-ignore "refs/remotes/origin/$branch" >&2 \
   || stop "it cannot be fast-forwarded to origin/$branch"
 echo "INFO: Reusing existing worktree directory at '$wt' (branch matches, clean, fast-forwarded to origin/$branch)." >&2

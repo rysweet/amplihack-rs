@@ -97,12 +97,19 @@ would still rewrite the user's worktree and need a recovery procedure.
 
 | State | Situation | Result | `created` |
 |---|---|---|---|
-| 1, clean | Branch and worktree exist at this run's path, no changes, 0 commits ahead | Reused unchanged, same branch and path. Not fast-forwarded even if behind `BASE_REF`. | `false` |
+| 1, clean | Branch and worktree exist at this run's path, no changes, 0 commits ahead | Reused, same branch and path. A branch behind `BASE_REF` is fast-forwarded to it when the conditions below hold. | `false` |
 | 1, dirty or ahead | Branch and worktree exist at this run's path, with changes and/or commits ahead | Kept untouched. This run gets a fresh branch from `BASE_REF` in its own worktree. | `true` |
-| 2, not ahead | Branch exists, no worktree, 0 commits ahead | Worktree attached to the existing branch. | `true` |
+| 2, not ahead | Branch exists, no worktree, 0 commits ahead | Worktree attached to the existing branch, which is then fast-forwarded when the conditions below hold. | `true` |
 | 2, ahead | Branch exists, no worktree, commits ahead | Branch kept at the same SHA. This run gets a fresh branch. | `true` |
 | 3 | Branch does not exist | Branch and worktree created from `BASE_REF`. | `true` |
 | Foreign | Branch is checked out by a worktree at a different path | Unchanged from before: this run gets a fresh branch. | `true` |
+
+A kept branch is fast-forwarded to `BASE_REF`
+([`workflow_fast_forward_kept.sh`](../../amplifier-bundle/tools/workflow_fast_forward_kept.sh))
+only when all of these hold: its worktree is clean, it has no commit outside
+`BASE_REF`, and `origin/<branch>` is absent or contained in `BASE_REF`.
+Otherwise it is left as it is, as it is when the fast-forward would overwrite a
+git-ignored file.
 
 Step-04 contains no `checkout -- .`, `clean -f`, `reset --hard` or
 `branch -D`. The fresh name comes from
@@ -265,8 +272,9 @@ there after deconfliction, or the helper can't be found and there is work, the
 step stops with an error. A clean existing branch is reused as before.
 
 This applies to the slug path only (branch `feat/consensus-<slug>`). The
-`existing_branch`/`pr_number` path (#342) adopts the named branch as it stands
-and is unchanged.
+`existing_branch`/`pr_number` path (#342) adopts the named branch as it stands.
+It refuses a branch name or worktree path that contains a quote, backslash or
+control character, because the setup JSON cannot carry one.
 
 ### Behaviour by state
 
@@ -280,28 +288,12 @@ and is unchanged.
 | 3 | Branch does not exist | Branch and worktree created from `BASE_REF` | `["create-from-base"]` |
 | Foreign | Branch is checked out by a worktree at another path | This run gets a fresh branch | `["create-from-base"]` |
 
-Step3 contains no destructive or forced git command. The full list is
-checked by test [A1](#testing-step3): `checkout -- .`, `clean` with any `-f`
-flag, `reset --hard`, `rm -rf`, `branch -D`, `branch -f`/`--force`,
-`worktree add -B`/`--force`, `worktree remove`, `worktree prune`,
-`update-ref`, and any forced push (`--force`, `-f`, `--force-with-lease` or a
-`+<refspec>`).
-Branch existence is tested with
+Step3 contains no destructive or forced git command, and setup never pushes
+(#1930). Branch existence is tested with
 `git show-ref --verify --quiet refs/heads/<branch>`, not the glob-matching
 `git branch --list`. A concurrent run that creates the same branch between the
 helper call and `git worktree add -b` makes the add fail, and the step exits
 non-zero rather than retrying with `-B`.
-
-The push at the end of step3 (`git push -u origin "$BRANCH_NAME"`, never
-forced) runs after `BRANCH_NAME` has been reassigned, so the kept branch and
-its unpushed commits never reach `origin`. The push's stdout and stderr go to
-`/dev/null`, so a remote URL that carries credentials cannot appear in the
-transcript. A failed push does not stop the step; it prints
-`WARNING: Initial push of '<branch>' failed — will retry at PR creation.` and
-the push is attempted again when the PR is created. The step keeps a
-`BOOTSTRAP: Skipping push` branch, but `BOOTSTRAP` is always `false` in step3,
-because the step exits earlier when there is no `origin` remote or no
-resolvable base ref (issue #858).
 
 ### Step output
 
@@ -319,55 +311,14 @@ control character, so the JSON passed to later steps can't be forged.
 
 ### Where the helper is found
 
-Step3 uses the same five-place lookup order as step-04 of
-`workflow-worktree.yaml`. It first sets `TOOLS_DIR` to the first of these
-directories that contains `workflow_worktree_deconflict.sh` (each path below
-is followed by `/amplifier-bundle/tools`):
+Step3 looks for `workflow_worktree_deconflict.sh` in the bundle named by
+`AMPLIHACK_BUNDLE_ROOT` or `AMPLIHACK_HOME`, then in the target repository, then
+in `~/.copilot` and `~/.amplihack`.
 
-1. `${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}`
-2. `${REPO_PATH:-$(pwd)}`
-3. `$(pwd)`
-4. `${HOME:-/root}/.copilot`
-5. `${HOME:-/root}/.amplihack`
-
-Then it runs step-04's two lines unchanged:
-
-```bash
-DECONFLICT_HELPER="$TOOLS_DIR/workflow_worktree_deconflict.sh"
-[ -f "$DECONFLICT_HELPER" ] || DECONFLICT_HELPER="${REPO_PATH:-$(pwd)}/amplifier-bundle/tools/workflow_worktree_deconflict.sh"
-```
-
-and calls the helper only when `[ -f "$DECONFLICT_HELPER" ]` holds.
-
-If none of the five contains the helper, `TOOLS_DIR` is left at the last
-one (`~/.amplihack/amplifier-bundle/tools`), the `REPO_PATH` fallback line
-is tried, and if that file is missing too the step prints the
-missing-helper warning shown below.
-
-This is the one deliberate difference from step-04: step-04 tests each
-directory for `workflow_worktree_sweep.sh`, step3 tests for
-`workflow_worktree_deconflict.sh`. Step3 never runs the sweep helper, and a
-directory that holds only a stray sweep helper must not be chosen as the
-place to load the deconflict helper from.
-
-Step3 never sets `REPO_PATH` itself, but inherits it when it is set in the
-environment. When `AMPLIHACK_HOME` is unset, the order in practice is:
-`REPO_PATH` if set in the environment, otherwise the current directory; then
-`~/.copilot`; then `~/.amplihack`. When `AMPLIHACK_HOME` is set and contains
-the helper, that copy wins.
-
-Every place in this order is a place code is run from. The helper runs as
-the user, with the user's privileges, before the guard, so a helper committed
-to the repository can run any command. The checks in
-[Validating the helper's answer](#validating-the-helpers-answer) limit only
-the branch name a helper can hand back to step3; they do not limit what the
-helper does while it runs. This is the same exposure step-04 already has.
-
-To pin the helper to an installed copy, set `AMPLIHACK_HOME` to the installed
-bundle (the directory that contains `amplifier-bundle/`). If that bundle
-contains the helper, it is tried first and wins over any copy in the
-repository; if it does not, the lookup moves on as step-04's does. Test
-[S11](#testing-step3) checks this.
+The helper can therefore come from the target repository, and it runs with the
+user's privileges before the guard. To use an installed copy, set
+`AMPLIHACK_HOME` to the installed bundle (the directory that contains
+`amplifier-bundle/`).
 
 If no helper is found, step3 prints
 
@@ -375,20 +326,8 @@ If no helper is found, step3 prints
 WARNING: workflow_worktree_deconflict.sh not found — skipping deconfliction; the guard below refuses if '<branch>' holds work.
 ```
 
-on stderr and the guard decides:
-
-| Branch state without a helper | Result |
-|---|---|
-| Dirty or ahead (State 1 or State 2) | `refuse_reset`: `ERROR` on stderr, exit 1, nothing changed |
-| Clean | Reused unchanged, exit 0 |
-| Missing | Created from `BASE_REF`, exit 0 |
-
-A missing helper never blocks a fresh or clean run, and never leads to a reset.
-
-Without the helper, the Foreign state gets no fresh branch. Step3 tries to
-attach a worktree to the branch, `git worktree add` fails because another
-worktree already has it checked out, and the step exits non-zero without
-changing any ref or worktree.
+on stderr. The guard then refuses a branch that is dirty or ahead and leaves a
+clean or missing branch to be reused or created.
 
 ### Validating the helper's answer
 
@@ -474,66 +413,11 @@ A relative `WORKTREE_DIR` is not normalised, so the worktree lookup can miss an
 existing worktree and treat State 1 as State 2. The outcome is still safe: the
 step attaches a clean branch or refuses, and never resets.
 
-An empty `WORKTREE_DIR` is not rejected either. The worktree path then becomes
-`/<branch>`, at the filesystem root. For a user without write access to `/`,
-`git worktree add` fails and the step exits non-zero; for root, the worktree is
-created there. In neither case is an existing branch or worktree changed. The recipe's default is `./worktrees`, so this happens only when a
-caller passes an empty value explicitly. Handling it is outside the scope of
-#1626.
-
 ### Testing step3
-
-`amplifier-bundle/recipes/tests/test-issue-1626-consensus-rerun-preserves-work.sh`
-extracts the real step3 bash block (the first ` ```bash ` fence after
-`- id: "step3-setup-worktree"`) and runs it under `env -i` against scratch
-repos with a local bare `origin`. Scratch lives under `$TMPDIR`; nothing
-touches the network or `/tmp`. `HOME` points at a scratch directory, and the
-test checks that neither `$HOME/.amplihack` nor `$HOME/.copilot` exists before
-any scenario runs, so a real installed helper can never be picked up by
-lookup steps 4 and 5.
-
-| Case | Checks |
-|---|---|
-| A0 | The extracted block passes `bash -n` |
-| A1 | No destructive or forced command anywhere in the step3 block, with a self-check that the pattern matches `git worktree add -B x` and `git push --force` |
-| A2–A6 | The block contains `resolve --base "$BASE_REF"`, `check-ref-format --branch "$RESOLVED_BRANCH"`, `deconfliction failed`, `refuse_reset` and the final `printf` JSON line |
-| A7 | Branch existence uses `show-ref --verify`, never `git branch --list` (which matches globs) |
-| A8 | The helper lookup matches step-04: the block contains `${AMPLIHACK_HOME:-${REPO_PATH:-$(pwd)}}`, `DECONFLICT_HELPER="$TOOLS_DIR/workflow_worktree_deconflict.sh"`, the repo-local fallback line and `if [ -f "$DECONFLICT_HELPER" ]`, and does not contain `[ -n "$DECONFLICT_HELPER" ]`, `for _candidate` or the old "differs from step-04 on purpose" comment |
-| S0 | Helper present, fresh repo: creates `<branch>` at `WORKTREE_DIR/<branch>`; stdout is exactly one JSON line |
-| S1 | Helper present, State 1 dirty and ahead: untracked file, modified file and unpushed commit survive byte-for-byte; original branch SHA unchanged; new `branch_name` starts with `<original>-`; its worktree is registered; `origin` lacks the unpushed commit; `origin` has `refs/heads/<new>` at `BASE_REF` and no `refs/heads/<original>` |
-| S2 | Helper present, State 2 ahead: original branch at the same SHA; new suffixed branch; `origin` has `refs/heads/<new>` at `BASE_REF` and no `refs/heads/<original>` |
-| S3 | Helper present, clean State 1: same `branch_name`, same `worktree_path`, exit 0 |
-| S4 | Helper present, clean State 2: same `branch_name`, worktree re-attached to the existing branch at the same SHA, exit 0 |
-| S5, S6 | Helper hidden, dirty or ahead in State 1 / State 2: non-zero exit, `ERROR` on stderr, all work, SHAs and branches intact |
-| S7 | Helper hidden, clean branch: reused, exit 0 |
-| S7b | Helper hidden, fresh repo: created, exit 0 |
-| S8 | Stub helper prints `main`: non-zero exit, no ref or worktree changed |
-| S9 | Stub helper prints `<original>-a"b`: non-zero exit, no ref changed |
-| S10 | Stub helper exits non-zero: non-zero exit, stderr names `deconfliction failed`, no ref changed |
-| S11 | `AMPLIHACK_HOME` first: with `AMPLIHACK_HOME` set, its helper is used before the repo-local copy |
-| S11b | `AMPLIHACK_HOME` empty, dirty State 1, helper planted in the repo: (a) a helper that prints `<original>-planted` is used: exit 0, `branch_name` is `<original>-planted`, `worktree_path` is `WORKTREE_DIR/<original>-planted` and is registered, and the original worktree's files and `HEAD` are unchanged; (b) a helper that prints `other` (no `<original>` prefix): non-zero exit, `ERROR` on stderr, files, branch heads and `git worktree list` unchanged |
-| S12 | `WORKTREE_DIR` contains `"`: non-zero exit with `refusing to emit setup JSON`, and no branch, worktree or pushed ref exists |
-| S13-state1 | `<original>` dirty and ahead; stub helper answers `<original>-busy`, whose worktree is at exactly `WORKTREE_DIR/<original>-busy`, is dirty, holds an untracked file and is 1 commit ahead: non-zero exit, stderr has `ERROR` naming `<original>-busy` with `uncommitted/untracked changes: yes, commits ahead of origin/main: 1`; branch heads, `git worktree list`, file checksums and each worktree's `HEAD` unchanged; `git ls-remote origin` output identical before and after (so neither `refs/heads/<original>` nor `refs/heads/<original>-busy` is pushed); no `setup_complete` line on stdout |
-| S13-state2 | As S13-state1, but `<original>-busy` is a branch only (1 commit ahead, temporary worktree removed and checked absent from `git worktree list` before the run): same assertions, except the `ERROR` line reads `uncommitted/untracked changes: no, commits ahead of origin/main: 1` |
-
-Run it:
 
 ```bash
 bash amplifier-bundle/recipes/tests/test-issue-1626-consensus-rerun-preserves-work.sh
 ```
-
-Confirm it fails against the old step3:
-
-```bash
-git show origin/main:amplifier-bundle/recipes/consensus-issue-worktree.yaml \
-  > "$TMPDIR/consensus-issue-worktree.main.yaml"
-WORKTREE_YAML="$TMPDIR/consensus-issue-worktree.main.yaml" \
-  bash amplifier-bundle/recipes/tests/test-issue-1626-consensus-rerun-preserves-work.sh
-# exits 1; failures include A1 (destructive commands present),
-# A8 (old helper lookup), S1–S4, S11b(a)/(b) and S13
-```
-
-CI runs it in the step after the #1565 test.
 
 ---
 

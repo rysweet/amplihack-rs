@@ -135,6 +135,7 @@ impl Fixture {
         let mut env: Vec<(&str, &OsStr)> = vec![
             ("PATH", path.as_os_str()),
             ("AMPLIHACK_HOME", amplihack_home.as_os_str()),
+            ("AUTODRIVE_LAUNCH_TOOLS", tools.as_os_str()),
             ("RECIPE_VAR_repo_path", OsStr::new(repo_path)),
             ("RECIPE_VAR_pr_number", OsStr::new(PR)),
             ("RECIPE_VAR_crusty_round_context", OsStr::new(&ctx)),
@@ -599,4 +600,34 @@ fn step05_stop_reaches_the_next_turn_as_a_failed_review() {
         vec!["not-pr-worktree"],
         "the refusal is in the turn's review.log\n{log}"
     );
+}
+
+/// #1590: the step runs the script from the launching checkout, never a copy
+/// found in `AMPLIHACK_HOME` or `REPO_PATH`.
+#[test]
+fn step05_ignores_a_script_planted_in_repo_path() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let planted = fx.repo.tmp.path().join("planted");
+    let dir = planted.join("amplifier-bundle").join("tools");
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = planted.join("ran");
+    std::fs::write(
+        dir.join("autodrive_crusty_concerns_evidence.sh"),
+        format!(": > {}\n", shell_quote(&s(&marker))),
+    )
+    .unwrap();
+
+    let out = fx.run_with(
+        &fx.root,
+        &s(&fx.worktree),
+        &fx.h0,
+        &s(&planted),
+        &[("AMPLIHACK_HOME", planted.as_os_str())],
+    );
+
+    assert!(!marker.exists(), "the planted script ran\n{}", show(&out));
+    assert_eq!(out.status.code(), Some(0), "{}", show(&out));
 }

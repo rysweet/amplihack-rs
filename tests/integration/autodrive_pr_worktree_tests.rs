@@ -175,10 +175,15 @@ impl Sandbox {
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
+            // A run sets these and git-identity.sh takes them first; CI does not.
+            .env_remove("AMPLIHACK_GIT_AUTHOR_NAME")
+            .env_remove("AMPLIHACK_GIT_AUTHOR_EMAIL")
+            .env_remove("AMPLIHACK_GIT_COMMITTER_NAME")
+            .env_remove("AMPLIHACK_GIT_COMMITTER_EMAIL")
             .env("GIT_AUTHOR_NAME", "Auto Drive Test")
-            .env("GIT_AUTHOR_EMAIL", "auto-drive@example.invalid")
+            .env("GIT_AUTHOR_EMAIL", "auto-drive@example.com")
             .env("GIT_COMMITTER_NAME", "Auto Drive Test")
-            .env("GIT_COMMITTER_EMAIL", "auto-drive@example.invalid")
+            .env("GIT_COMMITTER_EMAIL", "auto-drive@example.com")
             .env("GH_CONFIG_DIR", self.root.join("gh-config"))
             .env("STUB_GH_STATE", self.gh_state())
             .env_remove("GH_TOKEN")
@@ -1336,34 +1341,19 @@ fn run_round_block_env(
     let ah = repo.sb.root.join("ah");
     let block = commit_block(&step_field(recipe, step, "prompt"));
     // `autodrive_launch_tools` is the real launch-side tools dir, so the
-    // block runs the real commit-dir check; the merge round's
-    // `autodrive_tools_dir` (git-identity.sh) is the stub below.
+    // block runs the real commit-dir check.
     let script = format!("fix_paths=(change.txt)\n{block}")
         .replace("{{repo_path}}", repo_path.to_str().expect("utf-8"))
         .replace("{{pr_number}}", "7")
         .replace(
             "{{autodrive_launch_tools}}",
             launch_tools().to_str().expect("utf-8"),
-        )
-        .replace(
-            "{{autodrive_tools_dir}}",
-            ah.join("amplifier-bundle/tools").to_str().expect("utf-8"),
         );
     assert!(
         !script.contains("{{"),
         "unsubstituted placeholder:\n{script}"
     );
 
-    write_exec(
-        &ah.join("amplifier-bundle/tools/git-identity.sh"),
-        "amplihack_prepare_git_commit_identity() { :; }\n",
-    );
-    // The block loads the real #2033 helper from the same tools dir.
-    fs::copy(
-        launch_tools().join("git-repo-env.sh"),
-        ah.join("amplifier-bundle/tools/git-repo-env.sh"),
-    )
-    .expect("copy git-repo-env.sh");
     write_exec(
         &repo.sb.bin().join("amplihack"),
         "#!/usr/bin/env bash\n\
