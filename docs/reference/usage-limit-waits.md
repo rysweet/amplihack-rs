@@ -696,6 +696,7 @@ wait.
 |--------|------|
 | The recipe runner's failure class | The signal anywhere in a failed step's evidence, in any case. |
 | The usage-limit wait | The line must be a whole standard-error line, or the last non-empty standard-output line. It may start with one log level, `ERROR: `, `WARN: ` or `WARNING: `, in capitals and followed by one space. The credits and usage-limit phrases must then open the line and be followed by a delimiter or nothing. The service rate-limit phrase must open the line, or end a line that opens with `Codex exec failed with status ` or `agent step failed: Codex exec failed with status `. Prose that mentions a phrase does not start a wait. |
+| A recipe step's change of Codex account | The error that ends the Codex run: the last `ERROR: ` line of its standard error, with only `tokens used` and the count after it. It must open with a credits or usage-limit phrase. No other line and no standard output is read. |
 
 A Codex step launched directly with `amplihack codex` does not wait at a limit
 ([#2949](https://github.com/rysweet/amplihack-rs/issues/2949)). A recipe's

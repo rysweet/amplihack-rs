@@ -937,6 +937,14 @@ fn whole_line_kind(p: &Patterns, line: &str) -> Option<LimitKind> {
         .map(|w| w.kind)
 }
 
+/// The limit that `error`, the one error a Codex run ended with, states
+/// (issue #2005). A limit is one line, so a longer error states none.
+pub(crate) fn codex_limit(error: &str) -> Option<LimitKind> {
+    (!error.contains('\n'))
+        .then(|| whole_line_kind(&CODEX, error))
+        .flatten()
+}
+
 /// `line` without the one [`LOG_LEVELS`] prefix it may open with.
 pub(crate) fn without_log_level(line: &str) -> &str {
     LOG_LEVELS

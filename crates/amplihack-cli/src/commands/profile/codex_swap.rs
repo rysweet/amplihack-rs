@@ -11,14 +11,14 @@
 
 use super::attempt::{Attempt, Program, Signals, run_attempt_with_recovery};
 use super::auto_switch::rerun::{NOT_RUN_WITHOUT_A_COPY, finish};
-use super::auto_switch::{SUPERVISED_ENV, fsx, sweep_rerun};
+use super::auto_switch::{SUPERVISED_ENV, sweep_rerun};
 use super::limit_wait::scratch::{self, RerunStdin};
 use super::usage_cmd::home_dir;
 use crate::commands::launch::codex_exec_args::{Scope, parse_exec_line};
 use crate::commands::launch::hook_settings::append_launch_notice;
 use crate::commands::launch::model_tiers::recipe_agent_step;
-use crate::commands::recipe::run::limit_patterns::LimitKind;
-use amplihack_utils::codex_capacity::{self, Account};
+use crate::commands::recipe::run::limit_patterns::{LimitKind, codex_limit};
+use amplihack_utils::codex_capacity::{self, Account, AccountResult};
 use anyhow::{Context, Result, anyhow, ensure};
 use recipe_runner_rs::recovery::{ipc::Client, model::Outcome};
 use std::ffi::OsString;
@@ -80,8 +80,7 @@ pub(crate) fn run_step(args: &[String]) -> Result<Option<i32>> {
         if stdin.prompt_cut_short() {
             return finish(attempt, None, &mut stdin);
         }
-        let limit = attempt.output().usage_limited(fsx::now());
-        let Some((kind, _)) = limit.and_then(|l| l.block) else {
+        let Some(kind) = closing_error(&attempt).and_then(|e| codex_limit(&e)) else {
             if resume.is_some() && not_resumed(&attempt) && signals.received().is_none() {
                 append_launch_notice(&format!(
                     "amplihack: Codex did not go on with the conversation under account {:?}; \
@@ -109,8 +108,9 @@ pub(crate) fn run_step(args: &[String]) -> Result<Option<i32>> {
         }
         let Some(choice) = codex_capacity::next_choice(&rows, codex_capacity::DEFAULT_FLOOR) else {
             append_launch_notice(&format!(
-                "amplihack: Codex account {:?} is {reason} and no other account has room",
-                current.label
+                "amplihack: Codex account {:?} is {reason} and no other account {}",
+                current.label,
+                none_has_room(&rows)
             ));
             // Only a step that ends at a limit is reported as one.
             if let Some(client) = &recovery {
@@ -181,11 +181,50 @@ fn step_args(resume: Option<&str>) -> Vec<OsString> {
 /// conversation: it opened no session, or the service refused the reasoning
 /// another account's session had encrypted.
 fn not_resumed(attempt: &Attempt) -> bool {
-    let (head, tail) = attempt.stderr();
     !attempt.succeeded()
         && !attempt.signalled()
-        && (session_id(head).is_none()
-            || String::from_utf8_lossy(tail).contains("invalid_encrypted_content"))
+        && (session_id(attempt.stderr().0).is_none()
+            || closing_error(attempt).is_some_and(|e| e.contains("invalid_encrypted_content")))
+}
+
+/// The error a failed `codex exec` ends with. Codex 0.140.0 and 0.166.0 print
+/// it as the last `ERROR: ` line of stderr, with only the token count after
+/// it. Whatever precedes it is the transcript, where a limit may be text that
+/// a command printed.
+fn closing_error(attempt: &Attempt) -> Option<String> {
+    if attempt.succeeded() || attempt.signalled() {
+        return None;
+    }
+    let stderr = String::from_utf8_lossy(attempt.stderr().1);
+    let end = stderr.trim_end();
+    let end = match end.rsplit_once("\ntokens used\n") {
+        Some((end, count)) if count.starts_with(|c: char| c.is_ascii_digit()) => end,
+        _ => end,
+    };
+    end.rsplit_once("\nERROR: ").map(|(_, e)| e.to_string())
+}
+
+/// What the notice says of the other accounts when none can be taken: that
+/// they are full, or which of them gave no reading and why.
+fn none_has_room(rows: &[AccountResult]) -> String {
+    use codex_capacity::Outcome;
+    let unread: Vec<_> = rows
+        .iter()
+        .filter_map(|r| {
+            let why = match &r.outcome {
+                Outcome::Ok(_) => return None,
+                Outcome::NotSignedIn => "not signed in",
+                Outcome::Timeout => "timed out",
+                Outcome::Error(why) => why,
+                _ => "unknown answer",
+            };
+            Some(format!("{:?} ({why})", r.label))
+        })
+        .collect();
+    if unread.is_empty() {
+        return "has room".to_string();
+    }
+    format!("is known to have room; not read: {}", unread.join(", "))
 }
 
 /// The id on the `session id:` line that `codex exec` opens with.

@@ -124,8 +124,9 @@ At a limit the step reads the other accounts live and takes the one with the
 most room, by the rule of
 [Codex next choice](../reference/profile-command.md#codex-next-choice). Its
 conversation file is copied there and Codex resumes it. A conversation that
-cannot be resumed there starts again with the whole prompt. The step's stderr
-and the recipe log say what happened:
+cannot be resumed there starts again with the whole prompt. The recipe log has
+the line that says so. The step's stderr has it only when there is no recipe
+log or the log cannot be written:
 
 ```text
 amplihack: Codex account "work" is at its usage limit; this step goes on with its conversation under account "spare"
@@ -136,7 +137,10 @@ amplihack: Codex account "work" is at its usage limit; this step goes on with it
 - The next step of the recipe starts under `work` again.
 - To keep a step on its account, use a `CODEX_HOME` outside the profiles root.
   `~/.codex` is one. Such a step is never moved.
-- When no account has room, the step fails as `usage_limit`. An auto-drive run
+- Only the error that ends the Codex run counts. A limit that a command printed
+  during the step moves nothing.
+- When no account has room, the step fails as `usage_limit`, and the line names
+  each account that could not be read, with the reason. An auto-drive run
   then waits until the first of the accounts has room
   ([waits](../reference/autodrive-goal-loop.md#waits-after-a-repeated-pre-agent-failure)).
   Another run is resumed by launching the same command again.
