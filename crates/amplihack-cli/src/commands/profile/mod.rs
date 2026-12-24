@@ -13,6 +13,8 @@ mod attempt;
 mod auto_switch;
 mod capacity_summary;
 mod capacity_weight;
+#[cfg(unix)]
+pub(crate) mod codex_swap;
 mod default_live;
 #[cfg(unix)]
 mod duplicates;

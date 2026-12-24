@@ -30,6 +30,7 @@ const TAIL: usize = 64 * 1024;
 pub(crate) struct Attempt {
     code: i32,
     signalled: bool,
+    stderr_head: Vec<u8>,
     stderr_tail: Vec<u8>,
     stdout: fs::File,
     stdout_path: PathBuf,
@@ -69,6 +70,11 @@ impl Attempt {
     /// Whether the attempt exited 0 on its own.
     pub(crate) fn succeeded(&self) -> bool {
         !self.signalled && self.code == 0
+    }
+
+    /// The first and the last 64 KiB of the attempt's stderr.
+    pub(crate) fn stderr(&self) -> (&[u8], &[u8]) {
+        (&self.stderr_head, &self.stderr_tail)
     }
 
     /// Drops the buffered stdout of an attempt that is run again.
@@ -214,7 +220,19 @@ pub(crate) enum Program<'a> {
     /// and a prefix to its prompt, under that harness's agent-binary
     /// setting and with no Claude profile.
     Overflow(&'a Launch),
+    /// A Codex step under the account `home` (issue #2005). A `resumed` one
+    /// goes on with its conversation, so it reads [`GO_ON`] and not the
+    /// step's prompt, which the conversation holds.
+    Codex {
+        args: &'a [std::ffi::OsString],
+        home: &'a Path,
+        resumed: bool,
+    },
 }
+
+/// What a resumed Codex step is told.
+const GO_ON: &str =
+    "The last turn was cut off. Go on with the task from where it stopped and finish it.\n";
 
 /// Runs attempt `n` of `program`.
 ///
@@ -258,6 +276,8 @@ pub(crate) fn run_attempt_with_recovery(
     let input = match &program {
         Program::Step { .. } => stdin.for_attempt(n),
         Program::Overflow(launch) => stdin.for_attempt_prefixed(n, launch.prefix.clone()),
+        Program::Codex { resumed: true, .. } => go_on(),
+        Program::Codex { .. } => stdin.for_attempt(n),
     };
     let spawned = input.and_then(|input| {
         cmd.env(SUPERVISED_ENV, "1")
@@ -281,6 +301,9 @@ pub(crate) fn run_attempt_with_recovery(
                     .env_remove(PROFILE_ENV)
                     .env_remove("CLAUDE_CONFIG_DIR");
             }
+            Program::Codex { args, home, .. } => {
+                cmd.args(args).env("CODEX_HOME", home);
+            }
         }
         cmd.spawn()
     });
@@ -298,7 +321,7 @@ pub(crate) fn run_attempt_with_recovery(
     stdin.attempt_started();
     let mut pipe = child.stderr.take().context("no stderr pipe")?;
     let reader = std::thread::spawn(move || {
-        let mut tail: Vec<u8> = Vec::new();
+        let (mut head, mut tail) = (Vec::new(), Vec::new());
         let mut buf = [0u8; 8192];
         let mut err = std::io::stderr();
         while let Ok(k) = pipe.read(&mut buf) {
@@ -306,6 +329,7 @@ pub(crate) fn run_attempt_with_recovery(
                 break;
             }
             let _ = err.write_all(&buf[..k]);
+            head.extend_from_slice(&buf[..k.min(TAIL - head.len())]);
             tail.extend_from_slice(&buf[..k]);
             // Trim only once the buffer doubles, so each byte is moved at
             // most once instead of 64 KiB being shifted on every read.
@@ -316,7 +340,7 @@ pub(crate) fn run_attempt_with_recovery(
         if tail.len() > TAIL {
             tail.drain(..tail.len() - TAIL);
         }
-        tail
+        (head, tail)
     });
 
     let status = loop {
@@ -326,9 +350,9 @@ pub(crate) fn run_attempt_with_recovery(
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    let stderr_tail = reader.join().unwrap_or_else(|_| {
+    let (stderr_head, stderr_tail) = reader.join().unwrap_or_else(|_| {
         eprintln!("amplihack: this step's stderr reader thread panicked");
-        Vec::new()
+        (Vec::new(), Vec::new())
     });
     use std::os::unix::process::ExitStatusExt;
     let (code, signalled) = match (status.code(), status.signal()) {
@@ -339,10 +363,18 @@ pub(crate) fn run_attempt_with_recovery(
     Ok(Attempt {
         code,
         signalled,
+        stderr_head,
         stderr_tail,
         stdout,
         stdout_path,
     })
+}
+
+/// A stdin that holds [`GO_ON`].
+fn go_on() -> std::io::Result<Stdio> {
+    let (read, mut write) = std::io::pipe()?;
+    write.write_all(GO_ON.as_bytes())?;
+    Ok(read.into())
 }
 
 /// What an attempt that hit its usage limit said about it.

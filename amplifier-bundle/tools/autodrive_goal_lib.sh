@@ -334,7 +334,7 @@ goal_class_recovery() {
   # The reason names only what the wait watches: no harness, no event.
   [ -z "$h" ] || { event="an agent step on that service in this work root makes a tool call, "; login="the ${h} login changes, "; }
   if [ -n "$h" ] && [ -n "${LIMIT_RESET:-}" ]; then reset="the limit's stated reset ($(jq -rn --argjson t "$LIMIT_RESET" '$t | todate')) comes, "
-  elif [ "$h" = codex ]; then reset="the reset the account's own reading states, if any, comes, "; fi
+  elif [ "$h" = codex ]; then reset="the first reset that gives a Codex account room, if one is stated, comes, "; fi
   case "${1:-}" in
     service_connection) recovery=service-wait
       why="the turn failed twice before the agent started because the ${h:-agent} model service could not be reached; the run waits until ${event}guidance arrives or the owner stops it" ;;

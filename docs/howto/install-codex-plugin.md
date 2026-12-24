@@ -2,7 +2,7 @@
 title: Use Amplihack with Codex
 description: Install native Codex assets, preserve configuration, recover interrupted installs and run recipes.
 type: howto
-updated: 2026-11-24
+updated: 2026-12-24
 ---
 
 # Use Amplihack with Codex
@@ -13,6 +13,7 @@ Amplihack supports interactive Codex sessions and unattended Codex recipe steps 
 
 - [Install and launch](#install-and-launch)
 - [Run an unattended recipe](#run-an-unattended-recipe)
+- [Go on under another account at a usage limit](#go-on-under-another-account-at-a-usage-limit)
 - [Sandbox and hook trust for agent steps](#sandbox-and-hook-trust-for-agent-steps)
 - [Local-model launches](#local-model-launches)
 - [Preserve configuration](#preserve-configuration)
@@ -96,6 +97,52 @@ verification producer and finalization collection, validation and completion;
 the verdict reader alone does not establish that support. See
 [workflow context transport](../reference/workflow-context-transport.md) for the
 authority rules, preserved policies and acceptance requirements.
+
+## Go on under another account at a usage limit
+
+A recipe's Codex step that meets a usage limit, or whose account is out of
+credits, goes on under another of your Codex accounts when one has room.
+
+1. Give each account a folder under `~/.codex-profiles` (or
+   `CODEX_PROFILES_ROOT`) and sign in to it once:
+
+   ```bash
+   mkdir -p ~/.codex-profiles/work ~/.codex-profiles/spare
+   CODEX_HOME=~/.codex-profiles/work codex login
+   CODEX_HOME=~/.codex-profiles/spare codex login
+   ```
+
+2. Start the recipe under one of them:
+
+   ```bash
+   CODEX_HOME=~/.codex-profiles/work AMPLIHACK_AGENT_BINARY=codex \
+     amplihack recipe run default-workflow \
+     -c task_description="Document the public interfaces" -c repo_path=.
+   ```
+
+At a limit the step reads the other accounts live and takes the one with the
+most room, by the rule of
+[Codex next choice](../reference/profile-command.md#codex-next-choice). Its
+conversation file is copied there and Codex resumes it. A conversation that
+cannot be resumed there starts again with the whole prompt. The step's stderr
+and the recipe log say what happened:
+
+```text
+amplihack: Codex account "work" is at its usage limit; this step goes on with its conversation under account "spare"
+```
+
+- The step runs with the chosen account's own `config.toml`. Login files are
+  not read or copied.
+- The next step of the recipe starts under `work` again.
+- To keep a step on its account, use a `CODEX_HOME` outside the profiles root.
+  `~/.codex` is one. Such a step is never moved.
+- When no account has room, the step fails as `usage_limit`. An auto-drive run
+  then waits until the first of the accounts has room
+  ([waits](../reference/autodrive-goal-loop.md#waits-after-a-repeated-pre-agent-failure)).
+  Another run is resumed by launching the same command again.
+- Local-model, Docker and auto-mode launches, and a Claude step that
+  [overflowed](../reference/usage-limit-waits.md#harness-overflow) to Codex,
+  are not moved.
 
 ## Sandbox and hook trust for agent steps
 

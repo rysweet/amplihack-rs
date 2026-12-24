@@ -410,6 +410,17 @@ pub fn dispatch(command: Commands) -> Result<()> {
                     prompt_file,
                 );
             }
+            // Issue #2005: a recipe step moves to another account at a limit.
+            #[cfg(unix)]
+            if local.is_none()
+                && launch::codex_local_model::docker_request(docker).is_none()
+                && let Some(code) = profile::codex_swap::run_step(&args)?
+            {
+                if code != 0 {
+                    std::process::exit(code);
+                }
+                return Ok(());
+            }
             launch::codex_local_model::scoped(local, || {
                 launch::run_launch(
                     "codex",
