@@ -6,7 +6,8 @@
 //!   between two neighbouring readings. The host leaves when a carried
 //!   figure reaches its threshold, not for the age of the reading.
 //! - With no rate the age limit stands, and the host moves only onto a login
-//!   with more room than the live one was last seen to have.
+//!   with more room than the live one was last seen to have. A week with no
+//!   rate, within `--margin` of `--week-at`, holds the age limit too.
 //!
 //! A login that fills up while its reads answer 429 is
 //! `a_run_of_live_429s_is_left_when_the_projected_figure_nears_the_line` in
@@ -117,6 +118,92 @@ fn a_week_that_rises_to_its_threshold_during_429s_is_left() {
             let ages = [59, 116, 173, 230, 287].into_iter();
             let left = left_at(&mut c, t0 + STEP * 3, 80.0, ages);
             assert_eq!(left, Some(230), "by model {by_model}: {}", f.log());
+        });
+    }
+}
+
+/// The session rises by a point a reading, from 20% to 23%, and the weeks
+/// are flat. Then the live reads answer 429. A week at 97%, one point under
+/// `--week-at 98`, shows no rate to carry it by, so the host leaves in the
+/// first cycle past the age limit of 300 seconds. That holds for the
+/// all-models week and for the week of a model that `--models` names. At 90%
+/// it stays.
+#[test]
+fn a_flat_week_within_the_margin_is_left_at_the_age_limit() {
+    let rows = [
+        (97.0, 40.0, Some(344)),
+        (40.0, 97.0, Some(344)),
+        (90.0, 40.0, None),
+    ];
+    for (week, model, expected) in rows {
+        let f = fleet(&["alder", "birch"], &[]);
+        private_run(&f, |t0| {
+            let mut c = watch(&f);
+            rising_flags(&mut c);
+            c.settings.models = HostModels::of(&[LimitModel::Fable]);
+            for k in 0..4 {
+                let t = t0 + STEP * k;
+                others_at(t, 80.0);
+                set("work", fable(t, 20.0 + k as f64, week, Some(model)));
+                assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
+            }
+            let ages = [59, 116, 173, 230, 287, 344, 401].into_iter();
+            let left = left_at(&mut c, t0 + STEP * 3, 80.0, ages);
+            assert_eq!(left, expected, "{week}, model {model}: {}", f.log());
+        });
+    }
+}
+
+/// With `--models`, the live login was last seen at 39% of its session, 36%
+/// of its week and 60% of the named model's week. A login at 20%, 30% and 40%
+/// has more room in each, so it is taken when the move is due for age alone.
+/// A rotator that restarted since has the model's week from the stored
+/// reading.
+#[test]
+fn a_login_with_more_room_in_every_figure_is_taken_for_age() {
+    for restarted in [false, true] {
+        let f = fleet(&["alder", "birch"], &[]);
+        private_run(&f, |t0| {
+            let start = || {
+                let mut c = watch(&f);
+                rising_flags(&mut c);
+                c.settings.models = HostModels::of(&[LimitModel::Fable]);
+                c
+            };
+            let others = |t| {
+                for who in &LOGINS[1..] {
+                    set(who, fable(t, 20.0, 30.0, Some(40.0)));
+                }
+            };
+            let mut c = start();
+            others(t0);
+            set("work", fable(t0, 39.0, 36.0, Some(60.0)));
+            assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
+            if restarted {
+                let week =
+                    |used| serde_json::json!({"used_percentage": used, "resets_at": t0 + DAY});
+                let mut model = week(60);
+                model["label"] = "Fable".into();
+                model["observed_at"] = t0.into();
+                let work = serde_json::json!({
+                    "five_hour": {"used_percentage": 39, "resets_at": t0 + 3600},
+                    "seven_day": week(36), "week_models": [model],
+                    "observed_at": t0, "source": "direct",
+                });
+                let file = serde_json::json!({"version": 1, "accounts": {"work": work}});
+                let path = f.e.root.join(".auto-switch.d/usage.json");
+                crate::commands::profile::rotate::tests_swap::private(&path, &file.to_string());
+                c = start();
+            }
+            refuse("work");
+            others(t0 + 301);
+            let outcome = cycle(&mut c, t0 + 301, Mode::Watch);
+            let log = f.log();
+            assert_eq!(
+                outcome,
+                CycleOutcome::Swapped,
+                "restarted {restarted}: {log}"
+            );
         });
     }
 }
