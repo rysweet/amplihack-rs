@@ -5,7 +5,9 @@
 //!   as if the fallback were no candidate (`observe_decide::decide_with`), so
 //!   no pass takes it: not a threshold, a projection, an upgrade, a preferred
 //!   model or a sign-in end. With none, it is ranked on its own plan room,
-//!   after every login with room (`Measured::place`).
+//!   after every login with room (`Measured::place`). Only its own plan room
+//!   is kept back: with none ([`Ahead::own_room`]), the move onto credits
+//!   keeps its own tests (`credit_fallback_hook::apply`).
 //! - Never as an upgrade: `affinity::decide` turns that move into a stay.
 //! - The way off ([`way_off`]): on the fallback with plan room, the cycle
 //!   moves to another plan login with room once `--hold` is over. With no
@@ -24,31 +26,34 @@ use super::super::super::decide::{Decision, Measured, Probed, Reading, Reason, h
 use super::super::super::overflow::near::plan_room;
 use super::super::super::overflow::{OverflowInput, Verdict};
 use super::super::super::settings::Settings;
+use super::super::super::settings::credit_fallback_hook::Ahead;
 use super::super::Snap;
 use crate::commands::profile::name::ProfileName;
 
-/// The plan logins that keep the credit fallback out of this cycle: each has
-/// room, and `out` (no target this cycle, whatever its room) does not hold
-/// for it. None with no fallback, on the fallback itself, or with one marked
-/// overflow.
+/// The plan logins that keep the credit fallback's plan room out of this
+/// cycle: each has room, and `out` (no target this cycle, whatever its room)
+/// does not hold for it. The fallback's own room goes by the same test. None
+/// with no fallback, on the fallback itself, or with one marked overflow.
 pub(in crate::commands::profile::rotate) fn ahead(
     s: &Settings,
     live: Option<&ProfileName>,
     is_overflow: &dyn Fn(&ProfileName) -> bool,
     measured: &[Measured],
     out: impl Fn(&Measured) -> bool,
-) -> Vec<ProfileName> {
+) -> Ahead {
     let named = |n: &ProfileName| s.credit_fallback.is(n);
-    if !measured
-        .iter()
-        .any(|c| named(&c.name) && !is_overflow(&c.name))
-        || live.is_some_and(named)
-    {
-        return Vec::new();
-    }
+    let mut plan = measured.iter().filter(|c| !is_overflow(&c.name));
+    let fallback = plan.find(|c| named(&c.name));
+    let Some(fallback) = fallback.filter(|_| !live.is_some_and(named)) else {
+        return Ahead::default();
+    };
+    let room = |c: &&Measured| plan_room(s, c) && !out(c);
     let other = |c: &&Measured| !named(&c.name) && Some(&c.name) != live && !is_overflow(&c.name);
-    let room = measured.iter().filter(other).filter(|c| plan_room(s, c));
-    room.filter(|c| !out(c)).map(|c| c.name.clone()).collect()
+    let with_room = measured.iter().filter(other).filter(room);
+    Ahead {
+        logins: with_room.map(|c| c.name.clone()).collect(),
+        own_room: room(&fallback),
+    }
 }
 
 /// Whether the host leaves the fallback for the plan login `c`: it has room

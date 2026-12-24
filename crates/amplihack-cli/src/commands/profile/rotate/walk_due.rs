@@ -202,9 +202,13 @@ fn line(
         ..live.clone()
     };
     let bound = session_room::live_session(s, &live, not_run).unwrap_or(f64::INFINITY);
+    // Issue #4034: with no move, a credit fallback that a login with room kept
+    // out had no room to give. A move counts it: it says what ranked it last.
+    let moves = matches!(m.decision, Decision::Swap { .. });
+    let held = m.seen.credit_fallback.held_back && !moves;
     let kept: Vec<Measured> = probes
         .iter()
-        .filter(|(n, _)| plan.contains(n))
+        .filter(|(n, _)| plan.contains(n) && !(held && s.credit_fallback.is(n)))
         .map(|(n, p)| Measured::new(n.clone(), p).marked(&m.seen.extra))
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();

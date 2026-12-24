@@ -21,6 +21,9 @@ pub struct Outcome {
     /// a session running in its folder. `credit_pointer::pointable` may then
     /// point new launches at it, with no login file moved.
     pub pointer: Option<ProfileName>,
+    /// Issue #4034: another plan login had room, so the fallback was no
+    /// target of the cycle ([`Ahead`](super::Ahead)).
+    pub held_back: bool,
 }
 
 impl Outcome {
@@ -59,6 +62,7 @@ impl Outcome {
             on_credit: false,
             decided: Some(now.clone()),
             pointer: None,
+            held_back: self.held_back,
         }
     }
 }

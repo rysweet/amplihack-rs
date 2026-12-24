@@ -41,7 +41,7 @@ fn decide(evidence: Option<Evidence>, spare_read: Read) -> Decision {
         unread: &[],
         skips: &[],
         measured: &measured,
-        ahead: &[],
+        ahead: &Default::default(),
         overflow: &|_| false,
         limited: &Default::default(),
         kept_out: &|_| false,

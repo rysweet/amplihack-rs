@@ -6,8 +6,8 @@
   named login was ranked like any other, so the host could move onto it because
   it had the most room while other plan logins had room too. Now, while another
   plan login has room, one live in another rotator included, no move goes to the
-  fallback, and an upgrade never does. It is still taken on its own plan room
-  when no other plan login has room, and on credits as before
+  fallback for its own plan room, and an upgrade never does. It is still taken on
+  its own plan room when no other plan login has room, and on credits as before
   ([#4034](https://github.com/rysweet/amplihack-rs/issues/4034)).
 - A host on a fallback that still has plan room moves to another plan login with
   room once `--hold` is over, with the new reason `credit-fallback-out`. Before,
