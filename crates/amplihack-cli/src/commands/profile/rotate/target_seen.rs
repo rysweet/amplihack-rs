@@ -52,6 +52,9 @@ pub struct Extra {
     /// Targets directly confirmed in this cycle, also used during the
     /// locked revalidation, which cannot probe another target.
     pub confirmed: BTreeSet<ProfileName>,
+    /// Issue #4103: the cycle's one confirming read put an unread login
+    /// first, so the [`confirmed`](Self::confirmed) ones rank before it.
+    pub confirmed_first: bool,
     /// The label of each candidate whose probe said nothing about its room.
     pub labels: BTreeMap<ProfileName, ProbeLabel>,
     /// Candidates rejected at confirmation for an unknown reading: their
@@ -80,11 +83,9 @@ pub struct Extra {
     /// accepted this cycle, with when (`credit_entry::check`). Each is called
     /// at most once a cycle.
     pub accepted: BTreeMap<ProfileName, i64>,
-    /// Issue #3997: the logins a limit event names this cycle, each with its
-    /// limit kind token (`spend_blocks::kind_label` names it): a limit a step,
-    /// the stop hook, `profile note-limit` or an API-key error handed to this
-    /// cycle (`step_handoff::apply_pending`). Each has no room for this cycle
-    /// only (`Extra::kept_out`); nothing is stored.
+    /// Issue #3997: the logins a limit event names this cycle (`step_handoff::apply_pending`), each
+    /// with its limit kind token (`spend_blocks::kind_label`). Each has no room for this cycle only
+    /// (`Extra::kept_out`); nothing is stored.
     pub limited: BTreeMap<ProfileName, &'static str>,
     /// Issue #3627: the credit logins whose call before a move to them was
     /// not accepted this cycle (`credit_entry::check`). The decision counts
@@ -95,9 +96,8 @@ pub struct Extra {
     /// login's credit record for the model.
     pub(in crate::commands::profile::rotate) model_accepted:
         super::super::spend_blocks::model_check::ModelCalls,
-    /// Issue #3768: the credit logins with a standing record of a limit on
-    /// a model a step is waiting on, passed over for another credit login
-    /// (`model_avoid::check`). Counted as [`declined`](Self::declined) is.
+    /// Issue #3768: the credit logins passed over for a standing limit on a model that a step waits
+    /// on (`model_avoid::check`). Counted as [`declined`](Self::declined) is.
     pub(in crate::commands::profile::rotate) model_avoided: BTreeSet<ProfileName>,
     /// Issue #3818: the logins this cycle's entry calls naming the host's
     /// model allowed and refused (`model_entry`). A refused one is counted

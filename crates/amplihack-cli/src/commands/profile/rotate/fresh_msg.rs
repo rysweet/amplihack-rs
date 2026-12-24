@@ -96,6 +96,14 @@ pub fn confirmation_used(name: &ProfileName) -> String {
     format!("reread: {name} not read; the cycle's one confirming read answered for another login")
 }
 
+/// Issue #4103: `reread: <name> goes before <first>, which was not read: a
+/// read in this cycle confirmed it`.
+pub fn confirmed_first(name: &ProfileName, first: &ProfileName) -> String {
+    format!(
+        "reread: {name} goes before {first}, which was not read: a read in this cycle confirmed it"
+    )
+}
+
 /// Issue #4026: `reread: <name> model week read; w=<n>%(<model>)`, one
 /// figure for each named model the `/usage` text showed.
 pub fn model_read(name: &ProfileName, weeks: &[&UsageWindow]) -> String {

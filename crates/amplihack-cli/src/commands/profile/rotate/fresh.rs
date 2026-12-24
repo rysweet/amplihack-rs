@@ -70,19 +70,15 @@ pub const MAX_READING_AGE_SECS: i64 = 300;
 /// read. Issue #2910: with the label of a read that said nothing.
 pub type RereadFn = fn(&Ctx, &ProfileName, Duration) -> (Probed, Option<ProbeLabel>);
 
-/// Confirms the chosen target once, including a fresh passive target, using
-/// the configured direct reader. Issue #3848: while the live login can still
-/// run, a target is taken only on a read made for this swap; a stored
-/// reading never stands in for one. A 429 or a failed read rejects the
-/// target, and the next candidate is read (issue #4026). A live
-/// login that cannot run keeps the #2820 move on the reading the decision
-/// used, when no candidate is confirmed, unless another candidate's read
-/// answered in the cycle and that one's did not (`fresh_unconfirmed.rs`,
-/// issue #3965). Locked
-/// revalidation reuses a read made in this cycle; it never reads another
-/// target. The existing budget and stop handling apply. Ledger read failures
-/// remain errors; limit events add no probe and the failed live count is
-/// unchanged.
+/// Confirms the chosen target once, including a fresh passive target, using the configured direct
+/// reader. Issue #3848: while the live login can still run, a target is taken only on a read made
+/// for this swap; a stored reading never stands in for one. A 429 or a failed read rejects the
+/// target, and the next candidate is read (issue #4026). A live login that cannot run keeps the
+/// #2820 move on the reading the decision used, when no candidate is confirmed, unless another
+/// candidate's read answered in the cycle and that one's did not (`fresh_unconfirmed.rs`, issue
+/// #3965). Locked revalidation reuses a read made in this cycle; it never reads another target.
+/// The existing budget and stop handling apply. Ledger read failures remain errors; limit events
+/// add no probe and the failed live count is unchanged.
 pub fn gate(
     ctx: &Ctx,
     snap: &Snap,
@@ -123,11 +119,10 @@ pub(super) fn settle(
 /// Issue #3778: a credit login of `snap` whose probe failed is never
 /// confirmed here ([`gated`]); its entry call decides.
 ///
-/// [`settle`] with the time spent so far passed in as `spent`, which
-/// `settle` answers from the clock (issue #3008). The time limit is a rule
-/// about that figure alone: each read gets `budget` less what is spent, and
-/// none is started once nothing is left. A test supplies a figure its fake
-/// read advances, so it states the rule exactly and waits for nothing.
+/// [`settle`] with the time spent so far passed in as `spent`, which `settle` answers from the
+/// clock (issue #3008). The time limit is a rule about that figure alone: each read gets `budget`
+/// less what is spent, and none is started once nothing is left. A test supplies a figure its
+/// fake read advances, so it states the rule exactly and waits for nothing.
 pub(super) fn settle_timed(
     ctx: &Ctx,
     snap: &Snap,
@@ -171,10 +166,9 @@ pub(super) fn settle_timed(
     let how = (mode, budget);
     let mut done: Vec<ProfileName> = Vec::new();
     let mut rejected_unknown = false;
-    // Issue #3848: whether a confirming read was made, and whether one
-    // answered, which spends the decision's one confirmation. Issue #4026:
-    // one that failed, HTTP 429 included, does not, nor does a rejection
-    // without a read, so the next candidate keeps its confirming read.
+    // Issue #3848: whether a confirming read was made, and whether one answered, which spends the
+    // decision's one confirmation. Issue #4026: one that failed, HTTP 429 included, does not, nor
+    // does a rejection without a read, so the next candidate keeps its confirming read.
     let (mut confirmed_read, mut answered_read) = (false, false);
     let mut must_go = false;
     // Review finding 1 on #3962: off a live login left for the age of its
@@ -213,8 +207,9 @@ pub(super) fn settle_timed(
             if credit.contains(&to) || !model::read(ctx, &m, &to, state, (mode, left)) {
                 break;
             }
-            // The next candidate, if the read moved the choice, keeps its confirming read.
-            answered_read = false;
+            // The next candidate, if the read moved the choice, keeps its confirming
+            // read, unless `to` was taken for want of one (issue #4103).
+            answered_read &= extra.confirmed_first;
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
             let state = (&mut probes, &mut extra, &mut lines);
             m = credit::read_on(ctx, m, &live, state, how, &mut spent, &mut decide)?;
@@ -234,10 +229,9 @@ pub(super) fn settle_timed(
             return Err(ProfileError::GateUnsettled);
         }
         handled += 1;
-        // Issue #3848: under the lock or with no reader, a target not
-        // already confirmed by a read in this cycle is a stay. So is a
-        // target handled once already in this cycle and chosen again: it is
-        // never read twice in a cycle, nor rejected twice.
+        // Issue #3848: under the lock or with no reader, a target not already confirmed by a read
+        // in this cycle is a stay. So is a target handled once already in this cycle and chosen
+        // again: it is never read twice in a cycle, nor rejected twice.
         if mode == Reread::Never || ctx.reread.is_none() || done.contains(&to) {
             reread::stay_unconfirmed(ctx, &mut m);
             break;
@@ -258,10 +252,9 @@ pub(super) fn settle_timed(
             can_read: !remaining.is_zero(),
             label: extra.labels.get(&to).copied(),
         };
-        // After a confirming read that answered, a target that would need
-        // a read is a stay; one whose probe failed is still rejected
-        // without a read, so a candidate confirmed in the cycle is reached.
-        // Issue #3962: not off a live login that has to be left or cannot run.
+        // After a confirming read that answered, a target that would need a read is not read; one
+        // whose probe failed is still rejected without a read, so a candidate confirmed in the
+        // cycle is reached. Issue #3962: not off a live login that has to be left or cannot run.
         must_go |= leaving;
         let step = if answered_read && !failed_now && !must_go {
             confirmation_spent(&facts)
@@ -281,9 +274,16 @@ pub(super) fn settle_timed(
                 probes[i].1 = Probed::failed();
             }
             // Only while the live login can run: off one that cannot, the
-            // reads go on (issue #3962), so no move is noted here.
+            // reads go on (issue #3962), so no move is noted here. Issue
+            // #4103: a confirmed login that still qualifies is taken.
             Step::NotTried(Limit::Confirmation) => {
-                lines.push(fresh_msg::confirmation_used(&to));
+                if reread::confirmed_first((&m, &to), &mut extra, &mut lines) {
+                    m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
+                    if let Some(n) = gated(&m, &credit).filter(|n| extra.confirmed.contains(*n)) {
+                        lines.push(fresh_msg::confirmed_first(n, &to));
+                        continue;
+                    }
+                }
                 reread::stay_unconfirmed(ctx, &mut m);
                 break;
             }

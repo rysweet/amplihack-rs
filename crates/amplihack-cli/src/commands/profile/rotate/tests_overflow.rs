@@ -182,6 +182,7 @@ fn cand(name: &str, p: &Probed) -> Measured {
         unknown: p.unknown,
         live_elsewhere: false,
         model_unread: false,
+        confirmed_first: false,
     }
 }
 

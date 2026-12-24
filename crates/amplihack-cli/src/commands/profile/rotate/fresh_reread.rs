@@ -10,7 +10,7 @@ use super::super::decide::last_good::LastGood;
 use super::super::decide::target_confirm::Why;
 use super::super::decide::target_msg::reject;
 use super::super::decide::target_seen::Extra;
-use super::super::decide::{Probed, Reading};
+use super::super::decide::{Decision, Probed, Reading, Reason};
 use super::super::fresh_msg;
 use super::super::ledger::RotateLedger;
 use super::super::log::Shown;
@@ -279,9 +279,28 @@ fn named_only(ctx: &Ctx, p: &Probed) -> bool {
     p.windows.ignored_model(s.week_at, named).is_some()
 }
 
+/// Issue #4103: the decision's one confirming read answered for another login
+/// and put the unread `to` first. Notes that `to` was not read, and ranks the
+/// logins that a read in this cycle confirmed before the others from here on.
+/// Returns whether to decide again on that order: once a cycle, and not for a
+/// move that is only an improvement, which stays a stay.
+pub(super) fn confirmed_first(
+    (m, to): (&Measurement, &ProfileName),
+    extra: &mut Extra,
+    lines: &mut Vec<String>,
+) -> bool {
+    let line = fresh_msg::confirmation_used(to);
+    if !lines.contains(&line) {
+        lines.push(line);
+    }
+    let upgrade =
+        matches!(&m.decision, Decision::Swap { reason, .. } if *reason == Reason::Upgrade);
+    !upgrade && !std::mem::replace(&mut extra.confirmed_first, true)
+}
+
 /// A target without confirmation leaves the existing stay explanation visible.
 pub(super) fn stay_unconfirmed(ctx: &Ctx, m: &mut super::super::observe::Measurement) {
-    use super::super::decide::{Decision, target::NoMove, target_msg};
+    use super::super::decide::{target::NoMove, target_msg};
     m.decision = Decision::Stay;
     m.seen.why = Some(NoMove::Unconfirmed);
     m.note = target_msg::stay_note(&NoMove::Unconfirmed, &ctx.settings);

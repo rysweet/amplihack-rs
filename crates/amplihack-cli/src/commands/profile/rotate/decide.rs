@@ -259,6 +259,9 @@ pub struct Measured {
     /// Issue #4026: it was read for the host's models in this cycle and gave
     /// no figure (`Extra::model_unread`).
     pub model_unread: bool,
+    /// Issue #4103: a read in this cycle confirmed it, and the gate can
+    /// confirm no other login (`Extra::confirmed_first`).
+    pub confirmed_first: bool,
 }
 
 impl Measured {
@@ -271,6 +274,7 @@ impl Measured {
             unknown: p.unknown,
             live_elsewhere: false,
             model_unread: false,
+            confirmed_first: false,
         }
     }
 

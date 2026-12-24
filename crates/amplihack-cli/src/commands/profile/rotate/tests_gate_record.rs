@@ -395,6 +395,7 @@ fn measured(name: &str, p: &Probed) -> Measured {
         unknown: false,
         live_elsewhere: false,
         model_unread: false,
+        confirmed_first: false,
     }
 }
 
