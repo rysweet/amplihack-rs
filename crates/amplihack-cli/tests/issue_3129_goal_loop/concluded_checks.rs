@@ -31,20 +31,23 @@ fn a_concluded_check_left_in_progress_is_finished() {
 #[test]
 fn a_wait_records_the_pending_names_each_time_the_set_changes() {
     let h = Harness::new();
-    h.set_checks("build\tpending\t0\nlint\tpending\t0\n");
+    h.set_checks("quartz-check\tpending\t0\nbasalt-check\tpending\t0\n");
     read_and_decide(&h, false);
     fake_sleep(
         &h,
         r#"case "$(wc -l < "$GH_STATE/sleeps")" in
-2) printf 'build\tpending\t0\nlint\tpass\t0\n' > "$GH_STATE/checks" ;;
-4) printf 'build\tpass\t0\nlint\tpass\t0\n' > "$GH_STATE/checks" ;;
+2) printf 'quartz-check\tpending\t0\nbasalt-check\tpass\t0\n' > "$GH_STATE/checks" ;;
+4) printf 'quartz-check\tpass\t0\nbasalt-check\tpass\t0\n' > "$GH_STATE/checks" ;;
 esac"#,
     );
     let result = wait(&h, "37");
     assert_eq!(result["checks_state"], "passed", "{result}");
     let log = fs::read_to_string(h.state.join("turns/001/wait.err")).unwrap();
-    let named: Vec<&str> = log.lines().filter(|line| line.contains("build")).collect();
+    let named: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("quartz-check"))
+        .collect();
     assert_eq!(named.len(), 2, "{log}");
-    assert!(named[0].contains("lint"), "{log}");
-    assert!(!named[1].contains("lint"), "{log}");
+    assert!(named[0].contains("basalt-check"), "{log}");
+    assert!(!named[1].contains("basalt-check"), "{log}");
 }
