@@ -610,11 +610,34 @@ R="$(build_repo ff4)"; add_worktree "${R}" "${TARGET_BRANCH}"
 echo "newer.txt" >> "${R}/.git/info/exclude"
 echo "mine" > "${R}/worktrees/${TARGET_BRANCH}/newer.txt"
 advance_origin "${R}" ff4 >/dev/null
+OLD_HEAD="$(behind_head "${R}")"
 run_step "${R}"
-if [[ ${RUN_RC} -eq 0 && "$(cat "${R}/worktrees/${TARGET_BRANCH}/newer.txt")" == "mine" ]]; then
+if [[ ${RUN_RC} -eq 0 && "$(cat "${R}/worktrees/${TARGET_BRANCH}/newer.txt")" == "mine" \
+    && "$(behind_head "${R}")" == "${OLD_HEAD}" ]] && grep -q 'newer\.txt' "${SCRATCH}/run.err"; then
     pass "FF4-ignored-file" "a fast-forward does not overwrite a git-ignored file"
 else
     fail "FF4-ignored-file" "the ignored file was overwritten: rc=${RUN_RC}"
+fi
+
+# The same for an alias worktree that is reused (#1762).
+R="$(build_repo ff5)"; git -C "${R}" push -q origin "origin/main:refs/heads/${TARGET_BRANCH}" 2>/dev/null
+git -C "${R}" fetch -q origin
+ALIAS_WT="${R}/worktrees/alias"
+git -C "${R}" worktree add -q -b "${TARGET_BRANCH}--wt-1" "${ALIAS_WT}" "origin/${TARGET_BRANCH}"
+OLD_HEAD="$(git -C "${ALIAS_WT}" rev-parse HEAD)"
+NEW_MAIN="$(advance_origin "${R}" ff5)"
+git -C "${R}" fetch -q origin
+git -C "${R}" push -q origin "${NEW_MAIN}:refs/heads/${TARGET_BRANCH}" 2>/dev/null
+echo "newer.txt" >> "${R}/.git/info/exclude"
+echo "mine" > "${ALIAS_WT}/newer.txt"
+ALIAS_RC=0
+bash "${REPO_ROOT}/amplifier-bundle/tools/workflow_alias_reuse.sh" "${ALIAS_WT}" \
+    "${TARGET_BRANCH}--wt-1" "${TARGET_BRANCH}" 2>"${SCRATCH}/alias.err" || ALIAS_RC=$?
+if [[ ${ALIAS_RC} -eq 1 && "$(cat "${ALIAS_WT}/newer.txt")" == "mine" \
+    && "$(git -C "${ALIAS_WT}" rev-parse HEAD)" == "${OLD_HEAD}" ]] && grep -q 'newer\.txt' "${SCRATCH}/alias.err"; then
+    pass "FF5-alias-ignored-file" "an alias fast-forward does not overwrite a git-ignored file"
+else
+    fail "FF5-alias-ignored-file" "the ignored file was overwritten or the branch moved: rc=${ALIAS_RC}"
 fi
 
 # ===========================================================================
