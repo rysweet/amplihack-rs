@@ -9,8 +9,10 @@
 //!   issue #3819, passed as `--reset-at`) or the account's own reading
 //!   states one. For Codex that is the earliest `resets_at` of a window at
 //!   or above its limit (`amplihack_utils::codex_capacity`, issue #2001, no
-//!   model call), read once when the wait starts. Claude and Copilot have
-//!   neither here, so their wait has no reset.
+//!   model call), read once when the wait starts. A step under the Codex
+//!   profiles root can go on under any account there (issue #2005), so all
+//!   of them are read and the first to have room ends the wait. Claude and
+//!   Copilot have neither here, so their wait has no reset.
 //!
 //! The wait blocks in one `poll(2)` on inotify and on the process that
 //! started it (`amplihack_utils::file_event`). It reads the login file only
@@ -19,7 +21,7 @@
 //! it when guidance arrives first, and a stop signal ends it.
 
 use super::GuideError;
-use amplihack_utils::codex_capacity::{self, Outcome, Reading};
+use amplihack_utils::codex_capacity::{self, AccountResult, Outcome, Reading, Window};
 use amplihack_utils::file_event::{self, Waiter, Woke};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -89,27 +91,44 @@ pub(crate) fn login_file(
     Some((dir, name))
 }
 
+/// The windows of `reading` at or above their limit.
+fn full(reading: &Reading) -> impl Iterator<Item = &Window> {
+    let at_limit = |w: &&Window| w.used_percent.is_some_and(|p| p >= 100.0);
+    reading.windows.iter().filter(at_limit)
+}
+
 /// The earliest reset of a window at or above its limit; `None` when no
 /// window is at its limit or none states a reset.
 pub(crate) fn stated_reset(reading: &Reading) -> Option<i64> {
-    reading
-        .windows
-        .iter()
-        .filter(|w| w.used_percent.is_some_and(|p| p >= 100.0))
-        .filter_map(|w| w.resets_at)
-        .min()
+    full(reading).filter_map(|w| w.resets_at).min()
 }
 
-/// One reading of the Codex account in `home`, for its stated reset. A
-/// reading that fails states no reset, and the wait ends on a login change.
-pub(crate) fn codex_reset(home: &Path) -> Option<i64> {
-    let (secs, _) = codex_capacity::timeout_from_env();
-    match codex_capacity::read_account(
-        &codex_capacity::codex_bin(),
-        home,
-        Duration::from_secs(secs),
-    ) {
-        Outcome::Ok(reading) => stated_reset(&reading),
+/// The first instant after `now` at which one of the accounts read in `rows`
+/// has room: the latest reset of its windows at their limit. An account with
+/// room already, or with a full window that states no reset, gives none.
+fn first_room(rows: &[AccountResult], now: i64) -> Option<i64> {
+    let room = |row: &AccountResult| match &row.outcome {
+        Outcome::Ok(reading) => {
+            let resets: Option<Vec<i64>> = full(reading).map(|w| w.resets_at).collect();
+            resets?.into_iter().max()
+        }
+        _ => None,
+    };
+    rows.iter().filter_map(room).filter(|at| *at > now).min()
+}
+
+/// One reading for the reset that ends the wait of a step on the Codex
+/// account in `home`: of every account under the profiles root when `home`
+/// is one of them, else of `home` alone. `None` when no reset after `now` is
+/// stated, and the wait ends on a login change.
+pub(crate) fn codex_reset(home: &Path, now: i64) -> Option<i64> {
+    let bin = codex_capacity::codex_bin();
+    let timeout = Duration::from_secs(codex_capacity::timeout_from_env().0);
+    if let Some((accounts, _)) = codex_capacity::own_account() {
+        return first_room(&codex_capacity::read_all(&bin, &accounts, timeout), now);
+    }
+    match codex_capacity::read_account(&bin, home, timeout) {
+        Outcome::Ok(reading) => stated_reset(&reading).filter(|at| *at > now),
         _ => None,
     }
 }

@@ -325,13 +325,15 @@ it from the rotator's environment. Do not set it by hand.
 
 | Name | Category | Note |
 |------|----------|------|
-| `CODEX_PROFILES_ROOT` | user preference | Directory whose subdirectories are the Codex accounts listed by `amplihack profile usage`; default `$HOME/.codex-profiles`. The same variable `codex-pick` reads. See [Codex accounts](profile-command.md#codex-accounts). |
+| `CODEX_PROFILES_ROOT` | user preference | Directory whose subdirectories are the Codex accounts listed by `amplihack profile usage`, and the ones a recipe's Codex step can [move to at a usage limit](../howto/install-codex-plugin.md#go-on-under-another-account-at-a-usage-limit); default `$HOME/.codex-profiles`. The same variable `codex-pick` reads. See [Codex accounts](profile-command.md#codex-accounts). |
 | `CODEX_BIN` | user preference | The Codex program `amplihack profile usage` runs as `<bin> app-server` for each account; default `codex`, found through `PATH`. Like `PATH`, it decides which program runs, so set it only to a program you trust. See [Live read](profile-command.md#live-read). |
 
-amplihack sets `CODEX_HOME` only in the environment of the Codex app server
-it starts, to the account directory, and removes `OPENAI_API_KEY`,
-`CODEX_API_KEY` and `RUST_LOG` from that child's environment. Its own
-environment is not changed.
+For a reading, amplihack sets `CODEX_HOME` only in the environment of the
+Codex app server it starts, to the account directory, and removes
+`OPENAI_API_KEY`, `CODEX_API_KEY` and `RUST_LOG` from that child's
+environment. Its own environment is not changed. A recipe's Codex step that
+moves to another account is started again with `CODEX_HOME` set to that
+account's directory.
 
 ## Related
 

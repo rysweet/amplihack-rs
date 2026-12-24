@@ -17659,7 +17659,7 @@ starts with `Claude AI usage limit reached|` and Unix seconds, or with
 | Shape, no readable reset, or wording the supervisor does not recognise | `You've hit your session limit · try again later` | [capacity wait](#capacity-wait), `reason=no_reset`; read as a session limit |
 | No message in the shape | model prose, `credit balance is too low` | `skipped reason=no_limit_message`, or not a usage limit at all |
 | Credit exhaustion | `Your workspace is out of credits` (Codex), also after `ERROR: ` | [capacity wait](#capacity-wait), `reason=credits` |
-| Codex usage limit | `Usage limit reached. You've reached your usage limit. …` (Codex) | [capacity wait](#capacity-wait), `reason=no_reset`; read as a session limit |
+| Codex usage limit | `Usage limit reached. You've reached your usage limit. …` or `You've hit your usage limit. …` (Codex) | [capacity wait](#capacity-wait), `reason=no_reset`; read as a session limit |
 | Codex service rate limit | `… Codex exec failed with status exit status: 1: service rate limit; retry later or check account quota` | [capacity wait](#capacity-wait), `reason=no_reset`; read as a session limit |
 
 Before the wait is planned, the step also hands a limit that names no model

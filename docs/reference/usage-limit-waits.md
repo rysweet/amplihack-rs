@@ -678,8 +678,9 @@ limit is passed up at once as `skipped reason=disabled`
 
 ## Codex limit messages
 
-Codex prints these limit lines (#2911, #2952). Each is classed `usage_limit`,
-and none states a reset, so each starts a capacity wait.
+Codex prints these limit lines (#2911, #2952, #2005). Each is classed
+`usage_limit`. A reset that follows one is not read, so each starts a capacity
+wait.
 `credit balance is too low`, the Anthropic API message, still classes
 `environmental`.
 
@@ -688,16 +689,21 @@ and none states a reset, so each starts a capacity wait.
 | `Your workspace is out of credits. Add credits to continue.` | `credits` | `your workspace is out of credits` |
 | `Your workspace is out of credits. Ask your workspace owner to refill in order to continue.` | `credits` | `your workspace is out of credits` |
 | `Usage limit reached. You've reached your usage limit. Increase your limits to continue using codex.` | `session` | `usage limit` |
+| `You've hit your usage limit.` and what follows it | `session` | `usage limit` |
 | `agent step failed: Codex exec failed with status exit status: 1: service rate limit; retry later or check account quota` | `session` | `retry later or check account quota` |
 
 | Reader | Rule |
 |--------|------|
 | The recipe runner's failure class | The signal anywhere in a failed step's evidence, in any case. |
 | The usage-limit wait | The line must be a whole standard-error line, or the last non-empty standard-output line. It may start with one log level, `ERROR: `, `WARN: ` or `WARNING: `, in capitals and followed by one space. The credits and usage-limit phrases must then open the line and be followed by a delimiter or nothing. The service rate-limit phrase must open the line, or end a line that opens with `Codex exec failed with status ` or `agent step failed: Codex exec failed with status `. Prose that mentions a phrase does not start a wait. |
+| A recipe step's change of Codex account | The error that ends the Codex run: the last `ERROR: ` line of its standard error, with only `tokens used` and the count after it. It must open with a credits or usage-limit phrase. No other line and no standard output is read. |
 
-A Codex step launched directly with `amplihack codex` is not supervised, so
-its credit exhaustion is classed but does not wait
-([#2949](https://github.com/rysweet/amplihack-rs/issues/2949)).
+A Codex step launched directly with `amplihack codex` does not wait at a limit
+([#2949](https://github.com/rysweet/amplihack-rs/issues/2949)). A recipe's
+Codex step whose `CODEX_HOME` is an account under the Codex profiles root goes
+on under another account there when one has room
+([how-to](../howto/install-codex-plugin.md#go-on-under-another-account-at-a-usage-limit)).
+It uses each account at most once, and fails with the limit when none has room.
 
 ## Removed endings
 
@@ -800,8 +806,8 @@ These steps never overflow:
   a bare `-p` and the task on stdin. A prompt in the arguments, an
   `--input-format` stream, or a system prompt file that cannot be read keeps
   the step on Claude.
-- A Codex or Copilot step. Neither is supervised, so neither waits or
-  overflows ([#2005](https://github.com/rysweet/amplihack-rs/issues/2005)).
+- A Codex or Copilot step. Neither waits or overflows. A Codex step can move
+  to another Codex account ([Codex limit messages](#codex-limit-messages)).
 
 An explicit choice writes `skipped reason=explicit_choice`, a step not in
 the runner's form `skipped reason=launch_form`, and a recipe step with no run
@@ -889,7 +895,7 @@ output, login, host or path.
 
 ## Limits of this behaviour
 
-- A Codex step launched directly is not supervised and does not wait
+- A Codex step launched directly does not wait
   ([#2949](https://github.com/rysweet/amplihack-rs/issues/2949)).
 - A forged `session` or `weekly` line can keep a step waiting for up to five
   hours or seven days, and a forged `spend` line until its stated reset,
