@@ -201,7 +201,7 @@ commit and PR text written by `consensus-publish` does not include it.
 | `consensus-workflow` (top level) | The caller passes `-c is_critical_code=true` or `-c is_critical_code=false`. Checkpoint 1 rejects anything else. Downstream phases read the same `RECIPE_VAR_is_critical_code`. |
 | `consensus-tdd-impl` run directly | The caller passes the value. Checkpoints 2 and 3 apply. |
 | Workstreams file (`amplihack multitask run`, `amplihack orch run`) | The optional `is_critical_code` field on a workstream entry, which must be a JSON string. The launcher writes it to the workstream's `context.json` unchanged. |
-| `amplihack orch` decomposition | A `Consensus` workstream entry may carry `is_critical_code`. A JSON string is copied unchanged; a JSON Boolean becomes `"true"` or `"false"`; any other type is left out. |
+| `amplihack orch` decomposition | A `Consensus` workstream entry may carry `is_critical_code`. A JSON string is copied unchanged; any other type, a Boolean included, is left out, and the consensus run then fails with E-MISSING. |
 
 ### Workstreams field
 

@@ -738,7 +738,7 @@ not relaunched when its current run exits: its pane refuses with
   happens after a reboot before anyone logs in. Register only sessions you
   would leave running that way, and review `amplihack agent status` from time
   to time: any program running as your user can add an agent.
-- **Credentials are not recorded.** Only eleven variables that choose models,
+- **Credentials are not recorded.** Only twelve variables that choose models,
   effort and output limits, such as `ANTHROPIC_MODEL` and
   `CLAUDE_CODE_EFFORT_LEVEL`, are ever recorded.
   API keys, tokens and `ANTHROPIC_BASE_URL` are not, and `--env` refuses

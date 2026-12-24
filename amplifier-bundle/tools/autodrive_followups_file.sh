@@ -95,7 +95,7 @@ cmd_file() {
   [ "$rc" -ne 79 ] || fail followup-repo-unresolved "gh exited 79 reading PR #${PR}; that code is final and is not retried" 79
   [ "$rc" -eq 0 ] || fail followup-repo-unresolved "gh pr view ${PR} exited ${rc}: $(gh_line "$PRIV/gh.err")"
   url="$(printf '%s' "$prj" | jq -r '.url // "" | strings' 2>/dev/null)"
-  re="^https://github\\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/pull/${PR}\$"
+  re="^https://github\\.com/([A-Za-z0-9_-]+/[A-Za-z0-9._-]+)/pull/${PR}\$"
   [[ "$url" =~ $re ]] || fail followup-repo-unresolved "the URL of PR #${PR} is not https://github.com/<owner>/<repo>/pull/${PR}"
   repo="${BASH_REMATCH[1]}"
   PR_TITLE="$(printf '%s' "$prj" | jq -r '.title // "" | strings' 2>/dev/null)"

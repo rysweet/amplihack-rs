@@ -114,7 +114,7 @@ if [ "$CMD" = resolve-task ]; then # no state, no network
   usage "resolve-task takes only --task-id, as #N or 1 to 64 characters from A-Za-z0-9._:/-"; fi
 if [ "$CMD" = group ]; then # no state folder: the issue on GitHub is the record
   [ -z "$STATE$RECORD$TASK_FILE" ] || usage "group takes only --repo, --pr, --findings and --task-id"
-  [[ "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || usage "--repo must be <owner>/<repo>"
+  [[ "$REPO" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] || usage "--repo must be <owner>/<repo>"
   [[ "$PR" =~ ^[1-9][0-9]{0,9}$ ]] || usage "--pr must be a positive number of 1 to 10 digits"
   [ -f "$FINDINGS" ] || usage "--findings must name a file of JSON lines"
 else

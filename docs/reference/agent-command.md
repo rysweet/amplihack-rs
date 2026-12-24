@@ -210,6 +210,7 @@ Only these variables are ever recorded, matched by exact name:
 | `MAX_THINKING_TOKENS` |
 | `AMPLIHACK_DEFAULT_MODEL` |
 | `AMPLIHACK_AGENT_BINARY` |
+| `XPIA_ENABLED` |
 
 - A value must be at most 4096 bytes, with no control characters.
   `AMPLIHACK_AGENT_BINARY` must also be `amplifier`, `claude`, `codex` or

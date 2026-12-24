@@ -12,6 +12,9 @@ use tracing::warn;
 /// regexes on every tool call.
 pub(super) fn check_xpia(tool_name: &str, tool_input: &Value) -> Option<Value> {
     if !XpiaConfig::enabled_in_env() {
+        if XpiaConfig::enabled_unrecognised_from_lookup(|key| std::env::var(key).ok()) {
+            eprintln!("amplihack: XPIA is off: XPIA_ENABLED has an unrecognised value");
+        }
         return None;
     }
     check_xpia_with(&XpiaDefender::from_env(), tool_name, tool_input)

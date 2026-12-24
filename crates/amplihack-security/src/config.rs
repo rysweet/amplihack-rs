@@ -27,6 +27,9 @@ const DEFAULT_SAFE_DOMAINS: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct XpiaConfig {
     pub enabled: bool,
+    /// `XPIA_ENABLED` holds a value that is neither an on nor an off form,
+    /// so XPIA is off although someone set it.
+    pub enabled_unrecognised: bool,
     pub security_level: SecurityLevel,
     pub verbose_feedback: bool,
 
@@ -86,6 +89,16 @@ impl XpiaConfig {
         lookup("XPIA_ENABLED").is_some_and(|v| parse_bool(&v))
     }
 
+    /// Whether `XPIA_ENABLED` is set to something that is neither an on nor
+    /// an off form. Empty counts as unset.
+    pub fn enabled_unrecognised_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> bool {
+        lookup("XPIA_ENABLED").is_some_and(|v| {
+            !v.is_empty()
+                && !parse_bool(&v)
+                && !matches!(v.to_lowercase().as_str(), "0" | "false" | "no")
+        })
+    }
+
     /// Build a configuration from a variable lookup (`None` means unset).
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let env_bool = |key: &str, default: bool| lookup(key).map_or(default, |v| parse_bool(&v));
@@ -104,6 +117,7 @@ impl XpiaConfig {
 
         let mut config = Self {
             enabled: Self::enabled_from_lookup(&lookup),
+            enabled_unrecognised: Self::enabled_unrecognised_from_lookup(&lookup),
             security_level,
             verbose_feedback: env_bool("XPIA_VERBOSE_FEEDBACK", false),
             block_on_high_risk: env_bool("XPIA_BLOCK_HIGH_RISK", true),

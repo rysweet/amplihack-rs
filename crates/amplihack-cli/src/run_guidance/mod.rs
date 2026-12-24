@@ -285,7 +285,12 @@ pub(crate) fn check_text(raw: &str) -> Result<String, GuideError> {
                 .to_string(),
         ));
     }
-    if text.lines().any(is_block_delimiter) {
+    // A Unicode line or paragraph separator also starts a new line to a
+    // reader.
+    if text
+        .split(['\n', '\u{2028}', '\u{2029}'])
+        .any(is_block_delimiter)
+    {
         return Err(GuideError::Usage(
             "guidance text contains a line equal to an operator-instructions block delimiter"
                 .to_string(),
@@ -604,7 +609,25 @@ fn warn(line: &str) {
     eprintln!("{}", sanitize_line(line));
 }
 
-fn warn_entry(path: &Path, reason: &str) {
+/// The entries of `dir` that can be read, with one warning for each that
+/// cannot.
+pub(crate) fn readable<'a, T>(
+    dir: &'a Path,
+    items: impl Iterator<Item = std::io::Result<T>> + 'a,
+) -> impl Iterator<Item = T> + 'a {
+    items.filter_map(move |item| match item {
+        Ok(item) => Some(item),
+        Err(e) => {
+            warn(&format!(
+                "amplihack: skipping an unreadable entry of {}: {e}",
+                dir.display()
+            ));
+            None
+        }
+    })
+}
+
+pub(crate) fn warn_entry(path: &Path, reason: &str) {
     warn(&format!(
         "amplihack: skipping operator guidance entry {}: {reason}",
         path.display()
@@ -710,7 +733,7 @@ pub(crate) fn read_entries(dirs: &[PathBuf]) -> Vec<Entry> {
                 continue;
             }
         };
-        for item in rd.flatten() {
+        for item in readable(dir, rd) {
             if let Some(name) = item.file_name().to_str().filter(|n| is_entry_name(n)) {
                 found.push((name.to_string(), index));
             }
@@ -1008,5 +1031,16 @@ fn valid_step_run_id(step_run_id: &str) -> &str {
         step_run_id
     } else {
         "unknown"
+    }
+}
+
+#[cfg(test)]
+mod separator_tests {
+    #[test]
+    fn a_delimiter_after_a_unicode_separator_is_rejected() {
+        for separator in ['\u{2028}', '\u{2029}'] {
+            let text = format!("x{separator}{}", super::BLOCK_END);
+            assert!(super::check_text(&text).is_err(), "{separator:?}");
+        }
     }
 }

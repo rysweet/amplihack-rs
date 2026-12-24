@@ -189,9 +189,17 @@ impl Standing {
         // stopped or unregistered it, the launch id has moved on and the
         // relaunch is refused rather than making a second Claude Code run
         // against one conversation.
-        let Some((launch_id, entry)) = entry::reactivate(dir, name, exit.launch_id, &note) else {
-            loudly(dir, &refused_line(now, name, "superseded"));
-            return None;
+        let (launch_id, entry) = match entry::reactivate(dir, name, exit.launch_id, &note) {
+            Ok(Some(taken)) => taken,
+            Ok(None) => {
+                loudly(dir, &refused_line(now, name, "superseded"));
+                return None;
+            }
+            Err(e) => {
+                let why = format!("registry-failed error={e:#}");
+                loudly(dir, &refused_line(now, name, &why));
+                return None;
+            }
         };
         loudly(dir, &relaunch_line(now, name, &reason, room));
         Some(Relaunch {

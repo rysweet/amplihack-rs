@@ -8,8 +8,8 @@
 //! staging directory).
 //!
 //! Rules:
-//! - Blocking, with no timeout. After about two seconds of waiting one line
-//!   naming the lock file is printed to stderr ([`wait_message`]).
+//! - Blocking, with no timeout. When the lock is held, one line naming the
+//!   lock file is printed to stderr before the wait ([`wait_message`]).
 //! - Re-entrant on the owning thread only (S19). Self-heal calls the install
 //!   path, which takes the lock again; that nests. Any other thread of the
 //!   same process waits, exactly as another process does.
@@ -22,23 +22,18 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, mpsc};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::ThreadId;
-use std::time::Duration;
 
 /// File name of the lock, next to the install stamp in `~/.amplihack/`.
 pub const LOCK_FILE: &str = ".install.lock";
-
-/// How long a wait lasts before [`wait_message`] is printed.
-const WAIT_NOTICE_AFTER: Duration = Duration::from_secs(2);
 
 /// `<home>/.amplihack/.install.lock`.
 pub fn lock_path(home: &Path) -> PathBuf {
     home.join(".amplihack").join(LOCK_FILE)
 }
 
-/// The one line printed when an install has waited for the lock for about two
-/// seconds. The text is part of the documented output.
+/// The one line printed when an install finds the lock held. The text is part of the documented output.
 pub fn wait_message(path: &Path) -> String {
     format!(
         "⏳ waiting for another amplihack install to finish (lock: {})",
@@ -167,7 +162,7 @@ pub fn acquire_at(path: &Path) -> Result<InstallLockGuard> {
         }
     }
 
-    match open_and_lock(&path) {
+    match open_and_lock(&path, |line| eprintln!("{line}")) {
         Ok(file) => {
             let mut map = entries();
             let entry = map.get_mut(&path).ok_or_else(|| {
@@ -228,7 +223,7 @@ fn open_lock_file(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn open_and_lock(path: &Path) -> Result<File> {
+fn open_and_lock(path: &Path, notice: impl FnOnce(&str)) -> Result<File> {
     let file = open_lock_file(path)?;
     match file.try_lock() {
         Ok(()) => return Ok(file),
@@ -238,20 +233,29 @@ fn open_and_lock(path: &Path) -> Result<File> {
                 .with_context(|| format!("failed to acquire install lock {}", path.display()));
         }
     }
-    // Another process holds it. Wait without a timeout, and say why after a
-    // couple of seconds so a blocked command is not a mystery.
-    let (done, waiting) = mpsc::channel::<()>();
-    let message = wait_message(path);
-    let notifier = std::thread::spawn(move || {
-        if let Err(mpsc::RecvTimeoutError::Timeout) = waiting.recv_timeout(WAIT_NOTICE_AFTER) {
-            eprintln!("{message}");
-        }
-    });
-    let locked = file.lock();
-    drop(done);
-    if notifier.join().is_err() {
-        tracing::debug!("install lock: the wait-notice thread panicked");
-    }
-    locked.with_context(|| format!("failed to acquire install lock {}", path.display()))?;
+    // Another process holds it. Say why, then wait without a timeout.
+    notice(&wait_message(path));
+    file.lock()
+        .with_context(|| format!("failed to acquire install lock {}", path.display()))?;
     Ok(file)
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_lock_gives_the_notice_before_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LOCK_FILE);
+        let holder = open_and_lock(&path, |_| panic!("the lock was free")).unwrap();
+        let mut said = None;
+        // Releasing inside the notice is what lets the wait end.
+        open_and_lock(&path, |line| {
+            said = Some(line.to_string());
+            holder.unlock().unwrap();
+        })
+        .unwrap();
+        assert_eq!(said, Some(wait_message(&path)));
+    }
 }

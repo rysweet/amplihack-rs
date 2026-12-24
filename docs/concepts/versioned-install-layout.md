@@ -394,8 +394,8 @@ All install work takes an exclusive lock on `~/.amplihack/.install.lock`:
 
 Rules:
 
-- The lock blocks with no timeout. After about 2 seconds of waiting, this
-  exact line is printed once:
+- The lock blocks with no timeout. When it is already held, this exact line
+  is printed once, before the wait:
 
   ```
   ⏳ waiting for another amplihack install to finish (lock: $HOME/.amplihack/.install.lock)
