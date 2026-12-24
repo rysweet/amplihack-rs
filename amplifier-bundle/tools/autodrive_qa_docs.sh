@@ -17,85 +17,12 @@
 # This file only DEFINES a function and runs nothing it reads: no eval, no
 # shell on built text, and a changed path is only ever compared with `case`
 # and parameter expansion, never executed. LC_ALL=C; bash 3.2+ and tr.
-# Contract: docs/reference/auto-drive-to-merge.md, "Documentation-only pull
-# requests", which lists each rule and the reason for it.
+# Contract: docs/reference/auto-drive-qa.md, "Documentation-only measurement",
+# which lists each rule.
 
 # autodrive_qa_docs_only <dir> -> true, false or unknown: `true` only when the
 # changed-path list is KNOWN and NON-EMPTY and every path is inert
-# documentation — prose that no agent and no build reads as input.
-#
-# Qualifying, compared BYTE-EXACT: a path ending `.md`, `.markdown` or `.rst`,
-# or a root `LICENSE`, `NOTICE` or `COPYING`.
-#
-# `.txt` qualifies only under a `docs/` component at any depth, or as a root
-# `README.txt`, `CHANGELOG.txt`, `CHANGES.txt`, `LICENSE.txt`, `NOTICE.txt`,
-# `COPYING.txt`, `AUTHORS.txt`, `CONTRIBUTING.txt` or `INSTALL.txt`. The
-# extension is generic — a golden fixture, a page template, a fuzz corpus seed
-# and a dependency pin all wear it — so qualifying it everywhere exempted
-# `tests/fixtures/expected.txt`, `src/templates/welcome.txt`,
-# `fuzz/corpus/seed.txt`, `requirements-dev.txt` and `Makefile.txt` from the
-# gadugi requirement. Naming the places prose lives closes the class; the pin
-# disqualifiers below stay, because `docs/requirements.txt` is a Sphinx pin
-# sitting in exactly the directory this rule trusts.
-#
-# Disqualifying whatever else matches, compared CASE-INSENSITIVELY:
-#   - anything under a DOT-DIRECTORY at any depth — `.github/`, `.claude/`,
-#     `.amplihack/`, and `.cursor/`, `.codex/`, `.devcontainer/` and whatever
-#     the next tool invents — or under `amplifier-bundle/`: agent
-#     instructions, and the declared build and QA sources, decide what runs
-#     and what may merge. One pattern, `*/.*/*`, the same one
-#     _autodrive_manifest_dirs uses, so a dot-directory nobody thought to
-#     list is covered too. A dot-FILE is not a dot-directory: the pattern
-#     needs a `/` after the dotted name, so `docs/.hidden.md` is still prose.
-#   - a basename of `AGENTS.md`, `CLAUDE.md` or `SKILL.md`, wherever it sits.
-#     A pull request editing only `merge-ready/SKILL.md` edits the rules that
-#     decide what may merge, so it does not buy its way out of them.
-#   - a `.txt` whose path holds `requirements` or `constraints`, and a
-#     basename of `CMakeLists.txt`. A build reads them, not a person: the
-#     first two pin the dependencies a suite installs and the third is a
-#     build script. The narrowed `.txt` qualifier already stops every pin at
-#     the root, so what this rule still catches is the copy under `docs/` —
-#     `docs/requirements.txt` is the ordinary Sphinx pin, which is why the
-#     rule is not anchored at the root. The two pin patterns match a
-#     SUBSTRING rather than a basename, because an exact name is one spelling
-#     away from the next: `docs/requirements-dev.txt`,
-#     `docs/dev-requirements.txt` and `docs/requirements/base.txt` are all the
-#     same build input. The cost is that a prose file named for requirements
-#     loses the exemption and its pull request runs the scenarios it would
-#     otherwise have skipped, which is the direction this predicate fails in.
-#     `requirements.txt` and `CMakeLists.txt` are also in
-#     AUTODRIVE_ROOT_PROJECT_FILES (autodrive_trust.sh), where this same
-#     repository already calls them project files. That array is NOT read
-#     here: it may be undefined in some load order, and a disqualifier that
-#     silently disappears is the failure being fixed. The test pins the two
-#     lists together instead, so the next `.txt` added there is caught.
-#
-# Every rule listed is a rule the code runs. There is no extension
-# disqualifier: the byte-exact qualifier above already rejects every `.yml`,
-# `.yaml`, `.toml`, `.json` and `.sh`, so one here could never be reached.
-#
-# The asymmetry between the two comparisons is deliberate and fails closed in
-# both directions. `Agents.md`, `.GitHub/notes.md` and `docs/Requirements.txt`
-# are disqualified on a case-insensitive match; `README.MD` simply costs the
-# exemption rather than winning it, since it never qualifies in the first
-# place. The `docs/` DIRECTORY qualifies no EXTENSION on its own — it only
-# widens where a `.txt` may sit — so `docs/conf.py` and `docs/release.js` are
-# code that happens to live under docs/, and `docs/build.SH` is not
-# documentation because `.SH` is not `.txt`, `.md`, `.markdown` or `.rst`.
-#
-# The other arms fail closed too. A diff that changed nothing changed no
-# documentation either, so it is `false`, not `true`. A list that could not be
-# read — no base given, a base that fails the branch rules, a git failure — is
-# `unknown`, and `unknown` is not `true`: autodrive_gadugi_required keeps
-# gadugi required on it. That function is the only intended caller, so the
-# merge round and the merge gate cannot disagree about the answer.
-#
-# The paths come from _AD_PATHS, not from the line autodrive_qa_changed_paths
-# prints: that line is rendered for people, capped at ten entries with a
-# `(+N more)` tail and with every byte outside A-Z a-z 0-9 . _ / - rewritten
-# as `_`. A predicate built on it would read a pull request of eleven changed
-# paths whose eleventh is `src/index.js` as documentation-only, and would
-# judge a rewritten byte rather than the path.
+# documentation. An unread list is `unknown`, which keeps gadugi required.
 autodrive_qa_docs_only() {
   local -x LC_ALL=C
   local p="" l=""
@@ -116,7 +43,14 @@ autodrive_qa_docs_only() {
   # of the two sees a path first cannot change the answer.
   for p in "${_AD_PATHS[@]}"; do
     case "$p" in
-      *.md | *.markdown | *.rst | LICENSE | NOTICE | COPYING) ;;
+      LICENSE | NOTICE | COPYING) ;;
+      # Prose extensions only where prose lives (#2267): under `docs/`, at the
+      # repository root, or as a README or CHANGELOG. Elsewhere a prompt, a
+      # template or a fixture wears them too.
+      docs/*.md | */docs/*.md | docs/*.markdown | */docs/*.markdown | docs/*.rst | */docs/*.rst) ;;
+      */README.md | */README.markdown | */README.rst | */CHANGELOG.md | */CHANGELOG.markdown | */CHANGELOG.rst) ;;
+      */*.md | */*.markdown | */*.rst) printf 'false\n'; return 0 ;;
+      *.md | *.markdown | *.rst) ;;
       # `.txt` only where prose lives. `*` spans `/` in a case pattern, so the
       # first arm is any depth under a `docs/` component, at the root or below
       # one; the second is the root documentation names, byte-exact like

@@ -479,7 +479,7 @@ fn posted_run(report: &str, extra: &[(&str, &str)]) -> Option<String> {
     c.arg(workspace_tools().join("autodrive_crusty_posted.sh"))
         .env("PATH", path)
         .env("POSTED_LOG", tmp.path())
-        .env("AUTODRIVE_ROUND_RECORD", &record)
+        .env("RECIPE_VAR_autodrive_round_record", &record)
         .env("RECIPE_VAR_crusty_verdict_posted", report)
         .current_dir(tmp.path())
         .stdin(Stdio::null());

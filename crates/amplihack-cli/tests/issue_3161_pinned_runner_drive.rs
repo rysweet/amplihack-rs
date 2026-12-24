@@ -200,7 +200,7 @@ fn start(recipe: &str) -> Held {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(f.session_log_sink(SESSION));
-    let live = fifo_release::start(c, &fifo, "amplihack recipe run");
+    let live = fifo_release::start_keeping_stderr(c, &fifo, "amplihack recipe run");
 
     let run_dir = PathBuf::from(read(&records, "run_dir").trim());
     assert!(

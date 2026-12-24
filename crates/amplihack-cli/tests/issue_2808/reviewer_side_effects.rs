@@ -88,7 +88,7 @@ fn baseline(f: &Fixture) -> std::path::PathBuf {
     let out = f
         .command("bash")
         .current_dir(&f.pr)
-        .env("REPO_PATH", &f.pr)
+        .env("RECIPE_VAR_repo_path", &f.pr)
         .env("AUTODRIVE_STATE_DIR", &f.state)
         .arg(tools.join("autodrive_round_evidence.sh"))
         .arg("review-baseline")

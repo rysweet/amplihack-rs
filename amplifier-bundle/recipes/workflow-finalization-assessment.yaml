@@ -210,6 +210,8 @@ steps:
 
       1. If a check is pending, find out why first. A run awaiting maintainer
          approval never starts by itself; that is a cause the run cannot fix.
+         A check in `WAITING` state is held for a person: do not watch it, and
+         treat it as a cause the run cannot fix.
          Otherwise wait with `gh pr checks <n> -R <remote> --watch`, and run it
          again if it returns before every check has finished.
       2. If a check fails for a cause the run can fix, continue the repair

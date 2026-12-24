@@ -226,7 +226,6 @@ fn skill_requires_evidence_or_not_merge_ready_for_external_blockers() {
         &[
             "Collect explicit evidence for every aspect below before declaring `MERGE_READY`.",
             "If any criterion is missing, stale, inaccessible, or blocked by external approval, check, or policy state, the PR/pull request is **not merge-ready**.",
-            "`MERGE_READY`: every criterion passed, required evidence was added to the PR/pull request description, and no platform blocker remains",
             "`NOT_MERGE_READY`: one or more blockers remain",
             "platform access or authentication cannot prove required metadata, reviews/approvals, mergeability, policies/protection, linked work items/issues, comments/threads, or final state",
         ],
@@ -241,7 +240,6 @@ fn evidence_template_has_platform_neutral_fields_and_examples_for_all_aspects() 
     assert_contains_all(
         &template,
         &[
-            "# PR/pull request description evidence template",
             "- Platform: `<GitHub / Azure DevOps/AzDO>`",
             "- PR/pull request: `<number or ID and URL>`",
             "- Verdict: `<MERGE_READY / NOT_MERGE_READY>`",

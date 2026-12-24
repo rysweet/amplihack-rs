@@ -234,7 +234,7 @@ fn run_step(e: &Env, id: &str, tools: &Path, env: &[(&str, &str)]) -> Output {
     let ctx = round_context(e);
     let root = repo_root();
     let mut v: Vec<(&str, &OsStr)> = vec![
-        ("AUTODRIVE_ROUND_RECORD", e.record.as_os_str()),
+        ("RECIPE_VAR_autodrive_round_record", e.record.as_os_str()),
         ("AUTODRIVE_ROUND_LABEL", OsStr::new("crusty-round-1")),
         ("AUTODRIVE_LAUNCH_TOOLS", tools.as_os_str()),
         ("RECIPE_VAR_crusty_round_context", OsStr::new(&ctx)),
@@ -841,7 +841,7 @@ fn real_round(e: &Env, tools: &Path, n: u32, concerns: &Value) -> Output {
         e,
         tools,
         &crusty_review("CONCERNS", concerns),
-        &[("AUTODRIVE_ROUND_RECORD", &rec)],
+        &[("RECIPE_VAR_autodrive_round_record", &rec)],
     )
 }
 

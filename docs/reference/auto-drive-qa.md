@@ -432,8 +432,11 @@ classification.
 The measurement requires a known non-empty full diff, with every path
 qualifying. A shortened display of changed paths is never sufficient.
 
-Qualifying paths end exactly in `.md`, `.markdown`, or `.rst`, or are root
-`LICENSE`, `NOTICE`, or `COPYING`. A `.txt` qualifies under a `docs/`
+A path ending exactly in `.md`, `.markdown`, or `.rst` qualifies under a
+`docs/` component, at the repository root, or when its name is `README` or
+`CHANGELOG` with that extension at any depth. Elsewhere a prompt, template, or
+fixture can carry the same extension, so the path does not qualify. Root
+`LICENSE`, `NOTICE`, and `COPYING` qualify. A `.txt` qualifies under a `docs/`
 component or as root `README.txt`, `CHANGELOG.txt`, `CHANGES.txt`,
 `LICENSE.txt`, `NOTICE.txt`, `COPYING.txt`, `AUTHORS.txt`,
 `CONTRIBUTING.txt`, or `INSTALL.txt`. Qualification is case-sensitive.

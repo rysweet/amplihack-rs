@@ -187,7 +187,7 @@ impl Drive {
             .cmd("bash")
             .arg(self.tmp.path().join("round.sh"))
             .env("AUTODRIVE_ROUND_LABEL", &label)
-            .env("AUTODRIVE_ROUND_RECORD", &record)
+            .env("RECIPE_VAR_autodrive_round_record", &record)
             .env("AUTODRIVE_LAUNCH_TOOLS", tools_dir())
             .env("REVIEWED_HEAD_SHA", self.head())
             .env("RECIPE_VAR_reviewed_head_sha", self.head())

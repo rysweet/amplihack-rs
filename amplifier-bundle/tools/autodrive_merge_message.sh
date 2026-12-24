@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # autodrive_merge_message.sh — the commit message for an auto-drive merge.
 #
-# `main` squashes with `squash_merge_commit_message: COMMIT_MESSAGES`, so a
-# merge that supplies no message gets every commit on the branch concatenated
+# A squash that supplies no message is written from the repository's settings,
+# and one of them, COMMIT_MESSAGES, concatenates every commit on the branch
 # into one. That drags in each commit's trailers, a `Fixes #N` or `Task:` line
 # written for a branch this one is stacked on, and anything else that was only
 # ever true of a single commit. A wrong trailer on a pushed commit cannot be
@@ -84,8 +84,9 @@ autodrive_merge_sha12() {
 #
 # The ` (#N)` suffix is GitHub's own convention. It is what the platform would
 # have produced for a pull request with two or more commits, and NOT for one
-# with a single commit: `squash_merge_commit_title` is COMMIT_OR_PR_TITLE, which
-# takes that commit's subject when there is only one (#1934 landed under its
+# with a single commit: a repository whose `squash_merge_commit_title` is
+# COMMIT_OR_PR_TITLE takes that commit's subject when there is only one (#1934
+# landed under its
 # commit's subject, not its title). The merge always uses the title, so a
 # one-commit pull request now lands under its title (crusty round 8). A title
 # already ending with exactly this pull request's suffix keeps it, so the
@@ -121,16 +122,16 @@ autodrive_merge_subject() {
 # malformed, and a criterion the caller cannot read never merges. JSON null IS
 # an empty body — that is how `gh` reports a pull request with no description.
 #
-# The 65,536-byte bound is GitHub's own limit on a pull request body, and it
+# The bound of 65,536 code points is GitHub's own limit on a pull request body, and it
 # is here for the reason the 1024-character bound is on the title: past it the
 # read went wrong, and the merge should not depend on a platform cap it does
 # not enforce itself. It is measured on the JSON string, before NUL removal.
 #
-# THE MERGE-READY REPORT IS LEFT OUT (crusty round 8). Under auto-drive the
-# body is not only a description: the merge-ready skill writes its evidence
-# report into it before the merge, and that report says the pull request is
-# open and, on a round that found blockers, NOT_MERGE_READY. Nothing refreshes
-# it after the last merge-ready round, so committed it would stay wrong on
+# THE MERGE-READY REPORT IS LEFT OUT (crusty round 8). The merge-ready skill
+# now posts its report as a PR comment (#2477), so this cut is a backstop for
+# older descriptions and for agents that ignore the skill. A report in the body
+# says the pull request is open and, on a round that found blockers,
+# NOT_MERGE_READY. Nothing refreshes it, so committed it would stay wrong on
 # `main` for good (#2255 merged with `Verdict: NOT_MERGE_READY` in its body).
 # The body is cut at the FIRST line that starts with `<!-- merge-ready-report`,
 # the marker the template writes above its report, or with `## Merge
@@ -161,7 +162,7 @@ autodrive_merge_body() {
   MERGE_BODY=""; MERGE_REPORT_CUT=""
   printf '%s' "$json" | jq -e '
       has("body") and ((.body | type) as $t | ($t == "string" or $t == "null"))
-      and (((.body // "") | utf8bytelength) <= 65536)' >/dev/null 2>&1 || return 1
+      and (((.body // "") | length) <= 65536)' >/dev/null 2>&1 || return 1
   body="$(set -o pipefail; printf '%s' "$json" | jq -j '
       def boundary: rtrimstr("\r") | ascii_downcase
         | startswith("<!-- merge-ready-report") or startswith("## merge readiness");
