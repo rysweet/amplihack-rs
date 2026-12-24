@@ -16,7 +16,7 @@
 //! `affinity`; `limit-resume` reads that record and adds the warning to the
 //! resume it sends. The rotate log and `rotate status` report the same
 //! outcome. Nothing here can stop or undo a swap.
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, target};
 use super::super::fresh::live::{self, Outlook};
 use super::super::identify::Account;
 use super::super::overflow::{OverflowInput, Verdict, decide_restricted};
@@ -220,7 +220,15 @@ pub(in super::super) fn with_outlook(
         swapped_at: None,
         ..*input
     };
-    let (on_outlook, passed) = outlook(snap, &figured, measured, eligible);
+    // Issue #4036: a login with less room than the live one was last seen to
+    // have is no target of a move made only for the age of that reading.
+    let enough = |c: &Measured| {
+        let room = target::fit(c, s.target_week_max);
+        o.floor == 0 || room.is_ok_and(|r| u16::from(r) >= o.floor)
+    };
+    let pairs = measured.iter().zip(eligible);
+    let eligible: Vec<bool> = pairs.map(|(c, e)| *e && enough(c)).collect();
+    let (on_outlook, passed) = outlook(snap, &figured, measured, &eligible);
     // A failed reading's ALERT is the failed-probe rules' own; the outlook
     // lists no logins to read again for it.
     let passed = if *real == Reading::Failed {

@@ -53,6 +53,10 @@ pub struct Outlook {
     pub session: f64,
     pub week: f64,
     pub basis: Basis,
+    /// Issue #4036: the least room now a target needs, when these figures do
+    /// not say it: the swap is due for the age of the last reading alone
+    /// (`stored::Due::floor`). 0 for every other outlook.
+    pub floor: u16,
     /// Issue #3489: the high-use evidence (#3413) that gave these figures
     /// after a failed live re-read. A swap decided on them ends its line with
     /// it, on every decision of the cycle (`observe::decide_with`). `None`

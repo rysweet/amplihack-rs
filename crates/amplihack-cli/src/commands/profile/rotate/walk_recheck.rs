@@ -130,7 +130,7 @@ pub(super) fn pick(
         let belongs = |p: &Probed| models_belong(ctx, snap, n, p);
         let kept = ctx.stored.usable(n, at, i64::MAX).filter(belongs)?;
         let unread = (ctx.stored.lows.get(n)).is_some_and(|low| low.waits())
-            || due::kept_no_room(ctx, n, at, f64::INFINITY, belongs).is_some();
+            || due::kept_no_room(ctx, n, at, (f64::INFINITY, 0), belongs).is_some();
         picked(n, kept, unread)
     };
     let last = |p: &Picked| {

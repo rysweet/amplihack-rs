@@ -35,7 +35,8 @@
 //!   the last known session use when the last known point was near the
 //!   threshold (R2b: within `--margin`, or reaching it one interval ahead at
 //!   the series rate; [`near`]; after a failed read, carried to the cycle's
-//!   clock at that rate, `stored::last_due`), so it never falls. For a failed
+//!   clock at that rate, and after an HTTP 429 at the highest rate the series
+//!   saw, with the weeks beside it, `stored::last_due`), so it never falls. For a failed
 //!   probe the same substitution makes a swap due at once (issue #3702): a
 //!   target that beats the substituted figure is taken without damping,
 //!   and otherwise the failed-probe rules apply (`outlook::on_failed`).
@@ -269,6 +270,7 @@ pub(in crate::commands::profile::rotate) fn step(
     let at = f64::from(s.session_at);
     // A rate needs points at least one interval apart (`Series::rate`).
     let span = interval;
+    let mut floor = 0; // Issue #4036: the least room a target needs.
     let basis = match live.reading {
         Reading::Measured { session, week } if !still_stale => {
             let read = read_at(&live, m.measured_at);
@@ -329,14 +331,16 @@ pub(in crate::commands::profile::rotate) fn step(
         other => {
             let stale = match other {
                 Reading::Measured { session, .. } => session,
-                _ => at,
+                _ => 0.0,
             };
             // Issue #2889: a substitution takes the held reading's week.
             let week = held.map_or_else(|| ctx.live_series.week(), |h| Some(h.week));
             // Issue #3962: carried to the measurement's time, as the walk judges.
             let failed = (other == Reading::Failed).then_some(m.seen.extra.live_label);
-            stored::last_due(ctx, &name, m.measured_at, week, failed)
-                .map(|d| (at.max(d.session).max(stale), d.week, Basis::Substituted))
+            stored::last_due(ctx, &name, m.measured_at, week, failed).map(|d| {
+                floor = d.floor;
+                (d.session.max(stale), d.week, Basis::Substituted)
+            })
         }
     };
     ctx.live_outlook = basis.map(|(session, week, basis)| Outlook {
@@ -344,6 +348,7 @@ pub(in crate::commands::profile::rotate) fn step(
         session,
         week,
         basis,
+        floor,
         evidence: None,
     });
     if ctx.live_outlook.is_none() && live == probe {

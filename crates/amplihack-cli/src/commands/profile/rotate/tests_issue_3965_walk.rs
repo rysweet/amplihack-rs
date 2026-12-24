@@ -117,7 +117,7 @@ fn a_login_whose_sign_in_ended_ten_minutes_ago_is_not_kept_for_the_age_of_its_re
 
 // --- Part 2: the stay line only in a cycle that ends with no move -----------------
 
-/// Part 2. `work` read at 20%, then 400 seconds later its read answers 429:
+/// Part 2. `work` read at 50%, then 400 seconds later its read answers 429:
 /// it is left for the age of its reading. `alder`, ranked first on an older
 /// last good reading, is refused, so it is held back. `birch` is read by
 /// the walk with room, and the host moves onto it, confirmed. The cycle
@@ -131,7 +131,7 @@ fn a_cycle_that_moves_after_holding_a_candidate_back_writes_no_stay_line() {
         f.model_week("alder", 10.0);
         f.history("alder", 600, 0, 10);
         refuse("alder");
-        set("work", rd(t0, 20.0, 30.0));
+        set("work", rd(t0, 50.0, 30.0));
         set("birch", rd(t0, 10.0, 40.0));
         set("spare", rd(t0, 10.0, 50.0));
         assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);

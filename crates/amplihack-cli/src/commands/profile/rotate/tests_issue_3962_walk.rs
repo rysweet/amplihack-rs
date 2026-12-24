@@ -3,8 +3,9 @@
 //! usage read answers HTTP 429.
 //!
 //! - Its last good session figure, carried to the cycle's clock at the rate
-//!   of its readings, is within `--margin` of `--session-at`, or that reading
-//!   is older than the passive-reading age limit: the host leaves.
+//!   of its readings, is within `--margin` of `--session-at`, or its readings
+//!   give no rate and the last is older than the passive-reading age limit:
+//!   the host leaves.
 //! - Neither: the host stays, the 429 is not counted as a failed read, and
 //!   the cycle reads no plan login after the first.
 //! - The host leaves onto a target read in the cycle, reading each candidate
@@ -203,15 +204,16 @@ fn a_one_shot_leave_takes_the_target_it_read_as_confirmed() {
 }
 
 /// A low, flat rate says nothing about the minutes since: a login read at
-/// 20% twice, then answering 429, stays while that reading is within the 300
-/// second age limit and is left one second past it.
+/// 40% twice, then answering 429, stays while that reading is within the 300
+/// second age limit and is left one second past it, for a login with more
+/// room than it was last seen to have (issue #4036).
 #[test]
 fn a_flat_rate_does_not_keep_a_live_429_past_the_age_limit() {
     let f = fleet(&["alder", "birch"], &[]);
     private_run(&f, |t0| {
         let mut c = watch(&f);
         others_have_room(t0);
-        set("work", rd(t0, 20.0, 20.0));
+        set("work", rd(t0, 40.0, 40.0));
         for t in [t0, t0 + 60] {
             assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
         }
@@ -508,7 +510,7 @@ fn with_the_age_limit_at_0_a_429_stays_for_one_cycle() {
         let mut c = watch(&f);
         c.settings.upgrade_margin = 100;
         others_have_room(t0);
-        set("work", rd(t0, 20.0, 30.0));
+        set("work", rd(t0, 40.0, 40.0));
         assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
         refuse("work");
         let interval = i64::try_from(c.settings.interval).unwrap();
