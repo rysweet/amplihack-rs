@@ -151,13 +151,14 @@ fn read_entry(dir: &AgentsDir, name: &str, launch_id: &str) -> Option<Entry> {
 /// supervisor log keeps. Returns the new launch id and the entry the
 /// relaunch is rebuilt from, or `None` when the entry has moved on (the
 /// supervisor rebuilt the session elsewhere, or ended, stopped or
-/// unregistered it), is gone, or cannot be written.
+/// unregistered it) or is gone. An error means the registry could not be
+/// locked, read or written.
 pub(super) fn reactivate(
     dir: &AgentsDir,
     name: &str,
     launch_id: &str,
     note: &str,
-) -> Option<(String, Entry)> {
+) -> anyhow::Result<Option<(String, Entry)>> {
     let next = registry::new_launch_id();
     let now = registry::now();
     let out = store::update(dir, now, |reg| {
@@ -171,16 +172,7 @@ pub(super) fn reactivate(
         e.alert = Some(note.to_string());
         Ok(Some(e.clone()))
     });
-    match out {
-        Ok(Some(entry)) => Some((next, entry)),
-        Ok(None) => None,
-        Err(e) => {
-            eprintln!(
-                "warning: agent {name}: the relaunch could not take the registry entry: {e:#}"
-            );
-            None
-        }
-    }
+    Ok(out?.map(|entry| (next, entry)))
 }
 
 /// Records what the id thread found, unless the entry is no longer this

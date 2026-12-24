@@ -184,7 +184,7 @@ AZURE_OPENAI_API_VERSION=2025-01-01-preview
 # Security Configuration (XPIA is off by default; this opts in)
 XPIA_ENABLED=true              # 1|true|yes, any case; unset = off
 XPIA_SECURITY_LEVEL=MODERATE   # STRICT|HIGH|MODERATE|LOW
-XPIA_BASH_VALIDATION=true
+XPIA_VALIDATE_BASH=true
 ```
 
 **See Also**: Section 5.1 (Environment Configuration)
@@ -926,9 +926,8 @@ XPIA_SECURITY_LEVEL=MODERATE  # STRICT|HIGH|MODERATE|LOW
 XPIA_ENABLED=true
 
 # Feature flags
-XPIA_BASH_VALIDATION=true
-XPIA_CONTENT_SCANNING=true
-XPIA_LOGGING=true
+XPIA_VALIDATE_BASH=true
+XPIA_LOG_EVENTS=true
 
 # Domain filtering
 XPIA_WHITELIST_DOMAINS=github.com,microsoft.com
@@ -1490,9 +1489,8 @@ XPIA_SECURITY_LEVEL=MODERATE
 XPIA_ENABLED=true
 
 # Feature flags
-XPIA_BASH_VALIDATION=true      # Validate bash commands
-XPIA_CONTENT_SCANNING=true     # Scan content for threats
-XPIA_LOGGING=true              # Log security events
+XPIA_VALIDATE_BASH=true      # Validate bash commands
+XPIA_LOG_EVENTS=true              # Log security events
 
 # Domain filtering
 XPIA_WHITELIST_DOMAINS=github.com,microsoft.com,stackoverflow.com
@@ -2235,9 +2233,8 @@ cat > security.env << 'EOF'
 # Security configuration (XPIA is off by default; this opts in)
 XPIA_ENABLED=true
 XPIA_SECURITY_LEVEL=MODERATE
-XPIA_BASH_VALIDATION=true
-XPIA_CONTENT_SCANNING=true
-XPIA_LOGGING=true
+XPIA_VALIDATE_BASH=true
+XPIA_LOG_EVENTS=true
 
 # Domain filtering
 XPIA_WHITELIST_DOMAINS=github.com,microsoft.com

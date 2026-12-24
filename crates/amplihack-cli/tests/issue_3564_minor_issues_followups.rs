@@ -45,7 +45,7 @@ const MARKER: &str = "<!-- autodrive-minor-issue repo=o/r pr=7 -->";
 /// - anything else   exit 1, so an unexpected endpoint fails loudly.
 const FAKE_GH: &str = r#"#!/usr/bin/env bash
 set -u
-log="${FAKE_LOG:?}"; store="$log/issues"; mkdir -p "$store"
+log="${FAKE_LOG:?}"; store="$log/issues"; mkdir -p "$store"; R="${FAKE_REPO:-o/r}"
 ( IFS=$'\x1f'; printf '%s\n' "$*" ) >> "$log/gh.log"
 args=("$@"); jqf=""
 for ((i=0; i<${#args[@]}; i++)); do
@@ -55,9 +55,9 @@ emit() { if [ -n "$jqf" ]; then printf '%s' "$1" | jq -r "$jqf"; else printf '%s
 shopt -s nullglob
 case "${1:-} ${2:-}" in
   "pr view")
-    emit "$(jq -cn '{number:7,url:"https://github.com/o/r/pull/7",body:"Fixes #3564",title:"Widget"}')" ;;
+    emit "$(jq -cn --arg r "$R" '{number:7,url:"https://github.com/\($r)/pull/7",body:"Fixes #3564",title:"Widget"}')" ;;
   "label create") exit 0 ;;
-  "issue comment") printf 'https://github.com/o/r/issues/%s#issuecomment-1\n' "${3:-0}" ;;
+  "issue comment") printf 'https://github.com/%s/issues/%s#issuecomment-1\n' "$R" "${3:-0}" ;;
   "issue create")
     t=""; bf=""; labels=""; prev=""
     for a in "$@"; do
@@ -67,7 +67,7 @@ case "${1:-} ${2:-}" in
     files=("$store"/*.json); n=$((101 + ${#files[@]}))
     jq -n --argjson n "$n" --arg t "$t" --rawfile b "$bf" --arg l "$labels" \
       '{number:$n,title:$t,body:$b,state:"open",labels:($l | split("\n") | map(select(. != "")) | map({name:.}))}' > "$store/$n.json"
-    printf 'https://github.com/o/r/issues/%s\n' "$n" ;;
+    printf 'https://github.com/%s/issues/%s\n' "$R" "$n" ;;
   "api "*)
     shift; method=GET; input=""; endpoint=""
     while [ $# -gt 0 ]; do
@@ -80,11 +80,11 @@ case "${1:-} ${2:-}" in
       esac
     done
     case "$method $endpoint" in
-      "GET repos/o/r/issues?labels=follow-up&state=open&per_page=100")
+      "GET repos/$R/issues?labels=follow-up&state=open&per_page=100")
         for f in "$store"/*.json; do
           jq -c 'select(.state == "open" and any(.labels[]; .name == "follow-up")) | [.]' "$f"
         done ;;
-      "PATCH repos/o/r/issues/"*)
+      "PATCH repos/$R/issues/"*)
         n="${endpoint##*/}"; [ -f "$store/$n.json" ] && [ -f "$input" ] || exit 1
         k=$(( $(ls "$log" | grep -c '^patch-') + 1 )); cp -- "$input" "$log/patch-$k.json"
         jq --slurpfile p "$input" '.body = $p[0].body' "$store/$n.json" > "$store/.tmp" && mv "$store/.tmp" "$store/$n.json"
@@ -639,4 +639,76 @@ fn the_crusty_finaliser_passes_the_minor_issues_setting_on() {
         assert_eq!(d.tsv_rows().len(), 3, "{value:?}");
         d.assert_rest_only();
     }
+}
+
+/// Issue #2481: an Enterprise Managed User owner holds `_`.
+#[test]
+fn an_owner_with_an_underscore_is_accepted() {
+    if skip() {
+        return;
+    }
+    for how in ["each", "one_per_pr"] {
+        let d = Drive::new();
+        d.set(&["naming-1"]);
+        let o = d.file(&["--minor-issues", how], &[("FAKE_REPO", "mona_acme/r")]);
+        assert_eq!(o.status.code(), Some(0), "{how}: {}", show(&o));
+        assert_eq!(d.creates(), 1, "{how}: {:?}", d.calls());
+    }
+}
+
+/// Issue #2481: an Enterprise Managed User login holds `_`, as the owner does.
+#[test]
+fn the_crusty_verdict_is_posted_by_a_login_with_an_underscore() {
+    if skip() {
+        return;
+    }
+    let d = Drive::new();
+    crate::support::exec_stub::write_executable(
+        &d.bin.join("gh"),
+        r#"#!/usr/bin/env bash
+case "$*" in
+  "api user") echo '{"login":"mona_acme"}' ;;
+  "api "*) echo '[]' ;;
+  "pr comment "*) cat >/dev/null; echo "https://github.com/o/r/pull/7#issuecomment-1" ;;
+  *) exit 1 ;;
+esac
+"#,
+        0o755,
+    );
+    for args in [
+        &["init", "-q"][..],
+        &["remote", "add", "origin", "https://github.com/o/r.git"],
+    ] {
+        let o = amplihack_git::command_in(d.tmp.path())
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", show(&o));
+    }
+    let path = std::env::join_paths(std::iter::once(d.bin.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let sha = "a".repeat(40);
+    let review = json!({"crusty_verdict": "CLEAN", "reviewed_head_sha": sha, "concerns": []});
+    let o = crate::isolated_amplihack::isolated("bash")
+        .arg(tools_dir().join("autodrive_crusty_post_verdict.sh"))
+        .current_dir(d.tmp.path())
+        .env("HOME", &d.home)
+        .env("PATH", path)
+        .env("TMPDIR", &d.tmpdir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "AMPLIHACK_BIN",
+            crate::support::amplihack_bin::amplihack_bin(),
+        )
+        .env("RECIPE_VAR_crusty_review", review.to_string())
+        .env("RECIPE_VAR_crusty_verdict", "\"CLEAN\"")
+        .env("RECIPE_VAR_crusty_round_context", r#"{"pr":7}"#)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains(r#""verdict_posted":"true""#), "{}", show(&o));
 }

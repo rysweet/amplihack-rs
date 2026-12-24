@@ -151,13 +151,15 @@ fn json_message(body: &[u8]) -> Option<String> {
 }
 
 /// Makes text from GitHub or gh safe to show: the first line only, control
-/// characters (including ESC) removed, at most 300 characters, and no trailing
+/// characters (including ESC) and bidirectional controls removed, at most 300 characters, and no trailing
 /// full stop, so it can sit inside a sentence.
 pub(super) fn sanitise_remote_text(text: &str) -> String {
     let first = text.trim().lines().next().unwrap_or_default();
     let cleaned: String = first
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
         .take(300)
         .collect();
     let cleaned = cleaned.trim();
@@ -560,6 +562,16 @@ pub(super) fn parse_latest_release(body: Vec<u8>, asset_name: &str) -> Result<Up
         asset_url: asset.browser_download_url.clone(),
         checksum_url,
     })
+}
+
+#[cfg(test)]
+mod remote_text_tests {
+    #[test]
+    fn bidirectional_controls_are_removed() {
+        let marks = ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}');
+        let text: String = marks.flat_map(|c| ['a', c]).collect();
+        assert_eq!(super::sanitise_remote_text(&text), "a".repeat(9));
+    }
 }
 
 #[cfg(test)]

@@ -40,6 +40,11 @@
 //! [`Standing::next`] once its child has returned and either starts the
 //! session again with what it gets back, or stops.
 //!
+//! The split into several modules stays as it is (#3097). Each has one job
+//! (the decision, the wait for room, the lines written, the reading of the
+//! transcript, the registry entry), and `agent/` holds every file to 300
+//! lines (D23), which the parts together far exceed.
+//!
 //! This is not part of the `limit-resume` hook, which answers the
 //! usage-limit menu of a session that is still running. The two share the
 //! same definition of a login with room and nothing else: this one covers

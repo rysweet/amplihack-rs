@@ -112,7 +112,7 @@ gh api user </dev/null > "$scratch/user" 2> "$scratch/error" || status=$?
 gh_status "$status"
 [ "$status" -eq 0 ] || fail "could not read the posting identity (exit $status)"
 login="$(jq -ers 'select(length == 1) | .[0].login | strings |
-  select(test("\\A[A-Za-z0-9-]+(?:\\[bot\\])?\\z"))' "$scratch/user" 2>/dev/null)" \
+  select(test("\\A[A-Za-z0-9_-]+(?:\\[bot\\])?\\z"))' "$scratch/user" 2>/dev/null)" \
   || fail 'GitHub returned no usable posting identity'
 
 gh api "$endpoint" --paginate </dev/null > "$scratch/comments" 2> "$scratch/error" || status=$?

@@ -51,14 +51,17 @@ pub fn check_health_with(config: &XpiaConfig) -> HealthReport {
 
     let mut checks = Vec::new();
 
-    // Check 1: XPIA enabled. Off is the default, so this always passes and
-    // only reports the state. `config_summary.enabled` is the machine-readable
-    // answer to whether XPIA is scanning.
+    // Check 1: XPIA enabled. Off is the default and passes; a value that is
+    // not recognised fails, because XPIA is then off against someone's
+    // intention. `config_summary.enabled` says whether XPIA is scanning.
     checks.push(CheckResult {
         name: "xpia_enabled".into(),
-        passed: true,
+        passed: !config.enabled_unrecognised,
         message: if config.enabled {
             "XPIA defense is enabled".into()
+        } else if config.enabled_unrecognised {
+            "XPIA defense is disabled: XPIA_ENABLED has an unrecognised value (use true or false)"
+                .into()
         } else {
             "XPIA defense is disabled (default; set XPIA_ENABLED=true to opt in)".into()
         },
@@ -162,6 +165,16 @@ mod tests {
     fn default_config_is_healthy() {
         let report = check_health_with(&XpiaConfig::defaults());
         assert_eq!(report.status, HealthStatus::Healthy);
+    }
+
+    #[test]
+    fn an_unrecognised_xpia_enabled_value_fails_the_check() {
+        for (value, passed) in [("on", false), (" true ", false), ("0", true), ("", true)] {
+            let config = XpiaConfig::from_lookup(|k| (k == "XPIA_ENABLED").then(|| value.into()));
+            let report = check_health_with(&config);
+            let check = report.checks.iter().find(|c| c.name == "xpia_enabled");
+            assert_eq!(check.map(|c| c.passed), Some(passed), "{value:?}");
+        }
     }
 
     #[test]

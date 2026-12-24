@@ -53,7 +53,8 @@ pub fn relaunch_line(now: i64, name: &str, reason: &str, waited: bool) -> String
 
 /// `<ts> standing session refused session=<name> reason=<reason>`: the
 /// wrapper of a standing session did not start it again. `reason` is
-/// `launch-failed`, `gone` or `superseded`.
+/// `launch-failed`, `gone`, `superseded`, or `registry-failed` with the
+/// error after it.
 pub fn refused_line(now: i64, name: &str, reason: &str) -> String {
     line(now, "refused", name, reason, None)
 }

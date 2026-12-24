@@ -635,7 +635,7 @@ build_allow_text() {
   # The run's guidance folders (AMPLIHACK_RUN_GUIDANCE_DIRS) and, when the
   # recorded URL is a GitHub pull request, that pull request's folder. A URL
   # of any other shape is dropped, never passed on.
-  [[ "$url" =~ ^https://github\.com/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]{0,9}$ ]] || url=""
+  [[ "$url" =~ ^https://github\.com/[A-Za-z0-9_-]{1,39}/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]{0,9}$ ]] || url=""
   set -- recipe guidance show --operator-only
   [ -z "$url" ] || set -- "$@" "$url"
   "$bin" "$@" > "$out.guidance" 2>/dev/null < /dev/null; rc=$?

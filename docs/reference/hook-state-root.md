@@ -101,8 +101,9 @@ This shell check does not reject `..` components, and treats an unreadable `.git
 
 ### `AMPLIHACK_HOME` pointing at a Git checkout
 
-The launcher and `recipe run -w` can set `AMPLIHACK_HOME` to an amplihack-rs
-source checkout (a directory containing `amplifier-bundle/`). Bundle and asset
+The launcher and `recipe run -w` can set `AMPLIHACK_HOME` to the checkout of
+any repository that holds an `amplifier-bundle/` directory, amplihack-rs or
+not. Bundle and asset
 lookup still use that checkout. Runtime state does not: when
 `<AMPLIHACK_HOME>/.git` exists as a directory, file or symlink, or cannot be
 checked, hooks write under `$HOME/.amplihack/runtime/` instead, and skip the

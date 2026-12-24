@@ -20,22 +20,26 @@
 //! or others, owned by me" check.
 
 use super::GuideError;
+#[cfg(test)]
 use std::cell::Cell;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::Path;
 
+#[cfg(test)]
 thread_local! {
     static EUID_OVERRIDE: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 /// This process's effective uid, or the test override.
 pub(crate) fn euid() -> u32 {
-    EUID_OVERRIDE.with(Cell::get).unwrap_or_else(|| {
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        unsafe { libc::geteuid() }
-    })
+    #[cfg(test)]
+    if let Some(uid) = EUID_OVERRIDE.with(Cell::get) {
+        return uid;
+    }
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
 }
 
 /// Runs `f` as if this thread's effective uid were `uid`.

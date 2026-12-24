@@ -113,7 +113,9 @@ amplihack agent unregister NAME
 ```
 
 The pane refuses its next relaunch with `reason=superseded`, and the
-supervisor service no longer resumes the session. Name the cause from the pane
+supervisor service no longer resumes the session. (A refusal with
+`reason=registry-failed` is different: the registry could not be written, and
+the line gives the error.) Name the cause from the pane
 in the report. Once it is fixed, start the session again in its pane with
 `amplihack claude --supervise NAME` and the recorded options.
 

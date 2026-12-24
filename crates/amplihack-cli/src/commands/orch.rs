@@ -949,15 +949,10 @@ pub fn build_workstreams_config_with_override(
             "recipe": recipe,
         });
         // Issue #1966: copy is_critical_code through for the consensus
-        // workflow to validate. A string is kept as is and a Boolean becomes
-        // "true" or "false"; any other type is left out.
-        let criticality = match ws.get("is_critical_code") {
-            Some(serde_json::Value::String(s)) => Some(s.clone()),
-            Some(serde_json::Value::Bool(b)) => Some(b.to_string()),
-            _ => None,
-        };
-        if let Some(v) = criticality {
-            entry["is_critical_code"] = serde_json::Value::String(v);
+        // workflow to validate. Only a string is copied, which is all the
+        // workstreams file accepts.
+        if let Some(v @ serde_json::Value::String(_)) = ws.get("is_critical_code") {
+            entry["is_critical_code"] = v.clone();
         }
         entries.push(entry);
     }
