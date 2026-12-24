@@ -154,20 +154,22 @@ fn a_flat_week_within_the_margin_is_left_at_the_age_limit() {
     }
 }
 
-/// With `--models`, the live login was last seen at 39% of its session, 36%
-/// of its week and 60% of the named model's week. A login at 20%, 30% and 40%
-/// has more room in each, so it is taken when the move is due for age alone.
-/// A rotator that restarted since has the model's week from the stored
-/// reading.
+/// The live login was last seen at 39% of its session, 36% of its week and
+/// 60% of a model's week, which `--models` names or, naming none, leaves to
+/// count. A login at 20%, 30% and 40% has more room in each, so it is taken
+/// when the move is due for age alone. A rotator that restarted since has the
+/// model's week from the stored reading.
 #[test]
 fn a_login_with_more_room_in_every_figure_is_taken_for_age() {
-    for restarted in [false, true] {
+    for (restarted, named) in [(false, true), (true, true), (false, false)] {
         let f = fleet(&["alder", "birch"], &[]);
         private_run(&f, |t0| {
             let start = || {
                 let mut c = watch(&f);
                 rising_flags(&mut c);
-                c.settings.models = HostModels::of(&[LimitModel::Fable]);
+                if named {
+                    c.settings.models = HostModels::of(&[LimitModel::Fable]);
+                }
                 c
             };
             let others = |t| {
@@ -202,7 +204,7 @@ fn a_login_with_more_room_in_every_figure_is_taken_for_age() {
             assert_eq!(
                 outcome,
                 CycleOutcome::Swapped,
-                "restarted {restarted}: {log}"
+                "restarted {restarted}, named {named}: {log}"
             );
         });
     }
