@@ -310,8 +310,10 @@ A check run is **green** when it has completed with the conclusion `SUCCESS`,
 `IN_PROGRESS`, `WAITING`, `PENDING` or `REQUESTED`, and a status context is
 pending when its state is `PENDING` or `EXPECTED`. Read any other entry, or a
 completed check run whose conclusion is in neither of the first two lists, and
-classify it yourself. This applies to every check reported on the head,
-required or not.
+classify it yourself. A check run also counts as completed, whatever its status
+says, when it has a non-empty conclusion and a `completedAt` other than
+`0001-01-01T00:00:00Z`; its conclusion then says whether it is green or failing.
+This applies to every check reported on the head, required or not.
 
 Stop when every check on the head is green, or when no check is reported and
 the no-CI test in [Before Waiting on a Pending Check](#before-waiting-on-a-pending-check)

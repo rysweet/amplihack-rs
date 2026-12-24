@@ -627,7 +627,8 @@ keeps the blocking guidance wait below. See [Await-Answer](await-answer.md).
   when its status is `completed`, or when it has both a conclusion and a
   completion time, and its conclusion then says how it ended. Each time the set
   of pending check names changes, the wait writes one line naming them to the
-  turn's `wait.err`. The wait and the turn reading
+  turn's `wait.err`, and it writes one line when no check is reported yet. The
+  wait and the turn reading
   verify the target's required-check policy and PR snapshot before reporting
   a pass. A head change ends the wait. When the wait detects a change to the
   target branch, target tip, or required-check policy, it scans again in the

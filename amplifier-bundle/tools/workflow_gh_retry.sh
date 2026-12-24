@@ -1174,15 +1174,18 @@ gh_head_checks() {
 }
 
 # One pause of a CI wait, for <aggregate> <seconds>. It records which checks
-# keep the wait waiting, one line each time the set of pending names changes
-# (#3628). The caller owns `waiting`, the last set recorded.
+# keep the wait waiting, one line each time the set of pending names changes,
+# or that no check is reported yet (#3628). The caller owns `waiting`, the
+# last line recorded.
 gh_ci_wait_sleep() {
   local names
-  if names="$(jq -r '[.checks[] | select(.state == "pending") | .name | tostring
-      | gsub("[[:cntrl:]]"; " ") | .[0:120]] | unique | join(", ")' "$1")" &&
+  if names="$(jq -r 'if .checks == [] then "waiting: no check is reported yet"
+      else [.checks[] | select(.state == "pending") | .name | tostring
+        | gsub("[[:cntrl:]]"; " ") | .[0:120]] | unique
+        | if . == [] then "" else "waiting on pending checks: " + join(", ") end end' "$1")" &&
     [ "$names" != "$waiting" ]; then
     waiting="$names"
-    [ -z "$names" ] || printf 'waiting on pending checks: %s\n' "$names" >&2
+    [ -z "$names" ] || printf '%s\n' "$names" >&2
   fi
   gh_goal_command sleep "$2"
 }
