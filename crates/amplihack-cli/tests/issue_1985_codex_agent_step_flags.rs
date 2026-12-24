@@ -73,7 +73,7 @@ pub(crate) struct Launch {
     pub(crate) home: tempfile::TempDir,
 }
 
-fn tools_dir(home: &Path, step: &str) -> PathBuf {
+pub(crate) fn tools_dir(home: &Path, step: &str) -> PathBuf {
     let tools = home.join("tools");
     fs::create_dir(&tools).unwrap();
     // No host PATH: no accidental real Codex on the search path.
@@ -106,6 +106,61 @@ fn tools_dir(home: &Path, step: &str) -> PathBuf {
     tools
 }
 
+/// `amplihack codex [-- tail…]` with `home` as HOME and only `tools` on PATH.
+pub(crate) fn command(home: &Path, tools: &Path, tail: &[&str]) -> Command {
+    let mut command =
+        crate::isolated_amplihack::isolated(crate::support::amplihack_bin::amplihack_bin());
+    command.arg("codex");
+    if !tail.is_empty() {
+        command.arg("--").args(tail);
+    }
+    command
+        .env("HOME", home)
+        .env("AMPLIHACK_HOME", home.join(".amplihack"))
+        .env("PATH", tools)
+        .env("CODEX_BINARY_PATH", tools.join("codex"))
+        .env("AMPLIHACK_AGENT_BINARY", "codex")
+        .env("AMPLIHACK_NONINTERACTIVE", "1")
+        .env("AMPLIHACK_NO_FRESHNESS_CHECK", "1")
+        .env("AMPLIHACK_NO_UPDATE_CHECK", "1")
+        // No startup self-heal install: the launch path is under test, not install.
+        .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
+        .env("AMPLIHACK_DISABLE_BLARIFY", "1")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("AMPLIHACK_CODEX_BINARY_PATH")
+        .env_remove("AMPLIHACK_DEFAULT_MODEL")
+        .env_remove("AMPLIHACK_SESSION_ID")
+        .env_remove("AMPLIHACK_SESSION_DEPTH")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("CODEX_API_KEY")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("GH_TOKEN")
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("http_proxy")
+        .env_remove("https_proxy")
+        .env_remove("ALL_PROXY");
+    command
+}
+
+/// Runs `command` with `stdin` on a pipe and returns its output.
+pub(crate) fn run(mut command: Command, stdin: &[u8]) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut input = child.stdin.take().unwrap();
+        // The child may not read stdin (interactive case); ignore EPIPE.
+        let _ = input.write_all(stdin);
+    }
+    child.wait_with_output().unwrap()
+}
+
 /// Runs `amplihack codex [-- tail…]` against the fake. No amplihack option
 /// comes before `--`: the recipe runner (`amplihack-recipe-runner`,
 /// `src/adapters/cli_subprocess.rs`) sends exactly
@@ -123,54 +178,11 @@ pub(crate) fn launch_in(tail: &[&str], stdin: &[u8], cwd: Option<&Path>, step: &
     let codex_home = home.path().join(".codex");
     fs::create_dir_all(&codex_home).unwrap();
     fs::write(codex_home.join("config.toml"), HOST_CONFIG).unwrap();
-    let mut args = vec!["codex"];
-    if !tail.is_empty() {
-        args.push("--");
-        args.extend_from_slice(tail);
-    }
-    let mut child =
-        crate::isolated_amplihack::isolated(crate::support::amplihack_bin::amplihack_bin())
-            .args(&args)
-            .env("HOME", home.path())
-            .env("CODEX_HOME", &codex_home)
-            .env("AMPLIHACK_HOME", home.path().join(".amplihack"))
-            .env("PATH", &tools)
-            .env("CODEX_BINARY_PATH", tools.join("codex"))
-            .env("AMPLIHACK_AGENT_BINARY", "codex")
-            .env("AMPLIHACK_NONINTERACTIVE", "1")
-            .env("AMPLIHACK_NO_FRESHNESS_CHECK", "1")
-            .env("AMPLIHACK_NO_UPDATE_CHECK", "1")
-            // No startup self-heal install: the launch path is under test, not install.
-            .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
-            .env("AMPLIHACK_DISABLE_BLARIFY", "1")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env_remove("AMPLIHACK_CODEX_BINARY_PATH")
-            .env_remove("AMPLIHACK_DEFAULT_MODEL")
-            .env_remove("AMPLIHACK_SESSION_ID")
-            .env_remove("AMPLIHACK_SESSION_DEPTH")
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("OPENAI_API_KEY")
-            .env_remove("CODEX_API_KEY")
-            .env_remove("ANTHROPIC_API_KEY")
-            .env_remove("GH_TOKEN")
-            .env_remove("GITHUB_TOKEN")
-            .env_remove("HTTP_PROXY")
-            .env_remove("HTTPS_PROXY")
-            .env_remove("http_proxy")
-            .env_remove("https_proxy")
-            .env_remove("ALL_PROXY")
-            .current_dir(cwd.unwrap_or(home.path()))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-    {
-        let mut input = child.stdin.take().unwrap();
-        // The child may not read stdin (interactive case); ignore EPIPE.
-        let _ = input.write_all(stdin);
-    }
-    let out = child.wait_with_output().unwrap();
+    let mut command = command(home.path(), &tools, tail);
+    command
+        .env("CODEX_HOME", &codex_home)
+        .current_dir(cwd.unwrap_or(home.path()));
+    let out = run(command, stdin);
     let recorded = home.path().join("argv.txt");
     assert!(
         recorded.is_file(),

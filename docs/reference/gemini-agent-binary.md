@@ -304,7 +304,7 @@ What reads the line:
 |---|---|
 | The recipe runner's verdict | Classes the run `usage_limit` and quotes the instant (`it resets 2026-10-18T17:30:15Z`). The marker carries it as `limit_resets_at`. |
 | The auto-drive goal loop | After two turns fail on the same stop before the agent starts, waits until the stated reset comes, the Gemini login (`~/.gemini/oauth_creds.json`) changes, guidance arrives or the owner stops the run. See [Waits after a repeated pre-agent failure](autodrive-goal-loop.md#waits-after-a-repeated-pre-agent-failure). |
-| The step itself | Nothing. A Gemini step is not supervised, as a Codex or Copilot step is not: it does not wait inside the step and does not overflow to another harness. Outside auto-drive, the run ends with the verdict above, and the operator resumes it after the reset. |
+| The step itself | Nothing. A Gemini step is not supervised, as a Copilot step is not: it does not wait inside the step and does not overflow to another harness. Outside auto-drive, the run ends with the verdict above, and the operator resumes it after the reset. |
 
 `gemini` is not a value of `agent.overflow_harnesses`: no overflow adapter
 exists for it. The recipe classifier's generic 429 phrases

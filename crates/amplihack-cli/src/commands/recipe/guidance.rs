@@ -168,10 +168,12 @@ fn harness_wait(harness: &str) -> Result<(), GuideError> {
 
 /// `recipe guidance limit-wait` (issue #3599): blocks until `harness`'s
 /// login file changes, or the limit's reset comes. The reset is `reset_at`,
-/// the one the stop itself stated (issue #3819), else the one the account's
-/// reading states. Only Codex has a reading; it is taken once, when the wait
-/// starts. A `reset_at` that passed before the wait began ends it at once: it
-/// was counted from the stop, so it has come.
+/// the one the stop itself stated (issue #3819), else the one [`codex_reset`]
+/// reads. Only Codex has a reading; it is taken once, when the wait starts. A
+/// `reset_at` that passed before the wait began ends it at once: it was
+/// counted from the stop, so it has come.
+///
+/// [`codex_reset`]: crate::run_guidance::login_event::codex_reset
 ///
 /// agy's sign-in is never watched (issue #3827): its wait watches a file
 /// amplihack never writes, in a private folder of the work root, so only
@@ -188,9 +190,8 @@ fn limit_wait(harness: &str, reset_at: Option<i64>) -> Result<(), GuideError> {
     let now = chrono::Utc::now().timestamp();
     let reset = reset_at.or_else(|| {
         (harness == "codex")
-            .then(|| codex_reset(&dir))
+            .then(|| codex_reset(&dir, now))
             .flatten()
-            .filter(|r| *r > now)
     });
     let ended = arm_limit_wait(&dir, name, reset, std::os::unix::process::parent_id())?.wait()?;
     print_json(&Event {

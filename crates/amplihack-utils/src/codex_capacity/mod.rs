@@ -6,9 +6,10 @@
 //! is made. Nothing is taken from session files or any earlier reading, and
 //! an account that cannot be read gives its reason, never an older value.
 //!
-//! `amplihack profile usage` prints these readings. The Codex rotator
-//! (#2005) and Codex load balancing (#2006) are meant to use the same
-//! [`list_accounts`], [`read_all`] and [`next_choice`].
+//! `amplihack profile usage` prints these readings, and a recipe's Codex
+//! step at its limit moves by them (#2005). The Codex rotator (#2005) and
+//! Codex load balancing (#2006) are meant to use the same [`list_accounts`],
+//! [`read_all`] and [`next_choice`].
 //!
 //! Nothing here prints, and no file inside an account directory is opened:
 //! `auth.json` and `config.toml` are not read; Codex reads its own login.
@@ -225,6 +226,24 @@ pub fn list_accounts(root: &Path, home: Option<&Path>) -> std::io::Result<Vec<Ac
         }
     }
     Ok(accounts)
+}
+
+/// The accounts under the profiles root and the index of the one that the set
+/// `CODEX_HOME` is (issue #2005). `None` when it is unset or lies elsewhere.
+///
+/// The home is told by its place, so a home outside the root that an entry of
+/// the root links to is not one of them.
+pub fn own_account() -> Option<(Vec<Account>, usize)> {
+    let own = PathBuf::from(std::env::var_os("CODEX_HOME")?);
+    let root = profiles_root(std::env::var_os("HOME").as_deref().map(Path::new))?;
+    if std::fs::canonicalize(own.parent()?).ok()? != std::fs::canonicalize(&root).ok()? {
+        return None;
+    }
+    let accounts = list_accounts(&root, None).ok()?;
+    let at = accounts
+        .iter()
+        .position(|a| a.path.file_name() == own.file_name())?;
+    Some((accounts, at))
 }
 
 /// Whether `path` resolves to `root` or to one of `accounts`.

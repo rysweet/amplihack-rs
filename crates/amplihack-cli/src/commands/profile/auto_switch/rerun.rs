@@ -58,7 +58,7 @@ pub(super) use crate::commands::profile::attempt::limit_reset;
 /// all, before a byte of its prompt is read, and the run is told why. The
 /// words avoid every limit marker on purpose: no limit was met, and the
 /// recipe runner must not class this failure as one.
-const NOT_RUN_WITHOUT_A_COPY: &str = "this step was not run: its prompt comes on a pipe, and the \
+pub(crate) const NOT_RUN_WITHOUT_A_COPY: &str = "this step was not run: its prompt comes on a pipe, and the \
                                       copy of it that a retry would read could not be set up";
 
 /// The cause the prompt-loss ending names when this step's prompt could not
@@ -1188,7 +1188,11 @@ fn rerun_refusal(cut_short: bool, stdin: &mut RerunStdin) -> Option<String> {
 /// a source that failed after the last attempt stopped reading is seen
 /// too, and every line the copier writes comes before the result.
 /// Elsewhere the copier's own line is the report of that case.
-fn finish(attempt: Attempt, code: Option<i32>, stdin: &mut RerunStdin) -> Result<Option<i32>> {
+pub(crate) fn finish(
+    attempt: Attempt,
+    code: Option<i32>,
+    stdin: &mut RerunStdin,
+) -> Result<Option<i32>> {
     stdin.settle();
     let out = attempt.finish(code)?;
     Ok(cut_short_result(out, stdin))

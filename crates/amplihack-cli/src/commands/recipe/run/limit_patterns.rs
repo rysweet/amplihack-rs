@@ -115,6 +115,11 @@ const CODEX_CREDITS: &str = "your workspace is out of credits";
 /// It states no reset either.
 const CODEX_USAGE: &str = "usage limit reached. you've reached your usage limit";
 
+/// The words codex-cli prints for the same stop in the versions looked at,
+/// 0.140.0 and 0.166.0 (issue #2005). A reset may follow them, in a form
+/// that is not read: the account's live reading states it.
+const CODEX_USAGE_HIT: &str = "you've hit your usage limit";
+
 /// The words a failed Codex `exec` step ends with when the service refuses
 /// it for its rate or quota (issue #2952). The recipe runner prints them
 /// after its own `Codex exec failed with status ...` wrapper.
@@ -256,8 +261,8 @@ const CLAUDE: Patterns = Patterns {
 /// Codex's patterns (issue #2911).
 ///
 /// Codex carries neither shape Claude's row carries: its messages have no
-/// middle dot and do not open with "You've hit your ", and they state no
-/// reset to read. Whole lines ([`WholeLine`]) are the shape they do have.
+/// middle dot, and a reset that one states has a form that is not read. Whole
+/// lines ([`WholeLine`]) are the shape they do have.
 /// `rate_limit` is empty because nothing reads Codex's own 429 envelope yet,
 /// and an empty list matches nothing.
 ///
@@ -268,7 +273,7 @@ const CLAUDE: Patterns = Patterns {
 /// is a limit, so it classifies as one and waits like one. The usage-limit
 /// line needs no marker of its own: Claude's "usage limit" already matches
 /// it. The usage and rate lines are [`LimitKind::Session`], the existing
-/// fallback kind: neither names a budget, and neither states a reset.
+/// fallback kind: neither names a budget.
 const CODEX: Patterns = Patterns {
     markers: &[CODEX_CREDITS, CODEX_QUOTA],
     epoch_marker: None,
@@ -282,7 +287,7 @@ const CODEX: Patterns = Patterns {
             kind: LimitKind::Credits,
         },
         WholeLine {
-            opens: &[CODEX_USAGE],
+            opens: &[CODEX_USAGE, CODEX_USAGE_HIT],
             ends: None,
             kind: LimitKind::Session,
         },
@@ -930,6 +935,14 @@ fn whole_line_kind(p: &Patterns, line: &str) -> Option<LimitKind> {
         .iter()
         .find(|w| whole_line(line, w))
         .map(|w| w.kind)
+}
+
+/// The limit that `error`, the one error a Codex run ended with, states
+/// (issue #2005). A limit is one line, so a longer error states none.
+pub(crate) fn codex_limit(error: &str) -> Option<LimitKind> {
+    (!error.contains('\n'))
+        .then(|| whole_line_kind(&CODEX, error))
+        .flatten()
 }
 
 /// `line` without the one [`LOG_LEVELS`] prefix it may open with.

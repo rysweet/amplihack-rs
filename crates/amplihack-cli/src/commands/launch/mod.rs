@@ -26,7 +26,7 @@ mod claude_step_settings;
 /// Issue #1985 — sandbox and hook-trust flags for Codex agent steps.
 mod codex_agent_step;
 mod codex_copilot_rewrite;
-mod codex_exec_args;
+pub(crate) mod codex_exec_args;
 /// Local-model launches of `amplihack codex`: a small Codex home of
 /// amplihack's own and no hook text for the model.
 pub(crate) mod codex_local_model;

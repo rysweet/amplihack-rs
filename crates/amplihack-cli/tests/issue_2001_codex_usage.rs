@@ -125,7 +125,7 @@ struct Codex {
     limit_secs: u64,
 }
 
-fn mkfifo(path: &Path) {
+pub(crate) fn mkfifo(path: &Path) {
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
     // SAFETY: a valid NUL-terminated path and a plain mode.
     let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o600) };
