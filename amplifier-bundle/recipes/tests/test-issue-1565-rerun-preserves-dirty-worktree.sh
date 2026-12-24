@@ -558,6 +558,53 @@ else
 fi
 
 # ===========================================================================
+# #2129: a clean kept branch that is only behind the base is fast-forwarded.
+# advance_origin <repo> <name> -> one new commit on origin/main; prints its SHA.
+advance_origin() {
+    local other="${SCRATCH}/$2-other"
+    git clone --quiet "$(git -C "$1" remote get-url origin)" "${other}" 2>/dev/null
+    git -C "${other}" checkout -q main
+    echo "newer" > "${other}/newer.txt"; git -C "${other}" add newer.txt
+    git -C "${other}" commit -q -m "newer base commit"
+    git -C "${other}" push -q origin main 2>/dev/null
+    git -C "${other}" rev-parse HEAD
+}
+# behind_head <repo> -> HEAD of the kept worktree after the step ran.
+behind_head() { git -C "$1/worktrees/${TARGET_BRANCH}" rev-parse HEAD; }
+
+R="$(build_repo ff1)"; add_worktree "${R}" "${TARGET_BRANCH}"
+NEW_MAIN="$(advance_origin "${R}" ff1)"
+run_step "${R}"
+if [[ ${RUN_RC} -eq 0 && "$(behind_head "${R}")" == "${NEW_MAIN}" ]]; then
+    pass "FF1-kept-worktree" "a clean kept worktree behind the base is fast-forwarded"
+else
+    fail "FF1-kept-worktree" "kept worktree not fast-forwarded: rc=${RUN_RC}"
+fi
+
+R="$(build_repo ff2)"; git -C "${R}" branch -q "${TARGET_BRANCH}" origin/main
+NEW_MAIN="$(advance_origin "${R}" ff2)"
+run_step "${R}"
+if [[ ${RUN_RC} -eq 0 && "$(behind_head "${R}")" == "${NEW_MAIN}" ]]; then
+    pass "FF2-kept-branch" "a kept branch behind the base is fast-forwarded in its new worktree"
+else
+    fail "FF2-kept-branch" "kept branch not fast-forwarded: rc=${RUN_RC}"
+fi
+
+# The pushed branch holds a commit the base lacks: the local branch stays put.
+R="$(build_repo ff3)"; add_worktree "${R}" "${TARGET_BRANCH}"
+OLD_HEAD="$(behind_head "${R}")"
+echo "remote only" > "${R}/remote.txt"; git -C "${R}" add remote.txt; git -C "${R}" commit -q -m "remote only"
+git -C "${R}" push -q origin "HEAD:${TARGET_BRANCH}" 2>/dev/null
+git -C "${R}" reset -q --hard origin/main
+advance_origin "${R}" ff3 >/dev/null
+run_step "${R}"
+if [[ ${RUN_RC} -eq 0 && "$(behind_head "${R}")" == "${OLD_HEAD}" ]]; then
+    pass "FF3-remote-ahead" "a branch whose pushed copy is not in the base is left as it was"
+else
+    fail "FF3-remote-ahead" "expected the branch to stay at ${OLD_HEAD}: rc=${RUN_RC}"
+fi
+
+# ===========================================================================
 echo ""
 echo "--- Summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ---"
 if [[ ${FAIL_COUNT} -gt 0 ]]; then

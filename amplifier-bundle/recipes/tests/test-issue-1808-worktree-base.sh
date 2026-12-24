@@ -129,6 +129,13 @@ CAND="$B3_OUT/feat/x"
 AMPLIHACK_WORK_ROOT="$ROOT" AMPLIHACK_WORK_ROOT_EXPLICIT=1 \
     bash "$ROOT_HELPER" assert-not-nested "$CAND" "$MAIN" >/dev/null 2>&1; rc=$?
 check B10 "assert-not-nested accepts the external base" test "$rc" = 0
+# #2676: a worktree list that cannot be read proves nothing, so it is refused.
+mkdir -p "$WORK/badgit"
+printf '#!/usr/bin/env bash\ncase " $* " in *" worktree list "*) exit 128 ;; esac\nexec %q "$@"\n' \
+    "$(command -v git)" > "$WORK/badgit/git"
+chmod +x "$WORK/badgit/git"
+PATH="$WORK/badgit:$PATH" bash "$ROOT_HELPER" assert-not-nested "$CAND" "$MAIN" >/dev/null 2>&1; rc=$?
+check B10 "assert-not-nested refuses when git cannot list the worktrees" test "$rc" != 0
 
 echo "workflow_branch_name.sh under an explicit work root"
 
@@ -268,34 +275,32 @@ check T1 "the five runtime folders exist" rt_dirs_exist "$WORK/xdg/amplihack-run
 out="$(AMPLIHACK_RUNTIME_ROOT="$WORK/given" XDG_RUNTIME_DIR="$WORK/xdg" bash "$RT_ROOT" feat/x 2>/dev/null)"; rc=$?
 check T2 "a set AMPLIHACK_RUNTIME_ROOT is kept" bash -c '[[ "$1" = 0 && "$2" = "$3/given" ]]' _ "$rc" "$out" "$WORK"
 check T2 "the five runtime folders exist under it" rt_dirs_exist "$WORK/given"
-# T3 keeps the real helper's fallback selection and checks all five mkdir
-# destinations, but maps its filesystem writes into an owned fixture.
-RT_TMP_BRANCH="issue-1808-test-$$-${RANDOM}"
-RT_TMP_FIXTURE="$(mktemp -d "${WORK:?}/runtime-fallback.XXXXXX")" || exit 2
-: "${RT_TMP_FIXTURE:?}"
-rt_private_fallback() (
-    export RT_FALLBACK_BRANCH="${RT_TMP_BRANCH:?}" RT_FALLBACK_FIXTURE="${RT_TMP_FIXTURE:?}"
+# T3 (#1995): without XDG_RUNTIME_DIR the root is private to this user, under
+# TMPDIR. The mkdir guard keeps an older helper from writing to the shared /tmp.
+rt_fallback() (  # rt_fallback <tmpdir> <branch>
     mkdir() {
-        [[ "${1:-}" == -p ]] || return 2
-        shift
-        local path suffix
-        for path in "$@"; do
-            case "${path}" in
-                "/tmp/amplihack-runtime/${RT_FALLBACK_BRANCH:?}/"*) ;;
-                *) echo "unexpected runtime fallback mkdir destination: ${path}" >&2; return 2 ;;
-            esac
-            suffix="${path#"/tmp/amplihack-runtime/${RT_FALLBACK_BRANCH:?}/"}"
-            case "${suffix}" in locks|reflection|logs|metrics|provenance) ;; *) return 2 ;; esac
-            command mkdir -p "${RT_FALLBACK_FIXTURE:?}/runtime/${suffix:?}" || return $?
-        done
+        case " $* " in *" /tmp/amplihack-runtime"*) return 2 ;; esac
+        command mkdir "$@"
     }
     export -f mkdir
-    env -u AMPLIHACK_RUNTIME_ROOT -u XDG_RUNTIME_DIR bash "${RT_ROOT:?}" "${RT_TMP_BRANCH:?}"
+    umask 022
+    env -u AMPLIHACK_RUNTIME_ROOT -u XDG_RUNTIME_DIR TMPDIR="$1" bash "${RT_ROOT:?}" "$2"
 )
-out="$(rt_private_fallback 2>/dev/null)"; rc=$?
-check T3 "without XDG_RUNTIME_DIR the root is /tmp/amplihack-runtime/<branch>" \
-    bash -c '[[ "$1" = 0 && "$2" = "/tmp/amplihack-runtime/$3" ]]' _ "$rc" "$out" "$RT_TMP_BRANCH"
-check T3 "the five fallback folders exist inside the owned fixture" rt_dirs_exist "${RT_TMP_FIXTURE:?}/runtime"
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+all_private() { local d; for d in "$@"; do [ "$(mode_of "$d")" = 700 ] || return 1; done; }
+RT_TMP="$WORK/rt-tmp"; mkdir -p "$RT_TMP"
+RT_USER_DIR="$RT_TMP/amplihack-runtime-$(id -u)"
+out="$(rt_fallback "$RT_TMP" feat/x 2>/dev/null)"; rc=$?
+check T3 "without XDG_RUNTIME_DIR the root is a per-user folder under TMPDIR" \
+    bash -c '[[ "$1" = 0 && "$2" = "$3/feat/x" ]]' _ "$rc" "$out" "$RT_USER_DIR"
+check T3 "the five fallback folders exist" rt_dirs_exist "$RT_USER_DIR/feat/x"
+check T3 "every level of the fallback is mode 700" all_private \
+    "$RT_USER_DIR" "$RT_USER_DIR/feat" "$RT_USER_DIR/feat/x" "$RT_USER_DIR/feat/x/logs"
+RT_TMP_LINK="$WORK/rt-tmp-link"; mkdir -p "$RT_TMP_LINK" "$WORK/rt-victim"
+ln -s "$WORK/rt-victim" "$RT_TMP_LINK/amplihack-runtime-$(id -u)"
+out="$(rt_fallback "$RT_TMP_LINK" feat/x 2>/dev/null)"; rc=$?
+check T3 "a symlinked per-user folder is refused and nothing is written through it" \
+    bash -c '[[ "$1" != 0 && -z "$2" && -z "$(ls -A "$3")" ]]' _ "$rc" "$out" "$WORK/rt-victim"
 out="$(bash "$RT_ROOT" 2>&1)"; rc=$?
 check T4 "no branch name is an error" bash -c '[[ "$1" = 1 && "$2" = *usage* ]]' _ "$rc" "$out"
 : > "$WORK/blocker"
@@ -339,17 +344,20 @@ new_origin_repo() {
 }
 run_step04() {  # run_step04 <repo> [pr_number]; sets out, err, rc
     out="$(cd "$1" && env -u AMPLIHACK_RUNTIME_ROOT HOME="$WORK/home" AMPLIHACK_HOME="$STALE" \
-        XDG_RUNTIME_DIR="$WORK/xdg-step" PATH="$GH_DIR:$PATH" REPO_PATH="$1" \
+        XDG_RUNTIME_DIR="$WORK/xdg-step" TMPDIR="$WORK/step-tmp" PATH="$GH_DIR:$PATH" REPO_PATH="$1" \
         TASK_DESCRIPTION="stale bundle check" ISSUE_NUMBER=1808 BRANCH_PREFIX=feat PR_NUMBER="${2:-}" \
         bash "$STEP04" 2>"$WORK/step04.err")"; rc=$?; err="$(cat "$WORK/step04.err")"
 }
+mkdir -p "$WORK/step-tmp"
 PLAIN="$WORK/plain"
 new_origin_repo "$PLAIN"
 run_step04 "$PLAIN"
 check M1 "a TOOLS_DIR without workflow_runtime_root.sh still sets up the worktree" \
     bash -c '[[ "$1" = 0 && "$2" = *"\"worktree_path\": \"$3/worktrees/feat/issue-1808-"* ]]' _ "$rc" "$out" "$PLAIN"
-check M1 "the runtime root and its five folders are made inline" \
-    bash -c '[[ "$1" = *"\"runtime_root\": \"$2/xdg-step/amplihack-runtime/feat/issue-1808-"* ]] && ls -d "$2"/xdg-step/amplihack-runtime/feat/issue-1808-*/provenance >/dev/null' _ "$out" "$WORK"
+step_rt="$(sed -n 's/.*"runtime_root": "\([^"]*\)".*/\1/p' <<<"$out")"
+check M1 "the runtime root and its five folders are made inline, in a fresh private folder" \
+    bash -c '[[ "$1" = "$2"/step-tmp/amplihack-runtime.?* && -d "$1/provenance" ]]' _ "$step_rt" "$WORK"
+check M1 "the inline runtime root is mode 700" all_private "$step_rt" "$step_rt/logs"
 check M2 "a root helper without \`base\` is not asked for it" bash -c '[[ "$1" != *"unknown operation base"* ]]' _ "$err"
 run_step04 "$PLAIN" 342
 check M3 "pr_number with no tier holding workflow_pr_branch.sh fails with its name" \

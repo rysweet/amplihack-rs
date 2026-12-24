@@ -49,12 +49,12 @@ fn plan(fx: &Fx, branch: &str, envs: &[(&str, &str)]) -> Run {
     fx.tool(PLANNER, &fx.caller, &[caller, caller, branch], envs)
 }
 
-fn assert_plans(fx: &Fx, run: &Run, expected: &str, why: &str) {
+fn assert_plans(fx: &Fx, run: &Run, verb: &str, expected: &str, why: &str) {
     assert_eq!(run.code, Some(0), "{why}\n{}", run.describe());
     assert_eq!(
         run.stdout,
-        format!("{expected}\n"),
-        "{why}: the alias alone on stdout"
+        format!("{verb} {expected}\n"),
+        "{why}: the action and the alias on stdout (#1790)"
     );
     let caller = fx.caller.to_str().unwrap();
     let upstream = format!("origin/{BRANCH}");
@@ -113,6 +113,7 @@ fn planner_contract() {
     assert_plans(
         &fx,
         &plan(&fx, BRANCH, &[]),
+        "create",
         &alias(1),
         "a clean, pushed caller",
     );
@@ -126,7 +127,7 @@ fn planner_writes_nothing() {
     let fx = Fx::new();
     fx.on_pushed_branch();
     let before = repo_state(&fx);
-    assert_plans(&fx, &plan(&fx, BRANCH, &[]), &alias(1), "fresh");
+    assert_plans(&fx, &plan(&fx, BRANCH, &[]), "create", &alias(1), "fresh");
     assert_eq!(
         repo_state(&fx),
         before,
@@ -135,7 +136,7 @@ fn planner_writes_nothing() {
 
     fx.alias_worktree(&alias(1), BRANCH);
     let before = repo_state(&fx);
-    assert_plans(&fx, &plan(&fx, BRANCH, &[]), &alias(1), "reuse");
+    assert_plans(&fx, &plan(&fx, BRANCH, &[]), "reuse", &alias(1), "reuse");
     assert_eq!(
         repo_state(&fx),
         before,
@@ -149,7 +150,7 @@ fn planner_writes_nothing() {
         &["branch", "-q", "--track", &alias(1), "origin/main"],
     );
     let before = repo_state(&fx);
-    assert_plans(&fx, &plan(&fx, BRANCH, &[]), &alias(2), "skip");
+    assert_plans(&fx, &plan(&fx, BRANCH, &[]), "create", &alias(2), "skip");
     assert_eq!(repo_state(&fx), before, "skip: the planner wrote something");
 }
 
@@ -214,7 +215,7 @@ fn planner_ignores_inherited_git_dir() {
         ],
     );
 
-    assert_plans(&fx, &run, &alias(1), "inherited GIT_DIR");
+    assert_plans(&fx, &run, "create", &alias(1), "inherited GIT_DIR");
     assert!(
         other.join("o.txt").is_file(),
         "the other repository is not touched"

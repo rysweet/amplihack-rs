@@ -352,6 +352,25 @@ else
 fi
 
 # ===========================================================================
+# #2153: the conventional fallback path is made physical before it is used.
+echo ""
+echo "--- #2153: cleanup_on_failure through a symlinked repository path ---"
+REPO="$(build_repo b8)"
+git -C "${REPO}" branch feat/x origin/main
+git -C "${REPO}" worktree add -q --detach "${REPO}/worktrees/feat/x" origin/main
+ln -s "${REPO}" "${TEST_TMP}/b8-link"
+mkdir -p "${TEST_TMP}/b8-bin"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >> %q\n' "${TEST_TMP}/b8-args" > "${TEST_TMP}/b8-bin/amplihack"
+chmod +x "${TEST_TMP}/b8-bin/amplihack"
+PHYSICAL="$(cd "${REPO}/worktrees/feat/x" && pwd -P)"
+PATH="${TEST_TMP}/b8-bin:${PATH}" bash "${HELPER}" cleanup_on_failure "${TEST_TMP}/b8-link" feat/x >/dev/null 2>&1 || true
+if grep -qxF -- "${PHYSICAL}" "${TEST_TMP}/b8-args" 2>/dev/null; then
+    pass "B8-physical-path" "the fallback worktree path is resolved before cleanup"
+else
+    fail "B8-physical-path" "cleanup was not given ${PHYSICAL}: $(tr '\n' ' ' < "${TEST_TMP}/b8-args" 2>/dev/null)"
+fi
+
+# ===========================================================================
 # Summary
 # ===========================================================================
 echo ""

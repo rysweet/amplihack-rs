@@ -194,6 +194,7 @@ run_step() {
             AMPLIHACK_HOME="${ahome}" \
             REPO_PATH="${repo}" \
             WORKTREE_DIR="${wtd}" \
+            EXISTING_BRANCH="${STEP_EXISTING_BRANCH:-}" \
             TASK_DESCRIPTION="${STEP_TASK_DESC}" \
             bash "${STEP_SCRIPT}"
     ) >"${out}" 2>"${err}" </dev/null || RUN_RC=$?
@@ -822,6 +823,22 @@ if wt_list "${R}" | grep -qF -- "${BUSY}" || wt_registered "${R}" "${_tmpwt}" ||
     harness "S13-state2 busy branch still has a worktree; scenario would not be state 2"
 fi
 s13_check S13-state2 no
+
+# --- S14 (#1664): the existing-branch path refuses a name that could forge the
+# JSON line, before it adds a worktree.
+R="$(build_repo s14)"
+BAD_BRANCH='feat/a"b'
+git -C "${R}" branch -q -- "${BAD_BRANCH}" origin/main || harness "S14 could not create the branch"
+WTS_BEFORE="$(wt_list "${R}")"
+# This path also needs the branch fetch helper beside the deconflict helper.
+AHOME_PR="${SCRATCH}/ahome-pr"; mkdir -p "${AHOME_PR}/amplifier-bundle/tools"
+cp -- "${HELPER}" "${HELPER%/*}/workflow_pr_branch.sh" "${AHOME_PR}/amplifier-bundle/tools/"
+STEP_EXISTING_BRANCH="${BAD_BRANCH}" run_step "${R}" "${AHOME_PR}"
+if [[ ${RUN_RC} -ne 0 && -z "${RUN_JSON}" && "$(wt_list "${R}")" == "${WTS_BEFORE}" ]]; then
+    pass "S14-refuses" "existing branch containing '\"' is refused with no JSON and no worktree"
+else
+    fail "S14-refuses" "existing branch containing '\"': rc=${RUN_RC} json='${RUN_JSON}'"
+fi
 
 # ===========================================================================
 echo ""
