@@ -605,6 +605,18 @@ else
     fail "FF3-remote-ahead" "expected the branch to stay at ${OLD_HEAD}: rc=${RUN_RC}"
 fi
 
+# The base starts to track a path that is ignored in the kept worktree.
+R="$(build_repo ff4)"; add_worktree "${R}" "${TARGET_BRANCH}"
+echo "newer.txt" >> "${R}/.git/info/exclude"
+echo "mine" > "${R}/worktrees/${TARGET_BRANCH}/newer.txt"
+advance_origin "${R}" ff4 >/dev/null
+run_step "${R}"
+if [[ ${RUN_RC} -eq 0 && "$(cat "${R}/worktrees/${TARGET_BRANCH}/newer.txt")" == "mine" ]]; then
+    pass "FF4-ignored-file" "a fast-forward does not overwrite a git-ignored file"
+else
+    fail "FF4-ignored-file" "the ignored file was overwritten: rc=${RUN_RC}"
+fi
+
 # ===========================================================================
 echo ""
 echo "--- Summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ---"

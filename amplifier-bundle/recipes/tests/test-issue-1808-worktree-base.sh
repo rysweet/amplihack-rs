@@ -348,7 +348,7 @@ new_origin_repo() {
     git -C "$1" remote set-head origin main
 }
 run_step04() {  # run_step04 <repo> [pr_number]; sets out, err, rc
-    out="$(cd "$1" && env -u AMPLIHACK_RUNTIME_ROOT HOME="$WORK/home" AMPLIHACK_HOME="$STALE" \
+    out="$(cd "$1" && env -u AMPLIHACK_RUNTIME_ROOT ${GIVEN_RT:+AMPLIHACK_RUNTIME_ROOT="$GIVEN_RT"} HOME="$WORK/home" AMPLIHACK_HOME="$STALE" \
         XDG_RUNTIME_DIR="$WORK/xdg-step" TMPDIR="$WORK/step-tmp" PATH="$GH_DIR:$PATH" REPO_PATH="$1" \
         TASK_DESCRIPTION="stale bundle check" ISSUE_NUMBER=1808 BRANCH_PREFIX=feat PR_NUMBER="${2:-}" \
         bash "$STEP04" 2>"$WORK/step04.err")"; rc=$?; err="$(cat "$WORK/step04.err")"
@@ -364,6 +364,10 @@ check M1 "the runtime root and its five folders are made inline, in a fresh priv
     bash -c '[[ "$1" = "$2"/step-tmp/amplihack-runtime.?* && -d "$1/provenance" ]]' _ "$step_rt" "$WORK"
 check M1 "the inline runtime root is mode 700" all_private "$step_rt" "$step_rt/logs"
 check M2 "a root helper without \`base\` is not asked for it" bash -c '[[ "$1" != *"unknown operation base"* ]]' _ "$err"
+mkdir -p "$WORK/given-inline"; chmod 755 "$WORK/given-inline"
+GIVEN_RT="$WORK/given-inline" run_step04 "$PLAIN"
+check M1 "the inline fallback leaves the mode of a given folder unchanged" \
+    test "$rc:$(mode_of "$WORK/given-inline")" = 0:755
 run_step04 "$PLAIN" 342
 check M3 "pr_number with no tier holding workflow_pr_branch.sh fails with its name" \
     bash -c '[[ "$1" = 1 && "$2" = *"workflow_pr_branch.sh not found"* ]]' _ "$rc" "$err"
