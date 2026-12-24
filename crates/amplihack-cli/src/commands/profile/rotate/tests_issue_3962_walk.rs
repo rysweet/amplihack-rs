@@ -25,6 +25,10 @@ use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixt
 /// the home-key exception near the line.
 #[path = "tests_issue_3965_walk.rs"]
 mod issue_3965;
+/// Issue #4036: the figures carried through a run of 429s, and the room a
+/// target needs when there is no rate to carry them by.
+#[path = "tests_issue_4036_walk.rs"]
+mod issue_4036;
 
 const LOGINS: [&str; 4] = ["work", "alder", "birch", "spare"];
 
