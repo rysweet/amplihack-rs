@@ -27,8 +27,10 @@
 //!   whatever either week; one the week alone makes due is exempt. With no
 //!   target, the cycle stays ([`NoMove::NoSessionRoom`]) or overflow rules
 //!   apply.
-//! - Ranked ([`order`]): see its comment. Issue #4026: on the room for the
-//!   models this host's sessions use as well ([`model_room`]).
+//! - Ranked ([`order`]): see its comment. Issue #4046: on one figure for the
+//!   session, the all-models week and the weeks of the models this host's
+//!   sessions use ([`model_room`]). Issue #4034: the credit fallback last
+//!   (`fallback_last.rs`).
 
 use super::super::settings::Settings;
 use super::{Measured, Reading, Reason, needs_swap};
@@ -205,23 +207,21 @@ fn week_of(m: &Measured) -> f64 {
     }
 }
 
-/// The ranking of two eligible logins with room now (F3): one with room
-/// ([`Measured::with_room`]) live in no other rotator, then one live in another
-/// (#3157); then model room (#3689; #4026: for a host that names its models,
-/// [`model_room`]), session below `--session-at`, more weekly room for those
-/// models, more room, lower week, not live elsewhere, name in byte order.
+/// The ranking of two eligible logins with room now (F3): the group
+/// ([`Measured::place`]), so the credit fallback comes after every other
+/// login with room (#4034); then model room (#3689, #4026,
+/// [`model_room::class`]), session below `--session-at`, more room (#4046: for
+/// a host that names its models, [`model_room::room`]), lower week, not live
+/// elsewhere, name in byte order.
 pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Ordering {
     let class = |m: &Measured| model_room::class(s, m);
-    let weekly = |m: &Measured| model_room::weekly(s, m);
     let tier = |m: &Measured| past_at(m, s.session_at);
-    let room = |m: &Measured| m.with_room(s);
-    let group = |m: &Measured| (!room(m), room(m) && m.live_elsewhere);
-    group(a.0)
-        .cmp(&group(b.0))
+    let room = |(m, now): (&Measured, u8)| model_room::room(s, m).unwrap_or(now);
+    a.0.place(s)
+        .cmp(&b.0.place(s))
         .then_with(|| class(a.0).cmp(&class(b.0)))
         .then_with(|| tier(a.0).cmp(&tier(b.0)))
-        .then_with(|| weekly(b.0).cmp(&weekly(a.0)))
-        .then_with(|| b.1.cmp(&a.1))
+        .then_with(|| room(b).cmp(&room(a)))
         .then_with(|| week_of(a.0).total_cmp(&week_of(b.0)))
         .then_with(|| a.0.live_elsewhere.cmp(&b.0.live_elsewhere))
         .then_with(|| {
@@ -272,7 +272,7 @@ pub fn swap_reason(s: &Settings, to: &Reading) -> Reason {
     }
 }
 
-// Issue #4026: the room for the models this host's sessions use.
+// Issues #4026, #4046: the room for the models this host's sessions use.
 #[path = "target_model_room.rs"]
 pub(in crate::commands::profile::rotate) mod model_room;
 

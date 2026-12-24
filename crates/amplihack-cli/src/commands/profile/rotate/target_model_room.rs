@@ -1,15 +1,17 @@
 //! Issue #4026: the room a login has for the models this host's sessions
 //! use (`--models`), as the ranking of swap targets reads it.
 //!
-//! The smaller of the room for the model and the all-models room decides. A
-//! login with no figure for the model ranks beside those with one, on its
-//! all-models room: that is the most the smaller of the two can be, and the
-//! login is read for the model before it is taken (`fresh_model.rs`). When
-//! that read gives no figure, the login ranks after those with a figure and
-//! room, for that cycle. One whose model week is spent ranks last. Where
-//! several models are named, the room for the model is the smallest over
-//! those with a figure.
-//! With no model named, only a spent model week counts, as before (#3689).
+//! Issue #4046: one figure decides ([`room`]): what the session, the
+//! all-models week and the week of each named model leave, whichever is
+//! fullest, since that window stops the work first. So a few points of weekly
+//! room never outweigh a session that is nearly spent. A login with no figure
+//! for the model ranks beside those with one, on its session and all-models
+//! week: that is the most the figure can be, and the login is read for the
+//! model before it is taken (`fresh_model.rs`). When that read gives no
+//! figure, the login ranks after those with a figure and room, for that
+//! cycle. One whose model week is spent ranks last ([`class`]).
+//! With no model named, the ranking uses the room now (`target::fit`), and
+//! only a spent model week counts beside it, as before (#3689).
 
 use super::super::super::settings::{HostModels, Settings};
 use super::super::{Measured, Reading, Win};
@@ -39,20 +41,20 @@ pub fn class(s: &Settings, m: &Measured) -> u8 {
     }
 }
 
-/// The whole points of weekly room for the named models: the smaller of
-/// the model's room and the all-models room, or the all-models room with no
-/// figure for them. `None` when no model is named.
-pub fn weekly(s: &Settings, m: &Measured) -> Option<u8> {
+/// The whole points of room for the named models: 100 less the largest of
+/// the session, the all-models week and the week of each named model with a
+/// figure. `None` when no model is named.
+pub fn room(s: &Settings, m: &Measured) -> Option<u8> {
     if s.models.is_empty() {
         return None;
     }
-    let read = match m.reading {
-        Reading::Measured { week, .. } => week,
-        Reading::Exhausted { .. } | Reading::Failed => 100.0,
+    let (session, read) = match m.reading {
+        Reading::Measured { session, week } => (session, week),
+        Reading::Exhausted { .. } | Reading::Failed => (100.0, 100.0),
     };
     let all = m.windows.week.map_or(read, |w: Win| w.used);
+    let most = used(s, m).map_or(all, |model| model.max(all)).max(session);
     // Clamped to 0..=100, so the cast is exact.
-    let most = used(s, m).map_or(all, |model| model.max(all));
     Some((100.0 - most).clamp(0.0, 100.0).floor() as u8)
 }
 
