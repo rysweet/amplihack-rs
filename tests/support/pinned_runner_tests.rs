@@ -448,6 +448,18 @@ fn resolve_once_returns_the_first_success() {
     );
 }
 
+// ---- prepare_cache --------------------------------------------------
+
+#[test]
+fn prepare_cache_makes_an_existing_folder_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o777)).unwrap();
+    prepare_cache(dir.path());
+    let mode = fs::metadata(dir.path()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
 // ---- pinned_runner (builds or reuses the pinned runner) -------------
 
 /// Exercises the real resolution: with no override this builds the pinned

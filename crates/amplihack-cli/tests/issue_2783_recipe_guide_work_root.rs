@@ -1314,12 +1314,15 @@ fn a_rejected_hostile_run_folder_is_named_in_the_not_found_line_as_an_escape() {
 }
 
 /// Issue #2614: a run folder passed over for its `run.json` is named.
+/// Issue #4081: the warning does not repeat what the file holds.
 #[test]
 fn an_unparsable_run_json_is_warned_about() {
     let f = GuideFixture::new();
     let run = f.make_run(RUN_FOLDER, CORRELATION);
-    fs::write(run.join("run.json"), "not json").unwrap();
+    let wrong_type = r#"{"run_id":"x","attempts":"INVENTED-VALUE-4081"}"#;
+    fs::write(run.join("run.json"), wrong_type).unwrap();
     let o = f.guide(&[CORRELATION, "-"], Some(b"keep the API"));
+    assert!(!stderr(&o).contains("INVENTED-VALUE-4081"), "{}", show(&o));
     assert_eq!(o.status.code(), Some(1), "{}", show(&o));
     assert!(
         stderr(&o).contains(&run.display().to_string()),

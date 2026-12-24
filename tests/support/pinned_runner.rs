@@ -215,14 +215,19 @@ fn default_receipt(bin: &Path) -> PathBuf {
         .unwrap_or_else(|| panic!("runner {} has no install root above it", bin.display()))
 }
 
-/// Reuse `<cache>/<pin>` or build the pin into it, under a blocking lock on
-/// `<cache>/<pin>.lock` shared by every test binary in the workspace.
-fn build_or_reuse(cache: &Path, pin: &str) -> PathBuf {
+/// Create the cache folder.
+pub(crate) fn prepare_cache(cache: &Path) {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(cache)
         .unwrap_or_else(|error| panic!("create {}: {error}", cache.display()));
+}
+
+/// Reuse `<cache>/<pin>` or build the pin into it, under a blocking lock on
+/// `<cache>/<pin>.lock` shared by every test binary in the workspace.
+fn build_or_reuse(cache: &Path, pin: &str) -> PathBuf {
+    prepare_cache(cache);
     let lock_path = cache.join(format!("{pin}.lock"));
     let lock = OpenOptions::new()
         .create(true)
