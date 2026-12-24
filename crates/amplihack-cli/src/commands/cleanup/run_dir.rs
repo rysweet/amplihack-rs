@@ -896,6 +896,14 @@ impl RunWorkspace {
         match self {
             Self::Scoped { mut scope, guard } => {
                 let runtime = guard.remove();
+                let sweep = sweep && super::cleanup_on_exit_enabled();
+                // Issue #2676: the sweep also runs when the runtime folder
+                // cannot be vouched for. It then runs before the report gives
+                // the run an end time, so that the run still counts as live
+                // and the sweep leaves the folder the error calls retained.
+                if sweep && runtime.is_err() {
+                    super::sweep::end_of_run(&scope.work_root);
+                }
                 scope.report.ended_at = Some(now_rfc3339());
                 scope.report.outcome = if runtime.is_err() {
                     Outcome::Failure
@@ -932,9 +940,8 @@ impl RunWorkspace {
                     },
                     &super::build_output::Launch::from_env(),
                 );
-                // Issue #2676: the sweep also runs when this run's result is a
-                // failure to vouch for its runtime folder or write its report.
-                if sweep && super::cleanup_on_exit_enabled() {
+                // Issue #2676: it also runs when the report cannot be written.
+                if sweep && runtime.is_ok() {
                     super::sweep::end_of_run(&scope.work_root);
                 }
                 match (runtime, report) {
