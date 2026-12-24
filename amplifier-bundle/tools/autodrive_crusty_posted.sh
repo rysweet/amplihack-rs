@@ -15,7 +15,7 @@
 # as a dry run cannot meet criterion 3 from the PR and Crusty would only
 # repeat itself. Always exits 0.
 set -uo pipefail
-RECORD="${AUTODRIVE_ROUND_RECORD:-}"
+RECORD="${RECIPE_VAR_autodrive_round_record:-}"
 if [ -z "$RECORD" ] || [ ! -f "$RECORD" ] || [ -L "$RECORD" ]; then
   echo "WARNING: no round record; the posted verdict is not recorded [autodrive_crusty_posted]" >&2
   exit 0

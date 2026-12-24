@@ -151,39 +151,40 @@ if goal_is_pr "$PR"; then
 fi
 
 # --- reviews: GitHub's and the Crusty rounds' --------------------------------
-# One line per round, read once with --slurpfile. The list never goes through
-# argv, where Linux caps one argument at 128 KiB: a long run's rounds would
-# pass that, and the whole section would be lost. A round that cannot be read
-# is listed by name with its error, so it never reads as "no verdict".
-#
-# #3160: each minor finding shows its outcome from the run's outcome ledger,
-# joined on the name minor:<id> for display only: fixed or filed when that
-# entry is met with that treatment, else open. A ledger that cannot be read
-# shows every finding open; the rest of the reading is kept. The ledger is
-# indexed by name once here (the last entry of a name wins), so each round
-# looks its findings up instead of scanning the whole ledger per finding.
-if [ -n "$STATE" ] && goal_json_file "$STATE/outcomes.json" 524288 \
-  && jq -c '.outcomes | if type == "array" then . else [] end
-    | reduce (.[] | objects | select(.name | type == "string")) as $x ({}; .[$x.name] = $x)' \
-    "$STATE/outcomes.json" > "$S/ledger.json" 2>/dev/null; then :
-else echo '{}' > "$S/ledger.json"; fi
+# One line per round, read once with --slurpfile: argv caps one argument at 128
+# KiB, which a long run's rounds pass. A round that cannot be read is listed
+# with its error, so it never reads as "no verdict". #3160, #3208: each minor
+# finding shows the outcome of minor:<round>:<id> (ids repeat across rounds),
+# for display only; the last entry of a name wins, and anything but met as
+# fixed or filed is open. #3207: a ledger that is unusable or has bad entries is
+# listed with its error too.
+: > "$S/crusty.jsonl"
+round_err() { jq -cn --arg n "${1##*/}" --arg e "$2" '{record:$n, error:$e}' >> "$S/crusty.jsonl"; }
+echo '{}' > "$S/ledger.json"; L="$STATE/outcomes.json" LE=""
+if [ -n "$STATE" ] && { [ -e "$L" ] || [ -L "$L" ]; }; then
+  if goal_json_file "$L" 524288 && jq -ce '.outcomes | arrays
+      | reduce (.[] | objects | select(.name | type == "string")) as $x ({}; .[$x.name] = $x)' "$L" > "$S/ledger.new" 2>/dev/null; then
+    mv -- "$S/ledger.new" "$S/ledger.json"
+    jq -e '.outcomes | all(.[]; type == "object" and (.name | type == "string"))' "$L" >/dev/null || LE="the outcome ledger has malformed entries, which are skipped"
+  else LE="the outcome ledger could not be read"; fi
+fi
 MINOR_JQ='($led[0] // {}) as $L
   | [.[] | objects | {id, summary}] | .[:50]
   | map(. as $m
     | (if $m.id == null then null else ($m.id | tostring | .[0:64]) end) as $id
-    | (if $id == null then null else $L["minor:" + $id] end) as $e
+    | (if $id == null then null else "minor:" + $round + ":" + $id end) as $name
+    | (if $name == null then null else $L[$name] end) as $e
     | (if $e.status == "met" and ($e.treatment == "fixed" or $e.treatment == "filed") then $e.treatment else "open" end) as $o
     | {id:$id, summary:$m.summary, outcome:$o}
+      + (if $name == null then {} else {name:$name} end)
       + (if ($e.evidence | type) == "string" and $e.evidence != "" then {evidence:($e.evidence | .[0:300])} else {} end)
       + (if ($e.reason | type) == "string" and $e.reason != "" then {reason:($e.reason | .[0:300])} else {} end))'
-: > "$S/crusty.jsonl"
-round_err() { jq -cn --arg n "${1##*/}" --arg e "$2" '{record:$n, error:$e}' >> "$S/crusty.jsonl"; }
 for f in "$STATE"/crusty-round-*.json; do
   [ -e "$f" ] || [ -L "$f" ] || continue
   goal_json_file "$f" 65536 || { round_err "$f" "the round record is not a regular JSON object file of at most 64 KiB"; continue; }
-  MINOR='[]'; ME=""
+  MINOR='[]'; ME=""; R="${f##*/crusty-round-}"
   if [ -f "$f.minor" ] && [ ! -L "$f.minor" ]; then
-    MINOR="$(head -c 65536 -- "$f.minor" | jq -c -s --slurpfile led "$S/ledger.json" "$MINOR_JQ" 2>/dev/null)" && [ -n "$MINOR" ] \
+    MINOR="$(head -c 65536 -- "$f.minor" | jq -c -s --arg round "${R%.json}" --slurpfile led "$S/ledger.json" "$MINOR_JQ" 2>/dev/null)" && [ -n "$MINOR" ] \
       || { MINOR='[]'; ME="the round's minor findings could not be read"; }
   elif [ -e "$f.minor" ] || [ -L "$f.minor" ]; then
     ME="the round's minor findings could not be read"
@@ -192,6 +193,7 @@ for f in "$STATE"/crusty-round-*.json; do
     concerns:.concern_count, minor_findings:$m} + (if $me == "" then {} else {error:$me} end)' "$f" >> "$S/crusty.jsonl" 2>/dev/null \
     || round_err "$f" "the round record could not be read"
 done
+[ -z "$LE" ] || round_err "$L" "$LE" # after the rounds, which keep their places
 RV_RC=1
 if [ "$PR_READ" = true ]; then
   gh_rest_pages "repos/$PR_REPO/pulls/$PR/reviews" "$cache" \

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mechanical round-record writer extracted from step-06; no decision policy.
 set -uo pipefail
-RECORD="${AUTODRIVE_ROUND_RECORD:-}"
+RECORD="${RECIPE_VAR_autodrive_round_record:-}"
 [ -n "$RECORD" ] || { echo "ERROR: autodrive_round_record is required; the loop driver reads the round record from a file, never from stdout." >&2; exit 1; }
 g() { printf '%s' "${1:-}" | "${AMPLIHACK_BIN:-amplihack}" orch helper extract-json --require-field "$2" \
         | "${AMPLIHACK_BIN:-amplihack}" orch helper extract-field --field "$2" --default "$3"; }

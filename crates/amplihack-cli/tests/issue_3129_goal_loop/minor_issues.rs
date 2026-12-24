@@ -29,7 +29,7 @@ fn grouping_policy(end: &str) -> String {
 R="$TURN/reading.json"
 head=$(jq -r '.goal.pr.head' "$R")
 jq -c '.goal.reviews.crusty[].minor_findings[] | select(.outcome == "open")
-  | {{id, summary, evidence: "widget.txt", reason: "The fix is more than a few lines."}}' "$R" > "$STUB_LOG/open.jsonl"
+  | {{id, name, summary, evidence: "widget.txt", reason: "The fix is more than a few lines."}}' "$R" > "$STUB_LOG/open.jsonl"
 restate='[.outcomes[] | {{name, status, evidence, reason}} + (if .treatment then {{treatment}} else {{}} end)]'
 if [ -s "$STUB_LOG/open.jsonl" ]; then
   url=$(bash "$AMPLIHACK_HOME/amplifier-bundle/tools/autodrive_followups.sh" group --repo o/r --pr 7 \

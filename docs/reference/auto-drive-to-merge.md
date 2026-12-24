@@ -30,6 +30,7 @@ pull request skips the build stage and starts the merge loop.
 - [Merge authority](#merge-authority)
 - [What the agent decides](#what-the-agent-decides)
 - [Minor review findings](#minor-review-findings)
+- [Merge commit message](#merge-commit-message)
 - [How a run ends](#how-a-run-ends)
 - [Crusty round fix evidence](#crusty-round-fix-evidence)
 - [Retired inputs](#retired-inputs)
@@ -88,6 +89,15 @@ install a host input.
 - A turn run that fails does not end the run. Its work is kept and the next
   turn's agent reads the failure
   ([failures inside a turn](./autodrive-goal-loop.md#failures-inside-a-turn)).
+
+## Merge commit message
+
+A squash or merge commit takes the PR title as its subject and the PR
+description as its body, without any merge-ready report. The messages of the
+branch commits are not copied, so their trailers, `Co-Authored-By` included, do
+not land on the base branch. This is by design: copying trailers would also copy
+the wrong ones, and a pushed commit cannot be corrected. A trailer that should
+land goes in the PR description.
 
 ## How a run ends
 

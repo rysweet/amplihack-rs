@@ -7,7 +7,8 @@
 //! open is the rendezvous, so the tree is live and complete when `start`
 //! returns.
 //!
-//! A watcher thread waits on the child. If the child exits before the stub
+//! A watcher thread waits on the child. The child's output goes to files, so
+//! the wait ends on its exit even while another process still holds them. If the child exits before the stub
 //! ever blocks, the watcher opens the read end itself (non-blocking), so the
 //! test's open returns instead of hanging and the test fails with the child's
 //! own output. [`Live`]'s `Drop` writes the release byte and joins the
@@ -22,7 +23,7 @@
 #![allow(dead_code)]
 
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -57,11 +58,26 @@ pub struct Live {
 }
 
 /// Spawns `command` and returns once its stub has opened `fifo` for reading.
+/// Its stdout and stderr are captured, replacing what the command had set.
 ///
 /// `what` names the command in the panic message. Panics with the child's
 /// status, stdout and stderr if it exits before the stub blocks.
 pub fn start(mut command: Command, fifo: &Path, what: &str) -> Live {
-    let child = command
+    let stderr = capture();
+    command.stderr(stderr.try_clone().expect("clone the stderr file"));
+    spawn(command, stderr, fifo, what)
+}
+
+/// [`start`] for a command that already sends stderr somewhere of its own,
+/// such as a session log. The returned output has no stderr.
+pub fn start_keeping_stderr(command: Command, fifo: &Path, what: &str) -> Live {
+    spawn(command, capture(), fifo, what)
+}
+
+fn spawn(mut command: Command, mut stderr: File, fifo: &Path, what: &str) -> Live {
+    let mut stdout = capture();
+    command.stdout(stdout.try_clone().expect("clone the stdout file"));
+    let mut child = command
         .spawn()
         .unwrap_or_else(|e| panic!("start {what}: {e}"));
     let pid = child.id();
@@ -70,9 +86,12 @@ pub fn start(mut command: Command, fifo: &Path, what: &str) -> Live {
         let exited = Arc::clone(&exited);
         let fifo = fifo.to_path_buf();
         std::thread::spawn(move || {
-            let output = child
-                .wait_with_output()
-                .expect("wait for the spawned command");
+            let status = child.wait().expect("wait for the spawned command");
+            let output = Output {
+                status,
+                stdout: captured(&mut stdout),
+                stderr: captured(&mut stderr),
+            };
             exited.store(true, Ordering::SeqCst);
             // Release a test blocked in its open for writing. Non-blocking,
             // so this never waits for a writer; held until joined.
@@ -104,6 +123,18 @@ pub fn start(mut command: Command, fifo: &Path, what: &str) -> Live {
         );
     }
     live
+}
+
+fn capture() -> File {
+    tempfile::tempfile().expect("a file for the child's output")
+}
+
+fn captured(file: &mut File) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    file.rewind().expect("rewind the child's output");
+    file.read_to_end(&mut bytes)
+        .expect("read the child's output");
+    bytes
 }
 
 impl Live {

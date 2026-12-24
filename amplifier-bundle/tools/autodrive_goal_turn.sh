@@ -21,7 +21,7 @@
 # reason.
 #
 # An outcome may carry `treatment` (#3160), a string of at most 16 characters
-# kept for the reading's display of minor:<id> findings. Nothing checks it and
+# kept for the reading's display of minor:<round>:<id> findings. Nothing checks it and
 # no action depends on it; a turn that omits it keeps the earlier value.
 #
 # Every subcommand re-checks <turn_dir> (autodrive_goal_lib.sh) and exits 2

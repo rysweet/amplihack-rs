@@ -170,7 +170,7 @@ steps:
       # Canonical pipeline (docs/reference/structured-verdict-parsing.md): agent output is untrusted DATA
       # on stdin, never interpolated into a command position, never eval'd, never branched on as raw prose.
       RAW="${RECIPE_VAR_crusty_review:-}"
-      RECORD="${AUTODRIVE_ROUND_RECORD:-}"
+      RECORD="${RECIPE_VAR_autodrive_round_record:-}"
       if [ -z "$RAW" ]; then
         echo "WARNING: crusty produced no output; a missing verdict is CONCERNS, never CLEAN." >&2
         VERDICT="CONCERNS"; SOURCE="missing_verdict"; CONCERNS='[]'
