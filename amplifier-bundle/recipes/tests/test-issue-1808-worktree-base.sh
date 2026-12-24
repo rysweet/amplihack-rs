@@ -275,6 +275,12 @@ check T1 "the five runtime folders exist" rt_dirs_exist "$WORK/xdg/amplihack-run
 out="$(AMPLIHACK_RUNTIME_ROOT="$WORK/given" XDG_RUNTIME_DIR="$WORK/xdg" bash "$RT_ROOT" feat/x 2>/dev/null)"; rc=$?
 check T2 "a set AMPLIHACK_RUNTIME_ROOT is kept" bash -c '[[ "$1" = 0 && "$2" = "$3/given" ]]' _ "$rc" "$out" "$WORK"
 check T2 "the five runtime folders exist under it" rt_dirs_exist "$WORK/given"
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+mkdir -p "$WORK/given-target"; chmod 755 "$WORK/given-target"
+ln -s "$WORK/given-target" "$WORK/given-link"
+out="$(AMPLIHACK_RUNTIME_ROOT="$WORK/given-link" bash "$RT_ROOT" feat/x 2>/dev/null)"; rc=$?
+check T6 "a given folder that is a symlink is accepted" bash -c '[[ "$1" = 0 && "$2" = "$3/given-link" ]]' _ "$rc" "$out" "$WORK"
+check T6 "the mode of its target is unchanged" test "$(mode_of "$WORK/given-target")" = 755
 # T3 (#1995): without XDG_RUNTIME_DIR the root is private to this user, under
 # TMPDIR. The mkdir guard keeps an older helper from writing to the shared /tmp.
 rt_fallback() (  # rt_fallback <tmpdir> <branch>
@@ -286,7 +292,6 @@ rt_fallback() (  # rt_fallback <tmpdir> <branch>
     umask 022
     env -u AMPLIHACK_RUNTIME_ROOT -u XDG_RUNTIME_DIR TMPDIR="$1" bash "${RT_ROOT:?}" "$2"
 )
-mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 all_private() { local d; for d in "$@"; do [ "$(mode_of "$d")" = 700 ] || return 1; done; }
 RT_TMP="$WORK/rt-tmp"; mkdir -p "$RT_TMP"
 RT_USER_DIR="$RT_TMP/amplihack-runtime-$(id -u)"
