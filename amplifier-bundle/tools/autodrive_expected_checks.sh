@@ -80,7 +80,7 @@ jq -cn --slurpfile a "${T}/rules.json" --slurpfile b "${T}/branch.json" \
 # --- What exists at the head: check-runs (filter=all, so S1 sees every suite) and statuses.
 read_into "${T}/cr.json" 1 "commits/${SHA}/check-runs?filter=all" \
   'if all(.[]; type == "object" and (.check_runs | type) == "array") then
-     [.[].check_runs[] | {id, name, status, conclusion, suite: (.check_suite.id // null)}]
+     [.[].check_runs[] | {id, name, status, conclusion, completed_at, suite: (.check_suite.id // null)}]
    else error("shape") end'
 read_into "${T}/st.json" 1 "commits/${SHA}/status" \
   'if all(.[]; type == "object" and (.statuses | type) == "array") then [.[].statuses[] | {context, state}] else error("shape") end'
@@ -284,8 +284,8 @@ def cl: tostring | gsub("\\$\\{\\{\\s*"; "<") | gsub("\\s*\\}\\}"; ">")
   | gsub("[[:cntrl:]\"\u0027\\\\$`{}]"; "") | .[0:120];
 def q: "\u0027" + cl + "\u0027";
 def at: " at " + $sha;
-def st: (.status | cl) + "/" + ((.conclusion // "none") | cl);
-def ok($skip): .status == "completed" and (.conclusion == "success" or .conclusion == "neutral"
+def st: (.status | cl) + "/" + ((.conclusion // "none") | cl); def done: .status == "completed" or ((.conclusion // "") != "" and (.completed_at // "") != "");
+def ok($skip): done and (.conclusion == "success" or .conclusion == "neutral"
   or ($skip and .conclusion == "skipped"));
 def disp: if .name == "" then .key else .name end;
 # sk: the name, each run of ${{ }} (spaces between kept in the run) read as \u0001. tre (rule 2): the
@@ -345,7 +345,7 @@ $req[0] as $req | $st[0] as $st | ($wfs[0] | map(.defined |= map(.re = tre | .li
           {k: "B", c: "M", t: ("expected check " + ($d | q) + " was never created" + at), miss: ($d | cl), name: $d}
         else $m[] | . as $x | (if any($req[]; . == $x.name) then " (required)" else "" end) as $tag |
           if ok(true) then {k: "E", t: ("expected " + (.name | q) + $tag + ": " + (.conclusion | cl)), job: .name}
-          else {k: "B", c: (if .status != "completed" then "P" else "R" end),
+          else {k: "B", c: (if done then "R" else "P" end),
                 t: ("expected check " + (.name | q) + " is " + st + at), name: .name, job: .name} end
         end end)
     end ] as $C
@@ -359,7 +359,7 @@ $req[0] as $req | $st[0] as $st | ($wfs[0] | map(.defined |= map(.re = tre | .li
     | if ($rows | length) + ($ss | length) == 0 then
         {k: "B", c: "M", t: ("expected check " + ($r | q) + " was never created" + at), miss: ($r | cl), name: $r}
       else
-        ([$rows[] | select(ok($isjob) | not) | {k: "B", c: (if .status != "completed" then "P" else "R" end),
+        ([$rows[] | select(ok($isjob) | not) | {k: "B", c: (if done then "R" else "P" end),
             t: ("expected check " + ($r | q) + " is " + st + at), name: $r}]
          + [$ss[] | select(.state != "success") | {k: "B", c: (if .state == "pending" then "P" else "R" end),
             t: ("expected check " + ($r | q) + " is " + (.state | cl) + at), name: $r}]) as $bad
@@ -369,14 +369,14 @@ $req[0] as $req | $st[0] as $st | ($wfs[0] | map(.defined |= map(.re = tre | .li
 | ($blocked + [ $D[] | .name // empty ]) as $blocked
 | [ (if ($crd | length) + ($st | length) == 0 then {k: "B", c: "M", t: ("no checks" + at)} else empty end),
     ($crd[] | . as $x | select(any($blocked[]; . == $x.name) | not) | select(ok(true) | not)
-      | {k: "B", c: (if .status != "completed" then "P" else "R" end), t: ("check " + (.name | q) + " is " + st + at)}),
+      | {k: "B", c: (if done then "R" else "P" end), t: ("check " + (.name | q) + " is " + st + at)}),
     ($st[] | . as $x | select(any($blocked[]; . == $x.context) | not) | select(.state != "success")
       | {k: "B", c: (if .state == "pending" then "P" else "R" end), t: ("check " + (.context | q) + " is " + (.state | cl) + at)})
   ] as $E
 | [ if $hasjob == 0 then empty else [$crd[] | select(.name == $job)] as $rows
     | if ($rows | length) == 0 then {k: "B", c: "M", t: ("declared scenarios job " + ($job | q) + " has no check-run" + at), miss: ($job | cl)}
       else $rows[] | if ok(false) then {k: "E", t: ("declared scenarios job " + ($job | q) + ": " + (.conclusion | cl))}
-        else {k: "B", c: (if .status != "completed" then "P" else "R" end), t: ("declared scenarios job " + ($job | q) + " is " + st + at)} end
+        else {k: "B", c: (if done then "R" else "P" end), t: ("declared scenarios job " + ($job | q) + " is " + st + at)} end
       end end ] as $J
 | ($A + $B + $C + $H + $D + $E + $J) as $all
 | [ $all[] | .c // empty ] as $cats

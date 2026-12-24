@@ -623,7 +623,11 @@ keeps the blocking guidance wait below. See [Await-Answer](await-answer.md).
 - Checks completing or the pull request changing. The wait reads the head,
   target branch, and target tip immediately, then reads the check runs and
   commit statuses for that snapshot. While checks are pending, it sleeps for
-  the configured interval before reading again. The wait and the turn reading
+  the configured interval before reading again. A check run or job is finished
+  when its status is `completed`, or when it has both a conclusion and a
+  completion time, and its conclusion then says how it ended. Each time the set
+  of pending check names changes, the wait writes one line naming them to the
+  turn's `wait.err`. The wait and the turn reading
   verify the target's required-check policy and PR snapshot before reporting
   a pass. A head change ends the wait. When the wait detects a change to the
   target branch, target tip, or required-check policy, it scans again in the

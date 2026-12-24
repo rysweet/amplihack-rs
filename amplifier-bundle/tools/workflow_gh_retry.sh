@@ -1045,7 +1045,8 @@ _gh_verify_actions_checks() {
     GH_EXECUTION_DETAIL="the check runs for suite $suite could not be matched to GitHub Actions run $run attempt $attempt"
     gh_rest_pages "repos/$repo/actions/runs/$run/attempts/$attempt/jobs" "$cache" '
       .jobs | type == "array"
-    ' '.jobs[] | objects | select(.status == "completed")
+    ' '.jobs[] | objects
+      | select(.status == "completed" or ((.conclusion // "") != "" and (.completed_at // "") != ""))
       | {url:(.check_run_url | strings | ascii_downcase), conclusion:(.conclusion | strings)}' > "$jobs" || {
       rc=$?
       case "$rc" in 75|79) return "$rc" ;; esac
@@ -1109,7 +1110,8 @@ gh_head_checks() {
   ' '
     .check_runs[] | {name, app_id:.app.id, link:(.html_url // .details_url // ""),
       actions:(if .app.slug == "github-actions" then {id, suite_id:.check_suite.id, conclusion} else null end), state:(
-      if .status != "completed" or .conclusion == null then "pending"
+      if .conclusion == null or
+        (.status != "completed" and (.conclusion == "" or (.completed_at // "") == "")) then "pending"
       elif .conclusion == "success" then "pass"
       elif .conclusion == "skipped" or .conclusion == "neutral" then "skipping"
       elif .conclusion == "cancelled" then "cancel"
@@ -1169,4 +1171,18 @@ gh_head_checks() {
   else
     jq -c 'del(.actions)' "$aggregate"
   fi
+}
+
+# One pause of a CI wait, for <aggregate> <seconds>. It records which checks
+# keep the wait waiting, one line each time the set of pending names changes
+# (#3628). The caller owns `waiting`, the last set recorded.
+gh_ci_wait_sleep() {
+  local names
+  if names="$(jq -r '[.checks[] | select(.state == "pending") | .name | tostring
+      | gsub("[[:cntrl:]]"; " ") | .[0:120]] | unique | join(", ")' "$1")" &&
+    [ "$names" != "$waiting" ]; then
+    waiting="$names"
+    [ -z "$names" ] || printf 'waiting on pending checks: %s\n' "$names" >&2
+  fi
+  gh_goal_command sleep "$2"
 }

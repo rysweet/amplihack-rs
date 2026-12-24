@@ -144,7 +144,7 @@ do_ci_wait() {
   # shellcheck source=workflow_gh_retry.sh
   . "$HERE/workflow_gh_retry.sh" || return 2
   local build_branch="${1:-}" head base base_sha slug required required_only strict policy_error="" cache interval rc state=pending
-  local revalidate_execution GH_READ_RETRIED=false GH_BRANCH_POLICY=""
+  local revalidate_execution GH_READ_RETRIED=false GH_BRANCH_POLICY="" waiting=""
   local reading="$TD/reading.json"
   head="$(jq -r '.goal.pr.head // empty | strings' "$reading")"
   base="$(jq -r '.goal.pr.base // empty | strings' "$reading")"
@@ -205,7 +205,7 @@ do_ci_wait() {
         fi
         if jq -e '.state == "pending"' "$GH_READ_DIR/ci.json" >/dev/null; then
           state=pending
-          gh_goal_command sleep "$interval" || return 2
+          gh_ci_wait_sleep "$GH_READ_DIR/ci.json" "$interval" || return 2
           continue
         fi
         goal_write_ci_result "$GH_READ_DIR/ci.json" "$head" "$base" "$base_sha" "$TD/result.json" || return 2
@@ -238,7 +238,7 @@ do_ci_wait() {
               continue ;; # Rescan with the newly read policy in this wait.
           esac
         fi
-        if [ "$state" = pending ]; then gh_goal_command sleep "$interval" || return 2; fi ;;
+        if [ "$state" = pending ]; then gh_ci_wait_sleep "$GH_READ_DIR/ci.json" "$interval" || return 2; fi ;;
       unverified)
         goal_write_ci_result "$GH_READ_DIR/ci.json" "$head" "$base" "$base_sha" "$TD/result.json" || return 2
         return 0 ;;

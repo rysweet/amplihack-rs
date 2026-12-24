@@ -141,13 +141,22 @@ impl<R: CommandRunner> WorkSummaryGenerator<R> {
         };
 
         let ci_status = pr.status_check_rollup.and_then(|checks| {
-            checks
-                .into_iter()
-                .find_map(|check| match check.status.as_deref() {
+            checks.into_iter().find_map(|check| {
+                // #3628: a conclusion with a completion time finishes a
+                // check whatever its status says. `gh` reports the zero
+                // time for one that has not completed.
+                let concluded = check.conclusion.as_deref().is_some_and(|c| !c.is_empty())
+                    && check
+                        .completed_at
+                        .as_deref()
+                        .is_some_and(|t| !t.is_empty() && !t.starts_with("0001-01-01"));
+                match check.status.as_deref() {
+                    _ if concluded => check.conclusion,
                     Some("IN_PROGRESS") => Some("PENDING".to_string()),
                     Some("COMPLETED") => check.conclusion,
                     _ => None,
-                })
+                }
+            })
         });
         let pr_mergeable = match pr.mergeable.as_deref() {
             Some("MERGEABLE") => Some(true),
@@ -191,6 +200,8 @@ struct PullRequestSummary {
 struct StatusCheck {
     status: Option<String>,
     conclusion: Option<String>,
+    #[serde(rename = "completedAt")]
+    completed_at: Option<String>,
 }
 
 #[cfg(test)]
