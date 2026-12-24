@@ -681,6 +681,29 @@ fn finish_sweeps_even_when_the_runtime_folder_check_fails() {
     assert!(lock.exists(), "the end-of-run sweep was skipped");
 }
 
+/// Issue #2676: that sweep leaves the replacement, which the error has just
+/// called retained.
+#[test]
+fn finish_keeps_the_replaced_runtime_folder_it_reports_as_retained() {
+    use crate::test_support::{EnvGuard, env_lock};
+    let _env = env_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let _sweep_on = EnvGuard::unset(["AMPLIHACK_CLEANUP_ON_EXIT"]);
+    let _procs = fake_proc_scope();
+    let base = tempfile::tempdir().unwrap();
+    let ws = scoped_workspace(base.path());
+    let rt = ws.runtime_dir().to_path_buf();
+    std::fs::rename(&rt, base.path().join("moved")).unwrap();
+    std::fs::create_dir(&rt).unwrap();
+    std::fs::write(rt.join("notes.txt"), "not made by the run").unwrap();
+
+    let err = ws
+        .finish_checked(Outcome::Success, Vec::new(), None, true)
+        .expect_err("a replaced runtime folder fails the run");
+
+    assert!(format!("{err:#}").contains("replacement retained at"));
+    assert!(rt.join("notes.txt").is_file(), "replacement was removed");
+}
+
 #[test]
 fn prepare_attempt_keeps_an_existing_tmp_and_its_contents() {
     let _procs = fake_proc_scope();
