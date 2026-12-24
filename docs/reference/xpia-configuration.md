@@ -37,7 +37,7 @@ Codex act on (#1773). See
 - [What XPIA adds when it is on](#what-xpia-adds-when-it-is-on)
 - [Accepted risks with XPIA off](#accepted-risks-with-xpia-off)
 - [Other XPIA_* variables](#other-xpia_-variables)
-- [Supervised resumes](#supervised-resumes)
+- [Supervised resumes do not keep XPIA_ENABLED](#supervised-resumes-do-not-keep-xpia_enabled)
 - [Health check](#health-check)
 - [Where the default is decided](#where-the-default-is-decided)
 - [Do not edit installed hook wrappers](#do-not-edit-installed-hook-wrappers)
@@ -59,9 +59,9 @@ pre-tool-use` binary.
 To turn it off again, unset the variable or set it to `false`. The hook reads `XPIA_ENABLED` only from its own process environment. A
 `.env` file, the tool input and the settings files do not change it.
 
-A session that the supervisor resumes does not start from your shell; it gets
-the `XPIA_ENABLED` recorded at registration (see
-[Supervised resumes](#supervised-resumes)).
+A session that the supervisor resumes does not start from your shell, so it
+may not have `XPIA_ENABLED`; see
+[Supervised resumes do not keep XPIA_ENABLED](#supervised-resumes-do-not-keep-xpia_enabled).
 
 ## Accepted values for XPIA_ENABLED
 
@@ -243,16 +243,24 @@ by XPIA under the old default and are now allowed on every agent CLI:
 Setting `XPIA_ENABLED=true` makes the hook refuse them, and every agent CLI
 acts on that refusal (#1773).
 
-## Supervised resumes
+## Supervised resumes do not keep XPIA_ENABLED
 
 The supervisor (`amplihack agent supervise`, `amplihack claude --supervise`)
 resumes an agent with the environment of the tmux server, not of the shell
 that first started the agent (see
 [Supervise agent sessions](../howto/supervise-agent-sessions.md)). It adds
-back the variables that were recorded at registration, and `XPIA_ENABLED` is
-one of those that can be recorded. A session registered without it takes the
-tmux server's value, so a session registered before `XPIA_ENABLED` could be
-recorded has to be registered again.
+back only the variables that were recorded at registration, and it records
+only the names on `ALLOWLIST` in
+`crates/amplihack-cli/src/commands/agent/env_record.rs`. `XPIA_ENABLED` is
+not on that list, and registration refuses a key that is not.
+
+A session started with `XPIA_ENABLED=true` can therefore be resumed with XPIA
+off, and nothing reports the change. To keep XPIA on across resumes, set
+`XPIA_ENABLED=true` in the tmux server's own environment as well, for example
+with an `Environment=XPIA_ENABLED=true` line in `tmux-server.service`, or
+`tmux set-environment -g XPIA_ENABLED true` before the resume. Adding
+`XPIA_ENABLED` to `ALLOWLIST` is a change to the security-reviewed list (S21)
+and is not made here. This limit is known and is not being changed.
 
 ## Other XPIA_* variables
 

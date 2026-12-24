@@ -15,7 +15,7 @@
 
 use super::env_record::*;
 
-const LIST: [&str; 12] = [
+const LIST: [&str; 11] = [
     "ANTHROPIC_MODEL",
     "ANTHROPIC_SMALL_FAST_MODEL",
     "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -27,7 +27,6 @@ const LIST: [&str; 12] = [
     "MAX_THINKING_TOKENS",
     "AMPLIHACK_DEFAULT_MODEL",
     "AMPLIHACK_AGENT_BINARY",
-    "XPIA_ENABLED",
 ];
 
 const SECRET: &str = "sk-ant-api03-SECRETSECRETSECRET";
@@ -39,7 +38,7 @@ fn pairs(p: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 #[test]
-fn the_allowlist_is_exactly_the_twelve_names() {
+fn the_allowlist_is_exactly_the_eleven_names() {
     let mut got = ALLOWLIST.to_vec();
     got.sort_unstable();
     let mut want = LIST.to_vec();

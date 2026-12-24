@@ -738,10 +738,10 @@ not relaunched when its current run exits: its pane refuses with
   happens after a reboot before anyone logs in. Register only sessions you
   would leave running that way, and review `amplihack agent status` from time
   to time: any program running as your user can add an agent.
-- **Credentials are not recorded.** Only a fixed list of variables is ever
-  recorded: those that choose models, effort and output limits, such as
-  `ANTHROPIC_MODEL` and `CLAUDE_CODE_EFFORT_LEVEL`, and `XPIA_ENABLED`, which
-  is a security setting. API keys, tokens and `ANTHROPIC_BASE_URL` are not, and `--env` refuses
+- **Credentials are not recorded.** Only eleven variables that choose models,
+  effort and output limits, such as `ANTHROPIC_MODEL` and
+  `CLAUDE_CODE_EFFORT_LEVEL`, are ever recorded.
+  API keys, tokens and `ANTHROPIC_BASE_URL` are not, and `--env` refuses
   them. A value typed after `--env` is already in your shell history and
   visible to other users in the process list, even when `register` refuses
   it. Do not put credentials in the unit either. Claude Code keeps its login

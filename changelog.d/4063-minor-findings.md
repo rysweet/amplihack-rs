@@ -1,20 +1,7 @@
 ### Minor findings from earlier reviews (#4063)
 
-#### Upgrading and rolling back
-
-An older `amplihack` cannot read a session registry in which any record holds
-`XPIA_ENABLED`: `agent status`, `supervise` and `unregister` all fail.
-`agent register` copies the variable from the session's environment without
-being asked.
-
-- After installing, restart `amplihack-agent-supervisor.service` and running
-  supervised sessions.
-- Before rolling back, while the new binary is still installed, run
-  `amplihack agent unregister NAME` for each session that records the variable.
-
 #### Changed
 
-- `XPIA_ENABLED` is recorded for supervised sessions, so a resume keeps it.
 - An unrecognised `XPIA_ENABLED` value is warned about on stderr and fails the
   `xpia_enabled` health check. The accepted values are unchanged.
 - A Boolean `is_critical_code` in a decomposition is no longer turned into a
