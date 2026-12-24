@@ -362,20 +362,26 @@ fn sign_in(f: &Fleet) -> [String; 2] {
 
 // --- The next login, ranked on the model -----------------------------------------
 
-/// Room for the model comes first, by the smaller of the model's room and
-/// the all-models room. A login with no figure for the model ranks beside
-/// those with one, on its all-models room. One whose week for the model is
-/// spent ranks last. With no model named, the order is today's.
+/// One figure ranks the logins (issue #4046): the room left by the session,
+/// the all-models week or the model's week, whichever is fullest. A login
+/// with no figure for the model ranks beside those with one, on the other
+/// two. One whose week for the model is spent ranks last. With no model
+/// named, the week of every model counts, so `cc-other` ranks after `dd-less`
+/// on its week for a model the host does not use.
 #[test]
 fn a_target_is_ranked_on_its_room_for_the_model() {
     set_clock(crate::commands::profile::auto_switch::kit::now());
+    let mut other = rd(10.0, 20.0, None);
+    let opus = UsageWindow {
+        label: "Opus".into(),
+        ..fable(80.0)
+    };
+    other.set_model_weeks(vec![fable(60.0), opus]);
     let logins: Vec<Measured> = [
         ("aa-spent", with_model(0.0, 20.0, 98.0)),
         ("bb-unknown", rd(0.0, 5.0, None)),
-        // One all-models week: the first has more session room, the second
-        // more room for the model.
-        ("cc-less", with_model(10.0, 20.0, 60.0)),
-        ("dd-more", with_model(70.0, 20.0, 20.0)),
+        ("cc-other", other),
+        ("dd-less", with_model(70.0, 20.0, 20.0)),
     ]
     .iter()
     .map(|(n, p)| Measured::new(name(n), p))
@@ -388,10 +394,10 @@ fn a_target_is_ranked_on_its_room_for_the_model() {
         let found = ranked(&s, &logins, 0);
         found.iter().map(|(n, _)| n.to_string()).collect()
     };
-    let by_model = ["bb-unknown", "dd-more", "cc-less", "aa-spent"];
-    assert_eq!(order(settings()), by_model);
-    let today = ["bb-unknown", "cc-less", "dd-more", "aa-spent"];
-    assert_eq!(order(reporter_deployed()), today);
+    let named = ["bb-unknown", "cc-other", "dd-less", "aa-spent"];
+    assert_eq!(order(settings()), named);
+    let unnamed = ["bb-unknown", "dd-less", "cc-other", "aa-spent"];
+    assert_eq!(order(reporter_deployed()), unnamed);
 }
 
 // --- A candidate whose read fails -------------------------------------------------

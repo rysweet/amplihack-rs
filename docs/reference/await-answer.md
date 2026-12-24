@@ -94,7 +94,7 @@ the same pause.
 | `answer` | `path` (absolute) | The file exists, is a regular file owned by this user and is not a symlink. A symlink, another user's file or a non-regular file is refused. | `{"kind":"answer","path","text"}`, text capped at 16 KiB |
 | `answer` | `comment_on` (pull request URL), `after` (comment id or RFC 3339 time, optional), `author` (GitHub login, optional) | A comment on that pull request has an id above `after`, or was created after it, and, with `author`, was written by that login (case-insensitive). With no `after`, `recipe await` sets it to the newest comment id on the pull request when the run pauses (0 when there is none), so the run's own comments, bot comments and any comment already there never answer it. An `after` that is not a comment id or an RFC 3339 time, or an `author` that is not a login, is refused at pause time. | `{"kind":"answer","comment_id","author","url","text"}` |
 | `pr-merge` | `repo` (`owner/name`), `pr` (number) | `gh pr view` reports `MERGED` or `CLOSED` | `{"kind":"pr-merge","outcome":"merged"\|"closed","repo","pr"}` |
-| `check` | `repo`, `ref` (branch or SHA), `name` (optional) | Every check run on the ref (or every run with that name) has status `completed`, and there is at least one | `{"kind":"check","ref","checks":[{"name","conclusion"}]}` |
+| `check` | `repo`, `ref` (branch or SHA), `name` (optional) | Every check run on the ref (or every run with that name) has status `completed`, or has both a conclusion and a completion time, and there is at least one | `{"kind":"check","ref","checks":[{"name","conclusion"}]}` |
 
 A `question` answered by guidance is the usual pause of a drive. The answer is
 written with `amplihack recipe guide <run_id | PR URL>`, and the resumed run

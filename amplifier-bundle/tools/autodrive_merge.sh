@@ -109,7 +109,7 @@ _autodrive_merge_all_checks() {
       (.conclusion | . == null or type == "string"))
   ' '
     .check_runs[] | {name, check_run:true, bucket:(
-      if .status != "completed" then "pending"
+      if .status != "completed" and ((.conclusion // "") == "" or (.completed_at // "") == "") then "pending"
       elif .conclusion | . == "failure" or . == "timed_out" or . == "action_required" or . == "cancelled" then "fail"
       elif .conclusion | . == "success" or . == "skipped" or . == "neutral" then "settled"
       else "pending" end)}

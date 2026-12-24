@@ -69,6 +69,9 @@ mod issue_3161_pr_url_live_run;
 mod issue_3364_waiting_listing;
 #[path = "issue_3931_await_answer/mod.rs"]
 mod issue_3931_await_answer;
+// #3628: a check with a conclusion and a completion time is finished.
+#[path = "issue_3628_concluded_checks.rs"]
+mod issue_3628_concluded_checks;
 // #3951: pause and resume findings of the #3937 outside-in QA.
 #[path = "issue_3951_pause_resume/mod.rs"]
 mod issue_3951_pause_resume;

@@ -851,7 +851,7 @@ the exact rules.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | Leave a login out of the choice of target from this long before its sign-in ends, and move off the live login then. A whole number with `s`, `m`, `h` or `d`; a bare number is seconds. `0` turns it off. See [Before a sign-in ends](#before-a-sign-in-ends). |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | Write an ALERT when a login's sign-in end comes within N days. `0` turns this ALERT off. |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | The models this host's sessions use (`Fable`, `Opus`, `Sonnet`). The live login's week for them is read whenever it could matter, so the move comes before that week is spent, and the next login is chosen on its room for them. Before a move onto a login whose reading has no week for one, the rotator makes one call naming it; a record of a limit on a model not named does not keep a login out. |
-| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It stays an ordinary candidate otherwise, and the host leaves it as soon as a plan login has room; when the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 that move is made unconfirmed on the target's last good reading, with no read (#3734). See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. Naming a login puts it last: while another plan login has room, the host does not move onto it, even when the fallback has more room, and the host leaves it for that login (after `--hold` while the fallback still has plan room of its own). When the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 that move is made unconfirmed on the target's last good reading, with no read (#3734). See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | Longest wait between cycles, for `start` and `watch` only. A limit record or a recorded reset runs a cycle sooner; see [Rotate wake](../reference/profile-command.md#rotate-wake). |
 
 A flag beats the variable, and the variable beats the default. For example, to
@@ -891,12 +891,13 @@ can have reached `--week-at`, or 100% for a login that stays live above
 `--week-at`, counted at two points for each point of the all-models week. In
 the other cycles the stored model week stands, and the cycle line gives its
 age as `model-cached=<n>s`. The next
-login is then ranked on its room for them, by the smaller of the model's room
-and the all-models room. A login with no figure for the model ranks beside
-those with one, on its all-models room, and is read for the model before it
-is taken. The choice is then made again on that figure. When the read fails
-or shows no named model, the login ranks after those with a figure and room,
-for that cycle. A login whose week for the model is spent ranks last.
+login is then ranked on its room for them: what is left of the fullest of its
+session, its all-models week and the week of each named model. A login with no
+figure for the model ranks beside those with one, on its session and
+all-models week, and is read for the model before it is taken. The choice is
+then made again on that figure. When the read fails or shows no named model,
+the login ranks after those with a figure and room, for that cycle. A login
+whose week for the model is spent ranks last.
 When no login has room for the model, `rotate status` prints
 `model room: no login has room for <model>`. See
 [The week of the model in use](../reference/profile-command.md#the-week-of-the-model-in-use).
@@ -964,10 +965,12 @@ unknown end alone does not exclude a login. A login whose reported end has
 passed is never a target, even when its usage probe still answers or the
 sign-in-end margin is disabled. Explicit profile switching also refuses it.
 
-Within equal lifetime preference, the existing capacity order applies:
+Within equal lifetime preference, the existing capacity order applies. Of the
+logins with room, the one named by `--credit-fallback` comes after all others;
+then:
 
 1. session use below `--session-at` first;
-2. most room;
+2. most room, the weeks of the models `--models` names included;
 3. lowest weekly use;
 4. the name that sorts first.
 

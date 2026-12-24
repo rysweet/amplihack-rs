@@ -499,6 +499,19 @@ fn no_required_checks_falls_back_to_all_checks() {
     }
 }
 
+/// #3628: the fallback reads a concluded check left in progress as finished.
+#[test]
+fn the_all_check_fallback_takes_a_concluded_check_left_in_progress() {
+    let Some(fx) = Fx::new() else { return };
+    fx.set("required", "none");
+    fx.set(
+        "check_runs",
+        r#"{"check_runs":[{"name":"build","status":"in_progress","conclusion":"success","completed_at":"2026-01-01T00:00:00Z"}]}"#,
+    );
+    let out = fx.merge_tool(PR, SHA_A);
+    assert_eq!(out.status.code(), Some(0), "{}", show(&out));
+}
+
 #[test]
 fn failing_checks_after_the_fallback_prevent_merge_attempt() {
     let Some(fx) = Fx::new() else { return };

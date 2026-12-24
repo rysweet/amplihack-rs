@@ -114,6 +114,24 @@ fn pr_merge_counts_a_close_as_resolved() {
     assert_eq!(p.resume_to_end(&dir)["outcome"], "closed");
 }
 
+/// #3628: a conclusion and a completion time finish a check left in progress.
+#[test]
+fn check_resumes_on_a_concluded_check_left_in_progress() {
+    let p = paused("check", json!({"repo":"o/r","ref":"abc123","name":"ci"}));
+    p.gh(
+        "check-runs.json",
+        r#"{"check_runs":[{"name":"ci","status":"in_progress","conclusion":null,"completed_at":null}]}"#,
+    );
+    let dir = p.run_to_pause(&[]);
+    p.resume_not_yet(&dir);
+    p.gh(
+        "check-runs.json",
+        r#"{"check_runs":[{"name":"ci","status":"in_progress","conclusion":"success","completed_at":"2026-01-01T00:00:00Z"}]}"#,
+    );
+    let result = p.resume_to_end(&dir);
+    assert_eq!(result["checks"][0]["conclusion"], "success");
+}
+
 #[test]
 fn check_pauses_then_resumes_when_the_check_concludes() {
     let p = paused(

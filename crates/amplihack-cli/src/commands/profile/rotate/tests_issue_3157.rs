@@ -26,10 +26,10 @@ use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::event_read::measure_and_decide_by;
 use crate::commands::profile::rotate::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
-use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, clock, fleet, name, reporter, set_clock,
 };
+use crate::commands::profile::rotate::decide::{Probed, Reading};
 use crate::commands::profile::rotate::log::wake_msg::Won;
 use crate::commands::profile::rotate::measure::{Gathered, Live, ProbeLabel};
 use crate::commands::profile::rotate::observe::{Measurement, Snap};
@@ -66,7 +66,8 @@ fn answer(who: &str) -> Probed {
         .unwrap_or_else(|| panic!("no reading for {who}"))
 }
 
-/// The stand-in for `measure::measure_ordered`.
+/// The stand-in for `measure::measure_ordered`. A candidate whose reading
+/// failed answered HTTP 429.
 fn read(
     _: &Ctx,
     _: &Snap,
@@ -83,11 +84,14 @@ fn read(
         Live::Done => Probed::platform(),
         _ => panic!("the live login is a profile in these tests"),
     };
-    let others = candidates
+    let others: Vec<_> = candidates
         .iter()
         .map(|who| (who.clone(), answer(who.as_str())))
         .collect();
-    (live, None, others, Vec::new())
+    let refused = others.iter().filter(|(_, p)| p.reading == Reading::Failed);
+    let labels = refused.map(|(who, _)| (who.clone(), ProbeLabel::Http429));
+    let labels = labels.collect();
+    (live, None, others, labels)
 }
 
 /// The confirming read of a swap target.
@@ -617,6 +621,9 @@ fn start_passes_the_directory_to_the_background_watch_as_a_flag() {
     assert!(!args.iter().any(|a| a == shared_live::FLAG), "{args:?}");
 }
 
+/// Issue #4034: the credit fallback comes after every other plan login.
+#[path = "tests_issue_4034.rs"]
+mod credit_fallback_last;
 /// The round 11 rulings on ruling 12, with this file's fixture.
 #[path = "tests_issue_3157_room.rs"]
 mod room;

@@ -211,7 +211,7 @@ fn every_plan_login_spent_moves_onto_the_full_credit_fallback() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_fallback_with_room_is_ranked_as_an_ordinary_plan_login() {
+fn naming_a_fallback_leaves_a_move_to_another_login_as_it_was() {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let mut got = Vec::new();
     for fallback in [None, Some(RESERVE)] {
@@ -437,10 +437,10 @@ fn a_plan_login_with_unknown_room_keeps_the_fallback_out() {
     assert!(logged(&f, &line), "{line:?} {:?}", f.logged());
 }
 
-/// Review of #3873 (turn 3): the fallback is also an ordinary plan login,
-/// so it can be live because it ranked best with room while another plan
-/// login has room too. The host is then on it as a plan login, not on
-/// credits, though its line is still written.
+/// Review of #3873 (turn 3): the fallback is also a plan login, so it can be
+/// live with room while another plan login has room too. The host is then on
+/// it as a plan login, not on credits, though its line is still written. It
+/// stays only for `--hold` (issue #4034): the last swap was ten minutes ago.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_live_fallback_with_room_while_plan_room_exists_is_not_on_credits() {

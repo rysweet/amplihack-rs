@@ -84,10 +84,13 @@ _finalization_pr_gh() {
 _FINALIZATION_ROLLUP_JQ='
   def failing_conclusions: ["FAILURE","CANCELLED","TIMED_OUT","ACTION_REQUIRED","STARTUP_FAILURE","STALE"];
   def pending_states: ["QUEUED","IN_PROGRESS","WAITING","PENDING","REQUESTED"];
+  def concluded:
+    (.conclusion // "") != ""
+    and ((.completedAt // "") | . != "" and (startswith("0001-01-01") | not));
   def cls:
     if type != "object" then "unknown"
     elif .__typename == "CheckRun" then
-      if .status == "COMPLETED" then
+      if .status == "COMPLETED" or concluded then
         (.conclusion as $c
          | if (["SUCCESS","NEUTRAL","SKIPPED"] | index([$c])) != null then "green"
            elif (failing_conclusions | index([$c])) != null then "failing"

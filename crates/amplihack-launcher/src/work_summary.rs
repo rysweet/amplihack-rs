@@ -206,13 +206,18 @@ impl WorkSummaryGenerator {
             .and_then(|checks| {
                 checks.iter().find_map(|check| {
                     let status = check.get("status")?.as_str()?;
-                    if status == "IN_PROGRESS" {
+                    let text = |key| check.get(key).and_then(|v| v.as_str());
+                    let conclusion = text("conclusion");
+                    // #3628: a conclusion with a completion time finishes a
+                    // check whatever its status says. `gh` reports the zero
+                    // time for one that has not completed.
+                    let concluded = conclusion.is_some_and(|c| !c.is_empty())
+                        && text("completedAt")
+                            .is_some_and(|t| !t.is_empty() && !t.starts_with("0001-01-01"));
+                    if status == "COMPLETED" || concluded {
+                        conclusion.map(String::from)
+                    } else if status == "IN_PROGRESS" {
                         Some("PENDING".to_string())
-                    } else if status == "COMPLETED" {
-                        check
-                            .get("conclusion")
-                            .and_then(|c| c.as_str())
-                            .map(String::from)
                     } else {
                         None
                     }

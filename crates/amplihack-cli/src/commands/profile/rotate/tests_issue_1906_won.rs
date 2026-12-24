@@ -12,6 +12,7 @@ use crate::commands::profile::rotate::decide::target::{order, ranked};
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter_deployed;
 use crate::commands::profile::rotate::decide::{Measured, Probed, Reading, Win, Windows};
 use crate::commands::profile::rotate::log::wake_msg::Won;
+use crate::commands::profile::rotate::settings::CreditFallback;
 use crate::commands::profile::usage_parse::UsageWindow;
 use std::cmp::Ordering;
 
@@ -126,6 +127,19 @@ fn a_target_first_because_the_other_is_live_elsewhere_won_by_that_record() {
         login("birch", 30.0, 10.0, None),
     ];
     assert_eq!(why(&kept, "birch"), Won::NotLiveElsewhere);
+}
+
+/// Issue #4034: `aspen` has more room, but it is the credit fallback.
+#[test]
+fn a_target_first_because_the_other_is_the_credit_fallback_won_by_that() {
+    let mut s = reporter_deployed();
+    s.credit_fallback = CreditFallback::of("aspen");
+    let kept = [
+        login("aspen", 10.0, 10.0, None),
+        login("birch", 30.0, 10.0, None),
+    ];
+    let ranked = ranked(&s, &kept, 0);
+    assert_eq!(won(&s, &kept, &ranked, &n("birch")), Won::NotFallback);
 }
 
 #[test]

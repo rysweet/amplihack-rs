@@ -281,6 +281,18 @@ impl Measured {
     pub fn with_room(&self, s: &Settings) -> bool {
         !self.windows.model_week_reached(s.week_at) && !target::past_at(self, s.session_at)
     }
+
+    /// The group `target::order` ranks this login in, lower first: with room
+    /// ([`Self::with_room`]) and live in no other rotator, then with room and
+    /// live in another (#3157), then the credit fallback with room (#4034),
+    /// then every login without room.
+    pub fn place(&self, s: &Settings) -> u8 {
+        match (self.with_room(s), s.credit_fallback.is(&self.name)) {
+            (true, false) => u8::from(self.live_elsewhere),
+            (true, true) => 2,
+            (false, _) => 3,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
