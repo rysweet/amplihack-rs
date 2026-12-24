@@ -12,17 +12,19 @@
 # $XDG_RUNTIME_DIR/amplihack-runtime/<branch_name>, otherwise
 # ${TMPDIR:-/tmp}/amplihack-runtime-<uid>/<branch_name>, so two users of one
 # host never share a folder (issue #1995). The locks, reflection, logs, metrics
-# and provenance folders are created under it. Each folder, from the
-# amplihack-runtime one down, is mode 700. A folder that is a symlink or that
-# another user owns is refused.
+# and provenance folders are created under it.
+#
+# A given $AMPLIHACK_RUNTIME_ROOT is used as it is given: missing folders are
+# made and nothing that exists is changed. In a folder that this tool chooses,
+# each folder, from the amplihack-runtime one down, is mode 700, and one that is
+# a symlink or that another user owns is refused.
 #
 # stdout : the runtime root, one line.
-# exit 0 : the folders exist and are private.
-# exit 1 : no branch name was given, or a folder could not be created or is
-#          not this user's own.
+# exit 0 : the folders exist.
+# exit 1 : no branch name was given, or a folder could not be created or, when
+#          chosen by this tool, is not this user's own.
 
 set -u
-umask 077
 
 branch="${1:-}"
 if [ "$#" -ne 1 ] || [ -z "$branch" ]; then
@@ -43,7 +45,12 @@ private_dir() {
 }
 
 root="${AMPLIHACK_RUNTIME_ROOT:-}"
-if [ -z "$root" ]; then
+if [ -n "$root" ]; then
+    for folder in locks reflection logs metrics provenance; do
+        mkdir -p -- "$root/$folder" || exit 1
+    done
+else
+    umask 077
     if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
         root="${XDG_RUNTIME_DIR}/amplihack-runtime"
     else
@@ -59,12 +66,9 @@ if [ -z "$root" ]; then
         root="$root/$part"
         private_dir "$root"
     done
-else
-    private_dir "$root"
+    for folder in locks reflection logs metrics provenance; do
+        private_dir "$root/$folder"
+    done
 fi
-
-for folder in locks reflection logs metrics provenance; do
-    private_dir "$root/$folder"
-done
 
 printf '%s\n' "$root"

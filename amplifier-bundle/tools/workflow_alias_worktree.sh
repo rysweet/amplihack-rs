@@ -33,6 +33,10 @@ case "$action" in
     }
     bash "$tools/workflow_alias_reuse.sh" "$wt" "$alias_name" "$branch" ;;
   create)
+    ! git show-ref --verify --quiet "refs/heads/$alias_name" || {
+      echo "ERROR: alias '$alias_name' exists but is not checked out at $wt; another run may be creating it. Wait for that run to finish, then re-run (issue #1762)." >&2
+      exit 1
+    }
     if [ -f "$tools/workflow_worktree_root.sh" ]; then
       bash "$tools/workflow_worktree_root.sh" assert-not-nested "$wt" "$main" || exit 1
     fi

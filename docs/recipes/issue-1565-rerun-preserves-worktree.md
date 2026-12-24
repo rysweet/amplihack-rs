@@ -97,12 +97,18 @@ would still rewrite the user's worktree and need a recovery procedure.
 
 | State | Situation | Result | `created` |
 |---|---|---|---|
-| 1, clean | Branch and worktree exist at this run's path, no changes, 0 commits ahead | Reused unchanged, same branch and path. Not fast-forwarded even if behind `BASE_REF`. | `false` |
+| 1, clean | Branch and worktree exist at this run's path, no changes, 0 commits ahead | Reused, same branch and path. A branch behind `BASE_REF` is fast-forwarded to it when the conditions below hold. | `false` |
 | 1, dirty or ahead | Branch and worktree exist at this run's path, with changes and/or commits ahead | Kept untouched. This run gets a fresh branch from `BASE_REF` in its own worktree. | `true` |
-| 2, not ahead | Branch exists, no worktree, 0 commits ahead | Worktree attached to the existing branch. | `true` |
+| 2, not ahead | Branch exists, no worktree, 0 commits ahead | Worktree attached to the existing branch, which is then fast-forwarded when the conditions below hold. | `true` |
 | 2, ahead | Branch exists, no worktree, commits ahead | Branch kept at the same SHA. This run gets a fresh branch. | `true` |
 | 3 | Branch does not exist | Branch and worktree created from `BASE_REF`. | `true` |
 | Foreign | Branch is checked out by a worktree at a different path | Unchanged from before: this run gets a fresh branch. | `true` |
+
+A kept branch is fast-forwarded to `BASE_REF`
+([`workflow_fast_forward_kept.sh`](../../amplifier-bundle/tools/workflow_fast_forward_kept.sh))
+only when all of these hold: its worktree is clean, it has no commit outside
+`BASE_REF`, and `origin/<branch>` is absent or contained in `BASE_REF`.
+Otherwise it is left as it is.
 
 Step-04 contains no `checkout -- .`, `clean -f`, `reset --hard` or
 `branch -D`. The fresh name comes from

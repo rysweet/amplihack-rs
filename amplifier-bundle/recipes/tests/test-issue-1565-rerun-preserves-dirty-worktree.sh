@@ -11,7 +11,8 @@
 #   - A re-run never destroys work it did not create. A dirty or ahead branch
 #     and its worktree are KEPT; this run gets a fresh branch through the
 #     deconflict helper's new `resolve --base <BASE_REF>` mode.
-#   - A clean, not-ahead State 1 is reused unchanged (created=false).
+#   - A clean, not-ahead State 1 is reused (created=false), and fast-forwarded
+#     to the base when nothing of its own would be lost (#2129).
 #   - If the helper is missing and the state machine meets work, step-04 fails
 #     loud ("refusing to reset") instead of resetting.
 #   - The helper's stdout is validated with `git check-ref-format --branch`.
@@ -464,7 +465,7 @@ else
     fail "S1-kept-not-pushed" "kept branch '${TARGET_BRANCH}' was pushed to origin"
 fi
 
-# --- S2: clean State 1 — reused unchanged.
+# --- S2: clean State 1 — reused.
 R="$(build_repo s2)"; add_worktree "${R}" "${TARGET_BRANCH}"
 run_step "${R}"
 if [[ ${RUN_RC} -eq 0 && "$(json_field branch_name)" == "${TARGET_BRANCH}" \
