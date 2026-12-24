@@ -39,8 +39,8 @@ fn on_a_stored_week(kept: f64, then: impl FnOnce(&Fleet, &mut Ctx, i64)) {
     });
 }
 
-/// Dates the stored reading a minute back. The store takes its times from the
-/// real clock, on which the cycles of a test may or may not share a second.
+/// Dates the stored reading a further minute back. The store takes the times
+/// of a cycle's readings from that cycle's clock.
 fn a_minute_old(f: &Fleet) {
     let state = State::new(&f.e.root).unwrap();
     let mut file = state.try_load_usage().unwrap();

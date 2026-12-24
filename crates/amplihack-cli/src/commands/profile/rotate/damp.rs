@@ -99,8 +99,8 @@ pub fn counted(prev: u32, live: &Reading, label: Option<ProbeLabel>) -> u32 {
 /// Issues #3962 and #3943: whoever the live login is, `d` is a swap due on
 /// the outlook from its last good reading or its projection
 /// (`Reason::Projected`), at or over its swap point, or a swap due because it
-/// has no usable reading newer than the age limit and no rate to carry one by
-/// (`live_stored::last_due`).
+/// has no usable reading newer than the age limit and either no rate to carry
+/// one by or a flat week near `--week-at` (`live_stored::last_due`).
 /// A stay there is a stop on a login about to run out, or one whose room
 /// nothing shows. This covers the ending login of #3943.
 pub fn must_leave(

@@ -6,8 +6,8 @@
 //! (`Seen::live_exempt`): on a #3879 exemption (the credit fallback, or a
 //! sign-in ending within the margin), or, by issues #3962 and #3943, on a
 //! swap due from its last good reading, its projection to the clock, or a
-//! reading older than the age limit that no rate carries on
-//! (`Reason::Projected`). After a 429 in the
+//! reading older than the age limit that no rate carries on, or that has a
+//! flat week near `--week-at` (`Reason::Projected`). After a 429 in the
 //! cycle, a live credit login that met a limit cannot run either
 //! (round 6, finding 29). Otherwise a move off a live credit login keeps the
 //! rules of #3728.

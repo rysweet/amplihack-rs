@@ -8643,7 +8643,8 @@ candidate's own did not (issue #3965), gives no unconfirmed move, and the
 credit fallback, the ALERT or the stay the cycle would give stands.
 
 When the live login is left only because its last good reading is older
-than the age limit and the series has no rate to carry it by
+than the age limit and the series has no rate to carry it by, or shows none
+for a week near `--week-at`
 ([After an HTTP 429](#after-an-http-429)), and it is not near its swap point, at 100% or
 under a limit event in the cycle, and its sign-in does not end within the margin, the last
 resort is narrower: a candidate whose last good reading is no newer than the
@@ -8667,7 +8668,8 @@ it. A stay for the
 [home key](#rotate-failed-live-probes) still wins, except on a login whose
 sign-in ends within the margin, which is left. A live login whose last good
 reading and its projection are well below its swap point, with a rate to
-carry that reading by or a reading within the age limit, stays on a 429, and
+carry that reading by and no flat week near `--week-at`, or with a reading
+within the age limit, stays on a 429, and
 the 429 is not counted as a failed probe. A live credit login with
 no room in the cycle cannot run either, and after a 429 in the cycle it takes
 the move on the reading the decision used. After a 429 in the cycle, while
@@ -8923,8 +8925,8 @@ would be a stop on a login about to run out. On any other live plan login
 that can still run, a 429 read gives no unconfirmed move: one whose last
 good reading and its projection are well below its swap point stays, and the
 429 is not counted, for as long as the series has a rate to carry that
-reading by or the reading is within the age limit
-([After an HTTP 429](#after-an-http-429)).
+reading by and no week near `--week-at` is flat, or the reading is within the
+age limit ([After an HTTP 429](#after-an-http-429)).
 
 | Condition | Outcome | Log line |
 |-----------|---------|----------|
@@ -10114,7 +10116,10 @@ window, and a week whose reset has passed is not carried. The swap is due when
 - the last good reading is older than the age limit below, and one of these
   weeks has no rate and was last read within `--margin` of `--week-at`. The
   figures are whole per cents and the series is short, so a week about to run
-  out can show no rise.
+  out can show no rise. A week that no point of the series holds, or that the
+  last good reading shows higher than the points do, is taken from that
+  reading and has no rate. With no `--models` the week of every model counts
+  here, carried at its own rate if it has one.
 
 A login that a carried week alone makes due is decided on its carried session
 and that week, and any other on the substituted figure below. The series holds
@@ -10127,10 +10132,10 @@ a week near `--week-at` with no rate. After that the live login is left as
 below, but only for a login that is better than its last good reading: nothing
 shows that the live login is fuller than it was, so the target needs
 `--margin` more headroom than the live login was last seen to have (its
-session, its all-models week and the week of each model that `--models` names,
-or of every model when it names none, whichever leaves least). When no login
-has that much, the failed-probe rules below apply, and a 429 is not counted by
-them. A plan login whose kept reading shows less headroom than that is not
+session, its all-models week and the week of every model, whichever leaves
+least). The week of a model that `--models` does not name counts too, as it
+does in the target's headroom. When no login has that much, the failed-probe
+rules below apply, and a 429 is not counted by them. A plan login whose kept reading shows less headroom than that is not
 read again in the cycle. The age limit is the larger of the passive-reading
 age limit (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`, 300 seconds by
 default) and the look-ahead of the [projected swap](#projected-swap), so it is
@@ -14711,7 +14716,7 @@ run and prints their `reread:` lines; see
 | `stay: live room <R>, best other login has room <M>, a move needs <N>` | The live login has room, a login is eligible, and none has the `N = R + max(--margin, 1)` room that a move needs. When only a login in another organisation has room, `best other login has room <M>` reads `only a login in another organisation has room`. When the live probe read nothing usable, `<R>` is `unknown` and `<N>` is `--margin`. Written once per key `no-capacity/stay`, advisory when the live reading qualifies (see [Rotate advisory alert](#rotate-advisory-alert)). It is not an ALERT. `--dry-run` prints `would stay (live room <R>, ...)`. |
 | `stay: held after last swap (<S>s of <H>s): <name> is at s=<n>%, at or above --session-at` | The [hold](#rotate-hold) kept the rotator on the live login, which has room, instead of moving to `<name>`. Written once per key `no-capacity/held`, advisory when the live reading qualifies. |
 | `stay: no candidate confirmed by a fresh reading` | Every qualifying login was rejected at [confirmation](#rotate-confirmation), at least one of them unknown or superseded, whatever room the live login has. When every rejection showed no room, the no-target line is written instead. Written once per key `no-capacity/unconfirmed`, advisory or hard as the [advisory rule](#rotate-advisory-alert) says. |
-| `stay: <name> left only for the age of its reading (<n>s old); no candidate's last good reading is newer, so none is taken unconfirmed` | Issue #3962. The live login's read answered HTTP 429, its session did not rise between the readings the rotator holds, and its last good reading is older than the age limit, but it is not near its swap point, at 100% or named by a limit event this cycle, and its sign-in does not end within the margin; no candidate was confirmed with room, and none whose read failed has a last good reading newer than the live login's, so no unconfirmed move is made. Written only when the cycle ends with no move (issue #3965). See [Rotate confirmation](#rotate-confirmation). |
+| `stay: <name> left only for the age of its reading (<n>s old); no candidate's last good reading is newer, so none is taken unconfirmed` | Issue #3962. The live login's read answered HTTP 429, its session, or a week near `--week-at`, did not rise between the readings the rotator holds, and its last good reading is older than the age limit, but it is not near its swap point, at 100% or named by a limit event this cycle, and its sign-in does not end within the margin; no candidate was confirmed with room, and none whose read failed has a last good reading newer than the live login's, so no unconfirmed move is made. Written only when the cycle ends with no move (issue #3965). See [Rotate confirmation](#rotate-confirmation). |
 | `reject: <name> <reason>` | Confirmation rejected the selected target. The reason may be a model week at or above `--week-at`, no room, a week above the ceiling, a spend limit, unusable figures or an unknown reading. Selection is reconsidered. After a read that failed, the next candidate is read in the same cycle; after one that answered, only when the live login cannot run or has to be left. See [Rotate confirmation](#rotate-confirmation). |
 | `reject: <name> hit its <kind> this cycle` | A plan login that a limit event names this cycle, ruled out of the target choice for this cycle. One line per such login, in name order, in each cycle whose decision looks for a target (a swap or an ALERT); a stay writes none. No read, so it does not use the target confirmation probe. |
 | `reject: <name> reading <n>s older than one already held` | A confirming read was older than the newest reading held for the login, so it was not used. No swap is made on this confirmation. |
