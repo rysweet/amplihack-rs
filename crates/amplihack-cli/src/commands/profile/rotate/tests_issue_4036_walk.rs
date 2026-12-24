@@ -122,46 +122,82 @@ fn a_week_that_rises_to_its_threshold_during_429s_is_left() {
     }
 }
 
-/// The session rises by a point a reading, from 20% to 23%, and the weeks
-/// are flat. Then the live reads answer 429. A week at 97%, one point under
-/// `--week-at 98`, shows no rate to carry it by, so the host leaves in the
-/// first cycle past the age limit of 300 seconds. That holds for the
-/// all-models week and for the week of a model that `--models` names. At 90%
-/// it stays.
+/// The session rises by a point a reading and the weeks are flat. Then the
+/// live reads answer 429. A week at 97%, one point under `--week-at 98`,
+/// shows no rate to carry it by, so the host leaves in the first cycle past
+/// the age limit of 300 seconds. That holds for the all-models week and for
+/// the week of a model that `--models` names, also when that week was read in
+/// the first of eight cycles only, at 95%, and kept since, so that no point of
+/// the series holds it. With no `--models` it holds for the week of any model.
+/// At 90% the host stays.
 #[test]
 fn a_flat_week_within_the_margin_is_left_at_the_age_limit() {
     let rows = [
-        (97.0, 40.0, Some(344)),
-        (40.0, 97.0, Some(344)),
-        (90.0, 40.0, None),
+        (97.0, 40.0, true, 4, Some(344)),
+        (40.0, 97.0, true, 4, Some(344)),
+        (40.0, 95.0, true, 8, Some(344)),
+        (40.0, 97.0, false, 4, Some(344)),
+        (90.0, 40.0, true, 4, None),
     ];
-    for (week, model, expected) in rows {
+    for (week, model, named, cycles, expected) in rows {
         let f = fleet(&["alder", "birch"], &[]);
         private_run(&f, |t0| {
             let mut c = watch(&f);
             rising_flags(&mut c);
-            c.settings.models = HostModels::of(&[LimitModel::Fable]);
-            for k in 0..4 {
+            if named {
+                c.settings.models = HostModels::of(&[LimitModel::Fable]);
+            }
+            for k in 0..cycles {
                 let t = t0 + STEP * k;
                 others_at(t, 80.0);
-                set("work", fable(t, 20.0 + k as f64, week, Some(model)));
+                let mut p = fable(t, 20.0 + k as f64, week, Some(model));
+                if cycles > 4 {
+                    p.windows.week_models[0].observed_at = Some(t0);
+                }
+                set("work", p);
                 assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
             }
             let ages = [59, 116, 173, 230, 287, 344, 401].into_iter();
-            let left = left_at(&mut c, t0 + STEP * 3, 80.0, ages);
-            assert_eq!(left, expected, "{week}, model {model}: {}", f.log());
+            let left = left_at(&mut c, t0 + STEP * (cycles - 1), 80.0, ages);
+            let row = format!("{week}, model {model}, named {named}, {cycles} cycles");
+            assert_eq!(left, expected, "{row}: {}", f.log());
         });
     }
+}
+
+/// A login at `figures`% of its session, its week and its Fable week and,
+/// with `opus`, at that much of its Opus week.
+fn with_opus(t: i64, figures: [f64; 3], opus: Option<f64>) -> Probed {
+    let [session, week, model] = figures;
+    let mut p = fable(t, session, week, Some(model));
+    let mut weeks = p.windows.week_models.clone();
+    if let Some(used) = opus {
+        let mut w = weeks[0].clone();
+        w.label = "Opus".into();
+        w.used_percentage = used;
+        weeks.push(w);
+    }
+    p.set_model_weeks(weeks);
+    p
 }
 
 /// The live login was last seen at 39% of its session, 36% of its week and
 /// 60% of a model's week, which `--models` names or, naming none, leaves to
 /// count. A login at 20%, 30% and 40% has more room in each, so it is taken
 /// when the move is due for age alone. A rotator that restarted since has the
-/// model's week from the stored reading.
+/// model's week from the stored reading. A fuller week of a model that
+/// `--models` does not name, 70% on the live login and 65% on the others,
+/// counts on both sides, so such a login is taken too.
 #[test]
 fn a_login_with_more_room_in_every_figure_is_taken_for_age() {
-    for (restarted, named) in [(false, true), (true, true), (false, false)] {
+    let opus = Some((70.0, 65.0));
+    let rows = [
+        (false, true, None),
+        (true, true, None),
+        (false, false, None),
+        (false, true, opus),
+    ];
+    for (restarted, named, opus) in rows {
         let f = fleet(&["alder", "birch"], &[]);
         private_run(&f, |t0| {
             let start = || {
@@ -174,12 +210,12 @@ fn a_login_with_more_room_in_every_figure_is_taken_for_age() {
             };
             let others = |t| {
                 for who in &LOGINS[1..] {
-                    set(who, fable(t, 20.0, 30.0, Some(40.0)));
+                    set(who, with_opus(t, [20.0, 30.0, 40.0], opus.map(|o| o.1)));
                 }
             };
             let mut c = start();
             others(t0);
-            set("work", fable(t0, 39.0, 36.0, Some(60.0)));
+            set("work", with_opus(t0, [39.0, 36.0, 60.0], opus.map(|o| o.0)));
             assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
             if restarted {
                 let week =
@@ -204,7 +240,7 @@ fn a_login_with_more_room_in_every_figure_is_taken_for_age() {
             assert_eq!(
                 outcome,
                 CycleOutcome::Swapped,
-                "restarted {restarted}, named {named}: {log}"
+                "restarted {restarted}, named {named}, {opus:?}: {log}"
             );
         });
     }
