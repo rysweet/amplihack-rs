@@ -212,6 +212,11 @@ Only these variables are ever recorded, matched by exact name:
 | `AMPLIHACK_AGENT_BINARY` |
 | `XPIA_ENABLED` |
 
+An older `amplihack` cannot read a registry in which any record holds
+`XPIA_ENABLED`. After installing a version that records it, restart the
+supervisor service and running supervised sessions. Before going back to an
+older version, [unregister](#unregister) each session that records it.
+
 - A value must be at most 4096 bytes, with no control characters.
   `AMPLIHACK_AGENT_BINARY` must also be `amplifier`, `claude`, `codex` or
   `copilot`.

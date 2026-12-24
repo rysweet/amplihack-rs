@@ -78,8 +78,8 @@ The value is lower-cased and compared exactly. Whitespace is **not** trimmed.
 
 `TRUE`, `True` and `YES` all turn XPIA on. `on` and `enabled` do not.
 
-A non-empty value that is in neither the on nor the off rows above leaves XPIA
-off, and the hook says so on stderr:
+A non-empty value other than `1`, `true`, `yes`, `0`, `false` or `no` (any
+case) leaves XPIA off, and the hook says so on stderr:
 `amplihack: XPIA is off: XPIA_ENABLED has an unrecognised value`.
 
 With XPIA off, no other `XPIA_*` variable turns scanning on. For example,

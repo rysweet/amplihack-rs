@@ -1,6 +1,6 @@
 //! Issue #1760, R2.4, B10, S8b, S11, S21: the recorded environment.
 //!
-//! - Only the eleven allowlisted names are copied, from the `amplihack claude`
+//! - Only the allowlisted names are copied, from the `amplihack claude`
 //!   ancestor's environment, or from the `claude` process's when there is no
 //!   such ancestor.
 //! - Credentials, API redirections and config-directory selectors planted in

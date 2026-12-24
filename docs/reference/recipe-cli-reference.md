@@ -254,7 +254,7 @@ amplihack recipe guide <TARGET> [-] [--file <PATH>] [--from-step]
 | --- | --- |
 | `<TARGET>` | The run to guide: a detached session name, a run ID, a GitHub issue, or a GitHub pull request URL. See [Targets](#targets). |
 | `-` | Read the instruction from stdin. This is also what happens when neither `-` nor `--file` is given. |
-| `--file <PATH>` | Read the instruction from this file instead of stdin. Cannot be combined with `-`. |
+| `--file <PATH>` | Read the instruction from this file instead of stdin. Cannot be combined with `-`. A named pipe with no writer yet is read as empty (exit 2, `guidance text is empty`), so the writer must open it first; process substitution works. |
 | `--from-step` | Allow the command inside a recipe run. Without it, the command exits 2 when `AMPLIHACK_RECIPE_RUN_ID` is set. See [Guidance from an agent step](#guidance-from-an-agent-step). |
 
 Builds (`smart-orchestrator`, `default-workflow` and similar) and drives

@@ -1244,11 +1244,16 @@ fn find_run(runs: &Path, id: &str) -> Result<Option<PathBuf>, GuideError> {
         if !kind.is_dir() {
             continue;
         }
-        if let Ok(report) = RunReport::read(&path)
-            && report.attempts.iter().any(|a| a.correlation_id == id)
-        {
-            check_dir(&path)?;
-            return Ok(Some(path));
+        match RunReport::read(&path) {
+            Ok(report) if report.attempts.iter().any(|a| a.correlation_id == id) => {
+                check_dir(&path)?;
+                return Ok(Some(path));
+            }
+            // A folder with no `run.json` is not a run; say nothing of it.
+            Err(e) if path.join(RUN_JSON).symlink_metadata().is_ok() => {
+                warn_entry(&path, &format!("{e:#}"));
+            }
+            _ => {}
         }
     }
     Ok(None)

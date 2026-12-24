@@ -446,8 +446,8 @@ As a result:
   launch that re-stages prints
   `🔧 Bootstrapping amplihack framework assets...`.
 - A launch with missing assets that starts while another install holds the
-  lock waits for it, and prints the `⏳ waiting` line above after about
-  2 seconds. When the assets are complete, the bootstrap takes no lock and
+  lock waits for it, and prints the `⏳ waiting` line above as soon as it finds
+  the lock held, before it waits. When the assets are complete, the bootstrap takes no lock and
   does not wait. Startup self-heal, which runs earlier in the same launch,
   still takes the lock when the stamp differs from the binary's version or
   the installed bundle is incompatible; see
