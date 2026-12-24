@@ -91,25 +91,39 @@ fn default_args() -> WatchAndMergeArgs {
 /// JSON representing all checks passing.
 fn all_checks_pass_json() -> &'static str {
     r#"[
-        {"name": "build", "state": "SUCCESS", "detailsUrl": "https://github.com/run/1"},
-        {"name": "test", "state": "SUCCESS", "detailsUrl": "https://github.com/run/2"}
+        {"name": "build", "state": "SUCCESS", "link": "https://github.com/run/1"},
+        {"name": "test", "state": "SUCCESS", "link": "https://github.com/run/2"}
     ]"#
 }
 
 /// JSON representing a check failure.
 fn check_failure_json() -> &'static str {
     r#"[
-        {"name": "build", "state": "SUCCESS", "detailsUrl": "https://github.com/run/1"},
-        {"name": "lint", "state": "FAILURE", "detailsUrl": "https://github.com/run/3"}
+        {"name": "build", "state": "SUCCESS", "link": "https://github.com/run/1"},
+        {"name": "lint", "state": "FAILURE", "link": "https://github.com/run/3"}
     ]"#
 }
 
 /// JSON with pending checks.
 fn checks_pending_json() -> &'static str {
     r#"[
-        {"name": "build", "state": "SUCCESS", "detailsUrl": "https://github.com/run/1"},
-        {"name": "deploy", "state": "IN_PROGRESS", "detailsUrl": "https://github.com/run/4"}
+        {"name": "build", "state": "SUCCESS", "link": "https://github.com/run/1"},
+        {"name": "deploy", "state": "IN_PROGRESS", "link": "https://github.com/run/4"}
     ]"#
+}
+
+/// A check `gh pr checks` still calls pending though it has a completion time.
+fn checks_stuck_json() -> &'static str {
+    r#"[{"name": "deploy", "state": "IN_PROGRESS", "link": "https://github.com/run/4",
+        "completedAt": "2026-01-01T00:00:00Z"}]"#
+}
+
+/// The rollup of the same head, with the stuck check's `conclusion`.
+fn rollup_json(conclusion: &str) -> String {
+    format!(
+        r#"{{"statusCheckRollup":[{{"name":"deploy","status":"IN_PROGRESS","conclusion":"{conclusion}",
+            "detailsUrl":"https://github.com/run/4"}}]}}"#
+    )
 }
 
 /// Empty checks array.
@@ -198,8 +212,8 @@ fn test_parse_checks_json_empty_is_all_passed() {
 #[test]
 fn test_parse_checks_json_neutral_and_skipped_are_passing() {
     let json = r#"[
-        {"name": "optional-lint", "state": "NEUTRAL", "detailsUrl": "https://example.com/1"},
-        {"name": "skipped-test", "state": "SKIPPED", "detailsUrl": "https://example.com/2"}
+        {"name": "optional-lint", "state": "NEUTRAL", "link": "https://example.com/1"},
+        {"name": "skipped-test", "state": "SKIPPED", "link": "https://example.com/2"}
     ]"#;
     let result = parse_checks_json(json).unwrap();
     assert!(
@@ -213,7 +227,7 @@ fn test_parse_checks_json_neutral_and_skipped_are_passing() {
 #[test]
 fn test_parse_checks_json_error_state_is_failure() {
     let json = r#"[
-        {"name": "infra", "state": "ERROR", "detailsUrl": "https://example.com/err"}
+        {"name": "infra", "state": "ERROR", "link": "https://example.com/err"}
     ]"#;
     let result = parse_checks_json(json).unwrap();
     assert!(result.has_failures, "ERROR state should count as failure");
@@ -223,7 +237,7 @@ fn test_parse_checks_json_error_state_is_failure() {
 #[test]
 fn test_parse_checks_json_queued_is_pending() {
     let json = r#"[
-        {"name": "deploy", "state": "QUEUED", "detailsUrl": "https://example.com/q"}
+        {"name": "deploy", "state": "QUEUED", "link": "https://example.com/q"}
     ]"#;
     let result = parse_checks_json(json).unwrap();
     assert!(result.has_pending, "QUEUED state should count as pending");
@@ -720,4 +734,22 @@ fn test_gated_merge_asserts_then_releases_on_success() {
         calls.iter().any(|c| c.contains(&"merge".to_string())),
         "the merge must run when the gate allows it"
     );
+}
+
+#[test]
+fn test_a_concluded_check_left_in_progress_ends_the_watch() {
+    let runner = MockGhRunner::new(vec![
+        MockGhRunner::ok(checks_stuck_json()),
+        MockGhRunner::ok(&rollup_json("SUCCESS")),
+        MockGhRunner::ok(""),
+    ]);
+    poll_and_merge(&runner, &default_args(), &mut Vec::new()).unwrap();
+    assert_eq!(runner.calls()[2][1], "merge");
+
+    let runner = MockGhRunner::new(vec![
+        MockGhRunner::ok(checks_stuck_json()),
+        MockGhRunner::ok(&rollup_json("FAILURE")),
+    ]);
+    let err = poll_and_merge(&runner, &default_args(), &mut Vec::new()).unwrap_err();
+    assert!(err.to_string().contains("deploy"), "{err}");
 }

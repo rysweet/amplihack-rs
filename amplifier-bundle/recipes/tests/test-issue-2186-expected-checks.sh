@@ -352,6 +352,18 @@ printf '{"state":"success","sha":"%s","total_count":1,"statuses":[{"context":"Ru
 run_helper "$FX"
 expect "EC-AC3-ruleset-status-green" "a ruleset required check reported as a successful commit status passes" GREEN 0
 
+# #2244: a ruleset check tied to an app passes only on a check run of that app.
+FX="$(new_fx)"
+echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Tied Check","integration_id":15368}]}}]' > "$FX/rules.json"
+ec_check "$FX" "Tied Check" completed success __HEAD__ 9001 other-app
+ec_jq "$FX/check-runs.json" '(.check_runs[] | select(.name == "Tied Check")).app.id = 999'
+run_helper "$FX"
+expect "EC-2244-other-app" "another app's run does not pass a tied required check" MISSING 1 \
+  "blocker: expected check 'Tied Check' was never created at ${HEAD}"
+ec_jq "$FX/check-runs.json" '(.check_runs[] | select(.name == "Tied Check")).app.id = 15368'
+run_helper "$FX"
+expect "EC-2244-tied-app" "the tied app's run passes it" GREEN 0
+
 # AC4: an expected workflow with no run at the head.
 FX="$(new_fx)"; ec_jq "$FX/runs.json" '.workflow_runs |= map(select(.id != 1002))'
 ec_drop_job "$FX" 1002 "Recipe runner pin ancestry"

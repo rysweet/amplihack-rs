@@ -512,6 +512,32 @@ fn the_all_check_fallback_takes_a_concluded_check_left_in_progress() {
     assert_eq!(out.status.code(), Some(0), "{}", show(&out));
 }
 
+/// #4090: `gh pr checks` judges by status. A required check it calls pending is
+/// judged by its records, and merges only when they are finished and passed.
+#[test]
+fn a_required_check_left_in_progress_is_judged_by_its_conclusion() {
+    let run = |conclusion: &str| {
+        format!(
+            r#"{{"name":"ci","status":"in_progress","conclusion":{conclusion},"completed_at":"2026-01-01T00:00:00Z"}}"#
+        )
+    };
+    for (records, code) in [
+        (run("\"success\""), 0),
+        (run("\"failure\""), 3),
+        (format!("{},{}", run("\"success\""), run("null")), 3),
+        (String::new(), 3),
+    ] {
+        let Some(fx) = Fx::new() else { return };
+        fx.set("required", "pending");
+        fx.set("check_runs", &format!(r#"{{"check_runs":[{records}]}}"#));
+        let out = fx.merge_tool(PR, SHA_A);
+        assert_eq!(out.status.code(), Some(code), "{records}: {}", show(&out));
+        if code != 0 {
+            assert_no_merge_attempt(&fx);
+        }
+    }
+}
+
 #[test]
 fn failing_checks_after_the_fallback_prevent_merge_attempt() {
     let Some(fx) = Fx::new() else { return };

@@ -401,6 +401,26 @@ fn the_same_id_from_a_later_round_is_a_second_item() {
     assert_eq!(item_ids(&body), vec!["001.m1", "002.m1"]);
 }
 
+/// #4049: the id the goal loop gives is the round name and a finding id of up
+/// to 64 characters.
+#[test]
+fn a_long_id_with_its_round_name_is_grouped_once() {
+    if skip() {
+        return;
+    }
+    let d = Drive::new();
+    let id = format!("turn-002.{}", "n".repeat(64));
+    let f = d.findings("round-2.jsonl", &[(id.as_str(), "A long finding")]);
+    for _ in 0..2 {
+        let o = d.group(&f);
+        assert_eq!(o.status.code(), Some(0), "{}", show(&o));
+    }
+    assert_eq!(d.creates(), 1);
+    assert!(d.patches().is_empty());
+    let body = d.issue(101)["body"].as_str().unwrap().to_owned();
+    assert_eq!(item_ids(&body), vec![id]);
+}
+
 #[test]
 fn the_issue_is_found_by_its_marker_not_by_a_closed_issue_or_a_pull_request() {
     if skip() {

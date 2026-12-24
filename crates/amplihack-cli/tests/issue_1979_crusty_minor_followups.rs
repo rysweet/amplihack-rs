@@ -790,20 +790,20 @@ fn classify_refuses_a_state_dir_that_is_not_private() {
 }
 
 /// #2915: the summary becomes the issue title, so it is kept to GitHub's 256
-/// title characters; evidence stays at 200.
+/// title characters; evidence at 1000.
 #[test]
-fn classify_clips_summary_to_256_and_evidence_to_200_characters() {
+fn classify_clips_summary_to_256_and_evidence_to_1000_characters() {
     if skip() {
         return;
     }
     let d = Drive::new();
-    let long = "x".repeat(500);
+    let long = "x".repeat(1500);
     let c = json!([{"id": "n-1", "severity": "minor", "summary": long, "evidence": long}]);
     let o = d.classify(1, &c.to_string());
     assert_eq!(stdout(&o).trim(), "MINOR_ONLY", "{}", show(&o));
     let row = &lines_of(&d.read("crusty-round-1.json.minor"))[0];
     assert_eq!(row["summary"].as_str().unwrap().chars().count(), 256);
-    assert!(row["evidence"].as_str().unwrap().chars().count() <= 200);
+    assert_eq!(row["evidence"].as_str().unwrap().chars().count(), 1000);
 }
 
 /// #2915: a summary over 256 characters is stored as its longest run of whole
@@ -1184,8 +1184,7 @@ fn file_rejects_invalid_task_ids() {
     if skip() {
         return;
     }
-    let long = "y".repeat(65);
-    for bad in ["#0", "0", "a b", "x;rm", "`id`", "$(id)", long.as_str()] {
+    for bad in ["#0", "0", "12345678901", "  "] {
         let d = Drive::new();
         d.minor_drive(&three()[..1]);
         let o = d.file(&["--task-id", bad], &[]);
@@ -1698,19 +1697,89 @@ fn file_title_falls_back_when_the_summary_is_empty() {
     assert!(titles.iter().all(|t| !t.contains("1979")));
 }
 
-/// Known limit: the empty check uses `[[:space:]]`, so a summary of only
-/// zero-width characters is not caught. The create is still made.
+/// #2953: a title with nothing visible falls back; direction marks go, line
+/// separators become spaces, and the two joiners stay.
 #[test]
-fn file_title_with_only_zero_width_characters_is_a_known_limit() {
+fn file_title_has_no_direction_marks_and_is_never_invisible() {
     if skip() {
         return;
     }
     let d = Drive::new();
-    let zw = ZW.to_string().repeat(3);
-    d.minor_drive(&[("naming-1", &zw, "e")]);
+    d.minor_drive(&[
+        ("naming-1", "\u{200b}\u{200d}\u{2060}\u{feff}", "e"),
+        (
+            "style-3",
+            "a\u{200e}b\u{200f}c\u{061c}d\u{2028}e\u{2029}f #\u{200e}12 x\u{200d}y\u{200c}z",
+            "e",
+        ),
+    ]);
     let o = d.file(&["--task-id", "1979"], &[]);
     assert_eq!(o.status.code(), Some(0), "{}", show(&o));
-    assert_eq!(d.creates().len(), 1);
+    let titles: Vec<_> = d
+        .creates()
+        .iter()
+        .map(|c| arg_after(c, "--title").unwrap().to_string())
+        .collect();
+    assert_eq!(
+        titles,
+        vec![
+            "Minor crusty finding naming-1".to_string(),
+            format!("abcd e f #{ZW}12 x\u{200d}y\u{200c}z"),
+        ]
+    );
+}
+
+/// #2954: long evidence is filed up to 1000 characters, cut between words and
+/// marked as cut.
+#[test]
+fn file_body_keeps_evidence_in_whole_words_and_marks_a_cut() {
+    if skip() {
+        return;
+    }
+    let kept = "word ".repeat(99) + "end";
+    let long = "word ".repeat(400);
+    let d = Drive::new();
+    d.minor_drive(&[("naming-1", "s", &kept), ("style-3", "s", &long)]);
+    let o = d.file(&["--task-id", "1979"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", show(&o));
+    let evidence: Vec<String> = d
+        .bodies()
+        .iter()
+        .map(|b| {
+            let line = b.lines().find(|l| l.starts_with("Evidence: ")).unwrap();
+            line["Evidence: ".len()..].to_string()
+        })
+        .collect();
+    assert_eq!(evidence[0], kept);
+    let cut = evidence[1].strip_suffix(" […]").expect("a cut is marked");
+    assert!(cut.chars().count() > 990 && evidence[1].chars().count() <= 1000);
+    assert!(cut.split(' ').all(|w| w == "word"), "{cut}");
+}
+
+/// #2983: a plan task id of any length is filed and shown as text.
+#[test]
+fn file_takes_any_task_id_and_shows_it_as_text() {
+    if skip() {
+        return;
+    }
+    let long = "y".repeat(66);
+    for (given, shown) in [
+        (long.as_str(), long.as_str()),
+        ("wave 2 -->\n<x>", "wave 2 --&gt; &lt;x&gt;"),
+    ] {
+        let d = Drive::new();
+        d.minor_drive(&three()[..1]);
+        let o = d.file(&["--task-id", given], &[]);
+        assert_eq!(o.status.code(), Some(0), "{given:?}\n{}", show(&o));
+        let body = d.bodies().remove(0);
+        assert!(
+            body.lines().any(|l| l == format!("Task: {shown}")),
+            "{body}"
+        );
+        assert_eq!(body.matches("-->").count(), 1, "{body}");
+        let o = d.check();
+        assert_eq!(o.status.code(), Some(0), "{}", show(&o));
+    }
 }
 
 #[test]

@@ -21,7 +21,7 @@
 //! escalation and of the light-path condition went with them.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Output;
 
 use serde_yaml::Value;
@@ -683,8 +683,7 @@ fn docs_are_linked_and_in_the_nav() {
 const CHILDREN: &[&str] = &["light-loop"];
 
 /// The exact line `light-task-id` prints before exit 2.
-const TASK_ID_ERROR: &str =
-    "ERROR: auto-drive-light: plan_task_id must be #N or 1 to 64 characters from A-Za-z0-9._:/-";
+const TASK_ID_ERROR: &str = "ERROR: auto-drive-light: plan_task_id must be #N or text; a number is 1 to 10 digits and not zero";
 
 fn skip() -> bool {
     if !jq_available() {
@@ -857,6 +856,10 @@ fn valid_task_ids() -> Vec<String> {
         "a:b.c_d-e".into(),
         "https://example.org/t/1".into(),
         "x".repeat(64),
+        "x".repeat(66),
+        "task 17".into(),
+        "a\nb".into(),
+        "a$b".into(),
     ]
 }
 
@@ -873,28 +876,21 @@ fn normalised_task_ids() -> Vec<String> {
         "a:b.c_d-e".into(),
         "https://example.org/t/1".into(),
         "x".repeat(64),
+        "x".repeat(66),
+        "task 17".into(),
+        "a b".into(),
+        "a$b".into(),
     ]
 }
 
-fn invalid_task_ids(canary: &Path) -> Vec<String> {
+fn invalid_task_ids() -> Vec<String> {
     vec![
         "#0".into(),
         "0".into(),
         "000".into(),
-        "#".into(),
-        "##1".into(),
-        "task 17".into(),
         "12345678901".into(),
         "#12345678901".into(),
-        "x".repeat(65),
-        "{{light_task_id}}".into(),
-        format!("$(touch {})", canary.display()),
-        "a\"b".into(),
-        "a'b".into(),
-        "a\nb".into(),
-        "<x>".into(),
-        "a>b".into(),
-        "a$b".into(),
+        "   ".into(),
     ]
 }
 
@@ -907,7 +903,7 @@ fn resolve_task_accepts_and_normalises_the_task_id_table() {
         assert_eq!(stdout(&o), want, "{v:?}: {}", show(&o));
         assert!(stderr(&o).is_empty(), "{v:?}: {}", show(&o));
     }
-    for v in invalid_task_ids(&canary).into_iter().chain([String::new()]) {
+    for v in invalid_task_ids().into_iter().chain([String::new()]) {
         let o = resolve_task(&v);
         assert_eq!(o.status.code(), Some(2), "{v:?}: {}", show(&o));
         assert!(stdout(&o).is_empty(), "{v:?}: {}", show(&o));
@@ -919,6 +915,8 @@ fn resolve_task_accepts_and_normalises_the_task_id_table() {
             );
         }
     }
+    let v = format!("$(touch {})", canary.display());
+    assert_eq!(stdout(&resolve_task(&v)), v, "a task id is kept as text");
     assert!(!canary.exists(), "a task id is never evaluated");
     // Extra options are refused: resolve-task reads no state.
     let o = crate::isolated_amplihack::isolated("bash")
@@ -947,7 +945,7 @@ fn light_task_id_accepts_exactly_the_task_ids_resolve_task_accepts() {
         assert_eq!(o.status.code(), Some(0), "{v:?}: {}", show(&o));
         assert_eq!(stdout(&o), want, "{v:?}: {}", show(&o));
     }
-    for v in invalid_task_ids(&canary) {
+    for v in invalid_task_ids() {
         let o = e.run(
             "light-task-id",
             &[
@@ -974,6 +972,9 @@ fn light_task_id_accepts_exactly_the_task_ids_resolve_task_accepts() {
             );
         }
     }
+    let v = format!("$(touch {})", canary.display());
+    let o = e.run("light-task-id", &[("RECIPE_VAR_plan_task_id", &v)]);
+    assert_eq!(stdout(&o), v, "{}", show(&o));
     assert!(!canary.exists(), "a task id is never evaluated");
     assert!(
         e.fakes.gh_calls().is_empty(),
