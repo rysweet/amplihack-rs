@@ -262,7 +262,7 @@ while IFS= read -r P; do
     RID="$R"
     read_into "${F}.j" 1 "actions/runs/${R}/jobs" \
       'if all(.[]; type == "object" and (.jobs | type) == "array") then
-         [.[].jobs[] | {name: (.name | tostring), status, conclusion}] else error("shape") end' \
+         [.[].jobs[] | {name: (.name | tostring), status, conclusion, completed_at}] else error("shape") end' \
       || { echo null > "${F}.j"; ALL=0; break; }
     jq -e --argjson r "$R" --slurpfile runs "${T}/runs.json" '. == [] and any($runs[0][]; .id == $r
       and .status == "completed" and .conclusion == "cancelled")' "${F}.j" > /dev/null || { ALL=0; break; }
