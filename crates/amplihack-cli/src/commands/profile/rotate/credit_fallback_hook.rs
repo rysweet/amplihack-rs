@@ -47,14 +47,12 @@
 //! fills and credits are what carry it on. The rules that keep any login
 //! out this cycle (a declined call, a model it cannot serve, the organisation rule) still
 //! apply. A fallback that is also marked overflow is left to the overflow
-//! rules. Off credits it needs no rule to leave: once a plan login has room,
-//! the ordinary relief move takes the host there.
+//! rules. It needs no rule to leave: once a plan login has room, the
+//! ordinary relief move takes the host there.
 //!
-//! Issue #4034: with plan room of its own, the fallback is the last plan login
-//! the cycle takes and the first it leaves (`fallback_last.rs`). The line
-//! then names the login that has room, or says that the fallback is taken
-//! on its own plan room. With no plan room of its own ([`Ahead::own_room`]) it
-//! goes by the tests above alone, whatever [`Ahead`] names.
+//! Issue #4098: with plan room of its own, the fallback is ranked like any
+//! other login, and a move onto it is the cycle's own. The line then says
+//! that it is taken on its own plan room.
 //!
 //! While the host is on the fallback for want of plan room, it is on
 //! credits, as on a marked credit login (#3484, #3754): the move and each
@@ -87,16 +85,6 @@ mod read;
 pub use outcome::Outcome;
 pub use read::{Read, read_of};
 
-/// Issue #4034: what keeps the fallback's own plan room out of the cycle
-/// (`fallback_last::ahead`).
-#[derive(Debug, Default)]
-pub struct Ahead {
-    /// The other plan logins with room.
-    pub logins: Vec<ProfileName>,
-    /// The fallback has plan room of its own, by the test the others meet.
-    pub own_room: bool,
-}
-
 /// What the cycle knows, for [`apply`].
 pub struct Cycle<'a> {
     /// The live login, if known.
@@ -118,8 +106,6 @@ pub struct Cycle<'a> {
     pub skips: &'a [(ProfileName, Skip)],
     /// This cycle's candidates, as decided on.
     pub measured: &'a [Measured],
-    /// Issue #4034: the plan logins that go before the fallback.
-    pub ahead: &'a Ahead,
     /// Whether a login is marked overflow.
     pub overflow: &'a dyn Fn(&ProfileName) -> bool,
     /// The logins a limit event names this cycle, with its kind token
@@ -156,7 +142,7 @@ enum Held<'a> {
 impl Held<'_> {
     fn text(&self) -> String {
         match self {
-            Self::Room(n) => format!("{n} has room"),
+            Self::Room(n) => format!("plan login {n} has room"),
             Self::Unknown(n) => format!("the room of plan login {n} is unknown"),
         }
     }
@@ -172,7 +158,7 @@ fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
     }
     match (cy.read)(&c.name) {
         Read::Now => {}
-        Read::Failed if live_none(cy.live_room, cy.live_evidence) => return Some(false),
+        Read::Failed if live_none(cy) => return Some(false),
         Read::Failed | Read::Not => return stored_none(s, c, cy.now).then_some(false),
     }
     // Read in this cycle: a reading with no figures is no room, as the
@@ -191,10 +177,10 @@ fn plan_room(s: &Settings, cy: &Cycle<'_>, c: &Measured) -> Option<bool> {
 }
 
 /// The live login has no room now: measured, or on #3987's evidence.
-pub fn live_none(room: LiveRoom, evidence: Option<Evidence>) -> bool {
-    match room {
+fn live_none(cy: &Cycle<'_>) -> bool {
+    match cy.live_room {
         LiveRoom::NoRoom => true,
-        LiveRoom::Failed => evidence.is_some(),
+        LiveRoom::Failed => cy.live_evidence.is_some(),
         LiveRoom::Room(_) => false,
     }
 }
@@ -267,7 +253,6 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         on_credit,
         decided: Some(decision.clone()),
         pointer: None,
-        held_back: !cy.ahead.logins.is_empty(),
     };
     if let Some(live) = cy.live.filter(|n| s.credit_fallback.is(n)) {
         let why = match (&*decision, cy.live_room, other_room(s, cy)) {
@@ -293,25 +278,17 @@ pub fn apply(decision: &mut Decision, s: &Settings, cy: &Cycle<'_>) -> Outcome {
         let line = format!("credit fallback {name} not taken: {why}");
         said(line, false, &left)
     };
-    // Issue #4034: a login with room is named; the ranking takes the fallback only with none.
     match &*decision {
         Decision::Swap { to, .. } if s.credit_fallback.is(to) => {
             let how = match (cy.overflow)(to) {
                 true => "as an overflow profile",
-                false => "on its own plan room: no plan login that ranks before it has room",
+                false => "on its own plan room",
             };
             return said(format!("credit fallback {name} taken {how}"), false, &left);
-        }
-        Decision::Swap { to, .. } if cy.ahead.logins.contains(to) => {
-            return not_taken(Held::Room(to).text());
         }
         Decision::Swap { to, .. } => return not_taken(format!("the cycle moves to {to}")),
         Decision::Stay => return not_taken("the cycle stays on the live login".into()),
         Decision::Alert => {}
-    }
-    // Issue #4034: only its own plan room is kept back; a full one goes by the tests below.
-    if let Some(n) = cy.ahead.logins.first().filter(|_| cy.ahead.own_room) {
-        return not_taken(Held::Room(n).text());
     }
     if cy.live_marked {
         return not_taken("the live login is an overflow profile".into());

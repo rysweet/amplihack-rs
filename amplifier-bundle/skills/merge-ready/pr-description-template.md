@@ -1,8 +1,8 @@
-# PR/pull request description evidence template
+# Merge readiness report template
 
-Copy these sections into the PR/pull request description and replace every placeholder with actual evidence. Use platform-neutral wording for shared evidence, then include the GitHub or Azure DevOps/AzDO details that apply.
+Copy these sections into the readiness report comment and replace every placeholder with actual evidence. Use platform-neutral wording for shared evidence, then include the GitHub or Azure DevOps/AzDO details that apply.
 
-Put them **below** the change's own description, starting with the marker line, and keep the marker line exactly as written. Auto-drive's finalize step cuts the squash or merge commit body at that line, or at `## Merge readiness` when the marker is missing, so the description above it becomes the commit message on the base branch and this report does not (#2056). Above the marker, keep only what stays true after the merge: what changed and why. A head SHA, a verdict, the pull request's open state or a round-by-round log is true only before the merge, so it goes below the marker.
+Keep the marker line exactly as written, as the first line of the comment: a later run finds the comment by it and updates it in place (#2477). The description keeps only what stays true after the merge, what changed and why, because it becomes the commit message on the base branch (#2056).
 
 <!-- merge-ready-report: everything from this line down is the pre-merge readiness report and is left out of the squash or merge commit -->
 ## Merge readiness

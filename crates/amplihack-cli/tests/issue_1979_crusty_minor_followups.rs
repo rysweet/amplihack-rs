@@ -2108,7 +2108,7 @@ fn step03(d: &Drive, review: &str) -> Output {
     let rec = d.record(1);
     let env: Vec<(&str, &OsStr)> = vec![
         ("RECIPE_VAR_crusty_review", OsStr::new(review)),
-        ("AUTODRIVE_ROUND_RECORD", rec.as_os_str()),
+        ("RECIPE_VAR_autodrive_round_record", rec.as_os_str()),
         ("AUTODRIVE_ROUND_LABEL", OsStr::new("round-1")),
         ("AUTODRIVE_LAUNCH_TOOLS", tools.as_os_str()),
     ];
@@ -2238,7 +2238,7 @@ fn round_step03_without_the_tool_keeps_concerns() {
     let rv = review("CONCERNS", &two_minor());
     let env: Vec<(&str, &OsStr)> = vec![
         ("RECIPE_VAR_crusty_review", OsStr::new(&rv)),
-        ("AUTODRIVE_ROUND_RECORD", rec.as_os_str()),
+        ("RECIPE_VAR_autodrive_round_record", rec.as_os_str()),
         ("AUTODRIVE_LAUNCH_TOOLS", empty_tools.as_os_str()),
     ];
     let o = d.bash(Some(&script), &[], &env, "");
@@ -2275,7 +2275,7 @@ fn round_step06_records_minor_only() {
     let ctx = json!({"pr": "7", "head_sha": head}).to_string();
     let tools = tools_dir();
     let env: Vec<(&str, &OsStr)> = vec![
-        ("REPO_PATH", repo.as_os_str()),
+        ("RECIPE_VAR_repo_path", repo.as_os_str()),
         ("REAL_AMPLIHACK", real.as_os_str()),
         (
             "RECIPE_VAR_crusty_verdict",
@@ -2284,7 +2284,7 @@ fn round_step06_records_minor_only() {
             ),
         ),
         ("RECIPE_VAR_crusty_round_context", OsStr::new(&ctx)),
-        ("AUTODRIVE_ROUND_RECORD", rec.as_os_str()),
+        ("RECIPE_VAR_autodrive_round_record", rec.as_os_str()),
         ("AUTODRIVE_ROUND_LABEL", OsStr::new("round-1")),
         ("AUTODRIVE_LAUNCH_TOOLS", tools.as_os_str()),
     ];

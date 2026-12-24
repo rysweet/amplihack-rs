@@ -246,6 +246,18 @@ repo package.json docs/notes.txt spec.rst readme.markdown src/index.js; base
 change docs/notes.txt spec.rst readme.markdown
 both D14-other-doc-extensions true false ".markdown, .rst and a docs/ .txt qualify beside .md" "$B"
 
+for f in src/prompts/review.md templates/page.rst tests/fixtures/input.markdown; do
+  repo package.json "$f" README.md; base
+  change "$f"
+  both "D14b-markdown-outside-prose-places:${f}" false true \
+    "Markdown outside docs/, the root and README or CHANGELOG may be a runtime input" "$B"
+done
+
+repo package.json docs/a/guide.md GUIDE.md crates/a/README.md crates/a/CHANGELOG.md; base
+change docs/a/guide.md GUIDE.md crates/a/README.md crates/a/CHANGELOG.md
+both D14c-markdown-in-prose-places true false \
+  "docs/, the root, and README or CHANGELOG at any depth are prose" "$B"
+
 echo "== a .txt a build reads is not documentation =="
 # The same repository lists requirements.txt and CMakeLists.txt in
 # AUTODRIVE_ROOT_PROJECT_FILES, as files the QA target cannot run. Without
