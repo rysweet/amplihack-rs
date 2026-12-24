@@ -377,9 +377,8 @@ pub type Gathered = (
     Vec<(ProfileName, ProbeLabel)>,
 );
 
-/// The row reader of one cycle, with `env` and at most `claude_bound`
-/// `claude` reads at once. Shared by [`measure_ordered`] and the freshness
-/// gate's re-read (`fresh::reread_as_configured`); [`Ctx`] makes it read-only.
+/// The row reader of one cycle, with `env` and at most `claude_bound` `claude`
+/// reads at once, for [`measure_ordered`] and `fresh`; [`Ctx`] makes it read-only.
 pub(super) fn reader(ctx: &Ctx, env: SourceEnv, claude_bound: usize, now: i64) -> RowReader {
     RowReader {
         store: ctx.store.clone(),
@@ -392,6 +391,7 @@ pub(super) fn reader(ctx: &Ctx, env: SourceEnv, claude_bound: usize, now: i64) -
         // An unknown list (`None`) excludes every profile (issue #2218).
         excluded: usage_cmd::exclude_list(ctx.store.root(), |_| {}).ok(),
         now,
+        clock: ctx.now,
         keep_raw: false,
         record_usage: !ctx.read_only,
         live_unstored: true,

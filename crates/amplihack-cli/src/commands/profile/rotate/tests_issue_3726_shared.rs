@@ -134,6 +134,7 @@ fn usage_command_reader(s: &Setup, passive_max_age: u64) -> RowReader {
         overflow: Vec::new(),
         excluded: Some(Vec::new()),
         now: chrono::Utc::now().timestamp(),
+        clock: || chrono::Utc::now().timestamp(),
         keep_raw: false,
         record_usage: false,
         live_unstored: false,

@@ -78,7 +78,7 @@ fn measure_read(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
         at: Some(now()),
         ..Taken::default()
     };
-    auto_switch::record_taken(root, [(&o, taken)])?;
+    auto_switch::record_taken(root, [(&o, taken)], now())?;
     let p = Probed::from_report(&report);
     let m = decide_measured(ctx, snap, p, others(snap), now())?;
     keep(&m);

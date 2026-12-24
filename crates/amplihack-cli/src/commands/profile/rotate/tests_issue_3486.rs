@@ -103,6 +103,7 @@ fn usage_command_reader(s: &Setup, passive_max_age: u64) -> RowReader {
         overflow: Vec::new(),
         excluded: Some(Vec::new()),
         now: chrono::Utc::now().timestamp(),
+        clock: || chrono::Utc::now().timestamp(),
         keep_raw: false,
         record_usage: false,
         live_unstored: false,
@@ -215,7 +216,7 @@ fn issue_3486_a_read_is_stored_at_its_time_never_later_than_the_recording() {
         at: Some(read_at),
         ..Default::default()
     };
-    auto_switch::record_taken(s.ctx.store.root(), [(&o, direct)]).unwrap();
+    auto_switch::record_taken(s.ctx.store.root(), [(&o, direct)], now).unwrap();
     let stored = load();
     assert_eq!(stored.source, ReadingSource::Direct);
     assert_eq!(stored.observed_at, read_at);
@@ -227,14 +228,13 @@ fn issue_3486_a_read_is_stored_at_its_time_never_later_than_the_recording() {
         at: Some(now + 3600),
         ..Default::default()
     };
-    auto_switch::record_taken(s.ctx.store.root(), [(&o, later)]).unwrap();
-    let recorded_by = chrono::Utc::now().timestamp();
+    auto_switch::record_taken(s.ctx.store.root(), [(&o, later)], now).unwrap();
     let stored = load();
-    assert!((now..=recorded_by).contains(&stored.observed_at));
-    assert!(stored.week_models[0].observed_at <= recorded_by);
+    assert_eq!(stored.observed_at, now);
+    assert_eq!(stored.week_models[0].observed_at, now);
 
     // A reading through `claude` stays a status-line reading.
-    auto_switch::record_taken(s.ctx.store.root(), [(&o, Taken::default())]).unwrap();
+    auto_switch::record_taken(s.ctx.store.root(), [(&o, Taken::default())], now).unwrap();
     assert_eq!(load().source, ReadingSource::Statusline);
 }
 
@@ -267,7 +267,7 @@ fn issue_3486_direct_keeps_version_1_and_an_unknown_source_rejects_the_whole_fil
         at: Some(now),
         ..Default::default()
     };
-    auto_switch::record_taken(root, [(&spare, direct), (&other, Taken::default())]).unwrap();
+    auto_switch::record_taken(root, [(&spare, direct), (&other, Taken::default())], now).unwrap();
 
     let raw = fs::read_to_string(s.state.dir.join(USAGE)).unwrap();
     let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -284,7 +284,7 @@ fn issue_3486_direct_keeps_version_1_and_an_unknown_source_rejects_the_whole_fil
     assert!(s.state.load_usage().accounts.is_empty());
 
     // The next recording rewrites the file with its own reading alone.
-    auto_switch::record_taken(root, [(&spare, Taken::default())]).unwrap();
+    auto_switch::record_taken(root, [(&spare, Taken::default())], now).unwrap();
     let file = s.state.try_load_usage().unwrap();
     assert_eq!(file.accounts.keys().collect::<Vec<_>>(), [NAME]);
 }

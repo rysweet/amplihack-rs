@@ -794,10 +794,12 @@ pub fn no_session_window_line(root: &Path, names: &[String]) -> Option<String> {
 /// recorded: [`record_taken`] with the default [`Taken`].
 #[cfg(test)]
 pub fn record_usage(root: &Path, observed: &[Observation]) -> Result<RecordOutcome, ProfileError> {
-    record_taken(root, observed.iter().map(|o| (o, Taken::default())))
+    let observed = observed.iter().map(|o| (o, Taken::default()));
+    record_taken(root, observed, fsx::now())
 }
 
-/// Records observations of `profile usage` and the rotator. Takes the lock
+/// Records observations of `profile usage` and the rotator at `now`, which
+/// is the cycle's clock in the rotator (issue #4097). Takes the lock
 /// for a bounded wait, never runs swap recovery, re-checks each profile's
 /// live account under the lock, applies the status-line bounds, keeps a
 /// stored window that has not reset when only the other one was read, and
@@ -808,12 +810,13 @@ pub fn record_usage(root: &Path, observed: &[Observation]) -> Result<RecordOutco
 pub fn record_taken<'a>(
     root: &Path,
     observed: impl IntoIterator<Item = (&'a Observation, Taken)>,
+    now: i64,
 ) -> Result<RecordOutcome, ProfileError> {
     #[cfg(unix)]
-    return record_taken_at(root, observed, fsx::now());
+    return record_taken_at(root, observed, now);
     #[cfg(not(unix))]
     {
-        let _ = (root, observed);
+        let _ = (root, observed, now);
         Ok(RecordOutcome::NotSetUp)
     }
 }
