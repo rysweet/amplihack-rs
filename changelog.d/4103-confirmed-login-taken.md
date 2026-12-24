@@ -12,5 +12,6 @@
 - While the live login's reads answer HTTP 429, a newer reading of it that
   another command stores counts for its session and its weeks. Before, a week
   near `--week-at` in such a reading was not used, and the host could stay on
-  the login for most of an hour
+  the login for most of an hour. A figure that the status line stored can only
+  raise the last good one, so writing an old figure again delays no move
   ([#4103](https://github.com/rysweet/amplihack-rs/issues/4103)).

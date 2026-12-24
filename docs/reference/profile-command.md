@@ -10123,20 +10123,30 @@ steepest = max((later - earlier) / (later time - earlier time))
 carried  = last + steepest * (now - last time)
 ```
 
-The last good reading is the newest point of the series, or a newer reading
-that another command, such as `profile usage`, has stored in `usage.json`
-since (issue [#4103](https://github.com/rysweet/amplihack-rs/issues/4103)).
-The newer one counts for the session and for each week it holds. The status
-line writes an old figure again with a new time, so a reading it stored counts
-only when neither its session nor its all-models week is lower than in the
-newest point, and the age limit below still runs from that point.
+The last good reading is the newest point of the series. A newer reading that
+another command has stored in `usage.json` since counts as well (issue
+[#4103](https://github.com/rysweet/amplihack-rs/issues/4103)):
+
+- A direct reading, such as one by `profile usage`, takes the place of the
+  last good one for each figure that was read with it. The figure is carried
+  from the direct reading, and the age limit below runs from it. A week of a
+  model that the direct reading only kept from an earlier one is not such a
+  figure.
+- Any other stored figure can only raise. The status line writes an old figure
+  again with a new time, so a figure it stored counts when it is higher than
+  the carried one, is not carried itself, and restarts neither the carry nor
+  the age limit. The host never leaves later with it than with nothing stored.
+  A reading from the status line does not count at all when its session is
+  from an earlier window than the last good one, or is lower than it in the
+  same window or with no reset time to compare.
 
 `steepest` is taken over every two points of the series that are at least one
 `--interval` apart, and counts only when the figure rose between them. The
 session, the all-models week and the week of each model that `--models` names
-are carried in this way, each at its own rate and from the newest reading that
-holds it. A week's rate reads only the points of the newest one's weekly
-window, and a week whose reset has passed is not carried. The swap is due when
+are carried in this way, each at its own rate and from the last good reading
+that it was read with. A week's rate reads only the points of the newest one's
+weekly window, and a week whose reset has passed is not carried. The swap is
+due when
 
 - the carried session comes within `--margin` of `--session-at`, or reaches
   `--session-at` within the look-ahead `ahead`; or
@@ -10145,9 +10155,9 @@ window, and a week whose reset has passed is not carried. The swap is due when
   weeks has no rate and was last read within `--margin` of `--week-at`. The
   figures are whole per cents and the series is short, so a week about to run
   out can show no rise. A week that no point of the series holds, or that the
-  last good reading shows higher than the points do, is taken from that
-  reading and has no rate. With no `--models` the week of every model counts
-  here, carried at its own rate if it has one.
+  last good reading or a stored one shows higher than the points do, is taken
+  from that reading and has no rate. With no `--models` the week of every model
+  counts here, carried at its own rate if it has one.
 
 A login that a carried week alone makes due is decided on its carried session
 and that week, and any other on the substituted figure below. The series holds
