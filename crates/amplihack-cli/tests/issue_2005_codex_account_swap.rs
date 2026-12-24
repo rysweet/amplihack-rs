@@ -7,11 +7,14 @@
 //! read of it never ends.
 #![cfg(unix)]
 
+use crate::issue_1741_fixture::{Fixture, describe};
 use crate::issue_1985_codex_agent_step_flags::{command, run, tools_dir};
 use crate::issue_2001_codex_usage::mkfifo;
+use crate::support::amplihack_bin::amplihack_bin;
+use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
-use std::process::Output;
+use std::process::{Command, Output};
 
 const ID: &str = "01a2a73f-561e-7e12-ba93-2d9d8a3efcdd";
 const DAY: &str = "sessions/2026/12/24";
@@ -37,8 +40,9 @@ struct Step {
 }
 
 impl Step {
-    /// `first` stops on `limit` after it wrote a conversation that opens
-    /// with `meta`; `second` has 40% used and `roomy` 10%.
+    /// `first` prints the errors of its own commands and stops on `limit`,
+    /// after it wrote a conversation that opens with `meta`; `second` has 40%
+    /// used and `roomy` 10%.
     fn new(limit: &str, meta: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
         let tools = tools_dir(home.path(), STAND_IN);
@@ -54,7 +58,9 @@ impl Step {
             &format!(
                 "echo 'session id: {ID}' >&2\nmkdir -p \"$CODEX_HOME/{DAY}\"\n\
                  printf '%s\\nearlier work\\n' '{meta}' > \"$CODEX_HOME/{}\"\n\
-                 echo '{limit}' >&2\nexit 1",
+                 echo 'test result: FAILED. 3 passed; 1 failed' >&2\n\
+                 echo 'cat: notes.md: No such file or directory' >&2\n\
+                 printf '%s\\ntokens used\\n1,234\\n' '{limit}' >&2\nexit 1",
                 conversation()
             ),
         );
@@ -85,13 +91,17 @@ impl Step {
         let home = self.home.path();
         let tail = ["exec", "--output-last-message", "final", "-"];
         let mut c = command(home, &self.tools, &tail);
-        c.env("CODEX_HOME", codex_home)
-            .env("CODEX_PROFILES_ROOT", home.join("accounts"))
-            .env("CODEX_BIN", self.tools.join("codex"))
+        self.accounts(&mut c, codex_home)
             .env("AMPLIHACK_RECIPE_RUN_ID", "run-2005")
             .env("AMPLIHACK_RECIPE_LOG", home.join("recipe.log"))
             .current_dir(home);
         run(c, PROMPT.as_bytes())
+    }
+
+    fn accounts<'a>(&self, c: &'a mut Command, codex_home: &PathBuf) -> &'a mut Command {
+        c.env("CODEX_HOME", codex_home)
+            .env("CODEX_PROFILES_ROOT", self.home.path().join("accounts"))
+            .env("CODEX_BIN", self.tools.join("codex"))
     }
 
     fn runs(&self) -> Vec<String> {
@@ -165,10 +175,13 @@ fn a_conversation_that_cannot_go_on_starts_again_under_the_chosen_account() {
 fn a_step_stays_where_it_is_with_no_room_elsewhere_or_a_home_outside_the_root() {
     let full = Step::new(LIMIT, &meta());
     full.used("second", 100);
-    full.used("roomy", 100);
+    let refusal = r#"{"id":2,"error":{"message":"not logged in"}}"#;
+    fs::write(full.home.path().join("roomy.rate"), format!("{refusal}\n")).unwrap();
     let out = full.run_in(&full.account("first"));
     assert_eq!(full.runs(), ["first: -"], "{out:?}");
     assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let log = full.read("recipe.log");
+    assert!(log.contains("\"roomy\" (not signed in)"), "{log}");
 
     let outside = Step::new(LIMIT, &meta());
     let home = outside.home.path().join("first");
@@ -176,4 +189,43 @@ fn a_step_stays_where_it_is_with_no_room_elsewhere_or_a_home_outside_the_root() 
     let out = outside.run_in(&home);
     assert_eq!(outside.runs(), ["first: -"], "{out:?}");
     assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+#[test]
+fn a_limit_line_that_does_not_close_the_run_moves_no_step() {
+    let step = Step::new(LIMIT, &meta());
+    step.script(
+        "first",
+        &format!("echo '{LIMIT}' >&2; echo 'ERROR: stream disconnected' >&2; exit 1"),
+    );
+    let out = step.run_in(&step.account("first"));
+    assert_eq!(step.runs(), ["first: -"], "{out:?}");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+/// The run's `failure_cause` is what the step reported to the recipe runner.
+#[test]
+fn a_step_with_no_account_left_tells_the_run_of_its_usage_limit() {
+    let step = Step::new(LIMIT, &meta());
+    step.used("second", 100);
+    step.used("roomy", 100);
+    let f = Fixture::new();
+    let recipe = f.root.join("one-step.yaml");
+    let work = json!({"id": "work", "type": "agent", "prompt": PROMPT});
+    f.write_recipe(&recipe, &json!({"name": "one-step", "steps": [work]}));
+    let mut c = f.command(&recipe, &f.repo, "2005", &[]);
+    let out = step
+        .accounts(&mut c, &step.account("first"))
+        .env("HOME", step.home.path())
+        .env("AMPLIHACK_AGENT_BINARY", "codex")
+        .env("CODEX_BINARY_PATH", step.tools.join("codex"))
+        .env("AMPLIHACK_LAUNCHER_BINARY", amplihack_bin())
+        .output()
+        .unwrap();
+    assert_eq!(step.runs().len(), 1, "{}", describe(&out));
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        result["failure_cause"]["class"], "usage_limit",
+        "{result:#}"
+    );
 }

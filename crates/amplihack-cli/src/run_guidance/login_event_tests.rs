@@ -1,5 +1,7 @@
 use super::*;
-use amplihack_utils::codex_capacity::{AccountResult, Window, WindowName};
+use crate::test_support::{EnvGuard, env_lock, write_executable};
+use amplihack_utils::codex_capacity::{Window, WindowName};
+use serde_json::json;
 
 fn me() -> u32 {
     std::process::id()
@@ -116,29 +118,42 @@ fn the_stated_reset_is_the_earliest_of_a_window_at_its_limit() {
 }
 
 /// Issue #2005: the wait of a step under the profiles root ends when any
-/// account there has room, the second one here. The instants are long past
-/// on the system's clock, so the armed wait ends without blocking.
+/// account there has room, the second one here. A stand-in answers for each
+/// account. The instants are long past on the system's clock, so the armed
+/// wait ends without blocking.
 #[test]
 fn the_wait_ends_when_the_first_of_the_accounts_has_room() {
-    let row = |label: &str, windows| {
-        let mut reading = Reading::default();
-        reading.windows = windows;
-        AccountResult::new(label, PathBuf::from(label), Outcome::Ok(reading), 1_000)
+    let root = tempfile::tempdir().expect("tempdir");
+    let window = |(used, at): (u32, Option<i64>)| json!({"usedPercent": used, "resetsAt": at});
+    let spare = (40, Some(1_500));
+    for (name, primary, secondary) in [
+        ("first", (100, Some(9_000)), (100, Some(2_000))),
+        ("second", (100, Some(3_000)), spare),
+        ("roomy", spare, spare),
+        ("unstated", (100, None), (100, Some(1_600))),
+        ("passed", (100, Some(900)), spare),
+    ] {
+        let limits = json!({"primary": window(primary), "secondary": window(secondary)});
+        let answer = json!({"id": 2, "result": {"rateLimits": limits}});
+        std::fs::create_dir(root.path().join(name)).expect("mkdir");
+        std::fs::write(root.path().join(name).join("rate"), format!("{answer}\n")).expect("write");
+    }
+    let codex = root.path().join("codex");
+    write_executable(
+        &codex,
+        "#!/bin/sh\nread -r _; echo '{\"id\":1,\"result\":{}}'\n\
+         read -r _; read -r _; cat \"$CODEX_HOME/rate\"\nexec cat >/dev/null\n",
+    );
+    let first = root.path().join("first");
+    let reset = {
+        let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+        let _env = EnvGuard::set([
+            ("CODEX_HOME", first.to_str().expect("utf-8")),
+            ("CODEX_PROFILES_ROOT", root.path().to_str().expect("utf-8")),
+            ("CODEX_BIN", codex.to_str().expect("utf-8")),
+        ]);
+        codex_reset(&first, 1_000)
     };
-    let rows = [
-        row(
-            "first",
-            vec![window(100.0, Some(9_000)), window(100.0, Some(2_000))],
-        ),
-        row("second", vec![window(100.0, Some(3_000))]),
-        row("roomy", vec![window(40.0, Some(1_500))]),
-        row(
-            "unstated",
-            vec![window(100.0, None), window(100.0, Some(1_600))],
-        ),
-        row("passed", vec![window(100.0, Some(900))]),
-    ];
-    let reset = first_room(&rows, 1_000);
     assert_eq!(reset, Some(3_000));
     let dir = tempfile::tempdir().expect("tempdir");
     assert_eq!(armed(dir.path(), reset).wait(), Ok(LimitEnd::Reset));
