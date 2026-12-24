@@ -78,6 +78,10 @@ The value is lower-cased and compared exactly. Whitespace is **not** trimmed.
 
 `TRUE`, `True` and `YES` all turn XPIA on. `on` and `enabled` do not.
 
+A non-empty value other than `1`, `true`, `yes`, `0`, `false` or `no` (any
+case) leaves XPIA off, and the hook says so on stderr:
+`amplihack: XPIA is off: XPIA_ENABLED has an unrecognised value`.
+
 With XPIA off, no other `XPIA_*` variable turns scanning on. For example,
 `XPIA_SECURITY_LEVEL=STRICT` and `XPIA_BLOCK_CRITICAL=true` on their own
 change nothing.
@@ -256,7 +260,7 @@ off, and nothing reports the change. To keep XPIA on across resumes, set
 with an `Environment=XPIA_ENABLED=true` line in `tmux-server.service`, or
 `tmux set-environment -g XPIA_ENABLED true` before the resume. Adding
 `XPIA_ENABLED` to `ALLOWLIST` is a change to the security-reviewed list (S21)
-and is not made here. The fix is tracked as item 5 of #1737.
+and is not made here. This limit is known and is not being changed.
 
 ## Other XPIA_* variables
 
@@ -292,9 +296,9 @@ matters for the ones that default to `true`. For example,
 
 `amplihack_security::check_health` is a library function. No amplihack
 command or hook calls it, and there is no health-check CLI, so nothing prints
-its result in normal use. Its `xpia_enabled` entry always passes and only
-reports the state in its message; `config_summary.enabled` is the field to
-read for whether XPIA is on.
+its result in normal use. Its `xpia_enabled` entry fails only when
+`XPIA_ENABLED` holds an unrecognised value; a pass does not mean XPIA is on.
+`config_summary.enabled` is the field to read for that.
 
 ## Where the default is decided
 

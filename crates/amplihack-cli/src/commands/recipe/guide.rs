@@ -115,13 +115,15 @@ use crate::run_guidance::sanitize::{escaped, needs_escape, sanitize_line};
 use crate::run_guidance::step::step_alive;
 use crate::run_guidance::{
     AUTO_DRIVE_DIR, GUIDANCE_DIR, GuideError, HEADER_ROOM, MAX_GUIDANCE_ENTRY_BYTES, Source,
-    append_entry_at, caller_identity, check_text,
+    append_entry_at, caller_identity, check_text, readable, warn_entry,
 };
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{ErrorKind, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// The most raw bytes read from stdin or a file: room for surrounding white
@@ -423,11 +425,21 @@ fn read_stdin() -> Result<String, GuideError> {
 }
 
 /// The text in `path`, opened once and read only through that handle. A
-/// symbolic link is followed with the caller's own permissions.
+/// symbolic link is followed with the caller's own permissions. The open does
+/// not wait for a named pipe's writer: a pipe with none reads as empty.
 fn read_file(path: &Path) -> Result<String, GuideError> {
     let what = path.display().to_string();
     let io_error = |e: std::io::Error| GuideError::Io(format!("cannot read {what}: {e}"));
-    let mut file = fs::File::open(path).map_err(io_error)?;
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(io_error)?;
+    // Reads block again, so a pipe with a writer (`<(...)`) is read whole.
+    // SAFETY: the descriptor is open and owned by `file`.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, 0) } == -1 {
+        return Err(io_error(std::io::Error::last_os_error()));
+    }
     let meta = file.metadata().map_err(io_error)?;
     let overflow = if meta.is_file() {
         Overflow::Size(meta.len())
@@ -1220,17 +1232,28 @@ fn find_run(runs: &Path, id: &str) -> Result<Option<PathBuf>, GuideError> {
     }
     let rd = fs::read_dir(runs)
         .map_err(|e| GuideError::Io(format!("cannot list {}: {e}", runs.display())))?;
-    for item in rd.flatten() {
+    for item in readable(runs, rd) {
         let path = item.path();
-        let Ok(kind) = item.file_type() else { continue };
+        let kind = match item.file_type() {
+            Ok(kind) => kind,
+            Err(e) => {
+                warn_entry(&path, &e.to_string());
+                continue;
+            }
+        };
         if !kind.is_dir() {
             continue;
         }
-        if let Ok(report) = RunReport::read(&path)
-            && report.attempts.iter().any(|a| a.correlation_id == id)
-        {
-            check_dir(&path)?;
-            return Ok(Some(path));
+        match RunReport::read(&path) {
+            Ok(report) if report.attempts.iter().any(|a| a.correlation_id == id) => {
+                check_dir(&path)?;
+                return Ok(Some(path));
+            }
+            // A folder with no `run.json` is not a run; say nothing of it.
+            Err(e) if path.join(RUN_JSON).symlink_metadata().is_ok() => {
+                warn_entry(&path, &format!("{e:#}"));
+            }
+            _ => {}
         }
     }
     Ok(None)
@@ -1596,5 +1619,22 @@ mod tests {
             0o606
         );
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_named_pipe_with_no_writer_is_read_as_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.is_ok_and(|s| s.success()));
+        let (done, read) = std::sync::mpsc::channel();
+        let path = fifo.clone();
+        std::thread::spawn(move || done.send(super::read_file(&path).map(|t| t.len())));
+        // Bounds the failure only: the read above returns without waiting.
+        let got = read.recv_timeout(std::time::Duration::from_secs(30));
+        assert!(
+            matches!(got, Ok(Ok(0))),
+            "the read of a pipe blocked or failed"
+        );
     }
 }

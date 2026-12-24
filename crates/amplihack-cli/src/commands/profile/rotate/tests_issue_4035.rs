@@ -40,7 +40,7 @@ fn on_a_stored_week(kept: f64, then: impl FnOnce(&Fleet, &mut Ctx, i64)) {
 }
 
 /// Dates the stored reading a minute back. The store takes its times from the
-/// real clock, on which the cycles of a test are in the same second.
+/// real clock, on which the cycles of a test may or may not share a second.
 fn a_minute_old(f: &Fleet) {
     let state = State::new(&f.e.root).unwrap();
     let mut file = state.try_load_usage().unwrap();
@@ -118,6 +118,9 @@ fn a_reset_leaves_no_stored_week_and_the_text_is_run_once_for_it() {
             set_week(10.0, t0 + 3 * DAY);
             for (i, (shows, runs, left)) in reset.iter().chain(&after).enumerate() {
                 set_clock(t0 + 60 * (i as i64 + 2));
+                if i > 0 {
+                    a_minute_old(f);
+                }
                 text(*shows);
                 assert_eq!(cycle(ctx), (*runs, false), "{kept} {i}: {}", f.log());
                 let usage = State::new(&f.e.root).unwrap().try_load_usage().unwrap();

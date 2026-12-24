@@ -256,6 +256,14 @@ fn a_malformed_pr_url_still_reads_the_run_folder_guidance() {
 }
 
 #[test]
+fn a_pr_url_whose_owner_has_an_underscore_is_passed_on() {
+    let url = "https://github.com/mona_acme/r/pull/7";
+    let s = setup(url);
+    open_pr(&s, "Fixes #12", 0, "");
+    assert!(argv(&s).iter().any(|l| l.contains(url)), "{:?}", argv(&s));
+}
+
+#[test]
 fn a_url_for_another_host_is_dropped_before_the_call() {
     let s = setup("https://example.com/o/r/pull/7");
     open_pr(&s, "Fixes #12", 0, "");

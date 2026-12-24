@@ -330,6 +330,7 @@ with the word `refused` in place of `relaunch` and one of these reasons:
 | `launch-failed` | The launch returned an error that is not an exit status of Claude Code, so no process exited. The error is in the pane and the reason is on the session's record; see [what counts as you ending the session](#what-counts-as-you-ending-the-session) |
 | `gone` | The wait for room ended with no login that has room: the seven days passed, or the swap record could not be watched. The reason is also left on the session's record; see [what happens after a limit](#what-happens-after-a-limit). Also written, without the record, when the wrapper is signalled just before the wait |
 | `superseded` | The session record changed: the supervisor rebuilt, ended, stopped or unregistered the session |
+| `registry-failed` | The session registry could not be locked, read or written, so the relaunch could not be recorded. The line ends with `error=` and the cause. The record stays `active`, so the supervisor service may still resume the session; fix the registry first |
 
 ```text
 2026-11-21T21:40:07Z standing session refused session=coordinator reason=superseded

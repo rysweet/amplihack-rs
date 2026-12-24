@@ -1343,14 +1343,8 @@ fn orch_copies_string_unchanged() {
 }
 
 #[test]
-fn orch_turns_boolean_into_string() {
-    assert_eq!(orch_entry(Some("true"))["is_critical_code"], "true");
-    assert_eq!(orch_entry(Some("false"))["is_critical_code"], "false");
-}
-
-#[test]
 fn orch_leaves_out_other_types() {
-    for v in ["1", "{}", "[]", "null"] {
+    for v in ["true", "false", "1", "{}", "[]", "null"] {
         let e = orch_entry(Some(v));
         assert!(e.get("is_critical_code").is_none(), "{v}: {e}");
     }
