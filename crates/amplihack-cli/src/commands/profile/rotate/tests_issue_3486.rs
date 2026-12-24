@@ -11,6 +11,7 @@
 //! environment is set.
 
 use super::cycle::Ctx;
+use super::decide::target_seen::tests_issue_2910_fixture::{clock, set_clock};
 use super::measure::{self, probe_reading::NoDeadline};
 use super::{TuneFlags, settings};
 use crate::commands::profile::auto_switch::kit::{ReadingSource, State, USAGE};
@@ -147,6 +148,23 @@ fn issue_3486_a_rotator_read_stands_in_for_the_usage_commands_request() {
     assert_eq!(row.source, Some(Source::Passive));
     assert_eq!(row.report.observed_at, Some(stored.observed_at));
     assert_eq!(usage_requests(&s), 1, "no request for a stored reading");
+}
+
+/// Issue #4097: a reading a cycle makes is stored at the time the cycle's
+/// clock shows, whether the system clock is behind it or ahead of it.
+#[test]
+fn issue_4097_a_cycles_reading_is_dated_by_the_cycles_clock() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
+    for apart in [-600, 600] {
+        let mut s = setup();
+        let at = chrono::Utc::now().timestamp() + apart;
+        set_clock(at);
+        s.ctx.now = clock;
+        assert_eq!(rotator_read(&s, 300).source, Some(Source::Direct));
+        let stored = s.state.try_load_usage().unwrap().accounts[NAME].clone();
+        assert_eq!(stored.observed_at - at, 0, "the clocks are {apart} s apart");
+    }
 }
 
 #[test]
