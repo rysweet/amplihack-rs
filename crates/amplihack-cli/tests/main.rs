@@ -458,6 +458,8 @@ mod issue_3733_recipe_credit;
 mod codex_local_model_launch;
 #[path = "issue_2001_codex_usage.rs"]
 mod issue_2001_codex_usage;
+#[path = "issue_2005_codex_account_swap.rs"]
+mod issue_2005_codex_account_swap;
 #[path = "issue_2010_codex_exec_notice.rs"]
 mod issue_2010_codex_exec_notice;
 #[path = "issue_2019_private_binary.rs"]
