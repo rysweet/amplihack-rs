@@ -2275,7 +2275,7 @@ fn round_step06_records_minor_only() {
     let ctx = json!({"pr": "7", "head_sha": head}).to_string();
     let tools = tools_dir();
     let env: Vec<(&str, &OsStr)> = vec![
-        ("REPO_PATH", repo.as_os_str()),
+        ("RECIPE_VAR_repo_path", repo.as_os_str()),
         ("REAL_AMPLIHACK", real.as_os_str()),
         (
             "RECIPE_VAR_crusty_verdict",

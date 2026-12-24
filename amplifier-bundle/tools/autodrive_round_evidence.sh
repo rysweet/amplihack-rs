@@ -186,8 +186,8 @@ review_baseline() (
   . "$HERE/git-repo-env.sh"
   amplihack_clear_git_repo_env
   cd -- "${RECIPE_VAR_repo_path:-.}" || return 1
-  local dir index shared
-  dir="$(mktemp -d "${AUTODRIVE_STATE_DIR:-${RECIPE_VAR_autodrive_round_record%/*}}/pre-review.XXXXXX")" || return 1
+  local dir index shared record="${RECIPE_VAR_autodrive_round_record:-}"
+  dir="$(mktemp -d "${AUTODRIVE_STATE_DIR:-${record%/*}}/pre-review.XXXXXX")" || return 1
   collect() {
     git rev-parse --show-toplevel --absolute-git-dir --git-common-dir > "$dir/repository" || return 1
     git rev-parse HEAD > "$dir/head" || return 1
