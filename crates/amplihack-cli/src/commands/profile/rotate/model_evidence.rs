@@ -22,7 +22,7 @@ use model_since::{cut_of, since};
 #[path = "model_risen.rs"]
 mod model_risen;
 use model_risen::stored_weeks;
-pub(in crate::commands::profile::rotate) use model_risen::{kept, risen};
+pub(in crate::commands::profile::rotate) use model_risen::{kept, risen, risen_not_ignored};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::commands::profile::rotate) struct Known {

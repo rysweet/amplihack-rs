@@ -8438,7 +8438,10 @@ holds none. The `/usage` text does. With a model named:
   This happens when the text run gives no figure or one
   [older than the direct reading](#stale-live-reading). For example, with
   `--week-at 95`, a model last read at 88% with the all-models week 3 points
-  higher since is judged at 96%. The next cycle runs the text again. A stored
+  higher since is judged at 96%. The next cycle runs the text again. When no
+  login can be taken, and the swap is due only through a model that
+  `--overflow-ignores-model-week` names too, the login stays and no `ALERT` is
+  written, as on a week that was read (issue #4043). A stored
   week already at or above `--week-at` makes the move due as it is, and is
   judged as it stands also when the text run fails: a week that can have
   reached 100% is not taken for a spent one, which would let the

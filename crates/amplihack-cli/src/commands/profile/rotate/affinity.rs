@@ -229,6 +229,9 @@ pub(in super::super) fn with_outlook(
     let pairs = measured.iter().zip(eligible);
     let eligible: Vec<bool> = pairs.map(|(c, e)| *e && enough(c)).collect();
     let (on_outlook, passed) = outlook(snap, &figured, measured, &eligible);
+    if o.quiet && on_outlook == Decision::Alert {
+        return verdict; // Issue #4043.
+    }
     // A failed reading's ALERT is the failed-probe rules' own; the outlook
     // lists no logins to read again for it.
     let passed = if *real == Reading::Failed {

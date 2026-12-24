@@ -57,6 +57,10 @@ pub struct Outlook {
     /// not say it: the swap is due for the age of the last reading alone
     /// (`stored::Due::floor`). 0 for every other outlook.
     pub floor: u16,
+    /// Issue #4043: these figures make the swap due only through a model that
+    /// `--overflow-ignores-model-week` names too. With no login to take, the
+    /// verdict on the reading as measured stands, so there is no ALERT.
+    pub quiet: bool,
     /// Issue #3489: the high-use evidence (#3413) that gave these figures
     /// after a failed live re-read. A swap decided on them ends its line with
     /// it, on every decision of the cycle (`observe::decide_with`). `None`

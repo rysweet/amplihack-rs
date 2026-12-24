@@ -271,6 +271,7 @@ pub(in crate::commands::profile::rotate) fn step(
     // A rate needs points at least one interval apart (`Series::rate`).
     let span = interval;
     let mut floor = 0; // Issue #4036: the least room a target needs.
+    let mut quiet = false; // Issue #4043: no ALERT when no login can be taken.
     let basis = match live.reading {
         Reading::Measured { session, week } if !still_stale => {
             let read = read_at(&live, m.measured_at);
@@ -315,6 +316,9 @@ pub(in crate::commands::profile::rotate) fn step(
             // the same projection, against `--week-at`.
             let risen = model_evidence::risen(ctx, &m, &name, &live); // Issue #4035.
             let on_week = week_ahead(&ctx.live_series, &live, risen, s, (span, look));
+            let counted = model_evidence::risen_not_ignored(ctx, &m, &name, &live);
+            quiet = on_session.is_none()
+                && week_ahead(&ctx.live_series, &live, counted, s, (span, look)).is_none();
             match (on_session, on_week) {
                 (None, None) => None,
                 (p, w) => Some((
@@ -349,6 +353,7 @@ pub(in crate::commands::profile::rotate) fn step(
         week,
         basis,
         floor,
+        quiet,
         evidence: None,
     });
     if ctx.live_outlook.is_none() && live == probe {

@@ -285,6 +285,7 @@ fn an_alert_from_the_live_outlook_rereads_a_passed_reset_first() {
             week: 63.0,
             basis: Basis::Projected,
             floor: 0,
+            quiet: false,
             evidence: None,
         });
         let m = decide(&ctx, below, probes, clock(), &Extra::default()).unwrap();
