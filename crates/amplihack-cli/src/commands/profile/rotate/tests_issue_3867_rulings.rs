@@ -339,6 +339,7 @@ fn on_the_live_fallback_a_failed_read_counts_as_no_room_only_while_it_has_none()
             unread: &[],
             skips: &[],
             measured: &measured,
+            ahead: &[],
             overflow: &|_| false,
             limited: &BTreeMap::new(),
             kept_out: &|_| false,

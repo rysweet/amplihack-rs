@@ -155,10 +155,18 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         let spent = (c.spend_limit && !credit(&c.name)) || week::sideways(s, due, c) || short(c);
         spent || paid_far(c) || kept_out(&c.name)
     };
+    // Issue #4034: while one of these logins has room, the credit fallback is no target.
+    let ahead = affinity::fallback_last::ahead(s, live_name, &is_overflow, &measured, |c| {
+        no_target(c, &due_models)
+    });
+    let last = |n: &ProfileName| !ahead.is_empty() && s.credit_fallback.is(n);
+    let no_target = |c: &Measured, due: &[String]| last(&c.name) || no_target(c, due);
     let swapped_at = ledger.as_ref().and_then(|l| l.swapped_at);
     // Issue #3885: for the overflow rule, a login with no way back has no room.
     let mut out_now = no_room.clone(); // #3994: with the live login when `ev` applies.
     out_now.extend(live_name.filter(|_| !no_ev).cloned());
+    let held = measured.iter().map(|c| &c.name).filter(|n| last(n));
+    out_now.extend(held.cloned());
     let mut closed = out_now.clone();
     closed.extend(back.iter().cloned());
     let (unmeasured_plan, refused) = (snap.unmeasured_plan(), snap.refused_plan());
@@ -227,6 +235,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         unread: &unread,
         skips: &snap.skips,
         measured: &measured,
+        ahead: &ahead,
         overflow: &is_overflow,
         limited: &extra.limited,
         kept_out: &out,
@@ -313,7 +322,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         .and_then(|n| seen.extra.limited.get(n).copied());
     seen.live_no_room = ev; // Issue #3994: due, and the swap line's clause.
     let leave = must_leave((exempt, ending), &probe.reading, live_label, &decision);
-    (seen.may_cross, seen.credit_fallback, seen.live_exempt) = (may_cross, fb, leave); // #3867.
+    let off =
+        matches!(&decision, Decision::Swap { reason, .. } if *reason == Reason::CreditFallbackOut);
+    seen.may_cross = may_cross || off; // #4034: the way off the credit fallback may cross.
+    (seen.credit_fallback, seen.live_exempt) = (fb, leave); // #3867.
     let facts = (&input, &measured[..], &eligible[..]); // Issue #3733.
     // #3885: a live login with a limit event this cycle is never fresh room.
     let free = live_name.is_none_or(|n| !kept_out(n));
@@ -344,7 +356,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             .filter(|c| !is_overflow(&c.name))
             .filter(|c| may_cross || !far(c))
             .map(|c| Measured {
-                reading: if kept_out(&c.name) {
+                reading: if kept_out(&c.name) || last(&c.name) {
                     NO_ROOM
                 } else {
                     c.reading

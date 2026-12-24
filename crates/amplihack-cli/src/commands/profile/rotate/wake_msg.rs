@@ -120,11 +120,9 @@ pub enum Won {
     Only,
     /// The target ranked ahead of the next one by room in every model week.
     ModelRoom,
-    /// Issue #4026: by more weekly room for the models `--models` names.
-    ModelWeek,
     /// By a session below `--session-at`.
     SessionBelow,
-    /// By more room now.
+    /// By more room; issue #4046: for the models `--models` names.
     Room,
     /// By the lower week, at equal room.
     Week,
@@ -132,6 +130,8 @@ pub enum Won {
     /// two logins with room this comes first; otherwise at equal room and
     /// week.
     NotLiveElsewhere,
+    /// Issue #4034: by the next one with room being the credit fallback.
+    NotFallback,
     /// By name order, at equal room and week.
     Name,
     /// Issue #3977: the sign-in lifetime preference (#3808) chose the
@@ -149,11 +149,11 @@ impl Won {
             Self::NoRoom => "no plan login has the session room a swap needs",
             Self::Only => "the target is the only plan login with room",
             Self::ModelRoom => "the target ranks first by room in every model week",
-            Self::ModelWeek => "the target ranks first by weekly room for this host's models",
             Self::SessionBelow => "the target ranks first by a session below --session-at",
             Self::Room => "the target ranks first by the most room",
             Self::Week => "the target ranks first by the lower week at equal room",
             Self::NotLiveElsewhere => "the target ranks first by not being live in another rotator",
+            Self::NotFallback => "the target ranks first by not being the credit fallback",
             Self::Name => "the target ranks first by name at equal room and week",
             Self::Lifetime => "the target was chosen over more room by its later sign-in end",
             Self::Other => "the target was chosen by a rule other than the room ranking",

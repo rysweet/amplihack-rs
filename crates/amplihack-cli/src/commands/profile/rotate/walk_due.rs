@@ -267,18 +267,21 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
         Reading::Exhausted { .. } | Reading::Failed => (true, f64::INFINITY),
     };
     let ((past_a, week_a), (past_b, week_b)) = (figures(a.0), figures(b.0));
+    let room = |(m, now): (&Measured, u8)| model_room::room(s, m).unwrap_or(now);
+    // Issue #4034: of logins with room, the credit fallback ranks last.
+    let last = b.0.with_room(s) && s.credit_fallback.is(&b.0.name);
     // Issue #3157: of two logins with room (`Measured::with_room`), one live
     // elsewhere ranks second.
     let elsewhere = a.0.live_elsewhere != b.0.live_elsewhere;
-    if elsewhere && a.0.with_room(s) && b.0.with_room(s) {
+    if last && a.0.with_room(s) {
+        Won::NotFallback
+    } else if elsewhere && a.0.with_room(s) && b.0.with_room(s) {
         Won::NotLiveElsewhere
     } else if class(a.0) != class(b.0) {
         Won::ModelRoom
     } else if past_a != past_b {
         Won::SessionBelow
-    } else if model_room::weekly(s, a.0) != model_room::weekly(s, b.0) {
-        Won::ModelWeek
-    } else if a.1 != b.1 {
+    } else if room(a) != room(b) {
         Won::Room
     } else if week_a != week_b {
         Won::Week

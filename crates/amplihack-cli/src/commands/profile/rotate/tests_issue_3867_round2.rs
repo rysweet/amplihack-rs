@@ -198,6 +198,7 @@ fn hook(
         unread,
         skips,
         measured: candidates,
+        ahead: &[],
         overflow: &no,
         limited: &limited,
         kept_out: &out,
