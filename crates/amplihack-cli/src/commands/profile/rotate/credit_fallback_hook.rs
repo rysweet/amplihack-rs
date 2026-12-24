@@ -54,9 +54,7 @@
 //! the cycle takes and the first it leaves (`fallback_last.rs`). The line
 //! then names the login that has room, or says that the fallback is taken
 //! on its own plan room. With no plan room of its own ([`Ahead::own_room`]) it
-//! goes by the tests above alone: a login [`Ahead`] names that they leave out,
-//! such as one in an organisation this move may not cross to, does not keep
-//! the host off credits.
+//! goes by the tests above alone, whatever [`Ahead`] names.
 //!
 //! While the host is on the fallback for want of plan room, it is on
 //! credits, as on a marked credit login (#3484, #3754): the move and each

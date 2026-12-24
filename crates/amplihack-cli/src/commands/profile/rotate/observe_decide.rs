@@ -160,9 +160,9 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let live_room = uncounted_room.unless_short(live_short); // #3977: room that cannot last.
     let live_evidence = passes::live_evidence(ctx, live_name, uncounted_room, limits, &probe, t);
     // Issue #4034: while one of these logins has room, the credit fallback is no target.
-    let none_now = fallback::live_none(live_room, live_evidence);
     let ahead = affinity::fallback_last::ahead(s, live_name, &is_overflow, &measured, |c| {
-        no_target(c, &due_models) || none_now && read(&c.name) == Read::Failed
+        let no_help = read(&c.name) == Read::Failed || (!may_cross && far(c));
+        no_target(c, &due_models) || fallback::live_none(live_room, live_evidence) && no_help
     });
     let last = |n: &ProfileName| !ahead.logins.is_empty() && s.credit_fallback.is(n);
     let no_target = |c: &Measured, due: &[String]| last(&c.name) || no_target(c, due);

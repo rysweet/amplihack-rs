@@ -172,7 +172,8 @@ fn a_login_the_move_may_not_go_to_leaves_a_full_fallback_to_the_credit_rules() {
 }
 
 /// The fallback has plan room and `work` cannot last. The move may not go to
-/// `aa`, which then does not keep the fallback out.
+/// `aa`, which then does not keep the fallback out. Off the fallback the host
+/// may go there, once the hold is over.
 #[test]
 fn a_login_the_move_may_not_go_to_leaves_the_fallback_its_plan_room() {
     let f = aa_in_another_organisation(with_room(), rd(1.0, 1.0, None));
@@ -182,6 +183,10 @@ fn a_login_the_move_may_not_go_to_leaves_the_fallback_its_plan_room() {
     let line = "credit fallback spare taken on its own plan room";
     assert!(log.contains(line), "{log}");
     assert!(!log.contains("not taken"), "{log}");
+
+    let out = cycle_with(&f, None, "spare", 3660);
+    assert_eq!(out, CycleOutcome::Swapped, "{}", log_of(&f.e));
+    assert!(f.live_is("aa"), "{}", log_of(&f.e));
 }
 
 /// The same logins, with `work` past the session threshold and no rise

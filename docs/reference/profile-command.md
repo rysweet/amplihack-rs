@@ -12182,12 +12182,15 @@ starts no rotator.
   limit, a preferred model or a sign-in end. "Room" is the room of a swap
   target: its week at or below `--target-week-max`, no model week at or above
   `--week-at`, [session room](#session-room), no limit event in this cycle
-  and no rule that keeps it out this cycle. The login's organisation is not
-  looked at: when the only login with room is one the host may not cross to
-  yet, the cycle stays or gives the ALERT it would give without the fallback.
+  and no rule that keeps it out this cycle. While the live login has room that
+  lasts, the login's organisation is not looked at: when the only login with
+  room is one the host may not cross to yet, the cycle stays or gives the
+  ALERT it would give without the fallback.
   While the live login has no room now or cannot last to the next move, a
   login whose own usage read failed in this cycle has no room here either, as
-  for credits (issue #3965, below).
+  for credits (issue #3965, below). The same then holds for a login that this
+  cycle may not take because of its organisation: the host moves onto the
+  fallback, and on to that login once `--hold` is over.
   With no such login, the fallback is taken on its own plan room as any plan
   login is, except as an upgrade: a live login with room is never left for it.
   A login of 1 or 2 keeps back only the fallback's own plan room. A fallback

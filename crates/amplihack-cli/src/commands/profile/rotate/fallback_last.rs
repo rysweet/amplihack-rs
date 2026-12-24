@@ -7,7 +7,11 @@
 //!   model or a sign-in end. With none, it is ranked on its own plan room,
 //!   after every login with room (`Measured::place`). Only its own plan room
 //!   is kept back: with none ([`Ahead::own_room`]), the move onto credits
-//!   keeps its own tests (`credit_fallback_hook::apply`).
+//!   keeps its own tests (`credit_fallback_hook::apply`). While the live login
+//!   has no room or cannot last (issue #3977), two kinds of login do not keep
+//!   the fallback out, since they cannot carry the host on: one whose read
+//!   failed in this cycle, and one this cycle may not take because of its
+//!   organisation.
 //! - Never as an upgrade: `affinity::decide` turns that move into a stay.
 //! - The way off ([`way_off`]): on the fallback with plan room, the cycle
 //!   moves to another plan login with room once `--hold` is over. With no
