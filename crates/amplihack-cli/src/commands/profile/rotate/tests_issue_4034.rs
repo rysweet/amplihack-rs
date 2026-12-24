@@ -133,8 +133,8 @@ fn the_walk_reads_the_fallback_after_the_other_logins() {
 
 /// Three watch cycles of `f`, a minute apart, with `spare` the fallback and
 /// `work`'s session rising so that it cannot last at the third (issue
-/// #3977). `third` runs before the third. Gives the third's outcome.
-fn work_cannot_last(f: &Fleet, third: fn()) -> CycleOutcome {
+/// #3977). `third` runs before the third. Gives the third's outcome and log.
+fn work_cannot_last(f: &Fleet, third: fn()) -> (CycleOutcome, String) {
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (_env, mut c) = ctx_env(f, None);
     c.settings.credit_fallback = CreditFallback::of("spare");
@@ -147,20 +147,52 @@ fn work_cannot_last(f: &Fleet, third: fn()) -> CycleOutcome {
         assert_eq!(cycle(session), CycleOutcome::Stayed, "{}", log_of(&f.e));
     }
     third();
-    cycle(88.0)
+    let before = log_of(&f.e).len();
+    let out = cycle(88.0);
+    (out, log_of(&f.e).split_off(before))
 }
 
-/// The fallback is full, so only credits can carry it on. `aa` has room in
-/// another organisation, where this move may not go, and the host moves onto
-/// the fallback on credits, as #3867 and #3977 have it.
+/// `aa` has room in another organisation, where a move off a live login with
+/// room may not go. `bb` is full.
+fn aa_in_another_organisation(work: Probed, spare: Probed) -> Fleet {
+    let f = fleet(&["aa", "bb"], &[("work", "org-a"), ("aa", "org-b")]);
+    given(work, rd(10.0, 20.0, None), full(), spare);
+    f
+}
+
+/// The fallback is full, so only credits can carry it on. The move may not
+/// go to `aa`, and the host moves onto the fallback on credits, as #3867 and
+/// #3977 have it.
 #[test]
 fn a_login_the_move_may_not_go_to_leaves_a_full_fallback_to_the_credit_rules() {
-    let f = fleet(&["aa", "bb"], &[("work", "org-a"), ("aa", "org-b")]);
-    given(with_room(), rd(10.0, 20.0, None), full(), full());
-    let out = work_cannot_last(&f, || ());
-    let log = log_of(&f.e);
+    let f = aa_in_another_organisation(with_room(), full());
+    let (out, log) = work_cannot_last(&f, || ());
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
     assert!(f.live_is("spare"), "{log}");
+}
+
+/// The fallback has plan room and `work` cannot last. The move may not go to
+/// `aa`, which then does not keep the fallback out.
+#[test]
+fn a_login_the_move_may_not_go_to_leaves_the_fallback_its_plan_room() {
+    let f = aa_in_another_organisation(with_room(), rd(1.0, 1.0, None));
+    let (out, log) = work_cannot_last(&f, || ());
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+    let line = "credit fallback spare taken on its own plan room";
+    assert!(log.contains(line), "{log}");
+    assert!(!log.contains("not taken"), "{log}");
+}
+
+/// The same logins, with `work` past the session threshold and no rise
+/// measured, so that its room lasts: `aa` keeps the fallback out.
+#[test]
+fn while_work_lasts_a_login_the_move_may_not_go_to_keeps_the_fallback_out() {
+    let f = aa_in_another_organisation(rd(88.0, 20.0, None), rd(1.0, 1.0, None));
+    let out = cycle_with(&f, None, "spare", 60);
+    let log = log_of(&f.e);
+    assert_eq!(out, CycleOutcome::Stayed, "{log}");
+    assert!(f.live_is("work"), "{log}");
 }
 
 /// `aa`'s last reading showed room, and its read in the third cycle fails.
@@ -175,8 +207,7 @@ fn a_login_whose_read_failed_does_not_keep_the_fallback_out_when_work_cannot_las
         full(),
         rd(1.0, 1.0, None),
     );
-    let out = work_cannot_last(&a, || set("aa", Probed::failed()));
-    let log = log_of(&a.e);
+    let (out, log) = work_cannot_last(&a, || set("aa", Probed::failed()));
     assert_eq!(out, CycleOutcome::Swapped, "{log}");
     assert!(a.live_is("spare"), "{log}");
 }
