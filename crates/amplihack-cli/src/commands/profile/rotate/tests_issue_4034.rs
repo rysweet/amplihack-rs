@@ -130,3 +130,71 @@ fn the_walk_reads_the_fallback_after_the_other_logins() {
     assert_eq!(out, CycleOutcome::Swapped, "{}", log_of(&a.e));
     assert!(a.live_is("bb"), "{}", log_of(&a.e));
 }
+
+/// Three watch cycles of `f`, a minute apart, with `spare` the fallback and
+/// `work`'s session rising so that it cannot last at the third (issue
+/// #3977). `third` runs before the third. Gives the third's outcome.
+fn work_cannot_last(f: &Fleet, third: fn()) -> CycleOutcome {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, mut c) = ctx_env(f, None);
+    c.settings.credit_fallback = CreditFallback::of("spare");
+    let mut cycle = |session: f64| {
+        set("work", rd(session, 20.0, None));
+        set_clock(clock() + 60);
+        run_cycle(&mut c, Mode::Watch).expect("the cycle runs")
+    };
+    for session in [40.0, 62.0] {
+        assert_eq!(cycle(session), CycleOutcome::Stayed, "{}", log_of(&f.e));
+    }
+    third();
+    cycle(88.0)
+}
+
+/// The fallback is full, so only credits can carry it on. `aa` has room in
+/// another organisation, where this move may not go, and the host moves onto
+/// the fallback on credits, as #3867 and #3977 have it.
+#[test]
+fn a_login_the_move_may_not_go_to_leaves_a_full_fallback_to_the_credit_rules() {
+    let f = fleet(&["aa", "bb"], &[("work", "org-a"), ("aa", "org-b")]);
+    given(with_room(), rd(10.0, 20.0, None), full(), full());
+    let out = work_cannot_last(&f, || ());
+    let log = log_of(&f.e);
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(f.live_is("spare"), "{log}");
+}
+
+/// `aa`'s last reading showed room, and its read in the third cycle fails.
+/// That is no evidence of room while the live login cannot last (issue
+/// #3965), so the fallback is taken on its own plan room.
+#[test]
+fn a_login_whose_read_failed_does_not_keep_the_fallback_out_when_work_cannot_last() {
+    let (a, _) = pair();
+    given(
+        with_room(),
+        rd(60.0, 94.0, None),
+        full(),
+        rd(1.0, 1.0, None),
+    );
+    let out = work_cannot_last(&a, || set("aa", Probed::failed()));
+    let log = log_of(&a.e);
+    assert_eq!(out, CycleOutcome::Swapped, "{log}");
+    assert!(a.live_is("spare"), "{log}");
+}
+
+/// `aa` keeps the fallback out and has too little room for a move off
+/// `work`: the due swap's line counts neither.
+#[test]
+fn a_fallback_kept_out_is_not_counted_as_a_login_with_room() {
+    let (a, _) = pair();
+    given(
+        rd(50.0, 92.0, None),
+        rd(50.0, 91.0, None),
+        full(),
+        rd(1.0, 1.0, None),
+    );
+    let out = cycle_with(&a, None, "spare", 60);
+    let log = log_of(&a.e);
+    assert_ne!(out, CycleOutcome::Swapped, "{log}");
+    let line = format!(" 0 with room; {}", Won::NoRoom.words());
+    assert!(log.contains(&line), "{log}");
+}
