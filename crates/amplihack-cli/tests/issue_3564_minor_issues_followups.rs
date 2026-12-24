@@ -45,7 +45,7 @@ const MARKER: &str = "<!-- autodrive-minor-issue repo=o/r pr=7 -->";
 /// - anything else   exit 1, so an unexpected endpoint fails loudly.
 const FAKE_GH: &str = r#"#!/usr/bin/env bash
 set -u
-log="${FAKE_LOG:?}"; store="$log/issues"; mkdir -p "$store"
+log="${FAKE_LOG:?}"; store="$log/issues"; mkdir -p "$store"; R="${FAKE_REPO:-o/r}"
 ( IFS=$'\x1f'; printf '%s\n' "$*" ) >> "$log/gh.log"
 args=("$@"); jqf=""
 for ((i=0; i<${#args[@]}; i++)); do
@@ -55,9 +55,9 @@ emit() { if [ -n "$jqf" ]; then printf '%s' "$1" | jq -r "$jqf"; else printf '%s
 shopt -s nullglob
 case "${1:-} ${2:-}" in
   "pr view")
-    emit "$(jq -cn '{number:7,url:"https://github.com/o/r/pull/7",body:"Fixes #3564",title:"Widget"}')" ;;
+    emit "$(jq -cn --arg r "$R" '{number:7,url:"https://github.com/\($r)/pull/7",body:"Fixes #3564",title:"Widget"}')" ;;
   "label create") exit 0 ;;
-  "issue comment") printf 'https://github.com/o/r/issues/%s#issuecomment-1\n' "${3:-0}" ;;
+  "issue comment") printf 'https://github.com/%s/issues/%s#issuecomment-1\n' "$R" "${3:-0}" ;;
   "issue create")
     t=""; bf=""; labels=""; prev=""
     for a in "$@"; do
@@ -67,7 +67,7 @@ case "${1:-} ${2:-}" in
     files=("$store"/*.json); n=$((101 + ${#files[@]}))
     jq -n --argjson n "$n" --arg t "$t" --rawfile b "$bf" --arg l "$labels" \
       '{number:$n,title:$t,body:$b,state:"open",labels:($l | split("\n") | map(select(. != "")) | map({name:.}))}' > "$store/$n.json"
-    printf 'https://github.com/o/r/issues/%s\n' "$n" ;;
+    printf 'https://github.com/%s/issues/%s\n' "$R" "$n" ;;
   "api "*)
     shift; method=GET; input=""; endpoint=""
     while [ $# -gt 0 ]; do
@@ -80,11 +80,11 @@ case "${1:-} ${2:-}" in
       esac
     done
     case "$method $endpoint" in
-      "GET repos/o/r/issues?labels=follow-up&state=open&per_page=100")
+      "GET repos/$R/issues?labels=follow-up&state=open&per_page=100")
         for f in "$store"/*.json; do
           jq -c 'select(.state == "open" and any(.labels[]; .name == "follow-up")) | [.]' "$f"
         done ;;
-      "PATCH repos/o/r/issues/"*)
+      "PATCH repos/$R/issues/"*)
         n="${endpoint##*/}"; [ -f "$store/$n.json" ] && [ -f "$input" ] || exit 1
         k=$(( $(ls "$log" | grep -c '^patch-') + 1 )); cp -- "$input" "$log/patch-$k.json"
         jq --slurpfile p "$input" '.body = $p[0].body' "$store/$n.json" > "$store/.tmp" && mv "$store/.tmp" "$store/$n.json"
@@ -638,5 +638,20 @@ fn the_crusty_finaliser_passes_the_minor_issues_setting_on() {
         assert_eq!(d.creates(), creates, "{value:?}: {:?}", d.calls());
         assert_eq!(d.tsv_rows().len(), 3, "{value:?}");
         d.assert_rest_only();
+    }
+}
+
+/// Issue #2481: an Enterprise Managed User owner holds `_`.
+#[test]
+fn an_owner_with_an_underscore_is_accepted() {
+    if skip() {
+        return;
+    }
+    for how in ["each", "one_per_pr"] {
+        let d = Drive::new();
+        d.set(&["naming-1"]);
+        let o = d.file(&["--minor-issues", how], &[("FAKE_REPO", "mona_acme/r")]);
+        assert_eq!(o.status.code(), Some(0), "{how}: {}", show(&o));
+        assert_eq!(d.creates(), 1, "{how}: {:?}", d.calls());
     }
 }

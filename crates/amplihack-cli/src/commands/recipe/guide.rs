@@ -1597,4 +1597,21 @@ mod tests {
         );
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
     }
+
+    #[test]
+    fn a_named_pipe_with_no_writer_is_read_as_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.is_ok_and(|s| s.success()));
+        let (done, read) = std::sync::mpsc::channel();
+        let path = fifo.clone();
+        std::thread::spawn(move || done.send(super::read_file(&path).map(|t| t.len())));
+        // Bounds the failure only: the read above returns without waiting.
+        let got = read.recv_timeout(std::time::Duration::from_secs(30));
+        assert!(
+            matches!(got, Ok(Ok(0))),
+            "the read of a pipe blocked or failed"
+        );
+    }
 }

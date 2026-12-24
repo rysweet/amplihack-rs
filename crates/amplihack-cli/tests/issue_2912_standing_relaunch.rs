@@ -481,6 +481,23 @@ fn every_relaunch_is_logged_to_the_pane_and_the_supervisor_log() {
     assert!(!line.contains("opus"), "no arguments in the line: {line}");
 }
 
+/// Issue #3103: a registry write that fails is not a superseded session.
+#[test]
+fn a_failed_registry_write_is_logged_as_such() {
+    let (fx, dir) = fixture(&["hold:1", "hold:0"]);
+    set_standing(&fx, true);
+    let w = Running::spawn(&fx, wrapped(&fx, &dir, &[], &[]));
+    run_is_up(&fx, 1);
+    // A directory where the lock file was: every later write fails.
+    let lock = fx.agents_dir().join("registry.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    release(&fx, 1);
+    w.finish();
+    let line = refusal(&fx, "a failed write");
+    assert!(line.contains(" reason=registry-failed"), "{line}");
+}
+
 #[test]
 fn a_session_ended_by_its_owner_is_not_relaunched() {
     let (fx, dir) = fixture(&["hold:0", "hold:0"]);

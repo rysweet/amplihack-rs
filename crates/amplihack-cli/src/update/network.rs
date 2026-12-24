@@ -563,6 +563,16 @@ pub(super) fn parse_latest_release(body: Vec<u8>, asset_name: &str) -> Result<Up
 }
 
 #[cfg(test)]
+mod remote_text_tests {
+    #[test]
+    fn bidirectional_controls_are_removed() {
+        let marks = ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}');
+        let text: String = marks.flat_map(|c| ['a', c]).collect();
+        assert_eq!(super::sanitise_remote_text(&text), "a".repeat(9));
+    }
+}
+
+#[cfg(test)]
 mod retry_tests {
     use super::*;
 

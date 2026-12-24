@@ -165,6 +165,16 @@ mod tests {
     }
 
     #[test]
+    fn an_unrecognised_xpia_enabled_value_fails_the_check() {
+        for (value, passed) in [("on", false), (" true ", false), ("0", true), ("", true)] {
+            let config = XpiaConfig::from_lookup(|k| (k == "XPIA_ENABLED").then(|| value.into()));
+            let report = check_health_with(&config);
+            let check = report.checks.iter().find(|c| c.name == "xpia_enabled");
+            assert_eq!(check.map(|c| c.passed), Some(passed), "{value:?}");
+        }
+    }
+
+    #[test]
     fn disabled_xpia_is_healthy() {
         // XPIA is off by default (#1734), so off is the expected state and
         // must not make a default install look unhealthy.
