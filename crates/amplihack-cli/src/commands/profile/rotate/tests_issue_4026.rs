@@ -348,6 +348,9 @@ fn a_direct_reading_after_a_reset_drops_the_stored_week_of_the_model() {
                 ASKED.with(|a| a.borrow_mut().push(who.to_string()));
                 Some(with_model(0.0, 0.0, 0.0))
             });
+            // The store dates readings by the system clock, which may have
+            // passed `t0` by now: the cycle is a minute later.
+            set_clock(t0 + 60);
             run_cycle(ctx, Mode::Watch).unwrap();
         });
         assert_eq!(ASKED.with(|a| a.borrow().clone()), asked, "{}", f.log());

@@ -342,7 +342,7 @@ the step's structured output:
   "derived_branch_name": "feat/issue-200-fix-bug",
   "base_ref": "origin/main",
   "base_branch": "main",
-  "runtime_root": "/tmp/amplihack-runtime/feat/issue-200-fix-bug-1760781234-1-51007-20944",
+  "runtime_root": "/tmp/amplihack-runtime-1000/feat/issue-200-fix-bug-1760781234-1-51007-20944",
   "created": true
 }
 ```

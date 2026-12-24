@@ -16,6 +16,8 @@ one updated. The caller's clone is not changed.
 - `amplifier-bundle/tools/workflow_caller_branch_alias.sh` (new): the step-04 planner
 - `amplifier-bundle/tools/workflow_remote_branch.sh` (new): the remote-branch resolver, and the ten tool call sites that use it
 - `amplifier-bundle/tools/workflow_alias_reuse.sh` (new): the checks and fast-forward step 4 runs before reusing an alias worktree
+- `amplifier-bundle/tools/workflow_alias_worktree.sh` (new): reuses or creates the alias worktree
+- `amplifier-bundle/tools/workflow_default_branch.sh` (new): the default-branch rule
 
 **Closes:** #1762
 
@@ -169,7 +171,8 @@ which checks the worktree and brings it up to date:
   (`git status --porcelain --untracked-files=all` prints nothing);
 - the alias must have no commits that `origin/<B>` lacks;
 - it is then fast-forwarded to the `origin/<B>` that step 4 has just fetched
-  (`git merge --ff-only origin/<B>`).
+  (`git merge --ff-only --no-overwrite-ignore origin/<B>`), which fails rather
+  than overwrite a git-ignored file.
 
 If any of these fails, step 4 stops with an `ERROR:` line that names the
 alias, its path and the cause, and changes nothing. Remove or push what is
@@ -272,7 +275,7 @@ than a number, and when a candidate alias does not survive
 `git check-ref-format --branch` unchanged. In each case it cannot prove the
 caller's checkout is safe, so it does not go on.
 
-Step 4 (through `workflow_alias_reuse.sh`) also stops when the alias branch
+Step 4 (through `workflow_alias_reuse.sh` or `workflow_alias_worktree.sh`) also stops when the alias branch
 exists but is not checked out at
 `<main>/worktrees/<B>--wt-<n>`:
 
@@ -427,7 +430,7 @@ gives its full contract. Step 4 acts on the planner's exit status:
 
 | Exit | Planner result | Step 4 then |
 |---|---|---|
-| 0 | The alias on stdout, the `INFO` line on stderr | Uses the alias if it starts with `<branch>--wt-`; otherwise stops as for exit 1 |
+| 0 | `reuse <alias>` or `create <alias>` on stdout, the `INFO` line on stderr | Passes both words to `workflow_alias_worktree.sh`, which stops unless the alias starts with `<branch>--wt-`, and then reuses or creates it |
 | 1 | A check failed; one `ERROR` line | Prints `ERROR: cannot set up an alias worktree for '<branch>' (planner exit <rc>; issue #1762).` and exits 1 |
 | 2 | Usage error, which includes a `<branch>` such as `@{-1}` that `git check-ref-format --branch` does not print back unchanged | Same as exit 1 |
 | 3 | `<branch>` is the default branch; an `INFO` line | Gives the #858 refusal |
@@ -448,9 +451,10 @@ stale task worktrees, as described under
 never touches the caller's HEAD, index, working tree or `branch.<B>.*`, and
 never stashes, moves or discards the caller's work.
 
-All three helpers, the planner (`workflow_caller_branch_alias.sh`), the
-resolver (`workflow_remote_branch.sh`) and the reuse check
-(`workflow_alias_reuse.sh`), are bash scripts compatible with bash 3.2, the
+The helpers, namely the planner (`workflow_caller_branch_alias.sh`), the
+alias tool (`workflow_alias_worktree.sh`), the reuse check
+(`workflow_alias_reuse.sh`), the resolver (`workflow_remote_branch.sh`) and the
+default-branch rule (`workflow_default_branch.sh`), are bash scripts compatible with bash 3.2, the
 system bash on macOS. Each unsets `GIT_DIR`, `GIT_WORK_TREE` and
 `GIT_INDEX_FILE` first, so an inherited environment cannot point it at another
 repository. The planner and the resolver only read. The reuse check's only
@@ -466,8 +470,10 @@ worktree.
 | Planner | Step 4 prints `WARNING: <TOOLS_DIR>/workflow_caller_branch_alias.sh not found; cannot create an alias worktree for '<B>' (issue #1762).`, then the two #858 `ERROR` lines, and exits 1 with nothing on stdout. This is the behaviour from before #1762. |
 | Resolver | Bash prints `No such file or directory` with the resolver's path, and no caller uses the local branch name instead. Steps 15, 18c and 20b, the step 16b retry command and `workflow_publish_pr.sh` stop before pushing or opening a PR. `workflow_pr_ready.sh`, `workflow-terminal-state`, finalization's evidence collection and the PR scope check in `workflow_final_status.sh` stop with an `ERROR`. The other lookups fail closed: the open-PR check confirms no PR, the branch PR lookup in `workflow_final_status.sh` is skipped, the terminal evidence verdict is `UNCERTAIN`, and `workflow_pr_head_sync.sh` syncs nothing. |
 | Reuse check | Only a re-run that finds `refs/heads/<B>--wt-<n>` already present is affected. Step 4 prints `ERROR: <TOOLS_DIR>/workflow_alias_reuse.sh not found; cannot check alias '<B>--wt-<n>' before reusing it (issue #1762).` and exits 1 with nothing on stdout. The alias worktree is left as it was; it is neither reused unchecked nor fast-forwarded. A first run, which creates the alias, does not call it. |
+| Alias tool | Step 4 prints `No such file or directory` with the tool's path and exits 1. No alias is created or reused. |
+| Default-branch rule | The planner and the resolver cannot tell whether `<B>` is the default branch, and stop with an `ERROR`. |
 
-All three helpers ship in `amplifier-bundle/tools/`, so an install that lacks
+These helpers ship in `amplifier-bundle/tools/`, so an install that lacks
 any one of them is damaged. Without the stop, a run in an alias worktree would push, or
 look up the PR, under the alias name. Reinstall the bundle with
 `amplihack install`.
@@ -574,7 +580,7 @@ The fixture branch is `feat/issue-1762-fixture`, so its alias directory is
 |---|---|
 | `step04.rs` | The alias path: creating the alias with the caller left untouched, reuse on a re-run, skipping an alias-shaped branch that fails the reuse conditions or whose path is taken, a caller behind `origin/<B>`, a linked-worktree caller, and a caller not on `<B>` (unchanged) |
 | `step04_stops.rs` | The three stops and first-cause-only reporting, the default branch's #858 refusal, a missing planner, planner output that step 4 must reject, and the two concurrent-create cases, neither of which removes anything |
-| `planner.rs` | The planner on its own: its contract, that it writes nothing, rejects `@{-1}`, fails closed when `git status` fails and ignores an inherited `GIT_DIR`; and that the planner and the resolver agree on the default branch |
+| `planner.rs` | The planner on its own: its contract, that it writes nothing, rejects `@{-1}`, fails closed when `git status` fails and ignores an inherited `GIT_DIR` |
 | `resolver.rs` | The resolver on its own: its contract and an inherited `GIT_DIR`; and that all three helpers (planner, resolver and reuse check) are executable, start with `set -euo pipefail`, unset the inherited git variables and use nothing newer than bash 3.2 |
 | `consumers.rs` | The open-PR check, the final-status branch lookup and the terminal-state branch check use `<B>`, with a `FAILED_WRONG_BRANCH` control on an alias-shaped branch with another upstream |
 | `push.rs` | Steps 15, 16b, 18c and 20b push to `<B>`: step 15's refusal of a target other than `worktree_setup.branch_name`, the `-u` fallbacks, a missing resolver stopping every push step, and step 16b getting `<B>` without `{{...}}` templating |

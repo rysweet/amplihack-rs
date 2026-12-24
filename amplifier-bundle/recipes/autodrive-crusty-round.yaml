@@ -289,9 +289,7 @@ steps:
       # Commit as the workflow's identity, not as whatever git is configured
       # with in this worktree (issue #1394). The helper only exports into the
       # shell that sources it, so it has to be sourced here, in this block.
-      for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(git rev-parse --show-toplevel)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do
-        [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/git-identity.sh" ] && { . "$c/amplifier-bundle/tools/git-identity.sh"; break; }
-      done
+      . "{{autodrive_launch_tools}}/git-identity.sh" || { echo "STOP: cannot load git-identity.sh from the launch tools (#1394)" >&2; exit 1; }
       amplihack_prepare_git_commit_identity || { echo "ERROR: commit identity could not be resolved; the reason is printed above. Stop rather than commit under a guessed identity" >&2; exit 2; }
 
       amplihack hygiene artifact-guard --repo . --mode pre-commit || { echo "STOP: artifact guard refused before staging (#1528)" >&2; exit 1; }
@@ -328,9 +326,7 @@ steps:
       # A STOP: step-05 exit fails the round, not the run: the goal loop's
       # do_act_review records review-failed with the STOP line in review.log
       # and the next turn's agent judges it (test: issue_2519_crusty_step05_worktree.rs).
-      H=""; for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/autodrive_crusty_concerns_evidence.sh" ] && { H="$c/amplifier-bundle/tools/autodrive_crusty_concerns_evidence.sh"; break; }; done
-      [ -n "$H" ] || { echo "ERROR: autodrive_crusty_concerns_evidence.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
-      bash "$H"
+      bash "/${AUTODRIVE_LAUNCH_TOOLS#/}/autodrive_crusty_concerns_evidence.sh"
     output: "crusty_fix_evidence"
   - id: "step-06-write-round-record"
     type: "bash"

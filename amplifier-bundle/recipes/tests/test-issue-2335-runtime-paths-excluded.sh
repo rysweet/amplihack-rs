@@ -226,6 +226,25 @@ t_r6() {
 }
 check "R6: symlinked info/exclude is untouched, WARNING, exit 0" t_r6
 
+# R7 (#2980). The /worktrees/ rule, written when the main checkout holds
+# worktrees/, takes the same care as the runtime rules.
+t_r7_link() {
+  new_pair || return 1
+  local ex target; ex="$(exclude_file "$MAIN")"; mkdir -p "$(dirname "$ex")" "$MAIN/worktrees/x"
+  target="$scratch/victim7"; : > "$target"; rm -f "$ex"; ln -s "$target" "$ex"
+  run_preflight "$MAIN" >/dev/null || return 1
+  [ ! -s "$target" ]
+}
+check "R7: /worktrees/ is not written through a symlinked info/exclude" t_r7_link
+t_r7_env() {
+  new_pair || return 1
+  local other="$MAIN"; new_pair || return 1; mkdir -p "$MAIN/worktrees/x"
+  ( export GIT_DIR="$other/.git"; . "$helper"; _amplihack_exclude_worktrees_dir "$MAIN" ) 2>/dev/null
+  ! grep -qxF '/worktrees/' "$(exclude_file "$other")" 2>/dev/null \
+    && grep -qxF '/worktrees/' "$(exclude_file "$MAIN")"
+}
+check "R7: GIT_DIR does not redirect the /worktrees/ rule" t_r7_env
+
 # R8. A symlinked .claude/runtime is removed as a link only.
 t_r8() {
   new_pair || return 1

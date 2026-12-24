@@ -26,7 +26,8 @@
 #      (compared as physical paths).
 #   6. Create: the lowest n for which no such ref, no file, directory or
 #      symlink at the path, and no registered worktree at the path exists.
-# On success the INFO line goes to stderr, the alias alone to stdout, exit 0.
+# On success the INFO line goes to stderr, `reuse <alias>` (step 5) or
+# `create <alias>` (step 6) alone to stdout, exit 0.
 #
 # Exit status: 0 alias chosen; 1 stop (one ERROR line on stderr); 2 usage
 # (wrong argument count, a missing directory, or a <branch> that
@@ -59,19 +60,13 @@ stop() {
 at_caller="branch '$branch' is checked out in the caller repository at $caller"
 
 # 1. The default branch never gets an alias.
-origin_head="$(git -C "$caller" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null || true)"
-origin_head="${origin_head#refs/remotes/origin/}"
-is_default=false
-case "$branch" in main|master) is_default=true ;; esac
-[ -z "$origin_head" ] || [ "$branch" != "$origin_head" ] || is_default=true
-if [ "$branch" = "develop" ] \
-    && ! git -C "$caller" rev-parse --verify -q "refs/remotes/origin/HEAD^{commit}" >/dev/null 2>&1; then
-  is_default=true
-fi
-if [ "$is_default" = true ]; then
+default_rc=0
+bash "$(dirname "$0")/workflow_default_branch.sh" "$caller" "$branch" || default_rc=$?
+if [ "$default_rc" -eq 0 ]; then
   echo "INFO: branch '$branch' is the default branch; it gets no alias worktree (issue #1762)." >&2
   exit 3
 fi
+[ "$default_rc" -eq 1 ] || stop "cannot tell whether branch '$branch' is the default branch"
 
 # 2. Uncommitted changes to tracked files. --no-optional-locks keeps the
 # caller's index as it is.
@@ -121,8 +116,8 @@ EOF
   return 1
 }
 announce() {
-  echo "INFO: $at_caller; the task worktree uses local branch '$1' with upstream origin/$branch (issue #1762)." >&2
-  printf '%s\n' "$1"
+  echo "INFO: $at_caller; the task worktree uses local branch '$2' with upstream origin/$branch (issue #1762)." >&2
+  printf '%s %s\n' "$1" "$2"
   exit 0
 }
 
@@ -145,7 +140,7 @@ for n in $(printf '%s' "$numbers" | LC_ALL=C sort -n); do
   want="$(physical "$main_real/worktrees/$alias_name")" || continue
   have="$(checked_out_at "$alias_name")"
   [ -n "$have" ] && [ "$(physical "$have")" = "$want" ] || continue
-  announce "$alias_name"
+  announce reuse "$alias_name"
 done
 
 # 6. Create pass: the lowest n with nothing in the way.
@@ -160,5 +155,5 @@ while :; do
   fi
   [ "$(git -C "$caller" check-ref-format --branch "$alias_name" 2>/dev/null || true)" = "$alias_name" ] \
     || stop "alias '$alias_name' for branch '$branch' is not a valid branch name; refusing to choose an alias worktree"
-  announce "$alias_name"
+  announce create "$alias_name"
 done

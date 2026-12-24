@@ -56,11 +56,10 @@ AUTODRIVE_TOOLS=(autodrive_goal_loop.sh autodrive_goal_turn.sh autodrive_goal_li
   autodrive_refusal.sh autodrive_budget.sh autodrive_progress.sh autodrive_crusty_rereview.sh autodrive_done_override.sh autodrive_escalate.sh autodrive_loop.sh autodrive_merge_message.sh autodrive_merge.sh autodrive_round_word.sh
   autodrive_platform_facts.sh autodrive_pr_head.sh autodrive_qa_evidence.sh autodrive_round_evidence.sh autodrive_state.sh
   autodrive_trust.sh autodrive_unmerged.sh autodrive_worktree_guard.sh)
-# merge-round step-00-tools-dir finds the tools once and every later step of
-# the round reads the directory from its output. A scalar output reaches bash
-# as RECIPE_VAR_<output> and as the upper-case name (recipe-runner 0.3.8,
-# context.rs shell_env_vars); the step bodies run here get the first form. A
-# case that needs another directory, or none, sets it on its own command.
+# A scalar output reaches bash as RECIPE_VAR_<output> and as the upper-case
+# name (recipe-runner 0.3.8, context.rs shell_env_vars); the step bodies run
+# here get the first form. A case that needs another directory, or none, sets it
+# on its own command.
 export RECIPE_VAR_autodrive_tools_dir="${TOOLS}"
 STATE_HELPER="${TOOLS}/autodrive_state.sh"
 # The range and qa evidence checks are new in #1517 too. A missing file fails

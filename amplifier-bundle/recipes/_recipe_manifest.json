@@ -4,7 +4,7 @@
   "auto-workflow": "3baaee4ed35b2381",
   "autodrive-build": "c87a359bcde3b48b",
   "autodrive-crusty-loop": "7c98722d6962fe6d",
-  "autodrive-crusty-round": "1d8f00f126c7360b",
+  "autodrive-crusty-round": "cd88ec82a73e4cb4",
   "autodrive-finalize": "ddbb78a1ea7e56f1",
   "autodrive-goal-loop": "19f27d243b408c0c",
   "autodrive-goal-turn": "e0eb409e71a06208",
@@ -17,7 +17,7 @@
   "code-atlas": "659a26f717cd468b",
   "code-philosophy-audit": "43345351d813ab19",
   "consensus-design": "fa382ffbd510b44d",
-  "consensus-issue-worktree": "40db47b0465b6086",
+  "consensus-issue-worktree": "a2339e6029a04c48",
   "consensus-merge-finalize": "83e798127ac1c8cc",
   "consensus-panel-cleanup": "14d7615b8ef9905e",
   "consensus-pr-feedback": "da31d2836a763cae",
@@ -61,8 +61,8 @@
   "workflow-pr-review": "9ca77b02e1d1d6fa",
   "workflow-precommit-test": "13ae12b4cdd7eecd",
   "workflow-prep": "adf3f34b7426d3ce",
-  "workflow-publish": "44f14abb41672e84",
+  "workflow-publish": "7e6af03ec702569d",
   "workflow-refactor-review": "e824e2dcf5ea23e1",
   "workflow-tdd": "32c4772cc4e1b773",
-  "workflow-worktree": "a4b7db2f24d1a348"
+  "workflow-worktree": "5175a406fbfd70c9"
 }

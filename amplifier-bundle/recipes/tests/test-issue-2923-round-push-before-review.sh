@@ -117,7 +117,7 @@ exit 0
 STUB
 # The real hook check: the block runs it from the launch tools before its push,
 # and a missing helper fails the push (#2626).
-cp -- "${REPO_ROOT}/amplifier-bundle/tools/workflow_repo_hooks.sh" "${TOOLS_STUB}/"
+cp -- "${REPO_ROOT}/amplifier-bundle/tools/workflow_repo_hooks.sh" "${GIT_IDENTITY}" "${TOOLS_STUB}/"
 chmod +x "${BIN}/git" "${BIN}/amplihack" "${TOOLS_STUB}/autodrive_worktree_guard.sh"
 export PATH="${BIN}:${PATH}"
 export AMPLIHACK_HOME="${REPO_ROOT}" AMPLIHACK_BIN="${BIN}/amplihack"

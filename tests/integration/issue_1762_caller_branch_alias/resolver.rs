@@ -229,13 +229,13 @@ fn resolver_ignores_inherited_git_dir() {
     assert_eq!(run.stdout, format!("{BRANCH}\n"), "{}", run.describe());
 }
 
-/// D1: each of the three helpers is a bash 3.2 script that starts strict and
+/// D1: each of the alias helpers is a bash 3.2 script that starts strict and
 /// is executable. The reuse helper is included because it is the one that
 /// writes (a fast-forward), so an inherited `GIT_DIR` there would move
 /// another repository's branch.
 #[test]
 fn helpers_are_portable_executables() {
-    for name in [RESOLVER, PLANNER, REUSE] {
+    for name in [RESOLVER, PLANNER, REUSE, "workflow_alias_worktree.sh"] {
         let path = tool_path(name);
         let text = read(&path);
         assert!(text.starts_with("#!/usr/bin/env bash\n"), "{name}: shebang");

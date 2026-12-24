@@ -11,7 +11,8 @@
 #   - A re-run never destroys work it did not create. A dirty or ahead branch
 #     and its worktree are KEPT; this run gets a fresh branch through the
 #     deconflict helper's new `resolve --base <BASE_REF>` mode.
-#   - A clean, not-ahead State 1 is reused unchanged (created=false).
+#   - A clean, not-ahead State 1 is reused (created=false), and fast-forwarded
+#     to the base when nothing of its own would be lost (#2129).
 #   - If the helper is missing and the state machine meets work, step-04 fails
 #     loud ("refusing to reset") instead of resetting.
 #   - The helper's stdout is validated with `git check-ref-format --branch`.
@@ -464,7 +465,7 @@ else
     fail "S1-kept-not-pushed" "kept branch '${TARGET_BRANCH}' was pushed to origin"
 fi
 
-# --- S2: clean State 1 — reused unchanged.
+# --- S2: clean State 1 — reused.
 R="$(build_repo s2)"; add_worktree "${R}" "${TARGET_BRANCH}"
 run_step "${R}"
 if [[ ${RUN_RC} -eq 0 && "$(json_field branch_name)" == "${TARGET_BRANCH}" \
@@ -555,6 +556,88 @@ if [[ "${REFS_BEFORE}" == "${REFS_AFTER}" && ! -e "${R}/worktrees" ]] || \
     pass "S6-no-ref-created" "no branch or worktree created from the invalid name"
 else
     fail "S6-no-ref-created" "a ref or worktree was created from the invalid helper output"
+fi
+
+# ===========================================================================
+# #2129: a clean kept branch that is only behind the base is fast-forwarded.
+# advance_origin <repo> <name> -> one new commit on origin/main; prints its SHA.
+advance_origin() {
+    local other="${SCRATCH}/$2-other"
+    git clone --quiet "$(git -C "$1" remote get-url origin)" "${other}" 2>/dev/null
+    git -C "${other}" checkout -q main
+    echo "newer" > "${other}/newer.txt"; git -C "${other}" add newer.txt
+    git -C "${other}" commit -q -m "newer base commit"
+    git -C "${other}" push -q origin main 2>/dev/null
+    git -C "${other}" rev-parse HEAD
+}
+# behind_head <repo> -> HEAD of the kept worktree after the step ran.
+behind_head() { git -C "$1/worktrees/${TARGET_BRANCH}" rev-parse HEAD; }
+
+R="$(build_repo ff1)"; add_worktree "${R}" "${TARGET_BRANCH}"
+NEW_MAIN="$(advance_origin "${R}" ff1)"
+run_step "${R}"
+if [[ ${RUN_RC} -eq 0 && "$(behind_head "${R}")" == "${NEW_MAIN}" ]]; then
+    pass "FF1-kept-worktree" "a clean kept worktree behind the base is fast-forwarded"
+else
+    fail "FF1-kept-worktree" "kept worktree not fast-forwarded: rc=${RUN_RC}"
+fi
+
+R="$(build_repo ff2)"; git -C "${R}" branch -q "${TARGET_BRANCH}" origin/main
+NEW_MAIN="$(advance_origin "${R}" ff2)"
+run_step "${R}"
+if [[ ${RUN_RC} -eq 0 && "$(behind_head "${R}")" == "${NEW_MAIN}" ]]; then
+    pass "FF2-kept-branch" "a kept branch behind the base is fast-forwarded in its new worktree"
+else
+    fail "FF2-kept-branch" "kept branch not fast-forwarded: rc=${RUN_RC}"
+fi
+
+# The pushed branch holds a commit the base lacks: the local branch stays put.
+R="$(build_repo ff3)"; add_worktree "${R}" "${TARGET_BRANCH}"
+OLD_HEAD="$(behind_head "${R}")"
+echo "remote only" > "${R}/remote.txt"; git -C "${R}" add remote.txt; git -C "${R}" commit -q -m "remote only"
+git -C "${R}" push -q origin "HEAD:${TARGET_BRANCH}" 2>/dev/null
+git -C "${R}" reset -q --hard origin/main
+advance_origin "${R}" ff3 >/dev/null
+run_step "${R}"
+if [[ ${RUN_RC} -eq 0 && "$(behind_head "${R}")" == "${OLD_HEAD}" ]]; then
+    pass "FF3-remote-ahead" "a branch whose pushed copy is not in the base is left as it was"
+else
+    fail "FF3-remote-ahead" "expected the branch to stay at ${OLD_HEAD}: rc=${RUN_RC}"
+fi
+
+# The base starts to track a path that is ignored in the kept worktree.
+R="$(build_repo ff4)"; add_worktree "${R}" "${TARGET_BRANCH}"
+echo "newer.txt" >> "${R}/.git/info/exclude"
+echo "mine" > "${R}/worktrees/${TARGET_BRANCH}/newer.txt"
+advance_origin "${R}" ff4 >/dev/null
+OLD_HEAD="$(behind_head "${R}")"
+run_step "${R}"
+if [[ ${RUN_RC} -eq 0 && "$(cat "${R}/worktrees/${TARGET_BRANCH}/newer.txt")" == "mine" \
+    && "$(behind_head "${R}")" == "${OLD_HEAD}" ]] && grep -q 'newer\.txt' "${SCRATCH}/run.err"; then
+    pass "FF4-ignored-file" "a fast-forward does not overwrite a git-ignored file"
+else
+    fail "FF4-ignored-file" "the ignored file was overwritten: rc=${RUN_RC}"
+fi
+
+# The same for an alias worktree that is reused (#1762).
+R="$(build_repo ff5)"; git -C "${R}" push -q origin "origin/main:refs/heads/${TARGET_BRANCH}" 2>/dev/null
+git -C "${R}" fetch -q origin
+ALIAS_WT="${R}/worktrees/alias"
+git -C "${R}" worktree add -q -b "${TARGET_BRANCH}--wt-1" "${ALIAS_WT}" "origin/${TARGET_BRANCH}"
+OLD_HEAD="$(git -C "${ALIAS_WT}" rev-parse HEAD)"
+NEW_MAIN="$(advance_origin "${R}" ff5)"
+git -C "${R}" fetch -q origin
+git -C "${R}" push -q origin "${NEW_MAIN}:refs/heads/${TARGET_BRANCH}" 2>/dev/null
+echo "newer.txt" >> "${R}/.git/info/exclude"
+echo "mine" > "${ALIAS_WT}/newer.txt"
+ALIAS_RC=0
+bash "${REPO_ROOT}/amplifier-bundle/tools/workflow_alias_reuse.sh" "${ALIAS_WT}" \
+    "${TARGET_BRANCH}--wt-1" "${TARGET_BRANCH}" 2>"${SCRATCH}/alias.err" || ALIAS_RC=$?
+if [[ ${ALIAS_RC} -eq 1 && "$(cat "${ALIAS_WT}/newer.txt")" == "mine" \
+    && "$(git -C "${ALIAS_WT}" rev-parse HEAD)" == "${OLD_HEAD}" ]] && grep -q 'newer\.txt' "${SCRATCH}/alias.err"; then
+    pass "FF5-alias-ignored-file" "an alias fast-forward does not overwrite a git-ignored file"
+else
+    fail "FF5-alias-ignored-file" "the ignored file was overwritten or the branch moved: rc=${ALIAS_RC}"
 fi
 
 # ===========================================================================
