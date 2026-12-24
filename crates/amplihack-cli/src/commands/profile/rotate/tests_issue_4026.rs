@@ -362,10 +362,11 @@ fn sign_in(f: &Fleet) -> [String; 2] {
 
 // --- The next login, ranked on the model -----------------------------------------
 
-/// Room for the model comes first, by the smaller of the model's room and
-/// the all-models room. A login with no figure for the model ranks beside
-/// those with one, on its all-models room. One whose week for the model is
-/// spent ranks last. With no model named, the order is today's.
+/// One figure ranks the logins (issue #4046): the room left by the session,
+/// the all-models week or the model's week, whichever is fullest. A login
+/// with no figure for the model ranks beside those with one, on the other
+/// two. One whose week for the model is spent ranks last. With no model
+/// named, the order is the same here.
 #[test]
 fn a_target_is_ranked_on_its_room_for_the_model() {
     set_clock(crate::commands::profile::auto_switch::kit::now());
@@ -388,10 +389,9 @@ fn a_target_is_ranked_on_its_room_for_the_model() {
         let found = ranked(&s, &logins, 0);
         found.iter().map(|(n, _)| n.to_string()).collect()
     };
-    let by_model = ["bb-unknown", "dd-more", "cc-less", "aa-spent"];
-    assert_eq!(order(settings()), by_model);
-    let today = ["bb-unknown", "cc-less", "dd-more", "aa-spent"];
-    assert_eq!(order(reporter_deployed()), today);
+    let by_room = ["bb-unknown", "cc-less", "dd-more", "aa-spent"];
+    assert_eq!(order(settings()), by_room);
+    assert_eq!(order(reporter_deployed()), by_room);
 }
 
 // --- A candidate whose read fails -------------------------------------------------

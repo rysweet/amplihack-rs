@@ -617,6 +617,9 @@ fn start_passes_the_directory_to_the_background_watch_as_a_flag() {
     assert!(!args.iter().any(|a| a == shared_live::FLAG), "{args:?}");
 }
 
+/// Issue #4034: the credit fallback comes after every other plan login.
+#[path = "tests_issue_4034.rs"]
+mod credit_fallback_last;
 /// The round 11 rulings on ruling 12, with this file's fixture.
 #[path = "tests_issue_3157_room.rs"]
 mod room;
