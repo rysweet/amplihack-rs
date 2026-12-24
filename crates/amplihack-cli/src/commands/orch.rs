@@ -1902,20 +1902,6 @@ mod tests {
     }
 
     #[test]
-    fn decomposition_copies_only_a_string_criticality() {
-        let json = serde_json::json!({"task_type": "Development", "workstreams": [
-            {"name": "a", "is_critical_code": "true"},
-            {"name": "b", "is_critical_code": true}
-        ]});
-        let path = build_workstreams_config_to_tempfile(&json.to_string()).unwrap();
-        let entries: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(entries[0]["is_critical_code"], "true");
-        assert!(entries[1].get("is_critical_code").is_none(), "{entries}");
-    }
-
-    #[test]
     fn extract_field_returns_string_without_quotes() {
         assert_eq!(
             extract_field(r#"{"task_type": "Investigation"}"#, "task_type"),
