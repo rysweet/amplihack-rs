@@ -437,6 +437,19 @@ GH
   RECIPE_VAR_crusty_verdict_posted="$(cat out)" RECIPE_VAR_autodrive_dry_run=false bash -c "$record_command" >/dev/null
   grep -Fxq "CLEAN $head40" crusty-verdict-posted.txt
   rm -- crusty-verdict-posted.txt
+  # #2568: the repository is the run's repo_path, never the bare REPO_PATH.
+  for r in run-repo decoy-repo; do
+    git init -q "$r"
+    git -C "$r" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "$r"
+  done
+  run_head="$(git -C run-repo rev-parse HEAD)"
+  baseline="$(env -u AUTODRIVE_STATE_DIR RECIPE_VAR_repo_path="$fixture/run-repo" REPO_PATH="$fixture/decoy-repo" \
+    bash "$TOOLS/autodrive_round_evidence.sh" review-baseline)"
+  [ "${baseline%/*}" = "$fixture" ]
+  [ "$(cat "$baseline/head")" = "$run_head" ]
+  RECIPE_VAR_repo_path="$fixture/run-repo" REPO_PATH="$fixture/decoy-repo" RECIPE_VAR_crusty_fix_evidence='{}' \
+    bash "$TOOLS/autodrive_crusty_record.sh" >/dev/null 2>&1
+  [ "$(jq -r .head_sha round.json)" = "$run_head" ]
   printf 'invalid page\n' >> pages
   run_post malformed-later-page false "$head40" 'user read'
   RECIPE_VAR_crusty_verdict_posted="$(cat out)" RECIPE_VAR_autodrive_dry_run=false bash -c "$record_command" >/dev/null

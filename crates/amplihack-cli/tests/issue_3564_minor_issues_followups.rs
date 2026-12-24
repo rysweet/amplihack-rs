@@ -378,6 +378,29 @@ fn a_second_round_adds_only_the_new_id_to_the_same_issue() {
     d.assert_rest_only();
 }
 
+/// #4050: the goal loop gives `<round>.<id>`, so a reused id is a new item.
+#[test]
+fn the_same_id_from_a_later_round_is_a_second_item() {
+    if skip() {
+        return;
+    }
+    let d = Drive::new();
+    d.plant(
+        101,
+        &format!("{MARKER}\n\n- [ ] Earlier <!-- finding=001.m1 -->\n"),
+        "open",
+        false,
+    );
+    let f = d.findings("round-2.jsonl", &[("002.m1", "A different finding")]);
+    for _ in 0..2 {
+        let o = d.group(&f);
+        assert_eq!(o.status.code(), Some(0), "{}", show(&o));
+    }
+    assert_eq!(d.patches().len(), 1);
+    let body = d.issue(101)["body"].as_str().unwrap().to_owned();
+    assert_eq!(item_ids(&body), vec!["001.m1", "002.m1"]);
+}
+
 #[test]
 fn the_issue_is_found_by_its_marker_not_by_a_closed_issue_or_a_pull_request() {
     if skip() {
