@@ -1312,3 +1312,18 @@ fn a_rejected_hostile_run_folder_is_named_in_the_not_found_line_as_an_escape() {
     assert_no_bidi_or_separators(&line);
     assert!(!claimed.join("guidance").exists());
 }
+
+/// Issue #2614: a run folder passed over for its `run.json` is named.
+#[test]
+fn an_unparsable_run_json_is_warned_about() {
+    let f = GuideFixture::new();
+    let run = f.make_run(RUN_FOLDER, CORRELATION);
+    fs::write(run.join("run.json"), "not json").unwrap();
+    let o = f.guide(&[CORRELATION, "-"], Some(b"keep the API"));
+    assert_eq!(o.status.code(), Some(1), "{}", show(&o));
+    assert!(
+        stderr(&o).contains(&run.display().to_string()),
+        "{}",
+        show(&o)
+    );
+}

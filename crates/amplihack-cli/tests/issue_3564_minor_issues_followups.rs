@@ -655,3 +655,60 @@ fn an_owner_with_an_underscore_is_accepted() {
         assert_eq!(d.creates(), 1, "{how}: {:?}", d.calls());
     }
 }
+
+/// Issue #2481: an Enterprise Managed User login holds `_`, as the owner does.
+#[test]
+fn the_crusty_verdict_is_posted_by_a_login_with_an_underscore() {
+    if skip() {
+        return;
+    }
+    let d = Drive::new();
+    crate::support::exec_stub::write_executable(
+        &d.bin.join("gh"),
+        r#"#!/usr/bin/env bash
+case "$*" in
+  "api user") echo '{"login":"mona_acme"}' ;;
+  "api "*) echo '[]' ;;
+  "pr comment "*) cat >/dev/null; echo "https://github.com/o/r/pull/7#issuecomment-1" ;;
+  *) exit 1 ;;
+esac
+"#,
+        0o755,
+    );
+    for args in [
+        &["init", "-q"][..],
+        &["remote", "add", "origin", "https://github.com/o/r.git"],
+    ] {
+        let o = amplihack_git::command_in(d.tmp.path())
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", show(&o));
+    }
+    let path = std::env::join_paths(std::iter::once(d.bin.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let sha = "a".repeat(40);
+    let review = json!({"crusty_verdict": "CLEAN", "reviewed_head_sha": sha, "concerns": []});
+    let o = crate::isolated_amplihack::isolated("bash")
+        .arg(tools_dir().join("autodrive_crusty_post_verdict.sh"))
+        .current_dir(d.tmp.path())
+        .env("HOME", &d.home)
+        .env("PATH", path)
+        .env("TMPDIR", &d.tmpdir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "AMPLIHACK_BIN",
+            crate::support::amplihack_bin::amplihack_bin(),
+        )
+        .env("RECIPE_VAR_crusty_review", review.to_string())
+        .env("RECIPE_VAR_crusty_verdict", "\"CLEAN\"")
+        .env("RECIPE_VAR_crusty_round_context", r#"{"pr":7}"#)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains(r#""verdict_posted":"true""#), "{}", show(&o));
+}
