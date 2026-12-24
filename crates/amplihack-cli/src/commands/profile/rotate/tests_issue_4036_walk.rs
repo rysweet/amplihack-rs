@@ -181,6 +181,60 @@ fn with_opus(t: i64, figures: [f64; 3], opus: Option<f64>) -> Probed {
     p
 }
 
+/// Stores a reading of `work` in `usage.json`, as `source` does at `at`: its
+/// session, its all-models week and its Fable week at `figures`%, in the
+/// windows open at `t0`.
+fn stored(f: &Fleet, t0: i64, at: i64, figures: [u8; 3], source: &str) {
+    let [session, week, model] = figures;
+    let window = |used| serde_json::json!({"used_percentage": used, "resets_at": t0 + DAY});
+    let mut fable = window(model);
+    fable["label"] = "Fable".into();
+    fable["observed_at"] = at.into();
+    let work = serde_json::json!({
+        "five_hour": {"used_percentage": session, "resets_at": t0 + 3600},
+        "seven_day": window(week), "week_models": [fable],
+        "observed_at": at, "source": source,
+    });
+    let file = serde_json::json!({"version": 1, "accounts": {"work": work}});
+    let path = f.e.root.join(".auto-switch.d/usage.json");
+    crate::commands::profile::rotate::tests_swap::private(&path, &file.to_string());
+}
+
+/// Issue #4103: the session rises by a point a reading to 27% and the weeks
+/// are flat at 40%. Then the live reads answer 429, and 112 seconds after the
+/// last good reading another command stores a newer one. A week at 97%, for
+/// all models or for a model that `--models` names, is left in the first
+/// cycle past the age limit of 300 seconds from that newer reading. A session
+/// at 94%, which is near `--session-at 95`, is left in the first cycle after
+/// it, also when the status line stored it.
+#[test]
+fn a_newer_reading_that_another_command_stores_during_429s_counts() {
+    let rows = [
+        ([27, 97, 40], "direct", 458),
+        ([27, 40, 97], "direct", 458),
+        ([94, 40, 40], "statusline", 116),
+    ];
+    for (figures, source, expected) in rows {
+        let f = fleet(&["alder", "birch"], &[]);
+        private_run(&f, |t0| {
+            let mut c = watch(&f);
+            rising_flags(&mut c);
+            c.settings.models = HostModels::of(&[LimitModel::Fable]);
+            for k in 0..8 {
+                let t = t0 + STEP * k;
+                others_at(t, 60.0);
+                set("work", fable(t, 20.0 + k as f64, 40.0, Some(40.0)));
+                assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
+            }
+            let last = t0 + STEP * 7;
+            stored(&f, t0, last + 2 * STEP, figures, source);
+            let ages = (59..4000).step_by(57);
+            let left = left_at(&mut c, last, 60.0, ages);
+            assert_eq!(left, Some(expected), "{figures:?}: {}", f.log());
+        });
+    }
+}
+
 /// The live login was last seen at 39% of its session, 36% of its week and
 /// 60% of a model's week, which `--models` names or, naming none, leaves to
 /// count. A login at 20%, 30% and 40% has more room in each, so it is taken
@@ -218,19 +272,7 @@ fn a_login_with_more_room_in_every_figure_is_taken_for_age() {
             set("work", with_opus(t0, [39.0, 36.0, 60.0], opus.map(|o| o.0)));
             assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
             if restarted {
-                let week =
-                    |used| serde_json::json!({"used_percentage": used, "resets_at": t0 + DAY});
-                let mut model = week(60);
-                model["label"] = "Fable".into();
-                model["observed_at"] = t0.into();
-                let work = serde_json::json!({
-                    "five_hour": {"used_percentage": 39, "resets_at": t0 + 3600},
-                    "seven_day": week(36), "week_models": [model],
-                    "observed_at": t0, "source": "direct",
-                });
-                let file = serde_json::json!({"version": 1, "accounts": {"work": work}});
-                let path = f.e.root.join(".auto-switch.d/usage.json");
-                crate::commands::profile::rotate::tests_swap::private(&path, &file.to_string());
+                stored(&f, t0, t0, [39, 36, 60], "direct");
                 c = start();
             }
             refuse("work");
