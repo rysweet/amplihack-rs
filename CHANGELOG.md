@@ -8,6 +8,17 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.428] - 2026-12-24
+
+### Fixed
+
+- Worktree and Git tools (#4086): the runtime folder under the temporary
+  directory is per user and private; a kept branch that is only behind its
+  base is fast-forwarded; the crusty round loads its helpers from the launch tools
+  folder only; failures from `git worktree list` are no longer read as an empty
+  list; worktree exclude lines are written with safeguards; `plugin install`
+  passes `--` to `git clone`; and the unused tools-directory script is removed.
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
