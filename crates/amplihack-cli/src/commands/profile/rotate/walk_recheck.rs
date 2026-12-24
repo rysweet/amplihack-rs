@@ -21,6 +21,13 @@
 //! ([`run_text`]). Its other figures, and any swap to it, still rest on a
 //! direct reading, and the walk reads it directly as before.
 //!
+//! Issue #4044: a login that no record keeps out, but whose week of a model
+//! the host names was last read at or above `--week-at`, takes its turns by
+//! turns: by its text when its last direct read is as new as its last text or
+//! newer, else directly. That week can come from a text older than a reset,
+//! which only a later text corrects. After a reset the direct read shows it
+//! first, since a text with lower figures than the kept reading is an old one.
+//!
 //! No login is read for this rule in a cycle with a limit event on the live
 //! login: the swap off that login is due (issue #3997) and would wait for the
 //! answer (issue #4045). The turn stays with the login for the next cycle.
@@ -43,6 +50,7 @@ use super::super::{Stored, models_belong};
 use super::due;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::Ctx;
+use crate::commands::profile::rotate::decide::target::model_room::named;
 use crate::commands::profile::rotate::decide::{Measured, Probed, session_room, target};
 use crate::commands::profile::rotate::fresh::{made_read, read_at};
 use crate::commands::profile::rotate::ledger::RotateLedger;
@@ -73,6 +81,14 @@ impl Picked {
 /// The ledger, and those of its records that count on this host.
 struct Limited(RotateLedger, ModelLimits);
 
+/// Why a login with session room and all-models room is kept out for a model.
+enum Held {
+    /// A recorded limit stands.
+    Record,
+    /// The last figure of the model's week is at or above `--week-at`.
+    Week,
+}
+
 impl Limited {
     /// `None` when no text can be read, or with no ledger.
     fn load(ctx: &Ctx) -> Option<Self> {
@@ -82,20 +98,29 @@ impl Limited {
         Some(Self(l, counted))
     }
 
-    /// Whether a record standing at `at` keeps out the login `n`, which has
-    /// session room and all-models room by its kept reading and its peaks. A
-    /// measured week of the model does not take part: a text shows both.
-    fn holds(&self, ctx: &Ctx, (n, kept): (&ProfileName, &Probed), at: i64) -> bool {
+    /// What keeps out the login `n` at `at` for a model the host names, when
+    /// it has session room and all-models room by its kept reading and its
+    /// peaks. A record goes before a measured week: a text shows both.
+    fn holds(&self, ctx: &Ctx, (n, kept): (&ProfileName, &Probed), at: i64) -> Option<Held> {
         let s = &ctx.settings;
-        let weeks = (kept.windows.week_models.as_slice(), s.week_at);
+        let weeks = kept.windows.week_models.as_slice();
         let mut records = self.1.of_login(n.as_str());
-        if !records.any(|(model, rec)| rec.stands(model, at, weeks)) {
-            return false;
-        }
+        let full = |w: &UsageWindow| {
+            let open = w.resets_at.is_some_and(|r| r > at);
+            open && named(s.models, w) && w.used_percentage >= f64::from(s.week_at)
+        };
+        let held = if records.any(|(model, rec)| rec.stands(model, at, (weeks, s.week_at))) {
+            Held::Record
+        } else if weeks.iter().any(full) {
+            Held::Week
+        } else {
+            return None;
+        };
         let mut p = kept.clone();
         p.set_model_weeks(Vec::new());
         let m = Measured::new(n.clone(), &self.0.high_water.floor(n.as_str(), &p, at));
-        target::room_below_at(&m, s) && session_room::has_room(s, f64::INFINITY, &m)
+        let room = target::room_below_at(&m, s) && session_room::has_room(s, f64::INFINITY, &m);
+        room.then_some(held)
     }
 }
 
@@ -115,16 +140,35 @@ pub(super) fn pick(
     }
     let overflow = snap.decision_overflow();
     let limited = Limited::load(ctx);
+    // When the login of `who`, whose kept reading is `kept`, was last read in
+    // that way, an attempt included.
+    let last_read = |who: &Rechecked, kept: &Probed| {
+        let read = if who.text {
+            let key = snap.measured_account(&who.name).map(|a| a.usage_key());
+            let weeks = key.and_then(|key| ctx.stored.models(key));
+            weeks
+                .into_iter()
+                .flatten()
+                .filter_map(|w| w.observed_at)
+                .max()
+        } else {
+            kept.observed_at
+        };
+        read.max(ctx.stored.tried.get(who).copied())
+    };
     // `unread`: whether the login is left unread for its kept reading.
     let picked = |n: &ProfileName, kept: Probed, unread: bool| {
-        let text = limited
-            .as_ref()
-            .is_some_and(|l| l.holds(ctx, (n, &kept), at));
-        let who = Rechecked {
+        let held = limited.as_ref().and_then(|l| l.holds(ctx, (n, &kept), at));
+        let [text, direct] = [true, false].map(|text| Rechecked {
             name: n.clone(),
             text,
+        });
+        let who = match held {
+            Some(Held::Record) => text,
+            Some(Held::Week) if last_read(&text, &kept) <= last_read(&direct, &kept) => text,
+            _ => direct,
         };
-        (text || unread).then_some(Picked { who, kept })
+        (held.is_some() || unread).then_some(Picked { who, kept })
     };
     let waits = |n: &ProfileName| {
         let account = snap.measured_account(n)?;
@@ -137,21 +181,7 @@ pub(super) fn pick(
             || due::kept_no_room(ctx, n, at, (f64::INFINITY, 0), belongs).is_some();
         picked(n, kept, unread)
     };
-    let last = |p: &Picked| {
-        let read = if p.who.text {
-            let key = snap.measured_account(&p.who.name).map(|a| a.usage_key());
-            let weeks = key.and_then(|key| ctx.stored.models(key));
-            weeks
-                .into_iter()
-                .flatten()
-                .filter_map(|w| w.observed_at)
-                .max()
-        } else {
-            p.kept.observed_at
-        };
-        let tried = ctx.stored.tried.get(&p.who).copied();
-        (read.max(tried), p.who.name.clone())
-    };
+    let last = |p: &Picked| (last_read(&p.who, &p.kept), p.who.name.clone());
     let spent_ones = spent.iter().filter_map(|(n, p)| picked(n, p.clone(), true));
     let found = spent_ones
         .chain(to_read.iter().filter_map(waits))

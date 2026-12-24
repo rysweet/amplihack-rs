@@ -1855,10 +1855,15 @@ otherwise leave unread for its kept reading:
   [highest reading](#highest-reading-in-a-window), which waits for a second;
 - a login that a [recorded limit on one model](#a-limit-on-one-model) alone
   keeps out: it has session room and all-models room, and a record that counts
-  on this host stands.
+  on this host stands;
+- a login with session room and all-models room whose week for a model of
+  `--models` was last read at or above `--week-at` (issue #4044). That figure
+  can come from a `/usage` text that is older than a reset.
 
-The last of these is read by its `/usage` text, because a direct read shows no
-week for a model. The others are read directly, with the live login and the
+A login with such a record is read by its `/usage` text, because a direct read
+shows no week for a model. A login with only such a week is read both ways by
+turns: by its text when its last direct read is as new as its last text or
+newer, else directly. The others are read directly, with the live login and the
 first candidate. The cycle reads the login whose last read of its kind is
 oldest, one never read in its kind first, by name when two are equal. So a
 cycle makes one additional read at most, a request to the usage endpoint or one
@@ -1875,8 +1880,9 @@ first reads of the cycle, for at most half of a cycle's wait and half of the
 time left to the [cycle's deadline](#rotate-wake), and only with a probe method
 that can run it (`auto` or `text`). It is compared with the login's last direct
 reading: a text that is [old](#stale-live-reading), or that shows no week for
-the model, leaves the record as it is. A week below `--week-at` ends the record
-in that cycle, and the login can be the target in the same cycle.
+the model, leaves the record and the week as they are. A week below `--week-at`
+takes the place of the stored week and ends the record in that cycle, and the
+login can be the target in the same cycle.
 
 A read that fails, HTTP 429 included, leaves the kept reading, its age and its
 spent mark as they were, and the login counts on the `wake: read` line among
