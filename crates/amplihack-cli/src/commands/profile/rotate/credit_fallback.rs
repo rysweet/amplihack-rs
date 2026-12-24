@@ -8,10 +8,9 @@
 //! ([`CreditFallback::check`]), as a one-shot cycle and an autostart
 //! launch do; that error, too, names the flag or variable the name came from.
 //!
-//! Naming a profile marks nothing as overflow: it stays a plan candidate, the
-//! last one the cycle takes and the first it leaves (issue #4034,
-//! `fallback_last.rs`). What the cycle does with it when no plan login has
-//! room is in `credit_fallback_hook.rs`.
+//! The named profile stays an ordinary plan candidate: it is ranked as any
+//! other, and naming it marks nothing as overflow. What the cycle does with
+//! it when no plan login has room is in `credit_fallback_hook.rs`.
 
 use super::shown;
 use crate::commands::profile::ProfileError;

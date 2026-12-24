@@ -33,9 +33,6 @@ pub(in crate::commands::profile::rotate) mod affinity_pool;
 // Issue #3860: weekly room above the ceiling off a live plan login.
 #[path = "above_ceiling.rs"]
 pub(in crate::commands::profile::rotate) mod above_ceiling;
-// Issue #4034: the credit fallback is taken last and left first.
-#[path = "fallback_last.rs"]
-pub(in crate::commands::profile::rotate) mod fallback_last;
 
 impl Snap {
     /// The live login's organisation, from its trusted identity read. The
@@ -81,9 +78,7 @@ impl Snap {
 /// Issue #3860: after every other pass, [`above_ceiling::last_resort`] may
 /// turn the ALERT off a live plan login that is spent, or due to move and not
 /// itself room for the overflow rule, into a move onto the login above
-/// `--target-week-max` that is weekly room and has the most room. Issue #4034:
-/// before it, [`fallback_last::way_off`] may turn a stay or an ALERT on the
-/// credit fallback into a move to a plan login with room. `input.live` must be the
+/// `--target-week-max` that is weekly room and has the most room. `input.live` must be the
 /// live reading as measured: [`outlook`] calls [`restricted`] instead.
 pub(in super::super) fn decide(
     snap: &Snap,
@@ -93,7 +88,6 @@ pub(in super::super) fn decide(
     may_cross: bool,
 ) -> Verdict {
     let verdict = restricted(snap, input, measured, eligible, may_cross);
-    let verdict = fallback_last::way_off(snap, input, measured, eligible, verdict);
     above_ceiling::last_resort(snap, input, measured, eligible, may_cross, verdict)
 }
 
@@ -158,17 +152,14 @@ fn restricted(
     // An upgrade is a preference and never makes a confirmed crossing. Nor
     // does it move onto a login live in another rotator while the live
     // login has room (issue #3157): that login is not left out, and a move
-    // the live login needs still takes it when no other has room. Nor does it
-    // move onto the credit fallback (issue #4034).
-    let last = |to: &ProfileName| {
-        let elsewhere = measured.iter().any(|m| &m.name == to && m.live_elsewhere);
-        elsewhere || input.settings.credit_fallback.is(to)
-    };
+    // the live login needs still takes it when no other has room.
+    let live_elsewhere =
+        |to: &ProfileName| measured.iter().any(|m| &m.name == to && m.live_elsewhere);
     if let Decision::Swap {
         to,
         reason: Reason::Upgrade,
     } = &verdict.decision
-        && (!preference_permitted(snap.source_org(), snap.org_of(to)) || last(to))
+        && (!preference_permitted(snap.source_org(), snap.org_of(to)) || live_elsewhere(to))
     {
         verdict.decision = Decision::Stay;
     }

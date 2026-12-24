@@ -228,13 +228,9 @@ fn line(
         ..live.clone()
     };
     let bound = session_room::live_session(s, &live, not_run).unwrap_or(f64::INFINITY);
-    // Issue #4034: with no move, a credit fallback that a login with room kept
-    // out had no room to give. A move counts it: it says what ranked it last.
-    let moves = matches!(m.decision, Decision::Swap { .. });
-    let held = m.seen.credit_fallback.held_back && !moves;
     let kept: Vec<Measured> = probes
         .iter()
-        .filter(|(n, _)| plan.contains(n) && !(held && s.credit_fallback.is(n)))
+        .filter(|(n, _)| plan.contains(n))
         .map(|(n, p)| Measured::new(n.clone(), p).marked(&m.seen.extra))
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();
@@ -298,14 +294,10 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
     };
     let ((past_a, week_a), (past_b, week_b)) = (figures(a.0), figures(b.0));
     let room = |(m, now): (&Measured, u8)| model_room::room(s, m).unwrap_or(now);
-    // Issue #4034: of logins with room, the credit fallback ranks last.
-    let last = b.0.with_room(s) && s.credit_fallback.is(&b.0.name);
     // Issue #3157: of two logins with room (`Measured::with_room`), one live
     // elsewhere ranks second.
     let elsewhere = a.0.live_elsewhere != b.0.live_elsewhere;
-    if last && a.0.with_room(s) {
-        Won::NotFallback
-    } else if elsewhere && a.0.with_room(s) && b.0.with_room(s) {
+    if elsewhere && a.0.with_room(s) && b.0.with_room(s) {
         Won::NotLiveElsewhere
     } else if class(a.0) != class(b.0) {
         Won::ModelRoom
