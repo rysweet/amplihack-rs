@@ -31,7 +31,7 @@ demonstrate live agent recovery or cross-platform execution.
 ## Authority and criteria
 
 The trusted [merge-ready skill](../../amplifier-bundle/skills/merge-ready/SKILL.md)
-and its [description template](../../amplifier-bundle/skills/merge-ready/pr-description-template.md)
+and its [report template](../../amplifier-bundle/skills/merge-ready/pr-description-template.md)
 define the criteria. This reference preserves those definitions with
 auto-drive's QA and crusty interpretations. The runner selects a private launch bundle for recipes, skills, templates, evaluator and helpers. The retired shell gate and the retired parsed readiness record are replaced by an agentic assessment and GitHub's own merge conditions.
 
@@ -57,7 +57,7 @@ accepted completion dispatch, and required follow-ups; do not claim unperformed 
 | 9 | Linked work | Required issue/work-item links, or an explicit policy-supported non-applicability explanation. |
 | 10 | Conversations | Complete paginated review/comment thread observations, including outdated unresolved threads, and required resolutions or permitted non-blocking acknowledgments. |
 | 11 | Final verification | Intended outcome, refreshed facts and observed platform state. A verify-only run documents readiness with an open PR; a performed merge/close requires confirmation. |
-| 12 | Description evidence | Read-back description containing concrete evidence for all other criteria, including scope. A local draft or successful update command is insufficient. |
+| 12 | Report evidence | Read-back readiness report comment containing concrete evidence for all other criteria, including scope. A local draft or successful post command is insufficient. |
 | 13 | Scope | Complete changed-file and diff assessment showing no unrelated changes. An unreadable or truncated diff cannot establish scope. |
 
 Non-applicability requires an explanation permitted by the authoritative
@@ -192,7 +192,9 @@ again, not immediately ask for approval.
 Criterion 6 passes only for `MET`. Preserve distinct blockers:
 `changes-requested`, `required-approval-missing`,
 `approval-pending-other-blockers`, `approval-facts-unreadable`, and
-`approval-state-unreadable`. An agent cannot grant a human approval.
+`approval-state-unreadable`. A `reviewDecision` outside the known values is
+`UNREADABLE` with `approval-state-unreadable`, which goes to a person. An agent
+cannot grant a human approval.
 
 Criterion 8 uses the established `CLEAN`/`HAS_HOOKS`/`UNSTABLE` merge-state
 interpretation where complete and authoritative. This does not waive criterion

@@ -385,13 +385,13 @@ expect AC3-unknown-state-known-count NOT_MET required-count 2 \
   "an UNKNOWN merge state does not hide a count that WAS read: 2 required approvals and no decision is not met"
 
 run_pf GH_CLASSIC=fail GH_PROTECTED=true GH_RULES=0 GH_VIEW="$(view_line CLEAN SOMETHING_NEW)"
-expect AC3-decision-outside-allowlist UNREADABLE facts-unreadable "" \
-  "a reviewDecision outside the allow-list is a field this tool could not read, whatever the merge state says" \
-  review_decision=UNKNOWN
+expect AC3-decision-outside-allowlist UNREADABLE unreadable "" \
+  "a reviewDecision outside the allow-list reads the same every round, so it goes to a person, whatever the merge state says" \
+  review_decision=UNKNOWN approval_blocker=approval-state-unreadable
 SPLIT_LABELS="${SPLIT_LABELS} AC3-decision-outside-allowlist"
 
 run_pf GH_CLASSIC=2 GH_RULES=0 GH_VIEW="$(view_line CLEAN SOMETHING_NEW)"
-expect AC3-decision-outside-allowlist-outranks-count UNREADABLE facts-unreadable 2 \
+expect AC3-decision-outside-allowlist-outranks-count UNREADABLE unreadable 2 \
   "an unreadable decision is unconditional: a readable count does not make the unread field readable, and the count it DID read is still reported" \
   review_decision=UNKNOWN
 SPLIT_LABELS="${SPLIT_LABELS} AC3-decision-outside-allowlist-outranks-count"

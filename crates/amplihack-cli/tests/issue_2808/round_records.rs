@@ -21,7 +21,7 @@ fn write_record(f: &Fixture, record: &std::path::Path, round: Round<'_>) -> Outp
     command
         .current_dir(&f.pr)
         .arg(workspace().join("amplifier-bundle/tools/autodrive_crusty_record.sh"))
-        .env("AUTODRIVE_ROUND_RECORD", record)
+        .env("RECIPE_VAR_autodrive_round_record", record)
         .env("AUTODRIVE_ROUND_LABEL", "round-1")
         .env(
             "RECIPE_VAR_crusty_verdict",
@@ -189,7 +189,10 @@ fn record_write_failure_is_reported_without_claiming_success() {
     let out = f
         .command("bash")
         .arg(workspace().join("amplifier-bundle/tools/autodrive_crusty_record.sh"))
-        .env("AUTODRIVE_ROUND_RECORD", f.state.join("missing/round.json"))
+        .env(
+            "RECIPE_VAR_autodrive_round_record",
+            f.state.join("missing/round.json"),
+        )
         .env("REPO_PATH", &f.pr)
         .env("RECIPE_VAR_reviewed_head_sha", &f.observed_head)
         .env(

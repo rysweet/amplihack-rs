@@ -57,13 +57,14 @@
 #                    Confined to BLOCKED: CLEAN, HAS_HOOKS and UNSTABLE still
 #                    win, and an agent-clearable blocker still gives PENDING.
 #   facts-unreadable this tool could not take the measurement: a PR, review
-#                    decision or rollup read failed, reviewDecision was outside the
-#                    allow-list, or mergeStateStatus is UNKNOWN (GitHub has
-#                    not computed it) while the count cannot be read either.
+#                    decision or rollup read failed, or mergeStateStatus is
+#                    UNKNOWN (GitHub has not computed it) while the count cannot
+#                    be read either.
 #                    UNREADABLE. A failed measurement is not a finding about
 #                    the pull request, so the merge round re-reads it on the
 #                    next round instead of routing it to a person.
-#   unreadable       none of the above: UNREADABLE. BLOCKED with every check
+#   unreadable       none of the above: UNREADABLE. reviewDecision was outside
+#                    the allow-list, or the state is BLOCKED with every check
 #                    passed, no conflict, the branch up to date, no unresolved
 #                    review thread and NO rule named by either read leaves
 #                    only the rules a person satisfies, a required review
@@ -264,9 +265,10 @@ else
     APPROVED) APPROVAL="MET"; SOURCE="review-decision" ;;
     CHANGES_REQUESTED | REVIEW_REQUIRED) APPROVAL="NOT_MET"; SOURCE="review-decision" ;;
     UNKNOWN)
-      # A token outside the allow-list: the field itself could not be read,
-      # whatever the merge state or a readable count might otherwise say.
-      SOURCE="facts-unreadable" ;;
+      # A token outside the allow-list (#2259): the read succeeded and this
+      # tool cannot interpret it, so a later read would not help. It goes to a
+      # person, whatever the merge state or a readable count might say.
+      SOURCE="unreadable" ;;
     '')
       if [ -n "$REQ" ]; then
         SOURCE="required-count"

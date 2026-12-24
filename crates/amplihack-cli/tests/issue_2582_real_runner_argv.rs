@@ -300,6 +300,10 @@ impl Fixture {
             .iter()
             .map(|(k, v)| (k.to_string(), serde_json::Value::String(v.to_string())))
             .collect();
+        // #2765: one value longer than the 128 KiB Linux allows one argument.
+        let mut object = object;
+        let long = format!("ZQXV2582NOTEWORD {}", "long ".repeat(30_000));
+        object.insert("note".into(), serde_json::Value::String(long));
         let bytes = serde_json::to_vec(&object).unwrap();
         for path in [&outer_context, &inner_context] {
             fs::write(path, &bytes).unwrap();
@@ -596,4 +600,24 @@ fn no_context_value_or_prompt_text_on_any_argv_of_a_real_run() {
             );
         }
     }
+}
+
+/// #2765: the helper ends on the child's exit, even while a process the child
+/// left behind still holds its output open.
+#[test]
+fn the_fifo_helper_ends_on_the_childs_exit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (fifo, holder) = (tmp.path().join("release"), tmp.path().join("holder"));
+    fifo_release::mkfifo(&fifo);
+    fifo_release::mkfifo(&holder);
+    let mut command = Command::new("sh");
+    command
+        .args(["-c", "read x < \"$2\" & echo said; read y < \"$1\"", "sh"])
+        .args([&fifo, &holder])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = fifo_release::start(command, &fifo, "sh").finish();
+    assert_eq!(out.stdout, b"said\n");
+    // Release the process left behind, so that nothing outlives the test.
+    fs::write(&holder, "\n").unwrap();
 }

@@ -1,6 +1,6 @@
 ---
 name: merge-ready
-description: Checks whether a PR/pull request satisfies the project's merge criteria and records the required evidence in the PR/pull request description. Use with `/merge-ready` before review or merge when QA-team scenarios, docs links, quality-audit convergence, checks/build validation status, and diff scope must be verified.
+description: Checks whether a PR/pull request satisfies the project's merge criteria and records the required evidence in one PR/pull request comment. Use with `/merge-ready` before review or merge when QA-team scenarios, docs links, quality-audit convergence, checks/build validation status, and diff scope must be verified.
 disable-model-invocation: true
 argument-hint: "[pr-number]"
 ---
@@ -15,7 +15,7 @@ This skill coordinates existing project workflows. It does **not** replace:
 - `quality-audit` for iterative SEEK -> VALIDATE -> FIX review
 - `default-workflow` for substantive fixes discovered while making the PR/pull request merge-ready
 
-Use [pr-description-template.md](pr-description-template.md) to update the PR/pull request description with the required evidence.
+Use [pr-description-template.md](pr-description-template.md) for the readiness report that carries the required evidence.
 
 ## Platform scope
 
@@ -46,7 +46,7 @@ A PR/pull request is merge-ready only when **all** of the following are true:
 9. Required linked work items/issues are present or explicitly not applicable under project policy.
 10. Required comments/threads are resolved or explicitly acknowledged as non-blocking.
 11. Final merge/close verification is documented for the intended outcome, and, if a merge or close action was performed, the platform state confirms it.
-12. The PR/pull request description contains concrete evidence for all other criteria, including scope.
+12. The readiness report comment on the PR/pull request contains concrete evidence for all other criteria, including scope.
 13. The diff contains no unrelated changes.
 
 If any criterion is missing, stale, inaccessible, or blocked by external approval, check, or policy state, the PR/pull request is **not merge-ready**.
@@ -59,7 +59,7 @@ If any criterion is missing, stale, inaccessible, or blocked by external approva
 - Do **not** accept fewer than 3 quality-audit cycles.
 - Do **not** accept a quality-audit result unless the final cycle is clean.
 - Do **not** accept pending, failing, cancelled, stale, or unavailable checks/build validation.
-- Do **not** mark a PR/pull request merge-ready until the description itself is updated with evidence.
+- Do **not** mark a PR/pull request merge-ready until the readiness report comment is posted with evidence.
 - Do **not** bypass policies/protection rules, required checks, required approvals, or required linked work item rules.
 - Do **not** silently ignore blockers such as missing environment access, missing PR/pull request access, missing test tooling, missing CLI authentication, or missing platform permissions. Report them explicitly.
 
@@ -162,7 +162,7 @@ Invoke `quality-audit` and require the full iterative loop:
 
 Every fix uncovered during this audit must follow `default-workflow`. If the audit finds issues that require code or docs changes, switch to `default-workflow` for those fixes, complete the work, then return to this skill and resume verification.
 
-Capture in the PR/pull request description:
+Capture in the readiness report:
 
 - cycle count
 - confirmed findings per cycle
@@ -191,35 +191,40 @@ Review the diff and confirm the PR/pull request is focused on the intended chang
 
 Platform-neutral evidence is enough for scope when it names the source and target branches and lists changed files. Use the platform diff, local Git diff, or both.
 
-### 7. Update the PR/pull request description
+### 7. Post the readiness report
 
-**This step must not be performed until steps 2-6 have all completed and evidence has been collected.** Do not update the description with placeholder or anticipated evidence.
+**This step must not be performed until steps 2-6 have all completed and evidence has been collected.** Do not post placeholder or anticipated evidence.
 
 Use [pr-description-template.md](pr-description-template.md) and replace every placeholder with actual evidence. Keep the wording concise, but make the evidence concrete enough that a reviewer can verify the work without guessing.
 
-If the description already has useful sections, merge the evidence into the existing structure instead of duplicating headings.
+The report is one PR/pull request comment, updated in place (#2477). Its first line is the template's marker line (`<!-- merge-ready-report: … -->`), exactly as written, and that marker is how a later run finds the comment again. Do not post a second report.
 
-Keep the change's description and the readiness report apart. The report goes **below** the description, starting with the template's marker line (`<!-- merge-ready-report: … -->`), which stays exactly as written; replace an earlier report below the marker rather than adding a second one above it. Auto-drive's finalize step cuts the squash commit body at the first line that starts with `<!-- merge-ready-report` or `## Merge readiness`, so the text above becomes the commit message on the base branch and the report never does (#2056). Nothing refreshes the report after the last merge-ready round, so readiness state written above the marker would land as history: a head SHA, a verdict, `open` as the platform state, or a round-by-round log. Keep it below.
+The description keeps what changed and why, plus the links the project requires, such as closing keywords and documentation links. It does not carry the report. Where an earlier run left a report below the marker in the description, remove it, unless the task keeps the description as it is. Auto-drive's finalize step still cuts the squash commit body at the first line that starts with `<!-- merge-ready-report` or `## Merge readiness` (#2056).
 
 #### GitHub path
 
 ```bash
-gh pr edit "$PR" --body-file pr-description.md
+ME="$(gh api user --jq .login)"
+ID="$(gh api --paginate "repos/{owner}/{repo}/issues/$PR/comments" \
+  --jq ".[] | select(.user.login == \"$ME\" and (.body | startswith(\"<!-- merge-ready-report\"))) | .id" | tail -n 1)"
+if [ -n "$ID" ]; then
+  gh api -X PATCH "repos/{owner}/{repo}/issues/comments/$ID" -F body=@merge-ready-report.md
+else
+  gh pr comment "$PR" --body-file merge-ready-report.md
+fi
 ```
 
 #### Azure DevOps/AzDO path
 
-```bash
-az repos pr update --id "$PR_ID" --description "$(cat pr-description.md)"
-```
+Find the PR thread whose first comment starts with the marker and update that comment through the AzDO UI or REST API. Create the thread only when there is none.
 
-If the platform CLI cannot update the description safely, update it through the authorized UI/API and record that evidence source.
+If the platform CLI cannot post the comment safely, post it through the authorized UI/API and record that evidence source.
 
 ### 8. Return a binary verdict
 
 End with one of these outcomes:
 
-- `MERGE_READY`: every criterion passed, required evidence was added to the PR/pull request description, and no platform blocker remains
+- `MERGE_READY`: every criterion passed, required evidence was posted in the readiness report comment, and no platform blocker remains
 - `NOT_MERGE_READY`: one or more blockers remain
 
 Use this format:
@@ -243,7 +248,7 @@ Criteria:
 - Comments/threads: pass | fail | not-applicable
 - Final merge/close verification: pass | fail | not-performed
 - Scope: pass | fail
-- Description evidence: pass | fail
+- Report evidence: pass | fail
 
 Blockers:
 
@@ -254,7 +259,7 @@ Blockers:
 
 The `auto-drive-to-merge` workflow applies these criteria from an agent step in its merge round. It does not invoke this skill. `disable-model-invocation: true` stays set, so only a person starts `/merge-ready`.
 
-Auto-drive reads this skill and its description template from the runner-pinned launch bundle. It never falls back to instructions in the PR worktree. Platform command examples are suggestions; agents may recover using equivalent complete observations.
+Auto-drive reads this skill and its report template from the runner-pinned launch bundle. It never falls back to instructions in the PR worktree. Platform command examples are suggestions; agents may recover using equivalent complete observations.
 
 
 Every criterion in [Required outcome](#required-outcome) applies as written, except that auto-drive measures criteria 1, 3 and 6 as follows:
@@ -263,7 +268,7 @@ Every criterion in [Required outcome](#required-outcome) applies as written, exc
 | --- | --- |
 | 1. QA-team scenarios | Auto-drive verifies criterion 1 from a recorded judgement of the actual PR diff. A `not_user_facing` judgement cites files in the diff and explains why the complete change leaves behaviour unchanged, even when `docs_only=false`. All `docs_only` values are advisory. If the value is unknown or absent, name the source of the change set. For a user-facing change, show passing outside-in coverage of the PR's own change. Use a merge-base declaration only from a measurement that describes this PR's change. A `multi-area-command` declaration requires a passing declared suite that covers the change. A `ci-job:<name>` declaration also requires every check-run of that name to pass at the assessed head. Recoverable gaps return to the loop. When a person must act, record a [hand-off](../../../docs/reference/step-failure-recovery.md) naming the owner and requested action. Read the pinned [criterion-1 guidance](criterion-1-qa-judgement.md) for how to judge, run, and record the evidence, and the [QA reference](../../../docs/reference/auto-drive-qa.md) for measurement and declaration rules. |
 | 3. Quality-audit | The `crusty-old-engineer` loop of the same auto-drive run must have ended DONE, and its last round record, as listed in the loop's manifest `crusty-records.tsv`, must have verdict `CLEAN` or accepted `MINOR_ONLY` with all follow-up obligations satisfied, and a `reviewed_head_sha`. The crusty loop stops at its first clean round, so no minimum round count applies. Every commit from `reviewed_head_sha` to the head being merged that is not already on the base branch must be a clean base merge or change only `PR_DESCRIPTION.md`, `.github/pull_request_template.md` or files under `.autodrive/evidence/`. Any other commit, scenario files included, is reported as blocker `crusty-review-required:<sha>`, and before the next merge round the merge-ready loop runs the crusty loop again on the current head, from its own shell, at the depth phase 2's crusty loop runs at. A range that cannot be read, for example in a shallow clone, is reported as blocker `crusty-range-unreadable`; crusty is not re-run for it, and a person must fix the clone. |
-| 6. Reviews/approvals | The platform-observation agent measures `approval_status`; `autodrive_platform_facts.sh` is an optional example. GitHub's `reviewDecision` decides it when it is set: `APPROVED` is met, `CHANGES_REQUESTED` and `REVIEW_REQUIRED` are not. An empty `reviewDecision` does not mean that no review is required. GitHub publishes it only when a rule requires at least one approving review, so at a required count of `0` it stays empty even while a code-owner, last-push or required-reviewer rule keeps the merge blocked. The step therefore reads the required approval count, the highest of branch protection's `required_approving_review_count` and the `pull_request` rules in the branch's rulesets: `0` is met only when no such rule applies. A `0` beside `require_code_owner_reviews` or `require_last_push_approval` (classic protection), or beside `require_code_owner_review`, `require_last_push_approval` or a non-empty `required_reviewers` (rulesets), is an unknown count, never `0`. A token without admin rights gets 404 from the branch-protection endpoint, and a 404 is never read as zero. When the count cannot be read or is unknown, `mergeStateStatus` `CLEAN`, `HAS_HOOKS` or `UNSTABLE` is met, because GitHub would block the merge if a required review were missing; `required_approvals` is then left empty, never recorded as `0`, and `approval_source` is `merge-state`. When the count cannot be read and `mergeStateStatus` is `DIRTY` or `BEHIND`, or `BLOCKED` while a check in the rollup has not passed, the branch conflicts or a review thread, outdated or not, is unresolved, GitHub's one state cannot say whether a review is also missing: `PENDING` (`approval_source` `other-blockers`), a blocker the merge round clears by fixing the other blockers first. Anything else is `UNREADABLE`, a blocker. |
+| 6. Reviews/approvals | The platform-observation agent measures `approval_status`; `autodrive_platform_facts.sh` is an optional example. GitHub's `reviewDecision` decides it when it is set: `APPROVED` is met, `CHANGES_REQUESTED` and `REVIEW_REQUIRED` are not. Any other value is `UNREADABLE` with `approval_source` `unreadable`, which goes to a person. An empty `reviewDecision` does not mean that no review is required. GitHub publishes it only when a rule requires at least one approving review, so at a required count of `0` it stays empty even while a code-owner, last-push or required-reviewer rule keeps the merge blocked. The step therefore reads the required approval count, the highest of branch protection's `required_approving_review_count` and the `pull_request` rules in the branch's rulesets: `0` is met only when no such rule applies. A `0` beside `require_code_owner_reviews` or `require_last_push_approval` (classic protection), or beside `require_code_owner_review`, `require_last_push_approval` or a non-empty `required_reviewers` (rulesets), is an unknown count, never `0`. A token without admin rights gets 404 from the branch-protection endpoint, and a 404 is never read as zero. When the count cannot be read or is unknown, `mergeStateStatus` `CLEAN`, `HAS_HOOKS` or `UNSTABLE` is met, because GitHub would block the merge if a required review were missing; `required_approvals` is then left empty, never recorded as `0`, and `approval_source` is `merge-state`. When the count cannot be read and `mergeStateStatus` is `DIRTY` or `BEHIND`, or `BLOCKED` while a check in the rollup has not passed, the branch conflicts or a review thread, outdated or not, is unresolved, GitHub's one state cannot say whether a review is also missing: `PENDING` (`approval_source` `other-blockers`), a blocker the merge round clears by fixing the other blockers first. Anything else is `UNREADABLE`, a blocker. |
 
 The merge round requires concrete current evidence for every criterion at the assessed head, written up in a PR comment for people (#2575). Nothing parses that write-up; the merge itself depends only on the captured authorisation, the assessed head and GitHub's checks, reviews and branch protection. Agents retain the semantic responsibility for applying these interpretations and recovering equivalent observations; a failed command never waives a criterion.
 

@@ -70,16 +70,16 @@ fn fix_all_fixes_the_minor_finding_before_the_merge() {
 n=$(basename "$TURN")
 head=$(jq -r '.goal.pr.head' "$TURN/reading.json")
 case "$n" in
-  001) echo '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:{FINDING}","status":"unmet","evidence":"","reason":""}}],"why":"Every finding is fixed in the PR before the merge."}}' ;;
+  001) echo '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:001:{FINDING}","status":"unmet","evidence":"","reason":""}}],"why":"Every finding is fixed in the PR before the merge."}}' ;;
   002) printf '{{"action":"merge","args":{{"head":"%s"}},"outcomes":[],"why":"Try the merge."}}\n' "$head" ;;
   003)
     echo "a fix" >> widget.txt
     git commit -qam "Name the file in the helper's error message"
     git push -q origin "HEAD:{PR_BRANCH}"
     sha=$(git rev-parse HEAD)
-    printf '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:{FINDING}","status":"met","treatment":"fixed","evidence":"%s","reason":""}}],"why":"Fixed in the PR."}}\n' "$sha" ;;
+    printf '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:001:{FINDING}","status":"met","treatment":"fixed","evidence":"%s","reason":""}}],"why":"Fixed in the PR."}}\n' "$sha" ;;
   *) sha=$(jq -r '.outcomes[0].evidence' "$TURN/reading.json")
-    printf '{{"action":"merge","args":{{"head":"%s"}},"outcomes":[{{"name":"minor:{FINDING}","status":"met","treatment":"fixed","evidence":"%s","reason":""}}],"why":"The finding is fixed."}}\n' "$head" "$sha" ;;
+    printf '{{"action":"merge","args":{{"head":"%s"}},"outcomes":[{{"name":"minor:001:{FINDING}","status":"met","treatment":"fixed","evidence":"%s","reason":""}}],"why":"The finding is fixed."}}\n' "$head" "$sha" ;;
 esac
 "#
     ));
@@ -113,12 +113,12 @@ fn judge_files_an_unfixed_minor_finding_with_a_reason_before_the_merge() {
 n=$(basename "$TURN")
 head=$(jq -r '.goal.pr.head' "$TURN/reading.json")
 case "$n" in
-  001) echo '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:{FINDING}","status":"unmet","evidence":"","reason":""}}],"why":"I judge each minor finding."}}' ;;
+  001) echo '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:001:{FINDING}","status":"unmet","evidence":"","reason":""}}],"why":"I judge each minor finding."}}' ;;
   002)
 {filing}
-    printf '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:{FINDING}","status":"met","treatment":"filed","evidence":"%s","reason":"The message is shared with another tool."}}],"why":"Filed as a follow-up."}}\n' "$url" ;;
+    printf '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:001:{FINDING}","status":"met","treatment":"filed","evidence":"%s","reason":"The message is shared with another tool."}}],"why":"Filed as a follow-up."}}\n' "$url" ;;
   *) url=$(jq -r '.outcomes[0].evidence' "$TURN/reading.json")
-    printf '{{"action":"merge","args":{{"head":"%s"}},"outcomes":[{{"name":"minor:{FINDING}","status":"met","treatment":"filed","evidence":"%s","reason":"The message is shared with another tool."}}],"why":"The finding is filed."}}\n' "$head" "$url" ;;
+    printf '{{"action":"merge","args":{{"head":"%s"}},"outcomes":[{{"name":"minor:001:{FINDING}","status":"met","treatment":"filed","evidence":"%s","reason":"The message is shared with another tool."}}],"why":"The finding is filed."}}\n' "$head" "$url" ;;
 esac
 "#
     ));
@@ -178,9 +178,9 @@ head=$(jq -r '.goal.pr.head' "$TURN/reading.json")
 case "$n" in
   001)
 {filing}
-    printf '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:{FINDING}","status":"met","treatment":"filed","evidence":"%s","reason":""}}],"why":"Filed, not fixed."}}\n' "$url" ;;
+    printf '{{"action":"continue","args":{{}},"outcomes":[{{"name":"minor:001:{FINDING}","status":"met","treatment":"filed","evidence":"%s","reason":""}}],"why":"Filed, not fixed."}}\n' "$url" ;;
   *) url=$(jq -r '.outcomes[0].evidence' "$TURN/reading.json")
-    printf '{{"action":"merge","args":{{"head":"%s"}},"outcomes":[{{"name":"minor:{FINDING}","status":"met","treatment":"filed","evidence":"%s","reason":""}}],"why":"The finding is filed."}}\n' "$head" "$url" ;;
+    printf '{{"action":"merge","args":{{"head":"%s"}},"outcomes":[{{"name":"minor:001:{FINDING}","status":"met","treatment":"filed","evidence":"%s","reason":""}}],"why":"The finding is filed."}}\n' "$head" "$url" ;;
 esac
 "#
     ));
@@ -371,7 +371,7 @@ fn a_malformed_finding_or_ledger_does_not_break_the_reading() {
             "outcomes.json",
             json!({"schema_version": 1, "outcomes": [
                 {"name": 7, "status": "met", "evidence": "", "reason": ""},
-                {"name": "minor:m2", "status": "met", "treatment": "filed", "evidence": long, "reason": ""}
+                {"name": "minor:001:m2", "status": "met", "treatment": "filed", "evidence": long, "reason": ""}
             ]})
             .to_string(),
         ),
@@ -392,4 +392,51 @@ fn a_malformed_finding_or_ledger_does_not_break_the_reading() {
     let shown = findings[1]["evidence"].as_str().unwrap();
     assert!(shown.len() <= 300, "evidence is truncated: {}", shown.len());
     assert_eq!(findings[1]["outcome"], json!("filed"));
+    assert_eq!(findings[1]["name"], json!("minor:001:m2"));
+    assert_eq!(ledger_notes(&r), 1, "the malformed entry is reported");
+}
+
+fn ledger_notes(reading: &Value) -> usize {
+    let rounds = reading["goal"]["reviews"]["crusty"].as_array().unwrap();
+    rounds
+        .iter()
+        .filter(|r| r["record"] == "outcomes.json" && r["error"].is_string())
+        .count()
+}
+
+#[test]
+fn a_reused_finding_id_does_not_show_an_earlier_rounds_outcome() {
+    let h = Harness::new();
+    planted(&h);
+    h.plant_minor_round(2, &h.initial_head, &[(FINDING, SUMMARY)]);
+    let ledger = json!({"schema_version": 1, "outcomes": [
+        {"name": "minor:001:m1", "status": "met", "treatment": "fixed", "evidence": "abc",
+         "reason": "", "turn": 1, "answered_reason": "", "answered": false}]});
+    fs::write(h.state.join("outcomes.json"), ledger.to_string()).unwrap();
+    fs::set_permissions(
+        h.state.join("outcomes.json"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    h.policy(r#"echo '{"action":"handoff","args":{"owner":"operator","decision":"what next","text":"One reading is enough."},"why":"Read once."}'"#);
+    let _ = h.drive("auto-drive-to-merge", &["no_merge=false"]);
+    let r = h.reading("001");
+    let rounds = &r["goal"]["reviews"]["crusty"];
+    assert_eq!(rounds[0]["minor_findings"][0]["outcome"], json!("fixed"));
+    assert_eq!(rounds[1]["minor_findings"][0]["outcome"], json!("open"));
+    assert_eq!(ledger_notes(&r), 0);
+}
+
+#[test]
+fn an_unreadable_ledger_is_reported_in_the_reading() {
+    let h = Harness::new();
+    planted(&h);
+    let p = h.state.join("outcomes.json");
+    fs::write(&p, "{ this is not JSON\n").unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+    h.policy(r#"echo '{"action":"handoff","args":{"owner":"operator","decision":"what next","text":"One reading is enough."},"why":"Read once."}'"#);
+    let _ = h.drive("auto-drive-to-merge", &["no_merge=false"]);
+    let r = h.reading("001");
+    assert_eq!(first_minor(&r)["outcome"], json!("open"));
+    assert_eq!(ledger_notes(&r), 1);
 }

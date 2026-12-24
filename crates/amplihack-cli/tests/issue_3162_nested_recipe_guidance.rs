@@ -266,7 +266,7 @@ fn listed(value: &str) -> Vec<PathBuf> {
 #[test]
 fn guidance_sent_by_session_name_reaches_the_next_agent_step_of_a_nested_recipe() {
     let n = Nested::new();
-    let mut live = fifo_release::start(n.command(), &n.fifo, "amplihack recipe run");
+    let mut live = fifo_release::start_keeping_stderr(n.command(), &n.fifo, "amplihack recipe run");
 
     // The run is blocked in the nested workflow's `hold` step. Its session
     // log holds the early pointer the outer `recipe run` wrote, so the
@@ -364,7 +364,7 @@ fn old_release() -> PathBuf {
 /// guidance folder and the entry name.
 fn run_started_by_the_old_release(n: &Nested, launcher: &Path) -> (PathBuf, String) {
     let old = old_release();
-    let mut live = fifo_release::start(
+    let mut live = fifo_release::start_keeping_stderr(
         n.command_with(&old, launcher),
         &n.fifo,
         "older amplihack recipe run",

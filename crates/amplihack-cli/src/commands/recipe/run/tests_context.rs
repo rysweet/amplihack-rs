@@ -1098,6 +1098,19 @@ mod context_transport_2582 {
     }
 
     #[test]
+    fn a_failed_removal_names_the_path() {
+        let (_tmp, runtime) = runtime();
+        let file = write_context_file(&runtime, &context()).unwrap();
+        let dir = runtime.join("context");
+        fs::write(dir.join("unexpected"), "x").unwrap();
+        let mut log = Vec::new();
+        file.remove(&mut log);
+        let log = String::from_utf8(log).unwrap();
+        assert!(log.contains(&dir.display().to_string()), "{log}");
+        assert!(!log.contains("context.json"), "the file was removed: {log}");
+    }
+
+    #[test]
     fn context_file_modes() {
         let (_tmp, runtime) = runtime();
         let file = write_context_file(&runtime, &context()).unwrap();

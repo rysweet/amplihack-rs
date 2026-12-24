@@ -100,8 +100,8 @@ pub(super) fn refuse_reserved_keys(context: &BTreeMap<String, String>) -> Result
 
 /// The context file of one run. Dropping it removes the file and then its
 /// folder (never `remove_dir_all`), so an unexpected entry in the folder is
-/// left alone. Errors during cleanup are ignored: the run's runtime folder
-/// is removed by `RuntimeGuard` afterwards, and a SIGKILL leftover is
+/// left alone. A removal that fails is reported and does not fail the run:
+/// the run's runtime folder is removed by `RuntimeGuard` afterwards, and a SIGKILL leftover is
 /// removed by the sweep of `runs/<id>/runtime`.
 #[derive(Debug)]
 pub(super) struct ContextFile {
@@ -113,12 +113,30 @@ impl ContextFile {
     pub(super) fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Removes the file, then its folder, writing to `log` each path that
+    /// could not be removed. A path that is already gone is not a failure.
+    pub(super) fn remove(&self, log: &mut impl std::io::Write) {
+        for (path, removed) in [
+            (&self.path, fs::remove_file(&self.path)),
+            (&self.dir, fs::remove_dir(&self.dir)),
+        ] {
+            if let Err(error) = removed
+                && error.kind() != ErrorKind::NotFound
+            {
+                let _ = writeln!(
+                    log,
+                    "warning: could not remove recipe context path {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
 }
 
 impl Drop for ContextFile {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-        let _ = fs::remove_dir(&self.dir);
+        self.remove(&mut std::io::stderr());
     }
 }
 

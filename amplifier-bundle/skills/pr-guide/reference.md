@@ -761,5 +761,6 @@ different reviewers. For example, "Rewrite authentication and add OAuth"
 becomes one pull request that makes the existing authentication modular, and a
 second that adds OAuth on top of it.
 
-The description of a pull request that is ready to merge follows
-`pr-description-template.md` in the `merge-ready` skill.
+The description of a pull request that is ready to merge says what changed and
+why. The `merge-ready` skill posts its readiness report as a pull request
+comment, which follows `pr-description-template.md` in that skill.

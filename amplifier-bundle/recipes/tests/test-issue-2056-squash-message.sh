@@ -110,8 +110,10 @@ body_is MSG-json-injection "a body quoting PR JSON is text, kept verbatim" \
 body_is MSG-nul-removed "NUL is removed from the body" '{"title":"t","body":"a\u0000b"}' "ab" no
 body_refused MSG-unreadable-body "an absent body key is a malformed read, not an empty body" '{"title":"t"}'
 body_refused MSG-number-body "a non-string body is refused" '{"title":"t","body":5}'
-body_refused MSG-body-over-bound "a body over 65,536 bytes is refused" "$(pv t "$(printf '%065537d' 0)")"
-body_is MSG-body-at-bound "a 65,536-byte body is kept" "$(pv t "$(printf '%065536d' 0)")" "$(printf '%065536d' 0)" no
+body_refused MSG-body-over-bound "a body over 65,536 code points is refused" "$(pv t "$(printf '%065537d' 0)")"
+body_is MSG-body-at-bound "a 65,536-character body is kept" "$(pv t "$(printf '%065536d' 0)")" "$(printf '%065536d' 0)" no
+WIDE="$(printf '%025000d' 0)"; WIDE="${WIDE//0/€}"   # 25,000 characters, 75,000 bytes
+body_is MSG-body-multibyte "the bound counts code points, as GitHub does" "$(pv t "$WIDE")" "$WIDE" no
 
 # ── 3. No jq ─────────────────────────────────────────────────────────────────
 NOJQ="$WORK/nojq"; mkdir -p "$NOJQ"
