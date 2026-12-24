@@ -388,8 +388,8 @@ pub(super) fn reader(ctx: &Ctx, env: SourceEnv, claude_bound: usize, now: i64) -
         home: Some(ctx.home.clone()),
         no_refresh: ctx.no_refresh_dirs(),
         overflow: crate::commands::profile::overflow::overflow_names(ctx.store.root()),
-        // An unknown list (`None`) excludes every profile (issue #2218).
-        excluded: usage_cmd::exclude_list(ctx.store.root(), |_| {}).ok(),
+        excluded: usage_cmd::exclude_list(ctx.store.root(), |_| {}).ok(), // `None`: every one.
+        once: (ctx.read_once.lock().unwrap_or_else(PoisonError::into_inner)).clone(),
         now,
         clock: ctx.now,
         keep_raw: false,

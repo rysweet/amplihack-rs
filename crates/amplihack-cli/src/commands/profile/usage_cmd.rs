@@ -458,6 +458,7 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         no_refresh: no_refresh_dirs(store),
         overflow: super::overflow::overflow_names(store.root()),
         excluded: Some(excluded),
+        once: None,
         now,
         clock: now_secs,
         keep_raw: raw,
@@ -1484,6 +1485,10 @@ pub(super) struct RowReader {
     /// Issue #3813: `profile usage` alone reads them, with the stored token
     /// only, through [`RowReader::stored_only`].
     pub(super) excluded: Option<Vec<ProfileName>>,
+    /// Issue #4045: the login a rotate cycle reads in addition
+    /// (`walk_recheck.rs`). Its read is one request: when the usage endpoint
+    /// gives no figures, no `claude` run follows.
+    pub(super) once: Option<ProfileName>,
     pub(super) now: i64,
     /// Issue #4097: the clock a reading is dated and recorded by: the cycle's
     /// in the rotator, the system clock in the command.
@@ -1646,10 +1651,16 @@ impl RowReader {
         let login = identity();
         #[cfg(not(unix))]
         let login = None;
-        let unstored;
+        let own;
         let env = if live {
-            unstored = self.live_env();
-            &unstored
+            own = self.live_env();
+            &own
+        } else if self.env.mode == ProbeMode::Ordered && self.once.as_ref() == Some(name) {
+            own = SourceEnv {
+                mode: ProbeMode::Direct,
+                ..self.env.clone()
+            };
+            &own
         } else {
             &self.env
         };

@@ -1862,8 +1862,13 @@ week for a model. The others are read directly, with the live login and the
 first candidate. The cycle reads the login whose last read of its kind is
 oldest, one never read in its kind first, by name when two are equal. So a
 cycle makes one additional read at most, a request to the usage endpoint or one
-text run. With 40 such logins each is read once in 40 cycles. There is no
-setting, timer or retry for it.
+text run (issue #4045: no text run follows a request that gives no figures).
+With 40 such logins each is read once in 40 cycles. There is no setting, timer
+or retry for it.
+
+A cycle with a limit event on the live login makes no additional read, so that
+the swap off that login does not wait for it. The next cycle makes it, and no
+login loses its turn (issue #4045).
 
 The text gives the login's model weeks and nothing else. It is run after the
 first reads of the cycle, for at most half of a cycle's wait and half of the
@@ -1871,9 +1876,7 @@ time left to the [cycle's deadline](#rotate-wake), and only with a probe method
 that can run it (`auto` or `text`). It is compared with the login's last direct
 reading: a text that is [old](#stale-live-reading), or that shows no week for
 the model, leaves the record as it is. A week below `--week-at` ends the record
-in that cycle, and the login can be the target in the same cycle. No text is run
-for this rule in a cycle with a limit event on the live login, so that the swap
-off that login does not wait for it.
+in that cycle, and the login can be the target in the same cycle.
 
 A read that fails, HTTP 429 included, leaves the kept reading, its age and its
 spent mark as they were, and the login counts on the `wake: read` line among

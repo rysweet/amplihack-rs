@@ -34,8 +34,9 @@ use crate::commands::profile::tests_sign_in_end::StandIn;
 const DAY: i64 = 86_400;
 
 /// How often a part 3 cycle reads `elm`, the credit fallback: once, as the
-/// oldest kept reading (issue #4031). Its figures are full, so it is never a
-/// target the gate reads. The fallback's rules take it whatever its reading
+/// oldest kept reading (issue #4031), and not at all in a cycle with a limit
+/// event on the live login (issue #4045). Its figures are full, so it is never
+/// a target the gate reads. The fallback's rules take it whatever its reading
 /// shows.
 const ELM_READS: usize = 1;
 
@@ -285,7 +286,7 @@ fn after_other_reads_answered_a_refused_candidate_leaves_the_named_credit_fallba
         assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
         assert!(f.live_is("elm"), "{log}");
         assert_eq!(got, [1; 4], "each read once: {log}");
-        assert_eq!(reads("elm"), ELM_READS, "elm: {log}");
+        assert_eq!(reads("elm"), 0, "elm: {log}");
         let fb = fallback_of(c);
         let onto_elm = Decision::Swap {
             to: name("elm"),
@@ -336,7 +337,7 @@ fn when_every_plan_read_answers_with_no_room_the_named_credit_fallback_is_taken(
         assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
         assert!(f.live_is("elm"), "{log}");
         assert_eq!(got, [1; 4], "each read once: {log}");
-        assert_eq!(reads("elm"), ELM_READS, "elm: {log}");
+        assert_eq!(reads("elm"), 0, "elm: {log}");
         let fb = fallback_of(c);
         let onto_elm = Decision::Swap {
             to: name("elm"),

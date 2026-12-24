@@ -253,7 +253,8 @@ fn the_walk_gives_no_time_to_a_call_on_a_candidate_whose_read_failed() {
 /// Issue #3778, second case: a swap is due and no plan login has room. The
 /// live plan login `work` is at `live_session` percent of its session,
 /// `spare`'s kept reading shows its week spent, as its read of issue #4031
-/// does again, and the usage history shows `aspen`'s week spent. The walk's first
+/// does again (none is made after a limit event on `work`, issue #4045), and
+/// the usage history shows `aspen`'s week spent. The walk's first
 /// candidate read, of `aspen`, answers HTTP 429. Issue #3962: the walk reads
 /// on, and the read of the credit login `damson` answers 429 as well, so the
 /// cycle decides an `overflow-in` move onto `damson` with nothing read of it
@@ -285,7 +286,8 @@ pub(super) fn unread_credit_with(
         }
         let outcome = cycle(&mut c, t, Mode::Watch);
         assert_eq!(swaps(), [Reason::OverflowIn], "kept={kept}");
-        assert_eq!((reads("aspen"), reads("spare")), (1, 1), "kept={kept}");
+        let more = usize::from(c.limited.is_empty());
+        assert_eq!((reads("aspen"), reads("spare")), (1, more), "kept={kept}");
         assert_eq!(
             reads("damson"),
             1,

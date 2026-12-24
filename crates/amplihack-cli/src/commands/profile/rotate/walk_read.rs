@@ -188,8 +188,9 @@ pub(super) fn measure(
     let unbound = if ctx.event { &[] } else { unbound };
     let batch = first.iter().chain(picked.iter().filter_map(|p| p.direct()));
     let batch: Vec<ProfileName> = batch.cloned().collect();
+    let reads = || read(ctx, snap, live, (&batch, unbound), at, start);
     let (probe, live_label, mut got, mut labels): Gathered =
-        read(ctx, snap, live, (&batch, unbound), at, start);
+        recheck::once(ctx, picked.as_ref(), reads);
     let rechecked = recheck::settle(&mut c, picked, &mut got, &mut labels, &mut carried);
     recheck::run_text(ctx, &mut c, deadline);
     // Issue #3962: no candidate's reading can end this stay.

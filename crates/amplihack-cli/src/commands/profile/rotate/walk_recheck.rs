@@ -19,9 +19,11 @@
 //! a direct reading shows no model's week, so it cannot end the record
 //! (`model_limit.rs`). The text gives the login's model weeks only
 //! ([`run_text`]). Its other figures, and any swap to it, still rest on a
-//! direct reading, and the walk reads it directly as before. No text is run in
-//! a cycle with a limit event on the live login: it takes longer than a direct
-//! read, and the swap off that login is due (issue #3997).
+//! direct reading, and the walk reads it directly as before.
+//!
+//! No login is read for this rule in a cycle with a limit event on the live
+//! login: the swap off that login is due (issue #3997) and would wait for the
+//! answer (issue #4045). The turn stays with the login for the next cycle.
 //!
 //! The login whose last read of its kind is oldest goes first, one never
 //! read in its kind before the others, then name order. An attempt counts as
@@ -31,8 +33,9 @@
 //!
 //! The direct read goes with the first batch of the walk (`walk_read.rs`)
 //! and the text run follows it, within the limit of the live login's text
-//! (`Ctx::model_weeks`) and half of what is left of the cycle's deadline. So
-//! the rule adds one read to a cycle at most. No timer, retry, poll or
+//! (`Ctx::model_weeks`) and half of what is left of the cycle's deadline.
+//! Issue #4045: no text run follows a direct read that fails ([`once`]). So
+//! the rule adds one request to a cycle at most. No timer, retry, poll or
 //! setting is added.
 
 use super::super::decide::Cycle;
@@ -48,6 +51,7 @@ use crate::commands::profile::rotate::ledger::model_limit::ModelLimits;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::Snap;
 use crate::commands::profile::usage_parse::UsageWindow;
+use std::sync::PoisonError;
 use std::time::Instant;
 
 /// A login and the kept reading that stands for it.
@@ -70,13 +74,9 @@ impl Picked {
 struct Limited(RotateLedger, ModelLimits);
 
 impl Limited {
-    /// `None` when no text can be read, when the live login has a limit event
-    /// in this cycle, or with no ledger.
-    fn load(ctx: &Ctx, snap: &Snap) -> Option<Self> {
+    /// `None` when no text can be read, or with no ledger.
+    fn load(ctx: &Ctx) -> Option<Self> {
         ctx.model_read?;
-        if (snap.measured_live()).is_some_and(|n| ctx.limited.contains_key(n)) {
-            return None;
-        }
         let l = ctx.rs.load_ledger().ok().flatten()?;
         let counted = l.model_limits.counted(ctx.settings.models);
         Some(Self(l, counted))
@@ -101,7 +101,8 @@ impl Limited {
 
 /// The login the cycle at `at` reads for this rule, with the reading the
 /// watch kept of it. One to be read directly is taken from `to_read` or
-/// `spent`; one to be read by its text stays there.
+/// `spent`; one to be read by its text stays there. `None` in a cycle with a
+/// limit event on the live login.
 pub(super) fn pick(
     ctx: &Ctx,
     snap: &Snap,
@@ -109,8 +110,11 @@ pub(super) fn pick(
     spent: &mut Vec<Kept>,
     at: i64,
 ) -> Option<Picked> {
+    if (snap.measured_live()).is_some_and(|n| ctx.limited.contains_key(n)) {
+        return None;
+    }
     let overflow = snap.decision_overflow();
-    let limited = Limited::load(ctx, snap);
+    let limited = Limited::load(ctx);
     // `unread`: whether the login is left unread for its kept reading.
     let picked = |n: &ProfileName, kept: Probed, unread: bool| {
         let text = limited
@@ -157,6 +161,16 @@ pub(super) fn pick(
         spent.retain(|(n, _)| n != name);
     }
     Some(found)
+}
+
+/// Issue #4045: makes the walk's first reads, with that of the login `picked`
+/// held to its one request (`RowReader::once`).
+pub(super) fn once<T>(ctx: &Ctx, picked: Option<&Picked>, reads: impl FnOnce() -> T) -> T {
+    let set = |name| *ctx.read_once.lock().unwrap_or_else(PoisonError::into_inner) = name;
+    set(picked.and_then(Picked::direct).cloned());
+    let got = reads();
+    set(None);
+    got
 }
 
 /// Ends the direct read of the login [`pick`] gave in the cycle `c`. With a

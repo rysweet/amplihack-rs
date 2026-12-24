@@ -218,6 +218,7 @@ fn cache_reader(store: super::store::ProfileStore) -> super::usage_cmd::RowReade
         no_refresh: None,
         overflow: Vec::new(),
         excluded: Some(Vec::new()),
+        once: None,
         now: NOW,
         clock: || NOW,
         keep_raw: false,
