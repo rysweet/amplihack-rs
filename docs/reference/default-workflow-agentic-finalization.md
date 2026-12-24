@@ -725,8 +725,12 @@ and treating them alike does not lower the bar.
 | Pending | status `QUEUED`, `IN_PROGRESS`, `WAITING`, `PENDING` or `REQUESTED` | state `PENDING` or `EXPECTED` |
 | Unknown | any other status, or a completed run whose conclusion is in neither list above | any other state |
 
-The table is the rule `workflow_finalization_pr_signal.sh` applies to the
-rollup. The assessment prompt and the
+A check run also counts as completed, whatever its status says, when it has a
+non-empty conclusion and a `completedAt` other than `0001-01-01T00:00:00Z`. Its
+conclusion then decides the class.
+
+The table and the sentence above are the rule
+`workflow_finalization_pr_signal.sh` applies to the rollup. The assessment prompt and the
 [`ci-diagnostic-workflow`](../../amplifier-bundle/agents/specialized/ci-diagnostic-workflow.md)
 agent file state the same table, so the agent, the assessment and the signal
 read a check the same way. An unknown entry is read and classified by the
@@ -1395,8 +1399,9 @@ outcome is then `UNCERTAIN` and the
 
 `checks=green` requires a non-empty `statusCheckRollup` in which:
 
-- every `CheckRun` has `status=COMPLETED` and `conclusion` of `SUCCESS`,
-  `NEUTRAL` or `SKIPPED`;
+- every `CheckRun` has `conclusion` of `SUCCESS`, `NEUTRAL` or `SKIPPED`, and
+  either `status=COMPLETED` or a `completedAt` other than
+  `0001-01-01T00:00:00Z`;
 - every `StatusContext` has `state=SUCCESS`.
 
 A pending, failing or null entry, an unknown type, or an empty rollup is not

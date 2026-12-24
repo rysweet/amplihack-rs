@@ -87,10 +87,13 @@ steps:
       gh pr list --author=@me --state=open --limit 50 \
         --json number,title,headRefName,mergeable,isDraft,statusCheckRollup,updatedAt \
         | jq '
+          def done: .status == "COMPLETED" or ((.conclusion // "") != ""
+            and ((.completedAt // "") | . != "" and (startswith("0001-01-01") | not)));
           def classify(p):
             (p.statusCheckRollup // []) as $c
             | (any($c[]; .conclusion == "FAILURE" or .conclusion == "CANCELLED" or .conclusion == "TIMED_OUT")) as $red
-            | (any($c[]; .status == "IN_PROGRESS" or .status == "QUEUED" or .status == "PENDING" or .conclusion == null)) as $pending
+            | (any($c[]; (done | not)
+                and (.status == "IN_PROGRESS" or .status == "QUEUED" or .status == "PENDING" or .conclusion == null))) as $pending
             | (all($c[]; .conclusion == "SUCCESS" or .conclusion == "NEUTRAL" or .conclusion == "SKIPPED")) as $green
             | if $red then "red"
               elif $pending then "stale"

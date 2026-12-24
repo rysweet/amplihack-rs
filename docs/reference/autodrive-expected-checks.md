@@ -311,6 +311,9 @@ they are matched as above.
 
 ## Which conclusions pass
 
+A check run is `completed` here when its status says so, or when it has both a
+conclusion and a completion time.
+
 | Kind | Passes | Blocks |
 | --- | --- | --- |
 | Defined job (a required check of the same name included) | `success`, `neutral`; `skipped` when the job exists in the run | not `completed` (pending); `failure`, `cancelled`, `timed_out`, `action_required`, `stale`, `startup_failure`; never created |

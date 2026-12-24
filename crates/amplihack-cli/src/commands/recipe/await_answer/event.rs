@@ -482,9 +482,17 @@ fn check_run(params: &Value) -> Result<Outcome> {
     if runs.is_empty() {
         return Ok(Outcome::NotYet);
     }
-    let done = runs
-        .iter()
-        .all(|run| run.get("status").and_then(Value::as_str) == Some("completed"));
+    // #3628: GitHub can leave a finished check run marked in progress, so a
+    // conclusion with a completion time finishes it too.
+    let text = |run: &Value, key: &str| {
+        run.get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.is_empty())
+    };
+    let done = runs.iter().all(|run| {
+        run.get("status").and_then(Value::as_str) == Some("completed")
+            || (text(run, "conclusion") && text(run, "completed_at"))
+    });
     if !done {
         return Ok(Outcome::NotYet);
     }
