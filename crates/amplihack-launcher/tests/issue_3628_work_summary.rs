@@ -1,6 +1,8 @@
 //! #3628: a check with a conclusion and a completion time is finished, whatever
 //! its status says. One test only: it replaces this process's PATH.
 
+#![cfg(unix)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 

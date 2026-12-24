@@ -1,6 +1,8 @@
 //! #3628: a check with a conclusion and a completion time is finished, whatever
 //! its status says; a CI wait records which checks keep it waiting.
 
+#![cfg(target_os = "linux")]
+
 use std::fs;
 
 use serde_json::json;
@@ -25,7 +27,30 @@ fn a_concluded_check_left_in_progress_is_finished() {
         .unwrap();
         let reading = read_and_decide(&h, false);
         assert_eq!(reading["checks"]["state"], state, "{reading}");
+        if state != "pending" {
+            // A finished record ends the wait on its first reading.
+            fake_sleep(&h, "exit 1");
+            let result = wait(&h, "37");
+            assert_eq!(result["checks_state"], state, "{result}");
+        }
     }
+}
+
+#[test]
+fn a_wait_records_that_no_check_is_reported_yet() {
+    let h = Harness::new();
+    h.set_checks("");
+    read_and_decide(&h, false);
+    fake_sleep(
+        &h,
+        r#"[ "$(wc -l < "$GH_STATE/sleeps")" -lt 3 ] ||
+printf 'quartz-check\tpass\t0\n' > "$GH_STATE/checks""#,
+    );
+    let result = wait(&h, "37");
+    assert_eq!(result["checks_state"], "passed", "{result}");
+    let log = fs::read_to_string(h.state.join("turns/001/wait.err")).unwrap();
+    let said = log.matches("no check is reported yet").count();
+    assert_eq!(said, 1, "{log}");
 }
 
 #[test]
