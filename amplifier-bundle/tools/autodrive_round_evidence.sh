@@ -45,8 +45,10 @@
 # or MERGE_READY_VERDICT inherited from whatever launched the runner is never
 # read (#1561; docs/reference/auto-drive-to-merge.md, "Step outputs ignore
 # inherited bare variables").
-# AUTODRIVE_STATE_DIR, AUTODRIVE_QA_EVIDENCE, AUTODRIVE_ROUND_RECORD,
-# AUTODRIVE_ROUND_LABEL, PR_NUMBER and REPO_PATH come from there too.
+# The round record and the repository are read the same way, as
+# RECIPE_VAR_autodrive_round_record and RECIPE_VAR_repo_path (#2568).
+# AUTODRIVE_STATE_DIR, AUTODRIVE_QA_EVIDENCE, AUTODRIVE_ROUND_LABEL and
+# PR_NUMBER are read under those names.
 # crusty-range, qa-evidence-sha and crusty-covers print only fixed tokens and
 # hex SHAs, so nothing from the branch under review reaches step-04's prompt through
 # them as prose.
@@ -183,9 +185,9 @@ review_baseline() (
   export GIT_OPTIONAL_LOCKS=0
   . "$HERE/git-repo-env.sh"
   amplihack_clear_git_repo_env
-  cd -- "${REPO_PATH:-.}" || return 1
+  cd -- "${RECIPE_VAR_repo_path:-.}" || return 1
   local dir index shared
-  dir="$(mktemp -d "${AUTODRIVE_STATE_DIR:-${AUTODRIVE_ROUND_RECORD%/*}}/pre-review.XXXXXX")" || return 1
+  dir="$(mktemp -d "${AUTODRIVE_STATE_DIR:-${RECIPE_VAR_autodrive_round_record%/*}}/pre-review.XXXXXX")" || return 1
   collect() {
     git rev-parse --show-toplevel --absolute-git-dir --git-common-dir > "$dir/repository" || return 1
     git rev-parse HEAD > "$dir/head" || return 1

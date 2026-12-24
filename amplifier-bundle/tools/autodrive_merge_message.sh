@@ -127,11 +127,11 @@ autodrive_merge_subject() {
 # read went wrong, and the merge should not depend on a platform cap it does
 # not enforce itself. It is measured on the JSON string, before NUL removal.
 #
-# THE MERGE-READY REPORT IS LEFT OUT (crusty round 8). Under auto-drive the
-# body is not only a description: the merge-ready skill writes its evidence
-# report into it before the merge, and that report says the pull request is
-# open and, on a round that found blockers, NOT_MERGE_READY. Nothing refreshes
-# it after the last merge-ready round, so committed it would stay wrong on
+# THE MERGE-READY REPORT IS LEFT OUT (crusty round 8). The merge-ready skill
+# now posts its report as a PR comment (#2477), so this cut is a backstop for
+# older descriptions and for agents that ignore the skill. A report in the body
+# says the pull request is open and, on a round that found blockers,
+# NOT_MERGE_READY. Nothing refreshes it, so committed it would stay wrong on
 # `main` for good (#2255 merged with `Verdict: NOT_MERGE_READY` in its body).
 # The body is cut at the FIRST line that starts with `<!-- merge-ready-report`,
 # the marker the template writes above its report, or with `## Merge

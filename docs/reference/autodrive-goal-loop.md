@@ -266,8 +266,8 @@ readable file with no terms is an empty list, and the merge goes ahead. The
 terms stay in memory and are never written out.
 
 The step checks three texts: the squash title and the squash message it passes
-to `gh pr merge`, and the whole PR description, merge-ready report included,
-from its last read of the PR. Each term is a fixed string, and case is ignored
+to `gh pr merge`, and the whole PR description from its last read of the PR.
+It does not read PR comments, so the merge-ready report comment is not checked. Each term is a fixed string, and case is ignored
 for ASCII letters only. Letters, digits and underscore are word characters.
 Boundaries apply only at the edges of a term that are word characters. Where a
 term starts with a word character, the character before the match must not be
@@ -334,7 +334,7 @@ in the decision's `outcomes` list:
 ```
 
 `treatment` is optional. It records how a minor finding was dealt with, and
-only the reading's display of `minor:<id>` outcomes uses it (see
+only the reading's display of `minor:<round>:<id>` outcomes uses it (see
 [Minor review findings](#minor-review-findings)). The driver keeps it only when
 it is a string, cut to 16 characters. It is never validated, and no action
 depends on its value.
@@ -495,11 +495,15 @@ Each entry in `reviews.crusty[].minor_findings` has:
 | `reason` | The agent's reason, shown only when it is not empty, cut to 300 characters |
 
 The agent records each finding in the outcome ledger under the name
-`minor:<id>`. The reading joins on that name for display. The finding is
+`minor:<round>:<id>`, which the reading gives as the finding's `name`, and
+joins on that name for display. The round is in the name because ids repeat
+across rounds. The finding is
 `fixed` or `filed` only when its ledger entry is `met` and its `treatment`
 says so. A finding with no entry, an unmet entry, a missing or unrecognised
 `treatment`, or an entry from an older run reads `open`. A ledger that cannot be
-read shows every finding as `open`, and the rest of the reading is kept.
+read shows every finding as `open`, and the rest of the reading is kept. Such a
+ledger, or one with malformed entries, adds `{record: "outcomes.json", error}`
+to `reviews.crusty`. A missing ledger adds nothing.
 
 The join only changes what is displayed. A finding that is not recorded
 cannot be seen by the loop; the agent's own outcomes decide what the merge
@@ -507,7 +511,7 @@ waits for.
 
 ### Recording and waiting
 
-| Value | Ledger entry for `minor:<id>` |
+| Value | Ledger entry for `minor:<round>:<id>` |
 |-------|-------------------------------|
 | `fix_all` | `unmet` until the fix is pushed. Then `met`, `treatment: fixed`, with the commit in `evidence`. |
 | `judge` | Fixed as under `fix_all`, or `met` with `treatment: filed`, the issue URL or number in `evidence`, and the reason for not fixing it in `reason`. Never `rejected`. |
@@ -515,7 +519,7 @@ waits for.
 
 Waiting uses the mechanism in [Required outcomes](#required-outcomes). A
 `merge` has to list every name in the ledger, and the merge refuses with
-`outcomes-unmet` while any `minor:<id>` is `unmet`. Under `fix_all` that holds
+`outcomes-unmet` while any `minor:<round>:<id>` is `unmet`. Under `fix_all` that holds
 the merge until the fixes are pushed; under `judge` it holds the merge until
 each unfixed finding is filed. No other check is added.
 
@@ -584,23 +588,24 @@ The command uses REST only, with no search and no GraphQL:
 - When the issue exists, the command adds an item for each id the body does
   not list yet, and for each id only once within the file, with one `PATCH` of
   the whole body. When every id is listed it changes nothing.
+- Ids repeat across review rounds, so the agent gives each id as `<round>.<id>`
+  (`002.m1` for `minor:002:m1`), and a reused id is a new item. Items already
+  listed under a bare id stay as they are.
 - It prints the issue's URL. The agent gives that URL as the `evidence` of
-  each `minor:<id>` outcome, with `treatment: filed`.
+  each `minor:<round>:<id>` outcome, with `treatment: filed`.
 - A body above 65,000 characters is not written; the command exits non-zero
   with the reason, and the agent files the remaining findings another way.
 
 Later rounds of the same PR, a resumed run and the follow-up set of
 `autodrive_followups.sh file` (see
 [auto-drive-to-merge](auto-drive-to-merge.md)) all find the same issue by its
-marker. The merge waits as before: each `minor:<id>` stays `unmet` until it is
+marker. The merge waits as before: each `minor:<round>:<id>` stays `unmet` until it is
 an item of that issue.
 
 ### Limits
 
 - `outcome` is what the agent reported. The loop does not check it against
   GitHub. The review of the PR is the control.
-- Ids that repeat across review rounds share one name, so a later round's
-  finding can show as `fixed` or `filed` from an earlier round's entry.
 - A `treatment` from an earlier turn is kept when a later turn sets the same
   outcome `unmet` without one. The reading shows `fixed` or `filed` only
   beside `met`.

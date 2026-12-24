@@ -39,7 +39,7 @@ else
   echo "WARNING: no loop-measured reviewed_head_sha reached this step (got '$(printf '%s' "$MEASURED" | tr -cd '0-9A-Za-z' | cut -c1-64)'), so the recorded head rests on the round's own report." >&2
 fi
 SHA="$(g "${RECIPE_VAR_crusty_fix_evidence:-}" head_sha '')"
-[ -n "$SHA" ] || SHA="$(git -C "${REPO_PATH:-.}" rev-parse HEAD)" || exit 1
+[ -n "$SHA" ] || SHA="$(git -C "${RECIPE_VAR_repo_path:-.}" rev-parse HEAD)" || exit 1
 if ! hex "$REVIEWED" || ! hex "$SHA"; then
   echo "ERROR: crusty-head-sha-unavailable: reviewed_head_sha='$(printf '%s' "$REVIEWED" | tr -cd '0-9A-Za-z' | cut -c1-64)' head_sha='$(printf '%s' "$SHA" | tr -cd '0-9A-Za-z' | cut -c1-64)'; no round record is written, so this round cannot count as a CLEAN crusty round." >&2
   exit 1
