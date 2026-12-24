@@ -63,8 +63,9 @@ impl Series {
     /// what has not been seen since may have risen as fast as anything that
     /// was. Points that far apart give the highest rate between two
     /// neighbours, and it is never below [`Series::rate_of`]. A weekly rate
-    /// reads only the newest figure's window. `None` when nothing rose.
-    pub fn steepest(&self, f: Figure, min_span: i64) -> Option<(i64, Fig, f64)> {
+    /// reads only the newest figure's window. No rate when nothing rose, and
+    /// `None` when no point holds the figure.
+    pub fn steepest(&self, f: Figure, min_span: i64) -> Option<(i64, Fig, Option<f64>)> {
         let held = || self.points.iter().filter_map(|p| Some((p, p.figure(f)?)));
         let (last, end) = held().next_back()?;
         let mine = |x: &Fig| f == Figure::Session || x.same_window(&end);
@@ -73,7 +74,7 @@ impl Series {
             (mine(&x) && mine(&y) && r.is_finite() && r > 0.0).then_some(r)
         };
         let rates = held().flat_map(|a| held().filter_map(move |b| over(a, b)));
-        Some((last.at, end, rates.reduce(f64::max)?))
+        Some((last.at, end, rates.reduce(f64::max)))
     }
 
     /// Issue #3962: notes that a cycle begins at `t`. A second call with the

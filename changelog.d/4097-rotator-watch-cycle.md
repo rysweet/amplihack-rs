@@ -8,8 +8,9 @@
 - After an HTTP 429 on the live login, its last session, week and model week
   figures are carried to the time of the cycle at the highest rate seen. The
   age of the last reading alone no longer makes a swap due while the session
-  has a rate. Without one, the age limit stays, and the target needs more room
-  than the live login was last seen to have (#4036).
+  has a rate. Without one, or with a week that has none and is within
+  `--margin` of `--week-at`, the age limit stays, and the target needs more
+  room than the live login was last seen to have (#4036).
 - A swap after a limit event on the live login no longer waits for the cycle's
   additional read, and that read is one request: no `/usage` text run follows
   a request that gives no figures (#4045).

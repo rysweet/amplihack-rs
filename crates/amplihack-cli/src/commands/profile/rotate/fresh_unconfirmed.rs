@@ -28,10 +28,11 @@
 //! left unread), otherwise the stay or ALERT.
 //!
 //! Review finding 1 on #3962: when the live login is left only for the age
-//! of its reading ([`aged`]: with no rate to carry it by (issue #4036), not
-//! near its line, not at 100%, with no limit event, and with no sign-in ending within the margin), a candidate whose
-//! good reading is no newer than the live login's own is not taken
-//! ([`newer`]). When the gate then ends with no move, the login stays and the
+//! of its reading ([`aged`]: with no rate to carry its session, or a week
+//! near `--week-at`, by (issue #4036), no carried figure near its line, not
+//! at 100%, with no limit event, and with no sign-in ending within the
+//! margin), a candidate whose good reading is no newer than the live login's
+//! own is not taken ([`newer`]). When the gate then ends with no move, the login stays and the
 //! log says why. A login whose sign-in ends within the margin is left
 //! whatever the swap reason (issue #3943), so it keeps the last resort.
 //!

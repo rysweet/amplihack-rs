@@ -16,7 +16,9 @@
 //! (`target::relief_floor`), or, for a live login left on an HTTP 429 for the
 //! age of its reading alone, the room of issue #4036 ([`aged_floor`]), and,
 //! while the live login can still run, the session room of
-//! `session_room::has_room`. No clock and no I/O.
+//! `session_room::has_room`. No clock, no request and no write. After an
+//! HTTP 429 on the live login, `last_due` can read the usage history or the
+//! stored reading of that login, when the watch holds none of its own.
 //!
 //! A due swap does not read a plan login again when the reading the watch
 //! kept of it already shows that it has no session room ([`kept_no_room`]).

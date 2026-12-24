@@ -1861,14 +1861,16 @@ turns: by its text when its last direct read is as new as its last text or
 newer, else directly. The others are read directly, with the live login and the
 first candidate. The cycle reads the login whose last read of its kind is
 oldest, one never read in its kind first, by name when two are equal. So a
-cycle makes one additional read at most, a request to the usage endpoint or one
-text run (issue #4045: no text run follows a request that gives no figures).
-With 40 such logins each is read once in 40 cycles. There is no setting, timer
-or retry for it.
+cycle makes one additional read at most. In the default probe order that is a
+request to the usage endpoint or one text run (issue #4045: no text run follows
+a request that gives no figures). With 40 such logins each is read once in 40
+cycles. There is no setting, timer or retry for it.
 
 A cycle with a limit event on the live login makes no additional read, so that
 the swap off that login does not wait for it. The next cycle makes it, and no
-login loses its turn (issue #4045).
+login loses its turn (issue #4045). A
+[limit on one model](#a-limit-on-one-model) of the live login is no such event
+here: the cycle makes the read.
 
 The text gives the login's model weeks and nothing else. It is run after the
 first reads of the cycle, for at most half of a cycle's wait and half of the
@@ -10108,20 +10110,26 @@ window, and a week whose reset has passed is not carried. The swap is due when
 
 - the carried session comes within `--margin` of `--session-at`, or reaches
   `--session-at` within the look-ahead `ahead`; or
-- a carried week reaches `--week-at` within the look-ahead.
+- a carried week reaches `--week-at` within the look-ahead; or
+- the last good reading is older than the age limit below, and one of these
+  weeks has no rate and was last read within `--margin` of `--week-at`. The
+  figures are whole per cents and the series is short, so a week about to run
+  out can show no rise.
 
-A login that a week alone makes due is decided on its carried session and that
-week, and any other on the substituted figure below. The series holds its
-last few points only, and nothing more is kept for this rule.
+A login that a carried week alone makes due is decided on its carried session
+and that week, and any other on the substituted figure below. The series holds
+its last few points only, and nothing more is kept for this rule.
 
 When the session did not rise between two such points, or the series holds
 fewer than two, there is no rate to carry it by. A stay then rests on the
-last good reading only while it is no older than the age limit. After that the
-live login is left as below, but only for a login that is better than its
-last good reading: nothing shows that the live login is fuller than it was, so
-the target needs `--margin` more headroom than that reading left it (its
-session and its all-models week, whichever leaves less). When no login has
-that much, the failed-probe rules below apply, and a 429 is not counted by
+last good reading only while it is no older than the age limit, as it does for
+a week near `--week-at` with no rate. After that the live login is left as
+below, but only for a login that is better than its last good reading: nothing
+shows that the live login is fuller than it was, so the target needs
+`--margin` more headroom than the live login was last seen to have (its
+session, its all-models week and the week of each model that `--models` names,
+or of every model when it names none, whichever leaves least). When no login
+has that much, the failed-probe rules below apply, and a 429 is not counted by
 them. A plan login whose kept reading shows less headroom than that is not
 read again in the cycle. The age limit is the larger of the passive-reading
 age limit (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`, 300 seconds by
