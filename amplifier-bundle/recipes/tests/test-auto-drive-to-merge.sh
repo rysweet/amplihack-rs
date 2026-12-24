@@ -425,7 +425,14 @@ GH
   page reviewer "$first"$'\n\nkept' >> pages
   run_post duplicate-on-later-page true "$head40" 'user read'
 
-  export AUTODRIVE_ROUND_RECORD="$fixture/round.json"
+  # #2568: the record path is the runner's RECIPE_VAR_, never the bare alias.
+  mkdir -p decoy
+  export RECIPE_VAR_autodrive_round_record="$fixture/round.json" AUTODRIVE_ROUND_RECORD="$fixture/decoy/round.json"
+  verdict_command="$(awk '/- id: "step-03-extract-crusty-verdict"/ {f=1} f && /^    output:/ {exit}
+    f && sub(/^      /, "")' "$recipe")"
+  env -u RECIPE_VAR_crusty_review bash -c "$verdict_command" >/dev/null 2>&1
+  [ -f round.json.findings ]
+  [ ! -e decoy/round.json.findings ]
   export RECIPE_VAR_reviewed_head_sha="$head40" RECIPE_VAR_crusty_fix_evidence="{\"head_sha\":\"$head40\"}"
   RECIPE_VAR_crusty_verdict_posted="$(cat out)" RECIPE_VAR_autodrive_dry_run=false bash -c "$record_command" >/dev/null
   grep -Fxq "CLEAN $head40" crusty-verdict-posted.txt

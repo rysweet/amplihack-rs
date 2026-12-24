@@ -35,7 +35,7 @@ if [ -s "$STUB_LOG/open.jsonl" ]; then
   url=$(bash "$AMPLIHACK_HOME/amplifier-bundle/tools/autodrive_followups.sh" group --repo o/r --pr 7 \
     --findings "$STUB_LOG/open.jsonl" 2>>"$STUB_LOG/group.err")
   jq -cn --arg u "$url" --slurpfile f "$STUB_LOG/open.jsonl" \
-    '{{action:"continue", args:{{}}, outcomes:[$f[] | {{name:("minor:" + .id), status:"met", treatment:"filed", evidence:$u, reason}}], why:"Grouped."}}'
+    '{{action:"continue", args:{{}}, outcomes:[$f[] | {{name:.name, status:"met", treatment:"filed", evidence:$u, reason}}], why:"Grouped."}}'
 elif [ "{end}" = merge ]; then
   jq -c --arg h "$head" '{{action:"merge", args:{{head:$h}}, outcomes:('"$restate"'), why:"Every finding is an item of the issue."}}' "$R"
 else
