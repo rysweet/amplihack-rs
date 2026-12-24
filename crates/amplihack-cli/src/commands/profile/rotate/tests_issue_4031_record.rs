@@ -150,6 +150,36 @@ fn a_login_spent_for_the_model_is_read_again_after_its_text_shows_room() {
     });
 }
 
+/// Issue #4044: `alder` is reset in the middle of its week. The first text
+/// after that is an old one, so its Fable week is held at 100% with no record
+/// of a limit. A later text that shows room brings `alder` back, and one that
+/// shows the week spent leaves it out. Each cycle makes one additional read.
+#[test]
+fn a_week_of_the_model_taken_from_an_old_text_ends_with_a_later_text() {
+    for (fable, back) in [(0.0, true), (100.0, false)] {
+        with_records(&["alder"], &[], |f, c, t0| {
+            let end = Some(t0 + 3 * DAY);
+            set("alder", reading(Some((0.0, t0 + 4 * HOUR)), 0.0, end));
+            shows("alder", t0, (30.0, 40.0), Some(100.0));
+            cycle(c, t0 + STEP, false);
+            assert_eq!(runs("alder"), 1, "{}", f.log());
+            assert!(!f.live_is("alder"), "{}", f.log());
+            shows("alder", t0, (0.0, 0.0), Some(fable));
+            for i in 2..8 {
+                if f.live_is("alder") {
+                    break;
+                }
+                let made = || reads("alder") + reads("spare") + runs("alder");
+                let before = made();
+                cycle(c, t0 + STEP * i, false);
+                let more = made() - before;
+                assert!(more == 1 || f.live_is("alder"), "{i} {more}: {}", f.log());
+            }
+            assert_eq!(f.live_is("alder"), back, "{fable}: {}", f.log());
+        });
+    }
+}
+
 /// 99% with `--week-at 98`, a text from before the last direct reading, and a
 /// text with no week for the model.
 #[test]
