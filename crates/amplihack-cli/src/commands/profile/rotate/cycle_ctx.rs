@@ -150,6 +150,9 @@ pub struct Ctx {
     /// Issue #3778: why each login's last probe failed, noted by the reads
     /// and written to the rotate log for a credit login.
     pub(in crate::commands::profile::rotate) probe_whys: ProbeWhys,
+    /// Issue #4045: the login whose read is one request while the walk makes
+    /// its first reads (`walk_recheck::once`).
+    pub(in crate::commands::profile::rotate) read_once: std::sync::Mutex<Option<ProfileName>>,
     /// Issue #3916: why each config folder last got no approved account
     /// move, so a lasting cause is one line and not one every cycle.
     pub(in crate::commands::profile::rotate) approval_skips:
@@ -234,6 +237,7 @@ impl Ctx {
             entry_check: None,
             sign_in_claude: crate::commands::profile::sign_in_end::Claude::CacheOnly,
             probe_whys: ProbeWhys::default(),
+            read_once: Default::default(),
             approval_skips: Default::default(),
             shared_pending: Default::default(),
             limited: Default::default(),

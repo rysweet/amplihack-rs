@@ -14,6 +14,7 @@ use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, fleet, name, reporter, reporter_deployed,
 };
+use crate::commands::profile::rotate::spend_blocks::SESSION_LIMIT;
 use crate::commands::profile::usage_parse::UsageWindow;
 
 const HOUR: i64 = 3600;
@@ -104,6 +105,26 @@ fn a_failed_read_leaves_the_kept_reading_and_the_next_cycle_reads_the_next_login
         assert_eq!(p.windows.week, spent.windows.week);
         cycle(&mut c, t0 + 2 * STEP, false);
         assert_eq!([reads("alder"), reads("birch")], [2, 2]);
+    });
+}
+
+/// Issue #4045: a limit event on the live login makes a swap due, which does
+/// not wait for the read of `alder`, whose turn it is and who gives no answer.
+/// The next cycle makes that read.
+#[test]
+fn a_swap_after_a_limit_event_does_not_wait_for_the_additional_read() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t0| {
+        set("alder", week_at(100.0, t0 + 3 * DAY));
+        let mut c = watch(&f, reporter());
+        cycle(&mut c, t0, false);
+        set("alder", Probed::failed());
+        f.limit("work", SESSION_LIMIT, t0 + HOUR);
+        cycle(&mut c, t0 + STEP, true);
+        assert!(f.live_is("spare"), "{}", f.log());
+        assert_eq!(reads("alder"), 1, "{}", f.log());
+        cycle(&mut c, t0 + 2 * STEP, false);
+        assert_eq!(reads("alder"), 2, "{}", f.log());
     });
 }
 

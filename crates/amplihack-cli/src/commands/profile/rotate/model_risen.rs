@@ -67,6 +67,29 @@ pub(in crate::commands::profile::rotate) fn risen(
     name: &ProfileName,
     p: &Probed,
 ) -> Option<f64> {
+    risen_of(ctx, m, name, p, |_| true)
+}
+
+/// Issue #4043: [`risen`] of the models that `--overflow-ignores-model-week`
+/// does not name.
+pub(in crate::commands::profile::rotate) fn risen_not_ignored(
+    ctx: &Ctx,
+    m: &Measurement,
+    name: &ProfileName,
+    p: &Probed,
+) -> Option<f64> {
+    let ignored = &ctx.settings.overflow_ignores_model_week;
+    risen_of(ctx, m, name, p, |w| !ignored.contains(&w.label))
+}
+
+/// [`risen`] of the weeks that `of` takes.
+fn risen_of(
+    ctx: &Ctx,
+    m: &Measurement,
+    name: &ProfileName,
+    p: &Probed,
+    of: impl Fn(&UsageWindow) -> bool,
+) -> Option<f64> {
     if ctx.read_only || measure::mode_quiet() == ProbeMode::Direct {
         return None;
     }
@@ -74,7 +97,7 @@ pub(in crate::commands::profile::rotate) fn risen(
     let known = m.seen.extra.model_evidence.as_ref()?.get(name)?;
     let week = p.windows.week.map(|w| (w.used, w.resets_at));
     (p.windows.week_models.iter())
-        .filter(|w| named(s.models, w) && kept(w, p, m.measured_at))
+        .filter(|w| named(s.models, w) && kept(w, p, m.measured_at) && of(w))
         .filter(|w| w.used_percentage < f64::from(s.week_at))
         .map(|w| {
             let then = known.all_models.get(&w.label).copied();

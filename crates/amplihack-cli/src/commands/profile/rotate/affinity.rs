@@ -16,7 +16,7 @@
 //! `affinity`; `limit-resume` reads that record and adds the warning to the
 //! resume it sends. The rotate log and `rotate status` report the same
 //! outcome. Nothing here can stop or undo a swap.
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason};
+use super::super::decide::{Decision, Measured, Probed, Reading, Reason, target};
 use super::super::fresh::live::{self, Outlook};
 use super::super::identify::Account;
 use super::super::overflow::{OverflowInput, Verdict, decide_restricted};
@@ -187,7 +187,9 @@ fn restricted(
 /// the verdict lists the plan logins whose stored reset has passed
 /// ([`Verdict::passed`], from the decision on the outlook's figures), so the
 /// cycle reads them again before it alerts, as it does for an ALERT on the
-/// measured reading. A stay lists none.
+/// measured reading. Issue #4043: with `Outlook::quiet` the measured verdict
+/// stands in place of that ALERT, and lists them all the same. Any other stay
+/// lists none.
 pub(in super::super) fn with_outlook(
     snap: &Snap,
     input: &OverflowInput<'_>,
@@ -211,7 +213,15 @@ pub(in super::super) fn with_outlook(
         swapped_at: None,
         ..*input
     };
-    let (on_outlook, passed) = outlook(snap, &figured, measured, eligible);
+    // Issue #4036: a login with less room than the live one was last seen to
+    // have is no target of a move made only for the age of that reading.
+    let enough = |c: &Measured| {
+        let room = target::fit(c, s.target_week_max);
+        o.floor == 0 || room.is_ok_and(|r| u16::from(r) >= o.floor)
+    };
+    let pairs = measured.iter().zip(eligible);
+    let eligible: Vec<bool> = pairs.map(|(c, e)| *e && enough(c)).collect();
+    let (on_outlook, passed) = outlook(snap, &figured, measured, &eligible);
     // A failed reading's ALERT is the failed-probe rules' own; the outlook
     // lists no logins to read again for it.
     let passed = if *real == Reading::Failed {
@@ -219,11 +229,16 @@ pub(in super::super) fn with_outlook(
     } else {
         passed
     };
-    let v = live::with_outlook(verdict, on_outlook, o.basis, s, real);
-    if v.decision == Decision::Alert && !alert_before {
-        return Verdict { passed, ..v };
+    let v = live::with_outlook(verdict.clone(), on_outlook, o.basis, s, real);
+    if v.decision != Decision::Alert {
+        return v;
     }
-    v
+    let v = if o.quiet { verdict } else { v }; // Issue #4043.
+    if alert_before {
+        v
+    } else {
+        Verdict { passed, ..v }
+    }
 }
 
 /// Issue #2211: the decision on the outlook of a live plan login, for

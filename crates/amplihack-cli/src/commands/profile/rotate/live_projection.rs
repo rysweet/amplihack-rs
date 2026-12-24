@@ -40,10 +40,7 @@ impl Series {
         let last = self.points.back()?;
         let end = last.figure(f)?;
         let weekly = f != Figure::Session;
-        let same = |first: &Fig| match (first.resets, end.resets) {
-            (Some(a), Some(b)) => (a - b).abs() <= SAME_WINDOW_SECS,
-            _ => first.used <= end.used,
-        };
+        let same = |first: &Fig| first.same_window(&end);
         let over = |first: &Point| {
             let start = first.figure(f).filter(|s| !weekly || same(s))?;
             let span = last.observation_span(first, min_span)?;
@@ -58,6 +55,26 @@ impl Series {
         let whole = oldest.and_then(over);
         let newest = self.points.iter().rev().nth(1).and_then(over);
         whole.into_iter().chain(newest).reduce(f64::max)
+    }
+
+    /// Issue #4036: the newest figure `f` the series holds, when it was read
+    /// and the highest rate at which `f` rose between two points at least
+    /// `min_span` seconds apart, for a login whose reads answer HTTP 429:
+    /// what has not been seen since may have risen as fast as anything that
+    /// was. Points that far apart give the highest rate between two
+    /// neighbours, and it is never below [`Series::rate_of`]. A weekly rate
+    /// reads only the newest figure's window. No rate when nothing rose, and
+    /// `None` when no point holds the figure.
+    pub fn steepest(&self, f: Figure, min_span: i64) -> Option<(i64, Fig, Option<f64>)> {
+        let held = || self.points.iter().filter_map(|p| Some((p, p.figure(f)?)));
+        let (last, end) = held().next_back()?;
+        let mine = |x: &Fig| f == Figure::Session || x.same_window(&end);
+        let over = |(a, x): (&Point, Fig), (b, y): (&Point, Fig)| {
+            let r = (y.used - x.used) / b.observation_span(a, min_span)? as f64;
+            (mine(&x) && mine(&y) && r.is_finite() && r > 0.0).then_some(r)
+        };
+        let rates = held().flat_map(|a| held().filter_map(move |b| over(a, b)));
+        Some((last.at, end, rates.reduce(f64::max)))
     }
 
     /// Issue #3962: notes that a cycle begins at `t`. A second call with the
@@ -89,6 +106,17 @@ impl Series {
 pub struct Fig {
     pub used: f64,
     pub resets: Option<i64>,
+}
+
+impl Fig {
+    /// Whether this weekly figure is of the window of the later one, `end`:
+    /// reset times within [`SAME_WINDOW_SECS`], or one unknown and no fall.
+    fn same_window(&self, end: &Self) -> bool {
+        match (self.resets, end.resets) {
+            (Some(a), Some(b)) => (a - b).abs() <= SAME_WINDOW_SECS,
+            _ => self.used <= end.used,
+        }
+    }
 }
 
 /// Issue #3977: a reading's all-models week and its per-model weeks, one

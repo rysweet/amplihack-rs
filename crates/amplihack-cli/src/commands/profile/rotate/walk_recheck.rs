@@ -19,9 +19,18 @@
 //! a direct reading shows no model's week, so it cannot end the record
 //! (`model_limit.rs`). The text gives the login's model weeks only
 //! ([`run_text`]). Its other figures, and any swap to it, still rest on a
-//! direct reading, and the walk reads it directly as before. No text is run in
-//! a cycle with a limit event on the live login: it takes longer than a direct
-//! read, and the swap off that login is due (issue #3997).
+//! direct reading, and the walk reads it directly as before.
+//!
+//! Issue #4044: a login that no record keeps out, but whose week of a model
+//! the host names was last read at or above `--week-at`, takes its turns by
+//! turns: by its text when its last direct read is as new as its last text or
+//! newer, else directly. That week can come from a text older than a reset,
+//! which only a later text corrects. After a reset the direct read shows it
+//! first, since a text with lower figures than the kept reading is an old one.
+//!
+//! No login is read for this rule in a cycle with a limit event on the live
+//! login: the swap off that login is due (issue #3997) and would wait for the
+//! answer (issue #4045). The turn stays with the login for the next cycle.
 //!
 //! The login whose last read of its kind is oldest goes first, one never
 //! read in its kind before the others, then name order. An attempt counts as
@@ -31,8 +40,9 @@
 //!
 //! The direct read goes with the first batch of the walk (`walk_read.rs`)
 //! and the text run follows it, within the limit of the live login's text
-//! (`Ctx::model_weeks`) and half of what is left of the cycle's deadline. So
-//! the rule adds one read to a cycle at most. No timer, retry, poll or
+//! (`Ctx::model_weeks`) and half of what is left of the cycle's deadline.
+//! Issue #4045: no text run follows a direct read that fails ([`once`]). So
+//! the rule adds one request to a cycle at most. No timer, retry, poll or
 //! setting is added.
 
 use super::super::decide::Cycle;
@@ -40,6 +50,7 @@ use super::super::{Stored, models_belong};
 use super::due;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::Ctx;
+use crate::commands::profile::rotate::decide::target::model_room::named;
 use crate::commands::profile::rotate::decide::{Measured, Probed, session_room, target};
 use crate::commands::profile::rotate::fresh::{made_read, read_at};
 use crate::commands::profile::rotate::ledger::RotateLedger;
@@ -48,6 +59,7 @@ use crate::commands::profile::rotate::ledger::model_limit::ModelLimits;
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::Snap;
 use crate::commands::profile::usage_parse::UsageWindow;
+use std::sync::PoisonError;
 use std::time::Instant;
 
 /// A login and the kept reading that stands for it.
@@ -69,39 +81,53 @@ impl Picked {
 /// The ledger, and those of its records that count on this host.
 struct Limited(RotateLedger, ModelLimits);
 
+/// Why a login with session room and all-models room is kept out for a model.
+enum Held {
+    /// A recorded limit stands.
+    Record,
+    /// The last figure of the model's week is at or above `--week-at`.
+    Week,
+}
+
 impl Limited {
-    /// `None` when no text can be read, when the live login has a limit event
-    /// in this cycle, or with no ledger.
-    fn load(ctx: &Ctx, snap: &Snap) -> Option<Self> {
+    /// `None` when no text can be read, or with no ledger.
+    fn load(ctx: &Ctx) -> Option<Self> {
         ctx.model_read?;
-        if (snap.measured_live()).is_some_and(|n| ctx.limited.contains_key(n)) {
-            return None;
-        }
         let l = ctx.rs.load_ledger().ok().flatten()?;
         let counted = l.model_limits.counted(ctx.settings.models);
         Some(Self(l, counted))
     }
 
-    /// Whether a record standing at `at` keeps out the login `n`, which has
-    /// session room and all-models room by its kept reading and its peaks. A
-    /// measured week of the model does not take part: a text shows both.
-    fn holds(&self, ctx: &Ctx, (n, kept): (&ProfileName, &Probed), at: i64) -> bool {
+    /// What keeps out the login `n` at `at` for a model the host names, when
+    /// it has session room and all-models room by its kept reading and its
+    /// peaks. A record goes before a measured week: a text shows both.
+    fn holds(&self, ctx: &Ctx, (n, kept): (&ProfileName, &Probed), at: i64) -> Option<Held> {
         let s = &ctx.settings;
-        let weeks = (kept.windows.week_models.as_slice(), s.week_at);
+        let weeks = kept.windows.week_models.as_slice();
         let mut records = self.1.of_login(n.as_str());
-        if !records.any(|(model, rec)| rec.stands(model, at, weeks)) {
-            return false;
-        }
+        let full = |w: &UsageWindow| {
+            let open = w.resets_at.is_some_and(|r| r > at);
+            open && named(s.models, w) && w.used_percentage >= f64::from(s.week_at)
+        };
+        let held = if records.any(|(model, rec)| rec.stands(model, at, (weeks, s.week_at))) {
+            Held::Record
+        } else if weeks.iter().any(full) {
+            Held::Week
+        } else {
+            return None;
+        };
         let mut p = kept.clone();
         p.set_model_weeks(Vec::new());
         let m = Measured::new(n.clone(), &self.0.high_water.floor(n.as_str(), &p, at));
-        target::room_below_at(&m, s) && session_room::has_room(s, f64::INFINITY, &m)
+        let room = target::room_below_at(&m, s) && session_room::has_room(s, f64::INFINITY, &m);
+        room.then_some(held)
     }
 }
 
 /// The login the cycle at `at` reads for this rule, with the reading the
 /// watch kept of it. One to be read directly is taken from `to_read` or
-/// `spent`; one to be read by its text stays there.
+/// `spent`; one to be read by its text stays there. `None` in a cycle with a
+/// limit event on the live login.
 pub(super) fn pick(
     ctx: &Ctx,
     snap: &Snap,
@@ -109,18 +135,40 @@ pub(super) fn pick(
     spent: &mut Vec<Kept>,
     at: i64,
 ) -> Option<Picked> {
+    if (snap.measured_live()).is_some_and(|n| ctx.limited.contains_key(n)) {
+        return None;
+    }
     let overflow = snap.decision_overflow();
-    let limited = Limited::load(ctx, snap);
+    let limited = Limited::load(ctx);
+    // When the login of `who`, whose kept reading is `kept`, was last read in
+    // that way, an attempt included.
+    let last_read = |who: &Rechecked, kept: &Probed| {
+        let read = if who.text {
+            let key = snap.measured_account(&who.name).map(|a| a.usage_key());
+            let weeks = key.and_then(|key| ctx.stored.models(key));
+            weeks
+                .into_iter()
+                .flatten()
+                .filter_map(|w| w.observed_at)
+                .max()
+        } else {
+            kept.observed_at
+        };
+        read.max(ctx.stored.tried.get(who).copied())
+    };
     // `unread`: whether the login is left unread for its kept reading.
     let picked = |n: &ProfileName, kept: Probed, unread: bool| {
-        let text = limited
-            .as_ref()
-            .is_some_and(|l| l.holds(ctx, (n, &kept), at));
-        let who = Rechecked {
+        let held = limited.as_ref().and_then(|l| l.holds(ctx, (n, &kept), at));
+        let [text, direct] = [true, false].map(|text| Rechecked {
             name: n.clone(),
             text,
+        });
+        let who = match held {
+            Some(Held::Record) => text,
+            Some(Held::Week) if last_read(&text, &kept) <= last_read(&direct, &kept) => text,
+            _ => direct,
         };
-        (text || unread).then_some(Picked { who, kept })
+        (held.is_some() || unread).then_some(Picked { who, kept })
     };
     let waits = |n: &ProfileName| {
         let account = snap.measured_account(n)?;
@@ -130,24 +178,10 @@ pub(super) fn pick(
         let belongs = |p: &Probed| models_belong(ctx, snap, n, p);
         let kept = ctx.stored.usable(n, at, i64::MAX).filter(belongs)?;
         let unread = (ctx.stored.lows.get(n)).is_some_and(|low| low.waits())
-            || due::kept_no_room(ctx, n, at, f64::INFINITY, belongs).is_some();
+            || due::kept_no_room(ctx, n, at, (f64::INFINITY, 0), belongs).is_some();
         picked(n, kept, unread)
     };
-    let last = |p: &Picked| {
-        let read = if p.who.text {
-            let key = snap.measured_account(&p.who.name).map(|a| a.usage_key());
-            let weeks = key.and_then(|key| ctx.stored.models(key));
-            weeks
-                .into_iter()
-                .flatten()
-                .filter_map(|w| w.observed_at)
-                .max()
-        } else {
-            p.kept.observed_at
-        };
-        let tried = ctx.stored.tried.get(&p.who).copied();
-        (read.max(tried), p.who.name.clone())
-    };
+    let last = |p: &Picked| (last_read(&p.who, &p.kept), p.who.name.clone());
     let spent_ones = spent.iter().filter_map(|(n, p)| picked(n, p.clone(), true));
     let found = spent_ones
         .chain(to_read.iter().filter_map(waits))
@@ -157,6 +191,16 @@ pub(super) fn pick(
         spent.retain(|(n, _)| n != name);
     }
     Some(found)
+}
+
+/// Issue #4045: makes the walk's first reads, with that of the login `picked`
+/// held to its one request (`RowReader::once`).
+pub(super) fn once<T>(ctx: &Ctx, picked: Option<&Picked>, reads: impl FnOnce() -> T) -> T {
+    let set = |name| *ctx.read_once.lock().unwrap_or_else(PoisonError::into_inner) = name;
+    set(picked.and_then(Picked::direct).cloned());
+    let got = reads();
+    set(None);
+    got
 }
 
 /// Ends the direct read of the login [`pick`] gave in the cycle `c`. With a

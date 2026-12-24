@@ -20,7 +20,6 @@ use super::super::overflow::Tag;
 use super::super::swap_back;
 use super::Reread;
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::usage_source::SourceEnv;
@@ -75,7 +74,7 @@ fn reread_configured(
     left: Duration,
     live: bool,
 ) -> (Probed, Option<ProbeLabel>) {
-    let mut reader = measure::reader(ctx, configured_env(left), 1, now());
+    let mut reader = measure::reader(ctx, configured_env(left), 1, (ctx.now)());
     // Issue #4026: the cycle's measurement has completed the live reading.
     reader.model_weeks = None;
     let p = reader.profile(name, live);

@@ -98,6 +98,8 @@ pub(super) fn on_evidence(
         session,
         week,
         basis: Basis::Substituted,
+        floor: 0,
+        quiet: false,
         evidence: Some(evidence),
     });
     let mut again = decide_with(ctx, snap, probe, probes, m.measured_at, &m.seen.extra)?;

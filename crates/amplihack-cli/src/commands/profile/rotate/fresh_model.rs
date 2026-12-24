@@ -30,7 +30,6 @@ use super::super::measure;
 use super::super::observe::{Measurement, model_evidence};
 use super::live::{Basis, old_text::older};
 use super::{Reread, reread};
-use crate::commands::profile::auto_switch::kit::now;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::ProbeMode;
 use crate::commands::profile::usage_parse::UsageWindow;
@@ -48,7 +47,7 @@ pub fn model_weeks_as_configured(ctx: &Ctx, name: &ProfileName, left: Duration) 
         return None;
     }
     env.mode = ProbeMode::Text;
-    let p = measure::reader(ctx, env, 1, now()).profile(name, false);
+    let p = measure::reader(ctx, env, 1, (ctx.now)()).profile(name, false);
     Some(measure::reading(name.as_str(), &p))
 }
 

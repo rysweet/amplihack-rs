@@ -20,15 +20,16 @@
 use super::super::super::cycle::Ctx;
 use super::super::super::damp::is_429;
 use super::super::super::decide::last_good::{last_good, session_reset};
-use super::super::super::decide::{Probed, Reading};
+use super::super::super::decide::{Probed, Reading, target};
 use super::super::super::measure::ProbeLabel;
 use super::super::super::observe::Measurement;
-use super::outlook::near;
+use super::outlook::{near, projected};
 use super::read_at;
-use super::series::{Fig, Held, Point, SESSION_WINDOW_SECS, Weeks, stale_at};
+use super::series::{Fig, Figure, Held, Point, SESSION_WINDOW_SECS, Weeks, stale_at};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::probe_limits::passive_max_age_from_env;
 use crate::commands::profile::usage_passive;
+use amplihack_utils::limit_model::LimitModel;
 
 /// The stored direct reading of the live login `name`, as a reading of this
 /// cycle, when it was taken after the live reading `m` measured, and is not
@@ -166,13 +167,19 @@ fn stored_full(ctx: &Ctx, name: &ProfileName, t: i64) -> Option<Point> {
 /// ([`last_due`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::commands::profile::rotate) struct Due {
-    /// The last good session figure, `--session-at` when none is usable.
+    /// The session figure to decide on: at least `--session-at`, or the
+    /// carried figure when a week alone makes the swap due.
     pub session: f64,
     pub week: f64,
     /// The time of the last good reading when the swap is due for its age
-    /// alone (a 429 past the age limit, the figure not near the line), and
-    /// `i64::MIN` when no reading is usable; `None` when the figure is near.
+    /// alone (a 429 past the age limit, no rate to carry the session or a
+    /// week within `--margin` of `--week-at` by), and `i64::MIN` when no
+    /// reading is usable; `None` when a carried figure is near.
     pub aged: Option<i64>,
+    /// Issue #4036: the least room now a target needs when the swap is due
+    /// for the reading's age alone: `--margin` more than the login was last
+    /// seen to have. 0 otherwise, and when no reading is usable.
+    pub floor: u16,
 }
 
 /// Issue #3962: the last known session and week figures of the live login
@@ -187,12 +194,22 @@ pub(in crate::commands::profile::rotate) struct Due {
 ///   failed read it is first carried to `t` at the series rate, when that
 ///   rises: a run of failed reads adds no point, so the figure alone would
 ///   give every cycle of the run the same answer while the login fills.
-/// - After an HTTP 429, a stay rests on the figure only while it is no older
-///   than the age limit, with a rate or none: a rate taken while the login
-///   was little used says nothing about the minutes since. The limit is the
+///   Issue #4036: after an HTTP 429 the rate is the highest the series saw
+///   ([`Series::steepest`](super::Series::steepest)).
+/// - Issue #4036: after an HTTP 429, the all-models week, or the week of a
+///   model that `--models` names, carried to `t` the same way, reaches
+///   `--week-at` within the look-ahead of the projection (`Series::ahead`).
+/// - After an HTTP 429 with no such rate for the session, or for one of those
+///   weeks whose last figure is within `--margin` of `--week-at`, a stay rests
+///   on the reading only while it is no older than the age limit. A week is
+///   read in whole per cents, so one about to run out can show no rise in the
+///   few points of the series. A week that no point holds, or that was higher
+///   in the last reading ([`last_weeks`]), has no rate. With no `--models` the
+///   week of every model counts here, at its rate if it has one. The limit is the
 ///   passive-reading age limit (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`),
 ///   as for a swap target's reading, and never less than one cycle, the
-///   look-ahead of the projection (`Series::ahead`).
+///   look-ahead. Issue #4036: nothing shows then that the login is fuller
+///   than it was, so a target needs more room than that ([`Due::floor`]).
 /// - After an HTTP 429 with no usable reading (none held, or its session
 ///   window has closed since), the reading counts as older than the limit.
 /// - The credit fallback is live because its plan windows are full, so its
@@ -214,17 +231,23 @@ pub(in crate::commands::profile::rotate) fn last_due(
         return None;
     }
     let span = i64::try_from(s.interval).unwrap_or(i64::MAX);
-    let rate = series.last_for(name).and_then(|_| series.rate(span));
+    let steepest =
+        |f| (series.last_for(name).filter(|_| refused)).and_then(|_| series.steepest(f, span));
+    let rate = if refused {
+        steepest(Figure::Session).and_then(|(_, _, r)| r)
+    } else {
+        series.last_for(name).and_then(|_| series.rate(span))
+    };
+    let at = f64::from(s.session_at);
     let week = week.or_else(|| series.week()).filter(|w| w.is_finite());
     let Some((last, week)) =
         (series.last_known(name, t).zip(week)).or_else(|| restored(ctx, name, t))
     else {
-        let session = f64::from(s.session_at);
-        let week = week.unwrap_or(0.0);
         return refused.then_some(Due {
-            session,
-            week,
+            session: at,
+            week: week.unwrap_or(0.0),
             aged: Some(i64::MIN),
+            floor: 0,
         });
     };
     let age = t.saturating_sub(last.at).max(0);
@@ -232,13 +255,65 @@ pub(in crate::commands::profile::rotate) fn last_due(
     let now = last.session + failed.map_or(0.0, |_| rate.unwrap_or(0.0).max(0.0) * age as f64);
     let limit = passive_max_age_from_env().0.max(ahead);
     let near = near(now, rate, s, ahead);
-    let too_old = refused && age.unsigned_abs() > limit;
-    let aged = (!near).then_some(last.at);
-    (near || too_old).then_some(Due {
-        session: last.session,
-        week,
+    // The weeks: each from its own newest point, with what it is carried to,
+    // and, past the age limit, as the last reading has it.
+    let weeks = || std::iter::once(Figure::Week).chain(LimitModel::ALL.map(Figure::Model));
+    let named = |f: &Figure| !matches!(f, Figure::Model(m) if !s.models.contains(*m));
+    let open = |f: &Fig| f.resets.is_none_or(|r| r > t);
+    let point = |f: Figure| {
+        let (read, w, r) = steepest(f).filter(|(_, w, _)| open(w))?;
+        let on = t.abs_diff(read).saturating_add(ahead);
+        Some((w.used, r.map(|r| projected(w.used, r, on))))
+    };
+    let late = refused && age.unsigned_abs() > limit;
+    let read = late.then(|| last_weeks(ctx, name, t)).flatten();
+    let read = |f: Figure| Some(read?.figure(f).filter(open)?.used);
+    let week_at = f64::from(s.week_at);
+    let full = (weeks().filter(named).filter_map(|f| point(f)?.1))
+        .filter(|w| *w >= week_at)
+        .reduce(f64::max);
+    let flat = |f: Figure| {
+        let used = match (point(f), read(f)) {
+            // Seen to rise, so `full` answers for it.
+            (Some((p, Some(_))), r) if named(&f) && r.is_none_or(|r| r <= p) => return false,
+            (Some((p, on)), r) => on.unwrap_or(p).max(r.unwrap_or(p)),
+            (None, r) => r.unwrap_or(0.0),
+        };
+        used >= week_at - f64::from(s.margin)
+    };
+    let counted = |f: &Figure| s.models.is_empty() || named(f);
+    let too_old = late && (rate.is_none() || weeks().filter(counted).any(flat));
+    let aged = (!near && full.is_none()).then_some(last.at);
+    let floor = || {
+        let seen = weeks().flat_map(|f| [point(f).map(|(used, _)| used), read(f)]);
+        let seen = Reading::Measured {
+            session: last.session,
+            week: seen.flatten().fold(week, f64::max),
+        };
+        target::relief_floor(target::live_room(&seen, false), s.margin)
+    };
+    (near || too_old || full.is_some()).then(|| Due {
+        session: if near || aged.is_some() {
+            at.max(last.session)
+        } else {
+            now
+        },
+        week: full.map_or(week, |w| w.max(week)),
         aged,
+        floor: aged.map_or(0, |_| floor()),
     })
+}
+
+/// Issue #4036: the weeks of the live login `name` as last known, each
+/// model's among them, also after a direct read that gave no such week: from
+/// the reading the watch keeps of the login or, after a restart, from the
+/// stored one ([`stored_full`]).
+fn last_weeks(ctx: &Ctx, name: &ProfileName, t: i64) -> Option<Point> {
+    let kept = ctx.stored.kept(name).map(|(_, p)| Point {
+        weeks: Weeks::of(p),
+        ..Point::default()
+    });
+    kept.or_else(|| stored_full(ctx, name, t))
 }
 
 /// Issue #3962, review finding 1: the time of the live login's last good

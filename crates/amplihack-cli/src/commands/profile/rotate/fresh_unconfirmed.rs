@@ -6,7 +6,8 @@
 //! (`Seen::live_exempt`): on a #3879 exemption (the credit fallback, or a
 //! sign-in ending within the margin), or, by issues #3962 and #3943, on a
 //! swap due from its last good reading, its projection to the clock, or a
-//! reading older than the age limit (`Reason::Projected`). After a 429 in the
+//! reading older than the age limit that no rate carries on, or that has a
+//! flat week near `--week-at` (`Reason::Projected`). After a 429 in the
 //! cycle, a live credit login that met a limit cannot run either
 //! (round 6, finding 29). Otherwise a move off a live credit login keeps the
 //! rules of #3728.
@@ -27,10 +28,11 @@
 //! left unread), otherwise the stay or ALERT.
 //!
 //! Review finding 1 on #3962: when the live login is left only for the age
-//! of its reading ([`aged`]: not near its line, not at 100%, with no limit
-//! event, and with no sign-in ending within the margin), a candidate whose
-//! good reading is no newer than the live login's own is not taken
-//! ([`newer`]). When the gate then ends with no move, the login stays and the
+//! of its reading ([`aged`]: with no rate to carry its session, or a week
+//! near `--week-at`, by (issue #4036), no carried figure near its line, not
+//! at 100%, with no limit event, and with no sign-in ending within the
+//! margin), a candidate whose good reading is no newer than the live login's
+//! own is not taken ([`newer`]). When the gate then ends with no move, the login stays and the
 //! log says why. A login whose sign-in ends within the margin is left
 //! whatever the swap reason (issue #3943), so it keeps the last resort.
 //!

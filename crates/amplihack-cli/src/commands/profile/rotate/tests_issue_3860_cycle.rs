@@ -596,6 +596,8 @@ fn decide_on_projection(f: &Fleet, live: Probed, table: &[(&str, Probed)]) -> Me
         session: projected(82.0, 1.0, 60),
         week: 30.0,
         basis: Basis::Projected,
+        floor: 0,
+        quiet: false,
         evidence: None,
     });
     let probes = table.iter().map(|(n, p)| (name(n), p.clone())).collect();

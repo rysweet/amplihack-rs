@@ -64,7 +64,7 @@ fn measure_read(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
         at: Some(t),
         ..Taken::default()
     };
-    auto_switch::record_taken(root, [(&o, taken)])?;
+    auto_switch::record_taken(root, [(&o, taken)], t)?;
     let others = (snap.candidates.iter())
         .map(|c| (c.clone(), reading_of(c.as_str())))
         .collect();

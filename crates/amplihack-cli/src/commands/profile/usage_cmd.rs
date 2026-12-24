@@ -458,7 +458,9 @@ pub(super) fn run(store: &ProfileStore, names: &[String], opts: UsageOpts) -> Re
         no_refresh: no_refresh_dirs(store),
         overflow: super::overflow::overflow_names(store.root()),
         excluded: Some(excluded),
+        once: None,
         now,
+        clock: now_secs,
         keep_raw: raw,
         record_usage: false, // The command records its rows together after output.
         live_unstored: false,
@@ -1003,7 +1005,13 @@ fn print_codex_last(output: Output, codex: Option<CodexRead>, time: &TimeView) {
 fn record(store: &ProfileStore, rows: &[Row], swapped: Option<&ProfileName>, at: i64, json: bool) {
     let mut observed = observations_at(rows, at);
     observed.retain(|(o, _)| swapped.is_none_or(|s| o.profile != s.as_str()));
-    persist(store, observed.iter().map(|(o, t)| (o, *t)), json);
+    let recorded_at = now_secs();
+    persist(
+        store,
+        observed.iter().map(|(o, t)| (o, *t)),
+        recorded_at,
+        json,
+    );
 }
 
 /// The selected profile whose login is live in `~/.claude`, printing at
@@ -1477,7 +1485,14 @@ pub(super) struct RowReader {
     /// Issue #3813: `profile usage` alone reads them, with the stored token
     /// only, through [`RowReader::stored_only`].
     pub(super) excluded: Option<Vec<ProfileName>>,
+    /// Issue #4045: the login a rotate cycle reads in addition
+    /// (`walk_recheck.rs`). Its read is one request: when the usage endpoint
+    /// gives no figures, no `claude` run follows.
+    pub(super) once: Option<ProfileName>,
     pub(super) now: i64,
+    /// Issue #4097: the clock a reading is dated and recorded by: the cycle's
+    /// in the rotator, the system clock in the command.
+    pub(super) clock: fn() -> i64,
     pub(super) keep_raw: bool,
     /// Rotator reads record their observations before returning the result.
     /// The usage command records its completed rows as one batch instead.
@@ -1636,10 +1651,16 @@ impl RowReader {
         let login = identity();
         #[cfg(not(unix))]
         let login = None;
-        let unstored;
+        let own;
         let env = if live {
-            unstored = self.live_env();
-            &unstored
+            own = self.live_env();
+            &own
+        } else if self.env.mode == ProbeMode::Ordered && self.once.as_ref() == Some(name) {
+            own = SourceEnv {
+                mode: ProbeMode::Direct,
+                ..self.env.clone()
+            };
+            &own
         } else {
             &self.env
         };
@@ -1673,7 +1694,7 @@ impl RowReader {
         };
         // Issue #3486: when the read ended, not when the cycle began; a read
         // can finish in a later cycle.
-        let read_at = now_secs();
+        let read_at = (self.clock)();
         let unchanged = !live
             || live_before
                 .as_ref()
@@ -1689,6 +1710,7 @@ impl RowReader {
             persist(
                 &self.store,
                 [(&o, taken(p.source, read_at, p.model_login))],
+                (self.clock)(),
                 false,
             );
         }
@@ -1745,7 +1767,7 @@ impl RowReader {
         login: [u8; 32],
         read: &UsageReport,
     ) -> bool {
-        let now = now_secs().max(self.now);
+        let now = (self.clock)().max(self.now);
         let mut kept = auto_switch::StoredUsage::load(self.store.root())
             .map_or_else(Vec::new, |s| s.model_weeks(name.as_str(), login, now));
         kept.retain(|w| weeks.named(&w.label));
@@ -3493,10 +3515,12 @@ pub(super) fn persist_messages(outcome: &RecordOutcome, json: bool) -> Vec<Strin
     }
 }
 
-/// Records the readings after output is printed. Every failure is a warning.
+/// Records the readings at `now`, after output is printed. Every failure is a
+/// warning.
 fn persist<'a>(
     store: &ProfileStore,
     observed: impl IntoIterator<Item = (&'a Observation, Taken)>,
+    now: i64,
     json: bool,
 ) {
     let root = store.root();
@@ -3507,7 +3531,7 @@ fn persist<'a>(
         return;
     } else {
         let _record = USAGE_RECORD.lock().unwrap_or_else(PoisonError::into_inner);
-        match auto_switch::record_taken(root, observed) {
+        match auto_switch::record_taken(root, observed, now) {
             Ok(outcome) => outcome,
             Err(e) => {
                 eprintln!("auto-switch: {e}; usage record not updated");

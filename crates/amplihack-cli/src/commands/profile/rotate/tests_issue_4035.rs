@@ -39,8 +39,8 @@ fn on_a_stored_week(kept: f64, then: impl FnOnce(&Fleet, &mut Ctx, i64)) {
     });
 }
 
-/// Dates the stored reading a minute back. The store takes its times from the
-/// real clock, on which the cycles of a test may or may not share a second.
+/// Dates the stored reading a further minute back. The store takes the times
+/// of a cycle's readings from that cycle's clock.
 fn a_minute_old(f: &Fleet) {
     let state = State::new(&f.e.root).unwrap();
     let mut file = state.try_load_usage().unwrap();
@@ -205,6 +205,22 @@ fn a_model_both_flags_name_is_judged_with_its_rise() {
         text(None);
         assert_eq!(cycle(ctx), (1, true), "{}", f.log());
     });
+}
+
+/// Issue #4043: with no other login to take, that rise alone gives no ALERT.
+/// With `--models` alone it does.
+#[test]
+fn the_rise_of_a_model_both_flags_name_gives_no_alert() {
+    for (ignored, alert) in [(&["Fable"][..], false), (&[], true)] {
+        on_a_stored_week(88.0, |f, ctx, t0| {
+            other_at(f, 100.0);
+            ctx.settings.overflow_ignores_model_week = ModelSet::of(ignored);
+            set_week(23.0, t0 + 3 * DAY);
+            text(None);
+            assert_eq!(cycle(ctx), (1, false), "{}", f.log());
+            assert_eq!(f.log().contains("ALERT"), alert, "{}", f.log());
+        });
+    }
 }
 
 /// Two logins at 88%, and no text run answers: each week can have reached 95%.

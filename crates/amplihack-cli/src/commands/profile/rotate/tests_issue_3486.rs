@@ -11,6 +11,7 @@
 //! environment is set.
 
 use super::cycle::Ctx;
+use super::decide::target_seen::tests_issue_2910_fixture::{clock, set_clock};
 use super::measure::{self, probe_reading::NoDeadline};
 use super::{TuneFlags, settings};
 use crate::commands::profile::auto_switch::kit::{ReadingSource, State, USAGE};
@@ -101,7 +102,9 @@ fn usage_command_reader(s: &Setup, passive_max_age: u64) -> RowReader {
         no_refresh: None,
         overflow: Vec::new(),
         excluded: Some(Vec::new()),
+        once: None,
         now: chrono::Utc::now().timestamp(),
+        clock: || chrono::Utc::now().timestamp(),
         keep_raw: false,
         record_usage: false,
         live_unstored: false,
@@ -147,6 +150,23 @@ fn issue_3486_a_rotator_read_stands_in_for_the_usage_commands_request() {
     assert_eq!(row.source, Some(Source::Passive));
     assert_eq!(row.report.observed_at, Some(stored.observed_at));
     assert_eq!(usage_requests(&s), 1, "no request for a stored reading");
+}
+
+/// Issue #4097: a reading a cycle makes is stored at the time the cycle's
+/// clock shows, whether the system clock is behind it or ahead of it.
+#[test]
+fn issue_4097_a_cycles_reading_is_dated_by_the_cycles_clock() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let _env = EnvGuard::unset(ENV_CREDENTIAL_VARS);
+    for apart in [-600, 600] {
+        let mut s = setup();
+        let at = chrono::Utc::now().timestamp() + apart;
+        set_clock(at);
+        s.ctx.now = clock;
+        assert_eq!(rotator_read(&s, 300).source, Some(Source::Direct));
+        let stored = s.state.try_load_usage().unwrap().accounts[NAME].clone();
+        assert_eq!(stored.observed_at - at, 0, "the clocks are {apart} s apart");
+    }
 }
 
 #[test]
@@ -197,7 +217,7 @@ fn issue_3486_a_read_is_stored_at_its_time_never_later_than_the_recording() {
         at: Some(read_at),
         ..Default::default()
     };
-    auto_switch::record_taken(s.ctx.store.root(), [(&o, direct)]).unwrap();
+    auto_switch::record_taken(s.ctx.store.root(), [(&o, direct)], now).unwrap();
     let stored = load();
     assert_eq!(stored.source, ReadingSource::Direct);
     assert_eq!(stored.observed_at, read_at);
@@ -209,14 +229,13 @@ fn issue_3486_a_read_is_stored_at_its_time_never_later_than_the_recording() {
         at: Some(now + 3600),
         ..Default::default()
     };
-    auto_switch::record_taken(s.ctx.store.root(), [(&o, later)]).unwrap();
-    let recorded_by = chrono::Utc::now().timestamp();
+    auto_switch::record_taken(s.ctx.store.root(), [(&o, later)], now).unwrap();
     let stored = load();
-    assert!((now..=recorded_by).contains(&stored.observed_at));
-    assert!(stored.week_models[0].observed_at <= recorded_by);
+    assert_eq!(stored.observed_at, now);
+    assert_eq!(stored.week_models[0].observed_at, now);
 
     // A reading through `claude` stays a status-line reading.
-    auto_switch::record_taken(s.ctx.store.root(), [(&o, Taken::default())]).unwrap();
+    auto_switch::record_taken(s.ctx.store.root(), [(&o, Taken::default())], now).unwrap();
     assert_eq!(load().source, ReadingSource::Statusline);
 }
 
@@ -249,7 +268,7 @@ fn issue_3486_direct_keeps_version_1_and_an_unknown_source_rejects_the_whole_fil
         at: Some(now),
         ..Default::default()
     };
-    auto_switch::record_taken(root, [(&spare, direct), (&other, Taken::default())]).unwrap();
+    auto_switch::record_taken(root, [(&spare, direct), (&other, Taken::default())], now).unwrap();
 
     let raw = fs::read_to_string(s.state.dir.join(USAGE)).unwrap();
     let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -266,7 +285,7 @@ fn issue_3486_direct_keeps_version_1_and_an_unknown_source_rejects_the_whole_fil
     assert!(s.state.load_usage().accounts.is_empty());
 
     // The next recording rewrites the file with its own reading alone.
-    auto_switch::record_taken(root, [(&spare, Taken::default())]).unwrap();
+    auto_switch::record_taken(root, [(&spare, Taken::default())], now).unwrap();
     let file = s.state.try_load_usage().unwrap();
     assert_eq!(file.accounts.keys().collect::<Vec<_>>(), [NAME]);
 }

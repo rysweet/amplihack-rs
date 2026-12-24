@@ -245,14 +245,22 @@ fn the_alert_keeps_the_decisions_credit_availability_when_a_reset_defers_credit(
 /// reading is a stay; its outlook is at `--session-at`. The other plan logins
 /// are full, `p6`'s stored reset has passed and a session runs on the credit
 /// login. The ALERT the outlook gives waits for the re-read of `p6`, and the
-/// cycle moves to `p6` only when that reading has room.
+/// cycle moves to `p6` only when that reading has room. An outlook that gives
+/// no ALERT (issue #4043) stays, and the cycle reads `p6` all the same.
 #[test]
 fn an_alert_from_the_live_outlook_rereads_a_passed_reset_first() {
-    for (fresh, recovered) in [
+    let rows = [
         (roomy(), true),
         (still_full(), false),
         (Probed::failed(), false),
-    ] {
+    ];
+    let both = [false, true].map(|quiet| rows.clone().map(|(p, r)| (quiet, p, r)));
+    for (quiet, fresh, recovered) in both.into_iter().flatten() {
+        let no_move = if quiet {
+            Decision::Stay
+        } else {
+            Decision::Alert
+        };
         let f = issue_fleet(&[]);
         READS.with(|r| r.borrow_mut().clear());
         FRESH.with(|g| *g.borrow_mut() = vec![("p6".to_string(), fresh)]);
@@ -284,10 +292,12 @@ fn an_alert_from_the_live_outlook_rereads_a_passed_reset_first() {
             session: 96.0,
             week: 63.0,
             basis: Basis::Projected,
+            floor: 0,
+            quiet,
             evidence: None,
         });
         let m = decide(&ctx, below, probes, clock(), &Extra::default()).unwrap();
-        assert_eq!(m.decision, Decision::Alert);
+        assert_eq!(m.decision, no_move);
         let m = fresh::settle_timed(
             &ctx,
             &snap,
@@ -298,7 +308,7 @@ fn an_alert_from_the_live_outlook_rereads_a_passed_reset_first() {
             |live, probes, extra, at| decide(&ctx, live, probes, at, extra),
         )
         .unwrap();
-        assert_eq!(reads(), vec!["p6".to_string()]);
+        assert_eq!(reads(), vec!["p6".to_string()], "quiet: {quiet}");
         if recovered {
             assert!(
                 matches!(&m.decision, Decision::Swap { to, .. } if *to == name("p6")),
@@ -306,7 +316,7 @@ fn an_alert_from_the_live_outlook_rereads_a_passed_reset_first() {
                 m.decision
             );
         } else {
-            assert_eq!(m.decision, Decision::Alert);
+            assert_eq!(m.decision, no_move);
         }
     }
 }
