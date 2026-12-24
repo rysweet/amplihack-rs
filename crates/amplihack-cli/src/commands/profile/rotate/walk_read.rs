@@ -19,10 +19,6 @@
 //! - it is a credit login, read in the cycle, that takes the work below
 //!   `--session-at` (`overflow::credit::{takes, below}`, point 12).
 //!
-//! Issue #4034: on the credit fallback a plan login is confirmed only when
-//! the host would leave the fallback for it (`fallback_last::takes`), so the
-//! walk does not stop before a login it would take.
-//!
 //! The cycle decides at a confirmed candidate, after the last plan login it
 //! reads and before the first credit login, and when it reads no more. The
 //! walk ends when the decision is settled: a stay that needs no target (a
@@ -137,7 +133,6 @@ use super::super::super::decide::{Decision, Measured, Probed, Reason};
 use super::super::super::fresh::{self, made_read};
 use super::super::super::log::wake_msg::Unread;
 use super::super::super::measure::{Gathered, Live};
-use super::super::super::observe::affinity::fallback_last;
 use super::super::super::observe::{Measurement, Snap};
 use super::super::super::overflow::{Tag, credit};
 use super::super::Ctx;
@@ -308,11 +303,7 @@ fn confirms(
         let m = Measured::new(name.clone(), p);
         return made_read(p, at) && credit::takes(s, &m) && credit::below(s, &m);
     }
-    let on_fallback = snap
-        .measured_live()
-        .is_some_and(|n| s.credit_fallback.is(n));
-    let takes = || fallback_last::takes(s, &Measured::new(name.clone(), p));
-    made_read(p, at) && fresh::post::below(s, name, p) && (!on_fallback || takes())
+    made_read(p, at) && fresh::post::below(s, name, p)
 }
 
 /// Whether the decision `m` turns on the credit logins the walk has not

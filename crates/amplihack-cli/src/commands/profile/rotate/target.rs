@@ -29,8 +29,7 @@
 //!   apply.
 //! - Ranked ([`order`]): see its comment. Issue #4046: on one figure for the
 //!   session, the all-models week and the weeks of the models this host's
-//!   sessions use ([`model_room`]). Issue #4034: the credit fallback last
-//!   (`fallback_last.rs`).
+//!   sessions use ([`model_room`]).
 
 use super::super::settings::Settings;
 use super::{Measured, Reading, Reason, needs_swap};
@@ -207,18 +206,19 @@ fn week_of(m: &Measured) -> f64 {
     }
 }
 
-/// The ranking of two eligible logins with room now (F3): the group
-/// ([`Measured::place`]), so the credit fallback comes after every other
-/// login with room (#4034); then model room (#3689, #4026,
-/// [`model_room::class`]), session below `--session-at`, more room (#4046: for
-/// a host that names its models, [`model_room::room`]), lower week, not live
-/// elsewhere, name in byte order.
+/// The ranking of two eligible logins with room now (F3): one with room
+/// ([`Measured::with_room`]) live in no other rotator, then one live in another
+/// (#3157); then model room (#3689, #4026, [`model_room::class`]), session
+/// below `--session-at`, more room (#4046: for a host that names its models,
+/// [`model_room::room`]), lower week, not live elsewhere, name in byte order.
 pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Ordering {
     let class = |m: &Measured| model_room::class(s, m);
     let tier = |m: &Measured| past_at(m, s.session_at);
     let room = |(m, now): (&Measured, u8)| model_room::room(s, m).unwrap_or(now);
-    a.0.place(s)
-        .cmp(&b.0.place(s))
+    let with = |m: &Measured| m.with_room(s);
+    let group = |m: &Measured| (!with(m), with(m) && m.live_elsewhere);
+    group(a.0)
+        .cmp(&group(b.0))
         .then_with(|| class(a.0).cmp(&class(b.0)))
         .then_with(|| tier(a.0).cmp(&tier(b.0)))
         .then_with(|| room(b).cmp(&room(a)))
