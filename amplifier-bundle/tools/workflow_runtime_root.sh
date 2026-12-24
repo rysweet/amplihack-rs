@@ -10,35 +10,61 @@
 #
 # The root is $AMPLIHACK_RUNTIME_ROOT when that is set, otherwise
 # $XDG_RUNTIME_DIR/amplihack-runtime/<branch_name>, otherwise
-# /tmp/amplihack-runtime/<branch_name>. The locks, reflection, logs, metrics
-# and provenance folders are created under it.
+# ${TMPDIR:-/tmp}/amplihack-runtime-<uid>/<branch_name>, so two users of one
+# host never share a folder (issue #1995). The locks, reflection, logs, metrics
+# and provenance folders are created under it. Each folder, from the
+# amplihack-runtime one down, is mode 700. A folder that is a symlink or that
+# another user owns is refused.
 #
 # stdout : the runtime root, one line.
-# exit 0 : the folders exist.
-# exit 1 : no branch name was given, or the folders could not be created.
+# exit 0 : the folders exist and are private.
+# exit 1 : no branch name was given, or a folder could not be created or is
+#          not this user's own.
 
 set -u
+umask 077
 
 branch="${1:-}"
 if [ "$#" -ne 1 ] || [ -z "$branch" ]; then
     echo "ERROR: usage: workflow_runtime_root.sh <branch_name>" >&2
     exit 1
 fi
+case "/$branch/" in
+    */../*) echo "ERROR: branch name '$branch' holds a '..' component" >&2; exit 1 ;;
+esac
+
+private_dir() {
+    if [ ! -L "$1" ]; then
+        [ -d "$1" ] || mkdir -p -- "$1" || exit 1
+        [ ! -L "$1" ] && [ -O "$1" ] && chmod 700 "$1" && return 0
+    fi
+    echo "ERROR: runtime folder '$1' is a symlink or not this user's own (issue #1995)" >&2
+    exit 1
+}
 
 root="${AMPLIHACK_RUNTIME_ROOT:-}"
 if [ -z "$root" ]; then
     if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
-        root="${XDG_RUNTIME_DIR}/amplihack-runtime/${branch}"
+        root="${XDG_RUNTIME_DIR}/amplihack-runtime"
     else
-        root="/tmp/amplihack-runtime/${branch}"
+        root="${TMPDIR:-/tmp}"
+        root="${root%/}/amplihack-runtime-$(id -u)"
     fi
+    private_dir "$root"
+    rest="$branch/"
+    while [ -n "$rest" ]; do
+        part="${rest%%/*}"
+        rest="${rest#*/}"
+        [ -n "$part" ] || continue
+        root="$root/$part"
+        private_dir "$root"
+    done
+else
+    private_dir "$root"
 fi
 
-mkdir -p \
-    "${root}/locks" \
-    "${root}/reflection" \
-    "${root}/logs" \
-    "${root}/metrics" \
-    "${root}/provenance" || exit 1
+for folder in locks reflection logs metrics provenance; do
+    private_dir "$root/$folder"
+done
 
 printf '%s\n' "$root"

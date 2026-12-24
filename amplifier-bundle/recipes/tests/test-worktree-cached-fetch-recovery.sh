@@ -3,6 +3,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 TOOLS="$(cd -- "$SCRIPT_DIR/../../tools" && pwd -P)"
+# shellcheck source-path=SCRIPTDIR
 # shellcheck source=recipe-test-env.sh
 . "$SCRIPT_DIR/recipe-test-env.sh"
 amplihack_clear_git_repo_env

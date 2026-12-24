@@ -233,12 +233,18 @@ fn missing_planner_warns_then_refuses() {
 }
 
 /// API recommendations 1 and 2: step 4 accepts the planner's answer only on
-/// exit 0 with an output that starts with `<B>--wt-`.
+/// exit 0 with an action and an alias that starts with `<B>--wt-`.
 #[test]
 fn planner_output_is_validated() {
     for (case, body) in [
-        ("foreign name", "#!/usr/bin/env bash\necho other-branch\n"),
-        ("escaping path", "#!/usr/bin/env bash\necho ../../escape\n"),
+        (
+            "foreign name",
+            "#!/usr/bin/env bash\necho create other-branch\n",
+        ),
+        (
+            "escaping path",
+            "#!/usr/bin/env bash\necho create ../../escape\n",
+        ),
         ("exit 1", "#!/usr/bin/env bash\nexit 1\n"),
         ("exit 0, no output", "#!/usr/bin/env bash\nexit 0\n"),
     ] {
@@ -299,7 +305,7 @@ fn concurrent_create_does_not_remove_existing_worktree() {
     );
     fx.write_in(&taken, "other-run-work.txt", "in progress\n");
     let bundle = fx.bundle_with_planner(
-        "#!/usr/bin/env bash\n# Answers as the real planner did before the other run won.\nprintf '%s--wt-1\\n' \"$3\"\n",
+        "#!/usr/bin/env bash\n# Answers as the real planner did before the other run won.\nprintf 'create %s--wt-1\\n' \"$3\"\n",
     );
 
     let run = fx.step4(BRANCH, &[("AMPLIHACK_HOME", bundle.to_str().unwrap())]);
@@ -364,7 +370,7 @@ fn alias_ref_made_by_other_run_is_not_removed() {
     );
     fx.write_in(&taken, "other-run-work.txt", "in progress\n");
     let bundle = fx.bundle_with_planner(
-        "#!/usr/bin/env bash\n# Answers as the real planner did before the other run won.\nprintf '%s--wt-1\\n' \"$3\"\n",
+        "#!/usr/bin/env bash\n# Answers as the real planner did before the other run won.\nprintf 'reuse %s--wt-1\\n' \"$3\"\n",
     );
 
     let run = fx.step4(BRANCH, &[("AMPLIHACK_HOME", bundle.to_str().unwrap())]);

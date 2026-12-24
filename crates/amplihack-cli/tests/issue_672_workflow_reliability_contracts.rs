@@ -651,7 +651,7 @@ fn issue_780_workflow_worktree_exports_one_runtime_root_to_child_flows() {
         command,
         &[
             "workflow_runtime_root.sh",
-            "${XDG_RUNTIME_DIR:-/tmp}/amplihack-runtime/$BRANCH_NAME",
+            "${TMPDIR:-/tmp}/amplihack-runtime.XXXXXX",
             "export AMPLIHACK_RUNTIME_ROOT",
         ],
     );
@@ -661,7 +661,7 @@ fn issue_780_workflow_worktree_exports_one_runtime_root_to_child_flows() {
         &[
             "AMPLIHACK_RUNTIME_ROOT",
             "XDG_RUNTIME_DIR",
-            "/tmp/amplihack-runtime",
+            "amplihack-runtime",
         ],
     );
     assert!(

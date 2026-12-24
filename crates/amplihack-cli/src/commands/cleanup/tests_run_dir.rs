@@ -648,11 +648,11 @@ fn prepare_attempt_refuses_a_replaced_runtime_folder() {
 
     let err = format!("{:#}", ws.prepare_attempt().expect_err("must refuse"));
     assert!(err.contains("refusing to launch the step"), "{err}");
-    assert!(
-        ws.finish_checked(Outcome::Success, Vec::new(), None, false)
-            .is_err(),
-        "a replaced runtime folder fails the run"
-    );
+    let err = ws
+        .finish_checked(Outcome::Success, Vec::new(), None, false)
+        .expect_err("a replaced runtime folder fails the run");
+    let err = format!("{err:#}");
+    assert!(err.contains("runtime resource identity changed"), "{err}");
     assert!(rt.join("tmp/keep").is_file(), "replacement was removed");
 }
 

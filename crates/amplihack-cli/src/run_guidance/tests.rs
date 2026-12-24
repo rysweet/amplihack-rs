@@ -149,10 +149,7 @@ fn u1_pr_key_parity_with_the_shell_function_when_bash_and_git_exist() {
     // sibling tests in this binary call `set_var` on the same process-global
     // environment. That is a data race, and the lock is what prevents it.
     //
-    // Do not call `test_support::host_path()` from inside this block: its
-    // `OnceLock` initializer takes this same non-reentrant lock and would
-    // deadlock. `CHILD_PATH` below is a constant and takes no lock.
-    //
+    // `host_path()` is read first: its initializer takes this same lock.
     // The same lock also covers the two spawns below. `git` and `bash` are
     // resolved through `PATH`, and several install tests set the process-wide
     // `PATH` to one temp directory for the length of their own assertion;
@@ -160,6 +157,7 @@ fn u1_pr_key_parity_with_the_shell_function_when_bash_and_git_exist() {
     // this test rather than against the interleaving. One acquisition serves
     // both reasons — the lock is not reentrant, so taking it twice here
     // deadlocks the test.
+    let path = crate::test_support::host_path();
     let _env = crate::test_support::env_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -177,7 +175,7 @@ fn u1_pr_key_parity_with_the_shell_function_when_bash_and_git_exist() {
         .args(["init", "-q"])
         .current_dir(&repo)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("PATH", CHILD_PATH)
+        .env("PATH", &path)
         .status()
         .is_ok_and(|s| s.success());
     if !git_ok || !script.is_file() {
@@ -192,7 +190,7 @@ fn u1_pr_key_parity_with_the_shell_function_when_bash_and_git_exist() {
         ])
         .current_dir(&repo)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("PATH", CHILD_PATH)
+        .env("PATH", &path)
         .status()
         .is_ok_and(|s| s.success());
     assert!(remote_ok, "git remote add failed in {}", repo.display());
@@ -204,7 +202,7 @@ fn u1_pr_key_parity_with_the_shell_function_when_bash_and_git_exist() {
             repo.display()
         ))
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("PATH", CHILD_PATH)
+        .env("PATH", &path)
         .stdin(std::process::Stdio::null())
         .output();
     let Ok(out) = out else { return };

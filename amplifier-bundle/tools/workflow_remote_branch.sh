@@ -4,6 +4,11 @@
 #
 # Usage (executed, never sourced):
 #   workflow_remote_branch.sh [DIR]          DIR defaults to `.`
+#   workflow_remote_branch.sh --push-target [DIR]
+#
+# With --push-target (workflow-publish step 15), it prints the name only when it
+# differs from the local branch, and exits 1 when that name is not the
+# .branch_name of $RECIPE_VAR_worktree_setup.
 #
 # When <B> is checked out in the caller's own checkout, default-workflow step 4
 # puts the task worktree on a local alias, <B>--wt-<n>, that tracks origin/<B>.
@@ -29,6 +34,19 @@ set -euo pipefail
 # S7: an inherited repository, work tree or index must not redirect the reads.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
+if [ "${1:-}" = --push-target ]; then
+  shift
+  remote_name="$(bash "$0" "$@")" || exit 1
+  [ "$remote_name" != "$(git -C "${1:-.}" branch --show-current)" ] || exit 0
+  setup_branch="$(printf '%s' "${RECIPE_VAR_worktree_setup:-}" | jq -r '.branch_name // empty' 2>/dev/null)" || setup_branch=""
+  [ -z "$remote_name" ] || [ "$remote_name" = "$setup_branch" ] || {
+    echo "ERROR: push target '$remote_name' does not match worktree_setup.branch_name '$setup_branch'; refusing to push (issue #1762)." >&2
+    exit 1
+  }
+  printf '%s\n' "$remote_name"
+  exit 0
+fi
+
 if [ "$#" -gt 1 ]; then
   echo "usage: workflow_remote_branch.sh [DIR]" >&2
   exit 2
@@ -49,14 +67,10 @@ unchanged() { printf '%s\n' "$name"; exit 0; }
 case "$n" in ''|0*|*[!0-9]*) unchanged ;; esac
 
 # A default branch never has an alias, so its alias-shaped names stay as they are.
-case "$prefix" in main|master) unchanged ;; esac
-origin_head="$(git -C "$dir" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null || true)"
-origin_head="${origin_head#refs/remotes/origin/}"
-[ -z "$origin_head" ] || [ "$prefix" != "$origin_head" ] || unchanged
-if [ "$prefix" = "develop" ] \
-    && ! git -C "$dir" rev-parse --verify -q "refs/remotes/origin/HEAD^{commit}" >/dev/null 2>&1; then
-  unchanged
-fi
+default_rc=0
+bash "$(dirname "$0")/workflow_default_branch.sh" "$dir" "$prefix" || default_rc=$?
+[ "$default_rc" -ne 0 ] || unchanged
+[ "$default_rc" -eq 1 ] || { echo "ERROR: cannot tell whether '$prefix' is a default branch" >&2; exit "$default_rc"; }
 
 remote="$(git -C "$dir" config --get "branch.$name.remote" 2>/dev/null || true)"
 merge="$(git -C "$dir" config --get "branch.$name.merge" 2>/dev/null || true)"

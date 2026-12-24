@@ -932,17 +932,18 @@ impl RunWorkspace {
                     },
                     &super::build_output::Launch::from_env(),
                 );
-                match (runtime, report) {
-                    (Err(runtime), Err(report)) => {
-                        return Err(runtime).context(format!("run report also failed: {report:#}"));
-                    }
-                    (Err(error), _) | (_, Err(error)) => return Err(error),
-                    (Ok(_), Ok(())) => {}
-                }
+                // Issue #2676: the sweep also runs when this run's result is a
+                // failure to vouch for its runtime folder or write its report.
                 if sweep && super::cleanup_on_exit_enabled() {
                     super::sweep::end_of_run(&scope.work_root);
                 }
-                Ok(())
+                match (runtime, report) {
+                    (Err(runtime), Err(report)) => {
+                        Err(runtime).context(format!("run report also failed: {report:#}"))
+                    }
+                    (Err(error), _) | (_, Err(error)) => Err(error),
+                    (Ok(_), Ok(())) => Ok(()),
+                }
             }
             Self::Legacy { dir } => dir.close().context("release legacy recipe runtime"),
         }

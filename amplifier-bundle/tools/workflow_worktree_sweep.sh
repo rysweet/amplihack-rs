@@ -336,42 +336,21 @@ common_git_dir() {
 # gate on the main checkout and invite `git add -A` to stage them. The runtime
 # paths (#2335) are written here, at step-04 worktree setup, so every worktree
 # created or adopted afterwards is covered before the indexer or an agent's
-# `git add -A` sees its files. Idempotent; best-effort; never writes through a
-# symlinked info/ or info/exclude.
+# `git add -A` sees its files. Idempotent; best-effort.
 #
-# The runtime list lives only in workflow_runtime_artifacts.sh beside this
-# file. It is sourced in a subshell, so its `set -euo pipefail` cannot leak
-# into a shell that sources this sweep.
+# Both writes, and their safeguards, live in workflow_runtime_artifacts.sh
+# beside this file. It is sourced in a subshell, so its `set -euo pipefail`
+# cannot leak into a shell that sources this sweep.
 exclude_worktrees_dir() {
-    local repo="$1" common exclude_file info helper
-    common="$(common_git_dir "$repo")" || return 0
-    info="${common}/info"
-    exclude_file="${info}/exclude"
-    if [ -L "$info" ] || [ -L "$exclude_file" ]; then
-        log_warn "Not writing exclusions through a symlink: ${exclude_file}."
-        return 0
-    fi
-    if ! { [ -f "$exclude_file" ] && grep -qxF '/worktrees/' "$exclude_file" 2>/dev/null; }; then
-        if mkdir -p "$info" 2>/dev/null; then
-            # End an unterminated last line first, or the user's last rule and ours merge.
-            local entry='/worktrees/'$'\n'
-            if [ -s "$exclude_file" ] && [ -n "$(tail -c1 "$exclude_file" 2>/dev/null)" ]; then
-                entry=$'\n'"$entry"
-            fi
-            { printf '%s' "$entry" >> "$exclude_file"; } 2>/dev/null \
-                || log_warn "Could not add /worktrees/ to ${exclude_file}."
-        else
-            log_warn "Could not create ${info}."
-        fi
-    fi
+    local repo="$1" helper
     helper="$(dirname -- "${BASH_SOURCE[0]}")/workflow_runtime_artifacts.sh"
     if [ ! -f "$helper" ]; then
-        log_warn "Missing ${helper}: amplihack runtime paths were not added to ${exclude_file}; the step-15 and step-16 preflights add them later (#2335)."
+        log_warn "Missing ${helper}: nothing was added to info/exclude; the step-15 and step-16 preflights add the runtime paths later (#2335)."
         return 0
     fi
     # shellcheck source=workflow_runtime_artifacts.sh
-    if ! ( . "$helper" && _amplihack_exclude_runtime_paths "$repo" ); then
-        log_warn "Could not load ${helper}: amplihack runtime paths were not added to ${exclude_file} (#2335)."
+    if ! ( . "$helper" && _amplihack_exclude_worktrees_dir "$repo" && _amplihack_exclude_runtime_paths "$repo" ); then
+        log_warn "Could not load ${helper}: nothing was added to info/exclude (#2335)."
     fi
     return 0
 }
@@ -472,7 +451,7 @@ cleanup_on_failure() {
         return 2
     fi
     if [ -z "$path" ] && [ -d "${repo}/worktrees/${branch}" ]; then
-        path="${repo}/worktrees/${branch}"
+        path="$(cd "${repo}/worktrees/${branch}" && pwd -P)" || path=""  # physical, as git lists it (#2153)
     fi
 
     # Archive any commits this branch carries before destroying anything. If the

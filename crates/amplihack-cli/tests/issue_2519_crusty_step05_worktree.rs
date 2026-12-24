@@ -622,7 +622,7 @@ fn step05_ignores_a_script_planted_in_repo_path() {
 
     let out = fx.run_with(
         &fx.root,
-        &s(&fx.root),
+        &s(&fx.worktree),
         &fx.h0,
         &s(&planted),
         &[("AMPLIHACK_HOME", planted.as_os_str())],

@@ -21,7 +21,7 @@ The suites now source one shared setup fragment,
 inherited work root. Rust tests that start a suite go through the `isolated()`
 command helper, which clears the whole environment. This guide covers running
 a suite from inside a recipe run, adding the setup to a new suite, and the
-behaviour test that holds the fix.
+behaviour test.
 
 ## Contents
 
@@ -109,17 +109,9 @@ by accident. Directory-wide static guards are a different matter: the scan in
 `amplifier-bundle/recipes/tests` regardless of name, so the fragment is
 checked by it. Four lines of `unset` and a `.` have nothing for it to catch.
 
-### Why clear rather than redirect
-
-Pointing `AMPLIHACK_WORK_ROOT` at a directory inside the suite's scratch also
-keeps the worktrees contained, but it changes their layout to the explicit
-one, `<root>/worktrees/<name>-<hash8>`. The suites assert on the
-non-explicit layout: `run_worktree_case` in
-`test-default-workflow-reliability.sh` expects the worktree at
-`${case_dir}/worktrees/${branch_name}` (line 919). Clearing both variables
-restores exactly the layout those assertions already encode. A suite that
-needs explicit-root behaviour sets the variables itself, per case, as
-`test-issue-1808-worktree-base.sh` does for its `base` cases.
+The fragment clears the variables rather than pointing the work root into the
+suite's scratch, because the suites assert on the non-explicit worktree layout.
+A case that needs an explicit root sets the variables itself.
 
 ## Add the setup to a new suite
 
@@ -158,37 +150,9 @@ the suite's full privileges, so provenance is the whole control.
 
 ## Which suites source it
 
-The selection criterion is mechanical: a suite adopts the fragment if it runs
-`git worktree add`, directly or through a step body it extracts. Thirteen
-suites match. Three of them behave differently than before; the other ten take
-the source as a standing contract, because they pass an explicit path to
-`git worktree add` and so never consult the work root at all.
-
-| Suite | Effect |
-| --- | --- |
-| `test-default-workflow-reliability.sh` | Behaviour change. It executes the extracted step-04 body with an inherited environment and was the demonstrated leaker. |
-| `test-issue-1808-worktree-base.sh` | The inline `unset` it carried, of four of the same names, is replaced by the shared source. |
-| `test-issue-2061-sweep-no-push.sh` | It cleared only `AMPLIHACK_WORK_ROOT_EXPLICIT` inline; now it clears all seven. |
-| `test-issue-1121-relative-repo-path.sh`, `test-issue-1494-1560-worktree-safety.sh`, `test-issue-1543-pr-head-worktree.sh`, `test-issue-1565-rerun-preserves-dirty-worktree.sh`, `test-issue-1626-consensus-rerun-preserves-work.sh`, `test-issue-1671-hook-rejection-repair.sh`, `test-issue-840-worktree-leak-proof.sh`, `test-foreign-worktree-deconflict.sh`, `test-issue-962-implementation-evidence-fallback.sh`, `test-checkpoint-scoped-format.sh` | Inert today; they take the contract so a later case that does start a worktree from the inherited environment is covered. |
-
-Several suites mention worktrees without creating one, and they are left
-alone:
-
-- `test-issue-1937-no-stray-git.sh` executes three of the adopting suites as
-  children. They source the fragment themselves, so adding it to the parent
-  would clear the same names twice and prove nothing.
-- `test-issue-1060-existing-pr-is-idempotent.sh` has a `make_worktree()`
-  helper, but it is a plain `git init` and clone pair, not a linked worktree.
-- `test-issue-1337-loop-health-evaluator.sh`,
-  `test-issue-962-runtime-artifact-ladders.sh`,
-  `test-issue-2033-qa-git-env.sh`, `test-issue-1516-qa-command-selection.sh`,
-  `test-issue-2186-expected-checks.sh`, `test-issue-1763-qa-scope.sh` and
-  `test-auto-drive-to-merge.sh` name worktrees in comments or in helper
-  filenames and create none.
-
-A fourteenth suite added later does not inherit the contract automatically.
-Nothing fails if it omits the source, by design: this work adds no guard
-check. Copy the block when you add a suite that calls `git worktree add`.
+A suite sources the fragment if it runs `git worktree add`, directly or through
+a step body it extracts. Nothing fails if a new suite omits it, so copy the
+block when you add such a suite.
 
 ## Start a suite from a Rust test
 
@@ -222,63 +186,15 @@ Two consequences to expect:
   prompt. Point the fixture at a local remote; do not add a token back with a
   trailing `.env()`.
 
-The sites this work changes are the six that started a suite with a bare
-`Command::new("bash")`, all under `tests/integration/`: two in
-`issue_1337_loop_health_evaluator_test.rs`, one in
-`issue_1671_hook_rejection_repair_test.rs` and three in
-`auto_drive_to_merge_test.rs`. They now read `isolated("bash")`, which is
-also how every other isolated bash spawn in the suite directory is written,
-so the whole set is:
-
-```
-grep -rn 'isolated("bash")' tests/integration/
-```
-
-The #1671 site previously carried its own `env_clear()` and a four-name
-allowlist; that is now `isolated()`, with its deliberate `GIT_DIR`,
-`GIT_COMMON_DIR` and fixture `HOME` injections unchanged below it.
-
-One site already follows the pattern and is left as it is:
-`crates/amplihack-cli/tests/issue_1808_run_cleanup/scripts.rs:355` starts
-`test-issue-1808-worktree-base.sh` through `isolated()` and then calls
-`.env_remove()` on three of the cleared names. The removals are now redundant
-with both `isolated()` and the suite's own source, but they are harmless and
-record the test's intent.
-
 ## The behaviour test
 
-`tests/integration/issue_2712_recipe_test_work_root.rs`, registered in
-`tests/integration/main.rs`, reproduces the inheritance rather than depending
-on the developer's shell:
-
-1. It creates a work root in a `tempfile::TempDir`, outside the suite's own
-   scratch.
-2. It starts `test-default-workflow-reliability.sh` through `isolated()` with
-   `AMPLIHACK_WORK_ROOT` set to that directory, `AMPLIHACK_WORK_ROOT_EXPLICIT=1`,
-   and `HOME` and `TMPDIR` inside temp directories.
-3. It asserts both conditions with distinct messages, checking the second even
-   when the first fails: the suite exited 0, and the outside work root holds no
-   entries. A revert produces both symptoms, and the failure message should say
-   which.
-
-The integration files are modules of one test binary rooted at
-`tests/integration/main.rs`, so the module path is the filter, per the
-convention recorded at `bins/amplihack/Cargo.toml:63-72`:
+`tests/integration/issue_2712_recipe_test_work_root.rs` starts
+`test-default-workflow-reliability.sh` with a work root outside the suite's
+scratch and checks that the suite passes and leaves that root empty:
 
 ```bash
 cargo test -p amplihack --test integration issue_2712_recipe_test_work_root::
-# Output includes: test ...::outside_work_root_stays_empty ... ok
 ```
-
-The test takes about 30 seconds on an idle host and longer on a busy one,
-which is the cost of covering the suite that actually leaked. The four-second
-`test-issue-1808-worktree-base.sh` was the
-cheaper candidate and was rejected: it already cleared the variables, so it
-would pin the setup without exercising the path that produced the orphans.
-
-The test deletes nothing. `TempDir` cleans up on drop, and the inherited work
-root is read with `read_dir` and `symlink_metadata`, never canonicalised and
-then acted on.
 
 ## Troubleshooting
 
@@ -321,7 +237,9 @@ through `isolated()`; if it is a shell suite, add the source block.
 
 **An empty `<name>-<hash8>` directory is left in the work root.** These are
 leftovers from orphans already removed. They hold nothing and can be removed
-with `rmdir`.
+with `rmdir`. Folders named `ma_in-<hash8>` (recorded in #2732) come from the
+`ma$in` repository case in `tests/integration/autodrive_pr_worktree_tests.rs`:
+`ma_in` is the sanitised form of that name.
 
 ## Related
 

@@ -167,8 +167,8 @@ Behaviour:
 - The exclude file is found with `git -C "$worktree" rev-parse --git-path info/exclude`,
   run with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` unset, so an inherited
   variable cannot redirect the write to another repository.
-- Nothing is written if `info/` or `info/exclude` is a symlink. The sweep's own
-  `/worktrees/` write has the same refusal.
+- Nothing is written if `info/` or `info/exclude` is a symlink. The
+  `/worktrees/` write goes through the same code, so it has the same safeguards.
 - If every pattern is already present (`grep -qxF`), the file is not touched.
 - Otherwise an unterminated last line is ended first, so a user's own rule is
   never joined to ours, and the missing patterns are appended in a single write.

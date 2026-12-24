@@ -930,8 +930,7 @@ fn loop_health_contract_shell_test_passes() {
         Err(_) => bin_dir.display().to_string(),
     };
 
-    // Issue #2712: `isolated()` keeps a recipe run's AMPLIHACK_WORK_ROOT out
-    // of the suite, so its worktrees cannot land in the shared work root.
+    // Issue #2712: `isolated()` keeps a recipe run's variables out of the suite.
     let out = crate::isolated_amplihack::isolated("bash")
         .arg(&script)
         .current_dir(&root)
@@ -1008,8 +1007,7 @@ fn run_shell_test_copy(
         Ok(p) => format!("{}:{p}", path_dir.display()),
         Err(_) => path_dir.display().to_string(),
     };
-    // Issue #2712: `isolated()` keeps a recipe run's AMPLIHACK_WORK_ROOT out
-    // of the suite, so its worktrees cannot land in the shared work root.
+    // Issue #2712: `isolated()` keeps a recipe run's variables out of the suite.
     let mut cmd = crate::isolated_amplihack::isolated("bash");
     cmd.arg(&script)
         .current_dir(scratch)

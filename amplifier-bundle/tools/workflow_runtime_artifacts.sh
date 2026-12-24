@@ -36,20 +36,7 @@ _amplihack_is_linked_worktree() {
 # clean-status gate there (e.g. the no-diff check in workflow_final_status.sh)
 # and invite `git add -A` to stage them. Idempotent; best-effort.
 _amplihack_exclude_worktrees_dir() {
-  local repo="${1:-.}" common exclude
-  common="$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null)" || return 0
-  case "$common" in /*) ;; *) common="$repo/$common" ;; esac
-  exclude="$common/info/exclude"
-  if [ -f "$exclude" ] && grep -qxF '/worktrees/' "$exclude" 2>/dev/null; then
-    return 0
-  fi
-  mkdir -p "$common/info" 2>/dev/null || return 0
-  # End an unterminated last line first, or the user's last rule and ours merge.
-  if [ -s "$exclude" ] && [ -n "$(tail -c1 "$exclude" 2>/dev/null)" ]; then
-    printf '\n' >> "$exclude" 2>/dev/null || true
-  fi
-  printf '/worktrees/\n' >> "$exclude" 2>/dev/null || true
-  return 0
+  _amplihack_exclude "${1:-.}" 'the /worktrees/ exclusion' '/worktrees/'
 }
 
 # amplihack's own runtime paths (#2335). The code-graph indexer, step state
@@ -73,25 +60,26 @@ AMPLIHACK_RUNTIME_EXCLUDE_PATTERNS=(
   '/.claude/runtime/'
 )
 
-# _amplihack_exclude_runtime_paths <repo>
-# Append every missing runtime pattern to the repository's info/exclude, which
-# all its worktrees share. Idempotent. Never fails its caller: a write failure
-# prints one WARNING naming the file, and step 16 then lists the files it
-# found. GIT_DIR, GIT_WORK_TREE and GIT_COMMON_DIR are cleared because they
-# take precedence over -C and would redirect the write to another repository.
-# A symlinked info/ or info/exclude is refused rather than written through.
-_amplihack_exclude_runtime_paths() {
-  local repo="${1:-.}" exclude info missing="" p
+# _amplihack_exclude <repo> <what> <pattern>...
+# Append every missing pattern to the repository's info/exclude, which all its
+# worktrees share. Idempotent. Never fails its caller: a write failure prints
+# one WARNING naming the file. GIT_DIR, GIT_WORK_TREE and GIT_COMMON_DIR are
+# cleared because they take precedence over -C and would redirect the write to
+# another repository. A symlinked info/ or info/exclude is refused rather than
+# written through.
+_amplihack_exclude() {
+  local repo="$1" what="$2" exclude info missing="" p
+  shift 2
   exclude="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR \
     git -C "$repo" rev-parse --git-path info/exclude 2>/dev/null)" || return 0
   [ -n "$exclude" ] || return 0
   case "$exclude" in /*) ;; *) exclude="$repo/$exclude" ;; esac
   info="$(dirname -- "$exclude")"
   if [ -L "$info" ] || [ -L "$exclude" ]; then
-    echo "WARNING: not writing amplihack runtime exclusions through a symlink: $exclude" >&2
+    echo "WARNING: not writing $what through a symlink: $exclude" >&2
     return 0
   fi
-  for p in "${AMPLIHACK_RUNTIME_EXCLUDE_PATTERNS[@]}"; do
+  for p in "$@"; do
     if [ -f "$exclude" ] && grep -qxF -- "$p" "$exclude" 2>/dev/null; then
       continue
     fi
@@ -99,7 +87,7 @@ _amplihack_exclude_runtime_paths() {
   done
   [ -n "$missing" ] || return 0
   if ! mkdir -p -- "$info" 2>/dev/null; then
-    echo "WARNING: could not add amplihack runtime exclusions to $exclude" >&2
+    echo "WARNING: could not add $what to $exclude" >&2
     return 0
   fi
   # End an unterminated last line first, or the user's last rule and ours merge.
@@ -108,9 +96,15 @@ _amplihack_exclude_runtime_paths() {
   fi
   # One append, so concurrent preflights cannot interleave partial lines.
   if ! { printf '%s' "$missing" >> "$exclude"; } 2>/dev/null; then
-    echo "WARNING: could not add amplihack runtime exclusions to $exclude" >&2
+    echo "WARNING: could not add $what to $exclude" >&2
   fi
   return 0
+}
+
+# _amplihack_exclude_runtime_paths <repo>
+# Exclude amplihack's runtime paths; step 16 lists any file this could not.
+_amplihack_exclude_runtime_paths() {
+  _amplihack_exclude "${1:-.}" 'amplihack runtime exclusions' "${AMPLIHACK_RUNTIME_EXCLUDE_PATTERNS[@]}"
 }
 
 cleanup_known_workflow_runtime_artifacts() {
