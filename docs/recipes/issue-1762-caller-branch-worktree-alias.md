@@ -16,6 +16,8 @@ one updated. The caller's clone is not changed.
 - `amplifier-bundle/tools/workflow_caller_branch_alias.sh` (new): the step-04 planner
 - `amplifier-bundle/tools/workflow_remote_branch.sh` (new): the remote-branch resolver, and the ten tool call sites that use it
 - `amplifier-bundle/tools/workflow_alias_reuse.sh` (new): the checks and fast-forward step 4 runs before reusing an alias worktree
+- `amplifier-bundle/tools/workflow_alias_worktree.sh` (new): reuses or creates the alias worktree
+- `amplifier-bundle/tools/workflow_default_branch.sh` (new): the default-branch rule
 
 **Closes:** #1762
 
@@ -169,7 +171,8 @@ which checks the worktree and brings it up to date:
   (`git status --porcelain --untracked-files=all` prints nothing);
 - the alias must have no commits that `origin/<B>` lacks;
 - it is then fast-forwarded to the `origin/<B>` that step 4 has just fetched
-  (`git merge --ff-only origin/<B>`).
+  (`git merge --ff-only --no-overwrite-ignore origin/<B>`), which fails rather
+  than overwrite a git-ignored file.
 
 If any of these fails, step 4 stops with an `ERROR:` line that names the
 alias, its path and the cause, and changes nothing. Remove or push what is

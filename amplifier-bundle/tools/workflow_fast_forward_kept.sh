@@ -27,7 +27,7 @@ dirty="$(git --no-optional-locks -C "$wt" status --porcelain --untracked-files=a
 if git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$branch^{commit}" >/dev/null 2>&1; then
   git -C "$wt" merge-base --is-ancestor "refs/remotes/origin/$branch" "$base" 2>/dev/null || exit 0
 fi
-if git -C "$wt" merge -q --ff-only "$base" >&2; then
+if git -C "$wt" merge -q --ff-only --no-overwrite-ignore "$base" >&2; then
   echo "INFO: fast-forwarded kept branch '$branch' to $base (issue #2129)." >&2
 else
   echo "WARNING: kept branch '$branch' could not be fast-forwarded to $base; left as it is." >&2

@@ -3,8 +3,7 @@
 # round of auto-drive-to-merge (issue #1517, D4 and D5).
 #
 # These were step bodies of autodrive-merge-round.yaml until that recipe reached
-# its brick budget (PR #1520 review); they moved here unchanged. The recipe's
-# step-00-tools-dir finds this file once per round, with the tools beside it.
+# its brick budget (PR #1520 review); they moved here unchanged.
 # crusty-range left the round in the next review: its caller now runs a crusty
 # loop when it answers "true", and that loop must not start inside a round.
 #

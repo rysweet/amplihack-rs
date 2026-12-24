@@ -371,7 +371,7 @@ steps:
         AMPLIHACK_RUNTIME_ROOT="$(bash "$RUNTIME_HELPER" "$BRANCH_NAME")" || exit 1
       else
         AMPLIHACK_RUNTIME_ROOT="${AMPLIHACK_RUNTIME_ROOT:-$(mktemp -d "${TMPDIR:-/tmp}/amplihack-runtime.XXXXXX")}" || exit 1
-        (umask 077 && mkdir -p "$AMPLIHACK_RUNTIME_ROOT"/{locks,reflection,logs,metrics,provenance}) && chmod 700 "$AMPLIHACK_RUNTIME_ROOT" || exit 1
+        (umask 077 && mkdir -p "$AMPLIHACK_RUNTIME_ROOT"/{locks,reflection,logs,metrics,provenance}) || exit 1
       fi
       export AMPLIHACK_RUNTIME_ROOT; HOST_INPUTS="$TOOLS_DIR/workflow_worktree_host_inputs.sh"; [ ! -f "$HOST_INPUTS" ] || bash "$HOST_INPUTS" link "$REPO_PATH" "$WORKTREE_PATH" >&2 || true  # #3102: link the launch checkout's git-ignored .venv folders
 

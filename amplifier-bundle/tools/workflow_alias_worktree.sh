@@ -12,6 +12,7 @@
 # Exit status: 0 done; 1 stop (the reason is on stderr); 2 usage.
 
 set -euo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 [ "$#" -eq 5 ] || { echo "usage: workflow_alias_worktree.sh <reuse|create> <worktree_path> <alias> <branch> <main_repo_path>" >&2; exit 2; }
 action="$1" wt="$2" alias_name="$3" branch="$4" main="$5"

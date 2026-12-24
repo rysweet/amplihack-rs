@@ -159,12 +159,6 @@ recipe run, as amplihack-rs's do, must not join or write into the outer one.
 | `autodrive-merge-loop.yaml` `step-03b-base-sync` (merge and resolve) | yes | yes | Before every shell call that runs tests, hooks, `cargo`, `npm` or `pytest` while it checks a resolved conflict. The merge loop has no round tools directory, so the line loads the helper from `$AMPLIHACK_HOME/amplifier-bundle/tools`. As in `step-04`, the prompt is advice to an agent, not a shell wrapper. |
 | `autodrive-merge-round.yaml` `step-04` (fix and commit) | yes | yes | Twice, because each of the agent's shell calls is a new process that inherits the agent's environment. The "Running tests or hooks" instruction tells the agent to start every shell call that runs tests, hooks, `cargo`, `npm` or `pytest` with the helper line, so the tests it runs while fixing blockers see no inherited `GIT_*`. The bash block that commits and pushes loads it again; there it replaces the old partial `unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE`, and `unset GH_REPO` stays. The prompt is advice to an agent, not a shell wrapper: a test command the agent runs without the line is not covered. |
 
-`autodrive-merge-round.yaml` `step-00-tools-dir` lists `git-repo-env.sh` in
-`NEED`, so a tools directory without the helper is refused before the round
-starts. Step-00 runs no git command and does not search the git toplevel, so
-an inherited `GIT_WORK_TREE` cannot choose the directory step-04 loads the
-helper from.
-
 [`autodrive_qa_sources.sh`](../../amplifier-bundle/tools/autodrive_qa_sources.sh)
 does not load the helper. Its only loader, `autodrive_qa_evidence.sh`, has
 cleared both lists before it sources the file.

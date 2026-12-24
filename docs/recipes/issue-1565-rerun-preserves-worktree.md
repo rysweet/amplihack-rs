@@ -108,7 +108,8 @@ A kept branch is fast-forwarded to `BASE_REF`
 ([`workflow_fast_forward_kept.sh`](../../amplifier-bundle/tools/workflow_fast_forward_kept.sh))
 only when all of these hold: its worktree is clean, it has no commit outside
 `BASE_REF`, and `origin/<branch>` is absent or contained in `BASE_REF`.
-Otherwise it is left as it is.
+Otherwise it is left as it is, as it is when the fast-forward would overwrite a
+git-ignored file.
 
 Step-04 contains no `checkout -- .`, `clean -f`, `reset --hard` or
 `branch -D`. The fresh name comes from
