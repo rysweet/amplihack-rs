@@ -237,6 +237,35 @@ fn b2_an_unreachable_live_run_is_skipped_and_named() {
     assert!(run.status.success(), "{}", fifo_release::describe(&run));
 }
 
+#[test]
+fn b2_a_live_number_only_run_in_an_untrusted_folder_is_named() {
+    let mut d = start_drive();
+    let checkout = d.f.root.join("checkout");
+    fs::create_dir(&checkout).unwrap();
+    fs::set_permissions(&checkout, fs::Permissions::from_mode(0o775)).unwrap();
+    let mut pointer = GuideFixture::pointer(d.f.record("corr_id.run").trim(), Some(&d.run_dir));
+    pointer["pr_number"] = "7".into();
+    pointer["worktree"] = checkout.to_str().unwrap().into();
+    d.f.session_log_from_pointer(SESSION, &pointer);
+    let folder = checkout.to_str().unwrap().to_string();
+
+    let o = d.f.guide_text(&[PR_URL], MARKER);
+    assert!(o.status.success(), "{}", show(&o));
+    assert!(stderr(&o).contains(SESSION), "{}", show(&o));
+    assert!(stderr(&o).contains(&folder), "{}", show(&o));
+    assert_eq!(status_lines(&o), ["appended; not yet read"], "{}", show(&o));
+    assert_eq!(written_lines(&o).len(), 1, "{}", show(&o));
+    let read =
+        d.f.run_with_stdin(d.f.amplihack(&["recipe", "guidance", "show", PR_URL]), None);
+    assert!(stderr(&read).contains(SESSION), "{}", show(&read));
+
+    // Once the run has ended it is no longer named.
+    let run = d.live.finish();
+    assert!(run.status.success(), "{}", fifo_release::describe(&run));
+    let o = d.f.guide_text(&[PR_URL], MARKER);
+    assert!(!stderr(&o).contains(SESSION), "{}", show(&o));
+}
+
 // ---------------------------------------------------------------------------
 // (b3) no live run: the pull request folder is written as before
 // ---------------------------------------------------------------------------

@@ -460,6 +460,15 @@ fn prepare_cache_makes_an_existing_folder_private() {
     assert_eq!(mode & 0o777, 0o700);
 }
 
+#[test]
+#[should_panic(expected = "refusing the runner cache")]
+fn prepare_cache_refuses_a_symbolic_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("cache");
+    std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+    prepare_cache(&link);
+}
+
 // ---- pinned_runner (builds or reuses the pinned runner) -------------
 
 /// Exercises the real resolution: with no override this builds the pinned

@@ -652,6 +652,22 @@ steps:
 "#;
 
 #[test]
+fn a_step_after_quoted_text_at_column_0_takes_its_tier() {
+    let f = Fixture::new();
+    fs::write(
+        f.recipes.join("sample.yaml"),
+        "name: \"q\"\nsteps:\n  - id: \"first\"\n    type: \"bash\"\n    command: \"echo one\ntwo\"\n  - id: \"second\"\n    agent: \"amplihack:cleanup\"\n    prompt: \"Tidy.\"\n",
+    )
+    .unwrap();
+
+    let outcome = f.stage(&[("second", Tier::Fast)]).expect("stage");
+
+    let staged = outcome.staged.expect("the recipe is staged");
+    let text = staged_text(&staged, "sample.yaml");
+    assert_eq!(model_of(&text, "second").as_deref(), Some("fast"));
+}
+
+#[test]
 fn a_patched_copy_that_no_longer_parses_is_not_written() {
     let f = Fixture::new();
     fs::write(f.recipes.join("decoy.yaml"), DECOY_RECIPE).unwrap();
