@@ -115,7 +115,7 @@ use crate::run_guidance::sanitize::{escaped, needs_escape, sanitize_line};
 use crate::run_guidance::step::step_alive;
 use crate::run_guidance::{
     AUTO_DRIVE_DIR, GUIDANCE_DIR, GuideError, HEADER_ROOM, MAX_GUIDANCE_ENTRY_BYTES, Source,
-    append_entry_at, caller_identity, check_text, readable, warn_entry,
+    append_entry_at, caller_identity, check_text, readable, warn_entry, warn_run_folder,
 };
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
@@ -727,7 +727,7 @@ pub(super) fn accept_recorded(
     let report_path = dir.join(RUN_JSON);
     check_recorded_path(&report_path, false)?;
     let report = RunReport::read(&dir)
-        .map_err(|e| format!("cannot read {}: {}", report_path.display(), one_line(&e)))?;
+        .map_err(|e| format!("{}: {}", report_path.display(), run_json_fault(&e)))?;
     if report.run_id != name {
         return Err(format!(
             "{} names run {}, not {}",
@@ -1169,42 +1169,40 @@ fn first_match(
         let pr = parse_pr_url(target)?;
         // Issue #3161: every live run for the pull request reads its own
         // run folder, whatever its work root and state folder, so the entry
-        // goes there as well. Found before anything is created: a live run
-        // that cannot be reached is a refusal, and a refusal writes nothing.
+        // goes there as well.
         let live = live_runs_for_pr(&pr);
-        let unreachable: Vec<String> = live
-            .iter()
-            .filter_map(|run| {
-                run.reachable
-                    .as_ref()
-                    .err()
-                    .map(|reason| format!("session {} ({reason})", quoted(&run.session)))
-            })
-            .collect();
-        if !unreachable.is_empty() {
-            return Err(GuideError::Unreachable(format!(
-                "refusing to add guidance for {target}: {} live run(s) for this pull request cannot be reached: {}; nothing was written. Repair the run folder, or guide the run by its session name once it can be read",
-                unreachable.len(),
-                unreachable.join("; ")
-            )));
-        }
         let root = state_root().map_err(|reason| {
             GuideError::NotFound(format!("cannot find the state folder: {reason}"))
         })?;
         let key = pr_key(&pr.owner, &pr.repo, pr.number);
         ensure_private_chain(&root, &[AUTO_DRIVE_DIR, &key])?;
         let pr_dir = pr_guidance_parent(&root, &key).join(GUIDANCE_DIR);
+        let no_live_run = live.is_empty();
         let mut live_runs: Vec<PathBuf> = Vec::new();
-        for dir in live.into_iter().filter_map(|run| run.reachable.ok()) {
-            if dir != pr_dir && !live_runs.contains(&dir) {
-                live_runs.push(dir);
+        let mut skipped: Vec<String> = Vec::new();
+        for run in live {
+            match run.reachable {
+                Ok(dir) if dir != pr_dir && !live_runs.contains(&dir) => live_runs.push(dir),
+                Ok(_) => {}
+                // Issue #3198: one run that cannot be reached does not
+                // keep the entry from the others.
+                Err(reason) => {
+                    skipped.push(format!("session {} ({reason})", quoted(&run.session)));
+                }
             }
         }
+        let warning = (!skipped.is_empty()).then(|| {
+            format!(
+                "skipping {} live run(s) for this pull request that cannot be reached: {}. Repair the run folder, or guide the run by its session name once it can be read",
+                skipped.len(),
+                skipped.join("; ")
+            )
+        });
         return Ok(Some(Destination {
             dir: pr_dir,
             source: Source::Pr,
-            warning: None,
-            no_live_run: live_runs.is_empty(),
+            warning,
+            no_live_run,
             live_runs,
         }));
     }
@@ -1218,6 +1216,19 @@ fn first_match(
         return Ok(resolver.issue_destination(None, number));
     }
     Ok(None)
+}
+
+/// Why `run.json` was not used. The parser's own message can quote a value
+/// from the file, so only its place is given.
+fn run_json_fault(error: &anyhow::Error) -> String {
+    match error.downcast_ref::<serde_json::Error>() {
+        Some(at) => format!(
+            "run.json cannot be parsed (line {}, column {})",
+            at.line(),
+            at.column()
+        ),
+        None => "run.json cannot be read".to_string(),
+    }
 }
 
 /// The run folder for `id`: a folder of that name under `runs`, or the
@@ -1251,7 +1262,7 @@ fn find_run(runs: &Path, id: &str) -> Result<Option<PathBuf>, GuideError> {
             }
             // A folder with no `run.json` is not a run; say nothing of it.
             Err(e) if path.join(RUN_JSON).symlink_metadata().is_ok() => {
-                warn_entry(&path, &format!("{e:#}"));
+                warn_run_folder(&path, &run_json_fault(&e));
             }
             _ => {}
         }

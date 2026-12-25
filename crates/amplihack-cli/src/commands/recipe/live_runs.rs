@@ -99,7 +99,9 @@ pub(super) fn pointer_pr(record: &Pointer, want: u64) -> Option<PrRef> {
             .as_deref()
             .or(record.cwd.as_deref())
             .map(PathBuf::from)
-            .filter(|p| p.is_absolute() && p.is_dir())
+            // Git reads its configuration from here, so the folder has
+            // to pass the trust rule (issue #3198).
+            .filter(|p| p.is_absolute() && matches!(dir_state(p), Ok(DirState::Trusted)))
     });
     // A number with no folder to resolve it against names no repository.
     if let (Some(number), Some(_)) = (number, &working_dir) {

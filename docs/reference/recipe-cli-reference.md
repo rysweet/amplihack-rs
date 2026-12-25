@@ -690,23 +690,23 @@ is reported as read, even if the drive's state folder was not the sender's and
 the pull request folder's own log holds no record of it. An ended run's own
 guidance is read by its session name.
 
-**When it refuses.** A live run is reachable when its run folder passes the
-trust and work-root checks and its `guidance/` folder passes the same checks as
-any guidance folder. If any live run for the pull request is not reachable, the
-command exits 1, writes nothing, creates no folder and names the session of
-each run that could not be reached:
+**A run that cannot be reached.** A live run is reachable when its run folder
+passes the trust and work-root checks and its `guidance/` folder passes the same
+checks as any guidance folder. A live run that is not reachable is skipped. The
+entry is written to the other folders, and one warning on stderr names the
+session of each skipped run:
 
 ```console
 $ amplihack recipe guide https://github.com/rysweet/amplihack-rs/pull/3143 - <<'EOF'
 Hold the merge until the owner answers.
 EOF
-recipe guide: refusing to add guidance for https://github.com/rysweet/amplihack-rs/pull/3143: 1 live run(s) for this pull request cannot be reached: session "amp-auto-drive-3143-20261123-2354" (/srv/work/runs/3d52a1c8-6b0e-4f7a-8e19-5c4d7a9b2f60: it is owned by uid 0, not uid 1000); nothing was written. Repair the run folder, or guide the run by its session name once it can be read
+recipe guide: warning: skipping 1 live run(s) for this pull request that cannot be reached: session "amp-auto-drive-3143-20261123-2354" (/srv/work/runs/3d52a1c8-6b0e-4f7a-8e19-5c4d7a9b2f60: it is owned by uid 0, not uid 1000). Repair the run folder, or guide the run by its session name once it can be read
 ```
 
 The reason in brackets is the one the folder checks of `recipe guide` give for any recorded run folder: the path, then the fault.
 
-Guidance to such a run goes by its session name, once the cause named in the
-message is repaired. A pull request with no live run is not refused: the
+A skipped run takes guidance by its session name, once the cause named in the
+message is repaired. With no live run for the pull request, the
 state folder is written, as it was before, so guidance can be given before a
 drive starts.
 
@@ -1200,7 +1200,7 @@ drop state unknown for /srv/work/runs/3d52a1c8-6b0e-4f7a-8e19-5c4d7a9b2f60/guida
 | Code | Meaning | Example message on stderr |
 | --- | --- | --- |
 | `0` | The entry was written | |
-| `1` | A pull request URL, and a live run for that pull request cannot be reached. Nothing is written or created. The message names each such run's session and the reason | `recipe guide: refusing to add guidance for https://github.com/rysweet/amplihack-rs/pull/3143: 1 live run(s) for this pull request cannot be reached: session "amp-auto-drive-3143-20261123-2354" (/srv/work/runs/3d52a1c8-6b0e-4f7a-8e19-5c4d7a9b2f60: it is owned by uid 0, not uid 1000); nothing was written. Repair the run folder, or guide the run by its session name once it can be read` |
+| `0` | A pull request URL, and a live run for that pull request cannot be reached. The entry is written to the other folders; the warning names each skipped run's session and the reason | `recipe guide: warning: skipping 1 live run(s) for this pull request that cannot be reached: session "amp-auto-drive-3143-20261123-2354" (/srv/work/runs/3d52a1c8-6b0e-4f7a-8e19-5c4d7a9b2f60: it is owned by uid 0, not uid 1000). Repair the run folder, or guide the run by its session name once it can be read` |
 | `1` | A pull request URL with several folders, and a write after the first failed. Earlier entries stay. The exit code is the failed write's | `recipe guide: 1 of 2 folders were written before the failure` |
 | `0` | The entry was written, and a record that names the target was not used. Stdout is unchanged; the warning names the folder left out and why | `recipe guide: warning: 1 record(s) that name "2783" were not used: /home/alice/.amplihack/work/runs/9c8b7a65-4d3e-4f21-a0b9-8c7d6e5f4a3b: it is writable by group or others (mode 0777)` |
 | `1` | No run matches the target. One line names the target and each place looked at: the session log path, the log directory, the `run.json` of each recorded run folder, the recorded run folder if one was named but is absent, and `<work root>/runs/` | `recipe guide: no recipe run or detached session named "nightly-fix"; looked at session log /home/alice/.amplihack/recipe-logs/nightly-fix.log (not found), pointer lines in /home/alice/.amplihack/recipe-logs (3 pointer record(s)), the attempts in run.json of 3 recorded run folder(s), /home/alice/.amplihack/work/runs (no run folder or run.json with that ID)` |

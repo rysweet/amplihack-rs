@@ -9,7 +9,8 @@
 
 #### Fixed
 
-- Autodrive accepts a repository owner with an underscore.
+- Autodrive accepts a repository owner, and an account that posts the review
+  verdict, with an underscore in its name.
 - A standing session's failed registry write is logged as `registry-failed`,
   not `superseded`.
 - The install lock's waiting line is printed as soon as the lock is found held.

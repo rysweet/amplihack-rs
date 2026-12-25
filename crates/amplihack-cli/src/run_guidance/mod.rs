@@ -138,9 +138,6 @@ pub(crate) enum GuideError {
     Unsafe(String),
     /// An I/O error (exit 1).
     Io(String),
-    /// A live run for the pull request cannot be reached, so nothing was
-    /// written (exit 1, issue #3161). The message names each session.
-    Unreachable(String),
 }
 
 impl GuideError {
@@ -148,7 +145,7 @@ impl GuideError {
     pub(crate) fn exit_code(&self) -> i32 {
         match self {
             Self::Usage(_) | Self::Oversize { .. } => 2,
-            Self::NotFound(_) | Self::Unsafe(_) | Self::Io(_) | Self::Unreachable(_) => 1,
+            Self::NotFound(_) | Self::Unsafe(_) | Self::Io(_) => 1,
         }
     }
 }
@@ -164,11 +161,7 @@ impl fmt::Display for GuideError {
                 f,
                 "guidance entry is more than {MAX_GUIDANCE_ENTRY_BYTES} bytes; the limit is {MAX_GUIDANCE_ENTRY_BYTES} bytes"
             ),
-            Self::Usage(m)
-            | Self::NotFound(m)
-            | Self::Unsafe(m)
-            | Self::Io(m)
-            | Self::Unreachable(m) => f.write_str(m),
+            Self::Usage(m) | Self::NotFound(m) | Self::Unsafe(m) | Self::Io(m) => f.write_str(m),
         }
     }
 }
@@ -630,6 +623,13 @@ pub(crate) fn readable<'a, T>(
 pub(crate) fn warn_entry(path: &Path, reason: &str) {
     warn(&format!(
         "amplihack: skipping operator guidance entry {}: {reason}",
+        path.display()
+    ));
+}
+
+pub(crate) fn warn_run_folder(path: &Path, reason: &str) {
+    warn(&format!(
+        "amplihack: skipping run folder {}: {reason}",
         path.display()
     ));
 }

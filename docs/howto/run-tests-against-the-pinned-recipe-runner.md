@@ -128,7 +128,8 @@ or a cargo command from it.
 The cache is in `CARGO_TARGET_TMPDIR`, which cargo sets to `<target-dir>/tmp`
 for integration tests. With the default target directory that is
 `target/tmp/pinned-recipe-runner/`; with `CARGO_TARGET_DIR` set it is
-`$CARGO_TARGET_DIR/tmp/pinned-recipe-runner/`.
+`$CARGO_TARGET_DIR/tmp/pinned-recipe-runner/`. The folder is set to mode 0700,
+and the tests refuse it when it belongs to another user.
 
 | Entry | Contents |
 | --- | --- |
