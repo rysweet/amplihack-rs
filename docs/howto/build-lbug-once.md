@@ -78,5 +78,10 @@ debug mode.
 
 ## Remove a cache entry
 
-Delete its directory under `~/.cache/amplihack/lbug/`. The next build makes it
-again.
+Delete its directory under `~/.cache/amplihack/lbug/`, then make it again:
+
+```bash
+scripts/lbug-prebuilt.sh build
+```
+
+No Cargo build or git hook makes it for you.

@@ -81,7 +81,7 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_DELEGATE` | user preference |  | Delegate command for multitask workstreams. |
 | `AMPLIHACK_DELIVERY_WORKER` | test-only |  | Re-exec switch for the freshness delivery test worker. |
 | `AMPLIHACK_DEPTH` | internal |  | Launch nesting depth exported to children. |
-| `AMPLIHACK_DISABLE_BLARIFY` | user preference |  | Disables blarify indexing in the session-start hook. |
+| `AMPLIHACK_DISABLE_BLARIFY` | user preference |  | Set to `1`, disables blarify indexing in the session-start hook and at launch. |
 | `AMPLIHACK_DOWNGRADE_GUARD_WORKER` | test-only |  | Re-exec switch for the downgrade-guard test worker. |
 | `AMPLIHACK_ENABLE_BLARIFY` | user preference |  | Opts in to blarify indexing. |
 | `AMPLIHACK_ENABLE_REFLECTION` | user preference |  | Enables the stop-hook reflection. |

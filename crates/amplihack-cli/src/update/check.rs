@@ -144,24 +144,62 @@ fn maybe_print_update_notice() -> Result<StartupUpdateOutcome> {
     // already guarantees that env var is unset / != "1" (it would have
     // produced `SkipReason::ExplicitOptOut` otherwise). Re-reading would
     // be a redundant syscall + String allocation on the hot startup path.
+    // Issue #3029: the launch reads the cache and nothing else. An expired
+    // cache is refreshed by another process, for the next launch to read.
     let cache_path = cache_path()?;
-    let now = now_secs();
-
-    if let Some((cached_version, timestamp)) = read_cache(&cache_path)
-        && now.saturating_sub(timestamp) < UPDATE_CHECK_COOLDOWN_SECS
-    {
-        if is_newer(CURRENT_VERSION, &cached_version)? {
-            return maybe_prompt_for_startup_update(&cached_version);
+    let cached = read_cache(&cache_path);
+    let expired = cached
+        .as_ref()
+        .is_none_or(|(_, at)| now_secs().saturating_sub(*at) >= UPDATE_CHECK_COOLDOWN_SECS);
+    if expired && let Err(error) = start_release_lookup() {
+        tracing::warn!(error = %format!("{error:#}"), "could not start the release lookup");
+    }
+    match cached {
+        Some((version, _)) if is_newer(CURRENT_VERSION, &version)? => {
+            maybe_prompt_for_startup_update(&version)
         }
-        return Ok(StartupUpdateOutcome::Continue);
+        _ => Ok(StartupUpdateOutcome::Continue),
     }
+}
 
-    let release = super::network::fetch_latest_release()?;
-    write_cache(&cache_path, &release.version)?;
-    if is_newer(CURRENT_VERSION, &release.version)? {
-        return maybe_prompt_for_startup_update(&release.version);
+/// Start `amplihack internal refresh-update-cache` and leave it running. It has
+/// its own process group, so Ctrl-C in the session does not reach it, and none
+/// of this process's standard streams.
+fn start_release_lookup() -> Result<()> {
+    let exe = std::env::current_exe().context("could not find the amplihack executable")?;
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(["internal", "refresh-update-cache"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.spawn().context("could not start the lookup")?;
+    Ok(())
+}
+
+/// Look the latest release up and record it in the cache (issue #3029). Nobody
+/// watches the process the launch starts, so a failure is also written to
+/// `last_update_check.log`, beside the cache.
+pub fn refresh_release_cache() -> Result<()> {
+    let cache_path = cache_path()?;
+    let log = cache_path.with_extension("log");
+    let result = super::network::fetch_latest_release()
+        .and_then(|release| write_cache(&cache_path, &release.version));
+    match &result {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&log);
+        }
+        Err(error) => {
+            if let Some(parent) = log.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&log, format!("{error:#}\n"))
+                .with_context(|| format!("failed to write {}", log.display()))?;
+        }
     }
-    Ok(StartupUpdateOutcome::Continue)
+    result
 }
 
 fn maybe_prompt_for_startup_update(latest: &str) -> Result<StartupUpdateOutcome> {

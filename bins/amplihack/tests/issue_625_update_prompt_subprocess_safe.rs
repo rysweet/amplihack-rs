@@ -451,6 +451,8 @@ mod pty {
         // PTY session so the child can read/write it without a TOCTOU race
         // on cleanup. The OS reaps it at process exit.
         let home = tempfile::tempdir().expect("tempdir").keep();
+        // The launch reports what the cache holds (#3029).
+        seed_release_cache(&home);
         let path = std::env::var("PATH").unwrap_or_default();
         format!(
             "/usr/bin/env -i \
@@ -515,6 +517,17 @@ mod pty {
 
         // The append request may fail because there is no active session.
         let _ = status;
+    }
+
+    /// A cached release that does not expire.
+    fn seed_release_cache(home: &std::path::Path) {
+        let dir = home.join(".config/amplihack");
+        std::fs::create_dir_all(&dir).expect("cache dir");
+        std::fs::write(
+            dir.join("last_update_check"),
+            format!("{FAKE_LATEST_VERSION}\n{}\n", u64::MAX),
+        )
+        .expect("seed the cache");
     }
 
     /// A HOME with no cached release, and a stand-in `gh` whose release answer

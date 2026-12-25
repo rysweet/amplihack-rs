@@ -7,6 +7,7 @@ mod network;
 mod path_verify;
 pub(crate) mod post_install;
 
+pub(crate) use check::refresh_release_cache;
 pub use check::{
     StartupUpdateOutcome, maybe_print_update_notice_from_args, run_update,
     should_skip_update_check_for_subcommand,

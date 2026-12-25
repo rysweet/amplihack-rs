@@ -146,6 +146,14 @@ fn amplihack_noninteractive_still_makes_the_launch_subprocess_safe() {
 #[test]
 fn agent_binary_does_not_skip_the_startup_update_check() {
     let fx = Fixture::new();
+    // The launch reports what the cache holds (#3029).
+    let cache = fx.dir.path().join("home/.config/amplihack");
+    fs::create_dir_all(&cache).expect("create the cache dir");
+    fs::write(
+        cache.join("last_update_check"),
+        format!("99.99.99\n{}\n", u64::MAX),
+    )
+    .expect("seed the release cache");
     let mut session = spawn_command(
         fx.command(
             &["copilot", "--docker"],

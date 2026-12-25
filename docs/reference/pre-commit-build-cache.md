@@ -546,11 +546,20 @@ The cache root is then `${TMPDIR:-/tmp}`, and the current cache is:
 ${TMPDIR:-/tmp}/amplihack-precommit-target-<hash>
 ```
 
+Another user of the host can predict this name, so the wrapper creates the
+folder itself, private to you, before the build. If the name already belongs to
+another user, the wrapper prints one line and builds in a new private folder,
+`amplihack-precommit-target-<hash>.<random>`, which the sweep reclaims like any
+other stale cache.
+
 All the rules above still apply there. The ownership checks matter most in this
 case, because other users can create prefixed links in a shared `/tmp`; the
 wrapper never follows or deletes a link it does not own.
 
 ## Tests
+
+The reclaim and tagging code is in `scripts/git-hook-cache-reclaim.sh`, which
+the wrapper sources when it owns the cache.
 
 `tests/issue_1771_precommit_symlinked_caches.sh` covers linked caches, dangling
 links, in-use locks under `debug/`, non-Cargo targets, tagging, the guards

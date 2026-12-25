@@ -12,8 +12,9 @@ Notifications](../howto/manage-tool-update-checks.md) for that path.
 ## Problem
 
 `amplihack` runs a startup self-update check before dispatch on launch
-subcommands (`launch`, `claude`, `copilot`, `codex`, `amplifier`). If a newer
-GitHub release is available, it prints to stderr:
+subcommands (`launch`, `claude`, `copilot`, `codex`, `amplifier`). If the
+release it last looked up is newer, it prints to stderr (the lookup itself runs
+[off the launch path](../reference/update-release-lookup.md#launch-check)):
 
 ```
 A newer version of amplihack is available: 0.9.2 → 0.9.3

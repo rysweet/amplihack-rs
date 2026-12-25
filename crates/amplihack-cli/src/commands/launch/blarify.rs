@@ -42,6 +42,7 @@ pub(super) enum BlarifyMode {
 pub(super) fn should_prompt_blarify_indexing(tool: &str, noninteractive: bool) -> bool {
     tool == "claude"
         && std::env::var("AMPLIHACK_ENABLE_BLARIFY").as_deref() == Ok("1")
+        && std::env::var("AMPLIHACK_DISABLE_BLARIFY").as_deref() != Ok("1")
         && (!noninteractive || blarify_mode() != BlarifyMode::Prompt)
 }
 

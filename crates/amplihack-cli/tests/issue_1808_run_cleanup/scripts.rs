@@ -635,6 +635,7 @@ fn teardown_sites_use_worktree_target_and_never_rm_a_target() {
         "amplifier-bundle/tools/workflow_worktree_sweep.sh",
         "amplifier-bundle/tools/workflow_runtime_artifacts.sh",
         "scripts/git-hook-cargo.sh",
+        "scripts/git-hook-cache-reclaim.sh",
     ] {
         let text = fs::read_to_string(repo_root().join(file)).unwrap();
         for line in text.lines() {

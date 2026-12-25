@@ -394,8 +394,9 @@
   launcher acts on either setting. It is off by default. With it off, a
   launch is unchanged.
 - A value the launcher does not accept, for the switch or either setting,
-  never stops a launch. A Claude Code launch names the variable once on
-  stderr, without the value, and treats it as unset.
+  never stops a launch. A Claude Code launch names the variable once, in the
+  recipe log during a recipe run and on stderr otherwise, without the value,
+  and treats it as unset.
 - The bundled autodrive recipes mark the steps the two issues name with a
   step `env` field. The pinned runner passes the field on from v0.8.1
   (#3652); the marks take effect when the switch is `1`.

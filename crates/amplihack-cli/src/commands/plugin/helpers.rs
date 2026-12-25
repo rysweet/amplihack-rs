@@ -27,7 +27,8 @@ fn copy_dir_recursive_inner(src: &Path, dst: &Path, src_root: &Path) -> Result<(
         if kind.is_dir() {
             if matches!(
                 file_name.to_str(),
-                Some("__pycache__" | ".pytest_cache" | "node_modules")
+                // `.git/config` holds the clone URL, token and all (#1815).
+                Some(".git" | "__pycache__" | ".pytest_cache" | "node_modules")
             ) {
                 continue;
             }
