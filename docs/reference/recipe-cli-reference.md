@@ -466,7 +466,7 @@ the pull request gets the entry in its own `runs/<run folder name>/guidance/`
 folder, whatever work root the run was started with. The pull request's state
 folder gets the entry as well, for runs that start later. See
 [Live runs for a pull request](#live-runs-for-a-pull-request) for how the runs
-are found and when the command refuses.
+are found and which of them are skipped.
 
 **Finding a run without the environment:**
 
@@ -661,7 +661,11 @@ as well, so a drive that starts later also reads it.
 its pointer records the same `pr_url`, or a `pr_number` whose repository (the
 `origin` remote of the run's worktree, or of its working directory when it has
 no worktree) is the same. Owner and repository are compared without regard to
-case. A pull request number alone never matches. Pointers have recorded the pull
+case. A pull request number alone never matches. Git is run in that folder only
+when it is owned by you and is not writable by group or others. A live run that
+records the number in any other folder is not looked up: a warning names its
+session, the folder and the reason, and the run can be guided by its session
+name. `recipe guidance show <PR URL>` prints the same warning. Pointers have recorded the pull
 request of the run's context since #761, so runs started by 1.2.215 are found.
 A run whose pointer records no pull request (a drive that opened the pull
 request itself) is found through its goal record instead: the
@@ -671,7 +675,8 @@ only when the run folder, `autodrive-state`,
 `turns`, the turn folder and the file all pass the trust checks. A drive given
 an `autodrive_state_dir` outside its run folder is not found. A run started in
 the foreground is not found either: its start record goes to its own stderr,
-not to the recipe log folder. When no detached run is found, the status line
+not to the recipe log folder. When no detached run is found, and none is named
+in such a warning, the status line
 says only that, and only the state folder is written. A run with the pull
 request in its context, including one started in the foreground, reads that
 folder at its next agent step when its state folder (`AMPLIHACK_STATE_DIR`) is

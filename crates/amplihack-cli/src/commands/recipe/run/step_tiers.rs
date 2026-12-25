@@ -380,6 +380,16 @@ fn declared_steps(text: &str) -> Option<BTreeMap<String, bool>> {
     Some(out)
 }
 
+/// The top-level keys of the recipe `text`.
+fn top_level_keys(text: &str) -> Vec<String> {
+    let Ok(serde_yaml::Value::Mapping(map)) = serde_yaml::from_str(text) else {
+        return Vec::new();
+    };
+    map.keys()
+        .filter_map(|k| k.as_str().map(str::to_string))
+        .collect()
+}
+
 /// `text` with the `model:` of every named agent step rewritten or inserted,
 /// or `None` when it declares none of the named steps at all.
 ///
@@ -415,7 +425,7 @@ fn patch(text: &str, wanted: &BTreeMap<&str, Tier>) -> Option<Patched> {
     }
     let wanted = &agents;
     let lines: Vec<&str> = text.split('\n').collect();
-    let (items, item_indent) = step_list(&lines)?;
+    let (items, item_indent) = step_list(&lines, &top_level_keys(text))?;
     let mut out: Vec<String> = Vec::with_capacity(lines.len() + wanted.len());
     let mut matched: Vec<String> = Vec::new();
     let mut index = 0;
@@ -469,14 +479,19 @@ fn patch(text: &str, wanted: &BTreeMap<&str, Tier>) -> Option<Patched> {
 
 /// The lines of the top-level `steps:` list and the indentation of its
 /// items, or `None` when the list is not written one item to a line.
-fn step_list(lines: &[&str]) -> Option<(Range<usize>, usize)> {
+fn step_list(lines: &[&str], keys: &[String]) -> Option<(Range<usize>, usize)> {
     let start = lines.iter().position(|l| l.starts_with("steps:"))? + 1;
     let content = |l: &str| !l.trim_start().is_empty() && !l.trim_start().starts_with('#');
     let first = lines[start..].iter().find(|l| content(l))?;
     let indent = first.len() - first.trim_start().len();
     let end = lines[start..]
         .iter()
-        .position(|l| content(l) && !l.starts_with([' ', '-']))
+        // A quoted value may continue at column 0, so only a top-level key
+        // of the document ends the list.
+        .position(|l| {
+            keys.iter()
+                .any(|k| l.strip_prefix(k).is_some_and(|rest| rest.starts_with(':')))
+        })
         .map_or(lines.len(), |offset| start + offset);
     Some((start..end, indent))
 }

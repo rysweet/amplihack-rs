@@ -115,7 +115,7 @@ use crate::run_guidance::sanitize::{escaped, needs_escape, sanitize_line};
 use crate::run_guidance::step::step_alive;
 use crate::run_guidance::{
     AUTO_DRIVE_DIR, GUIDANCE_DIR, GuideError, HEADER_ROOM, MAX_GUIDANCE_ENTRY_BYTES, Source,
-    append_entry_at, caller_identity, check_text, readable, warn_entry, warn_run_folder,
+    append_entry_at, caller_identity, check_text, readable, warn_run_folder,
 };
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
@@ -481,7 +481,7 @@ impl Destination {
 
 /// A value shown on stderr: in quotes, with every character that could make
 /// the line read differently from what it holds escaped as `\u{..}`.
-fn quoted(value: &str) -> String {
+pub(super) fn quoted(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for c in value.chars() {
@@ -1170,14 +1170,14 @@ fn first_match(
         // Issue #3161: every live run for the pull request reads its own
         // run folder, whatever its work root and state folder, so the entry
         // goes there as well.
-        let live = live_runs_for_pr(&pr);
+        let (live, unchecked) = live_runs_for_pr(&pr);
         let root = state_root().map_err(|reason| {
             GuideError::NotFound(format!("cannot find the state folder: {reason}"))
         })?;
         let key = pr_key(&pr.owner, &pr.repo, pr.number);
         ensure_private_chain(&root, &[AUTO_DRIVE_DIR, &key])?;
         let pr_dir = pr_guidance_parent(&root, &key).join(GUIDANCE_DIR);
-        let no_live_run = live.is_empty();
+        let no_live_run = live.is_empty() && unchecked.is_none();
         let mut live_runs: Vec<PathBuf> = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
         for run in live {
@@ -1191,13 +1191,15 @@ fn first_match(
                 }
             }
         }
-        let warning = (!skipped.is_empty()).then(|| {
+        let skipped_warning = (!skipped.is_empty()).then(|| {
             format!(
                 "skipping {} live run(s) for this pull request that cannot be reached: {}. Repair the run folder, or guide the run by its session name once it can be read",
                 skipped.len(),
                 skipped.join("; ")
             )
         });
+        let warnings: Vec<String> = skipped_warning.into_iter().chain(unchecked).collect();
+        let warning = (!warnings.is_empty()).then(|| warnings.join(". "));
         return Ok(Some(Destination {
             dir: pr_dir,
             source: Source::Pr,
@@ -1248,7 +1250,7 @@ fn find_run(runs: &Path, id: &str) -> Result<Option<PathBuf>, GuideError> {
         let kind = match item.file_type() {
             Ok(kind) => kind,
             Err(e) => {
-                warn_entry(&path, &e.to_string());
+                warn_run_folder(&path, &e.to_string());
                 continue;
             }
         };

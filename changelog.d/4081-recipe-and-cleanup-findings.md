@@ -11,6 +11,7 @@
   through a symbolic link.
 - A line that looks like a step header inside a prompt is no longer rewritten.
 - A recorded folder that others can write is not used to look up a pull request.
+  `recipe guide` and `recipe guidance show` name a live run left out this way.
 - `cleanup` lists the Cargo target folders of a run whose `run.json` cannot be
   used.
 - The warning about an unusable `run.json` no longer quotes values from it.

@@ -329,8 +329,14 @@ fn resolve_folders(args: &PrFolderArgs) -> Result<(Folders, Vec<PathBuf>), Guide
             .iter()
             .position(|f| Some(&f.path) == pr_path.as_ref())
             .unwrap_or(folders.list.len());
-        let (live, ended) = runs_for_pr_by_state(pr);
+        let (live, ended, warning) = runs_for_pr_by_state(pr);
         ended_logs = ended;
+        if let Some(warning) = warning {
+            eprintln!(
+                "{}",
+                sanitize_line(&format!("recipe guidance: warning: {warning}"))
+            );
+        }
         for run in live {
             let folder = match run.reachable {
                 Ok(dir) => Folder {

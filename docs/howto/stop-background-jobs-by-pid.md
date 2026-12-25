@@ -1,7 +1,7 @@
 ---
 title: "Stop Background Jobs by PID"
 description: "Stop a background job you started by its recorded PID or by a process group you created, never by name or command-line pattern, and time-box test runs with the test runner's own options."
-last_updated: 2026-11-16
+last_updated: 2026-12-24
 review_schedule: quarterly
 owner: rysweet
 doc_type: howto
@@ -183,32 +183,32 @@ whatever the runner version.
 | Location | Wording |
 | --- | --- |
 | `amplifier-bundle/context/SYSTEM_PROMPT_APPEND.md`, next to the guidance on waiting (quoted in [System Prompt Append](../SYSTEM_PROMPT_APPEND.md)) | Fragment bullet |
-| `amplifier-bundle/skills/`: `default-workflow`, `smart-test` | Full wording |
+| `amplifier-bundle/skills/`: `default-workflow` | Full wording |
+| `amplifier-bundle/skills/`: `smart-test` | Link to `default-workflow` |
 | `docs/claude/skills/`: `default-workflow` | Full wording |
 | Recipe agent steps, listed below | Recipe paragraph |
 
 `smart-test` has no copy under `docs/claude/skills/`; the bundle is its only
-home. To list every file that carries the full wording:
+home, and it links to the wording in `default-workflow`. To list every file that carries the full wording:
 
 ```bash
 grep -rl 'Stop a background job you started by the PID' amplifier-bundle/skills docs/claude/skills
-# Output: two files under amplifier-bundle/skills, one under docs/claude/skills
+# Output: one file under amplifier-bundle/skills, one under docs/claude/skills
 ```
 
-The recipe paragraph appears in these ten agent steps:
+The recipe paragraph appears in these four agent steps:
 
 | Recipe | Step IDs |
 | --- | --- |
-| `auto-drive-to-merge` | `autodrive-prerequisites`, `autodrive-check-unmerged` |
-| `autodrive-merge-round` | `step-01-platform-facts`, `step-01b-crusty-evidence`, `step-02-merge-ready-assessment`, `step-04-address-blockers` |
 | `consensus-test-fix` | `step7-fix-issues`, `step8-local-testing` |
 | `workflow-precommit-test` | `step-12-run-precommit`, `step-13-local-testing` |
 
-To list them in a checkout:
+The `decide` step of `autodrive-goal-turn` carries a shorter line. To list them
+in a checkout:
 
 ```bash
 grep -n 'by the PID you recorded from' amplifier-bundle/recipes/*.yaml
-# Output: ten lines, in the four recipes above
+# Output: five lines, in the three recipes above
 ```
 
 It is guidance only. No hook stops a pattern kill, and no test scans for the
