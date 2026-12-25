@@ -114,7 +114,7 @@ gh pr list --limit 10
 cat /tmp/amplihack-workstreams/log-100.txt
 
 # Clean up your run's workstreams whose PRs have merged, keeping the logs
-amplihack orch cleanup workstreams.json
+amplihack multitask cleanup workstreams.json
 ```
 
 ## Production Results

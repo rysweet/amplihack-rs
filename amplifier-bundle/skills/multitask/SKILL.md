@@ -197,7 +197,7 @@ du -sh /tmp/amplihack-workstreams/*
 rm -rf /tmp/amplihack-workstreams/ws-123
 
 # Clean up your run's workstreams whose PRs have merged, keeping the logs
-amplihack orch cleanup workstreams.json
+amplihack multitask cleanup workstreams.json
 
 # Check available disk space
 df -h /tmp
@@ -209,10 +209,10 @@ After merging PRs, use the native orchestrator cleanup path:
 
 ```bash
 # Clean up all workstreams with merged PRs
-amplihack orch cleanup workstreams.json
+amplihack multitask cleanup workstreams.json
 
 # Dry run (show what would be deleted)
-amplihack orch cleanup --dry-run workstreams.json
+amplihack multitask cleanup --dry-run workstreams.json
 ```
 
 The cleanup command:
@@ -231,7 +231,7 @@ with an error when less than 5 GB is free:
 Insufficient disk space: 4.2GB free, need 5GB minimum
 ```
 
-Free space with `amplihack orch cleanup`, or remove a folder of your own run by
+Free space with `amplihack multitask cleanup`, or remove a folder of your own run by
 its full path. The workstream folder is shared with other sessions.
 
 **Rule of thumb:** Keep at least 20GB free for comfortable multi-workstream development.
@@ -242,13 +242,13 @@ its full path. The workstream folder is shared with other sessions.
 
    ```bash
    df -h /tmp  # Check available space
-   amplihack orch cleanup workstreams.json  # Clean your own merged workstreams
+   amplihack multitask cleanup workstreams.json  # Clean your own merged workstreams
    ```
 
 2. **After merging PRs**:
 
    ```bash
-   amplihack orch cleanup workstreams.json
+   amplihack multitask cleanup workstreams.json
    ```
 
 3. **Monitor during execution**:
