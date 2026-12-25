@@ -1107,9 +1107,9 @@ both settings and on the mark. Any other program, including `claude`
 resolving to a RustyClawd binary, has both settings, the mark and
 `AMPLIHACK_RUN_PROMPT_DIR` removed from its environment and receives nothing.
 
-Any other value counts as off. A Claude Code launch reports it once on
-stderr, naming the variable and the accepted values but never the value
-given, and goes on. Child sessions inherit the switch. No bundled recipe sets
+Any other value counts as off. A Claude Code launch reports it once (in the
+run's recipe log during a recipe run, otherwise on stderr), naming the
+variable and the accepted values but never the value given, and goes on. Child sessions inherit the switch. No bundled recipe sets
 it.
 
 ---
@@ -1120,8 +1120,8 @@ it.
 program, the launcher sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to the value in the
 Claude Code child. An empty value counts as unset, and an inherited
 `CLAUDE_CODE_PROMPT_CACHE_TTL` is then left as it is. Any other value is
-reported once on stderr, naming the variable but never the value, and also
-counts as unset. The launch goes on, and `AMPLIHACK_CLAUDE_SKILL_LISTING`
+reported once (in the recipe log during a recipe run, otherwise on stderr),
+naming the variable but never the value, and also counts as unset. The launch goes on, and `AMPLIHACK_CLAUDE_SKILL_LISTING`
 still applies when its value is accepted. The variable itself is removed from
 the child, so a nested launch acts only on a value set for it.
 
@@ -1137,8 +1137,8 @@ program, the launch passes its own scoped `--settings` file. It holds the
 hooks the launch would otherwise pass, if any, and two keys:
 `skillListingBudgetFraction` set to `0.0005` and `skillListingMaxDescChars`
 set to `120`. An empty value counts as unset. Any other value is reported
-once on stderr, naming the variable but never the value, and also counts as
-unset. The launch goes on, and `AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL` still
+once (in the recipe log during a recipe run, otherwise on stderr), naming the
+variable but never the value, and also counts as unset. The launch goes on, and `AMPLIHACK_CLAUDE_PROMPT_CACHE_TTL` still
 applies when its value is accepted. The variable itself is removed from the
 child.
 
@@ -1897,22 +1897,26 @@ See: [Best-Effort Mermaid CLI Provisioning](../features/mermaid-cli-best-effort-
 (e.g. `99.99.99`, `v0.9.3`); empty string is treated as unset.
 **Used by:** `update::network::fetch_latest_release()`
 
-Test-only short-circuit for the GitHub release lookup performed by the
-startup self-update prompt. When set non-empty, `fetch_latest_release`
-returns a synthetic `UpdateRelease` with the supplied tag and **no network
-call** is made.
+Test-only short-circuit for the GitHub release lookup. It sets the answer of the
+lookup made by `amplihack update` and `amplihack internal refresh-update-cache`:
+when set non-empty, `fetch_latest_release` returns a synthetic `UpdateRelease`
+with the supplied tag and **no network call** is made. A launch does not look
+the release up itself. It prompts from the cached release, so the variable has
+no effect on a launch until a lookup has written the cache.
 
 The synthetic release uses an `asset_url` on the allowlisted `github.com`
 host and `checksum_url=None`, so any download path remains gated by the
-existing URL allowlist and SHA-256 verification — the variable cannot be
+existing URL allowlist and SHA-256 verification: the variable cannot be
 used to redirect real downloads or bypass artifact verification. It exists
-exclusively to drive the prompt code path deterministically from the
-integration test suite at
-`bins/amplihack/tests/issue_625_update_prompt_subprocess_safe.rs`.
+for tests.
 
 ```sh
-# Force a "newer release available" outcome without a network call
-AMPLIHACK_TEST_FAKE_LATEST_VERSION=99.99.99 amplihack copilot --help
+# In a throwaway home, so that the made-up release stays out of your cache.
+export HOME="$(mktemp -d)"
+# The lookup records the release in the cache.
+AMPLIHACK_TEST_FAKE_LATEST_VERSION=99.99.99 amplihack internal refresh-update-cache
+# The next launch at a terminal prompts from the cache.
+amplihack copilot
 ```
 
 **Production deployments should not set this variable.** It is documented for

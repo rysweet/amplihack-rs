@@ -7,6 +7,14 @@ use std::{
 };
 
 fn command(home: &std::path::Path, codex: &std::path::Path, reset: bool) -> Command {
+    // The launch reports what the cache holds (#3029).
+    let cache = home.join(".config/amplihack");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(
+        cache.join("last_update_check"),
+        format!("99.99.99\n{}\n", u64::MAX),
+    )
+    .unwrap();
     let mut cmd = crate::isolated_amplihack::isolated(env!("CARGO_BIN_EXE_amplihack"));
     cmd.env_clear()
         .env(crate::isolated_amplihack::HOME_GUARD_ENV, "1")

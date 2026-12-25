@@ -298,6 +298,8 @@ pub(crate) fn provenance(
 #[derive(clap::Subcommand, Debug)]
 pub enum InternalCommands {
     ValidateRecipeRunner(ValidationArgs),
+    /// Look the latest release up and record it for the next launch (#3029).
+    RefreshUpdateCache,
 }
 #[derive(clap::Args, Debug)]
 pub struct ValidationArgs {
@@ -317,7 +319,10 @@ pub struct ValidationArgs {
 }
 
 pub(crate) fn run(command: InternalCommands) -> Result<()> {
-    let InternalCommands::ValidateRecipeRunner(args) = command;
+    let args = match command {
+        InternalCommands::ValidateRecipeRunner(args) => args,
+        InternalCommands::RefreshUpdateCache => return crate::update::refresh_release_cache(),
+    };
     let result = (|| -> Result<Value> {
         if !args.binary.is_absolute() {
             return Err(error("INVALID_VALIDATION_REQUEST"));

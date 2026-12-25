@@ -526,6 +526,8 @@ All messages go to stderr with the `amplihack:` prefix. Paths are printed with
 | TTL value is not a plain number | `amplihack: ignoring invalid AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS=<value>; cache sweep disabled` |
 | Link kept because the target is not Cargo-shaped | `amplihack: kept <link>: target <resolved> does not look like a Cargo target dir` |
 | Current cache path is a link owned by another user | `amplihack: warning: build cache <link> is a link owned by another user; leaving it alone` |
+| Predictable name under `TMPDIR` belongs to another user | `amplihack: warning: build cache <path> belongs to another user; using <private>` |
+| The same, and no private folder could be made | `amplihack: warning: build cache <path> belongs to another user and no private folder could be made; using it` |
 | `CACHEDIR.TAG` could not be written | `amplihack: could not write CACHEDIR.TAG in <path>; continuing` |
 | A removal failed | `amplihack: could not remove <path>` or `amplihack: could not fully remove <path>` |
 | Command failed with enough free space | `amplihack: build cache <path> -- <n> GiB free on <mount>.` |
@@ -546,11 +548,23 @@ The cache root is then `${TMPDIR:-/tmp}`, and the current cache is:
 ${TMPDIR:-/tmp}/amplihack-precommit-target-<hash>
 ```
 
+Another user of the host can predict this name, so the wrapper creates the
+folder itself, private to you, before the build. If the name already belongs to
+another user, the wrapper prints one line and builds in a private folder,
+`amplihack-precommit-target-<hash>.<random>`. Later calls use the same folder,
+and the sweep reclaims it like any other stale cache. If no private folder can
+be made, the wrapper says so in one line and builds under the old name. The
+wrapped command runs in every case, including a `TMPDIR` that is missing or
+read-only.
+
 All the rules above still apply there. The ownership checks matter most in this
 case, because other users can create prefixed links in a shared `/tmp`; the
 wrapper never follows or deletes a link it does not own.
 
 ## Tests
+
+The reclaim and tagging code is in `scripts/git-hook-cache-reclaim.sh`, which
+the wrapper sources when it owns the cache.
 
 `tests/issue_1771_precommit_symlinked_caches.sh` covers linked caches, dangling
 links, in-use locks under `debug/`, non-Cargo targets, tagging, the guards

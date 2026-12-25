@@ -362,6 +362,109 @@ else
 fi
 assert_eq "the wrapped command's exit code is preserved" "42" "$code"
 
+# ---------------------------------------------------------------------------
+# #1851: with no usable HOME the cache name under TMPDIR can be predicted, so a
+# folder another user made there first is not built in. CI runs as one user, so
+# a stand-in `id` makes this user the other one.
+# ---------------------------------------------------------------------------
+
+shared="$TMPROOT/shared"
+other_user="$TMPROOT/other-user-bin"
+mkdir -p "$shared" "$other_user"
+printf '#!/bin/sh\necho 424242\n' > "$other_user/id"
+chmod +x "$other_user/id"
+
+fallback_target() { # $1 = PATH
+    (
+        cd "$one" || exit 1
+        env -u CARGO_TARGET_DIR -u HOME -u XDG_CACHE_HOME -u AMPLIHACK_WORK_ROOT \
+            -u AMPLIHACK_BUILD_TARGET_ROOT TMPDIR="$shared" PATH="$1" \
+            AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS=0 \
+            "$WRAPPER" printenv CARGO_TARGET_DIR
+    ) 2>/dev/null
+}
+
+predictable="$shared/${dir_one##*/}"
+assert_eq "the TMPDIR fallback reuses this user's cache" \
+    "$predictable" "$(fallback_target "$PATH")"
+
+foreign_used="$(fallback_target "$other_user:$PATH")" || foreign_used=""
+case "$foreign_used" in
+    "$predictable") record_fail "a folder another user holds is not built in (#1851)" \
+        "used <$foreign_used>" ;;
+    "$shared"/*) record_pass "a folder another user holds is not built in (#1851)" ;;
+    *) record_fail "a folder another user holds is not built in (#1851)" "got <$foreign_used>" ;;
+esac
+assert_eq "the folder used instead is private" "700" \
+    "$(stat -c '%a' "$foreign_used" 2>/dev/null || stat -f '%Lp' "$foreign_used" 2>/dev/null)"
+
+# With no folder at the name nobody else holds it, and a TMPDIR that cannot be
+# used never stops the wrapped command.
+run_in_tmpdir() { # $1 = TMPDIR, $2 = PATH
+    (
+        cd "$one" || exit 1
+        env -u CARGO_TARGET_DIR -u HOME -u XDG_CACHE_HOME -u AMPLIHACK_WORK_ROOT \
+            -u AMPLIHACK_BUILD_TARGET_ROOT TMPDIR="$1" PATH="$2" \
+            AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS=0 "$WRAPPER" echo RAN 2>/dev/null
+    ) || true
+}
+
+assert_eq "a missing TMPDIR folder does not stop the command (#1851)" \
+    "RAN" "$(run_in_tmpdir "$TMPROOT/absent/tmp" "$PATH")"
+read_only="$TMPROOT/read-only"
+mkdir -p "$read_only"
+chmod 555 "$read_only"
+assert_eq "a read-only TMPDIR does not stop the command (#1851)" \
+    "RAN" "$(run_in_tmpdir "$read_only" "$PATH")"
+chmod 755 "$read_only"
+mkdir "$read_only/${dir_one##*/}"
+chmod 555 "$read_only"
+assert_eq "nor does one where no private folder can be made (#1851)" \
+    "RAN" "$(run_in_tmpdir "$read_only" "$other_user:$PATH")"
+chmod 755 "$read_only"
+
+# A stand-in `find` makes only the predictable name another user's, so the
+# folder made instead is this user's and the next call uses it again.
+one_foreign="$TMPROOT/one-foreign-bin"
+mkdir -p "$one_foreign"
+printf '#!/bin/sh\n[ "$1" = "%s" ] && exit 0\nexec %s "$@"\n' \
+    "$predictable" "$(command -v find)" > "$one_foreign/find"
+chmod +x "$one_foreign/find"
+first_private="$(fallback_target "$one_foreign:$PATH")" || first_private=""
+assert_eq "a second call reuses the private folder (#1851)" \
+    "$first_private" "$(fallback_target "$one_foreign:$PATH")"
+
+# The resolved path is checked only for a link that resolves. A relative TMPDIR
+# and a plain file of this user's at the name name no other user.
+mkdir -p "$one/relative-tmp"
+relative_target() {
+    (
+        cd "$one" || exit 1
+        env -u CARGO_TARGET_DIR -u HOME -u XDG_CACHE_HOME -u AMPLIHACK_WORK_ROOT \
+            -u AMPLIHACK_BUILD_TARGET_ROOT TMPDIR=relative-tmp \
+            AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS=0 \
+            "$WRAPPER" printenv CARGO_TARGET_DIR
+    ) 2>&1
+}
+relative_first="$(relative_target)" || relative_first=""
+relative_second="$(relative_target)" || relative_second=""
+assert_eq "a relative TMPDIR keeps the same folder on the second call (#1851)" \
+    "$relative_first" "$relative_second"
+assert_absent "and names no other user (#1851)" "another user" "$relative_second"
+
+own_file="$TMPROOT/own-file"
+mkdir -p "$own_file"
+: > "$own_file/${dir_one##*/}"
+own_file_out="$(
+    cd "$one" || exit 1
+    env -u CARGO_TARGET_DIR -u HOME -u XDG_CACHE_HOME -u AMPLIHACK_WORK_ROOT \
+        -u AMPLIHACK_BUILD_TARGET_ROOT TMPDIR="$own_file" \
+        AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS=0 "$WRAPPER" echo RAN 2>&1
+)" || own_file_out=""
+assert_contains "a plain file at the name does not stop the command (#1851)" \
+    "RAN" "$own_file_out"
+assert_absent "nor is it called another user's (#1851)" "another user" "$own_file_out"
+
 echo
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]

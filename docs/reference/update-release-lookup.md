@@ -149,10 +149,18 @@ rules, which are unchanged.
 ## Launch check
 
 The update check at launch runs from `maybe_print_update_notice_from_args` in
-`crates/amplihack-cli/src/update/check.rs`. It uses the same release lookup as
-`amplihack update`: the probe, then the latest release through `gh`, then the
-tag. Without a usable `gh` it makes the anonymous request. Any error is logged
-at debug level and the launch continues. The check never blocks a launch.
+`crates/amplihack-cli/src/update/check.rs`. The launch reads the cache in
+`~/.config/amplihack/last_update_check` and nothing else: if the cached release
+is newer than this build, it reports it.
+
+When there is no cache, or it is more than 24 hours old, the launch also starts
+`amplihack internal refresh-update-cache` in a process of its own and does not
+wait for it. That process uses the same release lookup as `amplihack update`:
+the probe, then the latest release through `gh`, or the anonymous request
+without a usable `gh`. It records the answer in the cache for the next launch.
+A lookup that fails is written, with the message from `gh` or GitHub, to
+`~/.config/amplihack/last_update_check.log`, which the next successful lookup
+removes.
 
 `AMPLIHACK_NO_UPDATE_CHECK` is handled in `classify_skip_reason` and skips this
 check only.
@@ -164,7 +172,9 @@ as on `main`. The launch check uses the lookup described above.
 ## Limitations
 
 - The `gh auth status` probe contacts GitHub. amplihack sets no time limit of
-  its own on `gh`; each call takes as long as `gh` takes from a shell.
+  its own on `gh`; each call takes as long as `gh` takes from a shell. A `gh`
+  that does not answer leaves one lookup process behind per launch until it
+  gives up, while the launch itself goes on.
 - If `GH_HOST` names a GitHub Enterprise host, `gh` queries that host. The
   asset URL allowlist still applies.
 - The 512 MiB limit on the `gh` path is checked after download and has no

@@ -451,6 +451,8 @@ mod pty {
         // PTY session so the child can read/write it without a TOCTOU race
         // on cleanup. The OS reaps it at process exit.
         let home = tempfile::tempdir().expect("tempdir").keep();
+        // The launch reports what the cache holds (#3029).
+        seed_release_cache(&home);
         let path = std::env::var("PATH").unwrap_or_default();
         format!(
             "/usr/bin/env -i \
@@ -515,5 +517,135 @@ mod pty {
 
         // The append request may fail because there is no active session.
         let _ = status;
+    }
+
+    /// A cached release that does not expire.
+    fn seed_release_cache(home: &std::path::Path) {
+        let dir = home.join(".config/amplihack");
+        std::fs::create_dir_all(&dir).expect("cache dir");
+        std::fs::write(
+            dir.join("last_update_check"),
+            format!("{FAKE_LATEST_VERSION}\n{}\n", u64::MAX),
+        )
+        .expect("seed the cache");
+    }
+
+    /// A HOME with no cached release, and a stand-in `gh` whose release answer
+    /// is whatever is written into the returned pipe.
+    fn home_with_stand_in_gh() -> (tempfile::TempDir, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("tempdir");
+        let pipe = home.path().join("release-answer");
+        let status = Command::new("mkfifo").arg(&pipe).status().expect("mkfifo");
+        assert!(status.success(), "mkfifo failed");
+        let bin = home.path().join("stand-in");
+        std::fs::create_dir_all(&bin).expect("stand-in dir");
+        let gh = bin.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\n\
+                 {{ echo asked >&9; }} 2>/dev/null\nexec cat '{}'\n",
+                pipe.display()
+            ),
+        )
+        .expect("write gh");
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("chmod gh");
+        (home, pipe)
+    }
+
+    /// `amplihack <args>` with the stand-in `gh` first on PATH and no faked
+    /// release version.
+    fn stand_in_command(home: &std::path::Path, args: &str) -> String {
+        format!(
+            "/usr/bin/env -i PATH={home}/stand-in:{path} HOME={home} \
+             CODEX_HOME={home}/selected-codex AMPLIHACK_SKIP_AUTO_INSTALL=1 {bin} {args}",
+            home = home.display(),
+            path = std::env::var("PATH").unwrap_or_default(),
+            bin = require_bin_or_panic().display(),
+        )
+    }
+
+    fn release_answer() -> String {
+        let assets: Vec<String> = [
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+            "x86_64-apple-darwin",
+            "aarch64-apple-darwin",
+        ]
+        .iter()
+        .map(|target| {
+            format!(
+                r#"{{"name":"amplihack-{target}.tar.gz","browser_download_url":"https://example.invalid/a"}}"#
+            )
+        })
+        .collect();
+        format!(
+            "HTTP/2.0 200 OK\r\n\r\n{{\"tag_name\":\"v{FAKE_LATEST_VERSION}\",\"draft\":false,\
+             \"prerelease\":false,\"assets\":[{}]}}",
+            assets.join(",")
+        )
+    }
+
+    // #3029: the launch does not wait for the release lookup.
+    #[test]
+    fn launch_proceeds_while_gh_does_not_answer() {
+        use std::io::{BufRead, BufReader, Read};
+        let (home, pipe) = home_with_stand_in_gh();
+        // Every process the launch starts inherits descriptor 9, so this pipe
+        // reaches its end only when all of them, the lookup included, are gone.
+        // The stand-in `gh` writes a line to it when it is asked for a release.
+        let alive = home.path().join("alive");
+        let status = Command::new("mkfifo").arg(&alive).status().expect("mkfifo");
+        assert!(status.success(), "mkfifo failed");
+
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "exec 9>\"$1\"; exec $2", "sh"])
+            .arg(&alive)
+            .arg(stand_in_command(
+                home.path(),
+                "copilot --append update-check-fixture",
+            ));
+        let mut session =
+            rexpect::session::spawn_command(command, Some(7_000)).expect("spawn under PTY");
+        let mut alive = BufReader::new(std::fs::File::open(&alive).expect("open the pipe"));
+        session
+            .exp_eof()
+            .expect("the launch must end while gh is still not answering");
+
+        let mut line = String::new();
+        alive.read_line(&mut line).expect("read the pipe");
+        assert_eq!(line, "asked\n", "the launch started no lookup");
+        std::fs::write(&pipe, release_answer()).expect("answer the lookup");
+        alive
+            .read_to_end(&mut Vec::new())
+            .expect("wait for the lookup to end");
+    }
+
+    // #3029: the answer goes into the cache, and the next launch reports it.
+    #[test]
+    fn a_looked_up_release_is_reported_by_the_next_launch() {
+        let (home, pipe) = home_with_stand_in_gh();
+        let answer = release_answer();
+        let writer = std::thread::spawn(move || std::fs::write(pipe, answer));
+        let mut lookup = spawn(
+            &stand_in_command(home.path(), "internal refresh-update-cache"),
+            Some(30_000),
+        )
+        .expect("spawn the lookup");
+        lookup.exp_eof().expect("the lookup ends");
+        let cache =
+            std::fs::read_to_string(home.path().join(".config/amplihack/last_update_check"))
+                .expect("the lookup records the release");
+        assert!(cache.starts_with(FAKE_LATEST_VERSION), "cache was: {cache}");
+        writer.join().expect("writer").expect("answer the lookup");
+
+        let command = stand_in_command(home.path(), "copilot --append update-check-fixture");
+        let mut session = spawn(&command, Some(7_000)).expect("spawn under PTY");
+        session
+            .exp_string(PROMPT_FRAGMENT)
+            .expect("the next launch reports the cached release");
+        session.send_line("n").expect("decline");
     }
 }
