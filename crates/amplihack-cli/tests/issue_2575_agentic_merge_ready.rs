@@ -94,6 +94,7 @@ if [ "${1:-}" = api ]; then
       exit $? ;;
     repos/org/repo/commits/*/check-runs\?*)
       printf 'HTTP/2.0 200\r\n\r\n'
+      case "${!#}" in *filter=latest*) [ -f "$S/check_runs_latest" ] && { cat "$S/check_runs_latest"; exit $?; } ;; esac
       if [ -f "$S/check_runs" ]; then cat "$S/check_runs"; exit $?; fi
       jq -cn --arg mode "$(cat "$S/all" 2>/dev/null || echo pass)" '
         {check_runs:(if $mode=="none" then []
@@ -630,6 +631,45 @@ fn the_pr_rollup_resolves_check_runs_with_a_shared_name_and_different_results() 
         "{:?}",
         fx.gh_calls()
     );
+}
+
+/// #4090: checks that share a name, and that `gh pr checks` calls pending, are
+/// judged by the records of the latest runs, as a required check is.
+#[test]
+fn a_shared_name_left_in_progress_is_judged_by_its_latest_conclusion() {
+    let done = |conclusion: &str| {
+        format!(r#"{{"name":"build","status":"completed","conclusion":"{conclusion}"}}"#)
+    };
+    let left = |conclusion: &str| {
+        format!(
+            r#"{{"name":"build","status":"in_progress","conclusion":{conclusion},"completed_at":"2026-01-01T00:00:00Z"}}"#
+        )
+    };
+    for (first, second, code, reason) in [
+        ("failure", "\"success\"", 0, "merged"),
+        ("success", "\"failure\"", 3, "failing"),
+        ("failure", "null", 3, "still pending"),
+    ] {
+        let Some(fx) = Fx::new() else { return };
+        fx.set("required", "none");
+        fx.set("all", "pending");
+        fx.set("check_name", "build");
+        fx.set(
+            "check_runs",
+            &format!(r#"{{"check_runs":[{},{}]}}"#, done(first), left(second)),
+        );
+        fx.set(
+            "check_runs_latest",
+            &format!(r#"{{"check_runs":[{}]}}"#, left(second)),
+        );
+        let out = fx.merge_tool(PR, SHA_A);
+        assert_eq!(out.status.code(), Some(code), "{second}: {}", show(&out));
+        let said = last_json(&out, "result")["reason"].to_string();
+        assert!(code == 0 || said.contains(reason), "{second}: {said}");
+        if code != 0 {
+            assert_no_merge_attempt(&fx);
+        }
+    }
 }
 
 #[test]
