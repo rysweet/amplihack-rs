@@ -998,5 +998,10 @@ fn step04_refuses_a_strict_delivery_that_is_not_a_boolean() {
             describe(&out)
         );
         assert!(out.stdout.is_empty(), "{existing:?}: no receipt");
+        assert!(
+            text(&out.stderr).contains("not 'TRUE'"),
+            "{existing:?}: the refusal names the value: {}",
+            describe(&out)
+        );
     }
 }
