@@ -4612,16 +4612,18 @@ full rule is in
   keep using the outgoing account until it next reads its credentials. A
   session that the hook resumes may therefore stop again at once
   ([#4115](https://github.com/rysweet/amplihack-rs/issues/4115)):
-  - If it stops with the same text within about two seconds of the swap, the
-    hook logs `duplicate` and does not wait. A later swap does not wake the
-    session, and only a prompt continues it.
-  - If it stops later, the hook takes that as a stop on the new live login,
-    hands it to the rotator and waits for another swap. The rotator then
-    treats the new login as out of room, so it may move again although that
-    login has room, or write a no-capacity alert when there is no third login.
 
-  In either case, check a resumed session and send it a prompt if it has
-  stopped.
+    - If it stops with the same text within about two seconds of the swap, the
+      hook logs `duplicate` and does not wait. A later swap does not wake the
+      session, and only a prompt continues it.
+    - If it stops later, the hook takes that as a stop on the new live login,
+      hands it to the rotator and waits for another swap. The rotator then
+      treats the new login as out of room, so it may move again although that
+      login has room, or write a no-capacity alert when there is no third login.
+
+    In either case, check a resumed session and send it a prompt if it has
+    stopped.
+
 - **A hook wake needs a qualifying swap record.** The hook waits up to 7 days
   for a [qualifying swap record](#the-swap-record). If you send a prompt
   during the wait, the hook ends as `moved-on`. If the rotator was down when
