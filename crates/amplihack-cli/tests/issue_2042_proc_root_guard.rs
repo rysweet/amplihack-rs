@@ -278,7 +278,7 @@ fn no_test_lets_a_profile_command_read_the_host_proc() {
     );
 }
 
-const BAD: [(&str, Rule); 10] = [
+const BAD: [(&str, Rule); 11] = [
     (
         "fn run() {\n    let out = Command::new(amplihack_bin()).args([\"profile\", \"list\"]).output();\n}\n",
         Rule::A,
@@ -320,6 +320,10 @@ const BAD: [(&str, Rule); 10] = [
     ),
     (
         "fn run() {\n    Command::new(\n        amplihack_bin(),\n    ).arg(\"sessions\");\n}\n",
+        Rule::A,
+    ),
+    (
+        "fn run() {\n    Command::new(\n        root.path().join(\"bin/amplihack\"),\n    ).args([\"profile\", \"list\"]).output().unwrap();\n}\n",
         Rule::A,
     ),
 ];
@@ -369,6 +373,7 @@ fn scanner_flags_each_bad_sample_and_passes_the_good_one() {
     assert_eq!(scan(BAD[5].0), [(3, Rule::E)]);
     assert_eq!(scan(BAD[7].0), [(3, Rule::D)]);
     assert_eq!(scan(BAD[8].0), [(5, Rule::E)]);
+    assert_eq!(scan(BAD[10].0), [(2, Rule::A)]);
 }
 
 #[test]
