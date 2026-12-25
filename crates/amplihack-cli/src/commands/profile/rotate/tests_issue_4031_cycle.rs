@@ -293,28 +293,38 @@ fn the_live_login_is_projected_from_the_readings_after_its_reset() {
     }
 }
 
-/// Issue #4125: another process reads `alder` at `at`, directly or by its
-/// `/usage` text: the all-models week and the Fable week, if it shows one. It
-/// stores them in `usage.json`, which serves the watch's reads from then on.
-fn store(f: &Fleet, end: i64, at: i64, direct: bool, (week, fable): (f64, Option<f64>)) {
-    let window = |label: &str, used| UsageWindow {
+/// One window of a report, at `used` percent until `end`.
+fn shown(label: &str, used: f64, end: Option<i64>) -> UsageWindow {
+    UsageWindow {
         label: label.into(),
         used_percentage: used,
         resets_text: None,
-        resets_at: Some(end),
+        resets_at: end,
         observed_at: None,
+    }
+}
+
+/// Issue #4125: another process reads `alder` at `at`, directly or by its
+/// `/usage` text: the all-models week and the Fable week, if it shows one.
+fn store(f: &Fleet, end: i64, at: i64, direct: bool, (week, fable): (f64, Option<f64>)) {
+    let fable = fable.map(|used| shown("Fable", used, Some(end)));
+    let report = UsageReport {
+        week_all: Some(shown("all models", week, Some(end))),
+        week_models: fable.into_iter().collect(),
+        session_limit: false,
+        ..UsageReport::empty(UsageState::Ok)
     };
+    store_report(f, at, direct, report);
+}
+
+/// Stores `report` in `usage.json`, which serves the watch's reads from then on.
+fn store_report(f: &Fleet, at: i64, direct: bool, report: UsageReport) {
     let root = &f.e.root;
     let view = auto_switch::lease_view(root).unwrap().unwrap_or_default();
     let read = Observation {
         profile: "alder".into(),
         account: view.account_in("alder").to_string(),
-        report: UsageReport {
-            week_all: Some(window("all models", week)),
-            week_models: fable.map(|u| window("Fable", u)).into_iter().collect(),
-            session_limit: false,
-            ..UsageReport::empty(UsageState::Ok)
-        },
+        report,
     };
     let taken = Taken {
         direct,
@@ -413,14 +423,59 @@ fn a_model_figure_read_after_the_reset_stays() {
     holding_77(|f, c, t0, end| {
         drop_peaks(f, "alder");
         store(f, end, t0 + 10, true, (0.0, None));
-        store(f, end, t0 + 20, false, (0.0, Some(5.0)));
-        store(f, end, t0 + 30, true, (0.0, None));
+        store(f, end, t0 + 20, false, (2.0, Some(5.0)));
+        store(f, end, t0 + 30, true, (2.0, None));
         for i in 1..3 {
             cycle(c, t0 + STEP * i, false);
             assert_eq!(fable(), Some(5.0), "{i}: {}", f.log());
             assert_eq!(reset_lines(f, "alder").len(), 1, "{}", f.log());
         }
     });
+}
+
+/// A text read after the reset does not replace the Fable week of 86%, for the
+/// login's highest reading or for want of a reset time, and leaves its own
+/// all-models week of 1% beside it (issue #4035). The watch then reads 1%.
+#[test]
+fn a_model_figure_kept_beside_the_new_week_is_from_before_the_reset() {
+    for (peaks, restarted) in [(true, false), (false, false), (false, true)] {
+        holding_77(|f, c, t0, end| {
+            let text = |at, session, week, fable: UsageWindow| {
+                let report = UsageReport {
+                    session: Some(shown("session", session, Some(t0 + 4 * HOUR))),
+                    week_all: Some(shown("all models", week, Some(end))),
+                    week_models: vec![fable],
+                    ..UsageReport::empty(UsageState::Ok)
+                };
+                store_report(f, at, false, report);
+            };
+            text(t0 + 5, 10.0, 77.0, shown("Fable", 86.0, Some(end)));
+            if !peaks {
+                drop_peaks(f, "alder");
+            }
+            text(
+                t0 + 20,
+                12.0,
+                1.0,
+                shown("Fable", 0.0, peaks.then_some(end)),
+            );
+            set(
+                "alder",
+                reading(Some((12.0, t0 + 4 * HOUR)), 1.0, Some(end)),
+            );
+            if restarted {
+                *c = watch(f, reporter_deployed());
+            }
+            let ends = if peaks { 2 } else { 1 };
+            for i in 1..4 {
+                cycle(c, t0 + STEP * i, false);
+                let (fable_left, lines) = if i < ends { (Some(86.0), 0) } else { (None, 1) };
+                let form = format!("{peaks} {restarted} {i}: {}", f.log());
+                assert_eq!(fable(), fable_left, "{form}");
+                assert_eq!(reset_lines(f, "alder").len(), lines, "{form}");
+            }
+        });
+    }
 }
 
 /// The `/usage` text answers for `alder`, with a higher session and a lower week.
