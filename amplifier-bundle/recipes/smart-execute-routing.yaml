@@ -87,21 +87,21 @@ steps:
       UNTRACKED="$(git ls-files --others --exclude-standard)" || { echo "ERROR: git ls-files --others --exclude-standard failed" >&2; exit 1; }
       if [ -n "$CHANGED" ] || [ -n "$UNTRACKED" ]; then echo "true"; else echo ""; fi
     output: "ops_modified_files"
+  # ─────────────────────────────────────────────────────────────────────────
+  # Recursion guard -- derive from session_info (registered atomically in setup-session)
+  # The launcher can infer AMPLIHACK_HOME from the checkout or an ancestor (#2762).
+  # ─────────────────────────────────────────────────────────────────────────
   - id: "derive-recursion-guard"
     recovery: {"replay": "reuse"}
     type: "bash"
     condition: "'Development' in task_type or 'Investigation' in task_type"
     command: |
       # The body of this step lives in amplifier-bundle/tools/smart_recursion_guard_step.sh
-      # The launcher can infer both roots from the checkout (#2762). Only an installed selection is exclusive.
-      guard=amplifier-bundle/tools/smart_recursion_guard_step.sh
-      for root in "${AMPLIHACK_BUNDLE_ROOT:-}" "${AMPLIHACK_HOME:-}" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do
-        dir=$(CDPATH="" cd -P -- "$root" 2>/dev/null && pwd -P) || dir=""
-        [[ -z "$root" || ( -n "$dir" && "$(pwd -P)/" == "$dir/"* ) || "$dir" -ef "${REPO_PATH:-.}" || "$dir" -ef src/amplihack ]] && continue
-        [[ -n "$dir" && -f "$dir/$guard" ]] && exec bash "$dir/$guard"
-        [[ "$root" != "${AMPLIHACK_BUNDLE_ROOT:-}" ]] || break
-      done
-      echo "ERROR: smart_recursion_guard_step.sh not found in the selected or installed bundle" >&2; exit 2
+      runtime=$(CDPATH="" cd -P -- "${AMPLIHACK_HOME:-.}" 2>/dev/null && pwd -P) || runtime=""
+      [[ "$(pwd -P)/" == "$runtime/"* || "$runtime" -ef "${REPO_PATH:-.}" ]] && runtime=""
+      H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-$runtime}" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/smart_recursion_guard_step.sh" ] && { H="$c/amplifier-bundle/tools/smart_recursion_guard_step.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
+      [ -n "$H" ] || { echo "ERROR: smart_recursion_guard_step.sh not found in the selected or installed bundle" >&2; exit 2; }
+      bash "$H"
     output: "recursion_guard"
   # ─────────────────────────────────────────────────────────────────────────
   # Phase 2c: Single dev/investigation workstream -- round 1

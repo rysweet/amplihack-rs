@@ -18,8 +18,7 @@ recursion:
   max_depth: 6
   max_total_steps: 100
 
-context:
-  is_critical_code: ""
+context: { is_critical_code: "" }
 
 steps:
   - id: "step0-preflight"

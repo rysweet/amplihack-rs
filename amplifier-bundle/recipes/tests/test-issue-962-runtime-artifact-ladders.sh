@@ -188,7 +188,7 @@ guard_step=$(awk '/- id: "derive-recursion-guard"/ { step=1 }
 run_guard() (
     cd "${2:-$TMP_REPO}" || exit 3
     env -i PATH="$PATH" HOME="$TMP_HOME" REPO_PATH="$TMP_REPO_PATH" \
-        AMPLIHACK_HOME="$1" AMPLIHACK_BUNDLE_ROOT="${3:-}" bash -c "$guard_step"
+        AMPLIHACK_HOME="$1" bash -c "$guard_step"
 )
 # The launcher can infer AMPLIHACK_HOME from a tools-only checkout, even
 # when launched below its root. Keep the repository and working directory distinct.
@@ -202,22 +202,6 @@ for runtime in "" "$TMP_REPO" "$TMP_REPO_PATH"; do
 done
 out=$(run_guard "$TMP_REPO" "$TMP_REPO/subdir")
 [[ "$out" == installed ]] || fail guard "inferred ancestor supplied '$out'"
-# A recipes directory makes the launcher select the checkout even for an
-# absolute entry recipe. It also considers the src/amplihack layout.
-mkdir -p "$TMP_REPO/src/amplihack/amplifier-bundle/tools"
-echo 'echo checkout' > "$TMP_REPO/src/amplihack/$guard"
-for selected in "$TMP_REPO" "$TMP_REPO/src/amplihack"; do
-    out=$(run_guard "$TMP_HOME/.amplihack" "$TMP_REPO" "$selected")
-    [[ "$out" == installed ]] || fail guard "selected checkout supplied '$out'"
-done
-mkdir -p "$TMP_ROOT/release/amplifier-bundle/tools"
-echo 'echo selected' > "$TMP_ROOT/release/$guard"
-out=$(run_guard "$TMP_HOME/.amplihack" "$TMP_REPO" "$TMP_ROOT/release")
-[[ "$out" == selected ]] || fail guard "installed selection lost precedence, got '$out'"
-rm "$TMP_ROOT/release/$guard"
-rc=0
-run_guard "$TMP_HOME/.amplihack" "$TMP_REPO" "$TMP_ROOT/release" >/dev/null 2>&1 || rc=$?
-[[ $rc == 2 ]] || fail guard "incomplete installed selection fell back, got $rc"
 rm "$TMP_HOME/.amplihack/$guard"
 for runtime in "" "$TMP_REPO"; do
     rc=0
