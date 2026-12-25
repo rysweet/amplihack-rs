@@ -17,11 +17,11 @@
 #             RUNNER_TEMP, SCCACHE_PATH, GITHUB_ENV, GITHUB_PATH, GITHUB_OUTPUT
 #   restore : writes exactly one hit=true|false to GITHUB_OUTPUT; on hit it
 #             adds $RUNNER_TEMP/sccache-verified to GITHUB_PATH and writes
-#             SCCACHE_PATH=$RUNNER_TEMP/sccache-verified/sccache to GITHUB_ENV
+#             SCCACHE_PATH and RUSTC_WRAPPER pointing to the verified copy
 #   finish  : writes exactly one save=true|false; with no usable binary it
 #             writes RUSTC_WRAPPER= to GITHUB_ENV and prints the fallback line
-#             once; a usable binary that cannot be staged gives save=false and
-#             leaves the wrapper on
+#             once; a usable binary sets the wrapper to its checked path even
+#             when it cannot be staged for saving
 #   restore : a cached file that fails verification prints one ::warning::
 #   a binary is never executed before its sha256 matches the pinned value
 set -uo pipefail
@@ -30,6 +30,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SCRIPT="$HERE/sccache-bin.sh"
 
 LINUX_X64_SHA=0b44834be857e21b026f7db49a7762023fedb5eb5ed60725a66f698d8d79a34b
+LINUX_ARM64_SHA=c192919f21426298532538710488c6c2f0784516ee8b34bb971fb003963526b4
 MACOS_ARM64_SHA=d81ba04c41e6d772f7ecc83fe8f26f2f8b25f2cf3a730049c926c7592c819290
 WARNING='::warning::sccache binary unavailable (cache miss and download failed); building without RUSTC_WRAPPER'
 
@@ -71,6 +72,7 @@ host_osarch() {
 HOST_OSARCH=$(host_osarch)
 case "$HOST_OSARCH" in
   Linux-X64) HOST_SHA=$LINUX_X64_SHA ;;
+  Linux-ARM64) HOST_SHA=$LINUX_ARM64_SHA ;;
   macOS-ARM64) HOST_SHA=$MACOS_ARM64_SHA ;;
   *) HOST_SHA="" ;;
 esac
@@ -194,7 +196,7 @@ no_secrets_in_log() {
   # Nothing read from the binary or a hash value goes to the log.
   local why=""
   case "$OUT$ERR" in
-    *"$LINUX_X64_SHA"* | *"$MACOS_ARM64_SHA"*) why+=" hash value in log;" ;;
+    *"$LINUX_X64_SHA"* | *"$LINUX_ARM64_SHA"* | *"$MACOS_ARM64_SHA"*) why+=" hash value in log;" ;;
   esac
   case "$OUT$ERR" in
     *"sccache 0.19.0"*) why+=" --version output in log;" ;;
@@ -283,7 +285,7 @@ if [ -n "$REAL" ]; then
   [ "$(count_lines "$CASE_DIR/output" 'hit=true')" = 1 ] || why+=" no hit=true;"
   [ "$(cat "$CASE_DIR/path")" = "$verified" ] || why+=" GITHUB_PATH is not exactly the verified dir;"
   [ "$(count_lines "$CASE_DIR/env" "SCCACHE_PATH=$verified/sccache")" = 1 ] || why+=" SCCACHE_PATH not the verified copy;"
-  grep -q '^RUSTC_WRAPPER=' "$CASE_DIR/env" && why+=" hit must not touch RUSTC_WRAPPER;"
+  grep -Fxq "RUSTC_WRAPPER=$verified/sccache" "$CASE_DIR/env" || why+=" wrapper is not the verified copy;"
   [ -f "$verified/sccache" ] && [ ! -L "$verified/sccache" ] || why+=" verified copy missing;"
   [ -x "$verified/sccache" ] || why+=" verified copy not executable;"
   [ "$(sha256_of "$verified/sccache")" = "$HOST_SHA" ] || why+=" verified copy hash differs;"
@@ -361,14 +363,16 @@ if [ -n "$REAL" ]; then
   mkdir -p "$CASE_DIR/download"
   cp "$REAL" "$CASE_DIR/download/sccache"
   : >"$CASE_DIR/runner-temp/sccache-bin/leftover"
-  run_script finish SCCACHE_PATH="$CASE_DIR/download/sccache"
+  make_fake "$CASE_DIR/earlier/sccache" "$CASE_DIR/executed"
+  run_script finish SCCACHE_PATH="$CASE_DIR/download/sccache" PATH="$CASE_DIR/earlier:$CLEAN_PATH"
   bin="$CASE_DIR/runner-temp/sccache-bin"
   why=""
   [ "$RC" = 0 ] || why+=" exit=$RC;"
   [ "$(count_prefix "$CASE_DIR/output" 'save=')" = 1 ] || why+=" save= lines != 1;"
   [ "$(count_lines "$CASE_DIR/output" 'save=true')" = 1 ] || why+=" no save=true;"
-  grep -q '^RUSTC_WRAPPER=' "$CASE_DIR/env" && why+=" wrapper turned off;"
+  grep -Fxq "RUSTC_WRAPPER=$CASE_DIR/download/sccache" "$CASE_DIR/env" || why+=" wrapper is not the checked binary;"
   grep -q '::warning::' "$CASE_DIR/stdout" && why+=" printed a warning;"
+  [ ! -e "$CASE_DIR/executed" ] || why+=" earlier sccache was executed;"
   [ "$(ls -A "$bin" 2>/dev/null)" = sccache ] || why+=" BIN_DIR holds more than sccache;"
   [ -f "$bin/sccache" ] && [ ! -L "$bin/sccache" ] || why+=" staged file missing or a link;"
   [ -x "$bin/sccache" ] || why+=" staged file not executable;"
@@ -382,7 +386,7 @@ if [ -n "$REAL" ]; then
   run_script finish PATH="$CASE_DIR/download:$CLEAN_PATH"
   why=""
   [ "$(count_lines "$CASE_DIR/output" 'save=true')" = 1 ] || why+=" no save=true;"
-  grep -q '^RUSTC_WRAPPER=' "$CASE_DIR/env" && why+=" wrapper turned off;"
+  grep -Fxq "RUSTC_WRAPPER=$CASE_DIR/download/sccache" "$CASE_DIR/env" || why+=" wrapper is not the checked binary;"
   verdict "$why"
 
   new_case "finish: SIMULATE=true falls back even with a genuine sccache on PATH"
@@ -408,7 +412,7 @@ if [ -n "$REAL" ]; then
   [ "$RC" = 0 ] || why+=" exit=$RC;"
   [ "$(count_prefix "$CASE_DIR/output" 'save=')" = 1 ] || why+=" save= lines != 1;"
   [ "$(count_lines "$CASE_DIR/output" 'save=false')" = 1 ] || why+=" no save=false;"
-  grep -q '^RUSTC_WRAPPER=' "$CASE_DIR/env" && why+=" wrapper turned off;"
+  grep -Fxq "RUSTC_WRAPPER=$CASE_DIR/download/sccache" "$CASE_DIR/env" || why+=" wrapper is not the checked binary;"
   grep -q '::warning::' "$CASE_DIR/stdout" && why+=" printed the fallback warning;"
   verdict "$why"
 
