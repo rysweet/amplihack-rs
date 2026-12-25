@@ -37,7 +37,13 @@ steps:
       if [ -n "$ERRORS" ]; then
         echo "=== CONSENSUS-WORKFLOW PRE-FLIGHT FAILED ===" >&2
         printf "%b\n" "$ERRORS" >&2
-        echo "Restart: amplihack recipe run consensus-workflow -c task_description='...' -c repo_path=." >&2
+        restart="amplihack recipe run consensus-workflow -c task_description='...' -c repo_path=."
+        case "${RECIPE_VAR_is_critical_code:-}" in
+          true|false) echo "Restart: $restart -c is_critical_code=$RECIPE_VAR_is_critical_code" >&2 ;;
+          *)
+            echo "Restart (standard): $restart -c is_critical_code=false" >&2
+            echo "Restart (N-version): $restart -c is_critical_code=true" >&2 ;;
+        esac
         exit 1
       fi
       echo "=== Pre-flight passed ==="

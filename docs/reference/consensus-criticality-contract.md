@@ -244,6 +244,11 @@ amplihack recipe run consensus-workflow \
   -c criticality="touches token refresh"
 ```
 
+If preflight fails, open the intended Git checkout and replace `...` in the
+restart command with your task. The command keeps your `is_critical_code`
+choice. If you ran preflight on its own without a valid choice, use the
+standard command for `false` or the N-version command for `true`.
+
 Run only the implementation phase on the standard route:
 
 ```bash
