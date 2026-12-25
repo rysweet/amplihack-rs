@@ -10,12 +10,14 @@
 
 use super::super::Ctx;
 use super::tests::{DAY, STEP, cycle, decided, private_run, reading, reads, set, watch, week_at};
+use crate::commands::profile::auto_switch::{self, Observation, Taken};
 use crate::commands::profile::rotate::decide::Probed;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, fleet, name, reporter, reporter_deployed,
 };
 use crate::commands::profile::rotate::spend_blocks::SESSION_LIMIT;
-use crate::commands::profile::usage_parse::UsageWindow;
+use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
+use crate::commands::profile::usage_passive;
 
 const HOUR: i64 = 3600;
 
@@ -289,4 +291,155 @@ fn the_live_login_is_projected_from_the_readings_after_its_reset() {
             assert_eq!(reset_lines(&f, "work").len(), 1, "{}", f.log());
         });
     }
+}
+
+/// Issue #4125: another process reads `alder` at `at`, directly or by its
+/// `/usage` text: the all-models week and the Fable week, if it shows one. It
+/// stores them in `usage.json`, which serves the watch's reads from then on.
+fn store(f: &Fleet, end: i64, at: i64, direct: bool, (week, fable): (f64, Option<f64>)) {
+    let window = |label: &str, used| UsageWindow {
+        label: label.into(),
+        used_percentage: used,
+        resets_text: None,
+        resets_at: Some(end),
+        observed_at: None,
+    };
+    let root = &f.e.root;
+    let view = auto_switch::lease_view(root).unwrap().unwrap_or_default();
+    let read = Observation {
+        profile: "alder".into(),
+        account: view.account_in("alder").to_string(),
+        report: UsageReport {
+            week_all: Some(window("all models", week)),
+            week_models: fable.map(|u| window("Fable", u)).into_iter().collect(),
+            session_limit: false,
+            ..UsageReport::empty(UsageState::Ok)
+        },
+    };
+    let taken = Taken {
+        direct,
+        at: Some(at),
+        login: None,
+    };
+    auto_switch::record_taken(root, [(&read, taken)], at).unwrap();
+    let served = usage_passive::fresh(root, &name("alder"), 300, at).expect("stored");
+    assert_eq!(served.observed_at, Some(at));
+    set("alder", Probed::from_report(&served));
+}
+
+/// The Fable week `alder` was last decided on, if any.
+fn fable() -> Option<f64> {
+    let weeks = decided("alder").windows.week_models;
+    weeks.first().map(|w| w.used_percentage)
+}
+
+/// Runs `body` on a watch that holds 77% of the all-models week of `alder` and
+/// 86% of its Fable week, with the end of both. `spare` is spent, so that the
+/// walk reads `alder` in every cycle.
+fn holding_77(body: impl FnOnce(&Fleet, &mut Ctx, i64, i64)) {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t0| {
+        let end = t0 + 3 * DAY;
+        set("spare", week_at(100.0, end));
+        store(&f, end, t0, false, (77.0, Some(86.0)));
+        let mut c = watch(&f, reporter_deployed());
+        cycle(&mut c, t0, false);
+        assert_eq!(fable(), Some(86.0));
+        body(&f, &mut c, t0, end);
+    });
+}
+
+/// The watch that starts after the reading finds the Fable week in
+/// `usage.json`: the ledger still held a highest reading when it was stored.
+#[test]
+fn a_reset_another_process_read_ends_the_model_figures_from_before_it() {
+    for restarted in [false, true] {
+        holding_77(|f, c, t0, end| {
+            if restarted {
+                store(f, end, t0 + 30, true, (0.0, None));
+                drop_peaks(f, "alder");
+                *c = watch(f, reporter_deployed());
+            } else {
+                drop_peaks(f, "alder");
+                store(f, end, t0 + 30, true, (0.0, None));
+            }
+            cycle(c, t0 + STEP, false);
+            assert_eq!(fable(), None, "{restarted}: {}", f.log());
+            assert_eq!(reset_lines(f, "alder").len(), 1, "{}", f.log());
+        });
+    }
+}
+
+/// The stored reading that is served in two cycles is one reading.
+#[test]
+fn a_reading_of_another_process_is_one_of_the_two_that_end_a_peak() {
+    holding_77(|f, c, t0, end| {
+        store(f, end, t0 + 30, true, (0.0, None));
+        for i in 1..3 {
+            cycle(c, t0 + STEP * i, false);
+            assert_eq!(fable(), Some(86.0), "{i}: {}", f.log());
+        }
+        store(f, end, t0 + 150, true, (0.0, None));
+        cycle(c, t0 + 3 * STEP, false);
+        assert_eq!(peak(f, "alder", "aggregate_week"), Some(0.0));
+        assert_eq!(fable(), None, "{}", f.log());
+        assert_eq!(reset_lines(f, "alder").len(), 1, "{}", f.log());
+    });
+}
+
+/// A direct reading from before the watch's own, and a stored one that was not
+/// direct.
+#[test]
+fn an_older_or_a_passive_stored_reading_ends_no_model_figure() {
+    for direct in [true, false] {
+        holding_77(|f, c, t0, end| {
+            alder_at(t0, 0.0, 77.0, true);
+            cycle(c, t0 + STEP, false);
+            drop_peaks(f, "alder");
+            store(f, end, t0 + 30, true, (0.0, None));
+            if !direct {
+                store(f, end, t0 + 90, false, (0.0, None));
+            }
+            cycle(c, t0 + 2 * STEP, false);
+            assert_eq!(fable(), Some(60.0), "{direct}: {}", f.log());
+            assert_eq!(reset_lines(f, "alder").len(), 0, "{}", f.log());
+        });
+    }
+}
+
+/// Its text was read between two direct readings that show the reset.
+#[test]
+fn a_model_figure_read_after_the_reset_stays() {
+    holding_77(|f, c, t0, end| {
+        drop_peaks(f, "alder");
+        store(f, end, t0 + 10, true, (0.0, None));
+        store(f, end, t0 + 20, false, (0.0, Some(5.0)));
+        store(f, end, t0 + 30, true, (0.0, None));
+        for i in 1..3 {
+            cycle(c, t0 + STEP * i, false);
+            assert_eq!(fable(), Some(5.0), "{i}: {}", f.log());
+            assert_eq!(reset_lines(f, "alder").len(), 1, "{}", f.log());
+        }
+    });
+}
+
+/// The `/usage` text answers for `alder`, with a higher session and a lower week.
+#[test]
+fn a_text_ends_the_model_figures_of_a_login_without_a_highest_week() {
+    holding_77(|f, c, t0, end| {
+        drop_peaks(f, "alder");
+        for (i, (session, week, text)) in [(30.0, 77.0, false), (31.0, 0.0, true)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut p = reading(Some((session, t0 + 4 * HOUR)), week, Some(end));
+            p.text = text;
+            set("alder", p);
+            cycle(c, t0 + STEP * (i as i64 + 1), false);
+            drop_peaks(f, "alder");
+        }
+        assert_eq!(reset_lines(f, "alder").len(), 1, "{}", f.log());
+        cycle(c, t0 + 3 * STEP, false);
+        assert_eq!(fable(), None, "{}", f.log());
+    });
 }
