@@ -44,6 +44,60 @@ ok() { PASS_COUNT=$((PASS_COUNT + 1)); echo "  PASS: $*"; }
 # shellcheck source=/dev/null
 . "$LIB"
 
+# Stop once at the handoff to the blocking child. Keep a writer open and
+# seed a line so a foreground line read fails this case without hanging it.
+rc=0
+(
+  export GH_READ_DIR="$WORK"
+  trap 'gh_goal_cancel' EXIT
+  trap 'exit 143' TERM
+  mkfifo() { command mkfifo "$1"; exec 8<> "$1"; printf '\n' >&8; }
+  wait() {
+    unset -f wait
+    printf '%s\n' "$1" > "$WORK/wait.pid"
+    sh -c 'kill -TERM "$PPID"'
+    builtin wait "$1"
+  }
+  _gh_goal_wait_for_guidance
+) || rc=$?
+[ "$rc" = 143 ] && [ -s "$WORK/wait.pid" ] || fail "guidance wait did not stop with its child"
+if kill -0 "$(<"$WORK/wait.pid")" 2>/dev/null; then fail "guidance wait left a child behind"; fi
+ok "one stop cancels the guidance wait and reaps the child"
+
+# Only the linked second page completes this otherwise green reading.
+(
+  export GH_READ_DIR="$WORK"
+  trap 'gh_goal_cancel' EXIT
+  gh() {
+    printf 'HTTP/2 200 OK\r\n'
+    case "$3" in
+      */check-runs\?*) printf '\r\n{"check_runs":[]}\n' ;;
+      */status\?*\&page=1)
+        if [ "$linked" = true ]; then printf 'Link: <https://example.invalid/?page=2>; rel="next"\r\n'; fi
+        printf '\r\n{"total_count":2,"statuses":[{"context":"build","state":"success"}]}\n' ;;
+      */status\?*\&page=2) printf '\r\n{"total_count":2,"statuses":[{"context":"test","state":"failure"}]}\n' ;;
+      *) return 1 ;;
+    esac
+  }
+  linked=false
+  rc=0
+  gh_head_checks example/repo abc '' '[]' false '' > "$WORK/result" || rc=$?
+  [ "$rc" = 1 ] && [ ! -s "$WORK/result" ] || fail "incomplete commit statuses accepted"
+  linked=true
+  gh_head_checks example/repo abc '' '[]' false '' > "$WORK/result"
+  jq -e '.state == "failed"' "$WORK/result" >/dev/null || fail "lost the second status page"
+)
+
+(
+  gh() { printf 'denied ghp_ABCDEFGHIJKLMNOPQRST\033\n' >&2; return 1; }
+  for read_api in gh_pr_exists_rest gh_pr_view_rest gh_rate_limit_remaining gh_rate_limit_reset_epoch; do
+    if "$read_api" example/repo 7 > "$WORK/out" 2> "$WORK/err"; then fail "read succeeded"; fi
+    err="$(<"$WORK/err")"
+    [[ ! -s "$WORK/out" && "$err" == *denied* && "$err" != *ghp_* && "$err" != *[[:cntrl:]]* ]] ||
+      fail "$read_api lost or exposed the diagnostic"
+  done
+)
+
 # --- 1. classifier ---------------------------------------------------------
 classify_str() { local f="${WORK}/classify-${PASS_COUNT}-${RANDOM}.stderr"; printf '%s' "$1" > "$f"; classify_gh_error "$f"; rm -f "$f"; }
 
@@ -92,13 +146,14 @@ set -euo pipefail
 printf 'call %s\n' "$*" >> "${GH_LOG:?}"
 case "$2" in
   repos/example/repo/pulls\?*)
-    printf '[{"number":42,"title":"t","body":"issue #7","state":"open","created_at":"2026-01-01T00:00:00Z","merged_at":null,"html_url":"https://github.com/example/repo/pull/42","head":{"ref":"feat/x","sha":"abc","repo":{"name":"repo","full_name":"example/repo","owner":{"login":"example"}}},"base":{"ref":"main","repo":{"full_name":"example/repo"}}}]\n' ;;
+    printf '[{"number":42,"title":"t","body":"issue #7","state":"open","created_at":"2026-01-01T00:00:00Z","merged_at":null,"html_url":"https://github.com/example/repo/pull/42\\u001b\\n","head":{"ref":"feat/x","sha":"abc","repo":{"name":"repo","full_name":"example/repo","owner":{"login":"example"}}},"base":{"ref":"main","repo":{"full_name":"example/repo"}}}]\n' ;;
   *) printf '[]\n' ;;
 esac
 SHIM
 (
   export PATH="${d3}/bin:${PATH}" GH_LOG="${d3}/log"; : > "$GH_LOG"
   out="$(gh_pr_exists_rest example/repo feat/x)"
+  [[ "$(jq -r '.[0].url' <<< "$out")" = https://github.com/example/repo/pull/42 ]] || fail "control in REST URL"
   printf '%s' "$out" | jq -e '.[0].number == 42 and .[0].state == "OPEN" and .[0].headRefName == "feat/x" and .[0].baseRefName == "main" and .[0].isCrossRepository == false' >/dev/null \
     || { echo "REST shape mismatch: $out" >&2; exit 1; }
 ) || fail "gh_pr_exists_rest must map REST /pulls into the gh --json shape"

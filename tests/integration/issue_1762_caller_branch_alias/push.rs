@@ -105,30 +105,29 @@ fn publish_pushes_alias_head_to_original_remote_branch() {
     }
 }
 
-/// S4: from an alias worktree, step 15 pushes only to
-/// worktree_setup.branch_name.
+/// A push from an alias is bound to worktree_setup.branch_name.
 #[test]
-fn step15_refuses_unbound_push_target() {
-    let fx = Fx::new();
-    let wt = alias_with_work(&fx, Some("current"));
-    let before = fx.origin_refs();
+fn push_steps_refuse_unbound_push_target() {
+    for (recipe, id) in [
+        ("workflow-publish", "step-15-commit-push"),
+        ("workflow-pr-review", "step-18c-push-feedback-changes"),
+        ("workflow-finalize", "step-20b-push-cleanup"),
+    ] {
+        let fx = Fx::new();
+        let wt = alias_with_work(&fx, Some("current"));
+        let before = fx.origin_refs();
 
-    let run = run_step(
-        &fx,
-        "workflow-publish",
-        "step-15-commit-push",
-        &wt,
-        "feat/some-other-branch",
-    );
+        let run = run_step(&fx, recipe, id, &wt, "feat/some-other-branch");
 
-    assert_ne!(run.code, Some(0), "{}", run.describe());
-    assert!(
-        run.stderr_line_with(&["ERROR:", "refusing to push", "#1762"])
-            .is_some(),
-        "{}",
-        run.describe()
-    );
-    assert_eq!(fx.origin_refs(), before, "nothing may reach origin");
+        assert_ne!(run.code, Some(0), "{id}\n{}", run.describe());
+        assert!(
+            run.stderr_line_with(&["ERROR:", "refusing to push", "#1762"])
+                .is_some(),
+            "{}",
+            run.describe()
+        );
+        assert_eq!(fx.origin_refs(), before, "{id}: nothing may reach origin");
+    }
 }
 
 #[test]
