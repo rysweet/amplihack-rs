@@ -271,8 +271,9 @@ Keep these rules when you change the fixture or write your own command:
 - Keep `AMPLIHACK_TEST_HOME_GUARD=1`. Without it the watcher ignores the
   pipe.
 - Do not rename `AMPLIHACK_TEST_ROTATOR_LIFETIME_FD` to an
-  `AMPLIHACK_ROTATE*` name. `daemon::spawn` removes those, and a source-scan
-  test fails.
+  `AMPLIHACK_ROTATE*` name. `daemon::spawn` removes those, so the rotator
+  never arms, and `a_killed_test_takes_its_rotator_with_it` fails on its
+  close-on-exec assertion.
 - Do not pass the write end to a child, duplicate it or clear its
   `FD_CLOEXEC`. A child holding it keeps the watcher alive after the test.
 - Do not clear `FD_CLOEXEC` on the read end in the test process. Clear it

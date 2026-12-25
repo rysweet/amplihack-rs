@@ -704,6 +704,9 @@ Codex step whose `CODEX_HOME` is an account under the Codex profiles root goes
 on under another account there when one has room
 ([how-to](../howto/install-codex-plugin.md#go-on-under-another-account-at-a-usage-limit)).
 It uses each account at most once, and fails with the limit when none has room.
+With `RUST_LOG=info`, `debug` or `trace`, Codex writes log lines after its
+closing error, so the step is not moved. The example command in the how-to needs a
+repository with an `origin` remote.
 
 ## Removed endings
 
