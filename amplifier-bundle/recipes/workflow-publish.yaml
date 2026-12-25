@@ -14,7 +14,7 @@ inputs:
     description: "Absolute path to the repository root. Provided by parent recipe context."
 
 # #1561/#1684/#1968: declared so a nested run never reads an inherited RECIPE_VAR_<key>.
-context: { base_branch: "", forbidden_base_branches: "", strict_delivery: "false", repository: "", pr_repository: "", closing_reference: "", worktree_setup: "", allow_no_op: false, terminal_success: "false", terminal_state: "", terminal_reason: "", publish_status: "", should_finalize: "true", should_run_ci_wait: "true", should_merge: "true", repo_path: "", version_bump: "", local_testing_gate: "", precommit_results: "", task_description: "", commit_result: "" }
+context: { base_branch: "", forbidden_base_branches: "", strict_delivery: "false", repository: "", pr_repository: "", closing_reference: "", worktree_setup: "", allow_no_op: false, terminal_success: "false", terminal_state: "", terminal_reason: "", publish_status: "", should_finalize: "true", should_run_ci_wait: "true", should_merge: "true", repo_path: "", version_bump: "", local_testing_gate: "", precommit_results: "", task_description: "", commit_result: "", issue_creation: "" }
 
 steps:
   - id: "publish-terminal-state"
