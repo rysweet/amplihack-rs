@@ -482,8 +482,8 @@ run's `guidance/` folder, and every agent step that starts afterwards
 receives it at the end of its prompt, whether the step's prompt arrives in argv
 or already on stdin. For a pull request URL the entry goes to the folder of
 every live run for that pull request, whatever its work root, and to the pull
-request's state folder. The command refuses, naming the session, when a live
-run for the pull request cannot be reached.
+request's state folder. A live run that cannot be reached is skipped, and a
+warning on stderr names its session and the reason.
 
 The output is the written path line (one for each folder), then
 `status: appended; not yet read` (with the run's recorded end added when the

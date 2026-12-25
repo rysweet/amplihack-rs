@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::commands::launch::model_tiers::notice::Notice;
@@ -379,6 +380,16 @@ fn declared_steps(text: &str) -> Option<BTreeMap<String, bool>> {
     Some(out)
 }
 
+/// The top-level keys of the recipe `text`.
+fn top_level_keys(text: &str) -> Vec<String> {
+    let Ok(serde_yaml::Value::Mapping(map)) = serde_yaml::from_str(text) else {
+        return Vec::new();
+    };
+    map.keys()
+        .filter_map(|k| k.as_str().map(str::to_string))
+        .collect()
+}
+
 /// `text` with the `model:` of every named agent step rewritten or inserted,
 /// or `None` when it declares none of the named steps at all.
 ///
@@ -414,12 +425,17 @@ fn patch(text: &str, wanted: &BTreeMap<&str, Tier>) -> Option<Patched> {
     }
     let wanted = &agents;
     let lines: Vec<&str> = text.split('\n').collect();
+    let (items, item_indent) = step_list(&lines, &top_level_keys(text))?;
     let mut out: Vec<String> = Vec::with_capacity(lines.len() + wanted.len());
     let mut matched: Vec<String> = Vec::new();
     let mut index = 0;
     while index < lines.len() {
         let line = lines[index];
-        let Some((indent, id)) = step_id_line(line) else {
+        // Issue #2764: a line quoted in a prompt or other block text is
+        // indented past the list's items, so it opens no step.
+        let opener = step_id_line(line)
+            .filter(|(indent, _)| *indent == item_indent && items.contains(&index));
+        let Some((indent, id)) = opener else {
             out.push(line.to_string());
             index += 1;
             continue;
@@ -459,6 +475,25 @@ fn patch(text: &str, wanted: &BTreeMap<&str, Tier>) -> Option<Patched> {
         matched,
         not_an_agent,
     })
+}
+
+/// The lines of the top-level `steps:` list and the indentation of its
+/// items, or `None` when the list is not written one item to a line.
+fn step_list(lines: &[&str], keys: &[String]) -> Option<(Range<usize>, usize)> {
+    let start = lines.iter().position(|l| l.starts_with("steps:"))? + 1;
+    let content = |l: &str| !l.trim_start().is_empty() && !l.trim_start().starts_with('#');
+    let first = lines[start..].iter().find(|l| content(l))?;
+    let indent = first.len() - first.trim_start().len();
+    let end = lines[start..]
+        .iter()
+        // A quoted value may continue at column 0, so only a top-level key
+        // of the document ends the list.
+        .position(|l| {
+            keys.iter()
+                .any(|k| l.strip_prefix(k).is_some_and(|rest| rest.starts_with(':')))
+        })
+        .map_or(lines.len(), |offset| start + offset);
+    Some((start..end, indent))
 }
 
 /// Whether `line` is the named field of a step whose `- id:` sits at
@@ -511,14 +546,21 @@ pub(crate) fn validate_step_id(raw: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+/// Creates `dir` as mode 0700, or tightens an existing one to it. A link in
+/// its place is refused, so nothing is written through it.
 #[cfg(unix)]
 fn create_private_dir(dir: &Path) -> Result<(), String> {
-    use std::os::unix::fs::DirBuilderExt;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let failed = |error: std::io::Error| format!("{}: {error}", dir.display());
+    if fs::symlink_metadata(dir).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(format!("{}: it is a symbolic link", dir.display()));
+    }
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .map_err(|error| format!("{}: {error}", dir.display()))
+        .map_err(failed)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(failed)
 }
 
 #[cfg(not(unix))]
@@ -532,11 +574,18 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     let mut file = options
         .open(path)
         .map_err(|error| format!("{}: {error}", path.display()))?;
+    // `mode` applies only to a file this open creates.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+    }
     file.write_all(text.as_bytes())
         .map_err(|error| format!("{}: {error}", path.display()))
 }

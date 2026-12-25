@@ -25,7 +25,10 @@
 //!   ([`pr_ref_from_context`]) and matched on owner, repository (both
 //!   case-insensitively) and number, never on the number alone. A
 //!   number-only pointer resolves against the `origin` of its recorded
-//!   worktree, or of its working folder; with neither, it matches nothing;
+//!   worktree, or of its working folder; with neither, it matches nothing.
+//!   Git is not run in a folder that fails the trust rule (issue #3198), so
+//!   such a live run is matched to no pull request and is named in a
+//!   warning instead ([`unchecked_warning`]);
 //! - a run is live when its folder holds a trusted process record
 //!   ([`run_record::read_in`]) for the pointer's run id, or for an attempt
 //!   `run.json` lists, whose runner is still the process that wrote it (the
@@ -54,7 +57,7 @@
 //! those, as before, and a run with the pull request in its context reads
 //! it at its next agent step when its state folder is the sender's.
 
-use super::guide::{RootChecks, accept_recorded};
+use super::guide::{RootChecks, accept_recorded, quoted};
 use super::guide_records::{self, Pointer};
 use crate::commands::cleanup::run_dir::RunReport;
 use crate::run_guidance::env::pr_ref_from_context;
@@ -76,6 +79,66 @@ pub(crate) struct LiveRun {
     pub reachable: Result<PathBuf, String>,
 }
 
+/// The folder a number-only pointer is resolved in: its worktree, or its
+/// working folder.
+fn lookup_folder(record: &Pointer) -> Option<PathBuf> {
+    record
+        .worktree
+        .as_deref()
+        .or(record.cwd.as_deref())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+/// A pointer that records pull request number `want` and no URL, whose
+/// folder is not trusted: the folder, and why git is not run in it.
+fn untrusted_lookup(record: &Pointer, want: u64) -> Option<(PathBuf, String)> {
+    if record
+        .pr_url
+        .as_deref()
+        .is_some_and(|u| !u.trim().is_empty())
+        || record.pr_number.as_ref()?.trim().parse::<u64>().ok() != Some(want)
+    {
+        return None;
+    }
+    let folder = lookup_folder(record)?;
+    match dir_state(&folder) {
+        Ok(DirState::Untrusted(reason)) => Some((folder, reason)),
+        Err(e) => Some((folder, e.to_string())),
+        Ok(DirState::Trusted | DirState::Missing) => None,
+    }
+}
+
+/// A live run that records the number in a folder that is not trusted.
+struct Unchecked {
+    session: String,
+    folder: PathBuf,
+    reason: String,
+}
+
+/// The warning that names those runs. It does not say they belong to the
+/// pull request, because their repository was not looked up.
+fn unchecked_warning(number: u64, runs: &[Unchecked]) -> Option<String> {
+    (!runs.is_empty()).then(|| {
+        let named: Vec<String> = runs
+            .iter()
+            .map(|r| {
+                format!(
+                    "session {} ({}: {})",
+                    quoted(&r.session),
+                    r.folder.display(),
+                    r.reason
+                )
+            })
+            .collect();
+        format!(
+            "{} live run(s) record pull request number {number} in a folder where git is not run, so their repository was not looked up: {}. A run among them that is for this pull request can be guided by its session name",
+            runs.len(),
+            named.join("; ")
+        )
+    })
+}
+
 /// The pull request a pointer records, through the shared resolver, when it
 /// can be pull request number `want`.
 ///
@@ -93,13 +156,10 @@ pub(super) fn pointer_pr(record: &Pointer, want: u64) -> Option<PrRef> {
         .pr_number
         .as_ref()
         .filter(|n| n.trim().parse::<u64>().ok() == Some(want));
+    // Git reads its configuration from the folder, so it has to pass the
+    // trust rule (issue #3198).
     let working_dir = number.and_then(|_| {
-        record
-            .worktree
-            .as_deref()
-            .or(record.cwd.as_deref())
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute() && p.is_dir())
+        lookup_folder(record).filter(|p| matches!(dir_state(p), Ok(DirState::Trusted)))
     });
     // A number with no folder to resolve it against names no repository.
     if let (Some(number), Some(_)) = (number, &working_dir) {
@@ -114,12 +174,14 @@ pub(super) fn pointer_pr(record: &Pointer, want: u64) -> Option<PrRef> {
 
 /// The live runs that record `pr`, in the order their logs were last
 /// written (newest first), each run once. `recipe guide <PR URL>` writes to
-/// these.
-pub(crate) fn live_runs_for_pr(pr: &PrRef) -> Vec<LiveRun> {
-    runs_for_pr(pr)
+/// these. With them, the warning for the live runs that could not be matched.
+pub(crate) fn live_runs_for_pr(pr: &PrRef) -> (Vec<LiveRun>, Option<String>) {
+    let (runs, warning) = runs_for_pr(pr);
+    let live = runs
         .into_iter()
         .filter_map(|(run, live)| live.then_some(run))
-        .collect()
+        .collect();
+    (live, warning)
 }
 
 /// For `recipe guidance show <PR URL>`: every live run for `pr` (reachable
@@ -127,24 +189,34 @@ pub(crate) fn live_runs_for_pr(pr: &PrRef) -> Vec<LiveRun> {
 /// guidance folder of each ended run whose folder still passes the checks.
 /// The live runs' folders are listed; the ended runs' folders are not, and
 /// only their logs are read, for read state. Nothing is written to either.
-pub(crate) fn runs_for_pr_by_state(pr: &PrRef) -> (Vec<LiveRun>, Vec<PathBuf>) {
-    let (live, ended): (Vec<_>, Vec<_>) = runs_for_pr(pr).into_iter().partition(|(_, l)| *l);
+/// The third value is the warning for the live runs that could not be matched.
+pub(crate) fn runs_for_pr_by_state(pr: &PrRef) -> (Vec<LiveRun>, Vec<PathBuf>, Option<String>) {
+    let (runs, warning) = runs_for_pr(pr);
+    let (live, ended): (Vec<_>, Vec<_>) = runs.into_iter().partition(|(_, l)| *l);
     (
         live.into_iter().map(|(run, _)| run).collect(),
         ended
             .into_iter()
             .filter_map(|(run, _)| run.reachable.ok())
             .collect(),
+        warning,
     )
 }
 
-/// Every run that records `pr`, each once, with whether it is live.
-fn runs_for_pr(pr: &PrRef) -> Vec<(LiveRun, bool)> {
-    scan_runs("recipe guide", |record, recorded, roots| {
+/// Every run that records `pr`, each once, with whether it is live, and the
+/// warning for the live runs that could not be matched.
+fn runs_for_pr(pr: &PrRef) -> (Vec<(LiveRun, bool)>, Option<String>) {
+    let mut untrusted = Vec::new();
+    let runs: Vec<(LiveRun, bool)> = scan_runs("recipe guide", |record, recorded, roots| {
         let records_pr = [&record.pr_url, &record.pr_number]
             .iter()
             .any(|v| v.as_deref().is_some_and(|v| !v.trim().is_empty()));
         if records_pr {
+            if let Some((folder, reason)) = untrusted_lookup(record, pr.number) {
+                // Not returned, so a later pointer of this run may match it.
+                untrusted.push((record.clone(), PathBuf::from(recorded), folder, reason));
+                return None;
+            }
             if !pointer_pr(record, pr.number).is_some_and(|found| same_repo_ref(&found, pr)) {
                 return None;
             }
@@ -171,7 +243,22 @@ fn runs_for_pr(pr: &PrRef) -> Vec<(LiveRun, bool)> {
         };
         (run, found.live)
     })
-    .collect()
+    .collect();
+    let mut named = HashSet::new();
+    let unchecked: Vec<Unchecked> = untrusted
+        .into_iter()
+        .filter(|(record, run_dir, ..)| {
+            !runs.iter().any(|(run, _)| run.run_dir == *run_dir)
+                && is_live(run_dir, record.run_id.as_deref())
+                && named.insert(run_dir.clone())
+        })
+        .map(|(record, _, folder, reason)| Unchecked {
+            session: record.session.unwrap_or_else(|| "unknown".to_string()),
+            folder,
+            reason,
+        })
+        .collect();
+    (runs, unchecked_warning(pr.number, &unchecked))
 }
 
 /// One run named by a session pointer, found by [`scan_runs`].

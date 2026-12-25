@@ -177,6 +177,29 @@ fn unreadable_run_json_at_apply_skips() {
     }
 }
 
+/// Issue #3497: the tagged Cargo target folders inside a run whose
+/// `run.json` cannot be used are listed as skipped and kept.
+#[test]
+fn an_unusable_run_json_still_lists_the_runs_target_folders() {
+    for report in ["{ not json", r#"{"schema_version":999999}"#] {
+        let fx = Fx::new();
+        let run_dir = fx.run(&[]);
+        let target = dir_with_file(&run_dir.join("build-goal/build.1/cargo-target"));
+        fs::write(
+            target.join("CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55\n",
+        )
+        .unwrap();
+        fs::write(run_dir.join(RUN_JSON), report).unwrap();
+
+        let entries = run_sweep(&fx.settings(&[Category::RunTarget]), true).unwrap();
+
+        let e = entry(&entries, &target);
+        assert_eq!(e.action, Action::Skipped, "{e:?}");
+        assert!(target.join("keep-me").exists());
+    }
+}
+
 /// The happy path still removes, so the refusals above are not vacuous.
 #[test]
 fn unchanged_items_are_removed() {

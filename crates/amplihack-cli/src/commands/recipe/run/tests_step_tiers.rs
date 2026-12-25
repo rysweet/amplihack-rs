@@ -302,6 +302,29 @@ fn a_model_line_inside_a_step_body_is_not_mistaken_for_the_field() {
     );
 }
 
+#[test]
+fn a_step_header_quoted_inside_a_prompt_is_copied_unchanged() {
+    let quoted =
+        "      Add a step like this:\n        - id: \"step-08-implement\"\n        Build it.\n";
+    let f = Fixture::new();
+    fs::write(
+        f.recipes.join("sample.yaml"),
+        format!(
+            "name: \"sample\"\nsteps:\n  - id: \"step-08-implement\"\n    agent: \"a\"\n    \
+             prompt: |\n      Build it.\n  - id: \"explain\"\n    agent: \"a\"\n    \
+             prompt: |\n{quoted}"
+        ),
+    )
+    .unwrap();
+    let staged = f.staged(&[("step-08-implement", Tier::Fast)]);
+    let text = staged_text(&staged, "sample.yaml");
+    assert!(text.contains(quoted), "{text}");
+    assert_eq!(
+        model_of(&text, "step-08-implement").as_deref(),
+        Some("fast")
+    );
+}
+
 // -------------------------------------------------------------------------
 // Step ids are identifiers, never path components
 // -------------------------------------------------------------------------
@@ -415,6 +438,43 @@ fn the_staging_directory_and_its_files_are_private() {
         let mode = fs::metadata(file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "{file:?} mode was {mode:o}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_existing_staging_directory_and_file_are_made_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let dir = f.run_dir.join("recipe-overrides");
+    let file = dir.join("sample.yaml");
+    fs::create_dir(&dir).unwrap();
+    fs::write(&file, "old").unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    f.staged(&[("step-08-implement", Tier::Fast)]);
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode(&dir), mode(&file)), (0o700, 0o600));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_staging_directory_or_file_is_not_written_through() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let elsewhere = f.run_dir.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let dir = f.run_dir.join("recipe-overrides");
+    symlink(&elsewhere, &dir).unwrap();
+    assert!(f.stage(&[("step-08-implement", Tier::Fast)]).is_err());
+    assert!(fs::read_dir(&elsewhere).unwrap().next().is_none());
+
+    fs::remove_file(&dir).unwrap();
+    fs::create_dir(&dir).unwrap();
+    let kept = elsewhere.join("kept");
+    fs::write(&kept, "kept").unwrap();
+    symlink(&kept, dir.join("sample.yaml")).unwrap();
+    assert!(f.stage(&[("step-08-implement", Tier::Fast)]).is_err());
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "kept");
 }
 
 #[test]
@@ -587,9 +647,25 @@ steps:
   - id: "run-the-build"
     type: "bash"
     command: "echo an example of a step header:
-      - id: step-20-final-cleanup
+  - id: step-20-final-cleanup
       echo done"
 "#;
+
+#[test]
+fn a_step_after_quoted_text_at_column_0_takes_its_tier() {
+    let f = Fixture::new();
+    fs::write(
+        f.recipes.join("sample.yaml"),
+        "name: \"q\"\nsteps:\n  - id: \"first\"\n    type: \"bash\"\n    command: \"echo one\ntwo\"\n  - id: \"second\"\n    agent: \"amplihack:cleanup\"\n    prompt: \"Tidy.\"\n",
+    )
+    .unwrap();
+
+    let outcome = f.stage(&[("second", Tier::Fast)]).expect("stage");
+
+    let staged = outcome.staged.expect("the recipe is staged");
+    let text = staged_text(&staged, "sample.yaml");
+    assert_eq!(model_of(&text, "second").as_deref(), Some("fast"));
+}
 
 #[test]
 fn a_patched_copy_that_no_longer_parses_is_not_written() {

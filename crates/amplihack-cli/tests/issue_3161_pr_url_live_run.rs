@@ -1,6 +1,6 @@
 //! Issue #3161: `recipe guide <PR URL>` reaches a live run whatever its work
-//! root and state folder, and refuses, naming the session, when a live run
-//! for the pull request cannot be reached.
+//! root and state folder, and skips, naming the session, a live run for the
+//! pull request that cannot be reached (issue #4081).
 //!
 //! The drive here is started with its own state folder and an explicit work
 //! root, neither of which is the sender's. The pinned runner stand-in blocks
@@ -13,8 +13,8 @@
 //!   drive's environment (the goal loop's read) lists the folder that
 //!   `recipe guide` wrote (R7). Once the drive has ended its folder is no
 //!   longer listed, and the sender's read still reports the entry as read;
-//! - (b2) a live run that cannot be reached makes the command refuse with
-//!   exit 1, the session named, and nothing written;
+//! - (b2) a live run that cannot be reached is skipped, its session named,
+//!   and the pull request folder is still written;
 //! - (b3) with no live run for the pull request, the pull request folder is
 //!   written as before and the sender is told no run was found.
 //!
@@ -209,11 +209,11 @@ fn listed_folders(doc: &serde_json::Value) -> Vec<PathBuf> {
 }
 
 // ---------------------------------------------------------------------------
-// (b2) a live run that cannot be reached: refuse, name the session
+// (b2) a live run that cannot be reached: skip it, name the session
 // ---------------------------------------------------------------------------
 
 #[test]
-fn b2_an_unreachable_live_run_refuses_names_the_session_and_writes_nothing() {
+fn b2_an_unreachable_live_run_is_skipped_and_named() {
     let mut d = start_drive();
     // A group- and world-writable run folder fails the trust rule the run's
     // guidance folder is read under.
@@ -223,17 +223,47 @@ fn b2_an_unreachable_live_run_refuses_names_the_session_and_writes_nothing() {
     let o = d.f.guide_text(&[PR_URL], MARKER);
     fs::set_permissions(&d.run_dir, fs::Permissions::from_mode(original)).unwrap();
 
-    assert_eq!(o.status.code(), Some(1), "{}", show(&o));
-    assert!(stdout(&o).trim().is_empty(), "{}", show(&o));
+    assert!(o.status.success(), "{}", show(&o));
     assert!(stderr(&o).contains(SESSION), "{}", show(&o));
     assert!(!stderr(&o).contains(MARKER), "{}", show(&o));
-    // Nothing was created: no entry in the run, no pull request folder.
+    let folders: Vec<PathBuf> = written_lines(&o)
+        .iter()
+        .map(|(p, _, _)| p.parent().unwrap().to_path_buf())
+        .collect();
+    assert_eq!(folders, [d.f.pr_parent().join("guidance")], "{}", show(&o));
     assert!(d.f.entries(&d.run_guidance()).is_empty());
-    assert!(!d.f.pr_parent().exists(), "{}", d.f.pr_parent().display());
 
     let run = d.live.finish();
     assert!(run.status.success(), "{}", fifo_release::describe(&run));
-    assert!(!d.f.record("prompt.d.2").contains(MARKER));
+}
+
+#[test]
+fn b2_a_live_number_only_run_in_an_untrusted_folder_is_named() {
+    let mut d = start_drive();
+    let checkout = d.f.root.join("checkout");
+    fs::create_dir(&checkout).unwrap();
+    fs::set_permissions(&checkout, fs::Permissions::from_mode(0o775)).unwrap();
+    let mut pointer = GuideFixture::pointer(d.f.record("corr_id.run").trim(), Some(&d.run_dir));
+    pointer["pr_number"] = "7".into();
+    pointer["worktree"] = checkout.to_str().unwrap().into();
+    d.f.session_log_from_pointer(SESSION, &pointer);
+    let folder = checkout.to_str().unwrap().to_string();
+
+    let o = d.f.guide_text(&[PR_URL], MARKER);
+    assert!(o.status.success(), "{}", show(&o));
+    assert!(stderr(&o).contains(SESSION), "{}", show(&o));
+    assert!(stderr(&o).contains(&folder), "{}", show(&o));
+    assert_eq!(status_lines(&o), ["appended; not yet read"], "{}", show(&o));
+    assert_eq!(written_lines(&o).len(), 1, "{}", show(&o));
+    let read =
+        d.f.run_with_stdin(d.f.amplihack(&["recipe", "guidance", "show", PR_URL]), None);
+    assert!(stderr(&read).contains(SESSION), "{}", show(&read));
+
+    // Once the run has ended it is no longer named.
+    let run = d.live.finish();
+    assert!(run.status.success(), "{}", fifo_release::describe(&run));
+    let o = d.f.guide_text(&[PR_URL], MARKER);
+    assert!(!stderr(&o).contains(SESSION), "{}", show(&o));
 }
 
 // ---------------------------------------------------------------------------

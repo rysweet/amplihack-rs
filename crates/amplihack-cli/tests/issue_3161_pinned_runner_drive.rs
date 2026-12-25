@@ -1,7 +1,6 @@
 //! Issues #3161 and #3162 through the runner built at the pinned revision
 //! (`crate::pinned_runner`) and the real `amplihack` binary: a drive with an
-//! explicit work root guided by pull request URL, a live drive that cannot
-//! be reached, and a run that ends before any step reads its guidance.
+//! explicit work root guided by pull request URL, and a run that ends before any step reads its guidance.
 //!
 //! Each run is `amplihack recipe run <recipe> -c pr_url=<PR URL> -w
 //! <project> --no-detach`, with its own state folder and an explicit work
@@ -24,8 +23,6 @@
 //!   agent step takes one block after its own prompt. Once the drive has
 //!   ended, its folder is no longer listed, and the sender's read reports the
 //!   entry as read;
-//! - (b2) a live drive whose run folder fails the trust rule: `recipe guide`
-//!   exits 1, names the session and writes nothing;
 //! - (e) guidance that arrives after the run's last agent step (the
 //!   repo-f #396 case): the run ends with the entry unread,
 //!   `recipe guidance show` reports it as not read with the run's end, and
@@ -47,11 +44,10 @@
 use crate::support::amplihack_bin::amplihack_bin;
 use crate::support::fifo_release;
 use crate::support::recipe_guide::{
-    BEGIN, END, GuideFixture, PR_URL, private_dir, private_file, show, status_lines, stderr,
-    stdout, written_lines,
+    BEGIN, END, GuideFixture, PR_URL, private_dir, private_file, show, status_lines, stdout,
+    written_lines,
 };
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
@@ -383,34 +379,6 @@ fn b_pr_url_guidance_reaches_a_pinned_runner_drive_with_its_own_work_root() {
     );
     assert_eq!(sender["entries"][0]["read"], true, "{sender}");
     assert_eq!(sender["drops"], serde_json::json!([]), "{sender}");
-}
-
-// ---------------------------------------------------------------------------
-// (b2) a live drive that cannot be reached: refuse, name the session
-// ---------------------------------------------------------------------------
-
-#[test]
-fn b2_an_unreachable_pinned_runner_drive_refuses_names_the_session_and_writes_nothing() {
-    let mut d = start(DRIVE);
-    // A group- and world-writable run folder fails the trust rule the run's
-    // guidance folder is read under.
-    let original = fs::metadata(&d.run_dir).unwrap().permissions().mode() & 0o7777;
-    fs::set_permissions(&d.run_dir, fs::Permissions::from_mode(0o777)).unwrap();
-    let o = d.f.guide_text(&[PR_URL], MARKER);
-    fs::set_permissions(&d.run_dir, fs::Permissions::from_mode(original)).unwrap();
-
-    assert_eq!(o.status.code(), Some(1), "{}", show(&o));
-    assert!(stdout(&o).trim().is_empty(), "{}", show(&o));
-    assert!(stderr(&o).contains(SESSION), "{}", show(&o));
-    assert!(!stderr(&o).contains(MARKER), "{}", show(&o));
-    assert!(d.f.entries(&d.run_guidance()).is_empty());
-    assert!(!d.f.pr_parent().exists(), "{}", d.f.pr_parent().display());
-
-    d.finish();
-    assert_eq!(d.record("agent.count").trim(), "2");
-    let p2 = d.record("prompt.2");
-    assert!(p2.contains(TURN_TWO), "{p2:?}");
-    assert!(!p2.contains(BEGIN) && !p2.contains(MARKER), "{p2:?}");
 }
 
 // ---------------------------------------------------------------------------

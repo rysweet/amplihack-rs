@@ -1242,6 +1242,24 @@ impl Collector<'_> {
                         self.items
                             .push(Item::skip(category_of(o), &o.path, &reason, Some(id)));
                     }
+                    // Issue #3497: the folders inside the run's own folder
+                    // are not in `owned-paths`, and are kept as well.
+                    if want_tgt {
+                        let listed: BTreeSet<PathBuf> = existing
+                            .iter()
+                            .map(|o| canonical_or_self(&o.path))
+                            .collect();
+                        for dir in tagged_targets_in(&run.dir) {
+                            if !listed.contains(&canonical_or_self(&dir)) {
+                                self.items.push(Item::skip(
+                                    Category::RunTarget,
+                                    &dir,
+                                    &reason,
+                                    Some(id),
+                                ));
+                            }
+                        }
+                    }
                     continue;
                 }
             };

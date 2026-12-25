@@ -23,7 +23,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::ErrorKind;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -215,14 +215,32 @@ fn default_receipt(bin: &Path) -> PathBuf {
         .unwrap_or_else(|| panic!("runner {} has no install root above it", bin.display()))
 }
 
-/// Reuse `<cache>/<pin>` or build the pin into it, under a blocking lock on
-/// `<cache>/<pin>.lock` shared by every test binary in the workspace.
-fn build_or_reuse(cache: &Path, pin: &str) -> PathBuf {
+/// Create the cache folder, or check and tighten an existing one (issue
+/// #2689): a runner found in it is executed, so it must be a folder of the
+/// current user that nobody else can write.
+pub(crate) fn prepare_cache(cache: &Path) {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(cache)
         .unwrap_or_else(|error| panic!("create {}: {error}", cache.display()));
+    let meta = fs::symlink_metadata(cache)
+        .unwrap_or_else(|error| panic!("inspect {}: {error}", cache.display()));
+    // SAFETY: `geteuid` takes no arguments and cannot fail.
+    let euid = unsafe { libc::geteuid() };
+    assert!(
+        meta.is_dir() && meta.uid() == euid,
+        "refusing the runner cache {}: it is not a folder owned by the current user",
+        cache.display()
+    );
+    fs::set_permissions(cache, fs::Permissions::from_mode(0o700))
+        .unwrap_or_else(|error| panic!("set permissions on {}: {error}", cache.display()));
+}
+
+/// Reuse `<cache>/<pin>` or build the pin into it, under a blocking lock on
+/// `<cache>/<pin>.lock` shared by every test binary in the workspace.
+fn build_or_reuse(cache: &Path, pin: &str) -> PathBuf {
+    prepare_cache(cache);
     let lock_path = cache.join(format!("{pin}.lock"));
     let lock = OpenOptions::new()
         .create(true)

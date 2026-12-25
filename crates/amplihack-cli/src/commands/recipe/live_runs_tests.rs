@@ -145,6 +145,12 @@ fn a_number_only_pointer_is_resolved_only_for_its_own_number() {
         ("Owner", "Repo", 7)
     );
     assert!(pointer_pr(&record, 8).is_none());
+    // Issue #4081: git is not run in a folder others can write.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |m| std::fs::set_permissions(repo.path(), std::fs::Permissions::from_mode(m));
+    mode(0o777).unwrap();
+    assert!(pointer_pr(&record, 7).is_none());
+    mode(0o700).unwrap();
     // A URL is parsed whatever the number asked for; the caller compares.
     let by_url = Pointer {
         pr_url: Some("https://github.com/o/r/pull/9".to_string()),
