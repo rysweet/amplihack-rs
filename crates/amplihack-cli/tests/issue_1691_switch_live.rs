@@ -497,6 +497,50 @@ fn switch_never_fills_over_something_in_home() {
     assert_eq!(left(&f), before, "the damaged file stays");
 }
 
+/// The switch to `spare` was refused because `own` appeared; `own` stays in
+/// `~/.claude`, `spare` keeps its login, and nothing was written.
+#[track_caller]
+fn assert_appeared_and_stayed(f: &Fixture, out: &std::process::Output, own: u64, when: &str) {
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{when}: {err}");
+    assert!(
+        err.contains("swap refused: a login appeared in ~/.claude; it stays and nothing was moved"),
+        "{when}: {err}"
+    );
+    assert_eq!(ino(&f.home_login()), Some(own), "{when}");
+    assert_eq!(ino(&f.slot("spare")), Some(f.spare_ino), "{when}");
+    assert!(f.ledger().is_none(), "{when}");
+    assert!(!pin_path(f).exists(), "{when}");
+    assert!(!f.root.join(".default").exists(), "{when}");
+    assert!(!f.rotate_dir().join("journal.json").exists(), "{when}");
+    assert_log_clean(f);
+}
+
+/// The sign-in end of `spare` is read before any account. What comes to
+/// `~/.claude` during that read has appeared too, whether or not its account
+/// can be read.
+#[test]
+fn a_login_that_appears_while_the_sign_in_end_is_read_stays() {
+    let of = |f: &Fixture, p: &str| fs::read_to_string(f.slot(p)).unwrap();
+    let refused_token = r#"{"claudeAiOauth":{"accessToken":"SENTINEL-TOKEN-unknown","refreshToken":"SENTINEL-TOKEN-unknown-refresh","expiresAt":4102444800000}}"#;
+    let f = empty_home();
+    for (what, body) in [
+        ("another profile's account", of(&f, "extra")),
+        ("the named profile's account", of(&f, "spare")),
+        ("an account that cannot be read", refused_token.to_string()),
+        ("a damaged file", "damaged".to_string()),
+    ] {
+        let f = empty_home();
+        let aside = f.tmp.path().join("own-login");
+        private_file(&aside, &body);
+        let own = fs::symlink_metadata(&aside).unwrap().ino();
+        f.appear_in_auth_status(&aside, &f.home_login());
+        let out = f.run(&["profile", "switch", "spare"]);
+        assert!(!f.appearance_pending(), "{what}: no sign-in end was read");
+        assert_appeared_and_stayed(&f, &out, own, what);
+    }
+}
+
 /// A sign-in to `~/.claude` that lands while the fill waits for any of its
 /// account reads stays, and the refusal says that it appeared.
 #[test]
@@ -513,23 +557,7 @@ fn a_login_that_appears_during_a_fill_is_reported_as_one_that_appeared() {
             break; // The switch makes fewer than `nth` account reads.
         }
         reached = nth;
-        let err = text(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "request {nth}: {err}");
-        assert!(
-            err.contains(
-                "swap refused: a login appeared in ~/.claude; it stays and nothing was moved"
-            ),
-            "request {nth}: {err}"
-        );
-        assert_eq!(ino(&f.home_login()), Some(own), "request {nth}");
-        assert_eq!(ino(&f.slot("spare")), Some(f.spare_ino), "request {nth}");
-        assert!(f.ledger().is_none(), "request {nth}");
-        assert!(!pin_path(&f).exists(), "request {nth}");
-        assert!(
-            !f.rotate_dir().join("journal.json").exists(),
-            "request {nth}"
-        );
-        assert_log_clean(&f);
+        assert_appeared_and_stayed(&f, &out, own, &format!("request {nth}"));
     }
     assert!(reached >= 3, "only {reached} account reads");
 }

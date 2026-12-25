@@ -51,6 +51,8 @@ use super::wait::{CEILING, output_within, wait_until};
 
 /// The knob file of [`Fixture::appear_at_identity_request`].
 const APPEAR: &str = "appear";
+/// The knob file of [`Fixture::appear_in_auth_status`], named in [`FAKE_CLAUDE`].
+const APPEAR_IN_AUTH: &str = "appear-in-auth-status";
 /// Debug-build knobs that raise the identity budget and read timeout.
 pub const IDENTITY_BUDGET_ENV: &str = "AMPLIHACK_TEST_IDENTITY_BUDGET_SECS";
 pub const IDENTITY_READ_TIMEOUT_ENV: &str = "AMPLIHACK_TEST_IDENTITY_READ_TIMEOUT_SECS";
@@ -76,6 +78,10 @@ if [ -n "${CLAUDE_CONFIG_DIR+x}" ]; then cj="$CLAUDE_CONFIG_DIR/.claude.json"; e
 email=$(sed -n 's/.*"emailAddress" *: *"\([^"]*\)".*/\1/p' "$cj" 2>/dev/null | head -n 1)
 [ -n "$email" ] || email=none
 case "$1 $2" in "auth status")
+  if [ -f "$CANNED/appear-in-auth-status" ]; then
+    { read -r from; read -r to; } < "$CANNED/appear-in-auth-status"
+    mv "$from" "$to" && rm "$CANNED/appear-in-auth-status"
+  fi
   [ -f "$CANNED/$email.auth" ] || exit 1
   cat "$CANNED/$email.auth"
   exit 0 ;;
@@ -490,9 +496,15 @@ impl Fixture {
         fs::write(self.canned.join(APPEAR), knob).unwrap();
     }
 
+    /// Moves `from` to `to` while the next `claude auth status` runs.
+    pub fn appear_in_auth_status(&self, from: &Path, to: &Path) {
+        let knob = format!("{}\n{}\n", from.display(), to.display());
+        fs::write(self.canned.join(APPEAR_IN_AUTH), knob).unwrap();
+    }
+
     /// The move asked for has not happened yet.
     pub fn appearance_pending(&self) -> bool {
-        self.canned.join(APPEAR).exists()
+        self.canned.join(APPEAR).exists() || self.canned.join(APPEAR_IN_AUTH).exists()
     }
 
     /// Issue #1962: what the fake usage endpoint answers for `p`, with both
