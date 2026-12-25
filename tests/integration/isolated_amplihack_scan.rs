@@ -11,8 +11,8 @@
 //! name reused for another program is flagged too: rename it.
 //!
 //! The binary is recognised by [`MARKERS`]: the cargo variable, the cli
-//! crate's `amplihack_bin()`, `AMPLIHACK_TEST_BINARY`, and the
-//! `current_exe()...join("amplihack")` path the harnesses build by hand.
+//! crate's `amplihack_bin()`, `AMPLIHACK_TEST_BINARY`, and paths built with
+//! `.join("amplihack")` or `.join("bin/amplihack")`.
 //!
 //! Known limit: a binary path that reaches `Command::new` as a function
 //! parameter is not followed (`issue_1569_auto_switch.rs`, where `cmd_bin`
@@ -26,6 +26,7 @@ const MARKERS: &[&str] = &[
     "amplihack_bin(",
     "\"AMPLIHACK_TEST_BINARY\"",
     ".join(\"amplihack\")",
+    ".join(\"bin/amplihack\")",
 ];
 const EXEMPT: &[&str] = &[
     "tests/support/isolated_amplihack.rs",
