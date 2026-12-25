@@ -143,7 +143,8 @@ pub(super) fn recover_with(
         remove_unused_adoption(store, &j);
         return Ok(RecoverOutcome::RolledBack { from, to });
     }
-    let outgoing = if at_t == Some(j.live_ino) && at_s.is_none() {
+    let fill = j.is_fill(); // Issue #4137: no login goes out.
+    let outgoing = if fill || at_t == Some(j.live_ino) && at_s.is_none() {
         &to_dir
     } else if at_s == Some(j.live_ino) && at_t.is_none() {
         &from_dir
@@ -183,7 +184,9 @@ pub(super) fn recover_with(
         }
         return Ok(RecoverOutcome::Inconsistent(e.to_string()));
     }
-    let source = if j.adopt {
+    let source = if fill {
+        Source::Empty
+    } else if j.adopt {
         Source::Adopt
     } else {
         Source::Profile(from.clone())
@@ -219,7 +222,8 @@ pub(super) fn recover_with(
             return Ok(RecoverOutcome::Inconsistent(why));
         }
     };
-    if outgoing == &to_dir
+    if !fill
+        && outgoing == &to_dir
         && let Err(e) = move_login(&t, &s, &show)
     {
         let why = format!(

@@ -415,6 +415,9 @@ fn switch_with_a_login_gone_from_home_is_refused() {
     let f = Fixture::new();
     // The ledger names a live login, so the home folder is not new.
     f.ok(&["profile", "switch", "work"]);
+    let mut ledger = f.ledger().unwrap();
+    ledger["live"] = "work".into();
+    private_file(&f.rotate_dir().join("ledger.json"), &ledger.to_string());
     fs::remove_file(f.home_login()).unwrap();
     assert_refused_cleanly(
         &f,
@@ -488,10 +491,10 @@ fn switch_never_fills_over_something_in_home() {
     assert_eq!(left(&f), before, "the link stays");
 
     let f = empty_home();
-    fs::create_dir(f.home_login()).unwrap();
+    private_file(&f.home_login(), "damaged");
     let before = left(&f);
     assert_refused_cleanly(&f, &args, want);
-    assert_eq!(left(&f), before, "the folder stays");
+    assert_eq!(left(&f), before, "the damaged file stays");
 }
 
 #[test]

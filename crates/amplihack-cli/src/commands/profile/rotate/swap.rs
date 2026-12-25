@@ -68,6 +68,9 @@ pub enum Source {
     Profile(ProfileName),
     /// A new `default-original[-N]` profile (D12).
     Adopt,
+    /// Nowhere: `~/.claude` never had a login (issue #4137). The caller has
+    /// checked that; the move itself replaces nothing.
+    Empty,
 }
 fn refused(msg: impl Into<String>) -> ProfileError {
     ProfileError::RotateRefused(msg.into())
@@ -93,8 +96,8 @@ pub use for_tests::{swap, swap_by};
 /// Runs the swap through `exchange` after structural and trusted-identity
 /// authorization, checked against the accepted snapshot (None in legacy
 /// unit primitives) and, for a rotator swap (`Mover::Rotator`), the
-/// decision's `may_cross` (S4). Returns the outgoing profile; refused authorization moves no
-/// login.
+/// decision's `may_cross` (S4). Returns the outgoing profile, or `to` for
+/// [`Source::Empty`]; refused authorization moves no login.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn swap_with(
     store: &ProfileStore,
@@ -117,7 +120,8 @@ pub(super) fn swap_with(
         .verify_profile_dir(to)
         .map_err(|_| refused(format!("profile {to} failed the directory check")))?;
     let (l, t) = (dot.join(CREDS), to_dir.join(CREDS));
-    if !movable_login(&l) || !movable_login(&t) {
+    let empty = from == Source::Empty;
+    if (!empty && !movable_login(&l)) || !movable_login(&t) {
         return Err(refused(LOGIN_NOT_MOVABLE));
     }
     // Issue #1700: `~/.claude` is never left without an OAuth login unless
@@ -196,7 +200,7 @@ pub(super) fn swap_with(
     let pending = std::mem::replace(&mut auth.pending, super::swap_expect::Pending::Nothing);
     let prepared = (|| {
         let home_str = home.to_str().ok_or_else(|| refused("HOME is not UTF-8"))?;
-        let (Some(live_ino), Some(target_ino)) = (ino_at(&l), ino_at(&t)) else {
+        let (Some(live_ino), Some(target_ino)) = (prepare::live_ino(&from, &l), ino_at(&t)) else {
             return Err(refused(LOGIN_NOT_MOVABLE));
         };
         // The one write before J0, after the last check that refuses with
@@ -206,6 +210,7 @@ pub(super) fn swap_with(
         let (from, adopt) = match from {
             Source::Profile(name) => (name, false),
             Source::Adopt => (adopt(store, auth.outgoing.account())?, true),
+            Source::Empty => (to.clone(), false),
         };
         let j = RotateJournal {
             from: from.to_string(),
@@ -247,7 +252,7 @@ pub(super) fn swap_with(
     let (live_ino, target_ino) = (j.live_ino, j.target_ino);
     // Recheck every material ownership dependency immediately before movement.
     if ino_at(&t) != Some(target_ino)
-        || ino_at(&l) != Some(live_ino)
+        || (!empty && ino_at(&l) != Some(live_ino))
         || !auth.current_ignoring(store, j.adopt.then_some(&from))
         || store.verify_profile_dir(&from).is_err()
         || (exists(&store.root().join(from.as_str()).join(CREDS)) && route.kind().is_none())

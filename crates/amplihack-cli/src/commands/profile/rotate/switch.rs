@@ -65,10 +65,12 @@ pub(super) use end_read_before_lock::{NO_LOGIN_FILE, NOT_READ, REPLACED, kept_li
 
 #[path = "switch_refusal.rs"]
 mod refusal;
+use refusal::not_new;
 pub(super) use refusal::{not_a_candidate, skip_refusal};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Switched {
+    /// `from` is `to` when `~/.claude` never had a login (issue #4137).
     Moved {
         from: ProfileName,
         to: ProfileName,
@@ -165,6 +167,11 @@ pub(super) fn switch_in(
         // reached; a hand change arrives as `LiveUnusable` (issue #1693).
         Prelude::Guided => return Err(ProfileError::RotateRefused(GUIDED.into())),
     };
+    if first.live == LiveId::NoLogin
+        && let Some(why) = not_new(&ctx.rs, home)?
+    {
+        return Err(refused(&format!("{}: {why}", msg::NO_LOGIN)));
+    }
     // Issue #3812: the read's lines and end apply only when the locked
     // snapshot finds the target parked; a switch to the live login moves
     // nothing, so its end decides nothing and no line is written.
@@ -205,6 +212,7 @@ pub(super) fn switch_in(
         LiveId::Known(live) if live == name => None,
         LiveId::Known(live) => Some(Source::Profile(live.clone())),
         LiveId::Adopt => Some(Source::Adopt),
+        LiveId::NoLogin => Some(Source::Empty),
         // The prelude already refuses these as `LiveUnusable`.
         other => {
             let line = live_alert_for(other, first.home_no_oauth)
@@ -217,7 +225,7 @@ pub(super) fn switch_in(
             out.emit(now(), &msg::switched_already_live(name));
             Switched::AlreadyLive(name.clone())
         }
-        Some(_) if credit_session(&first, name) => {
+        Some(ref s) if *s != Source::Empty && credit_session(&first, name) => {
             // Issue #3769: moving this login would log its session out, but
             // launches through the pointer use its folder directly. Only
             // the running-session refusal is lifted: the snapshot records

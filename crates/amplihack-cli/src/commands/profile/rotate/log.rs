@@ -321,7 +321,16 @@ pub mod msg {
     /// `profile switch` moved a login. Not `swap ...`, so a search for the
     /// rotator's swaps does not match it.
     pub fn switched(from: &ProfileName, to: &ProfileName) -> String {
-        format!("switch {from}->{to}")
+        format!("switch {}", moved(from, to).replace(" -> ", "->"))
+    }
+
+    /// The two ends of a move. Issue #4137: equal names are the move into a
+    /// `~/.claude` that never had a login.
+    pub fn moved(from: &ProfileName, to: &ProfileName) -> String {
+        if from == to {
+            return format!("{to} into an empty ~/.claude");
+        }
+        format!("{from} -> {to}")
     }
 
     pub fn switched_already_live(name: &ProfileName) -> String {
@@ -375,7 +384,9 @@ pub mod msg {
 
     pub fn recovered(forward: bool, from: &ProfileName, to: &ProfileName) -> String {
         let what = if forward { "finished" } else { "rolled back" };
-        format!("recovery: {what} an interrupted swap {from}->{to}")
+        let step = if from == to { "move of" } else { "swap" };
+        let ends = moved(from, to).replace(" -> ", "->");
+        format!("recovery: {what} an interrupted {step} {ends}")
     }
 
     /// Written every cycle while `name` is in the ledger's `lost_login`.

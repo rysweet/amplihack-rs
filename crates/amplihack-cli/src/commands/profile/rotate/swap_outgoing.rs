@@ -11,6 +11,8 @@ use std::path::Path;
 pub enum Outgoing {
     Usable(Bound),
     Ended(Box<Ended>),
+    /// Issue #4137: `~/.claude` never had a login, so none goes out.
+    Absent,
 }
 
 impl Outgoing {
@@ -26,6 +28,9 @@ impl Outgoing {
         reader: Reader<'_>,
         proof: Proof<'_>,
     ) -> Result<Self, ProfileError> {
+        if *from == Source::Empty {
+            return Ok(Self::Absent);
+        }
         if let Proof::EndedRecovery(j) = proof {
             return Ok(Self::Ended(Box::new(Ended::recover(
                 store, rs, dir, j, reader,
@@ -74,6 +79,7 @@ impl Outgoing {
         match self {
             Self::Usable(login) => login.account(),
             Self::Ended(login) => Some(&login.account),
+            Self::Absent => None,
         }
     }
 
@@ -83,6 +89,7 @@ impl Outgoing {
             Self::Ended(login) => {
                 login.current(store, &super::ledger::RotateState::new(store.root()))
             }
+            Self::Absent => true,
         }
     }
 
@@ -90,13 +97,14 @@ impl Outgoing {
         match (self, other) {
             (Self::Usable(a), Self::Usable(b)) => a.same(b),
             (Self::Ended(a), Self::Ended(b)) => a.owner == b.owner && a.account.same(&b.account),
+            (Self::Absent, Self::Absent) => true,
             _ => false,
         }
     }
 
     pub fn marker(&self) -> Option<super::needs_sign_in::Login> {
         match self {
-            Self::Usable(_) => None,
+            Self::Usable(_) | Self::Absent => None,
             Self::Ended(login) => Some(login.marker()),
         }
     }

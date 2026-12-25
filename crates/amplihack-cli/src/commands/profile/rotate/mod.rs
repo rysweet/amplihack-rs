@@ -339,7 +339,7 @@ pub(in crate::commands::profile) fn switch_live(
         let result =
             match switch::switch_live(store, &home, name, super::sign_in_end::Claude::Host)? {
                 Ok(switch::Switched::Moved { from, to }) => {
-                    println!("Live login moved: {from} -> {to}");
+                    println!("Live login moved: {}", log::msg::moved(&from, &to));
                     switch_credit::print_held(store, name);
                     note();
                     Ok(())

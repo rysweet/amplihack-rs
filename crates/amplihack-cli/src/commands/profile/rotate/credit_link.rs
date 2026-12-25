@@ -203,7 +203,7 @@ pub(in crate::commands::profile::rotate) fn lock(
     // The swap's own refresh lock is in the incoming profile's folder; the
     // outgoing linked profile's folder needs both.
     match kind {
-        LinkKind::In => {}
+        LinkKind::In | LinkKind::Fill => {}
         LinkKind::Through => {
             wanted.push((LockAt::From, STORAGE_LOCK));
             wanted.push((LockAt::From, REFRESH_LOCK));

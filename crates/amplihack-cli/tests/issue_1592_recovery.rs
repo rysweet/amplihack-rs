@@ -265,7 +265,7 @@ fn a_fill_stopped_before_the_move_goes_back() {
 
 #[test]
 fn a_fill_stopped_after_the_move_is_finished() {
-    for step in ["S1", "S2", "S3", "S4"] {
+    for step in ["S1", "link-in-link", "S2", "S3", "S4"] {
         let f = fill_stopped_at(step);
         let out = f.ok(&["profile", "rotate"]);
         assert!(

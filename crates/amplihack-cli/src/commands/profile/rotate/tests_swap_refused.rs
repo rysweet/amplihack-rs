@@ -223,3 +223,19 @@ fn a_swap_is_refused_when_home_claude_json_is_not_an_object() {
     assert!(!e.home.join(".claude").join(LOCK).exists(), "no lock taken");
     assert_eq!(fs::read_to_string(&cj).unwrap(), "[1, 2]", "left as found");
 }
+
+/// Issue #4137: a login that comes to `~/.claude` after the switch found
+/// none there stays, and the profile keeps its own.
+#[test]
+fn a_login_that_appeared_in_an_empty_home_is_not_replaced() {
+    let e = env();
+    let got = swap(&e.store, &e.rs, &e.home, Source::Empty, &n("spare"), NOW);
+    match got {
+        Err(ProfileError::RotateRefused(reason)) => {
+            assert!(reason.contains("a login appeared in ~/.claude"), "{reason}");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    e.assert_unchanged();
+    assert!(!e.root.join("spare").join(LOCK).exists(), "no lock is left");
+}

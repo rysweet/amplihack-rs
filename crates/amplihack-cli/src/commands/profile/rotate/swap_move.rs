@@ -34,6 +34,7 @@ pub(super) fn move_logins(
     abort_point("rotate-J0");
     let linked = match route {
         Route::Exchange => None,
+        Route::Fill => Some(credit_link::move_fill(rs, j, (l, t))),
         Route::In => Some(credit_link::move_in(rs, j, &j.to.clone(), (l, t, s))),
         Route::Through(rec) => Some(credit_link::move_through(
             rs,

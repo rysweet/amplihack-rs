@@ -52,6 +52,7 @@ The exact flags, files, exit codes and log lines are in the
 - [Preview a rotation](#preview-a-rotation)
 - [Rotate once](#rotate-once)
 - [Switch to a login by hand](#switch-to-a-login-by-hand)
+- [First login of a new host](#first-login-of-a-new-host)
 - [Run rotation in the background](#run-rotation-in-the-background)
 - [Start the rotator automatically](#start-the-rotator-automatically)
 - [Run the rotator under a service manager](#run-the-rotator-under-a-service-manager)
@@ -87,7 +88,9 @@ You need:
 - Linux. On other systems see [Limits](#limits).
 - At least two profiles, each logged in, created with
   `amplihack profile add <name>` and `amplihack profile login <name>`.
-- A login in `~/.claude`, made with plain `claude` and `/login`.
+- A login in `~/.claude`, made with plain `claude` and `/login`, or moved
+  there from a profile with `amplihack profile switch <name>`; see
+  [First login of a new host](#first-login-of-a-new-host).
 - `~/.claude` and the profile root (`$AMPLIHACK_CLAUDE_PROFILE_ROOT`, then
   the root saved by `amplihack profile root`, by default
   `~/.amplihack/claude-profiles`) on the same filesystem. The examples on this
@@ -270,6 +273,41 @@ If `spare` is already the live login, nothing moves; the first line is
 hold are still set. Running `switch` with another name swaps again and moves
 the hold to that profile.
 
+### First login of a new host
+
+A new host can have profiles that hold logins while `~/.claude` has none
+(issue #4137). Name the profile whose login should go there first:
+
+```bash
+amplihack profile switch spare
+```
+
+```
+Live login moved: spare into an empty ~/.claude
+Default for new launches: spare
+Rotation held on spare until `amplihack profile switch --none`.
+```
+
+The step is the same on every host whose profiles hold logins and whose home
+folder has none. It uses only what is already on that host. No login is moved
+between hosts, so a host with no signed-in profile gains nothing from it: sign
+in to a profile there first, with `amplihack profile login <name>`.
+
+`switch` holds rotation on the login you chose, as it always does. To let the
+rotator choose again, run `amplihack profile switch --none`.
+
+The login is moved, not copied. The next swap returns it to `spare`. All the
+other checks of `switch` apply, so `~/.claude` must exist and be private to
+you; if the folder is missing, make it with `mkdir -m 700 ~/.claude`. A
+missing `~/.claude.json` is no obstacle.
+
+`switch` fills `~/.claude` only when it never had a login that amplihack knows
+of: nothing at all is at `~/.claude/.credentials.json`, the rotate ledger has
+never named a live login, and no swap is half done. Otherwise it refuses and
+says which condition does not hold; see
+[When switch refuses](#when-switch-refuses). The rotator itself never fills an
+empty `~/.claude`.
+
 ### Hand control back to the rotator
 
 ```bash
@@ -369,7 +407,10 @@ then refuses. Without a pending recovery, a refusal changes nothing.
 |---------|------------|
 | `state lock busy` | A rotate cycle or an auto-switch swap is running. Try again in a moment. |
 | `rotate recovery is inconsistent: ...`, `auto-switch recovery is inconsistent` | See [Recovery](#recovery). |
-| `no login in ~/.claude; no swap` | Log in with plain `claude` first. `switch` never fills an empty `~/.claude`. |
+| `no login in ~/.claude; no swap: the rotate ledger names a login that was live` | `~/.claude` had a login and it has gone, so `switch` does not fill the folder. Log in with plain `claude` first. |
+| `no login in ~/.claude; no swap: something that is not a usable login is there` | `~/.claude/.credentials.json` is a link, a folder, or a damaged or unreadable file. `switch` never replaces it. Look at it, then log in with plain `claude`. |
+| `no login in ~/.claude; no swap: its login path cannot be read` | Check the owner and mode of `~/.claude`. |
+| `a login appeared in ~/.claude; it stays and nothing was moved` | Someone logged in while `switch` was filling an empty `~/.claude`. Run `switch` again to swap that login out. |
 | `the account in ~/.claude is not the one the ledger names (live=work); no swap` | Someone ran `/login` in `~/.claude`; follow the steps in [Swap refused](#swap-refused). |
 | ``profile spare has no stored login; run `amplihack profile login spare` first`` | The profile has no `.credentials.json` of its own. Log it in, then switch. Not checked when `spare` is already live. |
 | `profile spare is not a rotate candidate (link not possible): ...` | Only on a host that cannot make the [credit link](../reference/profile-command.md#the-credit-link) (`~/.claude` and the profile root on different file systems, or no atomic exchange): a running session uses `spare` (`CLAUDE_CONFIG_DIR` set to its directory), and moving its login without a link would log that session out. End it, then switch. Where the link can be made, a running session refuses nothing: `switch` moves the login into `~/.claude` and leaves a link to it in `spare`'s folder, so the session keeps reading the same file (issue #3988). On a host without the link, a credit login (marked `overflow=`) with a running session is not refused: `switch` moves nothing, sets no pin, writes the default pointer so launches that read it use that profile's folder directly, and exits 0. It is still refused, with the `(leased)`, `(hosting)` or `(parked)` reason, when auto-switch also holds that login. A pin from an earlier switch stays in place, and `switch` prints a second line naming it. If the message says running sessions cannot be seen, `/proc` cannot be scanned here and no link can be made either, so `switch` refuses every profile but the live one and credit logins, changes nothing and exits 1. |
@@ -3687,8 +3728,11 @@ hint: nothing was moved; see "Swap refused" in docs/howto/claude-profile-rotatio
 
 Three situations write an ALERT instead of refusing:
 
-- `ALERT: no login in ~/.claude; no swap`. Log in with plain `claude` first.
-  The rotator never fills an empty `~/.claude`.
+- `ALERT: no login in ~/.claude; no swap`. The rotator never fills an empty
+  `~/.claude`. On a host that never had a login there, move one in with
+  `amplihack profile switch <name>`; see
+  [First login of a new host](#first-login-of-a-new-host). Otherwise log in
+  with plain `claude`.
 - `ALERT: the account in ~/.claude is not the one the ledger names (live=work); no swap`.
   The login in `~/.claude` holds the same account as another profile's login. A manual
   `/login` in `~/.claude` replaces whatever login was there; the profile
@@ -3843,7 +3887,10 @@ To resolve it by hand, without opening any credentials file:
    Never copy one. `live_ino` is the login that was in `~/.claude` and belongs
    in `from`; `target_ino` belongs in `~/.claude` if the swap went ahead, or
    in `to` if it did not. Claude may have refreshed the login in `~/.claude`,
-   so the file there can have an inode that is in neither field.
+   so the file there can have an inode that is in neither field. A journal
+   whose `link` has the kind `fill` is a move into an empty `~/.claude`: `from`
+   and `to` are the same profile, `live_ino` is 0, and only the `target_ino`
+   login was being moved.
 5. Remove refresh locks the rotator left behind. For each of
    `~/.claude/.oauth_refresh.lock` and `~/.claude-profiles/<to>/.oauth_refresh.lock`,
    compare its inode with the journal's `home_lock_ino` or `to_lock_ino`:

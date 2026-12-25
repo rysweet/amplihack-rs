@@ -51,7 +51,7 @@ pub(super) fn finish(
     step(rs, &mut j, Phase::S3)?;
     let mut l = rs.load_ledger()?.unwrap_or_default();
     l.live = Some(j.to.clone());
-    l.previous = Some(j.from.clone());
+    l.previous = (!j.is_fill()).then(|| j.from.clone());
     l.account = incoming.account().map(|a| a.key().to_string());
     l.login_identity = incoming.account().map(super::login_identity::Identity::new);
     l.live_credentials = super::swap_provenance::completed(&j, incoming);

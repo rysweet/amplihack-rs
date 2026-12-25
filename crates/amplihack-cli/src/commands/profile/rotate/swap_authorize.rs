@@ -71,7 +71,7 @@ pub fn check_snapshot(
         || !same(
             authorized.outgoing.account(),
             match &authorized.outgoing {
-                Outgoing::Usable(_) if snapshot.ended_owner.is_none() => {
+                Outgoing::Usable(_) | Outgoing::Absent if snapshot.ended_owner.is_none() => {
                     snapshot.trusted_live.as_ref()
                 }
                 Outgoing::Ended(_) if snapshot.trusted_live.is_none() => {
@@ -358,7 +358,7 @@ pub fn authorize(
                 Pending::Adopted(a.clone())
             }
         }
-        (_, None) => Pending::Nothing,
+        (Source::Empty, _) | (_, None) => Pending::Nothing,
     };
     let auth = Authorized {
         outgoing,
