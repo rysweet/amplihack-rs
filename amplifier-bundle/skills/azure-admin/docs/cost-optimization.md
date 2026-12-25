@@ -203,9 +203,9 @@ az vm auto-shutdown --resource-group myRG --name myVM --location eastus --time "
 # List unattached managed disks
 az disk list --query "[?diskState=='Unattached'].{Name:name, RG:resourceGroup, Size:diskSizeGb, SKU:sku.name}" --output table
 
-# Delete unattached disks
-az disk list --query "[?diskState=='Unattached'].id" -o tsv | \
-  xargs -I {} az disk delete --ids {} --yes
+# Delete one that you made or have confirmed is unused, by its id.
+# The query above also lists what other people own.
+az disk delete --ids <resource-id> --yes
 ```
 
 **Find Orphaned NICs:**
@@ -214,9 +214,9 @@ az disk list --query "[?diskState=='Unattached'].id" -o tsv | \
 # List unattached network interfaces
 az network nic list --query "[?virtualMachine==null].{Name:name, RG:resourceGroup}" --output table
 
-# Delete unattached NICs
-az network nic list --query "[?virtualMachine==null].id" -o tsv | \
-  xargs -I {} az network nic delete --ids {} --yes
+# Delete one that you made or have confirmed is unused, by its id.
+# The query above also lists what other people own.
+az network nic delete --ids <resource-id> --yes
 ```
 
 **Find Orphaned Public IPs:**
@@ -225,9 +225,9 @@ az network nic list --query "[?virtualMachine==null].id" -o tsv | \
 # List unassociated public IPs
 az network public-ip list --query "[?ipConfiguration==null].{Name:name, RG:resourceGroup}" --output table
 
-# Delete unassociated public IPs
-az network public-ip list --query "[?ipConfiguration==null].id" -o tsv | \
-  xargs -I {} az network public-ip delete --ids {} --yes
+# Delete one that you made or have confirmed is unused, by its id.
+# The query above also lists what other people own.
+az network public-ip delete --ids <resource-id> --yes
 ```
 
 ### 6. Storage Cost Optimization

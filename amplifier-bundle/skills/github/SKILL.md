@@ -339,8 +339,9 @@ gh auth status
 # Refresh token
 gh auth refresh
 
-# Clear cache
-gh cache delete --all
+# Remove one Actions cache of yours, by the id that `gh cache list` prints
+gh cache list
+gh cache delete <cache-id>
 
 # Debug mode
 GH_DEBUG=api gh issue list

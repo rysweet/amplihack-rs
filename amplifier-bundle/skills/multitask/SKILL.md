@@ -196,11 +196,8 @@ du -sh /tmp/amplihack-workstreams/*
 # Clean up specific workstream (after PR merged)
 rm -rf /tmp/amplihack-workstreams/ws-123
 
-# Clean up all workstreams (after all PRs merged)
-rm -rf /tmp/amplihack-workstreams/ws-*
-
-# Keep log files, delete only working directories
-find /tmp/amplihack-workstreams -type d -name "ws-*" -exec rm -rf {} +
+# Clean up your run's workstreams whose PRs have merged, keeping the logs
+amplihack orch cleanup workstreams.json
 
 # Check available disk space
 df -h /tmp
@@ -227,14 +224,15 @@ The cleanup command:
 
 ### Disk Space Monitoring
 
-The orchestrator automatically checks disk space before launching workstreams:
+The orchestrator checks disk space before it launches workstreams, and stops
+with an error when less than 5 GB is free:
 
 ```
-⚠️  WARNING: Only 8.2GB free in /tmp
-Each workstream requires ~1.5GB. Consider cleaning up:
-  rm -rf /tmp/amplihack-workstreams/ws-*
-Continue anyway? (y/N):
+Insufficient disk space: 4.2GB free, need 5GB minimum
 ```
+
+Free space with `amplihack orch cleanup`, or remove a folder of your own run by
+its full path. The workstream folder is shared with other sessions.
 
 **Rule of thumb:** Keep at least 20GB free for comfortable multi-workstream development.
 
@@ -244,7 +242,7 @@ Continue anyway? (y/N):
 
    ```bash
    df -h /tmp  # Check available space
-   rm -rf /tmp/amplihack-workstreams/ws-*  # Clean old workstreams
+   amplihack orch cleanup workstreams.json  # Clean your own merged workstreams
    ```
 
 2. **After merging PRs**:
@@ -266,4 +264,4 @@ Continue anyway? (y/N):
 
 **Fallback**: If recipe mode fails, retry with `--mode classic` to use the prompt-based approach.
 
-**Disk full during execution**: The orchestrator warns if <10GB free. If disk fills mid-execution, manually clean up: `rm -rf /tmp/amplihack-workstreams/ws-*` (after stopping running workstreams).
+**Disk full during execution**: The orchestrator refuses to start below 5 GB free. If disk fills mid-execution, remove your own workstream folders by their full paths (after stopping them).

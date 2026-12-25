@@ -91,7 +91,7 @@ CLI. Never edit an installed hook wrapper to change it.
 - Hook integration through amplihack's security layer
 - No visible impact on agent interactions
 - Automatic threat pattern recognition
-- Silent blocking with optional logging
+- Silent blocking; XPIA writes no log
 
 ### Performance Optimization
 
@@ -112,9 +112,7 @@ CLI. Never edit an installed hook wrapper to change it.
 ### Threat Detected
 
 1. **Immediate**: Block suspicious content
-2. **Log**: Record threat pattern and context
-3. **Alert**: Notify security monitoring (if configured)
-4. **Continue**: Allow legitimate workflow to proceed
+2. **Continue**: Allow legitimate workflow to proceed
 
 ### False Positive Prevention
 
@@ -144,7 +142,6 @@ CLI. Never edit an installed hook wrapper to change it.
 - Enhanced sensitivity for production environments
 - Broader pattern matching
 - Immediate blocking of suspicious patterns
-- Detailed logging and alerting
 
 ### Learning Mode
 

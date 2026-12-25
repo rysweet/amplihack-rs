@@ -187,10 +187,10 @@ aspire run --dashboard-port 18888
 # Or:
 aspire stop
 
-# Force stop all containers
-docker stop $(docker ps -q --filter "label=aspire")
+# Stop one container that will not stop, by its full name or id
+docker stop <container-name>
 
-# Clean up volumes (removes all data)
+# Clean up volumes (removes this application's data)
 aspire down --volumes
 ```
 
@@ -520,15 +520,18 @@ netstat -an | grep 5432   # PostgreSQL
 
 ### Clean Up
 
+Clean up one application only. Other sessions on the same machine have
+containers, volumes and images of their own, and the `aspire` label matches all
+of them.
+
 ```bash
-# Remove all Aspire containers
-docker rm -f $(docker ps -aq --filter "label=aspire")
+# From the AppHost folder: stop it, then remove its containers and volumes
+aspire stop
+aspire down --volumes
 
-# Remove all Aspire volumes
-docker volume rm $(docker volume ls -q --filter "label=aspire")
-
-# Clean Docker system
-docker system prune -a --volumes
+# What is left of yours: by the full names or ids you wrote down when you made it
+docker rm -f <container-id>
+docker volume rm <volume-name>
 ```
 
 ## Advanced Commands
@@ -591,9 +594,8 @@ aspire run --offline
 | View traces       | Dashboard → Traces tab                            | Distributed tracing   |
 | View metrics      | Dashboard → Metrics tab                           | Performance data      |
 | **Cleanup**       |
-| Remove containers | `docker rm -f $(docker ps -aq)`                   | All containers        |
+| Remove containers | `docker rm -f <container-id>`                     | Ids you wrote down    |
 | Remove volumes    | `aspire down --volumes`                           | Includes data         |
-| Clean system      | `docker system prune -a`                          | Full cleanup          |
 
 ## Common Command Combinations
 
@@ -601,7 +603,6 @@ aspire run --offline
 
 ```bash
 aspire down --volumes
-docker system prune -f
 aspire run
 ```
 
@@ -694,9 +695,6 @@ sudo systemctl start docker  # Linux
 ```bash
 # Clear NuGet cache
 dotnet nuget locals all --clear
-
-# Clear Docker build cache
-docker builder prune -a
 ```
 
 Use this reference for all Aspire CLI operations and deployment workflows.

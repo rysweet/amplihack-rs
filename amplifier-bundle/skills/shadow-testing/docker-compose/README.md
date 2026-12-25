@@ -196,8 +196,8 @@ docker-compose down
 # Remove volumes (workspace, etc.)
 docker-compose down -v
 
-# Remove all shadow-related containers
-docker ps -a | grep shadow | awk '{print $1}' | xargs docker rm -f
+# Remove a container that scripts/setup-shadow.sh started, by its full name
+docker rm -f <container-name>
 ```
 
 ## Advanced Usage
