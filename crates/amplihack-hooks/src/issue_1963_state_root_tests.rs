@@ -943,9 +943,15 @@ fn dev_prompt_starts_tracking_under_the_state_root() {
 
 #[test]
 fn id_less_dev_prompt_and_post_tool_use_share_current_state() {
-    let fx = Fixture::new();
+    let mut fx = Fixture::new();
+    let other = tempfile::tempdir_in(scratch_base::scratch_base()).unwrap();
+    let project = fx.project().to_owned();
 
     user_prompt(None, "/dev continue parity audit");
+    fx.chdir(other.path());
+    // Evidence in another project must not clear this project's tracking.
+    post_tool_use("Agent", json!({}), None);
+    fx.chdir(&project);
     assert!(fx.session("current").join("workflow_state.json").exists());
 
     for _ in 0..TOOL_CALL_THRESHOLD - 1 {
@@ -1289,9 +1295,20 @@ fn classification_turn_counter_persists_under_session_state_dir() {
 
 #[test]
 fn classification_without_session_id_uses_unknown_session() {
-    let fx = Fixture::new();
+    let mut fx = Fixture::new();
+    let other = tempfile::tempdir_in(scratch_base::scratch_base()).unwrap();
+    let project = fx.project().to_owned();
 
     classify(None, None, "Build a login page for the admin area");
+    fx.chdir(other.path());
+    let prompt = "Build a password reset form";
+    assert!(
+        classify(None, Some(2), prompt)
+            .get("additionalContext")
+            .is_some()
+    );
+    fx.chdir(&project);
+    assert_eq!(classify(Some(" "), Some(2), prompt), json!({}));
 
     let state = read_json(
         &fx.session("unknown-session")
