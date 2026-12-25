@@ -41,6 +41,7 @@ use super::prelude::{Prelude, locked_prelude};
 use super::settings;
 use super::sign_in_end::leave_out;
 use super::swap::{self, Source};
+use super::swap_check::credit_link_move::HOME_LOGIN_APPEARED;
 use super::swap_check::credit_link_words as words;
 use super::swap_record;
 use super::switch_credit::{auto_switch_held, credit_session};
@@ -153,7 +154,7 @@ pub(super) fn switch_in(
 ) -> Result<Result<Switched, AfterSwapFailure>, ProfileError> {
     let store = &ctx.store.clone();
     let home = &ctx.home.clone();
-    // Looked at before any account is read: what comes later has appeared.
+    // Looked at before anything is read: what comes later has appeared.
     let none_at_start = refusal::nothing_at_login_path(home);
     // No `claude` runs under the lock, so the end is read first.
     let read = read_end(&ctx, name);
@@ -164,12 +165,16 @@ pub(super) fn switch_in(
         Prelude::AutoSwitchInconsistent => return Err(refused(msg::AUTO_SWITCH_INCONSISTENT)),
         Prelude::Inconsistent(reason) => return Err(refused(&msg::inconsistent(&reason))),
         Prelude::LedgerUnreadable { line } => return Err(refused(&line)),
-        Prelude::LiveUnusable { line, .. } => return Err(refused(&line)),
+        Prelude::LiveUnusable { line, .. } => {
+            let appeared = none_at_start && !refusal::nothing_at_login_path(home);
+            return Err(refused(if appeared { HOME_LOGIN_APPEARED } else { &line }));
+        }
         // Hand-change recovery is not asked for here, so this is not
         // reached; a hand change arrives as `LiveUnusable` (issue #1693).
         Prelude::Guided => return Err(ProfileError::RotateRefused(GUIDED.into())),
     };
-    if first.live == LiveId::NoLogin
+    // A login that the snapshot found may have appeared before it was taken.
+    if (none_at_start || first.live == LiveId::NoLogin)
         && let Some(line) = not_new(&ctx.rs, home, none_at_start)?
     {
         return Err(refused(&line));
