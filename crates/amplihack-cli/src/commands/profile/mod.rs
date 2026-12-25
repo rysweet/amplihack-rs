@@ -839,7 +839,8 @@ fn handle(cmd: ProfileCommands) -> Result<()> {
 /// login of its own, before anything is set or spawned, unless its login is
 /// held for it: leased or hosted by auto-switch, its folder holding the
 /// rotator's recorded credit link (issue #3988), or, with `rotator_live`,
-/// the rotator's identified live login.
+/// the rotator's identified live login or the link of an interrupted move to
+/// it (issue #4137).
 #[cfg(unix)]
 fn kind_guard(
     store: &ProfileStore,
@@ -851,6 +852,7 @@ fn kind_guard(
         auto_switch::login_held_elsewhere(store, name)
             || rotate::identify::credit_linked(store, name)
             || (rotator_live && rotate::is_live(store, home, name))
+            || (rotator_live && rotate::identify::link_pending(store, home, name))
     })
 }
 

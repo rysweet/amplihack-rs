@@ -321,6 +321,10 @@ fn the_same_switch_again_finishes_a_move_stopped_after_its_link() {
         assert_eq!(f.ledger().unwrap()["live"], "spare", "fill {fill}");
         assert!(!f.rotate_dir().join("journal.json").exists(), "fill {fill}");
         assert_no_amplihack_locks(&f);
-        f.assert_each_login_once();
+        // A fill starts with no login of `work`; a swap puts it back.
+        if !fill {
+            assert_eq!(ino(&f.slot("work")), Some(f.live_ino));
+            f.assert_each_login_once();
+        }
     }
 }
