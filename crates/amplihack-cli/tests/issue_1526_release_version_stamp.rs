@@ -113,6 +113,37 @@ fn release_job_stamps_before_tagging_and_pushes_only_the_tag() {
     );
 }
 
+#[test]
+fn release_notes_identify_the_build_checkout_when_the_tag_is_a_child() {
+    let workflow: serde_yaml::Value =
+        serde_yaml::from_str(&read(&repo_root(), ".github/workflows/release.yml")).unwrap();
+    let build = "1111111111111111111111111111111111111111";
+    let stamp = "2222222222222222222222222222222222222222";
+    let render_input = |job: &str, action: &str, input: &str| {
+        let steps = workflow["jobs"][job]["steps"].as_sequence().unwrap();
+        let step = steps
+            .iter()
+            .find(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with(action))
+            })
+            .unwrap();
+        step["with"][input]
+            .as_str()
+            .unwrap()
+            .replace("${{ needs.version-bump.outputs.sha }}", build)
+            .replace("${{ github.sha }}", stamp)
+    };
+    let checkout = render_input("build", "actions/checkout@", "ref");
+    let notes = render_input("release", "softprops/action-gh-release@", "body");
+    assert_eq!(checkout, build);
+    assert!(
+        notes.contains(&checkout),
+        "release notes omit the build SHA"
+    );
+}
+
 /// #1526's repair path must stay reachable from a re-run.
 ///
 /// `Push tag` succeeding and `Create GitHub Release` then failing is the one

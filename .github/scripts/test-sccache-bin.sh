@@ -30,6 +30,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SCRIPT="$HERE/sccache-bin.sh"
 
 LINUX_X64_SHA=0b44834be857e21b026f7db49a7762023fedb5eb5ed60725a66f698d8d79a34b
+LINUX_ARM64_SHA=c192919f21426298532538710488c6c2f0784516ee8b34bb971fb003963526b4
 MACOS_ARM64_SHA=d81ba04c41e6d772f7ecc83fe8f26f2f8b25f2cf3a730049c926c7592c819290
 WARNING='::warning::sccache binary unavailable (cache miss and download failed); building without RUSTC_WRAPPER'
 
@@ -71,6 +72,7 @@ host_osarch() {
 HOST_OSARCH=$(host_osarch)
 case "$HOST_OSARCH" in
   Linux-X64) HOST_SHA=$LINUX_X64_SHA ;;
+  Linux-ARM64) HOST_SHA=$LINUX_ARM64_SHA ;;
   macOS-ARM64) HOST_SHA=$MACOS_ARM64_SHA ;;
   *) HOST_SHA="" ;;
 esac
@@ -194,7 +196,7 @@ no_secrets_in_log() {
   # Nothing read from the binary or a hash value goes to the log.
   local why=""
   case "$OUT$ERR" in
-    *"$LINUX_X64_SHA"* | *"$MACOS_ARM64_SHA"*) why+=" hash value in log;" ;;
+    *"$LINUX_X64_SHA"* | *"$LINUX_ARM64_SHA"* | *"$MACOS_ARM64_SHA"*) why+=" hash value in log;" ;;
   esac
   case "$OUT$ERR" in
     *"sccache 0.19.0"*) why+=" --version output in log;" ;;
