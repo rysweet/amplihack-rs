@@ -186,18 +186,28 @@ guard_step=$(awk '/- id: "derive-recursion-guard"/ { step=1 }
     body && /^    output:/ { exit }
     body { print substr($0, 7) }' "$RECIPES/smart-execute-routing.yaml")
 run_guard() (
-    cd "$TMP_REPO" || exit 3
-    env -i PATH="$PATH" HOME="$TMP_HOME" REPO_PATH="$TMP_REPO_PATH" bash -c "$guard_step"
+    cd "${2:-$TMP_REPO}" || exit 3
+    env -i PATH="$PATH" HOME="$TMP_HOME" REPO_PATH="$TMP_REPO_PATH" \
+        AMPLIHACK_HOME="$1" bash -c "$guard_step"
 )
-if out=$(run_guard) && [[ "$out" == installed ]]; then
-    pass guard "used the installed guard"
-else
-    fail guard "expected the installed guard, got '$out'"
-fi
+# The launcher can infer AMPLIHACK_HOME from a tools-only checkout, even
+# when launched below its root. Keep the repository and working directory distinct.
+mkdir "$TMP_REPO/subdir"
+for runtime in "" "$TMP_REPO" "$TMP_REPO_PATH"; do
+    if out=$(run_guard "$runtime") && [[ "$out" == installed ]]; then
+        pass guard "used the installed guard"
+    else
+        fail guard "expected the installed guard, got '$out'"
+    fi
+done
+out=$(run_guard "$TMP_REPO" "$TMP_REPO/subdir")
+[[ "$out" == installed ]] || fail guard "inferred ancestor supplied '$out'"
 rm "$TMP_HOME/.amplihack/$guard"
-rc=0
-run_guard >/dev/null 2>&1 || rc=$?
-[[ $rc == 2 ]] || fail guard "expected missing-helper exit 2 with only checkout copies, got $rc"
+for runtime in "" "$TMP_REPO"; do
+    rc=0
+    run_guard "$runtime" >/dev/null 2>&1 || rc=$?
+    [[ $rc == 2 ]] || fail guard "expected missing-helper exit 2 with only checkout copies, got $rc"
+done
 
 echo ""
 echo "--- Summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ---"
