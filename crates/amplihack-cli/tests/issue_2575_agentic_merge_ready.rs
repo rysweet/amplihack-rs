@@ -134,6 +134,9 @@ case "${1:-} ${2:-}" in
         exit 1 ;;
       pass) b=pass; rc=0 ;;
       fail) b=fail; rc=1 ;;
+      cancelled-*) # gh leaves a cancelled check out of its exit status
+        printf 'ci\tpass\t1m\thttps://example.invalid/ci\ne2e\t%s\t1m\thttps://example.invalid/e2e\n' "${mode#cancelled-}"
+        exit 0 ;;
       *) b=pending; rc=8 ;;
     esac
     n="$(cat "$S/check_name" 2>/dev/null || echo ci)"
@@ -536,6 +539,32 @@ fn a_required_check_left_in_progress_is_judged_by_its_conclusion() {
             assert_no_merge_attempt(&fx);
         }
     }
+}
+
+/// A cancelled required check did not pass. `gh pr checks` exits 0 beside it,
+/// and names it `cancel` or `fail` in the row.
+#[test]
+fn a_cancelled_required_check_prevents_merge_attempt() {
+    for bucket in ["cancel", "fail"] {
+        let Some(fx) = Fx::new() else { return };
+        fx.set("required", &format!("cancelled-{bucket}"));
+        let out = fx.merge_tool(PR, SHA_A);
+        assert_eq!(out.status.code(), Some(3), "{bucket}: {}", show(&out));
+        assert_no_merge_attempt(&fx);
+    }
+}
+
+/// #4090: a failed second read of the check records leaves the check pending.
+#[test]
+fn a_pending_check_stays_pending_when_its_records_cannot_be_read() {
+    let Some(fx) = Fx::new() else { return };
+    fx.set("required", "pending");
+    fx.set("check_runs", r#"{"check_runs":null}"#);
+    let out = fx.merge_tool(PR, SHA_A);
+    assert_eq!(out.status.code(), Some(3), "{}", show(&out));
+    let reason = last_json(&out, "result")["reason"].to_string();
+    assert!(reason.contains("still pending"), "{reason}");
+    assert_no_merge_attempt(&fx);
 }
 
 #[test]

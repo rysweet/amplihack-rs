@@ -398,7 +398,7 @@ fn test_retry_does_not_retry_on_check_failure() {
 fn test_poll_and_merge_happy_path_squash() {
     // Sequence: checks pass immediately -> merge succeeds
     let runner = MockGhRunner::new(vec![
-        // First call: gh pr checks 42 --json name,state,detailsUrl
+        // First call: gh pr checks 42 --json name,state,link,completedAt
         MockGhRunner::ok(all_checks_pass_json()),
         // Second call: gh pr merge 42 --squash
         MockGhRunner::ok("merged"),
@@ -752,4 +752,23 @@ fn test_a_concluded_check_left_in_progress_ends_the_watch() {
     ]);
     let err = poll_and_merge(&runner, &default_args(), &mut Vec::new()).unwrap_err();
     assert!(err.to_string().contains("deploy"), "{err}");
+}
+
+/// Checks of one app can share a link, so a link alone does not name a check.
+#[test]
+fn test_a_check_that_shares_its_link_is_judged_by_its_own_conclusion() {
+    let checks = r#"[
+        {"name": "scan-a", "state": "SUCCESS", "link": "https://example.invalid/app", "completedAt": "2026-01-01T00:00:00Z"},
+        {"name": "scan-b", "state": "IN_PROGRESS", "link": "https://example.invalid/app", "completedAt": "2026-01-01T00:00:00Z"}
+    ]"#;
+    for conclusion in ["FAILURE", "ACTION_REQUIRED"] {
+        let rollup = format!(
+            r#"{{"statusCheckRollup":[
+                {{"name":"scan-a","conclusion":"SUCCESS","detailsUrl":"https://example.invalid/app"}},
+                {{"name":"scan-b","conclusion":"{conclusion}","detailsUrl":"https://example.invalid/app"}}]}}"#
+        );
+        let runner = MockGhRunner::new(vec![MockGhRunner::ok(checks), MockGhRunner::ok(&rollup)]);
+        let err = poll_and_merge(&runner, &default_args(), &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("scan-b"), "{err}");
+    }
 }

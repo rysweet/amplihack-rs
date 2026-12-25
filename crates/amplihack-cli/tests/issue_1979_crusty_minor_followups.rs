@@ -804,6 +804,14 @@ fn classify_clips_summary_to_256_and_evidence_to_1000_characters() {
     let row = &lines_of(&d.read("crusty-round-1.json.minor"))[0];
     assert_eq!(row["summary"].as_str().unwrap().chars().count(), 256);
     assert_eq!(row["evidence"].as_str().unwrap().chars().count(), 1000);
+
+    // An early space and a long run after it: the cut falls inside the run.
+    let run = format!("run.log:12 {}", "x".repeat(1600));
+    let c = json!([{"id": "n-2", "severity": "minor", "summary": "s", "evidence": run}]);
+    let o = d.classify(2, &c.to_string());
+    assert_eq!(stdout(&o).trim(), "MINOR_ONLY", "{}", show(&o));
+    let row = &lines_of(&d.read("crusty-round-2.json.minor"))[0];
+    assert_eq!(row["evidence"].as_str().unwrap().chars().count(), 1000);
 }
 
 /// #2915: a summary over 256 characters is stored as its longest run of whole

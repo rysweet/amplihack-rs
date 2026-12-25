@@ -429,6 +429,30 @@ fn skipped_or_neutral_required_jobs_are_visible_as_unverified() {
     }
 }
 
+/// #4090: a decision that does not say which checks to wait for waits for the
+/// required ones when their list is readable, as the reading does.
+#[test]
+fn a_wait_without_a_choice_is_not_held_by_a_check_that_is_not_required() {
+    let h = Harness::new();
+    h.classic_protection(&json!({"strict":false,"contexts":["build"]}));
+    h.set_checks("build\tpass\t0\noptional\tpending\t0\n");
+    read_and_decide(&h, false);
+    fs::write(
+        h.state.join("turns/001/decision.json"),
+        r#"{"action":"wait","args":{}}"#,
+    )
+    .unwrap();
+    fake_sleep(&h, "exit 1");
+    let result = wait(&h, "37");
+    assert_eq!(result["checks_state"], "passed", "{result}");
+    assert!(sleeps(&h).is_empty());
+
+    // Asked for every check, the same wait goes on.
+    read_and_decide(&h, false);
+    let _ = goal(&h, &["act", "wait"]).output().unwrap();
+    assert!(!sleeps(&h).is_empty());
+}
+
 #[test]
 fn a_readable_branch_policy_allows_required_waits_after_an_admin_404() {
     let h = Harness::new();
