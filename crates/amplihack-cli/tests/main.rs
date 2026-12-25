@@ -452,6 +452,8 @@ mod issue_3700_release_changelog;
 mod issue_3700_release_check_staged;
 #[path = "issue_3733_recipe_credit.rs"]
 mod issue_3733_recipe_credit;
+#[path = "issue_4082_azure_cleanup.rs"]
+mod issue_4082_azure_cleanup;
 #[path = "issue_4082_qa_team_scenario.rs"]
 mod issue_4082_qa_team_scenario;
 #[path = "issue_4082_workstreams_cleanup.rs"]
