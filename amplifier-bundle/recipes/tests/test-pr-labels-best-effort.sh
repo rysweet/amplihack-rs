@@ -52,7 +52,7 @@ printf '%s\n' "$*" >> "$log"
 case "$1 $2" in
     "label create")
         printf '%s' "$3" > "${log}.label"
-        printf 'fixture[%s] ghp_ABCDEFGHIJKLMNOPQRST\n' "$3" >&2
+        printf 'fixture[%s] ghp_ABCDEFGHIJKLMNOPQRST\r\ninvalid\t\ninput\n' "$3" >&2
         exit 1 ;;
     "issue create") echo "https://example.invalid/org/project/issues/7"; exit 0 ;;
 esac
@@ -157,7 +157,7 @@ label=$'does-not-exist\e\r\nnext'
 ) >/dev/null 2>"$WORK/warning"
 [[ "$(<"${GH_LOG}.label")" == "$label" ]] || fail 6 "issue label argument changed"
 warning="$(<"$WORK/warning")"
-[[ "$warning" == *'fixture[does-not-existnext]'* && "$warning" != *ghp_* &&
+[[ "$warning" == *'fixture[does-not-exist next]'*' invalid input' && "$warning" != *ghp_* &&
    "${warning//$'\n'/}" != *[[:cntrl:]]* ]] ||
     fail 6 "unsafe issue label diagnostic"
 
