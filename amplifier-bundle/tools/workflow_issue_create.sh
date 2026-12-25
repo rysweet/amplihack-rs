@@ -56,8 +56,8 @@
 #                                     FLOOR (default 60) + jitter; for primary,
 #                                     the reset
 #   _issue_last_url OUTPUT          — last line of OUTPUT that is an issue URL
-#   _issue_log_text TEXT            — redact credentials and strip controls
-#                                     from a diagnostic or label
+#   _issue_log_text TEXT            — redact credentials and replace runs of
+#                                     controls with spaces in diagnostics
 #   _issue_gh_stderr FILE RC        — prints FILE (a gh call's stderr) through
 #                                     _issue_log_text when RC is non-zero,
 #                                     then deletes FILE
@@ -76,10 +76,10 @@ issue_creation_opted_in() {
   return 1
 }
 
-# Provider diagnostics can echo a label verbatim. Redact credentials before
-# removing control characters, including embedded line breaks.
+# Drop the newline added by sanitize_cli_output before folding controls so
+# multiline diagnostics and echoed labels keep their word boundaries.
 _issue_log_text() {
-  sanitize_cli_output "$1" | jq -Rrs 'gsub("[[:cntrl:]]"; "")'
+  sanitize_cli_output "$1" | jq -Rrs 'rtrimstr("\n") | gsub("[[:cntrl:]]+"; " ")'
 }
 
 _issue_gh_stderr() {
