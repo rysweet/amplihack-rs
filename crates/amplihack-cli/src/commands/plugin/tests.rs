@@ -54,9 +54,22 @@ fn install_local_plugin_registers_it() {
     let temp = tempfile::tempdir().unwrap();
     let previous = crate::test_support::set_home(temp.path());
     let source = create_plugin_source(temp.path(), "demo");
+    // #1815: a clone keeps the source URL, token and all, in `.git/config`.
+    fs::create_dir_all(source.join(".git")).unwrap();
+    fs::write(
+        source.join(".git/config"),
+        "url = https://token@example.com/demo\n",
+    )
+    .unwrap();
     let manager = PluginManager::new(None).unwrap();
     let result = manager.install(source.to_str().unwrap(), false).unwrap();
     assert!(result.success);
+    assert!(
+        !temp
+            .path()
+            .join(".amplihack/.claude/plugins/demo/.git")
+            .exists()
+    );
     assert!(
         temp.path()
             .join(".amplihack/.claude/plugins/demo/.claude-plugin/plugin.json")

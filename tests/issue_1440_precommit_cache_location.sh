@@ -362,6 +362,42 @@ else
 fi
 assert_eq "the wrapped command's exit code is preserved" "42" "$code"
 
+# ---------------------------------------------------------------------------
+# #1851: with no usable HOME the cache name under TMPDIR can be predicted, so a
+# folder another user made there first is not built in. CI runs as one user, so
+# a stand-in `id` makes this user the other one.
+# ---------------------------------------------------------------------------
+
+shared="$TMPROOT/shared"
+other_user="$TMPROOT/other-user-bin"
+mkdir -p "$shared" "$other_user"
+printf '#!/bin/sh\necho 424242\n' > "$other_user/id"
+chmod +x "$other_user/id"
+
+fallback_target() { # $1 = PATH
+    (
+        cd "$one" || exit 1
+        env -u CARGO_TARGET_DIR -u HOME -u XDG_CACHE_HOME -u AMPLIHACK_WORK_ROOT \
+            -u AMPLIHACK_BUILD_TARGET_ROOT TMPDIR="$shared" PATH="$1" \
+            AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS=0 \
+            "$WRAPPER" printenv CARGO_TARGET_DIR
+    ) 2>/dev/null
+}
+
+predictable="$shared/${dir_one##*/}"
+assert_eq "the TMPDIR fallback reuses this user's cache" \
+    "$predictable" "$(fallback_target "$PATH")"
+
+foreign_used="$(fallback_target "$other_user:$PATH")" || foreign_used=""
+case "$foreign_used" in
+    "$predictable") record_fail "a folder another user holds is not built in (#1851)" \
+        "used <$foreign_used>" ;;
+    "$shared"/*) record_pass "a folder another user holds is not built in (#1851)" ;;
+    *) record_fail "a folder another user holds is not built in (#1851)" "got <$foreign_used>" ;;
+esac
+assert_eq "the folder used instead is private" "700" \
+    "$(stat -c '%a' "$foreign_used" 2>/dev/null || stat -f '%Lp' "$foreign_used" 2>/dev/null)"
+
 echo
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]
