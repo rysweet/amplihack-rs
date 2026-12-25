@@ -627,7 +627,10 @@ keeps the blocking guidance wait below. See [Await-Answer](await-answer.md).
 
 - Checks completing or the pull request changing. The wait reads the head,
   target branch, and target tip immediately, then reads the check runs and
-  commit statuses for that snapshot. While checks are pending, it sleeps for
+  commit statuses for that snapshot. When the status response supplies a
+  total, the reader compares it with the contexts returned across all linked
+  pages. A mismatch makes the reading unreadable, even if every visible
+  context passed. While checks are pending, it sleeps for
   the configured interval before reading again. A check run or job is finished
   when its status is `completed`, or when it has both a conclusion and a
   completion time, and its conclusion then says how it ended. Each time the set

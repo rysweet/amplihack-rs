@@ -1692,8 +1692,22 @@ mail a@b.com|mail a@b.com
 @a@b|`@a@b`
 a ` b @x|a \` b `@x`
 ``a ` @x`` then @y|``a ` @x`` then `@y`
+\@x|\\`@x`
+``a``@x``b``|``a`` `@x` ``b``
 no mentions here|no mentions here
 ROWS
+        local block=$'````text\n@inside\n```\n````'
+        eq "Validation preserves fenced code and guards the following mention" \
+            "$block"$'\n`@outside`' "$(sanitize_body_evidence "$block"$'\n@outside' VALIDATION_BODY)"
+        # In a list or HTML block a fence may end with its container or be
+        # literal text. Use ordinary mention protection without adding a fence.
+        local clipped
+        clipped=$'- log\n  ```\n'"$(rep $'  output\n' 10)"
+        for block in $'- log\n  ```\n  output\n@outside' "$clipped" \
+                     $'<details>\n```\n@outside\n```' $'  ```\n@inside\n```\n@outside'; do
+            eq "Validation keeps ambiguous evidence safe for following sections" \
+                "$(sanitize_body_evidence "$block")" "$(sanitize_body_evidence "$block" VALIDATION_BODY)"
+        done
 
         # normalise_pr_title_text
         eq "normalise: CR/LF/TAB become spaces, runs collapse, ends trimmed" "a b c d" \

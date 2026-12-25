@@ -154,6 +154,8 @@ awk '
   block { sub(/^          /, ""); print }
 ' "${RECIPES}/workflow-publish.yaml" > "${WORK}/step-16b.sh"
 test -s "${WORK}/step-16b.sh"
+# A later successful command must not mask a failed merge (#3022).
+{ echo 'set -euo pipefail'; cat "${WORK}/step-16b.sh"; echo ':'; } > "${WORK}/fix-loop.sh"
 
 # --- fixture ---------------------------------------------------------------
 ORIGIN="${WORK}/origin.git"
@@ -215,7 +217,7 @@ run_site() { # <site> <wt> <label>
     case "${site}" in
         18c) script="${WORK}/step-18c.sh" ;;
         20b) script="${WORK}/step-20b.sh" ;;
-        16b) script="${WORK}/step-16b.sh" ;;
+        16b) script="${WORK}/fix-loop.sh" ;;
         s9)  script="${WORK}/step-9.sh" ;;
         s12) script="${WORK}/step-12.sh" ;;
         *) echo "HARNESS-ERROR: unknown site ${site}" >&2; exit 2 ;;

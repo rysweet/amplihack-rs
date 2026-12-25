@@ -122,7 +122,9 @@ apply_pr_labels_best_effort() {
   # `timeout 60` mirrors every other gh call in this script: a hung `gh pr edit`
   # must never block finish_publish from emitting its JSON.
   if ! timeout 60 gh pr edit "$PR_NUMBER_RESULT" --add-label "$WORKFLOW_PR_LABELS" >/dev/null 2>&1; then
-    echo "WARNING: workflow_publish_pr.sh: best-effort labels '${WORKFLOW_PR_LABELS}' not applied to PR #${PR_NUMBER_RESULT} (a label may not exist in this repo, GitHub API unavailable, or timed out)" >&2
+    local labels
+    labels="$(printf '%s' "$WORKFLOW_PR_LABELS" | jq -Rrs 'gsub("[[:cntrl:]]"; "")')" || labels=""
+    printf "WARNING: workflow_publish_pr.sh: best-effort labels '%s' not applied to PR #%s (a label may not exist in this repo, GitHub API unavailable, or timed out)\n" "$labels" "$PR_NUMBER_RESULT" >&2
   fi
   return 0
 }
@@ -370,7 +372,7 @@ sanitize_body_evidence() (
   text=$(printf '%s' "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177' |
     strip_invisible_chars | redact_credentials) || return $?
   text=$(defuse_issue_refs "$text") || return $?
-  defuse_mentions "$text"
+  defuse_mentions "$text" "${2:-}"
 )
 
 # conventional_pr_title <text>: prefixes "<type>: ". Only the Conventional
@@ -474,10 +476,34 @@ defuse_issue_refs() {
 # run of the same length; a run without one is escaped, so it cannot pair with
 # an added backtick (#2156). Titles do not notify, so only the body uses this.
 defuse_mentions() {
-  printf '%s\n' "$1" | LC_ALL=C awk '{
+  printf '%s\n' "$1" | LC_ALL=C awk -v field="${2:-}" '
+  # Validation can contain fenced evidence. The opening run sets both the
+  # character and minimum closing length. Backtick info strings exclude ticks.
+  field == "VALIDATION_BODY" {
+    line = $0
+    sub(/^ ? ? ?/, "", line)
+    if (fence != "") {
+      print
+      if (index(line, fence) == 1 && line ~ /^(`+|~+)[ \t]*$/) fence = ""
+      next
+    }
+    # A list can end before its fence, and HTML can make a fence literal.
+    # Protect mentions normally for the rest of an ambiguous excerpt.
+    if (/^[ \t]*</ || /^[ \t]+(```|~~~)/) plain = 1
+    if (!plain && match(line, /^(```+|~~~+)/) && (substr(line, 1, 1) == "~" || substr(line, RLENGTH + 1) !~ /`/)) {
+      fence = substr(line, 1, RLENGTH)
+      print
+      next
+    }
+  }
+  {
     s = $0; out = ""; prev = ""
     while (s != "") {
       c = substr(s, 1, 1)
+      if (c == "\\" && substr(s, 2) ~ /^@[A-Za-z0-9]/) {
+        out = out "\\\\"; prev = c; s = substr(s, 2)
+        continue
+      }
       if (c == "\\" && substr(s, 2, 1) ~ /[\\`]/) {
         out = out substr(s, 1, 2); prev = substr(s, 2, 1); s = substr(s, 3)
         continue
@@ -497,14 +523,18 @@ defuse_mentions() {
       }
       if (c == "@" && prev !~ /[A-Za-z0-9_]/ \
           && match(s, /^@[A-Za-z0-9][A-Za-z0-9-]*(\/[A-Za-z0-9_.-]+)?(@[A-Za-z0-9_.-]+)*/)) {
+        if (prev == "`") out = out " "
         out = out "`" substr(s, 1, RLENGTH) "`"
         prev = substr(s, RLENGTH, 1); s = substr(s, RLENGTH + 1)
+        if (substr(s, 1, 1) == "`") out = out " "
         continue
       }
       out = out c; prev = c; s = substr(s, 2)
     }
     print out
-  }'
+  }
+  # The excerpt may end before the closing fence. Keep later sections outside.
+  END { if (fence != "") print fence }'
 }
 
 # cap_pr_title <base> <issue-number> [<issue-reference>]: base cut so that
@@ -1170,7 +1200,7 @@ fi
 # Treat evidence as untrusted multiline text; generated issue links stay outside
 # this boundary so the diff-based closing policy remains unchanged.
 for body_field in CHANGED_FILES_BODY DIFF_STAT_BODY BEHAVIOR_BODY VALIDATION_BODY RISK_BODY COMMITS_AHEAD BASE_BRANCH; do
-  if safe_evidence=$(sanitize_body_evidence "${!body_field}" 2>/dev/null); then
+  if safe_evidence=$(sanitize_body_evidence "${!body_field}" "$body_field" 2>/dev/null); then
     printf -v "$body_field" '%s' "$safe_evidence"
   else
     printf 'WARNING: optional %s sanitization failed; using safe text\n' "$body_field" >&2

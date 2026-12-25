@@ -6,7 +6,7 @@
 #   workflow_remote_branch.sh [DIR]          DIR defaults to `.`
 #   workflow_remote_branch.sh --push-target [DIR]
 #
-# With --push-target (workflow-publish step 15), it prints the name only when it
+# With --push-target (steps 15, 18c and 20b), it prints the name only when it
 # differs from the local branch, and exits 1 when that name is not the
 # .branch_name of $RECIPE_VAR_worktree_setup.
 #

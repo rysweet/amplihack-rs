@@ -49,9 +49,16 @@ cat > "${WORK}/bin/gh" <<'SHIM'
 #!/usr/bin/env bash
 log="${GH_INVOCATIONS_LOG:?GH_INVOCATIONS_LOG must be set}"
 printf '%s\n' "$*" >> "$log"
+case "$1 $2" in
+    "label create")
+        printf '%s' "$3" > "${log}.label"
+        printf 'fixture[%s] ghp_ABCDEFGHIJKLMNOPQRST\r\ninvalid\t\ninput\n' "$3" >&2
+        exit 1 ;;
+    "issue create") echo "https://example.invalid/org/project/issues/7"; exit 0 ;;
+esac
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "edit" ]; then
     for a in "$@"; do
-        if [ "$a" = "does-not-exist" ]; then
+        if [[ "$a" == does-not-exist* ]]; then
             echo "could not add label: 'does-not-exist' not found" >&2
             exit 1
         fi
@@ -139,6 +146,25 @@ out="$(run_case github 4321 'does-not-exist' 1)"
 [[ "${out##*rc=}" == "0" ]] || fail 5 "function did not return 0 when gh pr edit failed"
 grep -qE '^pr edit 4321 --add-label does-not-exist$' "${GH_LOG}" \
     || fail 5 "failing label edit was not attempted"
+
+label=$'does-not-exist\e\r\nnext'
+(
+    export PATH="$WORK/bin:$PATH"
+    . "$REPO_ROOT/amplifier-bundle/tools/workflow_issue_tracking.sh"
+    . "$REPO_ROOT/amplifier-bundle/tools/workflow_issue_create.sh"
+    export ISSUE_REPO_NWO=org/project
+    create_github_issue_bounded title /dev/null "$label"
+) >/dev/null 2>"$WORK/warning"
+[[ "$(<"${GH_LOG}.label")" == "$label" ]] || fail 6 "issue label argument changed"
+warning="$(<"$WORK/warning")"
+[[ "$warning" == *'fixture[does-not-exist next]'*' invalid input' && "$warning" != *ghp_* &&
+   "${warning//$'\n'/}" != *[[:cntrl:]]* ]] ||
+    fail 6 "unsafe issue label diagnostic"
+
+run_case github 4321 "$label" 1 >/dev/null 2>"$WORK/warning"
+[[ "$(<"$GH_LOG")" == *"$label" ]] || fail 6 "label argument changed"
+warning="$(<"$WORK/warning")"
+[[ -n "$warning" && "$warning" != *[[:cntrl:]]* ]] || fail 6 "unsafe label diagnostic"
 
 echo "PASS: apply_pr_labels_best_effort applies WORKFLOW_PR_LABELS best-effort on GitHub PRs only."
 exit 0
