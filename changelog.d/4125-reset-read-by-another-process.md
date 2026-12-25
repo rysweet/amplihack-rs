@@ -8,7 +8,7 @@ Fixes [#4125](https://github.com/rysweet/amplihack-rs/issues/4125).
   command read the new week first, the running login rotator kept the login's
   model week from before the reset, often for hours, and wrote no `reset:` line.
   A direct reading that another process stored now counts as one of the
-  rotator's own, once. The old model week ends in the first cycle that uses the
-  new week, also in a rotator that has just started.
+  rotator's own, once. The old model week ends in the first cycle that uses a
+  direct reading of the new week, also in a rotator that has just started.
 - A `/usage` text answer that shows a reset now also ends the old model week of
   a login for which the ledger holds no highest reading.

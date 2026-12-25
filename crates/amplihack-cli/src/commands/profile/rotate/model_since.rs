@@ -11,7 +11,7 @@ use super::super::Measurement;
 use super::Known;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
-use crate::commands::profile::usage_older::Figure;
+use crate::commands::profile::usage_older::{Figure, above, beyond};
 use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::BTreeMap;
 
@@ -19,18 +19,38 @@ use std::collections::BTreeMap;
 /// those whose allowance was reset in mid-window.
 pub(in crate::commands::profile::rotate) type Cuts = BTreeMap<ProfileName, i64>;
 
-/// Issue #4125: when a stored model week was read, and the all-models week read
-/// with it.
-pub(in crate::commands::profile::rotate) type StoredWeek = (i64, Option<Figure>);
+/// Issue #4125: a stored model week.
+pub(in crate::commands::profile::rotate) struct StoredWeek {
+    /// When it was read.
+    pub(in crate::commands::profile::rotate) read: i64,
+    used: Figure,
+    /// The all-models week stored beside it: the one read with it, or that of
+    /// a later answer that did not replace it (issue #4035).
+    all: Option<Figure>,
+}
+
+impl StoredWeek {
+    /// Whether it was read before the login's all-models week fell to `week`:
+    /// the one beside it is above `week`, or lower than it can have been read
+    /// with. `None` when no week is stored beside it.
+    pub(in crate::commands::profile::rotate) fn before(&self, week: Figure) -> Option<bool> {
+        let all = self.all?;
+        Some(above(Some(all), Some(week)) || beyond(self.used, all))
+    }
+}
 
 impl Known {
     /// Issue #4125: its stored model weeks.
     pub(in crate::commands::profile::rotate) fn weeks(&self) -> Vec<StoredWeek> {
         let all = |w: &UsageWindow| self.all_models.get(&w.label).copied();
-        let weeks = self.stored.iter();
-        weeks
-            .filter_map(|w| Some((w.observed_at?, all(w))))
-            .collect()
+        let week = |w: &UsageWindow| {
+            Some(StoredWeek {
+                read: w.observed_at?,
+                used: (w.used_percentage, w.resets_at),
+                all: all(w),
+            })
+        };
+        self.stored.iter().filter_map(week).collect()
     }
 }
 

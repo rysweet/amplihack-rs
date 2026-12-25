@@ -474,6 +474,16 @@ fn a_model_figure_kept_beside_the_new_week_is_from_before_the_reset() {
                 assert_eq!(fable(), fable_left, "{form}");
                 assert_eq!(reset_lines(f, "alder").len(), lines, "{form}");
             }
+            // Read again at 86%, which the reset left as it was, it stays.
+            let at = t0 + 3 * STEP + 10;
+            text(at, 13.0, 1.0, shown("Fable", 86.0, Some(end)));
+            for i in 4..6 {
+                let session = Some((13.0, t0 + 4 * HOUR));
+                set("alder", reading(session, 1.0, Some(end)));
+                cycle(c, t0 + STEP * i, false);
+                assert_eq!(fable(), Some(86.0), "{i}: {}", f.log());
+                assert_eq!(reset_lines(f, "alder").len(), 1, "{}", f.log());
+            }
         });
     }
 }

@@ -32,9 +32,9 @@
 //! watch therefore holds the highest week it has read of each login in its
 //! window (`Low::top`), and one direct reading a point or more below that,
 //! with no peak above the reading, ends the model figures from before it. A
-//! text answer is compared with it too. For a watch that has just started, the
-//! all-models week stored with a model week (issue #4035) counts as read. One
-//! direct reading is enough here: a login with no figure for a model is read
+//! text answer is compared with it too. In the first direct reading that a watch
+//! counts, a stored model week from before the reset ([`StoredWeek::before`])
+//! shows it. One is enough here: a login with no figure for a model is read
 //! for it before it is taken (issue #4026), so an old answer costs one text.
 //!
 //! The login the cycle read for `walk_recheck.rs` is decided on that reading
@@ -170,16 +170,15 @@ struct After {
 /// Issue #4125: from when a login's model figures count after a direct reading
 /// made at `at` showed that its all-models week fell to `week`: from the first
 /// of the stored model `weeks` read after the fall, else from `at`. One was,
-/// when the all-models week read with it is not above `week` and it is later
-/// than the last higher one, read at `top_at` or with another model week.
+/// when it is not from before it ([`StoredWeek::before`]) and is later than
+/// the last higher week, read at `top_at` or with another model week.
 fn fallen_since(weeks: &[StoredWeek], top_at: Option<i64>, week: Option<Figure>, at: i64) -> i64 {
-    let high = weeks.iter().filter(|(_, all)| above(*all, week));
-    let high = high.map(|(read, _)| *read).max().max(top_at);
-    let after = |(read, all): &&StoredWeek| {
-        high.is_some_and(|high| high < *read) && all.is_some() && !above(*all, week)
-    };
-    let after = weeks.iter().filter(after);
-    after.fold(at, |at, (read, _)| at.min(*read))
+    let of = |before| move |w: &&StoredWeek| week.and_then(|week| w.before(week)) == Some(before);
+    let high = weeks.iter().filter(of(true)).map(|w| w.read);
+    let high = high.max().max(top_at);
+    let after = weeks.iter().filter(of(false)).map(|w| w.read);
+    let after = after.filter(|read| high.is_some_and(|high| high < *read));
+    after.fold(at, i64::min)
 }
 
 /// What `p` makes of the marks `low` of `name`.
@@ -246,10 +245,11 @@ fn after(
     let week = (week, resets(p.windows.week));
     let (s, s_ends) = judge(low.session, session_peak, session, new);
     let (w, w_ends) = judge(low.week, week_peak, week, Mark { since, ..new });
-    let higher = |(read, all): &StoredWeek| *read < at && above(*all, figure);
-    let fell = direct.is_some()
-        && (above(low.top, figure) || weeks.iter().any(higher))
-        && !above(peak(week_peak), figure);
+    // Once: a model's week that a reset left as high is read again, and stays.
+    let higher = |w: &StoredWeek| w.read < at && figure.and_then(|f| w.before(f)) == Some(true);
+    let higher = low.seen.is_none() && weeks.iter().any(higher);
+    let fell =
+        direct.is_some() && (above(low.top, figure) || higher) && !above(peak(week_peak), figure);
     // An older or lower figure leaves the highest one, unless it is a reset.
     let highest = |held: Option<Figure>, read: Option<Figure>, reset: bool| {
         let taken = reset || !older_of(held, read);
