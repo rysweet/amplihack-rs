@@ -84,7 +84,7 @@ steps:
           # refuses before it writes anything unless both `--title` and `--body` are
           # given, and a recipe step never has a terminal.
           if ! gh issue create --label urgent --title "signal: urgent" \
-                 --body "Routed as urgent by the classify workflow." \
+                 --body "Routed as urgent by the classify workflow. Signal {{nonce}}." \
                  2>>"$EVIDENCE_PATH"; then
             route_status="failed"
             echo "ERROR: routing the urgent signal failed; evidence at $EVIDENCE_PATH" >&2
@@ -94,8 +94,15 @@ steps:
         *)      route_status="skipped" ;;  # never route on an unverified record; `adjudicate` decides
       esac
       # A typed line, built with jq so the reader's text is never spliced into JSON.
-      jq -cn --arg d "$decision" --arg i "$integrity" --arg r "$route_status" --arg e "$EVIDENCE_PATH" \
-        '{routed:$d, integrity:$i, route_status:$r, evidence_path:$e}'
+      if ! jq -cn --arg d "$decision" --arg i "$integrity" --arg r "$route_status" --arg e "$EVIDENCE_PATH" \
+           '{routed:$d, integrity:$i, route_status:$r, evidence_path:$e}' 2>>"$EVIDENCE_PATH"; then
+        # jq is a call that can fail too, so the line is then written by the shell,
+        # with each value escaped.
+        echo "ERROR: jq could not write the result; evidence at $EVIDENCE_PATH" >&2
+        q() { local s=${1//\\/\\\\}; printf '"%s"' "${s//\"/\\\"}"; }
+        printf '{"routed":%s,"integrity":%s,"route_status":%s,"evidence_path":%s}\n' \
+          "$(q "$decision")" "$(q "$integrity")" "$(q "$route_status")" "$(q "$EVIDENCE_PATH")"
+      fi
     output: "route_result"
     parse_json: true
 
@@ -118,8 +125,14 @@ steps:
       and do not report a routing you have not shown.
 
       If route status is `failed`, the record verified but the routing call did not
-      land. Read the evidence file for what the call returned, fix that cause, and
-      route again. Do not report the signal as routed.
+      report success. It may still have created the issue (a timeout after the
+      write). Read the evidence file for what the call returned and fix that cause.
+      Then, before you route again, look for this signal's issue:
+      `gh issue list --label urgent --state all --limit 100 --json url,body`, and an
+      entry whose body holds `Signal {{nonce}}`. If it is there, report it as routed
+      and create nothing. If it is not, create it with that same line in the body.
+      If the listing fails, you do not know, so create nothing and say what is
+      blocked. Do not report the signal as routed until you have seen its issue.
 
       Decide whether to try again by whether you are making progress, not by a retry
       count. A pass that produces new information, or a different failure, is
@@ -247,13 +260,21 @@ goes to the remedies, not a quiet pass:
       # passed through rather than left for the agent to infer. Empty is normal on
       # a run that has not opened one yet. `run_started_at` bounds the candidates
       # the same way the script's `--created-after` does.
-      jq -cn --arg p "$PR_LIST_PATH" --arg e "$LIST_ERR_PATH" --arg l "$listing" \
+      if ! jq -cn --arg p "$PR_LIST_PATH" --arg e "$LIST_ERR_PATH" --arg l "$listing" \
         --arg h "$pushed_head" --arg b "$EXPECTED_BASE" --argjson n "$count" \
         --arg u "${RECORDED_PR_URL:-}" --arg m "${RECORDED_PR_NUMBER:-}" \
         --arg s "${RUN_STARTED_AT:-}" \
         '{pr_list_path:$p, listing:$l, error_path:$e, pushed_head:$h,
           expected_base:$b, count:$n, recorded_pr_url:$u,
-          recorded_pr_number:$m, run_started_at:$s}'
+          recorded_pr_number:$m, run_started_at:$s}' 2>>"$LIST_ERR_PATH"; then
+        # Without jq there is no usable listing, and the line that says so is
+        # written by the shell, with each value escaped.
+        note_failure "jq could not write the result"
+        q() { local s=${1//\\/\\\\}; printf '"%s"' "${s//\"/\\\"}"; }
+        printf '{"pr_list_path":%s,"listing":"failed","error_path":%s,"pushed_head":%s,"expected_base":%s,"count":0,"recorded_pr_url":%s,"recorded_pr_number":%s,"run_started_at":%s}\n' \
+          "$(q "$PR_LIST_PATH")" "$(q "$LIST_ERR_PATH")" "$(q "$pushed_head")" "$(q "$EXPECTED_BASE")" \
+          "$(q "${RECORDED_PR_URL:-}")" "$(q "${RECORDED_PR_NUMBER:-}")" "$(q "${RUN_STARTED_AT:-}")"
+      fi
     output: "pr_list"
     parse_json: true
 
@@ -331,7 +352,7 @@ goes to the remedies, not a quiet pass:
 in turn against stubs on `PATH` and checking the step's exit status, not just its
 message. Make `gh` exit 1 with a 401; make it exit 0 with a non-JSON body, and again
 with a JSON object rather than an array; make `git rev-parse HEAD` exit 128 as it does
-in a checkout with no commit. Each of those must end with exit 0, a typed line carrying
+in a checkout with no commit; then take `jq` off `PATH`. Each of those must end with exit 0, a typed line carrying
 `listing:"failed"`, and a non-empty evidence file naming the call that failed. A step
 that exits non-zero there, or leaves a 0-byte evidence file, has handed the agent
 nothing. Then unset `EXPECTED_BASE` and confirm the step stops on that name before it

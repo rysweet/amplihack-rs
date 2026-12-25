@@ -699,9 +699,10 @@ AUDIT_SEVERITY_THRESHOLD=medium
 **Fix**:
 
 ```bash
-# Clean up old worktrees
-git worktree prune
-rm -rf worktrees/fix-issue-*
+# Find the worktree this audit made, then remove that one by its path.
+# git refuses to remove a worktree with uncommitted work.
+git worktree list
+git worktree remove worktrees/fix-issue-<number>
 ```
 
 ### Issue: Agents Timeout on Large Files

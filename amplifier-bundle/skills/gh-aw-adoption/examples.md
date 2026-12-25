@@ -360,13 +360,13 @@ git push origin feat/{WORKFLOW_NAME}-workflow
 Problem: Multiple workflows modified same files (README, configuration)
 
 ```bash
-# Rebase all feature branches on latest integration
-for branch in feat/*-workflow; do
-  git checkout $branch
+# Rebase the feature branches you created on the latest integration, by name
+for branch_name in feat/first-workflow feat/second-workflow; do
+  git checkout $branch_name
   git fetch origin integration
   git rebase origin/integration
   # Resolve conflicts automatically where possible
-  git push --force-with-lease origin $branch
+  git push --force-with-lease origin $branch_name
 done
 ```
 

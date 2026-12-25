@@ -25,6 +25,8 @@ use std::sync::OnceLock;
 
 use serde_yaml::Value;
 
+use crate::support::exec_stub::write_executable;
+
 const SKILL_NAME: &str = "agentic-workflow-first";
 
 /// Walk up from the crate manifest dir until we find the workspace root
@@ -184,4 +186,87 @@ fn tc_awf_05_name_has_no_forbidden_token() {
         !name.to_lowercase().contains("bridge"),
         "{SKILL_NAME} skill `name` ({name}) must not contain the token \"Bridge\""
     );
+}
+
+/// The shell body of one bash step of `worked-example.md`, as a reader copies it.
+fn example_step(id: &str) -> String {
+    let doc = fs::read_to_string(skill_dir().join("worked-example.md")).expect("read example");
+    let (_, step) = doc
+        .split_once(&format!("- id: \"{id}\""))
+        .expect("example step");
+    let (_, block) = step.split_once("command: |\n").expect("command block");
+    block
+        .lines()
+        .take_while(|line| line.is_empty() || line.starts_with("      "))
+        .map(|line| format!("{}\n", line.get(6..).unwrap_or("")))
+        .collect()
+}
+
+/// Run an example step with `gh` and `git` stubbed and no `jq` on `PATH`.
+/// Returns the typed line it printed and the arguments `gh` was given.
+fn run_step_without_jq(id: &str) -> (serde_json::Value, String) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path();
+    for sub in ["bin", "scripts"] {
+        fs::create_dir(dir.join(sub)).expect("create stub dir");
+    }
+    let stubs = [
+        (
+            "bin/gh",
+            "printf '%s\\n' \"$@\" >> \"$GH_ARGS\"\necho '[]'\n",
+        ),
+        ("bin/git", "echo 0123abc\n"),
+        ("scripts/read_record.sh", "echo urgent\n"),
+    ];
+    for (name, body) in stubs {
+        write_executable(&dir.join(name), format!("#!/bin/sh\n{body}"), 0o755);
+    }
+    let body = example_step(id)
+        .replace("{{nonce}}", "nonce-4082")
+        .replace("{{repo_path}}", &dir.display().to_string());
+    let out = std::process::Command::new("/bin/bash")
+        .args(["-c", &body])
+        .env_clear()
+        .env("PATH", dir.join("bin"))
+        .env("GH_ARGS", dir.join("gh-args"))
+        .env("BRANCH_NAME", "topic")
+        .env("EXPECTED_BASE", "main")
+        .env("PR_LIST_PATH", dir.join("list.json"))
+        .env("LIST_ERR_PATH", dir.join("list.err"))
+        .env("RECORD_PATH", dir.join("record.json"))
+        .env("EVIDENCE_PATH", dir.join("evidence"))
+        .output()
+        .expect("run example step");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{id}: {:?}\n{stderr}", out.status);
+    let line = stdout.lines().last().unwrap_or_default();
+    let typed = serde_json::from_str(line).unwrap_or_else(|e| panic!("{id}: {e}: {stdout}"));
+    let args = fs::read_to_string(dir.join("gh-args")).unwrap_or_default();
+    (typed, args)
+}
+
+/// #2822: a missing `jq` still leaves a typed line. #2824: the issue the route
+/// step files carries the run's nonce, so a later pass can tell that it landed.
+#[cfg(unix)]
+#[test]
+fn issue_4082_example_route_step_reports_without_jq_and_marks_its_issue() {
+    let (typed, gh_args) = run_step_without_jq("route");
+    assert_eq!(typed["routed"], "urgent", "{typed}");
+    assert_eq!(typed["route_status"], "done", "{typed}");
+    assert!(
+        typed["evidence_path"]
+            .as_str()
+            .is_some_and(|p| !p.is_empty())
+    );
+    assert!(gh_args.contains("nonce-4082"), "{gh_args}");
+}
+
+/// #2822
+#[cfg(unix)]
+#[test]
+fn issue_4082_example_pr_list_step_reports_without_jq() {
+    let (typed, _) = run_step_without_jq("pr-list");
+    assert_eq!(typed["listing"], "failed", "{typed}");
+    assert!(typed["error_path"].as_str().is_some_and(|p| !p.is_empty()));
 }

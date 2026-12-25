@@ -54,6 +54,7 @@ For each task × model:
 
 Run each benchmark task manually for the target model using the task
 definitions. The legacy benchmark runner is not shipped in `amplihack-rs`.
+Note the full path of each worktree you make, for the cleanup in Phase 5.
 
 ### Phase 3: Analyze Results
 
@@ -74,7 +75,8 @@ definitions. The legacy benchmark runner is not shipped in `amplihack-rs`.
 
 1. Close all benchmark PRs: `gh pr close {numbers}`
 2. Close all benchmark issues: `gh issue close {numbers}`
-3. Remove worktrees: `git worktree remove worktrees/bench-*`
+3. Remove each worktree that this benchmark made, one command for each, by its
+   full path: `git worktree remove <full-path-of-the-worktree>`
 4. Verify cleanup complete
 
 See `tests/benchmarks/benchmark_suite_v3/CLEANUP_PROCESS.md` for detailed cleanup instructions.

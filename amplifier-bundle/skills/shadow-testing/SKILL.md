@@ -703,11 +703,8 @@ amplifier-shadow create \
 ### 5. Clean Up After Testing
 
 ```bash
-# Always destroy shadows when done
+# Always destroy your shadows when done, each by its id
 amplifier-shadow destroy shadow-xxx
-
-# Or destroy all
-amplifier-shadow destroy-all
 ```
 
 ### 6. Use Named Shadows for Clarity
@@ -851,10 +848,6 @@ amplifier-shadow status SHADOW_ID
 
 # Destroy shadow
 amplifier-shadow destroy SHADOW_ID
-  --force             Force destruction even on errors
-
-# Destroy all shadows
-amplifier-shadow destroy-all
   --force             Force destruction even on errors
 
 # Build shadow image locally

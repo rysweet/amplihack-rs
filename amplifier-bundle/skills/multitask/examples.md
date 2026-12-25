@@ -113,8 +113,8 @@ gh pr list --limit 10
 # Review a specific workstream's full output
 cat /tmp/amplihack-workstreams/log-100.txt
 
-# Clean up all workstream files
-rm -rf /tmp/amplihack-workstreams
+# Clean up your run's workstreams whose PRs have merged, keeping the logs
+amplihack multitask cleanup workstreams.json
 ```
 
 ## Production Results
