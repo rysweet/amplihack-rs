@@ -295,3 +295,32 @@ fn a_login_made_in_home_before_a_stopped_fill_recovers_stays() {
     assert_eq!(ino(&f.slot("spare")), Some(f.spare_ino));
     assert!(!f.rotate_dir().join("journal.json").exists());
 }
+
+/// The stop just after the link is made leaves no record of it, so the same
+/// `switch` run again must still reach the recovery.
+#[test]
+fn the_same_switch_again_finishes_a_move_stopped_after_its_link() {
+    for fill in [true, false] {
+        let f = if fill {
+            fill_stopped_at("link-in-link")
+        } else {
+            let f = Fixture::new();
+            let out = f
+                .cmd(&["profile", "switch", "spare"])
+                .env(ABORT_ENV, "rotate-link-in-link")
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(86), "{}", text(&out.stderr));
+            f
+        };
+        assert!(is_link(&f.slot("spare")), "fill {fill}: the link is made");
+        assert!(f.rotate_dir().join("journal.json").exists(), "fill {fill}");
+
+        f.ok(&["profile", "switch", "spare"]);
+        assert_eq!(ino(&f.home_login()), Some(f.spare_ino), "fill {fill}");
+        assert_eq!(f.ledger().unwrap()["live"], "spare", "fill {fill}");
+        assert!(!f.rotate_dir().join("journal.json").exists(), "fill {fill}");
+        assert_no_amplihack_locks(&f);
+        f.assert_each_login_once();
+    }
+}
