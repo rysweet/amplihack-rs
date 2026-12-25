@@ -280,20 +280,10 @@ pub fn credit_linked(store: &ProfileStore, name: &ProfileName) -> bool {
         .is_ok_and(|d| super::swap_check::credit_linked(&d.join(".credentials.json")))
 }
 
-/// Issue #4137: whether an interrupted move to `name` has already made its
-/// link to the host login. Its record may not be saved yet, and the recovery
-/// runs inside the switch, so the switch guard counts the login as held.
-pub fn link_pending(store: &ProfileStore, home: Option<&Path>, name: &ProfileName) -> bool {
-    let Some(host) = home.map(|h| h.join(".claude").join(CREDS)) else {
-        return false;
-    };
+/// Issue #4137: whether the pending swap journal names `name` as the profile
+/// whose login moves in. The recovery runs inside the switch, so the switch
+/// guard counts that login as held. Only reads the journal, and takes no lock.
+pub fn move_pending(store: &ProfileStore, name: &ProfileName) -> bool {
     let journal = RotateState::new(store.root()).load_journal();
-    if !matches!(journal, Ok(Some(j)) if j.link.is_some() && j.to == name.as_str()) {
-        return false;
-    }
-    let Ok(dir) = store.resolve(name) else {
-        return false;
-    };
-    let path = dir.join(CREDS);
-    std::fs::read_link(path).is_ok_and(|to| to == host)
+    matches!(journal, Ok(Some(j)) if j.to == name.as_str())
 }
