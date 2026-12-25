@@ -226,6 +226,26 @@ from becoming the restart point of every relaunch: the parent re-enters the
 child on each attempt, and a child that cannot save a key it received
 re-executes work it had already finished.
 
+Those empty differences cover the keys `default-workflow` declares, not the
+keys its callers pass through it. The five bash reuse steps of `workflow-prep`
+and `workflow-design` (`step-02d-detect-host-type`, `step-03-create-issue`,
+`step-03b-extract-issue-number`, `step-06b-checkpoint-doc-review` and
+`step-06d-goal-already-met-probe`) replay after a relaunch when
+`default-workflow` is launched directly or entered in-process from
+`smart-execute-routing`. They run again, repeating their `gh` calls, on these
+paths, which add keys that change on every launch or come from an agent:
+
+- parallel workstreams, which add `workstream_state_file` and
+  `workstream_progress_file` under the parent run's temporary directory;
+- auto-drive build, which adds `autodrive_dry_run`,
+  `autodrive_authorization`, `autodrive_invocation_file` and the agent outputs
+  of the steps before `step-02-default-workflow`;
+- the handover from `quick-change`, and the calls from `quality-loop` and
+  `oxidizer-workflow`.
+
+Agent steps replay on their own terms. Persisting those keys would not help,
+because a changed value is itself a reason to run a step again.
+
 A key counts as an input whether the recipe declares it or a parent supplies
 it. `base_branch` is declared with an empty-string default in five of the six
 recipes, so it is always set, possibly to an empty value; `workflow-design`

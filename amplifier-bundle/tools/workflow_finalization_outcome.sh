@@ -259,10 +259,8 @@ _finalization_outcome_collect() {
     if _finalization_pr_number_valid "$ref"; then
       pr_number="$ref"
     else
-      case "$ref" in
-        "https://github.com/$remote/pull/"*) pr_number="${ref#"https://github.com/$remote/pull/"}" ;;
-        *) pr_number="" ;;
-      esac
+      local url_prefix="https://github.com/$remote/pull/"
+      pr_number=""; ! _finalization_url_has_prefix "$ref" "$url_prefix" || pr_number="${ref:${#url_prefix}}"
       _finalization_pr_number_valid "$pr_number" || pr_number=""
     fi
     [ -n "$pr_number" ] || _finalization_outcome_note "the pull request reference this run recorded is neither a pull request number nor the canonical URL of a pull request in $remote, so no pull request was read"

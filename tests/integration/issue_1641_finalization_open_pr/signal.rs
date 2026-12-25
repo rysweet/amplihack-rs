@@ -168,3 +168,24 @@ fn signal_accepts_ssh_origin_forms() {
         fx.assert_gh_reads_only();
     }
 }
+
+/// #2903: GitHub repository names do not differ by case, and its answers use
+/// the registered spelling, which the origin URL need not.
+#[test]
+fn an_origin_spelled_in_another_case_still_matches_its_pull_request() {
+    for pr_ref in [Some(PR_URL), None] {
+        let fx = Fixture::new();
+        fx.git(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/RySweet/Fixture.git",
+        ]);
+        fx.gh_list(&json!([{"number": 7, "url": PR_URL, "isCrossRepository": false}]));
+        fx.gh_view(&open_pr(green_rollup()));
+        let value = signal_json(&fx.signal(BRANCH, pr_ref));
+        assert_eq!(value["pr_url"], PR_URL, "{pr_ref:?}");
+        let (facts, outcome) = fx.facts(BRANCH, pr_ref);
+        assert_eq!(facts["pr_number"], "7", "{}", outcome.describe());
+    }
+}

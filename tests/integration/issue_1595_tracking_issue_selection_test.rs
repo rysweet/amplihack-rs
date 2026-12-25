@@ -285,8 +285,9 @@ impl Step03Run {
 
     fn assert_selected(&self, n: u32) {
         self.assert_success();
+        // A bare pick has a second line naming its kind (#1603).
         assert_eq!(
-            self.stdout().trim(),
+            self.stdout().lines().next().unwrap_or_default(),
             format!("{REPO_URL}/issues/{n}"),
             "step-03 must select issue #{n}\n{}",
             self.diag()
@@ -801,6 +802,11 @@ fn incidental_open_issue_is_reused_when_no_marked_reference_passes() {
         &[("GH_API_42", "pr"), ("GH_API_1592", "open")],
     );
     run.assert_selected(1592);
+    assert!(
+        run.stdout().contains("tracking_issue_kind=bare"),
+        "the result records a bare pick (#1603)\n{}",
+        run.diag()
+    );
     assert!(
         run.stderr().contains("selected (bare)"),
         "a bare selection must be logged\n{}",

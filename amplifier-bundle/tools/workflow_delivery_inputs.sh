@@ -249,6 +249,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
     worktree)
       base="${2:-}" strict="${3:-}" branch="${4:-}" forbidden="${5:-}"
+      delivery_strict_mode "$strict" >/dev/null || exit 1  # as step-03 refuses it (#2418)
       if [ "$strict" = true ] && [ -z "$branch" ]; then
         echo "ERROR: strict_delivery=true requires existing_branch: a strict run works on the branch its caller assigned and never derives one" >&2
         exit 1

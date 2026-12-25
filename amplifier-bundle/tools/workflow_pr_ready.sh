@@ -144,7 +144,7 @@ validate_pr_identity_before_mutation() {
     return 1
   }
   pr_base_identity="$(parse_github_repo_identity "$pr_url" || true)"
-  if [ "$pr_base_identity" != "$repo_identity" ]; then
+  if ! same_github_repository "$pr_base_identity" "$repo_identity"; then
     echo "WARNING: not marking PR '$pr_url' ready; PR URL repo '${pr_base_identity:-unknown}' does not match current repo '$repo_identity'" >&2
     return 1
   fi
@@ -176,7 +176,7 @@ validate_pr_identity_before_mutation() {
       return 1
     fi
   fi
-  if [ "$pr_cross_repo" = "true" ] || [ "$pr_head_owner/$pr_head_repo" != "$repo_identity" ]; then
+  if [ "$pr_cross_repo" = "true" ] || ! same_github_repository "$pr_head_owner/$pr_head_repo" "$repo_identity"; then
     echo "WARNING: not marking PR '$pr_url' ready; PR head repo '$pr_head_owner/$pr_head_repo' does not match current repo '$repo_identity'" >&2
     return 1
   fi

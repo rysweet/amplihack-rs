@@ -47,6 +47,10 @@ HOOK_REPAIR_TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
 # shellcheck source=workflow_repo_hooks.sh
 . "${HOOK_REPAIR_TOOLS_DIR}/workflow_repo_hooks.sh" \
   || echo "ERROR: workflow_hook_repair.sh: ${HOOK_REPAIR_TOOLS_DIR}/workflow_repo_hooks.sh did not load; recipe-owned pushes will stop (#2626)." >&2
+# log_body and usage_limit_failure (#1838).
+# shellcheck source=autodrive_refusal.sh
+. "${HOOK_REPAIR_TOOLS_DIR}/autodrive_refusal.sh" \
+  || echo "ERROR: workflow_hook_repair.sh: ${HOOK_REPAIR_TOOLS_DIR}/autodrive_refusal.sh did not load; refusals and usage limits in a log will not be read." >&2
 
 # Credential-like key names, case-insensitive without relying on sed's I flag.
 HOOK_REPAIR_SECRET_KEY='([Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Aa][Cc][Cc][Ee][Ss][Ss][_-]?[Kk][Ee][Yy]|[Pp][Rr][Ii][Vv][Aa][Tt][Ee][_-]?[Kk][Ee][Yy]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll])'
@@ -150,40 +154,16 @@ hook_repair_is_rejection() {
   return 1
 }
 
-# hook_repair_terminal_refusal <rc> <log>: exit 79, or the guard's marker outside
-# input echoes. Copied from the #1510 terminal_refusal autodrive_loop.sh used to
+# hook_repair_terminal_refusal <rc> <log>: exit 79, or the guard's marker in
+# log_body. Copied from the #1510 terminal_refusal autodrive_loop.sh used to
 # have, except that the last grep reads all its input (no -q), so a marker
 # followed by a large log is not lost to SIGPIPE under pipefail. The auto-drive
-# loop no longer reads text for this (#1437, autodrive_refusal.sh); this repair
-# loop still does, and its filter must stay equal to log_body.
+# loop no longer reads text for this (#1437); this repair loop still does.
 hook_repair_terminal_refusal() {
   [ "${1:-0}" = "$HOOK_REPAIR_EXIT_TERMINAL" ] && return 0
-  [ -f "${2:-}" ] && awk 'NR > 1 { if (prev ~ /^Recipe: / && $0 ~ /^(Run ID|Status): /) { cut = 1; exit } print prev } { prev = $0 } END { if (NR > 0 && !cut) print prev }' "$2" 2>/dev/null \
-    | grep -vE '^[[:space:]]*(\[[0-9]{2}:[0-9]{2}:[0-9]{2}\] \[amplihack:|amplihack\.recipe\.log_pointer \{)' \
+  [ -f "${2:-}" ] && log_body "$2" \
     | grep -F 'BLOCKED_TERMINAL orchestration_unavailable' >/dev/null && return 0
   return 1
-}
-
-# hook_repair_usage_limit_failure <rc> <log>: a non-zero exit and, outside
-# input echoes, a column-0 failure_class marker whose top-level class is
-# usage_limit: jq when installed, else anchored to the runner's alphabetical
-# key order. Copied from autodrive_escalate.sh usage_limit_failure (#1801).
-hook_repair_usage_limit_failure() {
-  local found="" markers=""
-  [ "${1:-0}" != "0" ] && [ -f "${2:-}" ] || return 1
-  markers="$(awk 'NR > 1 { if (prev ~ /^Recipe: / && $0 ~ /^(Run ID|Status): /) { cut = 1; exit } print prev } { prev = $0 } END { if (NR > 0 && !cut) print prev }' "$2" 2>/dev/null \
-    | grep -vE '^[[:space:]]*(\[[0-9]{2}:[0-9]{2}:[0-9]{2}\] \[amplihack:|amplihack\.recipe\.log_pointer \{)' \
-    | grep -E '^amplihack\.recipe\.failure_class \{')"
-  [ -n "$markers" ] || return 1
-  if command -v jq >/dev/null 2>&1; then
-    found="$(printf '%s\n' "$markers" \
-      | jq -R -r 'ltrimstr("amplihack.recipe.failure_class ") | (fromjson? // null)
-          | select(type == "object" and .class == "usage_limit") | "usage_limit"' 2>/dev/null)"
-  else
-    found="$(printf '%s\n' "$markers" \
-      | grep -E '^amplihack\.recipe\.failure_class \{"action":"[a-z_]+","attempt":[0-9]+,"class":"usage_limit"')"
-  fi
-  [ -n "$found" ]
 }
 
 # hook_repair_hash <path>: sha256 of a file.
@@ -533,7 +513,7 @@ hook_repair_evaluate() {
     printf 'TERMINAL\t'
     return "$HOOK_REPAIR_EXIT_TERMINAL"
   fi
-  if hook_repair_usage_limit_failure "$erc" "$log"; then
+  if usage_limit_failure "$erc" "$log"; then
     hook_repair_redact_in_place "$log"
     printf 'USAGE_LIMIT\tthe loop-health evaluator failed on a Claude usage limit that no login lifted'
     return 0

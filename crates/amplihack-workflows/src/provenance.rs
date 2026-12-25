@@ -3,10 +3,11 @@
 //! Writes append-only JSONL records to the shared amplihack runtime root.
 //! Fail-open: logging errors are warned but never propagate to callers.
 
+use amplihack_utils::runtime_root::RuntimeRoot;
 use chrono::Utc;
 use serde::Serialize;
 use std::collections::hash_map::DefaultHasher;
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -59,25 +60,22 @@ impl ProvenanceEntry {
     }
 }
 
-fn shared_runtime_root(_base_dir: &Path) -> PathBuf {
+/// The runtime root for this project. `AMPLIHACK_WORKFLOW_RUNTIME_DIR` comes
+/// first; in the temporary-folder fallback each project has its own subfolder.
+fn shared_runtime_root(base_dir: &Path) -> (RuntimeRoot, PathBuf) {
+    let set = |name: &str| std::env::var(name).is_ok_and(|v| !v.trim().is_empty());
     if let Ok(root) = std::env::var("AMPLIHACK_WORKFLOW_RUNTIME_DIR")
         && !root.trim().is_empty()
     {
-        return PathBuf::from(root);
+        return (RuntimeRoot::Given(root.into()), PathBuf::new());
     }
-    if let Ok(root) = std::env::var("AMPLIHACK_RUNTIME_ROOT")
-        && !root.trim().is_empty()
-    {
-        return PathBuf::from(root);
+    let mut project = PathBuf::new();
+    if !set("AMPLIHACK_RUNTIME_ROOT") && !set("XDG_RUNTIME_DIR") {
+        let mut hasher = DefaultHasher::new();
+        base_dir.hash(&mut hasher);
+        project.push(format!("{:016x}", hasher.finish()));
     }
-    if let Ok(root) = std::env::var("XDG_RUNTIME_DIR")
-        && !root.trim().is_empty()
-    {
-        return PathBuf::from(root).join("amplihack-runtime");
-    }
-    let mut hasher = DefaultHasher::new();
-    _base_dir.hash(&mut hasher);
-    PathBuf::from("/tmp/amplihack-runtime").join(format!("{:016x}", hasher.finish()))
+    (RuntimeRoot::from_env(), project)
 }
 
 /// Resolve the JSONL log path under the shared runtime root.
@@ -89,11 +87,8 @@ fn resolve_log_path(
     subdirectory: &str,
     filename: &str,
 ) -> std::io::Result<PathBuf> {
-    let dir = shared_runtime_root(base_dir)
-        .join("logs")
-        .join("provenance")
-        .join(subdirectory);
-    fs::create_dir_all(&dir)?;
+    let (root, project) = shared_runtime_root(base_dir);
+    let dir = root.create(project.join("logs").join("provenance").join(subdirectory))?;
     Ok(dir.join(filename))
 }
 
@@ -162,7 +157,9 @@ mod tests {
     use std::fs;
 
     fn expected_log_path(base: &Path, subdirectory: &str, filename: &str) -> PathBuf {
-        shared_runtime_root(base)
+        let (root, project) = shared_runtime_root(base);
+        root.path()
+            .join(project)
             .join("logs")
             .join("provenance")
             .join(subdirectory)

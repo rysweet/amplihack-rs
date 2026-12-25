@@ -638,7 +638,13 @@ tracked report to its version in `HEAD`; with no commit yet it drops every
 cached path there. A staged deletion is left alone, so a commit that removes
 reports published earlier still works; one consequence is that a source file
 moved *into* `run/reports/` leaves only its deletion staged, so the commit
-takes it out of the product, which is what the move asked for. The operation is index-only: report
+takes it out of the product, which is what the move asked for. When the moved file is a regular,
+non-empty file whose content did not change, and its new path is not already
+tracked, the helper reports it on stderr as
+`stage_workflow_changes: <path> was moved to <path>: its deletion is staged, the new copy is not committed`
+(#2855).
+Any other move, such as one that also edits the file, is not reported as a move.
+The operation is index-only: report
 files keep their bytes on disk, unrelated staged source stays staged, and
 earlier commits are not rewritten. Each path is printed on stderr as
 `stage_workflow_changes: unstaged <path>`. The same correction is available on
@@ -662,9 +668,10 @@ search chain as its other helpers and exits with status 2 when it is missing,
 rather than falling back to a raw add. This changes the posture of step 20b of
 `workflow-finalize`, which staged with a raw `git add -A` and is still the one
 step that warns and continues when its *runtime artifact* helper is missing: a
-missing staging helper now ends it with status 2 instead. Routing that exit to
-recovery rather than ending the step is tracked in #2855, together with the
-source file moved *into* `run/reports/` whose addition is dropped.
+missing staging helper now fails it with status 2 instead. That failure goes
+to the step's recovery agent, which hands the run off (exit 81), because step
+20b runs with `--no-repair`. See
+[Step Failure Recovery](step-failure-recovery.md).
 
 ### Pulling after staging
 

@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # autodrive_refusal.sh — is a child's failure a terminal policy refusal?
 #
-# Sourced by autodrive_goal_loop.sh (and the autodrive_escalate.sh alias) from
-# its own directory, never executed. It
+# Sourced by autodrive_goal_loop.sh (and the autodrive_escalate.sh alias) and by
+# workflow_hook_repair.sh from their own directory, never executed. It
 # defines functions only: no top-level commands, no shell-option changes.
 #
 # Issue #1437: the loop used to grep a child's transcript for the guard's
@@ -113,7 +113,7 @@ child_failure_summary() { # child_failure_summary <rc> <log>
 }
 
 # log_body <log_file>: the log without input echoes, as terminal_refusal reads
-# it. workflow_hook_repair.sh keeps a copy, which a test holds equal to this.
+# it. workflow_hook_repair.sh sources this file and uses it too.
 log_body() {
   awk 'NR > 1 { if (prev ~ /^Recipe: / && $0 ~ /^(Run ID|Status): /) { cut = 1; exit } print prev } { prev = $0 } END { if (NR > 0 && !cut) print prev }' "$1" 2>/dev/null \
     | grep -vE '^[[:space:]]*(\[[0-9]{2}:[0-9]{2}:[0-9]{2}\] \[amplihack:|amplihack\.recipe\.log_pointer \{)'

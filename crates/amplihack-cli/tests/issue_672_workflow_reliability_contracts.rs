@@ -613,7 +613,8 @@ fn issue_672_workflow_reliability_parallel_path_runs_normalized_workstreams_conf
 fn issue_780_launcher_and_provenance_use_external_runtime_root_contract() {
     let launcher = read_repo_file("crates/amplihack-launcher/src/launcher_core.rs");
     let provenance = read_repo_file("crates/amplihack-workflows/src/provenance.rs");
-    let combined = format!("{launcher}\n{provenance}");
+    let resolver = read_repo_file("crates/amplihack-utils/src/runtime_root.rs");
+    let combined = format!("{launcher}\n{provenance}\n{resolver}");
 
     assert_contains_all(
         "shared runtime-root resolver",
@@ -621,7 +622,7 @@ fn issue_780_launcher_and_provenance_use_external_runtime_root_contract() {
         &[
             "AMPLIHACK_RUNTIME_ROOT",
             "XDG_RUNTIME_DIR",
-            "/tmp/amplihack-runtime",
+            "amplihack-runtime-",
             "locks",
             "reflection",
             "logs",

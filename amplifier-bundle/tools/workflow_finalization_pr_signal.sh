@@ -168,7 +168,7 @@ _finalization_pr_checks() {
        and .isCrossRepository == false
        and (.number | type) == "number"
        and (.number | tostring) == $num
-       and .url == $url
+       and (.url | ascii_downcase?) == ($url | ascii_downcase)
        and (.headRefOid | type) == "string"
        and .headRefOid == $head
     then (.statusCheckRollup // []) | rollup_class
@@ -184,6 +184,12 @@ _finalization_pr_list_number() {
        and .[0].isCrossRepository == false and (.[0].number | type) == "number"
     then .[0].number | tostring
     else empty end' 2>/dev/null
+}
+
+# _finalization_url_has_prefix <url> <prefix>: GitHub owner and repository
+# names do not differ by case (#2903).
+_finalization_url_has_prefix() {
+  [ "$(printf '%s' "${1:0:${#2}}" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" ]
 }
 
 # _finalization_no_signal <reason> -> prints a fixed reason on stderr, returns 1.
@@ -228,10 +234,9 @@ _finalization_open_pr_signal_in() {
     else
       # Only the exact canonical URL for the origin repo is accepted: no
       # userinfo, query, fragment or trailing path, and no pr list fallback.
-      case "$ref" in
-        "$prefix"*) num="${ref#"$prefix"}" ;;
-        *) _finalization_no_signal "PR reference is not the canonical URL for the origin repository"; return 1 ;;
-      esac
+      _finalization_url_has_prefix "$ref" "$prefix" \
+        || { _finalization_no_signal "PR reference is not the canonical URL for the origin repository"; return 1; }
+      num="${ref:${#prefix}}"
       _finalization_pr_number_valid "$num" || { _finalization_no_signal "PR reference has an invalid PR number"; return 1; }
     fi
   else
@@ -253,7 +258,7 @@ _finalization_open_pr_signal_in() {
   pr_head="$(printf '%s' "$view" | jq -r --arg branch "$branch" --arg num "$num" --arg url "$url" '
     if type == "object" and .state == "OPEN" and .headRefName == $branch
        and .isCrossRepository == false and (.number | type) == "number"
-       and (.number | tostring) == $num and .url == $url
+       and (.number | tostring) == $num and (.url | ascii_downcase?) == ($url | ascii_downcase)
        and (.headRefOid | type) == "string"
     then .headRefOid else empty end' 2>/dev/null || :)"
   if [ -n "$pr_head" ] && [ "$pr_head" != "$head" ] && _finalization_pr_head_descends "$dir" "$branch" "$head" "$pr_head"; then
@@ -262,6 +267,7 @@ _finalization_open_pr_signal_in() {
   checks="$(printf '%s' "$view" | _finalization_pr_checks "$branch" "$num" "$url" "$head")" \
     || { _finalization_no_signal "PR is not open, same-repo, on the run branch, at the canonical URL, with its head at the local HEAD or a fast-forward of it"; return 1; }
 
+  url="$(printf '%s' "$view" | jq -r '.url')"  # GitHub's spelling of the repository
   jq -cn --arg pr_number "$num" --arg pr_url "$url" --arg checks "$checks" --arg head "$relation" \
     '{pr_number: $pr_number, pr_url: $pr_url, checks: $checks, head: $head}'
 }

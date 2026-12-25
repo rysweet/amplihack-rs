@@ -691,6 +691,31 @@ fn finalization_evidence_measures_the_diff_from_base_branch() {
 }
 
 #[test]
+fn finalize_accepts_an_origin_whose_case_differs_from_githubs() {
+    // #2903: GitHub answers owner/repo for an origin spelled Owner/Repo.
+    let fx = FinalizeFixture::new();
+    git(
+        &fx.worktree(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/Owner/Repo.git",
+        ],
+    );
+    let (out, log) = fx.run("workflow-finalize", "step-21-pr-ready", "dev");
+    assert!(out.status.success(), "{}\n{log}", describe(&out));
+    assert!(marked_ready(&log), "{}\n{log}", describe(&out));
+    let (out, log) = fx.run("workflow-terminal-state", "probe-terminal-state", "dev");
+    assert_ne!(
+        probe_state(&out)["terminal_state"],
+        "FAILED_INVALID_INPUT",
+        "{}\n{log}",
+        describe(&out)
+    );
+}
+
+#[test]
 fn finalize_helpers_refuse_a_malformed_base() {
     let fx = FinalizeFixture::new();
     for (helper, mode) in [
@@ -710,5 +735,23 @@ fn finalize_helpers_refuse_a_malformed_base() {
             text(&out.stderr).contains("is not a valid branch name"),
             "{helper}"
         );
+    }
+}
+
+/// #2417: the terminal adjudication's evidence is collected against
+/// base_branch.
+#[test]
+fn terminal_adjudication_evidence_uses_base_branch() {
+    let fx = FinalizeFixture::new();
+    for base in ["dev", "main"] {
+        let (out, log) = fx.run(
+            "workflow-terminal-adjudication",
+            "collect-terminal-adjudication-evidence",
+            base,
+        );
+        assert!(out.status.success(), "{base}: {}\n{log}", describe(&out));
+        let evidence: Json = serde_json::from_str(&text(&out.stdout))
+            .unwrap_or_else(|e| panic!("{base}: evidence JSON: {e}\n{}", describe(&out)));
+        assert_eq!(evidence["base_ref"], base, "{evidence}");
     }
 }

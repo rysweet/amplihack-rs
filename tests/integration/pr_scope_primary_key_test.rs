@@ -861,3 +861,28 @@ fn any_base_open_adopts_through_the_rest_fallback_when_graphql_is_rate_limited()
         "the candidates must come from REST /pulls; gh calls:\n{calls}"
     );
 }
+
+/// #2903: the repository is matched whatever case it is spelled in.
+#[test]
+fn adopts_the_pr_when_the_repository_is_spelled_in_another_case() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin_dir = tmp.path().join("bin");
+    let list = tmp.path().join("candidates.json");
+    fs::write(
+        &list,
+        r#"[{"number": 7, "title": "t", "body": "", "state": "OPEN",
+             "url": "https://github.com/owner/repo/pull/7",
+             "headRefName": "feat/x", "baseRefName": "main",
+             "headRepositoryOwner": {"login": "owner"},
+             "headRepository": {"name": "repo"}, "isCrossRepository": false}]"#,
+    )
+    .expect("write candidates");
+    write_list_stub_gh(&bin_dir, &list);
+
+    let (stdout, ok) = run_scope(
+        tmp.path(),
+        &bin_dir,
+        &["--repo", "Owner/Repo", "--head", "feat/x", "--base", "main"],
+    );
+    assert!(ok && stdout.contains("\"number\":7"), "{stdout}");
+}

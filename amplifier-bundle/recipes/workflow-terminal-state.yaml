@@ -382,6 +382,8 @@ steps:
       repo_identity="$(parse_github_repo_identity "$(git config --get remote.origin.url 2>/dev/null || true)" || true)"
       repo_owner="${repo_identity%%/*}"
       repo_name="${repo_identity#*/}"
+      # #2903: GitHub compares repository names without case, so the comparisons below do too.
+      lc() { printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]'; }
       supports_github_pr_metadata="false"
       if [ -n "$repo_identity" ]; then
         supports_github_pr_metadata="true"
@@ -511,8 +513,8 @@ steps:
           # check, which needs that commit. A diverged head is still stale.
           pr_head_ahead="false"
           if [ "$ACCEPT_PR_HEAD_AHEAD" = "true" ] && [ "$pr_state" = "OPEN" ] && [[ "$pr_head_oid" =~ ^[0-9a-f]{40}$ ]] \
-              && [ "$pr_cross_repo" = "false" ] && [ "$pr_head_owner/$pr_head_repo" = "$repo_owner/$repo_name" ] \
-              && [ "$pr_base_identity" = "$repo_owner/$repo_name" ] \
+              && [ "$pr_cross_repo" = "false" ] && [ "$(lc "$pr_head_owner/$pr_head_repo")" = "$(lc "$repo_identity")" ] \
+              && [ "$(lc "$pr_base_identity")" = "$(lc "$repo_identity")" ] \
               && _finalization_pr_head_descends . "$BRANCH_INPUT" "$local_head" "$pr_head_oid"; then
             pr_head_ahead="true"
           fi
@@ -535,7 +537,7 @@ steps:
         if [ "$pr_cross_repo" != "false" ]; then
           fail_terminal_state "FAILED_INVALID_INPUT" "ambiguous PR metadata: isCrossRepository is not exactly false, so PR '$pr_url_result' is not a same-repository PR"
         fi
-        if [ "$pr_head_owner/$pr_head_repo" != "$repo_owner/$repo_name" ] || [ "$pr_base_identity" != "$repo_owner/$repo_name" ]; then
+        if [ "$(lc "$pr_head_owner/$pr_head_repo")" != "$(lc "$repo_identity")" ] || [ "$(lc "$pr_base_identity")" != "$(lc "$repo_identity")" ]; then
           fail_terminal_state "FAILED_INVALID_INPUT" "ambiguous PR metadata: PR repo '$pr_head_owner/$pr_head_repo' -> '$pr_base_identity' does not match current repo '$repo_owner/$repo_name'"
         fi
 

@@ -3,9 +3,6 @@
 # upgrade renames a shell helper under it (issue #3049, after #3019).
 #
 # Cases:
-#   a   the old name workflow_pull_rebase is an alias of workflow_pull_merge:
-#       a moved remote gives a two-parent merge, no rebase state, and the
-#       remote commit in HEAD
 #   b   a run pinned to release N (WORKFLOW_STAGE_CHANGES_HELPER, as the runner
 #       sets it) keeps using N's helper after the link moves to N+1 (which has
 #       no old name): the old-run step exits 0 and pushes
@@ -92,25 +89,18 @@ new_case() {
 make_release() {   # name, keep_alias(yes|no)
     local dir="${WORK}/home-amp/releases/$1/amplifier-bundle/tools"
     mkdir -p "${dir}" "${WORK}/home-amp/releases/$1"
-    if [[ "$2" == yes ]]; then cp "${HELPER}" "${dir}/workflow_stage_changes.sh"
-    else sed '/^workflow_pull_rebase()/d' "${HELPER}" > "${dir}/workflow_stage_changes.sh"; fi
+    cp "${HELPER}" "${dir}/workflow_stage_changes.sh"
+    if [[ "$2" == yes ]]; then
+        echo 'old_release_only() { workflow_pull_merge "$@"; }' >> "${dir}/workflow_stage_changes.sh"
+    fi
     echo "echo standin-release=$1 >&2" >> "${dir}/workflow_stage_changes.sh"
     : > "${WORK}/home-amp/releases/$1/.complete"
 }
 link_to() { ln -sfn "${WORK}/home-amp/releases/$1/amplifier-bundle" "${WORK}/home-amp/amplifier-bundle"; }
-# The old run's push step: lookup as written, then the pre-#3019 helper name.
+# The old run's push step: lookup as written, then a name only release N has.
 old_run_step() {   # case dir
-    ( cd "$1/wt" && bash -c 'set -euo pipefail; . "$1"; workflow_pull_rebase; git push -q' _ "${WORK}/lookup.sh" )
+    ( cd "$1/wt" && bash -c 'set -euo pipefail; . "$1"; old_release_only; git push -q' _ "${WORK}/lookup.sh" )
 }
-
-# ---- (a) alias --------------------------------------------------------------
-new_case a
-( cd "${CASE}/wt" && bash -c 'set -euo pipefail; . "$1"; workflow_pull_rebase' _ "${HELPER}" ) \
-    > "${CASE}/a.out" 2>&1 && a_rc=0 || a_rc=$?
-expect_eq "a: exit" "${a_rc}" 0
-expect_eq "a: parents" "$(git -C "${CASE}/wt" rev-list --parents -1 HEAD | wc -w)" 3
-[[ ! -d "${CASE}/wt/.git/rebase-merge" && ! -d "${CASE}/wt/.git/rebase-apply" ]] || fail "a: rebase state left"
-git -C "${CASE}/wt" merge-base --is-ancestor "$(git -C "${CASE}/other" rev-parse HEAD)" HEAD || fail "a: remote commit not in HEAD"
 
 # ---- (b) pinned run survives the swap --------------------------------------
 mkdir -p "${WORK}/home-amp"
@@ -130,7 +120,7 @@ expect_eq "b: pushed" "$(git -C "${CASE}/origin.git" rev-parse main)" "$(git -C 
 new_case b2
 AMPLIHACK_HOME="${WORK}/home-amp" old_run_step "${CASE}" > "${CASE}/b2.out" 2>&1 && b2_rc=0 || b2_rc=$?
 expect_eq "b2: exit" "${b2_rc}" 127
-expect_has "b2: message" "${CASE}/b2.out" "workflow_pull_rebase: command not found"
+expect_has "b2: message" "${CASE}/b2.out" "old_release_only: command not found"
 
 # ---- (c) new run on N+1 -----------------------------------------------------
 new_case c

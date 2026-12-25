@@ -210,6 +210,21 @@ fn a_merge_already_on_the_pr_before_finalize_ends_existing_open_pr() {
     }
 }
 
+// #2903: the same PR when GitHub spells the repository in another case than
+// the origin does.
+#[test]
+fn a_head_ahead_is_the_same_pr_whatever_the_case_of_the_repository() {
+    let (fx, _, pr_head) = merged_on_remote_before_finalize();
+    let mut view = full_view(&pr_head, green_rollup());
+    for (object, key) in [("headRepositoryOwner", "login"), ("headRepository", "name")] {
+        let upper = view[object][key].as_str().expect("name").to_uppercase();
+        view[object][key] = json!(upper);
+    }
+    fx.gh_view(&view);
+    fx.gh_list(&json!([view]));
+    assert_probe_continues(&probe(&fx, true, true), "upper-case names");
+}
+
 // CI not reported and no verification evidence of this run's own. Since #2343
 // and #2784 that is finished work waiting on CI, not an implementation
 // failure: the probe still continues, and the validator hands the open pull
