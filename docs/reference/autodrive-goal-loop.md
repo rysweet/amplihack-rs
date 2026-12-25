@@ -659,7 +659,8 @@ keeps the blocking guidance wait below. See [Await-Answer](await-answer.md).
   every check used for the pass. The `execution_detail` field reports a
   sanitised API diagnostic or the check suite or attempt that could not be
   matched.
-  With `args.required: true` and readable required names, the wait selects the
+  Unless the decision sets `args.required: false`, which waits for every
+  check, a wait with readable required names selects the
   required checks by name and expected App. When a check run and a commit
   status share a required name, both are retained. A failed status blocks
   a pass even when the check run passed, and an App-specific requirement

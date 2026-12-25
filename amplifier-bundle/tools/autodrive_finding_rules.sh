@@ -78,7 +78,8 @@ def flat: (if type == "string" then . elif . == null then "" else tojson end)
   | gsub("[[:cntrl:]]"; " ");
 def clean: flat
   | if length <= 1000 then .
-    else (.[0:997] | if test(" ") then sub(" [^ ]*\\z"; "") else .[0:996] end) + " […]"
+    else (.[0:997] | sub(" [^ ]*\\z"; "")) as $words
+      | (if ($words | length) >= 900 and ($words | length) < 997 then $words else .[0:996] end) + " […]"
     end;
 def summary_text: flat
   | if length <= 256 then .

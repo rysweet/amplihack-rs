@@ -135,7 +135,9 @@ struct RawCheck {
 fn map_check_state(state: &str) -> CheckState {
     match state {
         "SUCCESS" | "NEUTRAL" | "SKIPPED" => CheckState::Pass,
-        "FAILURE" | "ERROR" => CheckState::Fail,
+        "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => {
+            CheckState::Fail
+        }
         // PENDING, QUEUED, IN_PROGRESS, or any unknown state
         _ => CheckState::Pending,
     }

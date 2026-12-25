@@ -158,12 +158,16 @@ Finding identifiers are exact stable tokens. The shared finding rules
 escape HTML or table delimiters. Summaries are data; they cannot create new
 records or change a finding's identifier or severity.
 
-An issue title also loses the text direction marks, and a title with nothing
-visible left is replaced by the finding's id. `classify` keeps up to 1,000
+An issue title also loses the bidirectional overrides and isolates (U+202A to
+U+202E, U+2066 to U+2069) and the direction marks (U+200E, U+200F, U+061C),
+and takes a space for a line or paragraph separator (U+2028, U+2029). A title
+with nothing visible left is replaced by the finding's id. `classify` keeps up to 1,000
 characters of a finding's evidence, in whole words, and marks a cut with `[…]`.
 The task id is `#N` or any other non-blank text.
 
-No recipe calls `autodrive_crusty_finalize.sh` at present.
+No recipe calls `autodrive_crusty_finalize.sh` at present, so the
+`autodrive_minor_issues` setting that it forwards applies only when a caller
+runs the script.
 
 ## Crusty round fix evidence
 

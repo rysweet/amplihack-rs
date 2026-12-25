@@ -29,6 +29,8 @@ Guidance can narrow what you do. It never widens merge authority.
    with the conflict stated.
 4. A red check is a fix: read the failure, fix it, push.
 5. A pending check is a wait: choose `wait`. Do not hand off for it.
+   It waits for the required checks when their list can be read; set
+   `args.required: false` to wait for every check.
    When checks complete with unverified results, read `unverified_checks`
    for the affected jobs and reasons. CI readiness requires successful
    check evidence.

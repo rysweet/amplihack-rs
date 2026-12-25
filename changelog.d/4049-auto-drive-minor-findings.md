@@ -10,6 +10,11 @@
 
 #### Fixed
 
+- The CI wait looks at the required checks when their list can be read, unless
+  the decision sets `args.required: false`.
+- A cancelled required check stops the auto-drive merge request, and
+  `amplihack pr watch-and-merge` counts a cancelled or timed-out check as
+  failed.
 - A check with a conclusion and a completion time no longer holds up the
   auto-drive merge request or `amplihack pr watch-and-merge`
   ([#4090](https://github.com/rysweet/amplihack-rs/issues/4090)).

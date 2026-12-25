@@ -1,6 +1,6 @@
 //! A check with a conclusion and a completion time is finished, whatever its
 //! status says (#3628, #4090). `gh pr checks` reports no conclusion for it, so
-//! the head's rollup is read and matched by the check's link.
+//! the head's rollup is read and matched by the check's name and link.
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -25,17 +25,29 @@ pub(super) fn settle(
         .context("the check rollup is not a list")?;
     let mut entries = checks.entries;
     for entry in entries.iter_mut().filter(|e| e.stuck) {
-        let conclusion = rows
-            .iter()
-            .find(|row| row["detailsUrl"].as_str() == Some(entry.detail_url.as_str()))
-            .and_then(|row| row["conclusion"].as_str())
-            .unwrap_or_default();
-        entry.state = match conclusion {
-            "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => CheckState::Fail,
-            other => map_check_state(other),
-        };
+        entry.state = worst(
+            rows.iter()
+                .filter(|row| {
+                    row["name"].as_str() == Some(entry.name.as_str())
+                        && row["detailsUrl"].as_str() == Some(entry.detail_url.as_str())
+                })
+                .map(|row| map_check_state(row["conclusion"].as_str().unwrap_or_default())),
+        );
     }
     Ok(summarise(entries))
+}
+
+/// The worst state among the rollup rows of one check. No row is pending.
+fn worst(states: impl Iterator<Item = CheckState>) -> CheckState {
+    let mut worst = None;
+    for state in states {
+        worst = Some(match (worst, state) {
+            (Some(CheckState::Fail), _) | (_, CheckState::Fail) => CheckState::Fail,
+            (Some(CheckState::Pending), _) | (_, CheckState::Pending) => CheckState::Pending,
+            _ => CheckState::Pass,
+        });
+    }
+    worst.unwrap_or(CheckState::Pending)
 }
 
 /// The totals of a set of checks.
