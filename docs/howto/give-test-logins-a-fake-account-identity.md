@@ -305,7 +305,7 @@ assert!(
 
 ## Check your test
 
-Run every command below through the same wrapper the pre-push hook uses.
+Run each `cargo` command below through the same wrapper the pre-push hook uses.
 The wrapper runs the command it is given, so name `cargo` first.
 
 For an integration test, run the test by name, then its whole module and

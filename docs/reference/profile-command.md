@@ -17021,8 +17021,11 @@ The rule reads `<root>/.auto-switch.d/rotate/ledger.json` (see
 [Rotate state directory](#rotate-state-directory)) and uses only `live`,
 `alert` and `last_cycle`. There is capacity when all of these hold:
 
-- `last_cycle.measured_at` is after the time the wait started, so the
-  measurement, or the reading behind it, was taken after the limit hit;
+- `last_cycle.measured_at` is after the time the wait started. A `stayed`
+  cycle records there the time its live reading was taken, never later than
+  the cycle's start ([Stays and capacity](#rotate-stays-and-capacity)), so a
+  passive reading taken before the wait does not count, however late the
+  cycle ran;
 - `last_cycle.outcome` is `swapped`, `stayed` or `switched` (written by
   [`profile switch`](#sessions-stopped-by-a-limit), with `measured_at` the
   time of the switch);

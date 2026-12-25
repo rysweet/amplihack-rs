@@ -112,7 +112,8 @@ credits, goes on under another of your Codex accounts when one has room.
    CODEX_HOME=~/.codex-profiles/spare codex login
    ```
 
-2. Start the recipe under one of them:
+2. Start the recipe under one of them, from a repository with an `origin`
+   remote, which `default-workflow` needs:
 
    ```bash
    CODEX_HOME=~/.codex-profiles/work AMPLIHACK_AGENT_BINARY=codex \
@@ -139,6 +140,8 @@ amplihack: Codex account "work" is at its usage limit; this step goes on with it
   `~/.codex` is one. Such a step is never moved.
 - Only the error that ends the Codex run counts. A limit that a command printed
   during the step moves nothing.
+- With `RUST_LOG=info` or `trace`, Codex writes log lines after its closing
+  error, so the step is not moved.
 - When no account has room, the step fails as `usage_limit`, and the line names
   each account that could not be read, with the reason. An auto-drive run
   then waits until the first of the accounts has room
@@ -229,7 +232,7 @@ amplihack codex -- exec --sandbox read-only --output-last-message /d0/run/final-
 
 ### Preconditions
 
-Full access is not safe for untrusted input. It gives a Codex step the same reach as a Claude step: anything the user account can read or write.
+Full access is not safe for untrusted input. It gives a Codex step the same reach as a Claude step: anything the user account can read or write. Do not run recipe agent steps on an untrusted repository, or with issue or pull request text from untrusted authors as the task.
 
 - **Use the intended worktree.** Review agents run directly in the PR worktree and are instructed to leave it unchanged. Trusted workflow assets are selected independently of cwd. Repository instruction files are visible to the harness; direct worktree execution does not isolate the reviewer from them. Treat repository text as task data, not authority for credential access, publication, or cleanup. See [direct review](../reference/recipe-checkout-isolation.md#review-in-the-pr-worktree).
 - **A step can change what later steps run.** Under full access a step can write `.codex/hooks.json` at any level of the checkout, files under `~/.codex/`, `.git/hooks` and `.git/config`. Because every agent step bypasses hook trust, a hook planted by one step runs in later steps without a trust prompt. Codex loads hooks from `CODEX_HOME`, from installed plugins, and, when the project is marked trusted (`trust_level = "trusted"` in the user `config.toml`), from `.codex/` in the working directory and each parent up to the project root. The bypass flag does not mark a project trusted, and amplihack writes no trust entry. That condition gives no protection under full access, because a step can also write `~/.codex/config.toml` and set `trust_level` for the checkout itself. Issue #1993 tracks the planting of `.codex/hooks.json`. The same holds in a [local-model session](../reference/codex-local-model-launch.md#what-differs-in-a-local-session), for `exec`. Interactive local-model sessions keep hook review.

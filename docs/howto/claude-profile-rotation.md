@@ -2485,13 +2485,14 @@ cat ~/.claude-profiles/.auto-switch.d/resume/log-write-failed
 ```
 
 - **A limit while a hook for the same session is waiting.** Claude Code
-  starts a second hook. Its event differs in the error text or the live
-  login, so it waits as well. The first to type records a key resume. The
-  other logs `duplicate` or `moved-on`.
-- **A limit just after a key resume.** The same text on the same live
-  login is the same event, so the hook logs `duplicate`. A limit after the
-  rotator swapped to another login is a new event, and the hook waits for
-  the next swap.
+  starts a second hook. No resume is recorded for the event yet, so it waits
+  as well. The first to type records a key resume. The other logs
+  `duplicate` or `moved-on`.
+- **A limit just after a key resume.** The same text stopping the session on
+  the same login is the same event, so the hook logs `duplicate`. A stop on
+  another login is a new event, and the hook waits for the next swap. The
+  login is the one the session stopped on, which is the outgoing one when a
+  swap falls between the stop and the hook's start.
 - **A stop on one login, then a swap to another.** The swap's record wakes
   the session once, and the log line reads `swap_live=<second login>`. This
   holds when the swap finishes between the stop and the hook's start. If the
@@ -4608,7 +4609,11 @@ full rule is in
   so it cannot reach a new process with the same pid. Elsewhere a short window
   remains between the check and the signal.
 - **Sessions keep their login until they reread it.** A running `claude` may
-  keep using the outgoing account until it next reads its credentials.
+  keep using the outgoing account until it next reads its credentials. A
+  session that the hook resumes may therefore stop again at once. The hook
+  takes that as a stop on the new live login, hands it to the rotator and
+  waits for another swap, so check a resumed session and send it a prompt if
+  it has stopped.
 - **A hook wake needs a qualifying swap record.** The hook waits up to 7 days
   for a [qualifying swap record](#the-swap-record). If you send a prompt
   during the wait, the hook ends as `moved-on`. If the rotator was down when
