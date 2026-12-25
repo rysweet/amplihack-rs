@@ -8,6 +8,24 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.435] - 2026-12-25
+
+### Safer workflow pushes and clearer CI readings
+
+Part of [#4077](https://github.com/rysweet/amplihack-rs/issues/4077).
+
+#### Fixed
+
+- Feedback and cleanup pushes reject an alias that points to a different
+  branch from the one chosen at setup. A failed merge stops the fix loop's
+  example before it can report a successful push.
+- Guidance can interrupt a pending CI read. Incomplete commit status
+  results no longer appear green.
+- Failed REST reads show redacted errors. Label and link diagnostics strip
+  control characters.
+- Generated PR bodies keep mentions separate from adjacent code spans and
+  preserve fenced validation evidence.
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
