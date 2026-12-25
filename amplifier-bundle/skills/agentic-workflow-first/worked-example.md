@@ -228,7 +228,7 @@ goes to the remedies, not a quiet pass:
         # an authentication, rate-limit or network failure, leaving the reason on stderr
         # where the agent step cannot read it. Capture it as evidence instead.
         if gh pr list --head "$BRANCH_NAME" --state all \
-             --json number,title,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt \
+             --json number,title,url,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt,createdAt \
              > "$PR_LIST_PATH" 2>>"$LIST_ERR_PATH"; then
           # A zero exit is not a usable listing. `jq` is what proves the body parses
           # and is the array the agent step will read, so it is guarded as well: left
@@ -345,10 +345,10 @@ judgement runs on. `workflow_pr_scope.sh` validates six fields by its own header
 `isCrossRepository`, `expected_pr_title_prefix` and `created_after`. The script also
 passes it the pull request URL or number step-16 recorded, and, when the run's start
 time is set, that as `--created-after` (lines 209-212). The `pr-list` step above
-reports the same evidence: the four listing fields, the recorded URL and number, and
-`run_started_at`. The title prefix is the one piece left out, because it is a
-convention the agent is told rather than a field it compares. So the agent is not deciding identity from a branch name, and
-the "none found" that the script passes over quietly is a loud failure here with the
+reports the same evidence: the listing fields, the recorded URL and number, and
+`run_started_at`. The title prefix is the one piece left out: the script compares
+it, and this prompt does not state it. So the agent is not deciding identity from a
+branch name, and the "none found" that the script passes over quietly is a loud failure here with the
 remedies attached. Nor did the readiness check soften: the agent must read the state
 back before it reports, and a merged pull request is reported rather than mutated, which
 is what the script does too. The precedent is
