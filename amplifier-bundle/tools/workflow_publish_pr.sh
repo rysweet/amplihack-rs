@@ -470,14 +470,32 @@ defuse_issue_refs() {
 # backticks, so the PR body does not notify the people an issue title names.
 # GitHub sends no notification for a mention inside a code span. A mention
 # already inside a code span, or preceded by a word character (an e-mail
-# address), is left alone. Titles do not notify, so only the body uses this.
+# address), is left alone. As on GitHub, a code span needs a closing backtick
+# run of the same length; a run without one is escaped, so it cannot pair with
+# an added backtick (#2156). Titles do not notify, so only the body uses this.
 defuse_mentions() {
   printf '%s\n' "$1" | LC_ALL=C awk '{
-    s = $0; out = ""; code = 0; prev = ""
+    s = $0; out = ""; prev = ""
     while (s != "") {
       c = substr(s, 1, 1)
-      if (c == "`") code = !code
-      if (c == "@" && !code && prev !~ /[A-Za-z0-9_]/ \
+      if (c == "\\" && substr(s, 2, 1) ~ /[\\`]/) {
+        out = out substr(s, 1, 2); prev = substr(s, 2, 1); s = substr(s, 3)
+        continue
+      }
+      if (c == "`") {
+        match(s, /^`+/); n = RLENGTH
+        rest = substr(s, n + 1); used = n; end = 0
+        while (!end && match(rest, /`+/)) {
+          used += RSTART + RLENGTH - 1
+          if (RLENGTH == n) end = used
+          rest = substr(rest, RSTART + RLENGTH)
+        }
+        if (end) { out = out substr(s, 1, end); s = substr(s, end + 1) }
+        else { for (i = 0; i < n; i++) out = out "\\`"; s = substr(s, n + 1) }
+        prev = "`"
+        continue
+      }
+      if (c == "@" && prev !~ /[A-Za-z0-9_]/ \
           && match(s, /^@[A-Za-z0-9][A-Za-z0-9-]*(\/[A-Za-z0-9_.-]+)?(@[A-Za-z0-9_.-]+)*/)) {
         out = out "`" substr(s, 1, RLENGTH) "`"
         prev = substr(s, RLENGTH, 1); s = substr(s, RLENGTH + 1)
@@ -1192,11 +1210,15 @@ else
   # diagnostic, so keep only the last line (the helper's terminal rejection).
   # A capture that cannot be read is not a capture gh left empty; keep the two
   # apart so the step never claims gh said nothing when it was never asked.
-  if ! CREATE_LAST_LINE="$(tail -n 1 -- "$CREATE_STDERR_FILE" 2>/dev/null)"; then
+  # A capture that cannot be removed adds the helper's cleanup warning after the
+  # terminal line, at most once for each of its three captures (#2904).
+  if ! CREATE_LAST_LINE="$(tail -n 4 -- "$CREATE_STDERR_FILE" 2>/dev/null |
+    LC_ALL=C sed '/^WARNING: gh capture cleanup failed$/d' | sed -n '$p')"; then
     CREATE_DIAGNOSTIC="stderr capture unavailable"
   elif [ -z "$CREATE_LAST_LINE" ]; then
     CREATE_DIAGNOSTIC="empty stderr (no error message)"
-  elif printf '%s\n' "$CREATE_LAST_LINE" >"$CREATE_STDERR_FILE"; then
+  # The message below already names the operation and status.
+  elif printf '%s\n' "${CREATE_LAST_LINE#"ERROR: gh pr create failed (exit ${CREATE_STATUS}): "}" >"$CREATE_STDERR_FILE"; then
     CREATE_DIAGNOSTIC="$(gh_safe_stderr "$CREATE_STDERR_FILE")"
   else
     CREATE_DIAGNOSTIC="stderr capture unavailable"
@@ -1223,7 +1245,7 @@ PUBLISH_OPERATION="gh pr create result parsing (PR identity)"
 # Require exactly https://github.com/<owner>/<repo>/pull/<number>, with no
 # trailing message, query string or extra path. Split at the final /pull/ so a
 # repository named "pull" still parses. The number must be decimal digits with
-# at least one non-zero digit. The repository is compared without regard to
+# at least one non-zero digit; leading zeros are dropped (#2902). The repository is compared without regard to
 # case, since GitHub's canonical casing can differ from origin's. [[ ]] is used
 # rather than same_github_repository, whose command substitution would drop a
 # trailing newline from created_repo and accept "owner/repo<LF>/pull/5". LC_ALL=C
@@ -1232,9 +1254,9 @@ created_path="${PR_URL_RESULT#https://github.com/}"
 created_repo="${created_path%/pull/*}"
 created_number="${created_path##*/pull/}"
 case "$created_number" in ''|*[!0123456789]*) created_number="" ;; esac
-case "$created_number" in *[1-9]*) ;; *) created_number="" ;; esac
+created_number="${created_number#"${created_number%%[!0]*}"}"
 identity_ok=false
-if [ "$created_path" != "$PR_URL_RESULT" ] && [ -n "$created_number" ] &&
+if [ "$created_path" != "$PR_URL_RESULT" ] && [ -n "$created_number" ] && [ -n "$created_repo" ] &&
   (LC_ALL=C; shopt -s nocasematch; [[ "$created_repo" == "$REPO_IDENTITY" ]]); then
   identity_ok=true
 fi

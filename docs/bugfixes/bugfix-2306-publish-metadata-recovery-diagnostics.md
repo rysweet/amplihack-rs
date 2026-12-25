@@ -160,7 +160,7 @@ and `message`. Human-readable warnings and diagnostics use stderr.
 Successful creation is followed by explicit result parsing with Bash builtins. No
 final `awk` invocation is required. The result must be exactly one GitHub PR URL,
 `https://github.com/<owner>/<repo>/pull/<number>`, with a decimal number that has
-a nonzero digit. The repository is compared with `REPO_IDENTITY` without regard to
+a nonzero digit, reported without leading zeros. The repository is compared with `REPO_IDENTITY` without regard to
 case, so `Owner/Repo` matches `owner/repo`; a repository named `pull` still
 parses. Foreign repositories, malformed URLs, extra output and invalid numbers
 report `FAILED_PR_IDENTITY` and leave `pr_url` and `pr_number` empty. The
@@ -198,8 +198,9 @@ terminal diagnostic.
 The shared retry helper retains retry classification, timing, successful stdout,
 and the original command status. Its terminal paths print the diagnostic and then
 remove their captures. If a capture cannot be removed, `WARNING: gh capture
-cleanup failed` follows the terminal line, so a single-line reader sees that
-warning. The status is still returned, and cleanup failures cannot overwrite it
+cleanup failed` follows the terminal line. The publisher skips that exact line
+when it picks the creation diagnostic, and drops the helper's `ERROR: gh pr
+create failed (exit N):` prefix, which its own message already carries. The status is still returned, and cleanup failures cannot overwrite it
 or disturb caller traps. An interruption prints its terminal line after cleanup,
 and every caller of the helper receives that line. A write of that line that
 fails with an error (for example to a closed stderr) neither changes the

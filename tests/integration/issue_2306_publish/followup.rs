@@ -31,7 +31,7 @@ fn followup_canonical_repository_casing_preserves_success_with_and_without_scope
 }
 
 #[test]
-fn followup_created_pr_preserves_leading_zeroes_in_a_repository_named_pull() {
+fn followup_created_pr_number_drops_leading_zeroes_in_a_repository_named_pull() {
     let f = PublishFixture::new();
     f.git(&[
         "remote",
@@ -50,7 +50,7 @@ fn followup_created_pr_preserves_leading_zeroes_in_a_repository_named_pull() {
     assert_eq!(result["terminal_status"], "success");
     assert_eq!(result["state"], "FOLLOWUP_CREATED");
     assert_eq!(result["pr_url"], url);
-    assert_eq!(result["pr_number"], "099");
+    assert_eq!(result["pr_number"], "99");
 }
 
 #[test]
@@ -230,7 +230,7 @@ fn followup_template_scope_sanitization_failure_warns_without_partial_output() {
         "awk",
         r#"
 case "$*" in
-  *'code = 0'*)
+  *'prev = ""'*)
     input=$(cat)
     if [ "$input" = "aaa-REDACTED_TOKEN@scope-marker.txt" ]; then
       : > "$CASE_ROOT/scope-sanitizer-failed"
@@ -401,4 +401,33 @@ exec "$REAL_TOOL" "$@"
         "{message}"
     );
     assert_private_empty(&f);
+}
+
+/// Removing a capture can fail after the helper has printed its terminal line.
+/// The cleanup warning must not be reported in place of the rejection (#2904).
+#[test]
+fn followup_capture_cleanup_warning_does_not_displace_the_rejection() {
+    let f = PublishFixture::new();
+    f.write("create.stderr", "distinctive publish rejection");
+    f.shim(
+        "rm",
+        r#"
+case "$*" in
+  *workflow-pr-body.*|*workflow-gh-output.*) exit 1 ;;
+esac
+exec "$REAL_TOOL" "$@"
+"#,
+    );
+    let output = f
+        .publish_command()
+        .env("CREATE_STATUS", "23")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(23), "{}", describe(&output));
+    let result = json(&output);
+    assert_eq!(
+        result["message"].as_str().unwrap().trim_end(),
+        "gh pr create failed (exit 23): distinctive publish rejection",
+        "{result}"
+    );
 }
