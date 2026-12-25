@@ -1017,7 +1017,7 @@ impl RunWorkspace {
             run_dir.display()
         );
         anyhow::ensure!(
-            metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o022 == 0,
+            metadata.uid() == euid() && metadata.mode() & 0o022 == 0,
             "run folder {} is not owned by the current user or is writable by group or others",
             run_dir.display()
         );

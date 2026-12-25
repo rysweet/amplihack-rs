@@ -183,15 +183,23 @@ impl LaunchBundle {
         options.open(&auth_path)?.write_all(invocation.as_bytes())?;
         let recipes = dest.join("recipes");
         for entry in fs::read_dir(&recipes)? {
-            let path = entry?.path();
+            let entry = entry?;
+            let path = entry.path();
             if path.extension().is_none_or(|e| e != "yaml") {
                 continue;
             }
             let mut doc: serde_yaml::Value = serde_yaml::from_slice(&fs::read(&path)?)?;
-            let name = doc["name"].as_str().unwrap_or("").to_owned();
-            if !applies(&name) {
+            let Some(name) = doc["name"].as_str().filter(|name| !name.trim().is_empty()) else {
+                eprintln!(
+                    "WARNING: skipping authorization for recipe {:?} because it has no usable name",
+                    entry.file_name()
+                );
+                continue;
+            };
+            if !applies(name) {
                 continue;
             }
+            let name = name.to_owned();
             doc["context"]["autodrive_invocation_file"] =
                 auth_path.to_string_lossy().to_string().into();
             doc["context"]["autodrive_authorization"] = invocation.clone().into();
@@ -898,11 +906,18 @@ mod umask_tests {
                 let (temp, home) = fake_home();
                 let bundle = home.join("amplifier-bundle");
                 fs::set_permissions(&bundle, fs::Permissions::from_mode(0o775)).unwrap();
-                assert!(LaunchBundle::prepare(&home, temp.path(), &mut authorization()).is_err());
+                let assert_refused = |path: &Path| {
+                    let error = LaunchBundle::prepare(&home, temp.path(), &mut authorization())
+                        .err()
+                        .expect("group-writable source accepted");
+                    let failure = untrusted(&error).unwrap_or_else(|| panic!("{error:#}"));
+                    assert_eq!(failure.path, fs::canonicalize(path).unwrap());
+                };
+                assert_refused(&bundle);
                 fs::set_permissions(&bundle, fs::Permissions::from_mode(0o755)).unwrap();
                 let asset = bundle.join("skills/merge-ready/SKILL.md");
                 fs::set_permissions(&asset, fs::Permissions::from_mode(0o664)).unwrap();
-                assert!(LaunchBundle::prepare(&home, temp.path(), &mut authorization()).is_err());
+                assert_refused(&asset);
             },
         );
     }
