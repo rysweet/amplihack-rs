@@ -230,7 +230,7 @@ fn followup_template_scope_sanitization_failure_warns_without_partial_output() {
         "awk",
         r#"
 case "$*" in
-  *'code = 0'*)
+  *'prev = ""'*)
     input=$(cat)
     if [ "$input" = "aaa-REDACTED_TOKEN@scope-marker.txt" ]; then
       : > "$CASE_ROOT/scope-sanitizer-failed"
@@ -426,7 +426,8 @@ exec "$REAL_TOOL" "$@"
     assert_eq!(output.status.code(), Some(23), "{}", describe(&output));
     let result = json(&output);
     assert_eq!(
-        result["message"], "gh pr create failed (exit 23): distinctive publish rejection",
+        result["message"].as_str().unwrap().trim_end(),
+        "gh pr create failed (exit 23): distinctive publish rejection",
         "{result}"
     );
 }

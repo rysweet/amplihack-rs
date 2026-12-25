@@ -115,8 +115,9 @@ the title text. Every title ends with ` (#<issue>)`.
   written, and the claim check never sees a `(#M)` claim. The PR's own
   ` (#N)` suffix is added afterwards and is the only reference in the title.
 - **Mentions.** In the body Summary only, each `@name` or `@org/team` outside a
-  code span is put in a code span, which GitHub does not notify. Titles do not
-  notify and are left alone.
+  code span is put in a code span, which GitHub does not notify. A backtick run
+  with no closing run of the same length is escaped. Titles do not notify and are
+  left alone.
 - **Cap.** At most 200 bytes including the ` (#N)` suffix, never splitting a
   UTF-8 sequence, with trailing spaces and full stops removed. The suffix is
   always kept because the claim check relies on it.
@@ -220,9 +221,6 @@ with `HOME` set to a fresh directory. It takes about 70 seconds.
   titles are at most 256 characters.
 - **Mentions in titles.** An `@name` from the issue stays in the title. Titles
   do not notify, but the squash commit subject carries it.
-- **Mentions in odd code spans.** The body's mention rule tracks single
-  backticks; a mention inside an unbalanced or multi-backtick span may be
-  wrapped incorrectly.
 - **Other invisible characters.** Only the listed controls are removed. Other
   format characters, such as tag characters (U+E0000 block) and variation
   selectors, survive.
