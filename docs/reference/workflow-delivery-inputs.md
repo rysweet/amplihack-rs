@@ -54,8 +54,9 @@ strict contract holds.
 
 `create_issue` accepts `true`, `1` or `yes`; `strict_delivery` accepts only
 `true`. The difference is deliberate. Strict delivery exists to fail closed, so
-a spelling it does not recognise stops the run at step-03, where the caller
-sees it, instead of turning the contract off.
+a spelling it does not recognise stops the run at step-03, or at step-04 where
+step-03 does not run, so the caller sees it, instead of turning the contract
+off.
 
 ## `base_branch`
 
