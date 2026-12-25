@@ -66,6 +66,13 @@ pub struct RotateJournal {
     pub link: Option<LinkJournal>,
 }
 
+impl RotateJournal {
+    /// Whether this is the move into an empty `~/.claude` (issue #4137).
+    pub fn is_fill(&self) -> bool {
+        self.link.as_ref().is_some_and(|k| k.kind == LinkKind::Fill)
+    }
+}
+
 /// Issue #3988: which link step a journal records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,6 +86,11 @@ pub enum LinkKind {
     Through,
     /// A plain file found where the link was goes back to `~/.claude`.
     Back,
+    /// Issue #4137: the login moves into a `~/.claude` that never had one,
+    /// and its folder gets a link. No login goes out: `from` is `to` and
+    /// `live_ino` is 0. A build that does not know it cannot read the
+    /// journal, so it stops.
+    Fill,
 }
 
 /// Where a lock the link steps took lies.

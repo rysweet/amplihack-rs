@@ -6,10 +6,12 @@ use super::credit_link::{
     save, sync,
 };
 use crate::commands::profile::ProfileError;
-use crate::commands::profile::auto_switch::kit::{abort_point, movable_login};
+use crate::commands::profile::auto_switch::kit::{
+    MoveError, abort_point, movable_login, move_login,
+};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::ledger::{LinkKind, Phase, RotateJournal, RotateState};
-use crate::commands::profile::rotate::swap::{LOGIN_NOT_MOVABLE, step};
+use crate::commands::profile::rotate::swap::{LOGIN_NOT_MOVABLE, describe, show, step};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -27,6 +29,9 @@ pub(in crate::commands::profile::rotate) enum Route {
     /// Off a linked login onto another: the outgoing login gets its name
     /// back in its folder over its link, then as [`Route::In`].
     Through(Record),
+    /// Issue #4137: into a home folder that never had a login; the incoming
+    /// login's folder gets the link, and no login goes out.
+    Fill,
 }
 
 /// The route for a swap from `from` to `to`: through, when the recorded
@@ -43,7 +48,8 @@ pub(in crate::commands::profile::rotate) fn route(
     if let Some(r) = load(rs)?.filter(|r| r.at() == At::Standing) {
         let name = match from {
             crate::commands::profile::rotate::swap::Source::Profile(n) => n.as_str(),
-            crate::commands::profile::rotate::swap::Source::Adopt => "",
+            crate::commands::profile::rotate::swap::Source::Adopt
+            | crate::commands::profile::rotate::swap::Source::Empty => "",
         };
         if r.stands_for(name) {
             return Ok(Route::Through(r));
@@ -52,6 +58,9 @@ pub(in crate::commands::profile::rotate) fn route(
             "{LINK_CHANGED}: the credit link for {} stands while the host login is not {}'s",
             r.profile, r.profile
         )));
+    }
+    if *from == crate::commands::profile::rotate::swap::Source::Empty {
+        return Ok(Route::Fill);
     }
     if exchange_for_tests() {
         return Ok(Route::Exchange);
@@ -103,6 +112,7 @@ impl Route {
             Self::Exchange => None,
             Self::In => Some(LinkKind::In),
             Self::Through(_) => Some(LinkKind::Through),
+            Self::Fill => Some(LinkKind::Fill),
         }
     }
 }
@@ -205,6 +215,48 @@ fn host_then_link(
     abort_point("rotate-link-in-link");
     let r = Record::of(profile, p, l).map_err(|e| moved(e.into()))?;
     save(rs, &r).map_err(moved)
+}
+
+/// Issue #4137: a login came to `~/.claude` after the switch found none.
+pub const HOME_LOGIN_APPEARED: &str =
+    "a login appeared in ~/.claude; it stays and nothing was moved";
+
+/// Issue #4137: the move into an empty home folder. `l` is the host path and
+/// `p` the incoming login. The rename replaces nothing, so a login that
+/// appeared at `l` stays; until the link is made only `l` has the login.
+pub(in crate::commands::profile::rotate) fn move_fill(
+    rs: &RotateState,
+    j: &mut RotateJournal,
+    (l, p): (&Path, &Path),
+) -> Result<(), Stopped> {
+    if ino_at(p) != Some(j.target_ino) {
+        return Err(Stopped::Nothing(refused(LINK_CHANGED)));
+    }
+    if let Err(e) = move_login(p, l, &show) {
+        // Only a failed sync after the rename leaves the login at `l`.
+        if ino_at(l) != Some(j.target_ino) {
+            return Err(Stopped::Nothing(refused(match e {
+                MoveError::Exists => HOME_LOGIN_APPEARED.to_string(),
+                e => describe(e),
+            })));
+        }
+        eprintln!("warning: {}; the move goes on", describe(e));
+    }
+    let moved = |e: ProfileError| Stopped::Moved(e);
+    step(rs, j, Phase::S1).map_err(moved)?;
+    link_where_none(l, p).map_err(|e| moved(inconsistent(io_in(e).to_string())))?;
+    abort_point("rotate-link-in-link");
+    let r = Record::of(&j.to, p, l).map_err(|e| moved(e.into()))?;
+    save(rs, &r).map_err(moved)
+}
+
+/// Makes the link at `p` to `l` only where nothing is at `p`.
+pub(in crate::commands::profile::rotate) fn link_where_none(
+    l: &Path,
+    p: &Path,
+) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(l, p)?;
+    sync(p)
 }
 
 /// Why a move cannot leave a link on this host.

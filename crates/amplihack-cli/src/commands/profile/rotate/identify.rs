@@ -279,3 +279,11 @@ pub fn credit_linked(store: &ProfileStore, name: &ProfileName) -> bool {
         .resolve(name)
         .is_ok_and(|d| super::swap_check::credit_linked(&d.join(".credentials.json")))
 }
+
+/// Issue #4137: whether the pending swap journal names `name` as the profile
+/// whose login moves in. The recovery runs inside the switch, so the switch
+/// guard counts that login as held. Only reads the journal, and takes no lock.
+pub fn move_pending(store: &ProfileStore, name: &ProfileName) -> bool {
+    let journal = RotateState::new(store.root()).load_journal();
+    matches!(journal, Ok(Some(j)) if j.to == name.as_str())
+}

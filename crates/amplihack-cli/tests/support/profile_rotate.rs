@@ -49,6 +49,10 @@ pub use super::amplihack_bin::amplihack_bin;
 use super::exec_stub::write_executable;
 use super::wait::{CEILING, output_within, wait_until};
 
+/// The knob file of [`Fixture::appear_at_identity_request`].
+const APPEAR: &str = "appear";
+/// The knob file of [`Fixture::appear_in_auth_status`], named in [`FAKE_CLAUDE`].
+const APPEAR_IN_AUTH: &str = "appear-in-auth-status";
 /// Debug-build knobs that raise the identity budget and read timeout.
 pub const IDENTITY_BUDGET_ENV: &str = "AMPLIHACK_TEST_IDENTITY_BUDGET_SECS";
 pub const IDENTITY_READ_TIMEOUT_ENV: &str = "AMPLIHACK_TEST_IDENTITY_READ_TIMEOUT_SECS";
@@ -74,6 +78,10 @@ if [ -n "${CLAUDE_CONFIG_DIR+x}" ]; then cj="$CLAUDE_CONFIG_DIR/.claude.json"; e
 email=$(sed -n 's/.*"emailAddress" *: *"\([^"]*\)".*/\1/p' "$cj" 2>/dev/null | head -n 1)
 [ -n "$email" ] || email=none
 case "$1 $2" in "auth status")
+  if [ -f "$CANNED/appear-in-auth-status" ]; then
+    { read -r from; read -r to; } < "$CANNED/appear-in-auth-status"
+    mv "$from" "$to" && rm "$CANNED/appear-in-auth-status"
+  fi
   [ -f "$CANNED/$email.auth" ] || exit 1
   cat "$CANNED/$email.auth"
   exit 0 ;;
@@ -479,6 +487,24 @@ impl Fixture {
             &self.root.join(".auto-switch.d/usage.json"),
             &serde_json::json!({"version": 1, "accounts": accounts}).to_string(),
         );
+    }
+
+    /// Moves `from` to `to` while the `nth` identity request from now is
+    /// waiting for its answer.
+    pub fn appear_at_identity_request(&self, nth: usize, from: &Path, to: &Path) {
+        let knob = format!("{nth}\n{}\n{}\n", from.display(), to.display());
+        fs::write(self.canned.join(APPEAR), knob).unwrap();
+    }
+
+    /// Moves `from` to `to` while the next `claude auth status` runs.
+    pub fn appear_in_auth_status(&self, from: &Path, to: &Path) {
+        let knob = format!("{}\n{}\n", from.display(), to.display());
+        fs::write(self.canned.join(APPEAR_IN_AUTH), knob).unwrap();
+    }
+
+    /// The move asked for has not happened yet.
+    pub fn appearance_pending(&self) -> bool {
+        self.canned.join(APPEAR).exists() || self.canned.join(APPEAR_IN_AUTH).exists()
     }
 
     /// Issue #1962: what the fake usage endpoint answers for `p`, with both
@@ -968,7 +994,7 @@ pub fn assert_log_grammar(line: &str, timed: bool) {
         line.to_string()
     };
     let kinds = regex::Regex::new(
-        r"^(cycle live=\S+( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?|failed|per-token|unknown, still running))?( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?( above ceiling \d+%)?|failed|per-token|unknown, (HTTP 429|HTTP 429 \(usage retry deadline not passed\)|not read after HTTP 429|not read by the cycle's deadline|not read after a stop request|transport|identity unavailable|timeout|still running|probe error)(, last s=\d+%,w=\d+% \d+m ago)?))*|swap \S+->\S+ live (s=\d+% w=(\d+%|\?)( cached=\d+s)?|failed|unknown, still running) target s=\d+% w=(\d+%|\?)( last \d+m ago)? reason=(threshold|projected|upgrade|plan-room|failed-probe|overflow-in|overflow-out)( unconfirmed \((HTTP 429|transport|identity unavailable|timeout|still running|probe error)\))?|stay: .+|reject: \S+ .+|stale live reading; re-read|switch \S+->\S+|switch \S+: sign-in end not read: .+; the end was not checked(; `amplihack profile usage --sign-in-ends` reads it again)?|ALERT: .+|recovery: (rolled back|finished) an interrupted swap \S+->\S+|skip: .+|change: \S+ \S+ -> \S+ by pid=\d+ ppid=\d+ parent=\x22[^\x22]*\x22( recipe_run=\S+)?( invocation=\S+)?|stop: signal received; cycle abandoned|idle: auto-switch is off|sessions archive: .+|reread: \S+ (reading stale .+; fresh .+|live (stored direct reading|direct re-read) ((exhausted )?s=\d+% w=(\d+%|\?)(\([^)]+\))?|failed|unknown, still running) observed (\d+|none)|(failed|limit reached|time limit reached); treated as unknown)|affinity: (crossing|unresolved) \S+->\S+: .+|wake: .+|limit: (login|API-key profile) \S+ hit its .+; no room this cycle|approvedAccountMoves( in profile \S+)?: (\d+ pair\(s\) added, \d+ already present|no pair added, .+)|shared live: .+|credit link: .+|would .+)$",
+        r"^(cycle live=\S+( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?|failed|per-token|unknown, still running))?( \S+:(s=\d+%,w=(\d+%|\?)(,cached=\d+s)?( above ceiling \d+%)?|failed|per-token|unknown, (HTTP 429|HTTP 429 \(usage retry deadline not passed\)|not read after HTTP 429|not read by the cycle's deadline|not read after a stop request|transport|identity unavailable|timeout|still running|probe error)(, last s=\d+%,w=\d+% \d+m ago)?))*|swap \S+->\S+ live (s=\d+% w=(\d+%|\?)( cached=\d+s)?|failed|unknown, still running) target s=\d+% w=(\d+%|\?)( last \d+m ago)? reason=(threshold|projected|upgrade|plan-room|failed-probe|overflow-in|overflow-out)( unconfirmed \((HTTP 429|transport|identity unavailable|timeout|still running|probe error)\))?|stay: .+|reject: \S+ .+|stale live reading; re-read|switch \S+->\S+|switch \S+ into an empty ~/\.claude|switch \S+: sign-in end not read: .+; the end was not checked(; `amplihack profile usage --sign-in-ends` reads it again)?|ALERT: .+|recovery: (rolled back|finished) an interrupted swap \S+->\S+|recovery: (rolled back|finished) an interrupted move of \S+ into an empty ~/\.claude|skip: .+|change: \S+ \S+ -> \S+ by pid=\d+ ppid=\d+ parent=\x22[^\x22]*\x22( recipe_run=\S+)?( invocation=\S+)?|stop: signal received; cycle abandoned|idle: auto-switch is off|sessions archive: .+|reread: \S+ (reading stale .+; fresh .+|live (stored direct reading|direct re-read) ((exhausted )?s=\d+% w=(\d+%|\?)(\([^)]+\))?|failed|unknown, still running) observed (\d+|none)|(failed|limit reached|time limit reached); treated as unknown)|affinity: (crossing|unresolved) \S+->\S+: .+|wake: .+|limit: (login|API-key profile) \S+ hit its .+; no room this cycle|approvedAccountMoves( in profile \S+)?: (\d+ pair\(s\) added, \d+ already present|no pair added, .+)|shared live: .+|credit link: .+|would .+)$",
     )
     .unwrap();
     assert!(kinds.is_match(&msg), "line outside the grammar: {line:?}");
@@ -1070,6 +1096,24 @@ impl IdentityEndpoint {
     }
 }
 
+/// [`Fixture::appear_at_identity_request`]: counts one identity request and,
+/// on the named one, moves the file before that request is answered.
+fn appear_when_due(canned: &Path) {
+    let knob = canned.join(APPEAR);
+    let Ok(text) = fs::read_to_string(&knob) else {
+        return;
+    };
+    let mut lines = text.lines();
+    let left: usize = lines.next().unwrap().parse().unwrap();
+    let (from, to) = (lines.next().unwrap(), lines.next().unwrap());
+    if left > 1 {
+        fs::write(&knob, format!("{}\n{from}\n{to}\n", left - 1)).unwrap();
+    } else {
+        fs::rename(from, to).unwrap();
+        fs::remove_file(&knob).unwrap();
+    }
+}
+
 /// Answers one request. A read error, a timeout or an early end of input
 /// ends this connection without an answer; a failed write is the client's
 /// concern. Request data is never echoed.
@@ -1115,6 +1159,11 @@ fn serve_identity(
                 .collect();
             block = bytes.and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
         }
+    }
+    if profile {
+        // The lock also keeps two requests from counting down at once.
+        let _one = requests.lock().unwrap();
+        appear_when_due(canned);
     }
     let direct = block
         .as_ref()

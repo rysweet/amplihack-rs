@@ -2,12 +2,46 @@
 //! (issue #1691): the candidate skip reason from the prelude's snapshot, as
 //! a refusal the person can act on.
 
+use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{CREDS, exists, now};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::identify::Skip;
+use crate::commands::profile::rotate::ledger::RotateState;
+use crate::commands::profile::rotate::log::msg;
 use crate::commands::profile::rotate::observe::Snap;
 use crate::commands::profile::rotate::swap::{LOGIN_NOT_MOVABLE, NO_STORED_LOGIN_HINT};
+use crate::commands::profile::rotate::swap_check::credit_link_move::HOME_LOGIN_APPEARED;
 use crate::commands::profile::store::ProfileStore;
+use std::fs;
+use std::path::Path;
+
+/// Nothing at all is at the login path of `~/.claude`.
+pub(super) fn nothing_at_login_path(home: &Path) -> bool {
+    fs::symlink_metadata(home.join(".claude").join(CREDS))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Issue #4137: the refusal when `switch` may not fill a `~/.claude` without
+/// a login: something came to the login path while the switch ran
+/// (`none_at_start`), something was there all along, or `~/.claude` had a
+/// login once. `None` when nothing at all is there and the ledger never
+/// named a live login. The prelude has settled any swap journal.
+pub(in crate::commands::profile::rotate) fn not_new(
+    rs: &RotateState,
+    home: &Path,
+    none_at_start: bool,
+) -> Result<Option<String>, ProfileError> {
+    let why = match fs::symlink_metadata(home.join(".claude").join(CREDS)) {
+        Ok(_) if none_at_start => return Ok(Some(HOME_LOGIN_APPEARED.to_string())),
+        Ok(_) => Some("something that is not a usable login is there"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => rs
+            .load_ledger()?
+            .filter(|l| l.live.is_some() || l.previous.is_some() || l.swapped_at.is_some())
+            .map(|_| "the rotate ledger names a login that was live"),
+        Err(_) => Some("its login path cannot be read"),
+    };
+    Ok(why.map(|why| format!("{}: {why}", msg::NO_LOGIN)))
+}
 
 /// Why the rotator would not swap to `name`, if it would not: the reason
 /// `identify::candidates` recorded for it in the prelude's snapshot, taken

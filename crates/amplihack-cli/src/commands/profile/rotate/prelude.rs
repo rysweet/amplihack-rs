@@ -10,8 +10,8 @@
 use super::cycle::{Ctx, LOCK_WAIT};
 use super::handfix;
 use super::handfix_msg::ledger_unreadable;
-use super::identify::Skip;
 use super::identify::excluded_offline::local_only_dirs;
+use super::identify::{LiveId, Skip};
 use super::log::{Sink, msg, open_or_warn};
 use super::observe::{Snap, live_alert, live_name, snapshot};
 use super::overflow_record::log_ignored;
@@ -94,9 +94,8 @@ pub enum Prelude {
     Guided,
 }
 
-/// Runs the prelude. The sink writes to the rotate log, and to stdout when
-/// `stdout` is set; it is returned for the caller's own lines. `hand_change`
-/// runs hand-change recovery (issue #1693); only a rotate cycle sets it.
+/// Runs the prelude. The returned sink writes to the rotate log, and to stdout
+/// if `stdout`. `hand_change`, set only by a cycle, runs its recovery (#1693).
 pub fn locked_prelude(
     ctx: &mut Ctx,
     stdout: bool,
@@ -227,7 +226,8 @@ pub fn locked_prelude(
         pending.keep(now(), &mut out);
         return Ok((out, Prelude::LiveUnusable { kind, live, line }));
     }
-    if let Some((kind, line)) = live_alert(&first) {
+    let fill = !hand_change && first.live == LiveId::NoLogin; // Issue #4137.
+    if let Some((kind, line)) = live_alert(&first).filter(|_| !fill) {
         let kind = if super::token_reports::live_missing(&first) {
             super::token_reports::LIVE_MISSING
         } else {

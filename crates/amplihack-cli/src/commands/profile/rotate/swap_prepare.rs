@@ -1,5 +1,14 @@
 //! Durable ownership of refresh locks before bounded final identity requests.
+use super::super::ledger::{LinkJournal, LinkKind};
 use super::*;
+
+/// The outgoing login's inode for the journal: 0 when none goes out.
+pub(super) fn live_ino(from: &Source, live: &Path) -> Option<u64> {
+    match from {
+        Source::Empty => Some(0),
+        _ => ino_at(live),
+    }
+}
 
 /// Journal preflight before acquiring locks; no display/profile/login moves occur.
 #[allow(clippy::too_many_arguments)]
@@ -16,6 +25,7 @@ pub(super) fn begin(
     let name = match from {
         Source::Profile(name) => name.clone(),
         Source::Adopt => adoption_name(store)?,
+        Source::Empty => to.clone(),
     };
     let mut j = RotateJournal {
         version: 1,
@@ -29,7 +39,7 @@ pub(super) fn begin(
             .to_str()
             .ok_or_else(|| refused("HOME is not UTF-8"))?
             .into(),
-        live_ino: ino_at(live).ok_or_else(|| refused(LOGIN_NOT_MOVABLE))?,
+        live_ino: live_ino(from, live).ok_or_else(|| refused(LOGIN_NOT_MOVABLE))?,
         target_ino: ino_at(target).ok_or_else(|| refused(LOGIN_NOT_MOVABLE))?,
         target_dev: Some(fs::symlink_metadata(target)?.dev()),
         ended_login: None,
@@ -38,7 +48,12 @@ pub(super) fn begin(
         started_at: now,
         pid: std::process::id(),
         identity: None,
-        link: None,
+        // Issue #4137: from the first write, so an older build stops at it.
+        link: (*from == Source::Empty).then(|| LinkJournal {
+            kind: LinkKind::Fill,
+            profile: to.to_string(),
+            locks: Vec::new(),
+        }),
     };
     let held = (|| {
         rs.save_journal(&j)?;

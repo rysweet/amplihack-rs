@@ -81,7 +81,24 @@ pub(in crate::commands::profile::rotate) fn settle(
         LinkKind::Out => settle_out(rs, j, (&l, &t, &s)),
         LinkKind::Through => settle_through(rs, j, (&l, &t, &s)),
         LinkKind::Back => super::credit_link_back::settle(rs, home, j, to_dir),
+        LinkKind::Fill => Ok(settle_fill(j, (&l, &t))),
     }
+}
+
+/// Issue #4137: `l` the host path and `p` the path the login is moved from.
+/// The move is one rename, so the login is at one of them. Back: `p` still
+/// has it, and a login that a person made at `l` meanwhile stays. Forward:
+/// it is at `l` (perhaps renewed there since), and `p` holds nothing or the
+/// link.
+fn settle_fill(j: &RotateJournal, (l, p): (&Path, &Path)) -> Settled {
+    let (at_l, at_p) = (ino_at(l), ino_at(p));
+    if plain(p) && (at_l.is_none() || (at_p == Some(j.target_ino) && at_l != at_p)) {
+        return Settled::Back;
+    }
+    if plain(l) && (at_p.is_none() || fs::read_link(p).is_ok_and(|x| x == l)) {
+        return Settled::Forward;
+    }
+    Settled::Freeze(MISPLACED)
 }
 
 /// `l` the host path, `p` the fallback's path, `s` the outgoing plan
@@ -175,7 +192,7 @@ pub(in crate::commands::profile::rotate) fn link_after_forward(
 ) -> Result<(), ProfileError> {
     if !matches!(
         j.link.as_ref().map(|k| k.kind),
-        Some(LinkKind::In | LinkKind::Through)
+        Some(LinkKind::In | LinkKind::Through | LinkKind::Fill)
     ) {
         return Ok(());
     }
@@ -190,6 +207,9 @@ pub(in crate::commands::profile::rotate) fn link_after_forward(
         && (nlink(&p) == 1 || ino_at(&l) == Some(j.target_ino));
     if second && plain(&l) {
         make_link(&l, &p)?;
+    }
+    if j.is_fill() && plain(&l) && ino_at(&p).is_none() {
+        super::credit_link_move::link_where_none(&l, &p)?;
     }
     if fs::read_link(&p).is_ok_and(|x| x == l) {
         save(rs, &Record::of(&j.to, &p, &l)?)?;

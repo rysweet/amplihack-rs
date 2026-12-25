@@ -41,6 +41,7 @@ use super::prelude::{Prelude, locked_prelude};
 use super::settings;
 use super::sign_in_end::leave_out;
 use super::swap::{self, Source};
+use super::swap_check::credit_link_move::HOME_LOGIN_APPEARED;
 use super::swap_check::credit_link_words as words;
 use super::swap_record;
 use super::switch_credit::{auto_switch_held, credit_session};
@@ -65,10 +66,12 @@ pub(super) use end_read_before_lock::{NO_LOGIN_FILE, NOT_READ, REPLACED, kept_li
 
 #[path = "switch_refusal.rs"]
 mod refusal;
+use refusal::not_new;
 pub(super) use refusal::{not_a_candidate, skip_refusal};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Switched {
+    /// `from` is `to` when `~/.claude` never had a login (issue #4137).
     Moved {
         from: ProfileName,
         to: ProfileName,
@@ -151,6 +154,8 @@ pub(super) fn switch_in(
 ) -> Result<Result<Switched, AfterSwapFailure>, ProfileError> {
     let store = &ctx.store.clone();
     let home = &ctx.home.clone();
+    // Looked at before anything is read: what comes later has appeared.
+    let none_at_start = refusal::nothing_at_login_path(home);
     // No `claude` runs under the lock, so the end is read first.
     let read = read_end(&ctx, name);
     let (mut out, prelude) = locked_prelude(&mut ctx, false, false)?;
@@ -160,11 +165,20 @@ pub(super) fn switch_in(
         Prelude::AutoSwitchInconsistent => return Err(refused(msg::AUTO_SWITCH_INCONSISTENT)),
         Prelude::Inconsistent(reason) => return Err(refused(&msg::inconsistent(&reason))),
         Prelude::LedgerUnreadable { line } => return Err(refused(&line)),
-        Prelude::LiveUnusable { line, .. } => return Err(refused(&line)),
+        Prelude::LiveUnusable { line, .. } => {
+            let appeared = none_at_start && !refusal::nothing_at_login_path(home);
+            return Err(refused(if appeared { HOME_LOGIN_APPEARED } else { &line }));
+        }
         // Hand-change recovery is not asked for here, so this is not
         // reached; a hand change arrives as `LiveUnusable` (issue #1693).
         Prelude::Guided => return Err(ProfileError::RotateRefused(GUIDED.into())),
     };
+    // A login that the snapshot found may have appeared before it was taken.
+    if (none_at_start || first.live == LiveId::NoLogin)
+        && let Some(line) = not_new(&ctx.rs, home, none_at_start)?
+    {
+        return Err(refused(&line));
+    }
     // Issue #3812: the read's lines and end apply only when the locked
     // snapshot finds the target parked; a switch to the live login moves
     // nothing, so its end decides nothing and no line is written.
@@ -205,6 +219,7 @@ pub(super) fn switch_in(
         LiveId::Known(live) if live == name => None,
         LiveId::Known(live) => Some(Source::Profile(live.clone())),
         LiveId::Adopt => Some(Source::Adopt),
+        LiveId::NoLogin => Some(Source::Empty),
         // The prelude already refuses these as `LiveUnusable`.
         other => {
             let line = live_alert_for(other, first.home_no_oauth)
@@ -217,7 +232,7 @@ pub(super) fn switch_in(
             out.emit(now(), &msg::switched_already_live(name));
             Switched::AlreadyLive(name.clone())
         }
-        Some(_) if credit_session(&first, name) => {
+        Some(ref s) if *s != Source::Empty && credit_session(&first, name) => {
             // Issue #3769: moving this login would log its session out, but
             // launches through the pointer use its folder directly. Only
             // the running-session refusal is lifted: the snapshot records

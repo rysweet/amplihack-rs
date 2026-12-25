@@ -110,6 +110,7 @@ pub(super) fn decide(
                 ))
             }
         }
+        Source::Empty => Ok(Pending::Nothing),
     }
 }
 
