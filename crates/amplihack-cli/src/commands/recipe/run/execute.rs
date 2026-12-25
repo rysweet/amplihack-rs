@@ -689,23 +689,24 @@ fn assign_autodrive_state_dir(
     explicit_inputs: &BTreeMap<String, String>,
     workspace: &crate::commands::cleanup::run_dir::RunWorkspace,
     launch_home: &Path,
-) -> Result<PathBuf> {
+) -> Result<String> {
     let directory = match explicit_inputs.get("autodrive_state_dir") {
-        Some(value) => PathBuf::from(value),
-        None => match workspace.durable_run_dir()? {
-            Some(run_dir) => run_dir.join("autodrive-state"),
-            None => launch_home.join("autodrive-state"),
-        },
+        Some(value) => value.clone(),
+        None => {
+            let path = workspace
+                .durable_run_dir()?
+                .unwrap_or(launch_home)
+                .join("autodrive-state");
+            anyhow::ensure!(
+                path.is_absolute(),
+                "derived auto-drive state directory {path:?} must be absolute"
+            );
+            path.into_os_string().into_string().map_err(|path| {
+                anyhow::anyhow!("auto-drive state directory {path:?} is not valid UTF-8")
+            })?
+        }
     };
-    anyhow::ensure!(
-        directory.is_absolute(),
-        "autodrive_state_dir must be an absolute path"
-    );
-    anyhow::ensure!(
-        directory.to_str().is_some(),
-        "auto-drive state directory {directory:?} is not valid UTF-8"
-    );
-    crate::commands::orch::autodrive::state::EvidenceStore::create(&directory)
+    crate::commands::orch::autodrive::state::EvidenceStore::create(Path::new(&directory))
         .with_context(|| format!("cannot prepare auto-drive state directory {directory:?}"))?;
     Ok(directory)
 }
@@ -989,7 +990,7 @@ pub(super) fn execute_recipe_via_rust_fresh(
             .context("trusted launch bundle missing for auto-drive")?;
         let state_dir =
             assign_autodrive_state_dir(explicit_inputs, &workspace.borrow(), &launch.home)?;
-        auth.bind_state_dir(state_dir.clone());
+        auth.bind_state_dir(PathBuf::from(&state_dir));
         launch.record_state_dir(auth)?;
         invocation_context.insert("no_merge".into(), auth.no_merge().to_string());
         invocation_context.insert("autodrive_dry_run".into(), auth.dry_run().to_string());
@@ -1017,11 +1018,9 @@ pub(super) fn execute_recipe_via_rust_fresh(
                 .to_string_lossy()
                 .into_owned(),
         );
-        invocation_context.insert(
-            "autodrive_state_dir".into(),
-            state_dir.to_string_lossy().into_owned(),
-        );
+        invocation_context.insert("autodrive_state_dir".into(), state_dir);
     }
+    // Drop mutability so the invocation's authority is fixed before launch.
     let authorization = authorization;
     let context = &invocation_context;
 

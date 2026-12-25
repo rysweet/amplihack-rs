@@ -103,3 +103,15 @@ establishes live recovery or macOS execution.
 
 Private state and prompts are not an OS security boundary against a process
 holding the same user's credentials. Repository protections remain required.
+
+## Troubleshoot a launch
+
+If auto-drive warns that it skipped authorization for a recipe, check the
+named file under `amplifier-bundle/recipes`. Give it a nonblank string
+`name` matching the intended recipe in the source bundle. The current
+launch continues without stamping that file. Start a fresh run to use the
+corrected bundle.
+
+If the derived state directory is relative, check the run folder or, for a
+dry run, the launch folder. Use an absolute path for that folder. If you
+passed `autodrive_state_dir` explicitly, correct that input instead.

@@ -183,15 +183,23 @@ impl LaunchBundle {
         options.open(&auth_path)?.write_all(invocation.as_bytes())?;
         let recipes = dest.join("recipes");
         for entry in fs::read_dir(&recipes)? {
-            let path = entry?.path();
+            let entry = entry?;
+            let path = entry.path();
             if path.extension().is_none_or(|e| e != "yaml") {
                 continue;
             }
             let mut doc: serde_yaml::Value = serde_yaml::from_slice(&fs::read(&path)?)?;
-            let name = doc["name"].as_str().unwrap_or("").to_owned();
-            if !applies(&name) {
+            let Some(name) = doc["name"].as_str().filter(|name| !name.trim().is_empty()) else {
+                eprintln!(
+                    "WARNING: skipping authorization for recipe {:?} because it has no usable name",
+                    entry.file_name()
+                );
+                continue;
+            };
+            if !applies(name) {
                 continue;
             }
+            let name = name.to_owned();
             doc["context"]["autodrive_invocation_file"] =
                 auth_path.to_string_lossy().to_string().into();
             doc["context"]["autodrive_authorization"] = invocation.clone().into();
