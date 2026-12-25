@@ -27,16 +27,18 @@ readonly WARNING='::warning::sccache binary unavailable (cache miss and download
 # asset of mozilla/sccache tag v0.19.0, the assets sccache-action v0.0.10
 # downloads on each runner type:
 #   Linux-X64    sccache-v0.19.0-x86_64-unknown-linux-musl.tar.gz
+#   Linux-ARM64  sccache-v0.19.0-aarch64-unknown-linux-musl.tar.gz
 #   macOS-ARM64  sccache-v0.19.0-aarch64-apple-darwin.tar.gz
 # Each tarball was checked against mozilla's published .sha256 file before the
-# binary inside was hashed (2026-11-08). Any other runner type has no pinned
+# binary inside was hashed. Any other runner type has no pinned
 # hash, so its binary counts as missing. A version change must update, in the
 # same commit: these hashes, WANT_VERSION, the cache key in
 # .github/actions/sccache-bin, the `version:` input there, and the hash
-# copies (LINUX_X64_SHA, MACOS_ARM64_SHA) in .github/scripts/test-sccache-bin.sh.
+# copies in .github/scripts/test-sccache-bin.sh.
 pinned_sha() {
   case "${KEY_OSARCH:-}" in
     Linux-X64) printf '%s' 0b44834be857e21b026f7db49a7762023fedb5eb5ed60725a66f698d8d79a34b ;;
+    Linux-ARM64) printf '%s' c192919f21426298532538710488c6c2f0784516ee8b34bb971fb003963526b4 ;;
     macOS-ARM64) printf '%s' d81ba04c41e6d772f7ecc83fe8f26f2f8b25f2cf3a730049c926c7592c819290 ;;
     *) printf '' ;;
   esac
