@@ -328,3 +328,28 @@ fn the_same_switch_again_finishes_a_move_stopped_after_its_link() {
         }
     }
 }
+
+/// Before the link is made, only the journal and an account request show
+/// whose login is in `~/.claude`. When that request fails, the pending
+/// journal alone must take the command to the recovery.
+#[test]
+fn a_stopped_fill_is_no_missing_login_while_the_account_service_is_down() {
+    let f = fill_stopped_at("S1");
+    let out = f
+        .cmd(&["profile", "switch", "spare"])
+        .env("AMPLIHACK_PROFILE_USAGE_API_BASE", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    assert_no_secrets(&out);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(!err.contains("no login of its own"), "{err}");
+    assert!(f.rotate_dir().join("journal.json").exists());
+    assert_eq!(ino(&f.home_login()), Some(f.spare_ino));
+
+    f.ok(&["profile", "switch", "spare"]);
+    assert_eq!(ino(&f.home_login()), Some(f.spare_ino));
+    assert_eq!(f.ledger().unwrap()["live"], "spare");
+    assert!(!f.rotate_dir().join("journal.json").exists());
+    assert_no_amplihack_locks(&f);
+}
