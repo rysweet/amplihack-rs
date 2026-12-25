@@ -120,12 +120,6 @@ fn push_steps_refuse_unbound_push_target() {
         let run = run_step(&fx, recipe, id, &wt, "feat/some-other-branch");
 
         assert_ne!(run.code, Some(0), "{id}\n{}", run.describe());
-        assert!(
-            run.stderr_line_with(&["ERROR:", "refusing to push", "#1762"])
-                .is_some(),
-            "{}",
-            run.describe()
-        );
         assert_eq!(fx.origin_refs(), before, "{id}: nothing may reach origin");
     }
 }

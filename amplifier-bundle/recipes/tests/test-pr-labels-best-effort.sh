@@ -50,7 +50,10 @@ cat > "${WORK}/bin/gh" <<'SHIM'
 log="${GH_INVOCATIONS_LOG:?GH_INVOCATIONS_LOG must be set}"
 printf '%s\n' "$*" >> "$log"
 case "$1 $2" in
-    "label create") exit 1 ;;
+    "label create")
+        printf '%s' "$3" > "${log}.label"
+        printf 'fixture[%s] ghp_ABCDEFGHIJKLMNOPQRST\n' "$3" >&2
+        exit 1 ;;
     "issue create") echo "https://example.invalid/org/project/issues/7"; exit 0 ;;
 esac
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "edit" ]; then
@@ -147,12 +150,16 @@ grep -qE '^pr edit 4321 --add-label does-not-exist$' "${GH_LOG}" \
 label=$'does-not-exist\e\r\nnext'
 (
     export PATH="$WORK/bin:$PATH"
+    . "$REPO_ROOT/amplifier-bundle/tools/workflow_issue_tracking.sh"
     . "$REPO_ROOT/amplifier-bundle/tools/workflow_issue_create.sh"
     export ISSUE_REPO_NWO=org/project
     create_github_issue_bounded title /dev/null "$label"
 ) >/dev/null 2>"$WORK/warning"
+[[ "$(<"${GH_LOG}.label")" == "$label" ]] || fail 6 "issue label argument changed"
 warning="$(<"$WORK/warning")"
-[[ -n "$warning" && "$warning" != *[[:cntrl:]]* ]] || fail 6 "unsafe issue label diagnostic"
+[[ "$warning" == *'fixture[does-not-existnext]'* && "$warning" != *ghp_* &&
+   "${warning//$'\n'/}" != *[[:cntrl:]]* ]] ||
+    fail 6 "unsafe issue label diagnostic"
 
 run_case github 4321 "$label" 1 >/dev/null 2>"$WORK/warning"
 [[ "$(<"$GH_LOG")" == *"$label" ]] || fail 6 "label argument changed"

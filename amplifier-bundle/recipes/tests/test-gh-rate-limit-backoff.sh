@@ -46,6 +46,7 @@ ok() { PASS_COUNT=$((PASS_COUNT + 1)); echo "  PASS: $*"; }
 
 # Stop once at the handoff to the blocking child. Keep a writer open and
 # seed a line so a foreground line read fails this case without hanging it.
+stop_shell() { sh -c 'kill -TERM "$PPID"'; }
 rc=0
 (
   export GH_READ_DIR="$WORK"
@@ -55,7 +56,7 @@ rc=0
   wait() {
     unset -f wait
     printf '%s\n' "$1" > "$WORK/wait.pid"
-    sh -c 'kill -TERM "$PPID"'
+    stop_shell
     builtin wait "$1"
   }
   _gh_goal_wait_for_guidance
@@ -64,8 +65,39 @@ rc=0
 if kill -0 "$(<"$WORK/wait.pid")" 2>/dev/null; then fail "guidance wait left a child behind"; fi
 ok "one stop cancels the guidance wait and reaps the child"
 
+# Stop at the first command after fork, before the PID assignment. Release
+# and reap a missed reader ourselves so the failing case leaves no orphan.
+rc=0
+(
+  export GH_READ_DIR="$WORK/launch"
+  mkdir "$GH_READ_DIR"
+  trap 'exit 143' TERM
+  trap 'gh_goal_cancel
+        if kill -0 "$reader" 2>/dev/null; then
+          : > "$GH_READ_DIR/rate-limit.wait"
+          wait "$reader"
+          fail "guidance reader survived cancellation during launch"
+        fi' EXIT
+  previous=${!:-}
+  set -T
+  trap 'if [[ ${!:-} != "$previous" ]]; then
+          trap - DEBUG
+          reader=$!
+          stop_shell
+        fi' DEBUG
+  _gh_goal_wait_for_guidance
+) || rc=$?
+[ "$rc" = 143 ] || fail "guidance launch did not stop cleanly"
+
 # Only the linked second page completes this otherwise green reading.
 (
+  # Use only the helpers guaranteed by the bundle's launch check.
+  mkdir "$WORK/tools"
+  while read -r asset; do
+    case "$asset" in tools/*.sh) cp "$REPO_ROOT/amplifier-bundle/$asset" "$WORK/tools/" ;; esac
+  done < "$REPO_ROOT/amplifier-bundle/skills/auto-drive-to-merge/required-assets.txt"
+  unset -f gh_head_checks
+  . "$WORK/tools/workflow_gh_retry.sh"
   export GH_READ_DIR="$WORK"
   trap 'gh_goal_cancel' EXIT
   gh() {
