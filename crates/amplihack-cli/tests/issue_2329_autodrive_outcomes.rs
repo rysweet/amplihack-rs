@@ -471,6 +471,27 @@ mod runner {
     }
 
     #[test]
+    fn unnamed_pinned_recipes_are_reported_without_stopping_the_launch() {
+        let fixture = Fixture::new();
+        let recipes = fixture.bundle.join("amplifier-bundle/recipes");
+        for (file, body) in [
+            ("missing.yaml", "steps: []"),
+            ("blank.yaml", "name: '  '"),
+            ("numeric.yaml", "name: 42"),
+            ("unrelated.yaml", "name: unrelated"),
+        ] {
+            crate::support::auto_drive_light::private_file(&recipes.join(file), body);
+        }
+        let output = fixture.run("auto-drive-light", &[], false);
+        assert_child_ran("auto-drive-light", &output);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        for file in ["missing.yaml", "blank.yaml", "numeric.yaml"] {
+            assert!(stderr.contains(file), "no diagnostic for {file}");
+        }
+        assert!(!stderr.contains("unrelated.yaml"));
+    }
+
+    #[test]
     fn trusted_bundle_launches_without_any_retired_gate_files() {
         let fixture = Fixture::new();
         let output = fixture.run("auto-drive-to-merge", &["-c", "no_merge=true"], false);

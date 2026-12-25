@@ -710,6 +710,14 @@ fn assign_autodrive_state_dir(
     Ok(directory)
 }
 
+#[test]
+fn invalid_derived_state_directory_identifies_the_launch_path() {
+    let workspace = crate::commands::cleanup::run_dir::RunWorkspace::dry_runtime().unwrap();
+    let launch = Path::new("relative-launch");
+    let error = assign_autodrive_state_dir(&BTreeMap::new(), &workspace, launch).unwrap_err();
+    assert!(error.to_string().contains("relative-launch"), "{error}");
+}
+
 // The resolved agent binary is an extra argument on purpose: the caller
 // decided it once, for the pre-flight and the steps alike (issue #1481).
 #[allow(clippy::too_many_arguments)]

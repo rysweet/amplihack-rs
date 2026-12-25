@@ -898,11 +898,18 @@ mod umask_tests {
                 let (temp, home) = fake_home();
                 let bundle = home.join("amplifier-bundle");
                 fs::set_permissions(&bundle, fs::Permissions::from_mode(0o775)).unwrap();
-                assert!(LaunchBundle::prepare(&home, temp.path(), &mut authorization()).is_err());
+                let assert_refused = |path: &Path| {
+                    let error = LaunchBundle::prepare(&home, temp.path(), &mut authorization())
+                        .err()
+                        .expect("group-writable source accepted");
+                    let failure = untrusted(&error).unwrap_or_else(|| panic!("{error:#}"));
+                    assert_eq!(failure.path, fs::canonicalize(path).unwrap());
+                };
+                assert_refused(&bundle);
                 fs::set_permissions(&bundle, fs::Permissions::from_mode(0o755)).unwrap();
                 let asset = bundle.join("skills/merge-ready/SKILL.md");
                 fs::set_permissions(&asset, fs::Permissions::from_mode(0o664)).unwrap();
-                assert!(LaunchBundle::prepare(&home, temp.path(), &mut authorization()).is_err());
+                assert_refused(&asset);
             },
         );
     }
