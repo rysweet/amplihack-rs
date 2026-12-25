@@ -474,6 +474,8 @@ fn a_model_figure_kept_beside_the_new_week_is_from_before_the_reset() {
                 assert_eq!(fable(), fable_left, "{form}");
                 assert_eq!(reset_lines(f, "alder").len(), lines, "{form}");
             }
+            let line = reset_lines(f, "alder").remove(0);
+            assert!(line.contains("stored model figures"), "{line}");
             // Read again at 86%, which the reset left as it was, it stays.
             let at = t0 + 3 * STEP + 10;
             text(at, 13.0, 1.0, shown("Fable", 86.0, Some(end)));
