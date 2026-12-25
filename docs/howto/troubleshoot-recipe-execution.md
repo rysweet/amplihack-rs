@@ -126,9 +126,11 @@ amplihack recipe run /tmp/unbound-check.yaml \
   values from their canonical source instead of from context. An `AMPLIHACK_*`
   key passed to `amplihack recipe run` with `-c` or `--context-file` stops the
   run with `recipe context key "…" is reserved`; remove the key.
-  To restrict Git to local files for one command, use
-  `GIT_ALLOW_PROTOCOL=file git fetch origin` in the step. A
-  `git_allow_protocol` context value does not set Git's environment.
+- **The run stops with `recipe context key "git_allow_protocol" is reserved`.**
+  Remove the key from the context flags or file. The CLI rejects it before
+  templates or steps run. To allow only local file transport, set
+  `GIT_ALLOW_PROTOCOL=file` in the environment that starts the recipe, or
+  use `GIT_ALLOW_PROTOCOL=file git fetch origin` for one command in a step.
 - **The context key is genuinely absent.** Confirm the value is supplied via the
   recipe's `context:` block or a `-c/--context` flag; an unset, un-inferred key
   produces no environment variable.

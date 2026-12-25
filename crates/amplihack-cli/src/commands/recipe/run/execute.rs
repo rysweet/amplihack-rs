@@ -330,8 +330,6 @@ const RESERVED_ENV_DENYLIST: &[&str] = &[
     "PROMPT_COMMAND",
     "SHELLOPTS",
     "BASHOPTS",
-    // Keep Git's inherited protocol restrictions intact.
-    "GIT_ALLOW_PROTOCOL",
     // word splitting
     "IFS",
     // interpreter option injection
@@ -342,12 +340,10 @@ const RESERVED_ENV_DENYLIST: &[&str] = &[
     "RUBYOPT",
 ];
 
-/// Names whose VALUE is executed, or which select the executable that will
-/// be. Context cannot set these on either transport — see
-/// [`is_reserved_context_key`], which refuses them outright rather than
-/// merely skipping the env mirror.
+/// Names that select commands or control which protocols Git may use.
+/// [`is_reserved_context_key`] refuses them on both context transports.
 ///
-/// The Git/SSH entries are the command-running subset of
+/// The Git/SSH command selectors are the command-running subset of
 /// `install::clone::GIT_SCRUBBED_ENV`, plus the two named in
 /// `amplihack-hooks`' tmux guard ("`GIT_EXTERNAL_DIFF=…`, `GIT_SSH_COMMAND=…`
 /// and the like run their value"). Both places already classify these as
@@ -367,6 +363,9 @@ const EXECUTABLE_SELECTOR_ENV: &[&str] = &[
     "GIT_SEQUENCE_EDITOR",
     "GIT_EDITOR",
     "GIT_PAGER",
+    // Preserve Git's inherited protocol policy. The runner can recreate
+    // this variable from a lowercase context key even if the CLI skips it.
+    "GIT_ALLOW_PROTOCOL",
 ];
 
 /// `true` when `name` is a valid POSIX environment-variable identifier,
@@ -400,22 +399,18 @@ fn env_entry_bytes(name: &str, value: &str) -> usize {
     name.len() + value.len() + ENV_ENTRY_OVERHEAD_BYTES
 }
 
-/// Context cannot select an amplihack profile, restore Git routing and
-/// executable configuration that the command policy removed before launch,
-/// or name a program that this run (or anything it spawns) will execute.
+/// Context cannot select an amplihack profile, change Git protocol policy,
+/// restore scrubbed Git routing or executable configuration, or name a
+/// program that this run (or anything it spawns) will execute.
 ///
 /// Issue #2582: `pub(super)` so `context_transport::refuse_reserved_keys`
 /// applies the same predicate before it writes a context file, rather than
 /// carrying a second copy of the rule that could drift from this one.
 ///
-/// [`EXECUTABLE_SELECTOR_ENV`] names are reserved here rather than only in
-/// [`RESERVED_ENV_DENYLIST`] because they are *executable selectors*, not
-/// merely dangerous env names: their value is run, or chooses what is run.
-/// Context is untrusted input — issue bodies and third-party recipes flow
-/// into it — so these must be refused by the same rule BOTH transports
-/// consult, not dropped by the env filter alone. Dropping is wrong here: the
-/// `--set` path would still hand the pair to the runner for `{{placeholder}}`
-/// substitution even after the env mirror skipped it.
+/// [`RESERVED_ENV_DENYLIST`] filters only the CLI's environment export.
+/// The runner can still use context for templates and expose uppercase
+/// aliases to steps. Reject [`EXECUTABLE_SELECTOR_ENV`] keys before either
+/// transport delivers the context to the runner.
 ///
 /// `*_BINARY_PATH` is a suffix rule, not a list, because
 /// `amplihack_utils::launch_target` resolves `{TOOL}_BINARY_PATH` for ANY
