@@ -191,12 +191,15 @@ fn pre_compact(session: Option<&str>, transcript: Option<&Path>, extra: Value) -
 }
 
 fn session_start(session: Option<&str>, prompt: &str) -> Value {
+    // Exercise the wire format: the hook reads the prompt from SessionStart extras.
+    let input = serde_json::from_value(json!({
+        "hook_event_name": "SessionStart",
+        "session_id": session,
+        "prompt": prompt,
+    }))
+    .expect("valid SessionStart payload");
     SessionStartHook
-        .process(HookInput::SessionStart {
-            session_id: session.map(str::to_string),
-            cwd: None,
-            extra: json!({ "prompt": prompt }),
-        })
+        .process(input)
         .expect("session-start succeeds")
 }
 
