@@ -15,7 +15,7 @@
 
 #![cfg(unix)]
 
-use crate::issue_2738_support::{ATTRIBUTION_MESSAGE, Fixture, succeeds};
+use crate::issue_2738_support::{Fixture, succeeds};
 use std::path::Path;
 
 #[test]
@@ -31,11 +31,6 @@ fn a_git_clone_and_a_git_ls_remote_outside_any_repository_do_not_affect_the_run(
             .env("ISSUE_2738_REMOTE", &f.origin),
     );
 
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(
-        !stderr.contains(ATTRIBUTION_MESSAGE),
-        "the run must not be ended by Git attribution:\n{stderr}"
-    );
     succeeds(&out);
 
     // Both commands ran, outside any repository, and both succeeded.

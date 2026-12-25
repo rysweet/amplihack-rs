@@ -371,19 +371,17 @@ lines, so give it a target only you can read.
 
 ### Run directories from earlier releases
 
-A run folder written before this release can still hold `git-commands.jsonl`,
+A run folder from versions 1.2.163 through 1.2.167 can still hold `git-commands.jsonl`,
 `git-trace2/`, `git-recording.json` or `diagnostics/`, and its `run.json` can
 still carry a `git_recording` object. Nothing writes or reads them now, and a
 `run.json` that carries the field still parses.
 
-Nothing removes them either. They sit at the top level of the run folder,
-outside the disposable `runtime/` directory the runner deletes when a run
-ends, and they belong to none of the categories the cleanup sweep collects
-(`run-tmp`, `run-worktree`, `run-target`). Run folders themselves
-are never pruned, so an old recording stays until you delete its folder
-yourself. `git-commands.jsonl` recorded the full command line of every Git
-process the run started, which can carry credentials, so treat an old run
-folder as readable only by you. See
+Look at the top level of each old run folder, outside the disposable
+`runtime/` directory. Restrict access before inspecting it. Recordings can
+include command arguments, working directories and Git environment values,
+which can contain credentials. Delete `git-commands.jsonl`, `git-trace2/`
+and `git-recording.json` by hand when you no longer need them. The cleanup
+sweep leaves these files alone. See
 [Clean up after recipe runs](../howto/clean-up-after-recipe-runs.md).
 
 ## Configuration

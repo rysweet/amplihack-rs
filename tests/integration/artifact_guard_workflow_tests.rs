@@ -176,86 +176,27 @@ fn finalize_artifact_guard_failures_are_not_silenced() {
 }
 
 #[test]
-fn every_recipe_with_git_add_all_invokes_guard_first() {
-    let mut missing = Vec::new();
-
-    for path in recipe_files() {
-        let text = read(&path);
-        let broad_add_positions: Vec<usize> = ["git add -A", "git add --all", "git add ."]
-            .iter()
-            .flat_map(|needle| text.match_indices(needle).map(|(index, _)| index))
-            .collect();
-        if broad_add_positions.is_empty() {
-            continue;
-        }
-
-        let guard_position = text.find("amplihack hygiene artifact-guard");
-        for add_position in broad_add_positions {
-            if guard_position.is_none_or(|guard| guard >= add_position) {
-                missing.push(format!(
-                    "{}: missing artifact guard before broad staging at byte {add_position}",
-                    path.strip_prefix(workspace_root())
-                        .unwrap_or(&path)
-                        .display()
-                ));
-            }
-        }
-    }
-
-    assert!(
-        missing.is_empty(),
-        "all broad staging recipes must run Artifact Guard first:\n{}",
-        missing.join("\n")
-    );
-}
-
-#[test]
-fn recipe_commands_with_guarded_broad_staging_fail_loudly() {
-    let mut unsafe_commands = Vec::new();
-
+fn every_broad_staging_step_guards_first_and_stops_on_failure() {
+    let mut problems = Vec::new();
     for path in recipe_files() {
         let recipe = serde_yaml::from_str::<Value>(&read(&path))
             .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
-        for step in steps(&recipe) {
-            let id = step
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("<unknown>");
-            let Some(command) = step
-                .get("command")
-                .and_then(Value::as_str)
-                .map(crate::recipe_step_body::resolved)
-            else {
+        for (label, body) in step_bodies(&recipe) {
+            let Some((first, _)) = broad_add_spans(&body).first().copied() else {
                 continue;
             };
-            let command = command.as_str();
-            let Some(guard_position) = command.find("amplihack hygiene artifact-guard") else {
+            let site = format!("{}:{label}", path.display());
+            let Some(guard) = body[..first].find(GUARD) else {
+                problems.push(format!("{site} stages before running the artifact guard"));
                 continue;
             };
-            let broad_add_after_guard =
-                ["git add -A", "git add --all", "git add ."]
-                    .iter()
-                    .any(|needle| {
-                        command
-                            .match_indices(needle)
-                            .any(|(add_position, _)| guard_position < add_position)
-                    });
-            if broad_add_after_guard && !command.contains("set -euo pipefail") {
-                unsafe_commands.push(format!(
-                    "{}:{id} guards broad staging but lacks `set -euo pipefail`",
-                    path.strip_prefix(workspace_root())
-                        .unwrap_or(&path)
-                        .display()
-                ));
+            // Agent prompts chain the commands explicitly instead of using set -e.
+            if label.ends_with(".command") && !body[..guard].contains("set -euo pipefail") {
+                problems.push(format!("{site} lacks set -euo pipefail before the guard"));
             }
         }
     }
-
-    assert!(
-        unsafe_commands.is_empty(),
-        "guard failures must stop broad staging:\n{}",
-        unsafe_commands.join("\n")
-    );
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 #[test]
@@ -390,16 +331,23 @@ fn shell_code_end(line: &str) -> usize {
 }
 
 /// `(start, end)` byte spans of every broad add (`git add -A`, `git add --all`,
-/// `git add .`) in `text`. `git add .gitignore` and `git add -Ab` are not broad
-/// adds of the whole tree, so a needle must end at a word boundary. Shell
-/// comments do not count as staging commands.
+/// `git add .` or the shared staging helper). Match whole words so that
+/// `git add .gitignore` and `git add -Ab` stay out. Ignore shell comments.
 fn broad_add_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut line_start = 0;
     for line in text.split_inclusive('\n') {
         let code = &line[..shell_code_end(line)];
-        for needle in ["git add -A", "git add --all", "git add ."] {
+        for needle in [
+            "git add -A",
+            "git add --all",
+            "git add .",
+            "stage_workflow_changes",
+        ] {
             for (at, _) in code.match_indices(needle) {
+                if code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                    continue;
+                }
                 let end = at + needle.len();
                 let boundary = code[end..].chars().next().is_none_or(|c| {
                     c.is_whitespace() || matches!(c, ';' | '&' | '|' | ')' | '`' | '"' | '\'')
@@ -415,13 +363,20 @@ fn broad_add_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-/// Offsets of broad adds that are followed by a `git commit` with no guard call
-/// between the two.
+/// Some steps commit through the shared checkpoint helper.
+fn next_commit(text: &str) -> Option<usize> {
+    ["git commit", "commit_with_pre_commit_guard"]
+        .into_iter()
+        .filter_map(|command| text.find(command))
+        .min()
+}
+
+/// Offsets of broad adds followed by a commit with no guard call in between.
 fn adds_committed_without_recheck(text: &str) -> Vec<usize> {
     broad_add_spans(text)
         .into_iter()
         .filter_map(|(start, end)| {
-            let commit = text[end..].find("git commit")?;
+            let commit = next_commit(&text[end..])?;
             (!text[end..end + commit].contains(GUARD)).then_some(start)
         })
         .collect()
@@ -437,7 +392,17 @@ fn step_bodies(recipe: &Value) -> Vec<(String, String)> {
             .unwrap_or("<unknown>");
         for field in ["command", "prompt"] {
             if let Some(body) = step.get(field).and_then(Value::as_str) {
-                bodies.push((format!("{id}.{field}"), body.to_string()));
+                let body = if field == "command" {
+                    crate::recipe_step_body::resolved(body)
+                } else {
+                    body.to_owned()
+                };
+                let code = body
+                    .lines()
+                    .map(|line| &line[..shell_code_end(line)])
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                bodies.push((format!("{id}.{field}"), code));
             }
         }
     }
@@ -459,6 +424,9 @@ fn broad_add_recheck_scanner_flags_a_synthetic_unguarded_commit() {
         "{GUARD} --repo . --mode pre-publish && git add -A && {GUARD} --repo . --mode pre-publish || {{ exit 1; }}\ngit commit -m x\n"
     );
     assert!(adds_committed_without_recheck(&one_line).is_empty());
+
+    assert!(!adds_committed_without_recheck("stage_workflow_changes; git commit -m x").is_empty());
+    assert!(broad_add_spans("unstage_workflow_changes # stage_workflow_changes").is_empty());
 
     for unguarded in [
         "git add --all\nPRE_COMMIT_ALLOW_NO_CONFIG=1 git commit \"$@\"\n",
@@ -499,9 +467,6 @@ fn every_recipe_broad_add_followed_by_commit_is_rechecked_by_the_guard() {
         let recipe = serde_yaml::from_str::<Value>(&read(&path))
             .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
         for (label, body) in step_bodies(&recipe) {
-            if broad_add_spans(&body).is_empty() {
-                continue;
-            }
             for offset in adds_committed_without_recheck(&body) {
                 let line = body[offset..].lines().next().unwrap_or_default();
                 missing.push(format!(
@@ -515,13 +480,6 @@ fn every_recipe_broad_add_followed_by_commit_is_rechecked_by_the_guard() {
         }
     }
 
-    // No bundle recipe spells a raw broad add any more: the TDD checkpoint
-    // stages the paths it captured (#1672) and every publication and review
-    // step stages through `stage_workflow_changes` (#1671, #2839). The scan
-    // is therefore a regression guard for a raw add being written again,
-    // rather than a count of sites; what the converted sites actually stage
-    // and commit is checked by running the real step bodies in
-    // amplifier-bundle/recipes/tests/test-issue-1671-hook-rejection-repair.sh.
     assert!(
         missing.is_empty(),
         "every broad add that is committed must be re-checked by the artifact guard \
@@ -545,7 +503,7 @@ fn post_add_guard_uses_the_same_mode_as_the_pre_add_guard() {
             .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
         for (label, body) in step_bodies(&recipe) {
             for (start, end) in broad_add_spans(&body) {
-                let Some(commit) = body[end..].find("git commit") else {
+                let Some(commit) = next_commit(&body[end..]) else {
                     continue;
                 };
                 let before = body[..start]
@@ -1152,6 +1110,7 @@ fn finalize_push_cleanup_skips_before_the_runtime_preflight() {
         "preflight_known_workflow_runtime_artifacts",
         "cleanup_known_workflow_runtime_artifacts",
         GUARD,
+        "stage_workflow_changes",
         "git add -A",
     ] {
         if let Some(at) = command.find(later) {

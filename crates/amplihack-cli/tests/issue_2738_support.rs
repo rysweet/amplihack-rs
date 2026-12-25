@@ -309,8 +309,3 @@ pub(crate) fn succeeds(out: &Output) {
         String::from_utf8_lossy(&out.stderr)
     );
 }
-
-/// The message #2737 ended every auto-drive with. Nothing in the tree may
-/// produce it once the tracer is gone.
-pub(crate) const ATTRIBUTION_MESSAGE: &str =
-    "cannot attribute an observed Git command to its repository/index";

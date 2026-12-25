@@ -45,26 +45,15 @@
 //! case's files, not only inferred: the launch dropped the block, which is
 //! what this test reproduces with the launcher of those releases.
 //!
-//! Mixed versions. Two further tests start the run with an older release's
-//! `amplihack` (`recipe run`), then send and read guidance with the binary
-//! under test, as happens when a release is installed while a run is going:
+//! Mixed versions (#3210). On a push to main, mixed-version-guidance.yml
+//! verifies the last published release and runs the two `mixed_` cases.
+//! That release starts the run. Both its launcher and the new launcher must
+//! deliver guidance to the next step, and the current reader must see it.
 //!
-//! - the older release's launcher still starts the steps: the entry is
-//!   reported as not yet read, never as read, and once the run has ended the
-//!   reader says so;
-//! - this release's launcher starts the steps (the runner starts each step
-//!   through `amplihack` on `PATH`, which the new release replaces): the
-//!   next agent step takes the block and the entry is reported as read.
-//!
-//! They need an older release binary, which CI does not have, so they are
-//! marked `#[ignore]` and run by hand before a release:
-//!
-//! ```console
-//! $ AMPLIHACK_3162_OLD_AMPLIHACK=~/.amplihack/releases/1.2.215/bin/amplihack \
-//!     cargo test -p amplihack-cli --test cli_integration -- --ignored issue_3162_nested_recipe_guidance::mixed_
-//! ```
-//!
-//! Run explicitly without the variable, they fail and say what is missing.
+//! To check a release from before stdin delivery (1.2.215 to 1.2.219),
+//! set `AMPLIHACK_3162_OLD_AMPLIHACK` to that binary and run
+//! `cargo test -p amplihack-cli --test cli_integration -- --ignored issue_3162_nested_recipe_guidance::legacy_`.
+//! That launcher dropped the block, so the entry must stay unread.
 
 #![cfg(unix)]
 
@@ -397,8 +386,8 @@ fn run_started_by_the_old_release(n: &Nested, launcher: &Path) -> (PathBuf, Stri
 }
 
 #[test]
-#[ignore = "needs an older release binary in AMPLIHACK_3162_OLD_AMPLIHACK; run by hand before a release"]
-fn mixed_a_run_and_launcher_of_an_older_release_are_read_as_not_yet_read() {
+#[ignore = "needs a launcher from before #3190 in AMPLIHACK_3162_OLD_AMPLIHACK"]
+fn legacy_launcher_that_drops_stdin_guidance_leaves_it_unread() {
     let n = Nested::new();
     let old = old_release();
     let (run_guidance, entry) = run_started_by_the_old_release(&n, &old);
@@ -432,10 +421,20 @@ fn mixed_a_run_and_launcher_of_an_older_release_are_read_as_not_yet_read() {
 }
 
 #[test]
-#[ignore = "needs an older release binary in AMPLIHACK_3162_OLD_AMPLIHACK; run by hand before a release"]
+#[ignore = "needs the previous published release in AMPLIHACK_3162_OLD_AMPLIHACK"]
+fn mixed_a_run_and_launcher_of_the_previous_release_deliver_guidance() {
+    assert_guidance_delivered(&old_release());
+}
+
+#[test]
+#[ignore = "needs the previous published release in AMPLIHACK_3162_OLD_AMPLIHACK"]
 fn mixed_a_run_of_an_older_release_takes_guidance_through_this_launcher() {
+    assert_guidance_delivered(&amplihack_bin());
+}
+
+fn assert_guidance_delivered(launcher: &Path) {
     let n = Nested::new();
-    let (run_guidance, entry) = run_started_by_the_old_release(&n, &amplihack_bin());
+    let (run_guidance, entry) = run_started_by_the_old_release(&n, launcher);
 
     // The next agent step: its own prompt, then exactly one block.
     let p2 = n.record("prompt.2");

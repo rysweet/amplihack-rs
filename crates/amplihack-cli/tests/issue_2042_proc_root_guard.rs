@@ -278,7 +278,7 @@ fn no_test_lets_a_profile_command_read_the_host_proc() {
     );
 }
 
-const BAD: [(&str, Rule); 9] = [
+const BAD: [(&str, Rule); 12] = [
     (
         "fn run() {\n    let out = Command::new(amplihack_bin()).args([\"profile\", \"list\"]).output();\n}\n",
         Rule::A,
@@ -318,10 +318,27 @@ const BAD: [(&str, Rule); 9] = [
         "fn hold() -> Child {\n    Command::new(\"sleep\").arg(\"600\").spawn().unwrap()\n}\nfn run(fake: &FakeProc, pid: u32) {\n    fake.link_own(pid);\n}\n",
         Rule::E,
     ),
+    (
+        "fn run() {\n    Command::new(\n        amplihack_bin(),\n    ).arg(\"sessions\");\n}\n",
+        Rule::A,
+    ),
+    (
+        "fn run() {\n    Command::new(\n        root.path().join(\"bin/amplihack\"),\n    ).args([\"profile\", \"list\"]).output().unwrap();\n}\n",
+        Rule::A,
+    ),
+    (
+        "fn run() {\n    Command::new(target_dir().join(\"amplihack\")).arg(\"profile\");\n}\n",
+        Rule::A,
+    ),
 ];
 
 const GOOD: &str = r#"
 // A comment may say env_remove(PROC_ROOT_ENV) or link_own(1).
+fn other_program() {
+    Command::new(
+        "echo",
+    ).arg("amplihack");
+}
 fn base(args: &[&str]) -> Command {
     let mut c = isolated(amplihack_bin());
     c.env_clear();
@@ -360,6 +377,7 @@ fn scanner_flags_each_bad_sample_and_passes_the_good_one() {
     assert_eq!(scan(BAD[5].0), [(3, Rule::E)]);
     assert_eq!(scan(BAD[7].0), [(3, Rule::D)]);
     assert_eq!(scan(BAD[8].0), [(5, Rule::E)]);
+    assert_eq!(scan(BAD[10].0), [(2, Rule::A)]);
 }
 
 #[test]

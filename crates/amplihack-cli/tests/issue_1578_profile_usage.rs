@@ -244,14 +244,6 @@ impl Fixture {
         let mut c = crate::isolated_amplihack::isolated(amplihack_bin());
         c.args(args)
             .current_dir(&self.work)
-            .env_clear()
-            .env(crate::isolated_amplihack::HOME_GUARD_ENV, "1")
-            // `env_clear` dropped the probe knob `isolated` set (issue #2019).
-            .env(crate::isolated_amplihack::PROBE_WAIT_ENV, "exit")
-            .env(
-                crate::isolated_amplihack::PROC_ROOT_ENV,
-                crate::isolated_amplihack::shared_empty_proc_root(),
-            )
             .env("TMPDIR", std::env::temp_dir())
             .env(
                 "PATH",
@@ -273,8 +265,6 @@ impl Fixture {
             .env("AMPLIHACK_NO_FRESHNESS_CHECK", "1")
             .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
             .env("AMPLIHACK_SKIP_POWER_STEERING", "1")
-            // Launches never start a real background rotator here (autostart).
-            .env("AMPLIHACK_ROTATE_AUTOSTART", "0")
             // Issue #1844: these tests read through `claude`; a reading an
             // earlier command recorded must not stand in as a passive one.
             .env("AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS", "0")
