@@ -174,6 +174,31 @@ else
     fail "DYNAMIC-install-root" "pr-review ladder did not resolve via \${HOME}/.amplihack (rc=${rc}): ${out}"
 fi
 
+# The recursion guard is a control. Neither checkout may supply it (#2762).
+guard=amplifier-bundle/tools/smart_recursion_guard_step.sh
+mkdir -p "${TMP_REPO}/amplifier-bundle/tools"
+for root in "$TMP_REPO" "$TMP_REPO_PATH"; do
+    echo 'echo checkout' > "$root/$guard"
+done
+echo 'echo installed' > "$TMP_HOME/.amplihack/$guard"
+guard_step=$(awk '/- id: "derive-recursion-guard"/ { step=1 }
+    step && /^    command: \|/ { body=1; next }
+    body && /^    output:/ { exit }
+    body { print substr($0, 7) }' "$RECIPES/smart-execute-routing.yaml")
+run_guard() (
+    cd "$TMP_REPO" || exit 3
+    env -i PATH="$PATH" HOME="$TMP_HOME" REPO_PATH="$TMP_REPO_PATH" bash -c "$guard_step"
+)
+if out=$(run_guard) && [[ "$out" == installed ]]; then
+    pass guard "used the installed guard"
+else
+    fail guard "expected the installed guard, got '$out'"
+fi
+rm "$TMP_HOME/.amplihack/$guard"
+rc=0
+run_guard >/dev/null 2>&1 || rc=$?
+[[ $rc == 2 ]] || fail guard "expected missing-helper exit 2 with only checkout copies, got $rc"
+
 echo ""
 echo "--- Summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ---"
 [[ ${FAIL_COUNT} -gt 0 ]] && exit 1
