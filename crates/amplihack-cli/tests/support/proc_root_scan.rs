@@ -49,13 +49,26 @@ fn raw_binary_line(body: &[(usize, &str)]) -> Option<usize> {
         for (at, call) in line.match_indices("Command::new(") {
             let argument = std::iter::once(&line[at + call.len()..])
                 .chain(body[i + 1..].iter().map(|(_, text)| *text));
-            for part in argument {
-                let end = part.find([')', ';']).unwrap_or(part.len());
-                if part[..end].contains("amplihack") {
-                    return Some(number);
-                }
-                if end < part.len() {
-                    break;
+            // A path can call several methods before it names the binary.
+            // Only the closing parenthesis of Command::new ends the argument.
+            let mut depth = 1;
+            let mut quoted = false;
+            'argument: for part in argument {
+                let mut chars = part.char_indices();
+                while let Some((at, ch)) = chars.next() {
+                    match ch {
+                        'a' if part[at..].starts_with("amplihack") => return Some(number),
+                        '"' => quoted = !quoted,
+                        '\\' if quoted => {
+                            chars.next();
+                        }
+                        _ if quoted => {}
+                        '/' if part[at..].starts_with("//") => break,
+                        '(' => depth += 1,
+                        ')' if depth == 1 => break 'argument,
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
                 }
             }
         }
