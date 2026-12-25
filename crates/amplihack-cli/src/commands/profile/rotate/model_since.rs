@@ -8,14 +8,31 @@ use super::super::super::decide::target_seen::Extra;
 use super::super::super::ledger::RotateLedger;
 use super::super::super::ledger::high_water::reset_seen::{self, Read};
 use super::super::Measurement;
+use super::Known;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
+use crate::commands::profile::usage_older::Figure;
 use crate::commands::profile::usage_parse::UsageWindow;
 use std::collections::BTreeMap;
 
 /// Issue #4031: when a login's model figures start to count, by login, for
 /// those whose allowance was reset in mid-window.
 pub(in crate::commands::profile::rotate) type Cuts = BTreeMap<ProfileName, i64>;
+
+/// Issue #4125: when a stored model week was read, and the all-models week read
+/// with it.
+pub(in crate::commands::profile::rotate) type StoredWeek = (i64, Option<Figure>);
+
+impl Known {
+    /// Issue #4125: its stored model weeks.
+    pub(in crate::commands::profile::rotate) fn weeks(&self) -> Vec<StoredWeek> {
+        let all = |w: &UsageWindow| self.all_models.get(&w.label).copied();
+        let weeks = self.stored.iter();
+        weeks
+            .filter_map(|w| Some((w.observed_at?, all(w))))
+            .collect()
+    }
+}
 
 /// Issue #4031: takes the peaks that a reset ended out of `ledger`, the copy
 /// a decision made at `t` on `probes` reads ([`reset_seen::lift`]).
@@ -29,8 +46,7 @@ pub(in crate::commands::profile::rotate) fn lift<'a>(
     let Some(l) = ledger else {
         return Cuts::new();
     };
-    let rechecked = extra.rechecked.as_ref();
-    let read = Read { at, rechecked };
+    let read = Read { at, extra };
     let mut cut = |n, p| reset_seen::lift(&ctx.stored.lows, l, (n, p), read, t);
     probes
         .filter_map(|(n, p)| Some((n.clone(), cut(n, p)?)))
@@ -41,6 +57,16 @@ pub(in crate::commands::profile::rotate) fn lift<'a>(
 pub(super) fn since(windows: &[UsageWindow], at: i64, cut: Option<i64>) -> Vec<UsageWindow> {
     let counts = |w: &&UsageWindow| cut.is_none_or(|cut| w.observed_at.unwrap_or(at) >= cut);
     windows.iter().filter(counts).cloned().collect()
+}
+
+/// Issue #4125: takes the model weeks from before `cut` out of `probe` itself: a
+/// stored reading comes with the stored model weeks.
+pub(super) fn drop_own(probe: &mut Probed, measured_at: i64, cut: Option<i64>) {
+    let own = &probe.windows.week_models;
+    let counted = since(own, probe.observed_at.unwrap_or(measured_at), cut);
+    if counted.len() < own.len() {
+        probe.set_model_weeks(counted);
+    }
 }
 
 /// Issue #4031: [`lift`] for one reading of the cycle `m`.

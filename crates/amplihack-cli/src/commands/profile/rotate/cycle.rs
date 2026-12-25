@@ -383,7 +383,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             swapped_at,
             on_credit: fb.on_credit && outcome != CycleOutcome::Alerted,
             limited: &saw.extra.limited,
-            resets: (saw.extra.rechecked.as_ref(), &unrecorded), // Issue #4031.
+            resets: (&saw.extra, &unrecorded), // Issue #4031.
         },
     )?;
     super::prelude::shared_live::release(ctx, lock); // #3157: the record at once

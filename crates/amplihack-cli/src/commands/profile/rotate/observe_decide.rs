@@ -46,9 +46,6 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let mut ledger = super::super::spend_blocks::model_check::load(ctx, &extra.model_accepted)?;
     let t = (ctx.now)();
     let live_name = snap.measured_live();
-    let named =
-        (live_name.map(|n| (n, &probe)).into_iter()).chain(probes.iter().map(|(n, p)| (n, p)));
-    let cuts = super::model_evidence::lift(ctx, &mut ledger, named, (measured_at, extra), t); // #4031
     let mut extra = extra.clone();
     let known = extra.model_evidence.get_or_insert_with(|| {
         let names = live_name
@@ -56,6 +53,10 @@ pub(in crate::commands::profile::rotate) fn decide_with(
             .chain(probes.iter().map(|(name, _)| name));
         super::model_evidence::snapshot(ctx, snap, names, t).into()
     });
+    let known = known.clone();
+    let named =
+        (live_name.map(|n| (n, &probe)).into_iter()).chain(probes.iter().map(|(n, p)| (n, p)));
+    let cuts = super::model_evidence::lift(ctx, &mut ledger, named, (measured_at, &extra), t); // #4031
     let model_probes = live_name
         .map(|name| (name, &mut probe))
         .into_iter()
@@ -63,7 +64,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     super::model_evidence::apply(
         ctx,
         snap,
-        known,
+        &known,
         model_probes,
         (ledger.as_ref(), &cuts), // Issue #3706: the high-water marks and the model records.
         measured_at,

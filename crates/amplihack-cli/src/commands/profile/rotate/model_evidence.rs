@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 /// Issue #4031: the figures from before a login's allowance was reset.
 #[path = "model_since.rs"]
 mod model_since;
-pub(in crate::commands::profile::rotate) use model_since::{Cuts, lift};
-use model_since::{cut_of, since};
+pub(in crate::commands::profile::rotate) use model_since::{Cuts, StoredWeek, lift};
+use model_since::{cut_of, drop_own, since};
 #[path = "model_risen.rs"]
 mod model_risen;
 use model_risen::stored_weeks;
@@ -31,6 +31,8 @@ pub(in crate::commands::profile::rotate) struct Known {
     /// Issue #4035: by model label, the all-models week when the stored week
     /// of the model was last read.
     all_models: BTreeMap<String, Figure>,
+    /// Issue #4125: when the stored reading was read, if it was read directly.
+    pub(in crate::commands::profile::rotate) direct_at: Option<i64>,
 }
 
 impl Known {
@@ -104,12 +106,15 @@ pub(super) fn snapshot<'a>(
             let models = stored_weeks(stored.as_ref(), name, account.usage_key(), now);
             let read = models.iter();
             let all_models = read.filter_map(|(w, all)| Some((w.label.clone(), (*all)?)));
+            let last = |s: &StoredUsage| s.reading(name.as_str(), i64::MAX, now);
+            let last = stored.as_ref().and_then(last).filter(|r| r.direct);
             Some((
                 name.clone(),
                 Known {
                     account: account.clone(),
                     all_models: all_models.collect(),
                     stored: models.into_iter().map(|(week, _)| week).collect(),
+                    direct_at: last.map(|r| r.observed_at),
                 },
             ))
         })
@@ -174,6 +179,7 @@ fn evidence(
     let previous = ctx.stored.models(key).unwrap_or_default();
     let previous = since(previous, measured_at, cut);
     let previous = Some((measured_at, previous.as_slice()));
+    drop_own(probe, measured_at, cut);
     let stale = high_water.is_some_and(|h| h.below_aggregate(name.as_str(), probe, now));
     update(probe, key, &stored, previous, measured_at, now, stale);
 }
