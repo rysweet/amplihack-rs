@@ -67,10 +67,12 @@ The command parses `gh pr checks <num> --json name,state,link,completedAt` and c
 | `QUEUED` | Still running |
 | `IN_PROGRESS` | Still running |
 
-A check in a "still running" state that has a completion time is finished. The
-command reads `gh pr view <num> --json statusCheckRollup` and classifies it by
-the conclusions of the rows with its name and link: failed if one failed, still
-running if one has no conclusion or no row matches, and otherwise passed.
+A check in a state that the table does not list, such as `STALE`, also counts as
+still running. When a check that counts as still running has a completion time,
+the command reads `gh pr view <num> --json statusCheckRollup` and classifies it
+by the conclusions of the rows with its name and link: failed if one failed,
+passed if every one passed, and otherwise still running. That last case covers
+no matching row, a row with no conclusion and a `STALE` conclusion.
 
 The poll loop continues while any check is in a "still running" state. When all checks reach a terminal state, the command either merges (all passed) or exits with failure details.
 
