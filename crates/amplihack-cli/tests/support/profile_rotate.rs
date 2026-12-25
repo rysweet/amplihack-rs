@@ -49,6 +49,8 @@ pub use super::amplihack_bin::amplihack_bin;
 use super::exec_stub::write_executable;
 use super::wait::{CEILING, output_within, wait_until};
 
+/// The knob file of [`Fixture::appear_at_identity_request`].
+const APPEAR: &str = "appear";
 /// Debug-build knobs that raise the identity budget and read timeout.
 pub const IDENTITY_BUDGET_ENV: &str = "AMPLIHACK_TEST_IDENTITY_BUDGET_SECS";
 pub const IDENTITY_READ_TIMEOUT_ENV: &str = "AMPLIHACK_TEST_IDENTITY_READ_TIMEOUT_SECS";
@@ -479,6 +481,18 @@ impl Fixture {
             &self.root.join(".auto-switch.d/usage.json"),
             &serde_json::json!({"version": 1, "accounts": accounts}).to_string(),
         );
+    }
+
+    /// Moves `from` to `to` while the `nth` identity request from now is
+    /// waiting for its answer.
+    pub fn appear_at_identity_request(&self, nth: usize, from: &Path, to: &Path) {
+        let knob = format!("{nth}\n{}\n{}\n", from.display(), to.display());
+        fs::write(self.canned.join(APPEAR), knob).unwrap();
+    }
+
+    /// The move asked for has not happened yet.
+    pub fn appearance_pending(&self) -> bool {
+        self.canned.join(APPEAR).exists()
     }
 
     /// Issue #1962: what the fake usage endpoint answers for `p`, with both
@@ -1070,6 +1084,24 @@ impl IdentityEndpoint {
     }
 }
 
+/// [`Fixture::appear_at_identity_request`]: counts one identity request and,
+/// on the named one, moves the file before that request is answered.
+fn appear_when_due(canned: &Path) {
+    let knob = canned.join(APPEAR);
+    let Ok(text) = fs::read_to_string(&knob) else {
+        return;
+    };
+    let mut lines = text.lines();
+    let left: usize = lines.next().unwrap().parse().unwrap();
+    let (from, to) = (lines.next().unwrap(), lines.next().unwrap());
+    if left > 1 {
+        fs::write(&knob, format!("{}\n{from}\n{to}\n", left - 1)).unwrap();
+    } else {
+        fs::rename(from, to).unwrap();
+        fs::remove_file(&knob).unwrap();
+    }
+}
+
 /// Answers one request. A read error, a timeout or an early end of input
 /// ends this connection without an answer; a failed write is the client's
 /// concern. Request data is never echoed.
@@ -1115,6 +1147,11 @@ fn serve_identity(
                 .collect();
             block = bytes.and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
         }
+    }
+    if profile {
+        // The lock also keeps two requests from counting down at once.
+        let _one = requests.lock().unwrap();
+        appear_when_due(canned);
     }
     let direct = block
         .as_ref()

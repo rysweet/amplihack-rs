@@ -497,6 +497,43 @@ fn switch_never_fills_over_something_in_home() {
     assert_eq!(left(&f), before, "the damaged file stays");
 }
 
+/// A sign-in to `~/.claude` that lands while the fill waits for any of its
+/// account reads stays, and the refusal says that it appeared.
+#[test]
+fn a_login_that_appears_during_a_fill_is_reported_as_one_that_appeared() {
+    let mut reached = 0;
+    for nth in 1.. {
+        let f = empty_home();
+        let aside = f.tmp.path().join("own-login");
+        private_file(&aside, &fs::read_to_string(f.slot("extra")).unwrap());
+        let own = fs::symlink_metadata(&aside).unwrap().ino();
+        f.appear_at_identity_request(nth, &aside, &f.home_login());
+        let out = f.run(&["profile", "switch", "spare"]);
+        if f.appearance_pending() {
+            break; // The switch makes fewer than `nth` account reads.
+        }
+        reached = nth;
+        let err = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "request {nth}: {err}");
+        assert!(
+            err.contains(
+                "swap refused: a login appeared in ~/.claude; it stays and nothing was moved"
+            ),
+            "request {nth}: {err}"
+        );
+        assert_eq!(ino(&f.home_login()), Some(own), "request {nth}");
+        assert_eq!(ino(&f.slot("spare")), Some(f.spare_ino), "request {nth}");
+        assert!(f.ledger().is_none(), "request {nth}");
+        assert!(!pin_path(&f).exists(), "request {nth}");
+        assert!(
+            !f.rotate_dir().join("journal.json").exists(),
+            "request {nth}"
+        );
+        assert_log_clean(&f);
+    }
+    assert!(reached >= 3, "only {reached} account reads");
+}
+
 #[test]
 fn an_empty_home_is_not_filled_with_a_login_that_switch_turns_away() {
     let f = empty_home();
