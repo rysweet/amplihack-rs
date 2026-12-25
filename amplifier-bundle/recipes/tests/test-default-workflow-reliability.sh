@@ -1690,6 +1690,8 @@ ping @someone and @org/team|ping `@someone` and `@org/team`
 mail a@b.com|mail a@b.com
 `code @x` then @y|`code @x` then `@y`
 @a@b|`@a@b`
+a ` b @x|a \` b `@x`
+``a ` @x`` then @y|``a ` @x`` then `@y`
 no mentions here|no mentions here
 ROWS
 

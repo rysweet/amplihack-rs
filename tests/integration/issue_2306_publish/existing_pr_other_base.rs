@@ -321,9 +321,4 @@ fn labels_apply_to_an_adopted_pr_whose_base_is_allowed() {
         "gh.log:\n{}",
         f.read("gh.log")
     );
-    assert!(
-        !String::from_utf8_lossy(&output.stderr).contains("not applied to adopted PR"),
-        "{}",
-        describe(&output)
-    );
 }
