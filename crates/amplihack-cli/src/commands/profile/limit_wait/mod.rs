@@ -1069,7 +1069,7 @@ impl Waiter {
                         since: now,
                     };
                     let waited_from = std::time::Instant::now();
-                    let end = wait::wait(&p, &mut deps);
+                    let end = wait::wait_from(&p, now, &mut deps);
                     // Real time, not the test clock: auto-drive compares it
                     // with its own wall time (issue #1743).
                     ledger::record(waited_from.elapsed());

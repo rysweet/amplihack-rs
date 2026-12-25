@@ -768,13 +768,9 @@ The selection described above applies only to `github` hosts.
 - **Incidental open issues can be reused.** When no marked reference passes,
   a bare `#N` that is an open issue in this repository is still reused. A task
   that mentions an unrelated open issue in passing can attach to it, and
-  step-03c does not catch this. Use `issue_number` or a marker such as
-  `Issue #N` to avoid it.
-- **A bare-selected issue can be closed on merge.** On GitHub, `step-15-commit-push` writes
-  `Closes #N` into the commit message when the diff contains more than planning
-  documents (`workflow_issue_reference.sh --keyword`). If a bare `#N` selected
-  an unrelated open issue, merging the pull request closes that issue. A
-  follow-up proposes using `Refs #N` for bare selections.
+  step-03c does not catch this. The pull request only refers to such an issue
+  (`Refs #N`), so merging does not close it (#1603). Use `issue_number` or a
+  marker such as `Issue #N` to avoid attaching to it.
 - **Lookup latency.** Each lookup has a 30-second timeout, so five failing
   lookups can delay the create path by up to 150 seconds. Normal lookups
   take well under a second.

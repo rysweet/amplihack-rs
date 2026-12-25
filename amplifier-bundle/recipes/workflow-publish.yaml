@@ -196,7 +196,7 @@ steps:
       # under-linking costs a manual close, over-linking closes a live bug silently.
       HOST_TYPE="${REMOTE_HOST_TYPE:-other}"
       CLOSE_KW="Refs"; IR=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/workflow_issue_reference.sh" ] && { IR="$c/amplifier-bundle/tools/workflow_issue_reference.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
-      if [ -n "$IR" ]; then CLOSE_KW="$(git diff --cached --name-only | bash "$IR" --keyword)" || CLOSE_KW="Refs"; else echo "WARNING: workflow_issue_reference.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack) — using the non-closing 'Refs' keyword (#1361)" >&2; fi
+      if [ -n "$IR" ]; then CLOSE_KW="$(git diff --cached --name-only | bash "$IR" --keyword)" || CLOSE_KW="Refs"; else echo "WARNING: workflow_issue_reference.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack) — using the non-closing 'Refs' keyword (#1361)" >&2; fi; case "${RECIPE_VAR_issue_creation:-}" in *tracking_issue_kind=bare*) CLOSE_KW="Refs" ;; esac  # #1603
       case "$HOST_TYPE" in
         github) ISSUE_REF="${CLOSE_KW} ${ISSUE_TAG}"; ISSUE_IMPL="issue ${ISSUE_TAG}" ;;
         azdo)   ISSUE_REF="AB#${ISSUE_NUMBER}"; ISSUE_IMPL="AB#${ISSUE_NUMBER}" ;;

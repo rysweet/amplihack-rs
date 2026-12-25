@@ -548,10 +548,10 @@ must equal this reference exactly. Step-03 and step-16 fail when it does not.
 
 ## What strict delivery does not do
 
-- It adds no text to any agent prompt. The guarantees come from the steps
-  above, not from instructions to an agent. A caller that wants the agents told
+- It adds no text to any agent prompt. A caller that wants the agents told
   about its constraints puts them in `requirements`, which step-02 receives
-  verbatim.
+  verbatim. Most guarantees come from the shell steps above. The exception is
+  step-08c, where an agent reads the issue through the URL step-03 recorded.
 - It does not merge. Use `should_merge` and `no_merge` as before.
 - It does not fix the base when `base_branch` is empty. Step-16 then uses an
   open pull request from the branch into another base, if there is exactly

@@ -1147,6 +1147,8 @@ else
     echo "WARNING: workflow_issue_reference.sh not found at ${ISSUE_REFERENCE_HELPER} — using the non-closing 'Refs' keyword (#1361)" >&2
     ISSUE_KEYWORD="Refs"
   fi
+  # Issue #1603: an issue the task text only names is referred to, never closed.
+  case "${RECIPE_VAR_issue_creation:-}" in *tracking_issue_kind=bare*) ISSUE_KEYWORD="Refs" ;; esac
   ISSUE_LINK="${ISSUE_KEYWORD:-Refs} ${ISSUE_TAG}"
 fi
 # Treat evidence as untrusted multiline text; generated issue links stay outside

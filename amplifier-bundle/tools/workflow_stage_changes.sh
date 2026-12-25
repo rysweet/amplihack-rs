@@ -36,8 +36,6 @@
 # commit: the index correction above leaves a rewritten, tracked report on disk
 # as an unstaged modification, and the pull that brings in a moved remote must
 # keep it. It lives here because this module creates that state.
-# workflow_pull_rebase is kept as an alias of it for runs started on an older
-# release, whose recipes still call that name (#3019, #3049).
 #
 # Contract: docs/reference/recipe-commit-hook-repair.md#staging-rules
 
@@ -136,6 +134,29 @@ unstage_root_run_reports() {
   return "$rc"
 }
 
+# workflow_report_moved_files <top> <scratch>: a file moved into run/reports/
+# leaves only its staged deletion behind, so say where it went (#2855). Only an
+# identical copy is recognised. Reporting only: it never fails the staging.
+workflow_report_moved_files() {
+  local top="${1:?}" scratch="${2:?}" meta path dest id old empty
+  git -C "$top" diff --cached --raw --no-abbrev --no-renames --diff-filter=D -z >"${scratch}/deleted" 2>/dev/null || return 0
+  [ -s "${scratch}/deleted" ] || return 0
+  git -C "$top" --literal-pathspecs ls-files --others -z -- run/reports >"${scratch}/untracked" 2>/dev/null || return 0
+  empty="$(git -C "$top" hash-object --stdin </dev/null)" || return 0
+  while IFS= read -r -d '' dest <&3; do
+    [ -f "${top}/${dest}" ] && [ ! -L "${top}/${dest}" ] || continue
+    id="$(git -C "$top" hash-object -- "$dest" 2>/dev/null)" || continue
+    [ "$id" != "$empty" ] || continue
+    while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+      read -r _ _ old _ <<<"$meta"
+      case "$path" in run/reports/*) continue ;; esac
+      [ "$old" != "$id" ] \
+        || printf 'stage_workflow_changes: %s was moved to %s: its deletion is staged, the new copy is not committed\n' "$path" "$dest" >&2
+    done <"${scratch}/deleted"
+  done 3<"${scratch}/untracked"
+  return 0
+}
+
 # workflow_stage_scratch: allocate and print one private, owned scratch
 # directory inside this repository's Git metadata -- never inside the tree
 # being staged. The caller removes it. A failed or malformed allocation is
@@ -173,6 +194,7 @@ unstage_root_run_reports_here() {
     || { echo 'stage_workflow_changes: invalid canonical repository paths' >&2; return 2; }
   scratch="$(workflow_stage_scratch)" || return $?
   unstage_root_run_reports "$top" "$scratch" || rc=$?
+  workflow_report_moved_files "$top" "$scratch"
   rm -rf -- "${scratch:?}"
   return "$rc"
 }
@@ -219,13 +241,6 @@ workflow_pull_merge() {
   return "$rc"
 }
 
-# workflow_pull_rebase: the name before #3019 renamed it. A run started on an
-# older release read its recipes at start and still calls this name after an
-# upgrade replaces the helper under it (#3049). It forwards to
-# workflow_pull_merge, so it merges and never rebases. Remove it once no
-# supported release can start a run that calls the old name (#3062).
-workflow_pull_rebase() { workflow_pull_merge "$@"; }
-
 stage_workflow_changes() {
   local top scratch list add_help rc=0
   top="$(git rev-parse --show-toplevel)" || return $?
@@ -263,6 +278,7 @@ stage_workflow_changes() {
   # Last, so that both the `add -u` above and anything an earlier agent staged
   # are covered, and so that running the helper twice leaves the same index.
   unstage_root_run_reports "$top" "$scratch" || rc=$?
+  workflow_report_moved_files "$top" "$scratch"
   rm -rf -- "${scratch:?}"
   return "$rc"
 }

@@ -35,7 +35,11 @@ const FUTURE_MARGIN: i64 = 60;
 
 /// The profile the rotate ledger says is live in `$HOME/.claude`.
 fn live_profile(store: &ProfileStore) -> Option<String> {
-    RotateState::new(store.root()).load_ledger().ok()??.live
+    RotateState::new(store.root())
+        .load_ledger()
+        .inspect_err(|_| tracing::debug!("takeover: the rotate ledger could not be read"))
+        .ok()??
+        .live
 }
 
 /// The takeover check for a step on the login in `$HOME/.claude`. Only a
@@ -139,12 +143,23 @@ fn another_login_in(
     overflow: &OverflowInputs,
     logins: &OwnLogins<'_>,
 ) -> Option<bool> {
-    let state = State::new(store.root()).ok()?;
+    let state = State::new(store.root())
+        .inspect_err(|_| tracing::debug!("takeover: the auto-switch state could not be opened"))
+        .ok()?;
     // An unreadable rotate ledger starts no wait, as before (#3997: it is
     // read for nothing else here).
-    RotateState::new(&state.root).load_ledger().ok()?;
-    let hosts = state.load_ledger().ok()?;
-    let names = store.list().ok()?;
+    RotateState::new(&state.root)
+        .load_ledger()
+        .inspect_err(|_| tracing::debug!("takeover: the rotate ledger could not be read"))
+        .ok()?;
+    let hosts = state
+        .load_ledger()
+        .inspect_err(|_| tracing::debug!("takeover: the auto-switch ledger could not be read"))
+        .ok()?;
+    let names = store
+        .list()
+        .inspect_err(|_| tracing::debug!("takeover: the stored logins could not be listed"))
+        .ok()?;
     let pool = overflow.pool();
     // Issue #3645: a login whose last probe failed on authentication is one
     // the selection refuses, so it is no reason to start a wait. A damaged
@@ -218,10 +233,18 @@ pub(super) fn capacity_candidate(
     // readings, so takeover goes quiet instead of complaining. Refusing to
     // parse it is the right posture; the missing diagnostic is issue #2728,
     // which this probe makes more pressing by asking on every wait kind.
-    let ledger = state.load_ledger().ok()?;
-    let readings = state.try_load_usage().ok()?.accounts;
+    let ledger = state
+        .load_ledger()
+        .inspect_err(|_| tracing::debug!("takeover: the auto-switch ledger could not be read"))
+        .ok()?;
+    let readings = state
+        .try_load_usage()
+        .inspect_err(|_| tracing::debug!("takeover: the usage readings could not be read"))
+        .ok()?
+        .accounts;
     let profiles: Vec<ProfileName> = store
         .list()
+        .inspect_err(|_| tracing::debug!("takeover: the stored logins could not be listed"))
         .ok()?
         .iter()
         .filter_map(|n| ProfileName::parse(n).ok())

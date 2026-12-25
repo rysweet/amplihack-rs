@@ -174,7 +174,7 @@ steps:
         fi
 
         echo "INFO: Targeting existing branch '$BRANCH_NAME' (issue #342 path)." >&2
-        EB_BASE_REF=""; [ -z "${RECIPE_VAR_base_branch:-}" ] || EB_BASE_REF="$(bash "$TOOLS_DIR/workflow_delivery_inputs.sh" worktree "$RECIPE_VAR_base_branch" "${RECIPE_VAR_strict_delivery:-false}" "$BRANCH_NAME" "${RECIPE_VAR_forbidden_base_branches:-}")" || exit 1  # same base check as a new branch, before any worktree or agent work
+        EB_BASE_REF=""; [ -z "${RECIPE_VAR_base_branch:-}" ] && [ "${RECIPE_VAR_strict_delivery:-false}" = false ] || EB_BASE_REF="$(bash "$TOOLS_DIR/workflow_delivery_inputs.sh" worktree "$RECIPE_VAR_base_branch" "${RECIPE_VAR_strict_delivery:-false}" "$BRANCH_NAME" "${RECIPE_VAR_forbidden_base_branches:-}")" || exit 1  # same base check as a new branch, before any worktree or agent work
 
         # Fetch only this branch into origin/<branch>; failures are reported and cached refs kept.
         bash "$TOOLS_DIR/workflow_pr_branch.sh" fetch "$BRANCH_NAME" >/dev/null || exit 1
@@ -265,7 +265,7 @@ steps:
         echo "ERROR: no supported remote base ref found. Expected origin/HEAD, origin/master, or origin/develop." >&2
         return 1
       }
-      BASE_REF="$(if [ -n "${RECIPE_VAR_base_branch:-}" ] || [ "${RECIPE_VAR_strict_delivery:-false}" = true ]; then bash "$TOOLS_DIR/workflow_delivery_inputs.sh" worktree "${RECIPE_VAR_base_branch:-}" "${RECIPE_VAR_strict_delivery:-false}" "" "${RECIPE_VAR_forbidden_base_branches:-}"; else resolve_base_ref; fi)" || exit 1  # base_branch is the base, never replaced; a strict run has no new branch
+      BASE_REF="$(if [ -n "${RECIPE_VAR_base_branch:-}" ] || [ "${RECIPE_VAR_strict_delivery:-false}" != false ]; then bash "$TOOLS_DIR/workflow_delivery_inputs.sh" worktree "${RECIPE_VAR_base_branch:-}" "${RECIPE_VAR_strict_delivery:-false}" "" "${RECIPE_VAR_forbidden_base_branches:-}"; else resolve_base_ref; fi)" || exit 1  # base_branch is the base, never replaced; a strict run has no new branch
       BASE_BRANCH="${BASE_REF#origin/}"
 
       # BRANCH NAMING (#1426): the explicit branch, else <prefix>/issue-<N>-<tail>.

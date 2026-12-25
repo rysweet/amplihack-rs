@@ -100,6 +100,8 @@ pub mod resolve_bundle_asset;
 pub mod root_sandbox;
 pub mod rotator_status;
 pub mod runtime_assets;
+/// The per-user runtime root (issues #1995, #2160).
+pub mod runtime_root;
 /// Secure file and directory creation with restrictive permissions.
 pub mod secure_files;
 pub mod send_input_allowlist;

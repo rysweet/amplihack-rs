@@ -241,6 +241,13 @@ impl End {
     }
 }
 
+/// [`wait_from`] with the start read now.
+#[cfg(test)]
+pub(crate) fn wait<D: WaitDeps>(plan: &Plan, deps: &mut D) -> End {
+    let start = deps.now();
+    wait_from(plan, start, deps)
+}
+
 /// Waits until `plan.until`, a login change, rotator capacity, another
 /// login's capacity, the rotator's credit pointer (issue #3733), the end of
 /// a credit login's model record (issue #3768), the end of the step's
@@ -254,8 +261,10 @@ impl End {
 ///
 /// On a capacity wait the reset is the failed login's own, so reaching it
 /// means that login has recovered and the step is retried.
-pub(crate) fn wait<D: WaitDeps>(plan: &Plan, deps: &mut D) -> End {
-    let start = deps.now();
+///
+/// `start` is when the wait began, read by the caller, so that the wait and
+/// its probe judge a reading's age from the same instant (issue #1838).
+pub(crate) fn wait_from<D: WaitDeps>(plan: &Plan, start: i64, deps: &mut D) -> End {
     let mut base = deps.fingerprint();
     let mut next_progress = start.saturating_add(PROGRESS_SECS);
     // The files are read once as the wait begins, for anything written

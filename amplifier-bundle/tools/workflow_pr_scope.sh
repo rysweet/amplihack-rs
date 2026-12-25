@@ -207,9 +207,9 @@ match_by_primary_key() {
         | select((.headRefName // "") == $headRefName)
         | select((.baseRefName // "") == $baseRefName)
         | select((.isCrossRepository // false) == false)
-        | select(((owner_name + "/" + repo_name) == $repo))
+        | select((((owner_name + "/" + repo_name) | ascii_downcase) == ($repo | ascii_downcase)))
         | select(($prNumber == "") or (((.number // "") | tostring) == $prNumber))
-        | select(($prUrl == "") or ((.url // "") == $prUrl))
+        | select(($prUrl == "") or (((.url // "") | ascii_downcase) == ($prUrl | ascii_downcase)))
       ]'
 }
 
@@ -276,9 +276,9 @@ rejected_candidates() {
         [ (if (.headRefName // "") != $headRefName then f("head"; .headRefName // ""; $headRefName) else empty end),
           (if (.baseRefName // "") != $baseRefName then f("base"; .baseRefName // ""; $baseRefName) else empty end),
           (if (.isCrossRepository // false) != false then f("cross-repository"; "true"; "false") else empty end),
-          (if (owner_name + "/" + repo_name) != $repo then f("repository"; owner_name + "/" + repo_name; $repo) else empty end),
+          (if ((owner_name + "/" + repo_name) | ascii_downcase) != ($repo | ascii_downcase) then f("repository"; owner_name + "/" + repo_name; $repo) else empty end),
           (if $prNumber != "" and ((.number // "") | tostring) != $prNumber then f("pr-number"; .number // ""; $prNumber) else empty end),
-          (if $prUrl != "" and (.url // "") != $prUrl then f("pr-url"; .number // ""; $prUrl) else empty end),
+          (if $prUrl != "" and ((.url // "") | ascii_downcase) != ($prUrl | ascii_downcase) then f("pr-url"; .number // ""; $prUrl) else empty end),
           (if $auth then
             (if $headRefOid != "" and (.headRefOid // "") != $headRefOid and ($acceptedOid == "" or (.headRefOid // "") != $acceptedOid)
                then f("head-sha"; .headRefOid // ""; $headRefOid) else empty end),
@@ -342,7 +342,7 @@ match_open_on_other_base() {
         | select((.baseRefName // "") != $baseRefName)
         | select(((.state // "") | ascii_upcase) == "OPEN")
         | select((.isCrossRepository // false) == false)
-        | select(((owner_name + "/" + repo_name) == $repo))
+        | select((((owner_name + "/" + repo_name) | ascii_downcase) == ($repo | ascii_downcase)))
       ]'
 }
 

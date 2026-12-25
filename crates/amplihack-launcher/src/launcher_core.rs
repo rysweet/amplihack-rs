@@ -6,6 +6,7 @@
 //! - Runtime directory creation and settings patching
 //! - Environment detection (non-interactive, sandboxed)
 
+use amplihack_utils::runtime_root::RuntimeRoot;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -29,20 +30,6 @@ pub struct LauncherConfig {
 
 const RUNTIME_DIRS: &[&str] = &["locks", "reflection", "logs", "metrics", "provenance"];
 const PROJECT_DIR_PLACEHOLDER: &str = "$CLAUDE_PROJECT_DIR";
-
-fn shared_runtime_root() -> PathBuf {
-    if let Ok(root) = std::env::var("AMPLIHACK_RUNTIME_ROOT")
-        && !root.trim().is_empty()
-    {
-        return PathBuf::from(root);
-    }
-    if let Ok(root) = std::env::var("XDG_RUNTIME_DIR")
-        && !root.trim().is_empty()
-    {
-        return PathBuf::from(root).join("amplihack-runtime");
-    }
-    PathBuf::from("/tmp/amplihack-runtime")
-}
 
 /// Core launcher orchestrator.
 pub struct ClaudeLauncher {
@@ -205,13 +192,19 @@ impl ClaudeLauncher {
 
     fn ensure_runtime_directories(&self, target_dir: &Path) -> Result<()> {
         let _ = target_dir;
-        let base = shared_runtime_root();
+        let root = RuntimeRoot::from_env();
         for name in RUNTIME_DIRS {
-            let path = base.join(name);
-            if !path.exists() {
-                std::fs::create_dir_all(&path)
-                    .with_context(|| format!("create {}", path.display()))?;
-                debug!(dir = %path.display(), "Created runtime directory");
+            match root.create(name) {
+                Ok(path) => debug!(dir = %path.display(), "Runtime directory ready"),
+                // A folder chosen here that is refused is not used, and the
+                // launch goes on (issue #2160).
+                Err(e) if matches!(root, RuntimeRoot::Chosen(_)) => {
+                    warn!(error = %e, "runtime directory not used");
+                }
+                Err(e) => {
+                    return Err(e)
+                        .with_context(|| format!("create {}", root.path().join(name).display()));
+                }
             }
         }
         Ok(())
@@ -909,9 +902,9 @@ mod tests {
         ClaudeLauncher::new(LauncherConfig::default())
             .ensure_runtime_directories(dir.path())
             .unwrap();
-        let runtime_root = shared_runtime_root();
+        let runtime_root = RuntimeRoot::from_env();
         for n in RUNTIME_DIRS {
-            assert!(runtime_root.join(n).exists(), "Missing: {n}");
+            assert!(runtime_root.path().join(n).exists(), "Missing: {n}");
         }
     }
     #[test]
