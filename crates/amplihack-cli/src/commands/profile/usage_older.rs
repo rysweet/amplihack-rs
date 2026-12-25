@@ -7,8 +7,9 @@
 //! show a higher session than the last reading in its session window, nor a
 //! later session window. An answer that shows either is current ([`current`]),
 //! and its lower week is a reset. Issue #4035: and how far a model's week can
-//! have risen since it was read, from the rise of the all-models week. Pure
-//! functions of their arguments.
+//! have risen since it was read, from the rise of the all-models week, and
+//! whether it can stand beside an all-models week ([`beyond`]). Pure functions
+//! of their arguments.
 
 use super::usage_parse::{UsageReport, UsageWindow};
 
@@ -51,6 +52,13 @@ fn moved(then: Figure, now: Figure) -> Option<f64> {
 pub fn risen(kept: f64, then: Option<Figure>, now: Option<Figure>) -> f64 {
     let points = then.zip(now).and_then(|(then, now)| moved(then, now));
     kept + RISE * (points.unwrap_or(0.0) + 1.0)
+}
+
+/// Issue #4125: whether a model's week `used` is more than it can have reached
+/// ([`RISE`]) from 0 to the all-models week `all` of the same window. It was
+/// then read before a reset, and `all` after it.
+pub fn beyond(used: Figure, all: Figure) -> bool {
+    moved((0.0, used.1), all).is_some_and(|points| used.0 > RISE * (points + 1.0))
 }
 
 /// Issue #4035: whether a model's week read at `kept` per cent has to be read

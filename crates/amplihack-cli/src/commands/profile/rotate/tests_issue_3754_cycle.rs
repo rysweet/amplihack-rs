@@ -21,6 +21,7 @@
 //! Wired from `cycle_record.rs`, so the tests can reach the private
 //! `Done::live_room`.
 
+use super::super::super::decide::target_seen::Extra;
 use super::super::super::decide::{Probed, Reading, Win, Windows};
 use super::super::super::identify::LiveId;
 use super::super::super::observe::{Measurement, Snap, decide_measured, snapshot};
@@ -206,7 +207,7 @@ fn live_room(f: &Fx, tag: Tag, swapped: bool, limited: &Limited) -> Option<bool>
         swapped_at: t,
         on_credit: false,
         limited,
-        resets: (None, &[]),
+        resets: (&Extra::default(), &[]),
     };
     d.live_room(ctx.settings.session_at)
 }

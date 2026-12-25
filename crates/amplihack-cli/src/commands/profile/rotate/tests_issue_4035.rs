@@ -26,10 +26,10 @@ fn cycle(ctx: &mut Ctx) -> (usize, bool) {
     (runs, out == CycleOutcome::Swapped)
 }
 
-/// Runs `then` a minute after a login's reading was stored: 20% of the
+/// Runs `then` a minute after a login's reading was stored: 60% of the
 /// all-models week and `kept` of Fable's. `--week-at` is 95.
 fn on_a_stored_week(kept: f64, then: impl FnOnce(&Fleet, &mut Ctx, i64)) {
-    on_the_reader(10.0, 20.0, |f, ctx, t0| {
+    on_the_reader(10.0, 60.0, |f, ctx, t0| {
         ctx.settings.week_at = 95;
         text(Some(kept));
         let snap = snapshot(ctx, &State::new(&f.e.root).unwrap()).unwrap();
@@ -150,7 +150,7 @@ fn the_text_is_run_when_the_rise_could_reach_the_threshold() {
     ];
     for (kept, moved, shows, want) in rows {
         on_a_stored_week(kept, |f, ctx, t0| {
-            set_week(20.0 + moved, t0 + 3 * DAY);
+            set_week(60.0 + moved, t0 + 3 * DAY);
             text(shows);
             assert_eq!(cycle(ctx), want, "{kept} {moved} {shows:?}: {}", f.log());
         });
@@ -173,7 +173,7 @@ fn a_login_that_stays_live_above_the_threshold_is_seen_to_run_out() {
     for (kept, other, moved, shows, want) in rows {
         on_a_stored_week(kept, |f, ctx, t0| {
             other_at(f, other);
-            set_week(20.0 + moved, t0 + 3 * DAY);
+            set_week(60.0 + moved, t0 + 3 * DAY);
             text(shows);
             assert_eq!(cycle(ctx), want, "{kept} {moved} {shows:?}: {}", f.log());
         });
@@ -187,7 +187,7 @@ fn a_failed_run_above_the_threshold_does_not_take_the_credit_fallback() {
     on_a_stored_week(95.0, |f, ctx, t0| {
         other_at(f, 100.0);
         ctx.settings.credit_fallback = CreditFallback::of("spare");
-        set_week(22.0, t0 + 3 * DAY);
+        set_week(62.0, t0 + 3 * DAY);
         for (shows, want) in [(None, (1, false)), (Some(100.0), (1, true))] {
             text(shows);
             assert_eq!(cycle(ctx), want, "{shows:?}: {}", f.log());
@@ -201,7 +201,7 @@ fn a_failed_run_above_the_threshold_does_not_take_the_credit_fallback() {
 fn a_model_both_flags_name_is_judged_with_its_rise() {
     on_a_stored_week(88.0, |f, ctx, t0| {
         ctx.settings.overflow_ignores_model_week = ModelSet::of(&["Fable"]);
-        set_week(23.0, t0 + 3 * DAY);
+        set_week(63.0, t0 + 3 * DAY);
         text(None);
         assert_eq!(cycle(ctx), (1, true), "{}", f.log());
     });
@@ -215,7 +215,7 @@ fn the_rise_of_a_model_both_flags_name_gives_no_alert() {
         on_a_stored_week(88.0, |f, ctx, t0| {
             other_at(f, 100.0);
             ctx.settings.overflow_ignores_model_week = ModelSet::of(ignored);
-            set_week(23.0, t0 + 3 * DAY);
+            set_week(63.0, t0 + 3 * DAY);
             text(None);
             assert_eq!(cycle(ctx), (1, false), "{}", f.log());
             assert_eq!(f.log().contains("ALERT"), alert, "{}", f.log());
@@ -239,7 +239,7 @@ fn two_logins_near_the_threshold_do_not_change_places() {
             (read.unwrap().1, None)
         });
         ctx.model_read = Some(|_, _, _| Some(Probed::failed()));
-        set_week(23.0, t0 + 3 * DAY);
+        set_week(63.0, t0 + 3 * DAY);
         text(None);
         assert!(!cycle(ctx).1, "{}", f.log());
     });
