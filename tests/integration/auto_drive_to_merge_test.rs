@@ -57,7 +57,7 @@ const AUTODRIVE_RECIPES: [&str; 10] = [
 
 // #3129: the goal loop's driver, turn tool and library, and the pull request
 // goal's tools, where the merge action and its trust checks now live.
-const AUTODRIVE_TOOLS: [&str; 41] = [
+const AUTODRIVE_TOOLS: [&str; 42] = [
     "autodrive_goal_loop.sh",
     "autodrive_goal_turn.sh",
     "autodrive_goal_lib.sh",
@@ -82,6 +82,7 @@ const AUTODRIVE_TOOLS: [&str; 41] = [
     "autodrive_crusty_finalize.sh",
     "autodrive_completion_context.sh",
     "autodrive_merge.sh",
+    "autodrive_merge_checks.sh",
     "autodrive_merge_message.sh",
     "autodrive_platform_facts.sh",
     "autodrive_pr_head.sh",
