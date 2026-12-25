@@ -975,3 +975,28 @@ fn step15_names_the_issue_with_the_shared_rule() {
 mod finalize;
 #[path = "workflow_delivery_inputs/run_base.rs"]
 mod run_base;
+
+/// #2418: a strict_delivery value that is neither true, false nor empty fails
+/// step-04, on a new branch and on an existing one.
+#[test]
+fn step04_refuses_a_strict_delivery_that_is_not_a_boolean() {
+    for existing in ["", "feat/assigned"] {
+        let repo = Repo::new();
+        git(&repo.path(), &["branch", "feat/assigned", "origin/dev"]);
+        git(&repo.path(), &["push", "origin", "feat/assigned"]);
+        let out = run_step04(
+            &repo,
+            &[
+                ("EXISTING_BRANCH", existing),
+                ("RECIPE_VAR_strict_delivery", "TRUE"),
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{existing:?}: {}",
+            describe(&out)
+        );
+        assert!(out.stdout.is_empty(), "{existing:?}: no receipt");
+    }
+}

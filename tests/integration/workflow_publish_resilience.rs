@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Output};
 
 use serde_yaml::Value;
 use tempfile::TempDir;
@@ -344,8 +344,9 @@ exit 77
     );
 }
 
-#[test]
-fn commit_push_marks_already_pushed_branch_as_publishable() {
+/// Run step-15 in a task worktree of an already-pushed `feature` branch, with
+/// `new_file` added to it first. Returns the output and the worktree.
+fn run_step15(new_file: Option<&str>, extra: &[(&str, &str)]) -> (Output, TempDir) {
     let recipe = load_publish_recipe();
     let command = step_command(&recipe, "step-15-commit-push");
     let tmp = TempDir::new().expect("tempdir");
@@ -383,6 +384,10 @@ fn commit_push_marks_already_pushed_branch_as_publishable() {
         &["worktree", "add", worktree.to_str().unwrap(), "feature"],
     );
 
+    if let Some(file) = new_file {
+        write_file(&worktree.join(file), "new\n");
+    }
+
     let fixture = crate::isolated_amplihack::private_env_in(std::env::temp_dir());
     let output = fixture
         .command("bash")
@@ -406,9 +411,16 @@ fn commit_push_marks_already_pushed_branch_as_publishable() {
         .env("TASK_DESCRIPTION", "publish existing feature branch")
         .env("ISSUE_NUMBER", "7")
         .env("REMOTE_HOST_TYPE", "github")
+        .envs(extra.iter().copied())
         .output()
         .expect("run step-15 commit-push command");
 
+    (output, tmp)
+}
+
+#[test]
+fn commit_push_marks_already_pushed_branch_as_publishable() {
+    let (output, _tmp) = run_step15(None, &[]);
     assert!(
         output.status.success(),
         "already-pushed branch must continue to PR publication\nstdout:\n{}\nstderr:\n{}",
@@ -419,6 +431,30 @@ fn commit_push_marks_already_pushed_branch_as_publishable() {
     assert!(
         stdout.contains(r#""pushed":"true""#) && stdout.contains(r#""reason":"already-pushed""#),
         "step-15 must mark already-pushed work as publishable, stdout:\n{stdout}"
+    );
+}
+
+/// #1603: the commit message of a run whose issue was a bare pick refers to
+/// the issue without closing it.
+#[test]
+fn commit_message_only_refers_to_a_bare_picked_issue() {
+    let (output, tmp) = run_step15(
+        Some("more.txt"),
+        &[(
+            "RECIPE_VAR_issue_creation",
+            "https://github.com/owner/repo/issues/7\ntracking_issue_kind=bare",
+        )],
+    );
+    let message = amplihack_git::command()
+        .args(["log", "-1", "--format=%B"])
+        .current_dir(tmp.path().join("worktree"))
+        .output()
+        .expect("git log");
+    let message = String::from_utf8_lossy(&message.stdout).into_owned();
+    assert!(
+        message.contains("Refs #7") && !message.contains("Closes"),
+        "{message}\n{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
@@ -511,6 +547,18 @@ esac
             String::from_utf8_lossy(&output.stderr)
         )
     })
+}
+
+/// #1603: a tracking issue picked from a bare `#N` in the task is linked with
+/// `Refs`, so merging does not close an issue the task only mentioned.
+#[test]
+fn pr_body_only_refers_to_a_bare_picked_issue() {
+    let body = created_pr_body(&[(
+        "RECIPE_VAR_issue_creation",
+        "https://github.com/owner/repo/issues/7\ntracking_issue_kind=bare",
+    )]);
+    assert!(body.contains("Refs #7"), "{body}");
+    assert!(!body.contains("Closes #7"), "{body}");
 }
 
 /// #1684: `local_testing_gate` and `precommit_results` are parse_json outputs,

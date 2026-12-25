@@ -694,6 +694,8 @@ section_a2() {
     git -C "${repo}" mv src/lib.rs run/reports/moved-source.rs
     stage_in "${repo}" "${dir}" || fail "A2(g): helper failed"
     expect_eq "A2(g): no added or modified report in the index" "$(report_entries "${repo}")" ""
+    expect_file_contains "A2(g): a move into the report directory names both paths" \
+        "${dir}/stage.err" "src/lib.rs was moved to run/reports/moved-source.rs"
 
     # (h) unborn HEAD with a pre-staged report.
     dir="${WORK}/a2-unborn"; mkdir -p "${dir}"

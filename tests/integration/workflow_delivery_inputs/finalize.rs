@@ -712,3 +712,21 @@ fn finalize_helpers_refuse_a_malformed_base() {
         );
     }
 }
+
+/// #2417: the terminal adjudication's evidence is collected against
+/// base_branch.
+#[test]
+fn terminal_adjudication_evidence_uses_base_branch() {
+    let fx = FinalizeFixture::new();
+    for base in ["dev", "main"] {
+        let (out, log) = fx.run(
+            "workflow-terminal-adjudication",
+            "collect-terminal-adjudication-evidence",
+            base,
+        );
+        assert!(out.status.success(), "{base}: {}\n{log}", describe(&out));
+        let evidence: Json = serde_json::from_str(&text(&out.stdout))
+            .unwrap_or_else(|e| panic!("{base}: evidence JSON: {e}\n{}", describe(&out)));
+        assert_eq!(evidence["base_ref"], base, "{evidence}");
+    }
+}
