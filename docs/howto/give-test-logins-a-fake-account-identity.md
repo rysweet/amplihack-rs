@@ -315,7 +315,7 @@ the line budget:
 nice -n 15 ionice -c3 scripts/git-hook-cargo.sh cargo test -p amplihack-cli --test cli_integration \
   issue_1592_oneshot::an_unknown_login_is_adopted_as_default_original
 nice -n 15 ionice -c3 scripts/git-hook-cargo.sh cargo test -p amplihack-cli --test cli_integration \
-  issue_1592_oneshot cycle2_module_budget
+  -- issue_1592_oneshot cycle2_module_budget
 ```
 
 For a rotate unit test, run the module's unit tests:

@@ -140,7 +140,7 @@ amplihack: Codex account "work" is at its usage limit; this step goes on with it
   `~/.codex` is one. Such a step is never moved.
 - Only the error that ends the Codex run counts. A limit that a command printed
   during the step moves nothing.
-- With `RUST_LOG=info` or `trace`, Codex writes log lines after its closing
+- With `RUST_LOG=info`, `debug` or `trace`, Codex writes log lines after its closing
   error, so the step is not moved.
 - When no account has room, the step fails as `usage_limit`, and the line names
   each account that could not be read, with the reason. An auto-drive run
