@@ -114,10 +114,15 @@ the title text. Every title ends with ` (#<issue>)`.
   `#<digits>` survives, so a closing keyword has nothing to act on however it is
   written, and the claim check never sees a `(#M)` claim. The PR's own
   ` (#N)` suffix is added afterwards and is the only reference in the title.
-- **Mentions.** In the body Summary only, each `@name` or `@org/team` outside a
+- **Mentions.** In the body Summary, each `@name` or `@org/team` outside a
   code span is put in a code span, which GitHub does not notify. A backtick run
-  with no closing run of the same length is escaped. Titles do not notify and are
-  left alone.
+  with no closing run of the same length is escaped. Added delimiters are
+  separated from adjacent backticks, and a backslash before a mention is
+  doubled so the opening delimiter still works. Titles do not notify and are
+  left alone. In Validation, fenced code keeps its original delimiters and
+  mentions. If the excerpt ends inside a fence, the publisher closes it
+  before the Risk section. Credential and issue-reference filtering still
+  applies inside the fence.
 - **Cap.** At most 200 bytes including the ` (#N)` suffix, never splitting a
   UTF-8 sequence, with trailing spaces and full stops removed. The suffix is
   always kept because the claim check relies on it.

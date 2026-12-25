@@ -82,7 +82,13 @@ first (never retried), then rate-limit signals, then generic transient signals.
 Location: `amplifier-bundle/tools/workflow_gh_retry.sh`. It is sourced by the
 four default-workflow helper scripts. It defines a classifier, authoritative
 reset lookups, an adaptive wait, REST fallbacks shaped like `gh --json` output,
-and the retry driver `_gh_retry_core`.
+and the retry driver `_gh_retry_core`. The goal loop's CI functions live in
+the sibling `workflow_gh_ci.sh`, loaded through the same entry point.
+
+When a REST fallback or rate-limit lookup fails, check stderr for the
+redacted API error. A read keeps its temporary stderr capture under
+`GH_RETRY_TMPDIR` when set and removes it on exit. PR URLs in fallback
+results have control characters removed.
 
 ### Configuration (environment variables)
 

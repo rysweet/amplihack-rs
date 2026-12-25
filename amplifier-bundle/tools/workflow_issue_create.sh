@@ -255,7 +255,8 @@ _issue_last_url() {
 }
 
 create_github_issue_bounded() {
-  local title="$1" body_file="$2" label="$3"
+  local title="$1" body_file="$2" label="$3" log_label
+  log_label="$(printf '%s' "$label" | jq -Rrs 'gsub("[[:cntrl:]]"; "")')" || log_label=""
   local base cap max floor used=0 round=0 w rc out class url with_label=1 lrc found pass attempt errf
   base=$(_issue_backoff_int AMPLIHACK_ISSUE_BACKOFF_BASE_SECS 5)
   cap=$(_issue_backoff_int AMPLIHACK_ISSUE_BACKOFF_MAX_DELAY_SECS 60)
@@ -267,7 +268,7 @@ create_github_issue_bounded() {
   rc=0
   errf=$(mktemp) || errf=""
   GH_PROMPT_DISABLED=1 timeout 30 gh label create "$label" --color=0366d6 --description="Created by default-workflow recipe" </dev/null >/dev/null 2>"${errf:-/dev/null}" || rc=$?
-  [ "$rc" -eq 0 ] || echo "INFO: gh label create ${label} exited ${rc} (the label may already exist); continuing" >&2
+  [ "$rc" -eq 0 ] || printf 'INFO: gh label create %s exited %s (the label may already exist); continuing\n' "$log_label" "$rc" >&2
   _issue_gh_stderr "$errf" "$rc"
   # Each pass of this bounded loop is one create; it ends by return on every
   # class, and a rate-limited pass only continues while used + wait <= max,
@@ -303,7 +304,7 @@ create_github_issue_bounded() {
       label)
         if [ "$with_label" -eq 1 ]; then
           with_label=0
-          echo "WARNING: gh issue create failed on label ${label}; creating it again without --label (one fallback per run)" >&2
+          printf 'WARNING: gh issue create failed on label %s; creating it again without --label (one fallback per run)\n' "$log_label" >&2
           continue
         fi
         echo "ERROR: GitHub issue creation failed." >&2

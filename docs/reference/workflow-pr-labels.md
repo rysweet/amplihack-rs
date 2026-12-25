@@ -233,8 +233,8 @@ unset WORKFLOW_PR_LABELS      # or: export WORKFLOW_PR_LABELS=""
 - **No privilege escalation.** The helper uses the ambient `gh` authentication
   and never passes `--admin`. It does not bypass merge gates.
 - **No secret leakage.** No `set -x`, no token echoing, no temp files. The only
-  emitted line is the failure `WARNING`, which contains just the label CSV and
-  PR number.
+  emitted line is the failure `WARNING`, which shows the label CSV with control
+  characters removed and the PR number. The argument to `gh` stays intact.
 
 ## Non-goals
 

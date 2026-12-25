@@ -357,10 +357,12 @@ The alias is in effect when the resolver's output is not empty and differs from
 - The `-u` fallbacks in steps 18c and 20b name `<B>` as the destination, so a
   missing `origin/<B>` tracking ref cannot publish the alias name or point the
   alias at a new upstream.
-- Step 15 refuses to push from an alias worktree unless the resolved remote
-  branch equals `worktree_setup.branch_name`. It prints
+- Steps 15, 18c and 20b refuse to push from an alias worktree unless the
+  resolved remote branch equals `worktree_setup.branch_name`. The resolver prints
   `ERROR: push target '<resolved>' does not match worktree_setup.branch_name '<B>'; refusing to push (issue #1762).`
-  and exits 1.
+  and exits 1. To diagnose a refusal, run the mapping check above in the
+  task worktree and compare the output with the branch in step 4. If they
+  differ, check that the run is using the intended worktree before retrying.
 - No branch name reaches shell text through `{{...}}` templating. Step 16b
   gets `<B>` from the resolver when its code block runs.
 
@@ -583,7 +585,7 @@ The fixture branch is `feat/issue-1762-fixture`, so its alias directory is
 | `planner.rs` | The planner on its own: its contract, that it writes nothing, rejects `@{-1}`, fails closed when `git status` fails and ignores an inherited `GIT_DIR` |
 | `resolver.rs` | The resolver on its own: its contract and an inherited `GIT_DIR`; and that all three helpers (planner, resolver and reuse check) are executable, start with `set -euo pipefail`, unset the inherited git variables and use nothing newer than bash 3.2 |
 | `consumers.rs` | The open-PR check, the final-status branch lookup and the terminal-state branch check use `<B>`, with a `FAILED_WRONG_BRANCH` control on an alias-shaped branch with another upstream |
-| `push.rs` | Steps 15, 16b, 18c and 20b push to `<B>`: step 15's refusal of a target other than `worktree_setup.branch_name`, the `-u` fallbacks, a missing resolver stopping every push step, and step 16b getting `<B>` without `{{...}}` templating |
+| `push.rs` | Steps 15, 16b, 18c and 20b push to `<B>`: steps 15, 18c and 20b refusing a target other than `worktree_setup.branch_name`, the `-u` fallbacks, a missing resolver stopping every push step, and step 16b getting `<B>` without `{{...}}` templating |
 | `static_checks.rs` | Checks on the files themselves: the planner and resolver contain no write commands, the reuse check's only write is a single `git merge --ff-only` to `origin/<B>`, the step 4 recipe text adds no destructive command (`exit 2`, `branch -D`, `reset --hard`, `clean -f`, `checkout -- .` or a new `--force`; the write it delegates is covered by the reuse-check test), `consensus-issue-worktree.yaml` keeps the #858 refusal, no resolver caller falls back to the local branch name, and this page is linked and in the changelog |
 
 `tests/integration/workflow_worktree_caller_refusal_test.rs` keeps the #858
