@@ -23,7 +23,8 @@ pub use coordination::{COORDINATION_NOTE, COORDINATION_PREFIX};
 use crate::prompt_input::extract_user_prompt;
 use crate::protocol::{FailurePolicy, Hook};
 use crate::session_start::{is_nested_recipe_session, is_workflow_active};
-use amplihack_types::{HookInput, ProjectDirs, amplihack_state_root, session_state_dir_under};
+use crate::state_dir::workflow_state_dir;
+use amplihack_types::{HookInput, ProjectDirs, UNKNOWN_SESSION_KEY, amplihack_state_root};
 use coordination::{is_explicit_work_request, strip_coordination_prefix};
 use serde_json::{Value, json};
 use state::{ClassificationState, next_observed_turn, record_outcome, state_file};
@@ -85,11 +86,7 @@ impl Hook for WorkflowClassificationReminderHook {
                 extra,
             } => (
                 extract_user_prompt(user_prompt.as_deref(), &extra),
-                // An empty id would reach the non-empty assertion in
-                // `sanitize_session_id` on the state-writing paths.
-                session_id
-                    .filter(|id| !id.is_empty())
-                    .unwrap_or_else(|| "unknown-session".to_string()),
+                session_id.filter(|id| !id.trim().is_empty()),
                 extract_turn_count(&extra),
             ),
             _ => return Ok(Value::Object(serde_json::Map::new())),
@@ -103,11 +100,12 @@ impl Hook for WorkflowClassificationReminderHook {
         // both runtimes reach `topic_decision` with the same meaning. Falling back
         // to 0 would pin every Copilot prompt at "first turn".
         //
-        // The classification state lives under the amplihack state root, never
-        // the project (#1963). `None` means no root resolved: nothing is read
-        // or written, and a new topic is held back (see `record_outcome`).
-        let session_dir =
-            amplihack_state_root().map(|root| session_state_dir_under(&root, Some(&session_id)));
+        // Without a root or an identifiable project for an id-less prompt,
+        // skip state and hold back new topics (see `record_outcome`).
+        let session_dir = amplihack_state_root().and_then(|root| {
+            workflow_state_dir(&root, session_id.as_deref(), UNKNOWN_SESSION_KEY).ok()
+        });
+        let session_id = session_id.unwrap_or_else(|| UNKNOWN_SESSION_KEY.to_owned());
         let session_dir = session_dir.as_deref();
         let turn_count = match turn_count {
             Some(reported) => reported,

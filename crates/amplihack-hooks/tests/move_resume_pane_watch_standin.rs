@@ -18,8 +18,8 @@
 //!   that records each run, and, for the start, writes bytes into the
 //!   hook's named pipe as tmux's pipe would. A pane the stand-in reports as
 //!   already piped is refused, and nothing is closed for it.
-//! - Against a real tmux server on a private socket (run when `tmux` is
-//!   installed, otherwise the test says so and passes): the pane draws
+//! - Against a real tmux server on a private socket (required in GitHub
+//!   Actions, optional locally when tmux is unavailable): the pane draws
 //!   after the hook types into it; the pane's pipe is closed when the watch
 //!   ends; and a pane that already has a pipe keeps it, which `pipe-pane
 //!   -o`, a toggle, would not have done.
@@ -322,6 +322,10 @@ fn a_real_tmux_pane_watch_opens_and_closes_only_its_own_pipe() {
         return run_child(&s);
     }
     let Some(tmux) = real_tmux() else {
+        assert!(
+            std::env::var_os("GITHUB_ACTIONS").is_none(),
+            "the CI pane watch test requires tmux on PATH"
+        );
         eprintln!("no tmux on PATH: the real-server half of the pane watch is not run");
         return;
     };

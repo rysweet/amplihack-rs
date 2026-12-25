@@ -3,9 +3,8 @@
 //! Validates Write/Edit/MultiEdit results and marks the blarify index as stale
 //! when code files are modified.
 
-use crate::state_dir::create_private_dir_all;
+use crate::state_dir::{create_private_dir_all, project_key};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -94,17 +93,6 @@ pub(super) fn extract_written_paths(tool_name: &str, tool_input: &Value) -> Vec<
     }
 
     paths
-}
-
-/// The project key: the first 16 lowercase hex digits of the SHA-256 of the
-/// canonicalised project path, or of the path as given if it cannot be
-/// canonicalised. The path itself never appears in a path component.
-fn project_key(project_root: &Path) -> String {
-    let canonical = project_root
-        .canonicalize()
-        .unwrap_or_else(|_| project_root.to_path_buf());
-    let digest = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
-    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 /// `<state root>/runtime/projects/<project key>/blarify_stale` (#1963).

@@ -202,9 +202,27 @@ Two fallback keys are in use when the payload carries no session id:
 | `unknown-session` | Tool metrics, original request, classification state, Stop lock counters, power steering and reflection |
 | `current` | Workflow enforcement state, so that a `/dev` command and the PostToolUse calls that follow it in the same id-less session share one `workflow_state.json` |
 
-In one PostToolUse call without a session id, the workflow state is therefore
-written under `sessions/current/` and the metric under
-`sessions/unknown-session/`. This is intended.
+### Find workflow state without a session ID
+
+When the ID is missing or blank, the working directory determines which
+workflow and classification files the hooks use. Activity in another
+directory cannot clear your workflow tracking or suppress a reminder here.
+From the directory where the hook ran, set `root` to the resolved state root
+and compute the [project key](#project-keys):
+
+```sh
+root="$HOME/.amplihack"  # Use AMPLIHACK_HOME instead if it is the accepted root.
+key=$(printf '%s' "$(pwd -P)" | sha256sum | cut -c1-16)
+cat "$root/runtime/sessions/current/$key/workflow_state.json"
+cat "$root/runtime/sessions/unknown-session/$key/classification_state.json"
+```
+
+Each file appears only after its hook has saved state. If the hook cannot
+read the working directory, it skips this state. Metrics still go under
+`sessions/unknown-session/metrics/`. An explicit session ID keeps the same
+files across directory changes, even when the ID is literally `current` or
+`unknown-session`. The hooks leave old shared files in place and ignore
+them for calls without an ID.
 
 Without a session id, SessionStart saves the original request under
 `sessions/unknown-session/logs/`, but the `session_id` field inside
@@ -249,7 +267,8 @@ logs at `debug` level.
 ## Files written by each hook
 
 In this table, `S` is `<state root>/runtime/sessions/<session key>` and `P` is
-`<state root>/runtime/projects/<project key>`.
+`<state root>/runtime/projects/<project key>`. For workflow and classification
+state only, append `/<project key>` to `S` when the session ID is absent or blank.
 
 | Hook | File | Format | Previous location |
 | --- | --- | --- | --- |

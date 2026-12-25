@@ -225,8 +225,9 @@ fn an_empty_session_id_does_not_panic() {
     assert_eq!(run_hook(Some(""), Some(1), "/dev go"), empty());
     assert_router(&run_hook(None, Some(0), "Please investigate this"));
 
+    let key = crate::state_dir::project_key(iso.dir.path());
     let state = iso
-        .read_state("unknown-session")
+        .read_state(&format!("unknown-session/{key}"))
         .expect("an empty id is stored as unknown-session");
     assert_eq!(state["session_id"], "unknown-session");
 }

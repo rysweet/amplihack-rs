@@ -5,11 +5,11 @@
 //! tool-call threshold is reached without evidence.
 //!
 //! The state lives at `<state root>/runtime/sessions/<key>/workflow_state.json`
-//! (#1963), where an absent or blank session id uses the key `current` so that
+//! (#1963), where an absent or blank session id uses `current/<project key>` so that
 //! an id-less `/dev` prompt and the following tool calls share one file.
 
-use crate::state_dir::create_private_dir_all;
-use amplihack_types::{amplihack_state_root, session_state_dir_under};
+use crate::state_dir::{NO_STATE_ROOT, create_private_dir_all, workflow_state_dir};
+use amplihack_types::amplihack_state_root;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -65,18 +65,8 @@ pub(super) struct WorkflowEnforcementState {
     pub(super) warning_emitted: bool,
 }
 
-/// Session key for workflow state when the hook received no usable id.
-const CURRENT_SESSION_KEY: &str = "current";
-
-/// The per-session directory holding the workflow state.
-///
-/// This is the only place the `current` fallback is applied; the key still
-/// goes through `session_state_dir_under`, so it is one sanitised component.
-pub(super) fn workflow_session_dir(state_root: &Path, session_id: Option<&str>) -> PathBuf {
-    let session = session_id
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or(CURRENT_SESSION_KEY);
-    session_state_dir_under(state_root, Some(session))
+fn workflow_session_dir(state_root: &Path, session_id: Option<&str>) -> std::io::Result<PathBuf> {
+    workflow_state_dir(state_root, session_id, "current")
 }
 
 fn workflow_state_file(session_dir: &Path) -> PathBuf {
@@ -115,9 +105,8 @@ fn clear_workflow_state(session_dir: &Path) {
 /// This is the only workflow helper that reads the environment. It returns
 /// an error when no state root resolves, so callers log and carry on.
 pub(crate) fn begin_workflow_enforcement_tracking(session_id: Option<&str>) -> anyhow::Result<()> {
-    let state_root = amplihack_state_root()
-        .ok_or_else(|| anyhow::anyhow!("no amplihack state root (set HOME or AMPLIHACK_HOME)"))?;
-    begin_workflow_enforcement_tracking_in(&workflow_session_dir(&state_root, session_id))
+    let state_root = amplihack_state_root().ok_or_else(|| anyhow::anyhow!(NO_STATE_ROOT))?;
+    begin_workflow_enforcement_tracking_in(&workflow_session_dir(&state_root, session_id)?)
 }
 
 /// Write a fresh tracking state into `session_dir`.
@@ -193,7 +182,7 @@ pub(super) fn update_workflow_enforcement(
     tool_input: &Value,
     session_id: Option<&str>,
 ) -> Option<String> {
-    let session_dir = workflow_session_dir(state_root, session_id);
+    let session_dir = workflow_session_dir(state_root, session_id).ok()?;
 
     if is_dev_skill_invocation(tool_name, tool_input) {
         if let Err(error) = begin_workflow_enforcement_tracking_in(&session_dir) {
@@ -338,7 +327,7 @@ mod tests {
     #[test]
     fn state_roundtrip_through_filesystem() {
         let dir = tempfile::tempdir().unwrap();
-        let session_dir = workflow_session_dir(dir.path(), Some("test-session"));
+        let session_dir = workflow_session_dir(dir.path(), Some("test-session")).unwrap();
 
         let state = WorkflowEnforcementState {
             dev_invoked_at: 1234567890,
@@ -361,14 +350,14 @@ mod tests {
     #[test]
     fn read_workflow_state_missing_returns_none() {
         let dir = tempfile::tempdir().unwrap();
-        let session_dir = workflow_session_dir(dir.path(), Some("nonexistent"));
+        let session_dir = workflow_session_dir(dir.path(), Some("nonexistent")).unwrap();
         assert!(read_workflow_state(&session_dir).is_none());
     }
 
     #[test]
     fn clear_workflow_state_removes_file() {
         let dir = tempfile::tempdir().unwrap();
-        let session_dir = workflow_session_dir(dir.path(), Some("sess"));
+        let session_dir = workflow_session_dir(dir.path(), Some("sess")).unwrap();
         let state = WorkflowEnforcementState::default();
         write_workflow_state(&session_dir, &state).unwrap();
         assert!(read_workflow_state(&session_dir).is_some());
@@ -380,7 +369,7 @@ mod tests {
     #[test]
     fn workflow_session_dir_sanitizes_session_id() {
         let dir = tempfile::tempdir().unwrap();
-        let path = workflow_session_dir(dir.path(), Some("my/bad\\session"));
+        let path = workflow_session_dir(dir.path(), Some("my/bad\\session")).unwrap();
         assert_eq!(
             path.parent(),
             Some(dir.path().join("runtime/sessions").as_path())
@@ -393,9 +382,16 @@ mod tests {
     #[test]
     fn workflow_session_dir_empty_session_uses_current() {
         let dir = tempfile::tempdir().unwrap();
-        let current = dir.path().join("runtime/sessions/current");
-        assert_eq!(workflow_session_dir(dir.path(), Some("  ")), current);
-        assert_eq!(workflow_session_dir(dir.path(), None), current);
+        let _lock = crate::test_support::env_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let current = workflow_session_dir(dir.path(), None).unwrap();
+        assert_eq!(
+            workflow_session_dir(dir.path(), Some("  ")).unwrap(),
+            current
+        );
+        let named = workflow_session_dir(dir.path(), Some("current")).unwrap();
+        assert_eq!(current.parent(), Some(named.as_path()));
     }
 
     // --- update_workflow_enforcement integration ---
@@ -407,7 +403,7 @@ mod tests {
 
         assert!(update_workflow_enforcement(dir.path(), "Skill", &input, Some("test")).is_none());
 
-        let session_dir = workflow_session_dir(dir.path(), Some("test"));
+        let session_dir = workflow_session_dir(dir.path(), Some("test")).unwrap();
         let loaded = read_workflow_state(&session_dir).unwrap();
         assert_eq!(loaded.tool_calls_since, 0);
         assert!(!loaded.warning_emitted);

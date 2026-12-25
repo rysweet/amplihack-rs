@@ -28,10 +28,6 @@ use crate::protocol::{FailurePolicy, Hook};
 use amplihack_types::HookInput;
 use serde_json::Value;
 
-/// Reported when no amplihack state root resolves (R5).
-const NO_STATE_ROOT_MESSAGE: &str =
-    "Pre-compact state not saved: no amplihack state root (set HOME or AMPLIHACK_HOME)";
-
 pub struct PreCompactHook;
 
 impl Hook for PreCompactHook {
@@ -59,7 +55,10 @@ impl Hook for PreCompactHook {
 
         let session_id = session_id.unwrap_or_else(export::generate_session_id);
         let Some(session_dir) = amplihack_types::session_state_dir(Some(&session_id)) else {
-            tracing::warn!("{}", NO_STATE_ROOT_MESSAGE);
+            tracing::warn!(
+                "Pre-compact state not saved: {}",
+                crate::state_dir::NO_STATE_ROOT
+            );
             return Ok(Value::Object(serde_json::Map::new()));
         };
 

@@ -20,47 +20,6 @@ mod provenance;
 mod support;
 mod work_request;
 
-/// The session state directory these unit tests use: the temp root in `dirs`
-/// stands in for the amplihack state root (#1963), so state never lands in
-/// the real one.
-fn test_session_dir(dirs: &ProjectDirs, session_id: &str) -> std::path::PathBuf {
-    amplihack_types::session_state_dir_under(&dirs.root, Some(session_id))
-}
-
-/// Test-only view of `topic_decision`. Issue #1757 removes it together with
-/// `save_classification_state` once `classify` below uses `record_outcome`.
-fn is_new_topic(dirs: &ProjectDirs, session_id: &str, turn_count: u64, user_prompt: &str) -> bool {
-    let session_dir = test_session_dir(dirs, session_id);
-    matches!(
-        topic_decision(Some(&session_dir), turn_count, user_prompt),
-        TopicDecision::NewTopic
-    )
-}
-
-fn save_classification_state(
-    dirs: &ProjectDirs,
-    session_id: &str,
-    turn_count: u64,
-) -> anyhow::Result<()> {
-    let path = state_file(&test_session_dir(dirs, session_id));
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let observed_turns = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<ClassificationState>(&raw).ok())
-        .map(|prev| prev.observed_turns)
-        .unwrap_or(0);
-    let state = ClassificationState {
-        last_classified_turn: Some(turn_count),
-        session_id: session_id.to_string(),
-        observed_turns,
-        last_rule: None,
-    };
-    fs::write(path, serde_json::to_vec(&state)?)?;
-    Ok(())
-}
-
 /// Issue #1328: a prompt amplihack wrote for its own recipe step is never a
 /// human changing topic. This is the case that produced the cascade -- the
 /// agent's first token was `[auto-routed] ... launching dev-orchestrator`,
@@ -139,55 +98,50 @@ fn turn_count_does_not_override_provenance() {
 
 #[test]
 fn explicit_dev_command_skips_reminder() {
-    let dirs = ProjectDirs::new("/tmp/project");
-    assert!(!is_new_topic(&dirs, "s1", 2, "/dev fix this"));
+    assert_eq!(
+        topic_decision(None, 2, "/dev fix this"),
+        TopicDecision::ExplicitDev
+    );
 }
 
 #[test]
 fn first_turn_is_new_topic() {
-    let dirs = ProjectDirs::new("/tmp/project");
-    assert!(is_new_topic(
-        &dirs,
-        "s1",
-        0,
-        "Please investigate this issue"
-    ));
+    assert_eq!(
+        topic_decision(None, 0, "Please investigate this issue"),
+        TopicDecision::NewTopic
+    );
 }
 
 #[test]
 fn followup_prefix_is_not_new_topic() {
-    let dirs = ProjectDirs::new("/tmp/project");
-    assert!(!is_new_topic(&dirs, "s1", 10, "Also update the tests"));
+    assert_eq!(
+        topic_decision(None, 10, "Also update the tests"),
+        TopicDecision::Throttled
+    );
 }
 
 #[test]
 fn recent_classification_suppresses_followup_turns() {
     let temp = tempfile::tempdir().unwrap();
-    let dirs = ProjectDirs::from_root(temp.path());
-    save_classification_state(&dirs, "session-1", 4).unwrap();
-    assert!(!is_new_topic(
-        &dirs,
+    let dir = Some(temp.path());
+    assert!(record_outcome(
+        dir,
         "session-1",
-        6,
-        "Please continue on that bug"
+        4,
+        rule::CLASSIFICATION,
+        true
     ));
-    assert!(is_new_topic(
-        &dirs,
-        "session-1",
-        8,
-        "Please continue on that bug"
-    ));
+    let prompt = "Please continue on that bug";
+    assert_eq!(topic_decision(dir, 6, prompt), TopicDecision::Throttled);
+    assert_eq!(topic_decision(dir, 8, prompt), TopicDecision::NewTopic);
 }
 
 #[test]
 fn transition_keyword_forces_new_topic() {
-    let dirs = ProjectDirs::new("/tmp/project");
-    assert!(is_new_topic(
-        &dirs,
-        "s1",
-        9,
-        "Now let's switch to the install flow"
-    ));
+    assert_eq!(
+        topic_decision(None, 9, "Now let's switch to the install flow"),
+        TopicDecision::NewTopic
+    );
 }
 
 #[test]
@@ -361,22 +315,20 @@ fn classify(dirs: &ProjectDirs, session: &str, turn: Option<u64>, prompt: &str) 
         Some(t) => json!({ "turnCount": t }),
         None => json!({}),
     };
-    let turn_count = match extract_turn_count(&extra) {
-        Some(reported) => reported,
-        None => next_observed_turn(Some(&test_session_dir(dirs, session)), session),
+    let dir = amplihack_types::session_state_dir_under(&dirs.root, Some(session));
+    let dir = Some(dir.as_path());
+    let turn_count = extract_turn_count(&extra).unwrap_or_else(|| next_observed_turn(dir, session));
+    let (rule, classified) = match topic_decision(dir, turn_count, prompt) {
+        TopicDecision::ExplicitDev => (rule::EXPLICIT_DEV, false),
+        TopicDecision::Throttled => (rule::THROTTLED, false),
+        TopicDecision::NewTopic => (rule::CLASSIFICATION, true),
     };
-    if !is_new_topic(dirs, session, turn_count, prompt) {
-        return Value::Object(serde_json::Map::new());
+    assert!(record_outcome(dir, session, turn_count, rule, classified));
+    if classified {
+        context_output(&load_routing_prompt(dirs))
+    } else {
+        json!({})
     }
-    save_classification_state(dirs, session, turn_count).unwrap();
-    let reminder = load_routing_prompt(dirs);
-    json!({
-        "additionalContext": reminder,
-        "hookSpecificOutput": {
-            "hookEventName": "UserPromptSubmit",
-            "additionalContext": reminder
-        }
-    })
 }
 
 /// The regression lock for #1328: making the hook visible to Copilot must

@@ -288,7 +288,7 @@ Provenance takes precedence over the marker. A marked prompt inside a recipe run
 
 Turn resolution runs before the provenance gate. When the runtime reports no turn number, step 2 increments `observed_turns` and saves the state file, so a prompt stopped at step 3, 4 or 5 can still raise `observed_turns` by one. Steps 3 and 4 never change `last_rule` or `last_classified_turn`, and when the runtime does report a turn number they leave the state file untouched. Step 5 writes its rule to `last_rule` and never changes `last_classified_turn`.
 
-An empty `session_id` is treated as `unknown-session`, as a missing one already is.
+A missing or blank `session_id` uses the working directory’s [classification state](#state-file).
 
 ## Outcomes and `last_rule`
 
@@ -323,7 +323,9 @@ The hook keeps one file per session in the hook state root, outside the project:
 <state root>/runtime/sessions/<session key>/classification_state.json
 ```
 
-`<state root>` is `$AMPLIHACK_HOME` when that is an absolute path with no `..` component, otherwise `$HOME/.amplihack`. `<session key>` is the session ID with every character outside `[A-Za-z0-9_-]` replaced by `_`, or `unknown-session` when the ID is absent or blank. See [Hook State Root Reference](./hook-state-root.md). When no state root resolves, nothing is read or written, and a new topic gets the same output as when the outcome cannot be written. An example after a coordination note at turn 7:
+`<state root>` is `$AMPLIHACK_HOME` when it is an absolute path with no `..` component and is not a Git checkout. Otherwise the hook tries `$HOME/.amplihack`. Each character outside `[A-Za-z0-9_-]` in a session ID becomes `_` in the session key.
+
+With a missing or blank ID, the file is `runtime/sessions/unknown-session/<project key>/classification_state.json` under that root. The turn counter and throttle are local to the working directory. See [Find workflow state without a session ID](./hook-state-root.md#find-workflow-state-without-a-session-id). If the hook cannot resolve the root or the required project key, it reads and writes no state and holds back new topics as it does after a failed write. An example after a coordination note at turn 7:
 
 ```json
 {

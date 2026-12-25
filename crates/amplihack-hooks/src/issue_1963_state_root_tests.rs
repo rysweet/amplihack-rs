@@ -459,12 +459,12 @@ fn git_checkout_stays_clean_after_every_moved_writer() {
     assert!(!fx.project().join(".amplihack").exists());
 }
 
-/// The installed bundle lives at `<state root>/.claude`. A session whose cwd
+/// The installed bundle lives at `<state root>/amplifier-bundle`. A session whose cwd
 /// is the bundle, or its `recipes/` subdirectory, must not change it.
 #[test]
 fn installed_bundle_tree_is_unchanged() {
     let mut fx = Fixture::new();
-    let bundle = fx.state_root().join(".claude");
+    let bundle = fx.state_root().join("amplifier-bundle");
     let recipes = bundle.join("recipes");
     fs::create_dir_all(&recipes).unwrap();
     fs::create_dir_all(bundle.join("tools/amplihack/hooks")).unwrap();
@@ -885,7 +885,7 @@ fn workflow_state_lands_in_session_state_dir_and_round_trips() {
     assert_unchanged(fx.project(), &before, "workflow enforcement");
 }
 
-/// In one id-less PostToolUse call the workflow state goes under `current`
+/// In an id-less PostToolUse call workflow state goes under `current/<project key>`
 /// and the metric under `unknown-session`. This is intended.
 #[test]
 fn workflow_state_without_session_id_uses_current_key() {
@@ -894,7 +894,12 @@ fn workflow_state_without_session_id_uses_current_key() {
 
     dev_skill(None);
 
-    assert!(fx.session("current").join("workflow_state.json").exists());
+    assert!(
+        fx.session("current")
+            .join(project_key(fx.project()))
+            .join("workflow_state.json")
+            .exists()
+    );
     assert!(
         fx.session("unknown-session")
             .join("metrics/post_tool_use_metrics.jsonl")
@@ -952,7 +957,12 @@ fn id_less_dev_prompt_and_post_tool_use_share_current_state() {
     // Evidence in another project must not clear this project's tracking.
     post_tool_use("Agent", json!({}), None);
     fx.chdir(&project);
-    assert!(fx.session("current").join("workflow_state.json").exists());
+    assert!(
+        fx.session("current")
+            .join(project_key(fx.project()))
+            .join("workflow_state.json")
+            .exists()
+    );
 
     for _ in 0..TOOL_CALL_THRESHOLD - 1 {
         assert!(view(None).get("warnings").is_none());
@@ -1312,6 +1322,7 @@ fn classification_without_session_id_uses_unknown_session() {
 
     let state = read_json(
         &fx.session("unknown-session")
+            .join(project_key(fx.project()))
             .join("classification_state.json"),
     );
     assert_eq!(state["observed_turns"], 1);

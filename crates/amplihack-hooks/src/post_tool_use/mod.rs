@@ -90,7 +90,8 @@ impl Hook for PostToolUseHook {
         // Every write below goes under the state root, never the cwd (#1963).
         let Some(state_root) = amplihack_state_root() else {
             tracing::warn!(
-                "post-tool-use state not saved: no amplihack state root (set HOME or AMPLIHACK_HOME)"
+                "post-tool-use state not saved: {}",
+                crate::state_dir::NO_STATE_ROOT
             );
             return Ok(Value::Object(serde_json::Map::new()));
         };

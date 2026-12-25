@@ -157,8 +157,13 @@ call and use the file in another, or run the removal in a call of its own.
 The whole-text decision does not look inside a quoted script, so
 `bash -c 'rm -rf .'` and `eval "rm -rf ."` are not refused, as before.
 
-The check does not follow `cd`, so `cd .. && rm -rf amplihack-rs` is not
-recognised as deleting the working directory. It also does not see
+The hook checks relative paths against its starting directory. It cannot
+know the shell's eventual directory before execution, so it deliberately
+keeps refusing `rm -rf .` even after a literal `cd` joined with `&&`.
+Use the explicit path of the directory you intend to remove.
+
+This also means `cd .. && rm -rf amplihack-rs` is not recognised as deleting
+the working directory. The check also does not see
 `find . -delete` or deletes run from a script file. With XPIA on, the XPIA
 scan may catch some of these. With XPIA off, it does not.
 
