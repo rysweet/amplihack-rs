@@ -20108,7 +20108,11 @@ taken from `AMPLIHACK_CLAUDE_PROFILE` or the default pointer) and
   `claudeAiOauth` key);
 - on macOS, the login Keychain does not hold [a login for the profile's
   directory](#keychain-logins);
-- its login is not [held](#held-logins) elsewhere.
+- its login is not [held](#held-logins) elsewhere;
+- for `profile switch` only: no pending swap journal names it as the profile
+  whose login was moving in (`to`). When one does, `switch` goes on to
+  [recovery](#rotate-recovery), which settles the interrupted move or refuses
+  with its own reason.
 
 While `.auto-switch` is corrupt, every profile whose own login file has no
 OAuth login is checked as a subscription profile; a Keychain login still
@@ -20132,7 +20136,8 @@ The error is `SubscriptionNoLogin`.
 | Subscription profile whose login is the rotator's live login | `launch` and `claude` are [redirected](#live-profile-launch) to `~/.claude`; `switch` is allowed. |
 | Subscription profile whose login is leased to another session | Refused with `Leased`, as before. |
 | macOS subscription profile with no login file whose Keychain could not be read | Refused with `KeychainUnreadable`. A profile whose login is [held](#held-logins) elsewhere is allowed, although the Keychain lookup is still made first. |
-| Subscription profile with no login held anywhere | Refused with `SubscriptionNoLogin`. |
+| Subscription profile that a pending swap journal names as the one moving in | `switch` is not refused here and goes on to [recovery](#rotate-recovery). For the other commands the journal changes nothing. |
+| Any other subscription profile with no login held anywhere | Refused with `SubscriptionNoLogin`. |
 
 Plain `amplihack launch` with no profile, and plain `claude`, are not
 checked. For those the rotator's [swap check](#api-key-rotation) is the
@@ -20849,7 +20854,7 @@ the ALERT when there is none.
 
 | Condition | Message | Hint |
 |-----------|---------|------|
-| `SubscriptionNoLogin`: `run`, `claude`, `launch` or `switch` named a subscription profile with no OAuth login of its own that is not held | `profile <name> is a subscription profile with no login of its own; launching it would bill the Claude Platform API key per token. ...` (in full under [No silent billing](#no-silent-billing)) | `amplihack profile login <name>, or: amplihack profile kind set <name> api-key` |
+| `SubscriptionNoLogin`: `run`, `claude`, `launch` or `switch` named a subscription profile with no OAuth login of its own that is not held (for `switch`, also not named by a pending swap journal as the one moving in) | `profile <name> is a subscription profile with no login of its own; launching it would bill the Claude Platform API key per token. ...` (in full under [No silent billing](#no-silent-billing)) | `amplihack profile login <name>, or: amplihack profile kind set <name> api-key` |
 | `PlatformTierFixed`: `overflow add --tier N` named an API-key profile | `profile <name> is an API-key profile; the API-key tier is fixed at 10, so --tier cannot be set` | `` run `amplihack profile overflow add <name>` without --tier `` |
 | `AutoSwitchConfig` or `AutoSwitchExcludeAtRisk` from `kind set`: `.auto-switch` is busy, or is corrupt, a symlink or another user's | as for the other [settings commands](#settings-file) | as for the other settings commands |
 
