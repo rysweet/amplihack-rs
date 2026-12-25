@@ -47,9 +47,10 @@ For the workflow itself, see
 | `is_critical_code` | yes | yes | `true` runs the N-version route; `false` runs the standard route. |
 | `criticality` | no | no | Optional free text passed to prompts, for example `"touches token refresh"`. It never satisfies the requirement and never selects a route. |
 
-Four recipes declare `is_critical_code: ""` in their context:
-`consensus-workflow`, `consensus-tdd-impl`, `consensus-publish` and
-`consensus-merge-finalize`. The other consensus recipes, including
+The recipes that declare `is_critical_code: ""` in their context are
+`consensus-workflow`, `consensus-preflight`, `consensus-tdd-impl`,
+`consensus-publish` and `consensus-merge-finalize`. Preflight reads the
+value for its restart command. The other consensus recipes, including
 `consensus-requirements-debate`, do not declare it. The empty default counts
 as missing, so a run that does not pass the value fails
 before any phase starts. Nothing inside the workflow can supply a value:
