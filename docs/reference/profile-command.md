@@ -12521,7 +12521,11 @@ the side that writes.
   incoming login gets a second name beside the host path and is renamed
   over it. A link is made under a temporary name in the incoming profile's
   folder and renamed over the profile's file. No step leaves either path
-  without a login, and nothing is copied. The swap also takes Claude's
+  without a login, and nothing is copied. A
+  [switch into an empty home folder](#switch-into-an-empty-home-folder) is the
+  exception: no login goes out, the incoming login is renamed to the host
+  path, and its folder has neither the login nor the link until the link is
+  made. The swap also takes Claude's
   `.storage-write.lock` in `~/.claude` and in the incoming profile's
   folder.
 - Move off a linked login. The outgoing login first gets its name back in
@@ -14390,7 +14394,7 @@ with the condition:
 
 | Message | Condition |
 |---------|-----------|
-| `no login in ~/.claude; no swap: something that is not a usable login is there` | A link, a folder, or a damaged or unreadable file is at the login path. |
+| `no login in ~/.claude; no swap: something that is not a usable login is there` | A link, a folder, a damaged or unreadable file, or a file without a subscription login is at the login path. So is a login whose account could not be read while the ledger names no live login, for example because its sign-in has ended or the network is down. |
 | `no login in ~/.claude; no swap: the rotate ledger names a login that was live` | A login has disappeared from `~/.claude`. |
 | `no login in ~/.claude; no swap: its login path cannot be read` | The path could not be examined. |
 
@@ -16204,7 +16208,7 @@ rename, so a reader never sees a partial file.
 |-------|---------|
 | `seq` | The previous record's `seq` plus 1, or 1 when there is no previous record or it cannot be read. |
 | `live_login` | The profile now live in `~/.claude`. |
-| `from_login` | The profile swapped out. |
+| `from_login` | The profile swapped out. After a [switch into an empty home folder](#switch-into-an-empty-home-folder) no login went out, and this is the same profile as `live_login`. |
 | `swapped_at` | Epoch seconds when the swap finished, taken after the login was moved, not when the cycle started. |
 | `reading.session`, `reading.week` | The new login's session and weekly use from this cycle's measured reading, rounded up to a whole percent and clamped to 0–255. |
 | `reading.measured_at` | Epoch seconds when that reading was taken. |

@@ -408,7 +408,7 @@ then refuses. Without a pending recovery, a refusal changes nothing.
 | `state lock busy` | A rotate cycle or an auto-switch swap is running. Try again in a moment. |
 | `rotate recovery is inconsistent: ...`, `auto-switch recovery is inconsistent` | See [Recovery](#recovery). |
 | `no login in ~/.claude; no swap: the rotate ledger names a login that was live` | `~/.claude` had a login and it has gone, so `switch` does not fill the folder. Log in with plain `claude` first. |
-| `no login in ~/.claude; no swap: something that is not a usable login is there` | `~/.claude/.credentials.json` is a link, a folder, or a damaged or unreadable file. `switch` never replaces it. Look at it, then log in with plain `claude`. |
+| `no login in ~/.claude; no swap: something that is not a usable login is there` | `~/.claude/.credentials.json` is a link, a folder, a damaged or unreadable file, a file without a subscription login, or a login whose account could not be read while the ledger names no live login (its sign-in has ended, or the network is down). `switch` never replaces it. If the network was down, run `switch` again when it is back. Otherwise look at the file, then log in with plain `claude`. |
 | `no login in ~/.claude; no swap: its login path cannot be read` | Check the owner and mode of `~/.claude`. |
 | `a login appeared in ~/.claude; it stays and nothing was moved` | Someone logged in while `switch` was filling an empty `~/.claude`. Run `switch` again to swap that login out. |
 | `the account in ~/.claude is not the one the ledger names (live=work); no swap` | Someone ran `/login` in `~/.claude`; follow the steps in [Swap refused](#swap-refused). |
