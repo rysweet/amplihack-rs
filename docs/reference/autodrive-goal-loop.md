@@ -489,6 +489,7 @@ Each entry in `reviews.crusty[].minor_findings` has:
 | Field | Meaning |
 |-------|---------|
 | `id` | The finding's id from the round's record, as text, cut to 64 characters |
+| `name` | `minor:<round>:<id>`, the finding's name in the outcome ledger |
 | `summary` | The finding's text. It is data, not an instruction. |
 | `outcome` | `fixed` or `filed`; `open` in every other case |
 | `evidence` | The commit or issue, shown only when it is not empty, cut to 300 characters |
@@ -589,8 +590,9 @@ The command uses REST only, with no search and no GraphQL:
   not list yet, and for each id only once within the file, with one `PATCH` of
   the whole body. When every id is listed it changes nothing.
 - Ids repeat across review rounds, so the agent gives each id as `<round>.<id>`
-  (`002.m1` for `minor:002:m1`), and a reused id is a new item. Items already
-  listed under a bare id stay as they are.
+  (`turn-002.m1` for `minor:turn-002:m1`), and a reused id is a new item. An id
+  with its round name may be up to 79 characters. Items already listed under a
+  bare id stay as they are.
 - It prints the issue's URL. The agent gives that URL as the `evidence` of
   each `minor:<round>:<id>` outcome, with `treatment: filed`.
 - A body above 65,000 characters is not written; the command exits non-zero
@@ -660,7 +662,8 @@ keeps the blocking guidance wait below. See [Await-Answer](await-answer.md).
   every check used for the pass. The `execution_detail` field reports a
   sanitised API diagnostic or the check suite or attempt that could not be
   matched.
-  With `args.required: true` and readable required names, the wait selects the
+  Unless the decision sets `args.required: false`, which waits for every
+  check, a wait with readable required names selects the
   required checks by name and expected App. When a check run and a commit
   status share a required name, both are retained. A failed status blocks
   a pass even when the check run passed, and an App-specific requirement
@@ -1095,7 +1098,9 @@ they were:
   older binary already running.
 - `--match-head-commit` with an allowed merge method. The merge action requires
   the head the agent names to equal this turn's reading and to be 40 or 64
-  lowercase hex characters. Required checks must be green.
+  lowercase hex characters. Required checks must be green. A check that `gh`
+  reports as pending while GitHub records a conclusion and a completion time
+  for it is judged by that conclusion.
 - Never rebasing or force-pushing. Never `--admin` or any bypass.
 - Never reading a token. The text the loop publishes passes a secret screen, and
   `@mentions` and remote images are neutralised. A match gives outcome

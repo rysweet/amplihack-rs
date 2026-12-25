@@ -56,6 +56,13 @@ requires:
   `protection.required_status_checks.contexts` list and the `context` of each
   `protection.required_status_checks.checks` entry.
 
+A ruleset entry may name an app (`integration_id`), and so may a classic
+entry (`app_id`; `-1` means any app). A check run of a tied name counts only
+when it comes from a named app. When check runs of that name come only from
+other apps, the check is reported as never created, and a commit status of the
+same name does not stand in for it. With no check run of that name at all, a
+commit status counts as it does for an untied name.
+
 Neither empty answer is unreadable. `rules/branches/<base>` returns `[]` when no
 ruleset applies, and an unprotected branch returns `"protected": false` with no
 `protection` object. Both mean no required checks from that source.
@@ -311,8 +318,8 @@ they are matched as above.
 
 ## Which conclusions pass
 
-A check run is `completed` here when its status says so, or when it has both a
-conclusion and a completion time.
+A check run or job is `completed` here when its status says so, or when it has
+both a conclusion and a completion time.
 
 | Kind | Passes | Blocks |
 | --- | --- | --- |
@@ -523,9 +530,8 @@ the base branch, which the helper always enforces.
   as "any one of them" is #2420). Rules 3 (`<key> (` or `<name> (` for a
   matrix job) and 4 (`<name> / ` for a reusable workflow) can match a job
   that the name alone would not, so each has its own test.
-- **No app pinning.** Required checks match by context name. The
-  `integration_id` in a ruleset is not compared. Pin `integration_id` in the
-  ruleset if a check name could be posted by another app.
+- **Commit statuses have no app.** A required check tied to an app that
+  reports only a commit status passes on any status of that name.
 - **Workflow list read at the head only.** A pull request that deletes or
   renames a workflow removes it from the defined jobs. Required checks from
   the base branch still apply, and crusty reviews workflow changes.

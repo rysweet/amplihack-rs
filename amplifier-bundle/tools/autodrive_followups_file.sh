@@ -41,6 +41,12 @@ crusty_round() {
     -- "$STATE/$file" 2>/dev/null
 }
 
+# task_text <task>: the task id as a body shows it. An issue reference stays a
+# link; any other text is made inert by cell().
+task_text() {
+  if [[ "$1" =~ ^#[1-9][0-9]*$ ]]; then printf '%s' "$1"; else cell "$1"; fi
+}
+
 # post_parent: one comment on the task issue listing every follow-up, posted
 # again only when the list changed; followups.parent records the list posted.
 post_parent() {
@@ -66,7 +72,7 @@ post_parent() {
 }
 
 cmd_file() {
-  local fset total filed n task="" prj url body repo out rc num re title id summary evidence created=0 tf
+  local fset total filed n task="" shown="" prj url body repo out rc num re title id summary evidence created=0 tf
   local round="not recorded" lab mode=each unfiled
   [ -z "${JQ_MISSING:-}" ] || { echo "ERROR: followup-create-failed: jq is not on PATH" >&2; exit 1; }
   state_ok || { echo "ERROR: followup-state-unsafe: the state dir is not private to this user" >&2; exit 1; }
@@ -86,7 +92,7 @@ cmd_file() {
   fi
   [ "$n" = 0 ] || mode="$(minor_issues_mode)"
   if [ "$n" != 0 ] && [ -n "$TASK_ID" ]; then
-    task="$(resolve_task "$TASK_ID")" || fail followup-task-unresolved "the plan task id is neither #N nor 1 to 64 of A-Za-z0-9._:/-"
+    task="$(resolve_task "$TASK_ID")" || fail followup-task-unresolved "the plan task id is blank, or a number that is zero or over 10 digits"
   fi
   . "$HERE/workflow_issue_tracking.sh" 2>/dev/null && declare -F sanitize_cli_output >/dev/null \
     || fail followup-create-failed "workflow_issue_tracking.sh is missing beside autodrive_followups.sh"
@@ -130,6 +136,7 @@ cmd_file() {
       echo "INFO: followup ${id} -> #${GROUP_NUM} (task ${task}, PR #${PR})" >&2
     done < <(printf '%s' "$unfiled" | jq -r '.[].id')
   fi
+  [ -z "$task" ] || shown="$(task_text "$task")" || fail followup-create-failed "the task id could not be made safe to show"
   tf="$PRIV/body.md"
   [ "$mode" = one_per_pr ] || while IFS=$'\x1f' read -r id summary evidence; do
     [[ "$id" =~ $ID_RE ]] || fail followup-set-invalid "a finding id is not valid"
@@ -137,9 +144,9 @@ cmd_file() {
     # whose summary is empty from reaching gh as an empty title (#2915).
     title="$(issue_title "$summary" "Minor crusty finding ${id}")"
     { printf 'Follow-up from the auto-drive crusty review of PR #%s.\n\n' "$PR"
-      printf 'Task: %s\nFinding: %s (severity: minor)\nCrusty round: %s\n\n' "$task" "$id" "$round"
+      printf 'Task: %s\nFinding: %s (severity: minor)\nCrusty round: %s\n\n' "$shown" "$id" "$round"
       printf 'Summary: %s\nEvidence: %s\n\n' "$(cell "$summary")" "$(cell "$evidence")"
-      printf '<!-- autodrive-followup task=%s finding=%s -->\n' "$task" "$id"
+      printf '<!-- autodrive-followup task=%s finding=%s -->\n' "$shown" "$id"
     } > "$tf" || fail followup-create-failed "the issue body for ${id} could not be written"
     out="$(gh issue create --repo "$repo" --title "$title" --label "$LABEL" --body-file "$tf" < /dev/null 2>"$PRIV/gh.err")"; rc=$?
     [ "$rc" -ne 79 ] || fail followup-create-failed "gh issue create for ${id} exited 79; that code is final and is not retried" 79
@@ -179,6 +186,9 @@ minor_issues_mode() {
 # it, never by its title. Each item contains `<!-- finding=<id> -->`.
 group_marker() { printf '<!-- autodrive-minor-issue repo=%s pr=%s -->' "$1" "$PR"; }
 GROUP_MAX=65000 # characters; GitHub's limit for an issue body is 65536
+# A grouped item's id may carry its round name, `turn-<NNN>.`, before an id of
+# up to 64 characters.
+GROUP_ID_RE='^[A-Za-z0-9._-]{1,79}$'
 
 # group_issue <repo> <task or empty> <findings JSON array>: sets GROUP_NUM to
 # the PR's grouped follow-up issue. One paginated REST list of the repo's open
@@ -200,10 +210,10 @@ group_issue() {
     | sort_by(.number) | first // empty | {number, body: (.body // "")}' 2>/dev/null)" \
     || fail followup-create-failed "the list of open ${LABEL} issues of ${repo} could not be read"
   have='[]'
-  [ -z "$found" ] || have="$(printf '%s' "$found" | jq -c '[.body | scan("<!-- finding=([A-Za-z0-9._-]{1,64}) -->") | .[0]]')"
+  [ -z "$found" ] || have="$(printf '%s' "$found" | jq -c '[.body | scan("<!-- finding=([A-Za-z0-9._-]{1,79}) -->") | .[0]]')"
   items=""; n=0
   while IFS=$'\x1f' read -r id summary evidence reason; do
-    [[ "$id" =~ $ID_RE ]] || fail followup-set-invalid "a finding id is not valid"
+    [[ "$id" =~ $GROUP_ID_RE ]] || fail followup-set-invalid "a finding id is not valid"
     [ -n "$summary" ] || summary="Minor finding ${id}"
     [ -n "$reason" ] || reason="$REASON_DEFAULT"
     items+="- [ ] $(cell "$summary") <!-- finding=${id} -->"$'\n'"  - Evidence: $(cell "$evidence")"$'\n'"  - Reason: $(cell "$reason")"$'\n'
@@ -222,7 +232,7 @@ group_issue() {
   else
     [ "$n" != 0 ] || return 0
     body="Minor review findings from pull request #${PR} that were not fixed in it: one item per finding, with its evidence and the reason it was not fixed."$'\n\n'"Pull request: #${PR}"$'\n'
-    [ -z "$task" ] || body+="Task: ${task}"$'\n'
+    [ -z "$task" ] || body+="Task: $(task_text "$task")"$'\n'
     body+="${marker}"$'\n\n'"${items}"
   fi
   [ "${#body}" -le "$GROUP_MAX" ] \
@@ -257,13 +267,13 @@ group_issue() {
 cmd_group() {
   local set task=""
   [ -z "${JQ_MISSING:-}" ] || { echo "ERROR: followup-create-failed: jq is not on PATH" >&2; exit 1; }
-  if [ -n "$TASK_ID" ]; then task="$(resolve_task "$TASK_ID")" || usage "--task-id must be #N or 1 to 64 characters from A-Za-z0-9._:/-"; fi
+  if [ -n "$TASK_ID" ]; then task="$(resolve_task "$TASK_ID")" || usage "--task-id must be #N or text; a number is 1 to 10 digits and not zero"; fi
   set="$(jq -sc "$AUTODRIVE_FINDING_JQ"'
-    if all(.[]; type == "object" and (.id | type) == "string" and (.id | test("\\A[A-Za-z0-9._-]{1,64}\\z"))
+    if all(.[]; type == "object" and (.id | type) == "string" and (.id | test("\\A[A-Za-z0-9._-]{1,79}\\z"))
                 and all(.summary, .evidence, .reason; . == null or type == "string"))
     then map({id, summary: (.summary // "" | summary_text), evidence: (.evidence // "" | clean), reason: (.reason // "" | clean)})
     else error("bad finding line") end' < "$FINDINGS" 2>/dev/null)" \
-    || fail followup-set-invalid "a line of --findings is not an object with an id (1 to 64 of A-Za-z0-9._-) and string summary, evidence and reason"
+    || fail followup-set-invalid "a line of --findings is not an object with an id (1 to 79 of A-Za-z0-9._-) and string summary, evidence and reason"
   if [ "$(printf '%s' "$set" | jq length)" = 0 ]; then
     echo "INFO: followups: --findings contains no finding; nothing to group" >&2; exit 0
   fi

@@ -278,7 +278,7 @@ ab() { # ab <script> <args...>: run a bundle script with the alternate binary
 bare_calls() { local n; n="$(grep -c '^BARE ' "${AB}/log" 2>/dev/null)" || true; printf '%s' "${n:-0}"; }
 : > "${AB}/log"
 SHA40="$(git -C "$WT" rev-parse --verify HEAD)"
-RECIPE_VAR_autodrive_round_record="${AB}/record.json" REPO_PATH="$WT" AUTODRIVE_ROUND_LABEL=round-1 \
+RECIPE_VAR_autodrive_round_record="${AB}/record.json" AUTODRIVE_ROUND_LABEL=round-1 \
   RECIPE_VAR_crusty_verdict='{"crusty_verdict":"CLEAN","concern_count":0}' \
   RECIPE_VAR_reviewed_head_sha="$SHA40" \
   RECIPE_VAR_crusty_review="{\"reviewed_head_sha\":\"${SHA40}\"}" \

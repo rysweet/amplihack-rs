@@ -94,6 +94,7 @@ if [ "${1:-}" = api ]; then
       exit $? ;;
     repos/org/repo/commits/*/check-runs\?*)
       printf 'HTTP/2.0 200\r\n\r\n'
+      case "${!#}" in *filter=latest*) [ -f "$S/check_runs_latest" ] && { cat "$S/check_runs_latest"; exit $?; } ;; esac
       if [ -f "$S/check_runs" ]; then cat "$S/check_runs"; exit $?; fi
       jq -cn --arg mode "$(cat "$S/all" 2>/dev/null || echo pass)" '
         {check_runs:(if $mode=="none" then []
@@ -134,6 +135,9 @@ case "${1:-} ${2:-}" in
         exit 1 ;;
       pass) b=pass; rc=0 ;;
       fail) b=fail; rc=1 ;;
+      cancelled-*) # gh leaves a cancelled check out of its exit status
+        printf 'ci\tpass\t1m\thttps://example.invalid/ci\ne2e\t%s\t1m\thttps://example.invalid/e2e\n' "${mode#cancelled-}"
+        exit 0 ;;
       *) b=pending; rc=8 ;;
     esac
     n="$(cat "$S/check_name" 2>/dev/null || echo ci)"
@@ -512,6 +516,58 @@ fn the_all_check_fallback_takes_a_concluded_check_left_in_progress() {
     assert_eq!(out.status.code(), Some(0), "{}", show(&out));
 }
 
+/// #4090: `gh pr checks` judges by status. A required check it calls pending is
+/// judged by its records, and merges only when they are finished and passed.
+#[test]
+fn a_required_check_left_in_progress_is_judged_by_its_conclusion() {
+    let run = |conclusion: &str| {
+        format!(
+            r#"{{"name":"ci","status":"in_progress","conclusion":{conclusion},"completed_at":"2026-01-01T00:00:00Z"}}"#
+        )
+    };
+    for (records, code) in [
+        (run("\"success\""), 0),
+        (run("\"failure\""), 3),
+        (format!("{},{}", run("\"success\""), run("null")), 3),
+        (String::new(), 3),
+    ] {
+        let Some(fx) = Fx::new() else { return };
+        fx.set("required", "pending");
+        fx.set("check_runs", &format!(r#"{{"check_runs":[{records}]}}"#));
+        let out = fx.merge_tool(PR, SHA_A);
+        assert_eq!(out.status.code(), Some(code), "{records}: {}", show(&out));
+        if code != 0 {
+            assert_no_merge_attempt(&fx);
+        }
+    }
+}
+
+/// A cancelled required check did not pass. `gh pr checks` exits 0 beside it,
+/// and names it `cancel` or `fail` in the row.
+#[test]
+fn a_cancelled_required_check_prevents_merge_attempt() {
+    for bucket in ["cancel", "fail"] {
+        let Some(fx) = Fx::new() else { return };
+        fx.set("required", &format!("cancelled-{bucket}"));
+        let out = fx.merge_tool(PR, SHA_A);
+        assert_eq!(out.status.code(), Some(3), "{bucket}: {}", show(&out));
+        assert_no_merge_attempt(&fx);
+    }
+}
+
+/// #4090: a failed second read of the check records leaves the check pending.
+#[test]
+fn a_pending_check_stays_pending_when_its_records_cannot_be_read() {
+    let Some(fx) = Fx::new() else { return };
+    fx.set("required", "pending");
+    fx.set("check_runs", r#"{"check_runs":null}"#);
+    let out = fx.merge_tool(PR, SHA_A);
+    assert_eq!(out.status.code(), Some(3), "{}", show(&out));
+    let reason = last_json(&out, "result")["reason"].to_string();
+    assert!(reason.contains("still pending"), "{reason}");
+    assert_no_merge_attempt(&fx);
+}
+
 #[test]
 fn failing_checks_after_the_fallback_prevent_merge_attempt() {
     let Some(fx) = Fx::new() else { return };
@@ -575,6 +631,45 @@ fn the_pr_rollup_resolves_check_runs_with_a_shared_name_and_different_results() 
         "{:?}",
         fx.gh_calls()
     );
+}
+
+/// #4090: checks that share a name, and that `gh pr checks` calls pending, are
+/// judged by the records of the latest runs, as a required check is.
+#[test]
+fn a_shared_name_left_in_progress_is_judged_by_its_latest_conclusion() {
+    let done = |conclusion: &str| {
+        format!(r#"{{"name":"build","status":"completed","conclusion":"{conclusion}"}}"#)
+    };
+    let left = |conclusion: &str| {
+        format!(
+            r#"{{"name":"build","status":"in_progress","conclusion":{conclusion},"completed_at":"2026-01-01T00:00:00Z"}}"#
+        )
+    };
+    for (first, second, code, reason) in [
+        ("failure", "\"success\"", 0, "merged"),
+        ("success", "\"failure\"", 3, "failing"),
+        ("failure", "null", 3, "still pending"),
+    ] {
+        let Some(fx) = Fx::new() else { return };
+        fx.set("required", "none");
+        fx.set("all", "pending");
+        fx.set("check_name", "build");
+        fx.set(
+            "check_runs",
+            &format!(r#"{{"check_runs":[{},{}]}}"#, done(first), left(second)),
+        );
+        fx.set(
+            "check_runs_latest",
+            &format!(r#"{{"check_runs":[{}]}}"#, left(second)),
+        );
+        let out = fx.merge_tool(PR, SHA_A);
+        assert_eq!(out.status.code(), Some(code), "{second}: {}", show(&out));
+        let said = last_json(&out, "result")["reason"].to_string();
+        assert!(code == 0 || said.contains(reason), "{second}: {said}");
+        if code != 0 {
+            assert_no_merge_attempt(&fx);
+        }
+    }
 }
 
 #[test]

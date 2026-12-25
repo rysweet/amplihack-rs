@@ -14,6 +14,7 @@ tools/autodrive_loop.sh
 tools/autodrive_merge_message.sh
 tools/autodrive_expected_checks.sh
 tools/autodrive_merge.sh
+tools/autodrive_merge_checks.sh
 tools/autodrive_round_word.sh
 recipes/autodrive-handoff.yaml
 recipes/autodrive-goal-loop.yaml

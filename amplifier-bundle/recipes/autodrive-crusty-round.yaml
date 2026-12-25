@@ -359,7 +359,7 @@ steps:
         concerns open). After a round with commits, reviewed_head_sha differing
         from head_sha is expected, not invalid evidence: it rules out complete,
         even for CLEAN or MINOR_ONLY; give the head mismatch as the reason.
-      The .minor sidecar is required only for MINOR_ONLY. Invalid evidence means only a missing or unreadable round record, no verdict, or a failed or refused round (rc not 0, exit 79); then choose evaluate with that fault as the reason, never complete. Write the reason in your own words, never copying record, sidecar or review text. Always run the writer below; stop only if the writer itself fails.
+      The .minor sidecar is required only for MINOR_ONLY. Invalid evidence means only a missing or unreadable round record, no verdict, or a refused round (exit 79); then choose evaluate with that fault as the reason, never complete. Write the reason in your own words, never copying record, sidecar or review text. Always run the writer below; stop only if the writer itself fails.
       This CI policy overrides conflicting inherited skill guidance, including instructions to follow CI to completion. Use the round's one shared CI snapshot (`ci_evidence` where supplied); agents may reread it but get zero extra status queries.
       No watches (`gh pr checks --watch`, `gh run watch`), waits, repeated queries or `gh api` / `gh pr checks` loops. Missing, unreadable, unavailable or stale CI is unverified: never discover replacement status.
       Apply existing head and execution freshness rules; commits, base merges and reruns cannot inherit readiness. Report pending CI as unresolved, write the required decision and end the step; existing rounds supply the next observation.

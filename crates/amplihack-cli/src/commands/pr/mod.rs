@@ -101,6 +101,8 @@ pub struct CheckEntry {
     pub name: String,
     pub state: CheckState,
     pub detail_url: String,
+    /// Pending by status, though GitHub records a completion time.
+    pub stuck: bool,
 }
 
 /// Aggregated check results for a PR.
@@ -119,49 +121,49 @@ pub struct CheckFailure {
     pub detail_url: String,
 }
 
-/// Raw JSON shape from `gh pr checks --json name,state,detailsUrl`.
+/// Raw JSON shape from `gh pr checks --json name,state,link,completedAt`.
 #[derive(Deserialize)]
 struct RawCheck {
     name: String,
     state: String,
-    #[serde(rename = "detailsUrl")]
-    details_url: String,
+    link: String,
+    #[serde(default, rename = "completedAt")]
+    completed_at: String,
 }
 
 /// Map a GitHub check state string to our `CheckState` enum.
 fn map_check_state(state: &str) -> CheckState {
     match state {
         "SUCCESS" | "NEUTRAL" | "SKIPPED" => CheckState::Pass,
-        "FAILURE" | "ERROR" => CheckState::Fail,
+        "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" => {
+            CheckState::Fail
+        }
         // PENDING, QUEUED, IN_PROGRESS, or any unknown state
         _ => CheckState::Pending,
     }
 }
 
-/// Parse JSON output from `gh pr checks --json name,state,detailsUrl`.
+/// Parse JSON output from `gh pr checks --json name,state,link,completedAt`.
 pub fn parse_checks_json(json_str: &str) -> Result<ChecksResult> {
     let raw: Vec<RawCheck> =
         serde_json::from_str(json_str).context("failed to parse checks JSON from gh CLI")?;
 
     let entries: Vec<CheckEntry> = raw
         .into_iter()
-        .map(|r| CheckEntry {
-            state: map_check_state(&r.state),
-            name: r.name,
-            detail_url: r.details_url,
+        .map(|r| {
+            let state = map_check_state(&r.state);
+            // gh prints the zero time for a check that has not completed.
+            let finished = !r.completed_at.is_empty() && !r.completed_at.starts_with("0001-");
+            CheckEntry {
+                stuck: state == CheckState::Pending && finished,
+                state,
+                name: r.name,
+                detail_url: r.link,
+            }
         })
         .collect();
 
-    let has_failures = entries.iter().any(|e| e.state == CheckState::Fail);
-    let has_pending = entries.iter().any(|e| e.state == CheckState::Pending);
-    let all_passed = !has_failures && !has_pending;
-
-    Ok(ChecksResult {
-        entries,
-        all_passed,
-        has_failures,
-        has_pending,
-    })
+    Ok(summarise(entries))
 }
 
 // ── Core logic ──────────────────────────────────────────────────────
@@ -227,6 +229,9 @@ pub fn build_merge_args(args: &WatchAndMergeArgs) -> Vec<String> {
 
 pub use lease::{MergeGate, NoopGate};
 
+mod concluded;
+use concluded::summarise;
+
 /// Poll checks and merge when all pass. Returns Ok(()) on successful merge,
 /// or Err with check failure details. Equivalent to [`poll_and_merge_gated`]
 /// with a [`NoopGate`].
@@ -251,7 +256,13 @@ pub fn poll_and_merge_gated(
     gate: &dyn MergeGate,
 ) -> Result<()> {
     let pr_num = args.pr_number.to_string();
-    let check_args = ["pr", "checks", &pr_num, "--json", "name,state,detailsUrl"];
+    let check_args = [
+        "pr",
+        "checks",
+        &pr_num,
+        "--json",
+        "name,state,link,completedAt",
+    ];
 
     let mut attempt = 0u32;
     loop {
@@ -268,7 +279,10 @@ pub fn poll_and_merge_gated(
             bail!("gh pr checks returned an error: {}", output.stderr.trim());
         }
 
-        let checks = parse_checks_json(&output.stdout)?;
+        let mut checks = parse_checks_json(&output.stdout)?;
+        if checks.entries.iter().any(|e| e.stuck) {
+            checks = concluded::settle(runner, &pr_num, checks)?;
+        }
 
         if checks.entries.is_empty() {
             let _ = writeln!(

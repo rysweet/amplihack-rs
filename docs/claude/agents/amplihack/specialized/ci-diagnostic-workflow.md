@@ -296,6 +296,10 @@ yet, not that it has none.
 pending, so it never returns while a `STALE` check is on the head. Treat a
 `STALE` check as failing and re-run it with
 `gh run rerun <run-id> --failed -R <owner>/<repo>` instead of waiting on it.
+`--watch` also never returns for a check that has a conclusion and a completion
+time while its status is still unfinished. When a check stays pending, read
+`gh pr view <pr-number> -R <owner>/<repo> --json statusCheckRollup`, judge such
+a check by its conclusion, and do not watch it.
 Without `--watch`, `gh pr checks` exits 8 when a check is pending and 1 when
 one fails or none is reported: read its output, not only its exit code.
 

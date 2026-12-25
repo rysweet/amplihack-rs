@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Both Crusty entry points finalize through the same receipt gate. Dispatch
 # completion ends iteration; only recorded follow-ups authorize the next phase.
+# No recipe calls this script at present (#3583).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" || exit 1
 DIR="${1:?state dir}"; PR="${2:-}"; TASK_ID="${3:-}"; TASK_FILE="${4:-}"

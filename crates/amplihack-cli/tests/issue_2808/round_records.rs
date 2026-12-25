@@ -193,7 +193,6 @@ fn record_write_failure_is_reported_without_claiming_success() {
             "RECIPE_VAR_autodrive_round_record",
             f.state.join("missing/round.json"),
         )
-        .env("REPO_PATH", &f.pr)
         .env("RECIPE_VAR_reviewed_head_sha", &f.observed_head)
         .env(
             "RECIPE_VAR_crusty_verdict",

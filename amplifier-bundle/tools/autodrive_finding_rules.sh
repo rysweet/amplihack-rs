@@ -27,9 +27,12 @@
 #                 sanitize_cli_output (workflow_issue_tracking.sh) loaded
 # issue_title <text> <fallback>
 #                 one GitHub issue title from agent text (#2915): sanitised,
-#                 with control characters and the bidirectional overrides and
-#                 isolates (U+202A to U+202E, U+2066 to U+2069) removed, then
-#                 break_refs. Titles are not HTML-escaped and an issue title
+#                 with control characters, the bidirectional overrides and
+#                 isolates (U+202A to U+202E, U+2066 to U+2069) and the
+#                 direction marks (U+200E, U+200F, U+061C) removed, and the
+#                 line and paragraph separators (U+2028, U+2029) made spaces,
+#                 then break_refs. U+200C and U+200D stay, for scripts and
+#                 emoji that need them. Titles are not HTML-escaped and an issue title
 #                 now opens with agent text, so an override left in it could
 #                 reorder what a reader sees. Above GitHub's 256 characters it
 #                 keeps the longest run of whole words that fits (the first
@@ -39,16 +42,19 @@
 #                 first and never spans a space, so the cut cannot rejoin a
 #                 broken @ or #N, and jq counts codepoints, so no character is
 #                 split.
-#                 <fallback> is the title when the result is empty or only
-#                 [[:space:]], because gh refuses an empty title; a text of
-#                 only zero-width characters is not caught by that test.
+#                 <fallback> is the title when nothing visible is left (only
+#                 categories Cc, Cf, Zs, Zl and Zp, or nothing), because gh
+#                 refuses an empty title and an invisible one says nothing.
 #                 <text> must be valid UTF-8, as jq -r output is: the
 #                 bidirectional strip is one pass, so malformed bytes could
 #                 join into an override or isolate once a match is removed.
 #                 Needs sanitize_cli_output and jq.
 # AUTODRIVE_FINDING_JQ
 #                 jq definitions: `clean` (any value to a one-line string of
-#                 at most 200 characters, for evidence), `summary_text` (the
+#                 at most 1000 characters, for evidence and reasons; a longer
+#                 one is cut between words, or inside a long run when
+#                 whole words would keep fewer than 900, and ends with
+#                 " […]"; #2954), `summary_text` (the
 #                 same one line, and above GitHub's 256 title characters the
 #                 longest run of whole words that fits, cut as issue_title
 #                 cuts; #2915: the summary becomes the title, and a 200 clip
@@ -71,7 +77,11 @@ ZW=$'\xe2\x80\x8b'
 AUTODRIVE_FINDING_JQ='
 def flat: (if type == "string" then . elif . == null then "" else tojson end)
   | gsub("[[:cntrl:]]"; " ");
-def clean: flat | .[0:200];
+def clean: flat
+  | if length <= 1000 then .
+    else (.[0:997] | sub(" [^ ]*\\z"; "")) as $words
+      | (if ($words | length) >= 900 and ($words | length) < 997 then $words else .[0:996] end) + " […]"
+    end;
 def summary_text: flat
   | if length <= 256 then .
     else .[0:257] | (if test(" ") then sub(" [^ ]*\\z"; "") else .[0:256] end) | sub("[[:space:]]+\\z"; "")
@@ -105,12 +115,14 @@ break_refs() {
 issue_title() {
   local t
   t="$(break_refs "$(sanitize_cli_output "$1" | LC_ALL=C tr -d '[:cntrl:]' \
-    | LC_ALL=C sed -e $'s/\xe2\x80[\xaa-\xae]//g' -e $'s/\xe2\x81[\xa6-\xa9]//g')")"
+    | LC_ALL=C sed -e $'s/\xe2\x80[\xaa-\xae]//g' -e $'s/\xe2\x81[\xa6-\xa9]//g' -e $'s/\xe2\x80[\x8e\x8f]//g' \
+      -e $'s/\xd8\x9c//g' -e $'s/\xe2\x80[\xa8\xa9]/ /g')")"
   t="$(jq -rn --arg t "$t" '
-    if ($t | length) <= 256 then $t
+    if ($t | test("\\A[\\p{Cc}\\p{Cf}\\p{Zs}\\p{Zl}\\p{Zp}]*\\z")) then ""
+    elif ($t | length) <= 256 then $t
     else $t[0:257] | (if test(" ") then sub(" [^ ]*\\z"; "") else .[0:256] end) | sub("[[:space:]]+\\z"; "")
     end')"
-  if [[ "$t" =~ ^[[:space:]]*$ ]]; then printf '%s' "$2"; else printf '%s' "$t"; fi
+  if [ -z "$t" ]; then printf '%s' "$2"; else printf '%s' "$t"; fi
 }
 
 cell() {

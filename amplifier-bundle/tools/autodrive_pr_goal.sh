@@ -154,7 +154,7 @@ do_ci_wait() {
     echo 'the reading has no usable pull request repository or head' >&2
     return 2
   fi
-  required_only="$(jq -r '.args.required == true' "$TD/decision.json")" || return 2
+  required_only="$(jq -r '.args.required != false' "$TD/decision.json")" || return 2
   required="$(jq -ce '.goal.checks.required_checks | arrays' "$reading")" || required='[]'
   strict="$(jq -c '.goal.repository.strict_status_checks' "$reading")" || return 2
   if ! jq -e '.goal.checks | .required_known == true and (.required_checks | type) == "array"' "$reading" >/dev/null; then
