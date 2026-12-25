@@ -32,10 +32,8 @@ readonly WARNING='::warning::sccache binary unavailable (cache miss and download
 # binary inside was hashed (2026-11-08). Any other runner type has no pinned
 # hash, so its binary counts as missing. A version change must update, in the
 # same commit: these hashes, WANT_VERSION, the cache key in
-# .github/actions/sccache-bin, the `version:` input of every Setup sccache step
-# in ci.yml and release.yml, and the copies of the hashes (LINUX_X64_SHA,
-# MACOS_ARM64_SHA) in .github/scripts/test-sccache-bin.sh. Search for the old
-# version string to find every place it is written.
+# .github/actions/sccache-bin, the `version:` input there, and the hash
+# copies (LINUX_X64_SHA, MACOS_ARM64_SHA) in .github/scripts/test-sccache-bin.sh.
 pinned_sha() {
   case "${KEY_OSARCH:-}" in
     Linux-X64) printf '%s' 0b44834be857e21b026f7db49a7762023fedb5eb5ed60725a66f698d8d79a34b ;;
@@ -71,6 +69,11 @@ usable() {
 
 out() { printf '%s\n' "$1" >>"$GITHUB_OUTPUT"; }
 
+# A different sccache may precede the checked one on PATH.
+use_binary() {
+  printf 'SCCACHE_PATH=%s\nRUSTC_WRAPPER=%s\n' "$1" "$1" >>"$GITHUB_ENV"
+}
+
 # Restore phase. The cache directory never goes on PATH: the file is copied
 # into a fresh private directory and every check runs on that copy, so nothing
 # can change it between the check and its use.
@@ -85,7 +88,7 @@ do_restore() {
     install -m 0755 -- "$BIN_DIR/sccache" "$verified/sccache" &&
     usable "$verified/sccache"; then
     printf '%s\n' "$verified" >>"$GITHUB_PATH"
-    printf '%s\n' "SCCACHE_PATH=$verified/sccache" >>"$GITHUB_ENV"
+    use_binary "$verified/sccache"
     out hit=true
   else
     # The key is immutable, so a bad entry is never replaced by a later save:
@@ -102,8 +105,14 @@ do_finish() {
   local cand=""
   if [ "${SIMULATE:-}" != true ]; then
     cand=${SCCACHE_PATH:-$(command -v sccache 2>/dev/null)}
+    # Cargo may run from a different directory than this step.
+    case "$cand" in
+      "" | /*) ;;
+      *) cand="$PWD/$cand" ;;
+    esac
   fi
   if [ -n "$cand" ] && usable "$cand"; then
+    use_binary "$cand"
     if rm -rf -- "$BIN_DIR" && mkdir -p -- "$BIN_DIR" &&
       install -m 0755 -- "$cand" "$BIN_DIR/sccache" &&
       usable "$BIN_DIR/sccache"; then

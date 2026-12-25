@@ -429,11 +429,13 @@ run, which passes. Guarded by
 The workflow token is read-only; only the `release` job has `contents: write`.
 No checkout persists credentials. In the `release` job the token is passed
 only to the steps that query origin for an existing tag and push the new one,
-never to the step that runs the stamp script. Release artifacts are built from
-the released `main` SHA, so they differ from the tagged stamp commit only in
-the manifests. That SHA is the commit CI passed on (see
-[A release follows green CI on the same commit](#a-release-follows-green-ci-on-the-same-commit)),
-so every published asset is built from source that CI tested.
+never to the step that runs the stamp script.
+
+To identify the source of a published binary, open the release notes and
+read the commit SHA above the installation instructions. This is the
+`main` commit that [passed CI](#a-release-follows-green-ci-on-the-same-commit)
+and supplied the build checkout. The tag can point to a child commit that
+updates the version manifests and change log.
 
 ### Bumping the pinned toolchain
 
@@ -688,11 +690,13 @@ from a cold cache — caching is an optimization only.
 
 ### sccache binary
 
-Jobs that set `RUSTC_WRAPPER: sccache` get the binary from the Actions cache
-(key `sccache-bin-v0.19.0-${{ runner.os }}-${{ runner.arch }}`, via
-`.github/actions/sccache-bin`) and check it against the sha256 pinned in
-`.github/scripts/sccache-bin.sh` and against `--version`. Only on a miss does
-`Setup sccache` download it, once; a binary that passes is saved. A cached
+CI and release builds start with an empty `RUSTC_WRAPPER`. The
+`.github/actions/sccache-bin` action restores the binary from the Actions cache
+(key `sccache-bin-v0.19.0-${{ runner.os }}-${{ runner.arch }}`). On a miss,
+the action downloads it once and saves a verified copy. In both paths,
+`.github/scripts/sccache-bin.sh` checks the pinned SHA-256 and then the version.
+It sets `RUSTC_WRAPPER` to the verified executable so that a different
+`sccache` earlier on `PATH` cannot override it. A cached
 binary that fails the checks produces a warning naming the cache entry to
 delete, because the key is immutable and a later save cannot replace it. With no
 usable binary the job writes `RUSTC_WRAPPER=`, skips the disk-cache steps and

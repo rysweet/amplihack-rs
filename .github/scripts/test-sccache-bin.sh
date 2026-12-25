@@ -17,11 +17,11 @@
 #             RUNNER_TEMP, SCCACHE_PATH, GITHUB_ENV, GITHUB_PATH, GITHUB_OUTPUT
 #   restore : writes exactly one hit=true|false to GITHUB_OUTPUT; on hit it
 #             adds $RUNNER_TEMP/sccache-verified to GITHUB_PATH and writes
-#             SCCACHE_PATH=$RUNNER_TEMP/sccache-verified/sccache to GITHUB_ENV
+#             SCCACHE_PATH and RUSTC_WRAPPER pointing to the verified copy
 #   finish  : writes exactly one save=true|false; with no usable binary it
 #             writes RUSTC_WRAPPER= to GITHUB_ENV and prints the fallback line
-#             once; a usable binary that cannot be staged gives save=false and
-#             leaves the wrapper on
+#             once; a usable binary sets the wrapper to its checked path even
+#             when it cannot be staged for saving
 #   restore : a cached file that fails verification prints one ::warning::
 #   a binary is never executed before its sha256 matches the pinned value
 set -uo pipefail

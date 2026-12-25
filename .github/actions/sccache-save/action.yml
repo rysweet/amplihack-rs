@@ -14,7 +14,7 @@ runs:
     - name: Stop sccache server
       shell: bash
       run: |
-        sccache --stop-server > /dev/null || true
+        "$RUSTC_WRAPPER" --stop-server > /dev/null || true
         du -sh "$SCCACHE_DIR" || true
     - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:

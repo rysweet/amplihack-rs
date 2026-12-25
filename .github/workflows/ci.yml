@@ -78,7 +78,7 @@ jobs:
       # calls in the first minutes, and the service answers HTTP 429 "rate limit
       # exceeded": 219 of 506 writes in one Test job failed that way, and 487
       # reads did too, which sccache counts as plain misses and recompiles.
-      RUSTC_WRAPPER: sccache
+      RUSTC_WRAPPER: ""
       # Caps each job's local directory, and so its Actions cache entry. The
       # budget: 11 key prefixes (7 here, 4 in release.yml), and the prune job
       # keeps the newest 2 of each, so up to 22 entries, a 22 GB ceiling at
@@ -101,39 +101,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@35a842e360814583e976785eeda0bd0655cb8e83 # 1.97.0
         with:
           components: clippy, rustfmt
-      # sccache must be installed before the first cargo invocation in this
-      # job. RUSTC_WRAPPER is set job-wide at the top, so any cargo running
-      # before this step dies with "could not execute process `sccache`". So the
-      # toolchain, sccache and the registry cache come before the first gate that
-      # builds, after only the cxx-build pin check (which needs no toolchain and
-      # fails fast). The recipe gates below build the amplihack binary; when they
-      # ran before this step they had to build it with RUSTC_WRAPPER='' --
-      # uncached, about 17 minutes of this job on every run.
-      # sccache binary: cache, else one download, else no wrapper (#2105; see header).
-      - name: Restore sccache binary
-        id: sccache-bin
+      # Set the verified wrapper before the first build, including recipe checks.
+      - name: Set up sccache binary
         uses: ./.github/actions/sccache-bin
         with:
-          phase: restore
-          simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
-      - name: Setup sccache
-        if: steps.sccache-bin.outputs.hit != 'true' && inputs.simulate_sccache_missing != true
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696 # v0.0.10
-        with:
-          version: v0.19.0
-          disable_annotations: 'true'
-      - name: Save sccache binary or build without it
-        uses: ./.github/actions/sccache-bin
-        with:
-          phase: finish
-          hit: ${{ steps.sccache-bin.outputs.hit }}
           simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
       # sccache's disk cache travels as one Actions cache entry per job (and
       # target); see .github/actions/sccache-restore. Only main saves, so pull
       # requests start from main's entry and add none of their own.
       - name: Restore sccache disk cache
-        if: env.RUSTC_WRAPPER == 'sccache'
+        if: env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-restore
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-host-
@@ -155,7 +132,8 @@ jobs:
       - name: sccache binary — script behaviour (issue #2105)
         shell: bash
         env:
-          SCCACHE_TEST_REQUIRE_BINARY: ${{ env.RUSTC_WRAPPER == 'sccache' && '1' || '' }}
+          SCCACHE_TEST_BINARY: ${{ env.RUSTC_WRAPPER }}
+          SCCACHE_TEST_REQUIRE_BINARY: ${{ env.RUSTC_WRAPPER != '' && '1' || '' }}
         run: bash .github/scripts/test-sccache-bin.sh
       - name: Branch-protection guard — strict-mode script logic (issue #1095)
         shell: bash
@@ -547,16 +525,16 @@ jobs:
 
       - run: cargo fmt --check
       - name: Disk + sccache stats (before)
-        run: df -h / && if [ "${RUSTC_WRAPPER:-}" = sccache ] && command -v sccache >/dev/null; then sccache --show-stats; fi
+        run: df -h / && if [ -n "${RUSTC_WRAPPER:-}" ]; then "$RUSTC_WRAPPER" --show-stats; fi
       # --locked: fail fast on Cargo.lock drift here in the first job (rather than
       # only downstream in test/build), closing a dependency-substitution gap so
       # clippy can never silently resolve unpinned deps (#744 supply-chain).
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Disk + sccache stats (after)
         if: always()
-        run: df -h / && if [ "${RUSTC_WRAPPER:-}" = sccache ] && command -v sccache >/dev/null; then sccache --show-stats; fi
+        run: df -h / && if [ -n "${RUSTC_WRAPPER:-}" ]; then "$RUSTC_WRAPPER" --show-stats; fi
       - name: Save sccache disk cache
-        if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && env.RUSTC_WRAPPER == 'sccache'
+        if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-save
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-host-
@@ -584,7 +562,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       # sccache compiled-artifact caching (local disk, carried by actions/cache).
       # See check job.
-      RUSTC_WRAPPER: sccache
+      RUSTC_WRAPPER: ""
       SCCACHE_CACHE_SIZE: "1G"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -607,30 +585,15 @@ jobs:
         with:
           tool: nextest
       # sccache binary: cache, else one download, else no wrapper (#2105; see header).
-      - name: Restore sccache binary
-        id: sccache-bin
+      - name: Set up sccache binary
         uses: ./.github/actions/sccache-bin
         with:
-          phase: restore
-          simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
-      - name: Setup sccache
-        if: steps.sccache-bin.outputs.hit != 'true' && inputs.simulate_sccache_missing != true
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696 # v0.0.10
-        with:
-          version: v0.19.0
-          disable_annotations: 'true'
-      - name: Save sccache binary or build without it
-        uses: ./.github/actions/sccache-bin
-        with:
-          phase: finish
-          hit: ${{ steps.sccache-bin.outputs.hit }}
           simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
       # sccache's disk cache travels as one Actions cache entry per job (and
       # target); see .github/actions/sccache-restore. Only main saves, so pull
       # requests start from main's entry and add none of their own.
       - name: Restore sccache disk cache
-        if: env.RUSTC_WRAPPER == 'sccache'
+        if: env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-restore
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-host-
@@ -645,7 +608,7 @@ jobs:
         shell: bash
         run: bash scripts/install-pinned-recipe-runner.sh
       - name: Disk + sccache stats (before)
-        run: df -h / && if [ "${RUSTC_WRAPPER:-}" = sccache ] && command -v sccache >/dev/null; then sccache --show-stats; fi
+        run: df -h / && if [ -n "${RUSTC_WRAPPER:-}" ]; then "$RUSTC_WRAPPER" --show-stats; fi
       # Issue #2042: issue_2042_host_proc_strace traces profile, sessions and
       # cleanup commands and fails on any read of the host process table.
       # Without strace it skips, so CI installs it and requires it.
@@ -689,9 +652,9 @@ jobs:
         run: bash scripts/check-leaked-rotators.sh
       - name: Disk + sccache stats (after)
         if: always()
-        run: df -h / && if [ "${RUSTC_WRAPPER:-}" = sccache ] && command -v sccache >/dev/null; then sccache --show-stats; fi
+        run: df -h / && if [ -n "${RUSTC_WRAPPER:-}" ]; then "$RUSTC_WRAPPER" --show-stats; fi
       - name: Save sccache disk cache
-        if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && env.RUSTC_WRAPPER == 'sccache'
+        if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-save
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-host-
@@ -717,36 +680,21 @@ jobs:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       # sccache compiled-artifact caching (local disk, carried by actions/cache).
       # See check job.
-      RUSTC_WRAPPER: sccache
+      RUSTC_WRAPPER: ""
       SCCACHE_CACHE_SIZE: "1G"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@35a842e360814583e976785eeda0bd0655cb8e83 # 1.97.0
       # sccache binary: cache, else one download, else no wrapper (#2105; see header).
-      - name: Restore sccache binary
-        id: sccache-bin
+      - name: Set up sccache binary
         uses: ./.github/actions/sccache-bin
         with:
-          phase: restore
-          simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
-      - name: Setup sccache
-        if: steps.sccache-bin.outputs.hit != 'true' && inputs.simulate_sccache_missing != true
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696 # v0.0.10
-        with:
-          version: v0.19.0
-          disable_annotations: 'true'
-      - name: Save sccache binary or build without it
-        uses: ./.github/actions/sccache-bin
-        with:
-          phase: finish
-          hit: ${{ steps.sccache-bin.outputs.hit }}
           simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
       # sccache's disk cache travels as one Actions cache entry per job (and
       # target); see .github/actions/sccache-restore. Only main saves, so pull
       # requests start from main's entry and add none of their own.
       - name: Restore sccache disk cache
-        if: env.RUSTC_WRAPPER == 'sccache'
+        if: env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-restore
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-host-
@@ -764,9 +712,9 @@ jobs:
         run: cargo install --path bins/amplihack --locked
       - name: sccache stats
         if: always()
-        run: df -h / && if [ "${RUSTC_WRAPPER:-}" = sccache ] && command -v sccache >/dev/null; then sccache --show-stats; fi
+        run: df -h / && if [ -n "${RUSTC_WRAPPER:-}" ]; then "$RUSTC_WRAPPER" --show-stats; fi
       - name: Save sccache disk cache
-        if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && env.RUSTC_WRAPPER == 'sccache'
+        if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-save
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-host-
@@ -946,7 +894,7 @@ jobs:
       # See check job.
       # All matrix entries build natively (cross: false), so RUSTC_WRAPPER wraps
       # the host rustc directly; sccache keys already include the target triple.
-      RUSTC_WRAPPER: sccache
+      RUSTC_WRAPPER: ""
       SCCACHE_CACHE_SIZE: "1G"
     strategy:
       fail-fast: false
@@ -980,30 +928,15 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       # sccache binary: cache, else one download, else no wrapper (#2105; see header).
-      - name: Restore sccache binary
-        id: sccache-bin
+      - name: Set up sccache binary
         uses: ./.github/actions/sccache-bin
         with:
-          phase: restore
-          simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
-      - name: Setup sccache
-        if: steps.sccache-bin.outputs.hit != 'true' && inputs.simulate_sccache_missing != true
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696 # v0.0.10
-        with:
-          version: v0.19.0
-          disable_annotations: 'true'
-      - name: Save sccache binary or build without it
-        uses: ./.github/actions/sccache-bin
-        with:
-          phase: finish
-          hit: ${{ steps.sccache-bin.outputs.hit }}
           simulate-missing: ${{ inputs.simulate_sccache_missing == true }}
       # sccache's disk cache travels as one Actions cache entry per job (and
       # target); see .github/actions/sccache-restore. Only main saves, so pull
       # requests start from main's entry and add none of their own.
       - name: Restore sccache disk cache
-        if: env.RUSTC_WRAPPER == 'sccache'
+        if: env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-restore
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-${{ matrix.target }}-
@@ -1078,9 +1011,9 @@ jobs:
 
       - name: sccache stats
         if: always()
-        run: df -h / && if [ "${RUSTC_WRAPPER:-}" = sccache ] && command -v sccache >/dev/null; then sccache --show-stats; fi
+        run: df -h / && if [ -n "${RUSTC_WRAPPER:-}" ]; then "$RUSTC_WRAPPER" --show-stats; fi
       - name: Save sccache disk cache
-        if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && env.RUSTC_WRAPPER == 'sccache'
+        if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && env.RUSTC_WRAPPER != ''
         uses: ./.github/actions/sccache-save
         with:
           key-prefix: sccache-v1-${{ runner.os }}-${{ github.job }}-${{ matrix.target }}-

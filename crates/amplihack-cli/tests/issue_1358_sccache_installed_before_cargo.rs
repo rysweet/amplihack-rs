@@ -1,22 +1,7 @@
-//! Issue #1358 / #1340 — `RUSTC_WRAPPER: sccache` is job-wide, so the wrapper
-//! must be installed before the first cargo invocation in that job.
-//!
-//! `env:` at job level applies to every step, including ones that run before
-//! `Setup sccache`. Cargo then tries to exec a binary that is not on PATH yet
-//! and dies with:
-//!
-//! ```text
-//! error: could not execute process `sccache` (never executed)
-//! ```
-//!
-//! That is not a cache miss — it is a hard failure of the build. When it landed
-//! in `ci.yml` it turned `Lint & Format` red on `main` and blocked every open
-//! PR until #1341 reordered the steps. #1358 adds the same job-wide wrapper to
-//! `release.yml`, which is the same trap in a workflow nobody runs on a PR — a
-//! release would be the first thing to notice.
-//!
-//! The guard is file-agnostic on purpose: it checks every workflow that opts
-//! into the wrapper, so the next one to adopt sccache is covered on arrival.
+//! Issues #1358 / #1340 — set up sccache before the first cargo invocation.
+//! A job-wide wrapper once caused early Cargo steps to fail outright. The
+//! composite action now sets the wrapper only after verification, so a build
+//! before that step would silently miss the cache instead.
 
 use std::path::{Path, PathBuf};
 
@@ -67,7 +52,11 @@ fn jobs(body: &str) -> Vec<(String, Vec<(usize, String)>)> {
 /// Matches the action rather than the step's display name so renaming the step
 /// does not silently disable the check.
 fn installs_sccache(line: &str) -> bool {
-    line.contains("sccache-action")
+    let step = line.trim().trim_start_matches("- ");
+    step.strip_prefix("uses: ").is_some_and(|action| {
+        action.starts_with("mozilla-actions/sccache-action@")
+            || action.starts_with("./.github/actions/sccache-bin")
+    })
 }
 
 /// Does this line invoke cargo?
@@ -140,12 +129,13 @@ fn sccache_is_installed_before_the_first_cargo_invocation() {
             .to_string();
 
         for (name, lines) in jobs(&body) {
-            // Only jobs that set the wrapper job-wide are at risk. A step-level
-            // `env:` applies to that one step, which cannot precede itself.
-            let wrapper_job_wide = lines
-                .iter()
-                .any(|(_, l)| l.trim().starts_with("RUSTC_WRAPPER:") && l.contains("sccache"));
-            if !wrapper_job_wide {
+            // Cover both the disk-cache jobs and any job that still sets
+            // the wrapper directly, even when the install step is missing.
+            let uses_sccache = lines.iter().any(|(_, l)| {
+                l.trim().starts_with("SCCACHE_CACHE_SIZE:")
+                    || (l.trim().starts_with("RUSTC_WRAPPER:") && l.contains("sccache"))
+            });
+            if !uses_sccache {
                 continue;
             }
             checked += 1;
@@ -155,8 +145,8 @@ fn sccache_is_installed_before_the_first_cargo_invocation() {
 
             match (install, first_cargo) {
                 (None, Some((cargo_line, _))) => findings.push(format!(
-                    "  {rel}  job '{name}' sets RUSTC_WRAPPER: sccache but never installs \
-                     sccache; the cargo at line {cargo_line} cannot run"
+                    "  {rel}  job '{name}' configures sccache but never installs \
+                     it before cargo at line {cargo_line}"
                 )),
                 (Some((install_line, _)), Some((cargo_line, cargo_src)))
                     if install_line > cargo_line =>
@@ -174,15 +164,13 @@ fn sccache_is_installed_before_the_first_cargo_invocation() {
 
     assert!(
         checked > 0,
-        "no job sets RUSTC_WRAPPER: sccache; the guard would pass vacuously. If sccache \
+        "no job configures sccache; the guard would pass vacuously. If sccache \
          was removed deliberately, delete this file too."
     );
 
     assert!(
         findings.is_empty(),
         "cargo runs before sccache is installed:\n{}\n\n\
-         `env:` at job level applies to every step, so cargo fails outright with \
-         \"could not execute process `sccache`\" rather than merely missing the cache. \
          Move the sccache install above the first cargo step (issues #1340, #1358).",
         findings.join("\n")
     );
