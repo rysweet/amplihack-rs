@@ -330,6 +330,8 @@ const RESERVED_ENV_DENYLIST: &[&str] = &[
     "PROMPT_COMMAND",
     "SHELLOPTS",
     "BASHOPTS",
+    // Keep Git's inherited protocol restrictions intact.
+    "GIT_ALLOW_PROTOCOL",
     // word splitting
     "IFS",
     // interpreter option injection

@@ -11,7 +11,7 @@ pub mod claude_profile_isolation;
 pub mod criterion1_world;
 pub mod events;
 pub mod exec_stub;
-/// Issue #2931 — the end of file on a pipe that a process group holds, as
+/// Issue #2931 covers the end of file on a pipe that a process group holds, as
 /// the event "the group is gone".
 pub mod exit_witness;
 pub mod fake_proc;

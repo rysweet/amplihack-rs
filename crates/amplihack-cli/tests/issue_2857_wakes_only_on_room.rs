@@ -165,8 +165,8 @@ fn on_call(call: u32, login: &str, outcome: &str, room: &str) -> String {
 /// file written beside the ledger woke the wait before the rename, and a pass
 /// that straddled the rename read no room first and room second. It then
 /// ended `login changed` where these tests assert `rotator capacity` (PR
-/// #3114's CI). The rotator's own write still has that window; #3124 tracks
-/// it.
+/// #3114's CI). Since #3124 the wait rechecks capacity before reporting
+/// a login change.
 fn write_ledger(profiles: &Path, live: &str, outcome: &str, at: i64, room: Option<bool>) {
     let dir = profiles.join(".auto-switch.d").join("rotate");
     for d in [profiles.join(".auto-switch.d"), dir.clone()] {

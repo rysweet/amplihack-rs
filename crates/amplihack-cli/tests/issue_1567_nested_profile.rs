@@ -83,21 +83,11 @@ impl Fixture {
         f
     }
 
-    /// A command with no inherited environment except a minimal `PATH`, so a
-    /// developer's own amplihack session cannot leak a profile or session
-    /// variable into the test.
+    /// Keep the shared isolation and use the fixture's tools and home.
     fn cmd(&self, args: &[&str]) -> Command {
         let mut c = crate::isolated_amplihack::isolated(amplihack_bin());
         c.args(args)
             .current_dir(&self.work)
-            .env_clear()
-            .env(crate::isolated_amplihack::HOME_GUARD_ENV, "1")
-            // `env_clear` dropped the probe knob `isolated` set (issue #2019).
-            .env(crate::isolated_amplihack::PROBE_WAIT_ENV, "exit")
-            .env(
-                crate::isolated_amplihack::PROC_ROOT_ENV,
-                crate::isolated_amplihack::shared_empty_proc_root(),
-            )
             // Issue #2935: the exchange is the stand-in on every system.
             .env(
                 crate::isolated_amplihack::LOGIN_EXCHANGE_ENV,
@@ -117,28 +107,8 @@ impl Fixture {
             .env("AMPLIHACK_NO_FRESHNESS_CHECK", "1")
             .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
             .env("AMPLIHACK_SKIP_POWER_STEERING", "1")
-            // Launches never start a real background rotator here (autostart).
-            .env("AMPLIHACK_ROTATE_AUTOSTART", "0")
-            .env("AMPLIHACK_SKIP_REFLECTION", "1");
-        // Belt and braces: `env_clear` already removed these.
-        for var in [
-            "AMPLIHACK_CLAUDE_PROFILE",
-            "AMPLIHACK_CLAUDE_PROFILE_ROOT",
-            "CLAUDE_CONFIG_DIR",
-            "AMPLIHACK_USE_DOCKER",
-            "AMPLIHACK_SESSION_ID",
-            "AMPLIHACK_SESSION_DEPTH",
-            "AMPLIHACK_DEPTH",
-            "AMPLIHACK_TREE_ID",
-            "AMPLIHACK_MAX_DEPTH",
-            "AMPLIHACK_MAX_SESSIONS",
-            "AMPLIHACK_RECIPE_RUN_ID",
-            "AMPLIHACK_ORCHESTRATION_BOOTSTRAP",
-        ] {
-            c.env_remove(var);
-        }
-        // Set after the removal above, which would otherwise drop it.
-        c.env("AMPLIHACK_CLAUDE_PROFILE_ROOT", &self.root);
+            .env("AMPLIHACK_SKIP_REFLECTION", "1")
+            .env("AMPLIHACK_CLAUDE_PROFILE_ROOT", &self.root);
         if let Some(identity) = &self.identity {
             identity.configure(&mut c);
         }

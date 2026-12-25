@@ -16,19 +16,8 @@
 //!    `GIT_INDEX_FILE` still cannot send a run's Git back to the checkout
 //!    they name.
 //!
-//! The runner is a stub shell script wired through `RECIPE_RUNNER_RS_PATH`.
-//! `execute.rs` scrubs routing after constructing that command, so the stub's
-//! environment is the environment every step would inherit. The stub runs real
-//! Git operations rather than asserting on a list of variable names.
-//!
-//! Nothing here reads or writes the developer's real `~/.gitconfig`,
-//! `~/.claude` or `~/.amplihack`: `Fixture::base_environment` clears the
-//! environment and repoints `HOME`, `TMPDIR` and every tool-state variable
-//! into the temp root, and `AMPLIHACK_TEST_HOME_GUARD` makes the CLI discard
-//! any `HOME` that is not under the temp dir, so a fixture that leaked would
-//! read no user config rather than the developer's. Nothing contacts
-//! github.com either -- the helper is a local script and the stub performs no
-//! network operation.
+//! The pinned runner executes a real bash step. A private home supplies
+//! the only identity and a local credential helper. No network is used.
 #![cfg(unix)]
 
 use std::{
@@ -63,77 +52,58 @@ fi
 exit 0
 "#;
 
-/// The stub recipe runner. It answers the launch-time capability probe,
-/// enters the runner's `-C` directory, and records what Git resolves there:
-/// the commit identity, and the credential Git fills for an https github.com
-/// URL. With `ISSUE_2756_STAGE` set it also stages and commits a file, so a
-/// leaked `GIT_DIR` or `GIT_INDEX_FILE` would show up as a change in the
-/// repository those variables name.
-const STUB_RUNNER: &str = r#"#!/bin/sh
-set -eu
-if [ "${1:-}" = --capabilities ]; then
-  printf '%s\n' '{"schema_version":1,"version":"fixture","capabilities":["codex_exec","durable_recovery_v1"]}'
-  exit 0
-fi
-out="$ISSUE_2756_OBSERVATIONS"
-mkdir -p "$out"
-dir=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -C) dir="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-cd "$dir"
-printf '%s' "$(pwd -P)" > "$out/cwd"
-status=0
-git rev-parse --absolute-git-dir > "$out/git_dir" 2> "$out/git_dir.err" || status=$?
-printf '%s' "$status" > "$out/git_dir.status"
+const RECIPE: &str = r#"name: issue-2756
+version: 1.0.0
+steps:
+  - id: observe-git
+    type: bash
+    command: |
+      set -eu
+      out="$AMPLIHACK_2756_OBSERVATIONS"
+      mkdir -p "$out"
+      printf '%s' "$(pwd -P)" > "$out/cwd"
+      status=0
+      git rev-parse --absolute-git-dir > "$out/git_dir" 2> "$out/git_dir.err" || status=$?
+      printf '%s' "$status" > "$out/git_dir.status"
 
-status=0
-git config --get user.name > "$out/user_name" 2> "$out/user_name.err" || status=$?
-printf '%s' "$status" > "$out/user_name.status"
+      status=0
+      git config --get user.name > "$out/user_name" 2> "$out/user_name.err" || status=$?
+      printf '%s' "$status" > "$out/user_name.status"
 
-status=0
-printf 'protocol=https\nhost=github.com\n\n' \
-  | git credential fill > "$out/credential" 2> "$out/credential.err" || status=$?
-printf '%s' "$status" > "$out/credential.status"
+      status=0
+      printf 'protocol=https\nhost=example.invalid\n\n' \
+        | git credential fill > "$out/credential" 2> "$out/credential.err" || status=$?
+      printf '%s' "$status" > "$out/credential.status"
 
-if [ -n "${ISSUE_2756_STAGE:-}" ]; then
-  printf 'private output\n' > run-output
-  git add -- run-output
-  git -c user.name='Issue 2756 Step' -c user.email='step@example.invalid' \
-    commit -qm "the run's own commit"
-fi
-printf '{"recipe_name":"issue-2756","success":true,"step_results":[],"context":{}}\n'
+      if [ -n "${AMPLIHACK_2756_STAGE:-}" ]; then
+        printf 'private output\n' > run-output
+        git add -- run-output
+        git -c user.name='Issue 2756 Step' -c user.email='step@example.invalid' \
+          commit -qm "the run's own commit"
+      fi
 "#;
 
 struct Fixture {
-    _temp: tempfile::TempDir,
+    env: crate::isolated_amplihack::PrivateEnv,
     root: PathBuf,
     /// The caller's checkout: where `amplihack recipe run` is started.
     repo: PathBuf,
     /// A second, unrelated repository, for the inherited-variable test.
     other: PathBuf,
-    home: PathBuf,
-    runner: PathBuf,
     marker: PathBuf,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let temp = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(temp.path()).unwrap();
+        let env = crate::isolated_amplihack::private_env_in(std::env::temp_dir());
+        let root = env.root().to_path_buf();
         let repo = root.join("caller");
         let other = root.join("other");
-        let home = root.join("home");
-        for dir in [&repo, &other, &home] {
+        for dir in [&repo, &other] {
             fs::create_dir_all(dir).unwrap();
         }
-        let runner = root.join("recipe-runner-rs");
         let helper = root.join("fake-credential-helper");
         let marker = root.join("helper-marker");
-        crate::support::exec_stub::write_executable(&runner, STUB_RUNNER, 0o755);
         crate::support::exec_stub::write_executable(
             &helper,
             FAKE_HELPER
@@ -144,25 +114,23 @@ impl Fixture {
         );
 
         let f = Self {
-            _temp: temp,
+            env,
             root,
             repo,
             other,
-            home,
-            runner,
             marker,
         };
 
         // The user's own global configuration. The empty `helper =` resets
         // the accumulated helper list first: this fixture deliberately leaves
         // `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM` unset, so the host's
-        // /etc/gitconfig is read, and a host-level GitHub helper would
+        // /etc/gitconfig is read, and a system helper would
         // otherwise answer before the fake one is reached.
         fs::write(
-            f.home.join(".gitconfig"),
+            f.env.home().join(".gitconfig"),
             format!(
                 "[user]\n\tname = {SENTINEL_NAME}\n\temail = {SENTINEL_EMAIL}\n\
-                 [credential \"https://github.com\"]\n\thelper =\n\thelper = !{}\n",
+                 [credential \"https://example.invalid\"]\n\thelper =\n\thelper = !{}\n",
                 helper.display()
             ),
         )
@@ -180,34 +148,8 @@ impl Fixture {
         f.git_in(&f.other, &["add", "tracked"]);
         f.commit_in(&f.other, "other base");
 
-        fs::write(
-            f.root.join("recipe.yaml"),
-            "name: issue-2756\nsteps:\n  - id: stub\n    type: bash\n    command: \"true\"\n",
-        )
-        .unwrap();
+        fs::write(f.root.join("recipe.yaml"), RECIPE).unwrap();
         f
-    }
-
-    /// The temporary home and the test's own `PATH`, with no Claude or
-    /// amplihack state outside the temp root. Both the fixture's Git and the
-    /// `amplihack` command start from here.
-    fn base_environment(&self, c: &mut Command) {
-        c.env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", &self.home)
-            .env("TMPDIR", &self.root)
-            .env("XDG_CONFIG_HOME", self.home.join("config"))
-            .env("CLAUDE_CONFIG_DIR", self.home.join(".claude"))
-            .env("CODEX_HOME", self.home.join(".codex"))
-            .env("AMPLIHACK_HOME", self.home.join(".amplihack"))
-            .env("AMPLIHACK_CLAUDE_PROFILE_ROOT", self.home.join("profiles"));
-        // `env_clear()` dropped them; a child of this test never waits on a
-        // credential prompt.
-        crate::isolated_amplihack::no_git_prompt(c);
-        crate::isolated_amplihack::reapply_proc_root(c);
-        // Keeps a debug build's `--version` capability probe from giving up
-        // after its default wait on a loaded host.
-        c.env(crate::isolated_amplihack::PROBE_WAIT_ENV, "exit");
     }
 
     /// The fixture's own Git keeps the isolated configuration: it must not
@@ -215,10 +157,13 @@ impl Fixture {
     /// under the very identity the test is asking the run about.
     fn git_in(&self, dir: &Path, args: &[&str]) -> Vec<u8> {
         let mut c = amplihack_git::command();
-        self.base_environment(&mut c);
-        c.env("GIT_CONFIG_NOSYSTEM", "1")
+        c.env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", self.env.home())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        crate::isolated_amplihack::no_git_prompt(&mut c);
         let out = c.current_dir(dir).args(args).output().unwrap();
         assert!(
             out.status.success(),
@@ -250,14 +195,15 @@ impl Fixture {
     /// `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` or `GIT_CONFIG_NOSYSTEM`:
     /// what a step sees is then whatever the CLI itself decides.
     fn command(&self, label: &str) -> Command {
-        let mut c =
-            crate::isolated_amplihack::isolated(crate::support::amplihack_bin::amplihack_bin());
-        self.base_environment(&mut c);
-        c.env(crate::isolated_amplihack::HOME_GUARD_ENV, "1")
-            .env("AMPLIHACK_ROTATE_AUTOSTART", "0")
-            .env("AMPLIHACK_WORK_ROOT", self.root.join("work"))
-            .env("RECIPE_RUNNER_RS_PATH", &self.runner)
-            .env("ISSUE_2756_OBSERVATIONS", self.root.join(label))
+        let runner = crate::pinned_runner::pinned_runner(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        );
+        let mut c = self
+            .env
+            .command(crate::support::amplihack_bin::amplihack_bin());
+        c.env("AMPLIHACK_WORK_ROOT", self.root.join("work"))
+            .env("RECIPE_RUNNER_RS_PATH", runner)
+            .env("AMPLIHACK_2756_OBSERVATIONS", self.root.join(label))
             .env("AMPLIHACK_AGENT_BINARY", "claude")
             .env("AMPLIHACK_NONINTERACTIVE", "1")
             .env("AMPLIHACK_NO_FRESHNESS_CHECK", "1")
@@ -267,7 +213,7 @@ impl Fixture {
             .current_dir(&self.repo)
             .args(["recipe", "run"])
             .arg(self.root.join("recipe.yaml"))
-            .arg("-w")
+            .args(["--no-detach", "-w"])
             .arg(&self.repo);
         c
     }
@@ -365,7 +311,7 @@ fn a_step_resolves_the_users_global_identity_and_credential_helper() {
 
 /// #2096's protection is untouched by the restoration: inherited `GIT_DIR`
 /// and `GIT_INDEX_FILE` naming a second repository neither move the run out
-/// of its private checkout nor change that repository.
+/// of its named checkout nor change that repository.
 #[test]
 fn inherited_git_dir_and_index_file_still_cannot_reroute_a_run() {
     let f = Fixture::new();
@@ -375,13 +321,14 @@ fn inherited_git_dir_and_index_file_still_cannot_reroute_a_run() {
         .command("routing")
         .env("GIT_DIR", f.other.join(".git"))
         .env("GIT_INDEX_FILE", f.other.join(".git/index"))
-        .env("ISSUE_2756_STAGE", "1")
+        .env("AMPLIHACK_2756_STAGE", "1")
         .output()
         .unwrap();
     succeeds(&out);
 
     let cwd = PathBuf::from(f.observed_text("routing", "cwd"));
-    assert_eq!(cwd, f.repo, "the runner uses the named checkout");
+    assert_eq!(cwd, f.repo, "the step uses the named checkout");
+    assert!(f.repo.join("run-output").is_file());
     assert!(
         !cwd.starts_with(&f.other),
         "the run was rerouted into the inherited repository: {}",

@@ -1,0 +1,43 @@
+name: Mixed-version recipe guidance
+
+# At a main push the new revision has not been released yet. Test against
+# the latest published release independently of the CI -> Auto Release chain.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  guidance:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify the last published Linux binary
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/previous.XXXXXX")"
+          asset=amplihack-x86_64-unknown-linux-gnu.tar.gz
+          tag="$(gh release view --json tagName --jq .tagName)"
+          : "${tag:?no published release}"
+          gh release download "$tag" --dir "$dir" -p "$asset" -p "$asset.sha256"
+          cd "$dir"
+          read -r digest file < "$asset.sha256"
+          test "$file" = "$asset"
+          printf '%s  %s\n' "$digest" "$asset" | sha256sum --check --strict
+          tar -xzf "$asset" amplihack
+          test -x amplihack
+          echo "AMPLIHACK_3162_OLD_AMPLIHACK=$dir/amplihack" >> "$GITHUB_ENV"
+      - name: Exercise both launchers with a run started by the previous release
+        run: |
+          : "${AMPLIHACK_3162_OLD_AMPLIHACK:?missing previous binary}"
+          cargo test --locked -p amplihack-cli --test cli_integration -- --ignored issue_3162_nested_recipe_guidance::mixed_

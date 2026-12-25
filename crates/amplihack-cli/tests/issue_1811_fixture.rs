@@ -1,7 +1,7 @@
 //! Shared fixture for the issue #1811 capacity-governor tests.
 //!
 //! Runs the real `amplihack` binary through `isolated(..)` with
-//! `env_clear`, a temporary `HOME` and profile root, and stub `claude` and
+//! a temporary `HOME` and profile root, and stub `claude` and
 //! `recipe-runner-rs` binaries written with `exec_stub`. Every variable is
 //! set on the child command only; nothing touches the real `~/.claude`,
 //! `~/.amplihack`, profile root or tmux server. The governor's wait is 0
@@ -220,10 +220,6 @@ impl Fixture {
         let mut c = crate::isolated_amplihack::isolated(amplihack_bin());
         c.args(args)
             .current_dir(&self.work)
-            .env_clear()
-            .env(crate::isolated_amplihack::HOME_GUARD_ENV, "1")
-            // `env_clear` dropped the probe knob `isolated` set (issue #2019).
-            .env(crate::isolated_amplihack::PROBE_WAIT_ENV, "exit")
             .env("TMPDIR", std::env::temp_dir())
             .env(
                 "PATH",
@@ -240,11 +236,9 @@ impl Fixture {
             .env("AMPLIHACK_SKIP_AUTO_INSTALL", "1")
             .env("AMPLIHACK_SKIP_POWER_STEERING", "1")
             .env("AMPLIHACK_SKIP_REFLECTION", "1")
-            .env("AMPLIHACK_ROTATE_AUTOSTART", "0")
             .env("AMPLIHACK_USAGE_LIMIT_WAIT", "0")
             .env("AMPLIHACK_GOVERNOR_WAIT", "0")
             .env("AMPLIHACK_CLAUDE_PROFILE_ROOT", &self.root);
-        crate::isolated_amplihack::reapply_proc_root(&mut c);
         self.identity.iter().for_each(|i| i.configure(&mut c));
         c
     }

@@ -42,6 +42,27 @@ fn sets_tree(line: &str) -> bool {
     line.contains("reapply_proc_root") || line.contains("PROC_ROOT_ENV") || line.contains(VAR)
 }
 
+/// Inspect the constructor argument across line breaks. Stop before later
+/// method calls or statements, which may mention amplihack as data.
+fn raw_binary_line(body: &[(usize, &str)]) -> Option<usize> {
+    for (i, &(number, line)) in body.iter().enumerate() {
+        for (at, call) in line.match_indices("Command::new(") {
+            let argument = std::iter::once(&line[at + call.len()..])
+                .chain(body[i + 1..].iter().map(|(_, text)| *text));
+            for part in argument {
+                let end = part.find([')', ';']).unwrap_or(part.len());
+                if part[..end].contains("amplihack") {
+                    return Some(number);
+                }
+                if end < part.len() {
+                    break;
+                }
+            }
+        }
+    }
+    None
+}
+
 /// `(line, rule)` for each finding in `src`, 1-based lines, sorted.
 pub fn scan(src: &str) -> Vec<(usize, Rule)> {
     let lines: Vec<(usize, &str)> = src
@@ -70,15 +91,13 @@ pub fn scan(src: &str) -> Vec<(usize, Rule)> {
     for w in starts.windows(2) {
         let body = &lines[w[0]..w[1]];
         link_own_findings(body, &mut out);
-        let raw_bin = body
-            .iter()
-            .find(|(_, l)| l.contains("Command::new(") && l.contains("amplihack"));
+        let raw_bin = raw_binary_line(body);
         let builds = raw_bin.is_some() || body.iter().any(|(_, l)| l.contains("isolated("));
         if !builds || !mentions_profile {
             continue;
         }
         let any_tree = body.iter().any(|(_, l)| sets_tree(l));
-        if let Some(&(n, _)) = raw_bin
+        if let Some(n) = raw_bin
             && !body.iter().any(|(_, l)| l.contains("isolated("))
             && !any_tree
         {

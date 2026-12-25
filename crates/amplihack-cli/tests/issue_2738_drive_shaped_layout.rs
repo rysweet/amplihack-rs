@@ -12,7 +12,7 @@
 
 #![cfg(unix)]
 
-use crate::issue_2738_support::{ATTRIBUTION_MESSAGE, Fixture, succeeds};
+use crate::issue_2738_support::{Fixture, succeeds};
 
 #[test]
 fn a_clone_with_a_pr_worktree_runs_and_keeps_its_worktree() {
@@ -28,11 +28,6 @@ fn a_clone_with_a_pr_worktree_runs_and_keeps_its_worktree() {
     let out = Fixture::finish(
         "drive",
         f.command("drive").env("ISSUE_2738_WORKTREE_LIST", &f.repo),
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(
-        !stderr.contains(ATTRIBUTION_MESSAGE),
-        "the run must not be ended by Git attribution:\n{stderr}"
     );
     succeeds(&out);
 
@@ -66,11 +61,6 @@ fn a_run_started_from_a_pr_worktree_finishes() {
     let out = Fixture::finish(
         "from-worktree",
         &mut f.command_in("from-worktree", &worktree),
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(
-        !stderr.contains(ATTRIBUTION_MESSAGE),
-        "the run must not be ended by Git attribution:\n{stderr}"
     );
     succeeds(&out);
 

@@ -185,7 +185,13 @@ skipped: the run stops before the runner starts (issue #1567).
 | Word splitting | `IFS` |
 | Path and identity | `PATH`, `HOME`, `SHELL`, `PWD`, `USER`, `LOGNAME` |
 | Interpreter options | `PYTHONPATH`, `NODE_OPTIONS`, `PERL5OPT`, `RUBYOPT` |
+| Git protocol policy | `GIT_ALLOW_PROTOCOL` |
 | Framework-owned prefix | any name starting with `AMPLIHACK_` |
+
+A recipe context value can still be used in a template. Supplying
+`git_allow_protocol` as context leaves Git's inherited protocol policy
+unchanged. To restrict Git for a step, set `GIT_ALLOW_PROTOCOL` directly
+in the environment of that Git command.
 
 `BASH_ENV` and `PS4` are the most commonly overlooked code-execution vectors —
 `BASH_ENV` names a file sourced before a non-interactive script runs, and `PS4`

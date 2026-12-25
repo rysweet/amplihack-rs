@@ -656,7 +656,7 @@ The scanner rules:
 
 | Rule | Fails on |
 |------|----------|
-| (a) | A command for the amplihack binary with a `profile` argument that is not built by `isolated(..)` and does not set `PROC_ROOT_ENV`. |
+| (a) | A raw `Command::new` for amplihack, even with the binary on the following line, in a file that runs `profile` or `sessions`. The function neither uses `isolated(..)` nor sets `PROC_ROOT_ENV`. |
 | (b) | `env_remove("AMPLIHACK_TEST_PROC_ROOT")` or `env_remove(PROC_ROOT_ENV)`. |
 | (c) | The variable set to `"/proc"`. |
 | (d) | `env_clear()` in a function that builds an amplihack command, in a file that runs `profile` or `sessions`, with no call to `reapply_proc_root` and no `PROC_ROOT_ENV` after it. `sessions` counts because `sessions/live.rs` reads the process table through the same seam. |

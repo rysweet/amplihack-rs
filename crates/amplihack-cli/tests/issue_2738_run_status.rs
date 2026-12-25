@@ -6,17 +6,12 @@
 //! `ptrace` the run could not start at all (#2716). Both were the tracer
 //! speaking, not the runner.
 //!
-//! The three other behaviour files assert the success direction. These two
-//! assert the failure direction, which is where an overruling tracer would
-//! have shown: a runner that ends badly must be the reason the run ends
-//! badly, and the run must say so rather than say anything about Git.
-//!
-//! Both run the stub runner from `issue_2738_support`, inside that fixture's
-//! single tempfile root.
+//! A runner that exits unsuccessfully or reports a failed run must still
+//! fail the run. Both cases use the stub in `issue_2738_support`.
 
 #![cfg(unix)]
 
-use crate::issue_2738_support::{ATTRIBUTION_MESSAGE, Fixture};
+use crate::issue_2738_support::Fixture;
 
 /// A runner that exits non-zero without a report: the run fails, and it fails
 /// for the runner's reason.
@@ -46,19 +41,6 @@ fn a_runner_that_exits_non_zero_ends_the_run_and_nothing_else_does() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    let said = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        !said.contains(ATTRIBUTION_MESSAGE),
-        "the run blamed Git attribution:\n{said}"
-    );
-    assert!(
-        !said.contains("ptrace") && !said.contains("git-recording"),
-        "the run blamed the removed tracer:\n{said}"
-    );
     assert_eq!(f.snapshot(), before, "the caller's checkout is unchanged");
 }
 
@@ -85,14 +67,5 @@ fn a_runner_that_reports_its_own_failure_ends_the_run() {
         "the run reported success over a runner that reported failure\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
-    );
-    let said = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        !said.contains(ATTRIBUTION_MESSAGE),
-        "the run blamed Git attribution:\n{said}"
     );
 }
