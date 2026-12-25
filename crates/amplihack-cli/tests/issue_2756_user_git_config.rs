@@ -8,13 +8,11 @@
 //! fetch` or `git push` over https then ended with `could not read Username
 //! for 'https://github.com'`.
 //!
-//! The two behaviours pinned here are the two halves of that change:
+//! These tests check how recipe steps receive Git configuration.
 //!
-//! 1. the user's own global configuration — a commit identity and a
-//!    URL-scoped credential helper — reaches a step;
-//! 2. inherited Git routing is scrubbed: `GIT_DIR` and
-//!    `GIT_INDEX_FILE` still cannot send a run's Git back to the checkout
-//!    they name.
+//! 1. A step sees the global commit identity and URL-scoped credential helper.
+//! 2. Inherited `GIT_DIR` and `GIT_INDEX_FILE` cannot redirect the run.
+//! 3. Context cannot replace the inherited Git protocol policy (#2767).
 //!
 //! The pinned runner executes a real bash step. A private home supplies
 //! the only identity and a local credential helper. No network is used.
@@ -61,6 +59,7 @@ steps:
       set -eu
       out="$AMPLIHACK_2756_OBSERVATIONS"
       mkdir -p "$out"
+      printf '%s' "${GIT_ALLOW_PROTOCOL:-}" > "$out/protocol"
       printf '%s' "$(pwd -P)" > "$out/cwd"
       status=0
       git rev-parse --absolute-git-dir > "$out/git_dir" 2> "$out/git_dir.err" || status=$?
@@ -307,6 +306,36 @@ fn a_step_resolves_the_users_global_identity_and_credential_helper() {
         "the filled password is not the helper's: {}",
         redacted(&fields)
     );
+}
+
+#[test]
+fn git_protocol_policy_is_inherited_and_cannot_be_set_by_context() {
+    let f = Fixture::new();
+    let mut run = f.command("protocol");
+    run.env("GIT_ALLOW_PROTOCOL", "file");
+    let out = run
+        .args(["-c", "git_allow_protocol=https"])
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "protocol context was accepted, step saw {:?}",
+        f.observed_text("protocol", "protocol")
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("git_allow_protocol") && stderr.contains("reserved"),
+        "{stderr}"
+    );
+    assert!(!f.root.join("protocol").exists(), "the step started");
+
+    let out = f
+        .command("inherited")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .output()
+        .unwrap();
+    succeeds(&out);
+    assert_eq!(f.observed_text("inherited", "protocol"), "file");
 }
 
 /// #2096's protection is untouched by the restoration: inherited `GIT_DIR`

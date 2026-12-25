@@ -1350,11 +1350,9 @@ mod context_transport_2582 {
         assert!(refuse_reserved_keys(&self::context()).is_ok());
     }
 
-    /// Issue #2582 (security review S1, widened after re-review): a context
-    /// key whose value is RUN, or which chooses what is run, must be refused
-    /// — on BOTH transports and in ANY letter case — never merely dropped
-    /// from the env mirror by the denylist. Dropping is not enough: the
-    /// `--set` path would still hand the pair to the runner.
+    /// Both transports must refuse keys that select commands or control
+    /// Git's allowed protocols in any letter case (#2582, #2767). Filtering
+    /// the CLI environment alone would still pass the pair to the runner.
     ///
     /// The list is deliberately the whole family rather than the one name
     /// #2582 made topical. `GIT_SSH_COMMAND` and friends are run by git
@@ -1380,6 +1378,8 @@ mod context_transport_2582 {
             "git_sequence_editor",
             "git_editor",
             "git_pager",
+            // Git transport policy also reaches steps via the runner's aliases.
+            "git_allow_protocol",
             // `{TOOL}_BINARY_PATH`, including a tool that does not exist yet.
             "claude_binary_path",
             "codex_binary_path",

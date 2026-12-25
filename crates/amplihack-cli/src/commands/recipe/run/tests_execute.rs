@@ -2411,8 +2411,6 @@ fn test_context_env_pairs_drops_reserved_and_dangerous_names() {
         "dyld_insert_libraries",
         "dyld_library_path",
         "glibc_tunables",
-        // Git protocol policy
-        "git_allow_protocol",
         // shell-startup remote-code-execution vectors
         "bash_env",
         "env",

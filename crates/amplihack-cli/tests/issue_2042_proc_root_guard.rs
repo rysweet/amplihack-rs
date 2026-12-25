@@ -278,7 +278,7 @@ fn no_test_lets_a_profile_command_read_the_host_proc() {
     );
 }
 
-const BAD: [(&str, Rule); 11] = [
+const BAD: [(&str, Rule); 12] = [
     (
         "fn run() {\n    let out = Command::new(amplihack_bin()).args([\"profile\", \"list\"]).output();\n}\n",
         Rule::A,
@@ -324,6 +324,10 @@ const BAD: [(&str, Rule); 11] = [
     ),
     (
         "fn run() {\n    Command::new(\n        root.path().join(\"bin/amplihack\"),\n    ).args([\"profile\", \"list\"]).output().unwrap();\n}\n",
+        Rule::A,
+    ),
+    (
+        "fn run() {\n    Command::new(target_dir().join(\"amplihack\")).arg(\"profile\");\n}\n",
         Rule::A,
     ),
 ];
