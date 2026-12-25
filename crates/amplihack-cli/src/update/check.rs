@@ -175,8 +175,16 @@ fn start_release_lookup() -> Result<()> {
         .stderr(std::process::Stdio::null());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    command.spawn().context("could not start the lookup")?;
+    start_detached(&mut command).context("could not start the lookup")?;
     Ok(())
+}
+
+/// Start `command` and leave it running. Returns its process id, and the thread
+/// that waits for it when there is one.
+pub(super) fn start_detached(
+    command: &mut std::process::Command,
+) -> io::Result<(u32, Option<std::thread::JoinHandle<()>>)> {
+    Ok((command.spawn()?.id(), None))
 }
 
 /// Look the latest release up and record it in the cache (issue #3029). Nobody

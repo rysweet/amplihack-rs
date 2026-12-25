@@ -2,6 +2,7 @@ mod build_install_command;
 mod classify_skip_reason;
 mod gh_release;
 mod install_target;
+mod lookup;
 mod network;
 mod skip_line;
 mod subcommand_routing;

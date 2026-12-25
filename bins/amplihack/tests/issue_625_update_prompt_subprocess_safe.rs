@@ -544,7 +544,8 @@ mod pty {
         std::fs::write(
             &gh,
             format!(
-                "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\nexec cat '{}'\n",
+                "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\n\
+                 {{ echo asked >&9; }} 2>/dev/null\nexec cat '{}'\n",
                 pipe.display()
             ),
         )
@@ -589,15 +590,37 @@ mod pty {
     // #3029: the launch does not wait for the release lookup.
     #[test]
     fn launch_proceeds_while_gh_does_not_answer() {
+        use std::io::{BufRead, BufReader, Read};
         let (home, pipe) = home_with_stand_in_gh();
-        let command = stand_in_command(home.path(), "copilot --append update-check-fixture");
-        let mut session = spawn(&command, Some(7_000)).expect("spawn under PTY");
+        // Every process the launch starts inherits descriptor 9, so this pipe
+        // reaches its end only when all of them, the lookup included, are gone.
+        // The stand-in `gh` writes a line to it when it is asked for a release.
+        let alive = home.path().join("alive");
+        let status = Command::new("mkfifo").arg(&alive).status().expect("mkfifo");
+        assert!(status.success(), "mkfifo failed");
+
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "exec 9>\"$1\"; exec $2", "sh"])
+            .arg(&alive)
+            .arg(stand_in_command(
+                home.path(),
+                "copilot --append update-check-fixture",
+            ));
+        let mut session =
+            rexpect::session::spawn_command(command, Some(7_000)).expect("spawn under PTY");
+        let mut alive = BufReader::new(std::fs::File::open(&alive).expect("open the pipe"));
         session
             .exp_eof()
             .expect("the launch must end while gh is still not answering");
-        // Opening the pipe returns once the lookup's `gh` is reading it, which
-        // shows the launch did start a lookup. Then let that `gh` finish.
+
+        let mut line = String::new();
+        alive.read_line(&mut line).expect("read the pipe");
+        assert_eq!(line, "asked\n", "the launch started no lookup");
         std::fs::write(&pipe, release_answer()).expect("answer the lookup");
+        alive
+            .read_to_end(&mut Vec::new())
+            .expect("wait for the lookup to end");
     }
 
     // #3029: the answer goes into the cache, and the next launch reports it.
