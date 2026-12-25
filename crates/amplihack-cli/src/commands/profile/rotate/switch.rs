@@ -153,6 +153,8 @@ pub(super) fn switch_in(
 ) -> Result<Result<Switched, AfterSwapFailure>, ProfileError> {
     let store = &ctx.store.clone();
     let home = &ctx.home.clone();
+    // Looked at before any account is read: what comes later has appeared.
+    let none_at_start = refusal::nothing_at_login_path(home);
     // No `claude` runs under the lock, so the end is read first.
     let read = read_end(&ctx, name);
     let (mut out, prelude) = locked_prelude(&mut ctx, false, false)?;
@@ -168,9 +170,9 @@ pub(super) fn switch_in(
         Prelude::Guided => return Err(ProfileError::RotateRefused(GUIDED.into())),
     };
     if first.live == LiveId::NoLogin
-        && let Some(why) = not_new(&ctx.rs, home)?
+        && let Some(line) = not_new(&ctx.rs, home, none_at_start)?
     {
-        return Err(refused(&format!("{}: {why}", msg::NO_LOGIN)));
+        return Err(refused(&line));
     }
     // Issue #3812: the read's lines and end apply only when the locked
     // snapshot finds the target parked; a switch to the live login moves
