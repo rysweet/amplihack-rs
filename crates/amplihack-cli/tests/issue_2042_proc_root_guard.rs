@@ -278,7 +278,7 @@ fn no_test_lets_a_profile_command_read_the_host_proc() {
     );
 }
 
-const BAD: [(&str, Rule); 9] = [
+const BAD: [(&str, Rule); 10] = [
     (
         "fn run() {\n    let out = Command::new(amplihack_bin()).args([\"profile\", \"list\"]).output();\n}\n",
         Rule::A,
@@ -318,10 +318,19 @@ const BAD: [(&str, Rule); 9] = [
         "fn hold() -> Child {\n    Command::new(\"sleep\").arg(\"600\").spawn().unwrap()\n}\nfn run(fake: &FakeProc, pid: u32) {\n    fake.link_own(pid);\n}\n",
         Rule::E,
     ),
+    (
+        "fn run() {\n    Command::new(\n        amplihack_bin(),\n    ).arg(\"sessions\");\n}\n",
+        Rule::A,
+    ),
 ];
 
 const GOOD: &str = r#"
 // A comment may say env_remove(PROC_ROOT_ENV) or link_own(1).
+fn other_program() {
+    Command::new(
+        "echo",
+    ).arg("amplihack");
+}
 fn base(args: &[&str]) -> Command {
     let mut c = isolated(amplihack_bin());
     c.env_clear();

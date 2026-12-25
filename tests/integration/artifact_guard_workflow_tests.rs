@@ -460,6 +460,9 @@ fn broad_add_recheck_scanner_flags_a_synthetic_unguarded_commit() {
     );
     assert!(adds_committed_without_recheck(&one_line).is_empty());
 
+    assert!(!adds_committed_without_recheck("stage_workflow_changes; git commit -m x").is_empty());
+    assert!(broad_add_spans("unstage_workflow_changes # stage_workflow_changes").is_empty());
+
     for unguarded in [
         "git add --all\nPRE_COMMIT_ALLOW_NO_CONFIG=1 git commit \"$@\"\n",
         "git add . && git commit -m x\n",
