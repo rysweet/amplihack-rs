@@ -56,8 +56,10 @@
 #                                     FLOOR (default 60) + jitter; for primary,
 #                                     the reset
 #   _issue_last_url OUTPUT          — last line of OUTPUT that is an issue URL
+#   _issue_log_text TEXT            — redact credentials and strip controls
+#                                     from a diagnostic or label
 #   _issue_gh_stderr FILE RC        — prints FILE (a gh call's stderr) through
-#                                     sanitize_cli_output when RC is non-zero,
+#                                     _issue_log_text when RC is non-zero,
 #                                     then deletes FILE
 
 # Cleared on source so a value from the environment is never trusted.
