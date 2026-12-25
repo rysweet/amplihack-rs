@@ -237,12 +237,12 @@ for vm in vm1 vm2 vm3; do
   az vm delete --resource-group myResourceGroup --name "$vm" --yes --no-wait
 done
 
-# Delete all resources of a type
+# To remove several of a type, list them, then delete those you made by id
 az resource list \
   --resource-group myResourceGroup \
   --resource-type "Microsoft.Compute/virtualMachines" \
-  --query "[].id" -o tsv | \
-  xargs -I {} az resource delete --ids {}
+  --query "[].id" -o tsv
+az resource delete --ids <resource-id> <resource-id>
 ```
 
 ## Infrastructure as Code

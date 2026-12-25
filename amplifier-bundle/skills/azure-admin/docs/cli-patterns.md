@@ -141,9 +141,8 @@ az vm list --query "[].{Name:name, Location:location, Tags:tags, VMSize:properti
 ### Parallel Processing
 
 ```bash
-# Process items in parallel with xargs
-az vm list --query "[].id" -o tsv | \
-  xargs -I {} -P 5 az vm start --ids {}
+# Process items in parallel with xargs, with the ids of your own VMs, one per line
+xargs -I {} -P 5 az vm start --ids {} < my-vm-ids.txt
 
 # -P 5 means 5 parallel processes
 # Adjust based on API rate limits and system resources
@@ -400,8 +399,8 @@ az vm list --query "[].name" -o tsv | while read vm_name; do
   # Do something with $vm_name
 done
 
-# Direct to xargs
-az vm list --query "[].id" -o tsv | xargs -I {} az vm start --ids {}
+# Direct to xargs, with the ids of your own VMs, one per line
+xargs -I {} az vm start --ids {} < my-vm-ids.txt
 ```
 
 ### YAML Output

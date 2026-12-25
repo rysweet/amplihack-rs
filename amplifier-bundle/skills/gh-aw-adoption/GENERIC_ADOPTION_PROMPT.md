@@ -328,9 +328,8 @@ For each compilation error:
 If using integration branch:
 
 ```bash
-# Rebase all feature branches on latest integration
-for branch in $(git branch -r | grep 'feat/.*-workflow'); do
-  branch_name=$(basename $branch)
+# Rebase the feature branches you created on the latest integration, by name
+for branch_name in feat/first-workflow feat/second-workflow; do
   git checkout $branch_name
   git fetch origin integration
   git rebase origin/integration

@@ -106,14 +106,10 @@ credentials, private paths and email addresses stay out of them.
 
 ## Named recoverable blockers
 
-| Evidence | How the agent responds |
-| --- | --- |
-| No usable measurement | Names `qa-measurement-unavailable` and judges from the diff. |
-| An operator-named scenario directory that does not exist | Names `qa-scenario-dir-missing:<path>`, falls back to the repository's own scenario directory and records both paths, or hands off to the operator. |
-| No scenario covers the change | Writes or extends a scenario for the change and runs it. |
-| An absent runner or suite executable | Names `qa-tool-not-installed:<tool>`, uses other repository evidence, or hands off to the tool's owner. Installs nothing. |
-| A failing suite command or scenario | Classifies the cause as product, scenario or environment, repairs what the PR can repair, and runs it again. |
-
+The blockers the judging agent names, and how it responds to each, are in the
+criterion-1 guidance, under
+[What you read](../../amplifier-bundle/skills/merge-ready/criterion-1-qa-judgement.md#what-you-read)
+and [Facts you will meet](../../amplifier-bundle/skills/merge-ready/criterion-1-qa-judgement.md#facts-you-will-meet).
 If a person must act, the agent records a hand-off. Otherwise an unresolved
 gap stays in the readiness and repair loop.
 
@@ -410,11 +406,9 @@ outside-in test entry points.
 | Unknown merge base | Cannot establish trusted selection | `qa-measurement-unavailable`, recognised by `qa_command_paths` `(unknown)` with `docs_only` `unknown`: takes the change set from the diff and judges from it. |
 
 Reuse, write or extend scenarios that exercise the changed behaviour, and
-keep them in the PR. On a shared host, run only scenarios the PR adds or
-changes, one at a time, each staged alone outside the repository and run by
-its `name:`, under a private `TMPDIR` and with a private socket for every
-`tmux` call. The full suite belongs to CI, including all amplihack-rs
-`tests/gadugi/` scenarios.
+keep them in the PR. The
+[criterion-1 guidance](../../amplifier-bundle/skills/merge-ready/criterion-1-qa-judgement.md#running-scenarios-on-the-host)
+says how to run them on the host.
 
 ## Documentation-only measurement
 

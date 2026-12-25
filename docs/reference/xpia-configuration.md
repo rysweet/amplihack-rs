@@ -283,8 +283,8 @@ matters for the ones that default to `true`. For example,
 | `XPIA_VALIDATE_WEBFETCH` | `true` | Scan `WebFetch` requests |
 | `XPIA_VALIDATE_AGENTS` | `true` | Scan agent and other tool input |
 | `XPIA_VERBOSE_FEEDBACK` | `false` | Longer block messages |
-| `XPIA_LOG_EVENTS` | `true` | Log security events |
-| `XPIA_LOG_FILE` | unset | Path of the security event log |
+| `XPIA_LOG_EVENTS` | `true` | Read, with no effect: XPIA writes no log |
+| `XPIA_LOG_FILE` | unset | Read, with no effect: XPIA writes no log |
 | `XPIA_MAX_PROMPT_LENGTH` | `10000` | Longest prompt scanned |
 | `XPIA_MAX_URL_LENGTH` | `2048` | Longest URL accepted |
 | `XPIA_WHITELIST_DOMAINS` | unset | Comma-separated extra safe domains |

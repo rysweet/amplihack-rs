@@ -413,7 +413,8 @@ az vm list-usage --location eastus --output table
 **CLI Tool Issues:**
 
 - Update to latest: `az upgrade`
-- Clear cache: `rm -rf ~/.azure/`
+- Reset the CLI's state: `rm -rf ~/.azure/`. This signs out every session of the
+  account and removes its settings, so ask the person first.
 - Reinstall extensions: `az extension list-available`
 
 **See:** @docs/troubleshooting.md for comprehensive debugging guide

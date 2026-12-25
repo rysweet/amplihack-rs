@@ -386,15 +386,15 @@ steps:
     output: "round_1_result"
 
   # Cleanup temp workstreams file (best-effort fallback, fix: cleanup-helper-arg-overflow).
-  # Uses glob instead of {{workstreams_file}} to avoid template-var env payload.
+  # Reads the path from the environment, not from {{workstreams_file}}, and
+  # removes only this run's file: other runs keep theirs in that folder (#4082).
   # Primary cleanup is inside launch-parallel-round-1; this is a safety net.
   - id: "cleanup-helper"
     recovery: {"replay": "reuse"}
     fatal: false
     type: "bash"
     command: |
-      # Cleanup workstream state files. Uses /tmp because workstream JSON is
-      # ephemeral per-run and does not need to survive reboots.
-      rm -f /tmp/smart-orch-ws-*.json 2>/dev/null || true
+      WS_FILE="${RECIPE_VAR_workstreams_file:-}"
+      if [ -n "$WS_FILE" ]; then rm -f -- "$WS_FILE" 2>/dev/null || true; fi
       echo "ok"
     output: "cleanup_status"

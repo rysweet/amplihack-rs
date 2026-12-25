@@ -203,9 +203,9 @@ az vm auto-shutdown --resource-group myRG --name myVM --location eastus --time "
 # List unattached managed disks
 az disk list --query "[?diskState=='Unattached'].{Name:name, RG:resourceGroup, Size:diskSizeGb, SKU:sku.name}" --output table
 
-# Delete unattached disks
-az disk list --query "[?diskState=='Unattached'].id" -o tsv | \
-  xargs -I {} az disk delete --ids {} --yes
+# Delete one that you made or have confirmed is unused, by its id.
+# The query above also lists what other people own.
+az disk delete --ids <resource-id> --yes
 ```
 
 **Find Orphaned NICs:**
@@ -214,9 +214,9 @@ az disk list --query "[?diskState=='Unattached'].id" -o tsv | \
 # List unattached network interfaces
 az network nic list --query "[?virtualMachine==null].{Name:name, RG:resourceGroup}" --output table
 
-# Delete unattached NICs
-az network nic list --query "[?virtualMachine==null].id" -o tsv | \
-  xargs -I {} az network nic delete --ids {} --yes
+# Delete one that you made or have confirmed is unused, by its id.
+# The query above also lists what other people own.
+az network nic delete --ids <resource-id> --yes
 ```
 
 **Find Orphaned Public IPs:**
@@ -225,9 +225,9 @@ az network nic list --query "[?virtualMachine==null].id" -o tsv | \
 # List unassociated public IPs
 az network public-ip list --query "[?ipConfiguration==null].{Name:name, RG:resourceGroup}" --output table
 
-# Delete unassociated public IPs
-az network public-ip list --query "[?ipConfiguration==null].id" -o tsv | \
-  xargs -I {} az network public-ip delete --ids {} --yes
+# Delete one that you made or have confirmed is unused, by its id.
+# The query above also lists what other people own.
+az network public-ip delete --ids <resource-id> --yes
 ```
 
 ### 6. Storage Cost Optimization
@@ -279,23 +279,21 @@ az storage account management-policy create \
 
 ### 7. Scale Down Non-Production Resources
 
+A tag does not say who owns a resource. List what is tagged, confirm each
+name with its owner, then update one resource at a time.
+
 ```bash
-#!/bin/bash
-# scale-down-dev.sh - Scale down dev environments
+# List the tagged App Service Plans and SQL databases
+az appservice plan list --query "[?tags.Environment=='Development'].{Name:name, RG:resourceGroup}" -o table
+az sql db list --server <server> --resource-group <resource-group> \
+  --query "[?tags.Environment=='Development'].{Name:name, RG:resourceGroup}" -o table
 
-# App Service Plans
-az appservice plan list --query "[?tags.Environment=='Development'].{Name:name, RG:resourceGroup}" -o tsv | \
-  while read -r name rg; do
-    az appservice plan update --name "$name" --resource-group "$rg" --sku B1
-    echo "✓ Scaled down App Service Plan: $name"
-  done
+# Scale down one App Service Plan that you have confirmed
+az appservice plan update --name <plan-name> --resource-group <resource-group> --sku B1
 
-# SQL Databases
-az sql db list --query "[?tags.Environment=='Development'].{Name:name, Server:serverName, RG:resourceGroup}" -o tsv | \
-  while read -r name server rg; do
-    az sql db update --name "$name" --server "$server" --resource-group "$rg" --service-objective S0
-    echo "✓ Scaled down SQL Database: $name"
-  done
+# Scale down one SQL database that you have confirmed
+az sql db update --name <database-name> --server <server> \
+  --resource-group <resource-group> --service-objective S0
 ```
 
 ## Budgets and Alerts
@@ -473,25 +471,20 @@ EOF
 ```bash
 #!/bin/bash
 # auto-cleanup-old-resources.sh
+# Run without arguments to list the expired resources. An expiry tag does not
+# show who made a resource, so run again with the ids you have confirmed.
 
-DAYS_OLD=90
 TAG_KEY="ExpirationDate"
 
-echo "Finding resources older than $DAYS_OLD days with expiration dates..."
-
-# Find expired resources
-EXPIRED_RESOURCES=$(az resource list \
-  --query "[?tags.$TAG_KEY != null && tags.$TAG_KEY < '$(date +%Y-%m-%d)'].id" -o tsv)
-
-if [ -z "$EXPIRED_RESOURCES" ]; then
-  echo "No expired resources found"
+if [ "$#" -eq 0 ]; then
+  echo "Expired resources:"
+  az resource list \
+    --query "[?tags.$TAG_KEY != null && tags.$TAG_KEY < '$(date +%Y-%m-%d)'].id" -o tsv
+  echo "Nothing deleted. Pass the ids to delete as arguments."
   exit 0
 fi
 
-echo "Found $(echo "$EXPIRED_RESOURCES" | wc -l) expired resources"
-
-# Delete expired resources
-echo "$EXPIRED_RESOURCES" | while read -r resource_id; do
+for resource_id in "$@"; do
   echo "Deleting: $resource_id"
   az resource delete --ids "$resource_id" --verbose
 done

@@ -263,7 +263,7 @@ Each script can be tested independently:
 
 ```bash
 # Create test project
-cd /tmp/test-pm
+cd "$(mktemp -d "${TMPDIR:-/tmp}/test-pm.XXXXXX")"
 python .../manage_state.py init --project-name test --project-type cli-tool --goals "Test" --quality-bar balanced
 
 # Add items

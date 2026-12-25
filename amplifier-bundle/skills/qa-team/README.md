@@ -735,31 +735,27 @@ agents:
     type: "system"
     config:
       shell: "bash"
-      cwd: "/tmp/test-student"
       timeout: 180000
       capture_output: true
 
 steps:
-  - name: "Student asks: What is amplihack?"
+  - name: "Student asks, and the guide gives an immediate action"
     agent: "student-cli"
     action: "execute_command"
     params:
-      command: 'mkdir -p /tmp/test-student && uvx --from git+https://github.com/rysweet/amplihack-rs amplihack claude -- -p "Task(subagent_type=''guide'', prompt=''I am new. What is amplihack?'')" 2>&1 | head -100'
+      # One command: a private folder that nobody else could have made, removed at the end.
+      command: |
+        d=$(mktemp -d "${TMPDIR:-/tmp}/test-student.XXXXXX") || exit 1
+        trap 'rm -rf -- "$d"' EXIT
+        cd "$d" || exit 1
+        uvx --from git+https://github.com/rysweet/amplihack-rs amplihack claude -- -p "Task(subagent_type='guide', prompt='I am new. What is amplihack?')" 2>&1 | head -100
+        grep -qi 'TRY IT\|try this\|run this' .claude/agents/amplihack/core/guide.md
     expect:
       exit_code: 0
       stdout_contains:
         - "amplihack"
         - "AI"
     timeout: 180000
-
-  - name: "Verify guide gives immediate action"
-    agent: "student-cli"
-    action: "execute_command"
-    params:
-      command: "grep -i 'TRY IT\\|try this\\|run this' /tmp/test-student/.claude/agents/amplihack/core/guide.md"
-    expect:
-      exit_code: 0
-    timeout: 5000
 
 metadata:
   tags: ["guide-agent", "beginner", "real-world"]
@@ -785,7 +781,7 @@ node dist/cli.js run scenarios/amplihack-guide-test.yaml --verbose
 **From testing amplihack guide agent**:
 
 - Long-running AI commands need 180s+ timeouts
-- Testing in clean `/tmp` directory avoids state pollution
+- Testing in a new `mktemp -d` folder avoids state pollution
 - Combining `uvx --from git+...` with gadugi tests unreleased branches
 - Checking file content (guide.md) verifies features beyond just output
 - Real-world tests exposed gaps (guide showing bash commands in REPL context)
