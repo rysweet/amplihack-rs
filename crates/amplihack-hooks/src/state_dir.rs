@@ -6,8 +6,39 @@
 //! is created with mode `0700` on Unix (#1963, HARD-1). Directories that
 //! already exist keep their mode.
 
+use amplihack_types::session_state_dir_under;
+use sha2::{Digest, Sha256};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+pub(crate) const NO_STATE_ROOT: &str = "no amplihack state root (set HOME or point AMPLIHACK_HOME \
+    at a directory that is not a Git checkout. Use absolute paths without '..')";
+
+/// The project key: the first 16 lowercase hex digits of the SHA-256 of the
+/// canonicalised project path, or of the path as given if it cannot be
+/// canonicalised. The path itself never appears in a path component.
+pub(crate) fn project_key(project_root: &Path) -> String {
+    let canonical = project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf());
+    let digest = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Named sessions follow the user across directories. Without an ID, scope
+/// workflow tracking and classification to the working directory (#2150).
+/// A subdirectory keeps even a literal ID equal to the fallback distinct.
+pub(crate) fn workflow_state_dir(
+    root: &Path,
+    session_id: Option<&str>,
+    fallback: &str,
+) -> io::Result<PathBuf> {
+    if let Some(id) = session_id.filter(|id| !id.trim().is_empty()) {
+        return Ok(session_state_dir_under(root, Some(id)));
+    }
+    let project = std::env::current_dir()?;
+    Ok(session_state_dir_under(root, Some(fallback)).join(project_key(&project)))
+}
 
 /// Create `dir` and any missing ancestors, each with mode `0700` on Unix.
 ///

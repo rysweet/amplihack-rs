@@ -612,8 +612,9 @@ jobs:
       # Issue #2042: issue_2042_host_proc_strace traces profile, sessions and
       # cleanup commands and fails on any read of the host process table.
       # Without strace it skips, so CI installs it and requires it.
-      - name: Install strace (issue #2042)
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends strace
+      # The pane watch test uses a private tmux server for pipe ownership (#3888).
+      - name: Install strace and tmux
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends strace tmux
       # nextest: better parallelism and lower peak disk than `cargo test`.
       # Report every failing target; an early failure must not hide other contracts.
       - run: cargo nextest run --workspace --locked --no-fail-fast

@@ -191,12 +191,15 @@ fn pre_compact(session: Option<&str>, transcript: Option<&Path>, extra: Value) -
 }
 
 fn session_start(session: Option<&str>, prompt: &str) -> Value {
+    // Exercise the wire format: the hook reads the prompt from SessionStart extras.
+    let input = serde_json::from_value(json!({
+        "hook_event_name": "SessionStart",
+        "session_id": session,
+        "prompt": prompt,
+    }))
+    .expect("valid SessionStart payload");
     SessionStartHook
-        .process(HookInput::SessionStart {
-            session_id: session.map(str::to_string),
-            cwd: None,
-            extra: json!({ "prompt": prompt }),
-        })
+        .process(input)
         .expect("session-start succeeds")
 }
 
@@ -459,12 +462,12 @@ fn git_checkout_stays_clean_after_every_moved_writer() {
     assert!(!fx.project().join(".amplihack").exists());
 }
 
-/// The installed bundle lives at `<state root>/.claude`. A session whose cwd
+/// The installed bundle lives at `<state root>/amplifier-bundle`. A session whose cwd
 /// is the bundle, or its `recipes/` subdirectory, must not change it.
 #[test]
 fn installed_bundle_tree_is_unchanged() {
     let mut fx = Fixture::new();
-    let bundle = fx.state_root().join(".claude");
+    let bundle = fx.state_root().join("amplifier-bundle");
     let recipes = bundle.join("recipes");
     fs::create_dir_all(&recipes).unwrap();
     fs::create_dir_all(bundle.join("tools/amplihack/hooks")).unwrap();
@@ -885,7 +888,7 @@ fn workflow_state_lands_in_session_state_dir_and_round_trips() {
     assert_unchanged(fx.project(), &before, "workflow enforcement");
 }
 
-/// In one id-less PostToolUse call the workflow state goes under `current`
+/// In an id-less PostToolUse call workflow state goes under `current/<project key>`
 /// and the metric under `unknown-session`. This is intended.
 #[test]
 fn workflow_state_without_session_id_uses_current_key() {
@@ -894,7 +897,12 @@ fn workflow_state_without_session_id_uses_current_key() {
 
     dev_skill(None);
 
-    assert!(fx.session("current").join("workflow_state.json").exists());
+    assert!(
+        fx.session("current")
+            .join(project_key(fx.project()))
+            .join("workflow_state.json")
+            .exists()
+    );
     assert!(
         fx.session("unknown-session")
             .join("metrics/post_tool_use_metrics.jsonl")
@@ -943,10 +951,21 @@ fn dev_prompt_starts_tracking_under_the_state_root() {
 
 #[test]
 fn id_less_dev_prompt_and_post_tool_use_share_current_state() {
-    let fx = Fixture::new();
+    let mut fx = Fixture::new();
+    let other = tempfile::tempdir_in(scratch_base::scratch_base()).unwrap();
+    let project = fx.project().to_owned();
 
     user_prompt(None, "/dev continue parity audit");
-    assert!(fx.session("current").join("workflow_state.json").exists());
+    fx.chdir(other.path());
+    // Evidence in another project must not clear this project's tracking.
+    post_tool_use("Agent", json!({}), None);
+    fx.chdir(&project);
+    assert!(
+        fx.session("current")
+            .join(project_key(fx.project()))
+            .join("workflow_state.json")
+            .exists()
+    );
 
     for _ in 0..TOOL_CALL_THRESHOLD - 1 {
         assert!(view(None).get("warnings").is_none());
@@ -1289,12 +1308,24 @@ fn classification_turn_counter_persists_under_session_state_dir() {
 
 #[test]
 fn classification_without_session_id_uses_unknown_session() {
-    let fx = Fixture::new();
+    let mut fx = Fixture::new();
+    let other = tempfile::tempdir_in(scratch_base::scratch_base()).unwrap();
+    let project = fx.project().to_owned();
 
     classify(None, None, "Build a login page for the admin area");
+    fx.chdir(other.path());
+    let prompt = "Build a password reset form";
+    assert!(
+        classify(None, Some(2), prompt)
+            .get("additionalContext")
+            .is_some()
+    );
+    fx.chdir(&project);
+    assert_eq!(classify(Some(" "), Some(2), prompt), json!({}));
 
     let state = read_json(
         &fx.session("unknown-session")
+            .join(project_key(fx.project()))
             .join("classification_state.json"),
     );
     assert_eq!(state["observed_turns"], 1);

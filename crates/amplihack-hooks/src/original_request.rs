@@ -58,7 +58,8 @@ pub(crate) fn capture_original_request(
         },
         None => {
             tracing::warn!(
-                "original request not saved: no amplihack state root (set HOME or AMPLIHACK_HOME)"
+                "original request not saved: {}",
+                crate::state_dir::NO_STATE_ROOT
             );
             false
         }
