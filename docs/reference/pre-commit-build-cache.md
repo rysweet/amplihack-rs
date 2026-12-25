@@ -526,6 +526,8 @@ All messages go to stderr with the `amplihack:` prefix. Paths are printed with
 | TTL value is not a plain number | `amplihack: ignoring invalid AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS=<value>; cache sweep disabled` |
 | Link kept because the target is not Cargo-shaped | `amplihack: kept <link>: target <resolved> does not look like a Cargo target dir` |
 | Current cache path is a link owned by another user | `amplihack: warning: build cache <link> is a link owned by another user; leaving it alone` |
+| Predictable name under `TMPDIR` belongs to another user | `amplihack: warning: build cache <path> belongs to another user; using <private>` |
+| The same, and no private folder could be made | `amplihack: warning: build cache <path> belongs to another user and no private folder could be made; using it` |
 | `CACHEDIR.TAG` could not be written | `amplihack: could not write CACHEDIR.TAG in <path>; continuing` |
 | A removal failed | `amplihack: could not remove <path>` or `amplihack: could not fully remove <path>` |
 | Command failed with enough free space | `amplihack: build cache <path> -- <n> GiB free on <mount>.` |

@@ -352,7 +352,8 @@ else
             _claimed=1
         elif { [ -e "$_cache_dir" ] || [ -L "$_cache_dir" ]; } \
             && { ! owned_by_me "$_cache_dir" \
-                || { [ -e "$_cache_dir" ] && ! owned_by_me "$(resolve_dir "$_cache_dir")"; }; }; then
+                || { [ -L "$_cache_dir" ] && _resolved="$(resolve_dir "$_cache_dir")" \
+                    && [ -n "$_resolved" ] && ! owned_by_me "$_resolved"; }; }; then
             _private=""
             for _candidate in "$_cache_dir".*; do
                 if [ -d "$_candidate" ] && [ ! -L "$_candidate" ] && owned_by_me "$_candidate"; then

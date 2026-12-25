@@ -149,6 +149,7 @@ fn should_allow_noninteractive_blarify_when_mode_is_explicit() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
 
     unsafe {
+        std::env::remove_var("AMPLIHACK_DISABLE_BLARIFY");
         std::env::set_var("AMPLIHACK_ENABLE_BLARIFY", "1");
         std::env::set_var("AMPLIHACK_BLARIFY_MODE", "background");
     }
@@ -167,6 +168,7 @@ fn maybe_run_blarify_indexing_prompt_surfaces_prompt_failure() {
     let project = tempfile::tempdir().unwrap();
 
     unsafe {
+        std::env::remove_var("AMPLIHACK_DISABLE_BLARIFY");
         std::env::set_var("AMPLIHACK_ENABLE_BLARIFY", "1");
         std::env::set_var("AMPLIHACK_BLARIFY_MODE", "background");
     }
