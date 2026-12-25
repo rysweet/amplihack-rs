@@ -340,6 +340,16 @@ fn not_the_binary(fx: &Fx) {
 }
 "##;
     assert_eq!(offending_lines(sample), vec![2, 3, 6, 10, 15, 19, 23]);
+
+    // Keep this separate so the earlier binding of `bin` cannot mask a miss.
+    let installed = r#"fn run(root: &tempfile::TempDir) {
+    let bin = root.path().join("bin/amplihack");
+    Command::new(
+        &bin,
+    ).args(["profile", "list"]).output().unwrap();
+    Command::new("echo").arg(&bin);
+}"#;
+    assert_eq!(offending_lines(installed), [3]);
 }
 
 #[test]
