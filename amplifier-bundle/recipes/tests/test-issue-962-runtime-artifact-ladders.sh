@@ -202,6 +202,14 @@ for runtime in "" "$TMP_REPO" "$TMP_REPO_PATH"; do
 done
 out=$(run_guard "$TMP_REPO" "$TMP_REPO/subdir")
 [[ "$out" == installed ]] || fail guard "inferred ancestor supplied '$out'"
+# The default worktree location is below the installation itself.
+worktree="$TMP_HOME/.amplihack/work/checkout"
+mkdir -p "$worktree"
+if out=$(run_guard "$TMP_HOME/.amplihack" "$worktree") && [[ "$out" == installed ]]; then
+    pass guard "used the installed guard from a worktree below the installation"
+else
+    fail guard "worktree below the installation expected the installed guard, got '$out'"
+fi
 rm "$TMP_HOME/.amplihack/$guard"
 for runtime in "" "$TMP_REPO"; do
     rc=0
