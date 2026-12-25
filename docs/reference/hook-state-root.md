@@ -224,6 +224,13 @@ files across directory changes, even when the ID is literally `current` or
 `unknown-session`. The hooks leave old shared files in place and ignore
 them for calls without an ID.
 
+To preserve the original request at session start, send a substantial
+request in the top-level `prompt` field of the SessionStart payload.
+The hook includes the request in the session context even if it cannot
+save the files. When `AMPLIHACK_HOME` points at a Git checkout, look for
+the files under `$HOME/.amplihack`. If `HOME` is also unavailable, the
+hook logs a warning and skips the write.
+
 Without a session id, SessionStart saves the original request under
 `sessions/unknown-session/logs/`, but the `session_id` field inside
 `original_request.json` is still `session-start`, as before. The key chooses

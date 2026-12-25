@@ -160,7 +160,8 @@ impl<'de> Deserialize<'de> for HookInput {
             Some("sessionstart") => Ok(HookInput::SessionStart {
                 session_id: optional_typed_field(map, SESSION_ID_FIELDS)?,
                 cwd: optional_typed_field(map, CWD_FIELDS)?,
-                extra: extra(),
+                // SessionStart reads the original request from extra["prompt"].
+                extra: extra_without(map, &[EVENT_FIELDS, SESSION_ID_FIELDS, CWD_FIELDS]),
             }),
             // Claude Code emits `SessionEnd` at genuine session termination;
             // other hosts use `SessionStop`. Both map to the same variant so
