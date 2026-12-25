@@ -90,6 +90,24 @@ rc=0
 ) || rc=$?
 [ "$rc" = 143 ] || fail "guidance launch did not stop cleanly"
 
+# A short command may already be reaped when the stop arrives. Its old
+# background PID must never be signalled by the launch cleanup.
+rc=0
+(
+  trap 'gh_goal_cancel' EXIT
+  trap 'exit 143' TERM
+  kill() { : > "$WORK/stale-signal"; }
+  previous=${!:-}
+  set -T
+  trap 'if [[ ${!:-} != "$previous" ]]; then
+          trap - DEBUG
+          builtin wait "$!"
+          stop_shell
+        fi' DEBUG
+  gh_goal_command true
+) || rc=$?
+[[ "$rc" = 143 && ! -f "$WORK/stale-signal" ]] || fail "launch cleanup signalled a reaped job"
+
 # Only the linked second page completes this otherwise green reading.
 (
   # Use only the helpers guaranteed by the bundle's launch check.
