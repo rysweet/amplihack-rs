@@ -52,8 +52,9 @@
 # AUTODRIVE_FINDING_JQ
 #                 jq definitions: `clean` (any value to a one-line string of
 #                 at most 1000 characters, for evidence and reasons; a longer
-#                 one keeps whole words, or is cut where it has no space, and
-#                 ends with " […]"; #2954), `summary_text` (the
+#                 one is cut between words, or inside a long run when
+#                 whole words would keep fewer than 900, and ends with
+#                 " […]"; #2954), `summary_text` (the
 #                 same one line, and above GitHub's 256 title characters the
 #                 longest run of whole words that fits, cut as issue_title
 #                 cuts; #2915: the summary becomes the title, and a 200 clip

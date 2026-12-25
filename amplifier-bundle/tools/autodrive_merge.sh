@@ -197,7 +197,8 @@ autodrive_merge() (
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 8 ] && [ -z "$out" ] && grep -qF 'no required checks reported' "$errf"; then
     out="$(_autodrive_merge_all_checks "$pr" "$sha" "$cache")"; rc=$?
     case "$rc" in 75|79) return "$rc" ;; esac
-  elif [ "$rc" -eq 8 ]; then # gh judges by status; a concluded check is finished (#4090)
+  fi
+  if [ "$rc" -eq 8 ]; then # gh judges by status; a concluded check is finished (#4090)
     _autodrive_merge_all_checks "$pr" "$sha" "$cache" "$(printf '%s' "$out" \
       | jq -Rsc 'split("\n") | map(split("\t") | select(.[1] == "pending") | .[0])')"; rc=$?
     case "$rc" in 75|79) return "$rc" ;; esac
