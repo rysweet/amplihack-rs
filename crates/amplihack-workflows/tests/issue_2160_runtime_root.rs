@@ -6,6 +6,7 @@
 
 #![cfg(unix)]
 
+use amplihack_utils::runtime_root::RuntimeRoot;
 use amplihack_workflows::provenance::{ProvenanceEntry, log_provenance};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
@@ -28,4 +29,12 @@ fn the_fallback_runtime_folder_is_per_user_and_private() {
     let root = tmp.path().join(format!("amplihack-runtime-{uid}"));
     let meta = std::fs::metadata(&root).expect("the root is under TMPDIR and named for the user");
     assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+
+    // With TMPDIR unset the folder goes under /tmp; only the name is read.
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("TMPDIR") };
+    assert_eq!(
+        RuntimeRoot::from_env().path(),
+        Path::new("/tmp").join(format!("amplihack-runtime-{uid}"))
+    );
 }

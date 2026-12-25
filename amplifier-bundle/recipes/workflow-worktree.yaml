@@ -174,7 +174,7 @@ steps:
         fi
 
         echo "INFO: Targeting existing branch '$BRANCH_NAME' (issue #342 path)." >&2
-        EB_BASE_REF=""; [ -z "${RECIPE_VAR_base_branch:-}" ] && [ "${RECIPE_VAR_strict_delivery:-false}" = false ] || EB_BASE_REF="$(bash "$TOOLS_DIR/workflow_delivery_inputs.sh" worktree "$RECIPE_VAR_base_branch" "${RECIPE_VAR_strict_delivery:-false}" "$BRANCH_NAME" "${RECIPE_VAR_forbidden_base_branches:-}")" || exit 1  # same base check as a new branch, before any worktree or agent work
+        EB_BASE_REF=""; [ -z "${RECIPE_VAR_base_branch:-}" ] && [ "${RECIPE_VAR_strict_delivery:-false}" = false ] || EB_BASE_REF="$(bash "$TOOLS_DIR/workflow_delivery_inputs.sh" worktree "${RECIPE_VAR_base_branch:-}" "${RECIPE_VAR_strict_delivery:-false}" "$BRANCH_NAME" "${RECIPE_VAR_forbidden_base_branches:-}")" || exit 1  # same base check as a new branch, before any worktree or agent work
 
         # Fetch only this branch into origin/<branch>; failures are reported and cached refs kept.
         bash "$TOOLS_DIR/workflow_pr_branch.sh" fetch "$BRANCH_NAME" >/dev/null || exit 1

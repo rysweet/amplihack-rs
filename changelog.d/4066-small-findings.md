@@ -2,7 +2,7 @@
 
 #### Fixed
 
-- A file moved into `run/reports/` is now reported by the staging helper, which
+- A file moved unchanged into `run/reports/` is now reported by the staging helper, which
   stages the deletion and does not commit the new copy
   ([#2855](https://github.com/rysweet/amplihack-rs/issues/2855)).
 - With `strict_delivery` set to a value that is not `false`, `step-04` treats

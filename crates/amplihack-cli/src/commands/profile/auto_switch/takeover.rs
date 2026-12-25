@@ -230,9 +230,10 @@ pub(super) fn capacity_candidate(
     }
     // A refused readings file — wrong mode, a symlink, over the size bound,
     // an unparsable account key — is indistinguishable here from no
-    // readings, so takeover goes quiet instead of complaining. Refusing to
-    // parse it is the right posture; the missing diagnostic is issue #2728,
-    // which this probe makes more pressing by asking on every wait kind.
+    // readings, so takeover goes quiet and says so only in a debug log.
+    // Refusing to parse it is the right posture; a diagnostic the user sees
+    // is issue #2728, which this probe makes more pressing by asking on every
+    // wait kind.
     let ledger = state
         .load_ledger()
         .inspect_err(|_| tracing::debug!("takeover: the auto-switch ledger could not be read"))

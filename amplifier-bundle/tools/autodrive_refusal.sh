@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # autodrive_refusal.sh — is a child's failure a terminal policy refusal?
 #
-# Sourced by autodrive_goal_loop.sh (and the autodrive_escalate.sh alias) from
-# its own directory, never executed. It
+# Sourced by autodrive_goal_loop.sh (and the autodrive_escalate.sh alias) and by
+# workflow_hook_repair.sh from their own directory, never executed. It
 # defines functions only: no top-level commands, no shell-option changes.
 #
 # Issue #1437: the loop used to grep a child's transcript for the guard's

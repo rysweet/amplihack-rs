@@ -159,7 +159,8 @@ _github_open_issue_url() {
 
 # GitHub tracking issue for step-03. Returns 0 with a URL (or, for an explicit
 # number gh cannot resolve as an issue, local metadata) on stdout; returns 1
-# with empty stdout when nothing is selected. Diagnostics go to stderr only.
+# with empty stdout when nothing is selected. A bare `#N` pick adds the line
+# `tracking_issue_kind=bare` after the URL. Diagnostics go to stderr only.
 select_github_tracking_issue() {
   local explicit n kind url rc=0 checked=""
   explicit="${EXISTING_ISSUE_NUMBER:-}"; explicit="${explicit#\#}"

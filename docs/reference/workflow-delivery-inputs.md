@@ -40,7 +40,7 @@ lists the paths that do not use them.
 | --- | ------- | ------- |
 | `base_branch` | `""` | Branch a new task branch starts from and the pull request targets. Empty keeps the remote default branch for the new branch and the new pull request, unless the branch already has an open pull request into another base, which step-16 then uses ([below](#an-open-pull-request-on-another-base)); finalize then takes the base from the pull request the run opened or used. |
 | `forbidden_base_branches` | `""` | Shell globs that `base_branch` must not match, separated by spaces, tabs or newlines (see [below](#forbidden_base_branches)). |
-| `strict_delivery` | `"false"` | Exactly `"true"` turns on the strict contract below. `"false"` or empty leaves it off. Step-03 fails on any other value, such as `1`, `yes` or `TRUE`. |
+| `strict_delivery` | `"false"` | Exactly `"true"` turns on the strict contract below. `"false"` or empty leaves it off. Step-03 and step-04 fail on any other value, such as `1`, `yes` or `TRUE`. |
 | `repository` | `""` | Strict delivery: the `owner/repo` on github.com that owns `issue_number`. |
 | `pr_repository` | `""` | Strict delivery: the `owner/repo` that receives the pull request. Must be this checkout's `origin`. |
 | `closing_reference` | `""` | Strict delivery: how the pull request names the issue, `#N` or `owner/repo#N` (see [below](#how-the-issue-is-referenced)). |
@@ -750,7 +750,7 @@ amplihack recipe run default-workflow \
 | Helper | Used by | Purpose |
 | ------ | ------- | ------- |
 | `delivery_base_ref BASE BRANCH FORBIDDEN` (`tools/workflow_delivery_inputs.sh`) | step-03, step-04 (new and existing branch), step-16 | Checks `base_branch` and `forbidden_base_branches` and prints `origin/<base_branch>`. |
-| `delivery_strict_mode STRICT REPOSITORY PR_REPOSITORY CLOSING_REFERENCE` | step-03 | Prints `true` or `false`, or fails on an unrecognised `strict_delivery` or a strict-only input without strict delivery. |
+| `delivery_strict_mode STRICT REPOSITORY PR_REPOSITORY CLOSING_REFERENCE` | step-03, step-04 (the mode only) | Prints `true` or `false`, or fails on an unrecognised `strict_delivery` or a strict-only input without strict delivery. |
 | `strict_issue_tag ISSUE REPOSITORY PR_REPOSITORY` | step-03, step-15, step-16 | Prints `#N` or `owner/repo#N`. |
 | `same_github_repository A B` | step-03, step-16 | Case-insensitive `owner/repo` comparison. |
 | `select_strict_delivery_issue` (`tools/workflow_issue_tracking.sh`) | step-03 | Confirms the caller's issue or fails. |

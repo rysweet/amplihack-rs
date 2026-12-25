@@ -527,7 +527,8 @@ the caller's scope. None of them calls `exit`. All are bash 3.2 compatible.
 
 | Return code | stdout | Meaning |
 | ----------- | ------ | ------- |
-| `0` | One issue URL | Explicit number or accepted candidate |
+| `0` | One issue URL | Explicit number or accepted marked candidate |
+| `0` | One issue URL, then the line `tracking_issue_kind=bare` | Accepted bare candidate; step-15 and step-16 then write `Refs #N` (#1603) |
 | `0` | Local metadata block | Explicit number whose lookup failed (see above) |
 | `1` | Empty | Nothing selected; step-03 checks `create_issue` |
 
@@ -668,8 +669,8 @@ create_github_issue_bounded "$ISSUE_TITLE" "$ISSUE_BODY_FILE" "workflow:default"
 
 ## Diagnostics
 
-All diagnostics go to stderr. stdout carries only the URL or the metadata
-block. When a `gh` call made by the creation helper fails, its stderr follows
+All diagnostics go to stderr. stdout carries only the URL, followed by the
+line `tracking_issue_kind=bare` for a bare pick, or the metadata block. When a `gh` call made by the creation helper fails, its stderr follows
 the warning, passed through `sanitize_cli_output`; successful calls print
 nothing. The task text is never logged.
 
