@@ -1897,22 +1897,26 @@ See: [Best-Effort Mermaid CLI Provisioning](../features/mermaid-cli-best-effort-
 (e.g. `99.99.99`, `v0.9.3`); empty string is treated as unset.
 **Used by:** `update::network::fetch_latest_release()`
 
-Test-only short-circuit for the GitHub release lookup performed by the
-startup self-update prompt. When set non-empty, `fetch_latest_release`
-returns a synthetic `UpdateRelease` with the supplied tag and **no network
-call** is made.
+Test-only short-circuit for the GitHub release lookup. It sets the answer of the
+lookup made by `amplihack update` and `amplihack internal refresh-update-cache`:
+when set non-empty, `fetch_latest_release` returns a synthetic `UpdateRelease`
+with the supplied tag and **no network call** is made. A launch does not look
+the release up itself. It prompts from the cached release, so the variable has
+no effect on a launch until a lookup has written the cache.
 
 The synthetic release uses an `asset_url` on the allowlisted `github.com`
 host and `checksum_url=None`, so any download path remains gated by the
-existing URL allowlist and SHA-256 verification — the variable cannot be
+existing URL allowlist and SHA-256 verification: the variable cannot be
 used to redirect real downloads or bypass artifact verification. It exists
-exclusively to drive the prompt code path deterministically from the
-integration test suite at
-`bins/amplihack/tests/issue_625_update_prompt_subprocess_safe.rs`.
+for tests.
 
 ```sh
-# Force a "newer release available" outcome without a network call
-AMPLIHACK_TEST_FAKE_LATEST_VERSION=99.99.99 amplihack copilot --help
+# In a throwaway home, so that the made-up release stays out of your cache.
+export HOME="$(mktemp -d)"
+# The lookup records the release in the cache.
+AMPLIHACK_TEST_FAKE_LATEST_VERSION=99.99.99 amplihack internal refresh-update-cache
+# The next launch at a terminal prompts from the cache.
+amplihack copilot
 ```
 
 **Production deployments should not set this variable.** It is documented for

@@ -153,7 +153,7 @@ is_protected_path() {
 #
 # Entries are directories or links (#1771). A link is reclaimed by deleting its
 # target and then the link, but only when the target looks like a cargo target
-# dir; see section 4 of the header for the full rule set.
+# dir; see "Reclaim rules" in docs/reference/pre-commit-build-cache.md.
 reclaim_stale_caches() {
     local root="$1" keep="$2" entry resolved
     local real_root real_home="" real_keep="" real_top="" top

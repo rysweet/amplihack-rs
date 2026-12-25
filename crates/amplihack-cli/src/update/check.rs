@@ -184,7 +184,16 @@ fn start_release_lookup() -> Result<()> {
 pub(super) fn start_detached(
     command: &mut std::process::Command,
 ) -> io::Result<(u32, Option<std::thread::JoinHandle<()>>)> {
-    Ok((command.spawn()?.id(), None))
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    // The launcher stays the parent for the whole session, so it waits for the
+    // child. Without a thread the ended child stays until the launcher ends.
+    let waiter = std::thread::Builder::new()
+        .spawn(move || {
+            let _ = child.wait();
+        })
+        .ok();
+    Ok((pid, waiter))
 }
 
 /// Look the latest release up and record it in the cache (issue #3029). Nobody

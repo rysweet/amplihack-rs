@@ -243,18 +243,23 @@ included).
 
 ### Test-only synthetic release
 
-For deterministic integration tests of the prompt code path,
-`fetch_latest_release` honors a test-only environment variable:
+For deterministic integration tests, `fetch_latest_release` honors a test-only
+environment variable:
 
 | Variable                            | Effect                                                                                                                           |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `AMPLIHACK_TEST_FAKE_LATEST_VERSION`| When set non-empty, returns a synthetic `UpdateRelease` with the given tag (validated through `normalize_tag`) and no network call. |
 
+It sets the answer of the release lookup, made by `amplihack update` and
+`amplihack internal refresh-update-cache`. A launch prompts from the cache, so
+run the lookup first and then the launch; the
+[environment variable reference](../reference/environment-variables.md#amplihack_test_fake_latest_version)
+has an example.
+
 The synthetic release's `asset_url` points to an allowlisted `github.com`
 host and `checksum_url` is `None`, so any code that *would* download is still
-gated by the existing URL allowlist — the variable cannot be used to redirect
-real downloads. It exists exclusively to drive the prompt code path
-deterministically from the integration test suite.
+gated by the existing URL allowlist: the variable cannot be used to redirect
+real downloads.
 
 This variable is documented for completeness; production deployments should
 not set it.

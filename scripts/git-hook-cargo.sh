@@ -342,25 +342,42 @@ else
     _checkout="$(checkout_toplevel)" || _checkout=""
     _cache_dir="$_cache_root/$CACHE_PREFIX$(checkout_hash "${_checkout:-$PWD}")"
     # Issue #1851: under the TMPDIR fallback the name can be predicted, so
-    # another user can make it first. mkdir claims a free name in one step; a
-    # name somebody else holds is replaced by a new private folder.
+    # another user can make it first. mkdir claims a free name in one step. A
+    # name somebody else holds is replaced by a private folder: one an earlier
+    # call made, else a new one. None of this may stop the command.
     _claimed=0
+    _cache_dir_ours=1
     if [ "$_cache_root" = "${TMPDIR:-/tmp}" ]; then
         if (umask 077 && mkdir -- "$_cache_dir") 2>/dev/null; then
             _claimed=1
-        elif ! owned_by_me "$_cache_dir" \
-            || { [ -e "$_cache_dir" ] && ! owned_by_me "$(resolve_dir "$_cache_dir")"; }; then
-            printf 'amplihack: warning: build cache %q belongs to another user; using a new private folder\n' \
-                "$_cache_dir" >&2
-            _cache_dir="$(mktemp -d "$_cache_dir.XXXXXX")"
-            _claimed=1
+        elif { [ -e "$_cache_dir" ] || [ -L "$_cache_dir" ]; } \
+            && { ! owned_by_me "$_cache_dir" \
+                || { [ -e "$_cache_dir" ] && ! owned_by_me "$(resolve_dir "$_cache_dir")"; }; }; then
+            _private=""
+            for _candidate in "$_cache_dir".*; do
+                if [ -d "$_candidate" ] && [ ! -L "$_candidate" ] && owned_by_me "$_candidate"; then
+                    _private="$_candidate"
+                    break
+                fi
+            done
+            if [ -z "$_private" ] && _private="$(mktemp -d "$_cache_dir.XXXXXX" 2>/dev/null)"; then
+                _claimed=1
+            fi
+            if [ -n "$_private" ]; then
+                printf 'amplihack: warning: build cache %q belongs to another user; using %q\n' \
+                    "$_cache_dir" "$_private" >&2
+                _cache_dir="$_private"
+            else
+                _cache_dir_ours=0
+                printf 'amplihack: warning: build cache %q belongs to another user and no private folder could be made; using it\n' \
+                    "$_cache_dir" >&2
+            fi
         fi
     fi
     export CARGO_TARGET_DIR="$_cache_dir"
     # Issue #1771, in this order: clear a dangling link at the current path so
     # cargo can create a real directory, reclaim stale siblings, then tag the
     # current cache. A link owned by somebody else is never touched.
-    _cache_dir_ours=1
     if [ -L "$_cache_dir" ]; then
         if ! owned_by_me "$_cache_dir"; then
             _cache_dir_ours=0

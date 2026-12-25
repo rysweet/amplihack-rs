@@ -548,9 +548,12 @@ ${TMPDIR:-/tmp}/amplihack-precommit-target-<hash>
 
 Another user of the host can predict this name, so the wrapper creates the
 folder itself, private to you, before the build. If the name already belongs to
-another user, the wrapper prints one line and builds in a new private folder,
-`amplihack-precommit-target-<hash>.<random>`, which the sweep reclaims like any
-other stale cache.
+another user, the wrapper prints one line and builds in a private folder,
+`amplihack-precommit-target-<hash>.<random>`. Later calls use the same folder,
+and the sweep reclaims it like any other stale cache. If no private folder can
+be made, the wrapper says so in one line and builds under the old name. The
+wrapped command runs in every case, including a `TMPDIR` that is missing or
+read-only.
 
 All the rules above still apply there. The ownership checks matter most in this
 case, because other users can create prefixed links in a shared `/tmp`; the
