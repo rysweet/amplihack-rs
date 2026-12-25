@@ -487,7 +487,10 @@ defuse_mentions() {
       if (index(line, fence) == 1 && line ~ /^(`+|~+)[ \t]*$/) fence = ""
       next
     }
-    if (match(line, /^(```+|~~~+)/) && (substr(line, 1, 1) == "~" || substr(line, RLENGTH + 1) !~ /`/)) {
+    # A list can end before its fence, and HTML can make a fence literal.
+    # Protect mentions normally for the rest of an ambiguous excerpt.
+    if (/^[ \t]*</ || /^[ \t]+(```|~~~)/) plain = 1
+    if (!plain && match(line, /^(```+|~~~+)/) && (substr(line, 1, 1) == "~" || substr(line, RLENGTH + 1) !~ /`/)) {
       fence = substr(line, 1, RLENGTH)
       print
       next

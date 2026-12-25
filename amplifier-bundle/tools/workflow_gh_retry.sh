@@ -509,8 +509,8 @@ _gh_retry_attempts() {
 gh_goal_command() {
   local rc=0
   # EXIT can run on either side of the fork, before the assignment below.
-  # Remember the previous $! so cleanup never targets an earlier job.
-  GH_GOAL_PID="launching:${!:-}"
+  # Only a new, still-owned job can be the child during that handoff.
+  GH_GOAL_PID="launching:$(jobs -p)"
   "$@" &
   GH_GOAL_PID=$!
   wait "$GH_GOAL_PID" || rc=$?
@@ -519,10 +519,15 @@ gh_goal_command() {
 }
 
 gh_goal_cancel() {
-  local pid="${GH_GOAL_PID:-}"
+  local pid="${GH_GOAL_PID:-}" previous job
   if [[ "$pid" == launching:* ]]; then
-    [ "${!:-}" != "${pid#launching:}" ] || return 0
-    pid="${!:-}"
+    # The last background PID can outlive a reaped child. Consult Bash's
+    # job table and exclude any job that predates this launch.
+    previous=$'\n'"${pid#launching:}"$'\n'
+    pid=""
+    for job in $(jobs -p); do
+      if [[ "$previous" != *$'\n'"$job"$'\n'* ]]; then pid="$job"; break; fi
+    done
   fi
   [ -n "$pid" ] || return 0
   kill -TERM "$pid" 2>/dev/null || :

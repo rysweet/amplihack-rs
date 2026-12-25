@@ -119,10 +119,12 @@ the title text. Every title ends with ` (#<issue>)`.
   with no closing run of the same length is escaped. Added delimiters are
   separated from adjacent backticks, and a backslash before a mention is
   doubled so the opening delimiter still works. Titles do not notify and are
-  left alone. In Validation, fenced code keeps its original delimiters and
-  mentions. If the excerpt ends inside a fence, the publisher closes it
-  before the Risk section. Credential and issue-reference filtering still
-  applies inside the fence.
+  left alone. In Validation, a fence opening at the left margin keeps its
+  delimiters and mentions. If the excerpt ends inside that fence, the
+  publisher closes it before the Risk section. Outside a fence, an indented
+  fence or a line starting with `<` switches the rest of the excerpt to
+  ordinary mention protection because lists and HTML can change where code
+  ends. Credential and issue-reference filtering still applies inside code.
 - **Cap.** At most 200 bytes including the ` (#N)` suffix, never splitting a
   UTF-8 sequence, with trailing spaces and full stops removed. The suffix is
   always kept because the claim check relies on it.
