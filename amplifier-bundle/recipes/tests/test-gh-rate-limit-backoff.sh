@@ -71,6 +71,7 @@ rc=0
 (
   export GH_READ_DIR="$WORK/launch"
   mkdir "$GH_READ_DIR"
+  reader=""
   trap 'exit 143' TERM
   trap 'gh_goal_cancel
         if kill -0 "$reader" 2>/dev/null; then

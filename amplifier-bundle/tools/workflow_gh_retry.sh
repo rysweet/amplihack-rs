@@ -508,6 +508,9 @@ _gh_retry_attempts() {
 # gh_goal_cancel. Bash can handle a signal immediately while in builtin wait.
 gh_goal_command() {
   local rc=0
+  # EXIT can run on either side of the fork, before the assignment below.
+  # Remember the previous $! so cleanup never targets an earlier job.
+  GH_GOAL_PID="launching:${!:-}"
   "$@" &
   GH_GOAL_PID=$!
   wait "$GH_GOAL_PID" || rc=$?
@@ -516,9 +519,14 @@ gh_goal_command() {
 }
 
 gh_goal_cancel() {
-  [ -n "${GH_GOAL_PID:-}" ] || return 0
-  kill -TERM "$GH_GOAL_PID" 2>/dev/null || :
-  wait "$GH_GOAL_PID" 2>/dev/null || :
+  local pid="${GH_GOAL_PID:-}"
+  if [[ "$pid" == launching:* ]]; then
+    [ "${!:-}" != "${pid#launching:}" ] || return 0
+    pid="${!:-}"
+  fi
+  [ -n "$pid" ] || return 0
+  kill -TERM "$pid" 2>/dev/null || :
+  wait "$pid" 2>/dev/null || :
 }
 
 _gh_header() {

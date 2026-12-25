@@ -74,12 +74,18 @@ issue_creation_opted_in() {
   return 1
 }
 
+# Provider diagnostics can echo a label verbatim. Redact credentials before
+# removing control characters, including embedded line breaks.
+_issue_log_text() {
+  sanitize_cli_output "$1" | jq -Rrs 'gsub("[[:cntrl:]]"; "")'
+}
+
 _issue_gh_stderr() {
   local f="$1" rc="$2" text=""
   [ -n "$f" ] || return 0
   if [ "$rc" -ne 0 ] && [ -s "$f" ]; then
     text=$(head -c 65536 -- "$f")
-    sanitize_cli_output "$text" >&2
+    _issue_log_text "$text" >&2
   fi
   rm -f -- "$f"
   return 0
@@ -256,7 +262,7 @@ _issue_last_url() {
 
 create_github_issue_bounded() {
   local title="$1" body_file="$2" label="$3" log_label
-  log_label="$(printf '%s' "$label" | jq -Rrs 'gsub("[[:cntrl:]]"; "")')" || log_label=""
+  log_label="$(_issue_log_text "$label")" || log_label=""
   local base cap max floor used=0 round=0 w rc out class url with_label=1 lrc found pass attempt errf
   base=$(_issue_backoff_int AMPLIHACK_ISSUE_BACKOFF_BASE_SECS 5)
   cap=$(_issue_backoff_int AMPLIHACK_ISSUE_BACKOFF_MAX_DELAY_SECS 60)
@@ -283,7 +289,7 @@ create_github_issue_bounded() {
     if [ "$rc" -eq 0 ]; then
       url=$(_issue_last_url "$out") && { printf '%s\n' "$url"; return 0; }
       echo "ERROR: GitHub issue creation failed. gh issue create succeeded but printed no issue URL:" >&2
-      sanitize_cli_output "$out" >&2
+      _issue_log_text "$out" >&2
       return 1
     fi
     if [ "$rc" -eq 124 ]; then
@@ -296,7 +302,7 @@ create_github_issue_bounded() {
         return 0
       fi
       echo "ERROR: GitHub issue creation failed. gh issue create timed out after 60s and no open issue with this title was found." >&2
-      sanitize_cli_output "$out" >&2
+      _issue_log_text "$out" >&2
       return 1
     fi
     class=$(classify_issue_create_error "$out")
@@ -308,7 +314,7 @@ create_github_issue_bounded() {
           continue
         fi
         echo "ERROR: GitHub issue creation failed." >&2
-        sanitize_cli_output "$out" >&2
+        _issue_log_text "$out" >&2
         return 1 ;;
       not_found)
         echo "WARNING: GitHub issue creation failed because the repository could not be resolved or accessed; using local tracking metadata instead." >&2
@@ -317,7 +323,7 @@ create_github_issue_bounded() {
       secondary|primary) ;;
       *)
         echo "ERROR: GitHub issue creation failed." >&2
-        sanitize_cli_output "$out" >&2
+        _issue_log_text "$out" >&2
         return 1 ;;
     esac
     # Rate limited: wait, look up, and only create again after a lookup that
