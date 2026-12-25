@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 /// Issue #4031: the figures from before a login's allowance was reset.
 #[path = "model_since.rs"]
 mod model_since;
-pub(in crate::commands::profile::rotate) use model_since::{Cuts, StoredWeek, lift};
+pub(in crate::commands::profile::rotate) use model_since::{Cuts, StoredWeek, fallen_since, lift};
 use model_since::{cut_of, drop_own, since};
 #[path = "model_risen.rs"]
 mod model_risen;

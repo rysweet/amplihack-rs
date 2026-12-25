@@ -32,10 +32,12 @@
 //! watch therefore holds the highest week it has read of each login in its
 //! window (`Low::top`), and one direct reading a point or more below that,
 //! with no peak above the reading, ends the model figures from before it. A
-//! text answer is compared with it too. In the first direct reading that a watch
-//! counts, a stored model week from before the reset ([`StoredWeek::before`])
-//! shows it. One is enough here: a login with no figure for a model is read
-//! for it before it is taken (issue #4026), so an old answer costs one text.
+//! text answer is compared with it too. For a watch that has just started, a
+//! stored model week from before the reset ([`StoredWeek::before`]) shows it, in
+//! the first direct reading that can (`Low::compared`): one with a reset time
+//! and no peak above it. One is enough here: a login with no figure for a model
+//! is read for it before it is taken (issue #4026), so an old answer costs one
+//! text.
 //!
 //! The login the cycle read for `walk_recheck.rs` is decided on that reading
 //! from the first low one. Its kept reading had no room, and so has its peak,
@@ -57,7 +59,7 @@ use crate::commands::profile::rotate::decide::target_seen::Extra;
 use crate::commands::profile::rotate::fresh::live::{Window, window};
 use crate::commands::profile::rotate::fresh::made_read;
 use crate::commands::profile::rotate::fresh_msg::{self, ResetBy};
-use crate::commands::profile::rotate::observe::model_evidence::{Known, StoredWeek};
+use crate::commands::profile::rotate::observe::model_evidence::{Known, StoredWeek, fallen_since};
 use crate::commands::profile::rotate::observe::{Probes, Snap};
 use crate::commands::profile::usage_older::{Figure, above, current, older_of};
 use amplihack_utils::limit_model::LimitModel;
@@ -91,6 +93,9 @@ pub struct Low {
     top_at: Option<i64>,
     /// Issue #4125: up to when its direct readings have counted.
     seen: Option<i64>,
+    /// Issue #4125: whether a direct reading that could show a reset has been
+    /// compared with its stored model weeks.
+    compared: bool,
 }
 
 impl Low {
@@ -167,20 +172,6 @@ struct After {
     fell: Option<i64>,
 }
 
-/// Issue #4125: from when a login's model figures count after a direct reading
-/// made at `at` showed that its all-models week fell to `week`: from the first
-/// of the stored model `weeks` read after the fall, else from `at`. One was,
-/// when it is not from before it ([`StoredWeek::before`]) and is later than
-/// the last higher week, read at `top_at` or with another model week.
-fn fallen_since(weeks: &[StoredWeek], top_at: Option<i64>, week: Option<Figure>, at: i64) -> i64 {
-    let of = |before| move |w: &&StoredWeek| week.and_then(|week| w.before(week)) == Some(before);
-    let high = weeks.iter().filter(of(true)).map(|w| w.read);
-    let high = high.max().max(top_at);
-    let after = weeks.iter().filter(of(false)).map(|w| w.read);
-    let after = after.filter(|read| high.is_some_and(|high| high < *read));
-    after.fold(at, i64::min)
-}
-
 /// What `p` makes of the marks `low` of `name`.
 fn after(
     low: Low,
@@ -220,6 +211,7 @@ fn after(
             top: figure,
             top_at: Some(read.at),
             last: session_read,
+            compared: true, // The older model weeks end with this answer.
             ..low
         };
         return After {
@@ -247,9 +239,12 @@ fn after(
     let (w, w_ends) = judge(low.week, week_peak, week, Mark { since, ..new });
     // Once: a model's week that a reset left as high is read again, and stays.
     let higher = |w: &StoredWeek| w.read < at && figure.and_then(|f| w.before(f)) == Some(true);
-    let higher = low.seen.is_none() && weeks.iter().any(higher);
-    let fell =
-        direct.is_some() && (above(low.top, figure) || higher) && !above(peak(week_peak), figure);
+    let higher = !low.compared && weeks.iter().any(higher);
+    let held = above(peak(week_peak), figure);
+    let fell = direct.is_some() && (above(low.top, figure) || higher) && !held;
+    // Not by a reading that waits for a second one or gives no reset time.
+    let dated = figure.is_some_and(|(_, resets)| resets.is_some());
+    let compared = w_ends || fell || (direct.is_some() && dated && !held);
     // An older or lower figure leaves the highest one, unless it is a reset.
     let highest = |held: Option<Figure>, read: Option<Figure>, reset: bool| {
         let taken = reset || !older_of(held, read);
@@ -265,6 +260,7 @@ fn after(
             top,
             top_at: low.top_at.max(top_at),
             seen: direct.map_or(low.seen, |_| stored.or(Some(now))),
+            compared: low.compared || compared,
             last: highest(low.last, session_read, fell || s_ends),
         },
         ended: Low {
@@ -373,7 +369,8 @@ pub fn settle(
                     next.week = next.week.filter(|_| ended.week.is_none());
                 }
                 Err(e) => {
-                    (next.top, next.top_at, next.seen) = (low.top, low.top_at, low.seen);
+                    (next.top, next.top_at) = (low.top, low.top_at);
+                    (next.seen, next.compared) = (low.seen, low.compared);
                     lines.push(fresh_msg::reset_not_kept(name, &e));
                 }
             }

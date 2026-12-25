@@ -39,6 +39,25 @@ impl StoredWeek {
     }
 }
 
+/// Issue #4125: from when a login's model figures count after a direct reading
+/// made at `at` showed that its all-models week fell to `week`: from the first
+/// of the stored model `weeks` read after the fall, else from `at`. One was,
+/// when it is not from before it ([`StoredWeek::before`]) and is later than
+/// the last higher week, read at `top_at` or with another model week.
+pub(in crate::commands::profile::rotate) fn fallen_since(
+    weeks: &[StoredWeek],
+    top_at: Option<i64>,
+    week: Option<Figure>,
+    at: i64,
+) -> i64 {
+    let of = |before| move |w: &&StoredWeek| week.and_then(|week| w.before(week)) == Some(before);
+    let high = weeks.iter().filter(of(true)).map(|w| w.read);
+    let high = high.max().max(top_at);
+    let after = weeks.iter().filter(of(false)).map(|w| w.read);
+    let after = after.filter(|read| high.is_some_and(|high| high < *read));
+    after.fold(at, i64::min)
+}
+
 impl Known {
     /// Issue #4125: its stored model weeks.
     pub(in crate::commands::profile::rotate) fn weeks(&self) -> Vec<StoredWeek> {
