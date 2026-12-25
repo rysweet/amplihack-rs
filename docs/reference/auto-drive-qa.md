@@ -107,7 +107,9 @@ credentials, private paths and email addresses stay out of them.
 ## Named recoverable blockers
 
 The blockers the judging agent names, and how it responds to each, are in the
-[criterion-1 guidance](../../amplifier-bundle/skills/merge-ready/criterion-1-qa-judgement.md#facts-you-will-meet).
+criterion-1 guidance, under
+[What you read](../../amplifier-bundle/skills/merge-ready/criterion-1-qa-judgement.md#what-you-read)
+and [Facts you will meet](../../amplifier-bundle/skills/merge-ready/criterion-1-qa-judgement.md#facts-you-will-meet).
 If a person must act, the agent records a hand-off. Otherwise an unresolved
 gap stays in the readiness and repair loop.
 

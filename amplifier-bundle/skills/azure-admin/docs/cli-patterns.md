@@ -400,8 +400,8 @@ az vm list --query "[].name" -o tsv | while read vm_name; do
   # Do something with $vm_name
 done
 
-# Direct to xargs
-az vm list --query "[].id" -o tsv | xargs -I {} az vm start --ids {}
+# Direct to xargs, with the ids of your own VMs, one per line
+xargs -I {} az vm start --ids {} < my-vm-ids.txt
 ```
 
 ### YAML Output

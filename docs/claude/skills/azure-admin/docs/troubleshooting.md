@@ -491,7 +491,7 @@ az vm list --query "[].name" -o tsv
 export AZURE_CLI_DISABLE_CONNECTION_VERIFICATION=1  # Use with caution
 
 # 5. Parallel operations with xargs
-az vm list --query "[].id" -o tsv | xargs -P 5 -I {} az vm start --ids {}
+xargs -P 5 -I {} az vm start --ids {} < my-vm-ids.txt  # the VMs you mean to start
 ```
 
 ### Timeout Errors

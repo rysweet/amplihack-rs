@@ -473,25 +473,20 @@ EOF
 ```bash
 #!/bin/bash
 # auto-cleanup-old-resources.sh
+# Run without arguments to list the expired resources. An expiry tag does not
+# show who made a resource, so run again with the ids you have confirmed.
 
-DAYS_OLD=90
 TAG_KEY="ExpirationDate"
 
-echo "Finding resources older than $DAYS_OLD days with expiration dates..."
-
-# Find expired resources
-EXPIRED_RESOURCES=$(az resource list \
-  --query "[?tags.$TAG_KEY != null && tags.$TAG_KEY < '$(date +%Y-%m-%d)'].id" -o tsv)
-
-if [ -z "$EXPIRED_RESOURCES" ]; then
-  echo "No expired resources found"
+if [ "$#" -eq 0 ]; then
+  echo "Expired resources:"
+  az resource list \
+    --query "[?tags.$TAG_KEY != null && tags.$TAG_KEY < '$(date +%Y-%m-%d)'].id" -o tsv
+  echo "Nothing deleted. Pass the ids to delete as arguments."
   exit 0
 fi
 
-echo "Found $(echo "$EXPIRED_RESOURCES" | wc -l) expired resources"
-
-# Delete expired resources
-echo "$EXPIRED_RESOURCES" | while read -r resource_id; do
+for resource_id in "$@"; do
   echo "Deleting: $resource_id"
   az resource delete --ids "$resource_id" --verbose
 done
