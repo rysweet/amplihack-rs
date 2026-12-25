@@ -89,18 +89,18 @@ steps:
     output: "ops_modified_files"
   # ─────────────────────────────────────────────────────────────────────────
   # Recursion guard -- derive from session_info (registered atomically in setup-session)
-  # Uses pure shell grep instead of subprocess for status extraction.
+  # The launcher can infer AMPLIHACK_HOME from the checkout or an ancestor (#2762).
   # ─────────────────────────────────────────────────────────────────────────
   - id: "derive-recursion-guard"
     recovery: {"replay": "reuse"}
     type: "bash"
     condition: "'Development' in task_type or 'Investigation' in task_type"
     command: |
-      # The body of this step lives in amplifier-bundle/tools/smart_recursion_guard_step.sh,
-      # extracted for the brick budget (issue #1619). It is unchanged and
-      # reads the same RECIPE_VAR_* variables the runner exports.
-      H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-${AMPLIHACK_HOME:-}}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/smart_recursion_guard_step.sh" ] && { H="$c/amplifier-bundle/tools/smart_recursion_guard_step.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
-      [ -n "$H" ] || { echo "ERROR: smart_recursion_guard_step.sh not found (searched AMPLIHACK_HOME, REPO_PATH, cwd, ~/.copilot, ~/.amplihack)" >&2; exit 2; }
+      # The body of this step lives in amplifier-bundle/tools/smart_recursion_guard_step.sh
+      runtime=$(CDPATH="" cd -P -- "${AMPLIHACK_HOME:-.}" 2>/dev/null && pwd -P) || runtime=""
+      [[ "$(pwd -P)/" == "$runtime/"* || "$runtime" -ef "${REPO_PATH:-.}" ]] && runtime=""
+      H=""; for c in "${AMPLIHACK_BUNDLE_ROOT:-$runtime}" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/smart_recursion_guard_step.sh" ] && { H="$c/amplifier-bundle/tools/smart_recursion_guard_step.sh"; break; }; [ -z "${AMPLIHACK_BUNDLE_ROOT:-}" ] || break; done
+      [ -n "$H" ] || { echo "ERROR: smart_recursion_guard_step.sh not found in the selected or installed bundle" >&2; exit 2; }
       bash "$H"
     output: "recursion_guard"
   # ─────────────────────────────────────────────────────────────────────────

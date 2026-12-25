@@ -97,6 +97,25 @@ export GIT_AUTHOR_NAME="Test" GIT_AUTHOR_EMAIL="t@example.com"
 export GIT_COMMITTER_NAME="Test" GIT_COMMITTER_EMAIL="t@example.com"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
+# A restart after preflight failure must keep the caller's route (#2123).
+preflight=$(awk '/- id: "step0-preflight"/ { step=1 }
+    step && /^    command: \|/ { body=1; next }
+    body && /^    output:/ { exit }
+    body { print substr($0, 7) }' "${SCRIPT_DIR}/../consensus-preflight.yaml")
+for critical in true false; do
+    hint=$(REPO_PATH="${SCRATCH}/missing" TASK_DESCRIPTION="${STEP_TASK_DESC}" \
+        RECIPE_VAR_is_critical_code="$critical" bash -c "$preflight" 2>&1 >/dev/null)
+    if [[ $? == 1 ]] && awk -v expected="is_critical_code=$critical" '
+        /amplihack recipe run consensus-workflow / {
+            for (i=1; i<NF; i++) if ($i == "-c" && $(i+1) ~ /^is_critical_code=/) value=$(i+1)
+        }
+        END { exit value != expected }' <<<"$hint"; then
+        pass restart "preserved is_critical_code=$critical"
+    else
+        fail restart "restart did not preserve is_critical_code=$critical"
+    fi
+done
+
 # --- AMPLIHACK_HOME variants. HOME/.amplihack never exists. -------------------
 AHOME_OK="${SCRATCH}/ahome-ok"
 AHOME_NONE="${SCRATCH}/ahome-none"

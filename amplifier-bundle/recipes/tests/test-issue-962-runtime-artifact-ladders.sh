@@ -174,6 +174,49 @@ else
     fail "DYNAMIC-install-root" "pr-review ladder did not resolve via \${HOME}/.amplihack (rc=${rc}): ${out}"
 fi
 
+# The recursion guard is a control. Neither checkout may supply it (#2762).
+guard=amplifier-bundle/tools/smart_recursion_guard_step.sh
+mkdir -p "${TMP_REPO}/amplifier-bundle/tools"
+for root in "$TMP_REPO" "$TMP_REPO_PATH"; do
+    echo 'echo checkout' > "$root/$guard"
+done
+echo 'echo installed' > "$TMP_HOME/.amplihack/$guard"
+guard_step=$(awk '/- id: "derive-recursion-guard"/ { step=1 }
+    step && /^    command: \|/ { body=1; next }
+    body && /^    output:/ { exit }
+    body { print substr($0, 7) }' "$RECIPES/smart-execute-routing.yaml")
+run_guard() (
+    cd "${2:-$TMP_REPO}" || exit 3
+    env -i PATH="$PATH" HOME="$TMP_HOME" REPO_PATH="$TMP_REPO_PATH" \
+        AMPLIHACK_HOME="$1" bash -c "$guard_step"
+)
+# The launcher can infer AMPLIHACK_HOME from a tools-only checkout, even
+# when launched below its root. Keep the repository and working directory distinct.
+mkdir "$TMP_REPO/subdir"
+for runtime in "" "$TMP_REPO" "$TMP_REPO_PATH"; do
+    if out=$(run_guard "$runtime") && [[ "$out" == installed ]]; then
+        pass guard "used the installed guard"
+    else
+        fail guard "expected the installed guard, got '$out'"
+    fi
+done
+out=$(run_guard "$TMP_REPO" "$TMP_REPO/subdir")
+[[ "$out" == installed ]] || fail guard "inferred ancestor supplied '$out'"
+# The default worktree location is below the installation itself.
+worktree="$TMP_HOME/.amplihack/work/checkout"
+mkdir -p "$worktree"
+if out=$(run_guard "$TMP_HOME/.amplihack" "$worktree") && [[ "$out" == installed ]]; then
+    pass guard "used the installed guard from a worktree below the installation"
+else
+    fail guard "worktree below the installation expected the installed guard, got '$out'"
+fi
+rm "$TMP_HOME/.amplihack/$guard"
+for runtime in "" "$TMP_REPO"; do
+    rc=0
+    run_guard "$runtime" >/dev/null 2>&1 || rc=$?
+    [[ $rc == 2 ]] || fail guard "expected missing-helper exit 2 with only checkout copies, got $rc"
+done
+
 echo ""
 echo "--- Summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed ---"
 [[ ${FAIL_COUNT} -gt 0 ]] && exit 1
