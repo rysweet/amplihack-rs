@@ -11,7 +11,7 @@
 use crate::support::fake_proc::{FAKE_PID_BASE, FakeProc};
 use crate::support::profile_rotate::*;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::PathBuf;
 
@@ -411,10 +411,100 @@ fn switch_to_a_profile_without_a_stored_login_is_refused() {
 }
 
 #[test]
-fn switch_with_no_login_in_home_is_refused() {
+fn switch_with_a_login_gone_from_home_is_refused() {
+    let f = Fixture::new();
+    // The ledger names a live login, so the home folder is not new.
+    f.ok(&["profile", "switch", "work"]);
+    fs::remove_file(f.home_login()).unwrap();
+    assert_refused_cleanly(
+        &f,
+        &["profile", "switch", "spare"],
+        "no login in ~/.claude; no swap: the rotate ledger names a login that was live",
+    );
+}
+
+// --- Issue #4137: a home folder that never had a login ---------------------
+
+/// A host whose profiles hold logins and whose home folder never had one:
+/// no login file there and no ledger.
+fn empty_home() -> Fixture {
     let f = Fixture::new();
     fs::remove_file(f.home_login()).unwrap();
-    assert_refused_cleanly(&f, &["profile", "switch", "spare"], "no login in ~/.claude");
+    f
+}
+
+#[test]
+fn switch_fills_an_empty_home_and_the_next_switch_returns_the_login() {
+    for with_account in [true, false] {
+        let f = empty_home();
+        if !with_account {
+            fs::remove_file(f.home.join(".claude.json")).unwrap();
+        }
+        let out = f.ok(&["profile", "switch", "spare"]);
+        assert_eq!(
+            stdout_lines(&out)[0],
+            "Live login moved: spare into an empty ~/.claude"
+        );
+        assert_eq!(ino(&f.home_login()), Some(f.spare_ino));
+        assert!(is_link(&f.slot("spare")), "spare's folder holds the link");
+        assert_eq!(f.home_account(), "uuid-spare");
+        let ledger = f.ledger().unwrap();
+        assert_eq!(ledger["live"], "spare");
+        assert!(ledger["previous"].is_null(), "{ledger}");
+        assert_eq!(fs::read_to_string(pin_path(&f)).unwrap().trim(), "spare");
+        assert_eq!(
+            fs::read_to_string(f.root.join(".default")).unwrap().trim(),
+            "spare"
+        );
+        assert!(f.log().contains("switch spare into an empty ~/.claude"));
+        assert!(!f.rotate_dir().join("journal.json").exists());
+
+        let extra = ino(&f.slot("extra"));
+        f.ok(&["profile", "switch", "extra"]);
+        assert_eq!(ino(&f.home_login()), extra);
+        assert_eq!(ino(&f.slot("spare")), Some(f.spare_ino));
+        assert!(!is_link(&f.slot("spare")), "spare has its login back");
+        assert_log_clean(&f);
+    }
+}
+
+/// Anything at all at the login path of the home folder is left alone.
+#[test]
+fn switch_never_fills_over_something_in_home() {
+    let args = ["profile", "switch", "spare"];
+    let want = "no login in ~/.claude; no swap: something that is not a usable login is there";
+    let left = |f: &Fixture| fs::symlink_metadata(f.home_login()).unwrap().ino();
+
+    let f = empty_home();
+    std::os::unix::fs::symlink(f.tmp.path().join("nowhere"), f.home_login()).unwrap();
+    let before = left(&f);
+    assert_refused_cleanly(&f, &args, want);
+    assert_eq!(left(&f), before, "the dangling link stays");
+
+    let f = empty_home();
+    std::os::unix::fs::symlink(f.slot("extra"), f.home_login()).unwrap();
+    let before = left(&f);
+    assert_refused_cleanly(&f, &args, want);
+    assert_eq!(left(&f), before, "the link stays");
+
+    let f = empty_home();
+    fs::create_dir(f.home_login()).unwrap();
+    let before = left(&f);
+    assert_refused_cleanly(&f, &args, want);
+    assert_eq!(left(&f), before, "the folder stays");
+}
+
+#[test]
+fn an_empty_home_is_not_filled_with_a_login_that_switch_turns_away() {
+    let f = empty_home();
+    f.ok(&["profile", "auto-switch", "exclude", "spare"]);
+    assert_refused_cleanly(
+        &f,
+        &["profile", "switch", "spare"],
+        "profile spare is not a rotate candidate (excluded)",
+    );
+    fs::create_dir(f.root.join("extra").join(".oauth_refresh.lock")).unwrap();
+    assert_refused_cleanly(&f, &["profile", "switch", "extra"], "refresh lock");
 }
 
 #[test]

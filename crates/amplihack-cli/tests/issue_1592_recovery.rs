@@ -219,3 +219,79 @@ fn a_refused_swap_alerts_once_across_runs_and_records_the_cycle() {
     assert_eq!(ino(&f.home_login()), Some(f.live_ino));
     f.assert_each_login_once();
 }
+
+/// Issue #4137: `profile switch spare` into a home folder that never had a
+/// login, stopped at `step`.
+fn fill_stopped_at(step: &str) -> Fixture {
+    let f = Fixture::new();
+    fs::remove_file(f.home_login()).unwrap();
+    let out = f
+        .cmd(&["profile", "switch", "spare"])
+        .env(ABORT_ENV, format!("rotate-{step}"))
+        .output()
+        .unwrap();
+    assert_no_secrets(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(86),
+        "abort at rotate-{step}: {}",
+        text(&out.stderr)
+    );
+    quiet(&f);
+    f
+}
+
+#[test]
+fn a_fill_stopped_before_the_move_goes_back() {
+    for step in ["CHECKING", "J0"] {
+        let f = fill_stopped_at(step);
+        let out = f.run(&["profile", "rotate"]);
+        assert!(
+            text(&out.stdout).contains(
+                "recovery: rolled back an interrupted move of spare into an empty ~/.claude"
+            ),
+            "{step}: {}",
+            text(&out.stdout)
+        );
+        assert_eq!(ino(&f.home_login()), None, "{step}");
+        assert_eq!(ino(&f.slot("spare")), Some(f.spare_ino), "{step}");
+        assert!(!f.rotate_dir().join("journal.json").exists(), "{step}");
+        assert_no_amplihack_locks(&f);
+        // Nothing went live, so the home folder can still be filled.
+        f.ok(&["profile", "switch", "spare"]);
+        assert_eq!(ino(&f.home_login()), Some(f.spare_ino), "{step}");
+    }
+}
+
+#[test]
+fn a_fill_stopped_after_the_move_is_finished() {
+    for step in ["S1", "S2", "S3", "S4"] {
+        let f = fill_stopped_at(step);
+        let out = f.ok(&["profile", "rotate"]);
+        assert!(
+            text(&out.stdout).contains(
+                "recovery: finished an interrupted move of spare into an empty ~/.claude"
+            ),
+            "{step}: {}",
+            text(&out.stdout)
+        );
+        assert_eq!(ino(&f.home_login()), Some(f.spare_ino), "{step}");
+        assert!(is_link(&f.slot("spare")), "{step}: the link is made");
+        assert_eq!(f.home_account(), "uuid-spare", "{step}");
+        let ledger = f.ledger().unwrap();
+        assert_eq!(ledger["live"], "spare", "{step}");
+        assert!(ledger["previous"].is_null(), "{step}: {ledger}");
+        assert!(!f.rotate_dir().join("journal.json").exists(), "{step}");
+        assert_no_amplihack_locks(&f);
+    }
+}
+
+#[test]
+fn a_login_made_in_home_before_a_stopped_fill_recovers_stays() {
+    let f = fill_stopped_at("J0");
+    let own = login(&f.home_login());
+    f.run(&["profile", "rotate"]);
+    assert_eq!(ino(&f.home_login()), Some(own));
+    assert_eq!(ino(&f.slot("spare")), Some(f.spare_ino));
+    assert!(!f.rotate_dir().join("journal.json").exists());
+}
