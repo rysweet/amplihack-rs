@@ -69,6 +69,7 @@ fn c(n: &str, reading: Reading) -> Measured {
         unknown: false,
         live_elsewhere: false,
         model_unread: false,
+        confirmed_first: false,
     }
 }
 

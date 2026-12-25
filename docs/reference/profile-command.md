@@ -8472,9 +8472,10 @@ A fresh direct or passive measurement still gets one confirmation. While
 the live login can still run, at most one target confirmation per decision
 answers: a read that failed, HTTP 429 included, is passed over and the next
 candidate is read in the same cycle (issue #4026), and a read that answered
-is the last. When the live login cannot run or has to be left, that limit
-does not apply (issue #3962, below). In both cases each candidate is read at
-most once, within the one time limit.
+is the last. When that read puts another login first, the confirmed login is
+taken if it still qualifies (issue #4103, below). When the live login cannot
+run or has to be left, that limit does not apply (issue #3962, below). In both
+cases each candidate is read at most once, within the one time limit.
 
 | Result of the confirmation | Outcome |
 |----------------------------|---------|
@@ -8484,10 +8485,10 @@ most once, within the one time limit.
 | Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. While the live login can still run, the reading the decision ranked on never stands in for the confirming read (issue #3848). The next candidate is read in the same cycle (issues #3962 and #4026). |
 | The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read does not use the decision's one confirmation, so after a failed read, a 429 included, the next candidate selected keeps its confirming read however many were rejected before it (issues #3848 and #3962). |
 | The live login has to be left on its HTTP 429, or cannot run (a limit event in the cycle included) | A target read in this cycle with room is taken as confirmed on that read, with no second read (issues #3962 and #3943). Off a login left on its 429 this holds for the first target too. Any other target is read. A target whose read shows no room or fails is rejected and the next candidate is read: each login at most once in the cycle, within the time limit. The one confirmation per decision does not apply. |
-| The confirmation's time limit is used up, or, while the live login can still run, a confirming read has answered for another login | The target is unknown for this cycle. The log names it: `reread: <name> time limit reached; treated as unknown`, or `reread: <name> not read; the cycle's one confirming read answered for another login`. |
+| The confirmation's time limit is used up, or, while the live login can still run, a confirming read has answered for another login | The target is unknown for this cycle. The log names it: `reread: <name> time limit reached; treated as unknown`, or `reread: <name> not read; the cycle's one confirming read answered for another login`. In the second case a login that a read in this cycle confirmed is taken in its place when it still qualifies (issue #4103, below). |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
-| Selection proposes another target after a confirmation that answered | Swap to it only when it is already confirmed by a read made in this cycle. Otherwise stay. |
+| Selection proposes another target after a confirmation that answered | Swap to it only when it is already confirmed by a read made in this cycle. Otherwise take the confirmed login when it still qualifies (issue #4103, below), and stay when none does. |
 
 A swap target's usage figure always comes from a successful read made in
 the cycle that makes the swap. In a one-shot `rotate`, a successful probe of
@@ -8508,6 +8509,25 @@ the live login can still run, no further candidate is read after a
 confirming read that answered. A stay for this reason
 is the `stay: no candidate confirmed by a fresh reading` line, keyed
 `no-capacity/unconfirmed`.
+
+The read that answered can lower the target's own headroom, so that an unread
+login ranks first (issue
+[#4103](https://github.com/rysweet/amplihack-rs/issues/4103)). That login
+cannot be taken without a read, and the cycle makes no other one. The decision
+is then made once more on the same readings, with the logins that a read in
+this cycle confirmed before all others, and the first of them is taken when it
+still qualifies:
+
+- Every rule on a target holds as in the first decision: the headroom the move
+  needs, `--target-week-max`, the session room, the organisation, the end of
+  the sign-in and the rules for credits.
+- Its week for the models in `--models` is read before it is taken, as for any
+  target. When that read rejects it, the cycle stays.
+- The log names both logins: `reread: <name> goes before <first>, which was not
+  read: a read in this cycle confirmed it`.
+- When no confirmed login qualifies, the cycle stays as described above.
+- A move that is only an improvement (reason `upgrade`) is not made in this
+  way: the cycle stays, and the next one ranks the logins again.
 
 In a one-shot `rotate`, a cycle's probes rank the candidates but confirm
 none, so a confirming read that succeeds but shows the target without room
@@ -10103,12 +10123,30 @@ steepest = max((later - earlier) / (later time - earlier time))
 carried  = last + steepest * (now - last time)
 ```
 
+The last good reading is the newest point of the series. A newer reading that
+another command has stored in `usage.json` since counts as well (issue
+[#4103](https://github.com/rysweet/amplihack-rs/issues/4103)):
+
+- A direct reading, such as one by `profile usage`, takes the place of the
+  last good one for each figure that was read with it. The figure is carried
+  from the direct reading, and the age limit below runs from it. A week of a
+  model that the direct reading only kept from an earlier one is not such a
+  figure.
+- Any other stored figure can only raise. The status line writes an old figure
+  again with a new time, so a figure it stored counts when it is higher than
+  the carried one, is not carried itself, and restarts neither the carry nor
+  the age limit. The host never leaves later with it than with nothing stored.
+  A reading from the status line does not count at all when its session is
+  from an earlier window than the last good one, or is lower than it in the
+  same window or with no reset time to compare.
+
 `steepest` is taken over every two points of the series that are at least one
 `--interval` apart, and counts only when the figure rose between them. The
 session, the all-models week and the week of each model that `--models` names
-are carried in this way, each at its own rate and from the newest point that
-holds it. A week's rate reads only the points of the newest one's weekly
-window, and a week whose reset has passed is not carried. The swap is due when
+are carried in this way, each at its own rate and from the last good reading
+that it was read with. A week's rate reads only the points of the newest one's
+weekly window, and a week whose reset has passed is not carried. The swap is
+due when
 
 - the carried session comes within `--margin` of `--session-at`, or reaches
   `--session-at` within the look-ahead `ahead`; or
@@ -10117,9 +10155,9 @@ window, and a week whose reset has passed is not carried. The swap is due when
   weeks has no rate and was last read within `--margin` of `--week-at`. The
   figures are whole per cents and the series is short, so a week about to run
   out can show no rise. A week that no point of the series holds, or that the
-  last good reading shows higher than the points do, is taken from that
-  reading and has no rate. With no `--models` the week of every model counts
-  here, carried at its own rate if it has one.
+  last good reading or a stored one shows higher than the points do, is taken
+  from that reading and has no rate. With no `--models` the week of every model
+  counts here, carried at its own rate if it has one.
 
 A login that a carried week alone makes due is decided on its carried session
 and that week, and any other on the substituted figure below. The series holds
@@ -14701,7 +14739,8 @@ run and prints their `reread:` lines; see
 | `reread: <name> model week read; w=<n>%(<model>)` | Issue #4026. The chosen target was read by the `/usage` text for the models `--models` names, one figure for each model shown. The decision was then made again. See [The week of the model in use](#the-week-of-the-model-in-use). |
 | `reread: <name> gave no week for <models> in this cycle; judged on its other figures` | Issue #4026. That read failed, showed no named model, was older than the target's own reading or had no time left. The target ranks after those with a figure and room for this cycle, and is still taken when no such login is left. |
 | `reread: <name> gave no week for <models> in this cycle; its last one can have reached <week-at>%, as the live login's; passed over` | Issue #4035. That read gave no figure either, and the live login is left only because its week is projected or can have risen to `--week-at`. The target's stored week can have risen as far, so it is no better and is not taken in this cycle. See [The week of the model in use](#the-week-of-the-model-in-use). |
-| `reread: <name> not read; the cycle's one confirming read answered for another login` | Issue #4026. The live login can still run and the confirming read of an earlier candidate answered, so this candidate was left unread. It is considered again in the next cycle. |
+| `reread: <name> not read; the cycle's one confirming read answered for another login` | Issue #4026. The live login can still run and the confirming read of an earlier candidate answered, so this candidate was left unread. A confirmed login that still qualifies is taken in its place (issue #4103); otherwise the cycle stays. It is considered again in the next cycle. |
+| `reread: <name> goes before <first>, which was not read: a read in this cycle confirmed it` | Issue #4103. The confirming read put `<first>` ahead, which no read has confirmed, and `<name>` still qualifies. Its week for the models in `--models` is then read if it is not known yet, and the swap to it goes ahead unless that read rejects it. See [Rotate confirmation](#rotate-confirmation). |
 | `reread: <name> failed; treated as unknown` | The read failed or remained stale. A target cannot be swapped to on this confirmation, including when the live login met a limit this cycle. For a failed live re-read, the existing [near-threshold rule](#failed-or-stale-reading-near-the-threshold) applies. |
 | `reread: <name> not read again after its own HTTP 429; treated as unknown` | Issue #3962. A plan login whose stored reset has passed is not read again, because its own read in the cycle answered HTTP 429. A 429 on another login's read does not stop a read. |
 | `reset: <name> allowance reset before its window's stated end, seen in <reading>; ended: <records>` | Issue #4031. `<reading>` is `two direct readings` when a second direct reading, in a later cycle, was also below the login's [highest reading](#highest-reading-in-a-window) in the same window, `a usage text with a higher or later session` when a `/usage` text answer showed a lower week with a session above the highest one or in a later session window, and `one direct reading, with no peak recorded` when a direct reading was below the highest week the watch had read and the ledger held no highest reading above it. `<records>` names what ended: `session peak <n>%`, `week peak <n>%`, `<model> limit` for a [record](#a-limit-on-one-model) that ended in the same cycle and `stored model figures`, those that apply, or `no record`. One line for each login. |

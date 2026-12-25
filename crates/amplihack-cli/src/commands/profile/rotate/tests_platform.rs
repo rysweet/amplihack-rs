@@ -173,6 +173,7 @@ impl Case {
             unknown: p.unknown,
             live_elsewhere: false,
             model_unread: false,
+            confirmed_first: false,
         });
         self
     }

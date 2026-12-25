@@ -1,0 +1,86 @@
+//! Issue #4103, on the fixture of `tests_issue_4026.rs` (its parent module):
+//! `alder` ranks first with 78% of room and `birch` second with 77%. The
+//! cycle's one confirming read is `alder`'s, and it may put `birch` first.
+//! `alder` is then taken on that read when it still qualifies.
+
+use super::*;
+
+thread_local! {
+    /// The session `alder` shows when it is read again, and its Fable week.
+    static ALDER: Cell<(f64, f64)> = const { Cell::new((0.0, 0.0)) };
+    /// The logins the cycle read again, in order.
+    static REREAD: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs one watch cycle with the live login at `live`. `alder`'s confirming
+/// read shows its session at `alder.0`% and its `/usage` text its Fable week
+/// at `alder.1`%. `then` is live after the cycle, which made one confirming
+/// read, `alder`'s, and ran the text of the logins `asked`.
+fn check(s: Settings, live: Probed, alder: (f64, f64), then: &str, asked: &[&str]) {
+    let f = fleet(&["alder", "birch"], &[]);
+    ALDER.with(|a| a.set(alder));
+    REREAD.with(|r| r.borrow_mut().clear());
+    ASKED.with(|a| a.borrow_mut().clear());
+    let table = [
+        ("alder", rd(22.0, 3.0, None)),
+        ("birch", rd(3.0, 23.0, None)),
+    ];
+    run_tuned(&f, s, live, &table, &[], Mode::Watch, &|ctx| {
+        ctx.reread = Some(|_, who, _| {
+            REREAD.with(|r| r.borrow_mut().push(who.to_string()));
+            let p = match who.as_str() {
+                "alder" => rd(ALDER.with(Cell::get).0, 3.0, None),
+                _ => rd(3.0, 23.0, None),
+            };
+            (p, None)
+        });
+        ctx.model_read = Some(|_, who, _| {
+            ASKED.with(|a| a.borrow_mut().push(who.to_string()));
+            let (session, model) = ALDER.with(Cell::get);
+            Some(with_model(session, 3.0, model))
+        });
+    });
+    let log = f.log();
+    assert_eq!(REREAD.with(|r| r.borrow().clone()), ["alder"], "{log}");
+    assert_eq!(ASKED.with(|a| a.borrow().clone()), asked, "{log}");
+    assert!(f.live_is(then), "{then}: {log}");
+}
+
+/// A live login that has to be left: 2% of its session remains.
+fn due() -> Probed {
+    with_model(98.0, 50.0, 50.0)
+}
+
+/// `alder` reads at 24%, so `birch` ranks first, unread. The host moves to
+/// `alder`, also when it names no model.
+#[test]
+fn the_login_the_read_confirmed_is_taken_when_another_then_ranks_first() {
+    check(settings(), due(), (24.0, 10.0), "alder", &["alder"]);
+    check(reporter_deployed(), due(), (24.0, 10.0), "alder", &[]);
+}
+
+/// `alder` reads at 97%, which is not the room a swap needs.
+#[test]
+fn a_confirmed_login_without_the_room_a_swap_needs_is_not_taken() {
+    check(settings(), due(), (97.0, 10.0), "work", &[]);
+}
+
+/// `alder`'s text shows its Fable week as spent, and `birch` gets no read.
+#[test]
+fn a_confirmed_login_whose_named_model_is_spent_is_not_taken() {
+    check(settings(), due(), (24.0, 99.0), "work", &["alder"]);
+}
+
+/// `alder` reads as it was measured, so it stays first.
+#[test]
+fn a_first_choice_that_stays_first_is_taken_on_its_one_read() {
+    check(settings(), due(), (22.0, 10.0), "alder", &["alder"]);
+}
+
+/// The live login has 40% of room, so the move to `alder` is only an
+/// improvement. It is not made once `birch` ranks first.
+#[test]
+fn a_move_that_is_only_an_improvement_is_not_made_when_the_order_changes() {
+    let live = with_model(60.0, 50.0, 50.0);
+    check(settings(), live, (24.0, 10.0), "work", &[]);
+}

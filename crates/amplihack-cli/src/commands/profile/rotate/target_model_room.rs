@@ -60,10 +60,11 @@ pub fn room(s: &Settings, m: &Measured) -> Option<u8> {
 
 impl Measured {
     /// The marks the cycle's `extra` holds for this candidate: live in
-    /// another rotator, and read for the host's models with no figure
-    /// (issue #4026).
+    /// another rotator, read for the host's models with no figure (issue
+    /// #4026), and confirmed when no other login can be (issue #4103).
     pub fn marked(mut self, extra: &Extra) -> Self {
         self.model_unread = extra.model_unread.contains(&self.name);
+        self.confirmed_first = extra.confirmed_first && extra.confirmed.contains(&self.name);
         self.elsewhere(&extra.live_elsewhere)
     }
 }

@@ -12,9 +12,12 @@
 //! fails, comes back unknown or is older than a reading already held, is
 //! rejected, and the next candidate is read (issue #4026). A target the gate
 //! stops short of reading (its time is used up, or the decision's one
-//! confirmation has answered) is unknown
-//! for the cycle, which is a stay unless another candidate is already
-//! confirmed by a read in the cycle.
+//! confirmation has answered) is unknown for the cycle, which is a stay
+//! unless another candidate is already confirmed by a read in the cycle.
+//! Issue #4103: when that one confirmation has answered and an unread login
+//! then ranks first, the decision runs once more with the confirmed logins
+//! before the others (`target::order`), and takes one that still qualifies.
+//! A move that is only an improvement stays a stay.
 //!
 //! Issue #3848 narrows the due-swap exception of issues #2820, #3691,
 //! #3707, #3724 and #3725 to a live login that cannot run: a target is not

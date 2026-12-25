@@ -41,6 +41,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Issue #4103: the login that the cycle's one confirming read answered for,
+/// when that read puts another one first.
+#[path = "tests_issue_4103.rs"]
+mod issue_4103;
+
 const DAY: i64 = 86_400;
 
 /// A Fable week at `used` per cent.

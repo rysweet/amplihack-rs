@@ -181,6 +181,107 @@ fn with_opus(t: i64, figures: [f64; 3], opus: Option<f64>) -> Probed {
     p
 }
 
+/// Stores a reading of `work` in `usage.json`, as `source` does at `at`: its
+/// session, its all-models week and its Fable week at `figures`%, in the
+/// windows open at `t0`. The Fable week was read with it.
+fn stored(f: &Fleet, t0: i64, at: i64, figures: [u8; 3], source: &str) {
+    stored_with(f, t0, (at, at), figures, source);
+}
+
+/// [`stored`] with the time of the reading and the time at which its Fable
+/// week was read.
+fn stored_with(f: &Fleet, t0: i64, (at, read): (i64, i64), figures: [u8; 3], source: &str) {
+    let [session, week, model] = figures;
+    let window = |used| serde_json::json!({"used_percentage": used, "resets_at": t0 + DAY});
+    let mut fable = window(model);
+    fable["label"] = "Fable".into();
+    fable["observed_at"] = read.into();
+    let work = serde_json::json!({
+        "five_hour": {"used_percentage": session, "resets_at": t0 + 3600},
+        "seven_day": window(week), "week_models": [fable],
+        "observed_at": at, "source": source,
+    });
+    let file = serde_json::json!({"version": 1, "accounts": {"work": work}});
+    let path = f.e.root.join(".auto-switch.d/usage.json");
+    crate::commands::profile::rotate::tests_swap::private(&path, &file.to_string());
+}
+
+/// Issue #4103: one figure rises by a point a reading, and the last good
+/// reading has the session, the all-models week and the Fable week of `last`.
+/// Then the live reads answer 429.
+///
+/// - Another command stores a newer reading once, 112 seconds after the last
+///   good one. A week at 97%, for all models or for a model that `--models`
+///   names, is left in the first cycle past the age limit of 300 seconds from
+///   a newer direct reading. A session at 94%, which is near `--session-at
+///   95`, is left in the first cycle after it, also when the status line
+///   stored it.
+/// - Another command stores the last figures again before each cycle. The host
+///   leaves in the cycle in which it leaves with nothing stored. A figure that
+///   the status line writes again is not a new one, and a direct reading that
+///   gives no week of a model says nothing of that week.
+#[test]
+fn a_newer_reading_that_another_command_stores_during_429s_counts() {
+    let rows = [
+        ([27, 40, 40], 0, [27, 97, 40], "direct", 458),
+        ([27, 40, 40], 0, [27, 40, 97], "direct", 458),
+        ([27, 40, 40], 0, [94, 40, 40], "statusline", 116),
+        ([87, 40, 40], 0, [87, 40, 40], "statusline", 287),
+        ([20, 93, 40], 1, [20, 93, 40], "statusline", 230),
+        ([20, 40, 93], 2, [20, 40, 93], "direct", 230),
+        ([27, 40, 97], 0, [27, 40, 97], "direct", 344),
+    ];
+    for (last, rising, figures, source, expected) in rows {
+        let f = fleet(&["alder", "birch"], &[]);
+        private_run(&f, |t0| {
+            let mut c = watch(&f);
+            rising_flags(&mut c);
+            c.settings.models = HostModels::of(&[LimitModel::Fable]);
+            let end = t0 + STEP * 7;
+            for back in (0..8).rev() {
+                let t = end - STEP * i64::from(back);
+                let mut now = last.map(f64::from);
+                now[rising] -= f64::from(back);
+                others_at(t, 80.0);
+                set("work", fable(t, now[0], now[1], Some(now[2])));
+                assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
+            }
+            let again = figures == last;
+            if !again {
+                stored(&f, t0, end + 2 * STEP, figures, source);
+            }
+            let ages = (59..4000).step_by(57).inspect(|age| {
+                let at = end + age - 1;
+                let read = if source == "direct" { end } else { at };
+                if again {
+                    stored_with(&f, t0, (at, read), figures, source);
+                }
+            });
+            let left = left_at(&mut c, end, 80.0, ages);
+            let row = format!("{last:?}, then {figures:?} from {source}");
+            assert_eq!(left, Some(expected), "{row}: {}", f.log());
+        });
+    }
+}
+
+/// Issue #4103: a rotator restarted into 429s has one reading of the live
+/// login, 97% of its week from the usage history. The status line then stores
+/// 60%. That does not lower the week, so a login with less room than 60%
+/// leaves, but more than 97% does, is taken at the age limit of the reading in
+/// the history.
+#[test]
+fn a_stored_week_does_not_lower_the_one_a_restarted_rotator_has() {
+    let f = fleet(&["alder", "birch"], &[]);
+    private_run(&f, |t0| {
+        let mut c = watch(&f);
+        rising_flags(&mut c);
+        f.history("work", 0, 40, 97);
+        stored(&f, t0, t0 + 30, [40, 60, 40], "statusline");
+        let left = left_at(&mut c, t0, 80.0, (59..4000).step_by(57));
+        assert_eq!(left, Some(344), "{}", f.log());
+    });
+}
+
 /// The live login was last seen at 39% of its session, 36% of its week and
 /// 60% of a model's week, which `--models` names or, naming none, leaves to
 /// count. A login at 20%, 30% and 40% has more room in each, so it is taken
@@ -218,19 +319,7 @@ fn a_login_with_more_room_in_every_figure_is_taken_for_age() {
             set("work", with_opus(t0, [39.0, 36.0, 60.0], opus.map(|o| o.0)));
             assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
             if restarted {
-                let week =
-                    |used| serde_json::json!({"used_percentage": used, "resets_at": t0 + DAY});
-                let mut model = week(60);
-                model["label"] = "Fable".into();
-                model["observed_at"] = t0.into();
-                let work = serde_json::json!({
-                    "five_hour": {"used_percentage": 39, "resets_at": t0 + 3600},
-                    "seven_day": week(36), "week_models": [model],
-                    "observed_at": t0, "source": "direct",
-                });
-                let file = serde_json::json!({"version": 1, "accounts": {"work": work}});
-                let path = f.e.root.join(".auto-switch.d/usage.json");
-                crate::commands::profile::rotate::tests_swap::private(&path, &file.to_string());
+                stored(&f, t0, t0, [39, 36, 60], "direct");
                 c = start();
             }
             refuse("work");
