@@ -869,8 +869,11 @@ sudo dnf install -y \
 ### Package Conflicts (Ubuntu)
 
 ```bash
-# Remove conflicting packages
-sudo apt-get remove 'dotnet*' 'aspnet*' 'netstandard*'
+# List the installed .NET packages
+apt list --installed 'dotnet*' 'aspnet*' 'netstandard*'
+
+# Remove the conflicting ones from that list, by name
+sudo apt-get remove <package-name> <package-name>
 sudo apt-get autoremove
 
 # Clean package cache

@@ -3,11 +3,14 @@
 #### Changed
 
 - Clean-up commands in skills for containers, volumes, images, shadow
-  environments, work folders and Azure resources name what they remove. The NuGet
-  cache clear, `azd down`, the removal of one named user's role assignments and
-  the debugger's removal of its own state files stay.
-- Skills that started every virtual machine, or force-pushed every branch that
-  matched a pattern, now name what they act on.
+  environments, work folders, .NET packages and Azure resources name what they
+  remove. The NuGet cache clear, `azd down`, the removal of one named user's role
+  assignments, the reset of the Azure CLI's state folder (now asked for first),
+  and the removal by the debugger and `smart-test` of their own state and cache
+  files stay.
+- Skills that started every virtual machine, changed the tier of every App
+  Service plan and SQL database tagged for development, or force-pushed every
+  branch that matched a pattern, now name what they act on.
 
 #### Fixed
 

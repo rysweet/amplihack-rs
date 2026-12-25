@@ -26,7 +26,6 @@ az login --use-device-code
 # 2. Clear cached credentials
 az logout
 az account clear
-rm -rf ~/.azure/
 
 # 3. Login with specific tenant
 az login --tenant {tenant-id}
@@ -410,7 +409,8 @@ az --version  # Note version
 # 1. Update Azure CLI
 az upgrade
 
-# 2. Clear CLI cache
+# 2. Reset the CLI's state. This signs out every session of the account and
+#    removes its settings, so ask the person first.
 rm -rf ~/.azure/
 
 # 3. Reinstall extensions

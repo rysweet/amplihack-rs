@@ -279,23 +279,21 @@ az storage account management-policy create \
 
 ### 7. Scale Down Non-Production Resources
 
+A tag does not say who owns a resource. List what is tagged, confirm each
+name with its owner, then update one resource at a time.
+
 ```bash
-#!/bin/bash
-# scale-down-dev.sh - Scale down dev environments
+# List the tagged App Service Plans and SQL databases
+az appservice plan list --query "[?tags.Environment=='Development'].{Name:name, RG:resourceGroup}" -o table
+az sql db list --server <server> --resource-group <resource-group> \
+  --query "[?tags.Environment=='Development'].{Name:name, RG:resourceGroup}" -o table
 
-# App Service Plans
-az appservice plan list --query "[?tags.Environment=='Development'].{Name:name, RG:resourceGroup}" -o tsv | \
-  while read -r name rg; do
-    az appservice plan update --name "$name" --resource-group "$rg" --sku B1
-    echo "✓ Scaled down App Service Plan: $name"
-  done
+# Scale down one App Service Plan that you have confirmed
+az appservice plan update --name <plan-name> --resource-group <resource-group> --sku B1
 
-# SQL Databases
-az sql db list --query "[?tags.Environment=='Development'].{Name:name, Server:serverName, RG:resourceGroup}" -o tsv | \
-  while read -r name server rg; do
-    az sql db update --name "$name" --server "$server" --resource-group "$rg" --service-objective S0
-    echo "✓ Scaled down SQL Database: $name"
-  done
+# Scale down one SQL database that you have confirmed
+az sql db update --name <database-name> --server <server> \
+  --resource-group <resource-group> --service-objective S0
 ```
 
 ## Budgets and Alerts
