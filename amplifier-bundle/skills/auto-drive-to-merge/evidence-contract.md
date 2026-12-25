@@ -32,7 +32,7 @@ those headers, see
 
 ## What the write-up contains
 
-Read the trusted merge-ready SKILL.md and its description template in full,
+Read the trusted merge-ready SKILL.md and its report template in full,
 from `$AMPLIHACK_HOME/amplifier-bundle/skills/merge-ready/`, never from the
 PR worktree. Then write one comment that covers:
 

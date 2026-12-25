@@ -52,20 +52,16 @@
 #
 # The merge subject and body come from the trusted launch-bundle copy of
 # autodrive_merge_message.sh (#2056), sourced only from the absolute
-# AMPLIHACK_HOME and never through a symbolic link. The body reaches gh on
-# standard input.
+# AMPLIHACK_HOME, never through a symbolic link; gh reads the body on stdin.
 #
-# The merge method (#1888). A repository that requires merge commits cannot be
-# merged with --squash, so the method is chosen rather than fixed: the method
-# the run was given when the repository allows it, otherwise squash, then a
-# merge commit, then rebase, from what `gh api repos/{owner}/{repo}` reports
-# the repository allows. A method the repository does not allow is never used
-# and no other method takes its place. The caller's string never reaches the
-# argv: it selects a branch, and the flag is a literal written here. Where the
-# method cannot be settled the result is `refused` (4), with a reason naming
-# what was found, and the loop's agent reads it on the next turn. The
-# chosen method and the reason are recorded on every result line as
-# `merge_method` and `merge_method_reason`.
+# The merge method (#1888). A repository may require merge commits, so the
+# method is not fixed: the one the run was given when the repository allows
+# it, otherwise the first of squash, merge and rebase that
+# `gh api repos/{owner}/{repo}` reports allowed. A disallowed method is never
+# used or swapped for another. The caller's string never reaches the argv: it
+# selects a literal flag written here. An unsettled method is `refused` (4),
+# with a reason the loop's agent reads on the next turn. Every result line
+# carries `merge_method` and `merge_method_reason`.
 
 autodrive_merge_method_known() {
   case "${1-}" in
@@ -101,14 +97,15 @@ _autodrive_merge_pr() {
 # Only the fallback to all checks can use REST. GitHub answers which checks
 # are required in the context of the PR through the required-check query.
 _autodrive_merge_all_checks() {
-  local pr="$1" commit="repos/$GH_REST_REPO/commits/$2" cache="$3"
+  local pr="$1" commit="repos/$GH_REST_REPO/commits/$2" cache="$3" names="${4:-}" filter=all
+  [ -z "$names" ] || filter=latest
   local rows="$GH_READ_DIR/merge-checks.jsonl" buckets out rc
-  gh_rest_pages "$commit/check-runs?filter=all" "$cache" '
+  gh_rest_pages "$commit/check-runs?filter=$filter" "$cache" '
     (.check_runs | type == "array") and all(.check_runs[];
       (.name | type == "string" and length > 0) and (.status | type == "string") and
       (.conclusion | . == null or type == "string"))
   ' '
-    .check_runs[] | {name, check_run:true, bucket:(
+    .check_runs[] | {name, check_run:true, stuck:(.status != "completed" and (.conclusion // "") != "" and (.completed_at // "") != ""), bucket:(
       if .status != "completed" and ((.conclusion // "") == "" or (.completed_at // "") == "") then "pending"
       elif .conclusion | . == "failure" or . == "timed_out" or . == "action_required" or . == "cancelled" then "fail"
       elif .conclusion | . == "success" or . == "skipped" or . == "neutral" then "settled"
@@ -124,6 +121,12 @@ _autodrive_merge_all_checks() {
       elif .state == "failure" or .state == "error" then "fail"
       else "pending" end)}
   ' >> "$rows" || return $?
+  if [ -n "$names" ]; then # each name left in progress (#4090): 8 unfinished, 1 failed, 0 passed
+    buckets="$(jq -s --argjson n "$names" '. as $r | [$n[] as $x | [$r[] | select(.name == $x)]]
+      | if . == [] or any(.[]; (any(.[]; .stuck) | not) or any(.[]; .bucket == "pending")) then 8
+        elif any(.[]; any(.[]; .bucket == "fail")) then 1 else 0 end' "$rows")" || return 1
+    return "$buckets"
+  fi
   buckets="$(jq -rs '
     if ([.[] | select(.check_run)] | group_by(.name) | any(.[]; (map(.bucket) | unique | length) > 1))
        then "ambiguous"
@@ -250,6 +253,10 @@ autodrive_merge() (
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 8 ] && [ -z "$out" ] && grep -qF 'no required checks reported' "$errf"; then
     out="$(_autodrive_merge_all_checks "$pr" "$sha" "$cache")"; rc=$?
     case "$rc" in 75|79) return "$rc" ;; esac
+  elif [ "$rc" -eq 8 ]; then # gh judges by status; a concluded check is finished (#4090)
+    _autodrive_merge_all_checks "$pr" "$sha" "$cache" "$(printf '%s' "$out" \
+      | jq -Rsc 'split("\n") | map(split("\t") | select(.[1] == "pending") | .[0])')"; rc=$?
+    case "$rc" in 75|79) return "$rc" ;; esac
   fi
   case "$rc" in
     0) ;;
@@ -268,15 +275,11 @@ autodrive_merge() (
     return 6
   fi
 
-  # The merge method (#1888). Every path that ends before this point makes no
-  # repository call, so a PR that is not open, whose checks are not green or
-  # whose branch conflicts still ends exactly as it did. Past this case the
-  # given method is one of three literals, so every later mention of it is
-  # already safe to name. The text refused here is the caller's own: bytes
-  # outside printable ASCII become '?' and it is cut at 32 bytes, so no
-  # newline, control character or escape sequence travels on into the
-  # finalisation statement or the hand-off comment. Quotes are printable and
-  # stay; the reason is a JSON string, so they stay data.
+  # The merge method (#1888), settled only now, so every earlier end makes no
+  # repository call. Past this case it is one of three literals, safe to name.
+  # The text refused here is the caller's own: it is cut to 32 bytes of
+  # printable ASCII, so no newline or escape sequence travels on; quotes stay
+  # data, because the reason is a JSON string.
   if ! autodrive_merge_method_known "$given"; then
     shown="$(autodrive_merge_printable "$given" 32)"
     _autodrive_merge_unsettled "the run was given '${shown}', which is not merge, squash or rebase"

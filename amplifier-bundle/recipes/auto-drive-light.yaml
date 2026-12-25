@@ -145,7 +145,7 @@ steps:
       P="${RECIPE_VAR_plan_task_id:-}"; ISS="${RECIPE_VAR_issue_number:-}"
       if [ -n "$P" ]; then
         bash "$FU" resolve-task --task-id "$P" 2>/dev/null \
-          || { echo "ERROR: auto-drive-light: plan_task_id must be #N or 1 to 64 characters from A-Za-z0-9._:/-" >&2; exit 2; }
+          || { echo "ERROR: auto-drive-light: plan_task_id must be #N or text; a number is 1 to 10 digits and not zero" >&2; exit 2; }
       elif [[ "$ISS" =~ ^[0-9]+$ ]]; then
         bash "$FU" resolve-task --task-id "$ISS" 2>/dev/null || true
       fi

@@ -1762,7 +1762,7 @@ fn file_takes_any_task_id_and_shows_it_as_text() {
     if skip() {
         return;
     }
-    let long = "y".repeat(66);
+    let long = "wave ".repeat(14) + "2";
     for (given, shown) in [
         (long.as_str(), long.as_str()),
         ("wave 2 -->\n<x>", "wave 2 --&gt; &lt;x&gt;"),
@@ -2033,7 +2033,7 @@ fn check_fails_on_malformed_rows() {
         "naming-1\t101\t#1979",
         "naming-1\t101\t#1979\t7\textra",
         "naming-1\t101\t#1979\t8",
-        "naming-1\t101\ta b\t7",
+        "naming-1\t101\t1979\t7",
         "bad id\t101\t#1979\t7",
         "naming-1\t0101\t#1979\t7",
     ] {

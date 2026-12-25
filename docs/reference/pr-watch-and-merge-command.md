@@ -50,7 +50,7 @@ Error: gh CLI is not authenticated. Run `gh auth login` first.
 
 ## Check State Mapping
 
-The command parses `gh pr checks <num> --json name,state,detailsUrl` and classifies each check:
+The command parses `gh pr checks <num> --json name,state,link,completedAt` and classifies each check:
 
 | gh state | Classification |
 |----------|---------------|
@@ -62,6 +62,11 @@ The command parses `gh pr checks <num> --json name,state,detailsUrl` and classif
 | `PENDING` | Still running |
 | `QUEUED` | Still running |
 | `IN_PROGRESS` | Still running |
+
+A check in a "still running" state that has a completion time is finished. The
+command reads `gh pr view <num> --json statusCheckRollup` and classifies it by
+its conclusion (`CANCELLED`, `TIMED_OUT`, `ACTION_REQUIRED` and
+`STARTUP_FAILURE` fail).
 
 The poll loop continues while any check is in a "still running" state. When all checks reach a terminal state, the command either merges (all passed) or exits with failure details.
 

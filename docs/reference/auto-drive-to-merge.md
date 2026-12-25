@@ -158,6 +158,13 @@ Finding identifiers are exact stable tokens. The shared finding rules
 escape HTML or table delimiters. Summaries are data; they cannot create new
 records or change a finding's identifier or severity.
 
+An issue title also loses the text direction marks, and a title with nothing
+visible left is replaced by the finding's id. `classify` keeps up to 1,000
+characters of a finding's evidence, in whole words, and marks a cut with `[…]`.
+The task id is `#N` or any other non-blank text.
+
+No recipe calls `autodrive_crusty_finalize.sh` at present.
+
 ## Crusty round fix evidence
 
 In a round that ended with concerns, `step-05-verify-concerns-addressed` runs

@@ -254,7 +254,11 @@ steps:
       `gh pr checks` counts a `STALE` check as pending, unlike the table above,
       and `--watch` returns only when nothing is pending, so it never returns
       while a `STALE` check is on the head. Treat it as failing and re-run it
-      with `gh run rerun <run-id> --failed`. Without `--watch`, `gh pr checks`
+      with `gh run rerun <run-id> --failed`. `--watch` also never returns for a
+      check with a conclusion and a completion time whose status is still
+      unfinished: find it with `gh pr view <n> -R <remote> --json
+      statusCheckRollup`, judge it by its conclusion and do not watch it.
+      Without `--watch`, `gh pr checks`
       exits 8 when a check is pending and 1 when one fails or none is
       reported: read its output, not only its exit code.
 

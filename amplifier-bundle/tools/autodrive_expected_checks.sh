@@ -9,10 +9,8 @@
 # One GET per page. Untrusted text is cleaned before printing and never evaluated.
 # shellcheck disable=SC2016
 set -uo pipefail
-# -p ignores exported functions and BASH_ENV; drop these functions anyway.
-builtin unset -f gh git jq awk tr
-export GH_PAGER=cat PAGER=cat GH_PROMPT_DISABLED=1
-umask 077
+builtin unset -f gh git jq awk tr # -p already ignores exported functions and BASH_ENV
+export GH_PAGER=cat PAGER=cat GH_PROMPT_DISABLED=1; umask 077
 usage() { echo "ERROR: autodrive_expected_checks.sh <HEAD_SHA> <BASE_REF> [JOB]: $1" >&2; exit 2; }
 [ $# -eq 2 ] || [ $# -eq 3 ] || usage "two or three arguments are required"
 SHA="$1"; BASE="$2"; JOB="${3-}"; HASJOB="$(( $# - 2 ))"
@@ -65,22 +63,23 @@ read_into() {
   case "$rc" in 4) unr "${ep%%\?*} (not found)" ;; 0) unr "${ep%%\?*} (unexpected answer)" ;; *) unr "${ep%%\?*} (gh failed)" ;; esac
   echo '[]' > "$out"; return 1
 }
-# Rulesets and the branch object supply requirements. Admin-only protection can hide requirements behind a 404.
+# Rulesets and the branch object supply requirements, some tied to one app. Admin-only protection can hide requirements behind a 404.
 read_into "${T}/rules.json" 1 "rules/branches/${base_path}" \
   'if all(.[]; type == "array") then [(add // [])[] | select(.type == "required_status_checks")
-     | .parameters.required_status_checks[] | .context | strings] else error("shape") end'
+     | .parameters.required_status_checks[] | {context, app: .integration_id}] else error("shape") end'
 read_into "${T}/branch.json" 0 "branches/${base_path}" \
   '.[0] | if type == "object" and (.protected | type) == "boolean" then
-     (if .protected then [((.protection.required_status_checks.contexts // [])[]),
-        ((.protection.required_status_checks.checks // [])[] | .context)] | map(strings) else [] end)
+     (if .protected then [((.protection.required_status_checks.contexts // [])[] | {context: .}),
+        ((.protection.required_status_checks.checks // [])[] | {context, app: .app_id})] else [] end)
    else error("shape") end'
 jq -cn --slurpfile a "${T}/rules.json" --slurpfile b "${T}/branch.json" \
-  '($a[0] + $b[0]) | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)' > "${T}/req.json"
+  '($a[0] + $b[0]) | map(select(.context | type == "string")) | (reduce .[].context as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)),
+   (map(select((.app // -1) != -1)) | group_by(.context) | map({key: .[0].context, value: map(.app)}) | from_entries)' > "${T}/req.json"
 
 # --- What exists at the head: check-runs (filter=all, so S1 sees every suite) and statuses.
 read_into "${T}/cr.json" 1 "commits/${SHA}/check-runs?filter=all" \
   'if all(.[]; type == "object" and (.check_runs | type) == "array") then
-     [.[].check_runs[] | {id, name, status, conclusion, completed_at, suite: (.check_suite.id // null)}]
+     [.[].check_runs[] | {id, name, status, conclusion, completed_at, suite: (.check_suite.id // null), app: .app.id}]
    else error("shape") end'
 read_into "${T}/st.json" 1 "commits/${SHA}/status" \
   'if all(.[]; type == "object" and (.statuses | type) == "array") then [.[].statuses[] | {context, state}] else error("shape") end'
@@ -302,7 +301,7 @@ def score($j): ($j | disp) as $d | if . == $d then [3] elif $j.re == "" then [] 
   (if test($j.re) then [1, $j.lit] else [] end) elif startswith($j.key + " (") or startswith($d + " (")
   or startswith($d + " / ") then [2] else [] end;
 def uniq: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
-$req[0] as $req | $st[0] as $st | ($wfs[0] | map(.defined |= map(.re = tre | .lit = (sk | gsub("\u0001"; "") | length)))) as $wfs
+$req[1] as $apps | $req[0] as $req | $st[0] as $st | ($wfs[0] | map(.defined |= map(.re = tre | .lit = (sk | gsub("\u0001"; "") | length)))) as $wfs
 | ([ $wfs[] | select(.run != null) | {key: .path, value: .run.id} ] | from_entries) as $pick
 | [ $runs[0] | group_by(.path)[] | ($pick[.[0].path] // max_by(.id).id) as $keep
     | .[] | select(.id != $keep) | .suite | select(. != null) ] as $old
@@ -354,7 +353,8 @@ $req[0] as $req | $st[0] as $st | ($wfs[0] | map(.defined |= map(.re = tre | .li
       + " changed a missing job or workflow since this branch forked, merge " + ($base | cl) + " in")} else empty end ] as $H
 | [ $C[] | .job // empty ] as $jobs | [ $C[] | .name // empty ] as $blocked
 | [ $req[] as $r | select(any($blocked[]; . == $r) | not)
-    | [$crd[] | select(.name == $r)] as $rows | [$st[] | select(.context == $r)] as $ss
+    | [$crd[] | select(.name == $r)] as $named | [$named[] | select(.app as $a | $apps[$r] | . == null or index($a) != null)] as $rows
+    | (if $rows == [] and $named != [] then [] else [$st[] | select(.context == $r)] end) as $ss
     | any($jobs[]; . == $r) as $isjob
     | if ($rows | length) + ($ss | length) == 0 then
         {k: "B", c: "M", t: ("expected check " + ($r | q) + " was never created" + at), miss: ($r | cl), name: $r}

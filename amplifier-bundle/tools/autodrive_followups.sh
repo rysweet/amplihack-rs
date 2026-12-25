@@ -84,8 +84,11 @@ resolve_task() {
     [[ "$1" =~ ^#?0*([1-9][0-9]{0,9})$ ]] || return 1
     printf '#%s' "${BASH_REMATCH[1]}"; return 0
   fi
-  [[ "$1" =~ ^[A-Za-z0-9._:/-]{1,64}$ ]] || return 1
-  printf '%s' "$1"
+  # Any other text with something in it is a task id too (#2983), on one line.
+  local t
+  t="$(printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' ' ')"
+  [[ "$t" =~ [^[:space:]] ]] || return 1
+  printf '%s' "$t"
 }
 
 # --- arguments -----------------------------------------------------------------
@@ -111,7 +114,7 @@ while [ $# -gt 0 ]; do
 done
 if [ "$CMD" = resolve-task ]; then # no state, no network
   [ -z "$STATE$RECORD$PR$TASK_FILE" ] && resolve_task "$TASK_ID" && exit 0
-  usage "resolve-task takes only --task-id, as #N or 1 to 64 characters from A-Za-z0-9._:/-"; fi
+  usage "resolve-task takes only --task-id, as #N or text; a number is 1 to 10 digits and not zero"; fi
 if [ "$CMD" = group ]; then # no state folder: the issue on GitHub is the record
   [ -z "$STATE$RECORD$TASK_FILE" ] || usage "group takes only --repo, --pr, --findings and --task-id"
   [[ "$REPO" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]] || usage "--repo must be <owner>/<repo>"
@@ -181,7 +184,7 @@ rows_ok() {
   LC_ALL=C awk -F '\t' -v pr="$PR" '
     /^$/ { next }
     { ok = (NF == 4 && $1 ~ /^[A-Za-z0-9._-]+$/ && length($1) <= 64 && $2 ~ /^[1-9][0-9]*$/ && $4 == pr)
-      ok = ok && ($3 ~ /^#[1-9][0-9]*$/ || ($3 ~ /^[A-Za-z0-9._:\/-]+$/ && $3 !~ /^[0-9]+$/ && length($3) <= 64))
+      ok = ok && $3 != "" && $3 !~ /^[0-9]+$/
       if (!ok) { bad = 1; exit } }
     END { exit bad }' "$TSV"
 }

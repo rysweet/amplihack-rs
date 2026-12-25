@@ -60,8 +60,8 @@ Guidance can narrow what you do. It never widens merge authority.
      --repo <owner/repo> --pr <number> --findings <file>`. It adds each
      finding as a checklist item to this PR's one `follow-up` issue, which it
      finds by a marker in the body or creates, and prints that issue's URL.
-     Ids repeat across rounds, so give as `id` the round and the id, `002.m1`
-     for `minor:002:m1`.
+     Ids repeat across rounds, so give as `id` the round and the id, `turn-002.m1`
+     for `minor:turn-002:m1`.
      Run it again for later findings: a listed id is not added twice. Give
      that URL as each finding's `evidence`. If it fails, read its error and
      act on it, for example by filing the remaining findings as under
