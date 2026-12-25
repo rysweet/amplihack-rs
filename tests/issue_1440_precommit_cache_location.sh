@@ -434,6 +434,37 @@ first_private="$(fallback_target "$one_foreign:$PATH")" || first_private=""
 assert_eq "a second call reuses the private folder (#1851)" \
     "$first_private" "$(fallback_target "$one_foreign:$PATH")"
 
+# The resolved path is checked only for a link that resolves. A relative TMPDIR
+# and a plain file of this user's at the name name no other user.
+mkdir -p "$one/relative-tmp"
+relative_target() {
+    (
+        cd "$one" || exit 1
+        env -u CARGO_TARGET_DIR -u HOME -u XDG_CACHE_HOME -u AMPLIHACK_WORK_ROOT \
+            -u AMPLIHACK_BUILD_TARGET_ROOT TMPDIR=relative-tmp \
+            AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS=0 \
+            "$WRAPPER" printenv CARGO_TARGET_DIR
+    ) 2>&1
+}
+relative_first="$(relative_target)" || relative_first=""
+relative_second="$(relative_target)" || relative_second=""
+assert_eq "a relative TMPDIR keeps the same folder on the second call (#1851)" \
+    "$relative_first" "$relative_second"
+assert_absent "and names no other user (#1851)" "another user" "$relative_second"
+
+own_file="$TMPROOT/own-file"
+mkdir -p "$own_file"
+: > "$own_file/${dir_one##*/}"
+own_file_out="$(
+    cd "$one" || exit 1
+    env -u CARGO_TARGET_DIR -u HOME -u XDG_CACHE_HOME -u AMPLIHACK_WORK_ROOT \
+        -u AMPLIHACK_BUILD_TARGET_ROOT TMPDIR="$own_file" \
+        AMPLIHACK_PRECOMMIT_CACHE_TTL_DAYS=0 "$WRAPPER" echo RAN 2>&1
+)" || own_file_out=""
+assert_contains "a plain file at the name does not stop the command (#1851)" \
+    "RAN" "$own_file_out"
+assert_absent "nor is it called another user's (#1851)" "another user" "$own_file_out"
+
 echo
 echo "passed: $pass, failed: $fail"
 [ "$fail" -eq 0 ]
