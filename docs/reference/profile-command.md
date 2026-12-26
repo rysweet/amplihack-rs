@@ -13362,6 +13362,11 @@ spent is declined with `identity read budget used up`.
   authorization and the scan of other profiles. A swap for any other reason
   (`upgrade`, `plan-room`) is rejected when the allowance is spent, as before,
   and the ledger records the rejection.
+- **`profile switch`.** A person named the login, so `profile switch <name>` is
+  not subject to the allowance either, with or without a record for `<name>`.
+  Its snapshot and its swap read as many logins as they need. Each read keeps
+  its 5-second timeout and every other check still applies. On a host with many
+  logins and few records, the switch takes correspondingly longer.
 
 For example, the live login is at 91% with `--session-at 90`, and the
 allowance is spent by the reads at the start of the cycle. The swap goes ahead:

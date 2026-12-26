@@ -101,7 +101,7 @@ pub fn locked_prelude(
     stdout: bool,
     hand_change: bool,
 ) -> Result<(Sink, Prelude), ProfileError> {
-    ctx.identity_budget.reset();
+    ctx.identity_budget.begin(hand_change);
     ctx.limited.clear(); // Issue #3997: events count for the cycle that reads them.
     // Issue #3945: a swap's own reads may renew an expired login once, as
     // the snapshot's do; never in a read-only run.

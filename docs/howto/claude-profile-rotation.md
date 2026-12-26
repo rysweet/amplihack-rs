@@ -296,6 +296,26 @@ in to a profile there first, with `amplihack profile login <name>`.
 `switch` holds rotation on the login you chose, as it always does. To let the
 rotator choose again, run `amplihack profile switch --none`.
 
+On a host with many stored logins, an older release can refuse the switch with
+`identity read budget used up`. As long as such a release is installed, record
+the chosen profile first. The switch then does not have to compare its login
+with all the others:
+
+```bash
+amplihack profile seed-record spare          # preview
+amplihack profile seed-record spare --write
+amplihack profile switch spare
+```
+
+The older release still reads each login once within its 30-second allowance,
+so this is enough only when those reads fit in that time.
+
+`seed-record` refreshes no login. If it is refused with
+`profile <other> not read (token expired)`, run
+`amplihack profile usage <other>` to refresh that login, then run `seed-record`
+again. If the token stays expired, log that profile in again with
+`amplihack profile login <other>`.
+
 The login is moved, not copied. The next swap returns it to `spare`. All the
 other checks of `switch` apply, so `~/.claude` must exist and be private to
 you; if the folder is missing, make it with `mkdir -m 700 ~/.claude`. A
