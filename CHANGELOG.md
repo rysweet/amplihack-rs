@@ -8,6 +8,19 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.446] - 2026-12-26
+
+### `profile switch` works on a host with many logins
+
+#### Fixed
+
+- `amplihack profile switch <name>` is no longer refused with `identity read
+  budget used up` when the host has many stored logins. The 30-second identity
+  read allowance does not apply to it, with or without a record for `<name>`.
+  Each read keeps its 5-second timeout, and the switch can take longer. The
+  rotator's optional swaps keep the allowance
+  ([#4149](https://github.com/rysweet/amplihack-rs/issues/4149)).
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
