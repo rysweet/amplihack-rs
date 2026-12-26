@@ -313,8 +313,7 @@ so this is enough only when those reads fit in that time.
 `seed-record` refreshes no login. If it is refused with
 `profile <other> not read (token expired)`, run
 `amplihack profile usage <other>` to refresh that login, then run `seed-record`
-again. If the token stays expired (`profile usage` never refreshes a profile in
-the auto-switch `exclude` list), log that profile in again with
+again. If the token stays expired, log that profile in again with
 `amplihack profile login <other>`.
 
 The login is moved, not copied. The next swap returns it to `spare`. All the
