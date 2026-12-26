@@ -22,24 +22,30 @@
 //!   `Released { pin, default }` says which were there.
 
 use super::Released;
+use super::cred_identity::DEFAULT_READ;
 use super::cycle::Ctx;
+use super::identify::Account;
 use super::ledger::{Phase, RotateLedger};
+use super::login_identity::Budget;
 use super::observe::snapshot;
 use super::pin::{self, Gate, PinState};
 use super::prelude::tests_issue_3691_release::release_while_held;
 use super::settings;
 use super::swap::{DOCUMENTED, Source, swap_by};
 use super::switch::{AfterSwapFailure, Switched, release, switch_in};
-use super::tests_swap::{CREDS, Env, LOCK, NOW, env, hold_state_lock, ino_at, json, login, n};
+use super::tests_swap::{
+    CREDS, Env, LOCK, NOW, env, hold_state_lock, ino_at, json, login, n, private,
+};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{FakeExchange, State};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::pointer;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn bytes(p: &Path) -> Option<(u64, Vec<u8>)> {
     let m = fs::symlink_metadata(p).ok()?;
@@ -679,4 +685,68 @@ fn a_pin_change_invalidates_the_cycle_snapshot() {
         before, after,
         "a switch during measurement makes step 6 skip the swap"
     );
+}
+
+thread_local! {
+    /// Issue #4149: the identity budget's clock is a fixed origin plus what
+    /// the slow reads of this thread have let pass.
+    static ORIGIN: Instant = Instant::now();
+    static PASSED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+fn budget_now() -> Instant {
+    ORIGIN.with(|o| *o) + PASSED.with(Cell::get)
+}
+
+/// A read that takes longer than the whole identity allowance on that clock.
+fn slow_read(dir: &Path) -> Result<Account, &'static str> {
+    let account = DEFAULT_READ(dir);
+    PASSED.with(|p| p.set(p.get() + Duration::from_secs(31)));
+    account
+}
+
+/// Issue #4149: switches to `spare`, with no account records, when the first
+/// identity read uses up the allowance. `alpha` is read before `spare`.
+fn switch_past_the_allowance(e: &Env) -> Switched {
+    e.store.add(&n("alpha")).unwrap();
+    fs::set_permissions(e.root.join("alpha"), fs::Permissions::from_mode(0o700)).unwrap();
+    private(
+        &e.root.join("alpha/.claude.json"),
+        r#"{"oauthAccount":{"accountUuid":"u-alpha","emailAddress":"alpha@example.com"}}"#,
+    );
+    login(&e.slot("alpha"));
+    let s = settings::resolve(&super::TuneFlags::default(), None, &|_| None).unwrap();
+    let mut ctx = Ctx::new(e.store.clone(), e.home.clone(), s);
+    ctx.exchange = FakeExchange::working();
+    ctx.identity = slow_read;
+    ctx.identity_budget = Budget::with_clock(budget_now);
+    switch_in(ctx, &n("spare"))
+        .unwrap()
+        .unwrap_or_else(|f| panic!("partial failure: {}", f.what))
+}
+
+#[test]
+fn the_identity_allowance_does_not_stop_a_switch_into_an_empty_home() {
+    let e = env();
+    fs::remove_file(e.live()).unwrap();
+    fs::remove_file(&e.rs.ledger).unwrap();
+    let spare = ino_at(&e.slot("spare"));
+    let moved = Switched::Moved {
+        from: n("spare"),
+        to: n("spare"),
+    };
+    assert_eq!(switch_past_the_allowance(&e), moved);
+    assert_eq!(ino_at(&e.live()), spare);
+}
+
+#[test]
+fn the_identity_allowance_does_not_stop_a_switch_from_another_login() {
+    let e = env();
+    let spare = ino_at(&e.slot("spare"));
+    let moved = Switched::Moved {
+        from: n("work"),
+        to: n("spare"),
+    };
+    assert_eq!(switch_past_the_allowance(&e), moved);
+    assert_eq!(ino_at(&e.live()), spare);
 }
