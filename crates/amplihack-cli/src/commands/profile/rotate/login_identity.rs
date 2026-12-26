@@ -164,6 +164,7 @@ pub struct Budget {
     now: fn() -> Instant,
     /// Issue #3181: set for the rest of a cycle that has decided on a swap
     /// the live login needs, so that swap is never refused for the budget.
+    /// Also set for all of `profile switch` (#4149).
     waived: Cell<bool>,
     local_only: RefCell<Vec<PathBuf>>,
     home: RefCell<Option<PathBuf>>,
@@ -198,6 +199,16 @@ impl Budget {
             started: Cell::new(now()),
             now,
             ..budget
+        }
+    }
+    /// [`Budget::reset`], then the waiver unless a cycle asked. Issue #4149:
+    /// without hand-change recovery the prelude is that of `profile switch`,
+    /// where a person named the login, so no read of it, snapshot or swap,
+    /// is refused for the allowance.
+    pub(super) fn begin(&self, hand_change: bool) {
+        self.reset();
+        if !hand_change {
+            self.waive();
         }
     }
     /// Begin the next cycle's identity work: a full allowance, no waiver,
