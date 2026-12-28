@@ -986,8 +986,9 @@ On each cycle the rotator compares the live account with the targets:
    session below `--session-at` by at least `--margin`. It never moves to a
    login at 99% of its session, for example. Beyond that, `--margin` does
    not apply. The reason is `threshold`, or `plan-room` when the target's
-   week is at or above `--week-at`. With no such target, it stays, or the
-   overflow rules move it to a credit login.
+   week is at or above `--week-at`. After a limit handed to the cycle the
+   swap line says `reason=limit-event` and ends with which limit. With no
+   such target, it stays, or the overflow rules move it to a credit login.
 2. **The live login has room but has reached a threshold.** The session is at
    or above `--session-at`, or the weekly use is at or above `--week-at`. It
    swaps only to a target with at least `--margin` more room than the live
@@ -1312,7 +1313,10 @@ the older cache current, and it does not make a frozen reading trusted
 again either: the frozen count is kept, so the next identical reading is
 read again. If accepted recent usage, over at least one interval, projects
 to `--session-at` by the next cycle, the rotator
-swaps now with `reason=projected`, provided a target qualifies. A projected
+swaps now with `reason=projected`, provided a target qualifies. When the
+re-read fails or answers with older figures, the rotator projects from the
+readings it holds, as far ahead as after a good reading, so a login that was
+rising quickly is moved by where it will be at the next cycle. A projected
 or substituted swap never crosses organisations: it is decided with the
 need of the reading as measured, so a crossing waits for that reading to
 reach a threshold (see

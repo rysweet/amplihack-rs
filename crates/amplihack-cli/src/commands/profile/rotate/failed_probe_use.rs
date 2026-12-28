@@ -98,7 +98,7 @@ pub(in crate::commands::profile::rotate) fn known_high(
 /// `since` and up to `now`, with the projection bounded by `deadline`.
 /// [`known_high`] passes the swap time and the end of the hold; a failed live
 /// re-read (issue #3489) passes the last swap, or no lower bound, and the
-/// cycle's clock.
+/// cycle's clock plus the look-ahead (issue #4151).
 pub(in crate::commands::profile::rotate) fn known_high_by(
     series: &Series,
     high_water: &HighWater,

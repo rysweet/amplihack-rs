@@ -44,6 +44,17 @@ impl Reason {
             Self::CreditFallback => "credit-fallback",
         }
     }
+    /// Issue #4151: off a live login with a limit event, the event is the
+    /// reason a swap line prints, in place of one that says why the login was
+    /// left by its figures. `line` ends with this reason. Only the text
+    /// changes: what is due, confirmed or damped does not.
+    pub fn name_limit_event(self, line: &mut String) {
+        use Reason::{FailedProbe, PlanRoom, Projected, Threshold};
+        if matches!(self, Threshold | PlanRoom | Projected | FailedProbe) {
+            line.truncate(line.len() - self.as_str().len());
+            line.push_str("limit-event");
+        }
+    }
     /// Issue #3181: a swap the live login needs, because it is at or near
     /// its limit or its reading near the threshold cannot be trusted. Such a
     /// swap is not rejected for the identity read budget. Issue #3514: nor is

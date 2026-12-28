@@ -313,10 +313,9 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
 /// a swap after a failed live re-read (issue #3489), also log the high-use
 /// evidence. Issue #2820, kept for a live login that cannot run (#3848
 /// ruling): a target taken on the reading the decision used, with no
-/// candidate confirmed, ends with ` unconfirmed (<why>, reading <n>s old)`
-/// and, for a live login with a limit event this cycle, which limit.
-/// Issue
-/// #3601: a fallback onto a plan login at or above `--session-at` adds
+/// candidate confirmed, ends with ` unconfirmed (<why>, reading <n>s old)`.
+/// Off a live login with a limit event this cycle, the reason is the event
+/// and the line says which limit (issue #4151). Issue #3601: a fallback onto a plan login at or above `--session-at` adds
 /// [`credit::fallback`]. Issue #3689: a target taken ahead of overflow adds
 /// `msg::model_way`.
 pub fn swap_line(
@@ -330,6 +329,9 @@ pub fn swap_line(
 ) -> String {
     let credit = credit::fallback((seen, snap, settings), to, target.session, reason);
     let mut line = msg::swap(from, to, live, &swap_target(seen, to, target), reason);
+    if seen.live_limited.is_some() {
+        reason.name_limit_event(&mut line);
+    }
     line.push_str(&credit);
     line.push_str(&msg::model_way(seen.model_way.as_ref(), to));
     line.push_str(&msg::serve_way(seen.serve_way.as_ref(), to)); // #3758.
@@ -343,10 +345,9 @@ pub fn swap_line(
     line.push_str(&hold_end::suffix(seen.hold_ended.as_ref(), from));
     if let Some((_, why)) = seen.unconfirmed.as_ref().filter(|(n, _)| n == to) {
         line.push_str(&format!(" unconfirmed ({})", why.text()));
-        if let Some(kind) = seen.live_limited {
-            let kind = kind_label(kind);
-            line.push_str(&format!("; live {from} has no room: {kind} this cycle"));
-        }
+    }
+    if let Some(kind) = seen.live_limited.map(kind_label) {
+        line.push_str(&format!("; live {from} has no room: {kind} this cycle"));
     }
     line
 }
