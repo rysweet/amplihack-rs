@@ -9,6 +9,9 @@
 //! figures are synthetic. The expected evidence is computed by the rotator's
 //! own function from the same readings; the tests pin no wording, no time, no
 //! interval and no retry count.
+//!
+//! Issue #4151: after a failed re-read the projection looks as far ahead as
+//! after a good reading. That case replays the figures of the report.
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::damp::high_use::{Evidence, known_high_by};
@@ -38,6 +41,7 @@ fn work() -> ProfileName {
 
 lane!(rising);
 lane!(flat);
+lane!(replay);
 
 /// The live re-read that always fails.
 fn live_fails(
@@ -85,10 +89,20 @@ fn cycle_at(
 }
 
 /// What the rotator's own evidence function finds for `work` on the
-/// readings the cycles so far have held, at `t`, with no swap recorded.
+/// readings the cycles so far have held, at `t`, with no swap recorded. The
+/// cycle at `t` follows a late one, so it looks two intervals ahead.
 fn evidence_at(c: &Ctx, t: i64) -> Option<Evidence> {
     let none = HighWater::default();
-    known_high_by(&c.live_series, &none, &work(), i64::MIN, t, t, &c.settings)
+    let until = t + 2 * INTERVAL;
+    known_high_by(
+        &c.live_series,
+        &none,
+        &work(),
+        i64::MIN,
+        until,
+        t,
+        &c.settings,
+    )
 }
 
 #[test]
@@ -154,5 +168,38 @@ fn a_failed_live_reread_with_held_readings_well_below_the_threshold_keeps_the_li
     assert!(
         log.contains(&fresh_msg::kept_live(&work())),
         "the keep-live line is missing: {log}"
+    );
+}
+
+/// Issue #4151: session 66, 72 and 75 within two minutes, then 66 from the
+/// cached reading and 66 from the re-read, twice. At the second of those
+/// cycles the rise crosses `--session-at` before the next cycle can read
+/// again, though not before the cycle's own clock.
+#[test]
+fn a_failed_reread_of_a_fast_rising_login_swaps_within_the_look_ahead() {
+    let lane = (&replay::CLOCK, &replay::LIVE);
+    *replay::OTHERS.lock().unwrap() = vec![("spare", rd(9.0, 52.0, None))];
+    let mut older = rd(66.0, 84.0, None);
+    older.text = true;
+    *replay::REREAD.lock().unwrap() = vec![older];
+    let (e, mut c) = cycle_with(replay::clock, replay::measure, replay::confirm);
+    c.reread_live = Some(replay::reread);
+    c.settings.interval = 60;
+    c.settings.session_at = 90;
+    c.settings.upgrade_margin = 100;
+    let t0 = now();
+    for (after, session, week) in [(0, 66.0, 84.0), (54, 72.0, 85.0), (109, 75.0, 85.0)] {
+        let got = cycle_at(&mut c, lane, t0 + after, Live::Direct(session, week));
+        assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
+    }
+    let stale = Live::Passive(66.0, 84.0, 0);
+    cycle_at(&mut c, lane, t0 + 171, stale.clone());
+    let got = cycle_at(&mut c, lane, t0 + 231, stale);
+    let log = log_of(&e);
+    assert_eq!(got, CycleOutcome::Swapped, "{log}");
+    assert_ne!(
+        ino_at(&e.live()),
+        Some(e.l),
+        "work is no longer live: {log}"
     );
 }

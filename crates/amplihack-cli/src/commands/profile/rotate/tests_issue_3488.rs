@@ -99,6 +99,12 @@ fn a_failed_live_reread_with_a_limit_event_swaps_to_a_usable_target() {
         "work is no longer live: {log}"
     );
     assert!(!log.contains(&fresh_msg::kept_live(&work())), "{log}");
+    // Issue #4151: the swap names the limit event as its reason, and which.
+    assert!(log.contains(" reason=limit-event"), "{log}");
+    assert!(
+        log.contains("; live work has no room: spend limit this cycle"),
+        "{log}"
+    );
 }
 
 #[test]
