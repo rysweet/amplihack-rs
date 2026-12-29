@@ -672,18 +672,50 @@ fn a_live_429_repeat_keeps_the_stored_reading_time() {
 /// source of a model week reports that it has reached the threshold.
 #[test]
 fn a_repeated_429_counts_a_new_or_higher_model_week() {
-    for previous in [Some((60.0, 90.0)), None] {
+    let first = Some((60.0, 90.0));
+    for (previous, session, model, swap) in [
+        (first, 60.0, LimitModel::Fable, true),
+        (None, 60.0, LimitModel::Fable, true),
+        (first, 60.0, LimitModel::Opus, false),
+        (first, 58.0, LimitModel::Fable, false),
+    ] {
         on_two_readers((60.0, 60.0), Some((10.0, 10.0)), |f, ctx, t0| {
+            ctx.settings.models = HostModels::of(&[model]);
             TEXT.set(previous);
             ctx.reread = Some(|_, _, _| (with_model(10.0, 10.0, 10.0), None));
             ctx.model_read = Some(|_, _, _| Some(with_model(10.0, 10.0, 10.0)));
             assert_ne!(run_cycle(ctx, Mode::Watch).unwrap(), CycleOutcome::Swapped);
             REFUSE_LIVE.with(|r| r.store(true, Ordering::Relaxed));
             set_clock(t0 + 60);
-            TEXT.set(Some((60.0, 98.0)));
+            TEXT.set(Some((session, 98.0)));
             let out = run_cycle(ctx, Mode::Watch).unwrap();
-            assert_eq!(out, CycleOutcome::Swapped, "{previous:?}: {}", f.log());
-            assert!(f.live_is("spare"), "{}", f.log());
+            assert_eq!(
+                out == CycleOutcome::Swapped,
+                swap,
+                "{previous:?}: {}",
+                f.log()
+            );
+            assert_eq!(f.live_is("spare"), swap, "{}", f.log());
         });
     }
+}
+
+/// A new model observation changes the room needed for relief, without
+/// making the repeated session current. At 97% the model has three points
+/// left. A target at 80% has room for that move once the session ages out.
+#[test]
+fn a_model_rise_on_a_429_repeat_changes_room_without_renewing_the_session() {
+    on_two_readers((60.0, 60.0), Some((10.0, 80.0)), |f, ctx, t0| {
+        TEXT.set(None);
+        ctx.reread = Some(|_, _, _| (with_model(10.0, 80.0, 10.0), None));
+        ctx.model_read = Some(|_, _, _| Some(with_model(10.0, 80.0, 10.0)));
+        run_cycle(ctx, Mode::Watch).unwrap();
+        REFUSE_LIVE.with(|r| r.store(true, Ordering::Relaxed));
+        for age in [60, 360] {
+            set_clock(t0 + age);
+            TEXT.set(Some((60.0, 97.0)));
+            let out = run_cycle(ctx, Mode::Watch).unwrap();
+            assert_eq!(out == CycleOutcome::Swapped, age > 300, "{}", f.log());
+        }
+    });
 }
