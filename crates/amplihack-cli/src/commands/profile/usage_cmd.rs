@@ -179,6 +179,17 @@ pub(super) struct Probe {
 }
 
 impl Probe {
+    /// Issue #4155: the fallback answered after the endpoint refused the read.
+    pub(super) fn fallback_after_429(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.source == Some(Source::Fallback)
+                && self.direct_failure == Some(super::usage_direct::reason::HTTP_429)
+        }
+        #[cfg(not(unix))]
+        false
+    }
+
     pub(super) fn failed(reason: ErrorReason, raw: Option<Raw>) -> Self {
         Self {
             report: UsageReport::empty(UsageState::Error),
@@ -1707,12 +1718,9 @@ impl RowReader {
             && let Some(report) = recorded_report(&p.report, p.error, p.direct_failure)
         {
             let o = observation(name.as_str(), &account, &report);
-            persist(
-                &self.store,
-                [(&o, taken(p.source, read_at, p.model_login))],
-                (self.clock)(),
-                false,
-            );
+            let mut how = taken(p.source, read_at, p.model_login);
+            how.live_429 = live && p.fallback_after_429();
+            persist(&self.store, [(&o, how)], (self.clock)(), false);
         }
         p
     }
@@ -3469,6 +3477,7 @@ pub(super) fn auth_failed(
 fn taken(source: Option<Source>, at: i64, login: Option<[u8; 32]>) -> Taken {
     Taken {
         direct: source == Some(Source::Direct),
+        live_429: false,
         at: Some(at),
         login,
     }

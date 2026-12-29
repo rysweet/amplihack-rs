@@ -340,7 +340,7 @@ fn store_report(f: &Fleet, at: i64, direct: bool, report: UsageReport) {
     let taken = Taken {
         direct,
         at: Some(at),
-        login: None,
+        ..Taken::default()
     };
     auto_switch::record_taken(root, [(&read, taken)], at).unwrap();
     let served = usage_passive::fresh(root, &name("alder"), 300, at).expect("stored");

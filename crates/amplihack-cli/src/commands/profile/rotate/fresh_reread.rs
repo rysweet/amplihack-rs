@@ -79,7 +79,13 @@ fn reread_configured(
     reader.model_weeks = None;
     let p = reader.profile(name, live);
     ctx.probe_whys.note(name, &p); // Issue #3778: a re-read's reason, for the rotate log.
-    (measure::reading(name.as_str(), &p), measure::label_of(&p))
+    let read = measure::reading(name.as_str(), &p);
+    let label = if live {
+        measure::probe_reading::gathered_label(&p, &read)
+    } else {
+        measure::label_of(&p)
+    };
+    (read, label)
 }
 
 /// The production re-read: one read of `name` by the user's probe method

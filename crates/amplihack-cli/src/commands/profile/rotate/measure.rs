@@ -5,7 +5,7 @@
 //! dropped; only percentages, reset times and states leave this module.
 
 use super::cycle::Ctx;
-use super::decide::Probed;
+use super::decide::{Probed, Reading};
 use super::inflight::{InFlight, Job};
 pub(super) use super::inflight::{Key, join_pending};
 use super::observe::Snap;
@@ -203,9 +203,8 @@ pub fn cycle_deadline(start: Instant, interval: Duration) -> Instant {
 /// returned, start a read for each key with no result and none in flight,
 /// wait as `wait` says, then read each key. A key still in flight reads
 /// failed and unknown, with `still_running` set; a later call uses its
-/// result. Issue #2910: each reading comes with the label of a probe that
-/// said nothing about its login (`label_of`), `still running` for a read in
-/// flight, and no label at all for a read that produced no result.
+/// result. Labels include a provisional 429 on a measured fallback
+/// (`probe_reading::gathered_label`), resolved only for the live login.
 pub fn gather<K>(
     fl: &mut InFlight<K, Probe>,
     keys: &[K],
@@ -243,7 +242,8 @@ where
                 Some(p) => {
                     let mut probed = reading(&k.to_string(), &p);
                     probed.carried = !started.contains(k);
-                    (probed, label_of(&p))
+                    let label = probe_reading::gathered_label(&p, &probed);
+                    (probed, label)
                 }
                 None if fl.busy(k) => {
                     let mut p = Probed::failed();
@@ -360,7 +360,7 @@ pub fn measure_ordered(
             if !matches!(key, Key::Candidate(_, _)) {
                 return (name, Probed::failed());
             }
-            if let Some(l) = label {
+            if let Some(l) = label.filter(|_| p.reading == Reading::Failed) {
                 labels.push((name.clone(), l));
             }
             (name, p)

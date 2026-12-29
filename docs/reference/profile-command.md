@@ -9550,9 +9550,11 @@ can still report a newly observed model window or a rise in a current model's
 usage. Those model observations reach the rotation decision and are recorded
 with their own times and resets. Lower and older model figures leave the
 retained evidence alone. The same rule applies to the rotator's Claude
-fallback after an HTTP 429 response from the usage endpoint. Session and
-all-models figures are recorded as read, except those of an old answer from a
-`claude` fallback: one with a session or all-models week one point or more
+fallback after an HTTP 429 response from the usage endpoint. A live
+fallback that only repeats the stored figures after a 429 leaves their
+observation time unchanged (see [After an HTTP 429](#after-an-http-429)).
+Otherwise, session and all-models figures are recorded as read, except
+those of an old answer from a `claude` fallback: one with a session or all-models week one point or more
 below the stored figure and no later reset, unless its session is one point or
 more above the stored one in the same window, or its session window ends later
 than a stored one that is still open. The stored windows that are still
@@ -9663,6 +9665,9 @@ to the minute or the hour, and the status line stores it to the second. The
 next window starts no earlier than the current one resets and lasts five
 hours, so its reset is hours later.
 
+The table covers readings accepted for comparison. An old or repeated
+live fallback after [HTTP 429](#after-an-http-429) never enters the series.
+
 | The new reading's session reset | A lower session figure | A higher or equal one |
 |---------------------------------|------------------------|-----------------------|
 | More than one hour later (a new window) | Clears the series, then is added | Clears the series, then is added |
@@ -9733,8 +9738,10 @@ The live reading is *stale* when any of these holds:
   therefore not taken as a later window. Where the stored reading has no open
   session, there is none to compare with: the lower week is taken once the
   session of the new window rises, or at the first direct reading. Any other
-  answer with a lower figure is set aside. When the live re-read gives
-  an old answer as well, it counts as a failed re-read, and the rules under [Reading time](#reading-time) for a failed re-read apply.
+  answer with a lower figure is set aside. After an [HTTP 429](#after-an-http-429),
+  an old answer or a repeat leaves the refusal in effect and triggers no
+  further read. Otherwise, if the live re-read also gives an old answer,
+  the [failed re-read rules](#reading-time) apply.
 - **Below the highest reading.** The reading is lower than the login's
   [highest reading](#highest-reading-in-a-window) in the same window. The
   decision uses the highest figure in its place.
@@ -9745,7 +9752,8 @@ the current cycle's own measurement is never stale on this ground. A stale targe
 reading is [read again](#re-reads) within the existing limits and cannot rank
 the login as having room until it is.
 
-A stale live reading is read once more in the same way as a
+An old or repeated fallback after HTTP 429 counts as a refused probe.
+Other stale live readings are read once more in the same way as a
 [re-read](#re-reads) of a target: by the [probe method](#probe-method),
 passive readings off, within its own
 [probe deadline](#probe-deadline), separate from the target gate's shared
@@ -10005,6 +10013,11 @@ one.
 
 ##### Repeated readings after failed re-reads
 
+An unchanged answer from the usage endpoint itself normally means an idle
+login. A `claude` fallback repeating the last figures after an
+[HTTP 429](#after-an-http-429) is set aside even on the first repeat,
+before any failed re-read. The following rule covers accepted readings.
+
 Issue #3804. When a live re-read fails, for example on HTTP 429, the usage
 source can go on answering with one figure, with a new observation time
 each time, while the login keeps working. In the logged incident, at about
@@ -10128,15 +10141,17 @@ it is 100%, so that cycle swaps.
 
 This rule runs after the [freshest reading](#freshest-live-reading) has been
 chosen. It covers a failed first probe, and a stale reading for which no
-re-read could be made (none is available, or `rotate stop` has arrived). A
-re-read that was made and failed does not use the `near` test or `--margin`:
-it needs high-use evidence, as described below. A stale measured reading that
+re-read could be made (none is available, or `rotate stop` has arrived).
+When a re-read of a stale measurement returns an old or repeated fallback
+after [HTTP 429](#after-an-http-429), the cycle counts as a failed first
+probe. Other failed re-reads need high-use evidence, as described below.
+A stale measured reading that
 was not re-read is usually replaced by the held reading first, so what reaches
 this rule is mostly a failed probe, or a stale reading for which no held
 reading was available or the held one was lower. When a substitution did happen, the week figure here
 is the held reading's own.
 
-A failed live re-read keeps the live login for the cycle, except in two
+Such a failed live re-read keeps the live login for the cycle, except in two
 cases. When the login has a limit event in the cycle and is
 not an overflow profile, the event is known to leave no room whatever the
 usage read says, so the cycle's decision, made with the event counted as no
@@ -10166,6 +10181,16 @@ that answers HTTP 429 while it fills is then left in the cycle in which the
 carried figure comes within `--margin`, not when it runs out.
 
 ###### After an HTTP 429
+
+When the usage endpoint refuses the live read and `claude` answers instead,
+the rotator compares the answer with the last accepted point (issue #4155).
+An [old answer](#stale-live-reading) or the same session and all-models
+week figures in the same open windows leave the 429 in effect. This applies
+to the initial read and to a re-read of a stale measurement. The answer adds no point,
+preserves the earlier rise and does not renew the last good reading.
+A higher session in the same window, a new session window or a higher
+week with an unchanged session still counts. With no earlier point to
+compare, the rotator takes the answer as before.
 
 After an HTTP 429 the last good reading is carried to the cycle's clock at
 the highest rate the series has seen (issue

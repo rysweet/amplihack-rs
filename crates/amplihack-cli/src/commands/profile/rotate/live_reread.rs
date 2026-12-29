@@ -17,6 +17,8 @@ pub(super) enum Reread {
     /// A read was made and failed, or is older than the cycle may use, by
     /// its time or, for a text answer, by its figures (issue #3431).
     Failed,
+    /// Issue #4155: the fallback after a 429 had only old or repeated figures.
+    Refused,
     /// A fresh direct reading.
     Fresh(Probed),
 }
@@ -43,7 +45,7 @@ pub(super) fn reread_live(
         return Reread::Skipped;
     }
     m.fresh_lines.push(fresh_msg::STALE_LIVE.to_string());
-    let (mut p, label, source) = match stored::newer_direct(ctx, name, m, t, interval) {
+    let (mut p, mut label, source) = match stored::newer_direct(ctx, name, m, t, interval) {
         Some(p) => (p, None, fresh_msg::Source::Stored),
         None => {
             let (p, label) = reread(ctx, name, measure::timeout_quiet());
@@ -55,9 +57,14 @@ pub(super) fn reread_live(
         source,
         &p.for_models(ctx.settings.models),
     ));
-    m.seen.extra.live_label = label;
-    let failed = p.reading == Reading::Failed || p.unknown || p.still_running || p.carried;
     let after = (ctx.now)().max(t);
+    let refused = old_text::resolve(ctx, Some(name), after, &mut p, &mut label);
+    m.seen.extra.live_label = label;
+    if refused {
+        m.fresh_lines.push(fresh_msg::failed(name));
+        return Reread::Refused;
+    }
+    let failed = p.reading == Reading::Failed || p.unknown || p.still_running || p.carried;
     // The re-read has just run, so a missing observation time means now.
     let at = p.observed_at.unwrap_or(after);
     let older = ctx

@@ -123,6 +123,22 @@ pub fn answer_older(last: [Option<Figure>; 2], new: [Option<Figure>; 2], now: i6
     !current(last[0], new[0], now) && (older(0) || older(1))
 }
 
+/// Issue #4155: a fallback repeating both figures after HTTP 429 does
+/// not renew them. A later window is new evidence even at the same level.
+/// A login with no session window has zero session use.
+pub fn repeats(last: [Option<Figure>; 2], new: [Option<Figure>; 2], now: i64) -> bool {
+    let session = |s: Option<Figure>| s.map_or(0.0, |s| s.0);
+    let Some(((week, end), (used, reset))) = last[1].zip(new[1]) else {
+        return false;
+    };
+    session(last[0]) == session(new[0])
+        && week == used
+        && !current(last[0], new[0], now)
+        && end
+            .zip(reset)
+            .is_none_or(|(a, b)| b <= a.saturating_add(SAME_WINDOW_SECS))
+}
+
 /// Whether the text answer `text`, read at `now`, is older than the reading
 /// `held`, by its session or its all-models week.
 pub fn report_older(held: &UsageReport, text: &UsageReport, now: i64) -> bool {
