@@ -86,6 +86,7 @@ thread_local! {
     /// `None` the text run fails.
     pub(super) static TEXT: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
     static REFUSE_LIVE: Arc<AtomicBool> = Arc::default();
+    static LIVE_SESSION: Arc<Mutex<f64>> = Arc::default();
     static SESSION_ENDS: Cell<i64> = const { Cell::new(0) };
     /// The all-models week and its reset, in the endpoint's answer and in
     /// the text.
@@ -190,6 +191,8 @@ fn on_readers_in(
     State::new(&f.e.root).unwrap().ensure().unwrap();
     let t0 = clock();
     set_week(week, t0 + 3 * DAY);
+    let live_session = LIVE_SESSION.with(Arc::clone);
+    *live_session.lock().unwrap() = session;
     let shown = WEEK.with(|w| w.borrow().clone());
     let down = DOWN.with(|d| d.borrow().clone());
     *down.lock().unwrap() = None;
@@ -207,7 +210,7 @@ fn on_readers_in(
             *n += 1;
             return Reply::json(503, &serde_json::json!({}));
         }
-        let (session, week) = other.unwrap_or((session, week));
+        let (session, week) = other.unwrap_or_else(|| (*live_session.lock().unwrap(), week));
         let mut body = usage_body(t0 + 3 * 3600, ends);
         body["five_hour"]["utilization"] = session.into();
         body["seven_day"]["utilization"] = week.into();

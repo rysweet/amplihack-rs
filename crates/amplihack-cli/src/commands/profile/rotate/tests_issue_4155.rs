@@ -194,3 +194,50 @@ fn a_delayed_read_keeps_a_model_week_observed_with_the_aggregates() {
         .expect(&log);
     assert!(line.contains("last s=60%,w=90%(Fable),cached=32s"), "{log}");
 }
+
+/// With only Opus counted, even a spent Fable week must leave the
+/// repeated aggregates under the 429, so the last rise still projects.
+#[test]
+fn an_uncounted_full_model_keeps_the_429_and_the_session_projection() {
+    fn spare() -> Probed {
+        let mut p = rd(10.0, 20.0, None);
+        p.set_model_weeks(vec![UsageWindow {
+            label: "Opus".into(),
+            ..fable(10.0)
+        }]);
+        p
+    }
+
+    for fable_week in [90.0, 100.0] {
+        on_two_readers((70.0, 60.0), Some((10.0, 20.0)), |f, ctx, t0| {
+            ctx.settings.models = HostModels::of(&[LimitModel::Opus]);
+            ctx.reread = Some(|_, _, _| (spare(), None));
+            ctx.model_read = Some(|_, _, _| Some(spare()));
+            for (at, session) in [(0, 70.0), (60, 74.0), (120, 78.0)] {
+                set_clock(t0 + at);
+                LIVE_SESSION.with(|s| *s.lock().unwrap() = session);
+                TEXT.set(Some((session, 90.0)));
+                assert_ne!(run_cycle(ctx, Mode::Watch).unwrap(), CycleOutcome::Swapped);
+            }
+            REFUSE_LIVE.with(|r| r.store(true, Ordering::Relaxed));
+            TEXT.set(Some((78.0, fable_week)));
+            // Four points per minute bring 78% to the 95% line in 255s.
+            for age in [60, 120, 180, 240] {
+                set_clock(t0 + 120 + age);
+                let out = run_cycle(ctx, Mode::Watch).unwrap();
+                let log = f.log();
+                let line = log
+                    .lines()
+                    .rfind(|l| l.contains("cycle live="))
+                    .expect(&log);
+                let last = format!("unknown, HTTP 429, last s=78%,w=60%,cached={age}s");
+                assert!(line.contains(&last), "Fable {fable_week}%: {log}");
+                if out == CycleOutcome::Swapped {
+                    break;
+                }
+            }
+            assert!(f.live_is("spare"), "{}", f.log());
+            assert!(f.log().contains("reason=projected"), "{}", f.log());
+        });
+    }
+}
