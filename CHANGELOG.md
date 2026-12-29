@@ -8,6 +8,23 @@ release tag `vX` points at.
 
 ---
 
+## [1.2.449] - 2026-12-29
+
+### Recipe recovery writes and Linux Codex steps
+
+The pinned recipe runner moves to v0.8.3 ([#4147](https://github.com/rysweet/amplihack-rs/issues/4147)).
+
+- The runner writes the recovery tree only when its contents change. The recovery report lists only completions that were discarded.
+- On Linux, a process name containing invalid UTF-8 no longer causes unrelated Codex steps to fail.
+
+### Profile switches keep the full rotate ledger across builds
+
+Fixes [#4157](https://github.com/rysweet/amplihack-rs/issues/4157).
+
+#### Fixed
+
+- When a different build runs the rotator, `profile switch` keeps the incoming login's identity and file details. After the hold is released, the rotator can verify and record a missing account and swap away when due.
+
 ## [0.6.1] — 2026-03-16 — Test stability fixes
 
 ### Fixed
