@@ -1,6 +1,6 @@
 ---
 name: claude-profile-rotation
-description: Set up and run automatic rotation of the default Claude login in ~/.claude across several amplihack login profiles, so plain `claude` always uses the account with the most session and weekly capacity. Use when the user has more than one Claude account, hits usage limits, asks to rotate or swap Claude logins, or mentions the claude-rotator tmux session.
+description: Set up and run automatic rotation of the default Claude login in ~/.claude across several amplihack login profiles, so plain `claude` uses an account with session and weekly capacity. Use when the user has more than one Claude account, hits usage limits, asks to rotate or swap Claude logins, or mentions the claude-rotator tmux session.
 metadata:
   version: "1.0"
   author: amplihack
@@ -11,7 +11,7 @@ metadata:
 ## Purpose
 
 Drive `amplihack profile rotate`, which measures every Claude login profile
-with `claude -p /usage` and moves the login with the most capacity into
+with `claude -p /usage` and moves a login with capacity into
 `~/.claude` when the current account nears its limit. The outgoing login goes
 back to the profile it came from. Logins are moved, never copied.
 
@@ -226,11 +226,13 @@ the rotator moves work onto it only when no measured plan login, the live one
 included, is below 100% on both windows, and the next plan reset is known
 and more than `--overflow-wait` seconds away (default 1800). Until then the
 plan-room swap (`reason=plan-room`) moves `~/.claude` to the plan-room target
-with the most room it can use now. A target is a plan login below 100% on both
+that ranks first. A target is a plan login below 100% on both
 windows with its week at or below `--target-week-max` (95%), no limit met
-this cycle and a valid token; a login above the ceiling is never a target, however
-low its session reads. Targets are ranked by session use below `--session-at`
-first, then the most room, then the lowest weekly use, then name. While the
+this cycle and a valid token; a login above the ceiling is a target only as a
+last resort before credits. Targets are ranked by session use below `--session-at`
+first, then the earliest future end of the all-models week (to the nearest
+hour, among logins with room), then the most room, then the lowest weekly
+use, then name. While the
 live login has room, a target needs `--margin` more room than it, and a
 target at or above `--session-at` is also held for `--hold` seconds after the
 rotator's last swap. When the live login has no room, any target qualifies.

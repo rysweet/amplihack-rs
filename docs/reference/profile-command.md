@@ -73,7 +73,7 @@ amplihack launch|claude --profile <name> [...]
 | `usage [<name>...]` | Reads each profile's usage from Anthropic's OAuth usage endpoint with the profile's own token, several profiles at a time, and starts `claude` only for a profile whose direct read fails for a reason other than a [missing login](#logins-with-no-token), or, with `--spend`, to read the spend limit of an account with [usage credits on](#usage-credits-on); then shows its weekly and session usage as bars and its spend status as a mark, sorted by the rotator's headroom, followed by a [capacity summary](#capacity-summary) and, with no names, a live reading of each [Codex account](#codex-accounts). `--table` for the text table, `--utc` for UTC reset times, `--json` or `--summary-json` for scripts, `--raw` to include Claude's output. Refreshes auto-switch readings and adds to the [usage history](#usage-history). See [Usage command](#usage-command). |
 | `auto-switch …` | Turn [auto-switch](#auto-switch) on or off, set its threshold and exclusions, show its state, or install and repair the status-line wrapper. See [Auto-switch commands](#auto-switch-commands). |
 | `overflow …` | Mark or unmark a credit-backed profile that the rotator may use when every plan login is exhausted, or list the marks. See [Overflow commands](#overflow-commands). |
-| `rotate …` | Keep the login in `~/.claude` on the account with the most capacity: once, as a dry run, or in a background process with `start`, `stop` and `status`; `autostart` controls whether launches start that process. See [Rotate](#rotate). |
+| `rotate …` | Keep the login in `~/.claude` on an account with capacity: once, as a dry run, or in a background process with `start`, `stop` and `status`; `autostart` controls whether launches start that process. See [Rotate](#rotate). |
 | `kind list`, `kind set <name> <kind>` | Show whether each profile is a subscription or an [API-key profile](#api-key-profiles), and set or remove an override. See [Kind override](#kind-override). |
 | `verify [--fix]` | Unix only. For `~/.claude` and each profile folder, print the account Anthropic's OAuth profile endpoint reports for the folder's own token, against the account [recorded](#recorded-account) for it. `--fix` moves a profile's login that is another profile's recorded account into that profile's empty folder; do not use it until [#1960](https://github.com/rysweet/amplihack-rs/issues/1960) is closed. See [profile verify](#profile-verify). |
 | `seed-record <name> [--write]` | Unix only. Shows the account a profile with no [record](#recorded-account) would be recorded with, from one fresh reading. `--write` saves it. Moves no login and writes no credentials file. See [profile seed-record](#profile-seed-record). |
@@ -1723,8 +1723,8 @@ in its first cycles.
 
 Within one window a login's use rises, so the first candidate of part 2
 whose read shows room is the one a cycle that read every login would rank
-first, unless a login of part 3 has more room, a login's room fell below
-another's since its kept reading, or its allowance was reset since. Until the rotator has read a login, the
+first, unless a login of part 3 ranks higher, a new reading changes the
+order, or an allowance was reset since. Until the rotator has read a login, the
 cycle takes the first login with room in this order, so `--dry-run`, which
 reads every login, can name a different target from the next real cycle.
 
@@ -7017,7 +7017,7 @@ is no fallback for other storage.
 
 ## Rotate
 
-`profile rotate` keeps the login in `~/.claude` on the account with the most
+`profile rotate` keeps the login in `~/.claude` on an account with
 capacity left by moving logins between `~/.claude` and the profiles. The
 [how-to](../howto/claude-profile-rotation.md) walks through using it; this
 section defines its behaviour. It is separate from [auto-switch](#auto-switch),
@@ -7597,7 +7597,7 @@ reading has no room figure at all.
 Every swap the rotator makes for usage, whatever its reason, chooses its
 target by one rule, [Rotate target choice](#rotate-target-choice): a target
 must be *eligible*, then must *qualify* against the live login, and the
-qualifying logins are ranked by the room they can use now. The rule is the
+qualifying logins are put in order by the [ranking](#ranking). The rule is the
 same in the threshold, projected, upgrade, plan-room, failed-probe and
 overflow-out passes. A candidate that fails it is never chosen, whatever the
 pass:
@@ -7638,7 +7638,7 @@ the [no-target line](#rotate-no-target) is written only when none does.
 | Has room, and `session_used >= session-at` or `week_used >= week-at` on a measured reading | Swap to the first-ranked qualifying candidate: one whose room is at least `max(--margin, 1)` more than the live login's. `reason=threshold` when the target is below both thresholds, otherwise `plan-room`. Eligible candidates but none qualifies, or the only qualifying ones are [held](#rotate-hold) or not [confirmed](#rotate-confirmation): stay, with a [stay note](#rotate-no-target). No eligible candidate: ALERT `no-capacity`. |
 | No threshold reached on the live reading, or a `reason=threshold` swap above on a failed live probe, and the live plan login's [sign-in end](#rotate-sign-in-end) is within `--sign-in-end-margin`. A threshold swap on a measured live reading, or off a login with a limit event in the cycle, is not replaced: it stays a threshold swap, which is [due](#rotate-confirmation). After a limit event its line reads `reason=limit-event` | The threshold ranking at the no-room floor, in the live login's organisation, with no hold, among eligible logins with [session room](#session-room) under rule 1 (a session at or below `--session-at` minus `--margin`). Swap, `reason=sign-in-end`. No qualifying candidate: the stay or the threshold swap stands, and a stay has no no-capacity ALERT. |
 | No threshold reached on the live reading, but its [projected session use](#rotate-live-reading-freshness) one interval ahead is at or above `session-at` | The same qualifying rule, with the live login's room taken on the projected figures and the target never in another organisation. Swap, `reason=projected`. No qualifying candidate: stay with a stay note, or the ALERT when no candidate is eligible. |
-| No threshold reached, `now - swapped_at >= hold` (or no earlier swap), and the best candidate's room is more than the live login's and at least `upgrade-margin` more | Swap to it, `reason=upgrade`. Never in another organisation. |
+| No threshold reached, `now - swapped_at >= hold` (or no earlier swap), and a candidate's room is more than the live login's and at least `upgrade-margin` more | Swap to the first [ranked](#ranking) of the candidates with that much room, `reason=upgrade`. Never in another organisation. |
 | Otherwise | Stay. |
 
 `max(--margin, 1)` is the margin in every row where the live login has room.

@@ -26,7 +26,7 @@ To see which accounts have quota left, see
 [Check usage across profiles](#check-usage-across-profiles). To move work to
 another account automatically when one runs out of quota, see
 [Switch accounts automatically](#switch-accounts-automatically). To keep the
-default `~/.claude` login on the account with the most capacity, see
+default `~/.claude` login on an account with capacity, see
 [Rotate Claude logins automatically](claude-profile-rotation.md).
 To be told when every account is out of capacity, see
 [When no account has capacity](#when-no-account-has-capacity).
@@ -1425,8 +1425,8 @@ warning: profile 'login-ab' holds a login that is not the account recorded for i
 When one account is close to its five-hour or seven-day usage limit,
 auto-switch moves work onto another of your profiles that has quota left.
 It is **off by default**. Auto-switch acts on sessions started under a
-profile; to keep the default `~/.claude` login used by plain `claude` on the
-account with the most capacity, use
+profile; to keep the default `~/.claude` login used by plain `claude` on an
+account with capacity, use
 [`profile rotate`](claude-profile-rotation.md), which shares this toggle. With it off, and before it has ever been turned on,
 amplihack behaves exactly as described in the rest of this guide.
 

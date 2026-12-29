@@ -16,9 +16,9 @@ account in `~/.claude` is close to its session or weekly limit it moves a
 better profile's login into `~/.claude` and puts the outgoing login back in the
 profile it came from.
 
-The rotator moves only to a login that has room now: a login that is full,
-has a limit handed to the current cycle, or is above 95% of its week is never
-chosen. See [When a swap happens](#when-a-swap-happens).
+The rotator normally moves only to a login that has room now. A login above
+95% of its week is chosen only as a last resort before credits. See
+[When a swap happens](#when-a-swap-happens).
 
 [Organisation affinity](../reference/profile-organisation-affinity.md) restricts
 selection before ranking: the rotator crosses to another organisation only
@@ -159,7 +159,8 @@ fixture; a spend limit handed to the next cycle in a hand-off file, which
 that cycle passes over once, with one `limit:` line, before the next cycle
 moves to the login on its readings; the same day at
 `--session-at 95 --week-at 98`, where every login below 95% of its session
-is in the first tier, so the rotator moves to the one with the most room now
+is in the first tier and every week ends at the same time, so the rotator
+moves to the one with the most room now
 with no ALERT, records room for a waiting step, and stays without a note
 while the live login is below both thresholds; the 23 November replay, on a
 ledger an older binary wrote, where failing live probes and an old, roomy
@@ -1023,8 +1024,8 @@ On each cycle the rotator compares the live account with the targets:
    `~/.claude` alone. If a login has room but none has enough more than the
    live login, it writes one `stay:` line instead, because the live login
    can still run work. See [When no account has capacity](#when-no-account-has-capacity).
-4. **Upgrade.** If no threshold is reached, it swaps when the best target has
-   at least `--upgrade-margin` more room, unless the last swap was less than
+4. **Upgrade.** If no threshold is reached, it swaps to the first-ranked target
+   with at least `--upgrade-margin` more room, unless the last swap was less than
    `--hold` seconds ago. An upgrade never moves to a login in another
    organisation.
 

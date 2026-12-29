@@ -808,7 +808,7 @@ not relaunched when its current run exits: its pane refuses with
 - [`amplihack agent` reference](../reference/agent-command.md) - Every flag,
   the registry fields, the result texts, the status formats and the unit
 - [Rotate Claude Logins](claude-profile-rotation.md) - Keep `~/.claude` on
-  the account with the most capacity while many sessions resume
+  an account with capacity while many sessions resume
 - [Manage Claude Login Profiles](claude-profiles.md) - The profiles that
   `--profile` refers to
 - [Install amplihack as a Claude Code plugin](install-claude-code-plugin.md) -
