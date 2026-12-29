@@ -296,8 +296,9 @@ fn after_other_reads_answered_a_refused_candidate_leaves_the_named_credit_fallba
         assert!(fb.on_credit, "on credits: {fb:?}");
         let swaps = swap_lines(f);
         let onto = |l: &String| l.starts_with("swap work->elm ");
-        let fallback = Some(Reason::CreditFallback.as_str());
-        let ok = swaps.len() == 1 && onto(&swaps[0]) && reason_of(&swaps[0]) == fallback;
+        // Issue #4151: after a limit event the line names the event.
+        let event = Some("limit-event");
+        let ok = swaps.len() == 1 && onto(&swaps[0]) && reason_of(&swaps[0]) == event;
         assert!(ok, "{swaps:?}: {log}");
     });
 }

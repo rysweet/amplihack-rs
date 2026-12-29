@@ -355,6 +355,7 @@ pub(in crate::commands::profile::rotate) fn step(
         floor,
         quiet,
         evidence: None,
+        held: None,
     });
     if ctx.live_outlook.is_none() && live == probe {
         return Ok(m);

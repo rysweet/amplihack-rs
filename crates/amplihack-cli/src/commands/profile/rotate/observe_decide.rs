@@ -359,7 +359,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         };
         let fits = seen.logins.values().any(|st| st.fit.is_ok());
         let why = target::no_move(s, &why_live, &movable, swapped_at, t).elsewhere(room, s, fits);
-        let live = (&why_live, &decided, on_overflow, live_out); // Issue #1906.
+        let shown = outlook.map_or_else(|| decided.clone(), |o| o.figures(&decided));
+        let live = (&why_live, &shown, on_overflow, live_out); // Issues #1906, #4151.
         seen.why = Some(match verdict.live_kept {
             true => NoMove::live_above(uncounted_room), // Issue #3860: the live login's own room.
             false => session_room::stay(s, live, &movable, t, why),

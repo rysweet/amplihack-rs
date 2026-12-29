@@ -986,8 +986,11 @@ On each cycle the rotator compares the live account with the targets:
    session below `--session-at` by at least `--margin`. It never moves to a
    login at 99% of its session, for example. Beyond that, `--margin` does
    not apply. The reason is `threshold`, or `plan-room` when the target's
-   week is at or above `--week-at`. With no such target, it stays, or the
-   overflow rules move it to a credit login.
+   week is at or above `--week-at`. When this cycle received a limit event for the
+   outgoing login, the swap line shows `reason=limit-event` and ends with the
+   kind of limit. Otherwise the usual swap reason applies. An unconfirmed move
+   includes the confirmation failure and reading age before any limit clause. With no
+   such target, it stays, or the overflow rules move it to a credit login.
 2. **The live login has room but has reached a threshold.** The session is at
    or above `--session-at`, or the weekly use is at or above `--week-at`. It
    swaps only to a target with at least `--margin` more room than the live
@@ -1172,8 +1175,9 @@ The rotator acts on it:
   fails, this move also replaces the threshold swap that the failed read
   would give, so a run of failed reads does not hold the login past its
   end. A swap the failed read makes on the last known reading near
-  `--session-at` keeps its `reason=projected`, and a threshold swap on a
-  usage reading that succeeded keeps its `reason=threshold`.
+  `--session-at` keeps its `reason=projected`, and a threshold
+  swap on a usage reading that succeeded keeps its `reason=threshold`, or
+  `reason=limit-event` after a limit event in the cycle.
 - A known elapsed end remains inside an enabled margin even when usage
   still answers. An elapsed reported end is a scheduling fact. It does not
   prove ownership or authorize [ended-login recovery](#recover-an-ended-live-sign-in).
@@ -1312,18 +1316,20 @@ the older cache current, and it does not make a frozen reading trusted
 again either: the frozen count is kept, so the next identical reading is
 read again. If accepted recent usage, over at least one interval, projects
 to `--session-at` by the next cycle, the rotator
-swaps now with `reason=projected`, provided a target qualifies. A projected
+swaps now with `reason=projected`, provided a target qualifies. When the
+re-read fails or answers with older figures, the rotator projects from the
+readings it holds, as far ahead as after a good reading, so a login that was
+rising quickly is moved by where it will be at the next cycle. A projected
 or substituted swap never crosses organisations: it is decided with the
 need of the reading as measured, so a crossing waits for that reading to
 reach a threshold (see
-[outlook and organisation affinity](../reference/profile-command.md#outlook-and-organisation-affinity)). Near the
-threshold (within `--margin` of `--session-at`, or projected to reach it),
-a stale reading whose re-read fails is decided as if the login were at the
-threshold: a swap or the `no-capacity` ALERT, never a stay. With
-`--session-at 70 --margin 5`, a status line that keeps rewriting 66% gets a
-re-read on its third identical reading; if that read fails, the cycle
-swaps, or alerts when no target qualifies, and the next cycle reads again.
-A failed live probe near the threshold only changes timing: the
+[outlook and organisation affinity](../reference/profile-command.md#outlook-and-organisation-affinity)). A status line that keeps rewriting 66% gets a re-read on its third identical
+reading. If the re-read fails, a flat 66% alone does not trigger a swap at
+`--session-at 70`, even with `--margin 5`. Without a limit event or other
+evidence of high use, the login stays. A rise projected to reach the threshold
+by the next read can trigger a swap if a target qualifies. A failed first
+probe near the threshold (within `--margin` of `--session-at`, or projected to
+reach it) only changes timing: the
 failed-probe swap is made at once when its own target beats 70% by the
 margin and is not in another organisation, and otherwise after three
 failures as usual. The last reading counts only
@@ -3225,17 +3231,22 @@ On each cycle:
    `--session-at`, it looks at overflow: if the earliest plan reset is more than `--overflow-wait`
    away, no plan profile's probe was unknown in this cycle (whatever its last
    good reading shows), and an overflow profile can be used, it swaps
-   to the first one by tier with `reason=overflow-in`. A failed live probe
+   to the first one by tier with `reason=overflow-in` (`reason=limit-event`
+   after a limit event in the cycle). A failed live probe
    never leads to credits. A move onto a plan login at or above
    `--session-at` gives way to that move onto a credit profile; it is made
    only when the move onto credits cannot be.
 2. While the live login is an overflow profile, it checks every plan
-   profile. As soon as one below `--session-at` is eligible, it swaps back
-   with `reason=overflow-out`, the one the target rule ranks first (the most
-   room), without waiting for `--hold` or needing `--margin` or
-   `--upgrade-margin`. Otherwise it stays. A plan login at or above
-   `--session-at` is a way back only off the API key, or off a credit profile
-   that cannot spend.
+   profile. As soon as one below `--session-at` is eligible, it swaps back,
+   to the one the target rule ranks first (the most room), without waiting
+   for `--hold` or needing `--margin` or `--upgrade-margin`. Otherwise it
+   stays. A plan login at or above `--session-at` is a way back only off the
+   API key, or off a credit profile that cannot spend.
+
+When moving from a credit overflow profile to a plan login, or
+from the API key to a plan or credit login, the swap line shows
+`reason=limit-event` if this cycle received a limit event for the outgoing
+login. Otherwise it shows `reason=overflow-out`.
 
 A plan profile *has capacity* when its probe succeeded and its session and
 week use are both below `--session-at` and `--week-at`. It *has room* when
@@ -3302,6 +3313,11 @@ To see only overflow moves:
 ```bash
 grep -E 'reason=overflow|^\S+ per-token |overflow: (on|off|staying)|spend limit|key_check_refused' ~/.claude-profiles/.auto-switch.d/rotate/rotate.log
 ```
+
+When the outgoing login has a limit event this cycle, the swap line shows
+`reason=limit-event`. For the two overflow moves shown above, the search
+still finds the `overflow: on` or `overflow: off` line. For moves onto or off
+the API key, also search for `onto API key profile` or `off API key profile`.
 
 ### When the only credit login has a session running
 
@@ -4487,8 +4503,12 @@ While the API key is live, every cycle checks again and ignores `--hold`.
 As soon as a plan login has capacity, the rotator moves `~/.claude` to it.
 Failing that, it moves to the plan login below 100% on both windows with the
 most room. Failing both, if a credit overflow profile can be used, it moves
-to credits, which cost less than tokens. All three use
-`reason=overflow-out` and log:
+to credits, which cost less than tokens.
+
+When moving from a credit overflow profile to a plan login, or from the API
+key to a plan or credit login, the swap line shows `reason=limit-event` if
+this cycle received a limit event for the outgoing login. Otherwise it shows
+`reason=overflow-out`. All three moves off the API key log:
 
 ```
 moved ~/.claude off API key profile api-key to login-av
