@@ -634,3 +634,6 @@ fn a_kept_figure_shows_its_age_and_status_names_a_model_with_no_room() {
         Some("model room: no login has room for Fable")
     );
 }
+
+#[path = "tests_issue_4153.rs"]
+mod issue_4153;
