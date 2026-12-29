@@ -1,0 +1,137 @@
+//! Renewal preference through the session guard and the watch's stand-in reader.
+use super::*;
+use crate::commands::profile::rotate::decide::{Measured, decide, session_room, target_msg};
+
+fn plan(t: i64, session: f64, week: f64, end: Option<i64>) -> Probed {
+    let mut p = rd(t, session, week);
+    p.windows.week.as_mut().unwrap().resets_at = end;
+    p
+}
+
+#[test]
+fn only_future_all_models_ends_rank_qualifying_targets_by_hour() {
+    let t = 500_000 * 3600;
+    let soon = t + 10 * 3600;
+    let later = Some(t + 5 * DAY);
+    let live = rd(t, 100.0, 20.0);
+    let mut settings = reporter();
+    settings.week_at = 98; // Even the 95% ceiling is below the threshold.
+    for (session, week, end, other_end, expected) in [
+        (10., 60., Some(soon), later, "soon"),
+        (83., 60., Some(soon), later, "fresh"), // 85 minus margin 3
+        (10., 96., Some(soon), later, "fresh"), // ceiling 95
+        (10., 60., Some(soon - 30), Some(soon), "fresh"),
+        (10., 60., Some(soon - 1), Some(soon), "fresh"),
+        (10., 60., Some(soon + 1799), Some(soon + 1800), "soon"),
+        (10., 60., Some(t + 1), later, "soon"),
+        (10., 95., Some(soon), later, "soon"),
+        (10., 60., Some(soon), None, "soon"),
+        (10., 60., Some(soon), Some(t - 1), "soon"),
+        (10., 60., Some(soon), Some(t), "soon"),
+        (10., 60., None, Some(t), "fresh"),
+    ] {
+        let a = plan(t, session, week, end);
+        let b = plan(t, 10., 10., other_end);
+        let targets = [
+            Measured::new(name("soon"), &a),
+            Measured::new(name("fresh"), &b),
+        ];
+        let result = session_room::decide(&settings, &live, false, &targets, None, t);
+        assert_eq!(
+            result,
+            Decision::Swap {
+                to: name(expected),
+                reason: Reason::Threshold
+            },
+            "{session}/{week} ends {end:?} vs {other_end:?}"
+        );
+    }
+}
+
+#[test]
+fn renewal_does_not_reorder_targets_without_ranking_room() {
+    let t = 500_000 * 3600;
+    let a = plan(t, 92., 60., Some(t + 3600));
+    let b = plan(t, 86., 10., Some(t + DAY));
+    let targets = [
+        Measured::new(name("soon"), &a),
+        Measured::new(name("fresh"), &b),
+    ];
+    assert_eq!(
+        decide(&reporter(), &Reading::EXHAUSTED, &targets, None, t),
+        Decision::Swap {
+            to: name("fresh"),
+            reason: Reason::Threshold
+        }
+    );
+}
+
+#[test]
+fn a_short_walk_reads_the_earlier_week_first() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        set("work", rd(t, 10., 20.));
+        for (who, week, end) in [("alder", 10., t + 5 * DAY), ("spare", 60., t + 10 * 3600)] {
+            let p = plan(t, 10., week, Some(end));
+            keep(&mut c, who, p.clone(), t - 60);
+            set(who, p);
+        }
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
+        assert!(reads("spare") > 0 && reads("alder") == 0, "{}", f.log());
+    });
+}
+
+#[test]
+fn an_upgrade_reads_the_earlier_week_first_even_after_a_session_reset() {
+    for reset in [false, true] {
+        let f = fleet(&["alder"], &[]);
+        private_run(&f, |t| {
+            let mut c = watch(&f);
+            set("work", rd(t, 80., 20.)); // Both targets clear the upgrade margin.
+            for (who, week, end) in [("alder", 10., t + 5 * DAY), ("spare", 40., t + 10 * 3600)] {
+                let fresh = plan(t, 10., week, Some(end));
+                let mut kept = fresh.clone();
+                if reset {
+                    kept.windows.session.as_mut().unwrap().resets_at = Some(t - 60);
+                }
+                keep(&mut c, who, kept, t - 900);
+                set(who, fresh);
+            }
+            assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+            assert!(f.live_is("spare"), "reset={reset}: {}", f.log());
+            assert!(reads("spare") > 0 && reads("alder") == 0, "{}", f.log());
+            assert_eq!(swaps().last(), Some(&Reason::Upgrade));
+        });
+    }
+}
+
+#[test]
+fn a_due_move_logs_the_earlier_end_and_the_hold_keeps_the_target() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        let end = t + 10 * 3600;
+        set("work", rd(t, 97., 20.));
+        set("alder", plan(t, 10., 10., Some(t + 5 * DAY)));
+        set("spare", plan(t, 10., 60., Some(end)));
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+        assert!(f.live_is("spare"), "{}", f.log());
+        let log = f.log();
+        assert!(
+            lines_with(&log, "swap work->spare")
+                .iter()
+                .any(|line| line.contains(&target_msg::utc_minute(end))),
+            "{log}"
+        );
+        for at in [t + 60, t + 120] {
+            assert_eq!(
+                cycle(&mut c, at, Mode::Watch),
+                CycleOutcome::Stayed,
+                "{}",
+                f.log()
+            );
+            assert!(f.live_is("spare"));
+        }
+    });
+}

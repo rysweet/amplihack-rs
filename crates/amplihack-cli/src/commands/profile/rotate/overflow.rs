@@ -335,17 +335,17 @@ pub fn decide_restricted(i: &OverflowInput<'_>, permitted: Option<&[ProfileName]
     // one ranking; #3538: below `--session-at`; #1906 rule 1: session room;
     // #3860: then one above the ceiling, `near::way_off`). It costs nothing.
     let ways = session_room::with_room(s, &targets);
-    if let Some((d, above)) = near::way_off(s, &near::room(s, &ways), &plan) {
+    if let Some((d, above)) = near::way_off(s, &near::room(s, &ways), &plan, i.now) {
         return verdict(d, Some(Tag::Out), None).above(above);
     }
     // Past here no plan login is room. #3758: off a login that cannot serve,
     // `near::serve_way`; its tier hold (`held`) reads all `targets`, so a plan
     // login below 100% beats a credit login at `--session-at` (3758 (g), (h)).
     let out = |o| verdict(o, Some(Tag::Out), None);
-    let near_out = near::last_way_off(s, &ways);
+    let near_out = near::last_way_off(s, &ways, i.now);
     let last = |d| near_out.clone().map_or(d, out);
-    let held = near::last_way_off(s, &targets).is_some(); // `near_out` implies it.
-    let serve = |live| near::serve_way(s, (&ways, &targets), (live, i.regains_first));
+    let held = near::last_way_off(s, &targets, i.now).is_some(); // `near_out` implies it.
+    let serve = |live| near::serve_way(s, (&ways, &targets), (live, i.regains_first), i.now);
     let off = |(d, way)| out(d).serving(way);
     let pool = plan_apart.iter().map(|c| (&c.reading, &c.windows));
     let earliest = earliest_plan_reset(s, pool, i.now);

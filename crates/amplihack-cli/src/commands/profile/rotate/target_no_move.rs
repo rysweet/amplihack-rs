@@ -121,7 +121,7 @@ pub fn no_move(
         room,
         needs,
     };
-    let Some((to, _)) = ranked(s, candidates, needs).into_iter().next() else {
+    let Some((to, _)) = ranked(s, candidates, needs, now).into_iter().next() else {
         return less;
     };
     // The hold of `decide`, with the target's own session figure, which a

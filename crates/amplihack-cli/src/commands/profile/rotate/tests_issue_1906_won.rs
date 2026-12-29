@@ -62,8 +62,8 @@ fn login(name: &str, session: f64, week: f64, model: Option<f64>) -> Measured {
 /// issue's comment: `--session-at 95 --week-at 98 --margin 3`.
 fn why(kept: &[Measured], to: &str) -> Won {
     let s = reporter_deployed();
-    let ranked = ranked(&s, kept, 0);
-    won(&s, kept, &ranked, &n(to))
+    let ranked = ranked(&s, kept, 0, 0);
+    won(&s, kept, &ranked, &n(to), 0)
 }
 
 #[test]
@@ -87,6 +87,17 @@ fn a_target_first_by_a_session_below_the_line_won_by_session_below() {
         login("birch", 30.0, 10.0, None),
     ];
     assert_eq!(why(&kept, "birch"), Won::SessionBelow);
+}
+
+#[test]
+fn a_nearer_all_models_renewal_wins_even_when_a_model_renews_later() {
+    let mut a = login("aspen", 10., 60., Some(70.));
+    let mut b = login("birch", 10., 10., Some(20.));
+    a.windows.week.as_mut().unwrap().resets_at = Some(3600);
+    b.windows.week.as_mut().unwrap().resets_at = Some(7200);
+    a.windows.week_models[0].resets_at = Some(7200);
+    b.windows.week_models[0].resets_at = Some(3600);
+    assert_eq!(why(&[a, b], "aspen"), Won::Renewal);
 }
 
 #[test]
@@ -159,12 +170,12 @@ fn ahead_names_the_name_step_exactly_when_order_is_decided_by_name() {
             let (Ok(ra), Ok(rb)) = (fit(&a), fit(&b)) else {
                 continue;
             };
-            if order(&s, (&a, ra), (&b, rb)) != Ordering::Less {
+            if order(&s, (&a, ra), (&b, rb), 0) != Ordering::Less {
                 continue;
             }
             let same = login("aspen", sb, wb, mb);
-            let by_name = order(&s, (&a, ra), (&same, rb)) == Ordering::Equal;
-            let step = ahead(&s, (&a, ra), (&b, rb));
+            let by_name = order(&s, (&a, ra), (&same, rb), 0) == Ordering::Equal;
+            let step = ahead(&s, (&a, ra), (&b, rb), 0);
             assert_eq!(
                 step == Won::Name,
                 by_name,

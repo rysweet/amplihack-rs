@@ -206,23 +206,46 @@ fn week_of(m: &Measured) -> f64 {
     }
 }
 
+/// Issue #4158: use the same hour for target choice and reset rechecks.
+/// Check the reported instant before rounding so readings just before and
+/// on the hour tie. Missing and elapsed ends sort last.
+pub(in crate::commands::profile::rotate) fn future_week_hour(
+    week: Option<super::Win>,
+    now: i64,
+) -> i64 {
+    week.and_then(|w| w.resets_at)
+        .filter(|&end| end > now)
+        .map_or(i64::MAX, |end| end.saturating_add(1800).div_euclid(3600))
+}
+
+/// Only logins with ranking room compete on renewal.
+pub(in crate::commands::profile::rotate) fn renewal_hour(
+    s: &Settings,
+    m: &Measured,
+    now: i64,
+) -> i64 {
+    future_week_hour(m.windows.week.filter(|_| m.with_room(s)), now)
+}
+
 /// The ranking of two eligible logins with room now (F3): one that a read in
 /// this cycle confirmed, once the gate can confirm no other (issue #4103,
 /// [`Measured::confirmed_first`]); then one with room ([`Measured::with_room`])
 /// live in no other rotator, then one live in another (#3157); then model room
-/// (#3689, #4026, [`model_room::class`]), session below `--session-at`, more
+/// (#3689, #4026, [`model_room::class`]), session below `--session-at`,
+/// earlier [renewal hour](renewal_hour) for logins with room, more
 /// room (#4046: for a host that names its models, [`model_room::room`]), lower
 /// week, not live elsewhere, name in byte order.
-pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Ordering {
+pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8), now: i64) -> Ordering {
     let class = |m: &Measured| model_room::class(s, m);
     let tier = |m: &Measured| past_at(m, s.session_at);
-    let room = |(m, now): (&Measured, u8)| model_room::room(s, m).unwrap_or(now);
+    let room = |(m, points): (&Measured, u8)| model_room::room(s, m).unwrap_or(points);
     let with = |m: &Measured| m.with_room(s);
     let group = |m: &Measured| (!with(m), with(m) && m.live_elsewhere);
     (b.0.confirmed_first.cmp(&a.0.confirmed_first))
         .then_with(|| group(a.0).cmp(&group(b.0)))
         .then_with(|| class(a.0).cmp(&class(b.0)))
         .then_with(|| tier(a.0).cmp(&tier(b.0)))
+        .then_with(|| renewal_hour(s, a.0, now).cmp(&renewal_hour(s, b.0, now)))
         .then_with(|| room(b).cmp(&room(a)))
         .then_with(|| week_of(a.0).total_cmp(&week_of(b.0)))
         .then_with(|| a.0.live_elsewhere.cmp(&b.0.live_elsewhere))
@@ -240,13 +263,14 @@ pub fn ranked<'a>(
     s: &Settings,
     candidates: &'a [Measured],
     floor: u16,
+    now: i64,
 ) -> Vec<(&'a ProfileName, u8)> {
     let mut fit: Vec<(&Measured, u8)> = candidates
         .iter()
         .filter_map(|c| fit(c, s.target_week_max).ok().map(|r| (c, r)))
         .filter(|(_, r)| u16::from(*r) >= floor)
         .collect();
-    fit.sort_by(|a, b| order(s, *a, *b));
+    fit.sort_by(|a, b| order(s, *a, *b, now));
     fit.into_iter().map(|(c, r)| (&c.name, r)).collect()
 }
 

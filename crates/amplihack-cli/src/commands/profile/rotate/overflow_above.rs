@@ -65,18 +65,19 @@ pub(in crate::commands::profile::rotate) fn weekly_room(s: &Settings, c: &Measur
 /// The way off overflow onto a plan login of `room` (`overflow_near::room`): the first
 /// in the one ranking under the ceiling (`target::ranked`). Issue #3860:
 /// else, when no login of `plan` (every plan login, in any organisation) is
-/// [`plan_room`], the [`above_room`] login with the most room
+/// [`plan_room`], the first [`above_room`] login in the ranking
 /// (`target::order`), with its name for the swap line.
 pub(in crate::commands::profile::rotate) fn way_off(
     s: &Settings,
     room: &[Measured],
     plan: &[Measured],
+    now: i64,
 ) -> Option<(Decision, Option<ProfileName>)> {
     let swap = |to: &ProfileName| Decision::Swap {
         to: to.clone(),
         reason: Reason::OverflowOut,
     };
-    if let Some((to, _)) = target::ranked(s, room, 0).first() {
+    if let Some((to, _)) = target::ranked(s, room, 0, now).first() {
         return Some((swap(to), None));
     }
     if plan.iter().any(|c| plan_room(s, c)) {
@@ -87,7 +88,7 @@ pub(in crate::commands::profile::rotate) fn way_off(
         .filter(|c| above_room(s, c))
         .filter_map(|c| target::fit(c, 100).ok().map(|r| (c, r)))
         .collect();
-    above.sort_by(|a, b| target::order(s, *a, *b));
+    above.sort_by(|a, b| target::order(s, *a, *b, now));
     let to = &above.first()?.0.name;
     Some((swap(to), Some(to.clone())))
 }

@@ -157,14 +157,14 @@ pub fn with_outlook(
 ///
 /// For a failed live plan login, `real` is the decision rule on headroom 0,
 /// restricted by organisation affinity: a threshold swap to the permitted
-/// candidate with the most headroom, when it has `--margin` of headroom,
+/// candidate ranked first among those with `--margin` of headroom,
 /// which failed-probe damping delays for three failures, or the ALERT.
 ///
 /// `on_outlook` is the decision on the substituted figures over every
 /// candidate the cycle may take without a confirmed crossing
 /// (`observe::affinity::outlook`), under the plan-room rules of #3752: a
-/// threshold swap to the login with the most headroom when it has
-/// `--margin` more than the substituted figure leaves the live login.
+/// threshold swap to the first-ranked login with `--margin` more headroom
+/// than the substituted figure leaves the live login.
 ///
 /// - Issue #3702: the outlook gives a threshold swap, and `real` is a
 ///   threshold swap. The live login's last known session is near

@@ -304,7 +304,7 @@ fn an_allowance_reset_in_mid_week_lowers_the_week_of_the_model_at_once() {
             Measured::new(name("other"), &with_model(0.0, 0.0, 40.0)),
             Measured::new(name("work"), &work),
         ];
-        let order = ranked(&ctx.settings, &logins, 0);
+        let order = ranked(&ctx.settings, &logins, 0, t0);
         assert_eq!(order[0], (&name("work"), 100), "{order:?}");
     });
 }
@@ -425,7 +425,7 @@ fn a_target_is_ranked_on_its_room_for_the_model() {
             target_week_max: 99,
             ..s
         };
-        let found = ranked(&s, &logins, 0);
+        let found = ranked(&s, &logins, 0, clock());
         found.iter().map(|(n, _)| n.to_string()).collect()
     };
     let named = ["bb-unknown", "cc-other", "dd-less", "aa-spent"];

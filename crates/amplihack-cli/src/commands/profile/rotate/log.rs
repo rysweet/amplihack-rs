@@ -1,6 +1,6 @@
 //! The rotate log: `YYYY-MM-DDTHH:MM:SSZ <message>` lines in a private file
 //! that is rotated once it passes 1 MiB, and the message grammar. Messages
-//! hold only profile names, percentages, phases and fixed text.
+//! hold only profile names, percentages, times, phases and fixed text.
 
 use super::decide::Reason;
 use crate::commands::profile::auto_switch::kit::euid;
@@ -192,9 +192,7 @@ pub fn cut(s: &str, max: usize) -> String {
 mod shown;
 #[path = "unreadable_msg.rs"]
 mod unreadable_msg;
-/// Issue #2909: the lines about the rotator's event wake. Read through
-/// `log::wake_msg` rather than re-exported into [`msg`]: the waiter writes
-/// them itself, between cycles, and no cycle builds one.
+/// Issue #2909: the waiter writes event wake lines between cycles.
 #[path = "wake_msg.rs"]
 pub mod wake_msg;
 pub(super) use shown::cycle_shown;
@@ -202,6 +200,7 @@ pub use shown::{Shown, shown, shown_of};
 
 /// The message grammar of docs/reference/profile-command.md, Rotate log.
 pub mod msg {
+    use super::super::decide::target_msg::utc_minute;
     use super::{Reason, Shown};
     use crate::commands::profile::name::ProfileName;
 
@@ -218,8 +217,11 @@ pub mod msg {
         target: &Shown,
         reason: Reason,
     ) -> String {
+        let end = target.week_end.map_or_else(String::new, |t| {
+            format!(" target-week-end={}", utc_minute(t))
+        });
         format!(
-            "swap {from}->{to} live {} target {} reason={}",
+            "swap {from}->{to} live {} target {}{end} reason={}",
             usage(live, " "),
             usage(target, " "),
             reason.as_str()

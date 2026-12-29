@@ -16,7 +16,7 @@
 //! live_room(live: &Reading, limited: bool) -> LiveRoom
 //! relief_floor(live: LiveRoom, margin: u8) -> u16
 //! upgrade_floor(live_room: u8, upgrade_margin: u8) -> u16
-//! ranked<'a>(s: &Settings, candidates: &'a [Measured], floor: u16)
+//! ranked<'a>(s: &Settings, candidates: &'a [Measured], floor: u16, now: i64)
 //!     -> Vec<(&'a ProfileName, u8 /* room now */)>
 //! held_move(hold: u64, swapped_at: Option<i64>, now: i64) -> bool
 //! swap_reason(s: &Settings, to: &Reading) -> Reason   // Threshold or PlanRoom
@@ -307,7 +307,7 @@ fn upgrade_floor_needs_a_gain_above_zero_and_the_upgrade_margin() {
 fn tier_one_ranks_before_a_larger_room_in_tier_two() {
     // login-al: session 0 (tier 1), room 5. login-ar: session 88 (tier 2), room 12.
     let c = [m("login-ar", 88.0, 20.0), m("login-al", 0.0, 95.0)];
-    let r = ranked(&nov22(), &c, 0);
+    let r = ranked(&nov22(), &c, 0, NOW);
     assert_eq!(names(&r), ["login-al", "login-ar"]);
     assert_eq!(r[0].1, 5);
     assert_eq!(r[1].1, 12);
@@ -324,7 +324,7 @@ fn within_a_tier_the_larger_room_wins_then_the_lower_week_then_the_name() {
     ];
     // Room 60: c, b, e (equal week, so by name); then 59; then 50.
     assert_eq!(
-        names(&ranked(&defaults(), &c, 0)),
+        names(&ranked(&defaults(), &c, 0, NOW)),
         ["b", "c", "e", "a", "d"]
     );
 }
@@ -333,7 +333,10 @@ fn within_a_tier_the_larger_room_wins_then_the_lower_week_then_the_name() {
 fn a_lower_week_beats_a_higher_one_at_equal_room() {
     // Both room 12; both tier 2.
     let c = [m("login-bh", 88.0, 71.0), m("login-ar", 88.0, 20.0)];
-    assert_eq!(names(&ranked(&nov22(), &c, 0)), ["login-ar", "login-bh"]);
+    assert_eq!(
+        names(&ranked(&nov22(), &c, 0, NOW)),
+        ["login-ar", "login-bh"]
+    );
 }
 
 #[test]
@@ -344,7 +347,7 @@ fn names_break_the_last_tie_in_ascending_byte_order() {
         m("b10", 10.0, 10.0),
         m("a", 10.0, 10.0),
     ];
-    assert_eq!(names(&ranked(&defaults(), &c, 0)), ["a", "b10", "b2"]);
+    assert_eq!(names(&ranked(&defaults(), &c, 0, NOW)), ["a", "b10", "b2"]);
 }
 
 #[test]
@@ -364,10 +367,16 @@ fn ranked_leaves_out_a_login_below_the_floor_and_every_unfit_one() {
         m("huge", 1e9, 10.0),
     ];
     // Tier one (session below 85) first: fits, then edge; low is tier two.
-    assert_eq!(names(&ranked(&defaults(), &c, 0)), ["fits", "edge", "low"]);
-    assert_eq!(names(&ranked(&defaults(), &c, 11)), ["fits"]);
-    assert_eq!(names(&ranked(&defaults(), &c, 5)), ["fits", "edge", "low"]);
-    assert!(ranked(&defaults(), &c, 51).is_empty());
+    assert_eq!(
+        names(&ranked(&defaults(), &c, 0, NOW)),
+        ["fits", "edge", "low"]
+    );
+    assert_eq!(names(&ranked(&defaults(), &c, 11, NOW)), ["fits"]);
+    assert_eq!(
+        names(&ranked(&defaults(), &c, 5, NOW)),
+        ["fits", "edge", "low"]
+    );
+    assert!(ranked(&defaults(), &c, 51, NOW).is_empty());
 }
 
 #[test]
@@ -381,7 +390,7 @@ fn ranked_uses_the_week_ceiling_of_the_settings() {
         models: Default::default(),
         ..defaults()
     };
-    assert_eq!(names(&ranked(&low, &c, 0)), ["b"]);
+    assert_eq!(names(&ranked(&low, &c, 0, NOW)), ["b"]);
 }
 
 // --- held_move (D3, S11) --------------------------------------------------------
@@ -659,7 +668,7 @@ fn hold_zero_lets_the_move_go_at_once() {
 #[test]
 fn at_the_deployed_settings_the_22_nov_logins_rank_by_room_now() {
     let c = nov22_candidates();
-    let r = ranked(&deployed(), &c, 0);
+    let r = ranked(&deployed(), &c, 0, NOW);
     assert_eq!(
         names(&r),
         [

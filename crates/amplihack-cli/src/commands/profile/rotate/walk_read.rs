@@ -8,7 +8,7 @@
 //!
 //! The order is the one the decision ranks targets in, on the readings the
 //! watch kept (`walk_order.rs`): plan logins whose windows have reset since,
-//! then those with room, most room first, then those with no reading that
+//! then those with room in target order, then those with no reading that
 //! can stand, then those without room, then credit logins by tier.
 //!
 //! A candidate is confirmed when:

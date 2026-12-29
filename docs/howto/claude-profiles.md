@@ -26,7 +26,7 @@ To see which accounts have quota left, see
 [Check usage across profiles](#check-usage-across-profiles). To move work to
 another account automatically when one runs out of quota, see
 [Switch accounts automatically](#switch-accounts-automatically). To keep the
-default `~/.claude` login on the account with the most capacity, see
+default `~/.claude` login on an account with capacity, see
 [Rotate Claude logins automatically](claude-profile-rotation.md).
 To be told when every account is out of capacity, see
 [When no account has capacity](#when-no-account-has-capacity).
@@ -1425,8 +1425,8 @@ warning: profile 'login-ab' holds a login that is not the account recorded for i
 When one account is close to its five-hour or seven-day usage limit,
 auto-switch moves work onto another of your profiles that has quota left.
 It is **off by default**. Auto-switch acts on sessions started under a
-profile; to keep the default `~/.claude` login used by plain `claude` on the
-account with the most capacity, use
+profile; to keep the default `~/.claude` login used by plain `claude` on an
+account with capacity, use
 [`profile rotate`](claude-profile-rotation.md), which shares this toggle. With it off, and before it has ever been turned on,
 amplihack behaves exactly as described in the rest of this guide.
 
@@ -2025,7 +2025,8 @@ When accounts run out of quota, work moves in this order:
 2. another plan login that is past a threshold but still below 100% on
    both windows, with its week at or below `--target-week-max`, ranked by
    the [plan-room swap](../reference/profile-command.md#rotate-plan-room-swap):
-   a login below `--session-at` first, then the most room;
+   a session below `--session-at` first, then the earliest future all-models
+   week end among logins with room, then the most room;
 3. only when no measured plan login is below 100% on both windows: a marked credit
    overflow profile, by tier, once the earliest plan reset is further away
    than the overflow wait;

@@ -16,9 +16,9 @@ account in `~/.claude` is close to its session or weekly limit it moves a
 better profile's login into `~/.claude` and puts the outgoing login back in the
 profile it came from.
 
-The rotator moves only to a login that has room now: a login that is full,
-has a limit handed to the current cycle, or is above 95% of its week is never
-chosen. See [When a swap happens](#when-a-swap-happens).
+The rotator normally moves only to a login that has room now. A login above
+95% of its week is chosen only as a last resort before credits. See
+[When a swap happens](#when-a-swap-happens).
 
 [Organisation affinity](../reference/profile-organisation-affinity.md) restricts
 selection before ranking: the rotator crosses to another organisation only
@@ -104,7 +104,7 @@ amplihack profile usage
 
 ```
 PROFILE      WEEK             W-RESET      SESSION           S-RESET     STATE
-spare        █░░░░░░░░░  12%  10-23 09:00  ░░░░░░░░░░   0%   -           ok
+spare        █░░░░░░░░░  12%  10-20 09:00  ░░░░░░░░░░   0%   -           ok
 personal     ███░░░░░░░  35%  10-22 02:00  ██░░░░░░░░  20%   10-18 15:00 ok
 work (live)  ████░░░░░░  41%  10-21 18:00  ████████░░  88%   10-18 13:00 ok
 times: Europe/London
@@ -115,7 +115,7 @@ The rows are sorted by the rotator's headroom, most room first, and
 `(live)` marks the login in `~/.claude`. Overflow and excluded profiles are
 sorted the same way, so the first row is not always the rotator's next
 pick. Sign-in lifetime preference applies after target eligibility; the
-headroom order here does not include that preference. An exhausted profile,
+headroom order here ignores both sign-in lifetime and weekly renewal. An exhausted profile,
 or one whose probe failed without usable replacement evidence, is not chosen.
 A probe that failed or timed out means
 the account's usage is unknown, not that it is used up: such a profile is not treated as
@@ -129,7 +129,7 @@ amplihack profile rotate --dry-run
 
 ```
 cycle live=work work:s=88%,w=41% personal:s=20%,w=35% spare:s=0%,w=12%
-would swap work->spare live s=88% w=41% target s=0% w=12% reason=threshold
+would swap work->spare live s=88% w=41% target s=0% w=12% target-week-end=2026-10-20T08:00Z reason=threshold
 ```
 
 A dry run probes every profile and prints what it would do. It takes no lock,
@@ -159,7 +159,8 @@ fixture; a spend limit handed to the next cycle in a hand-off file, which
 that cycle passes over once, with one `limit:` line, before the next cycle
 moves to the login on its readings; the same day at
 `--session-at 95 --week-at 98`, where every login below 95% of its session
-is in the first tier, so the rotator moves to the one with the most room now
+is in the first tier and every week ends at the same time, so the rotator
+moves to the one with the most room now
 with no ALERT, records room for a waiting step, and stays without a note
 while the live login is below both thresholds; the 23 November replay, on a
 ledger an older binary wrote, where failing live probes and an old, roomy
@@ -186,7 +187,7 @@ amplihack profile rotate
 
 ```
 2026-10-18T12:40:05Z cycle live=work work:s=88%,w=41% personal:s=20%,w=35% spare:s=0%,w=12%
-2026-10-18T12:40:05Z swap work->spare live s=88% w=41% target s=0% w=12% reason=threshold
+2026-10-18T12:40:05Z swap work->spare live s=88% w=41% target s=0% w=12% target-week-end=2026-10-20T08:00Z reason=threshold
 ```
 
 The same lines go to the log. Afterwards `spare`'s login is in `~/.claude` and
@@ -198,7 +199,7 @@ amplihack profile usage
 
 ```
 PROFILE       WEEK             W-RESET      SESSION           S-RESET     STATE
-spare (live)  █░░░░░░░░░  12%  10-23 09:00  ░░░░░░░░░░   0%   -           ok
+spare (live)  █░░░░░░░░░  12%  10-20 09:00  ░░░░░░░░░░   0%   -           ok
 personal      ███░░░░░░░  35%  10-22 02:00  ██░░░░░░░░  20%   10-18 15:00 ok
 work          ████░░░░░░  41%  10-21 18:00  ████████░░  88%   10-18 13:00 ok
 times: Europe/London
@@ -970,8 +971,8 @@ the last run, when it has fallen or started again, or when the model's week
 can have reached `--week-at`, or 100% for a login that stays live above
 `--week-at`, counted at two points for each point of the all-models week. In
 the other cycles the stored model week stands, and the cycle line gives its
-age as `model-cached=<n>s`. The next
-login is then ranked on its room for them: what is left of the fullest of its
+age as `model-cached=<n>s`. The room used to rank a target
+is what is left of the fullest of its
 session, its all-models week and the week of each named model. A login with no
 figure for the model ranks beside those with one, on its session and
 all-models week, and is read for the model before it is taken. The choice is
@@ -991,7 +992,7 @@ The rotator moves `~/.claude` only to a login that has room now. A login is a
   [When probes fail](#when-probes-fail));
 - both windows are below 100%;
 - its weekly use is at or below `--target-week-max` (95% unless you change
-  it). A login at 98% of its week is never a target, in any kind of swap;
+  it), except for [weekly room above the ceiling](../reference/profile-command.md#weekly-room-above-the-ceiling) as a last resort before credits;
 - no limit on it was handed to the current cycle: a spend limit, a credit
   limit, a session limit or a weekly limit that an agent step, the stop hook
   or `profile note-limit` reported. The next cycle judges it on its readings
@@ -1030,8 +1031,8 @@ On each cycle the rotator compares the live account with the targets:
    `~/.claude` alone. If a login has room but none has enough more than the
    live login, it writes one `stay:` line instead, because the live login
    can still run work. See [When no account has capacity](#when-no-account-has-capacity).
-4. **Upgrade.** If no threshold is reached, it swaps when the best target has
-   at least `--upgrade-margin` more room, unless the last swap was less than
+4. **Upgrade.** If no threshold is reached, it swaps to the first-ranked target
+   with at least `--upgrade-margin` more room, unless the last swap was less than
    `--hold` seconds ago. An upgrade never moves to a login in another
    organisation.
 
@@ -1041,19 +1042,29 @@ still apply. Among
 qualifying plan targets, a known future sign-in end is preferred to an
 unknown end. Later known ends rank ahead of earlier ones, but only up to
 `--sign-in-end-alert-days`: every known end beyond the alert days ranks the
-same, so room decides between those logins. With
+same, so the target ranking decides between those logins. With
 `--sign-in-end-alert-days 0` there is no such cap: a later known end ranks
 first at any distance. An
 unknown end alone does not exclude a login. A login whose reported end has
 passed is never a target, even when its usage probe still answers or the
 sign-in-end margin is disabled. Explicit profile switching also refuses it.
 
-Within equal lifetime preference, the existing capacity order applies:
+When sign-in lifetime, shared use and model class tie, compare these in order.
 
-1. session use below `--session-at` first;
-2. most room, the weeks of the models `--models` names included;
-3. lowest weekly use;
-4. the name that sorts first.
+1. Prefer session use below `--session-at`.
+2. Among logins with session and model room, prefer the earliest future
+   all-models week end. Ends that round to the same hour tie. For example,
+   09:59:30 and 10:00 UTC count as the same renewal. Missing or elapsed
+   ends come last. The rotator checks whether an end has passed before rounding.
+3. Prefer the most room, including the weeks of the models `--models` names.
+4. Prefer the lowest weekly use, then use the remaining [tie breaks](../reference/profile-command.md#ranking).
+
+For example, a qualifying login at 60% whose week renews in ten hours
+comes before one at 10% whose week renews in five days. To check a choice,
+run `amplihack profile rotate --dry-run`. The swap line shows
+`target-week-end=` in UTC when the reading reports an all-models end,
+even if a model week determined the percentage. An earlier renewal alone
+never triggers a move. The same hold and upgrade margin still apply.
 
 Watch traversal, one-shot selection, confirmation and locked reconsideration
 use this preference. A longer-lived login that fails an existing target
@@ -1639,12 +1650,16 @@ leaves the recorded limits as they were does not start one. A cycle after a
 limit record or a reset reads the live login, takes the other logins' figures
 from their last reading while it can still stand, and reads the login it
 chooses before it swaps. A cycle after `--interval` reads the live login,
-then the other logins one at a time, those with the most room on their last
-reading first, and stops reading once it has a login with room. A login
-whose last reading shows its session at or above `--session-at`, or its week
-spent, is not read until the reset that reading states. When the first login
-read has room, a cycle makes two reads however many logins there are. When
-none has room, for example in a rotator that has just started, a cycle can
+then the other logins one at a time. It first rechecks logins whose windows
+have reset, starting with the earliest future all-models week end rounded
+to the nearest hour. Missing and elapsed ends come last in this group.
+Lower weekly use breaks ties, then name. The watch then reads candidates
+whose readings still show room in target order, including weekly renewal.
+It can stop at the first confirmed candidate unless a swap is due.
+That can mean just two reads when the first candidate has room. The watch
+normally skips logins whose last reading shows a full session or a spent
+week until the recorded reset, but rechecks the oldest such reading.
+When none has room, for example in a rotator that has just started, a cycle can
 still read every login its last readings do not rule out. A login whose read
 answers HTTP 429 is passed over for the next one. See
 [Rotate wake](../reference/profile-command.md#rotate-wake).
@@ -3246,7 +3261,7 @@ On each cycle:
    which includes the
    [plan-room swap](../reference/profile-command.md#rotate-plan-room-swap):
    a move to the plan login that has room, is not above `--target-week-max`
-   and qualifies against the live login, with the most room it can use now.
+   and ranks first among those that qualify against the live login.
    When there is no such login below `--session-at`, and no measured plan
    login, the live one included, has room with its session below
    `--session-at`, it looks at overflow: if the earliest plan reset is more than `--overflow-wait`
@@ -3259,8 +3274,8 @@ On each cycle:
    only when the move onto credits cannot be.
 2. While the live login is an overflow profile, it checks every plan
    profile. As soon as one below `--session-at` is eligible, it swaps back,
-   to the one the target rule ranks first (the most room), without waiting
-   for `--hold` or needing `--margin` or `--upgrade-margin`. Otherwise it
+   to the first-ranked plan login with session room by `--margin`, without
+   waiting for `--hold` or needing `--upgrade-margin`. Otherwise it
    stays. A plan login at or above `--session-at` is a way back only off the
    API key, or off a credit profile that cannot spend.
 
@@ -4471,8 +4486,10 @@ API-key profile. See
 1. Plan (subscription) logins with capacity.
 2. Plan logins that pass the target rule but are past a threshold, below
    100% on both windows and with the week at or below `--target-week-max`
-   (`reason=plan-room`): a login below `--session-at` first, then the most
-   room, then the lowest weekly use. A login at or above `--session-at` is
+   (`reason=plan-room`). Prefer a session below `--session-at`, then the
+   earliest future all-models week end among logins with room, then the
+   most room and the lowest weekly use. [The same rounding and unknown end
+   rules apply](#when-a-swap-happens). A login at or above `--session-at` is
    a target too, but ranks after every login below it.
 3. Only when no measured plan login is below 100% on both windows: marked
    credit overflow profiles, tiers 1 to 9.
@@ -4524,9 +4541,9 @@ and [API-key rotation](../reference/profile-command.md#api-key-rotation).
 
 While the API key is live, every cycle checks again and ignores `--hold`.
 As soon as a plan login has capacity, the rotator moves `~/.claude` to it.
-Failing that, it moves to the plan login below 100% on both windows with the
-most room. Failing both, if a credit overflow profile can be used, it moves
-to credits, which cost less than tokens.
+Failing that, it takes the first plan login below 100% on both windows
+in the [target ranking](../reference/profile-command.md#ranking). Failing
+both, it moves to an available credit profile, which costs less than tokens.
 
 When moving from a credit overflow profile to a plan login, or from the API
 key to a plan or credit login, the swap line shows `reason=limit-event` if

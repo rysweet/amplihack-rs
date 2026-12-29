@@ -58,6 +58,8 @@ mod issue_3977;
 /// Issue #3977 part 5: a kept reading whose listed reset has passed.
 #[path = "tests_issue_3977_reset.rs"]
 mod issue_3977_reset;
+#[path = "tests_issue_4158.rs"]
+mod issue_4158;
 /// Issue #3808: lifetime preference through the real walk and cycle.
 #[path = "tests_issue_3808_selection.rs"]
 mod lifetime;

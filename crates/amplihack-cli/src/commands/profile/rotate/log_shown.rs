@@ -15,9 +15,7 @@ use crate::commands::profile::{usage_history, usage_passive};
 #[path = "tests_log_shown.rs"]
 mod tests;
 
-/// What the log shows for one login (issue #1844): the reading the
-/// decision used, and the session and weekly percentages as read. Display
-/// only: no decision reads it.
+/// The decision reading and the figures shown for one login (#1844).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
     pub reading: Reading,
@@ -25,6 +23,8 @@ pub struct Shown {
     pub week: Option<f64>,
     /// The deciding model; `None` denotes the all-models week.
     pub week_model: Option<String>,
+    /// Reported all-models reset, independent of the deciding model.
+    pub week_end: Option<i64>,
     /// Omitted model weeks formatted for the cycle line, including leading commas.
     pub not_counted: String,
     /// The read had not finished when the cycle stopped waiting for it.
@@ -46,12 +46,12 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// The reading and the windows of one probe.
     pub fn of(p: &Probed) -> Self {
         let week = p.windows.deciding_week();
         Self {
             session: p.windows.session.map(|w| w.used),
             week: week.map(|w| w.used),
+            week_end: p.windows.week.and_then(|w| w.resets_at),
             week_model: week.and_then(|w| w.model.map(str::to_owned)),
             still_running: p.still_running,
             ..Self::from_reading(p.reading)
@@ -70,6 +70,7 @@ impl Shown {
             session,
             week,
             week_model: None,
+            week_end: None,
             not_counted: String::new(),
             still_running: false,
             excluded: false,

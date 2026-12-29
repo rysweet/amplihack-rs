@@ -203,7 +203,7 @@ fn a_timed_out_candidate_is_never_the_target() {
     let slow = reading("slow", &timed_out());
     let cands = [measured("a-slow", &slow)];
     // Issue #2910: the ranking (`target::ranked`) replaced `best`.
-    assert!(ranked(&settings(), &cands, 0).is_empty());
+    assert!(ranked(&settings(), &cands, 0, NOW).is_empty());
     // At a threshold with only an unknown candidate there is no swap.
     assert_eq!(
         decide(
@@ -240,7 +240,7 @@ fn a_timed_out_candidate_does_not_hide_a_usable_one() {
     // "a-slow" sorts first, so a tie-break bug would pick it.
     let cands = [measured("a-slow", &slow), measured("b-spare", &spare)];
     assert_eq!(
-        ranked(&settings(), &cands, 0)
+        ranked(&settings(), &cands, 0, NOW)
             .first()
             .map(|(n, h)| (n.as_str(), *h)),
         Some(("b-spare", 90))

@@ -1,7 +1,5 @@
-//! What a cycle saw of each login and why it was or was not a target (issue
-//! #2910): the probe labels and last good readings the decision uses
-//! ([`Extra`]), and the standing of every plan login for the cycle line, the
-//! no-target line and the stay notes ([`Seen`]).
+//! Each cycle's inputs ([`Extra`]) and the standing of its plan logins
+//! for the cycle line, no-target line and stay notes ([`Seen`], #2910).
 //!
 //! [`Extra`] is built once a cycle at the edge ([`Extra::for_cycle`], the one
 //! history read) and passed to every decision of the cycle, so the decision
@@ -194,6 +192,8 @@ pub struct Standing {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Seen {
     pub extra: Extra,
+    /// The decision time, for the wake line to rank the same future resets.
+    pub decided_at: i64,
     /// Evidence for a failed-probe swap made during the post-swap hold, or
     /// for a swap after a failed live re-read (issue #3489).
     pub(in crate::commands::profile::rotate) failed_probe_use: Option<Evidence>,
@@ -314,8 +314,7 @@ impl Seen {
     }
 }
 
-/// The cycle's [`Seen`] for the plan candidates in `probes` and the plan
-/// logins `snap` skipped as `no account`; the caller sets the rest.
+/// Standings of plan candidates and skipped logins. The caller sets the rest.
 pub fn build(
     snap: &Snap,
     extra: Extra,
@@ -373,6 +372,7 @@ pub fn build(
     }
     Seen {
         extra,
+        decided_at: now,
         logins,
         week_max,
         ..Seen::default()

@@ -332,7 +332,7 @@ pub fn decide(
 ) -> Decision {
     let lr = target::live_room(live, false);
     if needs_swap(s, live) {
-        let ranked = target::ranked(s, candidates, target::relief_floor(lr, s.margin));
+        let ranked = target::ranked(s, candidates, target::relief_floor(lr, s.margin), now);
         let Some((to, _)) = ranked.first() else {
             return Decision::Alert;
         };
@@ -353,7 +353,8 @@ pub fn decide(
     if held(s.hold, swapped_at, now) {
         return Decision::Stay;
     }
-    match target::ranked(s, candidates, target::upgrade_floor(room, s.upgrade_margin)).first() {
+    let floor = target::upgrade_floor(room, s.upgrade_margin);
+    match target::ranked(s, candidates, floor, now).first() {
         Some((to, _)) => Decision::Swap {
             to: (*to).clone(),
             reason: Reason::Upgrade,

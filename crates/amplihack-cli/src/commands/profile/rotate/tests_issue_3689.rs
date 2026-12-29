@@ -133,7 +133,7 @@ fn the_ranking_puts_model_room_before_the_session_tier() {
             &reading(start, 96.0, 60.0, &[(50.0, start + 60)]),
         );
         let candidates = [spent, roomy];
-        let ranked = target::ranked(&ctx.settings, &candidates, 0);
+        let ranked = target::ranked(&ctx.settings, &candidates, 0, start);
         let names: Vec<&str> = ranked.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["roomy", "spent"]);
     });
