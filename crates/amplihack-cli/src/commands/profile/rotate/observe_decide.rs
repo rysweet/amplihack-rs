@@ -70,11 +70,21 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         measured_at,
         t,
     );
+    if live_name.is_none() {
+        probe.reading = probe.for_models(s.models).reading;
+    }
     // Issue #3181: a reading below the window's highest is decided at that highest; probes stay.
     let high = ledger.as_ref().map(|l| &l.high_water);
-    let floor = |n: &ProfileName, p: Probed| match high {
-        Some(h) => h.floor(n.as_str(), &p, t),
-        None => p,
+    // The reading already counts only the selected weeks. Give the same
+    // windows to the peak, ranking and overflow rules on their own copy.
+    let floor = |n: Option<&ProfileName>, mut p: Probed| {
+        p.windows
+            .week_models
+            .retain(|w| s.models.counts_week(&w.label));
+        match high.zip(n) {
+            Some((h, n)) => h.floor(n.as_str(), &p, t),
+            None => p,
+        }
     };
     let mut measured: Vec<Measured> = probes
         .iter()
@@ -83,7 +93,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
                 reading: reading_used(&extra, name, p),
                 ..p.clone()
             };
-            Measured::new(name.clone(), &floor(name, used)).marked(&extra)
+            Measured::new(name.clone(), &floor(Some(name), used)).marked(&extra)
         })
         .collect();
     // #3627, #3768, #3997: a login in `Extra::kept_out` has no room this cycle whatever its reading:
@@ -97,7 +107,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let raw = if snap.ended_owner.is_some() {
         Probed::excluded()
     } else {
-        live_name.map_or_else(|| probe.clone(), |n| floor(n, probe.clone()))
+        floor(live_name, probe.clone())
     };
     let overflow = snap.decision_overflow();
     let is_overflow = |n: &ProfileName| overflow.iter().any(|e| &e.name == n);
@@ -279,6 +289,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         (_, tag) => tag,
     };
     let mut seen = target_seen::build(snap, extra, &probes, s.target_week_max, t);
+    seen.models = s.models;
     seen.extra.full.retain(|n, _| full.contains(n));
     // Issue #3538: plan logins passed over at --session-at, for their lines.
     if Tag::on_overflow(tag) {

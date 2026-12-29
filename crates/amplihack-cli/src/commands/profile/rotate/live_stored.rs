@@ -60,7 +60,7 @@ pub(super) fn newer_direct(
         return None;
     }
     let mut p = Probed::from_report(&report);
-    if super::forced::passed(ctx, &p, t) {
+    if super::forced::passed(ctx, &p.for_models(ctx.settings.models), t) {
         return None;
     }
     // A direct read: never judged as a stale cached one (issue #1970).
@@ -280,7 +280,12 @@ pub(in crate::commands::profile::rotate) fn last_due(
     let near = near(now, rate, s, ahead);
     // The weeks: each from its own newest reading, with what it is carried or
     // raised to, and, past the age limit, as the last reading has it.
-    let weeks = || std::iter::once(Figure::Week).chain(LimitModel::ALL.map(Figure::Model));
+    let weeks = || {
+        let models = LimitModel::ALL
+            .into_iter()
+            .filter(|m| s.models.counts_week(m.noun()));
+        std::iter::once(Figure::Week).chain(models.map(Figure::Model))
+    };
     let named = |f: &Figure| !matches!(f, Figure::Model(m) if !s.models.contains(*m));
     let point = |f: Figure| {
         let held = steepest(f).filter(|(_, w, _)| open(w));
@@ -313,10 +318,9 @@ pub(in crate::commands::profile::rotate) fn last_due(
         };
         used >= week_at - f64::from(s.margin)
     };
-    let counted = |f: &Figure| s.models.is_empty() || named(f);
     let no_rate = |f: &Figure| match f {
         Figure::Session => rate.is_none(),
-        f => counted(f) && flat(*f),
+        f => flat(*f),
     };
     let too_old = (std::iter::once(Figure::Session).chain(weeks()))
         .find(|f| late(since(*f)) && no_rate(f))

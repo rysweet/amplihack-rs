@@ -199,8 +199,8 @@ pub struct Seen {
     pub(in crate::commands::profile::rotate) failed_probe_use: Option<Evidence>,
     /// Issue #3728, point 13: what let a swap through the post-swap hold.
     pub hold_ended: Option<HoldEnd>,
-    /// Every plan login the cycle measured, and every one it skipped without
-    /// reading (issue #2910), so a login whose room was never read is counted.
+    pub models: super::super::settings::HostModels,
+    /// Every plan login measured or skipped (issue #2910).
     pub logins: BTreeMap<ProfileName, Standing>,
     /// The decision may make a confirmed organisation crossing.
     pub may_cross: bool,

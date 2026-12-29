@@ -310,7 +310,7 @@ fn model_weeks(
     let unread = p.reading == Reading::Failed || p.unknown || p.still_running;
     // Issue #3707: a reading the rotator made, not the status line's stored
     // one, which may predate per-model weeks (#3347), and that reported none.
-    let none = !unread && !p.passive && p.windows.model_account.is_none();
+    let none = !unread && !p.passive && no_counted_weeks(ctx, p);
     let stored;
     let models: &[UsageWindow] = if unread {
         stored = model_evidence::stored_for(ctx, m, to);
@@ -319,11 +319,26 @@ fn model_weeks(
         &p.windows.week_models
     };
     let kept_none = unread && kept_none(ctx, to, used_at, now);
-    let known = ((none || kept_none) && models.is_empty()) || models.iter().any(current);
-    let full = models.iter().any(|w| {
+    let mut counted = models
+        .iter()
+        .filter(|w| ctx.settings.models.counts_week(&w.label));
+    let known =
+        ((none || kept_none) && counted.clone().next().is_none()) || counted.clone().any(current);
+    let full = counted.any(|w| {
         (current(w) || (!unread && w.resets_at.is_none())) && w.used_percentage >= threshold
     });
     (known, full)
+}
+
+/// A probe that reported only omitted weeks also reported no counted
+/// weeks. Preserve the distinction from an account whose weeks were cleared.
+fn no_counted_weeks(ctx: &Ctx, p: &Probed) -> bool {
+    let w = &p.windows;
+    (w.model_account.is_none() || !w.week_models.is_empty())
+        && !w
+            .week_models
+            .iter()
+            .any(|m| ctx.settings.models.counts_week(&m.label))
 }
 
 /// Issue #3724: the reading the watch kept of `to` is one the rotator made
@@ -336,6 +351,6 @@ fn kept_none(ctx: &Ctx, to: &ProfileName, used_at: i64, now: i64) -> bool {
     };
     let w = &p.windows;
     let figures = w.session.is_some() || w.week.is_some();
-    let none = w.model_account.is_none() && w.week_models.is_empty();
+    let none = no_counted_weeks(ctx, p);
     !p.passive && !p.carried && figures && none && used_at <= at && at <= now
 }

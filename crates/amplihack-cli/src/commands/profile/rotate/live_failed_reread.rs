@@ -144,8 +144,11 @@ pub(super) fn after(
     let Some(stale) = stale else {
         return Ok(m);
     };
-    let model_week = (m.probed.as_ref())
-        .is_some_and(|(p, _)| p.windows.model_week_reached(ctx.settings.week_at));
+    let model_week = (m.probed.as_ref()).is_some_and(|(p, _)| {
+        p.for_models(ctx.settings.models)
+            .windows
+            .model_week_reached(ctx.settings.week_at)
+    });
     if model_week || live_limit_counted(snap, name, &m) {
         return Ok(m);
     }

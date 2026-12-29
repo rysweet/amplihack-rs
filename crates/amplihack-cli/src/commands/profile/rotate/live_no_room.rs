@@ -59,9 +59,8 @@ impl Evidence {
 }
 
 /// Whether the model `m`'s week counts for the host's room.
-pub(super) fn counts(s: &Settings, m: LimitModel) -> bool {
-    (s.models.is_empty() || s.models.contains(m))
-        && !s.overflow_ignores_model_week.contains(m.noun())
+pub(in crate::commands::profile::rotate) fn counts(s: &Settings, m: LimitModel) -> bool {
+    s.models.counts_week(m.noun()) && !s.overflow_ignores_model_week.contains(m.noun())
 }
 
 /// What the last good reading `p` of the live login shows full at `t`, if

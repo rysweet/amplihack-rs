@@ -136,7 +136,8 @@ pub(super) fn fresh_probe(
     // direct reading and never checked as a stale cached one.
     p.passive = false;
     super::super::observe::model_evidence::reread(ctx, to, old, &mut p, m, (ctx.now)());
-    lines.push(fresh_msg::stale(to, &Shown::of(old), &Shown::of(&p)));
+    let shown = |p: &Probed| Shown::of(&p.for_models(ctx.settings.models));
+    lines.push(fresh_msg::stale(to, &shown(old), &shown(&p)));
     if damped && !swap_back::room(&p.reading, &ctx.settings) {
         lines.push(fresh_msg::still_damped(to));
     }
@@ -256,7 +257,9 @@ pub(in crate::commands::profile::rotate) fn taken_at(
 
 /// A probe's per-model week reaches `--week-at`.
 pub(super) fn probe_full(ctx: &Ctx, p: &Probed) -> bool {
-    p.windows.model_week_reached(ctx.settings.week_at)
+    p.for_models(ctx.settings.models)
+        .windows
+        .model_week_reached(ctx.settings.week_at)
 }
 
 /// Issue #3689: whether [`probe_full`] rejects the target `to`. It does not
@@ -276,7 +279,10 @@ pub(super) fn model_rejects(ctx: &Ctx, m: &Measurement, to: &ProfileName, p: &Pr
 fn named_only(ctx: &Ctx, p: &Probed) -> bool {
     let s = &ctx.settings;
     let named = s.overflow_ignores_model_week;
-    p.windows.ignored_model(s.week_at, named).is_some()
+    p.for_models(s.models)
+        .windows
+        .ignored_model(s.week_at, named)
+        .is_some()
 }
 
 /// Issue #4103: the decision's one confirming read answered for another login

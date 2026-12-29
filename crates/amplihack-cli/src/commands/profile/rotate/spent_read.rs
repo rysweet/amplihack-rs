@@ -131,8 +131,9 @@ fn spending_until(p: &Probed, s: &Settings, now: i64, ceiling: u8) -> Option<i64
         .filter(|w| w.used >= 100.0 || w.used > ceiling)
         .and_then(|w| open(w.resets_at));
     let models = p.windows.week_models.iter().filter_map(|w| {
-        let spending =
-            w.used_percentage >= 100.0 && !s.overflow_ignores_model_week.contains(&w.label);
+        let spending = s.models.counts_week(&w.label)
+            && w.used_percentage >= 100.0
+            && !s.overflow_ignores_model_week.contains(&w.label);
         open(w.resets_at).filter(|_| spending)
     });
     week.into_iter().chain(models).max()

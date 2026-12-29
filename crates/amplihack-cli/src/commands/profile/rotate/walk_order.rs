@@ -69,12 +69,16 @@ pub(super) fn order(
             kept.is_some_and(|old| old.same(a))
         });
         let kept = ctx.stored.kept(&name).filter(|_| same);
-        if let Some((_, p)) = kept.filter(|(_, p)| reset_since(p, at)) {
+        if let Some((_, p)) = kept.filter(|(_, p)| reset_since(&p.for_models(s.models), at)) {
             reset.push((week_known(p, at), name));
             continue;
         }
         let standing = kept.and_then(|_| ctx.stored.usable(&name, at, i64::MAX));
-        match standing.filter(|p| models_belong(ctx, snap, &name, p)) {
+        match standing
+            .as_ref()
+            .filter(|p| models_belong(ctx, snap, &name, p))
+            .map(|p| p.for_models(s.models))
+        {
             Some(p) if fresh::post::below(s, &name, &p) => {
                 room.push(Measured::new(name, &p).elsewhere(elsewhere));
             }

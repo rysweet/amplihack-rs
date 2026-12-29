@@ -107,10 +107,11 @@ pub(super) fn kept_no_room(
     belongs: impl Fn(&Probed) -> bool,
 ) -> Option<Probed> {
     let p = ctx.stored.usable(name, at, i64::MAX)?;
-    let open = p.windows.session.is_some_and(|w| w.resets_at.is_some());
-    let measured = matches!(p.reading, Reading::Measured { .. });
-    let m = Measured::new(name.clone(), &p);
     let s = &ctx.settings;
+    let selected = p.for_models(s.models);
+    let open = p.windows.session.is_some_and(|w| w.resets_at.is_some());
+    let measured = matches!(selected.reading, Reading::Measured { .. });
+    let m = Measured::new(name.clone(), &selected);
     let short = target::fit(&m, s.target_week_max).is_ok_and(|r| u16::from(r) < floor);
     let no_room = short || !session_room::has_room(s, bound, &m);
     (open && measured && belongs(&p) && no_room).then_some(p)
@@ -138,10 +139,11 @@ pub(super) fn is_due(ctx: &Ctx, snap: &Snap, m: &Measurement) -> bool {
     let s = &ctx.settings;
     let no_move = matches!(m.decision, Decision::Alert | Decision::Stay);
     let live = match &m.probed {
-        Some((p, _)) if m.seen.live_judged => {
-            p.windows
-                .judged_live(m.live, s.week_at, s.overflow_ignores_model_week)
-        }
+        Some((p, _)) if m.seen.live_judged => p.for_models(s.models).windows.judged_live(
+            m.live,
+            s.week_at,
+            s.overflow_ignores_model_week,
+        ),
         _ => m.live,
     };
     let stays = || {
@@ -233,7 +235,7 @@ fn line(
     let kept: Vec<Measured> = probes
         .iter()
         .filter(|(n, _)| plan.contains(n))
-        .map(|(n, p)| Measured::new(n.clone(), p).marked(&m.seen.extra))
+        .map(|(n, p)| Measured::new(n.clone(), &p.for_models(s.models)).marked(&m.seen.extra))
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();
     let floor = target::relief_floor(target::live_room(&m.live, not_run), s.margin).max(aged);

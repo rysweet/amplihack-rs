@@ -25,6 +25,7 @@ pub struct Shown {
     pub week: Option<f64>,
     /// The deciding model; `None` denotes the all-models week.
     pub week_model: Option<String>,
+    pub not_counted: String,
     /// The read had not finished when the cycle stopped waiting for it.
     pub still_running: bool,
     /// Issue #2218: the live login of an excluded profile, never probed.
@@ -68,6 +69,7 @@ impl Shown {
             session,
             week,
             week_model: None,
+            not_counted: String::new(),
             still_running: false,
             excluded: false,
             cached: None,
@@ -148,10 +150,10 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
     let (mut live, mut others) = shown(m, snap.live_excluded, now);
     let probes = m.probed.as_ref().map_or(&[][..], |(_, p)| p.as_slice());
     let live_probe = m.probed.as_ref().map(|(p, _)| p);
-    live.model_cached = live_probe.and_then(|p| model_age(p, m.measured_at, now));
+    live.model_cached = live_probe.and_then(|p| model_age(p, &live, m.measured_at, now));
     for (name, shown) in &mut others {
         let stored = probes.iter().find(|(n, _)| n == name).map(|(_, p)| p);
-        shown.model_cached = stored.and_then(|p| model_age(p, m.measured_at, now));
+        shown.model_cached = stored.and_then(|p| model_age(p, shown, m.measured_at, now));
         if let Some(at) = stored
             .filter(|p| p.carried && p.reading != Reading::Failed)
             .and_then(|p| p.observed_at)
@@ -164,7 +166,7 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
     let mut cached_figures = |name: &ProfileName| {
         let history = history.get_or_insert_with(|| usage_history::last_observations(root, now));
         let report = usage_passive::last_good(root, name, now, history.get(name.as_str()))?;
-        let figures = Shown::of(&Probed::from_report(&report));
+        let figures = Shown::for_models(&Probed::from_report(&report), ctx.settings.models);
         (figures.reading != Reading::Failed).then_some((report.observed_at?, figures))
     };
     if let Some(label) = m.seen.extra.live_label {
@@ -261,10 +263,10 @@ fn annotate_failure(
 fn shown_all(m: &Measurement) -> (Shown, Vec<(ProfileName, Shown)>) {
     match &m.probed {
         Some((live, probes)) => (
-            Shown::of(live),
+            Shown::for_models(live, m.seen.models),
             probes
                 .iter()
-                .map(|(n, p)| (n.clone(), Shown::of(p)))
+                .map(|(n, p)| (n.clone(), Shown::for_models(p, m.seen.models)))
                 .collect(),
         ),
         None => (
@@ -341,8 +343,9 @@ fn usage_figures(r: &Shown, sep: &str) -> String {
         .week_model
         .as_ref()
         .map_or_else(String::new, |m| format!("({m}){}", r.model_age(sep)));
+    let extra = if sep == "," { &r.not_counted[..] } else { "" };
     format!(
-        "s={}%{sep}w={}{origin}{}{note}",
+        "s={}%{sep}w={}{origin}{}{extra}{note}",
         pct(session),
         week(w),
         r.age(sep)

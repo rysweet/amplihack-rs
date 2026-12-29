@@ -198,7 +198,7 @@ fn counted(
         };
         let live = live.as_str();
         let measured = model_limit::measured(limits, live, weeks);
-        let host = s.models.is_empty() || s.models.contains(m);
+        let host = s.models.counts_week(m.noun());
         host && limits
             .get(live, m)
             .is_some_and(|r| r.stands(m, t, (&measured, s.week_at)))

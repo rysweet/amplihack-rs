@@ -150,6 +150,7 @@ pub(super) fn apply<'a>(
             now,
         );
         model_limit::apply(probe, &counted, (name, ctx.settings.week_at), now);
+        probe.reading = probe.for_models(ctx.settings.models).reading;
     }
 }
 
@@ -206,6 +207,7 @@ pub(in crate::commands::profile::rotate) fn reread(
     evidence_again(ctx, name, &old, probe, m, (&ledger, cut), now);
     let (counted, week_at) = (limits.counted(ctx.settings.models), ctx.settings.week_at);
     model_limit::apply(probe, &counted, (name, week_at), now);
+    probe.reading = probe.for_models(ctx.settings.models).reading;
 }
 
 /// Issue #3706: `probes` as measured, without the weeks the records of a

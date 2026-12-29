@@ -50,9 +50,9 @@ impl Reading {
     /// any state other than ok or exhausted, is a failed probe. An exhausted
     /// report keeps both figures, with the window that ran out raised to 100.
     ///
-    /// Issue #3284: the week figure is the largest of the all-models week and
-    /// every per-model week, and a model week at 100 or more is an exhausted
-    /// week, so a login whose week for one model is used up has no room.
+    /// The raw reading counts every model week (#3284). After merging stored
+    /// evidence, rotation selects the weeks with `Probed::for_models` (#4153).
+    /// This keeps every observation available for storage and reporting.
     pub fn from_report(r: &UsageReport) -> Self {
         let used = |w: &Option<UsageWindow>| w.as_ref().map(|w| w.used_percentage);
         let models = r.week_models.iter().map(|w| w.used_percentage);
