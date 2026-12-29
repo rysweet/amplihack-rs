@@ -11,6 +11,7 @@ use super::super::decide::Probed;
 use super::super::decide::target_seen::tests_issue_2910_fixture::{
     Fleet, clock, fleet, name, reporter_deployed, set_clock,
 };
+use super::super::inflight::InFlight;
 use super::super::measure::{self, Gathered, Live, ProbeLabel};
 use super::super::observe::{Measurement, Snap};
 use super::super::settings::Settings;
@@ -19,6 +20,7 @@ use super::super::tests_revalidate_cause::ctx_with;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_cmd::Probe;
+use crate::commands::profile::usage_direct::reason::HTTP_429;
 use crate::commands::profile::usage_parse::{UsageReport, UsageState, UsageWindow};
 use crate::commands::profile::usage_source::Source;
 use std::cell::Cell;
@@ -31,13 +33,14 @@ const HOUR: i64 = 3600;
 type Shown = (f64, f64, i64, Source);
 
 thread_local! {
+    static REFUSED: Cell<bool> = const { Cell::new(false) };
     static LIVE: Cell<Shown> = const { Cell::new((0.0, 0.0, 0, Source::Direct)) };
     /// When the live login's week resets, whatever its session does.
     static WEEK_ENDS: Cell<i64> = const { Cell::new(0) };
 }
 
 /// The live login's reading, as the production mapping gives it.
-fn live() -> Probed {
+fn live() -> (Probed, Option<ProbeLabel>) {
     let (session, week, resets, source) = LIVE.with(Cell::get);
     let window = |label: &str, used, resets| UsageWindow {
         label: label.into(),
@@ -51,7 +54,20 @@ fn live() -> Probed {
         week_all: Some(window("week", week, WEEK_ENDS.get())),
         ..UsageReport::empty(UsageState::Ok)
     };
-    measure::reading("work", &Probe::read(report, source))
+    let mut probe = Probe::read(report, source);
+    if !REFUSED.get() || source != Source::Fallback {
+        return (measure::reading("work", &probe), None);
+    }
+    probe.direct_failure = Some(HTTP_429);
+    let mut reads = InFlight::with_cancel(Duration::MAX, Default::default());
+    let make = |_: &&str| {
+        let p = probe.clone();
+        Box::new(move || p) as super::super::inflight::Job<Probe>
+    };
+    let (_, p, label) = measure::gather(&mut reads, &["work"], make, measure::Wait::Full)
+        .pop()
+        .unwrap();
+    (p, label)
 }
 
 fn read(
@@ -66,7 +82,15 @@ fn read(
         .iter()
         .map(|c| (c.clone(), rd(10.0, 10.0, None)))
         .collect();
-    (live(), None, others, Vec::new())
+    // A stale first read can also meet the 429 only on its re-read.
+    let (p, label) = if LIVE.get().3 == Source::Passive {
+        let (s, w, resets, _) = LIVE.get();
+        LIVE.set((s, w, resets, Source::Fallback));
+        (rd(s, w, Some(clock() - 90)), None)
+    } else {
+        live()
+    };
+    (p, label, others, Vec::new())
 }
 
 fn measured(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
@@ -74,7 +98,7 @@ fn measured(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
 }
 
 fn reread_live(_: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLabel>) {
-    (live(), None)
+    live()
 }
 
 /// Runs a watch cycle for each of `shown`, at its seconds after the first and
@@ -83,8 +107,17 @@ fn reread_live(_: &Ctx, _: &ProfileName, _: Duration) -> (Probed, Option<ProbeLa
 /// the move was.
 fn watch(
     shown: impl IntoIterator<Item = (i64, Shown)>,
+    stayed: impl FnMut(&Ctx, &Fleet),
+) -> (Option<i64>, Fleet) {
+    replay(shown, false, stayed)
+}
+
+fn replay(
+    shown: impl IntoIterator<Item = (i64, Shown)>,
+    refused: bool,
     mut stayed: impl FnMut(&Ctx, &Fleet),
 ) -> (Option<i64>, Fleet) {
+    REFUSED.set(refused);
     let f = fleet(&[], &[]);
     let (t0, resets) = (clock(), clock() + 3 * HOUR);
     WEEK_ENDS.set(resets + 3 * 86_400);
@@ -93,6 +126,9 @@ fn watch(
         upgrade_margin: 99,
         ..reporter_deployed()
     };
+    if refused {
+        ctx.settings.interval = 30;
+    }
     ctx.now = clock;
     ctx.reread = Some(|_, _, _| (rd(10.0, 10.0, None), None));
     ctx.reread_live = Some(reread_live);
@@ -230,4 +266,142 @@ fn text_answers_are_taken_once_the_session_passes_the_last_reading() {
     assert_eq!(taken[4..], after, "{}", f.log());
     assert_eq!(f.log().matches(" reset: work ").count(), 1, "{}", f.log());
     assert_eq!(week_peak(&f), 0.0, "{}", f.log());
+}
+
+// Issue #4155. Times are offsets on the fixture clock. Give the last good
+// reading and each later answer the same window, as in the reported traces.
+fn direct((at, session): (i64, u8)) -> (i64, Shown) {
+    (at, (session.into(), 20.0, 0, Source::Direct))
+}
+
+#[test]
+fn repeated_fallback_after_429_keeps_the_rise_until_the_move() {
+    for (source, refused, fraction, week) in [
+        (Source::Fallback, true, 0.0, 20.0),
+        (Source::Fallback, true, 0.4, 20.0),
+        (Source::Fallback, true, 0.0, 20.4),
+        (Source::Direct, true, 0.0, 20.0),
+        (Source::Fallback, false, 0.0, 20.0),
+    ] {
+        let rise = [(0, 70.0), (60, 74.0), (120, 78.0)]
+            .map(|(at, s)| (at, (s + fraction, week, 0, Source::Direct)));
+        let repeats = (1..=8).map(|k| (120 + k * 60, (78.0, 20.0, 0, source)));
+        let (moved, f) = replay(rise.into_iter().chain(repeats), refused, |_, _| {});
+        if refused && source == Source::Fallback {
+            let at = moved.unwrap_or_else(|| panic!("no move: {}", f.log()));
+            assert!(
+                at > 120 && 78.0 + fraction + (at - 120) as f64 / 15.0 < 95.0,
+                "{}",
+                f.log()
+            );
+        } else {
+            assert!(moved.is_none(), "{}", f.log());
+        }
+    }
+}
+
+#[test]
+fn lower_fallback_after_429_does_not_replace_good_readings_between_drops() {
+    let old = (14.0, 96.0, 0, Source::Fallback);
+    let shown = [
+        (0, (17.0, 96.0, 0, Source::Direct)),
+        (61, old),
+        (122, old),
+        (184, old),
+        (242, (22.0, 97.0, 0, Source::Direct)),
+        (303, old),
+        (365, old),
+        (426, old),
+        (484, (31.0, 98.0, 0, Source::Direct)),
+    ];
+    let (moved, f) = replay(shown, true, |ctx, f| {
+        let (_, p) = ctx.stored.kept(&name("work")).unwrap();
+        assert_ne!(p.windows.session.unwrap().used, 14.0, "{}", f.log());
+    });
+    assert!(moved.is_some(), "{}", f.log());
+}
+
+// The first and last refusals and the limits are from the report. Space
+// intermediate cycles about a minute apart where only the range was given.
+fn before_limit(good: &[(i64, u8)], old: f64, times: &[i64], limit: i64) {
+    let rise = good.iter().copied().map(direct);
+    let drops = times
+        .iter()
+        .map(|&at| (at, (old, 20.0, 0, Source::Fallback)));
+    let (moved, f) = replay(rise.chain(drops), true, |_, _| {});
+    assert!(
+        moved.is_some_and(|at| at >= times[0] && at < limit),
+        "{old}: {}",
+        f.log()
+    );
+}
+
+#[test]
+fn lower_fallback_after_429_keeps_the_steepest_rise_as_use_slows() {
+    before_limit(
+        &[(0, 49), (55, 53), (110, 56), (165, 58), (219, 60)],
+        58.0,
+        &[
+            275, 330, 385, 440, 495, 550, 605, 660, 715, 770, 828, 883, 939,
+        ],
+        941,
+    );
+}
+
+#[test]
+fn lower_fallback_after_429_keeps_the_rise_after_an_idle_spell() {
+    before_limit(
+        &[
+            (0, 48),
+            (56, 52),
+            (111, 55),
+            (167, 55),
+            (222, 55),
+            (277, 61),
+        ],
+        55.0,
+        &[335, 392, 449, 506, 564, 621, 678, 735, 792, 849, 907],
+        925,
+    );
+}
+
+#[test]
+fn repeated_fallback_after_429_cannot_renew_a_flat_reading() {
+    for source in [Source::Fallback, Source::Passive] {
+        let repeats = [60, 180, 300, 360].map(|at| (at, (40.0, 20.0, 0, source)));
+        let (moved, f) = replay(
+            [direct((0, 40))].into_iter().chain(repeats),
+            true,
+            |_, _| {},
+        );
+        assert!(moved.is_some_and(|at| at > 300), "{source:?}: {}", f.log());
+    }
+}
+
+#[test]
+fn fallback_after_429_can_show_new_use_or_a_new_window() {
+    for (s, w, at, later, week_shift) in [
+        (45.0, 10.0, 60, 0, 0),
+        (40.0, 25.0, 60, 0, 0),
+        (40.0, 20.0, 60, 2 * HOUR, 0),
+        (40.0, 20.0, 60, 0, 7 * 24 * HOUR),
+        // The old session ended. The new reset is within the rounding tolerance.
+        (40.0, 20.0, 3 * HOUR + 1, HOUR / 2, 0),
+        (41.0, 20.0, 60, 0, 0),
+    ] {
+        let shown = [direct((0, 40)), (at, (s, w, later, Source::Fallback))];
+        let mut last = None;
+        let (moved, f) = replay(shown, true, |ctx, _| {
+            last = ctx.live_series.accepted(&name("work"));
+            WEEK_ENDS.set(WEEK_ENDS.get() + week_shift);
+        });
+        assert!(moved.is_none(), "{}", f.log());
+        let held = last.unwrap();
+        assert_eq!(
+            (held.session, held.week, held.at),
+            (s, w, clock()),
+            "{}",
+            f.log()
+        );
+    }
 }

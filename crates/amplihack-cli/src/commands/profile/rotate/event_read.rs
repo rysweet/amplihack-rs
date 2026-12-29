@@ -56,7 +56,7 @@
 
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{ModelAccount, Probed, Win};
-use super::super::fresh::read_at;
+use super::super::fresh::{live::old_text, read_at};
 use super::super::identify::{Account, LiveId, Skip};
 use super::super::ledger::high_water::reset_seen::{Lows, Rechecked};
 use super::super::measure::{self, Gathered, Live};
@@ -374,14 +374,9 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
     if ctx.watch && !ctx.read_only {
         return walk::measure(ctx, snap, read, live, c, (to_read, spent), &unbound);
     }
-    let gathered = read(
-        ctx,
-        snap,
-        live,
-        (&to_read, &unbound),
-        measured_at,
-        Instant::now(),
-    );
+    let batch = (&to_read[..], &unbound[..]);
+    let mut gathered = read(ctx, snap, live, batch, measured_at, Instant::now());
+    old_text::resolve(ctx, snap, measured_at, &mut gathered.0, &mut gathered.1);
     decide::on(ctx, snap, &c, gathered, spent, None)
 }
 
@@ -389,7 +384,12 @@ pub(in crate::commands::profile::rotate) fn measure_and_decide_by(
 /// `name` now: it reports none, or they were read under the login's bound
 /// account and the login's record still names that account
 /// ([`model_evidence::expected`]).
-pub(super) fn models_belong(ctx: &Ctx, snap: &Snap, name: &ProfileName, p: &Probed) -> bool {
+pub(in crate::commands::profile::rotate) fn models_belong(
+    ctx: &Ctx,
+    snap: &Snap,
+    name: &ProfileName,
+    p: &Probed,
+) -> bool {
     p.windows.week_models.is_empty()
         || snap
             .measured_account(name)

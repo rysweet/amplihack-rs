@@ -190,7 +190,7 @@ pub(in crate::commands::profile::rotate) struct Due {
 /// `name`, when a swap off it is due on them at `t` although this cycle has
 /// no reading of it to decide on; `None` when the login may stay. `week` is
 /// the week figure to take with the series' last point, the series' own
-/// when `None`. `failed` is the label of a live read that failed, `None`
+/// when `None`. `failed` holds the failed live probe and its label, `None`
 /// for a stale reading that stands. `t` is the measurement's time, for the
 /// walk and the live step alike, so both judge the stay at one instant.
 ///
@@ -231,10 +231,10 @@ pub(in crate::commands::profile::rotate) fn last_due(
     name: &ProfileName,
     t: i64,
     week: Option<f64>,
-    failed: Option<Option<ProbeLabel>>,
+    failed: Option<(&Probed, Option<ProbeLabel>)>,
 ) -> Option<Due> {
     let (series, s) = (&ctx.live_series, &ctx.settings);
-    let refused = failed.is_some_and(is_429);
+    let refused = failed.is_some_and(|(_, label)| is_429(label));
     if refused && s.credit_fallback.is(name) {
         return None;
     }
@@ -297,16 +297,26 @@ pub(in crate::commands::profile::rotate) fn last_due(
     };
     let late = |at: i64| refused && t.saturating_sub(at).max(0).unsigned_abs() > limit;
     let read = late(good).then(|| last_weeks(ctx, name, t)).flatten();
+    // A repeated fallback can still supply a model week (#4155). Count it
+    // toward the threshold and the room needed at the original age limit.
+    let repeat = failed.filter(|_| refused).map(|(p, _)| p);
+    let model = repeat.and_then(|p| Some(p.windows.deciding_week()?.used));
+    let repeat_models = repeat.map(|p| Point {
+        weeks: Weeks::of(p),
+        ..Point::default()
+    });
     let read = |f: Figure| match took(f) {
         Some((_, w)) => Some(w.used),
         None => (read
             .and_then(|p| Some(p.figure(f).filter(open)?.used))
             .into_iter())
         .chain(raised(f))
+        .chain(repeat_models.and_then(|p| Some(p.figure(f)?.used)))
         .reduce(f64::max),
     };
     let week_at = f64::from(s.week_at);
     let full = (weeks().filter(named).filter_map(|f| point(f)?.1))
+        .chain(model)
         .filter(|w| *w >= week_at)
         .reduce(f64::max);
     let flat = |f: Figure| {
@@ -357,18 +367,6 @@ fn last_weeks(ctx: &Ctx, name: &ProfileName, t: i64) -> Option<Point> {
         ..Point::default()
     });
     kept.or_else(|| stored_full(ctx, name, t))
-}
-
-/// Issue #3962, review finding 1: the time of the live login's last good
-/// reading when a 429 stay on it ends at `t` for that reading's age alone
-/// (`i64::MIN` when none is usable); `None` otherwise.
-pub(in crate::commands::profile::rotate) fn aged(
-    ctx: &Ctx,
-    name: &ProfileName,
-    t: i64,
-    label: Option<ProbeLabel>,
-) -> Option<i64> {
-    last_due(ctx, name, t, None, Some(label)).and_then(|d| d.aged)
 }
 
 /// Issue #2889: the cached probe `cached` with the held reading `h` in place

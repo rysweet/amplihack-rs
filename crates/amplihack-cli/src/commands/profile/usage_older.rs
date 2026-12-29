@@ -123,6 +123,23 @@ pub fn answer_older(last: [Option<Figure>; 2], new: [Option<Figure>; 2], now: i6
     !current(last[0], new[0], now) && (older(0) || older(1))
 }
 
+/// Issue #4155: a fallback repeating both figures after HTTP 429 does
+/// not renew them. Text gives whole points, so a difference smaller than
+/// one point in either direction can be the same reading. A later window
+/// is new evidence. A login with no session window has zero session use.
+pub fn repeats(last: [Option<Figure>; 2], new: [Option<Figure>; 2], now: i64) -> bool {
+    let session = |s: Option<Figure>| s.map_or(0.0, |s| s.0);
+    let Some(((week, end), (used, reset))) = last[1].zip(new[1]) else {
+        return false;
+    };
+    (session(last[0]) - session(new[0])).abs() < LOWER_BY
+        && (week - used).abs() < LOWER_BY
+        && !current(last[0], new[0], now)
+        && end
+            .zip(reset)
+            .is_none_or(|(a, b)| b <= a.saturating_add(SAME_WINDOW_SECS))
+}
+
 /// Whether the text answer `text`, read at `now`, is older than the reading
 /// `held`, by its session or its all-models week.
 pub fn report_older(held: &UsageReport, text: &UsageReport, now: i64) -> bool {
@@ -136,6 +153,19 @@ mod tests {
     use super::*;
 
     const HOUR: i64 = 3600;
+
+    /// Without reset times `current` cannot tell that the session rose.
+    /// A whole point in either figure still distinguishes the answers.
+    #[test]
+    fn a_repeat_can_lose_a_fraction_but_not_a_whole_point() {
+        let figures = |s, w| [Some((s, None)), Some((w, None))];
+        let held = figures(78.4, 20.4);
+        assert!(repeats(held, figures(78.0, 20.0), 0));
+        assert!(repeats(held, figures(79.0, 21.0), 0));
+        let whole = figures(78.0, 20.0);
+        assert!(!repeats(whole, figures(79.0, 20.0), 0));
+        assert!(!repeats(whole, figures(78.0, 21.0), 0));
+    }
 
     /// Issue #4031: the text gives a session's end as a time of day, so the
     /// end of a window that is over is read as the next day's.

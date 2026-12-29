@@ -1,6 +1,7 @@
-//! Issue #4026: the age of a model's week on the cycle line.
+//! Issue #4026: model weeks and their ages on the cycle line.
 
-use super::super::super::decide::Probed;
+use super::super::super::decide::{Probed, Reading};
+use super::super::super::measure::ProbeLabel;
 use super::super::super::settings::HostModels;
 use super::Shown;
 
@@ -16,6 +17,18 @@ pub(super) fn model_age(p: &Probed, shown: &Shown, measured_at: i64, now: i64) -
 }
 
 impl Shown {
+    /// #4160: the last good figures keep their own age. Show the model
+    /// week retained from this cycle's fallback beside them.
+    pub(super) fn show_fallback_week(&mut self, label: ProbeLabel, live: Option<&Probed>) {
+        if label == ProbeLabel::Http429
+            && let Some(p) = live.filter(|p| p.reading == Reading::Failed)
+            && let Some(week) = p.windows.deciding_week()
+            && let Some(model) = week.model
+        {
+            self.note = Some(format!("fallback w={}%({model})", super::pct(week.used)));
+        }
+    }
+
     /// Keep the deciding percentage first. Show the other observed weeks
     /// separately so they cannot supply its origin or cache age (#4153).
     pub(super) fn for_models(p: &Probed, models: HostModels) -> Self {

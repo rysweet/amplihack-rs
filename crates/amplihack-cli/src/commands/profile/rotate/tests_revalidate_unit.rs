@@ -20,7 +20,7 @@ use super::decide::target_msg::summary;
 use super::decide::target_seen::{Basis, Seen, Standing};
 use super::decide::{Decision, Reading, Reason};
 use super::identify::{Account, LiveId, Skip};
-use super::log::msg;
+use super::log::{Shown, msg};
 use super::observe::{Snap, decide_measured, snapshot};
 use super::pin::PinState;
 use super::revalidate::{Changed, changed};
@@ -411,10 +411,10 @@ fn seen_of(logins: Vec<(&str, Standing)>) -> Seen {
 
 #[test]
 fn the_no_capacity_alert_counts_failed_and_exhausted_candidates() {
-    let live = Reading::Measured {
+    let live = Shown::from_reading(Reading::Measured {
         session: 99.0,
         week: 50.0,
-    };
+    });
     let (_, empty) = summary("work", &live, &Seen::default());
     assert_eq!(
         empty,
@@ -439,7 +439,7 @@ fn the_no_capacity_alert_counts_failed_and_exhausted_candidates() {
 #[test]
 fn a_login_with_room_is_not_counted() {
     let seen = seen_of(vec![("a", standing(Basis::Probe, Ok(5)))]);
-    let (kind, line) = summary("work", &Reading::EXHAUSTED, &seen);
+    let (kind, line) = summary("work", &Shown::from_reading(Reading::EXHAUSTED), &seen);
     assert_eq!(kind, "no-capacity/known");
     assert_eq!(
         line,
@@ -453,7 +453,7 @@ fn the_alert_suffix_names_no_profile() {
         "secretname",
         standing(Basis::Failed, Err(Unfit::NoReading)),
     )]);
-    let (_, line) = summary("-", &Reading::EXHAUSTED, &seen);
+    let (_, line) = summary("-", &Shown::from_reading(Reading::EXHAUSTED), &seen);
     assert!(line.ends_with(" (candidates: 1 failed)"), "{line}");
     assert!(!line.contains("secretname"), "{line}");
 }
@@ -500,7 +500,7 @@ fn the_alert_counts_exhausted_candidates_whatever_their_figures() {
             }),
         ),
     ]);
-    let (_, line) = summary("work", &Reading::EXHAUSTED, &seen);
+    let (_, line) = summary("work", &Shown::from_reading(Reading::EXHAUSTED), &seen);
     assert!(
         line.ends_with(" (candidates: 1 failed, 3 exhausted)"),
         "{line}"

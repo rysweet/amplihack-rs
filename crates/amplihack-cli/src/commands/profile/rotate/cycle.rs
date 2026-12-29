@@ -160,7 +160,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
         return Ok(outcome::stopped(&mut out, &m)); // #3782: a stop in the live re-read
     }
     // Issue #2889: live figures as decided, candidates' as measured; the re-read lines follow.
-    // Issue #3702: computed once; the swap line takes its live part from here.
+    // Issue #3702: computed once; swap and no-target lines reuse these live figures.
     let (live_shown, others_shown) = cycle_shown(ctx, &first, &m, (ctx.now)());
     let (name, platform) = (live_name(&first.live), first.shown_platform());
     let line = msg::cycle(name, &live_shown, &others_shown, platform)
@@ -356,7 +356,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
             }
             let (s, held) = (&ctx.settings, (&key_held[..], &overflow_held[..]));
             let reason = || platform_reason(&first, &saw.extra);
-            let line = target_msg::alert_line(&first, tag, &live, held, &saw, s, reason);
+            let line = target_msg::alert_line(&first, tag, &live_shown, held, &saw, s, reason);
             let line = credit_pointer::point(ctx, &first, (&saw, room), line)?;
             let key = alert_key(line.key_kind, live_name(&first.live));
             room.alert(&mut out, &mut l, line.kind, &key, t, &line.text)

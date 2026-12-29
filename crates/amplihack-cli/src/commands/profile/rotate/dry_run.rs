@@ -131,8 +131,8 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
     // Issue #2889: as in a real cycle, the line reports the live figures the
     // preview decided on, after the live step and before the target gate.
     let name = live_name(&snap.live);
-    let (live_shown, others_shown) = super::log::cycle_shown(ctx, &snap, &m, (ctx.now)());
-    let line = msg::cycle(name, &live_shown, &others_shown, snap.shown_platform())
+    let (cycle_live, others_shown) = super::log::cycle_shown(ctx, &snap, &m, (ctx.now)());
+    let line = msg::cycle(name, &cycle_live, &others_shown, snap.shown_platform())
         + &super::sign_in_end::cycle_entries(&snap); // Issue #3750.
     ctx.probe_whys.emit(&mut out, 0, (&snap, &m), &line); // Issue #3778.
     let m = fresh::gate(ctx, &snap, m, Reread::Allowed)?;
@@ -142,7 +142,6 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
     ctx.probe_whys.emit_new(&mut out, 0, (&snap, &m)); // Issue #3778: re-reads.
     let (live_shown, others_shown) = super::log::shown(&m, snap.live_excluded, (ctx.now)());
     let Measurement {
-        live,
         decision,
         note,
         key_spent,
@@ -174,7 +173,7 @@ pub fn dry_run(ctx: &mut Ctx) -> Result<CycleOutcome, ProfileError> {
             let line = target_msg::alert_line(
                 &snap,
                 tag,
-                &live,
+                &cycle_live,
                 (&key_held, &overflow_held),
                 &seen,
                 s,

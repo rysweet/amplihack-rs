@@ -2,7 +2,7 @@
 //! warning lines it writes to the daemon's `rotate.err`, and (issue #2910)
 //! the label of a probe that said nothing about its login's room.
 
-use super::super::decide::{ModelAccount, Probed};
+use super::super::decide::{ModelAccount, Probed, Reading};
 use crate::commands::profile::usage_cmd::{self, ErrorReason, Probe};
 use crate::commands::profile::usage_direct::reason::{self, Reason};
 use crate::commands::profile::usage_parse::UsageState;
@@ -238,6 +238,19 @@ fn direct_label(why: &str) -> Option<ProbeLabel> {
         | Reason::Http403
         | Reason::Http4xx => None,
     }
+}
+
+/// Issue #4155: keep a live fallback's 429 until its figures have been
+/// compared with the last accepted point. Only a measured text answer can
+/// carry this provisional label. Failed probes keep their ordinary label.
+pub(in crate::commands::profile::rotate) fn gathered_label(
+    p: &Probe,
+    read: &Probed,
+) -> Option<ProbeLabel> {
+    if p.fallback_after_429() && matches!(read.aggregate_reading(), Reading::Measured { .. }) {
+        return Some(ProbeLabel::Http429);
+    }
+    label_of(p)
 }
 
 /// The label of a failed probe; `None` for a probe that read its login, for

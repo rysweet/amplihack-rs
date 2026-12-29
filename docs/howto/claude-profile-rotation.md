@@ -1306,11 +1306,30 @@ week is one point or more below the last reading, with no later reset, is
 old, unless its session is one point or more above the last reading's in the
 same session window, or its session window ends later. An old answer can show
 neither, so the lower week is a reset by the login's owner (issue #4031). For
-the live login an old answer is
-stale and is read again once; a second such answer counts as a failed read. The
+the live login an old answer normally triggers one re-read. A second
+such answer counts as a failed read. After an HTTP 429, the rotator
+uses the refusal instead, as described below. The
 model weeks of an old text answer are not taken as read in the cycle, for the
 live login or for a target. Its session and all-models figures do not replace
 stored ones whose windows are still open.
+
+If the cycle shows `unknown, HTTP 429`, check the last good figures and
+their age. The endpoint may have refused the read while `claude` returned
+an older reading or repeated the session and all-models week figures.
+The rotator skips another read and carries the last good figures forward
+at the highest rate seen in the window. With no session rise, the
+[429 age limit and target room rule](../reference/profile-command.md#after-an-http-429)
+apply. For example, after 70%, 74% and 78%, repeated fallback answers of
+78% leave the rise intact. The text shows whole percentages, so 78% can
+also repeat 78.4%. A repeat from the endpoint itself still counts as an
+idle reading. No settings change is needed.
+
+If the watch moves while both figures are unchanged, look for a model
+week such as `fallback w=98%(Fable)` after the cached figures on the
+cycle line of the rotate log. At `--week-at 98`, that model can trigger
+a move even if it was already at 98% when no other login had room.
+The move can cross organisations with `reason=threshold`. A projection
+alone cannot do that.
 
 Each cycle reads the live login itself with passive readings off as well
 (issue #3392). A stored reading is the server's figure when it was taken,

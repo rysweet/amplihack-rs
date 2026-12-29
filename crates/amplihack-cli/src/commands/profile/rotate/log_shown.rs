@@ -165,55 +165,54 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
     }
     let root = ctx.store.root();
     let mut history = None;
+    let live_profile = live_name(&snap.live);
     let mut cached_figures = |name: &ProfileName| {
         let history = history.get_or_insert_with(|| usage_history::last_observations(root, now));
         let report = usage_passive::last_good(root, name, now, history.get(name.as_str()))?;
-        let figures = Shown::for_models(&Probed::from_report(&report), ctx.settings.models);
-        (figures.reading != Reading::Failed).then_some((report.observed_at?, figures))
+        let at = report.observed_at?;
+        let mut probe = Probed::from_report(&report);
+        // A repeated live fallback can update a model without renewing the
+        // aggregates. A later model week was not part of this last reading.
+        if Some(name) == live_profile {
+            let mut weeks = report.week_models;
+            weeks.retain(|w| w.observed_at.is_none_or(|t| t <= at));
+            if weeks.len() != probe.windows.week_models.len() {
+                probe.set_model_weeks(weeks);
+            }
+        }
+        let figures = Shown::for_models(&probe, ctx.settings.models);
+        (figures.reading != Reading::Failed).then_some((at, figures))
     };
     if let Some(label) = m.seen.extra.live_label {
         // A stored or cached figure shows for `MAX_READING_AGE_SECS`.
         let recent = |(at, _): &(i64, Shown)| (0..=MAX_READING_AGE_SECS).contains(&(now - at));
-        let held = live_name(&snap.live).and_then(|name| {
-            ctx.live_series
-                .held(name, now)
-                .filter(|held| held.at <= now)
-                .map(|held| {
-                    let figures = Shown::from_reading(Reading::Measured {
-                        session: held.session,
-                        week: held.week,
-                    });
-                    (held.at, figures)
-                })
-        });
-        let stored = live_name(&snap.live).and_then(&mut cached_figures);
+        let aggregate =
+            |at, session, week| (at, Shown::from_reading(Reading::Measured { session, week }));
+        let held = live_profile
+            .and_then(|name| ctx.live_series.held_for_probe(name, now, live_probe))
+            .filter(|held| held.at <= now)
+            .map(|h| aggregate(h.at, h.session, h.week));
+        let stored = live_profile.and_then(&mut cached_figures);
         // Issue #3702: after a restart nothing is held in memory, so the
         // live login's newest usage-history point shows while its session
         // window can be open, as the decision takes it (`live::restored`).
-        let restored = live_name(&snap.live)
+        let restored = live_profile
             .and_then(|name| super::super::fresh::live::restored(ctx, name, now))
-            .map(|(point, week)| {
-                let figures = Shown::from_reading(Reading::Measured {
-                    session: point.session,
-                    week,
-                });
-                (point.at, figures)
-            });
-        let cached = m
-            .probed
-            .as_ref()
-            .and_then(|(probe, _)| probe.observed_at)
+            .map(|(point, week)| aggregate(point.at, point.session, week));
+        let cached = live_probe
+            .and_then(|probe| probe.observed_at)
             .filter(|&at| live.cached.is_some() && at <= now)
             .map(|at| (at, live.clone()));
         // Issue #3702: the reading the live step accepted shows, with its
         // age, until a newer one replaces it or its window has closed
-        // (`Series::held`), however long the live login stays unreadable.
+        // (`Series::held_for_probe`), even during a long run of refusals.
         // A restarted rotator shows the restored point under the same bound.
         let previous = (stored.into_iter().chain(cached).filter(recent))
             .chain(held)
             .chain(restored)
             .max_by_key(|(at, _)| *at);
         annotate_failure(&mut live, label.as_str(), previous, now, i64::MAX);
+        live.show_fallback_week(label, live_probe);
     }
     for (name, shown) in &mut others {
         if shown.reading == Reading::Failed

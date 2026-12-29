@@ -447,6 +447,8 @@ pub struct Observation {
 pub struct Taken {
     /// Read from the usage endpoint itself, so stored as `direct`.
     pub direct: bool,
+    /// Issue #4155: the live rotator read fell back after HTTP 429.
+    pub live_429: bool,
     /// When it was read, epoch seconds. A time after the recording is
     /// recorded as the time of recording.
     pub at: Option<i64>,
@@ -837,7 +839,7 @@ fn record_taken_at<'a>(
     now: i64,
 ) -> Result<RecordOutcome, ProfileError> {
     use super::rotate::{decide::Probed, ledger::RotateState};
-    use super::usage_older::{above, answer_older};
+    use super::usage_older::{above, answer_older, repeats};
     use super::usage_parse::UsageWindow;
     use usage::{Reading, ReadingSource, Window};
     if !recording_enabled(root) {
@@ -975,8 +977,21 @@ fn record_taken_at<'a>(
                 ReadingSource::Statusline
             },
         };
-        let (merged, model_changed) =
-            usage::merge_model_observations(old, reading, now, preserve_models);
+        // Issue #4155: the reader records before the watch sees the answer.
+        // Keep the time and source of repeated figures under the same lock.
+        // A new or higher model week still has its own observation time.
+        let repeat = taken.live_429 && stored.is_some_and(|s| repeats(s, read, now));
+        let (mut merged, model_changed) =
+            usage::merge_model_observations(old, reading, now, preserve_models || repeat);
+        if repeat && let Some(previous) = old {
+            if !model_changed {
+                continue;
+            }
+            merged = Reading {
+                week_models: merged.week_models,
+                ..previous.clone()
+            };
+        }
         if five_hour.is_none() && seven_day.is_none() && !model_changed {
             continue;
         }

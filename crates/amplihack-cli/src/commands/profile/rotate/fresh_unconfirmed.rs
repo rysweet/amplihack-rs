@@ -164,8 +164,11 @@ pub(super) fn aged(ctx: &Ctx, snap: &Snap, m: &Measurement, live_credit: bool) -
     let name = snap.measured_live()?;
     let ending = live_ending(snap, &ctx.settings, m.measured_at);
     let left = m.seen.live_exempt && !blocked_or_full(m, live_credit) && !ending;
-    let label = m.seen.extra.live_label;
-    left.then(|| super::live::aged(ctx, name, m.measured_at, label))?
+    if !left {
+        return None;
+    }
+    let failed = (&m.probed.as_ref()?.0, m.seen.extra.live_label);
+    super::live::last_due(ctx, name, m.measured_at, None, Some(failed))?.aged
 }
 
 /// `kept`, unless its reading is no newer than `aged`, the live login's own
