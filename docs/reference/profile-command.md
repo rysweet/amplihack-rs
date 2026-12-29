@@ -10202,6 +10202,10 @@ higher week for a model the rotator counts. That figure counts toward
 `--week-at` in the same cycle and toward the room a target needs at the
 age limit. For example, with both figures still at 60%, a rise from
 90% to 98% for a selected model makes a swap due at `--week-at 98`.
+The rotator applies the [organisation rule](#organisations) for a
+measured week. If only a plan login in another organisation has room,
+the watch can move there in that cycle with `reason=threshold` and the
+crossing warning. A projection alone cannot make that crossing.
 The model observation leaves the age of the two repeated figures
 unchanged. An [old answer](#stale-live-reading) supplies no model weeks.
 
@@ -10519,8 +10523,10 @@ A projected or substituted figure is decided under
 the room worked out on the live reading as measured for the crossing test,
 never on the projection. So a projected or substituted swap never makes a
 confirmed crossing, nor makes one sooner. A crossing waits for the live login
-to have no room now, to be an overflow profile, or to have failed its probe
-three times in a row (the failed-probe swap).
+to have no room now, to reach `--week-at` on a measured week (including
+a counted model week [after an HTTP 429](#after-an-http-429)), to be an
+overflow profile, or to have failed its probe three times in a row (the
+failed-probe swap).
 
 - **A measured reading below both thresholds.** The live login has
   room, and a crossing is never a target. A login in the live login's

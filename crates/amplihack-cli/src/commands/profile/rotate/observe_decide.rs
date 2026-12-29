@@ -10,6 +10,7 @@ use super::super::decide::session_room;
 use super::super::decide::target::{self, NoMove};
 use super::super::decide::target_seen::{self, Extra, reading_used, stored_full};
 use super::super::decide::{Decision, Measured, Probed, Reading, Reason};
+use super::super::fresh::live::old_text;
 use super::super::log::msg;
 use super::super::overflow::{OverflowInput, Tag, near};
 use super::super::settings::credit_fallback_hook as fallback;
@@ -110,6 +111,8 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let overflow = snap.decision_overflow();
     let is_overflow = |n: &ProfileName| overflow.iter().any(|e| &e.name == n);
     let plan_live = live_name.is_some_and(|n| !is_overflow(n) && !kept_out(n));
+    let plan = live_name.filter(|_| plan_live);
+    let raw = old_text::for_decision(ctx, plan, extra.live_label, raw, measured_at);
     let limits = ledger.as_ref().map(|l| &l.model_limits);
     let j = week::judge(s, raw, plan_live, live_name, limits, t); // Issues #3799, #3885.
     let (decided, due_models, removed) = (j.probe, j.due_models, j.removed);
@@ -134,7 +137,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let live_reading = if gone { NO_ROOM } else { decided.reading };
     let room = target::live_room(&decided.reading, gone);
     let uncounted_room = target::live_room(&j.uncounted, live_out); // #3885: fallback, #3860.
-    let by = (on_overflow, probe.reading == Reading::Failed);
+    let by = (on_overflow, decided.reading == Reading::Failed);
     let may_cross = passes::crosses(s, by, &live_reading, room);
     // Issue #3885: per-token logins and the #3862 pointer cross as the uncounted reading may.
     let uncounted = if live_out { NO_ROOM } else { j.uncounted };

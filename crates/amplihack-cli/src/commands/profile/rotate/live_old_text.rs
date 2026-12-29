@@ -12,6 +12,7 @@ use super::super::super::measure::ProbeLabel;
 use super::super::super::observe::Snap;
 use super::Point;
 use super::series::Figure as LiveFigure;
+use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_older::{Figure, answer_older, current, older_of, repeats};
 use amplihack_utils::limit_model::LimitModel;
 
@@ -95,4 +96,40 @@ fn keep_raised(ctx: &Ctx, last: &Point, failed: &mut Probed, t: i64) {
             && w.resets_at.is_none_or(|r| r > t)
             && prior.is_none_or(|old| w.used_percentage > old.used)
     });
+}
+
+/// A week retained by `resolve` that meets the threshold is measured, so
+/// the usual model and organisation rules apply even across organisations.
+/// Build only the decision's copy with the last good aggregate figures.
+/// The probe stays failed for the series, the failure count and storage.
+pub(in crate::commands::profile::rotate) fn for_decision(
+    ctx: &Ctx,
+    plan: Option<&ProfileName>,
+    label: Option<ProbeLabel>,
+    mut p: Probed,
+    t: i64,
+) -> Probed {
+    let s = &ctx.settings;
+    if p.reading == Reading::Failed
+        && label == Some(ProbeLabel::Http429)
+        && p.windows.model_week_reached(s.week_at)
+        && let Some(name) = plan.filter(|n| !s.credit_fallback.is(n))
+        && let Some(held) = ctx.live_series.held(name, t)
+    {
+        p.windows.session = Some(Win {
+            used: held.session,
+            resets_at: held.resets,
+        });
+        p.windows.week = Some(Win {
+            used: held.week,
+            resets_at: held.week_resets,
+        });
+        p.reading = p.with_model_weeks(Reading::Measured {
+            session: held.session,
+            week: held.week,
+        });
+        p.unknown = false;
+        p.observed_at = Some(held.at);
+    }
+    p
 }
