@@ -1642,9 +1642,12 @@ leaves the recorded limits as they were does not start one. A cycle after a
 limit record or a reset reads the live login, takes the other logins' figures
 from their last reading while it can still stand, and reads the login it
 chooses before it swaps. A cycle after `--interval` reads the live login,
-then the other logins one at a time. After checking reset windows, it
-reads standing candidates with room in target order, including weekly
-renewal. It can stop at the first confirmed candidate unless a swap is due.
+then the other logins one at a time. It first rechecks logins whose windows
+have reset, starting with the earliest future all-models week end rounded
+to the nearest hour. Missing and elapsed ends come last in this group.
+Lower weekly use breaks ties, then name. The watch then reads candidates
+whose readings still show room in target order, including weekly renewal.
+It can stop at the first confirmed candidate unless a swap is due.
 That can mean just two reads when the first candidate has room. The watch
 normally skips logins whose last reading shows a full session or a spent
 week until the recorded reset, but rechecks the oldest such reading.

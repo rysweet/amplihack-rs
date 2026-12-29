@@ -4,7 +4,7 @@
 //!
 //! The live login is a credit login with its plan week spent. Plan logins
 //! whose kept reading states a window that has reset since are read first,
-//! lower week first, then in name order. The walk may stop at the first one
+//! by renewal hour, then lower week and name. The walk may stop at the first one
 //! its read confirms, but the decision still ranks the kept readings of the
 //! logins it did not read, so the login with the most room is taken. What
 //! chose the login near its session end at 10:23:50Z was the sign-in
@@ -315,8 +315,8 @@ fn the_1122_cycle_takes_room_over_a_sign_in_end_weeks_away() {
 }
 
 /// The maintainer's fix for group (1) of the walk (`walk_order.rs`): plan
-/// logins whose kept reading states a window that has reset since are read
-/// lower week first, then in name order. `alder` and `birch` both reset a
+/// logins with a reset window and equal renewal hours are read lower week
+/// first, then in name order. `alder` and `birch` both reset a
 /// minute before the cycle; `alder`'s kept week is 60%, `birch`'s 10%. In
 /// name order the walk read `alder` first, its read confirmed room 40, and
 /// the move went there. Lower week first, `birch` is read first, its read

@@ -4,11 +4,10 @@
 //!
 //! 1. plan logins whose kept reading states a window, per-model weeks
 //!    included, that has reset since: their use has started again, so they
-//!    are read first. Issue #3977: lower week first, by the all-models week
-//!    the kept reading showed (0 when that week has itself reset, last when
-//!    it showed none), then in name order. In name order a walk that stops
-//!    at its first confirmed candidate took the first reset login
-//!    alphabetically, whatever its room;
+//!    are read first. The earliest future all-models renewal comes first,
+//!    rounded to the nearest hour, with missing and elapsed ends last
+//!    (#4158). Ties go by lower all-models use (0 if that week reset,
+//!    last if unknown), then by name (#3977);
 //! 2. plan logins whose kept reading still stands (`Stored::usable`, kept
 //!    under the login's account) and shows room below the lines
 //!    (`fresh::post::below`), by the same renewal hour and room ranking
@@ -70,7 +69,10 @@ pub(super) fn order(
         });
         let kept = ctx.stored.kept(&name).filter(|_| same);
         if let Some((_, p)) = kept.filter(|(_, p)| reset_since(&p.for_models(s.models), at)) {
-            reset.push((week_known(p, at), name));
+            // A reset invalidates the old room estimate, but a session or
+            // model reset can leave the all-models week end intact.
+            let hour = target::future_week_hour(p.windows.week, at);
+            reset.push((hour, week_known(p, at), name));
             continue;
         }
         let standing = kept.and_then(|_| ctx.stored.usable(&name, at, i64::MAX));
@@ -91,10 +93,10 @@ pub(super) fn order(
         .map(|(n, _)| n.clone());
     let ranked: Vec<ProfileName> = ranked.collect();
     // `plan` is in name order and the sort is stable, so name breaks ties.
-    reset.sort_by(|a, b| a.0.total_cmp(&b.0));
+    reset.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
     let mut plan: Vec<ProfileName> = reset
         .into_iter()
-        .map(|(_, n)| n)
+        .map(|(_, _, n)| n)
         .chain(ranked)
         .chain(unknown)
         .chain(without)

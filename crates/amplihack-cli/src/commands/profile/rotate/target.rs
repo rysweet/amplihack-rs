@@ -206,19 +206,25 @@ fn week_of(m: &Measured) -> f64 {
     }
 }
 
-/// Issue #4158: prefer the earliest future all-models renewal among logins
-/// with room. Check the reported instant before rounding to the nearest
-/// hour so readings just before and on the hour tie.
+/// Issue #4158: use the same hour for target choice and reset rechecks.
+/// Check the reported instant before rounding so readings just before and
+/// on the hour tie. Missing and elapsed ends sort last.
+pub(in crate::commands::profile::rotate) fn future_week_hour(
+    week: Option<super::Win>,
+    now: i64,
+) -> i64 {
+    week.and_then(|w| w.resets_at)
+        .filter(|&end| end > now)
+        .map_or(i64::MAX, |end| end.saturating_add(1800).div_euclid(3600))
+}
+
+/// Only logins with ranking room compete on renewal.
 pub(in crate::commands::profile::rotate) fn renewal_hour(
     s: &Settings,
     m: &Measured,
     now: i64,
 ) -> i64 {
-    m.windows
-        .week
-        .and_then(|w| w.resets_at)
-        .filter(|&end| end > now && m.with_room(s))
-        .map_or(i64::MAX, |end| end.saturating_add(1800).div_euclid(3600))
+    future_week_hour(m.windows.week.filter(|_| m.with_room(s)), now)
 }
 
 /// The ranking of two eligible logins with room now (F3): one that a read in
