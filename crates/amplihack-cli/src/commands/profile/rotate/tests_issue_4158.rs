@@ -83,6 +83,30 @@ fn a_short_walk_reads_the_earlier_week_first() {
 }
 
 #[test]
+fn an_upgrade_reads_the_earlier_week_first_even_after_a_session_reset() {
+    for reset in [false, true] {
+        let f = fleet(&["alder"], &[]);
+        private_run(&f, |t| {
+            let mut c = watch(&f);
+            set("work", rd(t, 80., 20.)); // Both targets clear the upgrade margin.
+            for (who, week, end) in [("alder", 10., t + 5 * DAY), ("spare", 40., t + 10 * 3600)] {
+                let fresh = plan(t, 10., week, Some(end));
+                let mut kept = fresh.clone();
+                if reset {
+                    kept.windows.session.as_mut().unwrap().resets_at = Some(t - 60);
+                }
+                keep(&mut c, who, kept, t - 900);
+                set(who, fresh);
+            }
+            assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+            assert!(f.live_is("spare"), "reset={reset}: {}", f.log());
+            assert!(reads("spare") > 0 && reads("alder") == 0, "{}", f.log());
+            assert_eq!(swaps().last(), Some(&Reason::Upgrade));
+        });
+    }
+}
+
+#[test]
 fn a_due_move_logs_the_earlier_end_and_the_hold_keeps_the_target() {
     let f = fleet(&["alder"], &[]);
     private_run(&f, |t| {
