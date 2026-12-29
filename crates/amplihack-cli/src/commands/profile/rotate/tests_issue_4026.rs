@@ -637,3 +637,25 @@ fn a_kept_figure_shows_its_age_and_status_names_a_model_with_no_room() {
 
 #[path = "tests_issue_4153.rs"]
 mod issue_4153;
+
+/// Issue #4155: a successful fallback after a refusal must not re-date
+/// the last direct reading in the usage file. A rise still gets recorded.
+#[test]
+fn a_live_429_repeat_keeps_the_stored_reading_time() {
+    on_the_reader(40.0, 20.0, |f, ctx, t0| {
+        TEXT.set(Some((40.0, 25.0)));
+        run_cycle(ctx, Mode::Watch).unwrap();
+        let stored = || fresh_reading(&f.e.root, "work", DAY, clock()).unwrap();
+        assert!(stored().direct);
+        let refused = FakeHttp::start(|_, _| Reply::json(429, &serde_json::json!({})));
+        SOURCE.with(|s| s.borrow_mut().as_mut().unwrap().endpoints = endpoints(&refused));
+        for (age, session, expected) in [(60, 40.0, t0), (120, 44.0, t0 + 120)] {
+            set_clock(t0 + age);
+            TEXT.set(Some((session, 25.0)));
+            run_cycle(ctx, Mode::Watch).unwrap();
+            let r = stored();
+            assert_eq!(r.observed_at, expected, "{}", f.log());
+            assert_eq!(r.session.unwrap().used_percentage, session);
+        }
+    });
+}

@@ -82,7 +82,14 @@ fn read(
         .iter()
         .map(|c| (c.clone(), rd(10.0, 10.0, None)))
         .collect();
-    let (p, label) = live();
+    // A stale first read can also meet the 429 only on its re-read.
+    let (p, label) = if LIVE.get().3 == Source::Passive {
+        let (s, w, resets, _) = LIVE.get();
+        LIVE.set((s, w, resets, Source::Fallback));
+        (rd(s, w, Some(clock() - 90)), None)
+    } else {
+        live()
+    };
     (p, label, others, Vec::new())
 }
 
@@ -357,13 +364,15 @@ fn lower_fallback_after_429_keeps_the_rise_after_an_idle_spell() {
 
 #[test]
 fn repeated_fallback_after_429_cannot_renew_a_flat_reading() {
-    let repeats = [60, 180, 300, 360].map(|at| (at, (40.0, 20.0, 0, Source::Fallback)));
-    let (moved, f) = replay(
-        [direct((0, 40))].into_iter().chain(repeats),
-        true,
-        |_, _| {},
-    );
-    assert!(moved.is_some_and(|at| at > 300), "{}", f.log());
+    for source in [Source::Fallback, Source::Passive] {
+        let repeats = [60, 180, 300, 360].map(|at| (at, (40.0, 20.0, 0, source)));
+        let (moved, f) = replay(
+            [direct((0, 40))].into_iter().chain(repeats),
+            true,
+            |_, _| {},
+        );
+        assert!(moved.is_some_and(|at| at > 300), "{source:?}: {}", f.log());
+    }
 }
 
 #[test]
