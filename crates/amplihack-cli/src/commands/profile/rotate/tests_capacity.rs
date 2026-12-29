@@ -29,12 +29,11 @@
 //! - `CycleOutcome::StayedUnread.as_str() == "stayed-unread"`.
 //! - `load_ledger` rejects an invalid `advisory_alert`, and a ledger with
 //!   both fields set, as `RotateInconsistent`.
-//! - `for_older_readers(l, true)` strips `advisory_alert`.
 
 use super::super::alert::{NO_CAPACITY, clear_alert, should_alert, should_alert_advisory};
 use super::super::cycle::CycleOutcome;
 use super::super::decide::{Probed, Reading};
-use super::super::ledger::{RotateLedger, RotateState, for_older_readers};
+use super::super::ledger::{RotateLedger, RotateState};
 use super::super::log::Sink;
 use super::super::overflow::Tag;
 use super::super::tests_issue_1870::{exh, rd};
@@ -359,7 +358,7 @@ fn clear_alert_clears_both_fields() {
     assert_eq!(l.advisory_alert, None);
 }
 
-// --- Ledger validation and older readers -----------------------------------
+// --- Ledger validation -----------------------------------
 
 fn state() -> (tempfile::TempDir, RotateState) {
     let tmp = tempfile::tempdir().unwrap();
@@ -419,15 +418,4 @@ fn an_invalid_advisory_alert_is_inconsistent() {
         rewrite(&rs, |v| v["advisory_alert"] = bad.clone());
         assert!(rs.load_ledger().is_err(), "{bad}");
     }
-}
-
-#[test]
-fn older_readers_never_see_the_advisory_alert() {
-    let l = with_alerts(None, Some(KEY));
-    assert_eq!(for_older_readers(&l, true).advisory_alert, None);
-    assert_eq!(
-        for_older_readers(&l, false).advisory_alert.as_deref(),
-        Some(KEY),
-        "this binary keeps it"
-    );
 }

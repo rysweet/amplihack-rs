@@ -19,9 +19,7 @@
 
 use super::alert::{alert_key, clear_alert, should_alert};
 
-use super::ledger::{
-    LastCycle, Phase, RotateJournal, RotateLedger, RotateState, for_older_readers,
-};
+use super::ledger::{LastCycle, Phase, RotateJournal, RotateLedger, RotateState};
 use super::plan_room::no_room::MAX_PROFILES;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -435,61 +433,14 @@ struct OldLastCycle {
     outcome: String,
 }
 
-/// Issue #1659: while a rotator from an older binary runs, what this binary
-/// writes is a ledger that rotator parses, so a one-shot `rotate` beside it
-/// cannot start an "inconsistent" ALERT loop. Without the downgrade it would.
-///
-/// The first assertion pins the other direction too: a ledger written with
-/// no older rotator running is one an older binary cannot read, which is why
-/// going back to it needs `rotate stop` and the ledger deleted first (the
-/// "Go back to an older amplihack" section of
-/// docs/howto/claude-profile-rotation.md).
+/// The rollback instructions still apply to strict readers from before #1659.
 #[test]
-fn a_ledger_written_beside_an_older_rotator_is_one_it_can_read() {
-    let full = serde_json::to_vec(&for_older_readers(&ledger(), false)).unwrap();
+fn a_pre_1659_reader_rejects_the_current_ledger() {
+    let full = serde_json::to_vec(&ledger()).unwrap();
     assert!(
         serde_json::from_slice::<OldLedger>(&full).is_err(),
         "an older reader must reject measured_at, or the rollback steps in the docs are wrong"
     );
-    let older = serde_json::to_vec(&for_older_readers(&ledger(), true)).unwrap();
-    serde_json::from_slice::<OldLedger>(&older).expect("the old reader accepts it");
-}
-
-/// Issue #1606: the overflow tag is left out for an older rotator too,
-/// which would otherwise reject the ledger, and the full form keeps it. The
-/// older form is one a rotator from before #1659 reads.
-#[test]
-fn a_ledger_with_overflow_data_written_beside_an_older_rotator_is_one_it_can_read() {
-    let mut l = ledger();
-    l.last_cycle.as_mut().unwrap().overflow = Some("on".into());
-    let full = for_older_readers(&l, false);
-    assert_eq!(full, l, "nothing is dropped without an older rotator");
-    let older = serde_json::to_vec(&for_older_readers(&l, true)).unwrap();
-    serde_json::from_slice::<OldLedger>(&older).expect("the old reader accepts it");
-    let raw = String::from_utf8(older).unwrap();
-    assert!(!raw.contains("overflow"), "{raw}");
-}
-
-/// Issue #1804: the rotator's `no_room` record is set on every measuring
-/// cycle, so it is left out for an older rotator, which would otherwise
-/// reject every ledger this binary writes beside it. The full form keeps it.
-#[test]
-fn a_ledger_with_a_no_room_record_written_beside_an_older_rotator_is_one_it_can_read() {
-    let mut l = ledger();
-    l.no_room = Some(super::plan_room::no_room::NoRoom {
-        at: 130,
-        until: 370,
-        profiles: vec!["work".into()],
-    });
-    assert_eq!(
-        for_older_readers(&l, false),
-        l,
-        "the full form keeps no_room"
-    );
-    let older = serde_json::to_vec(&for_older_readers(&l, true)).unwrap();
-    serde_json::from_slice::<OldLedger>(&older).expect("the old reader accepts it");
-    let raw = String::from_utf8(older).unwrap();
-    assert!(!raw.contains("no_room"), "{raw}");
 }
 
 // --- The hook's reader on overflow ledgers (issue #1606) --------------------
@@ -559,8 +510,8 @@ fn the_overflow_field_follows_outcome_in_the_ledger_bytes() {
 // Contract: `RotateLedger.guidance: Option<Vec<String>>` (at most 16 lines,
 // each at most 1024 bytes, no control or bidirectional-override
 // characters) and `RotateLedger.lost_login: Vec<String>` (at most
-// `MAX_PROFILES` distinct valid profile names since #3887). Both are omitted when empty, checked on
-// load (a failure is `RotateInconsistent`) and left out for older readers.
+// `MAX_PROFILES` distinct valid profile names since #3887). Both are omitted when empty
+// and checked on load (a failure is `RotateInconsistent`).
 
 fn with_handfix() -> RotateLedger {
     RotateLedger {
@@ -602,26 +553,6 @@ fn a_ledger_without_the_new_fields_loads_and_writes_none() {
     assert!(raw.get("home_unreadable_since").is_none(), "{raw}");
     assert_eq!(RotateLedger::default().guidance, None);
     assert!(RotateLedger::default().lost_login.is_empty());
-}
-
-#[test]
-fn older_readers_get_a_ledger_without_the_new_fields() {
-    let mut current = with_handfix();
-    current.login_identity = Some(super::login_identity::Identity::new(
-        &super::identify::Account::from_block(
-            &serde_json::json!({"accountUuid":"fake-u", "organizationUuid":"fake-org"}),
-        )
-        .unwrap(),
-    ));
-    assert!(serde_json::from_slice::<OldLedger>(&serde_json::to_vec(&current).unwrap()).is_err());
-    let older = for_older_readers(&current, true);
-    assert_eq!(older.guidance, None);
-    assert_eq!(older.home_unreadable_since, None);
-    assert!(older.lost_login.is_empty());
-    assert!(older.login_identity.is_none());
-    serde_json::from_slice::<OldLedger>(&serde_json::to_vec(&older).unwrap())
-        .expect("the old reader accepts it");
-    assert_eq!(for_older_readers(&current, false), current);
 }
 
 #[test]
@@ -675,9 +606,7 @@ fn guidance_or_lost_login_outside_the_limits_fails_closed() {
 //
 // One optional bit, written by the cycle that measured the login now live and
 // read by the limit wait. It follows the ledger's rules for every field added
-// after the format first shipped: left out of the file when there is none,
-// accepted when absent, and left out for an older rotator, whose strict reader
-// would otherwise reject the whole ledger.
+// after the format first shipped: omitted when unset and accepted when absent.
 
 #[test]
 fn a_cycle_with_no_room_reading_writes_no_live_room() {
@@ -714,38 +643,4 @@ fn a_ledger_with_no_live_room_loads_as_none() {
     fs::set_permissions(&r.rs.ledger, fs::Permissions::from_mode(0o600)).unwrap();
     let l = r.rs.load_ledger().unwrap().unwrap();
     assert_eq!(l.last_cycle.unwrap().live_room, None);
-}
-
-/// While a rotator from an older binary runs, what this binary writes is a
-/// ledger that rotator parses (`OldLedger` rejects unknown fields). The bit is
-/// left out for it, beside `measured_at`, and kept when no older rotator runs.
-#[test]
-fn a_ledger_with_a_live_room_bit_written_beside_an_older_rotator_is_one_it_can_read() {
-    let mut l = ledger();
-    l.last_cycle.as_mut().unwrap().live_room = Some(true);
-    let full = for_older_readers(&l, false);
-    assert_eq!(full, l, "nothing is dropped without an older rotator");
-    assert!(
-        serde_json::to_string(&full).unwrap().contains("live_room"),
-        "the full form keeps the bit"
-    );
-    let older = serde_json::to_vec(&for_older_readers(&l, true)).unwrap();
-    serde_json::from_slice::<OldLedger>(&older).expect("the old reader accepts it");
-    let raw = String::from_utf8(older).unwrap();
-    assert!(!raw.contains("live_room"), "{raw}");
-}
-
-/// The other half of the downgrade: leaving the bit out must not change
-/// anything else the older rotator reads.
-#[test]
-fn leaving_the_bit_out_for_an_older_rotator_changes_nothing_else() {
-    let mut l = ledger();
-    l.last_cycle.as_mut().unwrap().live_room = Some(false);
-    let mut without = l.clone();
-    without.last_cycle.as_mut().unwrap().live_room = None;
-    assert_eq!(
-        for_older_readers(&l, true),
-        for_older_readers(&without, true),
-        "the bit is the only difference between the two"
-    );
 }

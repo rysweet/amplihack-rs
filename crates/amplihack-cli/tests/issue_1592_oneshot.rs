@@ -507,11 +507,9 @@ fn old_rotator(f: &Fixture) -> FakeProc {
     fake
 }
 
-/// Issue #1659: beside a rotator from another binary, a one-shot cycle says
-/// how to restart it and writes the ledger without fields that binary would
-/// reject, so it never reads the ledger as inconsistent.
+/// Issue #1659: a one-shot cycle still explains how to restart the watch.
 #[test]
-fn a_one_shot_beside_an_older_rotator_keeps_the_ledger_readable_to_it() {
+fn a_one_shot_beside_another_binary_warns_and_records_the_measurement() {
     let f = Fixture::new();
     f.usage("work", 20, 20);
     let _old = old_rotator(&f);
@@ -524,10 +522,7 @@ fn a_one_shot_beside_an_older_rotator_keeps_the_ledger_readable_to_it() {
     );
     let ledger = f.ledger().expect("last_cycle recorded");
     assert_eq!(ledger["last_cycle"]["outcome"], "stayed");
-    assert!(
-        ledger["last_cycle"].get("measured_at").is_none(),
-        "{ledger}"
-    );
+    assert!(ledger["last_cycle"]["measured_at"].is_number(), "{ledger}");
 }
 
 /// Issue #4157: give the watch a real, distinct executable (the test

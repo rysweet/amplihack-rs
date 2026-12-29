@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use super::alert::valid_alerts;
 pub use super::hand_fields::{HandSuspect, MAX_GUIDANCE_LINE, MAX_GUIDANCE_LINES, unprintable};
 use super::hand_fields::{valid_guidance, valid_hand_suspect, valid_lost_login, valid_name};
-pub use super::older_readers::for_older_readers;
 #[path = "high_water.rs"]
 pub mod high_water;
 /// Issue #3706: a step's limit on one model, recorded per login and model.
@@ -324,13 +323,10 @@ impl RotateState {
         Ok(Some(l))
     }
 
-    /// Writes the ledger. While a rotator from another amplihack binary
-    /// runs ([`Self::foreign_rotator`]), it is written as that binary reads
-    /// it ([`for_older_readers`]).
+    /// Save the complete ledger. Another executable can be the same build
+    /// or a newer one, and the next cycle needs the swap's ownership proof.
     pub fn save_ledger(&self, l: &RotateLedger) -> Result<(), ProfileError> {
-        let older = self.foreign_rotator().is_some();
-        let bytes = serde_json::to_vec_pretty(&for_older_readers(l, older))
-            .map_err(|e| inconsistent(e.to_string()))?;
+        let bytes = serde_json::to_vec_pretty(l).map_err(|e| inconsistent(e.to_string()))?;
         self.write("ledger.json", &bytes)
     }
 

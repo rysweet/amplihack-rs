@@ -9575,8 +9575,8 @@ not parse, whose name fails the [name rules](#name-rules), or which holds no
 figure is dropped, as is a figure that is not a number from `0` to `100` or
 whose reset time has passed or is more than 8 days ahead. The rest of the
 ledger is used. When anything is dropped, one warning gives the number dropped
-for each reason, without names or figures. Older binaries do not read the
-field: it is left out when the ledger is written for them.
+for each reason, without names or figures. A binary that does not know
+`high_water` can lose these readings when it rewrites the ledger.
 
 #### Rotate live reading freshness
 
@@ -11803,10 +11803,10 @@ stderr only when there is no rotate ledger. A line that names no login never
 reaches the rotate log, so a run of failing steps does not fill it. No line
 carries text from the limit message.
 
-A rotator from an older amplihack binary ignores `model_limits` and drops
-it when it saves the ledger. While one runs, the field is left out of the
-ledger, as the other newer fields are. A binary that reads `model_limits`
-but was built before #3768 does not read `credit`: it judges a credit record
+This version writes `model_limits` even when a different build runs the
+rotator. A rotator that ignores `model_limits` drops it when it saves the
+ledger. A binary that reads `model_limits` but was built before #3768
+does not read `credit`. It judges a credit record
 by the seven-day bound, drops one that runs longer, such as a monthly Fable
 record, when it loads the ledger, and loses it when it saves the ledger.
 Until every rotator and step on a host runs a release with #3768, such a
@@ -14650,9 +14650,9 @@ A rotator started before the pin existed does not read it. `switch` warns
 when one is running (see
 [Warning about an older rotator](#warning-about-an-older-rotator)). Restart
 `rotate watch` (`amplihack profile rotate stop`, then `start`) after
-upgrading. The ledger format did not change, so an older rotator can still
-read the ledger a `switch` writes; it reads `switched` as an outcome it does
-not count as capacity.
+upgrading. A rotator that accepts unknown ledger fields but predates
+`switched` does not count that outcome as capacity. Readers from before
+#1659 [reject unknown fields](#rotator-capacity-rule).
 
 ### Rotate state directory
 
@@ -14665,7 +14665,7 @@ fails to parse is left unchanged and reported as `RotateInconsistent`.
 
 | Path | Contents |
 |------|----------|
-| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated` and `credit` (a [credit login's record](#a-limit-on-one-model-on-a-credit-login), bounded by 62 days instead of seven); at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `login_files`, each stored profile's login file as the last cycle found it, by profile name: `oauth` (it held an OAuth login with an access token), `size` (bytes), `mtime` (epoch seconds), `live` (it was `~/.claude/.credentials.json`) and `swapped_at` (the ledger's `swapped_at` at the time); at most 64 valid profile names, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). Optionally `sign_in_end_alerts`, the [sign-in end ALERTs](#rotate-sign-in-end) written, by profile name, each with `end` (the end time they were written for, epoch seconds), `days` and `margin`; at most 256, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, and the rest of the ledger still loads. Optionally `switch_reread`, the epoch seconds of the last `profile switch` or `profile switch --none`, kept until a measuring cycle reads the live login again; see [Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged). Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. While a rotator from an older amplihack binary runs, `measured_at`, `live_room`, `overflow`, `guidance`, `lost_login`, `home_unreadable_since`, `hand_suspect`, `swapped_away`, `live_login_at`, `advisory_alert`, `model_limits`, `login_files`, `sign_in_end_alerts` and `switch_reread` are left out so that rotator can read the file. The ledger holds no record of a limit a login met, apart from `model_limits`: a limit that names no model is handed to the next cycle as a one-time file in `handoff/`, which that cycle reads and removes, and is never written here. A ledger from an older amplihack that holds `overflow_blocked` or `platform_block` still loads, whatever those fields hold; neither is read, and the next save omits both. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
+| `ledger.json` | `live`, `account`, `since` (epoch seconds when `live` last changed), `swapped_at`, `previous`, `alert` (the de-duplication key, `<kind>:<live profile or ->`, of a hard ALERT), `advisory_alert` (the same key for an [advisory ALERT](#rotate-advisory-alert); never set together with `alert`), `last_cycle` (`at`, when the cycle was recorded; `measured_at`, when the usage it relied on was read, which for `stayed` is when the live reading was taken (see [Stays and capacity](#rotate-stays-and-capacity)) and for every other rotate outcome is when the cycle started measuring, absent for a cycle that measured nothing; `outcome`; for an [overflow](#rotate-overflow) cycle, `overflow`; and, for a cycle that measured the login live afterwards, `live_room`, see [Plan room in the ledger](#plan-room-in-the-ledger)). `account` is the validated incoming account key after a swap. It is display only for recovery: no recovery decision treats that key alone as identity proof, and a hand-change recovery records its independently verified account. Optionally `hand_suspect`, an open [hand-change suspicion](#two-readings): `profile` (a valid profile name) and `first_seen` (epoch seconds, greater than 0). It holds no account data, is omitted when there is none, and a ledger without it loads as before; one that breaks these rules is `RotateInconsistent`. Optionally `guidance`, the current [hand-change](#rotate-hand-change-recovery) note, or ALERT and `fix` lines (at most 16, each at most 1024 bytes, with no control or bidirectional-override characters), and `lost_login`, the profiles that lost their login to a manual `/login` (at most 64 distinct valid names). Both are omitted when empty, and a ledger that breaks these limits is `RotateInconsistent`. Optionally the legacy `home_unreadable_since` timestamp; retained for format compatibility, never as ownership evidence (see [Stuck `~/.claude.json`](#stuck-claudejson)). Optionally `swapped_away`, the logins the rotator left while they were full, each mapped to the epoch seconds of that swap; see [Swap-back damping](#swap-back-damping). Optionally `model_limits`, the steps' [records of a limit on one model](#a-limit-on-one-model), by login and then model noun, each with `at`, `until` and optionally `stated` and `credit` (a [credit login's record](#a-limit-on-one-model-on-a-credit-login), bounded by 62 days instead of seven); at most 64 in all, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. Optionally `login_files`, each stored profile's login file as the last cycle found it, by profile name: `oauth` (it held an OAuth login with an access token), `size` (bytes), `mtime` (epoch seconds), `live` (it was `~/.claude/.credentials.json`) and `swapped_at` (the ledger's `swapped_at` at the time); at most 64 valid profile names, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, never refusing it. See [A login changed outside amplihack](#a-login-changed-outside-amplihack). Optionally `sign_in_end_alerts`, the [sign-in end ALERTs](#rotate-sign-in-end) written, by profile name, each with `end` (the end time they were written for, epoch seconds), `days` and `margin`; at most 256, omitted when empty, and an entry that breaks these rules is dropped when the ledger loads, and the rest of the ledger still loads. Optionally `switch_reread`, the epoch seconds of the last `profile switch` or `profile switch --none`, kept until a measuring cycle reads the live login again; see [Live reading read again before it is judged](#live-reading-read-again-before-it-is-judged). Optionally `live_login_at`, the epoch seconds at which the last swap put the live login in `~/.claude`, read by `lstat` right after its exchange (a swap that recovery finished records none); only [local proof of an excluded live login](#local-proof-of-an-excluded-live-login) reads it, and a ledger without it falls back to `swapped_at` there. A different rotator executable does not change which fields this version writes. A completed OAuth swap records the trusted incoming `login_identity` and, when the installed file matches the journal, its profile, device and inode in `live_credentials`. The ledger holds no record of a limit a login met, apart from `model_limits`: a limit that names no model is handed to the next cycle as a one-time file in `handoff/`, which that cycle reads and removes, and is never written here. A ledger from an older amplihack that holds `overflow_blocked` or `platform_block` still loads, whatever those fields hold; neither is read, and the next save omits both. A ledger whose `alert` or `advisory_alert` is not a valid key, or that sets both, is `RotateInconsistent`. The `no-capacity/known`, `no-capacity/stay`, `no-capacity/held` and `no-capacity/unconfirmed` keys are valid keys, none longer than 89 printable bytes. The ledger has no field for last good readings, rejections or the confirmation state: they are worked out again each cycle and never stored. |
 | `sign-in-end.json` | The [sign-in end time](#sign-in-end-time) of each profile's login, against a marker of its login file. A cache: the rotator's cycles and `profile usage --sign-in-ends` write it, `profile usage` without that flag and `status` only read it, and a damaged file is read as empty. |
 | `journal.json` | The swap in progress: `from`, `to`, `adopt`, `phase` (`checking`, `j0`, `s1`, `s2`, `s3`, `s4` or `inconsistent`), `home`, `live_ino`, `target_ino`, `home_lock_ino` and `to_lock_ino` (each present once that refresh lock is taken), `started_at`, `pid`, and optional `identity` containing sanitized full incoming/outgoing accounts authorized before exchange. |
 | `rotate.pid` | The background process's pid, as ASCII decimal. |
@@ -14731,15 +14731,13 @@ Ledger on credits:
 }
 ```
 
-An `amplihack` binary older than these fields rejects a ledger that has them,
-because it rejects unknown fields everywhere in the ledger. The
-rejection fails safe: the older binary leaves the ledger unchanged, reports
-`RotateInconsistent` and makes no swap, so rotation stops instead of acting
-on a ledger it cannot read. A version gate that names the newer writer
-instead of failing on the field is a follow-up in #1687. Upgrade every
-binary that uses the root before the first `overflow add`, then restart the
-rotator (`rotate stop`, `rotate start`). To go back to an older binary,
-follow
+An `amplihack` binary from before #1659 rejects unknown fields anywhere
+in the ledger, including `last_cycle.overflow`. It leaves the ledger
+unchanged, reports `RotateInconsistent` and makes no swap. A version gate
+that names the newer writer instead of failing on the field is a follow-up
+in #1687. Upgrade every binary that uses the root before the first
+`overflow add`, then restart the rotator (`rotate stop`, `rotate start`).
+To go back to an older binary, follow
 [Upgrading and rolling back](../howto/claude-profile-rotation.md#upgrading-and-rolling-back).
 
 #### Plan room in the ledger
@@ -14794,8 +14792,6 @@ login can still be used, and records `false` for the same reason.
 
 Only a JSON boolean inside `last_cycle` is read; `null`, a string, a number, an
 array and a `live_room` key at the top level of the ledger all read as absent.
-While a rotator older than the field runs, this binary leaves the field out, as
-it does `measured_at`, so that rotator can still read the file.
 
 The record alone decides, by one rule. The [room rule](#rotator-room-rule) and
 the [waiting step](#waking-only-on-room) both apply it, so they cannot
@@ -17177,13 +17173,13 @@ probe timeout. A ledger written by a rotator older than
 `measured_at`, needs `last_cycle.at` more than 60 seconds after the wait
 started instead.
 
-A rotator started before an upgrade keeps running the old binary. While it
-runs, `amplihack install` and a one-shot `amplihack profile rotate` print one
-line naming its pid and how to restart it, and every ledger write leaves out
-`measured_at`, which that binary would reject. The rotator is matched by its
-`/proc/<pid>/exe` file, so a binary replaced at the same path counts as
-another. From this version on the rotator ignores ledger fields it does not
-know.
+When the rotator runs another binary, `amplihack install` and a one-shot
+`amplihack profile rotate` name its pid and say whether it will
+[switch at its next cycle](claude-profiles.md#following-an-install) or
+needs a restart. The comparison uses the device and inode of
+`/proc/<pid>/exe`, so a binary replaced at the same path counts as another.
+This version still writes the full ledger, including `measured_at` when
+available. Since #1659, the rotator ignores unknown ledger fields.
 
 Going back to an amplihack older than #1659 is not covered by that
 protection. The older rotator rejects a ledger that has
@@ -17195,11 +17191,12 @@ Before the older binary runs, including a launch that would
 [start the rotator automatically](#rotate-autostart), stop the rotator with
 this version (`amplihack profile rotate stop`), then delete
 `<root>/.auto-switch.d/rotate/ledger.json`, then start the older rotator.
-The ledger holds only bookkeeping; the next cycle works out the live profile
-again from the accounts. Deleting it also clears the swap hold and the alert
-de-duplication key, so the first cycle may swap or alert once more. If an
-older rotator is already running and logging failures, the same three steps,
-with `rotate stop` run by either binary, recover it.
+Deleting the ledger discards the saved identity and installed file details.
+A cycle cannot seed a missing account from a deleted identity. Deletion also
+clears the swap hold and the alert de-duplication key, so the first cycle
+may swap or alert once more. If an older rotator is already running and
+logging failures, the same three steps, with `rotate stop` run by either
+binary, recover it.
 
 A cycle that moved onto an [overflow](#rotate-overflow) profile records
 `swapped`, and one that stayed on an overflow profile whose probe read the
@@ -19342,10 +19339,12 @@ warnings and other auto-switch callers retain their separate behavior.
 The rotate ledger retains its existing fields and adds optional
 `login_identity`, populated from authorized trusted evidence. Its
 `account` remains a display key; the key alone is insufficient for a
-full-account ownership or recovery decision. Older ledger readers ignore
-the new field after #1659; the existing compatibility projection omits it
-when a strict older rotator is detected. Older binaries reject new journal fields/phases, so finish
-a pending transaction with the binary that understands its journal.
+full-account ownership or recovery decision. A switch preserves the
+incoming identity even when the rotator runs a different build. This lets
+the next cycle [seed a missing record](#seeding-a-record) if the fresh
+reading and ownership checks pass. Older binaries reject new journal fields
+and phases, so finish a pending transaction with the binary that understands
+its journal.
 
 When the rotator loads the ledger, a present `login_identity` must meet
 the rule below. This is stricter than the session reading above: there, an

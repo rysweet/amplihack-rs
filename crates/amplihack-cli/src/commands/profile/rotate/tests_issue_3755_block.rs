@@ -222,10 +222,6 @@ fn a_spend_limit_on_the_live_overflow_login_reaches_the_rotators_ledger_and_the_
     // The next cycle reads the event and leaves the credit login for tier 2. The
     // stand-in rotator process is taken away first: the cycle under test is
     // the rotator, and reads the real `/proc` for sessions on its logins.
-    // A ledger saved while a rotator runs that cannot be told to be this
-    // binary is saved for older readers, without the login identity
-    // (`for_older_readers`); the stand-in has no `exe` link, so the
-    // identity the fixture seeded is put back for the cycle.
     drop(_proc);
     fs::remove_file(RotateState::new(&f.root).pid).unwrap();
     let mut l = f.rs.load_ledger().unwrap().unwrap();

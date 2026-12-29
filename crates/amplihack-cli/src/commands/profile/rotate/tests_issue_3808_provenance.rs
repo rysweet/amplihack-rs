@@ -1,6 +1,6 @@
 //! Synthetic login fixtures exercise normal and interrupted swap completion.
 use super::LiveCredentials;
-use crate::commands::profile::rotate::ledger::{Phase, for_older_readers, refused_field};
+use crate::commands::profile::rotate::ledger::{Phase, refused_field};
 use crate::commands::profile::rotate::swap::RecoverOutcome;
 use crate::commands::profile::rotate::tests_swap::{env, ino_at, private};
 use std::fs;
@@ -21,8 +21,6 @@ fn completed_swap_retains_the_incoming_inode_and_owner() {
         })
     );
     e.assert_finished();
-    assert_eq!(for_older_readers(&l, false), l);
-    assert!(for_older_readers(&l, true).live_credentials.is_none());
 }
 
 #[test]

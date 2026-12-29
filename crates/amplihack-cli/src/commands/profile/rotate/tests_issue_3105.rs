@@ -1,14 +1,12 @@
 //! Issue #3105, pure units: a kept reading is never replaced by an older one
 //! (`Stored::keep`), a reading older than one already held is superseded
-//! (`Extra::older_by`, `substitute`, `reading_used`), the ledger written for
-//! an older reader clears what it cannot read (`for_older_readers`), and the
+//! (`Extra::older_by`, `substitute`, `reading_used`), and the
 //! superseded `reject:` line carries only a name and a number.
 //!
 //! P1 of the 23 November incident is reproduced on the pure seams: after
 //! the binary is replaced in place, a running watch counts as a rotator of
 //! another binary, both to a step on the new binary and to itself (its
-//! executable path then ends in " (deleted)"), so every save writes the
-//! older-reader ledger.
+//! executable path then ends in " (deleted)").
 //!
 //! Contract:
 //!
@@ -28,9 +26,8 @@ use crate::commands::profile::rotate::decide::target_confirm::Why;
 use crate::commands::profile::rotate::decide::target_msg::reject;
 use crate::commands::profile::rotate::decide::target_seen::{Extra, reading_used};
 use crate::commands::profile::rotate::decide::{Probed, Reading, Win, Windows};
-use crate::commands::profile::rotate::ledger::{RotateLedger, RotateState};
+use crate::commands::profile::rotate::ledger::RotateState;
 use crate::commands::profile::rotate::measure::ProbeLabel;
-use crate::commands::profile::rotate::older_readers::for_older_readers;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -157,20 +154,6 @@ fn a_failed_probe_never_moves_the_kept_time_forward() {
     );
 }
 
-// --- U5: the ledger for an older reader ---------------------------------------
-
-#[test]
-fn a_ledger_for_an_older_reader_clears_what_it_cannot_read() {
-    let mut l = RotateLedger::default();
-    l.swapped_away.insert("held".into(), NOW - 9);
-    let out = for_older_readers(&l, true);
-    assert!(
-        out.swapped_away.is_empty(),
-        "other fields are still cleared"
-    );
-    assert_eq!(for_older_readers(&l, false), l);
-}
-
 // --- U4: a reading older than one already held is superseded -------------------------
 
 fn extra_with(newest: i64, last_good_at: Option<i64>) -> Extra {
@@ -258,7 +241,7 @@ fn a_carried_kept_reading_is_never_superseded_by_itself() {
     assert_eq!(reading_used(&x, &n("held"), &carried), carried.reading);
 }
 
-// --- U6: P1, a save beside a replaced binary ------------------------------------
+// --- U6: P1, detecting a replaced binary ------------------------------------
 
 /// Above `PID_MAX_LIMIT`: never a real process.
 const FAKE_PID: u32 = 4_200_000;
