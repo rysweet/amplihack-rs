@@ -10197,17 +10197,25 @@ when the earlier session has ended or the session or week reset moves
 to a later window. With no earlier point to compare, the rotator takes
 the answer as before.
 
-When those two figures repeat, the fallback can still give a new or
-higher week for a model the rotator counts. That figure counts toward
-`--week-at` in the same cycle and toward the room a target needs at the
-age limit. For example, with both figures still at 60%, a rise from
-90% to 98% for a selected model makes a swap due at `--week-at 98`.
+When those two figures repeat, the fallback can still supply a weekly
+figure for a model the rotator counts. The rotator uses that figure if
+it has no earlier one for the open window or if the figure equals or
+exceeds the earlier one. It counts toward `--week-at` in the same cycle
+and toward the room a target needs at the age limit.
+
+For example, with both figures still at 60%, a rise from 90% to 98%
+for a selected model makes a swap due at `--week-at 98`. If no target
+has room, a fallback that repeats 98% still allows the move as soon as
+a target has room. The cycle and swap lines show the model separately.
+For example, the cycle line can read
+`last s=60%,w=60%,cached=120s fallback w=98%(Fable)`. The age still
+refers to the last good reading. An [old answer](#stale-live-reading)
+supplies no model weeks.
+
 The rotator applies the [organisation rule](#organisations) for a
 measured week. If only a plan login in another organisation has room,
 the watch can move there in that cycle with `reason=threshold` and the
 crossing warning. A projection alone cannot make that crossing.
-The model observation leaves the age of the two repeated figures
-unchanged. An [old answer](#stale-live-reading) supplies no model weeks.
 
 After an HTTP 429 the last good reading is carried to the cycle's clock at
 the highest rate the series has seen (issue
@@ -10247,8 +10255,8 @@ due when
 
 - the carried session comes within `--margin` of `--session-at`, or reaches
   `--session-at` within the look-ahead `ahead`; or
-- a carried week reaches `--week-at` within the look-ahead, or a new or
-  higher counted model week in a repeated fallback reaches it now, or
+- a carried week reaches `--week-at` within the look-ahead, or a counted
+  model week in a repeated fallback meets it now, even if unchanged, or
 - the last good reading is older than the age limit below, and one of these
   weeks has no rate and was last read within `--margin` of `--week-at`. The
   figures are whole per cents and the series is short, so a week about to run

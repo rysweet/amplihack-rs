@@ -213,6 +213,7 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
             .chain(restored)
             .max_by_key(|(at, _)| *at);
         annotate_failure(&mut live, label.as_str(), previous, now, i64::MAX);
+        live.show_fallback_week(label, live_probe);
     }
     for (name, shown) in &mut others {
         if shown.reading == Reading::Failed

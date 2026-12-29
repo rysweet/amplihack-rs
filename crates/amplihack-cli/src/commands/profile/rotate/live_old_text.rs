@@ -47,7 +47,7 @@ pub(super) fn below_last(last: &Point, p: &Probed, t: i64) -> bool {
 /// Issue #4155: resolve the provisional 429 before the walk, the decision
 /// and the watch's stored readings. Return true for an old or repeated
 /// answer, leaving the refusal for `stored::last_due` in both the walk and
-/// the live step. Independent model evidence can still raise a repeated week.
+/// the live step. A model week may still meet the threshold.
 pub(in crate::commands::profile::rotate) fn resolve(
     ctx: &Ctx,
     snap: &Snap,
@@ -73,7 +73,7 @@ pub(in crate::commands::profile::rotate) fn resolve(
             if !p.carried && models_belong(ctx, snap, name, p) {
                 failed.windows.model_account = p.windows.model_account;
                 failed.windows.week_models = std::mem::take(&mut p.windows.week_models);
-                keep_raised(ctx, &last, &mut failed, t);
+                keep_model_weeks(ctx, &last, &mut failed, t);
             }
             *p = failed;
             return true;
@@ -83,9 +83,10 @@ pub(in crate::commands::profile::rotate) fn resolve(
     false
 }
 
-/// Only a new or higher model week may raise the decision on a repeat.
+/// Keep a model week unless its use dropped in the same open window. An
+/// unchanged week can still require a move when a target becomes available.
 /// An explicitly selected model still counts when ignored for overflow.
-fn keep_raised(ctx: &Ctx, last: &Point, failed: &mut Probed, t: i64) {
+fn keep_model_weeks(ctx: &Ctx, last: &Point, failed: &mut Probed, t: i64) {
     let s = &ctx.settings;
     failed.windows.week_models.retain(|w| {
         let prior = LimitModel::parse(&w.label)
@@ -94,7 +95,7 @@ fn keep_raised(ctx: &Ctx, last: &Point, failed: &mut Probed, t: i64) {
         s.models.counts_week(&w.label)
             && (!s.models.is_empty() || !s.overflow_ignores_model_week.contains(&w.label))
             && w.resets_at.is_none_or(|r| r > t)
-            && prior.is_none_or(|old| w.used_percentage > old.used)
+            && prior.is_none_or(|old| w.used_percentage >= old.used)
     });
 }
 

@@ -1306,9 +1306,12 @@ apply. For example, after 70%, 74% and 78%, repeated fallback answers of
 also repeat 78.4%. A repeat from the endpoint itself still counts as an
 idle reading. No settings change is needed.
 
-If the watch moves while both figures are unchanged, check the weeks of
-the models you use. A fallback can repeat both figures and still report
-a model at `--week-at`. That model can trigger a move in the same cycle.
+If the watch moves while both figures are unchanged, look for a model
+week such as `fallback w=98%(Fable)` after the cached figures on the
+cycle line of the rotate log. At `--week-at 98`, that model can trigger
+a move even if it was already at 98% when no other login had room.
+The move can cross organisations with `reason=threshold`. A projection
+alone cannot do that.
 
 Each cycle reads the live login itself with passive readings off as well
 (issue #3392). A stored reading is the server's figure when it was taken,

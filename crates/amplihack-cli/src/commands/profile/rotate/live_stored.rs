@@ -297,11 +297,11 @@ pub(in crate::commands::profile::rotate) fn last_due(
     };
     let late = |at: i64| refused && t.saturating_sub(at).max(0).unsigned_abs() > limit;
     let read = late(good).then(|| last_weeks(ctx, name, t)).flatten();
-    // A repeated fallback can raise only a model week (#4155). Count it
+    // A repeated fallback can still supply a model week (#4155). Count it
     // toward the threshold and the room needed at the original age limit.
     let repeat = failed.filter(|_| refused).map(|(p, _)| p);
     let model = repeat.and_then(|p| Some(p.windows.deciding_week()?.used));
-    let raised_models = repeat.map(|p| Point {
+    let repeat_models = repeat.map(|p| Point {
         weeks: Weeks::of(p),
         ..Point::default()
     });
@@ -311,7 +311,7 @@ pub(in crate::commands::profile::rotate) fn last_due(
             .and_then(|p| Some(p.figure(f).filter(open)?.used))
             .into_iter())
         .chain(raised(f))
-        .chain(raised_models.and_then(|p| Some(p.figure(f)?.used)))
+        .chain(repeat_models.and_then(|p| Some(p.figure(f)?.used)))
         .reduce(f64::max),
     };
     let week_at = f64::from(s.week_at);
