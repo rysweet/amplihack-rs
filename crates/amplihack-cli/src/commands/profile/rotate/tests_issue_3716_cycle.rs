@@ -511,21 +511,28 @@ fn an_open_session_window_ends_the_skip_at_its_reset_once() {
 
 #[test]
 fn issue_4153_a_watch_keeps_reading_a_login_with_only_an_omitted_week_spent() {
+    use crate::commands::profile::auto_switch::kit::State;
+    use crate::commands::profile::rotate::observe::snapshot;
     use crate::commands::profile::rotate::settings::HostModels;
     use amplihack_utils::limit_model::LimitModel::Opus;
 
-    let f = fleet(&["birch"], &[]);
+    let f = fleet(&[], &[]);
     private_run(&f, |t0| {
-        // The watch rechecks one spent login per cycle. Keep another busy
-        // so that a mistaken spent mark cannot hide behind that recheck.
-        spare_busy(t0);
-        set("birch", fable_spent(t0 + DAY));
+        set("spare", fable_spent(t0 + DAY));
         let mut s = reporter();
         s.models = HostModels::of(&[Opus]);
         let mut c = watch(&f, s);
-        for i in 0..3 {
-            cycle(&mut c, t0 + STEP * i, false);
-            assert!(!decided("birch").carried, "cycle {i}: {}", f.log());
-        }
+        cycle(&mut c, t0, false);
+
+        // Check the ordinary read list before the watch can rescue a login
+        // marked spent with its one extra recheck (#4031).
+        let snap = snapshot(&c, &State::new(&f.e.root).unwrap()).unwrap();
+        let candidates = [name("spare")];
+        let (read, spent) = super::split(&c, &snap, &candidates, t0 + STEP);
+        assert!(spent.is_empty());
+        assert_eq!(read, candidates);
+        set("spare", week_at(45.0, t0 + 7 * DAY));
+        cycle(&mut c, t0 + STEP, false);
+        assert_eq!(decided("spare").windows.week.unwrap().used, 45.0);
     });
 }

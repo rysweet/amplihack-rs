@@ -25,6 +25,7 @@ pub struct Shown {
     pub week: Option<f64>,
     /// The deciding model; `None` denotes the all-models week.
     pub week_model: Option<String>,
+    /// Omitted model weeks formatted for the cycle line, including leading commas.
     pub not_counted: String,
     /// The read had not finished when the cycle stopped waiting for it.
     pub still_running: bool,

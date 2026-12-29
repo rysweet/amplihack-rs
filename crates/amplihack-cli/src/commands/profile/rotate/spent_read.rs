@@ -12,8 +12,8 @@
 //! `now`:
 //!
 //! - a spending window has a stated reset after `now`. A spending window is
-//!   the all-models week at 100% or above `--target-week-max`, or a per-model
-//!   week at 100% whose model is not named in `--overflow-ignores-model-week`.
+//!   the all-models week at 100% or above `--target-week-max`, or a counted
+//!   model week at 100% outside `--overflow-ignores-model-week`.
 //!   A login at exactly the ceiling can still be chosen, so it is read.
 //!   Issue #3728: so is the session at or above `--session-at` (a session at
 //!   100% included). Until the session resets a read is not expected to show
@@ -114,9 +114,8 @@ impl Stored {
 
 /// When the last window of `p` that leaves the login no room as a target
 /// resets, if any has a stated reset after `now`: the all-models week at 100%
-/// or above `--target-week-max`, or a per-model week at 100% for a model not
-/// named in `--overflow-ignores-model-week`. `None` when no such window is
-/// open.
+/// or above `--target-week-max`, or a counted model week at 100% outside
+/// `--overflow-ignores-model-week`. `None` when no such window is open.
 fn spent_until(p: &Probed, s: &Settings, now: i64) -> Option<i64> {
     spending_until(p, s, now, s.target_week_max)
 }

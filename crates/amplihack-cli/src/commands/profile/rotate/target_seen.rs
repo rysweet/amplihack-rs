@@ -199,8 +199,10 @@ pub struct Seen {
     pub(in crate::commands::profile::rotate) failed_probe_use: Option<Evidence>,
     /// Issue #3728, point 13: what let a swap through the post-swap hold.
     pub hold_ended: Option<HoldEnd>,
+    /// The cycle's `--models` setting for its log line.
     pub models: super::super::settings::HostModels,
-    /// Every plan login measured or skipped (issue #2910).
+    /// Every plan login measured or skipped, so a login whose room was
+    /// never read is counted (issue #2910).
     pub logins: BTreeMap<ProfileName, Standing>,
     /// The decision may make a confirmed organisation crossing.
     pub may_cross: bool,
@@ -290,12 +292,10 @@ impl Seen {
             .collect()
     }
 
-    /// Issue #3728, point 11: the readings the swap record is written from:
-    /// `others`, with the reading the swap line shows for a target taken
-    /// without a fresh reading (issue #3702, `target_msg::line_reading`), so
-    /// the record and the line agree and a move made on a stored reading
-    /// records the room it was made for. The probes are the cycle's
-    /// (`Measurement::probed`); without them `others` stand.
+    /// Issue #3728, point 11: the swap record uses `others`, except that a
+    /// target taken without a fresh reading uses the room the swap line
+    /// shows (#3702, `target_msg::line_reading`). Without the cycle's probes
+    /// (`Measurement::probed`), `others` stand.
     pub fn used(
         &self,
         others: &[(ProfileName, Reading)],

@@ -73,18 +73,16 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     if live_name.is_none() {
         probe.reading = probe.for_models(s.models).reading;
     }
-    // Issue #3181: a reading below the window's highest is decided at that highest; probes stay.
+    // Raise the aggregate windows before omitting model weeks (#3181, #4153).
+    // With the last model removed, floor raises only the reading, leaving
+    // the window used for ranking below its remembered peak.
     let high = ledger.as_ref().map(|l| &l.high_water);
-    // The reading already counts only the selected weeks. Give the same
-    // windows to the peak, ranking and overflow rules on their own copy.
-    let floor = |n: Option<&ProfileName>, mut p: Probed| {
-        p.windows
-            .week_models
-            .retain(|w| s.models.counts_week(&w.label));
-        match high.zip(n) {
+    let floor = |n: Option<&ProfileName>, p: Probed| {
+        let raised = match high.zip(n) {
             Some((h, n)) => h.floor(n.as_str(), &p, t),
             None => p,
-        }
+        };
+        raised.for_models(s.models).into_owned()
     };
     let mut measured: Vec<Measured> = probes
         .iter()

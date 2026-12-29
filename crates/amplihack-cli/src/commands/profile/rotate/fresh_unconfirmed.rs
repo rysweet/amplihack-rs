@@ -286,7 +286,7 @@ pub(super) fn drop_blind(
     noted.filter(|f| answered.is_empty() || answered.contains(&f.kept.to))
 }
 
-/// Whether the target's per-model weeks of its current week are known
+/// Whether the target's counted model weeks are known
 /// (issue #3347), and whether one reaches `--week-at`. They are known when
 /// one is in its probe with a reset still to come, or in its stored reading
 /// (`model_evidence::stored_for`, which counts a standing record of a limit
