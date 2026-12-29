@@ -30,7 +30,7 @@ use super::super::decide::Probed;
 use super::super::decide::Reading;
 use super::super::decide::target_seen::Extra;
 use super::super::observe::{Measurement, Snap, decide_with, live_name};
-use super::super::spend_blocks::{SPEND_LIMIT, credit_entry};
+use super::super::spend_blocks::{SPEND_LIMIT, credit_entry, kind_label};
 use super::super::step_block::{handoff, note_limit, note_unattributed};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, n};
 use super::super::tests_swap::{login, private};
@@ -245,6 +245,13 @@ fn a_credit_login_whose_entry_call_is_accepted_is_entered() {
     assert_eq!(checked(), vec![n(CREDITS)], "one call, on tier 2");
     assert!(tier2_live(&f, tier2), "tier 2 is live");
     assert_eq!(swapped_to(&f).as_deref(), Some(CREDITS));
+    // Issue #4151: the move off a limited credit login names the event.
+    let head = format!("swap {TIER1}->{CREDITS} ");
+    let log = f.logged();
+    let line = log.iter().find(|l| l.contains(&head));
+    let line = line.unwrap_or_else(|| panic!("no {head}: {log:?}"));
+    assert!(line.contains(" reason=limit-event"), "{line}");
+    assert!(line.contains(kind_label(SPEND_LIMIT)), "{line}");
 }
 
 #[test]
