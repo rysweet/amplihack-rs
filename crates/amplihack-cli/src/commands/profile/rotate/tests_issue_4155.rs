@@ -130,3 +130,67 @@ fn a_429_model_threshold_cannot_cross_onto_ignored_overflow() {
         m.decision
     );
 }
+
+/// The direct answer finished a second after the watch dated its point.
+/// On refusal the stored aggregates are 32 seconds old. A rise in the
+/// model week is dated separately, while a repeat keeps its old time.
+fn delayed_read_then_refusal(previous: Option<f64>, current: f64, room: bool) -> String {
+    let spare_week = if room { 20.0 } else { 97.0 };
+    on_two_readers((60.0, 60.0), Some((10.0, spare_week)), |f, ctx, t0| {
+        TEXT.set(previous.map(|week| (60.0, week)));
+        run_cycle(ctx, Mode::Watch).unwrap();
+        let state = State::new(&f.e.root).unwrap();
+        let mut file = state.try_load_usage().unwrap();
+        let work = file.accounts.get_mut("work").unwrap();
+        work.observed_at = t0 + 1;
+        for model in &mut work.week_models {
+            model.observed_at = work.observed_at;
+        }
+        state.save_usage(&file).unwrap();
+
+        set_clock(t0 + 33);
+        REFUSE_LIVE.with(|r| r.store(true, Ordering::Relaxed));
+        TEXT.set(Some((60.0, current)));
+        if room {
+            ctx.reread = Some(|_, _, _| (with_model(10.0, 20.0, 10.0), None));
+            ctx.model_read = Some(|_, _, _| Some(with_model(10.0, 20.0, 10.0)));
+        }
+        let out = run_cycle(ctx, Mode::Watch).unwrap();
+        assert_eq!(out == CycleOutcome::Swapped, room, "{}", f.log());
+    })
+    .log()
+}
+
+#[test]
+fn a_delayed_read_keeps_the_current_model_out_of_the_last_cycle_and_swap_figures() {
+    for previous in [Some(90.0), None] {
+        let log = delayed_read_then_refusal(previous, 98.0, true);
+        for (kind, sep) in [("cycle live=", ","), ("swap work->spare", " ")] {
+            let line = log.lines().rfind(|l| l.contains(kind)).expect(&log);
+            let figures = format!("last s=60%{sep}w=60%{sep}cached=32s fallback w=98%(Fable)");
+            assert!(line.contains(&figures), "{line}");
+        }
+    }
+}
+
+#[test]
+fn a_delayed_read_keeps_the_current_model_out_of_the_last_alert_figures() {
+    for previous in [Some(90.0), None] {
+        let log = delayed_read_then_refusal(previous, 98.0, false);
+        let alert = log.lines().rfind(|l| l.contains("ALERT:")).expect(&log);
+        assert!(
+            alert.contains("last s=60% w=60% cached=32s fallback w=98%(Fable)"),
+            "{log}"
+        );
+    }
+}
+
+#[test]
+fn a_delayed_read_keeps_a_model_week_observed_with_the_aggregates() {
+    let log = delayed_read_then_refusal(Some(90.0), 90.0, false);
+    let line = log
+        .lines()
+        .rfind(|l| l.contains("cycle live="))
+        .expect(&log);
+    assert!(line.contains("last s=60%,w=90%(Fable),cached=32s"), "{log}");
+}
