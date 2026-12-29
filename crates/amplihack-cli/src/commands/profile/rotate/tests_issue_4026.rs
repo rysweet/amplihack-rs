@@ -38,6 +38,7 @@ use crate::test_support::{EnvGuard, env_lock};
 use amplihack_utils::limit_model::LimitModel;
 use std::cell::{Cell, RefCell};
 use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -81,6 +82,7 @@ thread_local! {
     /// What the `/usage` text shows for the session and for Fable. With
     /// `None` the text run fails.
     pub(super) static TEXT: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+    static REFUSE_LIVE: Arc<AtomicBool> = Arc::default();
     static SESSION_ENDS: Cell<i64> = const { Cell::new(0) };
     /// The all-models week and its reset, in the endpoint's answer and in
     /// the text.
@@ -140,11 +142,13 @@ fn read(
         for w in &mut p.report.week_models {
             w.observed_at.get_or_insert(now);
         }
-        measure::reading(who.as_str(), &p)
+        let read = measure::reading(who.as_str(), &p);
+        let label = measure::probe_reading::gathered_label(&p, &read);
+        (read, label)
     };
-    let live = one(&name("work"), true);
-    let others = candidates.iter().map(|c| (c.clone(), one(c, false)));
-    (live, None, others.collect(), Vec::new())
+    let (live, label) = one(&name("work"), true);
+    let others = candidates.iter().map(|c| (c.clone(), one(c, false).0));
+    (live, label, others.collect(), Vec::new())
 }
 
 pub(super) fn measured(ctx: &Ctx, snap: &Snap) -> Result<Measurement, ProfileError> {
@@ -178,9 +182,14 @@ fn on_two_readers(
     let down = DOWN.with(|d| d.borrow().clone());
     *down.lock().unwrap() = None;
     let tokens = sign_in(&f);
+    let refuse = REFUSE_LIVE.with(Arc::clone);
+    refuse.store(false, Ordering::Relaxed);
     let fake = FakeHttp::start(move |seen, _| {
         let (week, ends) = *shown.lock().unwrap();
         let sent = seen.header("authorization").unwrap_or_default();
+        if refuse.load(Ordering::Relaxed) && sent.contains(&tokens[0]) {
+            return Reply::json(429, &serde_json::json!({}));
+        }
         let other = spare.filter(|_| sent.contains(&tokens[1]));
         if let Some(n) = down.lock().unwrap().as_mut().filter(|_| other.is_some()) {
             *n += 1;
@@ -647,8 +656,7 @@ fn a_live_429_repeat_keeps_the_stored_reading_time() {
         run_cycle(ctx, Mode::Watch).unwrap();
         let stored = || fresh_reading(&f.e.root, "work", DAY, clock()).unwrap();
         assert!(stored().direct);
-        let refused = FakeHttp::start(|_, _| Reply::json(429, &serde_json::json!({})));
-        SOURCE.with(|s| s.borrow_mut().as_mut().unwrap().endpoints = endpoints(&refused));
+        REFUSE_LIVE.with(|r| r.store(true, Ordering::Relaxed));
         for (age, session, expected) in [(60, 40.0, t0), (120, 44.0, t0 + 120)] {
             set_clock(t0 + age);
             TEXT.set(Some((session, 25.0)));
@@ -658,4 +666,24 @@ fn a_live_429_repeat_keeps_the_stored_reading_time() {
             assert_eq!(r.session.unwrap().used_percentage, session);
         }
     });
+}
+
+/// Issue #4155: a 429 can repeat both aggregate figures while the only
+/// source of a model week reports that it has reached the threshold.
+#[test]
+fn a_repeated_429_counts_a_new_or_higher_model_week() {
+    for previous in [Some((60.0, 90.0)), None] {
+        on_two_readers((60.0, 60.0), Some((10.0, 10.0)), |f, ctx, t0| {
+            TEXT.set(previous);
+            ctx.reread = Some(|_, _, _| (with_model(10.0, 10.0, 10.0), None));
+            ctx.model_read = Some(|_, _, _| Some(with_model(10.0, 10.0, 10.0)));
+            assert_ne!(run_cycle(ctx, Mode::Watch).unwrap(), CycleOutcome::Swapped);
+            REFUSE_LIVE.with(|r| r.store(true, Ordering::Relaxed));
+            set_clock(t0 + 60);
+            TEXT.set(Some((60.0, 98.0)));
+            let out = run_cycle(ctx, Mode::Watch).unwrap();
+            assert_eq!(out, CycleOutcome::Swapped, "{previous:?}: {}", f.log());
+            assert!(f.live_is("spare"), "{}", f.log());
+        });
+    }
 }

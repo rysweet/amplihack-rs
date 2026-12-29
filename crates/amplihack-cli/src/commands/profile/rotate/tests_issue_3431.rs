@@ -276,12 +276,14 @@ fn direct((at, session): (i64, u8)) -> (i64, Shown) {
 
 #[test]
 fn repeated_fallback_after_429_keeps_the_rise_until_the_move() {
-    for (source, refused) in [
-        (Source::Fallback, true),
-        (Source::Direct, true),
-        (Source::Fallback, false),
+    for (source, refused, session, week) in [
+        (Source::Fallback, true, 0.0, 20.0),
+        (Source::Fallback, true, 0.4, 20.4),
+        (Source::Direct, true, 0.0, 20.0),
+        (Source::Fallback, false, 0.0, 20.0),
     ] {
-        let rise = [(0, 70), (60, 74), (120, 78)].map(direct);
+        let rise = [(0, 70.0), (60, 74.0), (120, 78.0)]
+            .map(|(at, s)| (at, (s + session, week, 0, Source::Direct)));
         let repeats = (1..=8).map(|k| (120 + k * 60, (78.0, 20.0, 0, source)));
         let (moved, f) = replay(rise.into_iter().chain(repeats), refused, |_, _| {});
         if refused && source == Source::Fallback {
@@ -377,11 +379,20 @@ fn repeated_fallback_after_429_cannot_renew_a_flat_reading() {
 
 #[test]
 fn fallback_after_429_can_show_new_use_or_a_new_window() {
-    for (s, w, later) in [(45.0, 10.0, 0), (40.0, 25.0, 0), (40.0, 20.0, 2 * HOUR)] {
-        let shown = [direct((0, 40)), (60, (s, w, later, Source::Fallback))];
+    for (s, w, at, later, week_shift) in [
+        (45.0, 10.0, 60, 0, 0),
+        (40.0, 25.0, 60, 0, 0),
+        (40.0, 20.0, 60, 2 * HOUR, 0),
+        (40.0, 20.0, 60, 0, 7 * 24 * HOUR),
+        // The old session ended. The new reset is within the rounding tolerance.
+        (40.0, 20.0, 3 * HOUR + 1, HOUR / 2, 0),
+        (41.0, 20.0, 60, 0, 0),
+    ] {
+        let shown = [direct((0, 40)), (at, (s, w, later, Source::Fallback))];
         let mut last = None;
         let (moved, f) = replay(shown, true, |ctx, _| {
             last = ctx.live_series.accepted(&name("work"));
+            WEEK_ENDS.set(WEEK_ENDS.get() + week_shift);
         });
         assert!(moved.is_none(), "{}", f.log());
         let held = last.unwrap();
