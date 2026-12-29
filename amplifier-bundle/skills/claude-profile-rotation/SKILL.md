@@ -299,7 +299,9 @@ line appears when the default pointer names an overflow profile. `profile
 usage` marks the profile `overflow` and prints `running on overflow:
 <name>` after its rows only when its login is in `~/.claude` and its probe shows the session
 or weekly limit reached. Log lines: `reason=overflow-in`,
-`reason=overflow-out`, `overflow: on|staying on|off ...`.
+`reason=overflow-out`, `overflow: on|staying on|off ...`. A swap off a login
+with a limit event in the cycle shows `reason=limit-event` instead, and ends
+with the kind of limit.
 
 An excluded profile is never used, even when marked. If the user moves an
 overflow login into `~/.claude` by hand while a plan login has capacity, the

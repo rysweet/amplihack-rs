@@ -16,6 +16,7 @@ use super::super::cycle::{Ctx, CycleOutcome, MeasureFn, Mode, run_cycle};
 use super::super::decide::{Decision, Probed, Reading, Reason};
 use super::super::observe::{Measurement, Snap, decide_measured, live_name};
 use super::super::settings::CreditFallback;
+use super::super::spend_blocks::{SPEND_LIMIT, kind_label};
 use super::super::step_block::{handoff, note_limit};
 use super::super::tests_issue_1804_cycle::{CREDITS, CREDS, Fx, WORK, fx_credits, n};
 use super::super::tests_swap::{login, private};
@@ -364,6 +365,31 @@ fn a_live_login_with_room_below_the_relief_floor_keeps_the_fallback_out() {
     assert_eq!(runs[0], runs[1], "naming a fallback changes nothing here");
 }
 
+/// The swap line of the move from `from` to `to`.
+fn swap_of(f: &Fx, from: &str, to: &str) -> String {
+    let head = format!("swap {from}->{to} ");
+    let log = f.logged();
+    let line = log.iter().find(|l| l.contains(&head));
+    line.unwrap_or_else(|| panic!("no {head}: {log:?}")).clone()
+}
+
+/// Issue #4151: a move onto the fallback off a login with a limit event
+/// names the event as its reason, and which limit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_move_onto_the_fallback_after_a_limit_event_names_the_event() {
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (f, mut c) = start(Some(RESERVE));
+    let _env = private_env(&f, &c);
+    limit_on(&f, WORK, LimitKind::Spend);
+    all_spent();
+    let got = run_cycle(&mut c, Mode::Watch).unwrap();
+    assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
+    let line = swap_of(&f, WORK, RESERVE);
+    assert!(line.contains(" reason=limit-event"), "{line}");
+    assert!(line.contains(kind_label(SPEND_LIMIT)), "{line}");
+}
+
 /// Review of #3873, problem 2: a session limit, which a step meets when it
 /// hits the fallback's session window, is the usual way the fallback fills.
 /// Only a spend-limit or credit-limit event keeps it out, so the cycle
@@ -387,6 +413,9 @@ fn a_fallback_with_a_session_limit_event_is_still_taken() {
     assert!(on_credit);
     assert_eq!(got, CycleOutcome::Swapped, "{:?}", f.logged());
     assert_eq!(swapped_to(&f).as_deref(), Some(RESERVE));
+    // Issue #4151: an event on another login does not relabel the move.
+    let line = swap_of(&f, WORK, RESERVE);
+    assert!(!line.contains("limit-event"), "{line}");
 }
 
 /// The fallback is taken whatever its reading, so a failed probe on it does

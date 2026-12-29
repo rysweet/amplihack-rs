@@ -7,7 +7,7 @@
 //! docs/reference/profile-command.md.
 
 use super::super::super::damp::high_use::Evidence;
-use super::super::super::decide::{Decision, Reading, Reason, needs_swap};
+use super::super::super::decide::{Decision, Probed, Reading, Reason, needs_swap};
 use super::super::super::overflow::Verdict;
 use super::super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
@@ -66,6 +66,10 @@ pub struct Outlook {
     /// it, on every decision of the cycle (`observe::decide_with`). `None`
     /// for every other outlook.
     pub(in crate::commands::profile::rotate) evidence: Option<Evidence>,
+    /// Issue #4151: the session use the live login was last known to have in
+    /// its open window, when the re-read failed and the probe carries a lower
+    /// figure the cycle rejected. `None` for every other outlook.
+    pub(in crate::commands::profile::rotate) held: Option<f64>,
 }
 
 impl Outlook {
@@ -75,6 +79,20 @@ impl Outlook {
             session: self.session.clamp(0.0, 100.0),
             week: self.week,
         }
+    }
+
+    /// `probe` with the outlook's figures, for the decision only. A target
+    /// must use less of its session than the live login (#1906), so the real
+    /// session window is raised to `held`, never lowered (issue #4151).
+    pub(in crate::commands::profile::rotate) fn figures(&self, probe: &Probed) -> Probed {
+        let mut p = Probed {
+            reading: self.reading(),
+            ..probe.clone()
+        };
+        if let (Some(held), Some(w)) = (self.held, p.windows.session.as_mut()) {
+            w.used = w.used.max(held);
+        }
+        p
     }
 }
 

@@ -295,6 +295,7 @@ fn an_alert_from_the_live_outlook_rereads_a_passed_reset_first() {
             floor: 0,
             quiet,
             evidence: None,
+            held: None,
         });
         let m = decide(&ctx, below, probes, clock(), &Extra::default()).unwrap();
         assert_eq!(m.decision, no_move);

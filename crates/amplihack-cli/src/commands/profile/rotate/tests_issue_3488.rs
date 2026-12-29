@@ -9,7 +9,7 @@
 
 use super::super::cycle::{Ctx, CycleOutcome, Mode, run_cycle};
 use super::super::fresh_msg;
-use super::super::spend_blocks::SPEND_LIMIT;
+use super::super::spend_blocks::{SPEND_LIMIT, kind_label};
 use super::super::step_block::handoff;
 use super::super::tests_issue_1870::rd;
 use super::super::tests_revalidate_cause::{ctx_with, log_of};
@@ -99,6 +99,11 @@ fn a_failed_live_reread_with_a_limit_event_swaps_to_a_usable_target() {
         "work is no longer live: {log}"
     );
     assert!(!log.contains(&fresh_msg::kept_live(&work())), "{log}");
+    // Issue #4151: the swap names the limit event as its reason, and which.
+    let swap = log.lines().find(|l| l.contains("swap work->spare "));
+    let swap = swap.unwrap_or_else(|| panic!("no swap line: {log}"));
+    assert!(swap.contains(" reason=limit-event"), "{swap}");
+    assert!(swap.contains(kind_label(SPEND_LIMIT)), "{swap}");
 }
 
 #[test]

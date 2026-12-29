@@ -313,15 +313,16 @@ fn confirm_late(c: &Ctx, who: &ProfileName, left: Duration) -> (Probed, Option<P
 /// of its projection to the clock and the projection one interval ahead.
 /// At the default `--interval` of 600 s, 62% at 0 s and 90% at 1200 s: the
 /// swap the one-interval projection gives at 1200 s is not made, because the
-/// target's confirmation fails. The live re-read fails at 1260 s and answers
-/// 90% at 1320 s. The projection to the clock is 92.8%, below the line; one
+/// target's confirmation fails. The live re-read fails at 1260 s, where the
+/// held readings cross the line within the look-ahead (issue #4151) but the
+/// confirmation still fails, and answers 90% at 1320 s. The projection to the clock is 92.8%, below the line; one
 /// interval ahead it is 100%, so the cycle swaps.
 #[test]
 fn a_repeat_takes_the_larger_projection() {
     let answers = vec![Probed::failed(), rd(90.0, WEEK, None)];
     let (e, mut c) = start!(ahead, answers, confirm_late);
     let t0 = now();
-    CONFIRM_FROM.store(t0 + 1260, Ordering::SeqCst);
+    CONFIRM_FROM.store(t0 + 1320, Ordering::SeqCst);
     assert_ne!(
         cycle!(ahead, c, t0, Live::Direct(62.0, WEEK)),
         CycleOutcome::Swapped
