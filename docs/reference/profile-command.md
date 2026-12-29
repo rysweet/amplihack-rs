@@ -1756,9 +1756,9 @@ hold at the cycle's clock:
 
 - the reading has a spending window whose stated reset is still to come. A
   spending window is the all-models week at 100% or above
-  `--target-week-max`, a per-model week at 100% for a model not named in
-  `--overflow-ignores-model-week`, or the session at or above
-  `--session-at`;
+  `--target-week-max`, a per-model week at 100% for a model that `--models`
+  counts (every model when unset) and that `--overflow-ignores-model-week`
+  does not name, or the session at or above `--session-at`;
 - every session and all-models window the reading reports has a stated reset
   still to come;
 - the reading is dated no later than the cycle's clock;
@@ -7187,10 +7187,10 @@ lines on failure. Output holds profile names, times and fixed text only.
 | `--hold SECS` | `AMPLIHACK_ROTATE_HOLD` | `3600` | `0` or more (seconds); `0` disables the hold; see [Rotate hold](#rotate-hold) |
 | `--overflow-wait SECS` | `AMPLIHACK_ROTATE_OVERFLOW_WAIT` | `1800` | `0`-`604800` (seconds); see [Rotate overflow](#rotate-overflow) |
 | `--overflow-unknown-reset 0\|1` | `AMPLIHACK_ROTATE_OVERFLOW_UNKNOWN_RESET` | `0` | `1` lets a plan reset that no reading reports count as further away than `--overflow-wait`, so it can move work onto an overflow profile and **spend money**; see [Overflow decision](#overflow-decision) |
-| `--overflow-ignores-model-week MODEL[,MODEL]` | `AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK` | none | model labels, comma-separated; a spent week of a named model alone does not send the host to pay-per-token while a plan login has session and all-models room; unset, every per-model week counts; see [Rotate overflow](#rotate-overflow) |
+| `--overflow-ignores-model-week MODEL[,MODEL]` | `AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK` | none | model labels, comma-separated; a spent week of a named model alone does not send the host to pay-per-token while a plan login has session and all-models room; unset, every per-model week selected by `--models` counts; see [Rotate overflow](#rotate-overflow) |
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | `0` to `30d`: a whole number with `s`, `m`, `h` or `d`, or a bare number of seconds; `0` turns it off; see [Rotate sign-in end](#rotate-sign-in-end) |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | `0`-`365` (days); `0` turns off only the ALERT it sets, and the lifetime preference then ranks a later known sign-in end first at any distance; see [Rotate sign-in end](#rotate-sign-in-end) |
-| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case: the models this host's sessions use. The live login's week for them is read whenever it could matter, targets are ranked on it, and a target is read for it before it is taken; see [The week of the model in use](#the-week-of-the-model-in-use). A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. Unset, both are as before; see [A model this host uses](#a-model-this-host-uses) |
+| `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | `Fable`, `Opus` or `Sonnet`, comma-separated, in any case. List every model the sessions use. Only their weeks and the all-models week count. With no list, every week counts. The live login's week for them is read whenever it could matter, targets are ranked on it, and a target is read for it before it is taken; see [The week of the model in use](#the-week-of-the-model-in-use). A move onto a login whose reading has no week for a named model waits on one call naming it, and a record of a limit on a model the setting does not name does not keep a login out. An unknown label produces an error identifying the supplied label and exits 1. See [A model this host uses](#a-model-this-host-uses) |
 | `--shared-live-dir DIR` | `AMPLIHACK_ROTATE_SHARED_LIVE_DIR` | off | an absolute directory that several rotators share. Each rotator writes its live login there in a file of its own as soon as the rotate lock is released after each cycle, and once when the watch starts. It reads the others' files before the cycle's usage reads, and, when the cycle's decision is a swap, again after them and the [live reading freshness](#freshest-live-reading) step, before the confirming read; when the logins live elsewhere changed, it decides again on the readings it has. Any other decision stands as it is, as in the revalidation under the lock: a login live elsewhere is never left out, so a changed record cannot make a stay or an ALERT need a move. `--dry-run` reads the folder once, before the cycle's usage reads, so its report can differ from the next cycle's when another rotator's record changes during those reads. Two rotators whose cycles overlap can still take one login between that second read and the swap; an exclusive claim on a target is issue #3890. When the watch starts it writes one line, `shared live: on, folder <dir>` or `shared live: off`. A login live in another rotator ranks after every other candidate of its kind, in its organisation group, with room, and is never left out: it is taken only when no other candidate of the same kind, in the same organisation group, has room ([Ranking](#ranking), [Weekly room above the ceiling](#weekly-room-above-the-ceiling)). A missing directory, an unreadable file or malformed content counts as not live elsewhere, with one `skip:` line naming the folder or file and the reason, written once per change and not again while it stands, in `--dry-run` too. An entry whose type cannot be read has a line of its own. An empty flag, or a relative path in the flag or the variable, is an error naming the flag or variable, and `start` exits 1. An empty variable counts as unset and is no error. An autostart launch takes only the variable: with a relative path there, the launch goes on and exits as usual, no rotator is started, and the error is written to `rotate.err` only, as an `autostart: failed:` line. Such a host has no rotation, and nothing on the terminal says so. Unset, nothing is read or written; see [Share each rotator's live login](../howto/claude-profile-rotation.md#share-each-rotators-live-login) |
 | `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | a profile name; the profile the host takes, even with its usage reading full, when no plan login has room. The login is ranked like any other login while its plan has room, and comes last only for credits. An empty variable counts as unset. A value that is not a valid profile name, or a name that is not a profile in the store, produces an error identifying the flag or variable and exits 1. See [Rotate credit fallback](#rotate-credit-fallback) |
 | `--approve-account-moves on\|off` | `AMPLIHACK_ROTATE_APPROVE_ACCOUNT_MOVES` | `on` | `1` or `on`, `0` or `off`: whether amplihack adds Claude Code's account-move approvals for every pair of known accounts, plan or credit and in any organization, to `~/.claude.json` and each profile's `.claude.json`, at each rotator move, after each cycle, and after `profile login`, `profile add` and a `profile switch` that moves a login. An empty variable counts as unset. Any other value counts as off, with one warning identifying the flag or variable. See [Account moves held for Claude Code](#account-moves-held-for-claude-code) |
@@ -7557,13 +7557,19 @@ A profile has been seen read as exhausted after its reset time:
 *Headroom* is `100 - max(session_used, week_used)`, rounded down to a whole
 point.
 
-`week_used` is the largest of the all-models week and every per-model week
-in the reading (for example `Current week (Fable)`). Retained model weeks
-participate in passive readings until their individual resets. The deciding
-percentage and model label are separate from the all-models reset window.
+`week_used` is the largest of the all-models week and the counted model
+weeks. With `--models`, only the listed models count. Without it, every
+model counts. This rule applies to the live login and each target, including
+the ceiling, `--week-at`, exhaustion, ranking and overflow. Wherever this page
+tests a model week to choose a target or decide whether to leave the live
+login, it means a counted week.
+
+Retained model weeks participate in passive readings until their individual
+resets. The deciding percentage and model label are separate from the
+all-models reset window.
 For equal maxima, all-models takes precedence, then models in label order.
-An `ok` reading with a per-model week at 100% or more counts as `weekly_exhausted`, so a login
-whose week for one model is used up has headroom `0` and is never chosen.
+An `ok` reading with a counted model week at 100% or more counts as `weekly_exhausted`, so a login
+whose week for a counted model is used up has headroom `0` and is never chosen.
 A step's standing [record of a limit on one model](#a-limit-on-one-model)
 counts as that model's week at 100% in the login's reading, for the live
 login and for a target alike (issue #3706).
@@ -7972,7 +7978,7 @@ order:
    issue #3157); then every login without room. A login live elsewhere is
    never left out: it is taken only when no other candidate of the same
    kind, in the same organisation group, has room;
-2. model room: a login with no per-model week at or above `--week-at`
+2. model room: a login with no counted model week at or above `--week-at`
    ranks before one with such a week (issue #3689). A login without model
    room stays in the ranking and is the target only when no login has
    model room. On a host whose `--models` setting names a model (issue
@@ -8427,7 +8433,13 @@ not repair readers in already released binaries.
 
 #### The week of the model in use
 
-Issue #4026. A host's `--models` setting names the models its sessions use.
+**List every model the sessions use** with `--models` (issues #4026 and
+#4153). A session using an omitted model can land on a login whose week for
+that model is spent. For example, with `--models Opus,Sonnet`, a Fable week
+at 100% leaves a login with an 80% all-models week and lower Opus and Sonnet
+figures at 80% for rotation. The rotator still stores all the observations.
+`profile usage` and the status line still show them.
+
 The usage endpoint answers with the session, the all-models week and the
 extra usage, and gives no model's week, so a [direct read](#direct-read)
 holds none. The `/usage` text does. With a model named:
@@ -8514,8 +8526,8 @@ cases each candidate is read at most once, within the one time limit.
 
 | Result of the confirmation | Outcome |
 |----------------------------|---------|
-| Fresh usable figures, no model week at or above `--week-at`, and the same target still qualifies | The swap goes ahead. |
-| A model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
+| Fresh usable figures, no counted model week at or above `--week-at`, and the same target still qualifies | The swap goes ahead. |
+| A counted model week is at or above `--week-at`, including equality | Reject the target and reconsider selection using the updated readings. |
 | Session or all-models limits make the target ineligible, or a limit event on it in the cycle prevents a move | Reject the target under the existing eligibility rules and reconsider selection. |
 | Failed or unknown confirmation, including HTTP 429, on any swap | Reject the target and reconsider selection. While the live login can still run, the reading the decision ranked on never stands in for the confirming read (issue #3848). The next candidate is read in the same cycle (issues #3962 and #4026). |
 | The target's read in this cycle failed or answered HTTP 429 | Reject the target without a read and reconsider selection. A rejection made without a read does not use the decision's one confirmation, so after a failed read, a 429 included, the next candidate selected keeps its confirming read however many were rejected before it (issues #3848 and #3962). |
@@ -8740,7 +8752,7 @@ was taken (issue #3734).
 The model threshold is inclusive and uses the observed percentage, without
 rounding. Existing session eligibility, candidate limits and the all-models
 `--target-week-max` rule remain unchanged. The deciding weekly percentage
-is still the maximum of the all-models week and available model weeks.
+is the maximum of the all-models week and the counted model weeks.
 
 #### Limit reject lines
 
@@ -9930,7 +9942,7 @@ week does not fall. A model's week that was not read in a cycle is not kept
 in that cycle's point, so a rise since an earlier cycle is never taken for
 the rise of one (issue
 [#4035](https://github.com/rysweet/amplihack-rs/issues/4035)). A weekly rate
-of `0` or less is no rate. Each week below
+of `0` or less is no rate. Each counted week below
 `--week-at` is projected by the same `ahead`, a per-model week that
 `--overflow-ignores-model-week` names excepted. The stored week of a
 model that `--models` names counts with the most it can have risen since it
@@ -9945,7 +9957,7 @@ on the reading as before.
 A plan target that cannot last is passed over (issue
 [#3977](https://github.com/rysweet/amplihack-rs/issues/3977)). For each
 window of the target that the rules read (the session, the all-models week,
-and each per-model week that `--overflow-ignores-model-week` does not name),
+and each counted model week that `--overflow-ignores-model-week` does not name),
 the rotator adds the live login's rate for that figure over the same
 `ahead` to the target's figure. When any of them reaches 99%, the target
 is left out of every pass, the move above the week ceiling and the credit
@@ -10213,9 +10225,9 @@ a week near `--week-at` with no rate. After that the live login is left as
 below, but only for a login that is better than its last good reading: nothing
 shows that the live login is fuller than it was, so the target needs
 `--margin` more headroom than the live login was last seen to have (its
-session, its all-models week and the week of every model, whichever leaves
-least). The week of a model that `--models` does not name counts too, as it
-does in the target's headroom. When no login has that much, the failed-probe
+session, its all-models week and the counted model weeks, whichever leaves
+least). With `--models`, only the listed models count toward either login's
+headroom. Without it, every model counts. When no login has that much, the failed-probe
 rules below apply, and a 429 is not counted by them. A plan login whose kept reading shows less headroom than that is not
 read again in the cycle. The age limit is the larger of the passive-reading
 age limit (`AMPLIHACK_PROFILE_USAGE_PASSIVE_MAX_AGE_SECS`, 300 seconds by
@@ -10864,7 +10876,7 @@ Credits cost money and plan capacity does not, so the rotator:
   a login that cannot serve: a credit profile that cannot spend, or the API
   key with no room in the cycle (issue #3758).
 
-By default every per-model week counts: a login with a per-model week at or
+With neither flag set, every model counts. A login with a counted model week at or
 above `--week-at` is not room, so it neither keeps the host off overflow nor
 is a way back. `--overflow-ignores-model-week <model>[,<model>]`
 (`AMPLIHACK_ROTATE_OVERFLOW_IGNORES_MODEL_WEEK`) names models whose spent
@@ -11541,8 +11553,8 @@ limit: login <name> hit its <kind>; no room this cycle
 
 That cycle leaves the login at most once for the event. Later cycles decide
 from readings only: a login is passed over for its reading (its spend-limit
-state, a session or week at 100%, a per-model week at 100%, or a stored full
-window with its reset still ahead), for an event read in that cycle, or for a
+state, a session or week at 100%, a counted per-model week at 100%, or a
+stored full window with its reset still ahead), for an event read in that cycle, or for a
 call declined in that cycle. The reset a limit message states is kept in the
 hand-off file so older readers can parse it; the rotator does not use it.
 How the step itself waits is described in
@@ -12101,9 +12113,10 @@ checks until they end. The ordinary entry calls, their startup input tokens,
 first-cycle candidate calls and the extra unscoped call after a failed or
 empty model answer still have the costs described above.
 
-Measured per-model weeks are read as before: a week a login's reading shows
-for a model the setting does not name still counts in every rule that reads
-model weeks. The setting narrows only where a record becomes a week.
+The same setting applies to measured model weeks (issue #4153). With
+`--models` set, only the named models' weeks and the all-models week count
+in rotation decisions. The rotator still stores and shows the other weeks.
+With no setting, every week counts.
 
 #### Stopping credit use
 
@@ -14810,6 +14823,8 @@ window with the deciding model's reset. A deciding model's figure that was not r
 in the cycle is followed by its age, for example
 `w=97%(Fable),model-cached=1260s` (issue #4026). Individual retained model
 ages are available as `week_models[].observed_at` in usage JSON.
+Each observed week omitted by `--models` adds a trailing field to the
+login's figures, for example `s=0%,w=80%,not-counted=98%(Fable)` (issue #4153).
 
 Each line is `YYYY-MM-DDTHH:MM:SSZ <message>`, in UTC. The one-shot command
 writes to the log and stdout, `watch` to the log only, and `--dry-run` to
@@ -15304,13 +15319,14 @@ login named counts as follows:
 usable count are worked out from them as in the summary. A spent login is in
 `N` and in the weight total with no headroom and is not usable. The rotator
 marks a login spent when the reading it keeps shows the all-models week at
-100%, or a per-model week at 100% for a model not named in
-`--overflow-ignores-model-week` (see [Rotate wake](#rotate-wake)). A login
+100%, or a per-model week at 100% for a model that `--models` counts (every
+model when unset) and that `--overflow-ignores-model-week` does not name
+(see [Rotate wake](#rotate-wake)). A login
 whose all-models week is above `--target-week-max` and below 100% is not
 marked spent: it counts from the reading the rotator keeps for it, with the
 headroom that reading shows. With `--target-week-max 80`, for example, a
 login whose week is at 90% counts with 10 points of headroom on this line,
-as `profile usage` shows for it. A login whose per-model week is at 100%
+as `profile usage` shows for it. A login whose counted model week is at 100%
 can still count with no headroom while its all-models week has room. When its mark runs out within 24 hours, the
 runway adds back at that time its weight times the part of its all-models
 week then free, `(100 - w_after) / 100`. `, M unknown` follows the usable

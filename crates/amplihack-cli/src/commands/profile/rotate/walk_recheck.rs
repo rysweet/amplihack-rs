@@ -149,6 +149,7 @@ pub(super) fn pick(
             weeks
                 .into_iter()
                 .flatten()
+                .filter(|w| ctx.settings.models.counts_week(&w.label))
                 .filter_map(|w| w.observed_at)
                 .max()
         } else {

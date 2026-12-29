@@ -73,7 +73,7 @@ pub struct TuneFlags {
     /// 1: a plan reset no reading reports counts as far away, so an unknown reset can move onto an overflow profile and spend money; 0: it never does (default 0)
     #[arg(long, value_name = "0|1")]
     pub overflow_unknown_reset: Option<String>,
-    /// Models whose spent week alone never moves the host onto a pay-per-token profile while a plan login has session and all-models room, comma-separated (default: none, every model week counts)
+    /// Models whose spent week alone never moves the host onto a pay-per-token profile while a plan login has session and all-models room, comma-separated (default: none, all weeks selected by --models count)
     #[arg(long, value_name = "MODEL[,MODEL]")]
     pub overflow_ignores_model_week: Option<String>,
     /// Leave a login out of the choice of target from this long before its sign-in end time, and move off the live login then; a whole number with s, m, h or d (bare: seconds); 0 turns it off (default 2h)
@@ -82,7 +82,7 @@ pub struct TuneFlags {
     /// Write an ALERT when a login's sign-in end time comes within N days; 0 turns this ALERT off (default 3)
     #[arg(long, value_name = "N")]
     pub sign_in_end_alert_days: Option<String>,
-    /// Models this host's sessions use (Fable, Opus, Sonnet), comma-separated: a call naming the model checks a login whose reading shows no week for it before a move onto it, and a login's record of a limit on another model does not keep it out (default: none)
+    /// List every model the sessions use (Fable, Opus, Sonnet), comma-separated. Rotation counts the all-models week and only the listed model weeks (default: every week). A session using an omitted model can land on a login with its week spent. A missing listed week triggers a check before a move.
     #[arg(long, value_name = "MODEL[,MODEL]")]
     pub models: Option<String>,
     /// Shared directory where each rotator records its live login; a login live in another rotator ranks after every other login of its kind with room and is taken only when no other of its kind has room (default: off)

@@ -1,6 +1,6 @@
 //! Weekly decision figures, independent of the all-models reset window.
 
-use super::super::settings::ModelSet;
+use super::super::settings::{HostModels, ModelSet};
 use super::{Probed, Reading, Win, Windows};
 use crate::commands::profile::usage_parse::{UsageReport, UsageWindow};
 
@@ -121,6 +121,23 @@ impl Windows {
 }
 
 impl Probed {
+    /// Issue #4153: give the decision only the weeks this host uses. Keep
+    /// the original windows for storage, step records and the cycle line.
+    /// Rebuild from the aggregate even for an exhausted passive reading:
+    /// the omitted week may be the only reason it was full.
+    pub fn for_models(&self, models: HostModels) -> std::borrow::Cow<'_, Self> {
+        let counts = |w: &UsageWindow| models.counts_week(&w.label);
+        if self.windows.week_models.iter().all(counts) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut p = self.clone();
+        p.windows.week_models.retain(counts);
+        if self.reading != Reading::Failed {
+            p.reading = p.with_model_weeks(self.aggregate_reading());
+        }
+        std::borrow::Cow::Owned(p)
+    }
+
     /// The aggregate reading belongs to the aggregate reset.
     pub fn aggregate_reading(&self) -> Reading {
         self.windows.aggregate_reading(self.reading)

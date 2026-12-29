@@ -6,7 +6,7 @@
 use super::super::super::super::decide::{Measured, Probed, Reading, Windows};
 use super::super::super::super::fresh::{made_read, read_at};
 use super::super::super::super::observe::{Probes, model_evidence};
-use super::super::super::super::settings::Settings;
+use super::super::super::super::settings::{Settings, live_no_room};
 use super::super::projected;
 use super::{Point, SAME_WINDOW_SECS, Series, contradicts};
 use crate::commands::profile::name::ProfileName;
@@ -206,9 +206,8 @@ pub fn week_ahead(
     let models = LimitModel::ALL.into_iter().enumerate();
     let figures =
         (weeks.all.map(|f| (Figure::Week, f)).into_iter()).chain(models.filter_map(|(i, m)| {
-            let named = s.overflow_ignores_model_week.contains(m.noun());
             weeks.models[i]
-                .filter(|_| !named)
+                .filter(|_| live_no_room::counts(s, m))
                 .map(|f| (Figure::Model(m), f))
         }));
     figures
@@ -265,9 +264,8 @@ impl Series {
         let figures = (session.map(|f| (Figure::Session, f)).into_iter())
             .chain(weeks.all.map(|f| (Figure::Week, f)))
             .chain(models.filter_map(|(i, m)| {
-                let named = s.overflow_ignores_model_week.contains(m.noun());
                 weeks.models[i]
-                    .filter(|_| !named)
+                    .filter(|_| live_no_room::counts(s, m))
                     .map(|f| (Figure::Model(m), f))
             }));
         figures

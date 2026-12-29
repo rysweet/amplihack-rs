@@ -96,6 +96,7 @@ pub(super) fn read(
         if !weeks.is_empty() {
             lines.push(fresh_msg::model_read(to, &weeks));
             probe.set_model_weeks(text.windows.week_models);
+            probe.reading = probe.for_models(s.models).reading;
             probe.windows.model_account = text.windows.model_account;
             if reread::model_rejects(ctx, m, to, probe) {
                 lines.push(reject(to, &Why::ModelWeek(s.week_at), s.target_week_max));

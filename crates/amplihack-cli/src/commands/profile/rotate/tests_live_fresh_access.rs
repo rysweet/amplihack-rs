@@ -51,3 +51,40 @@ impl Series {
         }
     }
 }
+
+#[test]
+fn issue_4153_a_rising_omitted_week_neither_makes_a_move_due_nor_rules_out_a_target() {
+    use crate::commands::profile::rotate::decide::Measured;
+    use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::{
+        name, reporter,
+    };
+    use crate::commands::profile::rotate::settings::HostModels;
+    use crate::commands::profile::rotate::tests_issue_1870::rd;
+    use crate::commands::profile::usage_parse::UsageWindow;
+    use amplihack_utils::limit_model::LimitModel::{Fable, Opus};
+
+    let probe = |used| {
+        let mut p = rd(10.0, 20.0, None);
+        p.set_model_weeks(vec![UsageWindow {
+            label: "Fable".into(),
+            used_percentage: used,
+            resets_at: Some(3600),
+            observed_at: None,
+            resets_text: None,
+        }]);
+        p
+    };
+    let mut series = Series::default();
+    let live = name("work");
+    let current = probe(85.0);
+    series.note_weeks(&live, 0, 10.0, None, Weeks::of(&probe(75.0)), 0);
+    series.note_weeks(&live, 60, 10.0, None, Weeks::of(&current), 60);
+    let target = Measured::new(name("spare"), &probe(89.0));
+    let mut s = reporter();
+    for (model, counted) in [(Fable, true), (Opus, false)] {
+        s.models = HostModels::of(&[model]);
+        let due = super::week_ahead(&series, &current, None, &s, (60, 60));
+        assert_eq!(due.is_some(), counted);
+        assert_eq!(series.runs_out(Some(&live), &target, &s, 60), counted);
+    }
+}

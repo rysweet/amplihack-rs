@@ -53,7 +53,7 @@ pub struct Settings {
     pub target_week_max: u8,
     /// Issue #3689: the models whose spent week alone may not send the host
     /// to pay-per-token (`--overflow-ignores-model-week`). Empty by default:
-    /// overflow counts every per-model week.
+    /// overflow counts every week selected by `--models`.
     pub overflow_ignores_model_week: ModelSet,
     /// Issue #3750: seconds before a login's sign-in end time from which it
     /// is no target and, live, is left; 0 turns this off.
@@ -61,8 +61,8 @@ pub struct Settings {
     /// Issue #3750: days before a sign-in end time at which its first ALERT
     /// is written; 0 turns only that ALERT off.
     pub sign_in_end_alert_days: u64,
-    /// Issue #3818: the models this host's sessions use (`--models`). Empty
-    /// by default, which leaves every rule as it was.
+    /// Models the sessions use (`--models`, #3818). Only these weeks and the
+    /// all-models week count. An empty list counts every week (#4153).
     pub models: HostModels,
     /// Issue #3867: the profile the host takes, even with its reading full,
     /// when no plan login has room (`--credit-fallback`). None by default.

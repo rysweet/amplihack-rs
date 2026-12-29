@@ -42,8 +42,8 @@
 //!   login under the ceiling ([`way_off`]). See `overflow_above.rs`.
 //!
 //! - Issue #3689: the models `--overflow-ignores-model-week` names. Unset,
-//!   overflow is entered and left as before, with every per-model week
-//!   counted. When every spent model week of a login is a named model
+//!   overflow counts every model week selected by `--models`. When every
+//!   spent week among those belongs to a model named for overflow
 //!   (`Windows::ignored_model`), its way onto and off overflow is judged on
 //!   its session and all-models week alone ([`aggregate`]). A live plan login
 //!   that passes, eligible and below `--session-at`, is never moved onto a

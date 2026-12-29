@@ -51,7 +51,7 @@ pub fn regains(s: &Settings, r: &Reading, w: &Windows) -> Option<i64> {
     let models = w
         .week_models
         .iter()
-        .filter(|w| g.at_threshold(0.0, w.used_percentage).1)
+        .filter(|w| s.models.counts_week(&w.label) && g.at_threshold(0.0, w.used_percentage).1)
         .map(|w| w.resets_at);
     let mut latest = None;
     for reset in aggregate.chain(models) {

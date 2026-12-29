@@ -81,6 +81,12 @@ impl HostModels {
         self.0 & bit(model) != 0
     }
 
+    /// Issue #4153: without a list every observed week counts, including
+    /// labels unknown to this build. With a list only a named week counts.
+    pub fn counts_week(self, label: &str) -> bool {
+        self.is_empty() || LimitModel::parse(label).is_some_and(|m| self.contains(m))
+    }
+
     /// The named models, in `LimitModel::ALL` order.
     pub fn iter(self) -> impl Iterator<Item = LimitModel> {
         LimitModel::ALL

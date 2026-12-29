@@ -124,6 +124,7 @@ profile it names has a login or a different account, and never writes to
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--session-at` | 85 | Swap when live session use reaches this %. |
+| `--models` | unset | List every model the sessions use, for example `Opus,Sonnet`. Rotation counts the all-models week and only the listed model weeks for both the live login and each target. Unset counts every week. |
 | `--week-at` | 90 | Swap when live weekly use reaches this %. |
 | `--target-week-max` | 95 | Never swap to a login whose weekly use is above this %. The test uses the figure as read, so a login at 95.0 is allowed and one at 95.4 is above 95 and is not. |
 | `--margin` | 5 | While the live login still has room, a swap needs a login with this many more points of room (at least 1). |
@@ -131,6 +132,10 @@ profile it names has a login or a different account, and never writes to
 | `--hold` | 3600 | Seconds after the last swap (a rotator swap or a `profile switch`) during which no early swap happens, and no swap onto a login at or above `--session-at` while the live login has room. |
 | `--overflow-wait` | 1800 | Use an overflow profile only when the next plan reset is further away than this many seconds. |
 | `--interval` | 600 | Seconds between checks (`start` and `watch` only). |
+
+A session using an omitted model can land on a login whose week for it is
+spent. Check the cycle line for `s=0%,w=80%,not-counted=98%(Fable)`. Here
+the rotator uses 80% and still records the Fable observation.
 
 Flags go after `start`:
 

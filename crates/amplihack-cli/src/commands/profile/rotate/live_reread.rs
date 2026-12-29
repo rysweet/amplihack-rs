@@ -50,7 +50,11 @@ pub(super) fn reread_live(
             (p, label, fresh_msg::Source::Direct)
         }
     };
-    m.fresh_lines.push(fresh_msg::answered(name, source, &p));
+    m.fresh_lines.push(fresh_msg::answered(
+        name,
+        source,
+        &p.for_models(ctx.settings.models),
+    ));
     m.seen.extra.live_label = label;
     let failed = p.reading == Reading::Failed || p.unknown || p.still_running || p.carried;
     let after = (ctx.now)().max(t);

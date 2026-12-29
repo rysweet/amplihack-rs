@@ -300,11 +300,12 @@ fn confirms(
         return false;
     };
     let s = &ctx.settings;
+    let p = p.for_models(s.models);
     if snap.decision_overflow().iter().any(|e| &e.name == name) {
-        let m = Measured::new(name.clone(), p);
-        return made_read(p, at) && credit::takes(s, &m) && credit::below(s, &m);
+        let m = Measured::new(name.clone(), &p);
+        return made_read(&p, at) && credit::takes(s, &m) && credit::below(s, &m);
     }
-    made_read(p, at) && fresh::post::below(s, name, p)
+    made_read(&p, at) && fresh::post::below(s, name, &p)
 }
 
 /// Whether the decision `m` turns on the credit logins the walk has not

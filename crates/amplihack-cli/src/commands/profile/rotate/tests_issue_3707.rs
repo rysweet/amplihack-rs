@@ -409,3 +409,19 @@ fn moves_past_an_ended_record(target: fn() -> Probed) {
         }
     }
 }
+
+#[test]
+fn issue_4153_only_an_omitted_week_counts_as_no_counted_week_after_a_429() {
+    use crate::commands::profile::rotate::settings::HostModels;
+
+    let f = fleet(&["aa"], &[]);
+    left_hours_ago(&f);
+    let mut s =
+        crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter();
+    s.models = HostModels::of(&[LimitModel::Opus]);
+    let target = measured_with_model_week(100.0);
+    let (out, _) = cycle(&f, s, exh(100.0, 66.0), target, &[]);
+    assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+    assert!(f.live_is("aa"), "{}", f.log());
+    assert!(f.log().contains("unconfirmed ("), "{}", f.log());
+}
