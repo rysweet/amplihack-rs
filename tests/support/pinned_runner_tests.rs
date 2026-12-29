@@ -36,7 +36,7 @@ fn panic_message(f: impl FnOnce()) -> String {
 }
 
 fn rev_key(pin: &str) -> String {
-    format!("recipe-runner-rs 0.8.1 ({SOURCE}?rev={pin}#{pin})")
+    format!("recipe-runner-rs 0.8.3 ({SOURCE}?rev={pin}#{pin})")
 }
 
 /// An install root `<dir>/root` with `bin/recipe-runner-rs` and a
@@ -83,7 +83,7 @@ fn validate_pin_rejects_malformed_revisions() {
     let pin = real_pin();
     for bad in [
         "../x".to_owned(),
-        "bca20a3b".to_owned(),
+        pin[..8].to_owned(),
         pin.to_uppercase(),
         format!("-{}", &pin[1..]),
         String::new(),
@@ -116,8 +116,8 @@ fn assert_receipt_accepts_cargo_rev_style_key() {
 fn assert_receipt_accepts_plain_and_dot_git_source_forms() {
     let pin = real_pin();
     for key in [
-        format!("recipe-runner-rs 0.8.1 ({SOURCE}#{pin})"),
-        format!("recipe-runner-rs 0.8.1 ({SOURCE}.git?rev={pin}#{pin})"),
+        format!("recipe-runner-rs 0.8.3 ({SOURCE}#{pin})"),
+        format!("recipe-runner-rs 0.8.3 ({SOURCE}.git?rev={pin}#{pin})"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let (bin, receipt) = install(dir.path(), &key, &["recipe-runner-rs"], true);
@@ -153,7 +153,7 @@ fn assert_receipt_rejects_the_old_host_pin() {
 #[test]
 fn assert_receipt_rejects_pin_as_prefix_of_longer_revision_text() {
     let pin = real_pin();
-    let key = format!("recipe-runner-rs 0.8.1 ({SOURCE}?rev={pin}#{pin}x)");
+    let key = format!("recipe-runner-rs 0.8.3 ({SOURCE}?rev={pin}#{pin}x)");
     assert_rejected(&key, &["recipe-runner-rs"], &pin);
 }
 
@@ -167,7 +167,7 @@ fn assert_receipt_rejects_missing_runner_bin() {
 #[test]
 fn assert_receipt_rejects_other_crate_name() {
     let pin = real_pin();
-    let key = format!("recipe-runner-rs-extra 0.8.1 ({SOURCE}?rev={pin}#{pin})");
+    let key = format!("recipe-runner-rs-extra 0.8.3 ({SOURCE}?rev={pin}#{pin})");
     assert_rejected(&key, &["recipe-runner-rs"], &pin);
 }
 
@@ -181,7 +181,7 @@ fn assert_receipt_rejects_fork_and_lookalike_sources() {
         "git+file:///home/x/amplihack-recipe-runner",
         "git+ssh://git@github.com/rysweet/amplihack-recipe-runner",
     ] {
-        let key = format!("recipe-runner-rs 0.8.1 ({source}?rev={pin}#{pin})");
+        let key = format!("recipe-runner-rs 0.8.3 ({source}?rev={pin}#{pin})");
         assert_rejected(&key, &["recipe-runner-rs"], &pin);
     }
 }
@@ -190,7 +190,7 @@ fn assert_receipt_rejects_fork_and_lookalike_sources() {
 fn assert_receipt_rejects_source_url_present_only_as_substring() {
     let pin = real_pin();
     let key = format!(
-        "recipe-runner-rs 0.8.1 (registry+https://evil.example/?u={SOURCE}?rev={pin}#{pin})"
+        "recipe-runner-rs 0.8.3 (registry+https://evil.example/?u={SOURCE}?rev={pin}#{pin})"
     );
     assert_rejected(&key, &["recipe-runner-rs"], &pin);
 }

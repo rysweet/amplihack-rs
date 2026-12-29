@@ -40,7 +40,8 @@ fn changed_effective_input_invalidates_the_dependent_ordered_suffix() {
         quote(&f.root.join("step-tool"))
     ));
     f.write_recipe(&f.recipe, &recipe);
-    f.stop_at("publish");
+    let first = f.stop_at("publish");
+    assert_eq!(first.recovery()["invalidated_steps"], json!([]));
     f.mode("publish", "success");
     let before = f.events().len();
 
@@ -56,12 +57,19 @@ fn changed_effective_input_invalidates_the_dependent_ordered_suffix() {
         &["design", "verify", "publish"],
     );
     let recovery = second.recovery();
+    let dropped = recovery["invalidated_steps"].as_array().unwrap();
     assert!(
-        recovery["invalidated_steps"]
-            .as_array()
-            .unwrap()
+        dropped.iter().any(|s| s["reason"] == "input_changed"),
+        "{recovery:#}"
+    );
+    assert!(
+        dropped
             .iter()
-            .any(|s| s["reason"] == "input_changed"),
+            .any(|s| s["step_id"] == "verify" && s["reason"] == "dependent_input_changed"),
+        "{recovery:#}"
+    );
+    assert!(
+        !dropped.iter().any(|s| s["step_id"] == "publish"),
         "{recovery:#}"
     );
 }

@@ -28,7 +28,7 @@ signal = ["dep:amplihack-signal", "dep:qrcode"]
 test-support = ["amplihack-memory/test-support"]
 
 [dependencies]
-recipe-runner-rs = { git = "https://github.com/rysweet/amplihack-recipe-runner", rev = "bca20a3b11c4ebf4a1bd0ae81889c29a266c5787" }
+recipe-runner-rs = { git = "https://github.com/rysweet/amplihack-recipe-runner", rev = "7b3685f17e2d37a71b290bb30e3023bae31fb1e1" }
 fs2 = "0.4"
 amplihack-git = { workspace = true }
 amplihack-hive = { path = "../amplihack-hive" }
