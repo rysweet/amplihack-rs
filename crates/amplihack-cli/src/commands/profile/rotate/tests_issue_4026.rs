@@ -173,7 +173,16 @@ fn on_two_readers(
     spare: Option<(f64, f64)>,
     run: impl FnOnce(&Fleet, &mut Ctx, i64),
 ) -> Fleet {
-    let f = fleet(&[], &[]);
+    on_readers_in(&[], (session, week), spare, run)
+}
+
+fn on_readers_in(
+    orgs: &[(&str, &str)],
+    (session, week): (f64, f64),
+    spare: Option<(f64, f64)>,
+    run: impl FnOnce(&Fleet, &mut Ctx, i64),
+) -> Fleet {
+    let f = fleet(&[], orgs);
     std::fs::set_permissions(&f.e.root, std::fs::Permissions::from_mode(0o700)).unwrap();
     State::new(&f.e.root).unwrap().ensure().unwrap();
     let t0 = clock();
@@ -718,4 +727,53 @@ fn a_model_rise_on_a_429_repeat_changes_room_without_renewing_the_session() {
             assert_eq!(out == CycleOutcome::Swapped, age > 300, "{}", f.log());
         }
     });
+}
+
+/// Issue #4155: a model week measured at the threshold permits a crossing
+/// even when the aggregate figures repeat after a refusal. A near session
+/// on its own still requires a target in the same organisation.
+#[test]
+fn a_measured_model_threshold_on_a_429_repeat_can_cross_organisations() {
+    let orgs = &[("work", "org-a"), ("spare", "org-b")];
+    let fable = &[LimitModel::Fable][..];
+    for (models, previous, session, used, swap) in [
+        (fable, Some(90.0), 60.0, 98.0, true),
+        (&[], Some(90.0), 60.0, 98.0, true),
+        (fable, None, 60.0, 98.0, true),
+        (&[LimitModel::Opus], Some(90.0), 60.0, 98.0, false),
+        (fable, Some(90.0), 93.0, 97.0, false),
+    ] {
+        on_readers_in(orgs, (session, 60.0), Some((10.0, 20.0)), |f, ctx, t0| {
+            ctx.settings.models = HostModels::of(models);
+            ctx.settings.interval = 30;
+            ctx.reread = Some(|_, _, _| (with_model(10.0, 20.0, 10.0), None));
+            ctx.model_read = Some(|_, _, _| Some(with_model(10.0, 20.0, 10.0)));
+            TEXT.set(previous.map(|w| (session, w)));
+            for age in [0, 30] {
+                set_clock(t0 + age);
+                assert_ne!(run_cycle(ctx, Mode::Watch).unwrap(), CycleOutcome::Swapped);
+            }
+            REFUSE_LIVE.with(|r| r.store(true, Ordering::Relaxed));
+            set_clock(t0 + 60);
+            TEXT.set(Some((session, used)));
+            let out = run_cycle(ctx, Mode::Watch).unwrap();
+            let log = f.log();
+            assert_eq!(
+                out == CycleOutcome::Swapped,
+                swap,
+                "{models:?} {previous:?}: {log}"
+            );
+            assert_eq!(f.live_is("spare"), swap, "{log}");
+            assert_eq!(
+                log.contains("affinity: crossing work->spare"),
+                swap,
+                "{log}"
+            );
+            assert_eq!(log.contains("reason=threshold"), swap, "{log}");
+            assert!(
+                log.contains("HTTP 429") && log.contains("cached=30s"),
+                "{log}"
+            );
+        });
+    }
 }
