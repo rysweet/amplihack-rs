@@ -1305,6 +1305,10 @@ apply. For example, after 70%, 74% and 78%, repeated fallback answers of
 78% leave the rise intact. A repeat from the endpoint itself still counts
 as an idle reading. No settings change is needed.
 
+If the watch moves while both figures are unchanged, check the weeks of
+the models you use. A fallback can repeat both figures and still report
+a model at `--week-at`. That model can trigger a move in the same cycle.
+
 Each cycle reads the live login itself with passive readings off as well
 (issue #3392). A stored reading is the server's figure when it was taken,
 up to 300 seconds ago, so it misses any use since then by another host on

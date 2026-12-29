@@ -186,7 +186,7 @@ pub(super) fn measure(
     let reads = || read(ctx, snap, live, (&batch, unbound), at, start);
     let (mut probe, mut live_label, mut got, mut labels): Gathered =
         recheck::once(ctx, picked.as_ref(), reads);
-    fresh::live::old_text::resolve(ctx, snap.measured_live(), at, &mut probe, &mut live_label);
+    fresh::live::old_text::resolve(ctx, snap, at, &mut probe, &mut live_label);
     let rechecked = recheck::settle(&mut c, picked, &mut got, &mut labels, &mut carried);
     recheck::run_text(ctx, &mut c, deadline);
     // Issue #3962: no candidate's reading can end this stay.

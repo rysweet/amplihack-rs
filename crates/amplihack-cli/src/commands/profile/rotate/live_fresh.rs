@@ -112,7 +112,7 @@
 //! See "Rotate live reading freshness" in docs/reference/profile-command.md.
 
 use super::super::cycle::Ctx;
-use super::super::decide::{Probed, Reading};
+use super::super::decide::Reading;
 use super::super::observe::{Measurement, Snap, decide_with, model_evidence};
 use super::read_at;
 use crate::commands::profile::ProfileError;
@@ -149,7 +149,7 @@ mod outlook;
 #[path = "live_stored.rs"]
 mod stored;
 pub use outlook::{Basis, Outlook, projected, with_outlook};
-pub(in crate::commands::profile::rotate) use stored::{aged, last_due, last_reading, restored};
+pub(in crate::commands::profile::rotate) use stored::{last_due, last_reading, restored};
 // Used inside the outlook and `stored`; the tests check them on their own.
 #[cfg(test)]
 pub use outlook::{map_reason, near};
@@ -209,7 +209,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 || old_text::below_last(&last, &probe, t)
         });
         if frozen || old || behind || regressed || contradicted || forced.is_some() {
-            match reread_live(ctx, &name, t, interval, &mut m) {
+            match reread_live(ctx, snap, &name, t, interval, &mut m) {
                 Reread::Fresh(p) => {
                     let figures = match p.reading {
                         Reading::Measured { session, week } => {
@@ -222,7 +222,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 }
                 // Issue #4155: neither the stale measurement nor the text
                 // answer can stand. Use the failed-probe decision below.
-                Reread::Refused => live = Probed::failed(),
+                Reread::Refused(p) => live = p,
                 // Issue #3458: the live login was read again and the read
                 // failed, so the held reading never stands in. Issue #3488:
                 // a login with a limit event this cycle, counted as no room,
@@ -248,9 +248,9 @@ pub(in crate::commands::profile::rotate) fn step(
         // Issue #3774: a full (`Exhausted`) reading, read again only for a
         // reason `forced::why` gives; a failed read keeps it unless its
         // reset has passed.
-        match reread_live(ctx, &name, t, interval, &mut m) {
+        match reread_live(ctx, snap, &name, t, interval, &mut m) {
             Reread::Fresh(p) => live = p,
-            Reread::Failed | Reread::Refused => {
+            Reread::Failed | Reread::Refused(_) => {
                 return failed_reread::after(ctx, snap, &name, t, None, forced, m);
             }
             Reread::Skipped => forced::not_read(ctx),
@@ -352,7 +352,7 @@ pub(in crate::commands::profile::rotate) fn step(
                 held.map_or_else(|| ctx.live_series.week(), |h| Some(h.week))
             };
             // Issue #3962: carried to the measurement's time, as the walk judges.
-            let failed = (other == Reading::Failed).then_some(m.seen.extra.live_label);
+            let failed = (other == Reading::Failed).then_some((&live, m.seen.extra.live_label));
             stored::last_due(ctx, &name, m.measured_at, week, failed).map(|d| {
                 floor = d.floor;
                 (d.session.max(stale), d.week, Basis::Substituted)

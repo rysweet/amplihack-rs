@@ -466,8 +466,9 @@ fn the_credit_fallbacks_full_plan_reading_makes_no_swap_due_on_a_429() {
     let mut c = ctx_with(&e, |_, _| unreachable!("no cycle runs"));
     let t = now();
     c.live_series.note(&n(RESERVE), t - 60, 100.0, None, t);
-    let http429 = Some(Some(ProbeLabel::Http429));
-    let other = Some(Some(ProbeLabel::Transport));
+    let failed = Probed::failed();
+    let http429 = Some((&failed, Some(ProbeLabel::Http429)));
+    let other = Some((&failed, Some(ProbeLabel::Transport)));
     let due = |c: &Ctx, failed| last_due(c, &n(RESERVE), t, Some(100.0), failed).is_some();
     assert!(due(&c, http429), "not the fallback: due");
     c.settings.credit_fallback = CreditFallback::of(RESERVE);

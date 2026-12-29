@@ -6,7 +6,7 @@ use super::super::super::cycle::Ctx;
 use super::super::super::decide::{Probed, Reading};
 use super::super::super::fresh_msg;
 use super::super::super::measure;
-use super::super::super::observe::Measurement;
+use super::super::super::observe::{Measurement, Snap};
 use super::{old_text, stored};
 use crate::commands::profile::name::ProfileName;
 
@@ -18,7 +18,7 @@ pub(super) enum Reread {
     /// its time or, for a text answer, by its figures (issue #3431).
     Failed,
     /// Issue #4155: the fallback after a 429 had only old or repeated figures.
-    Refused,
+    Refused(Probed),
     /// A fresh direct reading.
     Fresh(Probed),
 }
@@ -33,6 +33,7 @@ pub(super) enum Reread {
 /// after `t`, so the future bound is the clock after the read.
 pub(super) fn reread_live(
     ctx: &Ctx,
+    snap: &Snap,
     name: &ProfileName,
     t: i64,
     interval: i64,
@@ -58,11 +59,11 @@ pub(super) fn reread_live(
         &p.for_models(ctx.settings.models),
     ));
     let after = (ctx.now)().max(t);
-    let refused = old_text::resolve(ctx, Some(name), after, &mut p, &mut label);
+    let refused = old_text::resolve(ctx, snap, after, &mut p, &mut label);
     m.seen.extra.live_label = label;
     if refused {
         m.fresh_lines.push(fresh_msg::failed(name));
-        return Reread::Refused;
+        return Reread::Refused(p);
     }
     let failed = p.reading == Reading::Failed || p.unknown || p.still_running || p.carried;
     // The re-read has just run, so a missing observation time means now.

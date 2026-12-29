@@ -10186,11 +10186,19 @@ When the usage endpoint refuses the live read and `claude` answers instead,
 the rotator compares the answer with the last accepted point (issue #4155).
 An [old answer](#stale-live-reading) or the same session and all-models
 week figures in the same open windows leave the 429 in effect. This applies
-to the initial read and to a re-read of a stale measurement. The answer adds no point,
-preserves the earlier rise and does not renew the last good reading.
-A higher session in the same window, a new session window or a higher
-week with an unchanged session still counts. With no earlier point to
-compare, the rotator takes the answer as before.
+to the initial read and to a re-read of a stale measurement. The answer
+adds no point, preserves the earlier rise and does not renew the last
+good reading. A higher session in the same window, a new session window
+or a higher all-models week with an unchanged session still counts.
+With no earlier point to compare, the rotator takes the answer as before.
+
+When those two figures repeat, the fallback can still give a new or
+higher week for a model the rotator counts. That figure counts toward
+`--week-at` in the same cycle and toward the room a target needs at the
+age limit. For example, with both figures still at 60%, a rise from
+90% to 98% for a selected model makes a swap due at `--week-at 98`.
+The model observation leaves the age of the two repeated figures
+unchanged. An [old answer](#stale-live-reading) supplies no model weeks.
 
 After an HTTP 429 the last good reading is carried to the cycle's clock at
 the highest rate the series has seen (issue
@@ -10230,7 +10238,8 @@ due when
 
 - the carried session comes within `--margin` of `--session-at`, or reaches
   `--session-at` within the look-ahead `ahead`; or
-- a carried week reaches `--week-at` within the look-ahead; or
+- a carried week reaches `--week-at` within the look-ahead, or a new or
+  higher counted model week in a repeated fallback reaches it now, or
 - the last good reading is older than the age limit below, and one of these
   weeks has no rate and was last read within `--margin` of `--week-at`. The
   figures are whole per cents and the series is short, so a week about to run

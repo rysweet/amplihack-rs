@@ -6,12 +6,14 @@
 //! live step treats it as a stale cached figure unless the endpoint refused
 //! the read with HTTP 429, in which case the refusal stands (issue #4155).
 
-use super::super::super::cycle::Ctx;
+use super::super::super::cycle::{Ctx, event_read::models_belong};
 use super::super::super::decide::{Probed, Reading, Win};
 use super::super::super::measure::ProbeLabel;
+use super::super::super::observe::Snap;
 use super::Point;
-use crate::commands::profile::name::ProfileName;
+use super::series::Figure as LiveFigure;
 use crate::commands::profile::usage_older::{Figure, answer_older, current, older_of, repeats};
+use amplihack_utils::limit_model::LimitModel;
 
 fn figure(w: Option<Win>) -> Option<Figure> {
     w.map(|w| (w.used, w.resets_at))
@@ -42,13 +44,12 @@ pub(super) fn below_last(last: &Point, p: &Probed, t: i64) -> bool {
 }
 
 /// Issue #4155: resolve the provisional 429 before the walk, the decision
-/// and the watch's stored readings. A new figure clears the label. An old
-/// answer or a repeat leaves exactly the failed probe the endpoint gave,
-/// so the walk and the live step both use `stored::last_due`. Returns
-/// true when an answer was replaced with a refusal.
+/// and the watch's stored readings. Return true for an old or repeated
+/// answer, leaving the refusal for `stored::last_due` in both the walk and
+/// the live step. Independent model evidence can still raise a repeated week.
 pub(in crate::commands::profile::rotate) fn resolve(
     ctx: &Ctx,
-    name: Option<&ProfileName>,
+    snap: &Snap,
     t: i64,
     p: &mut Probed,
     label: &mut Option<ProbeLabel>,
@@ -56,17 +57,42 @@ pub(in crate::commands::profile::rotate) fn resolve(
     if *label != Some(ProbeLabel::Http429) || !matches!(p.reading, Reading::Measured { .. }) {
         return false;
     }
-    let last = name.and_then(|n| ctx.live_series.last_for(n));
-    let stale = last.is_some_and(|last| {
+    if let Some(name) = snap.measured_live()
+        && let Some(last) = ctx.live_series.last_for(name)
+    {
+        if below_last(&last, p, t) {
+            *p = Probed::failed();
+            return true;
+        }
         let week = last.weeks.all.map(|w| (w.used, w.resets));
         let held = [Some((last.session, last.resets)), week];
         let read = [figure(p.windows.session), figure(p.windows.week)];
-        below_last(&last, p, t) || last.open_at(t) && repeats(held, read, t)
-    });
-    if stale {
-        *p = Probed::failed();
-    } else {
-        *label = None;
+        if last.open_at(t) && repeats(held, read, t) {
+            let mut failed = Probed::failed();
+            if !p.carried && models_belong(ctx, snap, name, p) {
+                failed.windows.model_account = p.windows.model_account;
+                failed.windows.week_models = std::mem::take(&mut p.windows.week_models);
+                keep_raised(ctx, &last, &mut failed, t);
+            }
+            *p = failed;
+            return true;
+        }
     }
-    stale
+    *label = None;
+    false
+}
+
+/// Only a new or higher model week may raise the decision on a repeat.
+/// An explicitly selected model still counts when ignored for overflow.
+fn keep_raised(ctx: &Ctx, last: &Point, failed: &mut Probed, t: i64) {
+    let s = &ctx.settings;
+    failed.windows.week_models.retain(|w| {
+        let prior = LimitModel::parse(&w.label)
+            .and_then(|m| last.figure(LiveFigure::Model(m)))
+            .filter(|old| old.resets.is_none_or(|r| r > t));
+        s.models.counts_week(&w.label)
+            && (!s.models.is_empty() || !s.overflow_ignores_model_week.contains(&w.label))
+            && w.resets_at.is_none_or(|r| r > t)
+            && prior.is_none_or(|old| w.used_percentage > old.used)
+    });
 }

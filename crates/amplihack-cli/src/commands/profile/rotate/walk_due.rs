@@ -76,9 +76,11 @@ pub(super) fn bound(ctx: &Ctx, snap: &Snap, m: &Measurement) -> Option<(f64, u16
 fn aged_floor(ctx: &Ctx, snap: &Snap, m: &Measurement) -> u16 {
     let (at, label) = (m.measured_at, m.seen.extra.live_label);
     let read = m.probed.as_ref().filter(|_| !not_run(snap, m));
-    read.and_then(|(p, _)| refused(ctx, snap, p, label, at))
-        .and_then(|name| fresh::live::last_due(ctx, name, at, None, Some(label)))
-        .map_or(0, |due| due.floor)
+    read.and_then(|(p, _)| {
+        let name = refused(ctx, snap, p, label, at)?;
+        fresh::live::last_due(ctx, name, at, None, Some((p, label)))
+    })
+    .map_or(0, |due| due.floor)
 }
 
 /// Whether the live login of `m` is a credit login, has a limit event this
@@ -168,8 +170,9 @@ pub(super) fn stays_on_429(
     label: Option<ProbeLabel>,
     at: i64,
 ) -> bool {
-    refused(ctx, snap, live, label, at)
-        .is_some_and(|name| fresh::live::last_due(ctx, name, at, None, Some(label)).is_none())
+    refused(ctx, snap, live, label, at).is_some_and(|name| {
+        fresh::live::last_due(ctx, name, at, None, Some((live, label))).is_none()
+    })
 }
 
 /// The live login of [`stays_on_429`], when its read answered HTTP 429 and
