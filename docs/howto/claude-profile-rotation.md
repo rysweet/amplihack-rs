@@ -3314,8 +3314,10 @@ To see only overflow moves:
 grep -E 'reason=overflow|^\S+ per-token |overflow: (on|off|staying)|spend limit|key_check_refused' ~/.claude-profiles/.auto-switch.d/rotate/rotate.log
 ```
 
-A swap line after a limit event does not match `reason=overflow`. The
-`overflow: on` or `overflow: off` line written after it still matches.
+When the outgoing login has a limit event this cycle, the swap line shows
+`reason=limit-event`. For the two overflow moves shown above, the search
+still finds the `overflow: on` or `overflow: off` line. For moves onto or off
+the API key, also search for `onto API key profile` or `off API key profile`.
 
 ### When the only credit login has a session running
 
