@@ -66,6 +66,17 @@ cargo test -p amplihack-cli --test cli_integration issue_1976_real_runner_nested
 That test is Linux only. On another platform the filter selects nothing and
 the command passes without building the runner.
 
+To check recovery reporting on Unix, run:
+
+```bash
+cargo test -p amplihack-cli --test cli_integration changed_effective_input_invalidates_the_dependent_ordered_suffix
+```
+
+The first attempt stops at the publish step. Its `invalidated_steps` array
+should be empty. When the input changes, the next attempt reports discarded
+completions, including the dependent verification step. The unfinished
+publish step runs again without appearing in that list.
+
 The `amplihack-cli` crate sets `autotests = false` and compiles every file in
 `crates/amplihack-cli/tests/` into the one `cli_integration` target, so
 `--test workflow_publish_pr_metadata` or `--test issue_1976_real_runner_nested_run`
@@ -75,7 +86,7 @@ The first run on a clean target directory builds the runner. With
 `--nocapture` it prints one line to stderr:
 
 ```text
-building pinned recipe-runner-rs bca20a3b11c4ebf4a1bd0ae81889c29a266c5787 into <target-dir>/tmp/pinned-recipe-runner
+building pinned recipe-runner-rs 7b3685f17e2d37a71b290bb30e3023bae31fb1e1 into <target-dir>/tmp/pinned-recipe-runner
 ```
 
 `<target-dir>` is the absolute path of the cargo target directory.

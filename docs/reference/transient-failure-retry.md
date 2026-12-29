@@ -235,7 +235,7 @@ The goal loop passes it to its usage-limit wait
 `structural_refusal` is a JSON boolean, never a string. It is `true` only when
 an unsuccessful step's terminating error header records the reserved exit code
 `79`. The runner decodes the pinned runner's error envelope
-(recipe-runner-rs `bca20a3b`), anchored at the start of `error`, before
+(recipe-runner-rs `7b3685f1`), anchored at the start of `error`, before
 diagnostics. It does not search captured stdout, stderr or diagnostic text
 for refusal phrases or embedded exit-code references. The class is then
 `work`, and the failure is never mechanically retried. The decoder is

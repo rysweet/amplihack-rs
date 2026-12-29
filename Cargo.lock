@@ -2098,8 +2098,8 @@ dependencies = [
 
 [[package]]
 name = "recipe-runner-rs"
-version = "0.8.1"
-source = "git+https://github.com/rysweet/amplihack-recipe-runner?rev=bca20a3b11c4ebf4a1bd0ae81889c29a266c5787#bca20a3b11c4ebf4a1bd0ae81889c29a266c5787"
+version = "0.8.3"
+source = "git+https://github.com/rysweet/amplihack-recipe-runner?rev=7b3685f17e2d37a71b290bb30e3023bae31fb1e1#7b3685f17e2d37a71b290bb30e3023bae31fb1e1"
 dependencies = [
  "anyhow",
  "clap",
