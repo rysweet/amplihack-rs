@@ -1072,9 +1072,9 @@ room is never held, and nor is a swap to a login below `--session-at`.
 
 Before any swap based on usage, the rotator reads the chosen target once
 with the configured direct probe mechanism, even if its current reading is
-fresh. Passive readings are disabled for this confirmation. A model week at
-or above `--week-at` rejects the target, including equality. The session
-limits and all-models weekly ceiling still apply.
+fresh. Passive readings are disabled for this confirmation. A counted model
+week at or above `--week-at` rejects the target, including equality. The
+session limits and all-models weekly ceiling still apply.
 
 If the target no longer qualifies, the rotator decides again using the new
 figures. When the target's read failed, HTTP 429 included, the next candidate
@@ -3606,7 +3606,7 @@ room for that cycle only, and removes the hand-off file:
 ```
 
 Later cycles judge the login on its readings alone: its session and week,
-its spend-limit state, its weeks for each model, and a stored window at
+its spend-limit state, its week for each counted model, and a stored window at
 100% whose reset is still ahead. A plan login whose reading shows room is a
 target again in the next cycle.
 

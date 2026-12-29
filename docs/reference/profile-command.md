@@ -1756,9 +1756,9 @@ hold at the cycle's clock:
 
 - the reading has a spending window whose stated reset is still to come. A
   spending window is the all-models week at 100% or above
-  `--target-week-max`, a per-model week at 100% for a model not named in
-  `--overflow-ignores-model-week`, or the session at or above
-  `--session-at`;
+  `--target-week-max`, a per-model week at 100% for a model that `--models`
+  counts (every model when unset) and that `--overflow-ignores-model-week`
+  does not name, or the session at or above `--session-at`;
 - every session and all-models window the reading reports has a stated reset
   still to come;
 - the reading is dated no later than the cycle's clock;
@@ -7560,9 +7560,13 @@ point.
 `week_used` is the largest of the all-models week and the counted model
 weeks. With `--models`, only the listed models count. Without it, every
 model counts. This rule applies to the live login and each target, including
-the ceiling, `--week-at`, exhaustion, ranking and overflow. Retained model weeks
-participate in passive readings until their individual resets. The deciding
-percentage and model label are separate from the all-models reset window.
+the ceiling, `--week-at`, exhaustion, ranking and overflow. Wherever this page
+tests a model week to choose a target or decide whether to leave the live
+login, it means a counted week.
+
+Retained model weeks participate in passive readings until their individual
+resets. The deciding percentage and model label are separate from the
+all-models reset window.
 For equal maxima, all-models takes precedence, then models in label order.
 An `ok` reading with a counted model week at 100% or more counts as `weekly_exhausted`, so a login
 whose week for a counted model is used up has headroom `0` and is never chosen.
@@ -11549,8 +11553,8 @@ limit: login <name> hit its <kind>; no room this cycle
 
 That cycle leaves the login at most once for the event. Later cycles decide
 from readings only: a login is passed over for its reading (its spend-limit
-state, a session or week at 100%, a per-model week at 100%, or a stored full
-window with its reset still ahead), for an event read in that cycle, or for a
+state, a session or week at 100%, a counted per-model week at 100%, or a
+stored full window with its reset still ahead), for an event read in that cycle, or for a
 call declined in that cycle. The reset a limit message states is kept in the
 hand-off file so older readers can parse it; the rotator does not use it.
 How the step itself waits is described in
@@ -12109,9 +12113,10 @@ checks until they end. The ordinary entry calls, their startup input tokens,
 first-cycle candidate calls and the extra unscoped call after a failed or
 empty model answer still have the costs described above.
 
-Measured per-model weeks are read as before: a week a login's reading shows
-for a model the setting does not name still counts in every rule that reads
-model weeks. The setting narrows only where a record becomes a week.
+The same setting applies to measured model weeks (issue #4153). With
+`--models` set, only the named models' weeks and the all-models week count
+in rotation decisions. The rotator still stores and shows the other weeks.
+With no setting, every week counts.
 
 #### Stopping credit use
 
@@ -15314,13 +15319,14 @@ login named counts as follows:
 usable count are worked out from them as in the summary. A spent login is in
 `N` and in the weight total with no headroom and is not usable. The rotator
 marks a login spent when the reading it keeps shows the all-models week at
-100%, or a per-model week at 100% for a model not named in
-`--overflow-ignores-model-week` (see [Rotate wake](#rotate-wake)). A login
+100%, or a per-model week at 100% for a model that `--models` counts (every
+model when unset) and that `--overflow-ignores-model-week` does not name
+(see [Rotate wake](#rotate-wake)). A login
 whose all-models week is above `--target-week-max` and below 100% is not
 marked spent: it counts from the reading the rotator keeps for it, with the
 headroom that reading shows. With `--target-week-max 80`, for example, a
 login whose week is at 90% counts with 10 points of headroom on this line,
-as `profile usage` shows for it. A login whose per-model week is at 100%
+as `profile usage` shows for it. A login whose counted model week is at 100%
 can still count with no headroom while its all-models week has room. When its mark runs out within 24 hours, the
 runway adds back at that time its weight times the part of its all-models
 week then free, `(100 - w_after) / 100`. `, M unknown` follows the usable
