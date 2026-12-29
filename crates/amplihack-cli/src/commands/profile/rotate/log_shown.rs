@@ -175,7 +175,7 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
         let recent = |(at, _): &(i64, Shown)| (0..=MAX_READING_AGE_SECS).contains(&(now - at));
         let held = live_name(&snap.live).and_then(|name| {
             ctx.live_series
-                .held(name, now)
+                .held_for_probe(name, now, live_probe)
                 .filter(|held| held.at <= now)
                 .map(|held| {
                     let figures = Shown::from_reading(Reading::Measured {
@@ -206,7 +206,7 @@ pub(in crate::commands::profile::rotate) fn cycle_shown(
             .map(|at| (at, live.clone()));
         // Issue #3702: the reading the live step accepted shows, with its
         // age, until a newer one replaces it or its window has closed
-        // (`Series::held`), however long the live login stays unreadable.
+        // (`Series::held_for_probe`), even during a long run of refusals.
         // A restarted rotator shows the restored point under the same bound.
         let previous = (stored.into_iter().chain(cached).filter(recent))
             .chain(held)

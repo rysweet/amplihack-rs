@@ -10,8 +10,8 @@ use super::super::super::cycle::{Ctx, event_read::models_belong};
 use super::super::super::decide::{Probed, Reading, Win};
 use super::super::super::measure::ProbeLabel;
 use super::super::super::observe::Snap;
-use super::Point;
 use super::series::Figure as LiveFigure;
+use super::{Held, Point, Series};
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::usage_older::{Figure, answer_older, current, older_of, repeats};
 use amplihack_utils::limit_model::LimitModel;
@@ -99,6 +99,35 @@ fn keep_model_weeks(ctx: &Ctx, last: &Point, failed: &mut Probed, t: i64) {
     });
 }
 
+impl Series {
+    /// The aggregate figures behind a refused read, for the decision and
+    /// its log line. Just after a move only the confirming point exists.
+    /// A model week retained by `resolve` can use that point while both
+    /// windows are open, without accepting the fallback as a new reading.
+    pub(in crate::commands::profile::rotate) fn held_for_probe(
+        &self,
+        name: &ProfileName,
+        t: i64,
+        probe: Option<&Probed>,
+    ) -> Option<Held> {
+        self.held(name, t).or_else(|| {
+            let p = probe?;
+            if p.reading != Reading::Failed || p.windows.week_models.is_empty() {
+                return None;
+            }
+            let point = self.last_known(name, t)?;
+            let week = point.weeks.all.filter(|w| w.resets.is_none_or(|r| t < r))?;
+            Some(Held {
+                at: point.at,
+                session: point.session,
+                week: week.used,
+                resets: point.resets,
+                week_resets: week.resets,
+            })
+        })
+    }
+}
+
 /// A week retained by `resolve` that meets the threshold is measured, so
 /// the usual model and organisation rules apply even across organisations.
 /// Build only the decision's copy with the last good aggregate figures.
@@ -115,7 +144,7 @@ pub(in crate::commands::profile::rotate) fn for_decision(
         && label == Some(ProbeLabel::Http429)
         && p.windows.model_week_reached(s.week_at)
         && let Some(name) = plan.filter(|n| !s.credit_fallback.is(n))
-        && let Some(held) = ctx.live_series.held(name, t)
+        && let Some(held) = ctx.live_series.held_for_probe(name, t, Some(&p))
     {
         p.windows.session = Some(Win {
             used: held.session,

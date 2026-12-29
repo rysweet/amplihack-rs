@@ -47,6 +47,9 @@ use std::time::{Duration, Instant};
 #[path = "tests_issue_4103.rs"]
 mod issue_4103;
 
+#[path = "tests_issue_4155.rs"]
+mod issue_4155;
+
 const DAY: i64 = 86_400;
 
 /// A Fable week at `used` per cent.

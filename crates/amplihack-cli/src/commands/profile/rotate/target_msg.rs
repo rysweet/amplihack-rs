@@ -158,14 +158,14 @@ fn counts(seen: &Seen) -> (String, bool) {
 
 /// The no-target line (D9): `no profile has capacity` only when every other
 /// plan login is known to have no room, `no capacity known` otherwise.
-pub fn summary(live: &str, reading: &Reading, seen: &Seen) -> (&'static str, String) {
+pub fn summary(live: &str, shown: &Shown, seen: &Seen) -> (&'static str, String) {
     let (counts, known) = counts(seen);
     let (key_kind, wording) = if known {
         (KEY_NO_CAPACITY, "no profile has capacity")
     } else {
         (KEY_KNOWN, "no capacity known")
     };
-    let figures = msg::usage(&Shown::from_reading(*reading), " ");
+    let figures = msg::usage(shown, " ");
     let text = format!("ALERT: {wording} live={live} {figures} (candidates: {counts})");
     (key_kind, text)
 }
@@ -181,7 +181,7 @@ pub fn summary(live: &str, reading: &Reading, seen: &Seen) -> (&'static str, Str
 pub fn alert_line(
     snap: &Snap,
     tag: Option<Tag>,
-    live: &Reading,
+    live: &Shown,
     held: (&[ProfileName], &[(ProfileName, Hold)]),
     seen: &Seen,
     s: &Settings,
@@ -196,7 +196,7 @@ pub fn alert_line(
 fn alert_body(
     snap: &Snap,
     tag: Option<Tag>,
-    live: &Reading,
+    live: &Shown,
     (key_held, overflow_held): (&[ProfileName], &[(ProfileName, Hold)]),
     seen: &Seen,
     s: &Settings,

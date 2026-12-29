@@ -115,10 +115,7 @@ fn message_grammar() {
     // `none` when there is nothing to count.
     let (_, line) = super::decide::target_msg::summary(
         "work",
-        &Reading::Measured {
-            session: 99.0,
-            week: 50.0,
-        },
+        &m(99.0, 50.0),
         &super::decide::target_seen::Seen::default(),
     );
     assert_eq!(
