@@ -508,3 +508,24 @@ fn an_open_session_window_ends_the_skip_at_its_reset_once() {
         assert_eq!(p.observed_at, Some(session_reset));
     });
 }
+
+#[test]
+fn issue_4153_a_watch_keeps_reading_a_login_with_only_an_omitted_week_spent() {
+    use crate::commands::profile::rotate::settings::HostModels;
+    use amplihack_utils::limit_model::LimitModel::Opus;
+
+    let f = fleet(&["birch"], &[]);
+    private_run(&f, |t0| {
+        // The watch rechecks one spent login per cycle. Keep another busy
+        // so that a mistaken spent mark cannot hide behind that recheck.
+        spare_busy(t0);
+        set("birch", fable_spent(t0 + DAY));
+        let mut s = reporter();
+        s.models = HostModels::of(&[Opus]);
+        let mut c = watch(&f, s);
+        for i in 0..3 {
+            cycle(&mut c, t0 + STEP * i, false);
+            assert!(!decided("birch").carried, "cycle {i}: {}", f.log());
+        }
+    });
+}

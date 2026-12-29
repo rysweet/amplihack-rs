@@ -107,3 +107,54 @@ fn a_spent_omitted_week_does_not_lower_a_targets_rank() {
         f.log()
     );
 }
+
+#[test]
+fn ranking_keeps_the_all_models_peak_when_the_only_model_is_omitted() {
+    for model in [98.0, 10.0] {
+        let f = fleet(&["other"], &[]);
+        let s = Settings {
+            models: HostModels::of(&[Opus, Sonnet]),
+            ..reporter_deployed()
+        };
+        let reset = Some(clock() + DAY);
+        let mut peak = rd(0.0, 80.0, None);
+        peak.windows.week.as_mut().unwrap().resets_at = reset;
+        let mut ledger = f.e.rs.load_ledger().unwrap().unwrap();
+        ledger.high_water.raise("spare", &peak, clock());
+        f.e.rs.save_ledger(&ledger).unwrap();
+
+        let mut spare = with_model(0.0, 60.0, model);
+        spare.windows.week.as_mut().unwrap().resets_at = reset;
+        let table = [("spare", spare), ("other", rd(0.0, 70.0, None))];
+        run_tuned(
+            &f,
+            s,
+            rd(96.0, 50.0, None),
+            &table,
+            &[],
+            Mode::Watch,
+            &|_| {},
+        );
+        assert!(f.live_is("other"), "Fable {model}%: {}", f.log());
+    }
+}
+
+#[test]
+fn a_failed_live_reread_does_not_keep_a_move_for_an_omitted_week() {
+    let f = fleet(&[], &[]);
+    let s = Settings {
+        models: HostModels::of(&[Opus, Sonnet]),
+        ..reporter_deployed()
+    };
+    // The cached session would trigger a move. Its re-read fails and only
+    // the omitted week reaches the model threshold.
+    let mut live = with_model(96.0, 20.0, f64::from(s.week_at));
+    live.passive = true;
+    live.observed_at = Some(clock() - 180);
+    let table = [("spare", rd(0.0, 30.0, None))];
+    let outcome = run_tuned(&f, s, live, &table, &[], Mode::Watch, &|ctx| {
+        ctx.reread_live = Some(|_, _, _| (Probed::failed(), None));
+    });
+    assert_eq!(outcome, CycleOutcome::Stayed, "{}", f.log());
+    assert!(f.live_is("work"), "{}", f.log());
+}
