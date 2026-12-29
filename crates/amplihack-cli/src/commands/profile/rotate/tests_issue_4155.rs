@@ -241,3 +241,37 @@ fn an_uncounted_full_model_keeps_the_429_and_the_session_projection() {
         });
     }
 }
+
+/// Only the live login separates the fallback week from its last reading.
+/// A failed candidate still shows its most recent stored model week.
+#[test]
+fn a_failed_candidate_shows_a_model_week_newer_than_its_aggregates() {
+    use crate::commands::profile::rotate::{decide::target_seen::Extra, log::cycle_shown};
+
+    on_the_reader(60.0, 60.0, |f, ctx, t0| {
+        let state = hold(f, "spare", t0);
+        let mut file = state.try_load_usage().unwrap();
+        let spare = file.accounts.get_mut("spare").unwrap();
+        spare.week_models[0].observed_at = t0 - 30;
+        state.save_usage(&file).unwrap();
+
+        let snap = snapshot(ctx, &state).unwrap();
+        let mut extra = Extra::default();
+        extra.labels.insert(name("spare"), ProbeLabel::Http429);
+        let m = decide_with(
+            ctx,
+            &snap,
+            rd(60.0, 60.0, None),
+            vec![(name("spare"), Probed::failed())],
+            t0,
+            &extra,
+        )
+        .unwrap();
+        let (_, candidates) = cycle_shown(ctx, &snap, &m, t0);
+        let (who, shown) = &candidates[0];
+        assert_eq!(who, &name("spare"));
+        assert_eq!(shown.label, Some(ProbeLabel::Http429.as_str()));
+        assert_eq!(shown.week, Some(97.0));
+        assert_eq!(shown.week_model.as_deref(), Some("Fable"));
+    });
+}

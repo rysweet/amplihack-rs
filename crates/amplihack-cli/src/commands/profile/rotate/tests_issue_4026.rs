@@ -824,6 +824,7 @@ fn a_measured_model_threshold_on_a_429_repeat_can_cross_organisations() {
     let fable = &[LimitModel::Fable][..];
     for (models, previous, session, used, swap) in [
         (fable, Some(90.0), 60.0, 98.0, true),
+        (fable, Some(90.0), 60.0, 100.0, true),
         (&[], Some(90.0), 60.0, 98.0, true),
         (fable, None, 60.0, 98.0, true),
         (&[LimitModel::Opus], Some(90.0), 60.0, 98.0, false),

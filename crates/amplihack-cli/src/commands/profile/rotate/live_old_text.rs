@@ -55,7 +55,9 @@ pub(in crate::commands::profile::rotate) fn resolve(
     p: &mut Probed,
     label: &mut Option<ProbeLabel>,
 ) -> bool {
-    if *label != Some(ProbeLabel::Http429) || !matches!(p.reading, Reading::Measured { .. }) {
+    if *label != Some(ProbeLabel::Http429)
+        || !matches!(p.aggregate_reading(), Reading::Measured { .. })
+    {
         return false;
     }
     if let Some(name) = snap.measured_live()

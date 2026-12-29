@@ -247,7 +247,7 @@ pub(in crate::commands::profile::rotate) fn gathered_label(
     p: &Probe,
     read: &Probed,
 ) -> Option<ProbeLabel> {
-    if p.fallback_after_429() && matches!(read.reading, Reading::Measured { .. }) {
+    if p.fallback_after_429() && matches!(read.aggregate_reading(), Reading::Measured { .. }) {
         return Some(ProbeLabel::Http429);
     }
     label_of(p)
