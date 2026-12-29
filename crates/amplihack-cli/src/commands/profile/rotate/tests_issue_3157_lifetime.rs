@@ -74,13 +74,13 @@ fn prefer_keeps_a_login_live_elsewhere_when_the_others_have_no_model_room() {
     let mut pool = vec![n("aa"), n("bb")];
     prefer(&s, &candidates, &mut pool, |_| None);
     assert_eq!(names(&pool), ["aa", "bb"]);
-    let ranked = target::ranked(&s, &candidates, 0);
+    let ranked = target::ranked(&s, &candidates, 0, 0);
     assert_eq!(ranked.first().map(|(n, _)| n.as_str()), Some("aa"));
 }
 
 fn lifetime_order(candidates: &[Measured], end: fn(&ProfileName) -> Option<i64>) -> Vec<&str> {
     let s = reporter();
-    let mut ranked = target::ranked(&s, candidates, 0);
+    let mut ranked = target::ranked(&s, candidates, 0, 0);
     by_lifetime(&s, candidates, &mut ranked, end);
     ranked.into_iter().map(|(n, _)| n.as_str()).collect()
 }

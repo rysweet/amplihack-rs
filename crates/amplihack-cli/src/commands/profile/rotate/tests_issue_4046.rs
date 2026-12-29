@@ -31,7 +31,7 @@ fn first(a: Probed, b: Probed) -> String {
         ..reporter_deployed()
     };
     let logins = [("a", a), ("b", b)].map(|(n, p)| Measured::new(name(n), &p));
-    ranked(&s, &logins, 0)[0].0.to_string()
+    ranked(&s, &logins, 0, 0)[0].0.to_string()
 }
 
 /// A few points of weekly room do not outweigh a session that is nearly

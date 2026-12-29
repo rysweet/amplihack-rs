@@ -543,7 +543,7 @@ fn swap_and_cycle_lines_show_the_weekly_figure_of_an_exhausted_login() {
             &target,
             super::decide::Reason::Threshold
         ),
-        "swap work->spare live s=100% w=72% target s=0% w=43% reason=threshold"
+        "swap work->spare live s=100% w=72% target s=0% w=43% target-week-end=2025-10-09T09:53Z reason=threshold"
     );
     assert_eq!(
         msg::cycle(

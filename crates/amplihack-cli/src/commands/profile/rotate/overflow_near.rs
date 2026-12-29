@@ -342,8 +342,8 @@ pub(super) fn onto_near(s: &Settings, d: &Decision, targets: &[Measured]) -> boo
 /// plan login is room and no credit login can take the work: the best
 /// eligible plan login of `targets` (`target::ranked`, below 100% of both
 /// windows, `--target-week-max`). `None` when none is eligible.
-pub(super) fn last_way_off(s: &Settings, targets: &[Measured]) -> Option<Decision> {
-    target::ranked(s, targets, 0)
+pub(super) fn last_way_off(s: &Settings, targets: &[Measured], now: i64) -> Option<Decision> {
+    target::ranked(s, targets, 0, now)
         .first()
         .map(|(to, _)| Decision::Swap {
             to: (*to).clone(),
@@ -366,11 +366,12 @@ pub(super) fn serve_way(
     s: &Settings,
     (ways, targets): (&[Measured], &[Measured]),
     (live, kept): (Unserving, Option<&ProfileName>),
+    now: i64,
 ) -> Option<(Decision, Option<ServeWay>)> {
-    if let Some(d) = last_way_off(s, ways) {
+    if let Some(d) = last_way_off(s, ways, now) {
         return Some((d, None));
     }
-    let (d, fallback) = last_way_off(s, targets)
+    let (d, fallback) = last_way_off(s, targets, now)
         .map(|d| (d, Fallback::BelowFull))
         .or_else(|| {
             let d = super::capacity::first_to_regain(s, targets, kept);

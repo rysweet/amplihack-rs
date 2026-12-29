@@ -2025,7 +2025,8 @@ When accounts run out of quota, work moves in this order:
 2. another plan login that is past a threshold but still below 100% on
    both windows, with its week at or below `--target-week-max`, ranked by
    the [plan-room swap](../reference/profile-command.md#rotate-plan-room-swap):
-   a login below `--session-at` first, then the most room;
+   a session below `--session-at` first, then the earliest future all-models
+   week end among logins with room, then the most room;
 3. only when no measured plan login is below 100% on both windows: a marked credit
    overflow profile, by tier, once the earliest plan reset is further away
    than the overflow wait;

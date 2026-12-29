@@ -125,7 +125,10 @@ fn ranking_keeps_the_all_models_peak_when_the_only_model_is_omitted() {
 
         let mut spare = with_model(0.0, 60.0, model);
         spare.windows.week.as_mut().unwrap().resets_at = reset;
-        let table = [("spare", spare), ("other", rd(0.0, 70.0, None))];
+        // Tie renewal so only the remembered peak can put spare behind other.
+        let mut other = rd(0.0, 70.0, None);
+        other.windows.week.as_mut().unwrap().resets_at = reset;
+        let table = [("spare", spare), ("other", other)];
         run_tuned(
             &f,
             s,

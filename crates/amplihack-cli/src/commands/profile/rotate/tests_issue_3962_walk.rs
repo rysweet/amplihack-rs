@@ -241,7 +241,10 @@ fn kept_twenty_minutes_ago(c: &mut Ctx, t: i64) {
         ("birch", 10.0, 40.0),
         ("spare", 10.0, 50.0),
     ] {
-        keep(c, who, rd(t - 1200, session, week), t - 1200);
+        let mut kept = rd(t - 1200, session, week);
+        // The fresh read at t sees the same week end, even across a half hour.
+        kept.windows.week.as_mut().unwrap().resets_at = Some(t + 3 * DAY);
+        keep(c, who, kept, t - 1200);
     }
 }
 

@@ -277,7 +277,7 @@ fn plan_of(c: &Case) -> Vec<Measured> {
 }
 
 fn ranked_names(s: &Settings, plan: &[Measured]) -> Vec<String> {
-    ranked(s, plan, 0)
+    ranked(s, plan, 0, NOW)
         .into_iter()
         .map(|(n, _)| n.to_string())
         .collect()
@@ -1281,7 +1281,7 @@ fn a_lone_login_is_ranked_exactly_when_it_is_eligible_and_never_without_room() {
             for week in values {
                 let probed = measured(session, week, FAR);
                 let lone = [m("spare", &probed)];
-                let picked = !ranked(&s, &lone, 0).is_empty();
+                let picked = !ranked(&s, &lone, 0, NOW).is_empty();
                 let eligible = session < 100.0 && week <= 95.0 && session >= 0.0;
                 assert_eq!(
                     picked, eligible,

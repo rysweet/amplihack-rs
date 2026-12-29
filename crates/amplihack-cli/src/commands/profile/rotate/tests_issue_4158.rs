@@ -14,11 +14,17 @@ fn only_future_all_models_ends_rank_qualifying_targets_by_hour() {
     let soon = t + 10 * 3600;
     let later = Some(t + 5 * DAY);
     let live = rd(t, 100.0, 20.0);
+    let mut settings = reporter();
+    settings.week_at = 98; // Even the 95% ceiling is below the threshold.
     for (session, week, end, other_end, expected) in [
         (10., 60., Some(soon), later, "soon"),
         (83., 60., Some(soon), later, "fresh"), // 85 minus margin 3
         (10., 96., Some(soon), later, "fresh"), // ceiling 95
-        (10., 60., Some(soon), Some(soon + 30), "fresh"),
+        (10., 60., Some(soon - 30), Some(soon), "fresh"),
+        (10., 60., Some(soon - 1), Some(soon), "fresh"),
+        (10., 60., Some(soon + 1799), Some(soon + 1800), "soon"),
+        (10., 60., Some(t + 1), later, "soon"),
+        (10., 95., Some(soon), later, "soon"),
         (10., 60., Some(soon), None, "soon"),
         (10., 60., Some(soon), Some(t - 1), "soon"),
         (10., 60., Some(soon), Some(t), "soon"),
@@ -30,7 +36,7 @@ fn only_future_all_models_ends_rank_qualifying_targets_by_hour() {
             Measured::new(name("soon"), &a),
             Measured::new(name("fresh"), &b),
         ];
-        let result = session_room::decide(&reporter(), &live, false, &targets, None, t);
+        let result = session_room::decide(&settings, &live, false, &targets, None, t);
         assert_eq!(
             result,
             Decision::Swap {

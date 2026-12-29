@@ -3,7 +3,7 @@
 //!
 //! The maintainer's order, first to last: a plan login under the ceiling
 //! with session room; a plan login above the ceiling with session room and
-//! both windows below 100%, the one with the most room; a credit login or
+//! both windows below 100%, by the target ranking; a credit login or
 //! the API key, as the overflow rules choose them. Credits are the fallback
 //! only when all weekly plan capacity is used. The overflow rule holds every
 //! per-token tier for such a login (`overflow_near::above_room`), so the
@@ -38,7 +38,7 @@
 //!   overflow gate (`overflow_near::plan_room`, which the gate reads too):
 //!   such a login comes first, even when the hold keeps it out.
 //!
-//! It then takes the plan login above the ceiling with the most room: one the
+//! It then takes the first-ranked plan login above the ceiling: one the
 //! decision found eligible, with room this cycle, that is weekly room for
 //! the overflow rule (`overflow_near::above_room`: `fit` rules it out only
 //! for the ceiling, both windows below 100%, session room by the margin, and
@@ -51,7 +51,7 @@
 //! whose organisation is unknown, or one in another organisation only when
 //! the live login may cross. Otherwise the live login keeps its own room, as
 //! before. The organisation pool
-//! applies as for any move, and the ranking is [`order`] on the room now. A
+//! applies as for any move, and the ranking is [`order`]. A
 //! login in another organisation therefore holds the credit move off a live
 //! login that has room, as one under the ceiling there does, and is taken
 //! once the live login is spent and may cross. The live login is never a
@@ -134,7 +134,7 @@ pub(in crate::commands::profile::rotate) fn last_resort(
             .into_iter()
             .map(|i| above[i])
             .collect();
-    pool.sort_by(|a, b| order(s, *a, *b));
+    pool.sort_by(|a, b| order(s, *a, *b, input.now));
     let Some((to, _)) = pool.first() else {
         return verdict;
     };

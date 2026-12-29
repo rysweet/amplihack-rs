@@ -234,8 +234,8 @@ pub(in crate::commands::profile::rotate) fn stay(
         .cloned()
         .collect();
     let floor = target::relief_floor(target::live_room(figures, false), s.margin);
-    let had_room = !target::ranked(s, movable, floor).is_empty();
-    if !had_room || !target::ranked(s, &kept, floor).is_empty() {
+    let had_room = !target::ranked(s, movable, floor, now).is_empty();
+    if !had_room || !target::ranked(s, &kept, floor, now).is_empty() {
         return why;
     }
     let windows = std::iter::once(&probe.windows).chain(movable.iter().map(|c| &c.windows));

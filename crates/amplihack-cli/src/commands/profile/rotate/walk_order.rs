@@ -11,7 +11,7 @@
 //!    alphabetically, whatever its room;
 //! 2. plan logins whose kept reading still stands (`Stored::usable`, kept
 //!    under the login's account) and shows room below the lines
-//!    (`fresh::post::below`), most room first by the one ranking
+//!    (`fresh::post::below`), by the same renewal hour and room ranking
 //!    (`target::ranked`), name order breaking ties;
 //! 3. plan logins with no such reading (never read by this watch, every read
 //!    failed, or logged in again under another account), then those whose
@@ -31,8 +31,8 @@
 //!
 //! Use rises within a window, so the first candidate of (2) whose read shows
 //! room is the one a cycle that read every login would rank first, unless a
-//! login of (3) has more, a login's room fell below another's since its kept
-//! reading, or its allowance was reset since (issue #4031). A login the watch has never read is
+//! login of (3) ranks higher, a new reading changes the order, or an
+//! allowance was reset since (issue #4031). A login the watch has never read is
 //! read only when the walk reaches it, so a watch that has just started
 //! takes the first login with room in name order, and `--dry-run`, which
 //! reads every login, can name another target in that case.
@@ -86,7 +86,7 @@ pub(super) fn order(
             None => unknown.push(name),
         }
     }
-    let ranked = target::ranked(s, &room, 0)
+    let ranked = target::ranked(s, &room, 0, at)
         .into_iter()
         .map(|(n, _)| n.clone());
     let ranked: Vec<ProfileName> = ranked.collect();

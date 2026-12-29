@@ -20,7 +20,7 @@ pub(super) fn end(snap: &Snap, name: &ProfileName, now: i64) -> Option<i64> {
 
 /// The end the lifetime preference ranks by (issue #3977). A known end
 /// beyond `--sign-in-end-alert-days` is no concern yet, so every such end
-/// counts as the same, and room decides between those logins. Only an end
+/// counts as the same, leaving the target ranking to decide. Only an end
 /// inside the alert days ranks a login below one that lasts longer.
 ///
 /// `--sign-in-end-alert-days 0` turns off only the ALERT the setting sets,
@@ -86,8 +86,8 @@ fn prefer(
 pub(super) fn decide(snap: &Snap, input: &OverflowInput<'_>, allowed: &[ProfileName]) -> Verdict {
     let verdict = decide_restricted(input, Some(allowed));
     let paid = |n: &ProfileName| input.overflow.iter().any(|e| &e.name == n);
-    // Issue #3860: a move onto a login above the ceiling takes the one with
-    // the most room, so no lifetime preference applies to it.
+    // Issue #3860: above the ceiling the target ranking alone decides,
+    // without a lifetime preference.
     if !matches!(&verdict.decision, Decision::Swap { to, .. } if !paid(to))
         || verdict.above_ceiling.is_some()
     {
@@ -115,7 +115,7 @@ pub(super) fn ranked<'a>(
     floor: u16,
     now: i64,
 ) -> Vec<(&'a ProfileName, u8)> {
-    let mut ranked = target::ranked(s, candidates, floor);
+    let mut ranked = target::ranked(s, candidates, floor, now);
     by_lifetime(s, candidates, &mut ranked, |n| ranked_end(snap, s, n, now));
     ranked
 }

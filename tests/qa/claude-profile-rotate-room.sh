@@ -607,7 +607,7 @@ before="$(live_token)"
 run_cli profile rotate --dry-run "${DEPLOYED[@]}"
 [[ $STATUS -eq 0 ]] || { cat "$WORK/stderr" >&2; fail "case 9: the dry run exited $STATUS"; }
 deployed_out="$(cat "$WORK/stdout")"
-grep -q "would swap $LIVE->login-ar .*target s=88% w=20% reason=threshold" <<< "$deployed_out" \
+grep -q "would swap $LIVE->login-ar .*target s=88% w=20% target-week-end=${RESET_WEEK:0:16}Z reason=threshold" <<< "$deployed_out" \
   || { echo "$deployed_out" >&2; fail "case 9: the dry run did not report the threshold swap to login-ar"; }
 ! grep -q "no profile has capacity" <<< "$deployed_out" || fail "case 9: the dry run said no profile has capacity"
 [[ "$(live_token)" == "$before" ]] || fail "case 9: the dry run moved ~/.claude"

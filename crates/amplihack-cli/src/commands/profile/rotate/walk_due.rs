@@ -239,9 +239,10 @@ fn line(
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();
     let floor = target::relief_floor(target::live_room(&m.live, not_run), s.margin).max(aged);
-    let ranked = target::ranked(s, &kept, floor);
+    let now = m.seen.decided_at;
+    let ranked = target::ranked(s, &kept, floor, now);
     let won = match &m.decision {
-        Decision::Swap { to, .. } => match won(s, &kept, &ranked, to) {
+        Decision::Swap { to, .. } => match won(s, &kept, &ranked, to, now) {
             Won::Other if by_lifetime(&ranked, to, end) => Won::Lifetime,
             w => w,
         },
@@ -258,7 +259,13 @@ fn line(
 
 /// Why `to` won among the `ranked` logins of `kept`: [`Won::Other`] when it
 /// is not the first of them.
-fn won(s: &Settings, kept: &[Measured], ranked: &[(&ProfileName, u8)], to: &ProfileName) -> Won {
+fn won(
+    s: &Settings,
+    kept: &[Measured],
+    ranked: &[(&ProfileName, u8)],
+    to: &ProfileName,
+    now: i64,
+) -> Won {
     let Some((first, rest)) = ranked.split_first() else {
         return Won::Other;
     };
@@ -270,7 +277,7 @@ fn won(s: &Settings, kept: &[Measured], ranked: &[(&ProfileName, u8)], to: &Prof
     };
     let find = |(n, r): (&ProfileName, u8)| kept.iter().find(|c| &c.name == n).map(|c| (c, r));
     match (find(*first), find(*next)) {
-        (Some(a), Some(b)) => ahead(s, a, b),
+        (Some(a), Some(b)) => ahead(s, a, b, now),
         _ => Won::Other,
     }
 }
@@ -290,14 +297,14 @@ fn by_lifetime(
 }
 
 /// The step of the ranking (`target::order`) that puts `a` ahead of `b`.
-fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
+fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8), now: i64) -> Won {
     let class = |m: &Measured| model_room::class(s, m);
     let figures = |m: &Measured| match m.reading {
         Reading::Measured { session, week } => (session >= f64::from(s.session_at), week),
         Reading::Exhausted { .. } | Reading::Failed => (true, f64::INFINITY),
     };
     let ((past_a, week_a), (past_b, week_b)) = (figures(a.0), figures(b.0));
-    let room = |(m, now): (&Measured, u8)| model_room::room(s, m).unwrap_or(now);
+    let room = |(m, points): (&Measured, u8)| model_room::room(s, m).unwrap_or(points);
     // Issue #3157: of two logins with room (`Measured::with_room`), one live
     // elsewhere ranks second.
     let elsewhere = a.0.live_elsewhere != b.0.live_elsewhere;
@@ -307,6 +314,8 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8)) -> Won {
         Won::ModelRoom
     } else if past_a != past_b {
         Won::SessionBelow
+    } else if target::renewal_hour(s, a.0, now) != target::renewal_hour(s, b.0, now) {
+        Won::Renewal
     } else if room(a) != room(b) {
         Won::Room
     } else if week_a != week_b {
