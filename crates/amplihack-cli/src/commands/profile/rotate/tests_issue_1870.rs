@@ -22,8 +22,7 @@
 //!   i64>`, `swap_back::prune(&mut BTreeMap<String, i64>, now)`,
 //!   `swap_back::{full, room}(&Reading, &Settings) -> bool`.
 //! - `RotateLedger::swapped_away: BTreeMap<String, i64>`, omitted when
-//!   empty, filtered by `swap_back::valid` on load and cleared by
-//!   `for_older_readers(.., true)`.
+//!   empty and filtered by `swap_back::valid` on load.
 //! - `fresh_msg::{stale, failed, time_limit, still_damped, lifted}`: the five
 //!   fixed log lines of D11.
 //!
@@ -35,7 +34,7 @@ use super::cycle::{Ctx, MeasureFn};
 use super::decide::{Decision, Probed, Reading, Reason, Win, Windows};
 use super::fresh::{self, MAX_READING_AGE_SECS, Reread, RereadFn};
 use super::fresh_msg;
-use super::ledger::{RotateLedger, for_older_readers};
+use super::ledger::RotateLedger;
 use super::log::Shown;
 use super::observe::{Measurement, Snap, decide_measured, decide_with, snapshot};
 use super::settings::Settings;
@@ -386,14 +385,6 @@ fn the_ledger_loads_damping_and_drops_bad_entries_rather_than_failing() {
     let keys: Vec<&str> = got.swapped_away.keys().map(String::as_str).collect();
     assert_eq!(keys, ["login-ag"]);
     assert_eq!(got.swapped_away["login-ag"], t - 60);
-}
-
-#[test]
-fn an_older_reader_never_sees_the_damping_map() {
-    let mut l = RotateLedger::default();
-    l.swapped_away.insert("login-ag".into(), T);
-    assert!(for_older_readers(&l, true).swapped_away.is_empty());
-    assert_eq!(for_older_readers(&l, false).swapped_away.len(), 1);
 }
 
 // --- gate ---------------------------------------------------------------------

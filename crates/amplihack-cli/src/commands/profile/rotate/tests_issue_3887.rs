@@ -303,14 +303,3 @@ fn ledger_bound_holds_a_ledger_at_every_limit() {
 fn the_ledger_bound_is_the_sum_of_its_terms_rounded_up() {
     assert_eq!(MAX_STATE, 512 * 1024);
 }
-
-#[test]
-fn older_readers_get_no_left_out_set() {
-    use crate::commands::profile::rotate::ledger::for_older_readers;
-    let l = RotateLedger {
-        login_files_left_out: vec!["zz000".into()],
-        ..RotateLedger::default()
-    };
-    assert!(for_older_readers(&l, true).login_files_left_out.is_empty());
-    assert_eq!(for_older_readers(&l, false), l);
-}

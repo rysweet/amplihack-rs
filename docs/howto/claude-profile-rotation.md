@@ -343,6 +343,13 @@ This moves no login. `spare` stays in `~/.claude` until a cycle decides to
 swap, by the usual [rules](#when-a-swap-happens). Run
 `amplihack profile rotate` to have that cycle now.
 
+If a different build runs the rotator, the switch still saves the incoming
+login's identity. When `spare` has no recorded account and the usual
+[ownership checks](../reference/profile-command.md#seeding-a-record) pass,
+the cycle logs `seeded: recorded account for live profile spare` and can
+swap in that same cycle. If an earlier switch already lost the identity,
+[check and record the account](#record-a-profile-that-shows-no-record).
+
 ### What the hold changes
 
 - **Limit-stopped sessions wait.** The held cycles swap nothing, so they
@@ -4205,8 +4212,8 @@ the sign of a retired refresh token.
 
 Plain `verify` shows `no record` for a profile the rotator has no recorded
 account for. The rotator cannot swap away from a live profile until it has
-ownership evidence, and on a ledger written before login identities were kept
-it logs:
+ownership evidence. If the ledger predates login identities or an earlier
+build omitted the identity during a switch, the rotator logs:
 
 ```
 note: no record for live profile login-ax: the ledger has no login identity; nothing moved; run: amplihack profile seed-record login-ax
@@ -4344,9 +4351,14 @@ An amplihack older than
 `last_cycle.measured_at` field this version writes to `ledger.json`. Its
 rotator does not rewrite a ledger it cannot read, so it logs a failed cycle
 every interval and never swaps again, and the limit-resume hook waits its
-full 7 days for a swap record that does not come. Before you run the older binary,
-or launch anything with it while [autostart](#start-the-rotator-automatically)
-is on:
+full 7 days for a swap record that does not come.
+
+Rolling back discards the saved identity and installed file details.
+If the live profile lacks a recorded account,
+[check and record it](#record-a-profile-that-shows-no-record) first.
+
+Before you run the older binary or launch anything with it while
+[autostart](#start-the-rotator-automatically) is on:
 
 1. Stop the rotator: `amplihack profile rotate stop`.
 2. Delete `<root>/.auto-switch.d/rotate/ledger.json`, where `<root>` is the
@@ -4359,20 +4371,17 @@ A ledger written by an earlier release can hold `overflow_blocked` or
 `platform_block`. This version still loads such a ledger, and its next save
 omits both.
 
-A running rotator keeps the rules of the binary it was started from. After you
-install a newer amplihack, restart it so the new rules apply:
+After an upgrade, `amplihack install` and a one-shot `amplihack profile rotate`
+say when a rotator on another binary will switch to the installed build at
+its next cycle. If the message calls for a restart, run:
 
 ```bash
 amplihack profile rotate stop && amplihack profile rotate start
 ```
 
-`amplihack install` and a one-shot `amplihack profile rotate` print a line
-asking for this while a rotator from another binary is running.
-
-The ledger holds only bookkeeping, and the next cycle rebuilds it. Deleting
-it also clears the swap hold, so the first cycle may make an upgrade swap
-sooner than it otherwise would. The same steps recover an older rotator that
-is already running and logging failures.
+Deleting the ledger also clears the swap hold, so the first cycle
+may make an upgrade swap sooner than it otherwise would. The same rollback
+steps recover an older rotator that is already running and logging failures.
 
 If you cannot tell which login belongs where, log each affected profile in
 again with `amplihack profile login <name>`.

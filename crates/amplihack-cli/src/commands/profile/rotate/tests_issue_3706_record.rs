@@ -18,7 +18,7 @@ use super::super::super::step_block::{
     handoff, no_store_model_line, note_model_limit, note_model_no_login, note_unattributed_model,
 };
 use super::super::super::swap_record::{RotatorMove, after_swap};
-use super::super::{RotateLedger, RotateState, for_older_readers};
+use super::super::{RotateLedger, RotateState};
 use super::{MAX_MODEL_LIMITS, MODEL_LIMIT_SECS, ModelLimit, added, apply, insert, measured};
 use crate::commands::profile::auto_switch::kit::{State, now};
 use crate::commands::profile::name::ProfileName;
@@ -244,23 +244,6 @@ fn the_strict_loader_drops_invalid_entries_and_keeps_the_ledger() {
     let raw = serde_json::json!({"version": 1, "model_limits": 7});
     fs::write(&r.rs.ledger, serde_json::to_vec(&raw).unwrap()).unwrap();
     assert!(r.rs.load_ledger().unwrap().unwrap().model_limits.is_empty());
-}
-
-#[test]
-fn a_ledger_written_for_an_older_rotator_leaves_the_records_out() {
-    let at = now();
-    let mut l = RotateLedger::default();
-    let rec = ModelLimit {
-        at,
-        until: at + DAY,
-        stated: true,
-        credit: false,
-    };
-    insert(&mut l, &n("plan"), FABLE, rec, at).unwrap();
-    assert!(for_older_readers(&l, true).model_limits.is_empty());
-    assert_eq!(for_older_readers(&l, false).model_limits.len(), 1);
-    let json = serde_json::to_value(for_older_readers(&l, true)).unwrap();
-    assert!(json.get("model_limits").is_none());
 }
 
 #[test]

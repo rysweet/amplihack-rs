@@ -507,11 +507,9 @@ fn old_rotator(f: &Fixture) -> FakeProc {
     fake
 }
 
-/// Issue #1659: beside a rotator from another binary, a one-shot cycle says
-/// how to restart it and writes the ledger without fields that binary would
-/// reject, so it never reads the ledger as inconsistent.
+/// Issue #1659: a one-shot cycle still explains how to restart the watch.
 #[test]
-fn a_one_shot_beside_an_older_rotator_keeps_the_ledger_readable_to_it() {
+fn a_one_shot_beside_another_binary_warns_and_records_the_measurement() {
     let f = Fixture::new();
     f.usage("work", 20, 20);
     let _old = old_rotator(&f);
@@ -524,8 +522,71 @@ fn a_one_shot_beside_an_older_rotator_keeps_the_ledger_readable_to_it() {
     );
     let ledger = f.ledger().expect("last_cycle recorded");
     assert_eq!(ledger["last_cycle"]["outcome"], "stayed");
-    assert!(
-        ledger["last_cycle"].get("measured_at").is_none(),
-        "{ledger}"
+    assert!(ledger["last_cycle"]["measured_at"].is_number(), "{ledger}");
+}
+
+/// Issue #4157: give the watch a real, distinct executable (the test
+/// harness), so the switch can compare both files by device and inode.
+fn other_build(f: &Fixture) -> FakeProc {
+    let fake = old_rotator(f);
+    std::os::unix::fs::symlink(
+        std::env::current_exe().unwrap(),
+        fake.path().join(FAKE_PID_BASE.to_string()).join("exe"),
+    )
+    .unwrap();
+    fake
+}
+
+#[test]
+fn switch_beside_another_build_keeps_identity_and_installed_file() {
+    let f = Fixture::new();
+    let _watch = other_build(&f);
+    let incoming = fs::metadata(f.slot("spare")).unwrap();
+    f.ok(&["profile", "switch", "spare"]);
+    let ledger = f.ledger().unwrap();
+    assert_eq!(ledger["live"], "spare");
+    assert_eq!(ledger["login_identity"]["accountUuid"], "uuid-spare");
+    assert_eq!(
+        ledger["live_credentials"],
+        serde_json::json!({"profile": "spare", "dev": incoming.dev(), "ino": incoming.ino()})
     );
+}
+
+#[test]
+fn switch_beside_another_build_allows_next_cycle_to_seed_and_swap() {
+    let f = Fixture::new();
+    let _watch = other_build(&f);
+    // The trusted reading needs both the account and its organization to seed.
+    let mut account = account_json("spare");
+    account["organizationUuid"] = "org-spare".into();
+    private_file(
+        &f.root.join("spare/.claude.json"),
+        &serde_json::json!({"oauthAccount": account}).to_string(),
+    );
+    let spare = login(&f.slot("spare"));
+    let record = f.root.join(".auto-switch.d/expected/spare.json");
+    fs::remove_file(&record).unwrap();
+    f.ok(&["profile", "switch", "spare"]);
+    assert_eq!(ino(&f.home_login()), Some(spare));
+    assert!(!record.exists());
+    f.ok(&["profile", "switch", "--none"]);
+    f.usage("spare", 100, 40);
+    let cycle = f.cmd(&["profile", "rotate"]).output().unwrap();
+    assert!(cycle.status.success(), "{}", text(&cycle.stderr));
+
+    let log = f.log();
+    assert!(
+        log.contains("seeded: recorded account for live profile spare"),
+        "{log}"
+    );
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::json!({"account": "uuid-spare", "org": "org-spare"})
+    );
+    let ledger = f.ledger().unwrap();
+    assert_eq!(ledger["last_cycle"]["outcome"], "swapped", "{log}");
+    assert_eq!(ledger["live"], "extra");
+    assert_eq!(ino(&f.home_login()), Some(f.extra_ino));
+    assert_eq!(ino(&f.slot("spare")), Some(spare));
 }
