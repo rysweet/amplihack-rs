@@ -599,6 +599,7 @@ fn decide_on_projection(f: &Fleet, live: Probed, table: &[(&str, Probed)]) -> Me
         floor: 0,
         quiet: false,
         evidence: None,
+        held: None,
     });
     let probes = table.iter().map(|(n, p)| (name(n), p.clone())).collect();
     decide_with(&ctx, &snap, live, probes, clock(), &Extra::default()).unwrap()

@@ -986,8 +986,10 @@ On each cycle the rotator compares the live account with the targets:
    session below `--session-at` by at least `--margin`. It never moves to a
    login at 99% of its session, for example. Beyond that, `--margin` does
    not apply. The reason is `threshold`, or `plan-room` when the target's
-   week is at or above `--week-at`. After a limit handed to the cycle the
-   swap line says `reason=limit-event` and ends with which limit. With no
+   week is at or above `--week-at`. When this cycle received a limit event for the
+   outgoing login, the swap line shows `reason=limit-event` and ends with the
+   kind of limit. Otherwise the usual swap reason applies. An unconfirmed move
+   includes the confirmation failure and reading age before any limit clause. With no
    such target, it stays, or the overflow rules move it to a credit login.
 2. **The live login has room but has reached a threshold.** The session is at
    or above `--session-at`, or the weekly use is at or above `--week-at`. It
@@ -1173,8 +1175,9 @@ The rotator acts on it:
   fails, this move also replaces the threshold swap that the failed read
   would give, so a run of failed reads does not hold the login past its
   end. A swap the failed read makes on the last known reading near
-  `--session-at` keeps its `reason=projected`, and a threshold swap on a
-  usage reading that succeeded keeps its `reason=threshold`.
+  `--session-at` keeps its `reason=projected`, and a threshold
+  swap on a usage reading that succeeded keeps its `reason=threshold`, or
+  `reason=limit-event` after a limit event in the cycle.
 - A known elapsed end remains inside an enabled margin even when usage
   still answers. An elapsed reported end is a scheduling fact. It does not
   prove ownership or authorize [ended-login recovery](#recover-an-ended-live-sign-in).
@@ -1320,14 +1323,13 @@ rising quickly is moved by where it will be at the next cycle. A projected
 or substituted swap never crosses organisations: it is decided with the
 need of the reading as measured, so a crossing waits for that reading to
 reach a threshold (see
-[outlook and organisation affinity](../reference/profile-command.md#outlook-and-organisation-affinity)). Near the
-threshold (within `--margin` of `--session-at`, or projected to reach it),
-a stale reading whose re-read fails is decided as if the login were at the
-threshold: a swap or the `no-capacity` ALERT, never a stay. With
-`--session-at 70 --margin 5`, a status line that keeps rewriting 66% gets a
-re-read on its third identical reading; if that read fails, the cycle
-swaps, or alerts when no target qualifies, and the next cycle reads again.
-A failed live probe near the threshold only changes timing: the
+[outlook and organisation affinity](../reference/profile-command.md#outlook-and-organisation-affinity)). A status line that keeps rewriting 66% gets a re-read on its third identical
+reading. If the re-read fails, a flat 66% alone does not trigger a swap at
+`--session-at 70`, even with `--margin 5`. Without a limit event or other
+evidence of high use, the login stays. A rise projected to reach the threshold
+by the next read can trigger a swap if a target qualifies. A failed first
+probe near the threshold (within `--margin` of `--session-at`, or projected to
+reach it) only changes timing: the
 failed-probe swap is made at once when its own target beats 70% by the
 margin and is not in another organisation, and otherwise after three
 failures as usual. The last reading counts only
@@ -3229,7 +3231,8 @@ On each cycle:
    `--session-at`, it looks at overflow: if the earliest plan reset is more than `--overflow-wait`
    away, no plan profile's probe was unknown in this cycle (whatever its last
    good reading shows), and an overflow profile can be used, it swaps
-   to the first one by tier with `reason=overflow-in`. A failed live probe
+   to the first one by tier with `reason=overflow-in` (`reason=limit-event`
+   after a limit event in the cycle). A failed live probe
    never leads to credits. A move onto a plan login at or above
    `--session-at` gives way to that move onto a credit profile; it is made
    only when the move onto credits cannot be.

@@ -314,8 +314,8 @@ pub fn annotate(seen: &Seen, name: &ProfileName, shown: &mut Shown) {
 /// evidence. Issue #2820, kept for a live login that cannot run (#3848
 /// ruling): a target taken on the reading the decision used, with no
 /// candidate confirmed, ends with ` unconfirmed (<why>, reading <n>s old)`.
-/// Off a live login with a limit event this cycle, the reason is the event
-/// and the line says which limit (issue #4151). Issue #3601: a fallback onto a plan login at or above `--session-at` adds
+/// Off a login with a limit event this cycle, the reason is the event and
+/// the line says which limit (issue #4151). Issue #3601: a fallback onto a plan login at or above `--session-at` adds
 /// [`credit::fallback`]. Issue #3689: a target taken ahead of overflow adds
 /// `msg::model_way`.
 pub fn swap_line(
@@ -329,7 +329,8 @@ pub fn swap_line(
 ) -> String {
     let credit = credit::fallback((seen, snap, settings), to, target.session, reason);
     let mut line = msg::swap(from, to, live, &swap_target(seen, to, target), reason);
-    if seen.live_limited.is_some() {
+    let limited = seen.extra.limited.get(from).copied().map(kind_label);
+    if limited.is_some() {
         reason.name_limit_event(&mut line);
     }
     line.push_str(&credit);
@@ -346,7 +347,7 @@ pub fn swap_line(
     if let Some((_, why)) = seen.unconfirmed.as_ref().filter(|(n, _)| n == to) {
         line.push_str(&format!(" unconfirmed ({})", why.text()));
     }
-    if let Some(kind) = seen.live_limited.map(kind_label) {
+    if let Some(kind) = limited {
         line.push_str(&format!("; live {from} has no room: {kind} this cycle"));
     }
     line

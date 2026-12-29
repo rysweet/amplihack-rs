@@ -96,15 +96,47 @@ pub(in crate::commands::profile::rotate) fn known_high(
 
 /// The high-use evidence for live login `name` from the readings taken after
 /// `since` and up to `now`, with the projection bounded by `deadline`.
-/// [`known_high`] passes the swap time and the end of the hold; a failed live
-/// re-read (issue #3489) passes the last swap, or no lower bound, and the
-/// cycle's clock plus the look-ahead (issue #4151).
+/// [`known_high`] passes the swap time and the end of the hold. A projection
+/// must cross before `deadline`.
 pub(in crate::commands::profile::rotate) fn known_high_by(
     series: &Series,
     high_water: &HighWater,
     name: &ProfileName,
     since: i64,
     deadline: i64,
+    now: i64,
+    settings: &Settings,
+) -> Option<Evidence> {
+    let ends = (deadline, false);
+    evidence(series, high_water, name, since, ends, now, settings)
+}
+
+/// [`known_high_by`] for a failed live re-read (issue #3489), which passes
+/// the last swap, or no lower bound, and the cycle's clock plus the
+/// look-ahead. A projection that reaches `session_at` exactly at `through`
+/// counts, as it does after a good reading; a window reset there does not
+/// (issue #4151).
+pub(in crate::commands::profile::rotate) fn known_high_through(
+    series: &Series,
+    high_water: &HighWater,
+    name: &ProfileName,
+    since: i64,
+    through: i64,
+    now: i64,
+    settings: &Settings,
+) -> Option<Evidence> {
+    let ends = (through, true);
+    evidence(series, high_water, name, since, ends, now, settings)
+}
+
+/// The evidence of [`known_high_by`]; `ends` is the projection's end and
+/// whether a crossing exactly there counts.
+fn evidence(
+    series: &Series,
+    high_water: &HighWater,
+    name: &ProfileName,
+    since: i64,
+    ends: (i64, bool),
     now: i64,
     settings: &Settings,
 ) -> Option<Evidence> {
@@ -178,7 +210,7 @@ pub(in crate::commands::profile::rotate) fn known_high_by(
                 series.after_swap(name, since),
                 settings.session_at,
                 min_span,
-                deadline,
+                ends,
                 now,
             )
         })
@@ -187,18 +219,19 @@ pub(in crate::commands::profile::rotate) fn known_high_by(
 /// The trend comes from actual session observations at least one configured
 /// interval apart in one still-open window.
 /// The projection begins at the last reading and ends at the earliest
-/// applicable deadline, even if a reading gave no reset time.
+/// applicable deadline, even if a reading gave no reset time. A window's
+/// reset is never reached; `ends` says whether the caller's end is.
 fn projection(
     mut points: impl Iterator<Item = Point>,
     threshold: u8,
     min_span: i64,
-    hold_ends: i64,
+    (ends, through): (i64, bool),
     now: i64,
 ) -> Option<Evidence> {
     let last = points.next().filter(|p| p.at <= now && p.open_at(now))?;
     let mut first = last;
     let mut reset = last.resets;
-    let mut deadline = hold_ends.min(last.latest_reset());
+    let mut deadline = last.latest_reset();
     for point in std::iter::once(last).chain(points) {
         if !point.open_at(now)
             || matches!(window(reset, point.resets), Window::Earlier | Window::Later)
@@ -217,9 +250,13 @@ fn projection(
     if !rise.is_finite() || rise <= 0.0 || last.session >= f64::from(threshold) {
         return None;
     }
-    let horizon = deadline.saturating_sub(last.at);
+    let horizon = ends.min(deadline).saturating_sub(last.at);
     let crossing_in = (f64::from(threshold) - last.session) * span as f64 / rise;
-    (crossing_in < horizon as f64).then_some(Evidence::Projection {
+    // Cross-multiplied, so an exact crossing is not lost to rounding.
+    let at_end = through
+        && ends < deadline
+        && (f64::from(threshold) - last.session) * span as f64 == horizon as f64 * rise;
+    (crossing_in < horizon as f64 || at_end).then_some(Evidence::Projection {
         first: first.session,
         last: last.session,
         threshold,

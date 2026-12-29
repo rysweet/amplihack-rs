@@ -16,7 +16,7 @@
 //! `affinity`; `limit-resume` reads that record and adds the warning to the
 //! resume it sends. The rotate log and `rotate status` report the same
 //! outcome. Nothing here can stop or undo a swap.
-use super::super::decide::{Decision, Measured, Probed, Reading, Reason, target};
+use super::super::decide::{Decision, Measured, Reading, Reason, target};
 use super::super::fresh::live::{self, Outlook};
 use super::super::identify::Account;
 use super::super::overflow::{OverflowInput, Verdict, decide_restricted};
@@ -200,10 +200,7 @@ pub(in super::super) fn with_outlook(
 ) -> Verdict {
     let (s, real) = (input.settings, &input.live.reading);
     let alert_before = verdict.decision == Decision::Alert;
-    let figures = Probed {
-        reading: o.reading(),
-        ..input.live.clone()
-    };
+    let figures = o.figures(input.live);
     // Issue #2910: a projected move relieves a login about to run out,
     // so the hold on moves past `--session-at` (D3) does not apply to it.
     // Issue #3702: nor to a move off a live login whose reading is unknown
