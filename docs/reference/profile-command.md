@@ -10188,9 +10188,14 @@ An [old answer](#stale-live-reading) or the same session and all-models
 week figures in the same open windows leave the 429 in effect. This applies
 to the initial read and to a re-read of a stale measurement. The answer
 adds no point, preserves the earlier rise and does not renew the last
-good reading. A higher session in the same window, a new session window
-or a higher all-models week with an unchanged session still counts.
-With no earlier point to compare, the rotator takes the answer as before.
+good reading. The text gives whole percentages. If both figures differ
+from the previous ones by less than one percentage point, they count
+as a repeat. For example, 78% can repeat 78.4%. A session rise of at
+least one point or an all-models week rising by at least one point with
+the same session still counts. Equal figures can also be new evidence
+when the earlier session has ended or the session or week reset moves
+to a later window. With no earlier point to compare, the rotator takes
+the answer as before.
 
 When those two figures repeat, the fallback can still give a new or
 higher week for a model the rotator counts. That figure counts toward

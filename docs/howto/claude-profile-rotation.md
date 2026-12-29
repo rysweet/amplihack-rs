@@ -1302,8 +1302,9 @@ The rotator skips another read and carries the last good figures forward
 at the highest rate seen in the window. With no session rise, the
 [429 age limit and target room rule](../reference/profile-command.md#after-an-http-429)
 apply. For example, after 70%, 74% and 78%, repeated fallback answers of
-78% leave the rise intact. A repeat from the endpoint itself still counts
-as an idle reading. No settings change is needed.
+78% leave the rise intact. The text shows whole percentages, so 78% can
+also repeat 78.4%. A repeat from the endpoint itself still counts as an
+idle reading. No settings change is needed.
 
 If the watch moves while both figures are unchanged, check the weeks of
 the models you use. A fallback can repeat both figures and still report

@@ -276,20 +276,21 @@ fn direct((at, session): (i64, u8)) -> (i64, Shown) {
 
 #[test]
 fn repeated_fallback_after_429_keeps_the_rise_until_the_move() {
-    for (source, refused, session, week) in [
+    for (source, refused, fraction, week) in [
         (Source::Fallback, true, 0.0, 20.0),
-        (Source::Fallback, true, 0.4, 20.4),
+        (Source::Fallback, true, 0.4, 20.0),
+        (Source::Fallback, true, 0.0, 20.4),
         (Source::Direct, true, 0.0, 20.0),
         (Source::Fallback, false, 0.0, 20.0),
     ] {
         let rise = [(0, 70.0), (60, 74.0), (120, 78.0)]
-            .map(|(at, s)| (at, (s + session, week, 0, Source::Direct)));
+            .map(|(at, s)| (at, (s + fraction, week, 0, Source::Direct)));
         let repeats = (1..=8).map(|k| (120 + k * 60, (78.0, 20.0, 0, source)));
         let (moved, f) = replay(rise.into_iter().chain(repeats), refused, |_, _| {});
         if refused && source == Source::Fallback {
             let at = moved.unwrap_or_else(|| panic!("no move: {}", f.log()));
             assert!(
-                at > 120 && 78.0 + (at - 120) as f64 / 15.0 < 95.0,
+                at > 120 && 78.0 + fraction + (at - 120) as f64 / 15.0 < 95.0,
                 "{}",
                 f.log()
             );
