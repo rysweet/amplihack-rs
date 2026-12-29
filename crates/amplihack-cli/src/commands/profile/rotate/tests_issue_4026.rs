@@ -17,7 +17,7 @@ use super::super::decide::target_seen::tests_issue_2910_fixture::{
 use super::super::decide::{Measured, Probed};
 use super::super::measure::{self, Gathered, Live, ProbeLabel};
 use super::super::observe::{Measurement, Snap, snapshot};
-use super::super::settings::{HostModels, Settings};
+use super::super::settings::{HostModels, ModelSet, Settings};
 use super::super::tests_issue_1870::rd;
 use super::super::tests_issue_1886::{creds_doc, endpoints, fake_token, usage_body};
 use super::super::tests_revalidate_cause::ctx_with;
@@ -682,14 +682,21 @@ fn a_live_429_repeat_keeps_the_stored_reading_time() {
 #[test]
 fn a_repeated_429_counts_a_new_or_higher_model_week() {
     let first = Some((60.0, 90.0));
-    for (previous, session, model, swap) in [
-        (first, 60.0, LimitModel::Fable, true),
-        (None, 60.0, LimitModel::Fable, true),
-        (first, 60.0, LimitModel::Opus, false),
-        (first, 58.0, LimitModel::Fable, false),
+    let fable = &[LimitModel::Fable][..];
+    for (previous, session, models, ignore_fable, swap) in [
+        (first, 60.0, fable, false, true),
+        (None, 60.0, fable, false, true),
+        (first, 60.0, &[LimitModel::Opus], false, false),
+        (first, 58.0, fable, false, false),
+        (first, 60.0, &[], false, true),
+        (first, 60.0, &[], true, false),
+        (first, 60.0, fable, true, true),
     ] {
         on_two_readers((60.0, 60.0), Some((10.0, 10.0)), |f, ctx, t0| {
-            ctx.settings.models = HostModels::of(&[model]);
+            ctx.settings.models = HostModels::of(models);
+            if ignore_fable {
+                ctx.settings.overflow_ignores_model_week = ModelSet::of(&["Fable"]);
+            }
             TEXT.set(previous);
             ctx.reread = Some(|_, _, _| (with_model(10.0, 10.0, 10.0), None));
             ctx.model_read = Some(|_, _, _| Some(with_model(10.0, 10.0, 10.0)));
@@ -705,6 +712,15 @@ fn a_repeated_429_counts_a_new_or_higher_model_week() {
                 f.log()
             );
             assert_eq!(f.live_is("spare"), swap, "{}", f.log());
+            if swap {
+                let log = f.log();
+                let line = log.lines().rfind(|l| l.contains("cycle live=")).unwrap();
+                assert!(
+                    line.contains("HTTP 429, last s=60%,w=60%,cached=60s"),
+                    "{line}"
+                );
+                assert!(line.contains("fallback w=98%(Fable)"), "{line}");
+            }
         });
     }
 }
@@ -726,6 +742,70 @@ fn a_model_rise_on_a_429_repeat_changes_room_without_renewing_the_session() {
             let out = run_cycle(ctx, Mode::Watch).unwrap();
             assert_eq!(out == CycleOutcome::Swapped, age > 300, "{}", f.log());
         }
+    });
+}
+
+/// A login already at the model threshold can leave as soon as a target
+/// appears, even when the endpoint has refused every read since then.
+#[test]
+fn a_repeated_429_at_the_model_threshold_swaps_when_a_target_appears() {
+    on_two_readers((60.0, 60.0), Some((10.0, 10.0)), |f, ctx, t0| {
+        TEXT.set(Some((60.0, 98.0)));
+        ctx.measure = Some(|ctx, snap| {
+            measure_and_decide_by(ctx, snap, |ctx, snap, live, batch, now, start| {
+                read(ctx, snap, live, (&[], batch.1), now, start)
+            })
+        });
+        ctx.reread = Some(|_, _, _| (with_model(10.0, 10.0, 10.0), None));
+        ctx.model_read = Some(|_, _, _| Some(with_model(10.0, 10.0, 10.0)));
+        for age in [0, 60, 120] {
+            set_clock(t0 + age);
+            REFUSE_LIVE.with(|r| r.store(age > 0, Ordering::Relaxed));
+            if age == 120 {
+                ctx.measure = Some(measured);
+            }
+            let out = run_cycle(ctx, Mode::Watch).unwrap();
+            assert_eq!(out == CycleOutcome::Swapped, age == 120, "{}", f.log());
+        }
+        assert!(f.live_is("spare"), "{}", f.log());
+        assert!(f.log().contains("cached=120s"), "{}", f.log());
+    });
+}
+
+/// Only a current model week read for this login can survive a repeat.
+/// A lower figure can count once the earlier model window has ended.
+#[test]
+fn a_repeated_429_checks_the_model_account_and_both_reset_times() {
+    use super::super::decide::{ModelAccount, Reading};
+    use super::super::fresh::live::{Weeks, old_text};
+
+    on_the_reader(60.0, 60.0, |f, ctx, t0| {
+        let snap = snapshot(ctx, &State::new(&f.e.root).unwrap()).unwrap();
+        let work = name("work");
+        let key = snap.measured_account(&work).unwrap().usage_key();
+        let mut prior = with_model(60.0, 60.0, 99.0);
+        prior.windows.week_models[0].resets_at = Some(t0 + 60);
+        ctx.live_series
+            .note_weeks(&work, t0, 60.0, None, Weeks::of(&prior), t0);
+        let mut answer = with_model(60.0, 60.0, 98.0);
+        answer.text = true;
+        answer.windows.model_account = Some(ModelAccount::Verified(key));
+        let counts = |mut p: Probed, age| {
+            let mut label = Some(ProbeLabel::Http429);
+            assert!(old_text::resolve(ctx, &snap, t0 + age, &mut p, &mut label));
+            assert_eq!(p.reading, Reading::Failed);
+            p.windows.deciding_week().is_some()
+        };
+        assert!(!counts(answer.clone(), 59));
+        assert!(counts(answer.clone(), 60));
+        let mut carried = answer.clone();
+        carried.carried = true;
+        assert!(!counts(carried, 60));
+        let mut unverified = answer.clone();
+        unverified.windows.model_account = None;
+        assert!(!counts(unverified, 60));
+        answer.windows.week_models[0].resets_at = Some(t0 + 60);
+        assert!(!counts(answer, 60));
     });
 }
 
@@ -774,6 +854,36 @@ fn a_measured_model_threshold_on_a_429_repeat_can_cross_organisations() {
                 log.contains("HTTP 429") && log.contains("cached=30s"),
                 "{log}"
             );
+        });
+    }
+}
+
+/// The all-models week reaches 98% only on the outlook. A new model
+/// figure below the threshold does not make that projection a measurement.
+#[test]
+fn a_week_projected_after_a_429_repeat_cannot_cross_organisations() {
+    for (org, swap) in [("org-a", true), ("org-b", false)] {
+        let orgs = &[("work", "org-a"), ("spare", org)];
+        on_readers_in(orgs, (60.0, 80.0), Some((10.0, 20.0)), |f, ctx, t0| {
+            ctx.settings.interval = 30;
+            ctx.reread = Some(|_, _, _| (with_model(10.0, 20.0, 10.0), None));
+            ctx.model_read = Some(|_, _, _| Some(with_model(10.0, 20.0, 10.0)));
+            for (age, week, model) in [(0, 80.0, 50.0), (30, 86.0, 50.0), (60, 86.0, 51.0)] {
+                set_clock(t0 + age);
+                set_week(week, t0 + 3 * DAY);
+                REFUSE_LIVE.with(|r| r.store(age == 60, Ordering::Relaxed));
+                TEXT.set(Some((60.0, model)));
+                let out = run_cycle(ctx, Mode::Watch).unwrap();
+                assert_eq!(
+                    out == CycleOutcome::Swapped,
+                    swap && age == 60,
+                    "{}",
+                    f.log()
+                );
+            }
+            let log = f.log();
+            assert_eq!(log.contains("reason=projected"), swap, "{log}");
+            assert!(!log.contains("affinity: crossing"), "{log}");
         });
     }
 }
