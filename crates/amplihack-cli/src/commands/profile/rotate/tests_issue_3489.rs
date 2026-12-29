@@ -206,21 +206,24 @@ fn a_failed_reread_of_a_fast_rising_login_swaps_within_the_look_ahead() {
     );
 }
 
-/// Issue #4151: 60% then 70% one interval apart projects to exactly
+/// Issue #4151: two readings one interval apart that project to exactly
 /// `--session-at` at the look-ahead, which a good reading counts as reached.
+/// The fractional pair reaches it only up to rounding.
 #[test]
 fn a_failed_reread_projecting_exactly_to_the_threshold_swaps() {
     let lane = (&boundary::CLOCK, &boundary::LIVE);
     *boundary::OTHERS.lock().unwrap() = vec![("spare", rd(9.0, 52.0, None))];
-    let (e, mut c) = cycle_with(boundary::clock, boundary::measure, boundary::confirm);
-    c.settings.interval = 60;
-    c.settings.session_at = 90;
-    c.settings.upgrade_margin = 100;
-    let t0 = now();
-    for (after, session) in [(0, 60.0), (60, 70.0)] {
-        let got = cycle_at(&mut c, lane, t0 + after, Live::Direct(session, 14.0));
-        assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
+    for (first, second) in [(60.0, 70.0), (50.1, 63.4)] {
+        let (e, mut c) = cycle_with(boundary::clock, boundary::measure, boundary::confirm);
+        c.settings.interval = 60;
+        c.settings.session_at = 90;
+        c.settings.upgrade_margin = 100;
+        let t0 = now();
+        for (after, session) in [(0, first), (60, second)] {
+            let got = cycle_at(&mut c, lane, t0 + after, Live::Direct(session, 14.0));
+            assert_ne!(got, CycleOutcome::Swapped, "{}", log_of(&e));
+        }
+        let got = cycle_at(&mut c, lane, t0 + 120, Live::Passive(first, 14.0, 0));
+        assert_eq!(got, CycleOutcome::Swapped, "{first}: {}", log_of(&e));
     }
-    let got = cycle_at(&mut c, lane, t0 + 120, Live::Passive(60.0, 14.0, 0));
-    assert_eq!(got, CycleOutcome::Swapped, "{}", log_of(&e));
 }
