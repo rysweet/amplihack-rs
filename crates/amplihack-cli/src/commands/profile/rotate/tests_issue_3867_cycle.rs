@@ -365,8 +365,6 @@ fn a_live_login_with_room_below_the_relief_floor_keeps_the_fallback_out() {
     assert_eq!(runs[0], runs[1], "naming a fallback changes nothing here");
 }
 
-/// Review of #3873, problem 2: a session limit, which a step meets when it
-/// hits the fallback's session window, is the usual way the fallback fills.
 /// The swap line of the move from `from` to `to`.
 fn swap_of(f: &Fx, from: &str, to: &str) -> String {
     let head = format!("swap {from}->{to} ");
@@ -392,6 +390,8 @@ fn a_move_onto_the_fallback_after_a_limit_event_names_the_event() {
     assert!(line.contains(kind_label(SPEND_LIMIT)), "{line}");
 }
 
+/// Review of #3873, problem 2: a session limit, which a step meets when it
+/// hits the fallback's session window, is the usual way the fallback fills.
 /// Only a spend-limit or credit-limit event keeps it out, so the cycle
 /// still moves onto it.
 #[cfg(target_os = "linux")]
