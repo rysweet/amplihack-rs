@@ -3237,12 +3237,16 @@ On each cycle:
    `--session-at` gives way to that move onto a credit profile; it is made
    only when the move onto credits cannot be.
 2. While the live login is an overflow profile, it checks every plan
-   profile. As soon as one below `--session-at` is eligible, it swaps back
-   with `reason=overflow-out`, the one the target rule ranks first (the most
-   room), without waiting for `--hold` or needing `--margin` or
-   `--upgrade-margin`. Otherwise it stays. A plan login at or above
-   `--session-at` is a way back only off the API key, or off a credit profile
-   that cannot spend.
+   profile. As soon as one below `--session-at` is eligible, it swaps back,
+   to the one the target rule ranks first (the most room), without waiting
+   for `--hold` or needing `--margin` or `--upgrade-margin`. Otherwise it
+   stays. A plan login at or above `--session-at` is a way back only off the
+   API key, or off a credit profile that cannot spend.
+
+When moving from a credit overflow profile to a plan login, or
+from the API key to a plan or credit login, the swap line shows
+`reason=limit-event` if this cycle received a limit event for the outgoing
+login. Otherwise it shows `reason=overflow-out`.
 
 A plan profile *has capacity* when its probe succeeded and its session and
 week use are both below `--session-at` and `--week-at`. It *has room* when
@@ -3309,6 +3313,9 @@ To see only overflow moves:
 ```bash
 grep -E 'reason=overflow|^\S+ per-token |overflow: (on|off|staying)|spend limit|key_check_refused' ~/.claude-profiles/.auto-switch.d/rotate/rotate.log
 ```
+
+A swap line after a limit event does not match `reason=overflow`. The
+`overflow: on` or `overflow: off` line written after it still matches.
 
 ### When the only credit login has a session running
 
@@ -4494,8 +4501,12 @@ While the API key is live, every cycle checks again and ignores `--hold`.
 As soon as a plan login has capacity, the rotator moves `~/.claude` to it.
 Failing that, it moves to the plan login below 100% on both windows with the
 most room. Failing both, if a credit overflow profile can be used, it moves
-to credits, which cost less than tokens. All three use
-`reason=overflow-out` and log:
+to credits, which cost less than tokens.
+
+When moving from a credit overflow profile to a plan login, or from the API
+key to a plan or credit login, the swap line shows `reason=limit-event` if
+this cycle received a limit event for the outgoing login. Otherwise it shows
+`reason=overflow-out`. All three moves off the API key log:
 
 ```
 moved ~/.claude off API key profile api-key to login-av

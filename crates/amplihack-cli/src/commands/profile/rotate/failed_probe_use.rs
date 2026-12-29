@@ -1,7 +1,7 @@
 //! High-use evidence for a failed-probe swap during the post-swap hold, and
 //! for a failed live re-read (issue #3489, `live_failed_reread.rs`).
 
-use super::super::fresh::live::{Point, Series, Window, window};
+use super::super::fresh::live::{Point, Series, Window, projected, window};
 use super::super::ledger::high_water::HighWater;
 use super::super::settings::Settings;
 use crate::commands::profile::name::ProfileName;
@@ -252,10 +252,14 @@ fn projection(
     }
     let horizon = ends.min(deadline).saturating_sub(last.at);
     let crossing_in = (f64::from(threshold) - last.session) * span as f64 / rise;
-    // Cross-multiplied, so an exact crossing is not lost to rounding.
+    // The test a good reading takes (`live_fresh.rs`): projected use there.
     let at_end = through
         && ends < deadline
-        && (f64::from(threshold) - last.session) * span as f64 == horizon as f64 * rise;
+        && projected(
+            last.session,
+            rise / span as f64,
+            horizon.max(0).unsigned_abs(),
+        ) >= f64::from(threshold);
     (crossing_in < horizon as f64 || at_end).then_some(Evidence::Projection {
         first: first.session,
         last: last.session,
