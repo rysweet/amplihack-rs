@@ -4,10 +4,9 @@ The synchronous [`amplihack-session`](../../../../crates/amplihack-session)
 crate provides:
 
 - **`ClaudeSession`** — session lifecycle wrapper with command history,
-  checkpoints, and `check_health()` (replaces the Python heartbeat thread).
+  checkpoints, and `check_health()`.
 - **`SessionManager`** — multi-session registry with persist / resume /
-  archive / `cleanup_old_sessions()` and explicit `save_all_active()`
-  (replaces the Python auto-save thread).
+  archive / `cleanup_old_sessions()` and explicit `save_all_active()`.
 - **`ToolkitLogger`** — structured JSON-line logging with size-based
   rotation, child loggers, and `OperationContext` RAII timing.
 - **`SessionToolkit`** — facade that wires the above together; pair it

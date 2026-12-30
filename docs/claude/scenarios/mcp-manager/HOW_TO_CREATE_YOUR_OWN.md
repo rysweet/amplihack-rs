@@ -681,11 +681,3 @@ After creating your basic tool:
 3. Add configuration validation schemas
 4. Add export/import functionality
 5. Create a companion skill in `~/.amplihack/.claude/skills/`
-
-## Questions?
-
-Refer to MCP Manager implementation as reference:
-
-- `~/.amplihack/.claude/scenarios/mcp-manager/`
-
-Each module demonstrates the pattern clearly with full working code.

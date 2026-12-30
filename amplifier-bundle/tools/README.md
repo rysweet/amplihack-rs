@@ -712,7 +712,7 @@ Check that the configured `amplihack-hooks` command is on the host's
 When adding new tools to this directory:
 
 1. **Follow the structure**: Place tools in appropriate subdirectories
-2. **Use HookProcessor**: Extend the base class for new hooks
+2. Implement the `Hook` trait in `amplihack-hooks` for new hooks.
 3. **Document thoroughly**: Update this README with new capabilities
 4. **Add examples**: Provide usage examples in docstrings
 5. **Write tests**: Add tests to `tests/` subdirectories
