@@ -18,7 +18,9 @@ fn old_text(t: i64) -> Probed {
 // renewal. The next event ranks that same profile on the reading it kept.
 #[test]
 fn old_confirmation_after_departure_takes_the_next_candidate_or_stays() {
-    for other in [true, false] {
+    // At 100% the last resort applies, but not on a reading from before the
+    // profile was left.
+    for (other, used) in [(true, 94.), (false, 94.), (false, 100.)] {
         let f = fleet(if other { &["willow"] } else { &[] }, &[]);
         private_run(&f, |moved| {
             let t = moved - 225;
@@ -29,8 +31,8 @@ fn old_confirmation_after_departure_takes_the_next_candidate_or_stays() {
             let mut later = rd(t, 32., 85.);
             later.windows.week.as_mut().unwrap().resets_at = Some(t + 5 * DAY);
             set("willow", later);
-            for (at, used) in [(t - 60, 76.), (t, 80.)] {
-                set("work", early(t, used, 92.));
+            for (at, session) in [(t - 60, 76.), (t, 80.)] {
+                set("work", early(t, session, 92.));
                 assert_eq!(cycle(&mut c, at, Mode::Watch), CycleOutcome::Stayed);
             }
             refuse("work");
@@ -38,7 +40,7 @@ fn old_confirmation_after_departure_takes_the_next_candidate_or_stays() {
             assert!(f.live_is("spare"), "{}", f.log());
 
             c.event = true;
-            set("spare", rd(t, 94., 79.));
+            set("spare", rd(t, used, 79.));
             let mut cached = early(t, 80., 92.);
             cached.passive = true;
             cached.observed_at = Some(t);
@@ -56,7 +58,12 @@ fn old_confirmation_after_departure_takes_the_next_candidate_or_stays() {
             if other {
                 assert!(f.live_is("willow"), "{log}");
             } else {
-                assert_eq!(outcome, CycleOutcome::Stayed, "{log}");
+                let stay = if used < 100. {
+                    CycleOutcome::Stayed
+                } else {
+                    CycleOutcome::Alerted
+                };
+                assert_eq!(outcome, stay, "{log}");
                 assert!(f.live_is("spare"), "{log}");
                 assert!(
                     log.lines()
@@ -117,5 +124,30 @@ fn a_direct_reset_or_current_or_first_text_can_confirm_a_move() {
                 assert!(f.live_is("spare"), "{case} event={event}: {}", f.log());
             });
         }
+    }
+}
+
+// Old text says as little as a failed read, so a live profile that cannot run
+// still has its last resort, whether the walk or the gate read the text.
+#[test]
+fn a_spent_live_profile_moves_unconfirmed_when_the_only_candidate_gives_old_text() {
+    for event in [false, true] {
+        let f = fleet(&[], &[]);
+        private_run(&f, |t| {
+            let mut c = watch(&f);
+            c.settings = reporter_deployed();
+            c.event = event;
+            set("work", rd(t, 100., 79.));
+            keep(&mut c, "spare", early(t, 40., 50.), t - 30);
+            set("spare", old_text(t));
+            cycle(&mut c, t, Mode::Watch);
+            let log = f.log();
+            assert!(f.live_is("spare"), "event={event}: {log}");
+            assert!(
+                log.lines()
+                    .any(|l| l.contains("swap work->spare") && l.contains(" unconfirmed (")),
+                "event={event}: {log}"
+            );
+        });
     }
 }
