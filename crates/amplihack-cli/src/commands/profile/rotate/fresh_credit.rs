@@ -143,7 +143,7 @@ pub(super) enum Credit {
 /// `lines`; `left` is what is left of the gate's time limit. No read on a
 /// stop request.
 pub(super) fn read_into(
-    ctx: &Ctx,
+    (ctx, snap): (&Ctx, &Snap),
     m: &Measurement,
     to: &ProfileName,
     (probes, extra, lines): (&mut Probes, &mut Extra, &mut Vec<String>),
@@ -170,7 +170,7 @@ pub(super) fn read_into(
             // it is a failed read and a move onto the login never stands on
             // it. Tested on the reader's answer: `fresh_probe` clears the flag.
             let p = if p.passive { Probed::failed() } else { p };
-            fresh_probe(ctx, to, &probes[i].1, (p, label), m, false, lines)
+            fresh_probe((ctx, snap), to, &probes[i].1, (p, label), m, false, lines)
                 .unwrap_or_else(|_| Probed::failed())
         }
         // Under the lock, or with no reader: no read is made.
@@ -275,7 +275,7 @@ pub(super) fn goes_on(m: &mut Measurement, read: Credit) -> bool {
 /// [`read_into`] and `decide`, until the decision moves onto none. On a stop
 /// request the decision is a stay.
 pub(super) fn read(
-    ctx: &Ctx,
+    cycle: (&Ctx, &Snap),
     mut m: Measurement,
     mode: Reread,
     budget: Duration,
@@ -290,7 +290,7 @@ pub(super) fn read(
         let mut extra = m.seen.extra.clone();
         let left = budget.saturating_sub(spent());
         let state = (&mut probes, &mut extra, &mut lines);
-        let read = read_into(ctx, &m, &to, state, (mode, left));
+        let read = read_into(cycle, &m, &to, state, (mode, left));
         if !goes_on(&mut m, read) {
             m.fresh_lines = lines;
             break;
@@ -305,7 +305,7 @@ pub(super) fn read(
 /// [`carried`] is read, in the gate's own state, and decided again on, as
 /// [`read`] does before the gate (issue #3728, point 12).
 pub(super) fn read_on(
-    ctx: &Ctx,
+    cycle: (&Ctx, &Snap),
     mut m: Measurement,
     live: &Probed,
     (probes, extra, lines): (&mut Probes, &mut Extra, &mut Vec<String>),
@@ -316,7 +316,7 @@ pub(super) fn read_on(
     while let Some(to) = carried(&m) {
         let left = budget.saturating_sub(spent());
         let state = (&mut *probes, &mut *extra, &mut *lines);
-        let read = read_into(ctx, &m, &to, state, (mode, left));
+        let read = read_into(cycle, &m, &to, state, (mode, left));
         if !goes_on(&mut m, read) {
             break;
         }

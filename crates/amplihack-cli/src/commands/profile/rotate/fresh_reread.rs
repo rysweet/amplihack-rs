@@ -16,7 +16,7 @@ use super::super::fresh_msg;
 use super::super::ledger::RotateLedger;
 use super::super::log::Shown;
 use super::super::measure::{self, ProbeLabel};
-use super::super::observe::Measurement;
+use super::super::observe::{Measurement, Snap};
 use super::super::overflow::Tag;
 use super::super::swap_back;
 use super::Reread;
@@ -122,7 +122,7 @@ pub fn reread_live_as_configured(
 /// lines. Reject older fallback text before assigning a completion time or
 /// merging model weeks. The figures have no timestamp of their own (#4167).
 pub(super) fn fresh_probe(
-    ctx: &Ctx,
+    (ctx, snap): (&Ctx, &Snap),
     to: &ProfileName,
     old: &Probed,
     (mut p, label): (Probed, Option<ProbeLabel>),
@@ -136,8 +136,13 @@ pub(super) fn fresh_probe(
         lines.push(fresh_msg::failed(to));
         return Err(label.map_or(Why::Unfit(Unfit::NoReading), Why::Unknown));
     }
-    if p.text && super::live::old_text::older(old, &p, (ctx.now)()) {
-        return Err(Why::OlderText);
+    if p.text {
+        // A probe still running has no figures, even when the watch
+        // already holds a reading of this account from another cycle.
+        let at = (ctx.now)();
+        if super::live::old_text::older(old, &p, at) || ctx.stored.older_text(snap, to, &p, at) {
+            return Err(Why::OlderText);
+        }
     }
     // Preserve any supplied evidence time for the next gate pass.
     p.observed_at.get_or_insert_with(ctx.now);
@@ -183,7 +188,7 @@ type Probes = Vec<(ProfileName, Probed)>;
 /// and a rejection would stop it holding a move onto credits. These reads
 /// share the confirmation's time limit.
 pub(super) fn passed(
-    ctx: &Ctx,
+    (ctx, snap): (&Ctx, &Snap),
     mut m: Measurement,
     mode: Reread,
     budget: Duration,
@@ -221,13 +226,21 @@ pub(super) fn passed(
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);
         let (p, label) = read(ctx, &to, left);
-        let p = fresh_probe(ctx, &to, &probes[i].1, (p, label), &m, false, &mut lines)
-            .unwrap_or_else(|why| {
-                if why == Why::OlderText {
-                    lines.push(reject(&to, &why, ctx.settings.target_week_max));
-                }
-                Probed::failed()
-            });
+        let p = fresh_probe(
+            (ctx, snap),
+            &to,
+            &probes[i].1,
+            (p, label),
+            &m,
+            false,
+            &mut lines,
+        )
+        .unwrap_or_else(|why| {
+            if why == Why::OlderText {
+                lines.push(reject(&to, &why, ctx.settings.target_week_max));
+            }
+            Probed::failed()
+        });
         let mut extra = m.seen.extra.clone();
         if p == Probed::failed() {
             // Unknown, as a probe that said nothing in the measurement is.

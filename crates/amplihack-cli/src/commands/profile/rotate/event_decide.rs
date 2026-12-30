@@ -64,6 +64,24 @@ pub(super) struct Walked {
     pub older_text: BTreeSet<ProfileName>,
 }
 
+impl super::Stored {
+    /// Compare only against a reading of the account in this snapshot.
+    /// A clock step back invalidates a reading dated in the future.
+    pub(in crate::commands::profile::rotate) fn older_text(
+        &self,
+        snap: &Snap,
+        name: &ProfileName,
+        p: &Probed,
+        at: i64,
+    ) -> bool {
+        snap.measured_account(name)
+            .is_some_and(|a| self.accounts.get(name).is_some_and(|old| old.same(a)))
+            && self
+                .kept(name)
+                .is_some_and(|(t, held)| t <= at && older(held, p, at))
+    }
+}
+
 impl Walked {
     /// Check each batch before it can end the walk or confirm a target.
     /// A usable prior reading still ranks, with its original observation time.
@@ -75,17 +93,9 @@ impl Walked {
         at: i64,
     ) {
         for (name, p) in probes {
-            if !p.text || !made_read(p, at) {
-                continue;
-            }
-            let same = snap
-                .measured_account(name)
-                .is_some_and(|a| ctx.stored.accounts.get(name).is_some_and(|old| old.same(a)));
-            if same
-                && ctx
-                    .stored
-                    .kept(name)
-                    .is_some_and(|(t, held)| t <= at && older(held, p, at))
+            // A result collected from a previous cycle is carried, so it
+            // cannot confirm a move, but its figures would still rank.
+            if p.text && (p.carried || made_read(p, at)) && ctx.stored.older_text(snap, name, p, at)
             {
                 self.older_text.insert(name.clone());
                 *p = ctx

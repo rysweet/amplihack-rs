@@ -132,9 +132,10 @@ pub(super) fn settle_timed(
     mut spent: impl FnMut() -> Duration,
     mut decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
 ) -> Result<Measurement, ProfileError> {
-    m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
+    let cycle = (ctx, snap);
+    m = reread::passed(cycle, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
     let live_now = credit::live(snap);
-    m = credit::read(ctx, m, mode, budget, &mut spent, &mut decide)?; // #3728.
+    m = credit::read(cycle, m, mode, budget, &mut spent, &mut decide)?; // #3728.
     let credit = credit::logins(snap);
     let live_credit = snap.measured_live().is_some_and(|n| credit.contains(n));
     if gated(&m, &credit).is_none() {
@@ -212,7 +213,7 @@ pub(super) fn settle_timed(
             answered_read &= extra.confirmed_first;
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
             let state = (&mut probes, &mut extra, &mut lines);
-            m = credit::read_on(ctx, m, &live, state, how, &mut spent, &mut decide)?;
+            m = credit::read_on(cycle, m, &live, state, how, &mut spent, &mut decide)?;
             continue;
         }
         // An earlier gate of this cycle took `to` unconfirmed (#2820).
@@ -300,7 +301,7 @@ pub(super) fn settle_timed(
                 confirmed_read = true;
                 let answer = reread::join::read(ctx, &to, &probes[i].1, remaining);
                 let result = reread::fresh_probe(
-                    ctx,
+                    cycle,
                     &to,
                     &probes[i].1,
                     answer,
@@ -371,7 +372,7 @@ pub(super) fn settle_timed(
         m = again;
         // Issue #3728, point 12: a credit login on a carried reading is read.
         let state = (&mut probes, &mut extra, &mut lines);
-        m = credit::read_on(ctx, m, &live, state, how, &mut spent, &mut decide)?;
+        m = credit::read_on(cycle, m, &live, state, how, &mut spent, &mut decide)?;
     }
     let aged_stay = held_back && fallback.is_none();
     // A credit login read by `credit::read_into` above answered too.

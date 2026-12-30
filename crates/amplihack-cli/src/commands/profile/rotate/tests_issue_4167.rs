@@ -197,3 +197,36 @@ fn old_text_collected_from_an_earlier_cycle_keeps_the_held_age_and_cannot_confir
         assert!(log.contains("reject: spare text reading older"), "{log}");
     });
 }
+
+// The same profile name may belong to a different account on the next
+// cycle. Neither the walk nor the gate may use its previous owner's figures.
+#[test]
+fn collected_text_can_confirm_after_the_profile_changes_accounts() {
+    let f = fleet(&[], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        let mut prior = snapshot(&c, &State::new(c.store.root()).unwrap()).unwrap();
+        let spare = name("spare");
+        let previous = prior
+            .candidate_accounts
+            .iter_mut()
+            .find(|(n, _)| *n == spare)
+            .unwrap();
+        previous.1 = Some(prior.trusted_live.clone().unwrap());
+        let probes = (unread(), vec![(spare, early(t, 80., 92.))]);
+        c.stored.keep_cycle(&prior, Some(&probes), t - 30);
+
+        set("work", rd(t, 96., 79.));
+        set(
+            "spare",
+            Probed {
+                carried: true,
+                ..old_text(t)
+            },
+        );
+        c.reread = Some(|_, _, _| (old_text(clock()), None));
+        cycle(&mut c, t, Mode::Watch);
+        assert!(f.live_is("spare"), "{}", f.log());
+    });
+}
