@@ -406,7 +406,7 @@ prompt names the same paths.
 `.github/**` is the one reserved path. It is never edited, whether or not the
 pull request changes it. That covers workflows, composite actions, `CODEOWNERS`
 and Dependabot configuration. A workflow edit runs with the job's secrets
-before anyone reviews it (SEC-02, #2966). The reservation is made for the
+before anyone reviews it. The reservation is made for the
 file's owner, not a claim that the run could not make the edit, so a stop under
 it is an owner decision, reported once diagnosis shows that the fix itself
 needs an edit there: name the file, the change needed and the owner, who is the

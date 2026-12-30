@@ -169,5 +169,4 @@ Or use the INVESTIGATION_WORKFLOW.md and let the knowledge-archaeologist agent g
 
 ---
 
-**Last Updated**: 2025-11-05
 **Documentation Count**: See `ls *.md | wc -l` for current count

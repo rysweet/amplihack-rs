@@ -28,7 +28,7 @@ This directory contains the core infrastructure for the Amplihack framework's in
 │   │   ├── stop.py             # Stop event handling with lock support
 │   │   ├── user_prompt_submit.py # User preference injection
 │   │   ├── post_tool_use.py    # Tool usage tracking
-│   │   └── pre_compact.py      # Conversation export before compaction
+│   │   └── pre-compact         # Transcript metadata before compaction
 │   ├── builders/               # Transcript and documentation builders
 │   │   ├── claude_transcript_builder.py    # Session transcripts
 │   │   ├── codex_transcripts_builder.py    # Codex-optimized exports
@@ -79,7 +79,7 @@ The hook system integrates with Claude Code's lifecycle events to provide sessio
 2. user_prompt_submit   → Inject user preferences (every turn)
 3. [tool operations]    → Normal Claude Code operations
 4. post_tool_use        → Track tool usage metrics
-5. pre_compact          → Export conversation before compaction
+5. pre-compact          → Record the transcript path and byte count
 6. stop                 → Check lock flag, trigger reflection
 ```
 
@@ -149,26 +149,12 @@ The hook system integrates with Claude Code's lifecycle events to provide sessio
 # Nothing is written into the session's working directory
 ```
 
-#### `pre_compact.py`
+#### `pre-compact`
 
-**Purpose**: Export conversation before context compaction
-
-**What it does**:
-
-- Receives full conversation history from Claude Code
-- Exports to CONVERSATION_TRANSCRIPT.md
-- Preserves original request if available
-- Creates timestamped backup copies
-- Saves compaction event metadata
-
-**Returns**: `{"status": "success", "message": "...", "transcript_path": "..."}`
-
-**Example**:
-
-```rust
-# Automatically triggered before Claude Code compacts context
-# Ensures no conversation history is lost
-```
+The hook preserves the original request if needed and appends the transcript
+path and byte count to the session's `logs/compaction_metadata.jsonl`.
+The transcript stays in place. The hook returns `{}` on success and a
+`systemMessage` if it cannot write the record.
 
 #### `stop.py`
 
@@ -908,6 +894,5 @@ When adding new tools to this directory:
 
 ---
 
-**Last Updated**: 2025-01-05
 **Maintainer**: Amplihack Framework Team
 **Questions**: Check `~/.amplihack/.claude/context/DISCOVERIES.md` for known issues and solutions

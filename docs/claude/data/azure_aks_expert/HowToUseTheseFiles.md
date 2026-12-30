@@ -400,7 +400,7 @@ If you can't find what you need in this knowledge base:
 
 ## Knowledge Base Maintenance
 
-This knowledge base is current as of 2025-10-18 and covers:
+The examples target these versions:
 
 - AKS API version: 2023-10-01
 - Kubernetes versions: 1.27-1.29
@@ -409,5 +409,3 @@ This knowledge base is current as of 2025-10-18 and covers:
 ---
 
 **Version:** 1.0.0
-**Last Updated:** 2025-10-18
-**Next Review:** 2026-01-18

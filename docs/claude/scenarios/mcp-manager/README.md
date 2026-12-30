@@ -28,15 +28,7 @@ MCP Manager provides safe, atomic operations for managing MCP servers with autom
 
 - Tool works for **standalone project-level MCP management**
 - Compatibility with Claude Code's global MCP system **unverified**
-- Full schema refactor may be needed after testing with actual Claude Code
-
-**Next Steps**:
-
-1. Test with actual Claude Code installation
-2. Verify schema compatibility
-3. Refactor to support global mcp.json if needed (see issue #1547)
-
-This limitation is documented in PR #1550 and will be addressed in a future update.
+- Verify the schema with your installation before using global server definitions.
 
 ## Installation
 
@@ -285,15 +277,6 @@ Configuration validation errors:
 $ python cli.py list
 Error listing servers: Configuration file not found: .claude/settings.json
 ```
-
-## Phase 2 Commands (Coming Soon)
-
-The following commands are planned for Phase 2:
-
-- `add` - Add a new MCP server
-- `remove` - Remove an MCP server
-- `show <name>` - Show detailed server information
-- `edit <name>` - Edit server configuration interactively
 
 ## Philosophy Compliance
 

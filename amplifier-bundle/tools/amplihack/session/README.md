@@ -1,15 +1,7 @@
 # Session Management Toolkit (Rust)
 
-> **Deyhonification wave 3b (rysweet/amplihack-rs#532):** the Python session
-> toolkit that previously lived in this directory has been removed. Session
-> management is now provided by the native Rust crate
-> [`amplihack-session`](../../../../crates/amplihack-session) under
-> `crates/amplihack-session/`.
-
-## Overview
-
-`amplihack-session` is a synchronous, dependency-light Rust port of the
-former `amplihack/session/` Python package. It provides:
+The synchronous [`amplihack-session`](../../../../crates/amplihack-session)
+crate provides:
 
 - **`ClaudeSession`** — session lifecycle wrapper with command history,
   checkpoints, and `check_health()` (replaces the Python heartbeat thread).
@@ -54,10 +46,3 @@ fn main() -> Result<(), amplihack_session::SessionError> {
 See `crates/amplihack-session/examples/` for `basic_usage.rs` and
 `advanced_scenarios.rs` (which demonstrates a real shell-backed
 `CommandExecutor` impl, child loggers, and export/import round trip).
-
-## Migration Notes
-
-## Status
-
-Sync-only in v1. An async wrapper may be considered later if a caller
-requires it; current tests do not exercise async behavior.

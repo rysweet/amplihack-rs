@@ -263,7 +263,7 @@ def test_<session_type>_session_skips_<consideration_category>_checks(self):
 **Test**: `test_backward_compatibility_no_session_type_method`
 **Scenario**: Code without detect_session_type method
 **Expected**: No crash, existing behavior maintained
-**Rationale**: Phase 1 systems should still work
+**Rationale**: Callers without session detection should still work
 
 ### Existing Q&A Detection
 
@@ -364,7 +364,7 @@ python3 test_session_classification.py
 
 ### Test Metrics
 
-- **31 tests total** (2 test classes)
+- Cover both classification and consideration mapping
 - **100% pass rate** after implementation
 - **0 regressions** in existing tests
 - **<1 second** total execution time
@@ -418,8 +418,8 @@ python3 test_session_classification.py
 5. Verify test passes
 6. Update this document
 
-## Related Documentation
+## Coverage
 
-- `/Users/you/src/MicrosoftHackathon2025-AgenticCoding/worktrees/feat/issue-1492-power-steering-session-classification/.claude/tools/amplihack/hooks/tests/TEST_COVERAGE_ANALYSIS.md` - Coverage details
-- Issue #1492 - Original problem statement
-- `power_steering_checker.py` - Implementation target
+Check both the session type and the checks selected for it. In particular,
+an informational question should not require pull request evidence, while
+a session that moves on to development should apply development checks.

@@ -686,6 +686,6 @@ After creating your basic tool:
 
 Refer to MCP Manager implementation as reference:
 
-- `/home/azureuser/src/amplihack3/.claude/scenarios/mcp-manager/`
+- `~/.amplihack/.claude/scenarios/mcp-manager/`
 
 Each module demonstrates the pattern clearly with full working code.

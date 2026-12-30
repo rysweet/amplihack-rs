@@ -23,8 +23,6 @@ Comprehensive TDD test suite for the platform bridge module following the testin
 
 ### 2. `detector_test.rs` - Platform Detection Tests
 
-**Coverage**: 100+ test cases
-
 **Test Categories**:
 
 - Platform enum values (GitHub, AzDO, Unknown)
@@ -61,8 +59,6 @@ fn test_detect_github_https_url() {
 ```
 
 ### 3. `github_bridge_test.rs` - GitHub Bridge Tests
-
-**Coverage**: 70+ test cases
 
 **Test Categories**:
 
@@ -101,8 +97,6 @@ fn test_create_issue_success() {
 ```
 
 ### 4. `azdo_bridge_test.rs` - Azure DevOps Bridge Tests
-
-**Coverage**: 75+ test cases
 
 **Test Categories**:
 
@@ -145,8 +139,6 @@ fn test_create_issue_uses_config_org_and_project() {
 
 ### 5. `cli_test.rs` - CLI Interface Tests
 
-**Coverage**: 85+ test cases
-
 **Test Categories**:
 
 - CLI initialization
@@ -187,8 +179,6 @@ fn test_create_issue_parses_arguments() {
 ```
 
 ### 6. `security_test.rs` - Security Tests
-
-**Coverage**: 65+ test cases
 
 **Test Categories**:
 
@@ -290,26 +280,6 @@ All external dependencies are mocked:
 - `Command` execution - Mock CLI tool calls via trait objects
 - Platform detection - Mock git commands
 - File system operations - Use `tempdir` crate fixtures
-
-## Expected Test Failures (TDD)
-
-Until implementation is complete, expect these compile errors:
-
-```rust
-// Modules not implemented yet
-use crate::detector::{PlatformDetector, Platform};  // unresolved import
-use crate::github_bridge::GitHubBridge;              // unresolved import
-use crate::azdo_bridge::AzureDevOpsBridge;           // unresolved import
-use crate::cli::{Cli, main};                         // unresolved import
-```
-
-After implementation, expect these test failures:
-
-1. **detector.rs**: Missing Platform enum, PlatformDetector struct, detection logic
-2. **github_bridge.rs**: Missing GitHubBridge struct, 5 operation methods
-3. **azdo_bridge.rs**: Missing AzureDevOpsBridge struct, config loading, 5 operations
-4. **cli.rs**: Missing Cli struct, argument parsing, command routing
-5. **Security**: Missing input validation, sanitization, escaping logic
 
 ## Test Coverage Goals
 
