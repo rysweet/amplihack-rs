@@ -14796,11 +14796,16 @@ To go back to an older binary, follow
 #### Plan room in the ledger
 
 `last_cycle.live_room` answers one question for a waiting step: after this
-cycle, does the login live in `~/.claude` have room to run a step? It is true
-when the rotator holds a measured reading of that login from the cycle and the
-reading passes the [session-room test](#rotate-plan-room-swap):
-session use below `--session-at` and week use below 100%. The test is applied
-to the reading of whichever login is live after the cycle, whatever its kind.
+cycle, does the login live in `~/.claude` have room to run a step? An absent
+field means the cycle could not determine room. A value of `false` means the
+cycle found no room. For example, a plan login reads 50% session use. The
+next cycle gets HTTP 429 on its usage read and keeps that login live. It
+omits the field unless that login also met a limit in the cycle, in which
+case it records `false`.
+
+A plan login with no such limit and a valid sign-in records `true` when its
+reading passes the [session-room test](#rotate-plan-room-swap), with session
+use below `--session-at` and week use below 100%.
 For the live login that is the [freshest reading](#freshest-live-reading) the
 cycle holds, so a stale cached figure never records room that a fresher
 reading of the same login denies.
@@ -14826,12 +14831,14 @@ reading.
 
 | Cycle | `live_room` |
 |-------|-------------|
-| A swap, or a stay, after which the login in `~/.claude` has a measured reading from this cycle, and is not a marked overflow profile left live with `overflow` `in` or `on` | `true` when session use is below `--session-at` and week use is below 100%, else `false` |
+| The live plan login met a limit this cycle or its sign-in ended | `false` regardless of the reading |
+| The live plan login has an exhausted reading | `false` |
+| The live plan login has a valid sign-in, a measured reading and no limit event | `true` when session use is below `--session-at` and week use is below 100%, else `false` |
+| The live plan login has a valid sign-in and no limit event, but its read failed or the swap target was unconfirmed | absent |
 | A swap onto (`overflow=in`), or a stay on (`overflow=on`), a marked overflow profile: a credit-backed profile or the API-key profile | `true` unless a limit event names it this cycle, then `false`, whatever its figures |
-| A swap or stay after which that login's reading is failed, exhausted or carried from an earlier cycle | `false` |
+| The login is running on the credit fallback | `false` if it met a spend or credit limit this cycle, otherwise `true` |
 | A cycle that measured nothing (idle, held, skipped, or a guided recovery), and one that holds no reading for the login now live | absent |
 | An `alerted` cycle raised outside the decision, which ends before the live login is read: a refused swap, a paused exclude list | absent |
-| An `alerted` or `stayed-unread` cycle that went through the decision, because the live login could not be read, or read at 100% or at a spend limit | not defined: the field may hold either value. Neither outcome is capacity, so no reader treats it as room whatever the field holds |
 | A [`profile switch`](#rotate-switch), which records the outcome `switched` and takes no reading | absent |
 | Any record written by a rotator from before this field | absent |
 
@@ -18166,9 +18173,8 @@ room, once per change. A reset wait or a capacity wait on a `$HOME/.claude`
 step therefore ends early only when **the login the retry will use has
 room**.
 
-Room is the rotator's own reading, not the wait's. The rotator records
-[`last_cycle.live_room`](#plan-room-in-the-ledger) with each cycle, using the
-[session-room test](#rotate-plan-room-swap). The wait applies no
+The rotator records [`last_cycle.live_room`](#plan-room-in-the-ledger) when
+it can determine room for the login left live. The wait applies no
 threshold of its own and reads no percentage. It asks the one question,
 through the [rotator room rule](#rotator-room-rule), and every way it cannot
 get a clear *room* is *no room*, with the one exception of a person's own

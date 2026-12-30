@@ -2951,10 +2951,10 @@ the ledger (see [Steps that wait on a usage limit](#steps-that-wait-on-a-usage-l
 A recipe step that hit a usage limit and is waiting
 (see [Waiting for a usage-limit reset](claude-profiles.md#waiting-for-a-usage-limit-reset))
 ends its wait when the rotator puts a login in `~/.claude` that has room, not
-when it merely changes the login. Each cycle records one extra field in
-`ledger.json`, `last_cycle.live_room`, which is `true` when the login now live
-has a reading from that cycle with session use below `--session-at` and week
-use below 100%. A marked overflow login the cycle moved onto or stayed on (a
+when it merely changes the login. Look for the optional `last_cycle.live_room`
+field in `ledger.json`. A live plan login with a valid sign-in and no limit
+event records `true` when its session use is below `--session-at` and its week
+use is below 100%. A marked overflow login the cycle moved onto or stayed on (a
 credit profile or the API-key profile) is the exception (issue #3754): its
 `live_room` is `true` unless it met a limit in that cycle, whatever its figures:
 
@@ -2976,12 +2976,13 @@ Four things to know:
   start`). Until you do, waiting steps sleep to their reset, or end on a
   `profile switch`, instead of waking early on the rotator's swaps.
 - **A missing or false `live_room` reads as no room, with one exception.** No
-  output from the `grep` means the last cycle recorded none: it measured
-  nothing, it was a `profile switch`, or the rotator is from before the field.
-  `false` means the login now live has too little session left, is at 100% on
-  its week, or has no usable reading. A move onto credits or the API key
-  records `true` unless that login met a limit in that cycle, so a waiting
-  step wakes then. A move onto a login recorded `false` ends the step's wait with
+  output from the `grep` means room is unknown. This can happen when a usage
+  read fails (for example, HTTP 429), when the cycle takes no reading, or
+  with an older rotator. A plan login records `false` when its session is at or
+  above the threshold, its week is full, its sign-in ended, or it met a limit
+  in this cycle. A limit counts even if the read failed. A move onto marked
+  overflow records `true` unless that login met a limit in that cycle. A move
+  onto a login recorded `false` ends the step's wait with
   `end reason=login full` and starts a wait for that login, which names it in
   the recipe log's `account=`.
 - **A `profile switch` still wakes a waiting step.** It records the outcome

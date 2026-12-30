@@ -100,8 +100,15 @@ impl Done<'_> {
         if let Some(e) = marked {
             return Some(!self.overflow_target(&e.name, e.tier).spend_block);
         }
-        let after = overflow_record::live_reading(to, self.live, self.others);
-        after.map(|r| plan_room::has_room_under(r, session_at))
+        // A limit on the plan login left live settles room even if its read failed.
+        if live.is_some_and(|n| self.limited.contains_key(n)) {
+            return Some(false);
+        }
+        let reading = overflow_record::live_reading(to, self.live, self.others)?;
+        match reading {
+            Reading::Failed => None,
+            _ => Some(plan_room::has_room_under(reading, session_at)),
+        }
     }
 
     /// How the swap record names `to` at `tier`: it has no room to spend
