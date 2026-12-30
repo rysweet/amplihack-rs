@@ -1,7 +1,6 @@
 ---
 title: LearningAgent Module Reference
 description: Public API, configuration surface, file ownership, and validation references for the refactored LearningAgent.
-last_updated: 2026-03-30
 review_schedule: quarterly
 owner: goal-seeking
 doc_type: reference

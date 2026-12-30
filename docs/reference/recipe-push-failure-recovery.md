@@ -1,6 +1,5 @@
 ---
 title: Recipe Push Failure Recovery Reference
-last_updated: 2026-11-13
 review_schedule: quarterly
 owner: workflow-team
 ---
@@ -14,7 +13,7 @@ environment caused the failure. When the remote branch has commits the
 local branch lacks, the agent merges them first. For an environment cause it
 makes one plain push from a clean environment. A bash gate then checks the result itself. The run
 ends only when the cause is in the change, or when the gate cannot confirm a
-fast-forward push of HEAD (issue #2471, first slice of #2472).
+fast-forward push of HEAD.
 
 The push scripts are unchanged. Recovery is built from features the recipe
 runner already has: `continue_on_error`, step `condition`s, `type: "recipe"`
@@ -29,7 +28,7 @@ a push step has failed for any reason.
 ## Contents
 
 - [Where it applies](#where-it-applies)
-- [Merging a moved remote (#2994)](#merging-a-moved-remote-2994)
+- [Merging a moved remote](#merging-a-moved-remote)
 - [How a failed push is handled](#how-a-failed-push-is-handled)
 - [When recovery runs](#when-recovery-runs)
 - [The `push-failure-recovery` sub-recipe](#the-push-failure-recovery-sub-recipe)
@@ -62,10 +61,10 @@ a push step has failed for any reason.
 | `consensus-pr-feedback.yaml` | `step12-push-updates` | `step12-push-recovery` | `review_updates` |
 
 Step-20b (`step-20b-push-cleanup` in `workflow-finalize.yaml`) is not covered
-here. Its failures belong to the general recovery step from #2570
-(`step-recovery run --essential --stop-on-handoff`, part of #2539).
+here. Its failures belong to the general recovery step
+(`step-recovery run --essential --stop-on-handoff`).
 
-Each covered push step has one change: `continue_on_error: true`. Its
+Each covered push step sets `continue_on_error: true`. Its
 `command:` text is byte-for-byte the same as before, so the tests that pull
 commands out of the YAML by step id still see the same script.
 
@@ -73,7 +72,7 @@ Each phase recipe declares its push step's output key as an empty string in
 its `context:` map (`commit_result: ""`, `feedback_push_result: ""`).
 
 step-15 traps `EXIT` and prints a `commit_result` object on every exit path,
-including `hook-rejected-*`, `diverged-upstream`, the #1762 branch refusal
+including `hook-rejected-*`, `diverged-upstream`, the branch refusal
 and `push-failed`. The runner keeps no output from a step that exits
 non-zero, and step-15 exits non-zero on every path that leads to recovery
 (`no-upstream`, which means a checkout with no `origin` remote, exits 0 and is excluded by the condition). So the failed
@@ -84,7 +83,7 @@ step-18c prints plain text, not an object, and has no reason field either.
 The recovery condition holds either way: the empty value has no `pushed`
 field, so `commit_result.pushed != 'true'` is true.
 
-## Merging a moved remote (#2994)
+## Merging a moved remote
 
 Publishing steps never rebase. When the remote branch has moved, each step
 merges it with `workflow_pull_merge` (a plain merge commit) and pushes once
@@ -120,7 +119,7 @@ Accepted risks:
 
 A run that ends because the agent returns `CHANGE` with an explanation has
 done what the recipe allows. Step 20b still ends the run through its general
-recovery when its merge conflicts; that is tracked as a follow-up.
+recovery when its merge conflicts.
 
 ## How a failed push is handled
 
@@ -140,8 +139,7 @@ push step (continue_on_error: true)
    │ gate exit 1 ────────────────────────────► run ends with the reason
 ```
 
-When the push step succeeds, the recovery step is skipped and the run behaves
-exactly as it did before this change.
+A successful push skips recovery.
 
 ## When recovery runs
 
@@ -329,7 +327,7 @@ command.
 
 The prompt says that this is a leaf step that must do the task itself and must
 not start another workflow, recipe or orchestrator (the
-[#1333 guard](../../crates/amplihack-cli/tests/issue_1333_leaf_steps_do_not_orchestrate.rs)).
+[leaf-step guard](../../crates/amplihack-cli/tests/issue_1333_leaf_steps_do_not_orchestrate.rs)).
 
 ### What the agent does
 
@@ -345,7 +343,7 @@ not start another workflow, recipe or orchestrator (the
    - **Hook rejection** (`hook-rejected-*`): hook-repair evidence files exist
      in the git directory. The hook repair loop has already run, so the agent
      does not start another fix loop. It judges from that loop's evidence.
-   - **Upstream on another branch** (the #1762 refusal): an upstream is set
+   - **Upstream on another branch**: an upstream is set
      and its branch name, without `origin/`, differs from
      `worktree_setup.branch_name`.
    - **Remote ahead** (`diverged-upstream`, or a push rejected as not a
@@ -561,7 +559,7 @@ reason shown:
 6. **Upstream** (`upstream-mismatch`). If the worktree has an upstream
    (`git rev-parse --abbrev-ref @{u}` succeeds), its branch name without
    `origin/` must equal the branch from rule 5. This is the same check as
-   the #1762 refusal in step-15. The gate therefore fails even when the agent
+   the upstream branch check in step-15. The gate therefore fails even when the agent
    claimed `ENVIRONMENT` and pushed to `refs/heads/<branch_name>`.
 7. **Protected names** (`protected-branch`). After stripping `refs/heads/`
    and `origin/` prefixes and splitting `forbidden_base_branches` on commas
@@ -575,7 +573,7 @@ reason shown:
    `git symbolic-ref -q --short HEAD` must not be empty (step-18c refuses a
    detached HEAD), must equal the snapshot's `local_branch`, must not be a
    protected name (step-15 refuses those), and must equal the branch from
-   rule 5 or have `origin/<branch>` as its upstream (the #1762 alias).
+   rule 5 or have `origin/<branch>` as its upstream (a branch alias).
 9. **Snapshot** (`worktree-changed`, `uncommitted-changes`). HEAD must equal
    the snapshot's `head` (SH), or differ from it only by a merge of the
    remote branch. When HEAD differs from SH, RB (the snapshot's
@@ -616,7 +614,7 @@ reason shown:
 
    One tracked change is left behind on purpose: a top-level `run/reports/`
    file the repository already tracks and the run has rewritten is reset in
-   the index and kept on disk (#2839, see
+   the index and kept on disk (see
    [Staging rules](recipe-commit-hook-repair.md#staging-rules)). This gate
    cannot clear it, because the agent may not stage, commit, reset or rebase, so a
    push step that reached recovery in that state would end the run needing a
@@ -646,7 +644,7 @@ reason shown:
    verify against that remote.
 10. **Ancestry** (`diverged-upstream`). If an upstream is set, the gate runs
     `git -c core.hooksPath=/dev/null fetch origin`, then
-    `git rev-list --count HEAD..@{u}` must be 0. This matches step-15's #978
+    `git rev-list --count HEAD..@{u}` must be 0. This matches step-15's divergence
     refusal. After a merge and push it is 0; a failure here means the branch
     is still behind its upstream after the agent ran, because the agent did
     not merge or aborted the merge. If either command fails, the gate fails
@@ -931,7 +929,7 @@ budget; the next step added to either of them needs a split.
 
 - The gate never takes the branch from the agent. It works out the branch
   itself, and refuses an upstream on any other branch, so recovery cannot get
-  round step-15's #1762 refusal.
+  round step-15's upstream branch check.
 - The gate finds its helpers outside the task worktree, so the files on the
   branch under test cannot replace them. This does not cover the agent; see
   [Residual risks](#residual-risks).
@@ -978,7 +976,7 @@ budget; the next step added to either of them needs a split.
   before it is stored or printed.
 - Steps 9 and 12 redact the pull and push output with `redact_to_stderr`.
   Steps 18c and 16b do not, and a shared helper is a mandatory follow-up
-  ([Merging a moved remote](#merging-a-moved-remote-2994)).
+  ([Merging a moved remote](#merging-a-moved-remote)).
 
 ## Residual risks
 
@@ -1016,8 +1014,7 @@ budget; the next step added to either of them needs a split.
 - When the fetch fails, `ls-remote` fails with an exit code other than 2 and
   there is no tracking ref, the snapshot records `remote_before` as `absent`
   although the branch may exist. Rule 10b skips the check, so a force-push in
-  that case is not detected. A follow-up issue is to cover this case and
-  the `tracking-ref` case.
+  that case is not detected.
 - The agent's `CHANGE` or `ENVIRONMENT` judgement can be wrong. A wrong
   `ENVIRONMENT` call still needs a fast-forward push that passed hooks; a
   wrong `CHANGE` call ends the run, which is the conservative failure.
@@ -1025,23 +1022,19 @@ budget; the next step added to either of them needs a split.
 
 ## Out of scope
 
-- step-20b; its recovery belongs to #2570's general recovery step;
+- step-20b; its recovery belongs to general recovery step;
 - steps 21, 03 and 02b, and `loop-evidence-collector`;
 - runner changes and new step fields;
 - changes to the push scripts or helper behaviour;
 - re-pushing commits stranded by earlier runs;
 - version bumps.
 
-The plan is to fold this recovery into #2570's general recovery once both
-have landed, with `CHANGE` or an unrepairable environment becoming a handoff
-that names a reason, an owner and what is needed.
-
 ## Tests
 
 | Test | What it proves |
 |---|---|
 | `tests/integration/push_failure_recovery.rs` | the recovery wiring, run through `recipe-runner-rs` |
-| `tests/integration/workflow_finalize_resilience.rs` | Part 1 of #2471: every `workflow_pr_ready.sh` case runs through `private_scope_command`, which calls `isolate_scope_child`, which clears the environment and sets `HOME`, `TMPDIR`, `GH_CONFIG_DIR`, `GIT_CONFIG_GLOBAL=/dev/null` and `PATH=<tmp>/bin:/usr/bin:/bin`. No `RECIPE_VAR_*`, `WORKFLOW_*`, `GH_TOKEN`, `GITHUB_TOKEN` or `GIT_ASKPASS` value from the host reaches the script, and the fake `gh` lives in `<tmp>/bin` |
+| `tests/integration/workflow_finalize_resilience.rs` | Every `workflow_pr_ready.sh` case runs through `private_scope_command`, which calls `isolate_scope_child`, which clears the environment and sets `HOME`, `TMPDIR`, `GH_CONFIG_DIR`, `GIT_CONFIG_GLOBAL=/dev/null` and `PATH=<tmp>/bin:/usr/bin:/bin`. No `RECIPE_VAR_*`, `WORKFLOW_*`, `GH_TOKEN`, `GITHUB_TOKEN` or `GIT_ASKPASS` value from the host reaches the script, and the fake `gh` lives in `<tmp>/bin` |
 | `default_workflow_decomposition_test.rs` | step inventories include `step-15-push-recovery` and `step-18c-push-recovery`; phase line budgets and unique ids hold |
 | `issue_1333_leaf_steps_do_not_orchestrate.rs` | the recovery prompt does not start another orchestration |
 | `amplifier-bundle/recipes/tests/test-issue-2994-publish-merges-moved-remote.sh` | each publishing step merges a moved remote with `workflow_pull_merge`, never rebases, leaves no `MERGE_HEAD` after a failed pull it started, and leaves an earlier merge in progress untouched; steps 9 and 12 redact credentials |
@@ -1083,8 +1076,8 @@ Cases:
 | untracked file (`step15_untracked_file_left_by_agent_is_recovered_and_recorded`) | `env-untracked` agent mode leaves a new untracked file; the run is recovered, `new_untracked_count` is 1 and the path is not named in the record |
 | untracked past the cap (`step15_untracked_count_past_snapshot_cap_is_flagged`) | 250 untracked files exist before the snapshot and the agent adds one; the snapshot lists 200 with `untracked_truncated: "true"`, and the record has `new_untracked_count: 51` and the same flag |
 | quoted repair commands (`step15_repair_commands_quote_branch_with_shell_metacharacters`) | branch ``feat/x;$(touch>pwned)`touch>pwned`\|a&b>pwned`` with the `force` agent: the repair line is split on ` then: `, and bash reads each half back as `git merge <remote_before>` and `git push origin HEAD:refs/heads/<branch>`; no file is created and no force remedy is printed |
-| upstream on another branch | the worktree's upstream is `origin/feat/other`, so step-15 refuses (#1762); a misbehaving fake agent pushes `HEAD:refs/heads/feat/x` and returns `ENVIRONMENT`; the run exits non-zero with `upstream-mismatch` and step-16 does not run |
-| diverged upstream (`step15_diverged_upstream_is_merged_and_pushed`) | the remote branch has a commit HEAD lacks, so step-15 refuses (#978); the `merge` agent merges `origin/feat/x` and pushes; the run exits 0 with `recovered-environment`, the remote equals HEAD, HEAD is a two-parent merge containing both commits, and step-16 runs |
+| upstream on another branch | the worktree's upstream is `origin/feat/other`, so step-15 refuses; a misbehaving fake agent pushes `HEAD:refs/heads/feat/x` and returns `ENVIRONMENT`; the run exits non-zero with `upstream-mismatch` and step-16 does not run |
+| diverged upstream (`step15_diverged_upstream_is_merged_and_pushed`) | the remote branch has a commit HEAD lacks, so step-15 refuses; the `merge` agent merges `origin/feat/x` and pushes; the run exits 0 with `recovered-environment`, the remote equals HEAD, HEAD is a two-parent merge containing both commits, and step-16 runs |
 | `-s ours` merge (`step15_diverged_upstream_merged_with_ours_strategy_keeps_local_tree`) | as above, but the `merge-ours` agent merges with `-s ours`; the run exits 0 with `recovered-environment`, the remote equals HEAD, HEAD's parents are the run's commit and the remote's commit, and HEAD's tree is the run's tree |
 | merge conflict (`step15_unresolvable_merge_conflict_aborts_and_ends_the_run`) | `Conflict` fixture, `merge` agent mode: the merge stops on a conflict, the agent aborts it and returns `CHANGE`; the run exits non-zero, the recovery record has `"cause":"CHANGE"`, the remote and local HEAD are unchanged and no `MERGE_HEAD` is left. The gate reason is not pinned |
 | `NONE` on step-15 | the remote ref already equals HEAD; `commit_result.pushed == "true"` with reason `already-at-head`, and step-16 runs |
@@ -1107,11 +1100,9 @@ are unchanged, and that the record holds no variable values.
 Limits:
 
 - The fake agent tests the wiring, not the model's judgement.
-- The behaviour on failure (caller context wins over defaults, call-step
-  `context:` wins over both) was read from runner rev `4d5187e`. The
-  stale-value cases are what prove it against the installed runner.
-- The test is skipped when `recipe-runner-rs` is not installed, as in the
-  #1552 tests. CI installs the runner, so the test runs there.
+- The stale-value cases check precedence against the installed runner. Caller
+  context overrides defaults and call-step `context:` overrides both.
+- The test skips when `recipe-runner-rs` is absent. CI installs it.
 
 ## Related references
 

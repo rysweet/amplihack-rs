@@ -4,8 +4,6 @@ This reference defines the runtime-root, cleanup, and guard-point contracts used
 by `default-workflow`, recovery flows, launchers, provenance logging, publish
 helpers, and finalization helpers.
 
-Updated: 2026-11-22
-
 ## Contents
 
 - [Environment variables](#environment-variables)
@@ -87,7 +85,7 @@ artifacts:
 | Repo-relative path | Owner | Cleanup behavior |
 | --- | --- | --- |
 | `.claude/runtime` | legacy amplihack launcher and nested agent runtime state | Removed by workflow runtime preflight when present. |
-| `worktrees` | reserved root for amplihack workflow-created nested scratch worktrees under a managed task worktree | Nested git worktrees are deregistered (`git worktree remove --force` + `git worktree prune`) and the directory is removed by workflow runtime preflight when present and not tracked source. A bare `rm -rf` is never sufficient: it leaves dangling worktree registrations behind (issue #808 — a regression of the #780/#755 local-leak fixes). While it holds a registered worktree, as a main checkout's does, it is kept; see [`cleanup_known_workflow_runtime_artifacts`](#cleanup_known_workflow_runtime_artifacts). |
+| `worktrees` | reserved root for amplihack workflow-created nested scratch worktrees under a managed task worktree | Nested git worktrees are deregistered (`git worktree remove --force` + `git worktree prune`) and the directory is removed by workflow runtime preflight when present and not tracked source. A bare `rm -rf` is never sufficient: it leaves dangling worktree registrations behind. While it holds a registered worktree, as a main checkout's does, it is kept; see [`cleanup_known_workflow_runtime_artifacts`](#cleanup_known_workflow_runtime_artifacts). |
 
 The cleanup contract does not include `.claude` itself, `.claude/settings.json`,
 source files, build output, dependency directories, logs outside the runtime
@@ -104,7 +102,7 @@ creates `.amplihack/graph_db` and `.amplihack/indexing.pid`, and launchers
 create `.claude/runtime/`. These files are not part of the product. Left alone,
 they show up as untracked, so `git status --porcelain` is never empty and
 step 16 of `default-workflow` fails with `FAILED_DIRTY_WORKTREE` after the
-real work has been pushed (issue #2335).
+real work has been pushed.
 
 amplihack therefore lists these paths in the repository's `info/exclude` file.
 That file is shared by the main checkout and every linked worktree, and it is
@@ -255,7 +253,7 @@ When `AMPLIHACK_HOME` is unset and the target repository does not vendor an
 `amplifier-bundle/` directory, the helper still resolves from the installed
 `~/.amplihack` (or `~/.copilot`) bundle. The step fails with a clear error only
 when no candidate resolves. This prevents a successful implementation from being
-reported as failed at `checkpoint-after-implementation` (issue #817).
+reported as failed at `checkpoint-after-implementation`.
 
 
 ### `cleanup_known_workflow_runtime_artifacts`
@@ -279,17 +277,17 @@ paths are a successful no-op. For each existing target, the helper:
 Before it removes `worktrees`, the helper runs `git worktree list --porcelain`
 in the target. If that fails, the helper cannot prove the directory is safe to
 delete, so it keeps it, passes Git's own error through on stderr, prints
-`WARNING: runtime cleanup kept <repo>/worktrees: git worktree list failed (#1528)`
+`WARNING: runtime cleanup kept <repo>/worktrees: git worktree list failed …`
 and moves on to the next path without failing.
 
 In a repository's main checkout, `worktrees` holds the live worktrees of every
 run launched from it, so it is never removed there, whether or not anything
-under it is registered (issue #1494). The helper also prints
-`INFO: leaving <repo>/worktrees in place: on the main checkout it holds other runs' worktrees (#1494)`
+under it is registered. The helper also prints
+`INFO: leaving <repo>/worktrees in place: on the main checkout it holds other runs' worktrees …`
 and adds `/worktrees/` to the repository's `info/exclude`, so the kept
 directory never shows as untracked. In a linked task worktree, `worktrees`
 holds this run's nested scratch worktrees, which are deregistered and removed
-as described above (issue #808). `.claude/runtime` is cleaned either way.
+as described above. `.claude/runtime` is cleaned either way.
 
 Some steps run the preflight in `REPO_PATH`, which is the launch checkout:
 `step-22b-final-status` in `workflow-finalize.yaml` does, and so does the
@@ -310,7 +308,7 @@ The one exception is a `worktrees` that cleanup kept on purpose: a main
 checkout's, or any whose worktree list failed. Use this function before
 guard-sensitive lifecycle operations.
 
-### Deterministic finalization cleanup (issue #808)
+### Deterministic finalization cleanup
 
 When a `default-workflow` run hits a denied force-push, its push-fallback path
 could spray throwaway branches to the shared remote and leave nested worktrees
@@ -418,23 +416,20 @@ stderr and exits `0`:
 
 The linked-worktree check compares `git rev-parse --absolute-git-dir` with
 `git rev-parse --path-format=absolute --git-common-dir`; they differ only in a
-linked worktree. The full warning lines are:
+linked worktree. The warnings begin as follows.
 
 ```text
-WARNING: step-20a worktree path gone; skipping the artifact guard — never runs in REPO_PATH (#1528)
-WARNING: step-20a worktree path is not a linked worktree; skipping the artifact guard — never runs in REPO_PATH (#1528)
-WARNING: step-20b worktree path gone; skipping cleanup commit/push — never commits in REPO_PATH (#1528)
-WARNING: step-20b worktree path is not a linked worktree; skipping cleanup commit/push — never commits in REPO_PATH (#1528)
+WARNING: step-20a worktree path gone; skipping the artifact guard — never runs in REPO_PATH
+WARNING: step-20a worktree path is not a linked worktree; skipping the artifact guard — never runs in REPO_PATH
+WARNING: step-20b worktree path gone; skipping cleanup commit/push — never commits in REPO_PATH
+WARNING: step-20b worktree path is not a linked worktree; skipping cleanup commit/push — never commits in REPO_PATH
 ```
 
-The step-20b lines are tested exactly
-(`tests/integration/artifact_guard_workflow_tests.rs`), and every skip must come
-before the preflight, the guard and `git add -A`. The step-20a lines are the
-intended text but no test checks them.
+Both steps skip before preflight, the guard and staging.
 
 Neither step falls back to `REPO_PATH` or the current directory. That fallback
 is the launch checkout, where the preflight would act on live run worktrees
-and step-20b would stage, commit and push (issue #1528). `step-21-pr-ready`
+and step-20b would stage, commit and push. `step-21-pr-ready`
 keeps its fallback because it does not commit.
 
 ## Artifact Guard interaction
@@ -476,19 +471,18 @@ Regression coverage for workflow runtime isolation verifies:
    the commit worktree.
 8. Lifecycle steps resolve `workflow_runtime_artifacts.sh` from the installed
    `~/.amplihack` (or `~/.copilot`) bundle when `AMPLIHACK_HOME` is unset and the
-   target repository has no `amplifier-bundle/` directory (issue #817).
+   target repository has no `amplifier-bundle/` directory.
 9. Finalization deletes run-created fallback branches from the shared remote and
    locally, removes nested worktrees without leaving dangling worktree
    registrations, deletes the nested worktree's orphaned branch (remote + local),
-   and always preserves the intended PR branch and protected base branches
-   (issue #808). The cleanup is idempotent and never aborts the caller.
+   and always preserves the intended PR branch and protected base branches.
+   The cleanup is idempotent and never aborts the caller.
 10. Runtime cleanup pointed at a main checkout keeps a `worktrees/` directory
     that holds a registered worktree, including that worktree's uncommitted
     files and registration, and keeps it when `git worktree list` fails. Each
     case prints its warning and the preflight still succeeds. Finalize steps 20a and 20b skip with a warning
-    instead of running in `REPO_PATH` when the task worktree is gone
-    (issue #1528).
-11. The runtime paths never make a run dirty (issue #2335). With only
+    instead of running in `REPO_PATH` when the task worktree is gone.
+11. The runtime paths never make a run dirty. With only
     `.amplihack/graph_db` and `.amplihack/indexing.pid` untracked, step 16 gets
     past the dirty-worktree check with no `FAILED_DIRTY_WORKTREE`. With an
     uncommitted product file, the output names that file. `git check-ignore -v`

@@ -66,7 +66,7 @@ A mismatch is `blocked`, not ambiguous.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
-| `NODE_OPTIONS` | No | V8 heap setting inherited by Node-based agent tooling. Use `--max-old-space-size=32768` for PR 579-sized recovery runs. |
+| `NODE_OPTIONS` | No | V8 heap setting inherited by Node-based agent tooling. Use `--max-old-space-size=32768` for large recovery runs. |
 | `AMPLIHACK_HOME` | No | Overrides the default `~/.amplihack` staging root. |
 | `AMPLIHACK_AGENT_BINARY` | No | Propagates the active agent binary to nested workflow agents. |
 
@@ -438,7 +438,7 @@ Classification rules:
 | Classification | Required evidence |
 | --- | --- |
 | `fixed` | Workflow-owned changes remediated an in-scope failure and the check passed after rerun. |
-| `pre_existing` | The failure is outside issues 577/578 and reproduces without PR 579 recovery changes. |
+| `pre_existing` | The failure falls outside the recovery scope and reproduces without the recovery changes. |
 | `environmental` | Credentials, rate limits, missing local tools, or unavailable services prevented the check. |
 | `blocked` | The failure is in scope and unresolved. |
 
@@ -586,6 +586,6 @@ Failure output names the failed surface and records the target PR as `blocked`.
 
 - [Workflow-owned PR recovery readiness](../features/pr-recovery-readiness.md)
 - [How to recover an existing PR with `default-workflow`](../howto/recover-existing-pr-with-default-workflow.md)
-- [Tutorial: recover PR 579 readiness](../tutorials/pr-recovery-readiness.md)
+- [Tutorial: recover PR readiness](../tutorials/pr-recovery-readiness.md)
 - [Install command reference](install-command.md)
 - [Install manifest reference](install-manifest.md)

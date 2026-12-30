@@ -2,50 +2,28 @@
 
 > [Home](../index.md) > Reference > Tracking Item Idempotency
 
-Step 03 compatibility behavior is implemented through
-`amplihack workflow tracking-item ensure`. The helper owns deterministic parsing,
-provider routing, reuse, creation, local references, and manual/blocked states.
-
-> [PLANNED - Implementation Pending]
->
-> The helper command shown here is the target provider-neutral interface.
-
-## Command
-
-```bash
-amplihack workflow tracking-item ensure \
-  --repo . \
-  --title "Fix authentication timeout" \
-  --body-file workflow-body.md \
-  --format json
-```
+Step 03 in [workflow-prep.yaml](../../amplifier-bundle/recipes/workflow-prep.yaml)
+uses `remote_host_type` to select the tracking system. To reuse a specific
+issue, supply `issue_number` in the recipe context.
 
 ## Idempotency order
 
-The helper attempts reuse before creation:
-
-1. Validate explicit provider context when supplied.
-2. Detect the repository provider from Git remote metadata.
-3. Reuse an explicit tracking reference from context or task text when it belongs
-   to the detected provider.
-4. Search provider records only when the provider adapter supports safe search.
-5. Create a provider tracking item only when the adapter capability is
-   `Automated`.
-6. Return local tracking, `ManualRequired`, or `BlockedManualProvider` when
-   automation is unavailable.
+[Strict delivery](workflow-delivery-inputs.md) requires the specified issue
+to be confirmed in its own repository. If validation fails, the step stops
+without substituting another issue or creating one. In ordinary runs the
+recipe tries reuse before creation, with a local fallback.
 
 ## Provider behavior
 
 | Provider | Reuse | Create | Unavailable path |
 | --- | --- | --- | --- |
-| GitHub | Existing issue URL, `#N`, or an open issue with an identical title. | `gh issue create` through the GitHub adapter, only with `create_issue=true`. | `BlockedManualProvider` when GitHub tooling/auth is required but unavailable. |
-| Azure DevOps | `AB#N`, Azure Boards URL, or explicit work item ID. | `az boards work-item create` through the Azure DevOps adapter when configured. | Local/manual/blocked state with `next_action`; never GitHub fallback. |
-| Local | Existing `local-*` reference. | New local workflow reference. | No remote calls. |
-| Unsupported | Provider-neutral manual reference when allowed. | None. | `ManualRequired` or `BlockedManualProvider`. |
+| GitHub | Validated issue or exact title match. | `gh issue create` only with `create_issue=true`. | Local tracking. |
+| Azure DevOps | Numeric `issue_number`, or a task reference verified by `az boards work-item show`. | `az boards work-item create` when configured. | Local tracking. |
+| Other | No remote lookup. | Local reference. | No remote calls. |
 
 ## Current GitHub behaviour in step 03
 
-The `workflow-prep` recipe already follows steps 3–6 above for GitHub:
+The GitHub helpers apply the following rules.
 
 - An explicit `issue_number` or a validated `#N` is reused first.
 - Without `create_issue=true`, step 03 returns local tracking and makes no
@@ -61,54 +39,9 @@ has the details, including the `AMPLIHACK_ISSUE_BACKOFF_*` variables.
 
 ## Output
 
-Successful provider tracking output:
-
-```json
-{
-  "schema_version": 1,
-  "provider": "AzureDevOps",
-  "operation": "EnsureTrackingItem",
-  "status": "Succeeded",
-  "next_action": "Use AB#12345 in commits and change-request descriptions.",
-  "warnings": [],
-  "data": {
-    "tracking_item": {
-      "kind": "WorkItem",
-      "id": "12345",
-      "display_ref": "AB#12345",
-      "url": "https://dev.azure.com/acme/platform/_workitems/edit/12345"
-    }
-  }
-}
-```
-
-Manual output:
-
-```json
-{
-  "schema_version": 1,
-  "provider": "Unsupported",
-  "operation": "EnsureTrackingItem",
-  "status": "ManualRequired",
-  "next_action": "Create or reference a tracking item in the repository's provider and rerun with tracking_item_ref.",
-  "warnings": [],
-  "data": {
-    "tracking_item": null
-  }
-}
-```
-
-## Regression contract
-
-Tests verify:
-
-1. GitHub, Azure DevOps, local, unsupported, and spoofed remotes route through
-   the correct provider state.
-2. Existing provider references are reused before creation.
-3. Local references are never coerced into GitHub issue numbers or Azure Boards
-   work item IDs.
-4. Azure DevOps and unsupported paths never call GitHub commands.
-5. Manual and blocked states include actionable `next_action` text.
+The step writes the selected issue URL, work item URL, `AB#N` reference or
+local metadata to `issue_creation`. [Step 03b](workflow-issue-extraction.md)
+extracts the number or retains the full local tracking reference.
 
 ## Related documentation
 

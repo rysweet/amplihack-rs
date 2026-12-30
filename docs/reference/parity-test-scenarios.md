@@ -217,11 +217,9 @@ is confirmed on both Python and Rust.
 
 ### tier7-launcher-parity.yaml — Launcher gaps
 
-Documents launcher-level gaps: flags that the Python launcher injects into the
-child process (`--dangerously-skip-permissions`, `--model`) that the Rust
-launcher did not inject at the time of writing. See [GitHub Issue #25].
-
-**Expected result:** Divergence is expected and documented in YAML comments.
+Compares the arguments passed to the child process by each launcher,
+including `--dangerously-skip-permissions` and `--model`. See
+[Launch Flag Injection](launch-flag-injection.md) for the Rust rules.
 
 ---
 
@@ -246,10 +244,7 @@ then compared between Python and Rust.
 > - **Python launcher**: does not set `AMPLIHACK_AGENT_BINARY`.
 >
 > The `fs:agent_binary.txt` comparison will therefore show an empty file from
-> the Python run against `claude` from the Rust run. This is not a regression —
-> it documents a known behavioral gap. The Rust implementation reflects the
-> correct intended behavior. The Python implementation is expected to be updated
-> to match.
+> the Python run against `claude` from the Rust run.
 
 This divergence is also recorded as a YAML comment in `tier8-env-vars.yaml`
 alongside the `env-var-agent-binary-is-claude` case definition.

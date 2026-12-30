@@ -66,7 +66,7 @@ no account.
 | `fast` | `claude-haiku-5-5` | no model named, effort `low` | no model named | `gemini-3.1-flash-lite` | no model named |
 
 Claude ids are concrete, never aliases: an alias is resolved by the CLI, so its
-meaning depends on the CLI version (issue #1421). Claude `strong` carries an
+meaning depends on the CLI version. Claude `strong` carries an
 effort because the work it is meant for (design, planning, orchestration and
 complex coding) is where a deeper reasoning budget pays for itself; `standard`
 and `fast` name no effort, so Claude Code applies its own default there. The
@@ -82,13 +82,13 @@ raises the cell in its own file (see
 [raising a Codex effort](#raising-a-codex-effort)). Copilot ships empty and
 falls back until an instance fills it in.
 
-Gemini CLI (issue #3819) names concrete ids from Gemini CLI 0.74.0's own model
+Gemini CLI names concrete ids from Gemini CLI 0.74.0's own model
 list: its default pro model for `strong`, its default flash model for
 `standard` and its flash-lite model for `fast`. Gemini CLI has no launch
 control for reasoning effort, so no Gemini cell names one. A gemini step's
 record names the `gemini` column and its tier, as a codex step's names `codex`.
 
-agy, Google's Antigravity CLI (issue #3827), ships an empty column, so every
+agy, Google's Antigravity CLI, ships an empty column, so every
 tier runs agy's own default model at its own default effort and the record
 names `agy` and the tier with a fall-back. The models an account has depend on
 its plan, and the [Antigravity models page](https://antigravity.google/docs/models)
@@ -136,12 +136,10 @@ is held to the same model-id check as `model.force`. See
 [where `AMPLIHACK_DEFAULT_MODEL` applies](#where-amplihack_default_model-applies).
 
 A recipe agent step does not read rank 3 at all, whether the variable is set,
-blank or invalid (issue #2804). A launch is a recipe agent step when
+blank or invalid. A launch is a recipe agent step when
 `AMPLIHACK_RECIPE_RUN_ID` is set and not empty in its environment, which the
-recipe runner does for every step it starts. The variable is usually exported
-in the shell or terminal session that started the run, and it used to replace
-every step's tier with nothing in the run log to say so. Each step now runs on
-the model its tier maps to. To pin one model for every step of a run, use rank
+recipe runner does for every step it starts. This keeps an inherited default
+from overriding a step’s tier. To pin one model for every step, use rank
 1, `model.force` or `AMPLIHACK_FORCE_MODEL`. To change the Claude models alone,
 write `[claude.<tier>]` cells in your own
 [override file](#the-override-file). An `amplihack claude` typed in a terminal
@@ -244,9 +242,8 @@ Those lists are amplihack's allowlists, not ones read from the CLIs: the value
 becomes part of a command-line argument, so only listed words are ever written.
 Matching is exact apart from ASCII case, so `XHIGH` is the same word as
 `xhigh`: there is no trimming and no prefix matching, and a value carrying a
-stray space or newline is reported rather than guessed at. Before issue #2916
-an effort value was trimmed, so a Codex cell with `effort = " high"` was
-accepted; it is now reported, and the cell's model still applies.
+stray space or newline is reported. For example, `effort = " high"` is invalid
+but the cell’s model still applies.
 `minimal` is a Codex word, so it is refused for Claude, and `max` is a Claude
 word, so it is refused for Codex. A column amplihack writes nothing onto accepts
 the union, because no word there can be wrong on a command line. A value from an
@@ -259,9 +256,7 @@ argument.
 A recipe's `-c model=...` and `-c reasoning_effort=...` are context variables,
 readable in prompt templates and not passed to the launched CLI, and an outer
 Codex session's own `-c model_reasoning_effort=...` is not inherited by a child
-launch. Issue #1619's 3 November comment reports the consequence: a step
-assigned `high` ran as `xhigh`. The model and the effort of a tier now both
-reach the launched CLI as real arguments.
+launch. A tier passes its model and effort as command-line arguments.
 
 ### Setting a Claude effort
 
@@ -603,7 +598,7 @@ replaces the model a tier maps to on the `claude` column:
 AMPLIHACK_DEFAULT_MODEL='claude-opus-5-6[1m]' amplihack claude -- --model strong
 ```
 
-- **A recipe agent step does not read it** (issue #2804). Each step of
+- **A recipe agent step does not read it**. Each step of
   `amplihack recipe run` runs on its tier's model whatever the run inherited,
   and a step with no tier, or whose tier falls back, runs on the built-in
   `claude-opus-5-6[1m]`. Use `model.force` or `AMPLIHACK_FORCE_MODEL`, below, to
@@ -614,7 +609,7 @@ AMPLIHACK_DEFAULT_MODEL='claude-opus-5-6[1m]' amplihack claude -- --model strong
   a harness that has no such model. The step resolves its tier from the
   mapping as if the variable were unset.
 - **It replaces a tier word, and only a tier word.** A concrete `--model` a
-  recipe or an operator typed is forwarded as typed (issue #1527), and nothing
+  recipe or an operator typed is forwarded as typed, and nothing
   is inserted where the command line carries no `--model` at all.
 - **A blank or whitespace-only value decides nothing** and leaves the mapping
   in force. It still means "pass no `--model`" on a launch that has none.
@@ -622,7 +617,7 @@ AMPLIHACK_DEFAULT_MODEL='claude-opus-5-6[1m]' amplihack claude -- --model strong
   [the override file](#the-override-file), on both the tiered and the untiered
   path. On a Claude-compatible launch a value outside it is reported, without
   being quoted, and the step's own tier applies; the launch proceeds. A dotted
-  Claude id is rewritten to the hyphenated spelling (issue #1527).
+  Claude id is rewritten to the hyphenated spelling.
 
 It is not read at all while a LiteLLM gateway variable is set. To displace a
 concrete `--model` as well, use `model.force` below.
@@ -777,11 +772,9 @@ field, no tier, and amplihack's existing default chain deciding as it always
 did.
 
 On the shipped Codex column `strong` and `standard` both run at `high`, so the
-saving there comes from the `fast` steps at `low`. Issue #1619's 3 November
-comment asks for orchestration at `xhigh` and builders at `high`. The
-three-word vocabulary has no fourth Codex tier for that: an instance
-[raises `strong` to `xhigh`](#raising-a-codex-effort) and moves the builder
-steps it wants at `high` to `standard` with `[step_tiers]`.
+saving comes from `fast` steps at `low`. For orchestration at `xhigh` and
+builders at `high`, [raise `strong` to `xhigh`](#raising-a-codex-effort)
+and assign builder steps to `standard` with `[step_tiers]`.
 
 ## Combined review for small diffs
 

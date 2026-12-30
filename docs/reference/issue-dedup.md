@@ -10,7 +10,7 @@ task runs more than once.
 - [Opt-in gate](#opt-in-gate)
 - [Guard 2: Exact-title search](#guard-2-exact-title-search)
 - [smart-orchestrator gap](#smart-orchestrator-gap)
-- [Proposed design: Rust-side dedup](#proposed-design-rust-side-dedup)
+- [Rust-side dedup](#rust-side-dedup)
 - [Configuration](#configuration)
 
 ---
@@ -19,7 +19,7 @@ task runs more than once.
 
 The `workflow-prep.yaml` sub-recipe of `default-workflow` (step
 `step-03-create-issue`) uses a two-guard idempotency pattern implemented
-entirely in Bash, with an opt-in gate between the guards (#1881). Both guards
+entirely in Bash, with an opt-in gate between the guards. Both guards
 run before any `gh issue create` call. On GitHub, Guard 1 is
 `select_github_tracking_issue` in
 `amplifier-bundle/tools/workflow_issue_tracking.sh`, and Guard 2 and the
@@ -133,60 +133,29 @@ ISSUE_URL=$(gh issue create \
 This is the primary source of duplicate issue noise. Each routing failure
 files a new issue regardless of whether an identical one already exists.
 
-## Proposed design: Rust-side dedup
+## Rust-side dedup
 
-The following types are **design specifications for future implementation**,
-not existing code.
+The [deduplication module](../../crates/amplihack-hooks/src/issue_dedup.rs) uses
+`IssueClient` to search by fingerprint, create issues and add comments.
+`Fingerprint::from_error_class` takes the first six bytes of the SHA-256
+digest of `error_type|headline|location` and encodes them as hex.
+`decide_action` considers only open matches.
 
-### `IssueClient` trait
-
-```rust
-// Proposed — not yet implemented
-pub trait IssueClient: Send + Sync {
-    /// Search for an existing issue by content fingerprint.
-    fn find_by_fingerprint(&self, fingerprint: &str) -> Result<Option<IssueRef>>;
-
-    /// Add a comment to an existing issue instead of creating a new one.
-    fn add_comment(&self, issue: u64, body: &str) -> Result<()>;
-
-    /// Create a new issue. Returns the issue URL.
-    fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<String>;
-}
-```
-
-### Fingerprint algorithm
-
-The proposed fingerprint hashes the normalized issue title and the `bug`
-label to produce a deterministic key. Same-day duplicates append a comment;
-next-day duplicates create a rollup issue referencing the original.
-
-### `GhCliClient` and `MockIssueClient`
-
-- `GhCliClient`: Production implementation that shells out to `gh`.
-- `MockIssueClient`: Test double that records calls in a `Vec<Call>`.
-
-### Decision tree (proposed)
+### Decision tree
 
 | Condition | Action |
 |---|---|
 | Fingerprint matches open issue, same calendar day | Append comment |
-| Fingerprint matches open issue, different day | Create rollup referencing original |
-| No fingerprint match | Create new issue |
+| Open matches only on other days | Create rollup referencing all open matches |
+| No open fingerprint match | Create new issue |
 
 ## Configuration
 
-### Environment variables (existing)
+### Environment variables
 
 | Variable | Default | Description |
 |---|---|---|
 | `GH_TOKEN` / `GITHUB_TOKEN` | (required) | GitHub CLI authentication |
-
-### Environment variables (proposed)
-
-| Variable | Default | Description |
-|---|---|---|
-| `AMPLIHACK_ISSUE_DEDUP` | `1` | Enable (`1`) or disable (`0`) fingerprint dedup |
-| `AMPLIHACK_ISSUE_DEDUP_WINDOW` | `86400` | Seconds within which duplicates are commented, not created |
 
 ## Related
 

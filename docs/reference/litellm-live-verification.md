@@ -1,7 +1,6 @@
 ---
 title: LiteLLM Live Verification Contract
 description: Security and evidence contract for the host-only real-client LiteLLM verifier.
-last_updated: 2026-09-02
 review_schedule: quarterly
 owner: amplihack-maintainers
 doc_type: reference

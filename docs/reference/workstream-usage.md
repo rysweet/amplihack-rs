@@ -309,8 +309,5 @@ Tests make no model or network calls. Fixtures include native stable response
 records, cumulative-only fallbacks, cache writes, missing prefixes and unknown
 ownership, and distinguish unobserved/null from non-additive partial evidence.
 
-The usage collector maintainers own additional provider/schema adapters,
-provider-exact invocation counts, reset-epoch attribution, numerical shared-PR
-allocation and optional versioned price tables. These are follow-ups; partial
-historical inputs are not represented as complete accounting. Workstream owners
+Partial historical inputs cannot establish complete usage. Workstream owners
 remain responsible for reliable manifests and completion publication.

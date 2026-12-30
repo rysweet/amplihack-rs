@@ -1,12 +1,11 @@
 ---
 title: Skill model neutrality
-last_updated: 2026-10-04
 review_schedule: quarterly
 ---
 
 # Skill model neutrality
 
-Skills inherit model selection from the user's runtime configuration. They describe required capabilities, such as tool use, structured output, or image input, without prescribing a concrete execution model. This contract covers all 130 canonical skills, nested skills, supporting examples, templates, configuration, scripts, and corresponding documentation mirrors.
+Skills inherit model selection from the user's runtime configuration. They describe required capabilities, such as tool use, structured output, or image input, without prescribing a concrete execution model. This contract covers all canonical skills, nested skills, supporting examples, templates, configuration, scripts, and corresponding documentation mirrors.
 
 For setup and validation commands, see [Configure and validate neutral skills](../howto/skill-model-neutrality.md).
 
@@ -58,7 +57,7 @@ Concrete contextual identifiers use narrow, reviewed exceptions when the detecto
 
 `amplifier-bundle/recipes/tests/test-skill-model-neutrality.sh` resolves the repository relative to its own location and takes no arguments. Bash and Python 3 are required. It reads repository content as text, imports no provider SDK, executes no scanned snippets, and makes no API requests.
 
-The guard recursively scans `amplifier-bundle/skills` and `docs/claude/skills`, including supporting text files. It enforces the reviewed count and exact inventory of 130 canonical `SKILL.md` files against the audit table and checks canonical frontmatter. Mirror files are scanned for execution selections without requiring unrelated content to be byte-identical.
+The guard recursively scans `amplifier-bundle/skills` and `docs/claude/skills`, including supporting text files. It enforces the reviewed count and exact inventory of canonical `SKILL.md` files against the audit table and checks canonical frontmatter. Mirror files are scanned for execution selections without requiring unrelated content to be byte-identical.
 
 Versioned model identifiers are rejected unless covered by an exact contextual exception. Unversioned aliases are rejected in assignments, CLI model switches, and execution-selection prose. Regression cases cover quoted keys, model families and aliases, defaults, recommendations, commands, historical exceptions, poetry, and provider API illustrations. Configuration regressions check absent, empty, whitespace-only, placeholder, and valid values through a restricted static source contract without constructing provider clients. Integration fixtures verify diagnostics, inventory drift, frontmatter overrides, and removal of configuration validation. These checks do not establish SDK runtime compatibility.
 
@@ -76,7 +75,7 @@ The audit records the full skill inventory, accessible paths, link handling, pre
 
 ## Catalog API
 
-The copied baseline loader visited direct children and skipped parse failures; recursive fail-explicit loading and structured metadata support were pending implementation at the original documentation review. This branch now implements them, with production-loader and unit evidence in the [audit](../audits/skill-model-neutrality-documentation.md). Supporting-YAML and installation corpus checks now have dedicated regressions; broader referenced-asset validation remains planned. See the audit for measured coverage.
+The production loader discovers nested skills, reports parse failures and accepts structured metadata.
 
 `amplihack_domain_agents::skill_catalog::SkillCatalog` exposes the existing
 `load(skills_dir: &Path) -> Result<Self>` entry point. Loading succeeds only when
@@ -120,7 +119,7 @@ prompt content.
 | Field | Accepted contract |
 | --- | --- |
 | `name` | Required string matching `^[a-z0-9]+(-[a-z0-9]+)*$`; unique across the catalog |
-| `description` | Optional string at the API level; absent or null loads as `None`. All 130 bundled skills supply a string; this corpus convention does not make it required for external skills. |
+| `description` | Optional string at the API level; absent or null loads as `None`. Bundled skills supply a string; this corpus convention does not make it required for external skills. |
 | `version` | Optional string; quote numeric-looking versions |
 | `argument-hint` | Optional extension YAML; existing string and sequence forms are preserved |
 | `auto_activates`, `explicit_triggers` | Lists of strings; absent lists default to empty |
@@ -157,43 +156,16 @@ token_budget:
 ---
 ```
 
-Place a Markdown prompt after this frontmatter. The example is a template for a
-new skill, not an additional member of the reviewed 130-skill inventory.
+Place a Markdown prompt after the frontmatter.
 
 ## Complete corpus acceptance
 
-The canonical inventory contains exactly 130 skill paths and 130 unique names:
-123 top-level skills and these seven nested skills:
-
-| Relative directory | Frontmatter identity |
-| --- | --- |
-| `collaboration/creating-pull-requests` | `creating-pull-requests` |
-| `development/architecting-solutions` | `architecting-solutions` |
-| `development/setting-up-projects` | `setting-up-projects` |
-| `meta-cognitive/analyzing-deeply` | `analyzing-deeply` |
-| `quality/reviewing-code` | `reviewing-code` |
-| `quality/testing-code` | `testing-code` |
-| `research/researching-topics` | `researching-topics` |
-
-Acceptance compares an independent recursive inventory with actual production
-loader results by exact names and resolved source directories. It also checks
-all 130 prompt bodies. Equal counts alone cannot detect a substituted or omitted
-skill. A missing corpus fails acceptance rather than skipping the test.
-
-Planned `skill_corpus_validation` coverage (no registered target yet) will apply repository contracts: uppercase `SKILL.md`, valid
-frontmatter, nonempty prompts, documented usage and instructions, and required
-assets. It recognizes existing section conventions rather than imposing one
-new heading template on all skills. Supporting `.yaml` and `.yml` files are
-parsed as data, including every document in multi-document files, using the
-repository's Rust YAML dependency. Non-standalone templates have individually
-recorded path/reason exclusions; exclusions never cover malformed skill
-frontmatter. No embedded example commands are executed by these checks.
-
-Planned complete-corpus installation acceptance uses isolated fixtures and verifies canonical and nested
-skills reach the published locations without modifying live installations.
-Mirror acceptance retains the issue #849 citation policy and issue #962
-byte-equality contract where applicable, alongside semantic review of changed
-skill documentation. A neutrality scan does not substitute for these checks.
+Compare an independent recursive inventory with production loader results by
+exact name, resolved directory and prompt body. Equal counts alone cannot
+detect a substituted skill. Check supporting YAML as data without executing
+embedded example commands.
+Check that mirrored skills are byte-identical and that changed documentation
+preserves the skill’s behavior. A neutrality scan cannot establish either.
 
 Validation evidence identifies the tested revision, command, exit code, exact
 coverage, YAML counts and exclusions, review findings, and unavailable tooling.

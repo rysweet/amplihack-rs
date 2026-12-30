@@ -14,7 +14,7 @@ Reference for the `quality-audit-cycle` recipe
 | `validation_threshold` | `2`                            | Minimum validators that must agree (out of 3)                 |
 | `severity_threshold`   | `medium`                       | Minimum severity to report (`low`/`medium`/`high`/`critical`) |
 | `module_loc_limit`     | `300`                          | Flag modules exceeding this LOC count                         |
-| `fix_all_per_cycle`    | `true`                         | Must fix ALL confirmed findings before next cycle (#2842)     |
+| `fix_all_per_cycle`    | `true`                         | Must fix ALL confirmed findings before next cycle     |
 | `categories`           | (all)                          | Comma-separated category filter                               |
 | `output_dir`           | `./eval_results/quality_audit` | Where to write audit output files                             |
 
@@ -55,7 +55,7 @@ Cycle 3+: seek(deepest) → validate(×3) → merge → fix → verify → accum
   emerged in the current cycle.
 - **Stop** at `max_cycles` unconditionally.
 
-### merge-validations: Validator-Output Normalization (#833)
+### merge-validations: Validator-Output Normalization
 
 The three validator agents are prompted to emit a JSON verdict object, but
 agent output is free-form text: the JSON usually arrives wrapped in a
@@ -63,15 +63,12 @@ agent output is free-form text: the JSON usually arrives wrapped in a
 several concatenated JSON values. Feeding that raw text straight to
 `jq --slurpfile` aborts the whole audit cycle with
 `jq: Bad JSON in --slurpfile ... Invalid numeric literal at line 1, column 4`,
-discarding the seek and validation work already done (#833).
+discarding the seek and validation work already done.
 
 Before merging, the step normalizes each validator's raw output to a single
 JSON verdict object using a **self-contained** `extract_verdict()` shell
-function. The function depends only on `jq` and `sed` — both already required
-by the step — and on **no external binary**. (The earlier #820 attempt routed
-extraction through `amplihack orch helper extract-json`; when that binary was
-not on `PATH`, all three validators silently degraded to `{}`, masking real
-findings. #833 removes that dependency entirely.)
+function. It needs only `jq` and `sed`, so missing `amplihack` on `PATH`
+cannot turn valid findings into empty verdicts.
 
 #### Tiered extraction
 
@@ -198,7 +195,7 @@ The step retains all hardening introduced for earlier safety fixes:
 - A defensive input-size cap is applied before the Tier-3 brace scan to avoid
   pathological CPU/disk use on multi-megabyte blobs.
 
-### verify-fixes: Git Diff Cross-Check (#646)
+### verify-fixes: Git Diff Cross-Check
 
 The `verify-fixes` step performs a two-layer verification:
 
@@ -229,7 +226,7 @@ The `verify-fixes` step performs a two-layer verification:
 | > 0              | 1 (dirty)             | Normal jq-only evaluation (git confirms real changes) |
 | 0                | 1 (dirty)             | Normal jq-only evaluation (changes from other sources ignored) |
 
-### run-recursive-cycle: Subprocess Invocation (#646)
+### run-recursive-cycle: Subprocess Invocation
 
 The `run-recursive-cycle` step re-invokes the quality-audit-cycle recipe for
 the next cycle. It uses `type: bash` with a subprocess call instead of
@@ -246,7 +243,7 @@ directly into `output: "final_report"`.
 
 **What bounds the recursion:**
 
-No time limit ends the nested run (issue #3869). Each nested run is started
+No time limit ends the nested run. Each nested run is started
 with `cycle_number` one higher than its parent's, and `recurse-decision`
 returns `STOP` once `cycle_number` reaches `max_cycles` (default `6`). The
 recursion is therefore at most `max_cycles` runs deep. To stop a run sooner,

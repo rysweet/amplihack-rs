@@ -17,7 +17,7 @@ Field-level contract for canonical execution roots, GitHub identity gating, and 
 
 ## Workflow Context Inputs
 
-These inputs matter to the issue 107 guardrails.
+These inputs matter to the guardrails.
 
 | Field                 | Type  | Required                           | Meaning                                                                                                 |
 | --------------------- | ----- | ---------------------------------- | ------------------------------------------------------------------------------------------------------- |

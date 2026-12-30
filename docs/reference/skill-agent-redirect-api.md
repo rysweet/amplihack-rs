@@ -11,7 +11,7 @@ See the [feature overview](../features/skill-to-agent-redirect.md) for the conce
 | File                                            | Role                                                                                  |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `crates/amplihack-hooks/src/known_agents.rs`    | Compile-time registry of amplihack agent names + membership API.                      |
-| `amplifier-bundle/skills/**/SKILL.md`           | Runtime source of truth for skill identity — scanned by `bundled_skill_names()` for precedence (issue #863). No hardcoded skill registry. |
+| `amplifier-bundle/skills/**/SKILL.md`           | Runtime source of truth for skill identity — scanned by `bundled_skill_names()` for precedence. No hardcoded skill registry. |
 | `crates/amplihack-hooks/src/pre_tool_use/mod.rs`| `check_skill_redirect()` helper wired into the `PreToolUse` `process()` flow.          |
 | `crates/amplihack-hooks/src/lib.rs`             | Registers `pub mod known_agents;`.                                                     |
 
@@ -113,14 +113,14 @@ Semantics:
 3. Apply the predicate:
    ```rust
    // Skill precedence: only redirect agent-only names. The skill set is
-   // scanned from the on-disk skills directory at runtime (issue #863),
+   // scanned from the on-disk skills directory at runtime,
    // so the directory is the single source of truth, not a hardcoded list.
    if is_amplihack_agent(name) && !bundled_skill_names().contains(name) {
        // build redirect
    }
    ```
 4. On match, return `deny(<SKILL_IS_AGENT_REDIRECT with name substituted>)`,
-   the shared PreToolUse refusal (#1773); see [Output Contract](#output-contract).
+   the shared PreToolUse refusal; see [Output Contract](#output-contract).
    where `name` is sanitized to `[A-Za-z0-9-]` before substitution.
 
 ### Wiring
@@ -159,7 +159,7 @@ Placing the check before the `Bash` gate is required because `Skill` is not `Bas
 
 ## Output Contract
 
-A matched redirect produces the standard `PreToolUse` deny (#1773), which
+A matched redirect produces the standard `PreToolUse` deny, which
 Claude Code, Copilot and Codex all act on. The hook exits 0. `M` is the
 redirect message with the name substituted:
 
@@ -187,7 +187,7 @@ A non-match produces an empty object (`{}`), identical to any other allowed non-
 
 - **Total parsing.** Name extraction uses `Option` accessors only — no `unwrap`, `expect`, or indexing. Missing/non-string/null inputs pass through.
 - **Pure lookup.** `is_amplihack_agent` is a `binary_search` over a static `&[&str]`. No regex, path traversal, format-string, or shell evaluation — no injection vector.
-- **Bounded, fail-open filesystem scan.** Agent names are compile-time constants. The skill set is derived at runtime by scanning the bundled skills directory (issue #863): the walk does **not** follow symlinks, is depth-bounded (`MAX_SKILL_SCAN_DEPTH`), reads only `SKILL.md` frontmatter as opaque text, and fails open (unreadable roots or files are skipped). The parsed skill name is used solely for set membership — never to build a filesystem path, command, or URL — so a hostile `name` stays inert data.
+- **Bounded, fail-open filesystem scan.** Agent names are compile-time constants. The skill set is derived at runtime by scanning the bundled skills directory: the walk does **not** follow symlinks, is depth-bounded (`MAX_SKILL_SCAN_DEPTH`), reads only `SKILL.md` frontmatter as opaque text, and fails open (unreadable roots or files are skipped). The parsed skill name is used solely for set membership — never to build a filesystem path, command, or URL — so a hostile `name` stays inert data.
 - **Non-reflective message.** The redirect emits a static template plus the bare sanitized name (`[A-Za-z0-9-]`), never the full tool input, to avoid leaking surrounding prompt content into logs or transcripts.
 - **No persistence.** The registry holds public agent names only; the hook performs no disk or database writes and adds no new log sinks beyond existing `tracing`.
 

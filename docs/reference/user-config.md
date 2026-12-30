@@ -422,8 +422,7 @@ flag to turn a configured `true` off for one run. Use
 
 ### recipe.step_timeout
 
-A value, in seconds, exported to the recipe runner. It has no effect (issue
-#3869): the runner only records it, no step has a time limit, and when any of
+The runner records this value in seconds. No step has a time limit. When any of
 the three below is set `recipe run` prints one warning line at start. The
 first of these wins:
 
@@ -473,10 +472,9 @@ Whether a recipe agent step that fails on a Claude usage limit waits, for
 the reset, for another login with capacity, or for the login in `~/.claude`
 to change, and runs once more, instead of ending the run. See the
 [usage-limit wait](./profile-command.md#usage-limit-wait). With no setting
-in the environment or a file, it is on. `CI` does not turn it off
-(issue #2911): it used to, but amplihack's delegation layer exports
-`CI=true` to every delegated `claude -p`, so a recipe run started from one
-ended at its first limit. Setting it to `false` is the one way to let a limit end a step,
+in the environment or a file, it is on. `CI=true` does not disable waits
+because the delegation layer sets it for every delegated `claude -p`.
+Set the option to `false` to let a limit end a step,
 and that is intended: the limit result is passed up at once
 (`skipped reason=disabled`) and the run is recorded as resumable with the
 cause `usage_limit`. The environment variable also accepts `1` and `0`.
@@ -520,7 +518,7 @@ amplihack config set model.force claude-sonnet-5-5
 ```
 
 This is the only setting that replaces a concrete `--model` already on a
-launched command line, which is a deliberate exception to issue #1527. It
+launched command line. It
 fires only from your own user file or your own environment, and the stderr
 line names it as the origin:
 
@@ -1027,10 +1025,9 @@ have just cloned, so it is trusted less.
 
 ## Migration from ~/.amplihack/config
 
-Earlier versions saved the NODE_OPTIONS consent in `~/.amplihack/config` as
-JSON (`node_options_consent`, `node_options_limit_mb`). Every amplihack
-process that loads the config checks that file. When it holds either key, the
-process migrates it:
+When loading the config, amplihack checks `~/.amplihack/config` for the JSON
+keys `node_options_consent` and `node_options_limit_mb`. If either is present,
+amplihack migrates the settings as follows.
 
 1. It parses the JSON. A file that is not a JSON object, or has values of the
    wrong type, is reported as a config problem and left untouched. It never

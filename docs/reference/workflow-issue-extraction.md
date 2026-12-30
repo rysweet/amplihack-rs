@@ -26,8 +26,8 @@ preserves a local-prefixed tracking reference for local/unsupported repositories
 
 Step `03b` accepts the `issue_creation` output from step 03 plus the original
 `task_description`. For GitHub and Azure DevOps outputs, it produces a
-canonical `issue_number` integer. For local tracking outputs, it preserves
-`tracking_reference` / `tracking_issue` and leaves `issue_number` empty.
+numeric identifier. For local tracking it writes the full local reference
+to `issue_number`.
 
 ```
 issue_creation + task_description ──► 03b extraction ──► issue_number or local reference
@@ -60,9 +60,9 @@ Supported `issue_creation` formats:
 | `https://github.com/owner/repo/pull/N` | Uses `gh pr view` to read the first closing issue; falls back to PR number `N` if no closing issue resolves |
 | `https://dev.azure.com/org/project/_workitems/edit/N` | Extracts `N` from `/_workitems/edit/N` without a network call |
 | `AB#N` | Extracts `N` without a network call |
-| Structured local metadata with `tracking_system=local` plus a valid local-prefixed `tracking_reference` or `tracking_issue` | Preserves local tracking metadata; leaves `issue_number` empty |
-| Local reference `tracking_reference=local-*` or `tracking_issue=local-*` | Preserves the local reference; leaves `issue_number` empty |
-| Legacy reference `tracking_reference=local-tracking:*` or `tracking_issue=local-tracking:*` | Preserves the local reference; leaves `issue_number` empty |
+| Structured local metadata with `tracking_system=local` plus a valid local-prefixed `tracking_reference` or `tracking_issue` | Returns the full local reference |
+| Local reference `tracking_reference=local-*` or `tracking_issue=local-*` | Returns the full local reference |
+| Legacy reference `tracking_reference=local-tracking:*` or `tracking_issue=local-tracking:*` | Returns the full local reference |
 
 ```
 Input:  "https://github.com/rysweet/amplihack-rs/issues/3960"
@@ -129,7 +129,7 @@ compatibility.
 | GitHub PR fallback | `https://github.com/owner/repo/pull/4143` | First closing issue, or `4143` if none resolves |
 | Azure DevOps work item URL | `https://dev.azure.com/org/project/_workitems/edit/12345` | `12345` |
 | Azure Boards shorthand | `AB#12345` | `12345` |
-| Local metadata | `tracking_system=local` plus `tracking_reference=local-482193`, `tracking_issue=local-482193`, `issue_creation=local-tracking`, and `issue_number=` | Preserved local tracking metadata; empty `issue_number` |
+| Local metadata | `tracking_system=local` plus `tracking_reference=local-482193`, `tracking_issue=local-482193`, `issue_creation=local-tracking`, and `issue_number=` | `local-482193` |
 | Compatibility Azure Boards reference | `AB#12345` in `task_description` | `12345` |
 | Compatibility bare reference | `#12345` in `task_description` | `12345` |
 
@@ -141,41 +141,10 @@ known work item without requiring a live Azure CLI lookup.
 
 ## Output Contract
 
-After step `03b` completes, the workflow context contains:
-
-| Field | Type | Description |
-| ----- | ---- | ----------- |
-| `issue_number` | `int` or empty string | Numeric provider ID for GitHub/AzDO, empty for local tracking |
-| `tracking_reference` | `string`, optional | Authoritative local tracking reference when Step 03 emits one |
-| `tracking_issue` | `string`, optional | Local tracking issue/reference alias preserved from step 03 |
-| `tracking_system` | `string`, optional | `local` when step 03 selected local tracking |
-
-### Example output
-
-```json
-{
-  "issue_number": 3960
-}
-```
-
-For local tracking:
-
-```json
-{
-  "tracking_system": "local",
-  "tracking_reference": "local-482193",
-  "tracking_issue": "local-482193",
-  "issue_number": ""
-}
-```
-
-If extraction fails, step 03b exits non-zero and prints the unparseable
-`issue_creation` value to stderr.
-
-These fields must be declared in the parent workflow context so they propagate
-past `workflow-prep`. Downstream steps use `issue_number` for GitHub/Azure
-DevOps, and `tracking_reference` / `tracking_issue` for local branch names,
-commit messages, publish output, and final status.
+`workflow-prep.yaml` stores the output of `step-03b-extract-issue-number`
+as `issue_number`. It contains digits for a remote item or the complete
+local identifier, such as `local-482193`. On failure the step exits nonzero
+and prints a redacted excerpt of up to 4,000 bytes to stderr.
 
 ### Local detection contract
 
@@ -297,8 +266,7 @@ issue_creation: |
 
 ```
 local tracking match: tracking_reference=local-482193
-tracking_reference: local-482193
-issue_number: ""
+issue_number: local-482193
 ```
 
 ---
@@ -312,12 +280,10 @@ task_description: "Add config parser"
 
 ```
 legacy local tracking match: tracking_reference=local-tracking:123
-tracking_reference: local-tracking:123
-issue_number: ""
+issue_number: local-tracking:123
 ```
 
-The numeric suffix is preserved as part of the local reference. It is not copied
-to `issue_number`.
+The numeric suffix remains part of the local reference.
 
 ---
 
@@ -370,9 +336,9 @@ to GitHub issue and PR patterns:
 | GitHub PR | `https://github.com/owner/repo/pull/N` | `pull/([0-9]+)` plus closing-issue lookup |
 | Azure DevOps | `https://dev.azure.com/org/project/_workitems/edit/N` | `_workitems/edit/([0-9]+)` |
 | Azure DevOps | `AB#N` | `AB#([0-9]+)` |
-| Local | Structured metadata with `tracking_system=local` plus `tracking_reference=local-*` or `tracking_issue=local-*` | Preserve the local reference; leave `issue_number` empty |
-| Local | `tracking_reference=local-*` or `tracking_issue=local-*` | Preserve the local reference; leave `issue_number` empty |
-| Local legacy | `local-tracking:*` | Preserve the local reference; leave `issue_number` empty |
+| Local | Structured metadata with `tracking_system=local` plus `tracking_reference=local-*` or `tracking_issue=local-*` | Return the entire local reference |
+| Local | `tracking_reference=local-*` or `tracking_issue=local-*` | Return the entire local reference |
+| Local legacy | `local-tracking:*` | Return the entire local reference |
 
 The remote `issue_number` output contract is unchanged: GitHub and Azure DevOps
 produce plain integers. Local tracking intentionally does not. See
@@ -388,22 +354,4 @@ details.
   workflow)
 - [How to Configure Workflow Execution Guardrails](../howto/configure-hooks.md)
 - [Default Workflow](../concepts/default-workflow.md) — full step list
-- [Lock Session ID Sanitization](security-recommendations.md)
-  — the security fix delivered alongside this extraction improvement (PR #4143)
 - [Multi-Provider Workflow Reference](multi-provider-workflow.md) — provider detection and routing
-- Issues [#3960](https://github.com/rysweet/amplihack-rs/issues/3960) and
-  [#3983](https://github.com/rysweet/amplihack-rs/issues/3983) — originating work
-- PR [#4143](https://github.com/rysweet/amplihack-rs/pull/4143) — implementation
-
----
-
-**Metadata**
-
-| Field       | Value                                                         |
-| ----------- | ------------------------------------------------------------- |
-| Status      | Issue #718 target contract                                    |
-| Issues      | #3960, #3983, #718                                            |
-| PR          | #4143                                                         |
-| Recipe file | `amplifier-bundle/recipes/default-workflow.yaml` (step `03b`) |
-| Test file   | `amplifier-bundle/tools/test_default_workflow_fixes.py`       |
-| Gadugi spec | `tests/gadugi/lock-recovery-and-issue-extraction.yaml`        |

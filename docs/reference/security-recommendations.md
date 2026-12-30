@@ -135,5 +135,5 @@ The logging subsystem enforces:
 ## Related
 
 - [Security Context Preservation](../concepts/security-context-preservation.md) — ReDoS and input validation protections
-- [Security Audit: Copilot CLI Flags](../reference/security-audit-copilot-cli-flags.md) — flag isolation review
+- Use the active CLI’s permission flags. Prompt instructions alone cannot block tool calls.
 - [Environment Variables](../reference/environment-variables.md) — all configurable env vars

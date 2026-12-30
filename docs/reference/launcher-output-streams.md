@@ -8,8 +8,7 @@ still add other text to stdout; see [Known exceptions](#known-exceptions).
 This contract matters most for recipe agent steps. The recipe runner captures
 the stdout of `amplihack claude --dangerously-skip-permissions -p <prompt>` as
 the step's result, so a launcher line on stdout would become part of that
-result. Issue #2585 moved the last launch-path notices off stdout; see also
-issues #2575 and #2556.
+result.
 
 ## Contents
 
@@ -83,7 +82,7 @@ through `tracing`, and are unchanged.
 
 The blarify banner ends with a flush of stderr. When indexing runs in the
 background, the indexer child process has its stdout and stderr set to
-`Stdio::null()`. Synchronous indexing does not (issue #2609); see
+`Stdio::null()`. Synchronous indexing does not; see
 [Known exceptions](#known-exceptions).
 
 ## Output that stays on stdout
@@ -99,9 +98,7 @@ These are output the user asked for, or are not on the launch path:
 
 ## Known exceptions
 
-These paths can still write to stdout during a launch, and are outside the
-scope of issue #2585. Both are tracked in
-[#2609](https://github.com/rysweet/amplihack-rs/issues/2609):
+These paths can write to stdout during a launch.
 
 | Path | What reaches stdout |
 | ---- | ------------------- |

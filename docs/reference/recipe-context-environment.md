@@ -52,26 +52,17 @@ steps may use either form interchangeably. The export happens once on the
 `recipe-runner-rs` subprocess and is inherited by every nested shell step,
 including those launched from sub-recipes.
 
-### The aggregate-size failure (issue #1023)
+### The aggregate-size failure
 
-Exporting every context value protected each *individual* value against
-`E2BIG` (the per-variable cap, see [rule 6](#key-transformation-rules)), but the
-mirror originally had **no aggregate cap**. `recipe-runner-rs` inherits the whole
-environment and re-exports it to every bash step (`Command::envs(child_env)`), so
-in a long workflow the cumulative environment grows until the total argv+envp
-size crosses the kernel's `ARG_MAX` limit. The *first* small bash step can spawn
-fine, but a *late* step — for example `step-19d-verification-gate`, after all the
-real work is already done — fails at spawn time with:
+A per-variable cap alone cannot prevent `E2BIG`. The runner inherits the
+whole environment and exports it to bash steps. If the combined arguments
+and environment exceed `ARG_MAX`, even a short command fails to start.
 
 ```
 Argument list too long (os error 7)
 ```
 
-This is a **false failure**: the recipe is reported as failed even though every
-meaningful step succeeded. The runner-side analysis is in
-[rysweet/amplihack-recipe-runner#130](https://github.com/rysweet/amplihack-recipe-runner/issues/130);
-because the runner inherits its environment from `amplihack recipe run`, the
-**primary** fix belongs here, on the CLI side, and is described in
+The CLI limits what it exports to the runner. See
 [Aggregate environment budget](#aggregate-environment-budget).
 
 ---
@@ -177,7 +168,7 @@ into those names would be a code-execution vector. The exporter therefore
 never sets any name beginning with `AMPLIHACK_` (those are owned by the
 subprocess environment builder). A context key in the `AMPLIHACK_` namespace
 passed to `amplihack recipe run` (`-c`/`--set` or `--context-file`) is not
-skipped: the run stops before the runner starts (issue #1567).
+skipped: the run stops before the runner starts.
 
 | Category | Reserved names |
 |----------|----------------|
@@ -214,7 +205,7 @@ value from triggering `E2BIG`, but it cannot stop the *sum* of many valid values
 from overflowing the kernel's total `argv + envp` limit (`ARG_MAX`). Because
 `recipe-runner-rs` inherits this environment and re-exports it to **every** bash
 step, an unbounded mirror made late steps in long workflows fail with
-`Argument list too long (os error 7)` (issue #1023). The aggregate budget is the
+`Argument list too long (os error 7)`. The aggregate budget is the
 fix: the exporter admits context pairs only up to a runtime-derived byte budget
 that keeps the whole inherited environment comfortably under `ARG_MAX`.
 
@@ -305,7 +296,7 @@ Every dropped value — essential-exceeds notwithstanding — remains available 
 the recipe via the unchanged `--set` delivery path, so
 `{{placeholder}}` substitution is unaffected. **Only the environment mirror is
 trimmed**, never the runner's view of the context. This is the same contract as
-the per-value cap in [rule 5](#key-transformation-rules) (issue #784).
+the per-value cap in [rule 5](#key-transformation-rules).
 
 ### Worked example
 
@@ -539,7 +530,7 @@ fn inherited_env_bytes() -> usize;
 fn resolve_context_env_budget() -> usize;
 ```
 
-Documented constants (all `SCREAMING_SNAKE`, cited to issue #1023):
+Documented constants (all `SCREAMING_SNAKE`):
 
 ```rust
 /// Per-envp-entry overhead: `=` + trailing NUL + one 64-bit pointer slot + slack.
@@ -737,7 +728,7 @@ Additional notes:
 
 Every context pair is delivered as a `--set` argument for `{{placeholder}}`
 substitution, including every value the mirror drops; a pair longer than one
-argument (131072 bytes) is refused before the runner starts (issue #1570). The aggregate budget guarantees the mirror never pushes
+argument (131072 bytes) is refused before the runner starts. The aggregate budget guarantees the mirror never pushes
 the inherited environment past `ARG_MAX`, so late shell steps no longer fail with
 `Argument list too long (os error 7)`.
 

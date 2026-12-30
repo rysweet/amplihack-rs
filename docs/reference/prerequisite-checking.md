@@ -1,8 +1,5 @@
 # Prerequisite Checking System
 
-**Last Updated**: 2026-02-03
-**Version**: 0.9.0
-
 ## Overview
 
 The prerequisite checking system ensures all required tools are installed before launching amplihack. It provides cross-platform detection, interactive installation, and comprehensive error handling.

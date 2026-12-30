@@ -1,7 +1,6 @@
 ---
 title: resolve-bundle-asset command reference
 description: Resolve amplihack bundle assets and legacy parity aliases from native Rust tools.
-last_updated: 2026-06-05
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: reference

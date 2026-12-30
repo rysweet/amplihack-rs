@@ -6,8 +6,6 @@ flow. It is implemented by `apply_pr_labels_best_effort()` in
 `amplifier-bundle/tools/workflow_publish_pr.sh` and driven entirely by the
 `WORKFLOW_PR_LABELS` environment variable.
 
-Updated: 2026-11-18
-
 ## Contents
 
 - [Overview](#overview)
@@ -49,12 +47,11 @@ whitespace-trimming, or per-label loop.
 
 Contract details:
 
-- The value is a comma-separated string, e.g. `simard-autonomous` or
-  `simard-autonomous,needs-review`.
+- The value is a comma-separated string, e.g. `autonomous` or
+  `autonomous,needs-review`.
 - The caller owns the label policy. The bundle stays policy-free: it applies
   exactly what the caller configured and nothing more.
-- The variable name is stable. Callers such as Simard set it directly; it is
-  never renamed or repurposed.
+- Callers set `WORKFLOW_PR_LABELS` directly.
 - Values are passed to `gh` as argument data (via `execve`), never evaluated as
   shell, so no shell metacharacter in a label value is interpreted.
 
@@ -156,12 +153,8 @@ list. There is no shell-side `tr`/`while read`/`sed` parsing, no per-label loop,
 and no whitespace trimming — the CSV reaches `gh` verbatim, and a multi-label
 value results in exactly one `gh` invocation.
 
-> **Behavior change from the previous implementation.** The earlier helper
-> hand-split the CSV and trimmed surrounding whitespace around each
-> comma-separated entry before applying it. The simplified helper does not trim:
-> the CSV is handed to `gh` verbatim, so any padding inside the value (for
-> example `"a, b"`) is passed on as-is rather than being cleaned up by the
-> bundle. Callers must therefore supply a clean, un-padded CSV such as `"a,b"`.
+> Supply unpadded CSV such as `"a,b"`. The helper passes the string to `gh`
+> verbatim, including any spaces after commas.
 
 ## Lifecycle integration
 
@@ -192,15 +185,15 @@ git remote. This seam is unchanged by the labeling simplification.
 Apply a single durable self-merge marker:
 
 ```bash
-export WORKFLOW_PR_LABELS="simard-autonomous"
-# publish flow runs; on success the PR is labeled `simard-autonomous`
+export WORKFLOW_PR_LABELS="autonomous"
+# publish flow runs; on success the PR is labeled `autonomous`
 ```
 
 Apply multiple labels in one call (split by `gh`):
 
 ```bash
-export WORKFLOW_PR_LABELS="simard-autonomous,needs-review"
-# one `gh pr edit <n> --add-label "simard-autonomous,needs-review"` invocation
+export WORKFLOW_PR_LABELS="autonomous,needs-review"
+# one `gh pr edit <n> --add-label "autonomous,needs-review"` invocation
 ```
 
 Disable labeling (no-op):
@@ -216,11 +209,7 @@ unset WORKFLOW_PR_LABELS      # or: export WORKFLOW_PR_LABELS=""
   author or its base. An adopted PR can receive configured labels even when
   its base is forbidden or has not been fetched; finalization checks the base
   later. A label-driven merge consumer must enforce author and base policy
-  itself. The adoption fix (#2784) preserves this labeling contract without
-  adding a guard. Author validation is tracked in
-  [#2789](https://github.com/rysweet/amplihack-rs/issues/2789); auto-drive's
-  separate base-policy gap is tracked in
-  [#2790](https://github.com/rysweet/amplihack-rs/issues/2790).
+  itself.
 - **Deterministic stamp, never agentic.** Labeling is a deterministic stamp with
   no judgment. It is never an LLM/agentic step. The merge-queue discriminator
   that consumes this label must stay deterministic so that an agent can never
@@ -247,8 +236,6 @@ The following are explicitly out of scope for this helper:
   `gh pr edit`.
 - **No agentic labeling.** See [Security considerations](#security-considerations).
 - **No renaming or repurposing** of `WORKFLOW_PR_LABELS`.
-- **No caller changes.** Callers such as Simard continue to set
-  `WORKFLOW_PR_LABELS` exactly as before.
 
 ## Testing
 
@@ -277,10 +264,6 @@ Contract verified by the test:
 6. **`OPEN` PR state.** The PR is labeled (one call).
 7. **Failing label edit.** A failing `gh pr edit` is best-effort — the function
    still returns `0` and never aborts the publish.
-
-The obsolete cases that exercised the removed shell-side parser — multi-label
-whitespace-trimming and per-label fan-out call counts — are gone, because there
-is no longer a shell parser to test; `gh` owns the splitting.
 
 Adopted-PR labeling is covered by the `labels_*` cases in
 `tests/integration/issue_2306_publish/existing_pr_other_base.rs`, which run the

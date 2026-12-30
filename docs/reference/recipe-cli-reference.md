@@ -2,7 +2,6 @@
 title: Recipe CLI Reference
 description: Recipe commands, operator guidance, text encoding and validation rules.
 type: reference
-updated: 2026-11-12
 ---
 
 # Recipe CLI Reference
@@ -75,7 +74,7 @@ amplihack recipe run <RECIPE> [--context-file PATH] [--context-from-file KEY=PAT
 | `--verbose`, `-v` | Add diagnostic detail to progress output | `false` |
 | `--format <format>`, `-f <format>` | Final stdout format: `table`, `json`, or `yaml` | `table` |
 | `--working-dir <dir>`, `-w <dir>` | Working directory for recipe execution | current directory |
-| `--step-timeout <seconds>` | Has no effect (issue #3869); a warning line says so. Sets `AMPLIHACK_STEP_TIMEOUT` for the runner, which only records it | omitted |
+| `--step-timeout <seconds>` | Has no effect; a warning line says so. Sets `AMPLIHACK_STEP_TIMEOUT` for the runner, which only records it | omitted |
 
 Short context uses repeated `KEY=VALUE` flags:
 
@@ -139,9 +138,8 @@ from `-c`, `--context-file` and `--context-from-file` and exits `1` before it
 creates a worktree, a state directory or a tmux pane, and before any step,
 `git` or `gh` command runs.
 
-| Key | Removed by | Why |
-| --- | --- | --- |
-| `should_publish` | #1976 (decision 17.113) | No step ever read it. A run passed `should_publish=false` still pushed, opened a PR and posted comments. |
+`should_publish` cannot disable pushes, PR creation or comments. Only the
+workflow’s internal terminal-state output controls publication.
 
 Every value is refused, including `true`, an empty value and `True`. The match
 is on the key only: the text before the first `=`, with surrounding spaces
@@ -152,7 +150,7 @@ ordinary keys and are not refused.
 $ amplihack recipe run default-workflow \
     -c task_description="Fix flaky retry tests" \
     -c should_publish=false
-Error: context key 'should_publish' was removed by #1976 (decision 17.113). It never stopped a run from publishing; do not rely on it. Remove '-c should_publish=…' from the command.
+Error: context key 'should_publish' was removed …. It never stopped a run from publishing; do not rely on it. Remove '-c should_publish=…' from the command.
 $ echo $?
 1
 ```
@@ -665,8 +663,7 @@ case. A pull request number alone never matches. Git is run in that folder only
 when it is owned by you and is not writable by group or others. A live run that
 records the number in any other folder is not looked up: a warning names its
 session, the folder and the reason, and the run can be guided by its session
-name. `recipe guidance show <PR URL>` prints the same warning. Pointers have recorded the pull
-request of the run's context since #761, so runs started by 1.2.215 are found.
+name. `recipe guidance show <PR URL>` prints the same warning.
 A run whose pointer records no pull request (a drive that opened the pull
 request itself) is found through its goal record instead: the
 `guidance_target` of the newest readable `goal.json` under the run folder's
@@ -826,7 +823,7 @@ receive guidance.
 | GitHub Copilot CLI, no `-p` or `-i`, prompt piped on stdin | After the caller's stdin closes, as for Claude print mode. The help of the pinned Copilot CLI (1.0.114) names piped stdin as a prompt source beside `-i` and `-p`, and Copilot CLI 1.0.114 and 1.0.115 were seen to read a block after the piped prompt. That depends on Copilot, so it is checked by a test run by hand against the installed Copilot, not in CI; see [Checking Copilot's stdin](#checking-copilots-stdin). Delivery is reported only once the block was written in full, so for this route "read" means written in full to Copilot's stdin. If Copilot closed its stdin first, the launch is recorded as a `trailer_not_written` drop. With nothing on stdin it is a `no_prompt_on_stdin` drop. |
 | GitHub Copilot CLI, `-p` with a file reference (the runner's form) | The recipe runner starts every Copilot step as `-p "Read and follow the complete instructions in the file <path>. ..."`. The launcher reads that file, writes its text with the block after it to a private 0600 file, and points Copilot at the copy, granting its folder with `--add-dir` (or relying on path access under the external LiteLLM gateway). The runner's file is never written. If the file cannot be read or the copy cannot be written, the caller's reference is passed on unchanged and the launch is recorded as a `prompt_file_not_copied` drop. With no private file Copilot could open (the gateway without path access), it is a `launch_form_unsupported` drop. |
 | GitHub Copilot CLI, `-i` | No guidance; recorded as a `launch_form_unsupported` drop. |
-| Claude Code with `--input-format` other than `text` | No guidance; recorded as a `launch_form_unsupported` drop. With `stream-json` input (#3036), stdin is a stream of JSON lines, and plain text after it would corrupt the stream. |
+| Claude Code with `--input-format` other than `text` | No guidance; recorded as a `launch_form_unsupported` drop. With `stream-json` input, stdin is a stream of JSON lines, and plain text after it would corrupt the stream. |
 | Codex | Only for `codex exec … -`, where the prompt is read from stdin and `-` is the last argument: after the caller's stdin closes, the block is written, if that stdin gave text. The stderr line above and the `guidance_injected` record are written once the block has been written and flushed to Codex's stdin in full, before that stdin is closed. If Codex closed its stdin first, neither is written and the launch is recorded as a `trailer_not_written` drop. With nothing on stdin, it is a `no_prompt_on_stdin` drop. Other Codex forms take guidance through their hooks when they have amplihack's hooks, and are recorded as drops otherwise. |
 
 Every runner agent step therefore takes guidance, whether its prompt arrives in
@@ -875,16 +872,12 @@ Copilot upgrade:
 $ cargo test -p amplihack-cli --test cli_integration -- --ignored issue_3162_copilot_stdin_live
 ```
 
-Until that check has an automated form, a Copilot release that stops reading
-past the first prompt would still be reported as read, because the block was
-written in full. Issue
-[#3225](https://github.com/rysweet/amplihack-rs/issues/3225) tracks the
-automated check.
+A full write counts as read even if the CLI ignores input after the first prompt.
 
 ### Guidance for a running step
 
 An entry appended while an agent step runs reaches that step at its next
-tool call or prompt, once (issue #3435). Each agent launch inside a recipe
+tool call or prompt, once. Each agent launch inside a recipe
 run gets a new step id, which the launcher exports to the agent as
 [`AMPLIHACK_GUIDANCE_STEP_ID`](./environment-variables.md#amplihack_guidance_step_id).
 The step's PostToolUse and UserPromptSubmit hooks run the internal command
@@ -1592,7 +1585,7 @@ exit codes are unchanged.
 ## amplihack recipe waiting
 
 List the runs on this host that wait for an owner, a service event or
-guidance, and the runs that ended with open decisions (issue #3364). The
+guidance, and the runs that ended with open decisions. The
 command is read-only and is allowed inside recipe runs.
 
 ```bash
@@ -1668,7 +1661,7 @@ at most once for each pull request it lists.
 ## amplihack recipe await, resume and close-run
 
 Pause a run on an event, start it again, and close it once its pull request
-is merged or closed (issue #3931). The full contract is
+is merged or closed. The full contract is
 [Await-Answer](./await-answer.md).
 
 ```bash
@@ -1781,7 +1774,7 @@ amplihack recipe show default-workflow --format yaml
 | --- | --- | --- |
 | `RECIPE_RUNNER_RS_PATH` | `run` | Absolute path to a `recipe-runner-rs` binary. Used before `$PATH` lookup. |
 | `AMPLIHACK_RECIPE_RUN_ID` | runner child process | Stable UUID generated by `amplihack recipe run` and injected into the child. Treat as read-only. |
-| `AMPLIHACK_STEP_TIMEOUT` | runner child process | Set by `--step-timeout`. Has no effect (issue #3869): the runner only records it, and a set value prints one warning line at start. |
+| `AMPLIHACK_STEP_TIMEOUT` | runner child process | Set by `--step-timeout`. Has no effect: the runner only records it, and a set value prints one warning line at start. |
 | `AMPLIHACK_RECIPE_HEARTBEAT_INTERVAL_SECONDS` | runner | Heartbeat interval in seconds. `0` disables heartbeat lines. |
 | `AMPLIHACK_RECIPE_SNIPPET_LINES` | runner | Maximum recent output lines retained per child source and stream. |
 | `AMPLIHACK_RECIPE_SNIPPET_BYTES` | runner | Maximum recent output bytes retained per child source and stream. |

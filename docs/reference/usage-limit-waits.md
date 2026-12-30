@@ -49,13 +49,13 @@ task-oriented guidance is in the
 - [The timed parts that remain](#the-timed-parts-that-remain)
 - [A wait has no length setting](#a-wait-has-no-length-setting)
 - [Codex limit messages](#codex-limit-messages)
-- [Removed endings](#removed-endings)
 - [Harness overflow](#harness-overflow)
     - [When a step overflows](#when-a-step-overflows)
     - [Which harness runs it](#which-harness-runs-it)
     - [Later steps of the run](#later-steps-of-the-run)
     - [A limit on the overflow harness](#a-limit-on-the-overflow-harness)
     - [What is recorded](#what-is-recorded)
+- [Removed endings](#removed-endings)
 - [Limits of this behaviour](#limits-of-this-behaviour)
 
 ## What ends a step and what does not
@@ -83,12 +83,8 @@ the failure `usage_limit` and records the run as resumable, so the same
 command launched again resumes at the step. Nothing in amplihack writes the
 key or its variable; only an operator does.
 
-`CI` does not turn the wait off. It used to, by default, and wrote
-`skipped reason=ci`. A step under `CI=true` now waits like any other
-([#2911](https://github.com/rysweet/amplihack-rs/issues/2911)), because `CI`
-is exported by tools that only mean to suppress prompts. The delegation
-layer in amplihack sets it for every delegated `claude -p`, so a recipe run
-started from one ended at its first limit.
+`CI=true` does not disable waits. Tools set it to suppress prompts, including
+the delegation layer for every delegated `claude -p`.
 
 ### A step that is not supervised
 
@@ -106,12 +102,7 @@ usage-limit wait` when auto-switch is on). The conditions are listed in the
 ### The step timeout does not cut a wait
 
 `AMPLIHACK_STEP_TIMEOUT` (`--step-timeout`, `recipe.step_timeout`) does not end
-a limit wait. The setting has no effect at all
-([#3869](https://github.com/rysweet/amplihack-rs/issues/3869)), and a wait
-that ended at the step timeout used to be the only code that turned the
-variable into an ending, for steps waiting on a limit alone
-([#3037](https://github.com/rysweet/amplihack-rs/issues/3037)). It used to write
-`failed reason=step_timeout`; it no longer does. A step's own YAML `timeout:`
+a limit wait. The setting has no effect. A step’s own YAML `timeout:`
 does not end a wait either: `amplihack recipe run` starts the runner with
 `--timeout-action report`, so a step that passes its `timeout:` gets one line
 and is not killed.
@@ -137,8 +128,7 @@ it meets a limit, and no retry can be given more. A step whose prompt was read
 whole never reaches this ending.
 
 When a limit also stands, the run learns of it as data. The supervisor
-reports every limit to the recipe runner as `Outcome::UsageLimit`
-([#2334](https://github.com/rysweet/amplihack-rs/pull/2334)); the runner writes
+reports every limit as `Outcome::UsageLimit`. The runner writes
 it into the run's result as `failure_cause`
 (`{"class":"usage_limit","origin":{...}}`), the run is classed `usage_limit`
 and recorded as resumable, and the same command launched again resumes at the
@@ -204,7 +194,7 @@ log:
 - a limit on one model, a message about the Fable, Opus or Sonnet
   limit. The login can still serve every other model. The step records the
   limit for the login and model instead, and the rotator reads the login as
-  having no room for that model while the record stands (issue #3706; see
+  having no room for that model while the record stands (see
   [A limit on one model](./profile-command.md#a-limit-on-one-model)).
 
 A host with no rotate ledger under the root has no rotator to read a
@@ -213,10 +203,10 @@ hand-off, so nothing is written and the step says so on stderr only
 
 A stop in a session that no step supervises reaches the same writers
 through the `limit-resume` hook, which hands a limit stop on the rotator's
-live login of a `~/.claude` session to `amplihack profile note-limit`
-(issue #3392). It does so for a repeat delivery of a stop it has already
-seen and for a print-mode session too, which it then leaves without a wait
-(issue #3896). A model record that already stands is kept as it is. See
+live login of a `~/.claude` session to `amplihack profile note-limit`.
+It does so for a repeat delivery of a stop it has already
+seen and for a print-mode session too, which it then leaves without a wait.
+A model record that already stands is kept as it is. See
 [Resume decision](./profile-command.md#resume-decision).
 
 A supervised step is left to the supervisor alone. Each supervised attempt
@@ -226,8 +216,8 @@ whose Claude process is a child of that launch. The supervisor knows
 the step's `--model` and the hook does not, so only the supervisor can
 apply the step's own rules: a spend limit that names no model, met on a
 plan login by a step on one model, is recorded as a limit on that model
-and hands on no event (issue #3817), and a spend limit that states a
-window's reset is handed on as that window's limit (issue #3702).
+and hands on no event, and a spend limit that states a
+window's reset is handed on as that window's limit.
 `note-limit` would hand on a spend limit for either, and in the first case
 the rotator would move off a login that still serves every other model. An
 `amplihack` launch that is not itself a supervised attempt removes the
@@ -277,7 +267,7 @@ is the exception described in
 [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login).
 
 The step's limit is attributed to the login it started on, and only when
-that login did not move while the attempt ran (issue #3783). When a swap
+that login did not move while the attempt ran. When a swap
 record was written during the attempt, or the live login at the limit
 differs or cannot be read, the limit is attributed to no login and the step
 takes the wait for an unknown login, so a credit login's limit never starts
@@ -308,7 +298,7 @@ such as the Fable limit, keeps the wait the rows above give it: a reset wait
 to the stated reset, or a capacity wait. It hands on no limit event. It records the
 limit for the login and the model in the rotate ledger, with `credit` set, and
 that record ends at the reset the message stated, which can be up to a month
-away ([#3768](https://github.com/rysweet/amplihack-rs/issues/3768); see
+away (see
 [A limit on one model on a credit login](./profile-command.md#a-limit-on-one-model-on-a-credit-login)).
 The wait also watches the rotate ledger for that record:
 
@@ -330,7 +320,7 @@ The wait also watches the rotate ledger for that record:
   change passes still applies.
 - With no rotator running, or one that auto-switch leaves idle, the ledger's
   `live` need not follow `$HOME/.claude`, so the hold does not apply and the
-  wait keeps the gate it had before #3768.
+  wait follows the usual reset or capacity rules.
 
 A step under an inherited profile gets only the `record ended` end, because
 the rotator swaps no directory but `$HOME/.claude`. A ledger that is missing
@@ -438,12 +428,6 @@ and a spend limit stating no reset (the login-change wait). Nothing records
 when such a limit lifts, so the wait waits for the events it can see: a
 login with room or a login change. It does not end on a timer.
 
-This follows the rule in
-[#2911](https://github.com/rysweet/amplihack-rs/issues/2911): "When nothing
-can be known about when room returns, it still waits, and says plainly in its
-log and its run status that it is waiting for capacity and why, so an
-operator can see it; it does not end."
-
 The wait's lines say so. `until=none` and `bound=none` mark a wait with no
 deadline, and its progress line reads `remaining=none`:
 
@@ -479,7 +463,7 @@ amplihack: nothing records when this limit lifts, so this step waits with no dea
 | A reading shows another stored login with room (a step under an inherited profile with auto-switch on) | `login capacity` | the step runs again under that profile |
 | The credit login the step started on no longer holds the record of the one-model limit that started the wait, after a reading showed it standing: a call naming the model on it was accepted, or the record reached its `until` (a credit login's one-model wait only; see [A limit on one model on a credit login](#a-limit-on-one-model-on-a-credit-login)) | `record ended` | the step runs again on the login now live, or under its inherited profile |
 | The login in the step's directory changes | `login changed` | the step runs again on the login now live |
-| The rotator points new launches at an in-use credit login through the default pointer, and the pointer did not name that login when the step's attempt was launched (a step on `$HOME/.claude`; see [#3733](https://github.com/rysweet/amplihack-rs/issues/3733)) | `credit pointer` | the step runs again on that credit login, since the retry resolves its launch again; the login in `~/.claude` stays as it was |
+| The rotator points new launches at an in-use credit login through the default pointer, and the pointer did not name that login when the step's attempt was launched (a step on `$HOME/.claude`) | `credit pointer` | the step runs again on that credit login, since the retry resolves its launch again; the login in `~/.claude` stays as it was |
 | The login in `~/.claude` changes to a login the rotator records with no room (a step on `$HOME/.claude` with a rotate ledger) | `login full` | no retry: a wait for that login starts at once ([A swap onto a full login](#a-swap-onto-a-full-login)) |
 | A stop signal | `signal` | the step ends |
 | The process that started the step exits | `session ended` | the step ends |
@@ -496,8 +480,7 @@ ended `credit pointer` by the same pointer.
 One rotator write can both change the login and record room. Such a write
 ends the wait `rotator capacity`. Before a wait that reads capacity ends
 `login changed`, it reads the rotator's capacity again, so the end does not
-depend on when the rotator's write lands during the wait's reads
-([#3124](https://github.com/rysweet/amplihack-rs/issues/3124)).
+depend on when the rotator's write lands during the wait's reads.
 
 On a host with no rotator and no other stored login, nothing ends such a wait
 by itself. A person who wants the step to run again makes an event:
@@ -520,20 +503,13 @@ by itself. A person who wants the step to run again makes an event:
 
 ## Other logins
 
-On 21 November 2026 a recipe step logged
-`start reason=usage_limit account=unknown ... bound=reset+margin` and waited
-nearly two hours for its own login's reset while other stored logins could
-have run it ([#2967](https://github.com/rysweet/amplihack-rs/issues/2967)).
-None of the rules below adds a timer, a polling loop, a count or a gate.
-
 ### Moving to another login before a wait
 
 Whenever an attempt of an auto-switch step meets a usage limit, the step
 first moves to another stored login by the ordinary
 [candidate selection](./profile-command.md#candidate-selection), whether or
-not it has already waited. Before #2967 a step that had waited once was
-never moved again. The moves end because each one adds a login to the step's
-tried set; then the step waits. A step with auto-switch off, or on
+not it has already waited. Each move adds a login to the step’s tried set.
+When no candidate remains, the step waits. A step with auto-switch off, or on
 `~/.claude`, does not move itself.
 
 Once it waits, nothing is predicted from a usage reading. Another login
@@ -556,7 +532,7 @@ On one host a step waited on login A's session limit, about two hours
 from its reset, while the rotator moved the shared `~/.claude` login from A
 to B, which read 95% (above `--session-at`), and then to a credit-backed
 overflow login. The wait wrote nothing for 13 minutes and started no wait for
-either login ([#3754](https://github.com/rysweet/amplihack-rs/issues/3754)).
+either login.
 
 Two changes follow.
 
@@ -564,7 +540,7 @@ Two changes follow.
 cycle that leaves a marked overflow profile live (its `last_cycle.overflow`
 is `in` or `on`) writes `live_room: true` unless that profile met a limit in
 the same cycle. This is the test the swap record uses for
-`overflow.spend_block` (#3484), a field name its readers keep; it is never a
+`overflow.spend_block`, a field name its readers keep; it is never a
 stored mark. A credit profile in use often reads 100% of its plan week, so
 its plan figures say nothing about room. A wait therefore ends, and the step
 runs again, when the rotator moves onto an overflow login or stays on one
@@ -597,8 +573,7 @@ login change to a login the rotate ledger records with no room (its
    (`rotator capacity`), when the login changes again to one with room
    (`login changed`), at its deadline, on a stop signal or at the end of the
    session. At the deadline it kept from the replaced wait it ends
-   `inherited deadline`
-   ([#3757](https://github.com/rysweet/amplihack-rs/issues/3757)): nothing
+   `inherited deadline`. Nothing
    recorded room on the new login, so the step runs again once, and a limit
    on that retry is not logged `reentered`. A further change to another full
    login repeats these steps.
@@ -614,8 +589,7 @@ host with no rotate ledger, is unchanged.
 
 ## What a start line says it waits for
 
-Every `start` line ends with two fields, in both sinks
-([#3754](https://github.com/rysweet/amplihack-rs/issues/3754)):
+Every `start` line ends with two fields in both sinks.
 
 | Field | Values | Meaning |
 |-------|--------|---------|
@@ -650,12 +624,9 @@ from a write, so it reads nothing on its own.
 No setting says how long a wait lasts. A wait for a stated reset ends at that
 reset; a wait whose limit stated no usable reset ends when a login has room
 or the login changes. A length setting would be a timer that runs the step's
-agent again on a login that may still be spent, which
-[#2911](https://github.com/rysweet/amplihack-rs/issues/2911) rules out: "No
-retry counts and no wall-clock budget that ends a run; remove the paths above
-rather than raising their numbers."
+agent again on a login that may still be spent.
 
-`recipe.usage_limit_max_wait_secs` has been removed from the config schema. A
+`recipe.usage_limit_max_wait_secs` is absent from the config schema. A
 config file that still sets it gets an `unknown key` warning when it loads,
 and the rest of the file applies:
 
@@ -682,7 +653,7 @@ limit is passed up at once as `skipped reason=disabled`
 
 ## Codex limit messages
 
-Codex prints these limit lines (#2911, #2952, #2005). Each is classed
+Codex prints these limit lines. Each is classed
 `usage_limit`. A reset that follows one is not read, so each starts a capacity
 wait.
 `credit balance is too low`, the Anthropic API message, still classes
@@ -702,8 +673,8 @@ wait.
 | The usage-limit wait | The line must be a whole standard-error line, or the last non-empty standard-output line. It may start with one log level, `ERROR: `, `WARN: ` or `WARNING: `, in capitals and followed by one space. The credits and usage-limit phrases must then open the line and be followed by a delimiter or nothing. The service rate-limit phrase must open the line, or end a line that opens with `Codex exec failed with status ` or `agent step failed: Codex exec failed with status `. Prose that mentions a phrase does not start a wait. |
 | A recipe step's change of Codex account | The error that ends the Codex run: the last `ERROR: ` line of its standard error, with only `tokens used` and the count after it. It must open with a credits or usage-limit phrase. No other line and no standard output is read. |
 
-A Codex step launched directly with `amplihack codex` does not wait at a limit
-([#2949](https://github.com/rysweet/amplihack-rs/issues/2949)). A recipe's
+A Codex step launched directly with `amplihack codex` does not wait at a limit.
+A recipe’s
 Codex step whose `CODEX_HOME` is an account under the Codex profiles root goes
 on under another account there when one has room
 ([how-to](../howto/install-codex-plugin.md#go-on-under-another-account-at-a-usage-limit)).
@@ -714,22 +685,11 @@ repository with an `origin` remote.
 
 ## Removed endings
 
-| Was | Now |
-|-----|-----|
-| `skipped reason=reset_too_far` | a capacity wait that ends at the reset |
-| `skipped reason=no_reset` | capacity wait |
-| `skipped reason=spend_limit` (no stated reset) | login-change wait |
-| `skipped reason=already_waited`, `failed reason=already_waited` | not written; the step waits again |
-| `failed reason=capacity_expired`, `end reason=capacity expired` | not written; a capacity wait with no usable reset has no deadline ([A wait with no deadline](#a-wait-with-no-deadline)) |
-| `failed reason=spend_limit`, `end reason=max reached` | not written; a login-change wait has no deadline |
-| `bound=max_wait`, `recipe.usage_limit_max_wait_secs`, `AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS` | `bound=none` and `until=none`; the key is an unknown key and the variable is not read ([A wait has no length setting](#a-wait-has-no-length-setting)) |
-| `no_file_events` followed by a read of the files at each progress line, or a sleep in one-second slices | the wait reads nothing on a timer ([A wait with no file events](#a-wait-with-no-file-events)) |
-| `failed reason=step_timeout`, `bound=step_timeout` | not written ([#3037](https://github.com/rysweet/amplihack-rs/issues/3037)) |
-| `skipped reason=ci`, the wait off by default under `CI` | not written; the step waits ([Turning the wait off](#turning-the-wait-off)) |
-| `skipped reason=piped_prompt` | the copy is kept in memory and replayed; a step whose copy cannot be set up is not run; a prompt cut short is `failed reason=prompt_cut_short` ([#3036](https://github.com/rysweet/amplihack-rs/issues/3036)) |
+A wait has no retry budget or step-timeout exit. A missing reset starts a
+capacity wait, and a spend limit without a reset starts a login-change wait.
 
-`reset_too_far`, `no_reset` and `spend_limit` remain as the `reason=` of a
-`waiting_for_capacity` line.
+The `waiting_for_capacity` line identifies the cause with `reason=reset_too_far`,
+`reason=no_reset` or `reason=spend_limit`.
 
 ## Harness overflow
 
@@ -744,9 +704,8 @@ as this page describes.
 overflow_harnesses = ["codex"]
 ```
 
-Harness overflow is not the profile overflow of
-[#1606](https://github.com/rysweet/amplihack-rs/issues/1606), which moves a
-Claude step to another Claude login.
+Profile overflow moves a Claude step to another Claude login. Harness overflow
+changes which CLI runs the step.
 
 ### When a step overflows
 
@@ -902,15 +861,12 @@ output, login, host or path.
 
 ## Limits of this behaviour
 
-- A Codex step launched directly does not wait
-  ([#2949](https://github.com/rysweet/amplihack-rs/issues/2949)).
+- A Codex step launched directly does not wait.
 - A forged `session` or `weekly` line can keep a step waiting for up to five
   hours or seven days, and a forged `spend` line until its stated reset,
-  within 62 days
-  ([#3005](https://github.com/rysweet/amplihack-rs/issues/3005)). It keeps
+  within 62 days. It keeps
   the login out of rotation for one rotate cycle.
-- No line reports how long a step has waited in total
-  ([#3003](https://github.com/rysweet/amplihack-rs/issues/3003)).
+- No line reports how long a step has waited in total.
 - A piped prompt is kept in memory for the life of the step and is not
   capped; a cap would be a budget that ends a step on a limit.
 - A wait whose limit stated no usable reset, on a host with no rotator and no

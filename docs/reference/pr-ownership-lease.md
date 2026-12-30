@@ -1,6 +1,5 @@
 ---
 title: PR-Ownership Lease Reference
-last_updated: 2026-07-26
 review_schedule: quarterly
 owner: orchestration-team
 ---
@@ -17,7 +16,7 @@ and it is **released** on merge, close, or session end.
 
 The lease is a cooperation mechanism, not a security boundary. It coordinates
 well-behaved sessions that all honor the same protocol. GitHub-side branch
-protection and merge queues (issue #1050) remain the authoritative gate for
+protection and merge queues remain the authoritative gate for
 untrusted actors.
 
 ## Contents
@@ -357,7 +356,7 @@ All timing tests use `MockClock`; none call `std::thread::sleep`.
 - **Coordination, not authorization.** `owner_session_id` is self-asserted. The
   lease stops cooperating sessions from colliding; it does not stop a malicious
   actor. Authoritative merge gating remains GitHub branch protection / merge
-  queue (issue #1050).
+  queue.
 - **Filesystem is the trust boundary.** `0o700` dir + `0o600` files keep leases
   readable/writable only by the owning user. The lease directory is rooted at
   `$HOME`; when `$HOME` is unset the CLI refuses to run rather than fall back to
@@ -371,7 +370,7 @@ All timing tests use `MockClock`; none call `std::thread::sleep`.
 - **`--admin` merges.** A branch-protection bypass (`gh pr merge --admin`, the
   `--admin` flag on `amplihack pr watch-and-merge`) must be guarded by a
   held+owned lease *and* an audit-log entry recording the owner session and PR.
-  The lease is never a substitute for GitHub-side controls (#1050).
+  The lease is never a substitute for GitHub-side controls.
 - **Panic-free decode.** Corrupt or future-versioned records are reclaimable, so
   a bad file self-heals rather than deadlocking a PR.
 - **No shell strings.** All `gh` calls at gated sites use argument vectors
@@ -384,6 +383,4 @@ All timing tests use `MockClock`; none call `std::thread::sleep`.
 - [How to Coordinate Concurrent PR Sessions with the Ownership Lease](../howto/coordinate-concurrent-pr-sessions.md) - Task-oriented usage
 - [PR-Ownership Lease Concepts](../concepts/pr-ownership-lease.md) - Why the lease exists and how it is designed
 - [How to Watch CI and Auto-Merge a Pull Request](../howto/watch-and-merge-pr.md) - The `amplihack pr watch-and-merge` gated call site
-- [Power Steering File Locking](power-steering-file-locking.md) - Related advisory-lock pattern
-- Issue #1051 - PR-ownership lease (this feature)
-- Issue #1050 - GitHub branch protection / merge queue (out of scope here)
+- Stop hooks lock the counter across the entire read, increment and write.

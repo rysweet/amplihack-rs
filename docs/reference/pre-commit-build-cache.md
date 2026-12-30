@@ -9,11 +9,6 @@ with `CACHEDIR.TAG`, records the cache for the recipe run it belongs to, runs
 the command, and reports free disk space if the command fails. This page
 describes each of those rules.
 
-Related issues: #1278 (git environment), #1381 (per-checkout cache), #1440
-(cache location and age-based reclaim), #1771 (symlinked caches and cache
-tagging), #1808 (run-owned targets), #2039 (one target per checkout, removed
-with the run or worktree that made it).
-
 ## Contents
 
 - [Usage](#usage)
@@ -312,12 +307,12 @@ alone, with its destination. The other rules for linked targets are in
 [Linked targets](../howto/clean-up-after-recipe-runs.md#linked-targets).
 
 The wrapper's own TTL reclaim, described next, is separate. It does not read
-`AMPLIHACK_TARGET_LINK_ROOTS` and still follows the #1771 rules below.
+`AMPLIHACK_TARGET_LINK_ROOTS` and still follows the symlink rules below.
 
 ## Mixed amplihack versions
 
-An `amplihack` binary older than #2039 reads only lines with two or three
-fields and drops five-field target lines when it rewrites `owned-paths`. It
+An `amplihack` binary that understands only two- or three-field records reads those
+and drops five-field target lines when it rewrites `owned-paths`. It
 never deletes anything because of such a line. The cost is a lost record: the
 target is left behind until the "checkout gone" rule of a newer binary, or the
 wrapper's TTL reclaim, removes it.
@@ -367,7 +362,7 @@ A cache is stale when nothing at depth 0, 1 or 2 below its resolved directory
 has been modified for more than TTL days. In `find` terms, the cache is kept if
 `find <target> -maxdepth 2 -mtime -<TTL+1>` returns anything; with the default
 TTL of 7 that is `-mtime -8`. This matches the `-mtime +<TTL>` test used for
-directories since #1440, so a cache last modified exactly seven days ago is
+directories, so a cache last modified exactly seven days ago is
 kept, and one untouched for eight full days or more is reclaimed. Depth 2
 covers `debug/deps`, `debug/.fingerprint`, `release/build` and similar
 directories, which Cargo updates whenever a build writes output. Age is always
@@ -407,7 +402,7 @@ rm -f  -- ~/.cache/amplihack/amplihack-precommit-target-3f9a1c2b7d04
 ```
 
 Deleting only the link would leave the multi-gigabyte target on the other
-volume, which is the leak described in #1771.
+volume.
 
 A directory looks like a Cargo target directory when at least one of these
 holds:

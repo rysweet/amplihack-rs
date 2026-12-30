@@ -120,7 +120,7 @@ With `base_branch` empty, step-16 takes the base from `origin/HEAD` as
 described above. A branch can already have an open pull request into a
 different base, for example one opened into `dev` by an earlier run or by a
 person, while `origin/HEAD` names `main`. On GitHub, step-16 uses that pull
-request instead of opening a second one into `main` (#2784).
+request instead of opening a second one into `main`.
 
 This applies to GitHub only. On Azure DevOps, step-16 still uses only an
 active pull request whose target branch is the resolved base
@@ -143,13 +143,8 @@ Closed and merged pull requests into other bases are never used and do not
 change the outcome.
 
 Rule 2 comes before rule 4, so an open pull request into another base wins
-over a merged or closed pull request into the resolved base. Such a branch
-used to end with the outcome of the pull request into the resolved base:
-`MERGED` (`already-merged` or `closed-after-merge`), `CLOSED_OBSOLETE` or
-`FAILED_CLOSED_UNMERGED`. It now ends with `existing-open-pr` on the other
-base. For example, a branch that still differs from `main`, with closed pull
-request #600 into `main` and open pull request #615 into `dev`, no longer
-fails with `FAILED_CLOSED_UNMERGED`: step-16 uses #615.
+over a merged or closed pull request into the resolved base. The result is
+`existing-open-pr` with the open pull request’s base.
 
 Under rule 3 the lookup stops step-16 before it creates anything. Step-16 exits
 1 without writing a publish result, and stderr reads:
@@ -199,15 +194,10 @@ does not validate an adopted base before labeling, so configured labels can
 reach a pull request whose base is forbidden or has not been fetched, before
 finalize refuses it. A label alone establishes neither author trust nor base
 authorization; callers using labels to trigger merges must enforce those
-policies before merging. Issue #2784 explicitly excludes new guard checks.
-Author validation remains tracked in
-[#2789](https://github.com/rysweet/amplihack-rs/issues/2789), and auto-drive's
-separate base-policy gap in
-[#2790](https://github.com/rysweet/amplihack-rs/issues/2790).
+policies before merging.
 
 The pull request's author is not checked, so whoever can open a pull
-request from the branch chooses the base the run records
-([#2789](https://github.com/rysweet/amplihack-rs/issues/2789)).
+request from the branch chooses the base the run records.
 
 When the pull request's base differs from the resolved base, the publish
 result's `message` names both:
@@ -236,7 +226,7 @@ When the bases match, both messages stay as they were:
 
 Strict delivery does not change any of this. With `strict_delivery: "true"`
 and `base_branch` empty, step-16 checks `pr_repository` and
-`closing_reference` before the lookup, as before, and then uses an open pull
+`closing_reference` before the lookup, and then uses an open pull
 request on another base by the same rules. A strict caller that needs the pull
 request on a fixed base sets `base_branch`.
 
@@ -369,17 +359,17 @@ WARNING: workflow_final_status.sh: the pull request's base could not be read (<r
 The fallback base is used for one thing only: the scoped match
 (`workflow_pr_scope.sh --base`). The scope helper still compares `--base` with
 the live pull request's `baseRefName`. A wrong guess therefore gives a miss,
-never a false match, and the #1268 adjudication then decides the terminal
+never a false match, and terminal adjudication then decides the terminal
 state. The no-diff check for a `no-diff`, `NO_DIFF_SUCCESS` or
 `CLOSED_OBSOLETE` publish state needs a base read from the run or the pull
 request itself: with a fallback base it fails with "could not confirm that
-state", as it did before #2520, and never promotes `no-diff` to
+state" and never promotes `no-diff` to
 `NO_DIFF_SUCCESS`.
 
 A fallback base never creates a success state. The terminal state, for example
 `EXISTING_OPEN_PR`, comes from the publish evidence before the scoped match
 runs. The match can only confirm that state or veto it: a miss sends the run
-to the #1268 adjudication, and a match leaves the state as it was.
+to terminal adjudication, and a match leaves the state as it was.
 
 The terminal-state recipe's strict gate (`strict-terminal-state` in
 `workflow-terminal-state.yaml`) runs the same `workflow_final_status.sh` with
@@ -405,7 +395,7 @@ as a ref (`refs/...`) or as `@`, has no `refs/remotes/origin/<base>`, matches
 When no base can be found at all, step-22b skips the scoped match and does not
 claim one. It prints no `lacks … context` error for the base. That error still
 appears when the repository, branch or head commit is missing. The terminal
-state comes from the #1268 adjudication.
+state comes from terminal adjudication.
 
 In every one of these paths a pull request that was found keeps its number and
 URL. The report never shows `#0`, `#null` or `null — null` for it:
@@ -437,7 +427,7 @@ PR Status:
 ```
 
 If the live base were `dev` instead, the scoped match would miss and the
-#1268 adjudication would decide the terminal state.
+terminal adjudicator would decide the terminal state.
 
 Example: the repository's default branch on GitHub is `main`, `origin/dev`
 exists, and the run is started with `-c base_branch=dev`. Step-16 opens
@@ -505,24 +495,24 @@ Required inputs:
 | Step | What strict delivery changes |
 | ---- | ---------------------------- |
 | step-03 | `delivery_strict_mode` first refuses a `strict_delivery` other than `"true"`, `"false"` or empty, and `repository`, `pr_repository` or `closing_reference` set without strict delivery. Then `select_strict_delivery_issue` checks the inputs above. `pr_repository` must be the checkout's `origin` and `closing_reference` must match. A set `base_branch` must pass `delivery_base_ref`. It then reads `repos/<repository>/issues/<N>` with `gh api --hostname github.com`. The read has a 30-second timeout and closed stdin. The answer must be an open issue, not a pull request, at `https://github.com/<repository>/issues/<N>`. Any failure ends the step with exit 2. The step does not read the task text, consult `remote_host_type`, create an issue or fall back to local tracking. |
-| step-03c | Skipped: `existing_branch` is set (the rule from issue #1448). |
+| step-03c | Skipped: `existing_branch` is set. |
 | step-04 | Uses `existing_branch`. Step-03 has already refused a strict run without one, and the new-branch path refuses a strict run as well. |
 | step-06d | Reads the issue with `gh issue view N --repo github.com/<repository>`. A closed issue in this checkout's repository that shares the number no longer skips implementation. |
 | step-08c | The work verifier reads the issue through the URL step-03 recorded, which names the owning repository. |
 | step-15 | The commit message names the issue with `strict_issue_tag`, the rule step-03 and step-16 use: `owner/repo#N` when the issue is in another repository, compared case-insensitively. |
 | step-16 | `pr_repository` and `closing_reference` are checked again against the checkout's `origin` before any write. The title suffix, summary and issue line use the reference. The issue title is read from `repository`. The issue claim check is skipped when the issue is in another repository (see below). With `base_branch` empty, the lookup can still use an open pull request on another base ([details](#an-open-pull-request-on-another-base)). |
 
-The issue must be open, as on the ordinary path (#1595). A task that was
+The issue must be open, as on the ordinary path. A task that was
 closed while it waited in the caller's queue, as completed or as not planned,
 is not implemented: step-03 fails instead of opening a pull request that
 closes an issue nobody wants done. A caller that wants a closed issue worked
 on reopens it first.
 
-The closing keyword is still chosen from the diff (#1361): `Closes` when the
+The closing keyword is still chosen from the diff: `Closes` when the
 change earns it, `Refs` otherwise. Strict delivery changes how the issue is
 named, not whether the pull request may close it.
 
-The issue claim check (#1361) asks whether a pull request in this repository
+The issue claim check asks whether a pull request in this repository
 claims issue N of this repository. For an issue in another repository that is
 the wrong question, so step-16 skips it and says so on stderr. The failure the
 check exists for is a second run deriving a new branch for the same issue. A
@@ -578,8 +568,7 @@ default, for two reasons:
 - the default applies when the recipe runs on its own, with no parent;
 - a nested `amplihack recipe run` in a separate process inherits the parent
   process's environment, and the declaration replaces an inherited
-  `RECIPE_VAR_<key>` with the run's own value, so a stale value is never read
-  (#1561).
+  `RECIPE_VAR_<key>` with the run's own value, so a stale value is never read.
 
 Because the whole context flows down, a parent recipe that keeps a key named
 `base_branch`, `forbidden_base_branches`, `strict_delivery`, `repository`,
@@ -620,19 +609,13 @@ In-process, the whole-context merge would deliver `base_branch` without these
 entries. They are needed when a phase runs as a separate
 `amplihack recipe run`: that process sees the parent's value only as an
 inherited `RECIPE_VAR_base_branch`, and the child's own `base_branch: ""`
-declaration replaces it (#1561), so without `{{base_branch}}` in the calling
+declaration replaces it, so without `{{base_branch}}` in the calling
 step the child would run with an empty base. The explicit entry also keeps the
 value from depending on which keys some other step merged back into the
-parent's context. (The older text in
-[Worktree setup propagation](worktree-setup-propagation.md#the-propagation-chain)
-says only declared keys are merged; that describes the earlier Python runner.
-`recipe-runner-rs` merges every key.)
+parent’s context. `recipe-runner-rs` merges every key.
 
-The runner reads a step's values only from its `context:` key. The thirteen
-`oxidizer-workflow` calls to `default-workflow` used to name that map
-`sub_context:`, which the runner does not know and skips with a warning, so
-none of their values, the phase's own `task_description` included, reached
-`default-workflow`. They now use `context:`.
+The runner reads step values from `context:`. It warns and skips an unknown
+`sub_context:` map, so even the phase’s `task_description` would be lost.
 
 `workflow-finalize`, `workflow-terminal-state` and
 `workflow-terminal-adjudication` also declare `forbidden_base_branches: ""`,
@@ -672,9 +655,7 @@ described here live inside `step-03-create-issue`, so when a relaunch restores
 that step neither `delivery_strict_mode` nor `select_strict_delivery_issue`
 runs again, and the issue identity comes from the step's recorded output. A
 changed input still forces the step to execute, so the checks run under the new
-value; an unchanged input is accepted on the first attempt's check. Moving the
-checks out of the restored step is an open follow-up on
-[#2711](https://github.com/rysweet/amplihack-rs/issues/2711).
+value. Unchanged inputs rely on the first attempt’s check.
 
 One pairing holds across every recipe that persists these keys: a list that
 names `repository`, `pr_repository` or `closing_reference` also names
@@ -723,7 +704,7 @@ the pull request itself ([How finalize finds the base](#how-finalize-finds-the-b
 A strict development task that `smart-orchestrator` keeps on one workstream
 goes to `default-workflow` in-process, which applies the contract above. `quick-change`
 is not chosen, because strict delivery requires `existing_branch`, which rules
-it out (#1740); a strict run without `existing_branch` is refused by step-03 of
+it out; a strict run without `existing_branch` is refused by step-03 of
 `default-workflow` or by step-04 under `quick-change`.
 
 To deliver to `base_branch` through `smart-orchestrator`, pass
@@ -759,7 +740,7 @@ amplihack recipe run default-workflow \
 | `delivery_default_base` | `delivery_run_base` rule 5, step-22b's fallback | Prints the first of `origin/HEAD`'s target, `origin/main`, `origin/master` and `origin/develop` that resolves to a commit, without `origin/`. Reads local refs only and never calls `gh`. Returns 1 with no output when none resolves. It does not check `forbidden_base_branches`; step-22b checks its result with `delivery_base_ref`. |
 
 None of them read `RECIPE_VAR_*`. Each recipe passes the values it has
-declared in its own `context` (#1561). `delivery_run_base` makes at most one
+declared in its own `context`. `delivery_run_base` makes at most one
 `gh pr view` call and never retries.
 
 The finalize helpers take the base the same way, as an argument. A set

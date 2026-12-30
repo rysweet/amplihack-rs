@@ -2,7 +2,6 @@
 title: Recipe Runner Logging Reference
 description: Progress output, correlation, and the JSON and JSONL a recipe run emits.
 doc_type: reference
-last_updated: 2026-11-18
 ---
 
 # Recipe Runner Logging Reference

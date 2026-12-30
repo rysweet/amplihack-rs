@@ -3,8 +3,7 @@
 > [Home](../index.md) > Reference > Idle Watchdog
 
 > This page specifies the `amplihack-utils::idle_watchdog` module and the
-> subprocess call sites that use it. It is the implementation reference for
-> GitHub issue #867.
+> subprocess call sites that use it.
 
 **Type**: Reference (Information-Oriented)
 

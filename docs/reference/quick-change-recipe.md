@@ -1,7 +1,6 @@
 ---
 title: Quick-Change Recipe
 description: The single-session recipe for small changes, the diff limits that hand work over to default-workflow, and how smart-orchestrator selects it.
-last_updated: 2026-10-31
 review_schedule: quarterly
 owner: amplihack
 doc_type: reference
@@ -13,7 +12,7 @@ doc_type: reference
 
 When the change turns out to be larger than the limits allow, a bash step (not the agent) hands the work over to `default-workflow`.
 
-The recipe is `amplifier-bundle/recipes/quick-change.yaml`. It was added for issue #1740.
+The recipe is `amplifier-bundle/recipes/quick-change.yaml`.
 
 ## Contents
 
@@ -136,9 +135,9 @@ A value that does not match `^[0-9]{1,6}$` fails the `quick-change-diff-limits` 
 | 9 | `quick-change-push` | bash | On `proceed` after a commit, non-fatal, pushes the branch, measures the committed change again and verifies the remote ref. Output `quick_change_push_repaired`: `yes` when hook repair ran, else `no`. |
 | 10 | `quick-change-pr-text` | agent | On `proceed` after a push, non-fatal. A fast agent returns the PR title and body the task gives, as `quick_change_pr_text`, or an empty title. |
 | 11 | `quick-change-create-pr` | bash | On `proceed` after a push, non-fatal. Runs `quick_change_create_pr.sh`: opens the PR with the task's own text, or with the template text when the task gives no PR title, reads it back and restores it once, then removes the state directory. A refused PR text creates nothing and exits 1, so `quick-change-finish-in-loop` takes the work. Output `quick_change_pr_url`. |
-| 12 | `quick-change-finish-in-loop` | recipe | On `proceed` when no PR URL exists, runs `default-workflow` on the same branch, so the build loop finishes the change (#3129). Always the last step. |
+| 12 | `quick-change-finish-in-loop` | recipe | On `proceed` when no PR URL exists, runs `default-workflow` on the same branch, so the build loop finishes the change. Always the last step. |
 
-The agent works under the leaf-step constraints of #1333: it does not start an orchestrator, recipe or workflow. It is also told not to commit, and not to change git configuration, hooks, remotes or refs. These instructions are guidance; the controls that enforce them are the bash steps listed under [Security limits](#security-limits).
+The agent works under leaf-step constraints: it does not start an orchestrator, recipe or workflow. It is also told not to commit, and not to change git configuration, hooks, remotes or refs. These instructions are guidance; the controls that enforce them are the bash steps listed under [Security limits](#security-limits).
 
 ### Branch name
 
@@ -151,7 +150,7 @@ quick/issue-0-fix-broken-link
 
 `issue-0` is used when there is no issue number. The branch must pass `git check-ref-format`, must start with `quick/`, and must not be the default branch or a protected name. `quick-change-record-base` checks the branch before the agent runs, and the commit and push steps check it again. A branch that fails stops the recipe; this covers the worktree step's `feat/` fallback name.
 
-A task text that names its own branch (`Branch: <ref>` and the other directive forms of #1426) gets that branch from `workflow-worktree`, ahead of the `quick/` prefix, so `quick-change` cannot run it. smart-orchestrator therefore never selects `quick-change` for such a task; see [Precedence](#precedence). Run on its own with `amplihack recipe run quick-change`, such a task still stops at `quick-change-record-base`, after `workflow-worktree` has created the branch.
+A task text that names its own branch (`Branch: <ref>` and the other directive forms) gets that branch from `workflow-worktree`, ahead of the `quick/` prefix, so `quick-change` cannot run it. smart-orchestrator therefore never selects `quick-change` for such a task; see [Precedence](#precedence). Run on its own with `amplihack recipe run quick-change`, such a task still stops at `quick-change-record-base`, after `workflow-worktree` has created the branch.
 
 ### State directory
 
@@ -410,7 +409,7 @@ The PR step also checks every row of the stored table against the form the tool 
 
 ## Pull request
 
-The PR body is built in a file and passed with `--body-file`. The commit message is passed with `git commit -F`. Neither goes through argv (#1570).
+The PR body is built in a file and passed with `--body-file`. The commit message is passed with `git commit -F`. Neither goes through argv.
 
 ```markdown
 ## Request
@@ -451,7 +450,7 @@ The body's first section is headed "Request" because it holds the task text as g
 
 When the checks failed, the body starts with "Checks failed"; when no check ran, it starts with "No checks ran"; when the status is `unverified`, it starts with "No build or test covered this change; the checks that passed do not read it". When hook repair ran, it also says "Hook repair changed the code after the checks ran; the checks table describes the pre-repair tree." The create-PR step reads `quick_change_commit_repaired` and `quick_change_push_repaired` from the runner's outputs, never from the state directory, and fails when either is missing.
 
-The push uses an explicit refspec, `git push -u origin refs/heads/<branch>:refs/heads/<branch>`, only after the snapshot (which holds a checksum of the push URL) still matches, and is followed by `verify_pushed_ref.sh`. `gh pr create` runs once, through `quick_change_create_pr.sh`, with no outer timeout and no retry (#3129).
+The push uses an explicit refspec, `git push -u origin refs/heads/<branch>:refs/heads/<branch>`, only after the snapshot (which holds a checksum of the push URL) still matches, and is followed by `verify_pushed_ref.sh`. `gh pr create` runs once, through `quick_change_create_pr.sh`, with no outer timeout and no retry.
 
 ### Hook repair
 
@@ -531,7 +530,7 @@ After the table, a `quick-change` result becomes `default-workflow` when the run
 | `existing_branch` or `pr_number` is set | `existing_branch or pr_number set` | W3 |
 | Neither is set, and the task text names a branch | `task names a branch` | W4 |
 
-"Names a branch" uses the directive rules of `workflow_branch_name.sh explicit` (#1426), which `workflow-worktree` runs: a line starting `Branch:`, `Branch name:`, `Branch ref:` or `Branch =` (any case) with the value on the same line or the next non-blank one, or `Branch`, a dash (`-`, `–` or `—`), any text and a final `:`, with the value on the next non-blank line. The value must be a valid ref containing `/` or `-`, not a base branch name and not starting with `origin/`, `refs/` or `heads/`. Prose such as "Branch coverage is low in: src/foo-bar.rs" does not count. Whether the branch exists does not matter. The helper reads the task text from `RECIPE_VAR_task_description`; `crates/amplihack-cli/src/commands/orch/named_branch.rs` repeats the shell tool's patterns, a unit test there fails when the shell tool's patterns or bounds change, and `issue_1740_select_workflow` runs both on each directive form and fails when they disagree.
+"Names a branch" uses the directive rules of `workflow_branch_name.sh explicit`, which `workflow-worktree` runs: a line starting `Branch:`, `Branch name:`, `Branch ref:` or `Branch =` (any case) with the value on the same line or the next non-blank one, or `Branch`, a dash (`-`, `–` or `—`), any text and a final `:`, with the value on the next non-blank line. The value must be a valid ref containing `/` or `-`, not a base branch name and not starting with `origin/`, `refs/` or `heads/`. Prose such as "Branch coverage is low in: src/foo-bar.rs" does not count. Whether the branch exists does not matter. The helper reads the task text from `RECIPE_VAR_task_description`; `crates/amplihack-cli/src/commands/orch/named_branch.rs` repeats the shell tool's patterns, a unit test there fails when the shell tool's patterns or bounds change, and `issue_1740_select_workflow` runs both on each directive form and fails when they disagree.
 
 A valid override applies however many workstreams there are. With `-c workflow=quick-change` and a parallel decomposition, every Development workstream runs `quick-change` and orchestrator reflection is skipped. Without an override, every Development workstream of a parallel decomposition runs `default-workflow`, whatever recipe the model gave it, and a non-Development workstream that the model gave `quick-change` runs its classification's own recipe instead; see [Dev-Orchestrator Routing Contract](./dev-orchestrator-routing.md#routing-invariant). The log line therefore names the recipe the workstreams run, with the one correction described under [Log line](#log-line). Non-Development routing (Q&A, Operations, Investigation) never changes.
 
@@ -701,7 +700,7 @@ Known limits:
 
 - Review, CI repair, merge and finalisation. Use [Auto Drive To Merge](./auto-drive-to-merge.md) for those.
 - Version bumps. `quick-change` does not use `workflow-publish`.
-- Adaptive workflow selection (#1708).
+- Adaptive workflow selection.
 
 ## Related
 

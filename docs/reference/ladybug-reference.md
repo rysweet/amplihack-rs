@@ -393,7 +393,7 @@ acquire the lock as an `anyhow::Error`.
 ## Environment variables and CLI flags
 
 amplihack-rs currently honours the **legacy `KUZU_*` names** for the database
-path. The `LADYBUG_*` rename is planned but not yet implemented in this repo.
+path.
 
 | Variable / flag           | Status                | Purpose                                                                                  |
 | ------------------------- | --------------------- | ---------------------------------------------------------------------------------------- |
@@ -402,9 +402,7 @@ path. The `LADYBUG_*` rename is planned but not yet implemented in this repo.
 | `--backend kuzu`          | Current               | Selects the graph-backed memory backend (`Backend::Kuzu`).                               |
 
 Source: `crates/amplihack-cli/src/commands/memory/backend/graph_db/resolve.rs`
-and `crates/amplihack-cli/src/cli_commands.rs`. New `LADYBUG_*` aliases will
-be added when the CLI surface is renamed; this page will be updated at that
-time.
+and `crates/amplihack-cli/src/cli_commands.rs`.
 
 ## Related
 

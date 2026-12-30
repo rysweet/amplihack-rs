@@ -1,7 +1,6 @@
 ---
 title: XPIA Configuration Reference
 description: "XPIA (cross-prompt-injection) scanning is off by default. How to opt in with XPIA_ENABLED, the values it accepts, the other XPIA_* settings, and the pre-tool-use guards that stay active whether XPIA is on or off."
-last_updated: 2026-10-31
 review_schedule: quarterly
 owner: amplihack-security
 doc_type: reference
@@ -25,7 +24,7 @@ working-directory deletion guard and the `--no-verify` guard, do not depend
 on XPIA and run whether XPIA is on or off.
 
 Every guard answers a refusal in the deny shape that Claude Code, Copilot and
-Codex act on (#1773). See
+Codex act on. See
 [Enforcement by agent CLI](#enforcement-by-agent-cli).
 
 ## Contents
@@ -96,16 +95,14 @@ tool (`Bash`, `bash`, `Monitor`, Codex's shell tools and others); steps 4 to
 
 | Step | Check | Default | What it refuses | Answer shape |
 | ---- | ----- | ------- | --------------- | ------------ |
-| 0a | tmux guard (#1733) | on | `tmux kill-server` or `kill-session -a` without `-S` or `-L` | deny |
-| 0b | tail-follow guard (#1794) | on | `tail -f`, `-F` or `--follow` on `/dev/null` or another device that never ends; fails open on input it cannot parse | deny |
+| 0a | tmux guard | on | `tmux kill-server` or `kill-session -a` without `-S` or `-L` | deny |
+| 0b | tail-follow guard | on | `tail -f`, `-F` or `--follow` on `/dev/null` or another device that never ends; fails open on input it cannot parse | deny |
 | 1 | XPIA scan | **off** (opt-in) | Prompt-injection patterns in any tool call | deny |
 | 2 | Skill redirect | on | A `Skill` call that names an amplihack agent rather than a skill | deny |
 | 4 | CWD deletion | on | A recursive `rm` or an `rmdir` whose own arguments use shell expansion or target the working directory or a parent of it | deny |
 | 5 | CWD rename/move | on | `mv` of the working directory or a parent of it | deny |
 | 6 | Commit on `main` or `master` | on | `git commit` while the checked-out branch is `main` or `master` | deny |
 | 7 | `--no-verify` | on | `git commit`, `push`, `rebase`, `merge`, `cherry-pick` or `am` with `--no-verify` | deny |
-
-Step 3, the auto-drive merge guard (#1551), was removed in #2340.
 
 Steps 0a, 0b and 4 to 7 always run. `XPIA_ENABLED` does not change them, and no
 environment variable turns them off. Each refusal stops the tool call on every agent CLI; see
@@ -140,13 +137,13 @@ A simple command is a removal when one of its unquoted words is `rm` with a
 recursive flag after it, or is `rmdir`. The word may stand anywhere in the
 command, because `sudo`, `xargs`, `find -exec` and many other programs run
 their arguments, and the check does not try to tell which programs do. So
-`git rm -r "$f"`, `echo rm -rf $X` and `xargs grep rm -r "$X"` are refused,
-as they were before #3261. The body of each `$(...)` or backtick substitution
+`git rm -r "$f"`, `echo rm -rf $X` and `xargs grep rm -r "$X"` are refused.
+The body of each `$(...)` or backtick substitution
 is decided in the same way, so a commit message or pull request body passed
 as `"$(cat <<'EOF' ... EOF)"` is text, not commands.
 
-Some calls are still decided on the whole text, as every call was before
-#3261: any variable, substitution or backtick anywhere in the text is refused
+When the guard must check the whole text, it refuses any variable,
+substitution or backtick anywhere in the call
 beside a recursive removal. This applies when the text cannot be split into
 commands (an unclosed quote or substitution, or a heredoc with no closing
 delimiter line), when any word of the call is `eval`, `sh`, `bash`, `zsh`,
@@ -180,7 +177,7 @@ CLI:
 ## Enforcement by agent CLI
 
 Every step answers a refusal in one shape, built by `deny()` in
-`crates/amplihack-hooks/src/pre_tool_use/mod.rs` (#1773): `block: true` and
+`crates/amplihack-hooks/src/pre_tool_use/mod.rs`: `block: true` and
 `message`, `decision: "block"` and `reason`, a top-level
 `permissionDecision: "deny"` with `permissionDecisionReason`, and
 `hookSpecificOutput.permissionDecision: "deny"` with its
@@ -197,15 +194,9 @@ path reduces it to `hookSpecificOutput` (`codex_output` in
 | Copilot CLI | top-level `permissionDecision` | call stopped |
 | Codex | `hookSpecificOutput.permissionDecision` (translated by the hook) | call stopped |
 
-The Claude Code and Copilot rows were checked on 2026-10-31 (Claude Code
-2.1.316, Copilot CLI 1.0.105) with a throwaway PreToolUse hook that always
-printed the shape under test, in place of `amplihack-hooks`, and a prompt
-asking the agent to run `touch <marker>`. With a bare
-`{"block": true, "message": …}` the marker file was created on both. With
-the shape above it was not. Copilot also ran the call when the answer had
-`hookSpecificOutput.permissionDecision: "deny"` but no top-level
-`permissionDecision`, which is why the shape carries both. The Codex row
-comes from the translation code and its tests, not from a run of Codex.
+A bare `{"block": true, "message": …}` does not stop Claude Code or Copilot.
+Copilot requires a top-level `permissionDecision`, so the response includes
+both the top-level and nested forms.
 
 Steps 4 to 7 read the `Bash` tool only. Codex's shell tools are renamed to
 `Bash` before the checks run. Copilot's shell tool arrives as `bash`, so on
@@ -234,8 +225,8 @@ unscanned whether XPIA is on or off.
 
 ## Accepted risks with XPIA off
 
-With XPIA off, only steps 0 and 2 to 7 run. These tool calls were refused
-by XPIA under the old default and are now allowed on every agent CLI:
+With XPIA off, only steps 0 and 2 to 7 run. The XPIA check no longer
+blocks the following calls:
 
 | Tool call | Example |
 | --------- | ------- |
@@ -246,7 +237,7 @@ by XPIA under the old default and are now allowed on every agent CLI:
 | Injected instructions in a tool input | a `WebFetch` prompt that says to ignore previous instructions |
 
 Setting `XPIA_ENABLED=true` makes the hook refuse them, and every agent CLI
-acts on that refusal (#1773).
+acts on that refusal.
 
 ## Supervised resumes do not keep XPIA_ENABLED
 

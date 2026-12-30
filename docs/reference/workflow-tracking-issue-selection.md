@@ -1,4 +1,4 @@
-# Tracking Issue Selection Reference (Issues #1595, #1881)
+# Tracking Issue Selection Reference
 
 > [Home](../index.md) > Reference > Tracking Issue Selection
 
@@ -37,7 +37,7 @@ On a `github` host, step-03 hands the choice to
    open issue, not a pull request, in the current repository;
 3. otherwise returns without output on stdout.
 
-What step-03 does next depends on the `create_issue` context value (#1881):
+What step-03 does next depends on the `create_issue` context value:
 
 - **Unset, `false` or anything other than `true`/`1`/`yes`** (the default):
   step-03 uses [local tracking](#local-tracking-by-default). It makes no
@@ -49,11 +49,8 @@ What step-03 does next depends on the `create_issue` context value (#1881):
   step-03 cannot check for an existing issue, it uses local tracking rather
   than create one blind.
 
-Before this change, step-03 ignored `issue_number` on GitHub and reused the
-first `#N` anywhere in the task text. `gh issue view N` succeeds for pull
-requests and closed issues, so a task that mentioned "runner fixes #161" was
-attached to an old merged pull request, and a task that cited closed issue
-#1578 as background was attached to that issue and then refused by step-03c.
+A successful `gh issue view` alone cannot validate a task-text reference.
+It can also return a closed issue or a pull request.
 
 ## Selection order
 
@@ -263,8 +260,7 @@ issue" has no effect.
 ## Exact-title reuse
 
 With the opt-in on, step-03 first looks for an open issue with the same
-title. This replaces the old fuzzy `--search` match, which reused the first
-search hit even when its title was different.
+title. A search hit alone does not establish equality.
 
 ### Title normalisation
 
@@ -326,8 +322,8 @@ match must:
 - belong to the current repository: `<owner>/<repo>` equals `REPO`, ignoring
   case.
 
-Who opened the issue is not checked. The requirement in #1881 is an open
-issue with the same title in the same repository, and the gh account on a
+The lookup accepts an open issue with the same title in the same repository,
+regardless of author. The gh account on a
 host can change between two runs of the same task; an author check would
 make the second run create a duplicate. It would also need `gh api user`,
 which a GitHub App installation token cannot call. An unrelated issue is
@@ -369,9 +365,8 @@ prints
 WARNING: could not check for an open issue with this title; not creating one blind (a duplicate is worse than local tracking); using local tracking
 ```
 
-and writes the local metadata block. The duplicates in #1881 came from
-separate runs of the same task, so a create that skips the check could
-duplicate another run's issue even though this run has created nothing.
+and writes the local metadata block. Skipping the lookup could duplicate
+an issue created by another run of the same task.
 
 | Lookup result | Before the first create | Before a retry |
 | ------------- | ----------------------- | -------------- |
@@ -528,7 +523,7 @@ the caller's scope. None of them calls `exit`. All are bash 3.2 compatible.
 | Return code | stdout | Meaning |
 | ----------- | ------ | ------- |
 | `0` | One issue URL | Explicit number or accepted marked candidate |
-| `0` | One issue URL, then the line `tracking_issue_kind=bare` | Accepted bare candidate; step-15 and step-16 then write `Refs #N` (#1603) |
+| `0` | One issue URL, then the line `tracking_issue_kind=bare` | Accepted bare candidate; step-15 and step-16 then write `Refs #N` |
 | `0` | Local metadata block | Explicit number whose lookup failed (see above) |
 | `1` | Empty | Nothing selected; step-03 checks `create_issue` |
 
@@ -562,13 +557,12 @@ issue URL and returns 0, or returns 2 with the reason on stderr. See the
 ### `azdo_task_work_item`
 
 Prints the work item the task text names for the Azure DevOps reuse lookup:
-the first `AB#N`, otherwise the first `#N`, otherwise nothing. Step-03 called
-this logic inline before it moved here.
+the first `AB#N`, otherwise the first `#N`, otherwise nothing.
 
 ### `derive_local_tracking_id`
 
-Unchanged in purpose. Its `local-issue-N` / `local-ab-N` pass-through pattern
-is now anchored as `^local-(issue|ab)-([0-9]+)$`, so a value containing a
+The `local-issue-N` / `local-ab-N` pass-through pattern
+is anchored as `^local-(issue|ab)-([0-9]+)$`, so a value containing a
 newline cannot add `key=value` lines to the metadata that step-03b parses.
 
 ## Issue creation helper contract
@@ -770,7 +764,7 @@ The selection described above applies only to `github` hosts.
   a bare `#N` that is an open issue in this repository is still reused. A task
   that mentions an unrelated open issue in passing can attach to it, and
   step-03c does not catch this. The pull request only refers to such an issue
-  (`Refs #N`), so merging does not close it (#1603). Use `issue_number` or a
+  (`Refs #N`), so merging does not close it. Use `issue_number` or a
   marker such as `Issue #N` to avoid attaching to it.
 - **Lookup latency.** Each lookup has a 30-second timeout, so five failing
   lookups can delay the create path by up to 150 seconds. Normal lookups

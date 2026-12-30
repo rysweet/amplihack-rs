@@ -8,13 +8,9 @@ alias. Because amplihack passes a `--model`, its choice outranks the `"model"`
 in your `~/.claude/settings.json`; set `AMPLIHACK_DEFAULT_MODEL` to an empty
 value if you want that file to decide.
 
-The default is a concrete id on purpose (issue #1421). amplihack used to
-hardcode the alias `opus[1m]`. An alias is resolved by Claude Code, not by
-amplihack, and what it resolves to changes with Claude Code's version: on one
-install it resolved to a retired model id, so every agent step failed with a
-404 naming a model the user had never chosen and could not find in any config
-file. A concrete id cannot drift like that. A given Claude Code version either
-accepts it or fails naming that exact string.
+Claude Code resolves aliases such as `opus[1m]` differently across versions.
+A concrete id avoids selecting a retired model through an alias and makes
+any rejection identify the exact model requested.
 
 ## Model Selection Priority
 
@@ -51,7 +47,7 @@ order:
      `~/.claude/settings.json` decide
    - A dotted Claude id (`claude-opus-5.5`, the spelling GitHub Copilot CLI
      uses) is rewritten to the hyphenated id Claude Code accepts
-     (`claude-opus-5-5`), issue #1527
+     (`claude-opus-5-5`)
 
 4. **Built-in default** (`claude-opus-5-6[1m]`)
    - Used when `AMPLIHACK_DEFAULT_MODEL` is unset
@@ -169,7 +165,6 @@ For more information about the statusline, see [STATUSLINE.md](./STATUSLINE.md).
 
 **Problem**: You passed a dotted Claude id such as `--model claude-opus-5.5`,
 and the launch failed or the session is not running the model you named.
-Issue #1527 records what one Claude Code version did with it.
 
 **Solution**: Use the hyphenated id, `claude-opus-5-5`. amplihack forwards an
 explicit `--model` unchanged and prints a warning naming the hyphenated

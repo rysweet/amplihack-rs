@@ -1,8 +1,6 @@
 # Node.js Version Checking
 
 **Type**: Reference (Information-Oriented)
-**Last Updated**: 2026-06-05
-**Since**: Issue #679; launch-time remediation refined for the post-v0.9.77 finalization work
 
 ## Overview
 

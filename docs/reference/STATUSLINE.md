@@ -232,7 +232,7 @@ tick that records a reading with auto-switch on, and a profile tick without
 
 The installed `--owner` wrapper has one exception. Auto-switch has to tell
 an API-key profile from a plan login, because an API-key profile is never
-swapped into a running session (issue #1804) and does not count towards the
+swapped into a running session and does not count towards the
 capacity state, and a login's kind is read from its login file. So the
 wrapper resolves profile kinds in two steps, and only when that step has
 work to do. A third step, recovery, moves login files without reading them:
@@ -550,14 +550,9 @@ binary over the running one. The repo-local
 path, which passes no command, is tested in `install/tests/settings_tests.rs`
 (`a_repo_local_install_*`).
 
-### Differences from issue #1745
+### Home readings and wrapper behavior
 
-Three parts of the build differ from what was asked for on issue #1745. All
-are recorded on the issue.
-
-1. **Readings from `~/.claude` do not reach the rotator.** The issue asked
-   that home mode record its reading "as the wrapper does today (so readings
-   from ~/.claude sessions also feed the rotator)". Home mode writes
+1. **Home readings are separate.** Home mode writes
    `home-usage.json` instead, which only the spare count reads. `profile
    usage`, `profile rotate` and auto-switch read `usage.json` alone. The
    reason is in [Why the readings are kept apart](#why-the-readings-are-kept-apart):
@@ -565,20 +560,14 @@ are recorded on the issue.
    reading filed under the wrong login would change which login is
    measured, picked or rotated to. Under rotation most sessions run in
    `~/.claude`, so the rotator gets no readings from them and relies on its
-   own measurements. A way to attribute those readings safely is left to a
-   follow-up issue.
+   own measurements.
 2. **The profile wrapper adds the capacity line only where it stands in for
-   the home command.** The issue said the wrapper "prints the same line after
-   the original command". It does so only when started without `--owner`,
+   the home command.** It does so when started without `--owner`,
    or when the saved original is the home command or `statusline.sh` (see
    [Inside profiles](#inside-profiles), step 4). A wrapper with no saved
-   original prints nothing, as the #1569 wrapper tests require. A wrapper around a user's
-   own status line copies its output through byte for byte, as it did
-   before #1745 and as the #1569 wrapper tests require, so a user's own line
-   is never changed by amplihack.
-3. **The `--owner` wrapper can still open login files.** The requirement was
-   that the status-line path never reads credentials. That holds for the
-   capacity line, home mode and profile mode without `--owner`. The installed
+   original prints nothing. A user’s own status line passes through unchanged.
+3. **The `--owner` wrapper can open login files.** The capacity line, home
+   mode and profile mode without `--owner` do not read credentials. The installed
    wrapper keeps the exception in [Credentials](#credentials), because
    auto-switch cannot choose a swap target safely without each profile's
    kind, and the kind is read from the login file. Removing the reads would
