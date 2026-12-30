@@ -313,9 +313,12 @@ next cycle moves it out; to stay on it, remove the mark or stop the rotator.
 
 Recipe steps waiting on a usage limit end their wait on a login change or a
 rotator cycle only when the ledger's last cycle has capacity and says the live
-login has room (`last_cycle.live_room: true`). A swap onto a login at 98% of
-its session wakes no step, and neither does `rotate stop`, which records no
-cycle. A `profile switch` still wakes a step: it records `switched` with no
+login has room (`last_cycle.live_room: true`). An absent field means room is
+unknown, for example after a failed usage read. A value of `false` means the
+cycle found no room. If the live plan login met a limit that cycle, the
+rotator records `false` even if the read failed. Neither result wakes a step.
+A swap onto a login at 98% of its session wakes no step, and neither does
+`rotate stop`, which records no cycle. A manual switch records `switched` with no
 `live_room`, which counts as room unless the record says `false`. The waits and
 hosts the rule does not apply to are listed under "What is not gated" in
 `docs/reference/profile-command.md`. After upgrading, restart the rotator

@@ -101,7 +101,7 @@ fn an_ending_login_keeps_the_last_resort(end: i64) {
         let log = f.log();
         assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
         assert!(f.live_is("birch"), "{log}");
-        assert_eq!(f.live_room(), Some(false), "unconfirmed: {log}");
+        assert_eq!(f.live_room(), None, "unconfirmed: {log}");
         assert_eq!(got, [1; 4], "each read once: {log}");
     });
 }
@@ -371,7 +371,7 @@ fn the_api_key_is_never_read_so_it_leaves_the_last_resort_in_place() {
         let log = f.log();
         assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
         assert!(f.live_is("birch"), "{log}");
-        assert_eq!(f.live_room(), Some(false), "unconfirmed: {log}");
+        assert_eq!(f.live_room(), None, "unconfirmed: {log}");
         assert_eq!(got, [1; 4], "each read once: {log}");
         assert_eq!(reads(KEY), 0, "the key is never read: {log}");
         assert_eq!(key_moves(), 0, "no move onto the key: {log}");

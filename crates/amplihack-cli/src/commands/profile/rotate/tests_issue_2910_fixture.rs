@@ -227,7 +227,7 @@ impl Fleet {
     }
 
     /// Whether the ledger records room on the login live after the last
-    /// cycle, as a waiting step reads it: `Some(false)` after a move onto a
+    /// cycle, as a waiting step reads it: `None` after a move onto a
     /// target no read confirmed.
     pub(in crate::commands::profile::rotate) fn live_room(&self) -> Option<bool> {
         let raw = fs::read(&self.e.rs.ledger).expect("the cycle wrote a ledger");
