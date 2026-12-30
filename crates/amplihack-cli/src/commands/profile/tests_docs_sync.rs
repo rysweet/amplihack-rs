@@ -338,7 +338,8 @@ fn rotate_log_grammar_is_documented() {
     ] {
         assert!(REFERENCE.contains(line), "reference is missing `{line}`");
     }
-    // Issue #2820: the unreadable process lines.
+    // Issue #2820: the unreadable process lines, and the age of the
+    // figures of a target the time limit left unread.
     for line in [
         "#### Unreadable process lines",
         "unreadable process <pid> (<exe>) \"<command>\": <verdict>",
@@ -346,6 +347,7 @@ fn rotate_log_grammar_is_documented() {
         "not counted (not a Claude executable)",
         "not counted (profile cannot be told)",
         "unreadable processes: <N> more not listed",
+        "read <N>m ago",
     ] {
         assert!(REFERENCE.contains(line), "reference is missing `{line}`");
     }

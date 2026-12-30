@@ -8574,8 +8574,9 @@ than when the rotator last left or damped the login, and the login's
 per-model weeks of its current week must be known with none at or above
 `--week-at`. No read is added for
 the move. The swap line ends with ` unconfirmed (<why>, reading <n>s old)`,
-where `<why>` is `old text` for older fallback text, followed, for a live
-login with a limit event in the cycle, by which limit:
+where `<why>` is the label of the failed read, `old text` for older fallback
+text, or `time limit` for a candidate the time limit left unread. For a live
+login with a limit event in the cycle, the line then says which limit:
 
 ```
 2026-11-23T18:40:12Z swap work->aa live s=94% w=75% target s=30% w=40% last 30m ago at 2026-11-23T18:10Z reason=limit-event unconfirmed (HTTP 429, reading 1800s old); live work has no room: spend limit this cycle
@@ -8710,7 +8711,8 @@ of a stale live reading (see "Rotate live reading freshness") is unchanged.
 
 A target taken on its last good reading shows that reading's figures on the
 swap line followed by `last <N>m ago at <UTC minute>`, the time the reading
-was taken.
+was taken. A target the time limit left unread shows the figures the
+decision used, followed by `read <N>m ago`.
 
 The model threshold is inclusive and uses the observed percentage, without
 rounding. It does not alter session eligibility, candidate limits or the
