@@ -262,6 +262,8 @@ pub struct Measured {
     /// Issue #4103: a read in this cycle confirmed it, and the gate can
     /// confirm no other login (`Extra::confirmed_first`).
     pub confirmed_first: bool,
+    /// At the live rate this session reaches the threshold by the next move.
+    pub short_session: bool,
 }
 
 impl Measured {
@@ -275,6 +277,7 @@ impl Measured {
             live_elsewhere: false,
             model_unread: false,
             confirmed_first: false,
+            short_session: false,
         }
     }
 

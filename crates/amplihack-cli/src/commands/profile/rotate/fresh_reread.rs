@@ -324,11 +324,9 @@ fn named_only(ctx: &Ctx, p: &Probed) -> bool {
         .is_some()
 }
 
-/// Issue #4103: the decision's one confirming read answered for another login
-/// and put the unread `to` first. Notes that `to` was not read, and ranks the
-/// logins that a read in this cycle confirmed before the others from here on.
-/// Returns whether to decide again on that order: once a cycle, and not for a
-/// move that is only an improvement, which stays a stay.
+/// An earlier answer spent the confirmation. Log that `to` went unread.
+/// Return true once per cycle to rank confirmed logins first on a due swap.
+/// An upgrade stays put.
 pub(super) fn confirmed_first(
     (m, to): (&Measurement, &ProfileName),
     extra: &mut Extra,
@@ -372,4 +370,31 @@ pub(super) fn departure(
 /// not read again in the cycle.
 fn own_429(label: ProbeLabel) -> bool {
     super::super::damp::is_429(Some(label))
+}
+
+/// A measured live session at or above the threshold keeps the confirmation
+/// after a fresh answer shows no room. A change of rank alone spends it.
+pub(super) fn keeps_confirmation(
+    ctx: &Ctx,
+    live: &Probed,
+    to: &ProfileName,
+    p: &Probed,
+    ceiling: u8,
+    model_full: bool,
+) -> bool {
+    use super::super::decide::{Measured, session_room, target};
+
+    let s = &ctx.settings;
+    let Reading::Measured { session, .. } = live.aggregate_reading() else {
+        return false;
+    };
+    if session < f64::from(s.session_at) {
+        return false;
+    }
+    let candidate = Measured::new(to.clone(), &p.for_models(s.models));
+    let room = target::live_room(&live.for_models(s.models).reading, false);
+    model_full
+        || !session_room::has_session_room(s, &candidate)
+        || !target::fit(&candidate, ceiling)
+            .is_ok_and(|r| u16::from(r) >= target::relief_floor(room, s.margin))
 }

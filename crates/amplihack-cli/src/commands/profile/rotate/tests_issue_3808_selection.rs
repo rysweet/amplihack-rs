@@ -91,12 +91,10 @@ fn reject_later(ctx: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<Pr
     (p, None)
 }
 
-/// Issue #3848: after the confirming read rejects `z-later`, the decision
-/// runs again but its one confirmation is spent, and no other candidate was
-/// confirmed by a read for the swap, so the rotator stays. `c-earlier` and
-/// `a-unknown` are not read again.
+/// At the live session threshold, a full confirmation leaves the next
+/// candidate its read. Known sign-in lifetime still wins over an unknown end.
 #[test]
-fn issue_3808_selection_stays_after_confirmation_rejects_the_preferred_target() {
+fn issue_3808_selection_takes_the_next_known_end_after_a_full_confirmation() {
     let f = fleet(&["a-unknown", "c-earlier", "z-later"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
@@ -106,13 +104,13 @@ fn issue_3808_selection_stays_after_confirmation_rejects_the_preferred_target() 
         for who in ["spare", "a-unknown", "c-earlier", "z-later"] {
             set(who, rd(t, 10.0, 10.0));
         }
-        assert_ne!(
+        assert_eq!(
             cycle(&mut c, t, Mode::OneShot),
             CycleOutcome::Swapped,
             "{}",
             f.log()
         );
-        assert!(f.live_is("work"), "{}", f.log());
+        assert!(f.live_is("c-earlier"), "{}", f.log());
         assert!(reads("z-later") >= 1, "{}", f.log());
     });
 }

@@ -49,9 +49,12 @@ pub struct Extra {
     pub live_label: Option<ProbeLabel>,
     /// Targets confirmed this cycle, including for locked revalidation.
     pub confirmed: BTreeSet<ProfileName>,
-    /// Issue #4103: the cycle's one confirming read put an unread login
-    /// first, so the [`confirmed`](Self::confirmed) ones rank before it.
+    /// Rank confirmed logins first once the gate cannot confirm another.
     pub confirmed_first: bool,
+    /// Session points projected over the live look-ahead for a due move.
+    pub session_rise: f64,
+    /// Plan candidates and read counts for the due walk's final explanation.
+    pub due_walk: Option<(Arc<[ProfileName]>, usize, usize)>,
     /// The label of each candidate whose probe said nothing about its room.
     pub labels: BTreeMap<ProfileName, ProbeLabel>,
     /// The walk got older text. Rank the held figures but do not probe again.
@@ -102,10 +105,7 @@ pub struct Extra {
     /// as [`declined`](Self::declined) is (`Extra::kept_out`).
     pub(in crate::commands::profile::rotate) model_entry:
         super::super::spend_blocks::model_entry::Entries,
-    /// Issue #3717: the candidates this cycle took from a kept reading that shows a week spent
-    /// until a stated reset (`spent_read.rs`), with when no spending window of it is left and the
-    /// week it then holds. The usage history records them as spent (`history::record`); no decision
-    /// reads it.
+    /// Kept spent weeks and their resets for usage history only (issue #3717).
     pub(in crate::commands::profile::rotate) spent:
         BTreeMap<ProfileName, crate::commands::profile::usage_history::Spent>,
     /// Issue #3157: the logins other rotators record as live, read once a cycle (`shared_live::read`)

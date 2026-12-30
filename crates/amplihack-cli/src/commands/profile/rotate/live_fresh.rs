@@ -369,7 +369,11 @@ pub(in crate::commands::profile::rotate) fn step(
         evidence: None,
         held: None,
     });
-    if ctx.live_outlook.is_none() && live == probe {
+    // The current reading can establish or change the rate even when the
+    // live session is already at its threshold and needs no outlook.
+    let rise_changed = (super::due(&m) || super::super::decide::needs_swap(s, &m.live))
+        && m.seen.extra.session_rise != ctx.live_series.session_rise(snap.measured_live(), s);
+    if ctx.live_outlook.is_none() && live == probe && !rise_changed {
         return Ok(m);
     }
     // Issue #2910: the cycle's own `Extra`, so the step decides on the same

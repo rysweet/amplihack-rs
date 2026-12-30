@@ -174,6 +174,7 @@ impl Case {
             live_elsewhere: false,
             model_unread: false,
             confirmed_first: false,
+            short_session: false,
         });
         self
     }

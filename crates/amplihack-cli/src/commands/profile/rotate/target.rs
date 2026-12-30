@@ -232,8 +232,9 @@ pub(in crate::commands::profile::rotate) fn renewal_hour(
 /// [`Measured::confirmed_first`]); then one with room ([`Measured::with_room`])
 /// live in no other rotator, then one live in another (#3157); then model room
 /// (#3689, #4026, [`model_room::class`]), session below `--session-at`,
-/// earlier [renewal hour](renewal_hour) for logins with room, more
-/// room (#4046: for a host that names its models, [`model_room::room`]), lower
+/// session still below it at the measured rate, earlier [renewal hour](renewal_hour)
+/// for logins with room, more room (#4046: for a host that names its models,
+/// [`model_room::room`]), lower
 /// week, not live elsewhere, name in byte order.
 pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8), now: i64) -> Ordering {
     let class = |m: &Measured| model_room::class(s, m);
@@ -245,6 +246,7 @@ pub fn order(s: &Settings, a: (&Measured, u8), b: (&Measured, u8), now: i64) -> 
         .then_with(|| group(a.0).cmp(&group(b.0)))
         .then_with(|| class(a.0).cmp(&class(b.0)))
         .then_with(|| tier(a.0).cmp(&tier(b.0)))
+        .then_with(|| a.0.short_session.cmp(&b.0.short_session))
         .then_with(|| renewal_hour(s, a.0, now).cmp(&renewal_hour(s, b.0, now)))
         .then_with(|| room(b).cmp(&room(a)))
         .then_with(|| week_of(a.0).total_cmp(&week_of(b.0)))

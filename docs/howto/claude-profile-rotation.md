@@ -1052,16 +1052,22 @@ sign-in-end margin is disabled. Explicit profile switching also refuses it.
 When sign-in lifetime, shared use and model class tie, compare these in order.
 
 1. Prefer session use below `--session-at`.
-2. Among logins with session and model room, prefer the earliest future
+2. On a due swap, prefer a session that stays below `--session-at` over
+   the watch’s look-ahead at the live login’s measured rate. For example,
+   with a threshold of 95% and a projected rise of 12 points, a session
+   at 0% comes before one at 83%, even if its week renews later. When
+   neither lasts or the rate is unknown, keep the usual renewal order.
+3. Among logins with session and model room, prefer the earliest future
    all-models week end. Ends that round to the same hour tie. For example,
    09:59:30 and 10:00 UTC count as the same renewal. Missing or elapsed
    ends come last. The rotator checks whether an end has passed before rounding.
-3. Prefer the most room, including the weeks of the models `--models` names.
-4. Prefer the lowest weekly use, then use the remaining [tie breaks](../reference/profile-command.md#ranking).
+4. Prefer the most room, including the weeks of the models `--models` names.
+5. Prefer the lowest weekly use, then use the remaining [tie breaks](../reference/profile-command.md#ranking).
 
-For example, a qualifying login at 60% whose week renews in ten hours
-comes before one at 10% whose week renews in five days. To check a choice,
-run `amplihack profile rotate --dry-run`. The swap line shows
+When both sessions last, a qualifying login at 60% whose week renews in ten hours
+comes before one at 10% whose week renews in five days. To check the renewal order,
+run `amplihack profile rotate --dry-run`. A one-shot preview lacks the watch’s
+session rate, so its choice can differ. The swap line shows
 `target-week-end=` in UTC when the reading reports an all-models end,
 even if a model week determined the percentage. An earlier renewal alone
 never triggers a move. The same hold and upgrade margin still apply.
@@ -1096,9 +1102,11 @@ session limits and all-models weekly ceiling still apply.
 
 If the target no longer qualifies, the rotator decides again using the new
 figures. When the target's read failed, HTTP 429 included, the next candidate
-is read in the same cycle, until one is confirmed or none is left. When the
-read answered and showed no room, a different target waits for a later cycle,
-unless the live login cannot run. The cycle reads each target at most once and
+is read in the same cycle, until one is confirmed or none is left. If a
+confirmation shows no room, the rotator also tries the next candidate when
+the live session has reached `--session-at` or the live login cannot run.
+Below that threshold a weekly trigger alone allows just one answer.
+The cycle reads each target at most once and
 never swaps on a failed, unusable or older confirmation. This also applies
 when a limit on the live login was handed to the current cycle. A login with
 such a limit is never a target in that cycle. See the
@@ -1345,15 +1353,15 @@ live. It never refreshes the token and writes no file. Probe modes `auto`
 and `text` keep their existing fallback behavior; dry runs use direct reads
 only and start no `claude` process.
 
-The live re-read has one probe deadline of its own. The single target
-confirmation uses a separate existing probe deadline.
+The live re-read has one probe deadline of its own. All target
+confirmations share a separate probe deadline.
 Together they can add up to two probe deadlines after measurement: about
 240 seconds with the default settings. See the
 [re-read limits](../reference/profile-command.md#re-reads).
 
 A live re-read runs after the measurement, but it does not make the
 cycle's own candidate readings stale. Every proposed swap still requires
-its one direct target confirmation after selection. See the
+direct confirmation of the selected target. See the
 [reading-time contract](../reference/profile-command.md#reading-time).
 
 While the cache stays behind, the frozen count keeps rising on the cached
@@ -4509,8 +4517,9 @@ API-key profile. See
 2. Plan logins that pass the target rule but are past a threshold, below
    100% on both windows and with the week at or below `--target-week-max`
    (`reason=plan-room`). Prefer a session below `--session-at`, then the
-   earliest future all-models week end among logins with room, then the
-   most room and the lowest weekly use. [The same rounding and unknown end
+   sessions that stay below it through the look-ahead on a due swap, then
+   the earliest future all-models week end among logins with room, then
+   the most room and the lowest weekly use. [The same rounding and unknown end
    rules apply](#when-a-swap-happens). A login at or above `--session-at` is
    a target too, but ranks after every login below it.
 3. Only when no measured plan login is below 100% on both windows: marked

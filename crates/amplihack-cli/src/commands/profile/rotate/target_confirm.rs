@@ -7,16 +7,14 @@
 //! A target is swapped to only on a successful confirming read made for it
 //! in this cycle, or when it is already confirmed by such a read (issue
 //! #3105, which withdraws #2910's D7; issue #3848). A probe of the cycle
-//! that succeeded ranks the login but does not confirm it. A target whose
-//! probe failed in this cycle, or whose confirming read answers HTTP 429,
-//! fails, comes back unknown or is older than a reading already held, is
-//! rejected, and the next candidate is read (issue #4026). A target the gate
-//! stops short of reading (its time is used up, or the decision's one
-//! confirmation has answered) is unknown for the cycle, which is a stay
-//! unless another candidate is already confirmed by a read in the cycle.
-//! Issue #4103: when that one confirmation has answered and an unread login
-//! then ranks first, the decision runs once more with the confirmed logins
-//! before the others (`target::order`), and takes one that still qualifies.
+//! that succeeded can rank a login without confirming it. Reject a target
+//! whose probe failed or whose confirming read failed, answered HTTP 429,
+//! came back unknown or was older than a reading already held. When the
+//! time limit expires or an earlier answer spends the confirmation, the
+//! gate leaves the next candidate unread and unknown for this cycle.
+//! Issue #4103: if an unread login then ranks first on a due swap, the
+//! decision ranks confirmed logins first (`target::order`) and takes one
+//! that still qualifies.
 //! A move that is only an improvement stays a stay.
 //!
 //! Issue #3848 narrows the due-swap exception of issues #2820, #3691,
@@ -31,11 +29,12 @@
 //! A live login that cannot run keeps the #2820 rule, by the maintainer's
 //! ruling on #3848: it met a limit this cycle (#3997), or its reading shows
 //! a window at 100% (`cannot_run` in `target_due.rs`), and it is not a
-//! credit login. There a stay is a certain stop. The gate reads candidates
-//! on past the one confirmation. When it ends with no move, or only the
-//! credit fallback's, and a candidate was rejected because its read failed,
-//! answered 429, gave older fallback text or ran out of time, the move onto the one of them with the
-//! most recent good reading goes ahead on that reading
+//! credit login. There a stay is a certain stop. The gate keeps reading
+//! candidates even after an answer spends the confirmation.
+//! When it ends with no move, or only the credit fallback's, and a candidate
+//! was rejected because its read failed, answered 429, returned older fallback
+//! text or ran out of time, the gate takes the candidate with the most
+//! recent good reading
 //! (`fresh_unconfirmed.rs`), with two exceptions. Issue #3965: when another
 //! candidate's read answered in the cycle and that candidate's own did not,
 //! no such move is made, and the credit fallback, the stay or the ALERT the
@@ -51,14 +50,12 @@
 //! | the cycle can read no more | [`Step::NotTried`] ([`Limit::Time`]) |
 //! | it can be read | [`Step::ReadAgain`] |
 //!
-//! A probe that failed this cycle is never read again in it: there is
-//! nothing to read, only to decide. A rejection made without a read does
-//! not use the decision's one confirmation, so the next candidate keeps its
-//! confirming read (issue #3848), and nor does a read that failed (issue
-//! #4026). Such rejections are bounded by the
-//! candidates: none is rejected twice in a cycle. [`confirmation_spent`]
-//! applies once a read has answered. No retry loop, backoff or timer is
-//! added: the one confirmation and the shared time budget bound the step.
+//! A rejection without a read, a failed read or older fallback text leaves
+//! the next candidate its read. So does a fresh answer showing no room
+//! when the measured live session has reached `--session-at`. An answer
+//! that merely changes the ranking spends the confirmation, as does a
+//! stale or superseded dated answer. Each candidate gets at most one confirming
+//! read within the shared time budget.
 //!
 //! Issue #3734: a refused read is not a reading. Issue #3962: a 429 is one
 //! login's own, so a 429 on another login's read no longer stops the gate's
@@ -66,10 +63,8 @@
 //! without a read, as any failed probe is.
 //!
 //! Issue #3962, with #3943: a live login that has to be left or cannot run
-//! takes a target this cycle has read, or reads it now, and the one
-//! confirmation does not stop the gate there (`fresh::settle`): when a read
-//! shows no room or fails, the next candidate is read, each at most once and
-//! within the time limit. The live login is never decided here: it is never
+//! takes a target this cycle has read or reads it now. A spent confirmation
+//! does not stop the gate there (`fresh::settle`). The live login is never
 //! a target.
 
 use super::super::measure::ProbeLabel;
@@ -104,7 +99,7 @@ pub fn refused_read(label: ProbeLabel) -> bool {
 /// Why the gate stopped short of a candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Limit {
-    /// The decision's one target confirmation has answered.
+    /// An earlier answer used the available confirmation.
     Confirmation,
     /// The gate's time budget is spent.
     Time,
@@ -138,7 +133,7 @@ pub enum Unconfirmed {
     /// as little about the login as a failed read (issue #4167).
     OlderText { age: u64 },
     /// The gate's time limit left it unread. Issue #3962: a live login
-    /// that cannot run reads on past the one confirmation, so the time limit
+    /// that cannot run keeps reading candidates, so the time limit
     /// is the only one that leaves a target unread for this move.
     TimeLimit { age: u64 },
 }
@@ -193,8 +188,8 @@ pub fn next(f: &Facts) -> Step {
     Step::ReadAgain
 }
 
-/// The decision's single target confirmation has already answered: the
-/// next target is unknown for the cycle.
+/// An earlier answer spent the confirmation. Leave the next target unknown
+/// for this cycle.
 pub fn confirmation_spent(_f: &Facts) -> Step {
     Step::NotTried(Limit::Confirmation)
 }

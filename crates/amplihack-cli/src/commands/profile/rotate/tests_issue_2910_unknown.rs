@@ -152,7 +152,7 @@ fn run_with(
     )
 }
 
-// --- Confirmation reads one selected target per decision ----------------------
+// --- Confirmation after a rejected target ----------------------
 
 static CALLS_AC5: Calls = Mutex::new(Vec::new());
 
@@ -168,12 +168,12 @@ fn reread_ac5(_: &Ctx, who: &ProfileName, _: Duration) -> (Probed, Option<ProbeL
 /// The live login (86/65) has room 14, so a move needs 17.
 ///
 /// - `top` (room 60) has a passive reading; its fresh reading shows it full.
-/// - `lg` (room 55 on its last good reading) answered 429 this cycle.
+/// - `lg` (room 55 on its last good reading) failed its read this cycle.
 /// - `second` (room 50) has a passive reading; its fresh reading is as read.
 /// - `direct` (room 40) was read directly this cycle; it ranks after `second`,
 ///   so it is not tried here (the next test covers a directly read target).
 #[test]
-fn ac5_a_rejected_target_leaves_the_alternatives_for_a_later_cycle() {
+fn ac5_at_the_session_threshold_a_full_target_leaves_the_next_read() {
     let f = fleet(&["top", "lg", "second", "direct"], &[]);
     f.history("lg", 1800, 0, 45);
     let out = run_with(
@@ -185,14 +185,13 @@ fn ac5_a_rejected_target_leaves_the_alternatives_for_a_later_cycle() {
             ("second", rd(10.0, 50.0, stale_at())),
             ("direct", rd(20.0, 60.0, None)),
         ],
-        // Issue #3734: not a refusal, which would end this cycle's reads.
         &[("lg", Transport)],
         Some(reread_ac5),
     );
-    assert_eq!(out, CycleOutcome::Stayed, "{}", f.log());
-    assert!(f.live_is("work"));
-    assert_eq!(calls(&CALLS_AC5), ["top"]);
-    assert_eq!(f.e.rs.load_ledger().unwrap().unwrap().swapped_at, None);
+    assert_eq!(out, CycleOutcome::Swapped, "{}", f.log());
+    assert!(f.live_is("second"));
+    assert_eq!(calls(&CALLS_AC5), ["top", "second"]);
+    assert!(f.e.rs.load_ledger().unwrap().unwrap().swapped_at.is_some());
 }
 
 /// Issue #3962: the live login is full, so a rejection does not end the

@@ -90,10 +90,9 @@ pub fn time_limit(name: &ProfileName) -> String {
     format!("reread: {name} time limit reached; treated as unknown")
 }
 
-/// Issue #4026: `reread: <name> not read; the cycle's one confirming read
-/// answered for another login`.
+/// Why the gate left this candidate unread after an earlier answer.
 pub fn confirmation_used(name: &ProfileName) -> String {
-    format!("reread: {name} not read; the cycle's one confirming read answered for another login")
+    format!("reread: {name} not read; an earlier answer used the confirmation")
 }
 
 /// Issue #4103: `reread: <name> goes before <first>, which was not read: a

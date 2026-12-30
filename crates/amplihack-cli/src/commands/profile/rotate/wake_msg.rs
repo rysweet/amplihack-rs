@@ -116,12 +116,16 @@ pub fn walked(read: usize, of: usize, carried: usize, unread: usize, why: Unread
 pub enum Won {
     /// No plan login read or kept had the room the swap needs.
     NoRoom,
+    /// The gate could not confirm a qualifying target this cycle.
+    Unconfirmed,
     /// The target was the only plan login with that room.
     Only,
     /// The target ranked ahead of the next one by room in every model week.
     ModelRoom,
     /// By a session below `--session-at`.
     SessionBelow,
+    /// By staying below the session threshold at the live rate.
+    SessionLasts,
     /// By the earliest known future all-models week end, to the hour.
     Renewal,
     /// By more room; issue #4046: for the models `--models` names.
@@ -147,9 +151,11 @@ impl Won {
     pub fn words(self) -> &'static str {
         match self {
             Self::NoRoom => "no plan login has the session room a swap needs",
+            Self::Unconfirmed => "no qualifying login was confirmed by a fresh reading",
             Self::Only => "the target is the only plan login with room",
             Self::ModelRoom => "the target ranks first by room in every model week",
             Self::SessionBelow => "the target ranks first by a session below --session-at",
+            Self::SessionLasts => "the target stays below --session-at at the measured rate",
             Self::Renewal => "the target ranks first by the earliest known week renewal",
             Self::Room => "the target ranks first by the most room",
             Self::Week => "the target ranks first by the lower week at equal room",
