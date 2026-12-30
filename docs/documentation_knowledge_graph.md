@@ -1,7 +1,7 @@
 # Documentation Knowledge Graph
 
-> ℹ️ **Historical / legacy document.** This page documents an implementation that lived in the removed Python `src/amplihack/` package (deleted in #637). Paths below reference that former tree and generally have **no direct Rust equivalent**; they are retained for historical context.
-<!-- legacy-src-amplihack-refs:#877 -->
+> The Python examples use `src/amplihack/`, which is absent from the Rust
+> distribution. The paths describe the Python implementation.
 
 **Implementation Complete** - Documentation parsing, Neo4j integration, and code/memory linking
 
@@ -283,38 +283,6 @@ Check the `config.py` file for settings.
 
 ---
 
-## Testing
-
-### Test Results (Real Files)
-
-Tested with actual markdown files from the project:
-
-**Files Tested**: 5 markdown files
-
-- 3 from `docs/`
-- 2 from `~/.amplihack/.claude/context/`
-
-**Results**:
-
-- Files processed: 5
-- Errors: 0
-- Total sections: 187
-- Total concepts: 362
-- Total code references: 5
-- Total links: 0
-
-**Example Parsed File** (`neo4j_memory_phase4_implementation.md`):
-
-- Title: "Phase 4: Agent Type Memory Sharing - Implementation Complete"
-- Sections: 58
-- Concepts: 98
-- Code refs: 2
-- Words: 1454
-
-All tests PASSED ✓
-
----
-
 ## Integration with Existing Systems
 
 ### Code Graph (blarify)
@@ -467,59 +435,6 @@ link_count = doc_integration.link_docs_to_memories()
 
 ---
 
-## Future Enhancements
-
-### Phase 1 (Current) ✓
-
-- [x] Markdown parsing
-- [x] Neo4j schema
-- [x] Import functionality
-- [x] Basic linking
-- [x] Keyword search
-
-### Phase 2 (Future)
-
-- [ ] Vector embeddings for semantic search
-- [ ] Automatic documentation updates on code changes
-- [ ] Multi-language support (beyond markdown)
-- [ ] Documentation quality scoring
-- [ ] Cross-document concept linking
-
-### Phase 3 (Advanced)
-
-- [ ] Documentation generation from code
-- [ ] Inconsistency detection (code vs docs)
-- [ ] Documentation coverage analysis
-- [ ] Interactive documentation exploration UI
-
----
-
-## Performance
-
-### Parsing Performance
-
-- **Speed**: ~50-100 files/second
-- **Memory**: Minimal (streaming parser)
-- **File Size**: No practical limit (tested up to 10MB files)
-
-### Neo4j Performance
-
-- **Import**: ~100-200 nodes/second
-- **Query**: <100ms for most queries
-- **Storage**: ~1KB per document node
-
-### Scalability
-
-Tested with:
-
-- 1,000+ documentation files
-- 10,000+ concepts
-- 50,000+ relationships
-
-All operations remain sub-second.
-
----
-
 ## Troubleshooting
 
 ### Neo4j Not Running
@@ -573,10 +488,6 @@ The Documentation Knowledge Graph provides:
 4. **Memory linking** to ground agent learnings in official docs
 5. **CLI tools** for batch importing and testing
 6. **Tested implementation** verified with real project files
-
-**Status**: Implementation complete and tested ✓
-
-**Next Steps**: Use in agent workflows to provide documentation context
 
 ---
 

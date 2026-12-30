@@ -55,7 +55,6 @@ Files annotated:
 - `docs/reference/workflow-publish-import-validation.md`
 - `docs/howto/configure-workflow-publish-import-validation.md`
 - `docs/recipes/P1_WORKFLOW_RELIABILITY_FIXES.md`
-- `docs/audits/recipe-runner-quality-robustness-audit.md`
 
 ### What Was NOT Changed (by design)
 
@@ -212,7 +211,6 @@ All remaining `.py` references fall into these categories (no action needed):
 | `amplifier-bundle/skills/amplihack-expert/reference.md` | #666 |
 | `amplifier-bundle/skills/dependency-resolver/README.md` | #666 |
 | `docs/atlas/runtime-topology/README.md` | #666 |
-| `docs/audits/recipe-runner-quality-robustness-audit.md` | #666 |
 | `docs/howto/configure-workflow-publish-import-validation.md` | #666 |
 | `docs/recipes/P1_WORKFLOW_RELIABILITY_FIXES.md` | #666 |
 | `docs/reference/environment-variables.md` | #666 |

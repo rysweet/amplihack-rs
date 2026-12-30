@@ -2,11 +2,8 @@
 
 ## Overview
 
-`crates/amplihack-remote/tests/migration_contract_test.rs` contains a suite of
-permanent contract tests that guard the de-Pythonification migration (Epic #511,
-Issue #536).  These tests do not exercise runtime behaviour — they assert
-structural properties of the repository that must remain true forever after the
-migration is complete.
+`crates/amplihack-remote/tests/migration_contract_test.rs` checks the repository
+structure and the native remote-session defaults.
 
 Each test encodes a "never regress" constraint.  CI failure means a constraint
 has been violated and the offending commit must be reverted or corrected before
@@ -18,31 +15,9 @@ merging.
 
 ### `github_hooks_scope_creep_is_absent`
 
-**Constraint**: The `.github/hooks/` directory must not exist in the repository.
-
-```
-Issue #536 quality gate: "no .github/hooks scope creep"
-```
-
-During the migration work, `.github/hooks/` files were accidentally staged
-alongside unrelated changes on feature branches.  Issue #536 identified this
-as a recurring risk and mandated a permanent enforcement mechanism.
-
-This test resolves to the repository root at compile time (via
-`CARGO_MANIFEST_DIR`) and asserts that the path `.github/hooks` does not exist
-on the filesystem:
-
-```rust
-#[test]
-fn github_hooks_scope_creep_is_absent() {
-    let hooks_dir = repo_root().join(".github/hooks");
-    assert!(
-        !hooks_dir.exists(),
-        "issue #536 forbids .github/hooks scope creep; remove {} before committing",
-        hooks_dir.display()
-    );
-}
-```
+**Constraint**: `HEAD` must contain no tracked files in `.github/hooks/`.
+Installation tools can create local hooks, so the test inspects the commit
+with `git ls-tree -r --name-only HEAD .github/hooks/`.
 
 **Why `.github/hooks` is forbidden**
 
@@ -56,11 +31,11 @@ hook system is authoritative and may interfere with CI runners that scan
 
 **Remediation**
 
-If this test fails in CI, remove the directory before re-pushing:
+Remove tracked hooks from the index and keep any local copies you need.
 
 ```bash
-git rm -r .github/hooks/
-git commit -m "fix: remove .github/hooks scope creep (issue #536)"
+git rm -r --cached .github/hooks/
+git commit -m "fix: keep local hooks out of the repository"
 git push
 ```
 
@@ -87,7 +62,7 @@ fn python_remote_tree_is_deleted_after_native_port() {
 
     assert!(
         python_files.is_empty(),
-        "issue #536 requires deleting every Python file under {}; still found: {:#?}",
+        "unexpected Python files under {}: {:#?}",
         remote_dir.display(),
         python_files
     );
@@ -101,8 +76,7 @@ fn python_remote_tree_is_deleted_after_native_port() {
 **Constraint**: Every `.rs` source file directly under `crates/amplihack-remote/src/`
 must stay at or below 500 lines.
 
-Issue #536 requires module size ≤ 500 lines as a readability and testability
-gate.  This test performs a **shallow** `read_dir` of `src/` (not recursive)
+The size limit keeps modules readable and testable. The test reads `src/` once
 and fails if any top-level `.rs` file exceeds the limit, reporting the
 offending paths and their line counts.  Sub-directories within `src/` are not
 checked by this test.
@@ -131,7 +105,7 @@ let state_file = tempfile::tempdir()
     .join("remote-state.json");
 let mut manager = SessionManager::new(Some(state_file)).expect("session manager should load");
 let session = manager
-    .create_session("vm-a", "implement issue #536", Some("auto"), Some(10), None)
+    .create_session("vm-a", "check remote sessions", Some("auto"), Some(10), None)
     .expect("valid session should be created");
 assert_eq!(
     session.memory_mb, 32_768,
@@ -181,9 +155,7 @@ and compile-time constants — no network calls, no VM allocation.
 ## Adding a new contract test
 
 1. Add a `#[test]` function to `migration_contract_test.rs`.
-2. Reference the GitHub issue that mandates the constraint in the `assert!`
-   message so future contributors can trace the reasoning.
-3. Keep the test free of I/O side-effects: read files, check paths, inspect
-   constants — never write, never spawn processes.
+2. Explain the constraint in the assertion so a failure points to the remedy.
+3. Keep checks read-only. Inspect files, constants or Git state without changing them.
 4. Run `cargo test -p amplihack-remote --test migration_contract_test --locked`
    locally before opening a PR.

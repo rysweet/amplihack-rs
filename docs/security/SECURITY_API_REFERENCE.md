@@ -368,22 +368,6 @@ Patterns match tokens even when embedded in text:
 | TokenSanitizer instance | O(1)       | Fixed pattern storage                |
 | `sanitize()`            | O(n)       | Creates new objects, input preserved |
 
-### Benchmark Results
-
-Typical performance benchmarks:
-
-```rust
-# Simple string: 100 iterations
-Average: 0.8ms per sanitization
-
-# Small dict: 100 iterations
-Average: 0.9ms per sanitization
-
-# 1000 strings: Batch processing
-Total: 950ms (< 1s)
-Average: 0.95ms per item
-```
-
 ### Performance Tips
 
 1. **Reuse instances**: Create once, use many times

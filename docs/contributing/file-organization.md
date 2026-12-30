@@ -33,9 +33,9 @@ docs/
 ├── contributing/       # Contribution guidelines
 │   └── file-organization.md  # This file
 ├── memory/            # Memory system documentation
-│   └── evaluation-summary.md  # Memory evaluation results
+│   └── README.md      # Memory overview
 ├── testing/           # Testing documentation
-│   └── gh-pages-link-validation.txt  # Link validation results
+│   └── MIGRATION_CONTRACT_TESTS.md  # Migration checks
 ├── howto/             # Task-oriented guides
 ├── tutorials/         # Learning-oriented guides
 ├── reference/         # Information-oriented docs
@@ -56,16 +56,6 @@ archive/
 ```
 
 ## File Movement Examples
-
-### Recent Cleanup (Issue #1913)
-
-These files were moved from root to organized locations:
-
-| Original Location              | New Location                                | Reason                       |
-| ------------------------------ | ------------------------------------------- | ---------------------------- |
-| `EVALUATION_SUMMARY.md`        | `docs/memory/evaluation-summary.md`         | Memory system documentation  |
-| `gh_pages_link_validation.txt` | `docs/testing/gh-pages-link-validation.txt` | Testing results              |
-| `setup.py`                     | `archive/legacy/setup.py`                   | Superseded by pyproject.toml |
 
 ### When to Move Files
 
@@ -101,7 +91,7 @@ Ask these questions:
 ```
 New File?
 ├─ Documentation → docs/{category}/
-├─ Test Result → docs/testing/ (or CI only)
+├─ Test Result → CI or issue comment
 ├─ Legacy File → archive/legacy/
 ├─ Configuration → Root (if essential)
 └─ Temporary → .gitignore
@@ -111,9 +101,7 @@ New File?
 
 ### Cleanup Agent Gap
 
-**Known Gap (Issue #1913):** The cleanup agent focuses on code quality (dead code, complexity) but doesn't enforce documentation organization. This was discovered during root cleanup and has been documented for future consideration - no immediate action needed.
-
-**Future Enhancement Opportunity**: If root organization becomes a recurring issue, consider extending cleanup agent to suggest documentation moves. Not implemented yet - trust in emergence.
+Check documentation placement during review. The cleanup agent focuses on code quality.
 
 ### Link Checkers
 
@@ -122,11 +110,3 @@ When moving files:
 - Update all internal links
 - Run link validation before committing
 - Use `make check-broken-links` to verify
-
-## References
-
-- [Documentation Parity Audit](documentation-parity-audit.md) — Upstream parity tracking and porting process
-
----
-
-**Last Updated:** 2026-04-28

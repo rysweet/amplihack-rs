@@ -1,7 +1,6 @@
 ---
 title: "amplihack-rs Parity Reference"
 description: "Rust parity reference for subprocess prompt delivery across Claude, Copilot, Codex, and Amplifier launch paths."
-last_updated: 2026-10-16
 review_schedule: quarterly
 owner: rysweet
 doc_type: reference

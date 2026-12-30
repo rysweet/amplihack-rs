@@ -36,11 +36,6 @@ collection, and the entire module is skipped cleanly — no error, no hang.
 This is the standard pytest pattern for optional-dependency tests and requires
 no environment variables or conftest configuration.
 
-> **Note:** PR #3110, which proposed an `AMPLIHACK_SKIP_KUZU_TESTS` environment
-> variable guard in `conftest.py`, was rejected. The `pytest.importorskip`
-> approach in individual files is simpler, more portable, and follows standard
-> pytest conventions.
-
 ---
 
 ## Root cause: package shadowing bug

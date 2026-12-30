@@ -338,6 +338,6 @@ Before submitting code with exception handling:
 
 - [Exception Handling Reference](../reference/exception-handling.md) - Complete exception hierarchy
 - [Hook System README](../claude/tools/amplihack/hooks/README.md) - Hook-specific patterns
-- [Testing Strategy](../testing/TEST_PLAN.md) - Testing exception handling
+- Test both the expected error and the successful recovery path.
 - [Source: PR #2407](https://github.com/rysweet/amplihack-rs/pull/2407) - Hook exception handling fixes
 - [Source: PR #2409](https://github.com/rysweet/amplihack-rs/pull/2409) - CLI exception handling improvements

@@ -101,11 +101,8 @@ skill and the TLA+ experiment infrastructure).
 
 ## Applying Verus to Simard's Rust
 
-The following targets come from the context of issue #4610 (formal verification
-for Simard's Rust). They are named here as **candidate categories**; the point is
-the *class of invariant* each represents and why it is Verus-amenable, not any
-internal implementation detail. The concrete Phase-2 scoping happens against the
-actual code.
+Choose candidate functions by the invariant they enforce and whether Verus
+can model their inputs and dependencies.
 
 - **Concurrency/durability invariants (cost-ledger concurrent append).** The
   property "no appended entry is lost, duplicated, or interleaved incorrectly"
@@ -143,7 +140,7 @@ aspirations:
   the return on verification is low; prefer small, critical, well-understood
   functions first.
 
-## Recommendation: a phased path for issue #4610 Phase-2+
+## Adopting Verus incrementally
 
 Adopt Verus incrementally, letting measured proof burden -- not ambition -- drive
 breadth:
@@ -185,4 +182,3 @@ or proof counts only once Verus (or, for Lean, the Lean kernel) accepts it.
 - SysMoBench (arXiv:2509.23130): https://arxiv.org/abs/2509.23130
 - Verus Expert skill (this repo): [claude/skills/verus-expert/SKILL.md](../claude/skills/verus-expert/SKILL.md)
 - TLA+ Expert skill (this repo): [claude/skills/tla-plus-expert/SKILL.md](../claude/skills/tla-plus-expert/SKILL.md)
-- Issue #4610: formal verification for Simard's Rust (Verus / auto-verus / Lean 4 vs TLA+)

@@ -2,10 +2,10 @@
 
 This document describes resilience improvements to amplihack recipe execution:
 
-1. **Branch Name Sanitization** (Issue #2952) — `default-workflow` step 4 now
+1. **Branch Name Sanitization** — `default-workflow` step 4
    produces valid git branch names from any `task_description`, including
    multi-line prompts and strings with special characters.
-2. **Sub-Recipe Agentic Recovery** (Issue #2953) — when a sub-recipe step fails,
+2. **Sub-Recipe Agentic Recovery** — when a sub-recipe opts into recovery,
    the runner invokes an agent recovery step before raising a hard error, giving
    the workflow a chance to self-heal.
 3. **Default Workflow Reliability** — `workflow-worktree` resolves non-`main`
@@ -20,9 +20,8 @@ This document describes resilience improvements to amplihack recipe execution:
 
 `step-04-setup-worktree` in `amplifier-bundle/recipes/default-workflow.yaml`
 creates a git worktree using a branch name derived from `task_description`.
-Before this fix, the raw value was used directly. Multi-line task descriptions
-(common when pasting from issue bodies or commit messages) produced branch names
-containing newlines, which git rejects immediately:
+A raw task description copied from an issue or commit message can contain
+newlines. Git rejects branch names containing newlines.
 
 ```
 fatal: 'fix login bug\nwith oauth' is not a valid branch name

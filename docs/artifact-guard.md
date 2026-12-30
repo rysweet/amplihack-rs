@@ -1,13 +1,8 @@
 # Artifact Guard
 
-**Status:** Implemented. The base guard (staged, tracked, and untracked
-scanning across all modes) is implemented, and the issue #928 *ignored-present
-narrowing* documented here — restricting ignored-present scans to the
-`worktree` and `all` modes via `ArtifactGuardMode::scans_ignored_present()` — is
-now in effect. `pre-commit` and `pre-publish` no longer block on ignored-present
-artifacts. See
-[Worked example](#worked-example-cache-leftovers-do-not-block-a-commit-or-publish)
-for the behavior.
+`ArtifactGuardMode::scans_ignored_present()` restricts scans of ignored files
+on disk to `worktree` and `all`. See the
+[worked example](#worked-example-cache-leftovers-do-not-block-a-commit-or-publish).
 
 Artifact Guard prevents generated, runtime, cache, and build artifacts from
 leaking into the parent repository worktree during agent and plugin workflows.
@@ -26,7 +21,6 @@ moves, unstages, or rewrites files.
   - [Generic output segments and source manifests](#generic-output-segments-and-source-manifests)
 - [Remediation policy](#remediation-policy)
   - [Cost in staged mode](#cost-in-staged-mode)
-  - [Hardening added with issue #1536](#hardening-added-with-issue-1536)
 - [Run worktrees in the index](#run-worktrees-in-the-index)
 - [Allowlist configuration](#allowlist-configuration)
 - [Workflow and pre-commit coverage](#workflow-and-pre-commit-coverage)
@@ -81,12 +75,6 @@ the guard's threat model. Anything that could actually be committed or published
 fail-closed in every gate mode. In particular, an untracked cache directory that
 is **not** covered by `.gitignore` is still a violation under `pre-commit` and
 `pre-publish`, because it could be swept into a `git add -A`.
-
-Before this narrowing, a gitignored, untracked `.pytest_cache/` or
-`node_modules/` directory left behind by a normal test or install run caused
-`amplihack hygiene artifact-guard --mode pre-publish` (and `--mode pre-commit`)
-to fail closed at the end of a workflow, even though those directories could
-never be committed or published. See issue #928.
 
 `.gitignore` reduces Git noise, and it is not a general authorization mechanism:
 the `worktree` and `all` modes still report ignored-present dependency trees,
@@ -202,23 +190,10 @@ default behaviour and the remedy.
 
 ### Why the gates do not block on a pre-existing condition
 
-Issue #1422: a `smart-orchestrator` run spent ninety minutes designing,
-implementing, testing, and verifying a change to pin dependency versions. It
-made three commits, logged `{"verdict": "WORK_VERIFIED"}`, and was then killed
-at `checkpoint-after-implementation` because the repository it was working in
-had 668 `node_modules` paths committed into Git long before the run started. The
-finding was true. The run had not caused it, its brief told it not to make
-unrelated changes, and none of the three printed remedies fit: removing 668
-tracked files was already a separate open pull request, moving them was the same
-edit by another name, and "a narrow reviewed allowlist entry" is not 668 lines.
-The run then hit the same wall four more times.
-
 A pre-existing tracked artifact is *already on the baseline*. No commit or
 publish gate can keep it out of anything, because it is not in the change's
 diff. Blocking there protects nothing and discards the verified work standing in
-front of it. This is the same reasoning that narrowed the gates away from
-ignored-present paths in issue #928, applied along the provenance axis instead
-of the reachability axis.
+front of it.
 
 The condition never stops being reported. `--mode all` and `--mode worktree`
 audit the whole repository and still exit `1` on it, the gate modes print the
@@ -296,7 +271,7 @@ exit in the gate modes:
 
 ```text
 Artifact Guard: 668 pre-existing prohibited artifact path(s) in /repo — NOT blocking this pre-publish gate.
-These paths are committed in the baseline main (735b3633e9cd) and are untouched by this change, so they cannot enter its diff. This run did not create them (issue #1422).
+These paths are committed in the baseline main (735b3633e9cd) and are untouched by this change, so they cannot enter its diff.
 
   node_modules/  — 668 path(s), rule node-modules
       node_modules/pkg0/f120.js
@@ -451,13 +426,6 @@ root-prohibited exemption). Because the untracked/ignored exemption lives in
 audit modes; that is intentional, since always-present regenerated runtime state
 is not actionable pollution.
 
-Before this exemption, files under
-`.claude/runtime/` (originally the launcher's own `launcher_context.json`, and
-later the metrics file that the PostToolUse hook appended to on every tool call
-before #1963 moved it to the hook state root) failed the
-end-of-run `pre-publish` guard, which left `recipe-runner-rs` and its child
-agents hung after the work was already committed and pushed (issue #807).
-
 ## Remediation policy
 
 Agents run the commands the guard prints. The guard therefore prints a removal
@@ -550,17 +518,15 @@ These rules make the printed commands safe to run:
   an indexed path that is allowlisted, matches no rule, or may be source; a
   untracked or ignored file under the root that the allowlist admits (listed
   in every mode, even one that does not flag such files); or any registered
-  worktree inside the repository, under `worktrees/` or not (issue #1528). With an allowlisted
+  worktree inside the repository, under `worktrees/` or not. With an allowlisted
   `docs/build/guide.md`, an untracked `docs/build/scratch.log` gets
   `rm -rf -- 'docs/build/scratch.log'`, never `-- 'docs/build'`; a leaked
   `worktrees/stale/leak.txt` next to a registered `worktrees/feat/x` gets
   `rm -rf -- 'worktrees/stale/leak.txt'`, never `-- 'worktrees'`.
-- **An unreadable worktree list ends the scan.** #1536 read the registered
-  worktrees best effort and, when `git worktree list` failed, narrowed every
-  directory removal root for that run. Issue #1528 reads the list fail-loud in
-  every mode, because the `run-worktree-gitlink` rule needs it too: a failure,
-  or output the guard cannot trust, exits `2` before any root is computed and
-  prints no commands. See
+- **An unreadable worktree list ends the scan.** Every mode needs a reliable
+  list for `run-worktree-gitlink` and to protect registered worktrees. If the
+  command fails or its output cannot be trusted, the guard exits `2` before
+  computing removal roots or printing commands. See
   [When the worktree list cannot be read](#when-the-worktree-list-cannot-be-read).
 - **Segment-boundary containment.** When a removal root also contains
   pre-existing paths or possibly-source paths, the guard lists the introduced
@@ -613,25 +579,6 @@ manifests in `staged` mode and flag `apps/coverage/tsconfig.json`, while
 would make git reject the `--literal-pathspecs` listing under a directory
 removal root, turning a block into a git failure.
 
-### Hardening added with issue #1536
-
-The three faults in issue #1536 needed three changes: the manifest exemption,
-no removal root for possibly-source paths, and the baseline order. Review of
-the first version found that the remedies it printed could still do damage for
-unusual file names, so this change also alters behaviour in the following ways.
-Each was a reachable problem before #1536 as well; they are listed here so they
-can be reviewed as separate decisions.
-
-| Change | Before | After |
-| --- | --- | --- |
-| Directory roots holding protected paths | `rm -rf -- 'docs/build'` even when `docs/build/guide.md` was allowlisted | Narrowed to the violating path ([rules above](#remediation-policy)) |
-| Pathspec magic and globs in `git rm` | `git rm --cached -- ':!x/node_modules'` untracked everything except that path | `git --literal-pathspecs rm` for such paths only |
-| `'` and control characters in paths | Printed inside single quotes, so the quoting could break | No removal command; the path is printed escaped |
-| `.gitignore` step of the cleanup chain | `echo '<root>' >> .gitignore` for any root | Only when the root is a literal ignore pattern |
-| Allowlist suggestions | General advice to add a narrow entry | The exact line, printed only when the parser would accept it |
-| Untracked or ignored paths | `git rm --cached` (which fails with `pathspec did not match`) alongside `rm -rf` | Plain `rm` only |
-| `git worktree list` failure | Best effort | Exit `2`, no report and no commands (issue #1528 replaced #1536's per-run narrowing) |
-
 ## Run worktrees in the index
 
 The `run-worktree-gitlink` rule refuses a commit whose index records a run
@@ -643,22 +590,11 @@ unwanted files with it.
 
 ### How a run worktree reaches the index
 
-Issue #1528 found run worktrees under `worktrees/` staged in a repository's
-main checkout, although that checkout's `.gitignore` excluded `worktrees/`.
-Ignore rules stop `git add -A` and named paths, so something forced the add:
-
-1. Auto-drive rounds ran in the launch checkout. `auto-drive-to-merge.yaml`
-   passed `repo_path: "."` to both loops, and each round's `step-04` agent ran
-   there, on `main`, with a prompt that said: guard, `git add -A`, commit, push.
-2. The pull request's files live under that checkout's ignored
-   `worktrees/<branch>/`. `git add -A` staged nothing, and naming a path was
-   refused as ignored, so the agent forced it. A forced add records the nested
-   checkout as a gitlink, or, as `-A -f` or `-f .`, sweeps up every ignored file
-   under the pathspec, such as `.claude/runtime/`, `node_modules/.vite/` and an
-   aborted worktree copy with no `.git`.
-3. The guard ran only before `git add`, so it never saw what was staged.
-4. Once a gitlink is in the index, the ignore rule no longer applies to it, and
-   every later `git add -A` refreshes it to the worktree's current commit.
+A forced add in the parent checkout can stage an ignored `worktrees/<branch>/`
+as a gitlink. A broad forced add can also include ignored runtime files and
+caches. Once the gitlink is in the index, ignore rules no longer apply to it.
+Each `git add -A` can update its recorded commit. Run the guard after staging
+so it sees entries created by the add.
 
 The forced add, reproduced:
 
@@ -710,7 +646,7 @@ or not the index holds a gitlink. The CLI also uses the list to decide which
 roots it may never print a delete command for, so a list it cannot trust ends
 the scan; see [When the worktree list cannot be read](#when-the-worktree-list-cannot-be-read).
 The ignored-present scan in `worktree` and `all` modes uses the same list to
-skip files inside registered worktrees (issue #857).
+skip files inside registered worktrees.
 
 Each flagged path produces one violation:
 
@@ -861,8 +797,7 @@ git commit -m 'chore: drop the wt/review gitlink and ignore wt/'
 Git reads a pathspec that starts with `:` or contains `*`, `?`, `[` or `\` as
 a pattern, so `git rm --cached -f -- 'wt*'` would also untrack `wtA` and
 `wtB/deep/file.js`. For such a path, every `git rm` line the guard prints,
-gitlink or root-grouped, runs `git --literal-pathspecs` (the form #1536 uses
-for every removal command), and Git matches the path exactly:
+gitlink or root-grouped, runs `git --literal-pathspecs` to match the path exactly.
 
 ```text
   git --literal-pathspecs rm --cached -f -- 'wt*'   # index only: keeps the worktree and its files; -f only overrides git's up-to-date check
@@ -918,8 +853,7 @@ ways. In a gitlink's index-only line and in the `--repo` of the re-run line it
 is written as `'\''`: a branch-derived path such as `worktrees/feat/o'brien-fix`
 prints as `'worktrees/feat/o'\''brien-fix'`, because that line deletes nothing
 and the gitlink must leave the index. Any other path holding a `'` gets no
-removal command at all, only review (#1536's policy, kept when this change was
-merged with it).
+removal command. Review the path manually.
 
 #### Unsafe characters
 
@@ -1029,7 +963,7 @@ No entry applies to the `run-worktree-gitlink` rule. See
 Artifact Guard runs before and after every broad staging operation in the
 bundled recipes, not just publish and finalize. A guard before `git add -A`
 cannot see a run-worktree gitlink that the add itself creates, so every commit
-block runs guard, `git add -A`, guard, commit (issue #1528). The guarded recipe
+block runs guard, `git add -A`, guard, commit. The guarded recipe
 set is every recipe that invokes `git add -A`:
 
 | Recipe | Guard placement |
@@ -1120,11 +1054,11 @@ appears between `cargo run` and `--bin`. `CARGO_TARGET_DIR` must still isolate
 build output outside the repository — outside, not specifically on `/tmp`. The
 forms above set it inline because they are run by hand; the checked-in hook
 instead runs through `scripts/git-hook-cargo.sh`, which defaults it to a
-per-checkout directory under `${XDG_CACHE_HOME:-$HOME/.cache}/amplihack` (issues
-#1381 and #1440) and leaves an explicitly set `CARGO_TARGET_DIR` alone. The
+per-checkout directory under `${XDG_CACHE_HOME:-$HOME/.cache}/amplihack`
+and leaves an explicitly set `CARGO_TARGET_DIR` alone. The
 [pre-commit build cache reference](reference/pre-commit-build-cache.md)
 describes how the wrapper reclaims stale caches, including symlinked ones, and
-tags the current cache with `CACHEDIR.TAG` (issue #1771).
+tags the current cache with `CACHEDIR.TAG`.
 
 ## Output isolation
 
@@ -1172,7 +1106,7 @@ gates. The preflight is intentionally narrower than Artifact Guard:
 | Path | Preflight behavior | Artifact Guard behavior if still present |
 | --- | --- | --- |
 | `.claude/runtime` | Remove when it is exactly under the active task worktree. | Exempt when untracked/ignored; blocked as `claude-runtime` only if staged or tracked. |
-| `worktrees/` | Remove when it is exactly under the active task worktree and not tracked source. Keep it, with a warning, while it holds a registered worktree or when `git worktree list` fails (issue #1528). | Block as `nested-worktree`; a gitlink blocks as `run-worktree-gitlink`. |
+| `worktrees/` | Remove when it is exactly under the active task worktree and not tracked source. Keep it, with a warning, while it holds a registered worktree or when `git worktree list` fails. | Block as `nested-worktree`; a gitlink blocks as `run-worktree-gitlink`. |
 | `.claude/settings.json` | Preserve. | Not blocked by the runtime rule. |
 | Unrelated untracked files | Preserve. | Block when they match prohibited artifact rules or dirty-worktree gates. |
 
@@ -1221,7 +1155,7 @@ impl ArtifactGuardMode {
     fn scans_ignored_present(self) -> bool;
 }
 
-/// Rule id for a gitlink that records a run worktree (issue #1528).
+/// Rule id for a gitlink that records a run worktree.
 pub const RUN_WORKTREE_GITLINK: &str = "run-worktree-gitlink";
 
 pub enum ArtifactSource {
@@ -1363,12 +1297,10 @@ artifact is necessary, deterministic, and safe to keep in the repository.
 
 ## Worked example: cache leftovers do not block a commit or publish
 
-This example reproduces the scenario from issue #928. A normal test or install
-run leaves gitignored, untracked cache directories in the worktree. Those
-directories can never be committed or published, so the commit and publication
-gates must pass. The exit codes below assume the #928 narrowing is applied —
-that is, `ArtifactGuardMode::scans_ignored_present()` returns `true` only for
-`All` and `Worktree`.
+A test or install run can leave ignored, untracked caches in the worktree.
+They cannot enter a normal commit, so the commit and publication gates pass.
+`ArtifactGuardMode::scans_ignored_present()` returns `true` only for `All`
+and `Worktree`.
 
 Set up a repository whose `.gitignore` excludes common cache directories, then
 create those directories as untracked leftovers:
@@ -1424,7 +1356,7 @@ amplihack hygiene artifact-guard --repo . --mode pre-publish  # exit 1
 
 ## Worked example: a pre-existing tracked tree does not stop unrelated work
 
-This example reproduces issue #1422. The repository has `node_modules`
+In this example the repository has `node_modules`
 committed into Git long before the current change began, and the change under
 review only pins dependency versions:
 

@@ -3,18 +3,15 @@
 ## `issue_1970_5nov.jsonl`
 
 The usage history of host-a on 5 November 2026 from 10:52Z to 19:00Z, in the
-`usage-history.jsonl` line format. Issue #1970 reported a rate of 0.483
+`usage-history.jsonl` line format. The reported result was a rate of 0.483
 login-weeks an hour and a runway of 7.5 h at 16:52Z that day. The tests in
 `tests_capacity_summary.rs` replay these lines under the rate rule of release
 1.2.97 and under the current rule.
 
 ### Source
 
-The history file no longer held 5 November when the regression test was
-written on 8 November: its oldest line was from 6 November at 08:29Z. The
-writers keep the file under 3 MiB after a rewrite, and at this host's rate of
-writing that held about two and a half days, not the eight days of
-retention.
+The 3 MiB rewrite limit can discard history before the eight-day retention
+period expires.
 
 The lines are therefore rebuilt from the rotator log of the same host
 (`<root>/.auto-switch.d/rotate/rotate.log.1`). Each `cycle` line of the log
@@ -40,7 +37,7 @@ line does. Logins the cycle skipped or could not read are left out.
   The 20 logins left give the 360 points of headroom the issue reports. The
   log does not give the second of the reading. 16:52:30Z is used; any time
   from 16:52:11Z to 16:52:43Z prints the same rate and runway.
-- **Names.** login-as and login-ax are the two logins issue #1970 discusses.
+- **Names.** The tests distinguish login-as and login-ax.
   They keep a name of their own rather than a number, so the tests can refer
   to them. The other logins are numbered `login-01` to `login-20` in the
   order of their names. `login-19` is login-az.
@@ -111,9 +108,8 @@ Run as `python3 -I gen.py rotate.log.1 usage-history.jsonl issue_1970_5nov.jsonl
 
 A usage history of 19 `profile usage` lines, one every 20 minutes from
 2026-11-25T20:28:00Z to 2026-11-26T02:28:00Z, in the `usage-history.jsonl`
-line format. It reproduces the patterns that issue #3258 recorded on the
-night of 25 to 26 November, under generic names. It is made up, not copied
-from a host. The tests in `tests_capacity_summary.rs` take the last line as
+line format. This synthetic history uses generic names.
+The tests in `tests_capacity_summary.rs` take the last line as
 now and the others as the history.
 
 | Login | Pattern | Use counted by hand |

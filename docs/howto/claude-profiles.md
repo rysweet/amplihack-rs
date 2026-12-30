@@ -2821,8 +2821,7 @@ and the variable in
 - No token vault or token refresh exists by design. Usage is checked only
   when you run `amplihack profile usage`, which asks Claude itself. Automatic
   switching is opt-in and only moves logins between your own profiles; see
-  [Switch accounts automatically](#switch-accounts-automatically) and the
-  [ccswitch review](../reviews/ccswitch-review.md).
+  [Switch accounts automatically](#switch-accounts-automatically).
 
 ## Testing without touching real state
 

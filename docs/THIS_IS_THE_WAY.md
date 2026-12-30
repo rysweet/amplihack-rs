@@ -452,23 +452,8 @@ Amplihack improves itself through usage. You're part of that process.
 
 ### Contributing to Amplihack
 
-**Found a useful pattern?** Document it in `docs/context/DISCOVERIES.md`:
-
-```markdown
-## [Problem Title] (YYYY-MM-DD)
-
-### Issue
-
-[What went wrong]
-
-### Solution
-
-[How you fixed it]
-
-### Key Learnings
-
-[What you learned]
-```
+**Found a useful pattern?** Add the problem, its cause and the remedy to the
+relevant guide. Keep the investigation log in the issue.
 
 **Created a useful agent?** Consider contributing:
 

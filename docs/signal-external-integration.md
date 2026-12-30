@@ -13,7 +13,7 @@ This is the developer- and operator-facing companion to the two user guides:
 
 Read this document when you need to understand the integration architecture,
 extend a service adapter, write tests against the external boundaries, or audit
-the security invariants (issues **#971**, **#972**).
+the security invariants.
 
 ---
 
@@ -502,6 +502,3 @@ cargo test -p amplihack-remote --test azlin_parse_public_api
   model, per-session wiring.
 - [`examples/signal-config.toml`](../examples/signal-config.toml) — annotated
   config the onboarding flow writes.
-- Related issues: **#921** (onboarding command), **#922** (device linking),
-  **#923** (fleet distribution), **#924** (idempotent daemon + config),
-  **#971** (external service integration), **#972** (TDD contract tests).

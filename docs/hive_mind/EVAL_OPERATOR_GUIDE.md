@@ -160,8 +160,8 @@ Use this when the fleet is already deployed and you only want another eval run.
 cd "${AMPLIHACK_EVAL_SOURCE_ROOT}"
 
 export SKIP_DEPLOY=1
-export HIVE_NAME=amplihive3175e
-export HIVE_RESOURCE_GROUP=hive-pr3175-rg
+export HIVE_NAME=examplehive
+export HIVE_RESOURCE_GROUP=example-rg
 
 ./run_distributed_eval.sh \
   --agents 100 \
@@ -184,8 +184,8 @@ cd "${AMPLIHACK_SOURCE_ROOT}"
 
 read -rsp "Event Hubs connection string: " EH_CONN && echo
 export EH_CONN
-export AMPLIHACK_EH_INPUT_HUB="hive-events-amplihive3175e"
-export AMPLIHACK_EH_RESPONSE_HUB="eval-responses-amplihive3175e"
+export AMPLIHACK_EH_INPUT_HUB="hive-events-examplehive"
+export AMPLIHACK_EH_RESPONSE_HUB="eval-responses-examplehive"
 
 python deploy/azure_hive/eval_distributed.py \
   --agents 100 \
@@ -236,8 +236,8 @@ The monitor and eval resources are only added when the Event Hubs connection str
 ```bash
 read -rsp "Event Hubs connection string: " EH_CONN && echo
 export EH_CONN
-export AMPLIHACK_EH_INPUT_HUB="hive-events-amplihive3175e"
-export AMPLIHACK_EH_RESPONSE_HUB="eval-responses-amplihive3175e"
+export AMPLIHACK_EH_INPUT_HUB="hive-events-examplehive"
+export AMPLIHACK_EH_RESPONSE_HUB="eval-responses-examplehive"
 export HIVE_AGENT_COUNT=100
 
 export AMPLIHACK_ASPIRE_ENABLE_EVAL_MONITOR=true
@@ -258,8 +258,8 @@ unset AMPLIHACK_EH_RESPONSE_HUB
 ```bash
 read -rsp "Event Hubs connection string: " EH_CONN && echo
 export EH_CONN
-export AMPLIHACK_EH_INPUT_HUB="hive-events-amplihive3175e"
-export AMPLIHACK_EH_RESPONSE_HUB="eval-responses-amplihive3175e"
+export AMPLIHACK_EH_INPUT_HUB="hive-events-examplehive"
+export AMPLIHACK_EH_RESPONSE_HUB="eval-responses-examplehive"
 export HIVE_AGENT_COUNT=100
 
 export AMPLIHACK_ASPIRE_ENABLE_SECURITY_EVAL=true

@@ -71,8 +71,7 @@ high-quality code.
 
 - **Platform**: macOS, Linux, or Windows via WSL. Native Windows is
   [not supported](#windows-support). The `auto-drive-to-merge` workflow
-  needs Linux (its merge guard reads `/proc`) and stops at launch elsewhere
-  ([#1646](https://github.com/rysweet/amplihack-rs/issues/1646)).
+  needs Linux (its merge guard reads `/proc`) and stops at launch elsewhere.
 - **Runtime**: Rust 1.88+ / cargo, Node.js 18+, git. `amplihack install`
   installs a user-local Rust toolchain via rustup (and `build-essential` via
   apt, as root or with passwordless sudo) if cargo or a C linker is missing.
@@ -364,8 +363,7 @@ Full reference:
   — Persistent memory across sessions
 - **[Investigation Workflow](#workflows)** — Deep knowledge excavation with
   auto-documentation
-- **[Discoveries](https://rysweet.github.io/amplihack-rs/discoveries/)** —
-  Documented problems and solutions
+- **[Troubleshooting](docs/troubleshooting/README.md)** — Common problems and solutions
 - **[Goal-Seeking Agent Generator](https://rysweet.github.io/amplihack-rs/GOAL_AGENT_GENERATOR_GUIDE/)**
   — Create agents from prompts
 
@@ -410,12 +408,12 @@ amplihack fleet              # Interactive TUI dashboard
 amplihack fleet scout        # Discover all VMs/sessions, dry-run reasoning
 amplihack fleet advance      # Send next commands to sessions (live)
 amplihack fleet status       # Quick text overview
-amplihack fleet adopt devo   # Bring existing sessions under management
-amplihack fleet auth devo    # Propagate auth tokens to a VM
+amplihack fleet adopt vm-a   # Bring existing sessions under management
+amplihack fleet auth vm-a    # Propagate auth tokens to a VM
 
 # From the Claude Code REPL (interactive session):
 /fleet scout                 # Same commands available as slash commands
-/fleet advance --session deva:rustyclawd
+/fleet advance --session vm-b:rustyclawd
 ```
 
 **Key capabilities:**
@@ -635,8 +633,7 @@ Custom workflows:
   simplicity, modular design, zero-BS implementation
 - **[Patterns](amplifier-bundle/context/PATTERNS.md)** - Proven solutions
   for recurring challenges
-- **[Discoveries](https://rysweet.github.io/amplihack-rs/discoveries/)** -
-  Problems, solutions, and learnings
+- **[Troubleshooting](docs/troubleshooting/README.md)** - Problems and solutions
 
 ### Security
 

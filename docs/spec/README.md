@@ -1,7 +1,7 @@
 # OrchLedger — formal spec for nested-agent admission control
 
-`OrchLedger.tla` models amplihack's admission control **across process boundaries**,
-which is where the bug in issue #1326 lived. The ledger is a file; read and write are
+`OrchLedger.tla` models admission control **across process boundaries**.
+Processes share a ledger file. Reads and writes are
 separate steps, so time-of-check/time-of-use is expressible; any process may be
 SIGKILLed between any two steps; and `flock` is released by the kernel on death.
 
@@ -60,8 +60,8 @@ boot, but shared. Containers should set `HOME` or `AMPLIHACK_SESSION_TREE_DIR` e
 `AMPLIHACK_SESSION_TREE_DIR` for descendants to make this hard, but that variable is then
 itself an inheritable override. This is a correctness boundary, not a sandbox.
 
-**Mixed-version fleets.** A build predating this fix resolves the store from `TMPDIR` and
-will not share a tree with a fixed build; both then under-count. `TreeState.writer_version`
+**Mixed-version fleets.** Builds that resolve the store from `TMPDIR` can use a
+different tree and under-count descendants. `TreeState.writer_version`
 records the sealing build and logs a warning on mismatch. It warns rather than refuses,
 because refusing would break rolling upgrades.
 

@@ -1,17 +1,9 @@
 # Signal on the Generic Turn Loop (`SignalChannel`)
 
-> **Status:** shipped as PR-3 of issue #910. This document describes the
-> finished state: `amplihack signal chat` no longer hand-rolls its own
-> `tokio::select!` turn loop. It runs on the crate-generic
-> [`amplihack_turn::run_session_loop`](#the-generic-driver-loop), driving a
+> `amplihack signal chat` runs on
+> [`amplihack_turn::run_session_loop`](#the-generic-driver-loop) with a
 > [`SignalChannel`](#signalchannel) that implements the reusable
-> [`amplihack_turn::Channel`](#the-channel-contract) trait. The change is
-> **behavior-preserving**: every externally observable Signal behavior — the
-> initial "session started" post, per-turn post-on-completion, the fail-closed
-> inbound gate, the bounded operator-configurable queue with evict-oldest, the
-> `status` command, and `stop`/`kill` pre-emption — is byte-for-byte identical
-> to the previous implementation. The PR-1 characterization tests (INV-3..7)
-> pass unchanged.
+> [`amplihack_turn::Channel`](#the-channel-contract) trait.
 
 This feature is compiled only under the `signal` cargo feature (default
 **OFF**). With the feature off there is zero runtime cost.
@@ -34,7 +26,6 @@ This feature is compiled only under the `signal` cargo feature (default
 - [`run_chat_async` wiring](#run_chat_async-wiring)
 - [Configuration](#configuration)
 - [Behavior-preservation contract](#behavior-preservation-contract)
-- [Removed: the dead cross-process `session_channel`](#removed-the-dead-cross-process-session_channel)
 - [Testing](#testing)
 - [FAQ](#faq)
 
@@ -42,24 +33,9 @@ This feature is compiled only under the `signal` cargo feature (default
 
 ## Why this exists
 
-`amplihack signal chat` and the reusable turn primitives grew up together, so
-the live loop in `crates/amplihack-cli/src/commands/signal/chat.rs` was a
-bespoke `tokio::select!` that interleaved "receive an inbound Signal frame" with
-"a serialized Copilot turn is running." That loop re-implemented, inline, the
-exact LISTEN → run turn → REPLAY cadence that PR-2 factored into the
-agent-generic [`amplihack-turn`](signal-channel.md#crate-api-reference) crate
-(`AgentSession` + `Channel` + `run_session_loop`).
-
-PR-3 finishes the refactor: the Signal specifics (transport, gating, group,
-membership allowlist, bounded queue, control phrases) are packaged as a
-`SignalChannel` that implements the generic `Channel` trait, and the loop itself
-becomes a single call to `run_session_loop`. This deletes duplicated
-orchestration, makes the Signal path share the same tested driver as every
-future channel, and removes a large block of genuinely dead cross-process code
-(`session_channel.rs`) that no live path ever constructed.
-
-Nothing an operator can observe changes. The value is entirely internal:
-one driver loop, one place for turn semantics, less dead code.
+The shared [`amplihack-turn`](signal-channel.md#crate-api-reference) driver
+handles LISTEN → run turn → REPLAY. `SignalChannel` supplies the transport,
+inbound gate, membership checks, bounded queue and control phrases.
 
 ---
 
@@ -121,7 +97,7 @@ mid-turn.
 
 ## The generic driver loop
 
-Provided unchanged by `amplihack-turn` (PR-2):
+`amplihack-turn` drives the loop.
 
 ```rust
 pub async fn run_session_loop<S, C>(session: &mut S, channel: &mut C) -> ChannelResult<()>
@@ -424,8 +400,7 @@ exactly one place.
 
 ## `AgentSession` for the Copilot turn driver
 
-The Copilot side is the existing `SerialTurnDriver<CopilotTurnRunner>` (relocated
-into `amplihack-turn` by PR-2), presented to the loop as an `AgentSession`.
+The loop uses `SerialTurnDriver<CopilotTurnRunner>` as an `AgentSession`.
 `SerialTurnDriver::run_turn` is an inherent `&self` method returning
 `io::Result<String>`; the `AgentSession` impl is a **thin `&mut self` adapter**
 (the trait requires `&mut self`) that calls it and maps the result into
@@ -516,9 +491,6 @@ empty queue waits indefinitely (bounded-backoff re-poll only).
 
 ## Behavior-preservation contract
 
-Every row below is observable to an operator and is **identical** before and
-after PR-3:
-
 | Observable behavior | Guarantee |
 |---|---|
 | Initial "session started" post | Posted once, before the loop, redacted + chunked + membership-verified. |
@@ -534,42 +506,8 @@ after PR-3:
 | No wall-clock cap | Turns run to natural completion; idle waits indefinitely. |
 | Exit-code taxonomy | `ChatError` codes 1–5 (+ `0`) unchanged. |
 
-The PR-1 characterization tests (INV-3 fail-closed inbound gate, INV-4
-operator-config queue capacity eviction, INV-5 session-id reuse, INV-6 no
-per-turn wall-clock cap, INV-7 auto-mode continuation) all pass **unchanged**.
-
----
-
-## Removed: the dead cross-process `session_channel`
-
-`crates/amplihack-signal/src/session_channel.rs` is **deleted**. It defined
-`SignalSession` and a file-backed `Inbox` intended as a cross-process seam (a
-detached subscriber pushing into a JSON file, a hook process draining it). That
-always-on channel was removed earlier (see
-[Signal Channel](signal-channel.md)); `SignalSession` was never constructed in
-any live path, and `pump_once` / `announce` / `Inbox::push` / `Inbox::drain`
-were exercised only by tests.
-
-PR-3 removes it entirely:
-
-- **Deleted**: `session_channel.rs`, its `pub mod session_channel;` declaration
-  in `lib.rs`, and its in-crate unit tests.
-- **Relocated (only)**: the `default_capacity()` queue-size policy constant,
-  now [`SignalChannel::default_capacity`](#queue-capacity-policy-default_capacity--resolve_capacity).
-  It remains operator-configurable; no new fixed cap. The parse/validation
-  policy is factored into a private, env-free `resolve_capacity` helper so the
-  capacity tests assert on literal inputs instead of mutating process-global env
-  via `unsafe set_var` (no `EnvGuard`, no mutex, no duplicated integration copy).
-- **Dependency dropped**: `amplihack-state` (the `AtomicJsonFile` backing store)
-  is no longer a dependency of `amplihack-signal` — it was used only by the
-  file-backed inbox. `amplihack-types` stays (used elsewhere).
-- **Docs updated**: the `session_channel` / `SignalSession` / `Inbox` references
-  in `lib.rs` and `fake_endpoint.rs` module docs now describe `SignalChannel`.
-- **E2E coverage re-pointed, not lost**: the end-to-end relay tests that drove
-  the old `SignalSession` path (`tests/session_relay_it.rs`) and the INV-4
-  capacity/evict-oldest assertions (`tests/session_channel_it.rs`) are migrated
-  to drive `SignalChannel` / `run_chat_async` over the offline
-  `FakeSignalEndpoint`. No coverage is deleted outright.
+The characterization tests cover inbound gating, queue eviction, session reuse
+and turn duration. See [Turn Driver Tests](testing/TURN_DRIVER_CHARACTERIZATION_TESTS.md).
 
 ---
 
@@ -592,8 +530,7 @@ cargo build --workspace
 cargo test  --workspace
 ```
 
-New in-crate `#[cfg(all(test, feature = "signal"))]` unit tests for
-`SignalChannel` cover, against the fake transport:
+Tests for `SignalChannel` use the fake transport to check the following behavior.
 
 - `next_prompt` returns queued accepted prompts in **FIFO order**;
 - at capacity the **oldest is dropped** with the warning log;
@@ -616,21 +553,9 @@ tests live under `#[cfg(test)]`.
 
 ## FAQ
 
-**Does anything an operator sees change?** No. This is an internal refactor;
-the observable Signal conversation is identical (see
-[Behavior-preservation contract](#behavior-preservation-contract)).
+**How long can a turn run?** Turns run to natural completion without a
+wall-clock cap. Set the queue capacity with `--inbox-capacity` or
+`AMPLIHACK_SIGNAL_INBOX_CAPACITY` (default `32`).
 
-**Is there now a turn timeout, or a hard-coded queue cap?** No and no. Turns
-still run to natural completion with no wall-clock cap, and the queue capacity is
-still operator policy (`--inbox-capacity` / `AMPLIHACK_SIGNAL_INBOX_CAPACITY`,
-default `32`).
-
-**Was `gating.rs` touched?** No. The fail-closed inbound `Gate` is unchanged;
-`SignalChannel` composes it exactly as the old loop did.
-
-**What about auto-mode?** Out of scope for this PR (handled separately in PR-4).
-`SignalChannel` preserves auto-mode continuation semantics (INV-7) unchanged.
-
-**Where did the cross-process inbox go?** It was already dead code; PR-3 deletes
-`session_channel.rs` and keeps only its capacity policy. See
-[Removed](#removed-the-dead-cross-process-session_channel).
+**How does auto mode use the driver?** [Auto mode](auto-mode-turn-loop.md)
+provides its own channel and runner for the same loop.

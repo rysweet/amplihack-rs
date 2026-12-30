@@ -514,16 +514,7 @@ Projects can define custom workflows:
 }
 ```
 
-## Future Enhancements
-
-### Planned Features
-
-1. **Plugin Marketplace**: Discover and install third-party plugins
-2. **Version Pinning**: Lock projects to specific plugin versions
-3. **Plugin Composition**: Combine multiple plugins (amplihack + domain-specific)
-4. **Remote Plugins**: Load plugins from git URLs without local installation
-
-### Design Principles
+## Design Principles
 
 All enhancements follow these principles:
 
@@ -541,5 +532,4 @@ All enhancements follow these principles:
 
 ---
 
-**Last updated:** 2026-01-19
 **Plugin version:** 1.0.0

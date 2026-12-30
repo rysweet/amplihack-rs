@@ -1,7 +1,7 @@
 # Kuzu Code Graph Schema
 
-> ℹ️ **Historical / legacy document.** This page documents an implementation that lived in the removed Python `src/amplihack/` package (deleted in #637). Paths below reference that former tree and generally have **no direct Rust equivalent**; they are retained for historical context.
-<!-- legacy-src-amplihack-refs:#877 -->
+> The Python examples use `src/amplihack/`, which is absent from the Rust
+> distribution. The paths describe the Python implementation.
 
 ## Overview
 
@@ -793,28 +793,10 @@ backend.initialize()      # Adds code schema, preserves memory data
 - Backward compatible queries
 - Forward compatible storage
 
-## Next Steps
-
-1. **Week 2**: Blarify import integration
-   - Import blarify knowledge into code graph
-   - Map blarify entities to code nodes
-   - Preserve blarify relationships
-
-2. **Week 3**: Memory-code linking
-   - Automatic linking based on context
-   - Link existing memories to code
-   - Query optimization
-
-3. **Future enhancements**:
-   - Vector embeddings for semantic code search
-   - Code change tracking (git history)
-   - Test coverage integration
-   - Documentation linking
-
 ## Related Documentation
 
 - [5-Type Memory Schema](./KUZU_MEMORY_SCHEMA.md) - Core memory system
-- [Blarify Integration](../concepts/blarify-integration.md) - Week 2 migration plan
+- [Blarify Integration](../concepts/blarify-integration.md) - Import code structure from JSON
 - [Memory Architecture](./5-TYPE-MEMORY-DEVELOPER.md) - System design
 - Kuzu Backend API - Implementation
 
@@ -822,5 +804,3 @@ backend.initialize()      # Adds code schema, preserves memory data
 
 **Implementation**: `src/amplihack/memory/backends/kuzu_backend.py`
 **Schema Version**: 1.1
-**Status**: Complete and deployed
-**Performance**: <1000ms initialization, <100ms queries

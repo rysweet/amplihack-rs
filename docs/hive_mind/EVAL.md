@@ -91,11 +91,8 @@ That path drives the Azure deployment assets from this repo, but the harness and
 
 This repo uses a `src/` layout. If you run the wrappers with only `PYTHONPATH=src`, Python may resolve a globally installed `amplihack_eval` instead of the sibling checkout you are editing. Include both source roots explicitly when validating local changes.
 
-## Current Verified Results
-
-A current validation snapshot, including the accepted Azure scores and the latest reproducible local test commands, lives here:
-
-- [Current validation results](./current-validation-results.md)
+Compare runs with the same question set, agent count and turn count. Record
+the image tag with each score so the run can be reproduced.
 
 ## Related Docs
 

@@ -16,29 +16,9 @@ reasoning capabilities across 12 progressively harder levels. It supports
 and reviewer voting, and provides domain-specific evaluation for 5 specialized
 agents.
 
-**Current best scores (as of 2026-02-28):**
-
-Progressive test suite (3-run median, mini SDK):
-
-| Level       | Median    | Description                           |
-| ----------- | --------- | ------------------------------------- |
-| L1          | 83%       | Single source direct recall           |
-| L2          | 100%      | Multi-source synthesis                |
-| L3          | 99.8%     | Temporal reasoning                    |
-| L4          | 79%       | Procedural learning                   |
-| L5          | 95%       | Contradiction handling                |
-| L6          | 100%      | Incremental learning                  |
-| L7          | 84%       | Teacher-student transfer              |
-| **Overall** | **97.8%** | **Weighted median across all levels** |
-
-Long-horizon memory evaluation: **98.9% at 1000 turns**.
-
-**Recent improvements (2026-02-28):**
-
-- Overall accuracy: 96.0% → 97.8% (+1.8%)
-- temporal_evolution: 86.6% → 99.8% (+13.2%)
-- security_log_analysis: 88% → 100% (+12%)
-- 9 categories now at 100% accuracy
+The progressive suite tests recall, synthesis, temporal reasoning, procedural
+learning, contradiction handling, incremental learning and transfer. Compare
+per-level scores across repeated runs to isolate regressions.
 
 ```
 +------------------------------------------------------------------+
@@ -177,7 +157,7 @@ levels:
 Memory isolation is critical: unique agent names like `agent_L1_1708123456`
 ensure facts from L1 cannot leak into L2.
 
-**Advanced Retrieval Methods** (added 2026-02-28):
+**Advanced Retrieval Methods**
 
 The `LearningAgent` now includes three retrieval strategies:
 
@@ -214,14 +194,12 @@ detailed API documentation.
   - **L11**: Grade on required fields, don't penalize extra optional fields
   - **L12**: Direction of trend is critical for ratio computations
 
-  **Deterministic Grading Improvements** (2026-02-28):
+  **Deterministic Grading**
 
-  The `_deterministic_grade()` function now implements a critical false negative
-  fix: incorrect patterns are only penalized when correct keywords are NOT
-  present. This prevents the grader from scoring 0% on answers like "budget
-  increased from $1.2M to $1.4M" which contain both historical (incorrect) and
-  current (correct) values. The fix improved temporal_evolution from 86.6% to
-  99.8%. See [EVAL_GRADING_IMPROVEMENTS.md](./EVAL_GRADING_IMPROVEMENTS.md)
+  `_deterministic_grade()` penalizes incorrect patterns only when correct
+  keywords are absent. An answer like “the budget increased from $1.2M to
+  $1.4M” can therefore include both values without losing credit for naming
+  the old one. See [Eval grading](./EVAL_GRADING_IMPROVEMENTS.md)
   for implementation details.
 
 - **`metacognition_grader.py`**: Grades reasoning traces on 4 dimensions:
@@ -399,7 +377,7 @@ LLM grading.
 # Quick test
 amplihack eval long-horizon-memory --turns 100 --questions 20
 
-# Full stress test (best score: 98.9%)
+# Full stress test
 amplihack eval long-horizon-memory --turns 1000 --questions 100
 
 # With SDK agent
@@ -413,26 +391,26 @@ amplihack eval long-horizon-memory --turns 5000 --questions 200 --segment-size 1
 
 **12 information blocks** with proportional turn allocation:
 
-| Block | Name            | % Turns | What It Tests                             | Recent Score |
-| ----- | --------------- | ------- | ----------------------------------------- | ------------ |
-| 1     | People          | 5%      | Personal details, relationships           | ~95%         |
-| 2     | Projects        | 10%     | Project metadata with evolving updates    | ~98%         |
-| 3     | Technical       | 10%     | Domain-specific knowledge facts           | ~97%         |
-| 4     | Evolving Story  | 15%     | Narrative with corrections over time      | 99.8%        |
-| 5     | Numerical       | 10%     | Exact number recall and arithmetic        | ~96%         |
-| 6     | Contradictory   | 8%      | Conflicting sources with different claims | ~94%         |
-| 7     | Callbacks       | 6%      | References to facts from earlier blocks   | ~97%         |
-| 8     | Distractors     | 6%      | Irrelevant noise the agent must resist    | ~98%         |
-| 9     | Security Logs   | 10%     | CVEs, access logs, authentication events  | **100%**     |
-| 10    | Incidents       | 8%      | Incident reports, post-mortems, RCAs      | ~95%         |
-| 11    | Infrastructure  | 7%      | Server inventory, network configuration   | ~97%         |
-| 12    | Problem Solving | 5%      | Multi-step reasoning tasks (code gen)     | ~96%         |
+| Block | Name            | % Turns | What It Tests                             |
+| ----- | --------------- | ------- | ----------------------------------------- |
+| 1     | People          | 5%      | Personal details, relationships           |
+| 2     | Projects        | 10%     | Project metadata with evolving updates    |
+| 3     | Technical       | 10%     | Domain-specific knowledge facts           |
+| 4     | Evolving Story  | 15%     | Narrative with corrections over time      |
+| 5     | Numerical       | 10%     | Exact number recall and arithmetic        |
+| 6     | Contradictory   | 8%      | Conflicting sources with different claims |
+| 7     | Callbacks       | 6%      | References to facts from earlier blocks   |
+| 8     | Distractors     | 6%      | Irrelevant noise the agent must resist    |
+| 9     | Security Logs   | 10%     | CVEs, access logs, authentication events  |
+| 10    | Incidents       | 8%      | Incident reports, post-mortems, RCAs      |
+| 11    | Infrastructure  | 7%      | Server inventory, network configuration   |
+| 12    | Problem Solving | 5%      | Multi-step reasoning tasks (code gen)     |
 
 Blocks 9-12 (security domain) together account for 30% of turns.
 
-**Security Domain Improvements** (2026-02-28):
+**Security Domain Grading**
 
-Block 9 (Security Logs) now achieves 100% accuracy due to:
+For security logs, the grader relies on these retrieval strategies.
 
 - Entity-linked retrieval for CVE IDs and incident references
 - Improved conflict detection for superseded vulnerabilities
@@ -888,5 +866,5 @@ tests/eval/
 - [Goal-Seeking Agents](GOAL_SEEKING_AGENTS.md) -- End-to-end guide: generation, capabilities, evaluation, self-improvement
 - [SDK Adapters Guide](SDK_ADAPTERS_GUIDE.md) -- Deep dive into each SDK backend
 - Quick Start -- Get running in 30 seconds
-- [Eval Grading Improvements](EVAL_GRADING_IMPROVEMENTS.md) -- Tutorial on fixing grader false negatives and implementing advanced retrieval (NEW: 2026-02-28)
-- [Eval Retrieval Reference](EVAL_RETRIEVAL_REFERENCE.md) -- API reference for entity-linked and multi-entity retrieval methods (NEW: 2026-02-28)
+- [Eval Grading Improvements](EVAL_GRADING_IMPROVEMENTS.md) -- Tutorial on fixing grader false negatives and implementing advanced retrieval
+- [Eval Retrieval Reference](EVAL_RETRIEVAL_REFERENCE.md) -- API reference for entity-linked and multi-entity retrieval methods

@@ -1,21 +1,11 @@
 # Auto Mode on the Generic Turn Loop (`AutoModeChannel`)
 
-> **Status:** shipped as PR-4 of issue #910. This document describes the
-> finished state: the LIVE auto-mode loop in
-> `crates/amplihack-cli/src/commands/auto_mode/` no longer hand-rolls its own
-> `Clarify → Plan → Execute → Evaluate → Adjust` state machine inside a single
-> `AutoModeSession::run()` method. It runs on the crate-generic
+> The auto-mode loop in `crates/amplihack-cli/src/commands/auto_mode/` runs on
 > [`amplihack_turn::run_session_loop`](signal-channel.md#crate-api-reference),
 > driving an [`AutoModeChannel`](#automodechannel) that implements the reusable
 > [`amplihack_turn::Channel`](#the-channel-contract) trait, over an
 > [`AutoModeRunner`](#automoderunner) that implements
-> [`amplihack_turn::AgentSession`](#the-agentsession-contract). The change is
-> **behavior-preserving**: every externally observable behavior — the prompt
-> sequence and prompt text, the per-phase log lines, the `AutoModeState`
-> transitions (`completed` / `error` / `stopped`), the per-phase exit-code
-> semantics, the `CompletionVerifier` gate, and the final `process::exit` value
-> — is identical to the previous implementation. The pre-existing
-> characterization tests pass unchanged.
+> [`amplihack_turn::AgentSession`](#the-agentsession-contract).
 
 This feature is always compiled (auto mode is a core CLI path). It adds no new
 dependencies beyond a direct dependency on the already-present, always-compiled
@@ -42,7 +32,6 @@ dependencies beyond a direct dependency on the already-present, always-compiled
 - [`run_auto_mode` wiring](#run_auto_mode-wiring)
 - [Exit-code contract](#exit-code-contract)
 - [Behavior-preservation contract](#behavior-preservation-contract)
-- [Removed: the dead launcher `AutoMode`](#removed-the-dead-launcher-automode)
 - [Configuration](#configuration)
 - [Examples](#examples)
 - [Testing](#testing)
@@ -52,17 +41,9 @@ dependencies beyond a direct dependency on the already-present, always-compiled
 
 ## Why this exists
 
-Auto mode and the reusable turn primitives grew up separately, so the live loop
-in `crates/amplihack-cli/src/commands/auto_mode/session.rs` was a bespoke method
-(`AutoModeSession::run()`) that inlined the whole control flow: emit a prompt,
-run a subprocess turn, inspect its output, decide the next phase, log, and set a
-terminal status. That method re-implemented, by hand, the exact
-LISTEN → run turn → REPLAY cadence that PR-2 factored into the agent-generic
-[`amplihack-turn`](signal-channel.md#crate-api-reference) crate
-(`AgentSession` + `Channel` + `run_session_loop`), and that PR-3 already adopted
-for Signal.
-
-PR-4 finishes the pattern for auto mode. The two concerns are split cleanly:
+Auto mode and Signal share the LISTEN → run turn → REPLAY loop in
+[`amplihack-turn`](signal-channel.md#crate-api-reference). Auto mode separates
+execution from decisions about the next phase.
 
 - The **execution** concern (run one prompt in a subprocess, capture stdout and
   the exit code) becomes an [`AutoModeRunner`](#automoderunner) that implements
@@ -72,11 +53,7 @@ PR-4 finishes the pattern for auto mode. The two concerns are split cleanly:
   status) becomes an [`AutoModeChannel`](#automodechannel) that implements
   `Channel`.
 
-The loop itself becomes a single call to `run_session_loop`. This deletes the
-hand-rolled loop body, makes auto mode share the same tested driver as Signal
-and every future channel, and removes a large block of genuinely dead duplicate
-code (`amplihack-launcher/src/auto_mode_exec.rs`) that no live path ever
-constructed.
+Both channels delegate turn ordering to `run_session_loop`.
 
 ---
 
@@ -267,7 +244,7 @@ Key rules:
 
 - **`run_prompt` is called verbatim.** No shell, no `sh -c`, no string
   interpolation — the same arg-vector exec path as before. A turn has no wall-clock limit: it
-  ends when the agent subprocess exits (issue #2022).
+  ends when the agent subprocess exits.
 - **A ran-but-non-zero subprocess is `Ok`, NOT an error.** A non-zero exit code
   means the subprocess ran; it is carried back via `with_exit_code`. Only a
   failure to spawn / capture (the executor's own `Err`) becomes
@@ -524,12 +501,7 @@ The four exit outcomes are preserved exactly:
 
 ## Behavior-preservation contract
 
-Every externally observable behavior is identical to the pre-refactor
-`AutoModeSession`:
-
-- **Prompt sequence & text** — identical builders, identical
-  `philosophy_context()`, identical Clarify → Plan → Execute → Evaluate → Adjust
-  order.
+- **Prompt order** — Clarify → Plan → Execute → Evaluate → Adjust.
 - **Log lines** — identical phase-transition lines, `log_command_result`
   format, completion-score line, verification-discrepancy line, and terminal
   messages (`"Objective achieved"`, `"Reached max turns without verified
@@ -543,28 +515,6 @@ Every externally observable behavior is identical to the pre-refactor
   "verified complete" gating.
 - **`process::exit` value** — identical to before at the `run_auto_mode`
   boundary.
-
-Out of scope (untouched): prompt wording, Signal / `SerialTurnDriver` production
-behavior, `--ui`, other `auto_mode_*` launcher modules, and any new
-dependencies.
-
----
-
-## Removed: the dead launcher `AutoMode`
-
-`crates/amplihack-launcher/src/auto_mode_exec.rs` held an `AutoMode` struct — a
-second, older autonomous-execution engine with its own retry logic and
-instruction injection. It was **dead code**: no live path constructed it
-(confirmed by a repo-wide grep for `AutoMode` references). PR-4 removes it as
-part of consolidating on the single `amplihack-turn`-based loop:
-
-- Delete `crates/amplihack-launcher/src/auto_mode_exec.rs` (the struct and its
-  in-file tests).
-- Remove `pub mod auto_mode_exec;` and `pub use auto_mode_exec::AutoMode;` from
-  `crates/amplihack-launcher/src/lib.rs`.
-
-After removal, a repo-wide grep for `AutoMode` (the launcher struct) returns no
-references.
 
 ---
 
@@ -587,7 +537,7 @@ archived to `appended/` after sanitization.
 
 ## Examples
 
-Auto mode is invoked exactly as before — the refactor is invisible to callers:
+Examples of launching auto mode and adding instructions during a session:
 
 ```bash
 # Basic auto mode (Copilot)
@@ -634,7 +584,6 @@ let exit_code = channel.exit_code();
 | `run_bails_and_marks_error_when_clarify_turn_fails` | `amplihack-cli` | Required-turn failure sets `abort = Some`, `status="error"` + non-zero exit |
 | `evaluate_failure_completes_session_without_abort` | `amplihack-cli` | Evaluate non-zero leaves `abort = None`; `exit_code()` carries the code |
 | `tests/auto_mode_prompt_delivery.rs`        | `amplihack-cli`  | Prompt-delivery integration                      |
-| launcher suite                              | `amplihack-launcher` | Green after `auto_mode_exec` removal          |
 
 Verification gates:
 
@@ -645,7 +594,6 @@ cargo test -p amplihack-cli
 cargo test -p amplihack-launcher
 cargo clippy --workspace -- -D warnings
 cargo fmt --check
-# grep confirms zero launcher `AutoMode` references remain
 ```
 
 ---
@@ -666,20 +614,11 @@ code via `with_exit_code`) is what lets the channel apply the correct
 per-phase policy — warn-and-continue for Execute, exit-with-code for Evaluate,
 crash for required turns.
 
-**Does this change the CLI or any prompt text?**
-No. The refactor is behavior-preserving. Prompts, logs, statuses, and exit codes
-are identical.
-
 **Why `new_current_thread` and `block_on` instead of `#[tokio::main]`?**
 `run_auto_mode` is a synchronous function called from a synchronous CLI context.
 A current-thread runtime driven with `block_on` bridges into the async
 `run_session_loop` without spawning a nested multi-thread runtime, which would
 panic.
-
-**What happened to `AutoModeSession`?**
-Its execution responsibility moved to [`AutoModeRunner`](#automoderunner) and its
-control-flow responsibility moved to [`AutoModeChannel`](#automodechannel). The
-hand-rolled loop body is deleted.
 
 **How does `run_auto_mode` tell a required-turn failure apart from an Evaluate failure, when both set `status="error"`?**
 Via `channel.abort()`. A required-turn failure sets `abort = Some(reason)`, so

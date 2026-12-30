@@ -1,14 +1,12 @@
 # GitHub Copilot CLI Integration with amplihack
 
 **Version**: 1.1.0
-**Status**: Complete Integration (with Copilot CLI Transcript Support)
-**Last Updated**: 2026-03-07
 
 ## Overview
 
 This document describes the complete integration between GitHub Copilot CLI and the amplihack agentic coding framework. The integration provides Copilot users with access to amplihack's agents, skills, workflows, and MCP servers.
 
-**New in v1.1.0 (2026-03-07)**: Native Copilot CLI transcript support in Power-Steering checker. The checker now auto-detects and parses both Claude Code and GitHub Copilot CLI transcript formats (real `events.jsonl` format), enabling session completion validation across both platforms.
+Power-Steering detects Claude Code and Copilot CLI transcript formats, including Copilot’s `events.jsonl`, to validate session completion.
 
 ## Table of Contents
 
@@ -31,8 +29,6 @@ This document describes the complete integration between GitHub Copilot CLI and 
 Copilot CLI agents are **authored by the amplihack project** and stored in `~/.amplihack/.claude/agents/amplihack/`. When you run `amplihack copilot`, the framework symlinks these agents into `.github/agents/` so GitHub Copilot CLI can discover them. You don't need to write agents yourself — amplihack provides 30+ specialized agents (architect, builder, reviewer, tester, security, etc.) that Copilot can delegate to.
 
 ## Copilot CLI Transcript Support
-
-**New in v1.1.0 (2026-03-07)**: Power-Steering now natively supports GitHub Copilot CLI session transcripts.
 
 ### What Changed
 
@@ -78,24 +74,6 @@ The refactored checker is organized into specialized modules:
 - Plus 5 check-specific modules
 
 See power_steering_checker README for complete module documentation.
-
-### Testing
-
-All Copilot CLI transcript support is thoroughly tested:
-
-```bash
-# Run parser tests
-pytest .claude/tools/amplihack/hooks/power_steering_checker/tests/test_transcript_parser.py
-
-# Run Copilot CLI integration tests
-pytest .claude/tools/amplihack/hooks/tests/test_power_steering_copilot_cli.py
-
-# Total test coverage
-# - 121 existing tests (backward compatibility)
-# - 48 parser tests (format detection + parsing)
-# - 22 Copilot CLI e2e tests (real session validation)
-# = 191 tests passing
-```
 
 ### Benefits for Copilot CLI Users
 

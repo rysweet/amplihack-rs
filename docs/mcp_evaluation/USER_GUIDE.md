@@ -1171,5 +1171,4 @@ python run_evaluation.py
 
 ---
 
-_Last updated: November 2025 | Framework Version: 1.0.0_
 _For technical details, see [tests/mcp_evaluation/README.md](#)_

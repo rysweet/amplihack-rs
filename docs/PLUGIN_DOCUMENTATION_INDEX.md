@@ -2,10 +2,6 @@
 
 Complete guide t' amplihack's Claude Code plugin architecture documentation.
 
-## Overview
-
-This index provides navigation t' all plugin-related documentation created fer Issue #1948. All documentation be written as if the feature be FULLY IMPLEMENTED and DEPLOYED.
-
 ## Documentation Files
 
 ### 1. [Plugin Architecture](./PLUGIN_ARCHITECTURE.md)
@@ -364,10 +360,6 @@ Before releasin' documentation:
 - `README.md` - Main project documentation
 - `CLAUDE.md` - Framework usage guide
 - `~/.amplihack/.claude/context/PHILOSOPHY.md` - Development philosophy
-
-### Issue Tracking
-
-- **Issue #1948**: Plugin architecture implementation ([view on GitHub](https://github.com/rysweet/amplihack-rs/issues/1948))
 
 ---
 

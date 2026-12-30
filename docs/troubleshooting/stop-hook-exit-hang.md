@@ -2,7 +2,6 @@
 
 **Problem**: amplihack hangs for 10-13 seconds on exit, blocking `sys.stdin.read()` during cleanup.
 
-**Status**: ✅ Fixed in v0.9.1
 
 ## Quick Fix (If Running Old Version)
 
@@ -111,13 +110,12 @@ unset AMPLIHACK_SHUTDOWN_IN_PROGRESS
 
 If you've written custom hooks that read stdin, see [How to Add Shutdown Detection to Custom Hooks](../howto/configure-hooks.md).
 
-## Related Issues
+## Related guides
 
-- GitHub Issue #1896: Stop hook exit hang
 - [Power Steering Troubleshooting](../features/power-steering/troubleshooting.md)
 
 ## Need More Help?
 
 1. Check [Shutdown Detection Reference](../reference/signal-handling.md) for API details
-2. Review [DISCOVERIES.md](#) for known issues
+2. Compare the symptoms with the [troubleshooting guides](README.md).
 3. [Report a bug](https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues) if the issue persists

@@ -197,20 +197,3 @@ pytest tests/test_lock_unlock.py \
   patterns used across the codebase
 - [Token Sanitization](../reference/token-sanitizer.md) — analogous
   sanitization for API tokens in log output
-- Issues [#3960](https://github.com/rysweet/amplihack-rs/issues/3960) and
-  [#3983](https://github.com/rysweet/amplihack-rs/issues/3983) — originating bug
-  reports
-- PR [#4143](https://github.com/rysweet/amplihack-rs/pull/4143) — implementation
-
----
-
-**Metadata**
-
-| Field         | Value                                                           |
-| ------------- | --------------------------------------------------------------- |
-| Status        | Planned / PR #4143                                              |
-| Issues        | #3960, #3983                                                    |
-| PR            | #4143                                                           |
-| Files changed | `lock_tool.py` (×2), `stop.py`, `_copilot_stop_handler_impl.py` |
-| Python        | 3.8+                                                            |
-| Dependencies  | `re` (stdlib only)                                              |

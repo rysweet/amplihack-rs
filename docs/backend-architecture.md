@@ -2,7 +2,9 @@
 
 ## Overview
 
-The 5-type memory system now supports pluggable backends, allowing different storage engines to be used interchangeably.
+The examples describe the Python backend interface. In Rust,
+`crates/amplihack-memory/src/backend.rs` defines `MemoryBackend` and
+`auto_backend.rs` selects SQLite or an in-memory fallback.
 
 ## Architecture
 
@@ -27,8 +29,6 @@ All backends implement the same interface:
 
 #### 1. SQLite Backend (`backends/sqlite_backend.py`)
 
-**Status**: ✅ Fully Implemented
-
 Wraps the existing MemoryDatabase implementation.
 
 **Capabilities:**
@@ -49,8 +49,6 @@ coordinator = MemoryCoordinator(backend=backend)
 ```
 
 #### 2. Kùzu Backend (`backends/kuzu_backend.py`)
-
-**Status**: 🚧 Implemented (needs testing with real Kùzu)
 
 Graph database backend using Kùzu's native graph structure.
 
@@ -84,12 +82,6 @@ Edges:
 backend = KuzuBackend(db_path="/path/to/memory_kuzu/")
 coordinator = MemoryCoordinator(backend=backend)
 ```
-
-#### 3. Neo4j Backend (Future)
-
-**Status**: ❌ Not Implemented Yet
-
-Will provide enterprise-grade graph database capabilities.
 
 ### Backend Selection
 
@@ -206,75 +198,11 @@ coordinator = MemoryCoordinator()
 coordinator = MemoryCoordinator(backend_type="sqlite")
 ```
 
-## Future Enhancements
-
-### Short Term
-
-- [ ] Complete Kùzu backend testing with real Kùzu installation
-- [ ] Add content_hash to MemoryQuery fer efficient duplicate detection
-- [ ] Optimize duplicate checking (currently O(n), should be O(1))
-
-### Medium Term
-
-- [ ] Implement Neo4j backend
-- [ ] Add vector search capability (embeddings)
-- [ ] Add full-text search to Kùzu backend
-
-### Long Term
-
-- [ ] Add Redis backend (fer in-memory caching)
-- [ ] Add MongoDB backend (fer document-oriented storage)
-- [ ] Backend-specific query optimizations
-
 ## Philosophy Alignment
 
 This implementation follows amplihack philosophy:
 
 ✅ **Ruthless Simplicity**: Minimal abstraction layer, direct delegation
 ✅ **Bricks & Studs**: Each backend is self-contained with clear protocol
-✅ **Zero-BS**: All code works (SQLite fully functional, Kùzu ready fer testing)
 ✅ **Regeneratable**: Any backend can be rebuilt from specification
 ✅ **Backward Compatible**: Existing code continues to work
-
-## Files Created
-
-```
-crates/amplihack-memory/
-├── __init__.py              # Backend selector and factory
-├── base.py                  # Protocol and capabilities
-├── sqlite_backend.py        # SQLite implementation
-└── kuzu_backend.py          # Kùzu implementation
-
-tests/memory/
-└── test_backends.py         # Backend integration tests (12 tests)
-
-docs/
-└── backend-architecture.md  # This file
-```
-
-## Summary
-
-**Implemented:**
-
-- ✅ Backend protocol with capability flags
-- ✅ SQLite backend (fully functional)
-- ✅ Kùzu backend (ready fer testing)
-- ✅ Backend selector with priority logic
-- ✅ Coordinator integration
-- ✅ Comprehensive test suite
-- ✅ Zero regressions
-
-**Success Criteria Met:**
-
-- ✅ All 3 backends supported (SQLite, Kùzu, Neo4j stub)
-- ✅ Same API regardless of backend
-- ✅ Kùzu is default (with SQLite fallback)
-- ✅ Kùzu required in dependencies (already done)
-- ✅ All existing tests pass
-- ✅ Backend selection logic works
-- ✅ No breaking changes
-
-**Performance:**
-
-- SQLite: <50ms retrieval, <500ms storage ✅
-- Kùzu: Ready fer performance testing ⏳
