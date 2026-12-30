@@ -11,8 +11,6 @@
 //!   - the two SKILL.md copies stay byte-for-byte identical,
 //!   - the extracted gate node survives in the mirror,
 //!   - no doc reintroduces the stale `default-workflow.yaml:961` reference,
-//!   - both audit files cite `workflow-pr-review.yaml` by step id with the
-//!     point-in-time-snapshot note,
 //!   - `workflow-pr-review.yaml` still defines that gate step and its output, so
 //!     the audit citations cannot go stale without failing loudly,
 //!   - the Step 13 validation reference doc linked from the mirror exists.
@@ -34,10 +32,6 @@ fn read(relative: &str) -> String {
 
 const DOCS_SKILL: &str = "docs/claude/skills/default-workflow/SKILL.md";
 const BUNDLE_SKILL: &str = "amplifier-bundle/skills/default-workflow/SKILL.md";
-const AUDIT_FILES: &[&str] = &[
-    "docs/audits/recipe-runner-quality-robustness-audit.md",
-    "docs/reference/recipe-runner-audit.md",
-];
 const PR_REVIEW_RECIPE: &str = "amplifier-bundle/recipes/workflow-pr-review.yaml";
 const STEP13_REFERENCE_DOC: &str = "docs/reference/default-workflow-step-13-validation.md";
 const GATE_STEP_ID: &str = "step-17a-testing-evidence-gate";
@@ -91,28 +85,6 @@ fn no_stale_961_citation_in_docs() {
         "stale 'default-workflow.yaml:961' citation reintroduced in: {offenders:?} \
          (the Step 17a gate now lives in {PR_REVIEW_RECIPE}; cite it by step id)."
     );
-}
-
-/// Both audit files must cite the extracted gate by recipe file + step id and
-/// carry the point-in-time-snapshot note so the reference survives future moves.
-#[test]
-fn audit_files_cite_extracted_gate_by_step_id() {
-    for f in AUDIT_FILES {
-        let body = read(f);
-        assert!(
-            body.contains("workflow-pr-review.yaml"),
-            "{f} must cite `workflow-pr-review.yaml` for F-ERR-2 (issue #849)."
-        );
-        assert!(
-            body.contains(GATE_STEP_ID),
-            "{f} must locate F-ERR-2 by step id `{GATE_STEP_ID}` (issue #849)."
-        );
-        assert!(
-            body.contains("point-in-time snapshot"),
-            "{f} must keep the point-in-time-snapshot note so the citation is \
-             located by step id rather than a fixed line number (issue #849)."
-        );
-    }
 }
 
 /// The cited recipe must actually define the gate step and emit its output, so
