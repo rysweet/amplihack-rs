@@ -2,7 +2,6 @@
 title: Set Recipe Model Tiers
 description: Configure model mappings and step overrides, and remove obsolete auto-drive entry-gate overrides after deployment.
 doc_type: howto
-last_updated: 2026-11-21
 ---
 
 # How to Put Recipe Steps on Model Tiers

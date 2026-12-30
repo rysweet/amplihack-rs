@@ -21,16 +21,13 @@ Run from the repository root:
 
 ```bash
 export NODE_OPTIONS=--max-old-space-size=32768
-export CARGO_TARGET_DIR=/data/you/sunfixamp-model-neutrality/cargo-target
-export TMPDIR=/data/you/sunfixamp-model-neutrality/tmp
-mkdir -p "$TMPDIR"
 bash amplifier-bundle/recipes/tests/test-skill-model-neutrality.sh
 bash -n amplifier-bundle/recipes/tests/test-skill-model-neutrality.sh
 bash amplifier-bundle/recipes/tests/test-issue-962-skill-mirror-parity.sh
 git diff HEAD --check
 ```
 
-The neutrality guard reports 130 canonical skills on success; text-file counts reflect the scanned inventory. The mirror check verifies the existing default-workflow parity contract. To verify caller-directory independence, invoke the guard by its absolute path from an unrelated directory under `/d0`.
+The neutrality guard reports how many skills and text files it scanned. The mirror check covers default-workflow parity. To check caller-directory independence, run the guard by absolute path from an unrelated directory.
 
 When ShellCheck is installed, also run:
 
@@ -38,7 +35,7 @@ When ShellCheck is installed, also run:
 shellcheck amplifier-bundle/recipes/tests/test-skill-model-neutrality.sh
 ```
 
-These checks need no build or live API access. Keep any temporary files, caches, and build output under `/d0`. Parse changed snippets with available static tools and test required configuration rejection without making provider requests. Report missing SDKs, C# tooling, project manifests, and credentials separately; syntax validation alone does not prove SDK compatibility.
+These checks need no build or live API access. Parse changed snippets with available static tools and test required configuration rejection without making provider requests. Report missing SDKs, C# tooling, project manifests, and credentials separately; syntax validation alone does not prove SDK compatibility.
 
 ## Resolve guard failures
 
@@ -49,8 +46,6 @@ For an inventory mismatch, enumerate all canonical `SKILL.md` files, including n
 Record commands, outcomes, blockers, preserved contextual references, and final staged and unstaged status in the audit. Preserve prior work and record review findings with the tested revision.
 
 ## Load and resolve a nested skill
-
-At the original review, recursive fail-explicit loading and metadata compatibility were pending implementation. This branch implements those changes; see the audit for actual loader evidence. Supporting YAML has corpus validation; isolated publication now covers all 130 skills. Broader referenced-asset validation remains planned.
 
 Pass the canonical skills root to the production catalog. Propagate loading
 failures so the caller sees the source path instead of an incomplete catalog:
@@ -78,15 +73,6 @@ assets. Run both metadata checks and the production-loader acceptance tests.
 
 ## Validate complete loading and publication
 
-Use the environment exports above for every build-capable command. Keep Python
-bytecode and pre-commit caches under the evidence root as well:
-
-```bash
-export PYTHONDONTWRITEBYTECODE=1
-export PRE_COMMIT_HOME=/data/you/sunfixamp-model-neutrality/pre-commit
-export XDG_CACHE_HOME=/data/you/sunfixamp-model-neutrality/cache
-```
-
 Registered acceptance commands are shown below. Cargo target names come from `bins/amplihack/Cargo.toml`, rather than guessing from filenames: `skill_frontmatter_name_test.rs`, `skill_frontmatter_type_test.rs`, and `issue_849_skill_mirror_citation_test.rs` are registered without the `_test` suffix. `skill_corpus_validation` is an automatically discovered integration test in `amplihack-domain-agents` for supporting YAML documents.
 
 ```bash
@@ -95,7 +81,7 @@ cargo test -p amplihack-domain-agents skill_catalog
 cargo test -p amplihack --test integration -- skill_frontmatter_name:: skill_frontmatter_type::
 cargo test -p amplihack --test integration issue_849_skill_mirror_citation::
 cargo test -p amplihack-cli issue_1438_skill_publication
-cargo test -p amplihack-cli real_corpus_publishes_all_130_skills_in_isolated_home
+cargo test -p amplihack-cli real_corpus_publishes_all_skills_in_isolated_home
 cargo test -p amplihack-cli issue_1277_stages_top_level_and_nested_skills_with_all_support_files
 bash amplifier-bundle/recipes/tests/test-skill-model-neutrality-regressions.sh
 pre-commit run --all-files
@@ -106,20 +92,8 @@ revision are baseline evidence; validate affected contracts again after
 reconciliation or fixes. Record unavailable tests explicitly instead of treating
 an absent test target as a pass.
 
-For this workstream, record evidence under
-`/data/you/sunfixamp-model-neutrality`: reconciliation manifest, validation
-commands and exit codes, supporting-YAML counts and individual exclusions, and
-review findings. A successful loading result accounts for all 130 names and
-paths, all seven nested skills, and nonempty bodies. Preserve original workspace
-edits and both pre-reconciliation patches before consolidating changes in the
-single development branch.
-
-After validation, complete the default-workflow review and double-check, resolve
-findings or document limitations, then commit, push, and create the PR. Review the
-published diff and run `gh pr checks --watch`. Record the PR URL and final branch
-revision in the evidence. Keep the PR open and unmerged for user review. These
-publication steps apply to the complete implementation workflow; documentation
-specification and historical logs do not establish their completion.
+Verify every canonical name and path, including nested skills. Check for
+nonempty bodies and record any supporting files excluded from validation.
 
 ## Troubleshoot catalog failures
 

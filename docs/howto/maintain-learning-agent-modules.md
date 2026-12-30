@@ -1,7 +1,6 @@
 ---
-title: How to maintain and extend the refactored LearningAgent
+title: How to maintain and extend the Python LearningAgent
 description: Task-oriented guidance for choosing the right module, changing behavior safely, and validating the split LearningAgent implementation.
-last_updated: 2026-03-30
 review_schedule: quarterly
 owner: goal-seeking
 doc_type: howto
@@ -12,9 +11,9 @@ related:
   - ../tutorials/learning-agent-refactor-tutorial.md
 ---
 
-# How to maintain and extend the refactored LearningAgent
+# How to maintain and extend the Python LearningAgent
 
-This guide shows how to change the refactored `LearningAgent` without rebuilding a monolith by accident.
+Work in the Python amplihack checkout.
 
 ## Prerequisites
 
@@ -70,7 +69,7 @@ For example, to tune an intent:
 
 The following signatures must stay callable:
 
-```rust
+```python
 async def learn_from_content(self, content: str) -> dict[str, Any]
 async def answer_question(
     self,
@@ -93,7 +92,7 @@ def close(self) -> None
 
 Also preserve these compatibility expectations:
 
-- `LearningAgent` still imports from `learning_agent.py`
+- `LearningAgent` imports from `learning_agent.py`
 - `GoalSeekingAgent` callers do not need code changes
 - `__init__.py` behavior stays backward compatible
 
@@ -113,11 +112,11 @@ Put the test next to the responsibility you changed.
 
 ## 6. Run focused validation
 
-Run the goal-seeking checks from the repository root:
+Run these checks from the Python checkout root.
 
 ```bash
-uv run ruff check crates/amplihack-agent-core/ tests/agents/goal_seeking
-uv run pyright crates/amplihack-agent-core/ tests/agents/goal_seeking
+uv run ruff check src/amplihack/agents/goal_seeking tests/agents/goal_seeking
+uv run pyright src/amplihack/agents/goal_seeking tests/agents/goal_seeking
 uv run python -m pytest tests/agents/goal_seeking/
 ```
 
@@ -129,8 +128,8 @@ If you only changed one area, run its module-aligned tests first and then run th
 
 Pass `model` when constructing the agent:
 
-```rust
-// use amplihack_domain_agents:: LearningAgent
+```python
+from amplihack.agents.goal_seeking.learning_agent import LearningAgent
 
 agent = LearningAgent(
     agent_name="release-notes",
@@ -142,10 +141,10 @@ If you omit `model`, `LearningAgent` falls back to `EVAL_MODEL`.
 
 ### Enable hierarchical memory
 
-```rust
+```python
 from pathlib import Path
 
-// use amplihack_domain_agents:: LearningAgent
+from amplihack.agents.goal_seeking.learning_agent import LearningAgent
 
 agent = LearningAgent(
     agent_name="timeline-analyst",
@@ -158,8 +157,8 @@ When hierarchical mode is enabled, the agent stores richer provenance and tempor
 
 ### Use a prompt variant
 
-```rust
-// use amplihack_domain_agents:: LearningAgent
+```python
+from amplihack.agents.goal_seeking.learning_agent import LearningAgent
 
 agent = LearningAgent(
     agent_name="variant-check",
@@ -167,7 +166,7 @@ agent = LearningAgent(
 )
 ```
 
-Use prompt variants for evaluation or controlled experiments. The refactor does not change the prompt-variant interface.
+Use prompt variants for evaluation or controlled experiments.
 
 ## Common maintenance patterns
 
@@ -229,4 +228,4 @@ Do not move answer-formatting rules into retrieval code.
 
 - [LearningAgent module reference](../reference/agent-configuration.md)
 - [LearningAgent module architecture](../concepts/learning-agent-module-architecture.md)
-- [Tutorial: trace the refactored LearningAgent end to end](../tutorials/learning-agent-refactor-tutorial.md)
+- [Tutorial: trace the Python LearningAgent end to end](../tutorials/learning-agent-refactor-tutorial.md)

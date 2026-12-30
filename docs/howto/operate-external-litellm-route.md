@@ -1,7 +1,6 @@
 ---
 title: Operate an External LiteLLM Route
 description: Configure, rotate, disable, and troubleshoot amplihack routing through an operator-managed LiteLLM gateway.
-last_updated: 2026-08-30
 review_schedule: quarterly
 owner: amplihack-maintainers
 doc_type: howto

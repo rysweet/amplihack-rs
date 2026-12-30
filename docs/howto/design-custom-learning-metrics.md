@@ -792,7 +792,3 @@ def metrics_trend():
 - **[Validate Agent Learning](./validate-agent-learning.md)** - Test learning behavior
 - **[Memory-Enabled Agents API Reference](../reference/memory-extended-api.md)** - Technical documentation
 - **[Troubleshooting Memory Issues](../features/memory-enabled-agents.md)** - Fix common problems
-
----
-
-**Last Updated**: 2026-02-14

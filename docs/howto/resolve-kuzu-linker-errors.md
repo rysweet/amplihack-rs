@@ -14,7 +14,7 @@
 
 ## When this guide doesn't apply
 
-This guide is specific to `cxxbridge1$` symbol errors from the LadybugDB (formerly Kuzu) library. If your linker error looks different, this fix will not help:
+This guide is specific to `cxxbridge1$` symbol errors from the LadybugDB library. If your linker error looks different, this fix will not help:
 
 | Symptom | Look elsewhere |
 |---|---|
@@ -153,14 +153,10 @@ Scanning Cargo.lock for vulnerabilities (159 crate dependencies)
 
 > **Security scope note**: `cxx-build` is a **build-time-only** crate — it runs during `cargo build` and generates C++ glue code. It does **not** appear in the compiled binary or any runtime artifact. Any advisory against `cxx-build` affects the build toolchain, not shipped software.
 
-### Track the upstream issue
-
-The root cause is in the lbug crate's `Cargo.toml`, which specifies `cxx-build = "^1.0"` (open range) instead of `cxx-build = "=1.0.138"` (exact pin to match `cxx`). This is an upstream deficiency — amplihack-rs's `Cargo.lock` pin is a workaround, not a design choice. Once the lbug crate ships a corrected release, the local pin can be removed.
-
+Keep `cxx` and `cxx-build` at matching versions in `Cargo.lock` even if a
+dependency allows a wider range.
 
 ## Related
 
 - [The cxx/cxx-build Version Contract](../concepts/cxx-version-contract.md) — Why the versions must match
 - [CONTRIBUTING_RUST.md](https://github.com/rysweet/amplihack-rs/blob/main/CONTRIBUTING_RUST.md) — Build and test commands
-- [GitHub Issue #35](https://github.com/rysweet/amplihack-rs/issues/35) — Original report and investigation
-- [GitHub PR #43](https://github.com/rysweet/amplihack-rs/pull/43) — The fix

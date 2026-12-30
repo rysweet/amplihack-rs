@@ -167,8 +167,7 @@ with `exec /bin/sleep 60`. See
 A test that passes alone but fails in a full run with
 `AMPLIHACK_CLAUDE_PROFILE_ROOT is set but is not valid UTF-8` read the
 variable from the process while another test had set it. Pass the
-environment as an argument instead. See
-[Bug Fix #2014](../bugfixes/bugfix-2014-multitask-launcher-env-race.md).
+environment as an argument instead.
 
 ### A Test Run Stops Instead of Failing
 

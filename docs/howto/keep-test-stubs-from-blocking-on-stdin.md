@@ -1,7 +1,6 @@
 ---
 title: "Keep Shell Test Stubs from Blocking on stdin"
 description: "Why a multi-mode shell stub must dispatch on its mode before reading stdin, the orch helper modes that take a blob and the ones that do not, the null stdin the bundled-tool helper gives every call, and how to prove a stub answers without opening stdin."
-last_updated: 2026-11-18
 review_schedule: quarterly
 owner: rysweet
 doc_type: howto
@@ -25,8 +24,6 @@ an inherited descriptor that nobody closes.
 
 This guide is for anyone writing or running the shell tests under `tests/`,
 and for anyone whose test run stopped with no output and no failing check.
-
-Issue: [#2582](https://github.com/rysweet/amplihack-rs/issues/2582).
 
 ## Contents
 
@@ -118,7 +115,7 @@ blob, at which point each goes on the list like the rest.
 In `tests/issue_1437_amplihack_stub.sh`, the `orch helper` branch decides
 whether this mode has a blob at all before it parses a flag or opens stdin.
 With `BLOB="$(cat)"` ahead of that dispatch, `autodrive-completion-seal`
-inherited the caller's stdin and the test stopped there (#2582); a mode that is
+can block on the caller's stdin. A mode that is
 piped into belongs on the allowlist even when the stub has no stand-in for it:
 
 ```bash
@@ -191,7 +188,7 @@ the redirect belongs in the helper and not at the five call sites:
 
 ```bash
 ab() { # ab <script> <args...>: run a bundle script with the alternate binary
-  # </dev/null: no tool under here may block on the caller's stdin (#2582).
+  # </dev/null: no tool under here may block on the caller's stdin.
   AB_LOG="${AB}/log" AB_STATE="${AB}/state" AB_STUB="${WORK}/bin/amplihack" REAL_AMPLIHACK="" \
     HOME="${WORK}/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
     AMPLIHACK_BIN="${AB}/amplihack-alt" PATH="${AB}/path:${PATH}" bash "${TOOLS}/$1" "${@:2}" </dev/null
@@ -209,12 +206,9 @@ Run a shell test the same way when you run it by hand:
 bash tests/issue_1437_autodrive_loop.sh </dev/null
 ```
 
-CI already gets the equivalent for free. The `Auto-drive — an agent/API
-failure is not a policy refusal (issue #1437)` step in
-`.github/workflows/ci.yml` runs `bash tests/issue_1437_autodrive_loop.sh` with
-no terminal on stdin, so a stub that reads it sees end of file at once. That is
-why this defect stayed invisible in CI and appeared the first time someone ran
-the test from a terminal or from an agent session, where stdin stays open.
+In CI, `bash tests/issue_1437_autodrive_loop.sh` runs without a terminal.
+A stub can see end of file immediately there, yet hang when run from a
+terminal or an agent session with open stdin.
 
 ## Why /dev/null and not a closed descriptor
 
@@ -331,9 +325,8 @@ exit 0
 ```
 
 It returns at once. Completion is the whole signal: there is no timer and no
-`timeout` wrapper, because a wrapper here would both hide the defect and
-invite the process-group stop that
-[#2674](https://github.com/rysweet/amplihack-rs/issues/2674) describes.
+`timeout` wrapper. A wrapper can hide the defect and signal unrelated jobs
+if they share the same process group.
 
 Against a stub that reads stdin first, the same command does not return. If
 you try it that way, start it in the background, record the PID and stop that
@@ -348,8 +341,7 @@ wait "$pid" 2>/dev/null
 ```
 
 Never reach for `pkill -f`, `killall` or `kill $(pgrep ...)` here or anywhere
-else. Matching on process text is exactly the capability #2582 removes, and
-three mass stops of live runs came from it. See
+else. Process text can also match unrelated runs. See
 [Stop Background Jobs by PID](./stop-background-jobs-by-pid.md).
 
 ## Adding a mode to a stub
@@ -399,4 +391,4 @@ as evidence only because nothing else could have written it.
 - [Structured Verdict & Intent Parsing Reference](../reference/structured-verdict-parsing.md) - The stdin contract of every blob mode in the table above, and the source of truth a stub stands in for
 - [Parse Agent Verdicts with orch helper](./parse-agent-verdicts-with-orch-helper.md) - How to build the pipelines the blob modes sit in
 - [Recipe Execution in Named Checkouts](../reference/recipe-checkout-isolation.md) - The real PR worktree used by review stubs
-- [Recipe Context Transport Reference](../reference/recipe-context-transport.md) - The #2582 change these tests cover
+- [Recipe Context Transport Reference](../reference/recipe-context-transport.md) - How the runner delivers context

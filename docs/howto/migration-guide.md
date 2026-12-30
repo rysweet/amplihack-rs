@@ -1,5 +1,3 @@
-<!-- Ported from upstream amplihack. Rust-specific adaptations applied where applicable. -->
-
 # Migration Guide: Per-Project to Plugin
 
 Guide for migrating from per-project `~/.amplihack/.claude/` installations to the global plugin architecture.

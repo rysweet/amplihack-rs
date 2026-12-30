@@ -1,7 +1,6 @@
 ---
 title: "Validate Recipe Subprocess and Hook Input Contracts"
 description: "Check that recipe execution runs non-interactively, strips Claude-only session state, and accepts supported hook JSON aliases."
-last_updated: 2026-06-05
 review_schedule: as-needed
 owner: amplihack
 doc_type: howto

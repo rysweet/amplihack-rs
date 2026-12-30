@@ -122,7 +122,7 @@ This means one validator agent produced non-empty output from which no JSON
 verdict object could be recovered (prose-only output, a truncated response, or
 malformed JSON). The cycle is **not** aborted: the merge continues with the
 validators that did parse, and the offending validator simply contributes zero
-votes (#833).
+votes.
 
 What to do:
 
@@ -149,7 +149,7 @@ merge. Raw outputs preserved at:
 This means **none** of the three validators produced a recoverable JSON verdict
 object, so there is nothing to merge. The step exits `1` and the cycle halts
 before `fix` runs — by design, so the recipe never fixes against zero validated
-findings (#833).
+findings.
 
 This is distinct from an **all-empty** cycle: if no validator produces any
 output at all, that is treated as a clean audit and proceeds normally. The fatal
@@ -199,7 +199,7 @@ Common causes:
 
 ### Recursive cycles take too long
 
-No time limit ends a cycle (issue #3869). The number of cycles is bounded by
+No time limit ends a cycle. The number of cycles is bounded by
 `max_cycles`. If the audit takes longer than you want:
 
 1. Stop it with `amplihack recipe stop` or Ctrl-C.
@@ -210,11 +210,8 @@ No time limit ends a cycle (issue #3869). The number of cycles is bounded by
 
 ### Recursive cycle returns empty output
 
-Prior to #646, the `run-recursive-cycle` step used `type: recipe` with
-`sub_context`, which silently dropped the sub-recipe's output. This has been
-replaced with a `type: bash` subprocess invocation that captures stdout.
-
-If you still see empty `final_report` output:
+`run-recursive-cycle` runs the nested recipe in a Bash subprocess and
+captures stdout. If `final_report` is empty:
 
 1. Check that `amplihack recipe run` is on PATH and functional.
 2. Look for errors in stderr — the subprocess pipes stderr through.

@@ -43,7 +43,7 @@ Look for these fields:
 | `terminal_reason` | Human-readable explanation and next action. |
 | `required_next_action` | The action the finalizer expects before the workflow can close. |
 | `hollow_success_detected` | Whether the run appeared successful but lacked real completion evidence. |
-| `evidence_used` | Typed evidence keys the reported decision was made on; since #2343 `assess-finalization` makes it, not a deterministic classifier. |
+| `evidence_used` | Typed evidence keys that `assess-finalization` used for its decision. |
 | `reporting_failure` | Whether a reporting step failed after successful implementation (produces `FAILED_REPORTING`, durable evidence preserved). |
 | `observed_phases` | Last workflow phases that produced evidence. |
 | `missing_evidence` | Required proof that was absent. |
@@ -79,7 +79,7 @@ with an explicit terminal no-op/failure state.
 
 ### The PR exists but the run still failed
 
-Since issue #1596, the final-status helper asks GitHub for an open PR on the
+The final-status helper asks GitHub for an open PR on the
 run's branch when the publish step reported no PR URL. It reads that branch from
 the run's worktree (`worktree_setup.worktree_path`), not from `repo_path`. If
 such a run still fails with `FAILED_MISSING_TERMINAL_EVIDENCE`, check the
@@ -99,12 +99,12 @@ git -C "$wt" rev-parse HEAD
 | The worktree directory no longer exists | The lookup refuses to fall back to `repo_path`'s branch. | Re-run finalize while the worktree exists, or pass `pr_url`. |
 | Branch is empty, a base branch, or not `worktree_setup.branch_name` | Nothing trustworthy to look up. | Check out the run's branch in the worktree. |
 | `gh pr list` returns `[]`, or only fork PRs | No same-repository open PR on the branch. | Publish the PR from the origin repository. |
-| The PR's `headRefOid` is not the worktree's `HEAD` | The PR does not hold this run's latest work (issue #1679). | Push the worktree's commits to the PR branch. |
-| `stale PR metadata: headRefOid '…' does not match local HEAD '…'` | The PR head is not an ancestor of local `HEAD` (force-push, other branch), or the PR is merged or closed with local commits on top. An open PR that is merely behind is accepted (issue #1467). | Check `git merge-base --is-ancestor <headRefOid> HEAD`; reconcile the branch, or open a follow-up PR for the extra commits. |
+| The PR's `headRefOid` is not the worktree's `HEAD` | The PR does not hold this run's latest work. | Push the worktree's commits to the PR branch. |
+| `stale PR metadata: headRefOid '…' does not match local HEAD '…'` | The PR head is not an ancestor of local `HEAD` (force-push, other branch), or the PR is merged or closed with local commits on top. An open PR that is merely behind is accepted. | Check `git merge-base --is-ancestor <headRefOid> HEAD`; reconcile the branch, or open a follow-up PR for the extra commits. |
 | `stderr` shows `INFO: branch PR lookup skipped (#1679): <reason>` | The run's worktree or branch could not be established. | Act on the reason: for example, record `worktree_setup` or keep the worktree until finalize. |
 | `stderr` shows `WARNING: branch PR lookup failed (#1596): <reason>` | `gh` failed, or returned data the helper will not trust. | Run `gh auth status`; check `origin` points at the PR's repository. |
 | `terminal_state=EXISTING_OPEN_PR` but exit `1` or `terminal_verdict=UNCERTAIN` | The PR was found and then failed the scope check. | See [Scoped-PR Signal and Agentic Adjudication](../reference/workflow-terminal-state.md#scoped-pr-signal-and-agentic-adjudication). |
-| `REMOTE_HOST_TYPE` is set and is not `github` | The lookup is GitHub-only. An unset value falls back to the worktree's `origin` (issue #1679). | Pass `pr_url` explicitly for Azure DevOps runs. |
+| `REMOTE_HOST_TYPE` is set and is not `github` | The lookup is GitHub-only. An unset value falls back to the worktree's `origin`. | Pass `pr_url` explicitly for Azure DevOps runs. |
 
 See [Branch PR Lookup](../reference/workflow-terminal-state.md#branch-pr-lookup)
 for the full rules.
@@ -113,12 +113,9 @@ for the full rules.
 
 ## Fix `FAILED_INVALID_EVIDENCE`
 
-Finalization no longer emits this state (#2343); it is still recognised so older
-run records and other producers read correctly. Finalization now classifies on
-the pushed head and the open PR, see
+This state can occur in older records or from other producers. Finalization
+assesses the pushed head and the open PR. See
 [The Run's Real Outcome](../reference/default-workflow-agentic-finalization.md#the-runs-real-outcome-2343).
-The checks below apply to a record that carries the state from an earlier run
-or another producer.
 
 The workflow produced terminal markers, but they were not trustworthy.
 
@@ -190,7 +187,7 @@ implementation. Resume from implementation only for `FAILED_IMPLEMENTATION`.
 
 A published pull request whose head the run left not green, with the repair
 unfinished and no cause named that the run cannot fix, is not
-`FAILED_IMPLEMENTATION` (#2966). The assessment answers `CI_REPAIR_UNFINISHED`,
+`FAILED_IMPLEMENTATION`. The assessment answers `CI_REPAIR_UNFINISHED`,
 and the runner starts it again, once, in a new session. A crash or a prose
 answer is started again the same way, and so is a session that left the run's
 worktree dirty (an untracked build artefact, a hook-generated file), whatever
@@ -240,7 +237,7 @@ prove closure.
 
 ## Fix `HOLLOW_SUCCESS`
 
-`HOLLOW_SUCCESS` is unchanged by #2343: empty or inaccessible agent output means
+Empty or inaccessible agent output means
 the run may have produced nothing at all, so it stays a blocker ahead of any
 success classification. See
 [The Run's Real Outcome](../reference/default-workflow-agentic-finalization.md#the-runs-real-outcome-2343).
@@ -276,8 +273,7 @@ Recovery is one of:
 
 ## Fix `BLOCKED_CI`
 
-`BLOCKED_CI` is a terminal failure state, not an incomplete finalizer run. Since
-#2966 it means one thing: a check on the PR head fails, or cannot run, for a
+`BLOCKED_CI` is a terminal failure. A check on the PR head fails or cannot run for a
 cause the run could not fix itself. A red CI that the run can fix is repaired
 before finalization decides (diagnose, fix, push, wait, reassess, with no round
 or time limit), so a run that ended `BLOCKED_CI` has already tried and has named
@@ -326,7 +322,7 @@ in the assessment's judgement.
 
 ## Checking the CI Repair
 
-The QA scenario for #2966 runs the shipped `workflow-finalize` recipe against a
+The CI repair scenario runs the shipped `workflow-finalize` recipe against a
 local bare remote, a stub `gh` whose check results depend on the pushed head,
 and a stub agent launcher. Run it with the `amplihack` binary you want to test:
 
@@ -354,19 +350,6 @@ stub key. The table holds `auth status`, `pr view` and `pr list`, and one
 write that a shipped step makes, the `pr comment` of `step-21-pr-ready`; the
 stub exits `96` on anything else, such as a merge, an `api` call, or a write to
 secrets, variables or workflows.
-
-To see the report reproduced, run the first fixture against the bundle from
-before the change:
-
-```bash
-AMPLIHACK_2966_QA_BIN="$(command -v amplihack)" \
-  AMPLIHACK_2966_BASELINE_REF=origin/main \
-  bash tests/gadugi/run-issue-2966-finalize-ci-repair-scenario.sh
-```
-
-The driver extracts that ref's `amplifier-bundle` with `git archive` into a
-separate temporary folder, and prints `BASELINE_CONFIRMED` when the run ends
-`BLOCKED_CI` with exit `81` and never starts the `step-22` agent.
 
 ---
 

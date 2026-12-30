@@ -1,8 +1,6 @@
 ---
 title: Run Tests Against the Pinned Recipe Runner
 type: howto
-updated: 2026-11-15
-related: issue #2658, issue #2539, issue #2582, issue #2290, issue #2306, issue #2096
 ---
 
 # Run Tests Against the Pinned Recipe Runner
@@ -41,9 +39,7 @@ at the pinned revision. It never uses a runner installed on the host.
 
 Every file calls the same function, so the two targets share one build of the
 runner. None of these tests skips when the runner is missing: the helper builds
-it or the test fails. The 1976 test no longer reads
-`AMPLIHACK_1976_REQUIRE_RECIPE_RUNNER` and no longer looks for
-`recipe-runner-rs` on `PATH`.
+it or the test fails.
 
 The helper's unit tests are compiled into the `integration` target only.
 `crates/amplihack-cli/tests/main.rs` includes the helper but not its tests, so
@@ -383,9 +379,7 @@ rm -rf target/tmp/pinned-recipe-runner/<pin>
 The next run rebuilds that entry. Deleting the whole
 `pinned-recipe-runner` directory works as well and costs a rebuild of every pin
 it holds. When `<path>` is an override's receipt, reinstall the runner at the
-pin rather than editing the file. Rebuilding a corrupt cache entry without the
-manual delete is
-[#2710](https://github.com/rysweet/amplihack-rs/issues/2710).
+pin rather than editing the file.
 
 ### The test seems to wait before it starts
 

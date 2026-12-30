@@ -37,14 +37,9 @@ and continues through the rest of the workflow.
 
 ## Why this exists
 
-Previously, `workflow-prep` step-01 (`step-01-prepare-workspace`) hard-failed
-with `exit 1` whenever `repo_path` was not inside a git work tree. That guard
-protected real development tasks from running against a stray directory — but it
-also made it impossible to use the workflow for its second major use case:
-creating a repository that does not exist yet (issue #900).
-
-The `auto_init_repo` context variable resolves the conflict. It defaults to
-`"true"`, so:
+`workflow-prep` checks whether `repo_path` is a Git worktree. To allow new
+repositories while protecting existing checkouts, `auto_init_repo` defaults
+to `"true"`:
 
 - **Repo-creation tasks** (empty/non-git dir) → step-01 runs `git init -b main`
   and proceeds.
@@ -83,8 +78,7 @@ amplihack recipe run amplifier-bundle/recipes/smart-orchestrator.yaml \
 ## Disable auto-init (fail-closed)
 
 In locked-down or CI contexts that must **never** create a repository
-implicitly, set `auto_init_repo="false"` to restore the pre-#900 behavior.
-step-01 then hard-fails on a non-git directory:
+implicitly, set `auto_init_repo="false"`. Step 01 then fails on a non-git directory:
 
 ```sh
 amplihack recipe run amplifier-bundle/recipes/smart-orchestrator.yaml \

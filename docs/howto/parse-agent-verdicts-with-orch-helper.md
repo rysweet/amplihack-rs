@@ -1,6 +1,5 @@
 ---
 title: Read Agent Verdicts with orch helper
-last_updated: 2026-07-26
 review_schedule: quarterly
 owner: workflow-team
 ---
@@ -127,7 +126,7 @@ Migrating the parsing mechanism must not change behaviour:
 - Keep every `WARNING` stderr message and `# issue #NNN` defensive branch.
 - Keep documented prose fail-safe tokens where a test requires them (for
   example the prose `VERDICT: FAILED` fatal token in
-  `workflow-pr-review.yaml`, issue #962).
+  `workflow-pr-review.yaml`).
 
 ## Do NOT convert these
 

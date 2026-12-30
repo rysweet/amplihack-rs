@@ -1,7 +1,6 @@
 ---
 title: Tutorial: repair stale amplihack wrappers and assets
 description: Learn how install/update keeps the Rust amplihack binary first and refreshes stale framework assets.
-last_updated: 2026-07-10
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: tutorial
