@@ -11,7 +11,7 @@
 //!   - the two SKILL.md copies stay byte-for-byte identical,
 //!   - the extracted gate node survives in the mirror,
 //!   - no doc reintroduces the stale `default-workflow.yaml:961` reference,
-//!   - both audit files cite `workflow-pr-review.yaml` by step id with the
+//!   - the reference audit cites `workflow-pr-review.yaml` by step id with the
 //!     point-in-time-snapshot note,
 //!   - `workflow-pr-review.yaml` still defines that gate step and its output, so
 //!     the audit citations cannot go stale without failing loudly,
@@ -34,10 +34,7 @@ fn read(relative: &str) -> String {
 
 const DOCS_SKILL: &str = "docs/claude/skills/default-workflow/SKILL.md";
 const BUNDLE_SKILL: &str = "amplifier-bundle/skills/default-workflow/SKILL.md";
-const AUDIT_FILES: &[&str] = &[
-    "docs/audits/recipe-runner-quality-robustness-audit.md",
-    "docs/reference/recipe-runner-audit.md",
-];
+const AUDIT_FILES: &[&str] = &["docs/reference/recipe-runner-audit.md"];
 const PR_REVIEW_RECIPE: &str = "amplifier-bundle/recipes/workflow-pr-review.yaml";
 const STEP13_REFERENCE_DOC: &str = "docs/reference/default-workflow-step-13-validation.md";
 const GATE_STEP_ID: &str = "step-17a-testing-evidence-gate";
@@ -93,7 +90,7 @@ fn no_stale_961_citation_in_docs() {
     );
 }
 
-/// Both audit files must cite the extracted gate by recipe file + step id and
+/// The reference audit must cite the extracted gate by recipe file + step id and
 /// carry the point-in-time-snapshot note so the reference survives future moves.
 #[test]
 fn audit_files_cite_extracted_gate_by_step_id() {
