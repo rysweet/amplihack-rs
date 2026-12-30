@@ -1,19 +1,14 @@
 ---
 title: Wait Without Leaving Orphan Processes
 type: howto
-updated: 2026-11-01
-related: issue #1794, issue #1733, issue #1773, issue #1764
 ---
 
 # Wait Without Leaving Orphan Processes
 
 Agents running recipe steps sometimes need to pause: to let a service start,
-to poll a CI run, or to give a background build time to finish. Claude Code
-refuses a plain foreground `sleep`, so agents improvised
-`timeout 10 tail -f /dev/null` instead. On a host whose `timeout` is uutils
-coreutils, the `tail` can outlive the wait. Each orphan then wakes on every
-write to `/dev/null` anywhere on the host and spins. On one host, 55 of them
-used about 29 CPUs (#1794).
+to poll CI, or to give a background build time to finish. Avoid
+`timeout 10 tail -f /dev/null`. With uutils coreutils the `tail` can outlive
+the wait, waking on every write to `/dev/null` and consuming CPU.
 
 This guide is for anyone writing recipe prompts or running agents, and for
 contributors working on the PreToolUse hook.
@@ -165,7 +160,7 @@ step, on whichever agent CLI it uses.
 | Place | Reaches |
 |-------|---------|
 | `step-13-local-testing` in `amplifier-bundle/recipes/workflow-precommit-test.yaml`, in the "Waiting" bullet that follows "Any long command" | The agent running local testing in the default workflow |
-| `step-18b-implement-feedback` in `amplifier-bundle/recipes/workflow-pr-review.yaml`, in the "Waiting" checklist item | The agent implementing review feedback, the step where the orphans in issue #1794 came from |
+| `step-18b-implement-feedback` in `amplifier-bundle/recipes/workflow-pr-review.yaml`, in the "Waiting" checklist item | The agent implementing review feedback |
 | `reflect-round-1`, `reflect-round-2` and `reflect-final` in `amplifier-bundle/recipes/smart-reflect-loop.yaml`, in the "Waiting" paragraph of the PR early-exit section | The reviewer agents that check PR CI status |
 | `amplifier-bundle/context/SYSTEM_PROMPT_APPEND.md` | Claude sessions started by amplihack, in every step |
 
@@ -175,8 +170,8 @@ learns the supported forms from the deny message on its first refused call.
 `tests/integration/default_workflow_decomposition_test.rs` fails if any of
 these places loses the guidance.
 
-`AGENTS.md` does not carry this guidance; see
-[issue #1333](https://github.com/rysweet/amplihack-rs/issues/1333).
+Keep this guidance out of `AGENTS.md`. Agents load that file even inside
+recipe steps, where orchestration instructions can start nested workflows.
 
 ## Clean up tails left from before the guard
 
@@ -199,4 +194,4 @@ PID 1 or a user `systemd` as its parent (`ps -o ppid= -p <pid>`).
 - [CLI reference](../reference/cli.md)
 - [XPIA configuration: check order](../reference/xpia-configuration.md)
 - [Keep Tests from Prompting for Git Credentials](./keep-tests-from-prompting-for-git.md)
-- [Stop Background Jobs by PID](./stop-background-jobs-by-pid.md) - Stop your own job by `$!` or process group, never by pattern (#2582)
+- [Stop Background Jobs by PID](./stop-background-jobs-by-pid.md) - Stop your own job by `$!` or process group, never by pattern

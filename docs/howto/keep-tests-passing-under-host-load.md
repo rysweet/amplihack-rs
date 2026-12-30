@@ -1,8 +1,6 @@
 ---
 title: Keep Tests Passing Under Host Load
 type: howto
-updated: 2026-11-12
-related: issue #1973, issue #1765, issue #1961, issue #2019, issue #1977, issue #1998, issue #2036, issue #2017, issue #2194
 ---
 
 # Keep Tests Passing Under Host Load
@@ -59,14 +57,14 @@ Product timeouts and budgets keep their defaults in every build. A test
 changes only its own inputs. Never fix a load failure by raising a timeout,
 sleep, delay or retry count.
 
-Two older knob uses, added by #1973 before this rule, do lengthen a window:
+Two uses of test knobs lengthen a window:
 the identity knobs at 600 s in `Fixture::base`, and
 `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS` at 600 s in `issue_1760_fixture`.
 They are exceptions, described in [Knobs](#knobs). Do not copy them.
 
 Wall-clock dependencies to look for:
 
-| Dependency | Example before #1973 and #2019 |
+| Dependency | Example |
 |------------|--------------------------------|
 | An exit timeout | "amplihack did not exit within 60 s" |
 | A budget measured from real time | the 30 s identity budget, measured from the start of a rotate cycle |
@@ -110,7 +108,7 @@ It does not define a local guard.
 When a test counts polls or log lines produced in a time window, assert the
 state that the behaviour leaves behind instead. For example,
 `skip_update_check_flag::launch_with_skip_update_check_completes_without_npm_subprocess_overhead`
-used to assert that a launch took under 5 s. It now puts a recording `npm`
+puts a recording `npm`
 stub on `PATH` and asserts that the stub never ran.
 
 This test is a module of the `amplihack` package's `integration` target,
@@ -217,9 +215,6 @@ wait::wait_until("the rotator to log its first cycle", || {
 it to rerun a heavy check, such as a whole command, on an interval. Wait for
 that command's exit instead.
 
-Older local helpers (`wait_for`, `wait_bounded`, `run_bounded`) in
-`issue_1592_daemon`, `issue_1592_root_rotator`, `issue_1606_detach` and
-`issue_1606_config_cli` are either gone or one-line wrappers around these.
 Do not add a new local wait helper with its own ceiling.
 
 `issue_1760_fixture::wait_until` takes only the condition and uses the same
@@ -312,7 +307,7 @@ input instead of measuring real time.
 ### Ordering two events
 
 Do not order two events with a fixed sleep. Wait for a line or file that
-proves the first event happened, then act. The #1618 fixture's
+proves the first event happened, then act. The fixture's
 `run_watching(c, on_line)` runs a step under `CEILING` and calls `on_line`
 with each stderr line as it is written. A helper thread reads the lines and
 the test thread receives them with `recv_timeout`, so a step that hangs with
@@ -366,8 +361,7 @@ forks while the file is still open for writing. Every test helper that writes
 an executable and then runs it uses one function:
 `crates/amplihack-cli/tests/support/exec_stub.rs::write_executable(path, body, mode)`.
 A binary copied for a test to run goes through `copy_executable(from, to)` in
-the same file, which runs `cp` as a child. Some `#[test]` bodies still write
-a stub in place; issue #3704 tracks them.
+the same file, which runs `cp` as a child.
 
 | Test location | How to reach it |
 |---------------|-----------------|
@@ -425,23 +419,17 @@ test, a lock that gives up. Such a test:
    makes a sleep longer. Anything else the same run must get an answer for
    has to beat the same 2 s, and that is a race the host decides.
 
-`tests_execute.rs` and `tests_teardown.rs` used to assert that the runner
-returned within 25 s or 8 s; those assertions are gone. Review remaining
-elapsed bounds individually. For a fake that hangs, see
+Review elapsed bounds individually. For a fake that hangs, see
 [Bound a timeout without measuring speed](./keep-tests-from-changing-path-and-home.md#bound-a-timeout-without-measuring-speed).
 
 ### Keep the rest of the run off the short deadline
 
 `issue_1797_capacity_summary::a_timed_out_profile_is_unknown_never_zero_or_one_hundred`
 proves that a profile whose probe passes the deadline is `unknown`, never 0%
-and never 100%. It set `AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS=2` for the whole
-run, so all three of the fixture's profiles raced it: the assertion that
-exactly one profile is unknown, and that the weekly headroom is the other
-two's, failed on a loaded host when a fast profile's `sh` probe also passed
-2 s (point 5 above).
-
-The fix gives the profiles that must succeed an answer that takes no child
-process and no socket, so only the slow one is left on the clock:
+and never 100%. `AMPLIHACK_PROFILE_USAGE_TIMEOUT_SECS=2` applies to all
+three profiles. A busy host can delay even a fast `sh` probe past that
+limit. Give the two profiles that must succeed passive readings so that
+only the slow profile needs a child process:
 
 ```rust
 let f = Fixture::new();
@@ -462,7 +450,7 @@ assert!(row(&out, "extra").contains("no reading (timeout)"));
 ```
 
 `Fixture::passive` writes fresh status-line readings into auto-switch's
-`usage.json`, the first step of the probe order (issue #1844), so `work` and
+`usage.json`, the first step of the probe order, so `work` and
 `spare` are answered from one file read. Their probe counts are part of the
 test: they prove there is no child of theirs left to race, and a probe that
 never starts leaves no record, so a slower host only makes those two more
@@ -478,8 +466,8 @@ that a child was never started, which is evidence a slow host can only
 strengthen. The matching count for `extra` would be evidence that one *was*
 started, and that is the opposite kind of claim: the stub writes its record
 only after it has spawned, read the config and redirected, all inside the
-window the deadline is cutting, so `== 1` and `>= 1` alike fail on the very
-host the fix was written for. Read that side from the parent instead. `no
+window the deadline cuts short. Even `>= 1` can fail under load. Read
+that side from the parent instead. `no
 reading (timeout)` is `profile usage`'s own account of having started a probe
 and reached the deadline with no answer; it separates `extra` from a profile
 that was never probed, and load only makes it surer.
@@ -602,8 +590,7 @@ assert!(clock.elapsed() >= LOCK_TIMEOUT);
 assert!(clock.elapsed() < LOCK_TIMEOUT + Duration::from_millis(100));
 ```
 
-No real time passes, and the old assertion that the failure took between
-4.5 s and 8 s of real time is gone. Two more tests use `on_sleep` to let the
+Two more tests use `on_sleep` to let the
 holder go: at 4.9 s of virtual time the commit takes the lock, and a holder
 that would let go only after 5 s is given up on.
 
@@ -618,10 +605,8 @@ channel. The test collects them with `recv_timeout(CEILING)` and asserts:
 - every other outcome is `Duplicate` or already handled;
 - no outcome is a lock timeout or `Busy`.
 
-The last check replaces the old `start.elapsed() < 3 s`. Its purpose was to
-prove that no racer waited out the lock timeout; asserting that no racer
-timed out proves the same thing, and with a frozen clock a timeout cannot
-happen by accident. A loser sleeps the lock's 100 ms retry interval for real
+The last check verifies directly that no racer waited out the lock timeout.
+A frozen clock prevents accidental timeouts. A loser sleeps the lock's 100 ms retry interval for real
 between tries, which bounds nothing: only the winner releasing the lock ends
 its wait.
 
@@ -706,7 +691,7 @@ path behaves as before and does not remove a lock it does not own:
 virtual time with a foreign lock (another inode) in place, and asserts that
 the lock is still there and that releasing the old inode leaves it alone.
 
-`rotate::tests_daemon` uses it for the #2036 case, and proves the order, not
+`rotate::tests_daemon` checks the order of refresh and shutdown, not
 only the outcome. A gated token handler holds the refresh. The stopper runs
 what `finish_refreshes` runs, `wait_for_refreshes_on` on the process-wide
 count (`usage_direct::refresh_counter()`, test-only) with the stop's grace,
@@ -722,7 +707,7 @@ process-wide refresh tests throughout this ordering check.
 
 ## Run a private copy of the binary
 
-Some `cli_integration` failures under load were not timeouts. Cargo can
+Cargo can
 re-link `target/debug/amplihack` while sibling tests are running it, and a
 test then fails with `NotFound`, `cp: cannot stat` or a failed runner check.
 A test is ready to run the binary once the binary is built and nothing can
@@ -765,10 +750,7 @@ day is counted from the start of the run, so a test run that lasts longer
 than a day, or a clock set forward by a day, can lose its copy to another
 run.
 
-Before issue #2932 the build and the copy happened in every test process.
-Under cargo-nextest that is once per test: the median `cli_integration`
-test took about 14 seconds, most of it waiting for cargo's lock on the build
-directory.
+Sharing the copy avoids making every nextest process wait for Cargo's build lock.
 
 Use it for every path to the binary, including the ones a test hands to a
 script:
@@ -787,25 +769,10 @@ build output, and cargo may replace it during the run.
 
 ### Python bytecode in the source tree
 
-A second race is not fixed yet. When a test or hook runs Python against files
-under `amplifier-bundle/`, Python can write a `__pycache__` directory into the
-source tree. The install copy skips git-ignored directories, but the install
-completeness check (`real_relative_dirs` in
-`crates/amplihack-cli/src/commands/install/verification.rs`) walks every
-directory in the source. A concurrent install test then reports the
-`__pycache__` directory as missing from the staged bundle and fails.
-
-No test sets `PYTHONDONTWRITEBYTECODE`, because `amplifier-bundle/` on
-`main` holds no Python source and nothing in the tree can write a
-`__pycache__` there. The race appears once Python modules are added under the
-bundle, as the recipe tests in #1554 do. The fix, making the completeness
-check skip the same directories as the copy (`is_excluded_dir`) and running
-those Python tests with `PYTHONDONTWRITEBYTECODE=1`, is tracked in
-[#2017](https://github.com/rysweet/amplihack-rs/issues/2017); the related
-staging problem is in
-[#1554](https://github.com/rysweet/amplihack-rs/issues/1554).
-
-Until #2017 ships, check by hand before a load run that the tree is clean:
+Python can write `__pycache__` under `amplifier-bundle/`. The install copy
+skips it, but `real_relative_dirs` in `install/verification.rs` checks source
+directories against the staged bundle. To avoid a missing-directory error,
+set `PYTHONDONTWRITEBYTECODE=1` when running Python and check before a load run:
 
 ```bash
 find amplifier-bundle -name __pycache__
@@ -844,22 +811,20 @@ seconds knobs read their value with `crate::debug_knob::secs`:
 | `AMPLIHACK_TEST_IDENTITY_BUDGET_SECS` | 30 s (`IDENTITY_BUDGET`) | `cred_identity::identity_budget()`, used by `Budget::available` in `login_identity.rs` | Total time a rotate cycle may spend on account identity reads. |
 | `AMPLIHACK_TEST_IDENTITY_READ_TIMEOUT_SECS` | 5 s (`IDENTITY_READ_TIMEOUT`) | `cred_identity::identity_read_timeout()`, used by `read_with` | Time one identity read may take. |
 | `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS` | 10 s (`tmux::CHILD_TIMEOUT`) | `agent::tmux::child_timeout()`, used for every tmux call, the `systemd-run` scope launch in `server.rs` and the git call in `dirty.rs` | Time each child process of `amplihack agent` may take. |
-| `AMPLIHACK_TEST_PROBE_CLOCK_SKEW_SECS` | unset (no skew) | `runner_probe::elapsed()`, in builds with the `test-support` feature rather than debug builds, because the test needs the probe file, which is also compiled into the test crate | Added to the elapsed time that the runner capability probe's ten-second deadline reads. It lengthens no window: a test sets it to an hour so that a deadline would end the probe at once, and a probe that has none is shown to wait for its event (#3914). |
-| `AMPLIHACK_TEST_ROTATOR_STEP_FD`, `AMPLIHACK_TEST_ROTATOR_DONE_FD` | unset (cycles start on `--interval`) | `profile rotate` watcher, `rotate/step.rs`, in every build but only under `AMPLIHACK_TEST_HOME_GUARD=1` and only for inherited FIFOs | fd numbers of the step and done pipes. The test starts each later cycle with a byte on the step pipe and waits for a byte on the done pipe when each cycle ends (#3914). |
+| `AMPLIHACK_TEST_PROBE_CLOCK_SKEW_SECS` | unset (no skew) | `runner_probe::elapsed()`, in builds with the `test-support` feature rather than debug builds, because the test needs the probe file, which is also compiled into the test crate | Added to the elapsed time that the runner capability probe's ten-second deadline reads. It lengthens no window: a test sets it to an hour so that a deadline would end the probe at once, and a probe that has none is shown to wait for its event. |
+| `AMPLIHACK_TEST_ROTATOR_STEP_FD`, `AMPLIHACK_TEST_ROTATOR_DONE_FD` | unset (cycles start on `--interval`) | `profile rotate` watcher, `rotate/step.rs`, in every build but only under `AMPLIHACK_TEST_HOME_GUARD=1` and only for inherited FIFOs | fd numbers of the step and done pipes. The test starts each later cycle with a byte on the step pipe and waits for a byte on the done pipe when each cycle ends. |
 | `AMPLIHACK_TEST_PROBE_WAIT` | unset (3 s per candidate, 10 s in total) | `amplihack_utils::launch_target::probe_wait_mode()` | When `exit`, the `--version` probe waits for the candidate to exit. See [Wait for the version probe to exit](#wait-for-the-version-probe-to-exit). |
 
-The two identity knobs and `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS` come
-from #1973. The fixtures set them to 600 s, which lengthens a product window
-instead of replacing it with an event. They are older exceptions to
-[the rule](#the-rule), kept until each is replaced by an event wait. A new
-knob must not follow them.
+The fixtures set both identity knobs and `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS`
+to 600 s. These exceptions to [the rule](#the-rule) lengthen a product window.
+Use an event wait for new tests.
 
 The hand-fix lock bound in `handfix_plan.rs` keeps passing the
 `IDENTITY_BUDGET` constant in every build, so the budget knob never changes
 it. Its 45 s bound also covers one identity read, so in a debug build the
 read-timeout knob can stretch it: with the knob at the fixtures' 600 s, a
 debug build can hold the lock for about 30 s + 3 × 600 s. This is part of
-the #1973 exception above. In release builds,
+the identity exception above. In release builds,
 and in debug builds with `AMPLIHACK_TEST_IDENTITY_READ_TIMEOUT_SECS` unset,
 the bound is 45 s.
 
@@ -871,7 +836,7 @@ binary, and no test input reaches it: on a loaded host a slow fake call ended
 as `failed: tmux: …` or as an unknown session state, and the supervisor then
 wrote a different result and an extra log line. `Fx::cmd` therefore sets
 `AMPLIHACK_TEST_AGENT_CHILD_TIMEOUT_SECS` to 600 s for every run, one of the
-#1973 exceptions listed under [Knobs](#knobs).
+exceptions listed under [Knobs](#knobs).
 The one test of the limit itself,
 `issue_1760_agent_tmux_scope::a_systemd_run_timeout_is_treated_as_a_failure`,
 removes the knob from its command, so the product's 10 s limit applies and
@@ -923,9 +888,8 @@ order all still apply. The knob replaces the deadline with the candidate's
 exit; it does not set a longer deadline. The same value also makes the
 `tmux show-environment` query behind the agent-binary notice wait for `tmux`
 to exit in place of its two-second limit, through
-`amplihack_utils::launch_target::test_waits_for_exit()` (#2931): on a loaded
-host a stub `tmux` had not answered in time, and the resolver read that as a
-server that does not hold the marker. Any other value, including
+`amplihack_utils::launch_target::test_waits_for_exit()`. A slow `tmux` stub
+can otherwise make the resolver miss a marker. Any other value, including
 `Exit`, `exit ` and `1`, leaves the 3 s and 10 s limits in place. The value is
 never logged.
 
@@ -937,9 +901,7 @@ capture path. The exit wait reads each pipe once per wake, so a grandchild
 that writes without pause cannot hold it away from the exit check. Once the
 child has exited it reads, once, the bytes each pipe holds at that moment
 (`FIONREAD`) and returns, without waiting for an EOF a grandchild may
-withhold. Folding the two functions into one, and removing the knob, are
-tracked in [#2194](https://github.com/rysweet/amplihack-rs/issues/2194),
-because the fold changes the release capture path that every launch uses.
+withhold.
 
 `AMPLIHACK_TEST_PROBE_WAIT` is a test-only knob and exists only in debug
 builds. Do not set it in a shell: with it set, a debug `amplihack` has no
@@ -948,15 +910,14 @@ hangs on `--version` hangs the launch.
 
 `isolated(..)` sets the knob on every child after `env_clear`, in both
 `tests/support/isolated_amplihack.rs` and the `amplihack-cli` test support,
-without widening its allow-list. Making it opt-in per fixture is also
-tracked in [#2194](https://github.com/rysweet/amplihack-rs/issues/2194).
+without widening its allow-list.
 These tests depend on it:
 
 | Test | Cause confirmed |
 |------|-----------------|
 | `issue_1659_limit_resume_gate` (2 tests) | the 3 s probe of the stub agent |
 | `issue_1870_*` (3 tests) | the 3 s probe of the stub agent |
-| `codex_frontdoor_contract` (2 tests) | the 3 s probe, and the binary path (now `amplihack_bin()`) |
+| `codex_frontdoor_contract` (2 tests) | the 3 s probe, and the binary path (`amplihack_bin()`) |
 | `claude_code_plugin_manifest::shell` | the 3 s probe of the stub agent |
 
 Each of these tests waits for its child with `support::wait::output_within`
@@ -1002,7 +963,7 @@ descendant's before it writes `ready`. Both then block on the FIFO, so the
 test opens a pidfd for each while they are known to be alive (`runner_tree`),
 before it lets virtual time reach the timeout. It then waits on both pidfds
 with `wait_pid_gone` and asserts that the orphan marker is absent. It does
-not list `/proc`: `test_support_proc_guard` (#2196) rejects lib tests that
+not list `/proc`: `test_support_proc_guard` rejects lib tests that
 read the host process table.
 
 The supervisor opens nonblocking read and write handles before starting the
@@ -1021,7 +982,7 @@ Tests that also need the executor's clock use `test_runner::RunnerWorker`.
 It runs the work on a `FifoWorker`, so the FIFO release and the join are the
 same code, and installs a test-only control for the executor's wait: a
 cancel flag that drop sets before the FIFO is released, and, when asked for,
-virtual time. No clock ends a run (issue #3869), so the only way a test
+virtual time. No clock ends a run, so the only way a test
 ends a runner that does not exit is the cancel. A test that shows a run is
 not stopped by a clock advances virtual time by hand and then calls
 `wait_for_polls_after(what, n)`, which waits until the executor has polled
@@ -1072,8 +1033,7 @@ cancelled. `amplihack recipe stop` keeps `stop::sweep`, which is
 The orphan's `KillOnDrop` signals the same shell that owns the blocked FIFO
 open, so failure cleanup cannot leave a separate reader behind. The scoped
 teardown test also owns an unrelated sibling `cat` directly and reaps it on
-every path. The orphan stub has no fallback writer. The 2.3 s sleep and the
-`< 8 s` assertion are gone.
+every path. The orphan stub has no fallback writer.
 
 ## Fleet TUI tests
 
@@ -1108,10 +1068,8 @@ PTY closes and the reader thread ends. Each output or EOF wait has an
 absolute `CEILING` deadline; a hung TUI fails that wait and is killed by the
 probe's drop guard.
 
-`read_until_quiet`, `drain(duration)`, `poll_until_output_contains`,
-`poll_file_for_content`, `wait_for_exit` and their 20 ms and 50 ms sleeps are
-gone. So is the fixture's 2 s delay on the second VM: the frame drawn while
-that VM is polled is captured however long the poll takes.
+Capture the frame drawn while the second VM is polled, however long the
+poll takes.
 
 ## Rotator tests
 
@@ -1121,7 +1079,7 @@ test load-safe defaults.
 ### Identity knobs in `Fixture::base`
 
 `Fixture::base` clears the environment and then sets both identity knobs to
-`600`. This is one of the #1973 exceptions listed under [Knobs](#knobs). Every command a rotate test runs therefore has a 10-minute identity
+`600`. This is one of the exceptions listed under [Knobs](#knobs). Every command a rotate test runs therefore has a 10-minute identity
 budget, and a slow host no longer produces "identity read budget used up".
 
 A test of budget or read-timeout exhaustion must remove both knobs from its

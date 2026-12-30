@@ -1,8 +1,6 @@
 ---
 title: Keep Tests from Changing PATH and HOME
 type: howto
-updated: 2026-11-09
-related: issue #1765, issue #1787, issue #1699, issue #2019
 ---
 
 # Keep Tests from Changing PATH and HOME
@@ -35,7 +33,7 @@ name, never take the lock.
 
 The opposite mistake causes equal harm. A child that inherits the test
 process's environment unchanged gets the developer's `HOME` and, on a
-machine with login profiles, `AMPLIHACK_CLAUDE_PROFILE_ROOT` (#1699).
+machine with login profiles, `AMPLIHACK_CLAUDE_PROFILE_ROOT`.
 
 So:
 
@@ -223,9 +221,7 @@ The test asserts that the recorded lines are the temporary `HOME` and
 
 ## Tests that still change the variables
 
-Some tests still change `PATH`, `HOME` or `AZLIN_PATH` for the whole
-process. [#1787](https://github.com/rysweet/amplihack-rs/issues/1787) lists
-them. Find the current sites with:
+Find tests that change `PATH`, `HOME` or `AZLIN_PATH` for the whole process:
 
 ```bash
 git grep -nE '(set_var|remove_var)\(\s*"(PATH|HOME|AZLIN_PATH)"' -- crates bins
@@ -240,8 +236,8 @@ the value through a guard, and remove `ROOT_ENV` from every child it starts.
 
 ## Related
 
-- [Keep Tests out of the Real Profile Root](./keep-tests-out-of-the-real-profile-root.md) - `isolated(..)`, the profile-root refusal and the real-root guard (#1699)
+- [Keep Tests out of the Real Profile Root](./keep-tests-out-of-the-real-profile-root.md) - `isolated(..)`, the profile-root refusal and the real-root guard
 - [Keep Tests from Leaking Rotator Daemons](./keep-tests-from-leaking-rotator-daemons.md) - The other stops `isolated(..)` sets
 - [Best-Effort Mermaid CLI Provisioning](../features/mermaid-cli-best-effort-install.md#testing) - The flow tests that use the configure hook
-- [Keep Tests Passing Under Host Load](./keep-tests-passing-under-host-load.md) - Shared wait helpers, test inputs and knobs that keep tests independent of host speed (#1973)
+- [Keep Tests Passing Under Host Load](./keep-tests-passing-under-host-load.md) - Shared wait helpers, test inputs and knobs that keep tests independent of host speed
 - [Developing amplihack](./develop-amplihack.md) - Build and test setup

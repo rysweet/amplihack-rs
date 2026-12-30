@@ -1,8 +1,6 @@
 ---
 title: Keep the Pre-commit Hooks Portable to macOS
 type: howto
-updated: 2026-10-18
-related: PR #1530, issue #1423, issue #1569
 ---
 
 # Keep the Pre-commit Hooks Portable to macOS
@@ -45,7 +43,7 @@ limit="$(sed -n 's/^const BRICK_LIMIT: usize = \([0-9][0-9]*\);.*/\1/p' "$TEST_F
 with a `while read` loop, as `check-brick-budget.sh` does for the recipe names:
 
 ```bash
-# while-read, not mapfile: macOS /bin/bash is 3.2 (issue #1423).
+# while-read, not mapfile: macOS /bin/bash is 3.2.
 recipes=(); while IFS= read -r _ml; do recipes+=("$_ml"); done < <(
   awk '/^const PHASE_RECIPES: &\[&str\] = &\[/{f=1; next} f && /^\];/{exit} f' "$TEST_FILE" \
     | sed -n 's/.*"\([^"][^"]*\)".*/\1/p'

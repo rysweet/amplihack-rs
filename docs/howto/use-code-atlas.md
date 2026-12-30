@@ -1,7 +1,6 @@
 ---
 type: howto
 skill: code-atlas
-updated: 2026-03-16
 ---
 
 # How to Use Code Atlas

@@ -4,7 +4,7 @@
 **Skill Level**: Intermediate
 **Prerequisites**: A writable clone of `amplihack`, `gh auth status` working for `rysweet`, and permission to create draft workflow artifacts in a test branch or disposable clone.
 
-This tutorial walks through the finished issue 107 workflow contract: one canonical execution root, exact GitHub identity enforcement, and observer-only stall detection.
+Use one execution root, verify GitHub identity and detect stalls without interrupting the workflow.
 
 ## What You'll Learn
 
@@ -66,9 +66,9 @@ The workflow returns a structured `worktree_setup` object. A normal run looks li
 
 ```json
 {
-  "execution_root": "/home/user/src/amplihack-rs/worktrees/docs/issue-107-retcon-docs",
-  "worktree_path": "/home/user/src/amplihack-rs/worktrees/docs/issue-107-retcon-docs",
-  "branch_name": "docs/issue-107-retcon-docs",
+  "execution_root": "/home/user/src/amplihack-rs/worktrees/docs/update-guide",
+  "worktree_path": "/home/user/src/amplihack-rs/worktrees/docs/update-guide",
+  "branch_name": "docs/update-guide",
   "created": true,
   "bootstrap": false
 }
@@ -145,7 +145,7 @@ That fail-closed behavior is the feature. The workflow does not keep going under
 
 ## Step 6: Apply the Contract in Your Own Automation
 
-When you wire issue 107 behavior into wrappers, hooks, or tests:
+When implementing these checks in wrappers, hooks or tests:
 
 1. Always supply `expected_gh_account` for workflows that can mutate GitHub.
 2. Read `execution_root`, not ambient `cwd`.

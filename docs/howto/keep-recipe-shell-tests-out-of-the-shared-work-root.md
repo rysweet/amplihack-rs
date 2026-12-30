@@ -1,8 +1,6 @@
 ---
 title: Keep Recipe Shell Tests out of the Shared Work Root
 type: howto
-updated: 2026-11-16
-related: issue #2712, issue #1808
 ---
 
 # Keep Recipe Shell Tests out of the Shared Work Root
@@ -11,12 +9,10 @@ A recipe run exports `AMPLIHACK_WORK_ROOT` and `AMPLIHACK_WORK_ROOT_EXPLICIT=1`,
 and every process it starts inherits them, including the pre-commit and
 pre-push suites. With both set, `workflow_worktree_root.sh base` puts a new
 worktree under `<work root>/worktrees/<sanitised name>-<hash8>` rather than
-under `<main>/worktrees`. A recipe shell test suite that builds its fixture
-repository inside its own scratch directory therefore created its worktrees
-outside that scratch, and its `EXIT` trap, which removes only the scratch,
-left them behind with a `.git` file pointing at nothing (#2712).
+under `<main>/worktrees`. A test that removes only its scratch directory
+can leave worktrees outside it with dangling `.git` files.
 
-The suites now source one shared setup fragment,
+The suites source one shared setup fragment,
 `amplifier-bundle/recipes/tests/recipe-test-env.sh`, which clears the
 inherited work root. Rust tests that start a suite go through the `isolated()`
 command helper, which clears the whole environment. This guide covers running
@@ -75,7 +71,7 @@ It clears two names of its own, then sources
 | Variable | Why it is cleared |
 | --- | --- |
 | `AMPLIHACK_WORK_ROOT` | With `_EXPLICIT=1` it moves new worktrees to `<work root>/worktrees`, outside the suite's scratch and outside its `EXIT` trap. |
-| `AMPLIHACK_WORK_ROOT_EXPLICIT` | The flag that turns the work root into the worktree base (#1808). Clearing only this one leaves a stale root for anything that reads it directly. |
+| `AMPLIHACK_WORK_ROOT_EXPLICIT` | The flag that turns the work root into the worktree base. Clearing only this one leaves a stale root for anything that reads it directly. |
 | `AMPLIHACK_RUN_DIR` | A run's artefact directory holds prompts and step output. A suite writing fixtures there mixes test content into a real run's record. |
 | `AMPLIHACK_RUN_ID` | Pairs with the run directory; a suite that reports it would attribute its own artefacts to the enclosing run. |
 | `AMPLIHACK_RECIPE_RUN_ID` | Scopes the branch-deletion manifest under the git common directory, so a suite inheriting it writes into the outer run's record. |
@@ -237,7 +233,7 @@ through `isolated()`; if it is a shell suite, add the source block.
 
 **An empty `<name>-<hash8>` directory is left in the work root.** These are
 leftovers from orphans already removed. They hold nothing and can be removed
-with `rmdir`. Folders named `ma_in-<hash8>` (recorded in #2732) come from the
+with `rmdir`. Folders named `ma_in-<hash8>` come from the
 `ma$in` repository case in `tests/integration/autodrive_pr_worktree_tests.rs`:
 `ma_in` is the sanitised form of that name.
 

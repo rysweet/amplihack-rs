@@ -1,12 +1,11 @@
-# Tutorial: Recover PR 579 Readiness
+# Tutorial: Check Readiness After an Interrupted PR
 
 **Time to complete**: 20 minutes
 **Skill level**: Intermediate
 
-This tutorial walks through the finished recovery flow for PR 579. You resume
-the existing branch, verify Copilot hook readiness for issue 577, verify
-additive-copy readiness for issue 578, and let `workflow-finalize` produce the
-final status.
+Resume an existing branch, check Copilot hooks and directory replacement,
+and read the result from `workflow-finalize`. Substitute your own PR and
+requirements for the examples.
 
 ## What You'll Learn
 
@@ -22,29 +21,28 @@ By the end of this tutorial you can:
 
 You need:
 
-- a writable clone of `rysweet/amplihack-rs`
-- `gh auth status` working for the account allowed to update PR 579
-- the existing branch `fix/issues-577-578-copilot-hooks-and-additive-copy`
+- a writable checkout of the branch of an open PR
+- `gh auth status` working for an account allowed to update it
 - the `amplihack` CLI on `PATH`
 
 ## Step 1: Start from the Recovery Worktree
 
-Use the repository that owns PR 579:
+Run these commands in the PR worktree:
 
 ```bash
-cd /home/user/src/amplihack-rs
+pr=$(gh pr view --json number --jq .number)
 git remote -v | head -1
-gh pr view 579 --json number,headRefName,baseRefName,state,url,headRefOid
+gh pr view "$pr" --json number,headRefName,baseRefName,state,url,headRefOid
 ```
 
-The PR identity matches:
+Example identity:
 
 ```json
 {
-  "number": 579,
-  "headRefName": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+  "number": 42,
+  "headRefName": "fix/hooks-and-bundle-copy",
   "state": "OPEN",
-  "headRefOid": "8fb46865fb4412038b9313a62c02cc5aa0693132"
+  "headRefOid": "abcdef0123456789abcdef0123456789abcdef01"
 }
 ```
 
@@ -54,9 +52,9 @@ the PR.
 Gate exact-head recovery before running any no-op readiness path:
 
 ```bash
-expected_head_sha=$(gh pr view 579 --json headRefOid --jq .headRefOid)
+expected_head_sha=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
 local_head_sha=$(git rev-parse HEAD)
-pr_head_sha=$(gh pr view 579 --json headRefOid --jq .headRefOid)
+pr_head_sha=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
 
 if [ "$local_head_sha" != "$expected_head_sha" ] ||
    [ "$pr_head_sha" != "$expected_head_sha" ]; then
@@ -86,12 +84,12 @@ Launch the recovery run:
 
 ```bash
 amplihack recipe run default-workflow \
-  -c "repo_path=/home/user/src/amplihack-rs" \
-  -c "pr_number=579" \
-  -c "existing_branch=fix/issues-577-578-copilot-hooks-and-additive-copy" \
-  -c "expected_head_sha=$(gh pr view 579 --json headRefOid --jq .headRefOid)" \
-  -c "task_description=Recover PR #579 after interrupted workflow; resolve Copilot hook readiness and additive-copy readiness only; do not manually merge" \
-  -c "issue_requirements=#577: Copilot plugin and native hooks are staged, registered, idempotent, and verified. #578: mapped framework directories replace stale amplihack-owned trees safely, preserve rollback, and guard source/destination aliasing."
+  -c "repo_path=$(git rev-parse --show-toplevel)" \
+  -c "pr_number=$pr" \
+  -c "existing_branch=$(git branch --show-current)" \
+  -c "expected_head_sha=$expected_head_sha" \
+  -c "task_description=Recover PR $pr after interruption. Check hooks and additive copy only. Do not merge manually." \
+  -c "issue_requirements=Copilot plugin and native hooks are staged, registered, idempotent, and verified. Mapped framework directories replace stale amplihack-owned trees safely, preserve rollback, and guard source/destination aliasing."
 ```
 
 The workflow owns all changes after this point. If remediation is required, it
@@ -105,9 +103,9 @@ Find the recovery identity block:
 ```json
 {
   "pr_recovery": {
-    "repository": "rysweet/amplihack-rs",
-    "pr_number": 579,
-    "existing_branch": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+    "repository": "example/project",
+    "pr_number": 42,
+    "existing_branch": "fix/hooks-and-bundle-copy",
     "branch_reused": true,
     "replacement_branch_created": false,
     "manual_merge_performed": false
@@ -121,7 +119,7 @@ the reason.
 
 ## Step 5: Inspect Copilot Hook Readiness
 
-Issue 577 is ready when Copilot plugin and native hook evidence is complete:
+Check the evidence for the Copilot plugin and native hooks:
 
 ```json
 {
@@ -171,13 +169,12 @@ The finished evidence often includes targeted checks:
 }
 ```
 
-If any required item is missing, PR 579 remains blocked until the workflow fixes
+If any required item is missing, the PR remains blocked until the workflow fixes
 the concrete hook gap and reruns the check.
 
 ## Step 6: Inspect Additive-Copy Readiness
 
-Issue 578 is ready when mapped framework directories replace stale destination
-trees safely:
+Verify that mapped framework directories replace stale destination trees safely:
 
 ```json
 {
@@ -249,8 +246,8 @@ the existing PR branch:
 ```json
 {
   "workflow_publish": {
-    "target_pr": 579,
-    "target_branch": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+    "target_pr": 42,
+    "target_branch": "fix/hooks-and-bundle-copy",
     "changes_required": true,
     "pushed": true,
     "replacement_branch_created": false
@@ -272,7 +269,7 @@ The final workflow-owned decision looks like:
 ```json
 {
   "workflow_finalize": {
-    "pr_number": 579,
+    "pr_number": 42,
     "final_status": "ready",
     "hook_readiness": "ready",
     "additive_copy_readiness": "ready",
@@ -287,7 +284,7 @@ Use the status exactly as emitted:
 
 | Status | What you do |
 | --- | --- |
-| `ready` | Leave PR 579 in normal workflow-managed completion. |
+| `ready` | Leave the PR in normal workflow-managed completion. |
 | `blocked` | Read the named blocker and rerun or remediate through workflow-owned steps. |
 | `finalized` | Treat the PR as finalized by the permitted workflow path. |
 
@@ -300,8 +297,8 @@ changes as evidence:
 ```json
 {
   "workflow_finalize": {
-    "pr_number": 579,
-    "head_sha": "8fb46865fb4412038b9313a62c02cc5aa0693132",
+    "pr_number": 42,
+    "head_sha": "abcdef0123456789abcdef0123456789abcdef01",
     "final_status": "ready",
     "changes_required": false,
     "files_modified": [],
@@ -313,7 +310,7 @@ changes as evidence:
       "test": "in_progress",
       "merge_state": "blocked"
     },
-    "no_op_justification": "No workflow-owned hook or additive-copy readiness changes are required at head 8fb46865fb4412038b9313a62c02cc5aa0693132. Lint/Format and build checks are green; Test is still naturally in progress and branch protection keeps the merge state blocked, so the PR is workflow-ready but not merge-ready.",
+    "no_op_justification": "No workflow-owned hook or additive-copy readiness changes are required at head abcdef0123456789abcdef0123456789abcdef01. Lint/Format and build checks are green; Test is still naturally in progress and branch protection keeps the merge state blocked, so the PR is workflow-ready but not merge-ready.",
     "manual_merge_performed": false,
     "merge_bypass_performed": false,
     "nested_default_workflow_launched": false

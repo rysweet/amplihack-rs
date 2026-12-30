@@ -2,8 +2,7 @@
 
 Confirm that the `amplihack` repository ships no Python implementation assets
 and that the `amplihack` binary operates correctly in an environment where no
-Python interpreter is on `PATH`. This is the acceptance test for AC9 in issue
-#77 and the final migration guard.
+Python interpreter is on `PATH`.
 
 ## Before you start
 

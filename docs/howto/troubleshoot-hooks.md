@@ -33,7 +33,7 @@ Start Claude Code and look for hook execution messages in the output:
 
 ## Common Issues and Solutions
 
-### Issue 1: Hooks Disappear After Exit (Pre-v0.9.1)
+### Issue 1: Hooks Disappear After Exit
 
 **Symptom:**
 
@@ -41,15 +41,9 @@ Start Claude Code and look for hook execution messages in the output:
 - After exiting Claude, hooks are missing
 - Must re-run `amplihack install` every time
 
-**Cause:** Bug in versions before 0.9.1 where SettingsManager restored old settings without hooks.
-
-**Solution:**
-
-Upgrade to v0.9.1 or later:
-
-```bash
-cargo install amplihack-rs amplihack --version
-```
+Compare the hook entries in `~/.claude/settings.json` before and after exit.
+If another tool restores an older file, fix that overwrite before running
+`amplihack install` again.
 
 ### Issue 2: "Hook not found" Error
 
@@ -213,4 +207,3 @@ If hooks still aren't working after trying these solutions:
 ## Related Documentation
 
 - [Hook Configuration Guide](configure-hooks.md) - Complete configuration reference
-- Check that hook settings persist after the session exits.
