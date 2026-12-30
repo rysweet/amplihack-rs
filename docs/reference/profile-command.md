@@ -10,11 +10,13 @@ review_schedule: as-needed
 Manage Claude Code login profiles. See the
 [how-to](../howto/claude-profiles.md) for a walkthrough.
 
-Automatic selection also follows [organisation affinity](profile-organisation-affinity.md):
-same-organisation capacity takes precedence over headroom ranking; upgrades never
-make a confirmed crossing, the rotator crosses for capacity only when the live
-login has no room, and an unknown organisation is not a crossing. The reference describes the
-crossing and unresolved-affinity warnings and how a resumed session receives them.
+Automatic selection also follows [organisation
+affinity](profile-organisation-affinity.md): same-organisation capacity takes
+precedence over headroom ranking; upgrades never make a confirmed crossing,
+session use alone makes a crossing only when the live login has no room, and
+an unknown organisation is not a crossing. The reference describes the
+crossing and unresolved-affinity warnings and how a resumed session receives
+them.
 
 The rotator moves `~/.claude` only to a login that has room now: see
 [Rotate target choice](#rotate-target-choice).
@@ -8035,9 +8037,11 @@ The crossing test counts a live login whose week use is at or above
 An upgrade never crosses, and a live login that still has room and whose week
 use is below `--week-at` never crosses, even past `--session-at`, so a
 projected or threshold move that only another organisation can satisfy is a
-stay. A live login whose probe failed may cross only by the
+stay. A failed probe alone makes a crossing only by the
 [failed-probe swap](#rotate-failed-live-probes), after three failures in a
-row. Every crossing writes the
+row. Evidence of no room, or a week measured at or above `--week-at` (counted
+model weeks included), needs no such count and can make one on the first
+failed read, HTTP 429 included. Every crossing writes the
 [`affinity:` warning](profile-organisation-affinity.md#warnings) in
 the same cycle. Once the swap is authorised, the rotator compares the
 incoming login's organisation with the outgoing one's, using the two
@@ -10498,12 +10502,12 @@ failed-probe swap).
   their swap sooner, and never when its target is in another organisation.
 
 For example, with `--interval 120 --session-at 70 --margin 5`, live `work`
-(organisation A) reads 63% and is projected to 76%. `spare` (A) reads 40%
-and `third` (B) reads 0%. The projected swap goes to `spare`, although
-`third` has more room. With `spare` exhausted, the cycle stays at 63%
-with no ALERT, and the next cycle, measured at 76%, stays too, because `work`
-still has room and a login with room never crosses. When `work` reaches 100%
-of its session, the rotator swaps to `third`:
+(organisation A) reads 63% and is projected to 76%. `spare` (A) reads 40% and
+`third` (B) reads 0%. The projected swap goes to `spare`, although `third` has
+more room. With `spare` exhausted, the cycle stays at 63% with no ALERT, and
+the next cycle, measured at 76%, stays too, because `work` still has room, its
+week is below `--week-at` and its probe has not failed. When `work` reaches
+100% of its session, the rotator swaps to `third`:
 
 ```
 2026-11-09T14:12:06Z swap work->third live s=100% w=41% target s=0% w=0% reason=threshold
@@ -18306,8 +18310,8 @@ each stored profile's [kind](#kind-detection) from its own files and read
 the [rotate ledger](#rotate-state-directory) and the
 overflow gate. Each candidate costs one further `stat` for its login file;
 on macOS a candidate with no login file and an identifiable `oauthAccount`
-also costs one [Keychain lookup](#keychain-logins), about 18 to 23 ms
-for an absent item in an unlocked login Keychain, and a
+also costs one [Keychain lookup](#keychain-logins), which blocks until
+`security` answers, and a
 marked API-key candidate costs auto-switch's
 [own login check](#api-key-profiles-and-auto-switch) against the profile's
 `.claude.json` and `settings.json`. None of them makes a network call.
@@ -19914,12 +19918,11 @@ Limits:
   Each lookup is answered by its own `security`, so one profile's answer
   never decides another's. The lookup is not retried, and a stop request to
   the rotator is noticed only when a lookup in progress has ended.
-- One lookup takes about 18 to 23 ms for an absent item in an unlocked
-  login Keychain. Each kind resolution that reaches rule 3 starts one. The
-  check made at a usage limit and `profile auto-switch status` each start up
-  to two per profile with no login file, because the kinds are resolved once
-  for the overflow inputs and once for the logins. Nothing is cached between
-  processes.
+- Each kind resolution that reaches rule 3 starts one lookup and waits for it.
+  The check made at a usage limit and `profile auto-switch status` each start
+  up to two per profile with no login file, because the kinds are resolved
+  once for the overflow inputs and once for the logins. Nothing is cached
+  between processes.
 - The lookup is made when the kind is resolved, which is before the launch
   guard asks whether the login is [held](#held-logins) elsewhere. A profile
   with no login file whose login is held therefore still costs a

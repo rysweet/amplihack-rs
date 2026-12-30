@@ -20,15 +20,17 @@ The rotator normally moves only to a login that has room now. A login above
 95% of its week is chosen only as a last resort before credits. See
 [When a swap happens](#when-a-swap-happens).
 
-[Organisation affinity](../reference/profile-organisation-affinity.md) restricts
-selection before ranking: the rotator crosses to another organisation only
-when the live login has no room, or is on credits, and nothing in its own
-organisation qualifies. Upgrade moves never make a confirmed crossing; an
-unknown organisation is not a crossing, so missing metadata never
-keeps a session on an overflow login. The rotate log and `rotate status`
-distinguish confirmed crossings from unresolved affinity. A session stopped
-at a limit receives the warning with the resume that follows the swap, read
-from the swap record; a stop that does not end in a resume gets none.
+[Organisation affinity](../reference/profile-organisation-affinity.md)
+restricts selection before ranking: the rotator crosses to another
+organisation only when nothing in its own qualifies and the live login has no
+room, has week use at or above `--week-at`, is on credits, or has failed its
+probe (three times in a row when nothing else makes the move due). Upgrade
+moves never make a confirmed crossing; an unknown organisation is not a
+crossing, so missing metadata never keeps a session on an overflow login. The
+rotate log and `rotate status` distinguish confirmed crossings from unresolved
+affinity. A session stopped at a limit receives the warning with the resume
+that follows the swap, read from the swap record; a stop that does not end in
+a resume gets none.
 
 Use it when you run plain `claude` (no `CLAUDE_CONFIG_DIR`) and have several
 profiles. [Auto-switch](claude-profiles.md#switch-accounts-automatically) is
@@ -349,7 +351,7 @@ swap in that same cycle. If the identity is still missing,
 - **The hold gives way to a login that cannot serve.** When an agent step,
   the stop hook or `profile note-limit` hands on a limit the held login met,
   such as its organisation's monthly spend limit, its credit limit, or a
-  session or weekly limit, the cycle that reads it does not follow the hold
+  session or weekly limit, the cycle that reads it does not follow the hold.
   The same applies while the login's last stored reading
   shows its session or week at 100%, until that window's stated reset: for
   example a login you used by hand that filled its window. Such a cycle
@@ -903,7 +905,7 @@ the exact rules.
 | `--sign-in-end-margin DURATION` | `AMPLIHACK_ROTATE_SIGN_IN_END_MARGIN` | `2h` | Leave a login out of the choice of target from this long before its sign-in ends, and move off the live login then. A whole number with `s`, `m`, `h` or `d`; a bare number is seconds. `0` turns it off. See [Before a sign-in ends](#before-a-sign-in-ends). |
 | `--sign-in-end-alert-days N` | `AMPLIHACK_ROTATE_SIGN_IN_END_ALERT_DAYS` | `3` | Write an ALERT when a login's sign-in end comes within N days. `0` turns this ALERT off. |
 | `--models MODEL[,MODEL]` | `AMPLIHACK_ROTATE_MODELS` | none | List every model the sessions use (`Fable`, `Opus`, `Sonnet`). Only those model weeks and the all-models week count. The live login's week for them is read whenever it could matter, so the move comes before that week is spent, and the next login is chosen on its room for them. Before a move onto a login whose reading has no week for one, the rotator makes one call naming it; a record of a limit on a model not named does not keep a login out. |
-| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It is ranked like any other login while its plan has room, and comes last only for credits. On credits, the host leaves it as soon as another plan login has room. When the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 that move is made unconfirmed on the target's last good reading, with no read. See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
+| `--credit-fallback PROFILE` | `AMPLIHACK_ROTATE_CREDIT_FALLBACK` | none | The profile the host takes, even with its usage reading full, when no plan login has room. It is ranked like any other login while its plan has room, and comes last only for credits. On credits, the host leaves it as soon as another plan login has room. When the fallback's own live read fails, HTTP 429 included, it leaves on the third failed read in a row; after a 429 it takes a target that a read of this cycle shows with room, and moves unconfirmed on a last good reading only when none is confirmed. See [Rotate credit fallback](../reference/profile-command.md#rotate-credit-fallback). |
 | `--interval SECS` | `AMPLIHACK_ROTATE_INTERVAL` | `600` | Longest wait between cycles, for `start` and `watch` only. A limit record or a recorded reset runs a cycle sooner; see [Rotate wake](../reference/profile-command.md#rotate-wake). |
 
 A flag beats the variable, and the variable beats the default. For example, to
@@ -1089,10 +1091,10 @@ is read in the same cycle, until one is confirmed or none is left. If a
 confirmation shows no room, the rotator also tries the next candidate when
 the live session has reached `--session-at` or the live login cannot run.
 Below that threshold a weekly trigger alone allows just one answer.
-The cycle reads each target at most once and
-never swaps on a failed, unusable or older confirmation. This also applies
-when a limit on the live login was handed to the current cycle. A login with
-such a limit is never a target in that cycle. See the
+The cycle reads each target at most once, and a failed, unusable or older
+read confirms none. The one move onto an unconfirmed target is off a live
+login that cannot run; see [When probes fail](#when-probes-fail). A login with
+a limit handed to the cycle is never a target in that cycle. See the
 [confirmation reference](../reference/profile-command.md#rotate-confirmation).
 
 If the `claude` fallback shows older usage for a login just left, the
@@ -1431,8 +1433,12 @@ logins are not given this exception: the credit fallback
 `--sign-in-end-margin`. On those a 429 read counts as any failed probe, and
 a login whose sign-in is ending is left on the first such cycle when a
 target in its organisation has session room, and otherwise on the third
-failed read in a row. On both, after a live 429 the move is made unconfirmed
-on the target's last good reading, with no read. See
+failed read in a row. On both, after a live 429 a target the
+cycle has already read with room is taken on that read, and any other
+candidate is read. The move is made unconfirmed, on a candidate's last good
+reading, only when no candidate is confirmed with room, and never onto one
+whose read did not answer while another's answered. See
+[Rotate confirmation](../reference/profile-command.md#rotate-confirmation) and
 [Rotate failed live probes](../reference/profile-command.md#rotate-failed-live-probes).
 
 The post-swap hold (`--hold`) does not keep a live login whose probe has
@@ -1460,9 +1466,8 @@ The one-shot `amplihack profile rotate` counts every failure as the first, so
 it never swaps because of a failed probe alone. The rotator swaps for this
 reason at most once every three cycles.
 
-A failed probe of a *candidate* only stops that candidate being chosen.
-When every account is at or above a threshold, the rotator writes
-one `ALERT` and stays.
+A failed probe of a *candidate* is not part of this count; see
+[When probes fail](#when-probes-fail).
 
 A probe that timed out or could not run shows as `<name>:failed` in the
 cycle line, never as a percentage, and writes
@@ -1470,8 +1475,8 @@ cycle line, never as a percentage, and writes
 `rotate.err`. A profile with no login to use is the one exception: it shows
 as `<name>:failed` but writes no warning line, to stderr or to `rotate.err`;
 see [Logins with no token](../reference/profile-command.md#logins-with-no-token).
-The rotator does not choose a failed profile, does not count or record it as
-exhausted, and probes it again on the next cycle.
+The failed read does not confirm that profile. The rotator does not count or
+record it as exhausted, and probes it again on the next cycle.
 A probe that timed out or could not run leaves that plan login's usage
 unknown, so while it lasts the rotator does not move onto
 [usage credits](#use-usage-credits-when-every-plan-login-is-exhausted); see
@@ -1524,12 +1529,20 @@ is at most 5 hours old and its weekly reset has not passed. It is shown as
 `last s=<n>%,w=<n>% <m>m ago`. The rotator adds no retry loop and no backoff
 timer: it asks again on the next cycle.
 
-A last good reading can rank a login but, on its own, never justifies a swap:
-the swap waits for successful direct confirmation, including when a limit on
-the live login was handed to the cycle. When the live login has no room and no candidate is
-confirmed, the cycle writes `stay: no candidate confirmed by a fresh reading`
-and a hard ALERT, which pauses session resumes until a later cycle finds room.
-When the live login still has room, the ALERT is advisory and the cycle stays.
+A last good reading can rank a login but does not confirm it: a swap normally
+waits for a successful read made in this cycle. The exception is a live login
+that cannot run (a limit handed to the cycle, a window at 100%, or a live 429
+when the move is already due). When no candidate is confirmed with room, it
+can be moved onto one whose read failed, on that candidate's last good
+reading, and the swap line says `unconfirmed`. This is never done onto a
+candidate whose read did not answer while another's answered; the other
+conditions are under [Rotate
+confirmation](../reference/profile-command.md#rotate-confirmation). When the
+live login has no room, no candidate is confirmed, and neither that move nor
+the credit fallback is possible, the cycle writes `stay: no candidate
+confirmed by a fresh reading` and a hard ALERT, which pauses session resumes
+until a later cycle finds room. When the live login still has room, the ALERT
+is advisory and the cycle stays.
 
 When no login has a usable last good reading, the line says how many are
 unknown, and why, and does not claim that no login has capacity:
@@ -3777,7 +3790,7 @@ hint: nothing was moved; see "Swap refused" in docs/howto/claude-profile-rotatio
 | `~/.claude.json is not a JSON object` | The swap could not record the new account in `~/.claude.json`, so it refuses before anything moves. Repair the file so it holds a JSON object. |
 | `the login in ~/.claude is not the account recorded for profile <name>` | The live login would go back to `<name>`, but it is not the account recorded for `<name>`. Saving it there would leave `<name>` holding another account's login. See [The live login is not the profile's account](#the-live-login-is-not-the-profiles-account). |
 | `the recorded account could not be written to the .claude.json of profile <name>: <reason>` | The login in `~/.claude` is the account recorded for `<name>`, but `<root>/<name>/.claude.json` names another account and could not be updated. Moving the login there would leave the file naming the wrong account. Repair the file so it holds a JSON object, or check its ownership and mode; the next cycle writes it. |
-| `the incoming login is in a different organisation from the live login` | The rotator chose a login in another organisation, but the live login still has room or the move was an upgrade, and the rotator only crosses organisations when the live login has no room now, is on credits, or has failed its probe three times in a row. Nothing was moved. The next cycle decides again. If both organisations were unknown, the swap would have gone ahead with the unresolved-affinity warning. |
+| `the incoming login is in a different organisation from the live login` | The rotator chose a login in another organisation, but the move was an upgrade, or the live login still has room, has week use below `--week-at`, is not on credits and has not failed its probe. Nothing was moved. The next cycle decides again. If both organisations were unknown, the swap would have gone ahead with the unresolved-affinity warning. |
 
 Three situations write an ALERT instead of refusing:
 
@@ -4770,12 +4783,11 @@ full rule is in
   A manual `/login` onto an overflow profile's account is recovered the same
   way, and the same cycle then moves off it whenever a plan login has
   capacity, so a `/login` by hand never leaves work running on credits.
-- **A rotator started before an upgrade ignores `switch`.** The hold from
-  `profile switch` is a file the rotator reads on each cycle; a
-  `rotate watch` started by an older `amplihack` does not know about it and
-  may swap away. `switch` prints a warning when it finds one. Restart the
-  rotator after upgrading: `amplihack profile rotate stop`, then
-  `amplihack profile rotate start`.
+- **A rotator that does not know the hold ignores `switch`.** The hold from
+  `profile switch` is a file the rotator reads on each cycle. A running
+  `rotate watch` that has not recorded at start-up that it honours the hold
+  may swap away, and `switch` prints a warning when it finds one. Restart it
+  then: `amplihack profile rotate stop`, then `amplihack profile rotate start`.
 - **No early resume during a hold.** The limit-resume hook does not resume
   sessions while a `switch` hold is in force, because held cycles write no
   swap record, and the usage-limit wait reruns

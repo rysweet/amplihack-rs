@@ -130,11 +130,13 @@ stops work for certain, whereas a crossing costs earlier thinking and leaves
 the visible conversation in place. So a login at
 100% moves to a login in another organisation when nothing in its own
 organisation, and nothing unresolved, qualifies, and the move carries the
-confirmed-crossing warning. For a live login whose probe failed, the only
-crossing is the
+confirmed-crossing warning. A crossing made
+because the probe failed, and for no other reason, is the
 [failed-probe swap](./profile-command.md#rotate-failed-live-probes), which
-waits for three failures in a row, and a substituted figure never makes that
-crossing sooner.
+waits for three failures in a row, and a substituted figure never makes it
+sooner. Other evidence does not wait for that count: a live login known to
+have no room, or one whose week, counted model weeks included, is measured at
+or above `--week-at`, can cross on the first failed read, HTTP 429 included.
 
 After the swap is authorised, the rotator compares the two organisations
 that authorisation already read, with no further read, and refuses a crossing
