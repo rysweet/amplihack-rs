@@ -94,9 +94,8 @@ fn the_record_is_written_when_the_lock_is_released() {
 }
 
 /// Minor 9: a record set aside is named once, not once a read: a watch
-/// reads the folder once a cycle, twice for a swap, and two cycles name it
-/// once. Its line
-/// is written again when the reason changes.
+/// may read the folder several times, but even across cycles the line
+/// appears again only when the reason changes.
 #[test]
 fn a_record_set_aside_is_named_once_until_it_changes() {
     let (a, _) = pair();

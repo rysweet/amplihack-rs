@@ -15,11 +15,9 @@
 //! by a stable id of its profile root and the host it runs on, holding
 //! `{"version":1,"live":"<profile>","at":<epoch>}`. Before a cycle's usage
 //! reads it lists DIR, skips its own file and takes each other file's
-//! `live`. For a swap it lists DIR again after those reads and the live
-//! step, before the confirming read, and decides again when the set changed
-//! ([`read_again`]). That narrows the span in which two rotators whose cycles
-//! overlap take the same login to the confirming read and the swap; an
-//! exclusive claim on a target is issue #3890's. A missing or unreadable
+//! `live`. For a swap it lists DIR before confirmation ([`read_again`])
+//! and under the lock just before the swap ([`before_swap`]). Neither
+//! listing reserves a login. A missing or unreadable
 //! directory, an unreadable file and malformed content all count as "not
 //! live elsewhere", each with a `skip:` line naming the folder or file and
 //! the reason. A failed write is logged and never stops rotation, and with
@@ -267,8 +265,7 @@ pub fn write(dir: &Path, file: &str, live: Option<&str>, at: i64) -> std::io::Re
     })
 }
 
-/// Before a cycle's usage reads, and for a swap before its confirming read: the
-/// logins the other rotators record as live, with one `skip:` line for each
+/// The logins other rotators record as live, with one `skip:` line for each
 /// record set aside, written once per change. Empty when off.
 pub fn read(ctx: &Ctx) -> BTreeSet<ProfileName> {
     let Some(dir) = ctx.settings.shared_live.dir() else {
@@ -396,7 +393,6 @@ impl Measured {
     }
 }
 
-/// Ruling B of round 11: the folder read again before the confirming read.
 #[path = "shared_live_again.rs"]
 mod again_read;
-pub use again_read::read_again;
+pub use again_read::{before_swap, read_again};

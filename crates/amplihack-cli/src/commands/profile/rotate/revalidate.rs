@@ -1,18 +1,19 @@
 //! Step 6 of a rotate cycle (issue #1721): under the lock, compare a fresh
 //! snapshot with the one the cycle measured from, on only what the decision
 //! depends on. Read the state once more when `~/.claude.json` held no
-//! account, and reconsider a swap once when its target changed or its
-//! usage evidence became stale. See
+//! account, and reconsider a swap once when its target changed, became
+//! live elsewhere or its usage evidence became stale. See
 //! "Rotate revalidation" in docs/reference/profile-command.md.
 //!
-//! Nothing here writes: no file, ledger or log line. The cycle acts on the
-//! [`Checked`] result.
+//! The cycle acts on the [`Checked`] result. The shared folder reader
+//! reports unreadable records through its usual log.
 
 use super::cycle::Ctx;
 use super::decide::Decision;
 use super::fresh::{self, Reread};
 use super::identify::{Account, Skip};
 use super::observe::{Measurement, Snap, decide_with, snapshot};
+use super::prelude::shared_live;
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::auto_switch::kit::{State, exists};
 use crate::commands::profile::name::ProfileName;
@@ -297,7 +298,7 @@ fn reconsider(
     let unchanged = why.is_empty();
     let gated = fresh::gated(m, &fresh::credit_logins(first)).is_some(); // #3778
     let (old, reason) = match (&m.decision, why.as_slice()) {
-        (Decision::Swap { to, .. }, []) if gated => (to.clone(), "stale reading"),
+        (Decision::Swap { to, .. }, []) => (to.clone(), "stale reading"),
         (_, []) => return Ok(Verdict::Proceed),
         (Decision::Swap { to, .. }, [only]) => match only.retry_reason() {
             Some(reason) => (to.clone(), reason),
@@ -305,6 +306,10 @@ fn reconsider(
         },
         _ => return Ok(Verdict::Skip(why)),
     };
+    let updated = shared_live::before_swap(ctx, m);
+    if unchanged && !gated {
+        return Ok(Verdict::Proceed);
+    }
     // A stub that built the measurement by hand kept no probes: no retry.
     let Some((probe, probes)) = &m.probed else {
         return Ok(if unchanged {
@@ -322,16 +327,28 @@ fn reconsider(
     // `failed` equals the count already stored; `cycle.rs` relies on this
     // (see the `Reconsidered` arm).
     let counted = std::mem::replace(&mut ctx.failed_live, failed_before);
-    // Issue #2910: the cycle's own `Extra`, so the retry decides on the same
-    // last good readings and rejections.
+    // Keep the cycle's evidence, including the identities of the logins
+    // it confirmed before the lock.
     let retry = decide_with(
         ctx,
         &fresh,
         probe.clone(),
         probes,
         m.measured_at,
-        &m.seen.extra,
+        updated.as_ref().unwrap_or(&m.seen.extra),
     );
+    // A late record alone cannot cancel a swap. The original target still
+    // has to pass the locked freshness check if the preference found none.
+    let retry = retry.map(|r| {
+        if unchanged && let Some(extra) = &updated {
+            let replacement = matches!(&r.decision, Decision::Swap { to, .. }
+                if extra.confirmed.contains(to) && !extra.live_elsewhere.contains(to));
+            if !replacement {
+                return m.clone();
+            }
+        }
+        r
+    });
     // Issue #1870: no read under the lock; a stale retry target is unknown.
     let retry = retry.and_then(|r| fresh::gate(ctx, &fresh, r, Reread::Never));
     ctx.failed_live = counted;
@@ -346,7 +363,11 @@ fn reconsider(
             Ok(Verdict::Reconsidered {
                 m: Box::new(retry),
                 fresh: Box::new(fresh),
-                line: reconsidered(&old, reason),
+                line: if unchanged && updated.is_some() {
+                    format!("revalidate: target {old} now live elsewhere; reconsidered")
+                } else {
+                    reconsidered(&old, reason)
+                },
             })
         }
         _ => Ok(Verdict::Skip(why)),
