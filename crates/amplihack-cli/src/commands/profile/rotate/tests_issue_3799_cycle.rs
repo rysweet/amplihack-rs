@@ -33,7 +33,7 @@ fn watch_3799(f: &Fleet, named: bool) -> Ctx {
 }
 
 /// [`rd`] with a Fable week at `fable` percent.
-fn fable(t: i64, session: f64, week: f64, fable: f64) -> Probed {
+pub(super) fn fable(t: i64, session: f64, week: f64, fable: f64) -> Probed {
     let mut p = rd(t, session, week);
     p.windows.week_models = vec![UsageWindow {
         label: "Fable".into(),

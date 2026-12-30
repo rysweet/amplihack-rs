@@ -87,6 +87,10 @@ fn blocked_interval(set_live: impl FnOnce(&Fleet, i64)) {
         );
         assert_eq!(plan_reads(), (1, 0, 0), "{}", f.log());
         assert!(f.live_is("aspen"), "{}", f.log());
+        let log = f.log();
+        let lines = lines_with(&log, "wake: swap due");
+        assert_eq!(lines.len(), 1, "{log}");
+        assert!(lines[0].contains(Won::LiveBlocked.words()), "{log}");
     });
 }
 
@@ -170,13 +174,13 @@ fn a_recheck_alone_does_not_end_a_walk_while_the_live_login_can_run() {
     });
 }
 
-#[test]
-fn a_full_walk_counts_a_failed_plan_read() {
+/// `aspen` refuses its read, so it gives no answer and is not counted.
+fn walk_past_a_failed_read(work: f64, reads: (usize, usize, usize), counted: &str) {
     let f = fleet(&["aspen", "birch"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);
         c.settings = reporter_deployed();
-        set("work", rd(t, 97.0, 20.0));
+        set("work", rd(t, work, 20.0));
         refuse("aspen");
         set("birch", rd(t, 50.0, 30.0));
         set("spare", rd(t, 10.0, 30.0));
@@ -186,9 +190,43 @@ fn a_full_walk_counts_a_failed_plan_read() {
             "{}",
             f.log()
         );
-        assert_eq!(plan_reads(), (1, 1, 1));
+        assert_eq!(plan_reads(), reads, "{}", f.log());
         let log = f.log();
-        assert!(log.contains("wake: swap due, read 3 of 3"), "{log}");
+        assert!(log.contains(&format!("wake: swap due, {counted}")), "{log}");
+    });
+}
+
+#[test]
+fn a_full_walk_counts_only_the_plan_reads_with_an_answer() {
+    walk_past_a_failed_read(97.0, (1, 1, 1), "read 2 of 3");
+}
+
+#[test]
+fn an_early_stop_counts_only_the_plan_reads_with_an_answer() {
+    walk_past_a_failed_read(100.0, (1, 1, 0), "read 1 of 3");
+}
+
+/// A week at 100% for one model alone reads as `Exhausted`, yet the live
+/// login can still run other models. The swap is due, and the walk reads
+/// every plan login.
+#[test]
+fn a_full_live_model_week_alone_reads_every_candidate() {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        let live = super::model_week::fable(t, 20.0, 20.0, 100.0);
+        assert!(matches!(live.reading, Reading::Exhausted { .. }));
+        set("work", live);
+        for who in ["aspen", "birch", "spare"] {
+            set(who, rd(t, 50.0, 30.0));
+        }
+        cycle(&mut c, t, Mode::Watch);
+        assert_eq!(plan_reads(), (1, 1, 1), "{}", f.log());
+        let log = f.log();
+        let lines = lines_with(&log, "wake: swap due");
+        assert_eq!(lines.len(), 1, "{log}");
+        assert!(!lines[0].contains(Won::LiveBlocked.words()), "{log}");
     });
 }
 
