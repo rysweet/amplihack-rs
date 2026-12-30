@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter_deployed;
+use crate::commands::profile::rotate::log::wake_msg::Won;
 
 /// The `wake:` lines a due swap's walk wrote.
 fn due_lines(f: &Fleet) -> usize {
@@ -32,6 +33,16 @@ fn limited_walk(sessions: [f64; 3], expected: (usize, usize, usize), live: &str)
         }
         let outcome = cycle(&mut c, t, Mode::Watch);
         assert_eq!(plan_reads(), expected);
+        let log = f.log();
+        let lines = lines_with(&log, "wake: swap due");
+        let read = expected.0 + expected.1 + expected.2;
+        assert_eq!(lines.len(), 1, "{log}");
+        assert!(lines[0].contains(&format!("read {read} of 3")), "{log}");
+        assert_eq!(
+            lines[0].contains(Won::LiveBlocked.words()),
+            read < 3,
+            "{log}"
+        );
         assert_eq!(reads("work"), 1);
         assert!(f.live_is(live), "{}", f.log());
         if live == "work" {
@@ -55,6 +66,107 @@ fn a_limit_passes_a_confirmed_target_short_of_the_margin() {
 #[test]
 fn a_limit_with_no_session_room_reads_every_candidate() {
     limited_walk([93.0, 94.0, 93.5], (1, 1, 1), "work");
+}
+
+/// No event. The live reading itself, or the evidence behind a failed
+/// read, shows that work cannot continue on this login.
+fn blocked_interval(set_live: impl FnOnce(&Fleet, i64)) {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set_live(&f, t);
+        for who in ["aspen", "birch", "spare"] {
+            set(who, rd(t, 50.0, 30.0));
+        }
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
+        );
+        assert_eq!(plan_reads(), (1, 0, 0), "{}", f.log());
+        assert!(f.live_is("aspen"), "{}", f.log());
+    });
+}
+
+#[test]
+fn a_full_live_session_stops_at_the_first_confirmed_target() {
+    blocked_interval(|_, t| set("work", rd(t, 100.0, 20.0)));
+}
+
+#[test]
+fn a_full_live_week_stops_at_the_first_confirmed_target() {
+    blocked_interval(|_, t| set("work", rd(t, 20.0, 100.0)));
+}
+
+fn failed_after_full_week(f: &Fleet, _: i64) {
+    f.history("work", 60, 20, 100);
+    refuse("work");
+}
+
+#[test]
+fn a_failed_read_after_a_full_week_stops_at_the_first_confirmed_target() {
+    blocked_interval(failed_after_full_week);
+}
+
+fn recheck_walk(first: impl FnOnce(i64)) {
+    let f = fleet(&["aspen", "birch", "cedar"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        failed_after_full_week(&f, t);
+        keep(&mut c, "aspen", rd(t - 60, 93.5, 30.0), t - 60);
+        set("aspen", rd(t, 10.0, 30.0));
+        first(t);
+        set("cedar", rd(t, 50.0, 30.0));
+        set("spare", rd(t, 50.0, 30.0));
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
+        );
+        assert_eq!(
+            ["aspen", "birch", "cedar", "spare"].map(reads),
+            [1, 1, 0, 0],
+            "{}",
+            f.log()
+        );
+        assert!(f.live_is("aspen"), "{}", f.log());
+    });
+}
+
+#[test]
+fn a_recheck_that_regained_room_can_settle_the_first_batch() {
+    recheck_walk(|t| set("birch", rd(t, 50.0, 30.0)));
+}
+
+#[test]
+fn a_recheck_can_settle_the_first_batch_even_when_the_other_read_failed() {
+    recheck_walk(|_| refuse("birch"));
+}
+
+#[test]
+fn a_full_walk_counts_a_failed_plan_read() {
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set("work", rd(t, 97.0, 20.0));
+        refuse("aspen");
+        set("birch", rd(t, 50.0, 30.0));
+        set("spare", rd(t, 10.0, 30.0));
+        assert_eq!(
+            cycle(&mut c, t, Mode::Watch),
+            CycleOutcome::Swapped,
+            "{}",
+            f.log()
+        );
+        assert_eq!(plan_reads(), (1, 1, 1));
+        let log = f.log();
+        assert!(log.contains("wake: swap due, read 3 of 3"), "{log}");
+    });
 }
 
 /// `aspen`, first in name order, reads 91%: below `--session-at`, so the
