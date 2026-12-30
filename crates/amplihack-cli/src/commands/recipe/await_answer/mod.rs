@@ -39,7 +39,10 @@ use crate::cli_subcommands::AwaitArgs;
 use crate::command_error::exit_error;
 use crate::commands::cleanup::run_dir::now_rfc3339;
 use crate::run_guidance::sanitize::sanitize_line;
-use event::{CheckCtx, Outcome, answer_mark_now, check_once, guidance_mark_now, validate};
+use event::{
+    CheckCtx, Outcome, answer_mark_now, check_once, guidance_mark_now, mark_missing,
+    unread_is_not_yet, validate,
+};
 use record::{
     AWAIT_CONTEXT_FILE, AwaitRecord, EventSpec, KIND_PAUSED, Resume, VERSION, pause_identity,
 };
@@ -174,6 +177,11 @@ fn answered_already(args: &AwaitArgs, pause_for: &Value) -> Result<Option<Value>
 
 /// Checks once, then pauses. Returns the exit code and the one line to print.
 fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
+    pause_at(args, now_rfc3339)
+}
+
+/// [`pause`], with `now` giving the time of the pause.
+fn pause_at(args: &AwaitArgs, now: impl FnOnce() -> String) -> Result<(i32, Value)> {
     if !event::valid_kind_name(&args.kind) {
         bail!("unknown event kind {:?}", args.kind);
     }
@@ -187,8 +195,7 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     }
     // An `answer` on a pull request comment is marked now, so the run's own
     // comments and those already there do not answer it.
-    let paused_at = now_rfc3339();
-    let params = answer_mark_now(&args.kind, &params, &paused_at)?;
+    let (mut params, unread) = answer_mark_now(&args.kind, &params)?;
     let run_dir = PathBuf::from(env_or(&args.run_dir, RUN_DIR_ENV));
     if run_dir.as_os_str().is_empty() || !run_dir.is_absolute() {
         bail!("no run folder: give --run-dir or run inside a recipe run ({RUN_DIR_ENV})");
@@ -214,13 +221,24 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     // event at once and starts the same run again with the answer. A step
     // that cannot read the answer itself (an end of the goal loop) uses it,
     // so the run keeps its context instead of ending.
-    let occurred = match check_once(&args.kind, &params, &ctx)? {
+    // A mark that met GitHub's limit is the check's read: no second one.
+    let outcome = match &unread {
+        Some(error) => unread_is_not_yet(&args.kind, &params, error),
+        None => check_once(&args.kind, &params, &ctx)?,
+    };
+    let occurred = match outcome {
         Outcome::Occurred(result) if !args.pause_if_answered => {
             return Ok((0, occurred_value(&args.kind, result, pause_for)));
         }
         Outcome::Occurred(_) => true,
         Outcome::NotYet => false,
     };
+    // Taken after the reads: what was written while they ran is from before
+    // the pause.
+    let paused_at = now();
+    if unread.is_some() {
+        mark_missing(&mut params, &paused_at);
+    }
     // What the step did not name comes from the run folder itself: the
     // recipe and working folder from run.json, the inputs from
     // resume-context.json (written by `recipe run`).
