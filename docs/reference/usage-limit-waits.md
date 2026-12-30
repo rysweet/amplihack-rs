@@ -566,10 +566,14 @@ is `in` or `on`) writes `live_room: true` unless that profile met a limit in
 the same cycle. This is the test the swap record uses for
 `overflow.spend_block` (#3484), a field name its readers keep; it is never a
 stored mark. A credit profile in use often reads 100% of its plan week, so
-its plan figures say nothing about room. Every other login keeps the plan
-rule: its session below `--session-at` and its week below 100%. A wait
-therefore ends, and the step runs again, when the rotator moves onto an
-overflow login or stays on one that met no limit in that cycle.
+its plan figures say nothing about room. A wait therefore ends, and the step
+runs again, when the rotator moves onto an overflow login or stays on one
+that met no limit in that cycle.
+
+When the rotator successfully reads a plan login with a valid sign-in and
+no limit event in the cycle, it records `live_room: true` if session use is
+below `--session-at` and week use is below 100%. For other cases, see
+[Plan room in the ledger](profile-command.md#plan-room-in-the-ledger).
 
 **A swap onto a full login starts that login's own wait.** The room gate
 still holds such a swap back from running the step again. When a wait for a

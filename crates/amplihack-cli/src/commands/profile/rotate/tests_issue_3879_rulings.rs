@@ -18,9 +18,9 @@
 //!   exemption the live login has to be left, so after its 429 it counts as
 //!   one that cannot run. No read follows the 429, the confirming read
 //!   included (#3734), and the move is made unconfirmed on the target's last
-//!   good reading. The cycle then records the target as read nothing, so the
-//!   ledger claims no room on it (`live_room` is `Some(false)`). An ordinary
-//!   plan login whose read answers 429 stays, with no read.
+//!   good reading. The cycle records the target as unread, so `live_room` is
+//!   `None` and the ledger omits the field. An ordinary plan login whose read
+//!   answers 429 stays, with no read.
 //!
 //! The tests assert outcomes, decisions, which login is live, how often the
 //! confirming-read stand-in ran and the room the ledger records. None

@@ -1,7 +1,6 @@
 ---
 title: Verify Real LiteLLM Clients on a Trusted Host
 description: Run the fail-closed real-client LiteLLM verifier against an exact pull-request head.
-last_updated: 2026-09-02
 review_schedule: quarterly
 owner: amplihack-maintainers
 doc_type: howto

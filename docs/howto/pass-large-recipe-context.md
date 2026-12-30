@@ -1,7 +1,6 @@
 ---
 title: "Pass Large Recipe Context and Agent Text"
 description: "Pass large recipe context with --context-file and --context-from-file, and publish agent-generated text with --body-file and git commit -F, without hitting Argument list too long."
-last_updated: 2026-11-16
 review_schedule: quarterly
 owner: rysweet
 doc_type: howto

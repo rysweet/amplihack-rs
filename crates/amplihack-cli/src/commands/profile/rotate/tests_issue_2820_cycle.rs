@@ -682,7 +682,7 @@ fn t3b_an_unconfirmed_move_holds_the_waits_until_a_cycle_reads_the_new_login_wit
         let out = route3(&f, s, rd(94.0, 75.0, None));
         assert_moved(label, &f, out, "a1");
         let v = wait_view(&f);
-        assert_eq!(v.live_room, Some(false), "{label}: {v:?}");
+        assert_eq!(v.live_room, None, "{label}: {v:?}");
         assert_waits_held(&format!("{label}, after the move"), &v, hits);
 
         set_clock(now());

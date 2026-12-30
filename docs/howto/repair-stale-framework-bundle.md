@@ -1,7 +1,6 @@
 ---
 title: Repair a stale framework bundle
 description: Diagnose and repair an install where the binary is current but smart-orchestrator recipes are stale.
-last_updated: 2026-11-11
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: howto
@@ -18,22 +17,18 @@ Current installs validate and repair this automatically. A successful
 `smart-orchestrator.yaml` assets with the canonical composable recipe and its
 four companion recipes.
 
-## Root cause fixed in current builds
+## Check the installed bundle
 
-The regression came from stale installed assets, not from the current
-`amplihack-rs` source bundle. The stale path was:
+Check the installed recipe even when the binary version is correct:
 
 ```text
 ~/.amplihack/amplifier-bundle/recipes/smart-orchestrator.yaml
 ```
 
-Older installs could leave that top-level bundle at the old v1.5.1 monolithic
-recipe while `.installed-version` still matched the binary. Startup self-heal
-trusted the version stamp alone, and recipe resolution could prefer
-`AMPLIHACK_HOME/amplifier-bundle/recipes` before a fresh compatible fallback.
-Current builds validate the installed top-level bundle even when the version
-stamp matches, refresh incompatible assets, and refuse stale smart-orchestrator
-resolution when no compatible fallback exists.
+The `.installed-version` stamp can match the binary even when the recipe is
+stale. Startup checks the top-level bundle and refreshes incompatible assets.
+Recipe resolution refuses an incompatible smart-orchestrator when it cannot
+find a compatible fallback.
 
 ## Symptoms
 

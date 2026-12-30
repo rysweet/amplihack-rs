@@ -2,7 +2,6 @@
 title: Resume a recipe after a usage limit
 description: Relaunch identified work, inspect the restart decision, or deliberately start fresh.
 doc_type: howto
-last_updated: 2026-11-11
 ---
 
 # Resume a recipe after a usage limit
@@ -30,15 +29,15 @@ Use an installed Amplihack and runner with
 the earlier run has stopped; an active process is not taken over. Check
 that the provider has capacity before relaunching.
 
-From the `amplihack-rs` checkout, this command identifies issue 1741
-explicitly and keeps execution in the foreground:
+In the original checkout, set `issue` to your issue number and `task` to the original description.
+For example, to run in the foreground:
 
 ```sh
 amplihack recipe run smart-orchestrator --no-detach \
   --working-dir . \
   -c repo_path=. \
-  -c issue_number=1741 \
-  -c task_description="Fix usage-limit relaunch recovery for amplihack-rs issue 1741"
+  -c "issue_number=$issue" \
+  -c "task_description=$task"
 ```
 
 The result is live progress on stderr followed by the recipe
@@ -57,7 +56,7 @@ admission happens once inside the executing pane. A driver can relaunch
 with the same identity after the pane exits; no prior run ID is required.
 
 For URL-based identification, supply
-`-c issue_url=https://github.com/rysweet/amplihack-rs/issues/1741` with the
+`-c "issue_url=https://github.com/OWNER/REPO/issues/$issue"` with the
 matching checkout. A URL for another repository does not establish a
 matching identity. See [identity rules](../reference/recipe-recovery.md#identity-and-admission).
 
@@ -90,8 +89,8 @@ Add `--fresh` to bypass historical recovery:
 amplihack recipe run smart-orchestrator --fresh --no-detach \
   --working-dir . \
   -c repo_path=. \
-  -c issue_number=1741 \
-  -c task_description="Fix usage-limit relaunch recovery for amplihack-rs issue 1741"
+  -c "issue_number=$issue" \
+  -c "task_description=$task"
 ```
 
 The recovery decision is `fresh_requested`, with no restored

@@ -26,9 +26,9 @@ Use this guide when a recipe step fails unexpectedly — a shell step hangs, an 
 
 **Symptom:** A `recipe run` invocation stalls indefinitely on a shell step. No output appears. Killing the process shows the step was waiting for TTY input from a tool like `npm`, `apt`, or a git credential helper.
 
-**Cause:** The child shell process inherited an environment that signaled interactive mode. Tools like `apt` and `npm` prompt for confirmation unless told otherwise.
+**Cause:** Tools such as `apt` and `npm` can prompt for confirmation when they detect an interactive environment.
 
-**Fix:** The recipe executor now injects five non-interactive environment variables into every shell step automatically:
+**Fix:** Check the shell step's environment for these settings:
 
 | Variable | Value | Purpose |
 |----------|-------|---------|
@@ -75,17 +75,13 @@ The step uses `set -u` (or `set -euo pipefail`) and references
 `$TASK_DESCRIPTION`, `$REPO_PATH`, or another context value directly rather than
 through a `{{placeholder}}`.
 
-**Cause:** Before context environment export existed, recipe context fed only
-`{{placeholder}}` substitution in step text — it was **not** present in the shell
-step's process environment. Under `set -u`, referencing an unset variable is a
-hard error, so the step failed before doing any work. This blocked
-multi-workstream campaigns at `step-03-create-issue`.
+**Cause:** Under `set -u`, a reference to an unset variable stops the shell.
+Template substitution alone does not define a shell variable.
 
-**Fix:** `amplihack recipe run` now exports every recipe context variable to the
-`recipe-runner-rs` subprocess as an environment variable whose name is the
-ASCII-uppercased context key (`task_description` → `TASK_DESCRIPTION`). The
-export is inherited by every shell step and every nested sub-recipe, so the same
-value is available at any depth. No recipe YAML changes are required.
+**Fix:** Check the uppercase alias that `amplihack recipe run` passes to the
+runner (`task_description` → `TASK_DESCRIPTION`). Invalid names, reserved
+keys and large values can be omitted from the environment. For large values,
+[read the step context](pass-large-recipe-context.md).
 
 **Verify the fix is active:**
 
@@ -161,18 +157,15 @@ every bash step. When the *cumulative* environment grows large enough, the total
 `argv + envp` size for a spawn crosses the kernel's `ARG_MAX` limit and the OS
 refuses the spawn with `E2BIG` / "Argument list too long". Because the limit is
 on the *total*, it is a late, small step that trips it, producing a **false
-recipe failure** even though every meaningful step succeeded (issue #1023).
+recipe failure** even though every meaningful step succeeded.
 
-**Fix:** The context environment mirror is now bounded by an
+**Fix:** The context environment mirror is bounded by an
 [adaptive aggregate budget](../reference/recipe-context-environment.md#aggregate-environment-budget).
 `amplihack recipe run` derives, at spawn time, a byte budget from
 `sysconf(_SC_ARG_MAX)` minus the inherited environment and a reservation, and
-mirrors context only up to that budget. Essential keys
-(`task_description`, `repo_path`, `existing_branch`, `should_*`) are always
-exported; other keys are filled smallest-first and any that do not fit are
-dropped from the *environment mirror only* — they are still delivered to the
-runner as `--set` arguments for `{{placeholder}}` substitution. This keeps the
-inherited environment safely under `ARG_MAX`, so late steps no longer fail.
+mirrors context only up to that budget. After per-key filtering, essential
+keys are exported first. Other keys are filled smallest-first. Values that
+do not fit still reach the pinned runner through `--context-file`.
 
 **If a late step still fails with `os error 7`:**
 
@@ -280,9 +273,9 @@ amplihack: running as root in a container (/.dockerenv); passing IS_SANDBOX=1 to
 
 **Symptom:** An agent step runs, appears to succeed, but produces no file modifications. The agent's output may reference files by relative path without knowing where the working directory is.
 
-**Cause:** The agent backend was not receiving the recipe's working directory or non-interactive flag in its context map. The agent would default to its own notion of "current directory," which may differ from the recipe's `working_dir`.
+**Cause:** A relative path can resolve outside the intended checkout if the agent uses a different working directory.
 
-**Fix:** The executor now augments the context passed to every agent step with two entries:
+**Fix:** Check these entries in the agent step's context:
 
 | Context key | Value | Purpose |
 |-------------|-------|---------|
@@ -347,18 +340,17 @@ Recipe steps should use deterministic Rust tools instead of Python sidecars.
 
 **Symptom:** A development task like "Add an agentic disk-cleanup loop. Extend `src/cmd_cleanup.rs`" gets classified as `Ops` instead of `Default`, causing the wrong workflow to execute.
 
-**Cause:** Single-word OPS keywords (like `cleanup`, `manage`) matched as substrings in code paths (`cmd_cleanup.rs`) and task descriptions. This triggered false-positive OPS classification.
+**Cause:** The classifier matches operational phrases in task descriptions. A filename such as `cmd_cleanup.rs` alone does not establish an operations task.
 
-**Fix:** OPS keywords are now multi-word phrases that require specific operational context:
+**Fix:** Check the description for a full phrase:
 
-| Old keyword (removed) | New phrase (required) |
+| Word alone | Example OPS phrase |
 |------------------------|----------------------|
 | `cleanup` | `disk cleanup`, `clean up temp` |
 | `manage` | `manage repos`, `repo management` |
 | `delete` | `delete files` |
 | `organize` | `organize files` |
 
-A task description must contain the full phrase to match OPS. Single words like `cleanup` appearing inside code references no longer trigger misclassification.
 
 **Verify classification:**
 
@@ -429,7 +421,7 @@ telemetry` and continues.
 
 **Symptom:** The run prints a line saying a step passed its timeout, and the step keeps running.
 
-**Cause:** `amplihack recipe run` sets no time limit on a run or a step ([issue #3869](https://github.com/rysweet/amplihack-rs/issues/3869)). It starts the runner with `--timeout-action report`, so a step that passes its own `timeout:` or `timeout_seconds:` gets one line and is not killed. For an agent step run by Codex, the runner prints one notice when the step starts instead.
+**Cause:** `amplihack recipe run` sets no time limit on a run or a step. It starts the runner with `--timeout-action report`, so a step that passes its own `timeout:` or `timeout_seconds:` gets one line and is not killed. For an agent step run by Codex, the runner prints one notice when the step starts instead.
 
 **Fix:** None is needed. If the step does not return, stop the run with `amplihack recipe stop` or Ctrl-C. `--step-timeout`, `AMPLIHACK_STEP_TIMEOUT` and `recipe.step_timeout` have no effect; `recipe run` prints one warning line when any of them is set. See the [recipe command reference](../reference/recipe-command.md#recipe-run).
 
@@ -441,14 +433,11 @@ telemetry` and continues.
 
 **Symptom:** After running `amplihack update`, the binary version is correct but skills, hooks, recipes, or bundled assets show old behavior. Running `amplihack install` manually fixes it.
 
-**Cause:** The update command replaced the binary but did not re-stage framework assets from the new binary's embedded `amplifier-bundle/`.
+**Cause:** The binary and framework assets are installed separately. The binary can be current even if the install step failed or was skipped.
 
-**Fix:** The update flow now calls `ensure_framework_installed()` immediately after the binary swap. If asset re-staging fails, the update still succeeds (the binary is already replaced) but prints a warning:
-
-```
-⚠️  Binary updated but framework asset refresh failed: <error>
-   Run `amplihack install` to refresh assets manually.
-```
+**Fix:** After the binary swap, `amplihack update` runs the new binary's
+install step unless you pass `--skip-install`. If that step fails, the update
+reports an error. Run `amplihack install` to refresh the assets.
 
 **Verify the fix:**
 
@@ -462,7 +451,7 @@ ls ~/.amplihack/.claude/
 # Asset files should have recent timestamps matching the update time
 ```
 
-Since issue #734, the install/update path also validates smart-orchestrator
+Install and update validate smart-orchestrator
 compatibility before accepting local bundle candidates and after staging the
 destination. Stale `AMPLIHACK_HOME` bundles are skipped or repaired instead of
 being silently reused.
@@ -525,7 +514,7 @@ See [Repair a stale framework bundle](repair-stale-framework-bundle.md).
 
 **Cause:** Framework archives may use either `.claude/` or `amplifier-bundle/` as their root marker. The root-detection function needs to accept both layouts.
 
-**Fix:** `find_framework_repo_root()` now accepts either `.claude/` or `amplifier-bundle/` as a valid repository root marker. This handles:
+**Fix:** `find_framework_repo_root()` accepts either `.claude/` or `amplifier-bundle/` as a valid repository root marker. This handles:
 
 - Archives that contain `.claude/`
 - Archives that contain `amplifier-bundle/`
@@ -546,9 +535,9 @@ amplihack install --local /tmp/test-install
 
 **Symptom:** `amplihack install` fails with a checksum verification error during binary download, but succeeds on retry.
 
-**Cause:** The SHA-256 checksum file download used a single HTTP GET without retry logic. Transient network errors caused the checksum fetch to fail even when the main binary download succeeded.
+**Cause:** A transient network error can interrupt the checksum download even when the archive downloads successfully.
 
-**Fix:** Checksum verification now uses `http_get_with_retry()`, which retries with exponential backoff (up to 3 attempts). The retry logic applies only to the checksum fetch, not the binary download itself (which already had retries).
+**Fix:** The updater retries transient download errors for both files, up to three attempts each. A checksum mismatch aborts installation.
 
 **If it still fails after retries:**
 
@@ -608,9 +597,9 @@ See [worktree_setup Context Propagation](../reference/worktree-setup-propagation
 
 **Symptom:** The recipe fails at `step-08c-enforce-verdict` with exit code 1, even though the work-verifier agent approved the work. The error log shows a verdict string like `VERIFIED`, `SUCCESS`, or `APPROVED` instead of the canonical `WORK_VERIFIED`.
 
-**Cause:** The work-verifier agent is an LLM. It sometimes produces natural synonyms of the three canonical verdict strings (`WORK_VERIFIED`, `HOLLOW_SUCCESS`, `INSUFFICIENT_EVIDENCE`). Before issue #624, the enforce-verdict bash gate used a strict `case` statement with a `*) exit 1` default — any non-canonical string hard-failed the recipe after the PR had already been opened.
+**Cause:** The work verifier can return a synonym for `WORK_VERIFIED`, `HOLLOW_SUCCESS` or `INSUFFICIENT_EVIDENCE`.
 
-**Fix:** The enforce-verdict step now normalizes common synonyms before the case gate:
+**Fix:** Check how the verdict gate normalizes the response:
 
 | LLM synonym | Normalized to |
 |---|---|
@@ -634,16 +623,15 @@ cargo test enforce_verdict -- --nocapture
 
 **Symptom:** After the implement step successfully commits, pushes, and opens a PR, `step-08c-work-verifier` reports `HOLLOW_SUCCESS` because the working tree is clean (no uncommitted changes).
 
-**Cause:** A clean working tree after a successful commit/push is **correct behavior** — it means the work was committed to the branch. The legacy bash hollow-success guard counted uncommitted working-tree changes and treated a clean tree as "no work done," which is incorrect for the commit-then-verify flow.
-
-**Fix:** The work-verifier agent (issue #596) now treats `git log` and PR state as **primary evidence** and working-tree state as **secondary**:
+A clean tree can mean all the work is committed. Check the evidence the
+verifier uses to decide whether the changes address the task:
 
 1. **Primary:** `git log --oneline origin/main..HEAD` — commits on the branch since divergence
 2. **Primary:** `gh pr list` — PRs matching the task on this branch
 3. **Primary:** `gh issue view` — linked issue closure by merged PR
 4. **Secondary:** `git status --porcelain` — uncommitted edits (additional evidence, not required)
 
-A clean worktree with commits on the branch and/or an open PR produces `WORK_VERIFIED`. The agent only reports `HOLLOW_SUCCESS` when **all** evidence sources show no work — no commits, no PR, no file changes, no linked issue resolution.
+The verifier needs a concrete artifact that addresses the task. A branch or PR alone does not establish `WORK_VERIFIED`.
 
 **Verify:**
 

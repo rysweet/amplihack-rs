@@ -135,10 +135,8 @@ it is not a completed code-change task.
 
 ## 5. Understand Hollow Success
 
-> `HOLLOW_SUCCESS` is unchanged by #2343, and still precedes every success
-> classification. What did change is the run beside it: one whose head is
-> pushed and whose pull request is open is no longer reported as a failure for
-> want of bookkeeping. See
+> `HOLLOW_SUCCESS` takes precedence over success. For a pushed head with
+> an open pull request, missing bookkeeping alone does not mean failure. See
 > [The Run's Real Outcome](../reference/default-workflow-agentic-finalization.md#the-runs-real-outcome).
 
 If earlier phases exit `0` after empty agent output, inaccessible-codebase

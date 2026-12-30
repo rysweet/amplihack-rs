@@ -68,15 +68,8 @@ amplihack memory tree --session $SESSION_ID
 amplihack memory tree --type pattern --depth 2
 ```
 
-What does **not** work today (do not paste these into your terminal —
-they will fail with "unrecognized subcommand"):
-
-```text
-# Planned — not implemented
-amplihack memory recall "language preferences"
-amplihack memory list
-amplihack memory delete <id>
-```
+For recall, use the library API. The CLI has no `recall`, `list` or `delete`
+subcommands under `memory`.
 
 If you need destructive cleanup, use the shipped command:
 

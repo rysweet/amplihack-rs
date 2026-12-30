@@ -3,8 +3,7 @@
 > [Home](../index.md) > How-To > Use the Idle Watchdog
 
 > This guide shows how to supervise a child process with idle detection using
-> `amplihack-utils::idle_watchdog`. It is the usage contract for GitHub issue
-> #867.
+> `amplihack-utils::idle_watchdog`.
 
 **Type**: How-To (Task-Oriented)
 

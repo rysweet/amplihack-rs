@@ -1,7 +1,7 @@
 # Migrate Memory to the SQLite Backend
 
 This guide walks through switching amplihack-rs memory storage from the
-graph-db (LadybugDB, formerly Kuzu) backend to SQLite, exporting existing hierarchical memory
+graph-db (LadybugDB) backend to SQLite, exporting existing hierarchical memory
 to portable JSON, and verifying the migration succeeded.
 
 **When to use this guide:**

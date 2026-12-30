@@ -382,23 +382,6 @@ mkdir -p ~/src/my-new-project
 # then press 'p' in the dashboard and enter the path
 ```
 
-### Fleet dashboard is missing from `--help`
-
-You are running a version older than v0.5.0.  Check:
-
-```sh
-amplihack --version
-# amplihack 0.5.0
-```
-
-Rebuild or reinstall to get v0.5.0.
-
-> **Note on version numbering** — The `v0.4.x` range was intentionally
-> skipped.  Those version tags were used on the parallel `amploxy` branch
-> during the same development period; skipping to v0.5.0 avoids a tag
-> collision.  There was never a released `v0.4.x` of `amplihack-rs`.  See
-> `CHANGELOG.md` for the full history.
-
 ### Adoption silently fails in a container environment
 
 Linux container namespaces can allocate PIDs higher than 4 194 304.  The
