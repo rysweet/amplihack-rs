@@ -91,18 +91,18 @@ fn a_move_that_is_only_an_improvement_is_not_made_when_the_order_changes() {
     check(settings(), live, (24.0, 10.0), "work", &[]);
 }
 
-/// Run the gate with two candidates. Only the first answer varies.
-fn confirm_first(s: Settings, session: f64, first: impl FnOnce() -> Probed, then: &str) {
+/// Run the gate with two candidates. `first` can seed the watch before the read.
+fn confirm_first(s: Settings, session: f64, first: impl Fn(&mut Ctx) -> Probed, then: &str) {
     thread_local! {
         static FIRST: Cell<Option<Probed>> = const { Cell::new(None) };
     }
     let f = fleet(&["alder", "birch"], &[]);
-    FIRST.with(|p| p.set(Some(first())));
     REREAD.with(|r| r.borrow_mut().clear());
     let table = [("alder", rd(10., 10., None)), ("birch", rd(20., 20., None))];
     // The week alone makes the swap due below the session threshold.
-    let live = rd(session, 98., None);
+    let live = rd(session, 98., Some(clock() - 1));
     run_tuned(&f, s, live, &table, &[], Mode::Watch, &|ctx| {
+        FIRST.with(|p| p.set(Some(first(ctx))));
         ctx.reread = Some(|_, who, _| {
             REREAD.with(|r| r.borrow_mut().push(who.to_string()));
             let p = match who.as_str() {
@@ -128,7 +128,7 @@ fn a_full_confirmation_leaves_the_next_read_only_at_the_live_session_threshold()
     use crate::commands::profile::rotate::tests_issue_1870::exh;
 
     for (session, then) in [(94., "work"), (97., "birch"), (95., "birch")] {
-        confirm_first(reporter_deployed(), session, || exh(100., 10.), then);
+        confirm_first(reporter_deployed(), session, |_| exh(100., 10.), then);
     }
 }
 
@@ -140,7 +140,7 @@ fn a_full_named_model_week_leaves_the_next_candidate_its_read() {
         week_at: 90,
         ..settings()
     };
-    confirm_first(s, 97., || with_model(10., 10., 90.), "birch");
+    confirm_first(s, 97., |_| with_model(10., 10., 90.), "birch");
 }
 
 #[test]
@@ -148,7 +148,23 @@ fn a_stale_full_answer_spends_the_confirmation() {
     confirm_first(
         reporter_deployed(),
         97.,
-        || rd(97., 10., Some(clock() - 1)),
+        |_| rd(97., 10., Some(clock() - 2)),
+        "work",
+    );
+}
+
+#[test]
+fn a_fresh_but_superseded_full_answer_spends_the_confirmation() {
+    confirm_first(
+        reporter_deployed(),
+        97.,
+        |ctx| {
+            // The answer is as recent as the live reading, but the watch
+            // already holds a newer reading for this candidate.
+            let held = (unread(), vec![(name("alder"), rd(10., 10., None))]);
+            ctx.stored.keep(None, Some(&held), clock());
+            rd(97., 10., Some(clock() - 1))
+        },
         "work",
     );
 }

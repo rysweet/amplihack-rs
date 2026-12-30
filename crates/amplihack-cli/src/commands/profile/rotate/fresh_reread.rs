@@ -324,11 +324,9 @@ fn named_only(ctx: &Ctx, p: &Probed) -> bool {
         .is_some()
 }
 
-/// Issue #4103: an earlier answer used the confirmation and `to` now ranks
-/// first. Note that `to` was left unread and rank the logins confirmed in
-/// this cycle before the others from here on.
-/// Returns whether to decide again on that order: once a cycle, and not for a
-/// move that is only an improvement, which stays a stay.
+/// An earlier answer spent the confirmation. Log that `to` went unread.
+/// Return true once per cycle to rank confirmed logins first on a due swap.
+/// An upgrade stays put.
 pub(super) fn confirmed_first(
     (m, to): (&Measurement, &ProfileName),
     extra: &mut Extra,

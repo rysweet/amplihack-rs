@@ -27,7 +27,9 @@ fn old_confirmation_after_departure_takes_the_next_candidate_or_stays() {
             let mut c = watch(&f);
             c.settings = reporter_deployed();
             c.settings.upgrade_margin = 100;
-            set("spare", rd(t, 90., 79.));
+            // Leave room for the projected eight-point rise so the first
+            // swap still takes spare before the later renewal.
+            set("spare", rd(t, 85., 79.));
             let mut later = rd(t, 32., 85.);
             later.windows.week.as_mut().unwrap().resets_at = Some(t + 5 * DAY);
             set("willow", later);
@@ -173,6 +175,7 @@ fn old_text_cannot_confirm_a_target_whose_read_is_still_running() {
         cycle(&mut c, t, Mode::Watch);
         let log = f.log();
         assert!(f.live_is("work"), "{log}");
+        assert!(!log.contains("ALERT"), "{log}");
         assert!(log.contains("reject: spare text reading older"), "{log}");
     });
 }
@@ -188,11 +191,12 @@ fn old_text_collected_from_an_earlier_cycle_keeps_the_held_age_and_cannot_confir
         let mut carried = old_text(t);
         carried.carried = true;
         set("spare", carried);
-        c.reread = Some(|_, _, _| (old_text(clock()), None));
+        c.reread = Some(|_, _, _| panic!("the walk already returned older text"));
 
         cycle(&mut c, t, Mode::Watch);
         let log = f.log();
         assert!(f.live_is("work"), "{log}");
+        assert!(!log.contains("ALERT"), "{log}");
         assert!(log.contains("spare:s=80%,w=92%,cached=30s"), "{log}");
         assert!(log.contains("reject: spare text reading older"), "{log}");
     });
