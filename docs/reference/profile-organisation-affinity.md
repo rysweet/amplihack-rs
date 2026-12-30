@@ -55,12 +55,6 @@ agree for every swap that goes ahead.
 Two unknown IDs never establish affinity. IDs must be validated, nonempty
 strings; display names and directory names are not substitutes.
 
-Earlier organisation-blind selection ranked eligible accounts by capacity
-without using organisation affinity. Account records already stored an `org`
-alongside `account`, but that metadata did not restrict ranking. This allowed
-threshold, plan-room and upgrade moves across organisations. These findings
-follow account metadata and selection behavior, without credential inspection.
-
 ## Selection rules
 
 First apply existing eligibility and capacity checks. Then restrict candidates
@@ -128,15 +122,16 @@ first group that has a qualifying login:
 3. logins in another organisation, a confirmed crossing.
 
 The third group is available only when the live login has no room now (a
-window at 100%, a spend limit or an active recorded block), is an overflow
-profile, or its probe failed. A live login that still has room never crosses,
-and an upgrade never crosses. A live login with no room is a login that cannot
-run work, and staying on it stops work for certain, whereas a crossing costs
-earlier thinking and leaves the visible conversation in place. So a login at
+window at 100%, a spend limit or an active recorded block), has week use at or
+above `--week-at`, is an overflow profile, or its probe failed. A live login
+with room and week use below `--week-at` never crosses, nor does an upgrade.
+A live login with no room is a login that cannot run work, and staying on it
+stops work for certain, whereas a crossing costs earlier thinking and leaves
+the visible conversation in place. So a login at
 100% moves to a login in another organisation when nothing in its own
 organisation, and nothing unresolved, qualifies, and the move carries the
-confirmed-crossing warning. A live login whose probe failed is treated as
-before: its only crossing is the
+confirmed-crossing warning. For a live login whose probe failed, the only
+crossing is the
 [failed-probe swap](./profile-command.md#rotate-failed-live-probes), which
 waits for three failures in a row, and a substituted figure never makes that
 crossing sooner.
@@ -158,8 +153,7 @@ organisation, so the rotator moves onto that credit profile with the matching
 warning. Such a plan login still keeps the API key unused; see
 [Plan logins near their session limit](./profile-command.md#plan-logins-near-their-session-limit).
 Missing metadata never keeps a session where it is: a session on a paid overflow login whose organisation is unknown still
-returns to a plan login once one recovers. Before this policy existed it did,
-and an unknown organisation does not change that. Such a swap carries the
+returns to a plan login once one recovers. Such a swap carries the
 Unresolved warning.
 
 Overflow and fallback selection use the final purpose of the move. A fallback
@@ -195,7 +189,7 @@ These are policy examples, using profile names from the rotation guide:
 | `work` is a paid overflow login in B; `spare` (B) and `personal` (A) both have capacity, `personal` with more headroom | Back to `spare` |
 | `work` is a blocked overflow login in B; no plan login has capacity; `personal` (A) has room (for the rotator, an eligible login) | Moves to `personal`, with a confirmed-crossing warning |
 | Auto-switch's plan-room fallback from a plan login finds only Crossing targets | No plan-room swap |
-| Rotator: `work` (A) has room and is past `--session-at`; only `third` (B) qualifies | Stay, with a stay note; a login with room never crosses |
+| Rotator: `work` (A) has room, is below `--week-at` and past `--session-at`; only `third` (B) qualifies | Stay, with a stay note; no crossing |
 | Rotator: `work` (A) is at 100% of its session; `spare` (A) and `third` (B) are eligible | Move to `spare`, even if `third` has more room; no crossing |
 | Rotator: `work` (A) is at 100% of its session; `spare` (A) is above its week ceiling and `third` (B) is eligible | Move to `third`, with a confirmed-crossing warning |
 | Rotator: `work` (A) is at 100% of its session; `spare` (A) is a plan login at or above `--session-at`, no plan login is below it, and `credit` (B) is a usable credit profile | Move to `credit`, with a confirmed-crossing warning; a plan login near its session limit is not room for a credit profile |
@@ -313,13 +307,10 @@ test `shell_wrapped_hook_delivers_the_warning_from_the_swap_record_alone`
 (`bins/amplihack-hooks/tests/limit_resume_binary.rs`) runs the real binary
 through `/bin/sh -c` twice to cover this.
 
-The same shell wrapper once stopped the tmux route: the pane check compared
-the pane's terminal with the hook parent's standard input, and on such hosts
-the parent is the shell, whose standard input is the payload pipe. The check
-now walks up the hook's own ancestry to the nearest process whose standard
-input is a terminal, which passes the shell and reaches Claude Code, so the
-route is available on those hosts too (issue
-[#2695](https://github.com/rysweet/amplihack-rs/issues/2695)). The warning
+The tmux route allows for the same shell wrapper. The pane check walks up the
+hook's own ancestry to the nearest process whose standard input is a terminal,
+which passes the shell (its standard input is the payload pipe) and reaches
+Claude Code, so the route is available where `/bin/sh` is dash. The warning
 goes out on whichever route the resume takes.
 
 Warning delivery does not change `judge()` or resume authorisation. A
@@ -354,9 +345,4 @@ same-organisation target with room.
 
 The rotator has one pool. Every eligible login that qualifies is in it, and
 organisation decides only the order in which the groups are tried, with
-crossings last and only when the live login cannot run work. This replaces a
-rule under which the rotator's
-[plan-room swap](./profile-command.md#rotate-plan-room-swap) never crossed
-organisations and never moved to a login at or above `--session-at`. Under
-that rule a login at 100% stayed where it was whenever every login with room
-was in another organisation or at or above `--session-at`.
+crossings last and only on the conditions of the [rotator rule](#rotator-rule).
