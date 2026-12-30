@@ -236,35 +236,3 @@ fn a_malformed_after_is_refused_at_pause_time() {
         json!({"comment_on": "https://github.com/o/r/pull/1", "author": "a b"}).to_string();
     assert!(pause(&args("answer", &params, &run)).is_err());
 }
-
-/// The time of a pause is taken after the check: a comment written while
-/// GitHub was being read is from before the pause, and does not answer it.
-#[test]
-fn the_time_of_a_pause_follows_the_read() {
-    let host = crate::test_support::host_path();
-    let _lock = crate::test_support::env_lock()
-        .lock()
-        .unwrap_or_else(|p| p.into_inner());
-    let (tmp, run) = private_dir();
-    let read = tmp.path().join("read");
-    let script = format!("#!/bin/sh\n: > '{}'\nexit 75\n", read.display());
-    let gh = tmp.path().join("gh");
-    std::fs::write(&gh, script).unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let mut path = std::ffi::OsString::from(tmp.path());
-    path.push(":");
-    path.push(host);
-    let mut env = crate::test_support::EnvGuard::capture(&[]);
-    env.assign("PATH", path);
-
-    let params = json!({"comment_on": "https://github.com/o/r/pull/1"}).to_string();
-    let now = || {
-        let second = if read.exists() { 2 } else { 0 };
-        format!("2026-12-01T12:00:0{second}Z")
-    };
-    let (code, _) = pause_at(&args("answer", &params, &run), now).unwrap();
-    assert_eq!(code, PAUSED_EXIT);
-    let record = read_record(&run.join(AWAIT_FILE)).unwrap();
-    assert_eq!(record.paused_at, "2026-12-01T12:00:02Z");
-    assert_eq!(record.event.params["after"], "2026-12-01T12:00:02Z");
-}

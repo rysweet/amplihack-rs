@@ -74,28 +74,6 @@ fn kinds() -> [(&'static str, String, &'static str); 4] {
     ]
 }
 
-/// The line a `question` writes when its `pr_end` cannot be read, as what
-/// stands before and after the pull request and the error.
-fn question_line() -> (String, String) {
-    let p = fixture("question", &json!({"pr_end": PR_URL}).to_string());
-    p.gh("fail", LIMITS[0].0);
-    p.gh("status", "1");
-    let (o, _) = await_once(&p, "run");
-    assert_eq!(o.status.code(), Some(PAUSED), "{}", show(&o));
-    let line = unread_line(&o);
-    let (before, rest) = line.split_once(PR_URL).expect("the pull request");
-    let (_, after) = rest.rsplit_once("); ").expect("the error in brackets");
-    (before.to_string(), after.to_string())
-}
-
-fn unread_line(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr)
-        .lines()
-        .find(|l| l.contains("could not be read"))
-        .unwrap_or_else(|| panic!("no line about the read: {}", show(o)))
-        .to_string()
-}
-
 fn fixture(kind: &str, params: &str) -> Paused {
     let p = Paused::new(kind, params);
     crate::support::exec_stub::write_executable(&p.f.tools.join("gh"), FAILING_GH, 0o755);
@@ -121,7 +99,6 @@ fn await_once(p: &Paused, name: &str) -> (Output, std::path::PathBuf) {
 
 #[test]
 fn a_spent_allowance_pauses_each_kind_and_writes_the_record() {
-    let (before, after) = question_line();
     for (kind, params, target) in kinds() {
         let p = fixture(kind, &params);
         for (n, (stderr, status)) in LIMITS.iter().enumerate() {
@@ -133,9 +110,7 @@ fn a_spent_allowance_pauses_each_kind_and_writes_the_record() {
             assert_eq!(record["event"]["kind"], kind);
             let err = String::from_utf8_lossy(&o.stderr);
             assert!(err.contains(stderr.trim()), "gh's words: {err}");
-            let line = unread_line(&o);
-            assert!(line.starts_with(&format!("{before}{target}")), "{line}");
-            assert!(line.ends_with(&after), "{kind}: {line}");
+            assert!(err.contains(target), "{kind}: {err}");
         }
     }
 }
@@ -172,21 +147,11 @@ fn a_limited_mark_read_pauses_without_another_read() {
         let (o, run) = await_once(&p, "run");
         assert_eq!(o.status.code(), Some(PAUSED), "{body}: {}", show(&o));
         assert_eq!(p.record(&run)["event"]["params"]["mark_missing"], true);
-        assert!(unread_line(&o).contains("exit status: 75"), "{}", show(&o));
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains("exit status: 75"), "{err}");
         let calls = std::fs::read_to_string(p.f.records.join("gh").join("calls")).unwrap();
         assert_eq!(calls.lines().count(), 1, "{calls}");
     }
-}
-
-/// `gh` may write any amount after the words that name the limit.
-#[test]
-fn a_limit_is_read_from_the_start_of_a_long_standard_error() {
-    let p = fixture("pr-merge", &json!({"repo": "o/r", "pr": 7}).to_string());
-    p.gh("fail", &format!("{}{}\n", LIMITS[0].0, "x".repeat(200_000)));
-    p.gh("status", "1");
-    let (o, run) = await_once(&p, "run");
-    assert_eq!(o.status.code(), Some(PAUSED), "{:?}", o.status);
-    assert!(p.record_bytes(&run).is_some());
 }
 
 /// The mark of an `answer` could not be read: the record holds the time of

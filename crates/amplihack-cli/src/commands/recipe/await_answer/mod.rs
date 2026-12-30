@@ -177,11 +177,6 @@ fn answered_already(args: &AwaitArgs, pause_for: &Value) -> Result<Option<Value>
 
 /// Checks once, then pauses. Returns the exit code and the one line to print.
 fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
-    pause_at(args, now_rfc3339)
-}
-
-/// [`pause`], with `now` giving the time of the pause.
-fn pause_at(args: &AwaitArgs, now: impl FnOnce() -> String) -> Result<(i32, Value)> {
     if !event::valid_kind_name(&args.kind) {
         bail!("unknown event kind {:?}", args.kind);
     }
@@ -235,7 +230,7 @@ fn pause_at(args: &AwaitArgs, now: impl FnOnce() -> String) -> Result<(i32, Valu
     };
     // Taken after the reads: what was written while they ran is from before
     // the pause.
-    let paused_at = now();
+    let paused_at = now_rfc3339();
     if unread.is_some() {
         mark_missing(&mut params, &paused_at);
     }

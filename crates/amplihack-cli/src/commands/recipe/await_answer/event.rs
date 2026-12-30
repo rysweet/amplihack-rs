@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use super::limit::{GitHubLimit, LimitWords};
+use super::limit::{GitHubLimit, is_limit};
 use super::record::current_euid;
 use super::sources;
 use crate::run_guidance::fs_safety::{DirState, dir_state};
@@ -574,7 +574,7 @@ pub(crate) fn gh_json_pages(args: &[&str]) -> Result<Vec<Value>> {
         .spawn()
         .context("cannot run gh")?;
     let stderr = child.stderr.take().context("gh stderr")?;
-    let words = std::thread::spawn(move || pass_on(stderr));
+    let stderr = std::thread::spawn(move || pass_on(stderr));
     let mut out = Vec::new();
     child
         .stdout
@@ -583,10 +583,10 @@ pub(crate) fn gh_json_pages(args: &[&str]) -> Result<Vec<Value>> {
         .take(MAX_GH_OUTPUT)
         .read_to_end(&mut out)?;
     let status = child.wait()?;
-    let words = words.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
     if !status.success() {
         let command = args.first().copied().unwrap_or_default().to_string();
-        if words.is_limit(status) {
+        if is_limit(status, &stderr) {
             return Err(GitHubLimit { command, status }.into());
         }
         bail!("gh {command} failed ({status})");
@@ -598,20 +598,20 @@ pub(crate) fn gh_json_pages(args: &[&str]) -> Result<Vec<Value>> {
 }
 
 /// Copies `from` to this process's standard error as it arrives and returns
-/// what it said of the limit.
-fn pass_on(mut from: impl Read) -> LimitWords {
-    let mut words = LimitWords::default();
+/// all of it.
+fn pass_on(mut from: impl Read) -> Vec<u8> {
+    let mut kept = Vec::new();
     let mut chunk = [0; 4096];
     loop {
         match from.read(&mut chunk) {
-            Ok(0) => return words,
+            Ok(0) => return kept,
             Ok(n) => {
                 // A closed standard error is no reason to lose the reading.
                 let _ = std::io::stderr().write_all(&chunk[..n]);
-                words.read(&chunk[..n]);
+                kept.extend_from_slice(&chunk[..n]);
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return words,
+            Err(_) => return kept,
         }
     }
 }
