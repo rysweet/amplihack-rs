@@ -45,7 +45,7 @@ precedence over the CLI flags. The defaults are `7200` seconds and
 
 | Policy               | Effect                                                                                                                                | When to use it                                                                                                     |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `interrupt-preserve` | Mark the workstream resumable. Interrupt the child only if its process identity is confirmed and its log is idle. | Use when an idle child should stop. |
+| `interrupt-preserve` | If the child fails the process identity check, the state stays `running`. Otherwise mark the workstream resumable and interrupt the child only if its log is idle. | Use when an idle child should stop. |
 | `continue-preserve` | Mark the workstream resumable and let the child run. Its exit can update the state. | Default. Use when the child can finish independently. |
 
 ---

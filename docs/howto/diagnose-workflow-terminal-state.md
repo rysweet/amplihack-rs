@@ -351,19 +351,6 @@ write that a shipped step makes, the `pr comment` of `step-21-pr-ready`; the
 stub exits `96` on anything else, such as a merge, an `api` call, or a write to
 secrets, variables or workflows.
 
-To see the report reproduced, run the first fixture against the bundle from
-before the change:
-
-```bash
-AMPLIHACK_2966_QA_BIN="$(command -v amplihack)" \
-  AMPLIHACK_2966_BASELINE_REF=origin/main \
-  bash tests/gadugi/run-issue-2966-finalize-ci-repair-scenario.sh
-```
-
-The driver extracts that ref's `amplifier-bundle` with `git archive` into a
-separate temporary folder, and prints `BASELINE_CONFIRMED` when the run ends
-`BLOCKED_CI` with exit `81` and never starts the `step-22` agent.
-
 ---
 
 ## Fix `FAILED_MEANINGFUL_DIFF`

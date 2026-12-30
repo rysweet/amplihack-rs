@@ -85,9 +85,9 @@ If the workstream is still running at the five-minute check, look for:
 [4032] Past max_runtime (300s), marking timed_out_resumable
 ```
 
-`interrupt-preserve` only interrupts a child whose process identity is
-confirmed and whose log is idle. An active child can keep running. Verify
-the saved state and wait for the child to exit before you relaunch.
+The message precedes the identity check. With `interrupt-preserve`, a failed
+check leaves the state `running`. A confirmed child is interrupted only if its
+log is idle. Check the saved state and wait for the child to exit before relaunching.
 
 ---
 

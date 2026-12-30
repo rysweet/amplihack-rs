@@ -118,11 +118,10 @@ Do not write a new list of `AMPLIHACK_*` names in a test. Add the name to
    run IDs and tree values are not the outer ones, and that its depth is the
    one a fresh top-level run gets.
 
-Why these values: `execute.rs` always sets `AMPLIHACK_SESSION_DEPTH` and
-`AMPLIHACK_MAX_DEPTH` on the child, and gives it new tree and run-ID values.
-Placeholder values can pass this check even if the child inherits the
-outer identity. Non-numeric depth values are ignored. Use a numeric depth
-at the limit and a real outer run directory to exercise the refusal.
+Use a numeric depth at the limit and a real outer run directory. The guard
+ignores a malformed `AMPLIHACK_MAX_DEPTH`. With `AMPLIHACK_TREE_ID` set as
+in this test, the guard treats a malformed `AMPLIHACK_SESSION_DEPTH` as
+already at the limit and refuses to start the child.
 
 The test reads no clock and waits only for the child to exit. Run it alone:
 

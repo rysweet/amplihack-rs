@@ -13,7 +13,7 @@ related:
 
 # How to maintain and extend the Python LearningAgent
 
-This guide covers the Python package. The Rust modules live in `crates/amplihack-agent-core/src/`.
+Work in the Python amplihack checkout.
 
 ## Prerequisites
 
@@ -69,7 +69,7 @@ For example, to tune an intent:
 
 The following signatures must stay callable:
 
-```rust
+```python
 async def learn_from_content(self, content: str) -> dict[str, Any]
 async def answer_question(
     self,
@@ -112,11 +112,11 @@ Put the test next to the responsibility you changed.
 
 ## 6. Run focused validation
 
-Run the goal-seeking checks from the repository root:
+Run these checks from the Python checkout root.
 
 ```bash
-uv run ruff check crates/amplihack-agent-core/ tests/agents/goal_seeking
-uv run pyright crates/amplihack-agent-core/ tests/agents/goal_seeking
+uv run ruff check src/amplihack/agents/goal_seeking tests/agents/goal_seeking
+uv run pyright src/amplihack/agents/goal_seeking tests/agents/goal_seeking
 uv run python -m pytest tests/agents/goal_seeking/
 ```
 
@@ -128,8 +128,8 @@ If you only changed one area, run its module-aligned tests first and then run th
 
 Pass `model` when constructing the agent:
 
-```rust
-// use amplihack_domain_agents:: LearningAgent
+```python
+from amplihack.agents.goal_seeking.learning_agent import LearningAgent
 
 agent = LearningAgent(
     agent_name="release-notes",
@@ -141,10 +141,10 @@ If you omit `model`, `LearningAgent` falls back to `EVAL_MODEL`.
 
 ### Enable hierarchical memory
 
-```rust
+```python
 from pathlib import Path
 
-// use amplihack_domain_agents:: LearningAgent
+from amplihack.agents.goal_seeking.learning_agent import LearningAgent
 
 agent = LearningAgent(
     agent_name="timeline-analyst",
@@ -157,8 +157,8 @@ When hierarchical mode is enabled, the agent stores richer provenance and tempor
 
 ### Use a prompt variant
 
-```rust
-// use amplihack_domain_agents:: LearningAgent
+```python
+from amplihack.agents.goal_seeking.learning_agent import LearningAgent
 
 agent = LearningAgent(
     agent_name="variant-check",

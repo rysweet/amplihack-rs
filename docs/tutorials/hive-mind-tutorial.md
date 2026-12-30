@@ -232,7 +232,7 @@ controller::HiveController     ← desired-state YAML manifests (HiveManifest)
 | `crates/amplihack-hive/src/{feed,hive_eval}.rs`      | `run_feed`, `run_eval`, `run_eval_with_responder`               |
 | `crates/amplihack-hive/src/controller.rs`            | `HiveController`, `InMemoryGraphStore`, `InMemoryGateway`       |
 | `crates/amplihack-hive/src/{bloom,crdt,dht,gossip}.rs` | `BloomFilter`, CRDTs, `DHTRouter`, `GossipProtocol`           |
-| `crates/amplihack-cli/src/commands/hive_haymaker.rs` | `HiveFeedArgs`, `HiveEvalArgs`, `run_hive_feed`, `run_hive_eval` (not yet routed) |
+| `crates/amplihack-cli/src/commands/hive_haymaker.rs` | `HiveFeedArgs`, `HiveEvalArgs`, `run_hive_feed`, `run_hive_eval` |
 
 ## Related
 

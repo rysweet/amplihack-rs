@@ -71,8 +71,9 @@ amplihack install
 
 ### Issue: Wrong recipe version loaded
 
-If two directories contain the same name, compare their recipes in search
-order. Pass a path to `amplihack recipe run` to select a specific file.
+`amplihack recipe run <name>` uses the first matching file in search order.
+`amplihack recipe list` shows the last parsed recipe with that name, which
+may be a different file. Pass a path to `amplihack recipe run` to choose the file.
 
 ## Related Documentation
 

@@ -35,11 +35,11 @@ Approximately 20 minutes.
 
 Create `tutorial_learning_agent.py`:
 
-```rust
+```python
 import asyncio
 from pathlib import Path
 
-// use amplihack_domain_agents:: LearningAgent
+from amplihack.agents.goal_seeking.learning_agent import LearningAgent
 
 
 CONTENT = """
@@ -111,7 +111,7 @@ You should see four outputs:
 
 The call to:
 
-```rust
+```python
 await agent.answer_question("What version shipped in February 2026?")
 ```
 
@@ -128,7 +128,7 @@ For a direct recall question, temporal code generation is usually not involved.
 
 The call to:
 
-```rust
+```python
 await agent.answer_question_agentic(
     "How did the Project Atlas version change from January 2026 to March 2026?"
 )
@@ -150,7 +150,7 @@ adds the temporal and refinement layers:
 The Python goal-seeking package contains these modules:
 
 ```text
-crates/amplihack-agent-core/
+src/amplihack/agents/goal_seeking/
 ├── learning_agent.py
 ├── learning_ingestion.py
 ├── answer_synthesizer.py
@@ -170,11 +170,11 @@ Keep this rule in mind:
 
 ## Step 7: Run the goal-seeking validation suite
 
-From the repository root:
+Run these commands from the root of the Python amplihack checkout.
 
 ```bash
-ruff check crates/amplihack-agent-core/ tests/agents/goal_seeking
-pyright crates/amplihack-agent-core/ tests/agents/goal_seeking
+ruff check src/amplihack/agents/goal_seeking tests/agents/goal_seeking
+pyright src/amplihack/agents/goal_seeking tests/agents/goal_seeking
 python -m pytest tests/agents/goal_seeking/
 ```
 

@@ -1,8 +1,8 @@
-# Drive a Hive from a Prompt
+# Feed and Evaluate a Hive Locally
 
-Use the Rust handlers to feed prompts and evaluate answers locally. Each
-handler creates its own `LocalEventBus`. A feed call does not populate a
-later evaluation. The binary has no `hive` subcommand.
+The Rust feed handler cycles through built-in content for `turns` events.
+Feed and evaluation each use a separate `LocalEventBus`, so a feed call
+does not populate a later evaluation. The binary has no `hive` subcommand.
 
 ## Before you start
 
