@@ -65,7 +65,7 @@ Success returns zero and reports skill and text-file counts plus detector regres
 
 Directory symlinks are not recursively followed, avoiding duplicate coverage and cycles. Accessible file links are read; shared linked directories are covered through their canonical targets. Binary content is excluded from text scanning. Broken links and unreadable assets are recorded in the audit rather than reported as audited content.
 
-The reviewed inventory has 123 top-level and seven nested skills, 537 accessible canonical text paths, and 323 mirror text paths containing 81 mirrored skills. Shared README links count as text paths. Two `outside-in-testing` links, `scripts` and `tests`, target missing `qa-team` directories and have no accessible contents to scan.
+Shared README links count as text paths.
 
 ## Maintaining coverage
 
@@ -164,8 +164,9 @@ Compare an independent recursive inventory with production loader results by
 exact name, resolved directory and prompt body. Equal counts alone cannot
 detect a substituted skill. Check supporting YAML as data without executing
 embedded example commands.
-Check that mirrored skills are byte-identical and that changed documentation
-preserves the skill’s behavior. A neutrality scan cannot establish either.
+Check mirrors for byte identity only where the contract requires it, as for
+`default-workflow`. Check that documentation changes preserve skill behavior.
+A neutrality scan cannot establish either.
 
 Validation evidence identifies the tested revision, command, exit code, exact
 coverage, YAML counts and exclusions, review findings, and unavailable tooling.

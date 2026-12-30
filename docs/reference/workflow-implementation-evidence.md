@@ -21,8 +21,8 @@ non-fatal degrade.
 - [Terminal-action policy: FATAL vs DEGRADE](#terminal-action-policy-fatal-vs-degrade)
 - [The FATAL allowlist](#the-fatal-allowlist)
 - [Gate inventory](#gate-inventory)
-- [`implementation-terminal-evidence` (Flavor A)](#implementation-terminal-evidence-flavor-a)
-- [`step-17a-testing-evidence-gate` (Flavor B)](#step-17a-testing-evidence-gate-flavor-b)
+- [`implementation-terminal-evidence`](#implementation-terminal-evidence)
+- [`step-17a-testing-evidence-gate`](#step-17a-testing-evidence-gate)
 - [Degrade output contract](#degrade-output-contract)
 - [Security invariants](#security-invariants)
 - [Regression contract](#regression-contract)
@@ -153,9 +153,7 @@ A bundled-helper site degrades **only** when both are true:
   a loud abort surfaces the break without discarding the branch. These keep their
   terminal `exit 1`/`exit 2`.
 
-Every site carries the canonical 6-tier ladder regardless of terminal action, so
-the helper is always found at the install root; the terminal only fires on a
-genuinely broken install. A single site never mixes both terminal actions.
+Each lookup ends with one terminal action if the helper cannot be found.
 
 ---
 
@@ -176,7 +174,7 @@ regression that the [fatal-allowlist test](#regression-contract) rejects.
 `step-17a-testing-evidence-gate` is **not** on the allowlist: a genuine
 code-verification failure it detects is still fatal, but "no work needed" and
 "evidence tool unresolvable" are degrades (see
-[Flavor B](#step-17a-testing-evidence-gate-flavor-b)).
+[the testing evidence gate](#step-17a-testing-evidence-gate)).
 
 ---
 
@@ -192,7 +190,7 @@ code-verification failure it detects is still fatal, but "no work needed" and
 
 ---
 
-## `implementation-terminal-evidence` (Flavor A)
+## `implementation-terminal-evidence`
 
 Step in `workflow-tdd.yaml`. It records terminal evidence that implementation
 completed (or was a legitimate no-op). It is **bookkeeping**, so it degrades.
@@ -222,7 +220,7 @@ rejects insufficient implementation evidence.
 
 ---
 
-## `step-17a-testing-evidence-gate` (Flavor B)
+## `step-17a-testing-evidence-gate`
 
 Step in `workflow-pr-review.yaml`. It checks that Step 13 (outside-in local
 testing) produced evidence before the PR-review phase. It resolves to one
@@ -302,8 +300,8 @@ Test files:
 
 | File | Focus |
 | --- | --- |
-| `test-issue-962-implementation-evidence-fallback.sh` | Flavor A 6-tier ladder + degrade (no bare `exit 2`) for `implementation-terminal-evidence`. |
-| `test-issue-962-step17a-testing-evidence-gate.sh` | Flavor B three-outcome behavior (pass / degrade / fatal-on-failure-verdict). |
+| `test-issue-962-implementation-evidence-fallback.sh` | Helper lookup and fallback for `implementation-terminal-evidence` (no bare `exit 2`). |
+| `test-issue-962-step17a-testing-evidence-gate.sh` | Testing evidence passes, degrades or stops on a failure verdict. |
 | `test-issue-962-runtime-artifact-ladders.sh` | Canonical `REPO_PATH` ladder tiers across finalize/publish/worktree/refactor-review/tdd; the git-toplevel variant (no `REPO_PATH`) for pr-review `step-18c`; and dynamic install-root (`~/.amplihack`) resolution. |
 | `test-issue-962-fatal-allowlist-preserved.sh` | `step-08c`, `step-19c`, 7 git-identity sites still fatal; converted gates degrade; CI wired. |
 | `test-issue-962-skill-mirror-parity.sh` | Both `SKILL.md` mirrors stay byte-identical and document the policy. |

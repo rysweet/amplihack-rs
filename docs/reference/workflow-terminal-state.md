@@ -220,12 +220,6 @@ canonical strings.
 | `HOLLOW_SUCCESS` | No | The recipe appeared successful but lacked implementation, verification, publish, or valid no-op evidence. |
 | `INCOMPLETE` | No | Work remains and no more specific terminal failure state applies. |
 
-> **Retired:** `FAILED_FINALIZER_OUTPUT` no longer exists. Terminal
-> classification is derived from typed evidence, so an agentic finalizer can no
-> longer produce a machine-control parse failure. Reporting-step failures now
-> classify as `FAILED_REPORTING` (durable evidence preserved), and malformed
-> deterministic evidence classifies as `FAILED_INVALID_EVIDENCE`.
-
 > **Vocabulary scope:** `MANUAL_REQUIRED` and `BLOCKED_MANUAL_PROVIDER` are part
 > of this broader terminal-state vocabulary but are not emitted by the agentic
 > finalizer's own classifier. They reach a finalization result only through
@@ -450,8 +444,7 @@ The guard list lives in the comment above `resolve_open_pr_for_current_branch`
 in `amplifier-bundle/tools/workflow_final_status.sh`. The code is the
 authority; this page does not repeat the list.
 
-**Fail closed.** The lookup changes nothing, and the run fails exactly as it
-did before, when any of the following is true:
+**Fail closed.** The lookup supplies no PR evidence in these cases:
 
 - the worktree path is set but missing
 - the worktree path is unset and the current directory is the `REPO_PATH`
@@ -464,12 +457,11 @@ did before, when any of the following is true:
 - no same-repository PR has the worktree's `HEAD` as its head commit
 - the URL and number do not agree with each other or with the origin repository
 
-Failures print one fixed-phrase line on `stderr`,
-`WARNING: branch PR lookup failed: <reason>`. When the lookup is skipped
-because the worktree or branch cannot be established, it prints
-`INFO: branch PR lookup skipped: <reason>` instead, so a
-`FAILED_MISSING_TERMINAL_EVIDENCE` result says which check stopped it. The
-lookup never writes to `stdout`.
+On failure, the diagnostic on `stderr` begins with
+`WARNING: branch PR lookup failed`. If the worktree or branch cannot be
+established, it begins with `INFO: branch PR lookup skipped`. The reason
+identifies which check stopped the lookup. The lookup never writes to
+`stdout`.
 
 **Effect.** A validated PR sets `PR_URL`, `PR_NUMBER` and
 `PUBLISH_STATE=EXISTING_OPEN_PR`. It is evidence, not proof:
@@ -858,10 +850,8 @@ The sub-recipe has three steps.
 the `terminal_adjudication` step output), and adjudicates from the
 collected evidence whenever the scope match misses — including on the
 `strict-terminal-state` path, which reaches the same helper without an agent
-verdict and so gets the deterministic half of the contract. Outstanding open
-PRs are printed as `outstanding_pr=#N …` lines **whatever the verdict** — the
-incident's `no_scoped_pr` message named neither the PR that had merged nor the
-two left dangling.
+verdict and so gets the deterministic half of the contract. Every verdict
+lists outstanding open PRs as `outstanding_pr=#N …` lines.
 
 ### Other gates
 

@@ -225,8 +225,8 @@ unscanned whether XPIA is on or off.
 
 ## Accepted risks with XPIA off
 
-With XPIA off, only steps 0 and 2 to 7 run. The XPIA check no longer
-blocks the following calls:
+With XPIA off, only steps 0a, 0b, 2 and 4 to 7 run. These checks allow
+the following calls:
 
 | Tool call | Example |
 | --------- | ------- |

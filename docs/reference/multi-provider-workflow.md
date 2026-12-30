@@ -135,7 +135,7 @@ adaptable judgment:
 | Provider classification | `amplihack workflow detect-provider` |
 | Tracking-item parsing and creation | `workflow-prep.yaml` |
 | Change-request publication | `amplihack workflow change-request publish` |
-| Stale change-request cleanup | `amplihack workflow cleanup-stale` |
+| Stale change-request cleanup plan | `amplihack workflow cleanup-stale` returns a plan only. `--apply` warns and changes nothing. |
 | Final terminal assessment | `amplihack workflow terminal-state` |
 
 ## Examples

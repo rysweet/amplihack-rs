@@ -114,9 +114,8 @@ lookup runs again as a plain listing of the newest open issues without
 instead of duplicated. See
 [Exact-title reuse](workflow-tracking-issue-selection.md#exact-title-reuse).
 
-This replaces the earlier fuzzy match, which reused the first search hit for
-the first 100 characters of the title and could attach a run to an unrelated
-issue.
+Exact matching prevents a shared title prefix from attaching a run to an
+unrelated issue.
 
 ## smart-orchestrator gap
 
@@ -135,7 +134,8 @@ files a new issue regardless of whether an identical one already exists.
 
 ## Rust-side dedup
 
-The [deduplication module](../../crates/amplihack-hooks/src/issue_dedup.rs) uses
+No recipe or hook calls the Rust deduplication module.
+The [module](../../crates/amplihack-hooks/src/issue_dedup.rs) uses
 `IssueClient` to search by fingerprint, create issues and add comments.
 `Fingerprint::from_error_class` takes the first six bytes of the SHA-256
 digest of `error_type|headline|location` and encodes them as hex.

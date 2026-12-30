@@ -149,8 +149,8 @@ stderr or provider CLI prose. Stderr is diagnostic only.
 
 ## Change-request model
 
-`change-request publish` and `change-request status` return
-`data.change_request` when a provider-native change request exists:
+`change-request publish` returns `data.change_request` when it creates or
+reuses a provider-native change request.
 
 ```json
 {
@@ -158,7 +158,7 @@ stderr or provider CLI prose. Stderr is diagnostic only.
   "provider": "GitHub",
   "operation": "PublishChangeRequest",
   "status": "Succeeded",
-  "next_action": "Wait for required checks and review.",
+  "next_action": "GitHub pull request created and verified.",
   "warnings": [],
   "data": {
     "change_request": {
@@ -169,6 +169,12 @@ stderr or provider CLI prose. Stderr is diagnostic only.
       "source_branch": "feat/auth-timeout",
       "base_branch": "main",
       "head_sha": "1d2c3b4a"
+    },
+    "manual_action": null,
+    "capabilities": {
+      "tracking_items": "Automated",
+      "change_requests": "Automated",
+      "stale_cleanup": "Automated"
     }
   }
 }
@@ -240,7 +246,9 @@ Validation rules:
 
 ## Stale cleanup model
 
-`cleanup-stale` supports dry-run and apply modes:
+`cleanup-stale` reads a JSON array from the `--candidates` file or uses an
+empty list. Both modes only plan cleanup. `--apply` always warns. It reports
+`ManualRequired` if any request qualifies for closure.
 
 ```bash
 amplihack workflow cleanup-stale \
@@ -257,30 +265,20 @@ Dry-run result:
   "provider": "GitHub",
   "operation": "CleanupStale",
   "status": "Succeeded",
-  "next_action": "Run again without --dry-run to close 2 superseded pull requests.",
+  "next_action": "Cleanup plan completed without provider mutations.",
   "warnings": [],
   "data": {
     "provider": "GitHub",
     "mode": "DryRun",
-    "actions": [
-      {
-        "change_request_id": "791",
-        "action": "WouldCloseAsSuperseded",
-        "reason": "dry-run: workflow-owned superseded change request is eligible"
-      }
-    ],
+    "actions": [],
     "mutations_executed": 0
   }
 }
 ```
 
-The cleanup helper mutates provider state only when:
-
-1. the provider adapter supports the action,
-2. the candidate matches scoped workflow identity,
-3. the agentic stale decision contract validates with high confidence,
-4. dry-run output has already identified the same candidate/action pair, and
-5. provider mutation succeeds and returns durable evidence.
+`WouldCloseAsSuperseded` requires an open request, the minimum age, both
+workflow and supersession labels, and no meaningful unmerged diff.
+Other requests get `Skip`.
 
 ## Manual and blocked transitions
 
@@ -290,7 +288,7 @@ and terminal output:
 | Helper result | Helper exit | Recipe behavior | Terminal-state mapping |
 | --- | --- | --- | --- |
 | `status=Succeeded` with durable evidence | `0` | Continue and persist `data`. | A later gate may emit a success terminal state if all required evidence is present. |
-| `status=ManualRequired` | `0` for operation helpers | Persist `data.manual_action`, surface `next_action`, and stop any automated provider mutation path. | Required publication/finalization gates emit `MANUAL_REQUIRED`, `terminal_success=false`, and nonzero gate exit. |
+| `status=ManualRequired` | `0` for operation helpers | Persist `data.manual_action` when present, surface `next_action`, and stop any automated provider mutation path. | Required publication/finalization gates emit `MANUAL_REQUIRED`, `terminal_success=false`, and nonzero gate exit. |
 | `status=BlockedManualProvider` | `2` | Surface the blocker and do not switch to another provider. Recipes should still parse JSON before failing. | Required gates emit `BLOCKED_MANUAL_PROVIDER`, `terminal_success=false`, and nonzero gate exit. |
 | `status=Failed` | `1` | Fail closed. Recipes should still parse JSON before failing. | Required gates emit the most specific `FAILED_*` state. |
 

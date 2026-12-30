@@ -49,13 +49,13 @@ task-oriented guidance is in the
 - [The timed parts that remain](#the-timed-parts-that-remain)
 - [A wait has no length setting](#a-wait-has-no-length-setting)
 - [Codex limit messages](#codex-limit-messages)
+- [Removed endings](#removed-endings)
 - [Harness overflow](#harness-overflow)
     - [When a step overflows](#when-a-step-overflows)
     - [Which harness runs it](#which-harness-runs-it)
     - [Later steps of the run](#later-steps-of-the-run)
     - [A limit on the overflow harness](#a-limit-on-the-overflow-harness)
     - [What is recorded](#what-is-recorded)
-- [Removed endings](#removed-endings)
 - [Limits of this behaviour](#limits-of-this-behaviour)
 
 ## What ends a step and what does not

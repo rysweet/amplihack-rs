@@ -21,14 +21,17 @@ Field-level contract for configurable timeout handling, durable workstream state
 ## Contract Status
 
 - `ParallelOrchestrator.monitor()` enforces configurable runtime budgets and transitions over-budget workstreams to resumable lifecycle states instead of deleting them.
-- The orchestrator provides a progress path under `tmp_base/state/` to each recipe workstream.
+- Each recipe workstream gets a progress file path in `state/`.
 - `timeout_policy`, `lifecycle_state`, and `checkpoint_id` are shipped contract names for automation, reporting, and cleanup decisions.
 
 ---
 
 ## Workstream Identity
 
-The preserved workstream is keyed by its `issue` value.
+Workstreams live in `amplihack-workstreams` under the system temporary
+directory. On Linux, this is `$TMPDIR/amplihack-workstreams` when `TMPDIR`
+is set and `/tmp/amplihack-workstreams` otherwise. Both tables use paths relative
+to that directory.
 
 | Asset                            | Ownership rule                                                    |
 | -------------------------------- | ----------------------------------------------------------------- |
@@ -39,7 +42,7 @@ The preserved workstream is keyed by its `issue` value.
 
 Rules:
 
-- same `issue` + same `tmp_base` means the same resumable workstream
+- the same `issue` in the same directory identifies the same resumable workstream
 - change either one and you have created a new workstream
 - branch name, task text, or description may evolve, but identity must remain stable across retry, cleanup, and report paths
 
@@ -84,28 +87,18 @@ Use `lifecycle_state` to distinguish an interrupted run from a terminal failure.
 
 ## Durable State Layout
 
-The multitask orchestrator stores resumable state under:
-
-```text
-<tmp_base>/state/
-```
-
-With the default temporary base:
-
-```text
-/tmp/amplihack-workstreams/state/
-```
-
 ### File Layout
 
-| Path                                          | Purpose                                                                                  |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `<tmp_base>/ws-<issue>/`                      | Preserved workstream directory containing launcher files and local workstream artifacts. |
-| `<tmp_base>/log-<issue>.txt`                  | Persistent log for the workstream.                                                       |
-| `<tmp_base>/state/ws-<issue>.json`            | Canonical durable workstream state file.                                                 |
-| `<tmp_base>/state/ws-<issue>.progress.json`   | Durable progress sidecar keyed by workstream identity.                                   |
+| Path                               | Purpose                                                                                  |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| `ws-<issue>/`                      | Preserved workstream directory containing launcher files and local workstream artifacts. |
+| `log-<issue>.txt`                  | Persistent log for the workstream.                                                       |
+| `state/ws-<issue>.json`            | Canonical durable workstream state file.                                                 |
+| `state/ws-<issue>.progress.json`   | Durable progress sidecar keyed by workstream identity.                                   |
 
 ### Example state file fields
+
+This example uses `/tmp` as the system temporary directory.
 
 ```json
 {
@@ -129,7 +122,7 @@ With the default temporary base:
 
 ### Rules
 
-- Writes are atomic and rooted under `tmp_base/state/`.
+- State writes use atomic replacement in `state/`.
 - Startup reuses an existing work directory when saved state exists and is not cleanup-eligible.
 - Logs are retained independently of the workstream directory.
 
@@ -164,7 +157,7 @@ Resume is checkpoint-boundary based.
 When a rerun finds:
 
 - the same workstream identity
-- preserved `ws-*` and state files under the same `tmp_base`
+- preserved `ws-<issue>/` and state files in the same `amplihack-workstreams` directory
 - a resumable lifecycle state
 
 the orchestrator reuses the saved worktree and injects the saved resume metadata into the nested workflow run.
@@ -199,7 +192,7 @@ The feature relies on these invariants:
 - timeout and resume decisions use durable orchestrator-owned signals
 - `lifecycle_state` is persisted explicitly instead of inferred from log text
 - timeout alone never marks a workstream cleanup-eligible
-- state and progress sidecars are rooted under `tmp_base/state/`
+- state files and progress sidecars share the `state/` directory
 - state writes use atomic replace semantics
 - preserved worktrees are reused, not reconstructed from logs
 

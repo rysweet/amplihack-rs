@@ -36,18 +36,18 @@ manual merge.
 | `issue_requirements` | string | Yes | Acceptance criteria for the readiness surfaces under recovery. |
 | `expected_gh_account` | string | Required for GitHub mutation | Exact GitHub login allowed to publish or finalize. |
 
-Example using PR 579:
+Example for a fictional pull request in `example/widget`:
 
 ```bash
-EXPECTED_HEAD_SHA="$(gh pr view 579 --json headRefOid --jq .headRefOid)"
+EXPECTED_HEAD_SHA="$(gh pr view 42 --json headRefOid --jq .headRefOid)"
 
 amplihack recipe run default-workflow \
-  -c "repo_path=/home/user/src/amplihack-rs" \
-  -c "pr_number=579" \
-  -c "existing_branch=fix/issues-577-578-copilot-hooks-and-additive-copy" \
+  -c "repo_path=$PWD" \
+  -c "pr_number=42" \
+  -c "existing_branch=fix/restore-hooks" \
   -c "expected_head_sha=${EXPECTED_HEAD_SHA}" \
-  -c "task_description=Recover PR #579 after interrupted workflow; resolve Copilot hook readiness and additive-copy readiness only; do not manually merge" \
-  -c "issue_requirements=#577: Copilot plugin and native hooks are staged, registered, idempotent, and verified. #578: mapped framework directories replace stale amplihack-owned trees safely, preserve rollback, and guard source/destination aliasing."
+  -c "task_description=Recover PR #42 after interruption. Check only Copilot hooks and additive copy. Leave merging to the workflow." \
+  -c "issue_requirements=#35: Copilot plugin and native hooks are staged, registered, idempotent, and verified. #36: mapped framework directories replace stale amplihack-owned trees safely, preserve rollback, and guard source/destination aliasing."
 ```
 
 `pr_number` and `existing_branch` are identity fields. A mismatch is a blocker
@@ -81,13 +81,13 @@ The workflow records PR identity under `pr_recovery`:
 ```json
 {
   "pr_recovery": {
-    "repository": "rysweet/amplihack-rs",
-    "pr_number": 579,
-    "existing_branch": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+    "repository": "example/widget",
+    "pr_number": 42,
+    "existing_branch": "fix/restore-hooks",
     "branch_reused": true,
     "replacement_branch_created": false,
     "manual_merge_performed": false,
-    "issue_numbers": [577, 578]
+    "issue_numbers": [35, 36]
   }
 }
 ```
@@ -449,8 +449,8 @@ Classification rules:
 ```json
 {
   "workflow_publish": {
-    "target_pr": 579,
-    "target_branch": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+    "target_pr": 42,
+    "target_branch": "fix/restore-hooks",
     "changes_required": true,
     "pushed": true,
     "replacement_branch_created": false,
@@ -474,7 +474,7 @@ Rules:
 ```json
 {
   "workflow_finalize": {
-    "pr_number": 579,
+    "pr_number": 42,
     "final_status": "ready",
     "hook_readiness": "ready",
     "additive_copy_readiness": "ready",
@@ -497,8 +497,8 @@ no-op decision instead of relying on the absence of a diff:
 ```json
 {
   "workflow_finalize": {
-    "pr_number": 579,
-    "head_sha": "8fb46865fb4412038b9313a62c02cc5aa0693132",
+    "pr_number": 42,
+    "head_sha": "0123456789abcdef0123456789abcdef01234567",
     "final_status": "ready",
     "changes_required": false,
     "files_modified": [],
@@ -510,7 +510,7 @@ no-op decision instead of relying on the absence of a diff:
       "test": "in_progress",
       "merge_state": "blocked"
     },
-    "no_op_justification": "No workflow-owned hook or additive-copy readiness changes are required at head 8fb46865fb4412038b9313a62c02cc5aa0693132. Lint/Format and build checks are green; Test is still naturally in progress and branch protection keeps the merge state blocked, so the PR is workflow-ready but not merge-ready.",
+    "no_op_justification": "No workflow-owned hook or additive-copy readiness changes are required at head 0123456789abcdef0123456789abcdef01234567. Lint/Format and build checks are green; Test is still naturally in progress and branch protection keeps the merge state blocked, so the PR is workflow-ready but not merge-ready.",
     "manual_merge_performed": false,
     "merge_bypass_performed": false,
     "nested_default_workflow_launched": false

@@ -359,4 +359,4 @@ silently. The static checks and the helper unit test do not need the runner.
   values reach Bash steps as `RECIPE_VAR_*`
 - [Large Payload Delivery](./large-payload-delivery.md#reading-a-context-value-in-a-bash-step):
   `write_context_value` and its exit codes
-- An unset `is_critical_code` can skip both routes.
+- If `is_critical_code` is unset, the run fails before routing.

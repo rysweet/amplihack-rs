@@ -35,7 +35,6 @@ review does not establish a goal status. The workflow extracts structured
 fields with `orch helper extract-json` and `extract-field`, then normalizes
 verdicts centrally. Recipe conditions read intent and outcome from
 agent-emitted `parse_json` fields.
-messages, and issue-referenced defensive branches did not.
 
 ## The canonical extraction pipeline
 

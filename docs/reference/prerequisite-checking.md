@@ -358,7 +358,7 @@ This separation ensures users see all options but only vetted commands can be ex
 
 ### Why Unified InstallationResult?
 
-Previously had duplicate dataclass definitions causing TypeErrors. Consolidated to single source of truth with all necessary fields.
+A shared result type gives installers and callers the same fields and prevents type mismatches.
 
 ### Why Handle PermissionError?
 

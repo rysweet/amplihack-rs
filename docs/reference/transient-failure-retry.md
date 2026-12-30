@@ -66,10 +66,9 @@ Six rules matter more than the tables:
   costs one run; an unbounded retry of an impossible step costs the whole budget
   and hides the real failure.
 
-Evidence is drawn from the tail of the **failed** steps — their `error`, their
-captured stdout/stderr — plus the runner's own stderr tail. In the reported
-incident the step's `error` said only `agent step failed: amplihack claude
-failed (exit 1)`; the 529 was in the captured stdout, which is why both are read.
+The classifier reads the tail of each **failed** step’s `error`, stdout and
+stderr, plus the runner’s stderr tail. A generic exit error can leave the
+HTTP 529 response visible only in captured stdout.
 
 ### Usage-limit markers
 
