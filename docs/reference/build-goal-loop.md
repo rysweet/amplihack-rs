@@ -84,7 +84,7 @@ launch commands keep working. These include `no_merge` and
 | `issue_number`, `closing_reference` | Shown in the reading and allowed in pull request text |
 | `checks_watch_interval` | Seconds between CI reads during `wait`. Defaults to 120. See [CI check interval](./autodrive-goal-loop.md#ci-check-interval). |
 | `strict_delivery`, `allow_no_op` | Passed through |
-| `no_merge`, `finalization_handoff` | Accepted and ignored. A build never merges, and the run always ends with the pull request open (see [How a build ends](#how-a-build-ends)). |
+| `no_merge`, `finalization_handoff` | Accepted and ignored. A build never merges (see [How a build ends](#how-a-build-ends)). |
 
 Outputs:
 

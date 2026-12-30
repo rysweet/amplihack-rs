@@ -3,7 +3,10 @@
 The final Crusty agent decides whether the current review objective is complete
 before convergence evaluation. This module validates that decision and either
 returns objective completion or launches the trusted evaluator. Follow-up filing
-and phase completion remain separate driver operations.
+and phase completion remain separate driver operations. These steps run only for
+a caller of `autodrive-crusty-round` that sets `autodrive_completion_state`; the
+goal loop's [`review` action](../../../../../../docs/reference/autodrive-goal-loop.md#actions)
+does not.
 
 The public CLI is `amplihack orch helper autodrive-completion-{prepare,seal,write,dispatch}`:
 
@@ -23,11 +26,9 @@ The public CLI is `amplihack orch helper autodrive-completion-{prepare,seal,writ
   `MINOR_ONLY` completion returns `DONE`, `source=objective-completion` and
   `evaluator_invoked=false`. An atomic receipt prevents repeat dispatch.
 
-`evaluate` is never refused: a round that this module's own predicate would
-have completed still reaches the evaluator, which costs one invocation, where
-refusing it ended the whole drive with `INVALID_DECISION` (#2814). The check
-runs in the other direction only, on a completion claim the evidence cannot
-carry. The evaluator runs with typed process
+`evaluate` is never refused, because refusing it ended the whole drive with
+`INVALID_DECISION`. Only a completion claim that the evidence cannot carry is
+refused. The evaluator runs with typed process
 arguments, file-backed context, the captured sibling depth and inherited policy
 ceiling. Its log parser follows the runner formatter contract; terminal refusal,
 usage-limit and orphaning classifications retain their meanings. An evaluator
@@ -37,10 +38,6 @@ The Unix private-file layer uses descriptor-relative no-follow access and checks
 ownership, permissions, bounds and file type. Same-user arbitrary code execution
 is outside this integrity boundary. Other platforms fail explicitly.
 
-This README is the reference for these steps. The `review` action of the
-[goal loop](../../../../../../docs/reference/autodrive-goal-loop.md#actions)
-supplies no completion state, so its rounds do not use them; they run for a
-caller of `autodrive-crusty-round` that sets `autodrive_completion_state`.
 Regression tests execute the extracted YAML and production helpers with only
 agent and GitHub boundaries stubbed. A separate ignored live-agent test executes
 the actual next-action prompt for controlled delivery validation.

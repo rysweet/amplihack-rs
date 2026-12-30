@@ -526,7 +526,7 @@ The run then ends as for any `BLOCKED_CI` ([below](#how-a-run-ends-when-it-canno
 standalone, `validate-agentic-finalization` fails for its recovery agent,
 whose goal tells it to read the failing check and complete the owner and the
 step in its hand-off; inside auto-drive, with a pull request number, the pull
-request is handed to the merge-ready loop. A missing sentence decides nothing.
+request is handed to the goal loop. A missing sentence decides nothing.
 The run ends on the cause the assessment judged the run cannot fix.
 
 `pr_number` is required with it. Without a pull request number the state
@@ -770,7 +770,7 @@ The run ends through the path it already had, with no new exit code:
 The line is built only from the already-cleaned `reason` and `next_action`, so
 that the owner and the step survive step recovery's 2,000-character excerpt.
 Under [auto-drive](#auto-drive-finalization-hand-off) the same state
-is handed to the merge-ready loop with exit `0` instead.
+is handed to the goal loop with exit `0` instead.
 
 Run output for the example above:
 
@@ -1013,7 +1013,7 @@ Tests assert on those SHAs and identifiers, never on wording.
 | The repair was left unfinished, with no cause named that the run cannot fix | Not a terminal state: `CI_REPAIR_UNFINISHED` makes the runner start one fresh pass, and the state follows from the pass that decides. When that pass is unfinished too, `continue-ci-repair`'s recovery agent decides whether to start another | The decision of that pass, or the recovery record naming `continue-ci-repair`. |
 | The assessment crashed, or answered prose | Not a terminal state: the runner starts one fresh pass. When it decides nothing either, `continue-ci-repair` goes to its recovery agent, which judges whether to start another | The recovery record names `continue-ci-repair`, and the line carries the fresh session's answer. |
 | `EXISTING_OPEN_PR` decided with no pull request named | `FAILED_MISSING_TERMINAL_EVIDENCE` (no decision) | The facts and a reason quoting the `pr_number` that came back. |
-| `BLOCKED_CI` decided with no cause or no owner's step | `BLOCKED_CI`, not refused; the recovery agent completes the owner and the step in its hand-off. Inside auto-drive, with a pull request number, handed to the merge-ready loop | A reason or next action naming which of the two sentences the assessment left out. |
+| `BLOCKED_CI` decided with no cause or no owner's step | `BLOCKED_CI`, not refused; the recovery agent completes the owner and the step in its hand-off. Inside auto-drive, with a pull request number, handed to the goal loop | A reason or next action naming which of the two sentences the assessment left out. |
 
 A real failure ends the run and exits `1`.
 
@@ -1478,8 +1478,9 @@ recipe that called `default-workflow`. `BLOCKED_CI` names a cause the
 run could not fix itself, because a CI it can fix is repaired before finalization
 decides. Under
 [auto-drive](auto-drive-to-merge.md)
-a published, open PR is exactly what the later crusty and merge-ready loops
-review and fix, so `autodrive-build` asks finalization to hand the PR on
+a published, open PR is exactly what the later
+[goal loop](autodrive-goal-loop.md) reviews and fixes, so `autodrive-build`
+asks finalization to hand the PR on
 instead of ending the run. The classification does not change: the state is
 unchanged and `terminal_success` is still
 `"false"`. Only the exit code and one field differ.
@@ -1494,25 +1495,20 @@ exactly as before.
 | 1 | The state is `BLOCKED_CI`, `FAILED_IMPLEMENTATION` or `FAILED_REPORTING`, matched exactly by `finalization_handoff_allowed`. | `workflow_finalization_handoff.sh` |
 | 2 | `RECIPE_VAR_finalization_handoff` is exactly `true`. Only `autodrive-build` step-02 sets it; `default-workflow.yaml` declares it `""`. | `finalization_handoff_flag` |
 | 3 | `pr_number` passes `_finalization_pr_number_valid`. This is the number `assess-finalization` returned. | Validator state |
-| 4 | For `FAILED_IMPLEMENTATION` and `FAILED_REPORTING` only: `assess-finalization` named a pull request, in canonical form, with the failure it decided (`open_pr_confirmed_number`). There is no live open-PR check: the agent read the request back after deciding, and that number is what the loops are handed. It is checked again before any hand-off is acted on -- `autodrive_build_handoff` refuses a pull request that is not `OPEN`. | `finalization_try_handoff_open_pr` |
+| 4 | `assess-finalization` named a pull request, in canonical form, with the failure it decided (`open_pr_confirmed_number`). There is no live open-PR check: the agent read the request back after deciding, and that number is what the goal loop is handed. It is checked again before any hand-off is acted on -- `autodrive_build_handoff` refuses a pull request that is not `OPEN`. | `finalization_try_handoff_open_pr` |
 
-The `BLOCKED_CI` exit uses it through the assessment's own decision; the prior-state
-probe does not produce `BLOCKED_CI`, so a `BLOCKED_CI` without a
-`pr_number`, with the flag on, fails with no hand-off. The default `FAILED_IMPLEMENTATION` exit and the reporting-path
-`FAILED_IMPLEMENTATION` exit use it through
-`finalization_fail_or_handoff_open_pr`; the `FAILED_REPORTING` exit calls
-`finalization_try_handoff_open_pr` and otherwise emits its own result, which
-keeps `finalizer_output_valid=true`. The other prior-state blockers
+All three states use it through `finalization_fail_or_handoff_open_pr`, with the
+state the assessment decided. Without a `pr_number`, or when the flag is off,
+the validator fails closed. The other prior-state blockers
 (`FAILED_MEANINGFUL_DIFF`, `FAILED_CLOSED_UNMERGED`,
 `FAILED_PR_METADATA_UNAVAILABLE`, `FAILED_INVALID_INPUT`,
 `FAILED_WRONG_BRANCH`), `FAILED_DIRTY_WORKTREE`, and every other failure keep
-`exit 1` with the flag on. So does a `FAILED_IMPLEMENTATION` or
-`FAILED_REPORTING` that named no pull request.
+`exit 1` with the flag on.
 
 ### Result
 
-The result is the normal `BLOCKED_CI` result with `handoff` added, and the
-validator exits `0`:
+The result is the normal failure result for the state with `handoff` added,
+and the validator exits `0`. For `BLOCKED_CI`:
 
 ```text
 terminal_success=false
@@ -1526,7 +1522,7 @@ handoff=merge_ready_loop
 ```
 
 stderr gets `INFO: #1714: BLOCKED_CI handed to the merge-ready loop (PR #134)`
-(or `FAILED_IMPLEMENTATION` in place of `BLOCKED_CI`).
+(or one of the other two states in place of `BLOCKED_CI`).
 That line is for people; no step decides anything from it.
 `workflow_finalization_complete.sh` nests the whole object, so
 `.workflow_result.handoff` reaches the caller without further changes.
@@ -1573,7 +1569,7 @@ The hand-off also depends on the opposite case: the value `"true"` that
 `autodrive-build` step-02 passes to its `default-workflow` sub-recipe must
 override `default-workflow.yaml`'s declared `""`. If the runner does not
 apply it, the flag is never on, the hand-off never happens, and an auto-drive
-build that ends `BLOCKED_CI` or `FAILED_IMPLEMENTATION` fails closed.
+build that ends in one of the three states fails closed.
 
 A standalone run with red CI repairs it and ends on green. A standalone run whose
 assessment names a cause it cannot fix ends:
@@ -1627,7 +1623,7 @@ compatibility.
 | --- | --- | --- |
 | `finalizer_schema_version` | Constant `1` | Evidence/result schema version. No longer read from agent stdout. |
 | `finalizer_confidence` | Constant `high` on classified success, `low` otherwise | Retained for shape compatibility only. Confidence is not supplied by the agent and is not a gate. |
-| `finalizer_output_valid` | Constant `true` | The narrative is an opaque artifact that is always "valid" because it is never parsed. Retained for shape compatibility only. |
+| `finalizer_output_valid` | `true` on classified success, `false` otherwise | Follows the classification, not the narrative, which is never parsed. Retained for shape compatibility only. |
 
 The narrative artifact is exposed separately as `agentic_finalizer_narrative`
 for human reading and is not part of the machine-control result.
@@ -1636,8 +1632,8 @@ for human reading and is not part of the machine-control result.
 
 No feature flag is required. Agentic finalization is part of the
 Azure DevOps route of `default-workflow`. The one flag below changes only the exit
-code of a `BLOCKED_CI` result, or of a `FAILED_IMPLEMENTATION` on a confirmed
-open PR. Only `autodrive-build` sets it, and the build loop ignores it.
+code of a `BLOCKED_CI`, `FAILED_IMPLEMENTATION` or `FAILED_REPORTING` result
+that names a pull request. Only `autodrive-build` sets it, and the build loop ignores it.
 
 | Setting or tool | Required when | Notes |
 | --- | --- | --- |
@@ -1647,7 +1643,7 @@ open PR. Only `autodrive-build` sets it, and the build loop ignores it.
 | `jq` | Always | Required for building and reading the deterministic evidence document and typed markers. Not used to parse agent narrative. |
 | `gh` | GitHub PR metadata path | Required only when a GitHub PR URL or GitHub remote makes PR metadata necessary. The CI repair also writes through it (push, re-run failed jobs), so the token needs `contents`, `pull-requests` and `actions` write access; see [Prerequisites and limits](#prerequisites-and-limits). |
 | `GH_TOKEN` or GitHub auth | GitHub PR metadata path | Missing or invalid auth fails closed when GitHub metadata is required. |
-| `finalization_handoff=true` | `autodrive-build` step-02 only | Exact value `true`; anything else is off. Hands a `BLOCKED_CI` PR, or a `FAILED_IMPLEMENTATION` on a PR the assessment named, to auto-drive's crusty and merge-ready loops with exit `0` and `handoff=merge_ready_loop`. `terminal_success` stays `false`. `default-workflow.yaml` declares it `""`. See [Auto-Drive Finalization Hand-Off](#auto-drive-finalization-hand-off). |
+| `finalization_handoff=true` | `autodrive-build` step-02 only | Exact value `true`; anything else is off. Hands the PR the assessment named for any of the three states to the goal loop with exit `0` and `handoff=merge_ready_loop`. `terminal_success` stays `false`. `default-workflow.yaml` declares it `""`. See [Auto-Drive Finalization Hand-Off](#auto-drive-finalization-hand-off). |
 | `allow_no_op=true` | Explicit no-op tasks | Allows only valid no-op success states with evidence and reason text. It cannot bypass dirty work, failed CI, or missing terminal evidence. |
 
 There is no configuration that converts finalization failures into advisory

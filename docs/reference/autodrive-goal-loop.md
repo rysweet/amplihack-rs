@@ -856,11 +856,11 @@ What runs before the next turn:
 |------|-----------|
 | Any failure, whether or not the agent had decided: a step after the agent failed, the agent step crashed, a setup or environment fault, a transport fault, `agent_api`, `work`, `indeterminate`, or a usage limit | The next turn starts at once, with the evidence above. |
 | Two consecutive failures before an agent made a decision, with a valid marker carrying the same structured class and detail (any class except `service_connection`, and `usage_limit` with the limit wait on) | The driver publishes one hand-off naming the failure and the change that would clear it, then arms the existing owner wait. A guidance, pull-request, worktree or owner-stop event clears the comparison before another turn. This includes a marker whose `failed_steps` lists `decide` while `completed_steps` does not. |
-| A failure the runner classed `usage_limit`, when the operator's own `recipe.usage_limit_wait` reads `false` | The run ends as `usage_limit` and the driver exits 1. See [The limit wait turned off](#the-limit-wait-turned-off). |
+| A failure the runner classed `usage_limit`, when the operator's own `recipe.usage_limit_wait` reads `false` | The run ends as `usage_limit`: a drive goal pauses (exit 86), otherwise the driver exits 1. See [The limit wait turned off](#the-limit-wait-turned-off). |
 | Two such failures classed `service_connection` | The service wait. See [Waits after a repeated pre-agent failure](#waits-after-a-repeated-pre-agent-failure). |
 | Two such failures classed `usage_limit`, when `recipe.usage_limit_wait` is unset or `true` | The usage-limit wait, described in the same section. |
 | The launch bundle no longer holds the turn recipe, the turn tool or the goal tool, as regular files | No turn can run, so the run waits for the owner's word (`amplihack recipe guidance wait`, an event with no timer), then starts the next turn. If no wake can be armed, the question goes to the operator in a hand-off, as `wait-owner` does. This is a fact the driver checks on disk, not a reading of the log. |
-| Any failure of a `--once` turn | The run ends, as `usage_limit` for a usage limit and as `failed` otherwise, and the driver exits 1. The caller asked for one turn. |
+| Any failure of a `--once` turn | The run ends, as `usage_limit` for a usage limit and as `failed` otherwise. A drive goal pauses (exit 86), otherwise the driver exits 1. The caller asked for one turn. |
 
 Exit 79 and the runner's `structural_refusal` marker are not in this table.
 They are trust-boundary refusals and end the run as `refused` before
@@ -1180,7 +1180,8 @@ autodrive_goal_loop.sh --goal-tool <name.sh> --goal-file <bundle-relative path>
 
 `--once` runs one turn and returns; the one-release recipe aliases use it.
 The driver's exit codes: 0 for an end (or one `--once` turn), 1 for an error, a
-failed `--once` turn, or a usage limit the operator asked to receive at once, 2
+failed `--once` turn, or a usage limit the operator asked to receive at once
+(86 where a drive [pauses](await-answer.md#how-the-drive-recipes-use-it) on them), 2
 for a usage error or a refused contract (no turn runs), 75 and 79 passed up
 unchanged. It prints exactly one JSON line on
 stdout.

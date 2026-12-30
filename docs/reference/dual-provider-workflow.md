@@ -7,7 +7,7 @@ at the current provider-neutral workflow API.
 
 ## Contract
 
-One helper of this contract exists:
+The `amplihack workflow` command line has two helpers of this contract:
 
 ```bash
 amplihack workflow detect-provider --repo . --format json
@@ -17,9 +17,12 @@ It reports the operation `DetectProvider`, with `repository`, `capabilities`
 and `provider_context` in `data`. The `workflow-prep` recipe does not call it:
 the recipe detects the host and handles work items in its own shell step.
 
+`change-request publish` publishes a change request where that is supported and
+otherwise returns a manual action.
+
 ## Provider isolation
 
-Provider commands run only inside provider adapters:
+The command line runs provider commands only inside provider adapters:
 
 | Provider | Allowed adapter commands |
 | --- | --- |

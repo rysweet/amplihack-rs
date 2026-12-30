@@ -58,24 +58,25 @@ amplihack fleet copilot-log --tail 5     # last 5 decisions
 
 ## How It Works
 
-While `.lock_active` exists, the Stop hook blocks each attempt to stop and
-gives the agent a continuation prompt. It takes the prompt from the first
+While `.lock_active` exists, the Stop hook blocks each attempt to stop, up to
+that threshold, and gives the agent a continuation prompt. It takes the prompt from the first
 usable source:
 
 1. `.claude/runtime/locks/.lock_message`
 2. `.claude/runtime/locks/.continuation_prompt`
 3. A default telling the agent to continue until the task is complete
 
-The hook does not read the goal file or judge progress towards it.
+Without a session state root the hook approves at once and leaves the lock in
+place. It does not read the goal file or judge progress towards it.
 
 ## Ending Lock Mode
 
 Lock mode ends when:
 
 - **You unlock it**: run `/amplihack:unlock` or `amplihack unlock`
-- **The safety valve trips**: after 50 blocked stops by default
-  (`AMPLIHACK_MAX_LOCK_ITERATIONS`), the Stop hook removes the lock and goal
-  files and lets the agent stop
+- **The safety valve trips**: the 50th attempt to stop is approved by default
+  (`AMPLIHACK_MAX_LOCK_ITERATIONS`), and the Stop hook removes the lock and
+  goal files
 
 ## Files
 

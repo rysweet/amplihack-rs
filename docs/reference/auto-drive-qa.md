@@ -1,6 +1,6 @@
 ---
 title: Auto-drive QA (Criterion 1)
-description: How criterion 1 is judged inside auto-drive - the measured QA record, the declared QA command, the named recoverable blockers, and the recorded judgement the merge round reads.
+description: How criterion 1 is judged inside auto-drive - the measured QA record, the declared QA command, the named recoverable blockers, and the recorded judgement.
 review_schedule: quarterly
 owner: workflow-team
 doc_type: reference
@@ -291,7 +291,7 @@ is no base to compare with. The head declaration has one effect:
 `invalid` `paths-unknown` and chooses no command, so a preflight measures the
 head commit only. An `AUTODRIVE_QA_BASE` that is set but empty, or names a
 base whose merge base cannot be resolved, does not fall back to the head; the
-declaration is then `none`. Merge evidence measures against the PR's own
+declaration is then `none`. A measurement of a pull request uses its own
 base, as [the measurement base](#the-measurement-base) sets out. A
 record measured where no base resolved describes the head commit only, and its
 declaration does not count for a merge.
@@ -307,13 +307,14 @@ Rust or Python project or a
 [documentation-only change](#documentation-only-measurement), the evidence also
 records `none`.
 
-**The declared job is an expected check.** For `ci-job:<name>`, the merge
-evidence step passes `<name>` as the third argument to
-[`autodrive_expected_checks.sh`](autodrive-expected-checks.md#declared-scenarios-job),
-taking it from the measured QA evidence record, never from an agent's
-summary. The named check must pass at the assessed head for the declaration to count.
+**The declared job is an expected check.** For `ci-job:<name>`, the agent
+checks the new head and calls
+[`autodrive_expected_checks.sh`](autodrive-expected-checks.md#declared-scenarios-job)
+itself, with `<name>` as the third argument, taken from the measured QA record
+and never from a summary. The named check must pass at that head for the
+declaration to count.
 
-Readiness and expected checks use a declaration only from this round's
+Readiness and expected checks use a declaration only from a
 measurement, and only if it describes this PR's change. A PR description,
 agent summary, or `qa.toml` read from the PR head cannot supply it. The QA
 judgement still says how the declared suite or CI job exercises the PR's own
@@ -476,9 +477,8 @@ how it was cleared, and any hand-off. A configured suite does not settle what
 the judgement must exercise.
 
 Readiness and finalization use evidence for the verified head. When the
-head moves, the drive measures and judges the new diff and reassesses its
-checks. See [evidence validity](auto-drive-evidence.md) and
-[workflow configuration](auto-drive-to-merge.md).
+head moves, the agent checks the new diff and its checks itself. See
+[evidence validity](auto-drive-evidence.md) and [workflow configuration](auto-drive-to-merge.md).
 
 ## Related
 

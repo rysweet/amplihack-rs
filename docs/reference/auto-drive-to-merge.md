@@ -123,8 +123,9 @@ own work do not reach it.
 ### Pause, merge-cleanup and hand-off
 
 A run ends only at merge-and-cleanup, close, or the merge-ready hand-off.
-A hand-off, a stop, a failure or a usage limit pauses the run
-on a question for the owner (exit 86), leaving a pause record and no process.
+A hand-off, the agent's `stop` action, a failure or a usage limit pauses the
+run on a question for the owner (exit 86), leaving a pause record and no
+process. A signal stop writes none.
 `amplihack recipe resume <run_id>` starts the same run again once the answer
 is given with `amplihack recipe guide`. When the pull request is merged or
 closed, the merge-cleanup stage (`amplihack recipe close-run`) removes the
@@ -271,8 +272,9 @@ echo "Hold: wait for the owner's answer on #3109." \
 amplihack recipe guidance show --pr 3129 --pr-repo owner/repo
 ```
 
-Stop it gracefully: send guidance asking it to stop (the agent commits, pushes
-and ends with a continuation note), or run `amplihack recipe stop <session>`.
+Stop it gracefully: send guidance asking it to stop (the agent commits, pushes,
+notes where to continue and pauses). `amplihack recipe stop
+<session>` stops it by signal, with no pause.
 
 Read what each turn chose and why: `<autodrive_state_dir>/turns/NNN/record.md`.
 

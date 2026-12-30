@@ -97,18 +97,11 @@ These variables are injected into every child process launched by `amplihack`. T
 **Read by:** `amplihack_utils::agent_binary::resolve()` (precedence step 1)
 **Config key:** [`agent.binary`](./user-config.md#agentbinary) (precedence step 3)
 
-Identifies which CLI binary the current session should use when spawning new AI sessions. This variable is an explicit override and read-through cache, not the only routing source. The shared resolver consults:
-
-1. `AMPLIHACK_AGENT_BINARY` env var (explicit override; CI/testing/back-compat), unless tagged `AMPLIHACK_AGENT_BINARY_SOURCE=default:<same binary>`, `session:<same binary>`, `tmux_server:<marker>` or `user_config:<same binary>`. It wins over a session marker naming a different CLI, and `amplihack recipe run` / `amplihack agent-binary` print one stderr line naming the marker it overrode.
-2. A session marker exported by the hosting CLI (`CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT`, `COPILOT_CLI`, ...). A value tagged `session:<binary>` is one more marker, of the CLI it names, ranked after that CLI's own markers. Inside tmux, a marker the tmux server's global environment also holds may be the server's copy of whatever started the server; it ranks at step 4 instead, and `recipe run` says so.
-3. `agent.binary` from the [user config file](./user-config.md#agentbinary) (`~/.amplihack/config.toml` only), labelled `user_config`. Only when no user config file can be read does an inherited value tagged `user_config:<same binary>` answer here; a readable file without the key drops it. It ranks above everything a tmux server supplied, so a server started from another CLI cannot override your configured choice.
-4. What a tmux server supplied: a value tagged `tmux_server:<marker>`, then a session marker the server holds.
-5. `<repo>/.claude/runtime/launcher_context.json` `launcher` field (persisted, possibly by another session)
-6. Built-in default: **`copilot`**
+Identifies which CLI binary the current session should use when spawning new AI sessions. This variable is an explicit override and read-through cache, not the only routing source. The shared resolver's full order, with the tags that make it pass a value over, is in [Resolution Precedence](./active-agent-binary.md#resolution-precedence).
 
 `amplihack recipe run` resolves once at entry and exports the result to the
-recipe runner. Only a result from layer 1 is exported untagged, as an
-instruction. A result from layer 3 (`agent.binary`) is exported with
+recipe runner. A result from layer 1, or from a `tmux_server:` value, is
+exported untagged, as an instruction. A result from layer 3 (`agent.binary`) is exported with
 `AMPLIHACK_AGENT_BINARY_SOURCE=user_config:<binary>`. A result from the built-in default is exported with
 `AMPLIHACK_AGENT_BINARY_SOURCE=default:<binary>`, and one from a session
 marker or a launcher context with `AMPLIHACK_AGENT_BINARY_SOURCE=session:<binary>`;
