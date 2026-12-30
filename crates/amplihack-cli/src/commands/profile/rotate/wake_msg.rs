@@ -114,6 +114,8 @@ pub fn walked(read: usize, of: usize, carried: usize, unread: usize, why: Unread
 /// Issue #1906: why a due swap's walk chose its target, or chose none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Won {
+    /// The walk could move without waiting for the remaining plan reads.
+    LiveBlocked,
     /// No plan login read or kept had the room the swap needs.
     NoRoom,
     /// The gate could not confirm a qualifying target this cycle.
@@ -150,6 +152,9 @@ pub enum Won {
 impl Won {
     pub fn words(self) -> &'static str {
         match self {
+            Self::LiveBlocked => {
+                "the walk stopped at the first confirmed target with room because the live login cannot run"
+            }
             Self::NoRoom => "no plan login has the session room a swap needs",
             Self::Unconfirmed => "no qualifying login was confirmed by a fresh reading",
             Self::Only => "the target is the only plan login with room",

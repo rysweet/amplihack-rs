@@ -49,12 +49,12 @@ pub struct Extra {
     pub live_label: Option<ProbeLabel>,
     /// Targets confirmed this cycle, including for locked revalidation.
     pub confirmed: BTreeSet<ProfileName>,
-    /// Rank confirmed logins first once the gate cannot confirm another.
+    /// Prefer confirmed logins when the walk must move or the gate cannot read again.
     pub confirmed_first: bool,
     /// Session points projected over the live look-ahead for a due move.
     pub session_rise: f64,
-    /// Plan candidates and read counts for the due walk's final explanation.
-    pub due_walk: Option<(Arc<[ProfileName]>, usize, usize)>,
+    /// Due walk's plan, reads, skips and whether the live login forced an early stop.
+    pub due_walk: Option<(Arc<[ProfileName]>, usize, usize, bool)>,
     /// The label of each candidate whose probe said nothing about its room.
     pub labels: BTreeMap<ProfileName, ProbeLabel>,
     /// The walk got older text. Rank the held figures but do not probe again.

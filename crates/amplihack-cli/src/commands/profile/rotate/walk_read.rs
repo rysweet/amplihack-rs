@@ -27,13 +27,12 @@
 //! still needs a target (an ALERT, a move onto a credit login not read in
 //! the cycle, or a stay on a credit login at a threshold) reads on.
 //!
-//! Issue #1906: once a decision shows the swap due (`walk_due.rs`), the
-//! walk no longer stops at a confirmed candidate. It reads every plan login
-//! left, each once, and decides when none is left, by the one ranking among
-//! those with the room the swap needs; its `wake:` line says how many it
-//! read and why the target won. Before, a due swap took the first confirmed
-//! candidate in the order below, even one nearly spent, while logins with
-//! room were never read.
+//! While the live login can run, a due swap reads every remaining plan
+//! login it can read and ranks them together. A live limit event or evidence
+//! of no room after a failed live read makes the walk decide at each confirmed
+//! plan candidate instead. It stops when the decision takes that candidate,
+//! so a reading below the threshold but short of the margin cannot end it.
+//! The `wake:` line reports the plan reads and the reason for stopping.
 //!
 //! It does not read again a plan login whose kept reading already shows no
 //! session room a read could change (`walk_due::kept_no_room`), with one
@@ -194,10 +193,12 @@ pub(super) fn measure(
     // Issue #3962: no candidate's reading can end this stay.
     let mut stays = due::stays_on_429(ctx, snap, &probe, live_label, at);
     let plan_done = |queue: &VecDeque<ProfileName>| queue.front().is_none_or(is_credit);
-    let mut confirmed = first.iter().any(|n| confirms(ctx, snap, n, &got, at));
-    let mut decide_now = confirmed || plan_done(&queue);
-    // Issue #1906: once a decision finds the swap due, the walk reads every
-    // plan login left before it decides again.
+    let mut confirmed = first
+        .first()
+        .filter(|n| confirms(ctx, snap, n, &got, at))
+        .cloned();
+    let mut decide_now = confirmed.is_some() || plan_done(&queue);
+    let mut blocked = false;
     let plan = first.iter().chain(&rechecked).chain(&queue);
     let plan: Vec<ProfileName> = due::plan(plan, is_credit);
     let mut due = false;
@@ -209,7 +210,7 @@ pub(super) fn measure(
         if decide_now || ended {
             let (rest, unread) = rest(ctx, snap, &queue, at);
             walked.unread = unread.len();
-            let settled = if confirmed {
+            let settled = if confirmed.is_some() {
                 Unread::Confirmed
             } else {
                 Unread::Settled
@@ -222,24 +223,34 @@ pub(super) fn measure(
                 said.extend(unread.into_iter().map(|n| (n, label)));
             }
             let g = (probe.clone(), live_label, probes, said);
-            let m = decide::on(ctx, snap, &c, g, stored, Some(&walked))?;
+            let mut m = decide::on(ctx, snap, &c, g, stored, Some(&walked))?;
             let credit_left = queue.iter().any(is_credit);
             due |= due::is_due(ctx, snap, &m);
+            blocked = due::blocked(&m);
             if stays && due {
-                // A limit event: the live login has to be left, so the
-                // walk reads on as for any due swap.
+                // Discard the provisional 429 stay and its unread labels.
                 stays = false;
                 continue;
             }
             bound = due.then(|| due::bound(ctx, snap, &m)).flatten();
-            let read_on = due && end.is_none() && !plan_done(&queue);
-            let step = if read_on || credit_left && waits_for_credit(snap, &m, confirmed) {
+            let plans_left = due && end.is_none() && !plan_done(&queue);
+            let early = if blocked
+                && end.is_none()
+                && let Some(name) = confirmed.as_ref().filter(|n| !is_credit(n))
+            {
+                due::take_first(ctx, snap, &mut m, name)? && plans_left
+            } else {
+                false
+            };
+            let step = if plans_left && !early
+                || credit_left && waits_for_credit(snap, &m, confirmed.is_some())
+            {
                 Settle::ReadOn
             } else {
                 settle(&m)
             };
             let finish = |mut m| {
-                due::finish(&mut m, (due, &plan, &got, kept_no_room));
+                due::finish(&mut m, (due, &plan, &got, kept_no_room), early);
                 Ok(m)
             };
             match step {
@@ -254,7 +265,7 @@ pub(super) fn measure(
         let belongs = |p: &Probed| models_belong(ctx, snap, &next, p);
         let b = bound.filter(|_| !is_credit(&next));
         if let Some(p) = b.and_then(|b| due::kept_no_room(ctx, &next, at, b, belongs)) {
-            (confirmed, decide_now) = (false, plan_done(&queue));
+            (confirmed, decide_now) = (None, plan_done(&queue));
             carried.push((next, p));
             kept_no_room += 1;
             continue;
@@ -264,8 +275,10 @@ pub(super) fn measure(
         walked.check_text(ctx, snap, &mut g, at);
         got.extend(g);
         labels.extend(l);
-        confirmed = confirms(ctx, snap, &next, &got, at);
-        decide_now = (confirmed && !due) || (!is_credit(&next) && plan_done(&queue));
+        let plan_login = !is_credit(&next);
+        confirmed = confirms(ctx, snap, &next, &got, at).then_some(next);
+        decide_now = (confirmed.is_some() && (!due || blocked && plan_login))
+            || (plan_login && plan_done(&queue));
     }
 }
 

@@ -1002,8 +1002,11 @@ The rotator moves `~/.claude` only to a login that has room now. A login is a
 On each cycle the rotator compares the live account with the targets:
 
 1. **The live login has no room.** A window is at 100%, or a limit on the
-   login was handed to the current cycle. It swaps to the best target with session room: its
-   session below `--session-at` by at least `--margin`. It never moves to a
+   login was handed to the current cycle. After a limit event, or a failed
+   read with evidence that the live login has no room, `watch` takes the
+   first qualifying plan login it confirms in target order. Otherwise it
+   chooses the best target on the readings it has. The target's session
+   must be below `--session-at` by at least `--margin`. It never moves to a
    login at 99% of its session, for example. Beyond that, `--margin` does
    not apply. The reason is `threshold`, or `plan-room` when the target's
    week is at or above `--week-at`. When this cycle received a limit event for the
@@ -1685,10 +1688,14 @@ have reset, starting with the earliest future all-models week end rounded
 to the nearest hour. Missing and elapsed ends come last in this group.
 Lower weekly use breaks ties, then name. The watch then reads candidates
 whose readings still show room in target order, including weekly renewal.
-It can stop at the first confirmed candidate unless a swap is due.
-That can mean just two reads when the first candidate has room. The watch
-normally skips logins whose last reading shows a full session or a spent
-week until the recorded reset, but rechecks the oldest such reading.
+When a swap is due and the live login can still run, the watch compares
+all the plan logins it can read. After a live limit event or a failed live
+read with evidence of no room, it stops at the first confirmed plan login
+with enough room. That can mean just two reads, including the live login.
+The `wake: swap due` line reports the plan reads and why the walk stopped.
+The watch normally skips logins whose last reading shows a full session or
+a spent week until the recorded reset, but rechecks the oldest such reading
+unless the live login has a limit event.
 When none has room, for example in a rotator that has just started, a cycle can
 still read every login its last readings do not rule out. A login whose read
 answers HTTP 429 is passed over for the next one. See
