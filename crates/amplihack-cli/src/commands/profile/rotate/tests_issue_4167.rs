@@ -230,3 +230,70 @@ fn collected_text_can_confirm_after_the_profile_changes_accounts() {
         assert!(f.live_is("spare"), "{}", f.log());
     });
 }
+
+// An overflow target remains eligible on its entry call. The log still
+// explains why its fallback figures were discarded, in the walk or at entry.
+fn check_credit_rejection(event: bool) {
+    let f = fleet(&[], &[]);
+    private_run(&f, |t| {
+        f.mark_overflow("spare");
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        c.event = event;
+        if !event {
+            c.reread = Some(|_, _, _| panic!("the walk already read the credit login"));
+        }
+        set("work", rd(t, 100., 100.));
+        keep(&mut c, "spare", early(t, 80., 92.), t - 30);
+        set("spare", old_text(t));
+        cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert!(f.live_is("spare"), "event={event}: {log}");
+        assert!(
+            log.contains("reject: spare text reading older"),
+            "event={event}: {log}"
+        );
+    });
+}
+
+#[test]
+fn older_credit_text_is_logged_when_the_walk_read_it() {
+    check_credit_rejection(false);
+}
+
+#[test]
+fn older_credit_text_is_logged_when_the_gate_read_it() {
+    check_credit_rejection(true);
+}
+
+#[test]
+fn older_walk_text_cannot_restore_a_held_reading_after_its_reset() {
+    let f = fleet(&[], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set("work", rd(t, 96., 79.));
+        let before = t - 3660;
+        keep(&mut c, "spare", early(before, 80., 92.), before);
+        set("spare", old_text(before));
+        cycle(&mut c, t, Mode::Watch);
+        assert!(unknown().contains(&name("spare")), "{}", f.log());
+        assert!(f.live_is("work"), "{}", f.log());
+    });
+}
+
+#[test]
+fn older_text_from_a_passed_reset_reread_leaves_the_login_unknown() {
+    let f = fleet(&[], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set("work", rd(t, 100., 79.));
+        set("spare", early(t - 3660, 100., 92.));
+        c.reread = Some(|_, _, _| (old_text(clock() - 3660), None));
+        cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert!(f.live_is("work"), "{log}");
+        assert!(log.contains("reject: spare text reading older"), "{log}");
+    });
+}

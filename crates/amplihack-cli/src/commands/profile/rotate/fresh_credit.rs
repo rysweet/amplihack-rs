@@ -65,13 +65,14 @@
 //! call decides on it.
 
 use super::super::cycle::Ctx;
+use super::super::decide::target_confirm::Why;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reading, Reason, Win};
 use super::super::fresh_msg;
 use super::super::observe::{Measurement, Snap, live_name};
 use super::super::overflow::Tag;
 use super::Reread;
-use super::reread::fresh_probe;
+use super::reread::{failed_probe, fresh_probe};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
@@ -156,7 +157,7 @@ pub(super) fn read_into(
         return Credit::Read;
     };
     probes[i].1 = match ctx.reread.filter(|_| mode == Reread::Allowed) {
-        Some(_) if extra.older_text.contains(to) => Probed::failed(),
+        Some(_) if extra.older_text.contains(to) => failed_probe(ctx, to, Why::OlderText, lines),
         Some(_) if left.is_zero() => {
             lines.push(fresh_msg::time_limit(to));
             Probed::failed()
@@ -171,7 +172,7 @@ pub(super) fn read_into(
             // it. Tested on the reader's answer: `fresh_probe` clears the flag.
             let p = if p.passive { Probed::failed() } else { p };
             fresh_probe((ctx, snap), to, &probes[i].1, (p, label), m, false, lines)
-                .unwrap_or_else(|_| Probed::failed())
+                .unwrap_or_else(|why| failed_probe(ctx, to, why, lines))
         }
         // Under the lock, or with no reader: no read is made.
         None => Probed::failed(),

@@ -1107,8 +1107,10 @@ such a limit is never a target in that cycle. See the
 If the `claude` fallback shows older usage for a login just left, the
 cycle line shows the usable held figures with their age (`cached=<n>s`).
 A `reject:` line saying `text reading older than one already held` means
-the rotator skipped that target and considered the next one. A lower
-direct reading still counts because an allowance can reset midweek. See the
+the rotator discarded those figures, even if the read finished in a
+later cycle. It considers the next plan candidate. For a credit login,
+the entry call still decides whether to move. A lower direct reading
+still counts because an allowance can reset midweek. See the
 [freshness gate](../reference/profile-command.md#rotate-reading-freshness-and-swap-back-damping)
 and [Rotate target choice](../reference/profile-command.md#rotate-target-choice).
 

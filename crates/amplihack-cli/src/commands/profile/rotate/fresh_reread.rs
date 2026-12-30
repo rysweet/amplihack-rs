@@ -159,6 +159,21 @@ pub(super) fn fresh_probe(
     Ok(p)
 }
 
+/// The passed-reset and credit reads decide again with an unknown probe.
+/// A failed read already has a line from `fresh_probe`; older text needs
+/// the same rejection line as a plan target.
+pub(super) fn failed_probe(
+    ctx: &Ctx,
+    to: &ProfileName,
+    why: Why,
+    lines: &mut Vec<String>,
+) -> Probed {
+    if why == Why::OlderText {
+        lines.push(reject(to, &why, ctx.settings.target_week_max));
+    }
+    Probed::failed()
+}
+
 /// The other logins' probes, by name.
 type Probes = Vec<(ProfileName, Probed)>;
 
@@ -235,12 +250,7 @@ pub(super) fn passed(
             false,
             &mut lines,
         )
-        .unwrap_or_else(|why| {
-            if why == Why::OlderText {
-                lines.push(reject(&to, &why, ctx.settings.target_week_max));
-            }
-            Probed::failed()
-        });
+        .unwrap_or_else(|why| failed_probe(ctx, &to, why, &mut lines));
         let mut extra = m.seen.extra.clone();
         if p == Probed::failed() {
             // Unknown, as a probe that said nothing in the measurement is.
