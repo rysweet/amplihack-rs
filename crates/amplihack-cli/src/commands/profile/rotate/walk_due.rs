@@ -11,8 +11,8 @@
 //! The cycle then writes a `wake:` line that says how many plan logins it
 //! read, how many had the room the swap needs, and why the target won: the
 //! step of the ranking that put it ahead of the next login with room, that
-//! it was the only one, or that none had room. The room counted is the one
-//! the decision rule applies: the room now a relief needs
+//! it was the only one, or whether the cycle lacked room or confirmation.
+//! The count uses the same room as the decision: the room a relief needs
 //! (`target::relief_floor`), or, for a live login left on an HTTP 429 for the
 //! age of its reading alone, the room of issue #4036 ([`aged_floor`]), and,
 //! while the live login can still run, the session room of
@@ -255,6 +255,9 @@ fn line(
             Won::Other if by_lifetime(&ranked, to, end) => Won::Lifetime,
             w => w,
         },
+        Decision::Stay | Decision::Alert if m.seen.why == Some(target::NoMove::Unconfirmed) => {
+            Won::Unconfirmed
+        }
         Decision::Stay | Decision::Alert => Won::NoRoom,
     };
     let counts = wake_msg::DueCounts {

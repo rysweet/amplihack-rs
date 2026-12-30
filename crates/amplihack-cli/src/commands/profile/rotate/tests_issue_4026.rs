@@ -42,8 +42,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Issue #4103: the login that the cycle's one confirming read answered for,
-/// when that read puts another one first.
+/// Issue #4103: a confirmed login can still qualify after another ranks first.
 #[path = "tests_issue_4103.rs"]
 mod issue_4103;
 

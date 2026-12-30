@@ -1,6 +1,6 @@
 //! Issue #4103, on the fixture of `tests_issue_4026.rs` (its parent module):
 //! `alder` ranks first with 78% of room and `birch` second with 77%. The
-//! cycle's one confirming read is `alder`'s, and it may put `birch` first.
+//! first confirming read is `alder`'s, and it may put `birch` first.
 //! `alder` is then taken on that read when it still qualifies.
 
 use super::*;
@@ -91,42 +91,64 @@ fn a_move_that_is_only_an_improvement_is_not_made_when_the_order_changes() {
     check(settings(), live, (24.0, 10.0), "work", &[]);
 }
 
+/// Run the gate with two candidates. Only the first answer varies.
+fn confirm_first(s: Settings, session: f64, first: impl FnOnce() -> Probed, then: &str) {
+    thread_local! {
+        static FIRST: Cell<Option<Probed>> = const { Cell::new(None) };
+    }
+    let f = fleet(&["alder", "birch"], &[]);
+    FIRST.with(|p| p.set(Some(first())));
+    REREAD.with(|r| r.borrow_mut().clear());
+    let table = [("alder", rd(10., 10., None)), ("birch", rd(20., 20., None))];
+    // The week alone makes the swap due below the session threshold.
+    let live = rd(session, 98., None);
+    run_tuned(&f, s, live, &table, &[], Mode::Watch, &|ctx| {
+        ctx.reread = Some(|_, who, _| {
+            REREAD.with(|r| r.borrow_mut().push(who.to_string()));
+            let p = match who.as_str() {
+                "alder" => FIRST.with(Cell::take).unwrap(),
+                "birch" => rd(20., 20., None),
+                _ => panic!("unexpected confirmation of {who}"),
+            };
+            (p, None)
+        });
+    });
+    let reads = REREAD.with(|r| r.borrow().clone());
+    let expected = if then == "birch" {
+        &["alder", "birch"][..]
+    } else {
+        &["alder"][..]
+    };
+    assert_eq!(reads, expected, "live {session}%: {}", f.log());
+    assert!(f.live_is(then), "{}", f.log());
+}
+
 #[test]
 fn a_full_confirmation_leaves_the_next_read_only_at_the_live_session_threshold() {
     use crate::commands::profile::rotate::tests_issue_1870::exh;
 
-    for session in [94., 97., 95.] {
-        let f = fleet(&["alder", "birch"], &[]);
-        REREAD.with(|r| r.borrow_mut().clear());
-        let table = [("alder", rd(10., 10., None)), ("birch", rd(20., 20., None))];
-        // The week alone makes the swap due below the session threshold.
-        let live = rd(session, 98., None);
-        run_tuned(
-            &f,
-            reporter_deployed(),
-            live,
-            &table,
-            &[],
-            Mode::Watch,
-            &|ctx| {
-                ctx.reread = Some(|_, who, _| {
-                    REREAD.with(|r| r.borrow_mut().push(who.to_string()));
-                    let p = match who.as_str() {
-                        "alder" => exh(100., 10.),
-                        "birch" => rd(20., 20., None),
-                        _ => panic!("unexpected confirmation of {who}"),
-                    };
-                    (p, None)
-                });
-            },
-        );
-        let reads = REREAD.with(|r| r.borrow().clone());
-        if session >= 95. {
-            assert_eq!(reads, ["alder", "birch"], "live {session}%: {}", f.log());
-            assert!(f.live_is("birch"), "{}", f.log());
-        } else {
-            assert_eq!(reads, ["alder"]);
-            assert!(f.live_is("work"), "{}", f.log());
-        }
+    for (session, then) in [(94., "work"), (97., "birch"), (95., "birch")] {
+        confirm_first(reporter_deployed(), session, || exh(100., 10.), then);
     }
+}
+
+#[test]
+fn a_full_named_model_week_leaves_the_next_candidate_its_read() {
+    // At 90% the named week alone rejects alder. Its remaining ten
+    // points clear the relief margin and its week is below the ceiling.
+    let s = Settings {
+        week_at: 90,
+        ..settings()
+    };
+    confirm_first(s, 97., || with_model(10., 10., 90.), "birch");
+}
+
+#[test]
+fn a_stale_full_answer_spends_the_confirmation() {
+    confirm_first(
+        reporter_deployed(),
+        97.,
+        || rd(97., 10., Some(clock() - 1)),
+        "work",
+    );
 }

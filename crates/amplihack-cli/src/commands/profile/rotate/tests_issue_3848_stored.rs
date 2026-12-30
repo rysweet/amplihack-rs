@@ -1,7 +1,7 @@
 //! Issue #3848, after the kept-reading cache (#3859): a watch walk's read of
 //! a candidate can be served a stored reading (passive or cached,
 //! `Probed::passive`) up to five minutes old. Such a reading never confirms
-//! a swap target: the freshness gate makes its one confirming read, and a
+//! a swap target: the freshness gate reads that candidate again, and a
 //! target whose read answers HTTP 429 is not moved to. A move onto a credit
 //! login is read first in the same way (`fresh_credit.rs`): a stored walk
 //! reading of it does not end the walk and is read again before the move,
@@ -78,6 +78,36 @@ fn a_stored_walk_reading_with_the_live_probe_failed_does_not_confirm_a_swap() {
 #[test]
 fn a_stored_walk_reading_newer_than_a_stored_live_reading_does_not_confirm_a_swap() {
     a_stored_walk_reading_does_not_confirm(1, 120, |t| stored(rd(t - 240, 96.0, 20.0), t - 240));
+}
+
+#[test]
+fn a_due_walk_reports_an_unconfirmed_stay_when_a_login_still_has_room() {
+    use crate::commands::profile::rotate::log::wake_msg::Won;
+
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings.session_at = 95;
+        c.settings.week_at = 95;
+        set("work", rd(t, 94., 96.));
+        for who in ["alder", "spare"] {
+            set(who, stored(rd(t, 10., 30.), t));
+        }
+        GATE.with(|g| g.borrow_mut().clear());
+        c.reread = Some(|_, who, _| {
+            GATE.with(|g| g.borrow_mut().push(who.to_string()));
+            (rd(clock(), 100., 30.), None)
+        });
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
+        assert_eq!(gate_reads(), ["alder"]);
+        let log = f.log();
+        let due = lines_with(&log, "wake: swap due");
+        assert!(
+            due.iter()
+                .any(|line| line.ends_with(Won::Unconfirmed.words())),
+            "{log}"
+        );
+    });
 }
 
 // --- A credit login (`fresh_credit.rs`) ---------------------------------------------

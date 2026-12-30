@@ -164,10 +164,30 @@ fn due_walk_prefers_a_session_that_lasts_then_the_earlier_renewal() {
                 }
             }
             set("work", rd(t, 97., 20.));
-            set("alder", plan(t, 83., 30., Some(t + DAY)));
-            set("spare", plan(t, later, 20., Some(t + 3 * DAY)));
+            for (who, session, week, days) in [("alder", 83., 30., 1), ("spare", later, 20., 3)] {
+                let p = plan(t, session, week, Some(t + days * DAY));
+                keep(&mut c, who, p.clone(), t - 60);
+                set(who, p);
+            }
+            // A due walk reads both, so the final choice alone cannot show
+            // which login the walk put first on the kept readings.
+            c.live_series.begin_cycle(t);
+            let snap = snapshot(&c, &State::new(c.store.root()).unwrap()).unwrap();
+            let candidates = vec![name("alder"), name("spare")];
+            let order = super::super::order::order(&c, &snap, candidates, t, &Default::default());
+            assert_eq!(order[0], name(expected), "{rise:?}, {later}");
             assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
             assert!(f.live_is(expected), "{rise:?}, {later}: {}", f.log());
+            if expected == "spare" {
+                use crate::commands::profile::rotate::log::wake_msg::Won;
+                let log = f.log();
+                assert!(
+                    lines_with(&log, "wake: swap due")
+                        .iter()
+                        .any(|line| line.ends_with(Won::SessionLasts.words())),
+                    "{log}"
+                );
+            }
             assert_eq!(
                 f.e.rs.load_ledger().unwrap().unwrap().live,
                 Some(expected.into())
@@ -203,5 +223,37 @@ fn the_live_read_that_first_establishes_a_rate_changes_the_due_choice() {
         assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
         assert!(f.live_is("spare"), "{}", f.log());
         assert_eq!((reads("alder"), reads("spare")), (1, 1));
+    });
+}
+
+#[test]
+fn an_upgrade_keeps_renewal_order_when_the_earlier_session_would_run_out() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings.session_at = 95;
+        c.settings.week_at = 98;
+        // Forty points ahead puts work at 90% and alder at 96%, above
+        // the threshold but below exhaustion. Both clear the upgrade margin.
+        c.live_series.begin_cycle(t - 120);
+        for (at, session) in [(t - 120, 10.), (t - 60, 30.)] {
+            c.live_series.note_weeks(
+                &name("work"),
+                at,
+                session,
+                Some(t + 3600),
+                Default::default(),
+                t,
+            );
+        }
+        set("work", rd(t, 50., 93.));
+        for (who, session, days) in [("alder", 56., 1), ("spare", 0., 3)] {
+            let p = plan(t, session, 20., Some(t + days * DAY));
+            keep(&mut c, who, p.clone(), t - 60);
+            set(who, p);
+        }
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+        assert_eq!(swaps().last(), Some(&Reason::Upgrade));
+        assert!(f.live_is("alder"), "{}", f.log());
     });
 }

@@ -116,6 +116,8 @@ pub fn walked(read: usize, of: usize, carried: usize, unread: usize, why: Unread
 pub enum Won {
     /// No plan login read or kept had the room the swap needs.
     NoRoom,
+    /// The gate could not confirm a qualifying target this cycle.
+    Unconfirmed,
     /// The target was the only plan login with that room.
     Only,
     /// The target ranked ahead of the next one by room in every model week.
@@ -149,6 +151,7 @@ impl Won {
     pub fn words(self) -> &'static str {
         match self {
             Self::NoRoom => "no plan login has the session room a swap needs",
+            Self::Unconfirmed => "no qualifying login was confirmed by a fresh reading",
             Self::Only => "the target is the only plan login with room",
             Self::ModelRoom => "the target ranks first by room in every model week",
             Self::SessionBelow => "the target ranks first by a session below --session-at",
