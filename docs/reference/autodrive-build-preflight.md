@@ -77,7 +77,7 @@ The output is stored as `build_preflight` and passed whole to step-03.
 
 ```yaml
 - id: "step-02-default-workflow"
-  # Decided here from the preflight's reported facts, not by the agent (#2552).
+  # Decided here from the preflight's reported facts, not by the agent.
   condition: "build_preflight.pr_found == 'false' and build_preflight.pr_state != 'OPEN' and build_preflight.pr_state != 'MERGED' and not build_preflight.blockers"
 ```
 

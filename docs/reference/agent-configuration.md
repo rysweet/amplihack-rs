@@ -10,7 +10,7 @@ and hive deployments in amplihack-rs.
 | Variable                    | Type     | Default             | Description                            |
 |-----------------------------|----------|---------------------|----------------------------------------|
 | `AMPLIHACK_AGENT_MODEL`     | `String` | `claude-sonnet-4-5` | Default LLM model for agents           |
-| `AMPLIHACK_AGENT_BINARY`    | `String` | `copilot`           | Active AI binary override; precedence: env var (unless tagged as a default guess) → session marker → `<repo>/.claude/runtime/launcher_context.json` → `copilot`. Allowlist: `agy` \| `amplifier` \| `claude` \| `codex` \| `copilot` \| `gemini`. See [Active Agent Binary](./active-agent-binary.md). |
+| `AMPLIHACK_AGENT_BINARY`    | `String` | `copilot`           | Active AI binary override. Allowlist: `agy` \| `amplifier` \| `claude` \| `codex` \| `copilot` \| `gemini`. Order: [Active Agent Binary](./active-agent-binary.md#resolution-precedence). |
 | `AMPLIHACK_MEMORY_BACKEND`  | `String` | `cognitive`         | Memory backend: `cognitive`, `hierarchical`, `memory` |
 | `AMPLIHACK_MEMORY_TOPOLOGY` | `String` | `single`            | Memory topology: `single`, `distributed` |
 | `AMPLIHACK_MEMORY_STORAGE_PATH` | `String` | `~/.amplihack/memory.db` | Memory storage path          |
@@ -203,12 +203,7 @@ Configuration is resolved in this order (highest to lowest priority):
 
 ## Agent Binary Resolution
 
-The active agent binary (`agy` | `amplifier` | `claude` | `codex` | `copilot` | `gemini`) follows its **own** precedence, distinct from the general config precedence above:
-
-1. `AMPLIHACK_AGENT_BINARY` env var (explicit override; CI / testing / back-compat), skipped while tagged `AMPLIHACK_AGENT_BINARY_SOURCE=default:<same binary>` or `session:<same binary>`
-2. A live session marker exported by the hosting CLI (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`, `COPILOT_CLI`, ...). An `AMPLIHACK_AGENT_BINARY` tagged `session:<binary>`, which a launcher or `recipe run` exported to describe a session, ranks here, after the markers of the CLI it names
-3. `<repo>/.claude/runtime/launcher_context.json` `launcher` field (persisted, possibly by a different session; used only while fresh)
-4. Built-in default: **`copilot`**
+The active agent binary (`agy` | `amplifier` | `claude` | `codex` | `copilot` | `gemini`) follows its **own** [resolution precedence](./active-agent-binary.md#resolution-precedence), distinct from the general config precedence above.
 
 This precedence is implemented once in `amplihack_utils::agent_binary::resolve(&cwd)` and consumed by every Rust read site. The shell helper in `amplifier-bundle/skills/migrate/scripts/migrate.sh` approximates it; the Rust resolver is authoritative where they differ.
 

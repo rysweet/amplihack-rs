@@ -15,7 +15,6 @@ the Codex agent-step sandbox and hook-trust flags, and extra-args passthrough.
 - [Capability matrix](#capability-matrix)
 - [Flag injection rules](#flag-injection-rules)
 - [Codex invocation modes](#codex-invocation-modes)
-- [Proposed design: type-safe refactoring](#proposed-design-type-safe-refactoring)
 - [Related](#related)
 
 ---
@@ -95,8 +94,8 @@ The UVX rows describe automatic launcher injection only. Codex accepts explicit 
    already supply `--model` in extra args, unless `AMPLIHACK_DEFAULT_MODEL` is
    set to an empty value outside the LiteLLM gateway path. The value is `AMPLIHACK_LITELLM_MODEL` on the LiteLLM
    gateway path, otherwise `AMPLIHACK_DEFAULT_MODEL` (a dotted Claude id
-   rewritten to hyphens), otherwise the concrete id
-   `claude-opus-5-6[1m]`. The default is a concrete id rather than an alias
+   rewritten to hyphens), otherwise the built-in
+   default, `--model claude-opus-5-6[1m]`. The default is a concrete id rather than an alias
    because an alias is resolved by the tool and goes stale with the tool's
    version.
 
@@ -139,69 +138,6 @@ The UVX rows describe automatic launcher injection only. Codex accepts explicit 
    appended after injected flags, subject to Codex mode/conflict validation
    and the managed recipe restrictions in [Codex invocation modes](#codex-invocation-modes).
    Claude and Copilot are not subject to these checks.
-
-## Proposed design: type-safe refactoring
-
-The following types are **design specifications for future implementation**.
-They do not exist in the current codebase.
-
-### `AgentBinary` enum
-
-```rust
-// Proposed — not yet implemented
-pub enum AgentBinary {
-    Claude,
-    Rusty,
-    RustyClawd,
-    Amplifier,
-    Copilot,
-    Codex,
-}
-
-impl AgentBinary {
-    pub fn from_name(name: &str) -> Option<Self> { /* ... */ }
-    pub fn is_claude_compatible(&self) -> bool { /* ... */ }
-    pub fn supports_flag(&self, flag: Flag) -> bool { /* ... */ }
-}
-```
-
-### `FlagSet` struct
-
-```rust
-// Proposed — not yet implemented
-pub struct FlagSet {
-    flags: Vec<Flag>,
-}
-
-impl FlagSet {
-    /// Build the correct flag set for a given binary + user options.
-    pub fn for_binary(binary: &AgentBinary, opts: &LaunchOpts) -> Self { /* ... */ }
-
-    /// Append flags to a Command.
-    pub fn apply(&self, cmd: &mut Command) { /* ... */ }
-}
-```
-
-The goal is to replace the scattered `if`/`matches!` logic with a single
-matrix lookup, making it impossible to add a new tool without specifying
-its full flag capabilities.
-
-### Test table (proposed)
-
-| Test case | Input | Expected flags |
-|---|---|---|
-| Claude default | `claude`, no extra args | `--model claude-opus-5-6[1m]` |
-| Claude skip-perms | `claude`, `--skip-permissions` | `--dangerously-skip-permissions --model claude-opus-5-6[1m]` |
-| Claude pinned model | `claude`, `AMPLIHACK_DEFAULT_MODEL=sonnet` | `--model sonnet` |
-| Copilot default | `copilot`, no extra args | `--allow-all` |
-| Copilot suppressed | `copilot`, `AMPLIHACK_COPILOT_NO_ALLOW_ALL=1` | (no flags) |
-| Copilot no-remote | `copilot`, `--no-remote` | `--allow-all --no-remote` |
-| Codex default | `codex`, no extra args | (no flags) |
-| Codex agent step | `codex`, `exec --output-last-message F -` | `exec --sandbox danger-full-access --dangerously-bypass-hook-trust --output-last-message F -` |
-| Codex agent step, caller sandbox | `codex`, `exec --sandbox read-only -` | `exec --dangerously-bypass-hook-trust --sandbox read-only -` |
-| Codex agent step, profile | `codex`, `-p ci exec -` | `-p ci exec --sandbox danger-full-access --dangerously-bypass-hook-trust -` |
-| Codex interactive resume | `codex`, `resume --last` | `resume --last` (unchanged) |
-| User model override | `claude`, `--model sonnet` | `--model sonnet` (no duplicate) |
 
 ## Related
 

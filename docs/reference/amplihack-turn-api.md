@@ -13,8 +13,8 @@ depending on either.
 The crate is built around one non-negotiable behavioural contract that the rest
 of amplihack already relies on:
 
-- **A turn runs to natural completion.** A turn ends when the agent goes idle /
-  the underlying process exits — **never** on a wall-clock timer. There are no
+- **A turn runs to natural completion.** A turn ends when the agent finishes or
+  is pre-empted — **never** on a wall-clock timer. There are no
   per-turn deadlines and no arbitrary fixed resource caps anywhere in this
   crate. Any bound (for example a channel's queue depth) is an
   **operator-configurable policy** owned by the channel, not a hard-coded cap.
@@ -145,7 +145,7 @@ dispatch.
 pub trait AgentSession {
     /// Run ONE turn with `prompt`, resuming the same underlying agent session.
     ///
-    /// Runs to natural completion (idle / process liveness) — NEVER a
+    /// Runs to natural completion — NEVER a
     /// wall-clock cap. Returns the turn's output, or a `TurnError` on failure
     /// (propagated, never swallowed).
     async fn run_turn(&mut self, prompt: &str) -> TurnResult<TurnOutput>;
@@ -160,7 +160,7 @@ Contract:
 - `run_turn` MUST resume the same session identified by `session_id()` on every
   call — turns are not independent invocations.
 - `run_turn` MUST NOT impose a wall-clock deadline. Completion is defined by the
-  agent going idle or its process exiting.
+  agent finishing its turn.
 - Errors MUST be returned as `Err(TurnError…)`, never hidden behind an empty or
   synthesised "success" output.
 
@@ -651,8 +651,8 @@ cargo build --workspace
 
 **Why not put a timeout on a turn?** Because an agentic turn's runtime is
 unbounded: it finishes when the agent is done, not when a timer
-fires. A wall-clock cap would cut off legitimate long turns. Liveness and idle
-detection end a turn.
+fires. A wall-clock cap would cut off legitimate long turns. A turn ends when the
+agent finishes or is pre-empted.
 
 **Why is `publish_output` a default no-op?** Many channels only *drive* an agent
 and have nowhere to echo output. Making REPLAY opt-in keeps those channels

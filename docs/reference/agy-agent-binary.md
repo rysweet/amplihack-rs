@@ -71,8 +71,8 @@ one key in that file, `amplihack`, and keeps every other key.
 A launch does not depend on an install, and `amplihack install` in its global
 scope writes nothing for agy. agy's
 [hooks page](https://antigravity.google/docs/hooks) also names a global file,
-`~/.gemini/config/hooks.json`. amplihack neither reads nor writes it, because
-no live agy has been seen to load it.
+`~/.gemini/config/hooks.json`. amplihack neither reads nor writes it: that
+agy loads it is not verified.
 
 The entry names this machine's hooks binary, so a launch leaves no change that
 a recipe would commit:
@@ -130,20 +130,15 @@ agy starts a hook in the folder holding its hooks file. amplihack's hooks move
 to the event's `cwd` first, so their checks and state files are about the
 session's folder.
 
-### What was seen on a live agy
+### Behaviour with agy 1.6.1
 
-With agy 1.6.1 and `amplihack agy -p`, all four hooks run, both from the
-workspace file and, beside a tracked file, from the private folder.
-
-| Seen | Result |
-|---|---|
-| a `git commit` with the flag that skips the commit hooks, in a scratch repository | refused by `pre-tool-use`; no commit was made |
-| `cat` of a file | ran |
-| added context from `post-tool-use` | reached the model through `overwriteResult` |
-| argument names of a `run_command` event | `CommandLine`, `WaitMsBeforeAsync`, `toolSummary` |
-| argument names of the file tools | `Path`; `Content` and `Overwrite` for `write_file`; `Target` and `Replacement` for `edit_file` |
-
-The recorded shell event is a fixture of
+Under `amplihack agy -p`, all four hooks run, from the workspace file and, beside
+a tracked file, from the private folder. `pre-tool-use` refuses a commit that
+skips the commit hooks, and `post-tool-use` context reaches the model through
+`overwriteResult`. A `run_command` event names its arguments `CommandLine`,
+`WaitMsBeforeAsync` and `toolSummary`. The file tools use `Path`; `write_file`
+adds `Content` and `Overwrite`, and `edit_file` adds `Target` and `Replacement`.
+A shell event is a fixture of
 `bins/amplihack-hooks/tests/agy_native_protocol.rs`, which feeds it to the real
 hook binary. No automated test starts agy.
 
@@ -208,13 +203,13 @@ readers shared by every harness recognise.
 A quota stop is a `RESOURCE_EXHAUSTED` status, a code of 429, or one of agy's
 own phrases such as `Usage limit reached`.
 
-These shapes come from agy 1.6.1's release notes and message texts. No live
-quota stop was seen. The documentation names no keys for the report, so
+These shapes come from agy 1.6.1's release notes and message texts. They are not
+verified against a live quota stop. The documentation names no keys for the report, so
 amplihack accepts several spellings of each.
 
 The recipe runner's own retry of a 429 is left as it is: `amplihack agy` does
-not start agy again after a short stop, as `amplihack gemini` does, because no
-real stop has been recorded. An
+not start agy again after a short stop, as `amplihack gemini` does, because the
+shape of a real stop is not verified. An
 auto-drive run waits for the stated reset, for guidance or for the owner's
 stop. It does not watch agy's sign-in, so a new login does not end the wait.
 `agy` is not a value of `agent.overflow_harnesses`.

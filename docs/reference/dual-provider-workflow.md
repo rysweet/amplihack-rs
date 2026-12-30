@@ -5,38 +5,17 @@
 This compatibility reference points the old dual-provider workflow prep contract
 at the current provider-neutral workflow API.
 
-> The `workflow-prep` recipe does not call these helpers, and `amplihack workflow`
-> has no `tracking-item` command. Of the commands below only `detect-provider` exists.
-
 ## Contract
 
-The provider-neutral interface uses typed helper commands:
+One helper of this contract exists:
 
 ```bash
 amplihack workflow detect-provider --repo . --format json
-amplihack workflow tracking-item ensure --repo . --title "Fix timeout" --body-file body.md --format json
 ```
 
-`workflow-prep` sets the `remote_host_type` / `REMOTE_HOST_TYPE` shell context
-itself. The interface returns provider JSON:
-
-```json
-{
-  "schema_version": 1,
-  "provider": "AzureDevOps",
-  "operation": "EnsureTrackingItem",
-  "status": "Succeeded",
-  "next_action": "Use AB#12345 in commits and change-request descriptions.",
-  "warnings": [],
-  "data": {
-    "tracking_item": {
-      "kind": "WorkItem",
-      "id": "12345",
-      "display_ref": "AB#12345"
-    }
-  }
-}
-```
+It reports the operation `DetectProvider`, with `repository`, `capabilities`
+and `provider_context` in `data`. The `workflow-prep` recipe does not call it:
+the recipe detects the host and handles work items in its own shell step.
 
 ## Provider isolation
 

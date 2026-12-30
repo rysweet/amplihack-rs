@@ -271,8 +271,8 @@ other is reported under the raw name. Both reports match both jobs, so both
 jobs are `UNREADABLE` at every head until one is renamed. Treating jobs with
 one name as one group that passes when any member reports would accept, for
 those jobs, the weakness already accepted for matrix legs (see
-[Limits](#limits-of-the-expected-set)). That is the owner's decision. Until
-it is made, the helper keeps the stricter rule.
+[Limits](#limits-of-the-expected-set)).
+The helper keeps the stricter rule.
 
 **A job whose name is only an expression** (`name: ${{ matrix.target }}`, or
 several expressions with nothing literal between them) has no literal text to
@@ -483,8 +483,7 @@ the base branch, which the helper always enforces.
   that no other defined job matches. Two jobs named only by an expression in
   one workflow, when a job of the run is unclaimed, or two defined jobs that
   match one reported job equally, are `UNREADABLE` by name. **A workflow with
-  two jobs that share one `name:` is therefore `UNREADABLE` at every head**
-  (treating them as "any one of them" is a decision the owner has not made).
+  two jobs that share one `name:` is therefore `UNREADABLE` at every head**.
   Rules 3 (`<key> (` or `<name> (` for a
   matrix job) and 4 (`<name> / ` for a reusable workflow) can match a job
   that the name alone would not, so each has its own test.

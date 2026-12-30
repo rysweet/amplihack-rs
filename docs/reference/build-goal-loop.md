@@ -16,8 +16,8 @@ next action. Fixed code reads state, commits, pushes, opens and edits the pull
 request, and waits for an event. It does not decide that a run ends because of
 how the run is going.
 
-This page is the specification for the build side of the goal loop. Every
-caller of `default-workflow` gets the loop:
+This page is the specification for the build side of the goal loop. Except on
+[Azure DevOps](#azure-devops-builds), every caller of `default-workflow` gets it:
 `smart-execute-routing`, `autodrive-build`, `oxidizer-workflow`,
 `quality-loop`, the hand-over from `quick-change`, and `multitask`.
 

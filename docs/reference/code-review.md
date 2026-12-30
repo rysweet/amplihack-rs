@@ -101,8 +101,8 @@ fn generate_summary(results: &[Result]) -> String {
 
 ## Review Workflow
 
-Code review happens in the review steps of the
-[Default Workflow](../concepts/default-workflow.md), before the commit and on the PR:
+The [Default Workflow](../concepts/default-workflow.md) reviews the pushed
+pull request (on Azure DevOps, also before the commit):
 
 1. **Self-review** — author checks against this checklist
 2. **Agent review** — reviewer agent checks philosophy compliance

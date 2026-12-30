@@ -6,8 +6,7 @@
 > (strict) on `main` is **off**, on purpose. The policy is in
 > [Branch protection on main](../contributing/branch-protection.md).
 > This guard treats strict being off as drift. Do not turn strict back on to
-> satisfy it; if it fails for that reason, the guard is wrong. The guard is
-> to be retired or inverted.
+> satisfy it; if it fails for that reason, the guard is wrong.
 
 The branch protection guard is an in-repo check that fails when the strict
 up-to-date merge setting on `main` is off.

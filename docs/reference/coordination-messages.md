@@ -136,7 +136,7 @@ The follow-up wording check looks for these strings in the first three words of 
 
 At turns 0 and 1 they receive the routing prompt, like any work request. The note's last sentence still sends a code change to dev-orchestrator. To have such a request routed after turn 1, send it as an explicit `/dev` command, as in `[coord] /dev fix the command parser`, which runs with no hook text, or keep the word out of the first three, as in `[coord] fix the parser for the command line`, which is a new topic outside the window.
 
-This check decides unmarked prompts the same way. Matching whole words would change which unmarked prompts are routed; issue #1789 tracks this.
+This check decides unmarked prompts the same way. Matching whole words would change which unmarked prompts are routed.
 
 ## Reports that start with a verb
 

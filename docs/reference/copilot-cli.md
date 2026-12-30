@@ -2,31 +2,39 @@
 
 ## Overview
 
-This document describes the complete integration between GitHub Copilot CLI and the amplihack agentic coding framework. The integration provides Copilot users with access to amplihack's agents, skills, workflows, and MCP servers.
-
-!!! note "Python examples"
-    The Python hook examples on this page do not describe amplihack-rs, whose
-    hooks are Rust. See [hook specifications](hook-specifications.md).
+amplihack gives GitHub Copilot CLI its agents, skills, command docs, context
+files and hooks. `amplihack copilot` stages them and starts Copilot.
 
 ## Table of Contents
 
+- [What Is Staged](#what-is-staged)
 - [Copilot CLI Transcript Support](#copilot-cli-transcript-support)
-- [Architecture](#architecture)
-- [Quick Start](#quick-start)
-- [Integration Components](#integration-components)
-- [Usage Guide](#usage-guide)
+- [Hooks](#hooks)
 - [Available Agents](#available-agents)
 - [Available Skills](#available-skills)
-- [Adaptive Hook System](#6-adaptive-hook-system)
-- [MCP Servers](#mcp-servers)
 - [Hooks and Automation](#hooks-and-automation)
 - [Testing](#testing)
 - [Troubleshooting](#troubleshooting)
-- [Philosophy Alignment](#philosophy-alignment)
 
-## Where Do Agents Come From?
+## What Is Staged
 
-Copilot CLI agents are **authored by the amplihack project** and stored in `~/.amplihack/.claude/agents/amplihack/`. When you run `amplihack copilot`, the framework symlinks these agents into `.github/agents/` so GitHub Copilot CLI can discover them. You don't need to write agents yourself: amplihack provides specialized agents (architect, builder, reviewer, tester, security, etc.) that Copilot can delegate to.
+The sources are under `~/.amplihack/.claude/`. amplihack copies their Markdown
+files into the Copilot home:
+
+| Destination                                       | Content                  |
+| ------------------------------------------------- | ------------------------ |
+| `~/.copilot/agents/amplihack/`                    | Agents, in one directory |
+| `~/.copilot/skills/<name>/`                       | Skills                   |
+| `~/.copilot/commands/amplihack/`                  | Command docs             |
+| `~/.copilot/context/amplihack/`                   | Context files            |
+| `~/.copilot/installed-plugins/amplihack@local/`   | The command plugin       |
+
+The configured list selection decides which agents and skills are copied. You
+do not need to write agents yourself.
+
+Hook wrappers are staged separately, under `~/.copilot/.github/hooks/` and under
+`.github/hooks/` in the launch directory, unless that is the amplihack-rs
+checkout.
 
 ## Copilot CLI Transcript Support
 
@@ -36,291 +44,9 @@ that carry `role` and `content`, either at the top level or under `message`.
 It has no parser for Copilot CLI `events.jsonl` records. It fails open: a
 transcript in which it reads no messages is approved.
 
-## Architecture
+## Hooks
 
-### Directory Structure
-
-```
-.github/
-├── agents/                      # GitHub Copilot agents
-│   ├── amplihack/ -> ../../.claude/agents/amplihack/  (symlink)
-│   ├── skills/ -> ../../.claude/skills/               (symlinks)
-│   ├── README.md                # Agent documentation
-│   └── REGISTRY.json            # Agent registry
-├── commands/                    # Converted slash commands
-│   └── [command-name].md        # Command documentation
-├── copilot-instructions.md      # Base Copilot instructions
-├── hooks/                       # Copilot hook wrappers
-│   ├── session-start            # Session initialization
-│   └── [other hooks]            # Additional hooks
-└── mcp-servers.json             # MCP server configuration
-
-.claude/
-├── agents/amplihack/            # Source of truth for agents
-│   ├── core/                    # Core agents (architect, builder, etc.)
-│   ├── specialized/             # Specialized agents
-│   └── workflows/               # Workflow agents
-├── skills/                      # Source of truth for skills
-│   ├── [skill-name]/            # Individual skills
-│   └── README.md                # Skills documentation
-└── commands/amplihack/          # Source of truth for commands
-    └── [command-name].md        # Command implementations
-```
-
-### Key Principles
-
-1. **Source of Truth**: All content lives in `~/.amplihack/.claude/` directory
-2. **Symlinks for Access**: `.github/` uses symlinks to `~/.amplihack/.claude/` content
-3. **No Duplication**: Single source of truth prevents drift
-4. **Safe for Build Tools**: Symlinks use `followlinks=True` in build scripts
-5. **Philosophy Aligned**: Ruthless simplicity, no complex sync systems
-
-### Symlink Architecture
-
-**CORRECT Pattern** (What We Use):
-
-```
-.claude/agents/amplihack/          ← REAL FILES (source)
-.github/agents/amplihack/          ← SYMLINK to ../../.claude/agents/amplihack/
-
-.claude/skills/[skill-name]/       ← REAL DIRECTORIES (source)
-.github/agents/skills/[skill-name] ← SYMLINK to ../../../.claude/skills/[skill-name]
-```
-
-**Why This Works**:
-
-- Build tools (`build_hooks.py`) can process with `followlinks=True`
-- No circular symlinks
-- Single source of truth
-- Changes in `~/.amplihack/.claude/` automatically available in `.github/`
-
-**INCORRECT Pattern** (What Breaks):
-
-```
-.claude/agents/amplihack/ ← symlink
-.github/agents/amplihack/ ← symlink
-(Both pointing to each other or to same target = circular reference or build breaks)
-```
-
-## Quick Start
-
-### Installation
-
-1. **Install GitHub Copilot CLI** (if not already installed):
-
-   ```bash
-   gh extension install github/gh-copilot
-   ```
-
-2. **Verify Integration**:
-
-   ```bash
-   # Check agents are accessible
-   ls -la .github/agents/amplihack/
-
-   # Check skills are accessible
-   ls -la .github/agents/skills/
-
-   # Verify MCP servers
-   cat .github/mcp-servers.json
-   ```
-
-3. **Test Basic Functionality**:
-
-   ```bash
-   # Use Copilot with amplihack context
-   gh copilot explain .github/copilot-instructions.md
-
-   # Get suggestions following amplihack philosophy
-   gh copilot suggest "create a new module following brick pattern"
-   ```
-
-### First Steps
-
-1. Read the base instructions:
-
-   ```bash
-   gh copilot explain .github/copilot-instructions.md
-   ```
-
-2. Understand available agents:
-
-   ```bash
-   gh copilot explain .github/agents/README.md
-   ```
-
-3. Explore available skills:
-   ```bash
-   gh copilot explain .github/agents/skills/README.md
-   ```
-
-## Integration Components
-
-### 1. Base Instructions File
-
-**File**: `.github/copilot-instructions.md`
-
-**Purpose**: Provides core amplihack philosophy and patterns to GitHub Copilot
-
-**Key Sections**:
-
-- Core Philosophy (Zen of Simple Code, Brick Philosophy)
-- Architecture Overview
-- User Preferences and Autonomy Guidelines
-- Testing Strategy
-- Common Patterns
-- Getting Started Guide
-
-**Usage**:
-
-```bash
-# Copilot automatically loads this file when working in the repo
-# You can also reference it explicitly:
-gh copilot suggest --context .github/copilot-instructions.md "your task"
-```
-
-### 2. Agents Directory
-
-**Structure**:
-
-```
-.github/agents/
-├── amplihack/ -> ../../.claude/agents/amplihack/  (symlink to all agents)
-├── skills/ -> ../../.claude/skills/               (symlinks to skills)
-├── README.md                                      (agent documentation)
-└── REGISTRY.json                                  (agent registry)
-```
-
-**Available Agents**:
-
-#### Core Agents (in `.github/agents/amplihack/core/`)
-
-- **architect.md**: Solution design and architecture
-- **builder.md**: Code implementation from specs
-- **reviewer.md**: Code review and quality checks
-- **tester.md**: Test generation and validation
-- **optimizer.md**: Performance improvements
-- **api-designer.md**: API contract design
-
-#### Specialized Agents (in `.github/agents/amplihack/specialized/`)
-
-- **analyzer.md**: Deep code analysis
-- **cleanup.md**: Code simplification
-- **ambiguity.md**: Requirement clarification
-- **fix-agent.md**: Rapid error resolution
-- **ci-diagnostic-workflow.md**: CI failure diagnosis
-- **pre-commit-diagnostic.md**: Pre-commit hook issues
-- **knowledge-archaeologist.md**: Deep investigation
-- And many more...
-
-**Usage**:
-
-```bash
-# Reference an agent in your query
-gh copilot suggest -a .github/agents/amplihack/core/architect.md \
-  "design authentication system"
-
-# Or reference in context
-gh copilot suggest --context .github/agents/amplihack/core/builder.md \
-  "implement the authentication module"
-```
-
-### 3. Skills Directory
-
-**Structure**:
-
-```
-.github/agents/skills/
-├── [skill-name]/ -> ../../../.claude/skills/[skill-name]/  (symlinks)
-├── README.md                                               (skills documentation)
-└── SKILLS_REGISTRY.json                                    (skills registry)
-```
-
-**Available Skills**:
-
-#### Development Skills
-
-- **agent-sdk**: Agent SDK architecture and patterns
-- **code-philosophy**: Code philosophy audit and anti-pattern detection
-- **design-patterns-expert**: GoF design patterns
-- **documentation-writing**: Clear documentation
-- **module-spec-generator**: Module specification generation
-
-#### Workflow Skills
-
-- **default-workflow**: Standard development workflow
-- **investigation-workflow**: Deep system analysis
-- **cascade-workflow**: Graceful degradation
-- **n-version-workflow**: N-version programming
-- **debate-workflow**: Multi-agent debate
-- **consensus-voting**: Consensus decision making
-
-#### Domain Expert Skills
-
-- **architect-analyst**: Architecture analysis
-- **security-analyst**: Security review
-- **performance-analyst**: Performance optimization
-- **economist-analyst**: Economic impact analysis
-- **historian-analyst**: Historical context analysis
-- And more domain experts...
-
-#### Collaboration Skills
-
-- **email-drafter**: Professional email generation
-- **meeting-synthesizer**: Meeting notes processing
-- **session-learning**: Learning capture
-- **mermaid-diagram-generator**: Architecture diagrams
-
-**Usage**:
-
-```bash
-# Use a skill in your query
-gh copilot suggest --context .github/agents/skills/code-philosophy/ \
-  "review this code for anti-patterns"
-
-# Reference multiple skills
-gh copilot suggest \
-  --context .github/agents/skills/architect-analyst/ \
-  --context .github/agents/skills/security-analyst/ \
-  "design a secure authentication system"
-```
-
-### 4. Commands Directory
-
-**Structure**:
-
-```
-.github/commands/
-└── [command-name].md           # Converted slash command documentation
-```
-
-**Purpose**: Converts Claude Code slash commands (e.g., `/dev`, `/analyze`) into documentation that Copilot can reference.
-
-**Available Commands**:
-
-- **dev**: Multi-agent orchestration
-- **analyze**: Codebase analysis
-- **improve**: Self-improvement workflow
-- **fix**: Intelligent fix dispatch
-- **ddd** (Document-Driven Development): Phases 0-5
-- **customize**: User preference management
-
-**Usage**:
-
-```bash
-# Reference a command's approach
-gh copilot explain .github/commands/dev.md
-
-# Use command pattern in suggestions
-gh copilot suggest --context .github/commands/analyze.md \
-  "analyze the codebase for patterns"
-```
-
-### 5. Hooks
-
-**Structure**:
-
-amplihack stages bash wrappers under `.github/hooks/`. Each calls
+Each wrapper calls
 `amplihack-hooks` with one or more subcommands:
 
 | Wrapper              | Copilot event         |
@@ -335,228 +61,6 @@ amplihack stages bash wrappers under `.github/hooks/`. Each calls
 
 See [hook specifications](hook-specifications.md) and
 [configure hooks](../howto/configure-hooks.md).
-
-### 6. Adaptive Hook System
-
-**Challenge**: Claude Code and GitHub Copilot CLI have different hook capabilities.
-
-**Solution**: amplihack uses an adaptive hook system that detects which platform is calling and applies appropriate strategies for context injection.
-
-#### Platform Detection
-
-The hook system automatically detects the calling platform by checking:
-
-1. Environment variables (`CLAUDE_CODE`, `GITHUB_COPILOT`)
-2. Process name patterns
-3. Fallback to Claude Code behavior (safe default)
-
-#### Context Injection Strategies
-
-| Platform        | Strategy             | Method                                                         |
-| --------------- | -------------------- | -------------------------------------------------------------- |
-| **Claude Code** | Direct injection     | `hookSpecificOutput.additionalContext` or stdout               |
-| **Copilot CLI** | File-based injection | Write to `.github/agents/AGENTS.md` with `@include` directives |
-
-**Claude Code** (Direct Injection):
-
-```rust
-# Hook returns JSON with context
-return {
-    "hookSpecificOutput": {
-        "additionalContext": "User preferences: talk like a pirate"
-    }
-}
-# AI sees context immediately
-```
-
-**Copilot CLI** (File-Based Injection):
-
-```rust
-# Hook writes to AGENTS.md
-with open(".github/agents/AGENTS.md", "w") as f:
-    f.write("""
-# Active Agents and Context
-
-@~/.amplihack/.claude/context/USER_PREFERENCES.md
-@~/.amplihack/.claude/context/PHILOSOPHY.md
-    """)
-# Copilot reads file via @include on next request
-```
-
-#### Why This Workaround is Needed
-
-**Copilot CLI Limitation**: Hook output is ignored for context injection (except `preToolUse` permission decisions). See the [hooks comparison](../concepts/hooks-comparison.md) for detailed comparison.
-
-**Our Solution Benefits**:
-
-- Preference injection works on both platforms
-- Context loading works everywhere
-- Zero duplication (single implementation)
-- Automatic platform adaptation
-
-**What Works Where**:
-
-| Feature | Claude Code | Copilot CLI | Implementation |
-|---------|-------------|-------------|----------------|
-| Logging | Direct | Direct | Same hooks |
-| Blocking tools | preToolUse | preToolUse | Same hooks |
-| Context injection | hookOutput | AGENTS.md | Adaptive strategy |
-| Preferences | hookOutput | AGENTS.md | Adaptive strategy |
-
-For complete hook capability comparison, see [hooks comparison](../concepts/hooks-comparison.md).
-
-### 7. MCP Servers
-
-**File**: `.github/mcp-servers.json`
-
-**Purpose**: Configures Model Context Protocol (MCP) servers for GitHub Copilot to access filesystem, git, and other services.
-
-**Default Configuration**:
-
-```json
-{
-  "mcpServers": {
-    "filesystem": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"],
-      "env": {},
-      "disabled": false
-    },
-    "git": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-git", "--repository", "/path/to/project"],
-      "env": {},
-      "disabled": false
-    }
-  }
-}
-```
-
-**Available MCP Servers**:
-
-- **filesystem**: Safe file operations with path restrictions
-- **git**: Git operations (status, diff, log, etc.)
-- **github**: GitHub API access (issues, PRs, etc.)
-- **docker**: Docker container management (if installed)
-
-**Security**:
-
-- Filesystem server restricted to project directory
-- Git server restricted to current repository
-- No destructive operations without confirmation
-- Environment variable isolation
-
-**Usage**:
-
-```bash
-# MCP servers are automatically loaded by GitHub Copilot
-# when mcp-servers.json is present in .github/
-
-# You can also manually start MCP servers:
-npx -y @modelcontextprotocol/server-filesystem /path/to/project
-```
-
-## Usage Guide
-
-### Basic Workflow
-
-1. **Start with Context**:
-
-   ```bash
-   # Load amplihack philosophy
-   gh copilot explain .github/copilot-instructions.md
-   ```
-
-2. **Use Agents for Guidance**:
-
-   ```bash
-   # Get architectural guidance
-   gh copilot suggest -a .github/agents/amplihack/core/architect.md \
-     "design a REST API for user authentication"
-   ```
-
-3. **Reference Patterns**:
-
-   ```bash
-   # Check for existing patterns
-   gh copilot explain .claude/context/PATTERNS.md
-
-   # Use pattern in implementation
-   gh copilot suggest --context .claude/context/PATTERNS.md \
-     "implement safe subprocess wrapper"
-   ```
-
-4. **Implement with Builder**:
-
-   ```bash
-   # Generate implementation
-   gh copilot suggest -a .github/agents/amplihack/core/builder.md \
-     "implement authentication API from spec"
-   ```
-
-5. **Review with Reviewer**:
-   ```bash
-   # Review code for philosophy compliance
-   gh copilot explain --review src/auth/ \
-     --context .github/agents/amplihack/core/reviewer.md
-   ```
-
-### Advanced Patterns
-
-#### Multi-Agent Consultation
-
-```bash
-# Consult multiple agents
-gh copilot suggest \
-  -a .github/agents/amplihack/core/architect.md \
-  -a .github/agents/amplihack/specialized/security.md \
-  -a .github/agents/amplihack/specialized/database.md \
-  "design secure user authentication with database storage"
-```
-
-#### Pattern-Driven Development
-
-```bash
-# Reference specific pattern
-gh copilot suggest \
-  --context .claude/context/PATTERNS.md \
-  --context .github/agents/amplihack/core/builder.md \
-  "implement module following Bricks & Studs pattern"
-```
-
-#### Philosophy-Guided Review
-
-```bash
-# Review for philosophy compliance
-gh copilot explain --review src/module/ \
-  --context .claude/context/PHILOSOPHY.md \
-  --context .github/agents/amplihack/core/reviewer.md
-```
-
-### Integration with Claude Code
-
-GitHub Copilot CLI and Claude Code can work together:
-
-1. **Use Claude Code for Workflows**: Complex multi-step workflows
-2. **Use Copilot for Quick Suggestions**: Rapid code generation
-3. **Share Context**: Both use same `~/.amplihack/.claude/context/` files
-4. **Complementary Tools**: Different strengths, same philosophy
-
-**Example Workflow**:
-
-```bash
-# 1. Claude Code for high-level design
-# (In Claude Code)
-/dev "design authentication system"
-
-# 2. Copilot for implementation
-gh copilot suggest -a .github/agents/amplihack/core/builder.md \
-  "implement JWT token validation"
-
-# 3. Claude Code for review and testing
-# (In Claude Code)
-/amplihack:analyze src/auth/
-```
 
 ## Available Agents
 
@@ -667,141 +171,9 @@ gh copilot suggest -a .github/agents/amplihack/core/builder.md \
 - **test-gap-analyzer**: Test coverage analysis
 - **reviewing-code**: Code and PR review
 
-## MCP Servers
-
-### Filesystem Server
-
-**Purpose**: Safe file operations with path restrictions
-
-**Capabilities**:
-
-- Read files
-- Write files
-- List directories
-- Search files
-- Create directories
-
-**Security**:
-
-- Restricted to project directory
-- No access outside allowed paths
-- Safe deletion with confirmations
-
-**Configuration**:
-
-```json
-{
-  "filesystem": {
-    "command": "npx",
-    "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"],
-    "env": {},
-    "disabled": false
-  }
-}
-```
-
-### Git Server
-
-**Purpose**: Git operations without shell access
-
-**Capabilities**:
-
-- `git status`
-- `git diff`
-- `git log`
-- `git add`
-- `git commit`
-- `git branch`
-- No destructive operations (reset, force push, etc.)
-
-**Security**:
-
-- Restricted to current repository
-- No force operations
-- Commit requires message
-- No remote operations without confirmation
-
-**Configuration**:
-
-```json
-{
-  "git": {
-    "command": "npx",
-    "args": ["-y", "@modelcontextprotocol/server-git", "--repository", "/path/to/project"],
-    "env": {},
-    "disabled": false
-  }
-}
-```
-
-### GitHub Server (Optional)
-
-**Purpose**: GitHub API access for issues, PRs, etc.
-
-**Capabilities**:
-
-- Create issues
-- List PRs
-- Comment on PRs
-- Check CI status
-- No merge operations
-
-**Security**:
-
-- Requires GitHub token
-- Read-only by default
-- No destructive operations
-
-**Configuration**:
-
-```json
-{
-  "github": {
-    "command": "npx",
-    "args": ["-y", "@modelcontextprotocol/server-github"],
-    "env": {
-      "GITHUB_TOKEN": "${GITHUB_TOKEN}"
-    },
-    "disabled": false
-  }
-}
-```
-
-### Docker Server (Optional)
-
-**Purpose**: Docker container management
-
-**Capabilities**:
-
-- List containers
-- Start/stop containers
-- View logs
-- No volume mounts outside project
-
-**Security**:
-
-- Restricted to project containers
-- No privileged mode
-- No host network access
-
-**Configuration**:
-
-```json
-{
-  "docker": {
-    "command": "npx",
-    "args": ["-y", "@modelcontextprotocol/server-docker"],
-    "env": {},
-    "disabled": true
-  }
-}
-```
-
 ## Hooks and Automation
 
-**Note**: For information about how hooks adapt to different platforms (Claude Code vs Copilot CLI), see [Adaptive Hook System](#6-adaptive-hook-system).
-
-The wrappers amplihack stages are listed under [Hooks](#5-hooks).
+The wrappers amplihack stages are listed under [Hooks](#hooks).
 
 ### Hook Installation
 
@@ -832,82 +204,38 @@ cargo llvm-cov
 
 ### Common Issues
 
-#### Symlinks Not Working
-
-**Problem**: Symlinks don't resolve correctly
-
-**Solution**:
-
-```bash
-# Verify symlinks exist
-ls -la .github/agents/amplihack
-ls -la .github/agents/skills/
-
-# Recreate symlinks if needed
-cd .github/agents/
-rm amplihack
-ln -s ../../.claude/agents/amplihack amplihack
-
-# For skills
-cd skills/
-rm [skill-name]
-ln -s ../../../.claude/skills/[skill-name] [skill-name]
-```
-
 #### Hooks Not Executing
 
-**Problem**: Git hooks don't run
+**Problem**: Copilot hooks don't run
 
 **Solution**:
 
 ```bash
 # Check hook permissions
-ls -la .git/hooks/
+ls -la ~/.copilot/.github/hooks/ .github/hooks/
 
 # Make hooks executable
-chmod +x .github/hooks/*
+chmod +x ~/.copilot/.github/hooks/*
 
 # Reinstall hooks
 amplihack install
 ```
 
-#### MCP Servers Not Starting
-
-**Problem**: MCP servers fail to start
-
-**Solution**:
-
-```bash
-# Check npx is installed
-npx --version
-
-# Test MCP server manually
-npx -y @modelcontextprotocol/server-filesystem /path/to/project
-
-# Check configuration
-cat .github/mcp-servers.json
-
-# Verify paths are absolute
-sed -i 's|/path/to/project|'$(pwd)'|g' .github/mcp-servers.json
-```
-
 #### Copilot Not Finding Agents
 
-**Problem**: GitHub Copilot doesn't recognize agents
+**Problem**: GitHub Copilot doesn't recognise agents
 
-**Solution**:
+**Solution**: start Copilot with `amplihack copilot`, which stages them again,
+then check the files:
 
 ```bash
-# Verify agents directory exists
-ls -la .github/agents/
-
-# Check symlinks are valid
-file .github/agents/amplihack
-file .github/agents/skills/[skill-name]
-
-# Verify Copilot can read files
-gh copilot explain .github/agents/README.md
+ls ~/.copilot/agents/amplihack/
+ls ~/.copilot/skills/
 ```
+
+Do not create `.github/agents/` for amplihack. A routed launch refuses a
+workspace that contains it, because a repository agent can override the
+configured model.
 
 ### Debug Mode
 
@@ -918,49 +246,9 @@ Enable debug logging:
 export AMPLIHACK_DEBUG=1
 bash .github/hooks/session-start
 
-# Enable debug for MCP servers
-export MCP_DEBUG=1
-npx -y @modelcontextprotocol/server-filesystem $(pwd)
-
 # View logs
 tail -f .claude/runtime/logs/debug.log
 ```
-
-## Philosophy Alignment
-
-### Ruthless Simplicity
-
-**Applied to Integration**:
-
-- Single source of truth (`~/.amplihack/.claude/`)
-- Symlinks instead of duplication
-- Bash wrappers for hooks (simple)
-- No complex sync systems
-
-**What We Avoid**:
-
-- Duplicating files between `~/.amplihack/.claude/` and `.github/`
-- Complex synchronization scripts
-- Circular symlinks
-- Over-engineered hook systems
-
-### Zero-BS Implementation
-
-**Applied to Integration**:
-
-- All hooks actually work (no stubs)
-- All agents are functional
-- All MCP servers are configured correctly
-- No placeholder content
-
-### Modular Design
-
-**Applied to Integration**:
-
-- Hooks are self-contained
-- MCP servers are independent
-- Agents are modular
-- Skills are isolated
 
 ## Additional Resources
 
@@ -980,8 +268,3 @@ tail -f .claude/runtime/logs/debug.log
 ### Contributing
 
 See the project CONTRIBUTING guidelines for contribution details.
-
----
-
-**Framework**: amplihack - Agentic coding framework
-**Philosophy**: Ruthless simplicity + Modular design + AI-regeneratable architecture

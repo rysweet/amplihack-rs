@@ -97,9 +97,8 @@ Custom    Directories added with `copilot skill add <directory>`
   personal skill of the same name.
 * **Precedence:** project > personal > plugin > builtin, and within project
   `.github/skills` > `.agents/skills` > `.claude/skills`. The loser disappears
-  from both the text and `--json` output with no warning. Observed directly:
-  `copilot plugin install` printed *"Installed 2 skills."* while only one was
-  ever discoverable.
+  from both the text and `--json` output with no warning. `copilot plugin install`
+  can report two installed skills while only one is discoverable.
 * **Plugins:** `plugin.json` at the plugin **root** (not `.claude-plugin/`),
   with `skills/<name>/SKILL.md`. Installed via `copilot plugin install`, or
   declared in `enabledPlugins` in `~/.copilot/settings.json`. There is no
@@ -158,7 +157,7 @@ which likewise carries its own source paths.
   be determined from strings alone. It has been reported that user-level
   candidates are `{s}.md`, `{s}/skill.md`, `{s}.yaml`, `{s}/skill.yaml` — i.e.
   lower-case only, so an upper-case `SKILL.md` would not be found there.
-  **Unverified; it needs a live run or the upstream source.** If true,
+  **Unverified.** If true,
   amplihack's user-level skills are invisible to `rusty`.
 * No skills-listing command was found. Collision behaviour: **undetermined**.
 
@@ -168,8 +167,7 @@ publication path — including a verification that checks the Claude layout.
 
 ## amplifier
 
-**Undetermined, and deliberately so.** Nothing about `amplifier` was observed
-for this page. It is reported to be
+**Undetermined.** It is reported to be
 a separate third-party Python CLI (`microsoft/amplifier`) whose extension unit
 is a bundle registered with `amplifier bundle register --path`, with no
 `SKILL.md` discovery. `crates/amplihack-cli/src/bootstrap.rs` installs it with

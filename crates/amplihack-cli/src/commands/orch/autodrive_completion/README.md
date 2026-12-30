@@ -37,7 +37,10 @@ The Unix private-file layer uses descriptor-relative no-follow access and checks
 ownership, permissions, bounds and file type. Same-user arbitrary code execution
 is outside this integrity boundary. Other platforms fail explicitly.
 
-The full contract is in `docs/reference/autodrive-goal-loop.md`.
+This README is the reference for these steps. The `review` action of the
+[goal loop](../../../../../../docs/reference/autodrive-goal-loop.md#actions)
+supplies no completion state, so its rounds do not use them; they run for a
+caller of `autodrive-crusty-round` that sets `autodrive_completion_state`.
 Regression tests execute the extracted YAML and production helpers with only
 agent and GitHub boundaries stubbed. A separate ignored live-agent test executes
 the actual next-action prompt for controlled delivery validation.

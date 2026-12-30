@@ -2,7 +2,7 @@
 
 > [Home](../index.md) > Reference > Default Workflow Agentic Finalization
 
-`default-workflow` finalization is a fail-closed terminal assessment for
+Finalization (`workflow-finalize`) is a fail-closed terminal assessment for
 development workstreams. It is modeled as a sequence of typed recipe steps.
 Deterministic steps collect evidence, emit typed recipe state, validate the
 terminal decision, and choose the process exit code. An agentic finalizer step
@@ -68,13 +68,15 @@ unconstrained prose into a decision.
 
 ## When Finalization Runs
 
-Agentic finalization runs at the end of `default-workflow` and any
-`smart-orchestrator` development workstream routed through `default-workflow`.
-It also runs when publish or PR handling short-circuits into an already-terminal
-state such as merged, obsolete or no-diff. Failing checks are not such a state:
+`default-workflow` runs finalization only on Azure DevOps, when
+`remote_host_type` is `azdo`. Other runs take the
+[build loop](build-goal-loop.md#azure-devops-builds) and end with its report.
+Where this page says `default-workflow` finalizes, it means that route.
+Finalization also runs there when publish or PR handling short-circuits into an
+already-terminal state such as merged, obsolete or no-diff. Failing checks are not such a state:
 they continue into finalization, where they are repaired.
 
-Use it through the normal workflow entry point:
+For an Azure DevOps repository, use the normal workflow entry point:
 
 ```bash
 export NODE_OPTIONS=--max-old-space-size=32768
@@ -85,7 +87,7 @@ amplihack recipe run smart-orchestrator \
   --format json > recipe-result.json
 ```
 
-Standalone `default-workflow` runs use the same finalization contract:
+Standalone `default-workflow` runs on Azure DevOps use the same contract:
 
 ```bash
 amplihack recipe run default-workflow \
@@ -1469,11 +1471,13 @@ returns 1 rather than writing into the working directory.
 
 ## Auto-Drive Finalization Hand-Off
 
+This applies to Azure DevOps only. The build loop ignores `finalization_handoff`.
+
 `BLOCKED_CI`, `FAILED_IMPLEMENTATION` and `FAILED_REPORTING` normally exit non-zero, which ends any
 recipe that called `default-workflow`. `BLOCKED_CI` names a cause the
 run could not fix itself, because a CI it can fix is repaired before finalization
 decides. Under
-[auto-drive](auto-drive-to-merge.md#finalization-hand-off-from-phase-1-1714)
+[auto-drive](auto-drive-to-merge.md)
 a published, open PR is exactly what the later crusty and merge-ready loops
 review and fix, so `autodrive-build` asks finalization to hand the PR on
 instead of ending the run. The classification does not change: the state is
@@ -1631,9 +1635,9 @@ for human reading and is not part of the machine-control result.
 ## Configuration
 
 No feature flag is required. Agentic finalization is part of the
-`default-workflow` terminal path. The one flag below changes only the exit
+Azure DevOps route of `default-workflow`. The one flag below changes only the exit
 code of a `BLOCKED_CI` result, or of a `FAILED_IMPLEMENTATION` on a confirmed
-open PR, and only `autodrive-build` sets it.
+open PR. Only `autodrive-build` sets it, and the build loop ignores it.
 
 | Setting or tool | Required when | Notes |
 | --- | --- | --- |
