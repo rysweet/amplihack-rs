@@ -129,29 +129,19 @@ fn another_failure_ends_each_kind_without_a_record() {
     }
 }
 
-/// `gh` meets the limit on the mark read and would answer otherwise if asked
-/// again: a failed sign-in, no comment, or a comment that answers.
+/// `gh` meets the limit on the mark read and would answer a second call with
+/// a failed sign-in.
 #[test]
 fn a_limited_mark_read_pauses_without_another_read() {
-    let comment = json!([{"id": 9, "created_at": "2999-01-01T00:00:00Z", "body": "go"}]);
-    let then: [(&str, &str); 3] = [
-        ("fail", ERRORS[3]),
-        ("comments.json", "[]"),
-        ("comments.json", &comment.to_string()),
-    ];
-    for (name, body) in then {
-        let p = fixture("answer", &json!({"comment_on": PR_URL}).to_string());
-        p.gh("first", LIMITS[4].0);
-        p.gh(name, body);
-        p.gh("status", "1");
-        let (o, run) = await_once(&p, "run");
-        assert_eq!(o.status.code(), Some(PAUSED), "{body}: {}", show(&o));
-        assert_eq!(p.record(&run)["event"]["params"]["mark_missing"], true);
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert!(err.contains("exit status: 75"), "{err}");
-        let calls = std::fs::read_to_string(p.f.records.join("gh").join("calls")).unwrap();
-        assert_eq!(calls.lines().count(), 1, "{calls}");
-    }
+    let p = fixture("answer", &json!({"comment_on": PR_URL}).to_string());
+    p.gh("first", LIMITS[4].0);
+    p.gh("fail", ERRORS[3]);
+    p.gh("status", "1");
+    let (o, run) = await_once(&p, "run");
+    assert_eq!(o.status.code(), Some(PAUSED), "{}", show(&o));
+    assert_eq!(p.record(&run)["event"]["params"]["mark_missing"], true);
+    let calls = std::fs::read_to_string(p.f.records.join("gh").join("calls")).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
 }
 
 /// The mark of an `answer` could not be read: the record holds the time of

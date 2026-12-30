@@ -95,7 +95,7 @@ the same pause.
 | --- | --- | --- | --- |
 | `question` | `question`, `owner`, `target`, `pr_end` (all optional) | A guidance entry newer than the recorded guidance mark is in the run's guidance folder or, when `target` is a pull request URL, that pull request's guidance folder. With `pr_end` (a pull request URL), also when `gh pr view` reports that pull request `MERGED` or `CLOSED`; guidance is read first. A `pr_end` that is not a pull request URL is refused at pause time. | `{"kind":"question","entry":<name>}` (with `pr_end` and `pr` added when the pull request is already merged or closed), or `{"kind":"question","pr_end":"merged"\|"closed","pr":<url>}` |
 | `answer` | `path` (absolute) | The file exists, is a regular file owned by this user and is not a symlink. A symlink, another user's file or a non-regular file is refused. | `{"kind":"answer","path","text"}`, text capped at 16 KiB |
-| `answer` | `comment_on` (pull request URL), `after` (comment id or RFC 3339 time, optional), `author` (GitHub login, optional) | A comment on that pull request has an id above `after`, or was created after it, and, with `author`, was written by that login (case-insensitive). With no `after`, `recipe await` sets it to the newest comment id on the pull request when the run pauses (0 when there is none; the time of the pause when [GitHub's allowance is spent](#a-spent-github-allowance)), so no comment already there answers it, the run's own and bot comments among them. A later comment counts whoever wrote it, unless `author` names a login. An `after` that is not a comment id or an RFC 3339 time, or an `author` that is not a login, is refused at pause time. | `{"kind":"answer","comment_id","author","url","text"}` |
+| `answer` | `comment_on` (pull request URL), `after` (comment id or RFC 3339 time, optional), `author` (GitHub login, optional) | A comment on that pull request has an id above `after`, or was created after it, and, with `author`, was written by that login (case-insensitive). With no `after`, `recipe await` sets it to the newest comment id on the pull request when the run pauses (0 when there is none; the time of the pause when [GitHub's allowance is spent](#a-spent-github-allowance) and so stops the read for this missing mark, while a given or successfully read mark stays), so no comment already there answers it, the run's own and bot comments among them. A later comment counts whoever wrote it, unless `author` names a login. An `after` that is not a comment id or an RFC 3339 time, or an `author` that is not a login, is refused at pause time. | `{"kind":"answer","comment_id","author","url","text"}` |
 | `pr-merge` | `repo` (`owner/name`), `pr` (number) | `gh pr view` reports `MERGED` or `CLOSED` | `{"kind":"pr-merge","outcome":"merged"\|"closed","repo","pr"}` |
 | `check` | `repo`, `ref` (branch or SHA), `name` (optional) | Every check run on the ref (or every run with that name) has status `completed`, or has both a conclusion and a completion time, and there is at least one | `{"kind":"check","ref","checks":[{"name","conclusion"}]}` |
 
@@ -230,9 +230,10 @@ also 0600. Keys that name a secret (`TOKEN`, `SECRET`, `PASSWORD`,
 ```
 
 `paused_at` is for display: `recipe waiting` shows the pause's age from it. It
-decides nothing. When the comments of an `answer` could not be read, the same
-time is also copied to `after`, and `recipe resume` compares each comment's
-creation time with that value (see
+decides nothing. When the limit stops the read that gives an `answer` its
+missing comment mark, the same time is also copied to `after`, and `recipe
+resume` compares each comment's creation time with that value. A given or
+successfully read mark stays (see
 [A spent GitHub allowance](#a-spent-github-allowance)).
 
 A record is read only when it is a regular file owned by this user, not a
