@@ -135,3 +135,50 @@ fn a_due_move_logs_the_earlier_end_and_the_hold_keeps_the_target() {
         }
     });
 }
+
+#[test]
+fn due_walk_prefers_a_session_that_lasts_then_the_earlier_renewal() {
+    // The previous cycle took two intervals between starts. Six points per
+    // interval puts the earlier renewal exactly at the session threshold.
+    for (rise, later, expected) in [
+        (None, 0., "alder"),
+        (Some(5.), 0., "alder"),
+        (Some(6.), 84., "alder"),
+        (Some(6.), 0., "spare"),
+    ] {
+        let f = fleet(&["alder"], &[]);
+        private_run(&f, |t| {
+            let mut c = watch(&f);
+            c.settings.session_at = 95;
+            c.live_series.begin_cycle(t - 120);
+            if let Some(rise) = rise {
+                for i in [3, 2] {
+                    c.live_series.note_weeks(
+                        &name("work"),
+                        t - i * 60,
+                        97. - i as f64 * rise,
+                        Some(t + 3600),
+                        Default::default(),
+                        t,
+                    );
+                }
+            }
+            set("work", rd(t, 97., 20.));
+            set("alder", plan(t, 83., 30., Some(t + DAY)));
+            set("spare", plan(t, later, 20., Some(t + 3 * DAY)));
+            assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+            assert!(f.live_is(expected), "{rise:?}, {later}: {}", f.log());
+            assert_eq!(
+                f.e.rs.load_ledger().unwrap().unwrap().live,
+                Some(expected.into())
+            );
+            assert_eq!((reads("alder"), reads("spare")), (1, 1));
+            DECIDED.with(|d| {
+                assert!(matches!(
+                    d.borrow().last(),
+                    Some(Decision::Swap { to, .. }) if to == &name(expected)
+                ))
+            });
+        });
+    }
+}

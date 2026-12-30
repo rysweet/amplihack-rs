@@ -62,7 +62,13 @@ fn the_login_the_read_confirmed_is_taken_when_another_then_ranks_first() {
 /// `alder` reads at 97%, which is not the room a swap needs.
 #[test]
 fn a_confirmed_login_without_the_room_a_swap_needs_is_not_taken() {
-    check(settings(), due(), (97.0, 10.0), "work", &[]);
+    check(
+        settings(),
+        with_model(94.0, 98.0, 50.0),
+        (97.0, 10.0),
+        "work",
+        &[],
+    );
 }
 
 /// `alder`'s text shows its Fable week as spent, and `birch` gets no read.
@@ -83,4 +89,44 @@ fn a_first_choice_that_stays_first_is_taken_on_its_one_read() {
 fn a_move_that_is_only_an_improvement_is_not_made_when_the_order_changes() {
     let live = with_model(60.0, 50.0, 50.0);
     check(settings(), live, (24.0, 10.0), "work", &[]);
+}
+
+#[test]
+fn a_full_confirmation_leaves_the_next_read_only_at_the_live_session_threshold() {
+    use crate::commands::profile::rotate::tests_issue_1870::exh;
+
+    for session in [94., 97., 95.] {
+        let f = fleet(&["alder", "birch"], &[]);
+        REREAD.with(|r| r.borrow_mut().clear());
+        let table = [("alder", rd(10., 10., None)), ("birch", rd(20., 20., None))];
+        // The week alone makes the swap due below the session threshold.
+        let live = rd(session, 98., None);
+        run_tuned(
+            &f,
+            reporter_deployed(),
+            live,
+            &table,
+            &[],
+            Mode::Watch,
+            &|ctx| {
+                ctx.reread = Some(|_, who, _| {
+                    REREAD.with(|r| r.borrow_mut().push(who.to_string()));
+                    let p = match who.as_str() {
+                        "alder" => exh(100., 10.),
+                        "birch" => rd(20., 20., None),
+                        _ => panic!("unexpected confirmation of {who}"),
+                    };
+                    (p, None)
+                });
+            },
+        );
+        let reads = REREAD.with(|r| r.borrow().clone());
+        if session >= 95. {
+            assert_eq!(reads, ["alder", "birch"], "live {session}%: {}", f.log());
+            assert!(f.live_is("birch"), "{}", f.log());
+        } else {
+            assert_eq!(reads, ["alder"]);
+            assert!(f.live_is("work"), "{}", f.log());
+        }
+    }
 }
