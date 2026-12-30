@@ -62,8 +62,7 @@ impl Changed {
     }
 
     /// The reason in the [`reconsidered`] line, for a target change only.
-    /// The unchanged-snapshot path does not use this; it passes the fixed
-    /// reason `stale reading`.
+    /// An unchanged snapshot uses the stale reading or shared record line.
     fn retry_reason(&self) -> Option<&'static str> {
         match self {
             Self::Target(why) => Some(target_reason(*why)),
@@ -186,9 +185,9 @@ pub fn changed(first: &Snap, fresh: &Snap, decision: &Decision, journal: bool) -
 pub enum Verdict {
     /// Nothing the decision depends on changed.
     Proceed,
-    /// The target changed, and a re-decision on the same probes chose
-    /// another fresh candidate. `m` replaces the measurement, `fresh` the
-    /// snapshot, and `line` is the [`reconsidered`] log line.
+    /// Reusing the probes selected another target or kept the current
+    /// login instead of upgrading. Use `m` and `fresh` for the rest of
+    /// the cycle and log `line` to explain the decision.
     Reconsidered {
         m: Box<Measurement>,
         fresh: Box<Snap>,
@@ -335,8 +334,8 @@ fn reconsider(
         m.measured_at,
         updated.as_ref().unwrap_or(&m.seen.extra),
     );
-    // A late record alone cannot cancel a swap. The original target still
-    // has to pass the locked freshness check if the preference found none.
+    // An upgrade can stay on the current login. For every other move,
+    // keep the original target if no replacement qualifies, subject to freshness.
     let shared_upgrade = unchanged && updated.is_some() && kind == Reason::Upgrade;
     let retry = retry.map(|r| {
         if unchanged && let Some(extra) = &updated {

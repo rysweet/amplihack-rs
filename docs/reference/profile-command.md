@@ -7434,7 +7434,11 @@ shared records once more under the lock before swapping. If the target
 has become live elsewhere since the previous listing, the rotator prefers
 another eligible login that no other rotator is using. A read in this
 cycle must have confirmed that the alternative has room. A cached reading
-cannot confirm it. For an upgrade, the rotator stays on the current
+cannot confirm it. The watch can confirm several logins during its walk.
+One-shot `profile rotate` reads every candidate but usually confirms only
+its chosen target, so it rarely has an alternative at this check.
+
+For an upgrade, the rotator stays on the current
 login unless another confirmed login meets the upgrade margin and the
 other upgrade rules. For any other move, it keeps the original target
 if no alternative qualifies and the target still passes revalidation.

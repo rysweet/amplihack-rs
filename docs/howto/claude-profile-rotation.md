@@ -1854,6 +1854,10 @@ target and updates its choice if the set of live logins has changed.
 Just before the swap, the rotator checks the files once more under the
 rotate lock. If another rotator has taken the target since the previous
 check, it prefers a free alternative with room confirmed in this cycle.
+The watch can confirm several logins during its walk. One-shot
+`profile rotate` reads every candidate but usually confirms only its
+chosen target, so it rarely has an alternative at this check.
+
 The rotator makes no further usage request. If no alternative qualifies,
 it stays on the current login for an upgrade and keeps the original target
 for any other move. The check reserves nothing, so two rotators can still
