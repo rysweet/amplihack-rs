@@ -6,8 +6,9 @@
 //! in the usual order on held readings. The session bound and relief floor
 //! still apply. Credit logins keep their order and rules.
 //!
-//! The `wake:` line counts the plan logins read and those with room.
-//! It explains an early stop, the final ranking or why no target won.
+//! The `wake:` line counts the plan logins read with an answer and those
+//! with room. It explains an early stop, the final ranking or why no
+//! target won.
 //! The count uses the decision's session bound (`session_room::has_room`)
 //! and relief floor (`target::relief_floor`), including [`aged_floor`] for
 //! a move caused solely by the age of the live reading. After an
@@ -30,7 +31,7 @@ use crate::commands::profile::rotate::decide::target::model_room;
 use crate::commands::profile::rotate::decide::{
     Decision, Measured, Probed, Reading, needs_swap, session_room, target,
 };
-use crate::commands::profile::rotate::fresh;
+use crate::commands::profile::rotate::fresh::{self, read_at};
 use crate::commands::profile::rotate::log::wake_msg::{self, Won};
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_with};
@@ -250,8 +251,10 @@ pub(super) fn finish(
     if !due {
         return;
     }
-    // Count attempted reads, including failures, however the walk ended.
-    let read = got.iter().filter(|(n, _)| plan.contains(n)).count();
+    // Count only the reads that gave an answer, however the walk ended.
+    let at = m.measured_at;
+    let read_in = |n: &ProfileName| got.iter().any(|(g, p)| g == n && read_at(p, at).is_some());
+    let read = plan.iter().filter(|n| read_in(n)).count();
     m.seen.extra.due_walk = Some((plan.into(), read, kept, early));
 }
 

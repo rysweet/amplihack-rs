@@ -175,7 +175,7 @@ impl Won {
 /// Issue #1906: the counts of a due swap's walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DueCounts {
-    /// The plan logins read in the cycle.
+    /// The plan logins read in the cycle with an answer.
     pub read: usize,
     /// The plan logins the cycle could decide on.
     pub of: usize,
