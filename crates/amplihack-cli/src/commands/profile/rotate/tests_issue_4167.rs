@@ -1,0 +1,121 @@
+//! An old fallback must not send the watch back to the profile just left.
+use super::*;
+use crate::commands::profile::rotate::decide::target_seen::tests_issue_2910_fixture::reporter_deployed;
+
+fn early(t: i64, session: f64, week: f64) -> Probed {
+    let mut p = rd(t, session, week);
+    p.windows.week.as_mut().unwrap().resets_at = Some(t + DAY);
+    p
+}
+
+fn old_text(t: i64) -> Probed {
+    let mut p = early(t, 0., 83.);
+    p.text = true;
+    p
+}
+
+// A rising session followed by a refusal moves the watch off its earliest
+// renewal. The next event ranks that same profile on the reading it kept.
+#[test]
+fn old_confirmation_after_departure_takes_the_next_candidate_or_stays() {
+    for other in [true, false] {
+        let f = fleet(if other { &["willow"] } else { &[] }, &[]);
+        private_run(&f, |moved| {
+            let t = moved - 225;
+            let mut c = watch(&f);
+            c.settings = reporter_deployed();
+            c.settings.upgrade_margin = 100;
+            set("spare", rd(t, 90., 79.));
+            let mut later = rd(t, 32., 85.);
+            later.windows.week.as_mut().unwrap().resets_at = Some(t + 5 * DAY);
+            set("willow", later);
+            for (at, used) in [(t - 60, 76.), (t, 80.)] {
+                set("work", early(t, used, 92.));
+                assert_eq!(cycle(&mut c, at, Mode::Watch), CycleOutcome::Stayed);
+            }
+            refuse("work");
+            cycle(&mut c, moved, Mode::Watch);
+            assert!(f.live_is("spare"), "{}", f.log());
+
+            c.event = true;
+            set("spare", rd(t, 94., 79.));
+            let mut cached = early(t, 80., 92.);
+            cached.passive = true;
+            cached.observed_at = Some(t);
+            set("work", cached);
+            c.reread = Some(|ctx, who, left| {
+                if who.as_str() == "work" {
+                    (old_text(clock() - 285), None)
+                } else {
+                    reread(ctx, who, left)
+                }
+            });
+            let outcome = cycle(&mut c, moved + 60, Mode::Watch);
+            let log = f.log();
+            assert!(!f.live_is("work"), "returned on stale text: {log}");
+            if other {
+                assert!(f.live_is("willow"), "{log}");
+            } else {
+                assert_eq!(outcome, CycleOutcome::Stayed, "{log}");
+                assert!(f.live_is("spare"), "{log}");
+                assert!(
+                    log.lines()
+                        .any(|l| l.contains("reject: work") && l.contains("older")),
+                    "{log}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn old_walk_text_keeps_the_figures_and_their_original_age() {
+    let f = fleet(&[], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set("work", rd(t, 10., 20.));
+        keep(&mut c, "spare", early(t, 80., 92.), t);
+        set("spare", old_text(t));
+        for age in [60, 120] {
+            cycle(&mut c, t + age, Mode::Watch);
+            let log = f.log();
+            let line = log.lines().rfind(|l| l.contains("cycle live=")).unwrap();
+            assert!(
+                line.contains(&format!("spare:s=80%,w=92%,cached={age}s")),
+                "{log}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_direct_reset_or_current_or_first_text_can_confirm_a_move() {
+    for event in [false, true] {
+        for case in ["direct", "later", "higher", "first"] {
+            let f = fleet(&[], &[]);
+            private_run(&f, |t| {
+                let mut c = watch(&f);
+                c.settings = reporter_deployed();
+                c.event = event;
+                set("work", rd(t, 96., 79.));
+                if case != "first" {
+                    keep(&mut c, "spare", early(t, 80., 92.), t - 30);
+                }
+                let mut p = old_text(t);
+                match case {
+                    "direct" => p.text = false,
+                    "later" => p.windows.session.as_mut().unwrap().resets_at = Some(t + 4 * 3600),
+                    "higher" => {
+                        p = early(t, 82., 83.);
+                        p.text = true;
+                    }
+                    _ => {}
+                }
+                set("spare", p);
+                cycle(&mut c, t, Mode::Watch);
+                assert!(f.live_is("spare"), "{case} event={event}: {}", f.log());
+            });
+        }
+    }
+}
