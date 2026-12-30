@@ -4,7 +4,7 @@ use super::{AGAIN, read};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::rotate::cycle::Ctx;
 use crate::commands::profile::rotate::decide::target_seen::Extra;
-use crate::commands::profile::rotate::decide::{Decision, Measured};
+use crate::commands::profile::rotate::decide::{Decision, Measured, Reason};
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_with};
 
 /// Ruling B of round 11: after the cycle's usage reads, the live step
@@ -39,10 +39,11 @@ pub fn read_again(ctx: &Ctx, snap: &Snap, mut m: Measurement) -> Result<Measurem
 }
 
 /// Update the locked decision only when the target became live elsewhere.
-/// Keep the target in the ranking as the fallback. A cached reading cannot
-/// displace it, even if that login would win the lifetime preference.
+/// Keep the target in the ranking. For an upgrade, affinity needs the
+/// new record even without a confirmed alternative so it can keep the
+/// current login. For other moves the original target is the fallback.
 pub fn before_swap(ctx: &Ctx, m: &Measurement) -> Option<Extra> {
-    let Decision::Swap { to, .. } = &m.decision else {
+    let Decision::Swap { to, reason } = &m.decision else {
         return None;
     };
     ctx.settings.shared_live.dir()?;
@@ -69,5 +70,5 @@ pub fn before_swap(ctx: &Ctx, m: &Measurement) -> Option<Extra> {
             updated.rejected.insert(name.clone());
         }
     }
-    alternative.then_some(updated)
+    (alternative || *reason == Reason::Upgrade).then_some(updated)
 }

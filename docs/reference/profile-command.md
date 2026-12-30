@@ -7434,10 +7434,12 @@ shared records once more under the lock before swapping. If the target
 has become live elsewhere since the previous listing, the rotator prefers
 another eligible login that no other rotator is using. A read in this
 cycle must have confirmed that the alternative has room. A cached reading
-cannot confirm it. Without a qualifying alternative the original swap goes
-ahead if it still passes revalidation. No new usage read is made. The
-listing gives no exclusive claim, so overlapping cycles can still choose
-the same login before either publishes its record.
+cannot confirm it. For an upgrade, the rotator stays on the current
+login unless another confirmed login meets the upgrade margin and the
+other upgrade rules. For any other move, it keeps the original target
+if no alternative qualifies and the target still passes revalidation.
+The check makes no new usage read and reserves no login, so overlapping
+cycles can still choose the same login before either publishes its record.
 
 When the snapshot is unchanged but the swap target's reading is no longer
 fresh under the lock, for example because it has aged past the age limit
@@ -8048,12 +8050,11 @@ room, so the record decides only a tie of regain time.
 
 When choosing an upgrade while the live login still has room, the cycle
 stays if the first login with the `--upgrade-margin` is live in another
-rotator, as it does for an upgrade that would cross organisations. A
-record that first appears at [locked revalidation](#rotate-revalidation)
-can redirect a confirmed swap but does not cancel it on its own. When
-the live login needs to move, the rotator still takes a login live
-elsewhere if no other candidate of the same kind in the same organisation
-group has room.
+rotator, as it does for an upgrade that would cross organisations. This
+also applies when the record first appears at
+[locked revalidation](#rotate-revalidation). When the live login needs
+to move, the rotator still takes a login live elsewhere if no other
+candidate of the same kind in the same organisation group has room.
 
 A login's per-model weeks come from its probe and from its stored reading,
 the reading `amplihack profile usage` shows. A stored model week with no
@@ -15035,6 +15036,7 @@ run and prints their `reread:` lines; see
 | `unreadable processes: <N> more not listed` | More than 32 unreadable processes were noted in one cycle; every one was still judged. |
 | `skip: state changed during measurement (<labels>)` | Step 6 found a change that affects the decision; see [Rotate revalidation](#rotate-revalidation). `<labels>` lists one or more of `journal`, `live`, `pin`, `overflow`, `target eligibility: <reason>` and `target identity`, separated by `, `. The labels are fixed text and [skip reasons](#rotate-candidates) only. Older readers that match the prefix `skip: state changed during measurement` still match. The bare form, with no labels, is also written when nothing in the snapshot changed but the target's reading went stale under the lock and no fresh target remains. |
 | `revalidate: target <name> now live elsewhere; reconsidered` | The final shared record check found the target live elsewhere. The rotator chose another login confirmed in this cycle. |
+| `revalidate: upgrade target <name> now live elsewhere; staying` | The current login still has room and no other confirmed login qualifies for the upgrade. |
 | `revalidate: target <name> no longer eligible (<reason>); reconsidered` | The swap target became ineligible, or its account changed, while the cycle measured, and the cycle decided again under the lock. `<reason>` is the target's bare [skip reason](#rotate-candidates), such as `link not possible`, `gone`, or `account changed`, or `stale reading` when the snapshot is unchanged and the target's reading went stale under the lock; it never begins with `target eligibility: `. The next line is the new `swap` line, or `ALERT: swap refused: <reason>` when a [pre-swap check](#rotate-swap) refuses the new target. |
 | `revalidate: ~/.claude.json held no account; read again` | Retained diagnostic wording for the bounded retry of trusted credential identity. Session JSON supplies no identity evidence. |
 | `skip: the external rotator is running` / `skip: <error>` | `watch` only: the cycle failed with that error and the rotator carries on. |

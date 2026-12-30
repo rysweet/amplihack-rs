@@ -1854,9 +1854,10 @@ target and updates its choice if the set of live logins has changed.
 Just before the swap, the rotator checks the files once more under the
 rotate lock. If another rotator has taken the target since the previous
 check, it prefers a free alternative with room confirmed in this cycle.
-It makes no further usage request. Without a qualifying alternative it
-keeps the original target. The check reserves nothing, so two rotators
-can still take the same login if neither has published its choice yet.
+The rotator makes no further usage request. If no alternative qualifies,
+it stays on the current login for an upgrade and keeps the original target
+for any other move. The check reserves nothing, so two rotators can still
+take the same login if neither has published its choice yet.
 
 When the watch starts, it logs whether sharing is on and which folder it
 uses. `rotate status` prints the folder as `shared live dir:`.
@@ -1872,7 +1873,6 @@ before a free login above it. It is
 never left out. Room here means model room and a session below
 `--session-at`. When choosing an upgrade while its own login still has
 room, the rotator stays if the best candidate is already live elsewhere.
-A record that appears only at the final check follows the fallback above.
 The record applies within the organisation group the rotator takes its
 target from, which is chosen first. A missing directory, an unreadable file or malformed content
 counts as not live elsewhere, with one `skip:` line in the rotate log naming

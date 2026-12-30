@@ -9,7 +9,7 @@
 //! reports unreadable records through its usual log.
 
 use super::cycle::Ctx;
-use super::decide::Decision;
+use super::decide::{Decision, Reason};
 use super::fresh::{self, Reread};
 use super::identify::{Account, Skip};
 use super::observe::{Measurement, Snap, decide_with, snapshot};
@@ -297,11 +297,11 @@ fn reconsider(
 ) -> Result<Verdict, ProfileError> {
     let unchanged = why.is_empty();
     let gated = fresh::gated(m, &fresh::credit_logins(first)).is_some(); // #3778
-    let (old, reason) = match (&m.decision, why.as_slice()) {
-        (Decision::Swap { to, .. }, []) => (to.clone(), "stale reading"),
+    let (old, kind, reason) = match (&m.decision, why.as_slice()) {
+        (Decision::Swap { to, reason }, []) => (to, *reason, "stale reading"),
         (_, []) => return Ok(Verdict::Proceed),
-        (Decision::Swap { to, .. }, [only]) => match only.retry_reason() {
-            Some(reason) => (to.clone(), reason),
+        (Decision::Swap { to, reason: kind }, [only]) => match only.retry_reason() {
+            Some(reason) => (to, *kind, reason),
             None => return Ok(Verdict::Skip(why)),
         },
         _ => return Ok(Verdict::Skip(why)),
@@ -323,9 +323,7 @@ fn reconsider(
         .filter(|(n, _)| still_eligible(first, &fresh, n))
         .cloned()
         .collect();
-    // The retry uses the stored probes and restores the count, so its
-    // `failed` equals the count already stored; `cycle.rs` relies on this
-    // (see the `Reconsidered` arm).
+    // Reusing the live probe must leave the failure count unchanged.
     let counted = std::mem::replace(&mut ctx.failed_live, failed_before);
     // Keep the cycle's evidence, including the identities of the logins
     // it confirmed before the lock.
@@ -339,11 +337,12 @@ fn reconsider(
     );
     // A late record alone cannot cancel a swap. The original target still
     // has to pass the locked freshness check if the preference found none.
+    let shared_upgrade = unchanged && updated.is_some() && kind == Reason::Upgrade;
     let retry = retry.map(|r| {
         if unchanged && let Some(extra) = &updated {
             let replacement = matches!(&r.decision, Decision::Swap { to, .. }
                 if extra.confirmed.contains(to) && !extra.live_elsewhere.contains(to));
-            if !replacement {
+            if !replacement && !shared_upgrade {
                 return m.clone();
             }
         }
@@ -357,21 +356,27 @@ fn reconsider(
         retry.failed, m.failed,
         "a revalidation retry must count failed live probes as the first decision did"
     );
-    match &retry.decision {
-        Decision::Swap { .. } if unchanged && retry.decision == m.decision => Ok(Verdict::Proceed),
-        Decision::Swap { to, .. } if still_eligible(first, &fresh, to) => {
-            Ok(Verdict::Reconsidered {
-                m: Box::new(retry),
-                fresh: Box::new(fresh),
-                line: if unchanged && updated.is_some() {
-                    format!("revalidate: target {old} now live elsewhere; reconsidered")
-                } else {
-                    reconsidered(&old, reason)
-                },
-            })
+    let line = match &retry.decision {
+        Decision::Stay if shared_upgrade => {
+            format!("revalidate: upgrade target {old} now live elsewhere; staying")
         }
-        _ => Ok(Verdict::Skip(why)),
-    }
+        Decision::Swap { .. } if unchanged && retry.decision == m.decision => {
+            return Ok(Verdict::Proceed);
+        }
+        Decision::Swap { to, .. } if still_eligible(first, &fresh, to) => {
+            if unchanged && updated.is_some() {
+                format!("revalidate: target {old} now live elsewhere; reconsidered")
+            } else {
+                reconsidered(old, reason)
+            }
+        }
+        _ => return Ok(Verdict::Skip(why)),
+    };
+    Ok(Verdict::Reconsidered {
+        m: Box::new(retry),
+        fresh: Box::new(fresh),
+        line,
+    })
 }
 
 /// `skip: state changed during measurement (<labels>)`; the bare
