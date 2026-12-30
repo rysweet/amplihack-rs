@@ -22,16 +22,20 @@ fn row(rows: &Value) -> &Value {
         .unwrap()
 }
 
-fn model_text(f: &Fixture, used: u32) {
+/// The `/usage` text of `spare`: its session ends in three hours, and both
+/// of its weeks end in `week_hours`.
+fn model_text(f: &Fixture, used: u32, week_hours: i64) {
     f.usage_resetting("spare", 10, 20, 3);
     let path = f.canned.join(format!("{}.out", email("spare")));
-    let mut body = fs::read_to_string(&path).unwrap();
-    let reset = (chrono::Utc::now() + chrono::Duration::hours(3))
+    let body = fs::read_to_string(&path).unwrap();
+    let (session, _) = body.split_once("Current week").unwrap();
+    let reset = (chrono::Utc::now() + chrono::Duration::hours(week_hours))
         .format("%b %-d, %-I:%M%P (UTC)")
         .to_string();
-    body.push_str(&format!(
-        "Current week (Fable): {used}% used · resets {reset}\n"
-    ));
+    let body = format!(
+        "{session}Current week (all models): 20% used · resets {reset}\n\
+         Current week (Fable): {used}% used · resets {reset}\n"
+    );
     fs::write(path, body).unwrap();
 }
 
@@ -59,7 +63,7 @@ fn request_answer(f: &Fixture) {
 fn issue_3301_cli_direct_sources_survive_passive_reads_without_reageing() {
     for mode in ["auto", "text"] {
         let f = Fixture::new();
-        model_text(&f, 100);
+        model_text(&f, 100, 3);
         request_answer(&f);
         let direct = execute(
             f.cmd(&["profile", "usage", "--json"])
@@ -111,7 +115,9 @@ fn issue_3301_cli_direct_sources_survive_passive_reads_without_reageing() {
 fn issue_3301_cli_confirms_one_passive_target_and_rejects_model_threshold_equality() {
     for used in [97, 98, 100] {
         let f = Fixture::new();
-        model_text(&f, used);
+        // The end of the week `passive` holds: an earlier end would make the
+        // text older than the held reading (issue #4167).
+        model_text(&f, used, 3 * 24);
         // Keep the confirmed target preferable below the model threshold.
         // A rejected target leaves an eligible alternative needing its own
         // read. The live login is at 100% and cannot run, so that read is
