@@ -9837,7 +9837,7 @@ Over those points the rate projects 71% one interval ahead, so that cycle
 swaps with `reason=projected`.
 
 A cycle makes at most one live re-read, separately from the target gate's
-shared deadline. None is made once `rotate stop` has arrived, or when the
+probe deadline. None is made once `rotate stop` has arrived, or when the
 reading is current and neither frozen, lagging nor contradicted. A reading
 time later than now counts as old.
 
