@@ -265,10 +265,8 @@ pub(super) fn settle_timed(
         };
         match step {
             Step::Reject(why) => {
-                if let Why::Unknown(label) = why {
-                    let why = |age| Unconfirmed::Unknown { label, age };
-                    unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
-                }
+                let last_resort = |age| Unconfirmed::rejected(why, age);
+                unconfirmed::note(&mut fallback, before, last_resort, Some(lines.len()));
                 rejected_unknown |= matches!(why, Why::Unknown(_) | Why::OlderText);
                 lines.push(reject(&to, &why, week_max));
                 extra.rejected.insert(to.clone());
@@ -291,7 +289,7 @@ pub(super) fn settle_timed(
             }
             Step::NotTried(Limit::Time) => {
                 // The gate's time budget is spent: unknown for this cycle.
-                let why = |age| Unconfirmed::TimeLimit { age };
+                let why = |age| Some(Unconfirmed::TimeLimit { age });
                 unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                 lines.push(fresh_msg::time_limit(&to));
                 extra.labels.insert(to.clone(), ProbeLabel::Timeout);
@@ -330,9 +328,9 @@ pub(super) fn settle_timed(
                     let why = rejected
                         .or_else(|| older.map(Why::Older))
                         .unwrap_or(Why::Unfit(Unfit::NoReading));
+                    let last_resort = |age| Unconfirmed::rejected(why, age);
+                    unconfirmed::note(&mut fallback, before, last_resort, Some(lines.len()));
                     if let Why::Unknown(label) = why {
-                        let why = |age| Unconfirmed::Unknown { label, age };
-                        unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                         extra.labels.insert(to.clone(), label);
                     }
                     rejected_unknown |=

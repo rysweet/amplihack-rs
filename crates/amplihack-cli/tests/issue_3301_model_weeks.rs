@@ -126,6 +126,9 @@ fn issue_3301_cli_confirms_one_passive_target_and_rejects_model_threshold_equali
         // Issue #3392: the rotator reads its live login fresh each cycle, so
         // the endpoint must agree with the stored live figure.
         f.usage("work", 100, 20);
+        // So must the text of the alternative: a lower week in it would be
+        // older than the held reading (issue #4167).
+        f.usage("extra", 50, 99);
         let before = f.usage_probes("spare");
         let out = output_within(
             "isolated target confirmation",
