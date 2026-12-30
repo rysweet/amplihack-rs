@@ -7,6 +7,7 @@ mod concurrent_resume;
 mod drive_end;
 mod failed_step;
 pub(crate) mod fixture;
+mod github_limit;
 mod lifecycle;
 mod loop_ends;
 mod pause_resume;
