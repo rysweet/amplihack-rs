@@ -6,9 +6,9 @@ The **`amplihack-turn`** crate is the workspace's agent-generic turn-driver
 abstraction. It defines *what a turn is* — a single, resumable prompt→response
 exchange with an agent session — and provides one reusable driver loop that
 pumps prompts from a channel through that session. It contains nothing specific
-to Signal, to auto-mode, or to any particular transport: it is a genuine shared
-**leaf** crate, depended on by higher-level channels (today `amplihack-signal`,
-and in a later step `amplihack-launcher`) without depending on any of them.
+to Signal, to auto-mode, or to any particular transport: it is a shared
+**leaf** crate, depended on by `amplihack-cli` and `amplihack-signal` without
+depending on either.
 
 The crate is built around one non-negotiable behavioural contract that the rest
 of amplihack already relies on:
@@ -38,7 +38,7 @@ of amplihack already relies on:
   - [`ChannelId`](#channelid)
   - [Error types: `TurnError` / `ChannelError`](#error-types-turnerror--channelerror)
   - [`run_session_loop`](#run_session_loop)
-  - [Relocated turn primitives](#relocated-turn-primitives)
+  - [Turn primitives](#turn-primitives)
     - [`build_turn_argv`](#build_turn_argv)
     - [`TurnRunner`](#turnrunner)
     - [`SerialTurnDriver`](#serialturndriver)
@@ -66,7 +66,7 @@ no wall-clock cap, explicit errors) enforced for you.
   [`run_session_loop`](#run_session_loop) together with an
   [`AgentSession`](#agentsession).
 - If you are **adapting an agent runner** (Copilot, Claude, a test double),
-  implement [`AgentSession`](#agentsession) — or reuse the relocated
+  implement [`AgentSession`](#agentsession), or reuse
   [`SerialTurnDriver`](#serialturndriver) over a
   [`TurnRunner`](#turnrunner).
 
@@ -84,8 +84,8 @@ crates/amplihack-turn/
 │   ├── lib.rs         # AgentSession, Channel, NextPrompt, TurnOutput,
 │   │                  # ChannelId, TurnError/ChannelError, run_session_loop
 │   ├── turn.rs        # build_turn_argv, TurnRunner, SerialTurnDriver,
-│   │                  # CopilotTurnRunner, PreemptSlot  (relocated)
-│   └── allowlist.rs   # ToolAllowlist                    (relocated)
+│   │                  # CopilotTurnRunner, PreemptSlot
+│   └── allowlist.rs   # ToolAllowlist
 └── tests/
     └── driver_loop_it.rs   # hermetic mock-session / mock-channel loop tests
 ```
@@ -95,7 +95,7 @@ The dependency edge points **only one way**:
 ```mermaid
 flowchart LR
     signal["amplihack-signal<br/>(channel: Signal chat)"] --> turn["amplihack-turn<br/>(leaf: turn model + driver loop)"]
-    launcher["amplihack-launcher<br/>(future: auto-mode, PR-4)"] -. later .-> turn
+    cli["amplihack-cli<br/>(auto mode, signal chat)"] --> turn
 ```
 
 `amplihack-turn` depends on **no other amplihack crate**. `amplihack-signal`
@@ -137,7 +137,7 @@ dispatch.
 > and drives the future in place. It matters only if a future consumer needs a
 > `dyn AgentSession` object or spawns `run_turn` across an `.await` on a
 > multi-threaded executor; such a consumer would add its own `Send` bound (or
-> switch that trait to `#[async_trait]`). No consumer in this PR needs it.
+> switch that trait to `#[async_trait]`).
 
 ### `AgentSession`
 
@@ -225,10 +225,6 @@ impl TurnOutput {
     pub fn text(&self) -> &str;
 }
 ```
-
-> **Behaviour-preserving note.** In this step the production path still moves
-> raw response strings; `TurnOutput` wraps that string without transforming it,
-> so no existing consumer sees a changed byte.
 
 ### `ChannelId`
 
@@ -333,35 +329,31 @@ Guarantees:
 - **Fail-fast.** The first `TurnError`/`ChannelError` propagates and ends the
   loop; nothing is swallowed.
 
-### Relocated turn primitives
+### Turn primitives
 
-These items were previously defined inside `amplihack-signal`
-(`crates/amplihack-signal/src/chat/turn.rs` and `.../chat/allowlist.rs`). They
-were already agent-generic (nothing Signal-specific), so they now live in
-`amplihack-turn` **behaviour-identical** — a pure relocation with only
-path/visibility edits. `amplihack-signal` re-exports them at their original
-paths (`amplihack_signal::chat::turn::*`, `amplihack_signal::chat::allowlist::*`)
-so existing callers and the PR-1 characterization tests compile and pass
-unchanged.
+These live in `amplihack-turn` because nothing in them is specific to Signal.
+`amplihack-signal` re-exports them as `amplihack_signal::chat::turn::*` and
+`amplihack_signal::chat::allowlist::*`.
 
 #### `build_turn_argv`
 
 ```rust
-pub fn build_turn_argv(session_id: &str, prompt: &str, allowlist: &ToolAllowlist) -> Vec<String>;
+pub fn build_turn_argv(session_id: &str, prompt: &str, allowlist: &ToolAllowlist)
+    -> std::io::Result<TurnArgv>;
 ```
 
 Builds the Copilot resume argv for one turn:
-`--session-id <SID> --no-color -s -p <PROMPT> <allowlist…>`.
+`--session-id <SID> --no-color -s -p <POINTER> --add-dir <DIR> <allowlist…>`.
 
 - `--session-id <SID>` pins turn continuity (resume the same session).
 - `--no-color` guarantees ANSI-free stdout before redaction/chunking.
 - `-s` (silent) captures the response only.
-- `-p <PROMPT>` passes the (attacker-influenced) prompt as **exactly one** argv
-  element, verbatim — never concatenated into a shell string — so shell
-  metacharacters cannot inject a command.
+- `-p <POINTER>`: the (attacker-influenced) prompt is written to a 0600 file in
+  a private 0700 directory, and `-p` carries only the sentence naming it, so the
+  prompt is neither in argv nor in a shell string.
 
-The returned vector is the *argument* list; the program (`copilot`) is supplied
-by the runner.
+`TurnArgv` holds the *argument* list and owns the directory; the program
+(`copilot`) is supplied by the runner.
 
 #### `TurnRunner`
 
@@ -393,7 +385,7 @@ Turn continuity requires that two `copilot --session-id <same>` processes are
 never in flight concurrently (they would race the same session state); an async
 mutex enforces one-at-a-time execution even when `run_turn` is called from
 multiple tasks. `SerialTurnDriver` is the concrete adapter that satisfies the
-[`AgentSession`](#agentsession) semantics for Copilot today.
+[`AgentSession`](#agentsession) semantics for Copilot.
 
 #### `CopilotTurnRunner` and `PreemptSlot`
 
@@ -430,10 +422,9 @@ impl ToolAllowlist {
 }
 ```
 
-The scoped Copilot tool allowlist for the driven agent. It relocates alongside
-`turn.rs` because `build_turn_argv` and `SerialTurnDriver` take it by value/ref;
-moving only the driver would have split a tightly coupled pair. Its
-least-privilege policy is preserved exactly:
+The scoped Copilot tool allowlist for the driven agent. `build_turn_argv` and
+`SerialTurnDriver` take it by reference or value. Its least-privilege policy
+is:
 
 - No explicit `--allow-tool` ⇒ read-only investigation tools
   (`view`, `grep`, `glob`) via `read_only_default`.
@@ -534,7 +525,7 @@ crate is a mechanism, not a policy owner.
 ### Cargo features and the tokio net gate
 
 `amplihack-turn` is **always compiled** (it is not behind a feature the way
-`amplihack-signal`'s chat is). Because the relocated `SerialTurnDriver` /
+`amplihack-signal`'s chat is). Because `SerialTurnDriver` /
 `CopilotTurnRunner` need tokio for process spawning, the crate enables **only**
 the minimal tokio features and **never** the net stack:
 
@@ -549,8 +540,8 @@ thiserror   = { workspace = true }
 tracing     = { workspace = true }
 ```
 
-**Critical invariant (crusty condition #4):** relocating always-compiled turn
-code MUST NOT drag the tokio net stack into non-signal builds. The tokio net
+**Critical invariant:** this always-compiled crate MUST NOT drag the tokio net
+stack into non-signal builds. The tokio net
 stack stays gated inside `amplihack-signal`'s transport
 (`crates/amplihack-signal/src/.../transport.rs`), behind the `signal` feature —
 it is *not* pulled in by the driver.
@@ -571,21 +562,20 @@ cargo tree -e features -i tokio | grep -i '\bnet\b' \
 
 ## How `amplihack-signal` consumes it
 
-`amplihack-signal` gains a dependency on `amplihack-turn` **under the `signal`
+`amplihack-signal` depends on `amplihack-turn` **under the `signal`
 feature** (matching how the rest of the chat is feature-gated), so default /
 non-signal builds neither compile the driver into signal nor pull tokio net:
 
 ```toml
 # crates/amplihack-signal/Cargo.toml
 [features]
-signal = ["dep:tokio", "dep:tokio-stream", "dep:regex", "dep:amplihack-turn"]
+signal = ["dep:tokio", "dep:tokio-stream", "dep:regex", "dep:amplihack-turn", "dep:async-trait"]
 
 [dependencies]
 amplihack-turn = { workspace = true, optional = true }
 ```
 
-The former `chat/turn.rs` and `chat/allowlist.rs` become thin **re-export
-shims** so every existing path keeps resolving:
+`chat/turn.rs` and `chat/allowlist.rs` are thin **re-export shims**:
 
 ```rust
 // crates/amplihack-signal/src/chat/turn.rs  (shim)
@@ -597,11 +587,8 @@ pub use amplihack_turn::{
 pub use amplihack_turn::ToolAllowlist;
 ```
 
-Nothing in `amplihack-signal`'s runtime behaviour changes. `run_chat_async` and
-auto-mode are **not** rewired to `run_session_loop` in this step — that
-rewiring is deferred (PR-3 for signal chat, PR-4 for the launcher). This step
-adds the abstraction and moves the already-generic primitives into it; it does
-not change any call site's behaviour.
+Both auto mode and `amplihack signal chat`, in `amplihack-cli`, drive their
+sessions through `run_session_loop`.
 
 ---
 
@@ -614,15 +601,13 @@ not change any call site's behaviour.
   ordering preserved; session id reused.
 - **No-net assertion.** A `cargo tree` check (see
   [Cargo features and the tokio net gate](#cargo-features-and-the-tokio-net-gate))
-  proves `amplihack-turn` compiles without tokio's net feature; the result is
-  recorded in the PR description.
-- **PR-1 characterization tests still pass unchanged.** The relocated
-  `SerialTurnDriver` keeps `amplihack-signal`'s existing behaviour, so:
+  shows that `amplihack-turn` compiles without tokio's net feature.
+- **Consumer tests.**
 
   ```bash
-  cargo test -p amplihack-turn        # new loop + mock tests
-  cargo test -p amplihack-signal      # PR-1 characterization tests, unchanged
-  cargo test -p amplihack-launcher    # auto-mode gate: prompt_delivery.rs + auto_mode_exec tests
+  cargo test -p amplihack-turn        # loop and mock tests
+  cargo test -p amplihack-signal      # signal characterisation tests
+  cargo test -p amplihack-launcher    # prompt_delivery.rs tests
   ```
 
 - **Repo test convention.** Integration tests are registered as explicit
@@ -643,23 +628,21 @@ cargo build --workspace
 
 ## Security notes
 
-- **SR-1 — authorization preserved.** `ToolAllowlist` moves verbatim; the
-  least-privilege default (read-only `view`/`grep`/`glob`) and the dangerous
-  opt-in mapping to `--allow-all-tools` (never `--allow-all`) are unchanged.
-- **SR-2 — no shell injection.** `build_turn_argv` passes the prompt as exactly
-  one argv element; runners spawn via argv (`Command::args`), never a shell
-  string.
-- **SR-3 — no tokio net.** The crate never enables tokio's net feature; the net
-  stack stays gated in `amplihack-signal`'s transport.
-- **SR-4 — no secret leakage.** `TurnError` / `ChannelError` messages carry
-  diagnostic context only; they MUST NOT embed credentials, tokens, or raw
-  secret material.
-- **SR-5 — fail closed.** Every failure is surfaced as a typed error and
-  propagated; there is no silent fallback or degraded "pretend success" path.
-- **SR-6 — safe pre-emption.** `CopilotTurnRunner` kills its owned `Child`
-  handle (not a raw PID), preserving the PID-reuse-immune stop path, and
-  `SerialTurnDriver` preserves one-turn-at-a-time serialization.
-- **SR-7 — test doubles gated.** Mock sessions/channels are `#[cfg(test)]` /
+- **Authorisation.** `ToolAllowlist` defaults to least privilege (read-only
+  `view`/`grep`/`glob`), and the dangerous opt-in maps to `--allow-all-tools`
+  (never `--allow-all`).
+- **No shell injection.** Runners spawn via argv (`Command::args`), never a
+  shell string.
+- **No tokio net.** The crate never enables tokio's net feature; the net stack
+  stays gated in `amplihack-signal`'s transport.
+- **No secret leakage.** `TurnError` / `ChannelError` messages carry diagnostic
+  context only; they MUST NOT embed credentials, tokens or raw secret material.
+- **Fail closed.** Every failure is surfaced as a typed error and propagated;
+  there is no silent fallback or degraded "pretend success" path.
+- **Safe pre-emption.** `CopilotTurnRunner` kills its owned `Child` handle (not
+  a raw PID), so PID reuse cannot redirect the stop, and `SerialTurnDriver`
+  serialises turns.
+- **Test doubles gated.** Mock sessions/channels are `#[cfg(test)]` /
   test-target only and never compile into shipped artifacts.
 
 ---
@@ -667,25 +650,19 @@ cargo build --workspace
 ## FAQ
 
 **Why not put a timeout on a turn?** Because an agentic turn's runtime is
-genuinely unbounded — it finishes when the agent is done, not when a timer
-fires. A wall-clock cap would cut off legitimate long turns and is exactly the
-behaviour the PR-1 characterization tests lock *out*. Liveness/idle detection,
-not the clock, ends a turn.
+unbounded: it finishes when the agent is done, not when a timer
+fires. A wall-clock cap would cut off legitimate long turns. Liveness and idle
+detection end a turn.
 
 **Why is `publish_output` a default no-op?** Many channels only *drive* an agent
 and have nowhere to echo output. Making REPLAY opt-in keeps those channels
 correct and minimal, while channels that do reflect output (like a chat group)
 override it.
 
-**Why did `ToolAllowlist` move too, not just the driver?** `build_turn_argv` and
-`SerialTurnDriver` take `ToolAllowlist` by reference/value. It is Copilot-generic
-(no Signal imports), so moving the pair together avoids a cross-crate cycle and
-keeps the authorization logic next to the argv builder that uses it.
-
-**Does this change any behaviour in signal or auto-mode?** No. This step adds
-the crate and relocates already-generic primitives behind re-export shims.
-`run_chat_async`, auto-mode, and the launcher are untouched and are rewired to
-`run_session_loop` only in later steps.
+**Why is `ToolAllowlist` in this crate?** `build_turn_argv` and
+`SerialTurnDriver` take it. It is Copilot-generic (no Signal imports), so
+keeping it here avoids a cross-crate cycle and keeps the authorisation logic
+next to the argv builder that uses it.
 
 **Why is `amplihack-turn` always compiled while `amplihack-signal` is
 feature-gated?** The turn model and driver loop are cheap, net-free, and shared

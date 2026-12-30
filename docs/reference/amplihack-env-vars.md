@@ -36,12 +36,12 @@ A variable with a config key keeps working and outranks the config files. See
 
 | Name | Category | Config key | Note |
 |------|----------|------------|------|
-| `AMPLIHACK_1552_REQUIRE_RECIPE_RUNNER` | test-only |  | Makes the #1552 integration test fail instead of skip when no runner is installed. |
-| `AMPLIHACK_1570_REQUIRE_RECIPE_RUNNER` | test-only |  | Same, for the #1570 context-file test. |
+| `AMPLIHACK_1552_REQUIRE_RECIPE_RUNNER` | test-only |  | Makes the investigation-report integration test fail instead of skip when no runner is installed. |
+| `AMPLIHACK_1570_REQUIRE_RECIPE_RUNNER` | test-only |  | Same, for the context-file test. |
 | `AMPLIHACK_AGENTS` | internal |  | Not an env var: the hooks crate's static list of known agent names. |
 | `AMPLIHACK_AGENT_BINARY` | user preference | `agent.binary` | Agent CLI override; also exported to children with a source tag. |
 | `AMPLIHACK_AGENT_BINARY_SOURCE` | internal |  | Tag describing where an exported `AMPLIHACK_AGENT_BINARY` came from (`session:`, `default:`, `tmux_server:`, `user_config:`). |
-| `AMPLIHACK_ALLOW` | test-only |  | Not an env var: half of a split string in a runner-ancestry test that proves the unreleased pre-#1593 name no longer forces a downgrade. |
+| `AMPLIHACK_ALLOW` | test-only |  | Not an env var: half of a split string in a runner-ancestry test that proves this name does not force a downgrade. |
 | `AMPLIHACK_AMPLIHACK_BINARY_PATH` | test-only |  | Instance of the `AMPLIHACK_<TOOL>_BINARY_PATH` lookup, set only by blarify tests. |
 | `AMPLIHACK_AMPLIHACK_HOOKS_BINARY_PATH` | internal |  | `AMPLIHACK_<TOOL>_BINARY_PATH` lookup for `amplihack-hooks` during install, and for the hook command a [local-model Codex launch](./codex-local-model-launch.md#hooksjson) writes; there the result must be an absolute path to a file named `amplihack-hooks`. |
 | `AMPLIHACK_ARTIFACT_GUARD_BASELINE` | internal |  | Baseline handed to the artifact guard by workflow steps. |
@@ -72,7 +72,7 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_CONTEXT_ENV_BUDGET_BYTES` | user preference |  | Size budget for context values exported as env vars. |
 | `AMPLIHACK_CONTEXT_FILE` | internal |  | Path of the context file `recipe run` hands to the runner. |
 | `AMPLIHACK_CONTEXT_START` | internal |  | Not an env var: marker string around injected context. |
-| `AMPLIHACK_COPILOT` | test-only |  | Not an env var: fixture string in the #1481 test. |
+| `AMPLIHACK_COPILOT` | test-only |  | Not an env var: fixture string in the recipe-run agent-binary test. |
 | `AMPLIHACK_COPILOT_BINARY_PATH` | test-only |  | Set only by prompt-delivery tests; the lookup itself is `AMPLIHACK_<TOOL>_BINARY_PATH`. |
 | `AMPLIHACK_COPILOT_NO_ALLOW_ALL` | user preference |  | Stops `amplihack copilot` from passing `--allow-all-*`. |
 | `AMPLIHACK_DATABASE_PASSWORD` | internal |  | Example secret the Docker launcher must not forward; named in its test. |
@@ -90,8 +90,8 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_FLEET_REASONER_BINARY_PATH` | user preference |  | Path to the fleet reasoner's CLI. |
 | `AMPLIHACK_FORCE_MODEL` | user preference | `model.force` | One model id for every launch, whatever [tier](./model-tiers.md) a step declared. The one setting that replaces a concrete `--model` already on the command line. Ignored on a LiteLLM gateway launch. |
 | `AMPLIHACK_FORCE_RECIPE_RUNNER_DOWNGRADE` | user preference |  | Allows installing an older recipe runner. |
-| `AMPLIHACK_GIT_1278_CHILD` | test-only |  | Re-exec switch for the #1278 git test. |
-| `AMPLIHACK_GIT_1278_PLAIN` | test-only |  | Re-exec switch for the #1278 git test. |
+| `AMPLIHACK_GIT_1278_CHILD` | test-only |  | Re-exec switch for the ambient-`GIT_DIR` git test. |
+| `AMPLIHACK_GIT_1278_PLAIN` | test-only |  | Re-exec switch for the ambient-`GIT_DIR` git test. |
 | `AMPLIHACK_GUIDANCE_STEP_ID` | internal |  | Id of the running agent step, set by the agent launcher on its child inside a recipe run (`AMPLIHACK_RUN_GUIDANCE_DIRS` set) and removed outside one. A new id for every launch; an inherited value is replaced. The step's PostToolUse and UserPromptSubmit hooks use it to give the step guidance appended while it runs, once. See [Guidance for a running step](recipe-cli-reference.md#guidance-for-a-running-step). |
 | `AMPLIHACK_GOVERNOR` | user preference |  | `on`, `1` or `true` turns the [capacity governor](./capacity-governor.md) on (it ships off); `off`, `0` or `false` turns it off. Read by the governor itself; outranks `governor.enabled`. |
 | `AMPLIHACK_GOVERNOR_CLASS` | user preference |  | Default admission class for the capacity governor. |
@@ -113,10 +113,10 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_INDICATORS` | internal |  | Not an env var: the project-init marker list. |
 | `AMPLIHACK_INSTRUCTIONS_END` | internal |  | Not an env var: end marker of staged Copilot instructions. |
 | `AMPLIHACK_INSTRUCTIONS_START` | internal |  | Not an env var: start marker of staged Copilot instructions. |
-| `AMPLIHACK_INVESTIGATION_REPORT_EOF` | test-only |  | Not an env var: heredoc delimiter in the #1552 test. |
+| `AMPLIHACK_INVESTIGATION_REPORT_EOF` | test-only |  | Not an env var: heredoc delimiter in the investigation-report test. |
 | `AMPLIHACK_IN_DOCKER` | internal |  | Marks a process running in amplihack's container. |
 | `AMPLIHACK_IN_UVX` | internal |  | Marks a process started through uvx. |
-| `AMPLIHACK_ISSUE1570_KEEP` | test-only |  | Keeps the #1570 test's temp files for inspection. |
+| `AMPLIHACK_ISSUE1570_KEEP` | test-only |  | Keeps the context-file test's temp files for inspection. |
 | `AMPLIHACK_IS_STAGED` | internal |  | Marks an auto-mode launch from a staged framework copy. |
 | `AMPLIHACK_KUZU_DB_PATH` | internal |  | Back-compat alias of `AMPLIHACK_GRAPH_DB_PATH`. |
 | `AMPLIHACK_LAUNCHER` | internal |  | Launcher name recorded in `launcher_context.json`. |
@@ -183,7 +183,7 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_RATELIMIT_RETRIES_TAKEN_OVER` | internal |  | `1` beside `AMPLIHACK_RATELIMIT_MAX_RETRIES=0` when a Gemini run, not the operator, set that zero: `amplihack gemini` then retries a short-lived stop itself, and a nested run on another binary removes both. See [Who retries a stop](gemini-agent-binary.md#who-retries-a-stop). |
 | `AMPLIHACK_RECIPE_LOG` | internal |  | Absolute path of a detached run's recipe log, exported by `amplihack recipe run --detach` so each step can append its usage-limit wait's `start` and `end` lines to it. Inherited by nested foreground runs, which append to the enclosing run's log; a nested detached run overwrites it with its own. Never read from configuration. See [The wait in the recipe log](profile-command.md#the-wait-in-the-recipe-log). |
 | `AMPLIHACK_RECIPE_LOG_JSONL` | user preference |  | Path for structured runner events. |
-| `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` | user preference |  | No effect since the release that contains #3869; a set value prints one warning at start. `amplihack recipe run` sets no time limit on a run or a step: a run ends when the runner exits, on `amplihack recipe stop` or on a signal. Any value, including a malformed one such as `6h`, is ignored and the run starts. |
+| `AMPLIHACK_RECIPE_RUNNER_TIMEOUT_SECS` | user preference |  | No effect; a set value prints one warning at start. `amplihack recipe run` sets no time limit on a run or a step: a run ends when the runner exits, on `amplihack recipe stop` or on a signal. Any value, including a malformed one such as `6h`, is ignored and the run starts. |
 | `AMPLIHACK_RECIPE_RUN_ID` | internal |  | Run id `recipe run` hands to the runner; a new one for each attempt, including transient retries. A launch that sees it set and non-empty never starts the profile rotator, and a `change:` line in the rotate log records it as `recipe_run=<id>`; see [Rotate autostart](profile-command.md#rotate-autostart). |
 | `AMPLIHACK_RECIPE_TRANSIENT_BUDGET_SECS` | user preference |  | Time budget for transient-failure retries. |
 | `AMPLIHACK_RECIPE_TRANSIENT_MAX_ATTEMPTS` | user preference |  | Attempt cap for transient-failure retries. |
@@ -249,21 +249,21 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_SOURCE_ROOT` | test-only |  | Codex front-door contract fixture. |
 | `AMPLIHACK_STATUSLINE_NESTED` | internal |  | Set by the status-line wrapper for the command it runs, so an inner `profile statusline` runs only `statusline.sh`. |
 | `AMPLIHACK_STEP_ID` | internal |  | Id of the recipe step, set by the recipe runner on every agent launch. When it is set and non-empty, the workflow classification reminder inserts no routing text, as for `AMPLIHACK_RECIPE_RUN_ID`. See [Prompts that are not a person's](./coordination-messages.md#prompts-that-are-not-a-persons). |
-| `AMPLIHACK_STEP_SUPERVISED` | internal |  | Set, for the Claude session of a supervised step attempt, to the process id of the `amplihack` launch that started it, and removed from every other launch. The `limit-resume` hook hands no print-mode limit stop to `profile note-limit` from a session whose Claude process is a child of that launch, since the supervisor records that step's limit (issue #3896). A `claude` started from inside the step inherits the variable but has another parent, so its stop is handed on. See [usage-limit waits](./usage-limit-waits.md). |
+| `AMPLIHACK_STEP_SUPERVISED` | internal |  | Set, for the Claude session of a supervised step attempt, to the process id of the `amplihack` launch that started it, and removed from every other launch. The `limit-resume` hook hands no print-mode limit stop to `profile note-limit` from a session whose Claude process is a child of that launch, since the supervisor records that step's limit. A `claude` started from inside the step inherits the variable but has another parent, so its stop is handed on. See [usage-limit waits](./usage-limit-waits.md). |
 | `AMPLIHACK_STEP_TIERS` | user preference |  | Step-to-tier table for one `amplihack recipe run`, as `step=tier` entries separated by commas. Laid over the tier file's `[step_tiers]` entry by entry; see [Overriding one step's tier for one run](./model-tiers.md#overriding-one-steps-tier-for-one-run). |
-| `AMPLIHACK_STEP_TIMEOUT` | user preference | `recipe.step_timeout` | Has no effect (#3869). Passed to the recipe runner, which only records it; `recipe run` prints one warning line when it is set. |
+| `AMPLIHACK_STEP_TIMEOUT` | user preference | `recipe.step_timeout` | Has no effect. Passed to the recipe runner, which only records it; `recipe run` prints one warning line when it is set. |
 | `AMPLIHACK_STUB` | test-only |  | Stub binary marker in recipe and remote tests. |
 | `AMPLIHACK_SUPPLIED` | internal |  | Not an env var: suffix of the `OVERRIDE_IS_AMPLIHACK_SUPPLIED` constant. |
 | `AMPLIHACK_TARGET_LINK_ROOTS` | user preference |  | Colon-separated absolute folders where linked pre-commit targets may point; `amplihack cleanup` removes a linked target (destination and link) only inside these or the managed roots, or, for a link in the host cargo wrapper's layout (`<folder>-<target name>-<12 hex>`), inside the folder holding it. Unset by default; not needed for wrapper links. Read only by `amplihack cleanup`, never by the hook. See [Linked targets](../howto/clean-up-after-recipe-runs.md#linked-targets). |
 | `AMPLIHACK_TASK_DESCRIPTION` | user preference |  | Default `task_description` context for `recipe run`. |
 | `AMPLIHACK_TEARDOWN_GRACE_SECS` | user preference |  | Grace period between SIGTERM and SIGKILL when tearing down the runner. |
 | `AMPLIHACK_TESTTOOL_BINARY_PATH` | test-only |  | `binary_finder` unit-test instance of `AMPLIHACK_<TOOL>_BINARY_PATH`. |
-| `AMPLIHACK_TEST_1527_PROBE_ARGS` | test-only |  | #1527 launch-model test probe. |
-| `AMPLIHACK_TEST_1527_PROBE_BINARY` | test-only |  | #1527 launch-model test probe. |
+| `AMPLIHACK_TEST_1527_PROBE_ARGS` | test-only |  | Launch-model test probe. |
+| `AMPLIHACK_TEST_1527_PROBE_BINARY` | test-only |  | Launch-model test probe. |
 | `AMPLIHACK_TEST_BINARY` | test-only |  | Binary under test in contract tests. |
 | `AMPLIHACK_TEST_BOOL_UNSET_XYZ` | test-only |  | `EnvVar` unit test name. |
 | `AMPLIHACK_TEST_DENIAL_PANIC` | test-only |  | Fault injection in the hook protocol test. |
-| `AMPLIHACK_TEST_FAIL_ATTEMPT` | test-only |  | Read only in debug builds. The number of a supervised attempt that must fail to start, as a replaced binary, `EMFILE` or a refused output buffer would. Issue #2816 uses it to drive the path where the supervisor stands down after a prompt capture has been set up, so the plain launch that follows must inherit fd 0 whole. |
+| `AMPLIHACK_TEST_FAIL_ATTEMPT` | test-only |  | Read only in debug builds. The number of a supervised attempt that must fail to start, as a replaced binary, `EMFILE` or a refused output buffer would. It drives the path where the supervisor stands down after a prompt capture has been set up, so the plain launch that follows must inherit fd 0 whole. |
 | `AMPLIHACK_TEST_FAIL_PROMPT_COPY` | test-only |  | Read only in debug builds. When set and not empty, setting up the copy of a supervised step's piped prompt fails as it does in a process out of file descriptors (`EMFILE`). Tests use it to check that such a step is not run at all, rather than run on a prompt no retry could be given: the real cause cannot be arranged from outside a test without starving the test of descriptors too. |
 | `AMPLIHACK_TEST_FAKE_LATEST_VERSION` | test-only |  | Fakes the latest release for update tests. |
 | `AMPLIHACK_TEST_HOME_GUARD` | test-only |  | Set only by the test helper `tests/support/isolated_amplihack.rs` on each `amplihack` a test starts; the user-config loader then ignores a HOME outside the temp dir, so no test reads or migrates a real `~/.amplihack`. When it is set and not empty, a launch also skips rotator autostart before any other check, so no test starts a real `profile rotate watch --spawned` daemon; see [Keep Tests from Leaking Rotator Daemons](../howto/keep-tests-from-leaking-rotator-daemons.md). |
@@ -278,7 +278,7 @@ A variable with a config key keeps working and outranks the config files. See
 | `AMPLIHACK_TEST_NONEXISTENT_GET_ERR` | test-only |  | `EnvVar` unit test name. |
 | `AMPLIHACK_TEST_PROBE_CLOCK_SKEW_SECS` | test-only |  | Read only in builds with the `test-support` feature, by the recipe runner's capability probe (`runner_probe.rs`). ASCII digits giving whole seconds, `1..=3600`, are added to every elapsed time the probe's ten-second deadline reads; any other value, or none, adds nothing. `issue_3914_runner_probe` sets it to 3600 to show that a recipe run's probe is not ended by elapsed time. Release builds contain neither the name nor the parser. |
 | `AMPLIHACK_TEST_PROBE_WAIT` | test-only |  | Read only in debug builds, by `amplihack_utils::launch_target`. Exactly `exit` makes the `--version` probe of each launch candidate wait for the candidate to exit instead of the 3 s per-candidate and 10 s total limits; any other value leaves the limits in place. `isolated(..)` sets it on every test child. Do not set it in a shell: it removes the probe bound, so a candidate that hangs on `--version` hangs the launch; see [Keep Tests Passing Under Host Load](../howto/keep-tests-passing-under-host-load.md#wait-for-the-version-probe-to-exit). |
-| `AMPLIHACK_TEST_PROC_ROOT` | test-only |  | Names a fake process table that `procfs::proc_root()` reads in place of `/proc`. Unlike the debug-only knobs above, it is honoured in release builds too (accepted risk SR-2), but only when `AMPLIHACK_TEST_HOME_GUARD` is set and the path is a private directory owned by this user inside the temp dir; otherwise `/proc` is read, and a debug build prints one stderr line naming the reason (`AMPLIHACK_TEST_PROC_ROOT ignored (...)`). `rotate stop` checks the pid it signals against the real `/proc` whatever this names. `isolated(..)` sets it to a shared empty tree (`PROC_ROOT_ENV`), so no `amplihack profile`, `sessions` or `cleanup` test reads the host's processes; see [Keep Tests off the Host Process Table](../howto/keep-tests-off-the-host-process-table.md). |
+| `AMPLIHACK_TEST_PROC_ROOT` | test-only |  | Names a fake process table that `procfs::proc_root()` reads in place of `/proc`. Unlike the debug-only knobs above, it is honoured in release builds too (an accepted risk), but only when `AMPLIHACK_TEST_HOME_GUARD` is set and the path is a private directory owned by this user inside the temp dir; otherwise `/proc` is read, and a debug build prints one stderr line naming the reason (`AMPLIHACK_TEST_PROC_ROOT ignored (...)`). `rotate stop` checks the pid it signals against the real `/proc` whatever this names. `isolated(..)` sets it to a shared empty tree (`PROC_ROOT_ENV`), so no `amplihack profile`, `sessions` or `cleanup` test reads the host's processes; see [Keep Tests off the Host Process Table](../howto/keep-tests-off-the-host-process-table.md). |
 | `AMPLIHACK_TEST_REQUIRE_STRACE` | test-only |  | When non-empty, the `issue_2042_host_proc_strace` tests fail if `strace` is not installed instead of skipping. CI sets it. |
 | `AMPLIHACK_TEST_ROOT_SANDBOX_PROBE` | test-only |  | Root-sandbox spawn test probe. |
 | `AMPLIHACK_TEST_ROTATOR_LIFETIME_FD` | test-only |  | Set only by the `profile_rotate` test fixture to the fd number of the read end of a pipe whose write end the test process holds. A rotator watcher reads it only when `AMPLIHACK_TEST_HOME_GUARD` is `1`, the value, read without trimming, is an integer of at least 3, and the fd is an inherited FIFO with `FD_CLOEXEC` clear; on EOF it stops as on SIGTERM. Otherwise it is ignored silently. See [How a Test's Rotator Ends with Its Test](../concepts/test-rotator-lifetime.md). |

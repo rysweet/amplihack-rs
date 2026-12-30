@@ -1,7 +1,7 @@
 # agy Agent Binary Reference
 
 `agy`, Google's Antigravity CLI, is an agent binary on a par with `codex` and
-`gemini` (issue #3827). This page says how amplihack resolves it, starts it,
+`gemini`. This page says how amplihack resolves it, starts it,
 gives it a prompt, its hooks, its skills and its agents, and reads its limit
 stops. The flags are those of agy 1.6.1, read from `agy --help` (frozen in
 `crates/amplihack-cli/src/commands/launch/fixtures/agy-help-1.6.1.txt`).
@@ -72,8 +72,7 @@ A launch does not depend on an install, and `amplihack install` in its global
 scope writes nothing for agy. agy's
 [hooks page](https://antigravity.google/docs/hooks) also names a global file,
 `~/.gemini/config/hooks.json`. amplihack neither reads nor writes it, because
-no live agy has been seen to load it; [#4021](https://github.com/rysweet/amplihack-rs/issues/4021)
-is the follow-up.
+no live agy has been seen to load it.
 
 The entry names this machine's hooks binary, so a launch leaves no change that
 a recipe would commit:
@@ -133,9 +132,8 @@ session's folder.
 
 ### What was seen on a live agy
 
-Checked on 2026-12-22 with agy 1.6.1, `amplihack agy -p` and the hooks binary
-of this change, once with the workspace file and once with a tracked file and
-the private folder. All four hooks ran each time.
+With agy 1.6.1 and `amplihack agy -p`, all four hooks run, both from the
+workspace file and, beside a tracked file, from the private folder.
 
 | Seen | Result |
 |---|---|
@@ -215,9 +213,8 @@ quota stop was seen. The documentation names no keys for the report, so
 amplihack accepts several spellings of each.
 
 The recipe runner's own retry of a 429 is left as it is: `amplihack agy` does
-not start agy again after a short stop, as `amplihack gemini` does
-([#4022](https://github.com/rysweet/amplihack-rs/issues/4022) is the follow-up,
-for when a real stop has been recorded). An
+not start agy again after a short stop, as `amplihack gemini` does, because no
+real stop has been recorded. An
 auto-drive run waits for the stated reset, for guidance or for the owner's
 stop. It does not watch agy's sign-in, so a new login does not end the wait.
 `agy` is not a value of `agent.overflow_harnesses`.

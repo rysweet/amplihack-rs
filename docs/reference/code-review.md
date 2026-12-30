@@ -39,7 +39,7 @@ contributions.
 
 ### Code Duplication
 
-**Before** (3 copies of the same logic):
+**Before** (the same logic copied):
 
 ```rust
 // In function A
@@ -101,8 +101,8 @@ fn generate_summary(results: &[Result]) -> String {
 
 ## Review Workflow
 
-Code review happens at step 11 of the
-[Default Workflow](../concepts/default-workflow.md):
+Code review happens in the review steps of the
+[Default Workflow](../concepts/default-workflow.md), before the commit and on the PR:
 
 1. **Self-review** — author checks against this checklist
 2. **Agent review** — reviewer agent checks philosophy compliance
@@ -113,4 +113,4 @@ Code review happens at step 11 of the
 
 - [Philosophy](../concepts/philosophy.md) — design principles
 - [Developing amplihack](../howto/develop-amplihack.md) — development setup
-- [Default Workflow](../concepts/default-workflow.md) — the 23-step workflow
+- [Default Workflow](../concepts/default-workflow.md)

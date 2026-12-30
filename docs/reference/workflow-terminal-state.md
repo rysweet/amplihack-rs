@@ -129,7 +129,7 @@ The probe's early successes are unchanged: `MERGED`, `CLOSED_OBSOLETE` and
 `NO_DIFF_SUCCESS`. A pull request with no diff against its base reads as
 `NO_DIFF_SUCCESS` or `CLOSED_OBSOLETE` whatever its checks say.
 
-See [Red CI at Finalization](default-workflow-agentic-finalization.md#red-ci-at-finalization-2966)
+See [Red CI at Finalization](default-workflow-agentic-finalization.md#red-ci-at-finalization)
 for the loop, the meaning of "green", the causes the run cannot fix, and the
 safeguards on the repair.
 
@@ -548,7 +548,7 @@ keeping this priority. In the other direction, the hand-off depends on the
 auto-drive build that ends `BLOCKED_CI` or `FAILED_IMPLEMENTATION` fails
 closed as before. See the
 [allow-list](#finalization-hand-off-allow-list) and
-[Auto-Drive Finalization Hand-Off](./default-workflow-agentic-finalization.md#auto-drive-finalization-hand-off-1714).
+[Auto-Drive Finalization Hand-Off](./default-workflow-agentic-finalization.md#auto-drive-finalization-hand-off).
 
 ### Agentic Finalizer
 

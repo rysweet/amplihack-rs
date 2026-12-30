@@ -37,7 +37,7 @@ The Unix private-file layer uses descriptor-relative no-follow access and checks
 ownership, permissions, bounds and file type. Same-user arbitrary code execution
 is outside this integrity boundary. Other platforms fail explicitly.
 
-The full contract is in `docs/reference/autodrive-crusty-completion.md`.
+The full contract is in `docs/reference/autodrive-goal-loop.md`.
 Regression tests execute the extracted YAML and production helpers with only
 agent and GitHub boundaries stubbed. A separate ignored live-agent test executes
 the actual next-action prompt for controlled delivery validation.

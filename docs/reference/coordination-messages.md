@@ -1,7 +1,6 @@
 ---
 title: Coordination Messages
 description: The [coord] marker, which stops the workflow classification reminder from routing session-to-session messages into a recipe, and the prompts that are not a person's, which get no routing text.
-last_updated: 2026-11-24
 review_schedule: quarterly
 owner: amplihack
 doc_type: reference
@@ -9,11 +8,11 @@ doc_type: reference
 
 # Coordination Messages
 
-A prompt that starts with `[coord]` is coordination traffic between sessions. The `workflow-classification-reminder` UserPromptSubmit hook gives it a short note instead of the routing prompt, so the receiving agent answers or acts on it without starting dev-orchestrator, smart-orchestrator or a recipe (issue #1742). A marked message that asks for a code change still goes through dev-orchestrator and `default-workflow`.
+A prompt that starts with `[coord]` is coordination traffic between sessions. The `workflow-classification-reminder` UserPromptSubmit hook gives it a short note instead of the routing prompt, so the receiving agent answers or acts on it without starting dev-orchestrator, smart-orchestrator or a recipe. A marked message that asks for a code change still goes through dev-orchestrator and `default-workflow`.
 
 The marker is read by code. The hook does not infer coordination traffic from wording, sender or tmux pane.
 
-The same hook inserts no routing text for a prompt that is not a person's own: an agent step, a task notification or system notice, a message from another session, or a loop tick (issue #2533). See [Prompts that are not a person's](#prompts-that-are-not-a-persons).
+The same hook inserts no routing text for a prompt that is not a person's own: an agent step, a task notification or system notice, a message from another session, or a loop tick. See [Prompts that are not a person's](#prompts-that-are-not-a-persons).
 
 ## Contents
 
@@ -79,7 +78,7 @@ A marker joined to the next word still matches. A marker anywhere other than the
 | `[coo` | No: shorter than the marker | |
 | `[coörd] x` | No | |
 
-An unmarked prompt passes the same gates as before this feature and receives the same routing prompt file. Two things differ. The routing prompt itself has changed: the status and hand-over exception added to rule 8, and five new calibration lines, apply to every unmarked new-topic prompt in every session, under Claude Code and the Copilot CLI; see [Routing prompt calibration](#routing-prompt-calibration). The throttle no longer counts a classification that never took place; see [State file](#state-file).
+An unmarked prompt passes the same gates and receives the same routing prompt file. The status and hand-over exception in rule 8, and the calibration lines for it, apply to every unmarked new-topic prompt in every session, under Claude Code and the Copilot CLI; see [Routing prompt calibration](#routing-prompt-calibration). The throttle does not count a classification that never took place; see [State file](#state-file).
 
 ## Explicit work requests
 
@@ -137,7 +136,7 @@ The follow-up wording check looks for these strings in the first three words of 
 
 At turns 0 and 1 they receive the routing prompt, like any work request. The note's last sentence still sends a code change to dev-orchestrator. To have such a request routed after turn 1, send it as an explicit `/dev` command, as in `[coord] /dev fix the command parser`, which runs with no hook text, or keep the word out of the first three, as in `[coord] fix the parser for the command line`, which is a new topic outside the window.
 
-This check is older than the marker and decides unmarked prompts the same way. Matching whole words would change which unmarked prompts are routed, so it is left to issue #1789.
+This check decides unmarked prompts the same way. Matching whole words would change which unmarked prompts are routed; issue #1789 tracks this.
 
 ## Reports that start with a verb
 
@@ -221,17 +220,17 @@ Removing `[coord]` from the same prompt at turn 0 returns the routing prompt ins
 
 The routing prompt (`crates/amplihack-hooks/src/routing_prompt.txt`) treats short coordination messages that arrive without the marker as Q&A or OPS, not as ambiguous DEV requests.
 
-This is a change to the routing prompt itself, so it applies to every unmarked new-topic prompt in every amplihack session, under Claude Code and the Copilot CLI, and not only to coordination traffic. It is kept to the one exception that issue #1742 asked for. Any other ambiguous prompt, such as "the login page looks wrong", still falls to DEV.
+This is part of the routing prompt itself, so it applies to every unmarked new-topic prompt in every amplihack session, under Claude Code and the Copilot CLI, and not only to coordination traffic. It is kept to one narrow exception. Any other ambiguous prompt, such as "the login page looks wrong", still falls to DEV.
 
 The exception is part of rule 8, and the prompt applies the first rule that matches. An unmarked report that starts with a change verb, such as `build failed on PR 12`, is decided by rule 4 as DEV before rule 8 is reached. Only the marker keeps such a report away from the routing prompt; see [Reports that start with a verb](#reports-that-start-with-a-verb).
 
-Rule 8 keeps its unqualified DEV default and gains one sentence, the exception for status, result and hand-over messages. It reads:
+Rule 8 has an unqualified DEV default and one exception, for status, result and hand-over messages. It reads:
 
 ```text
 8. Ambiguous → **DEV** (safe default). A one-line status question, result report, acknowledgement or PR hand-over is not ambiguous: classify it as **Q&A**, or **OPS** when it asks for one direct action such as retrying a command.
 ```
 
-These five calibration lines follow the existing ones. The prompt file contains them exactly as shown, including the two-space indent:
+These calibration lines follow the others. The prompt file contains them exactly as shown, including the two-space indent:
 
 ```text
   "report your lane status" = Q&A. "what's your status?" = Q&A.
@@ -251,7 +250,7 @@ A local override at `.claude/tools/amplihack/hooks/templates/routing_prompt.txt`
 
 ## Prompts that are not a person's
 
-Some prompts reach the hook without a person typing them. The hook decides this in code, from the environment and the start of the prompt, and never by asking the model (issue #2533). Such a prompt gets no routing text. Its rule is recorded in `last_rule`, and `last_classified_turn` is unchanged, so it never opens or extends the throttle window.
+Some prompts reach the hook without a person typing them. The hook decides this in code, from the environment and the start of the prompt, and never by asking the model. Such a prompt gets no routing text. Its rule is recorded in `last_rule`, and `last_classified_turn` is unchanged, so it never opens or extends the throttle window.
 
 The checks are in `crates/amplihack-hooks/src/workflow_classification/provenance.rs`. They read the prompt with leading whitespace removed. Prefixes are literal and case-sensitive, and the first rule that matches wins.
 
@@ -313,8 +312,7 @@ The note path leaves `last_classified_turn` unchanged because no classification 
 
 The provenance, nested-session and workflow-active gates (steps 3 and 4) record no outcome: `last_rule` and `last_classified_turn` keep their previous values. Only `observed_turns` can change on those paths, as described under [Gate order](#gate-order). If a custom routing prompt is blank, the hook emits `{}`, but the outcome has already been recorded. If a new topic's outcome cannot be written, the hook emits `{}` for an unmarked prompt and the note for a marked one, and nothing is recorded; see [State file](#state-file).
 
-A prompt that is not a person's (step 5) records its rule but never sets `last_classified_turn`, so it opens no throttle window. It still counts as a turn, as every prompt does. Before issue #2533 a task notification or peer message on a new topic received the routing prompt and opened the window, which then held back the person's next prompt. It no longer does.
-
+A prompt that is not a person's (step 5) records its rule but never sets `last_classified_turn`, so it opens no throttle window. It still counts as a turn, as every prompt does.
 ## State file
 
 The hook keeps one file per session in the hook state root, outside the project:
@@ -353,13 +351,11 @@ In a session where nothing has been classified, `last_classified_turn` is absent
 }
 ```
 
-Files written before this feature have no `last_rule` field and always hold `last_classified_turn`; they load unchanged. An older binary ignores `last_rule`. It cannot read a file without `last_classified_turn`, so it treats that file as missing, which routes the prompt and restarts its own `observed_turns` count at 0.
-
-Before this feature, a state file created by turn resolution held `last_classified_turn: 0` although nothing had been classified, and the throttle read that as a classification at turn 0. In a session whose first two prompts classified nothing (coordination notes, explicit `/dev` commands or prompts stopped by a gate), a new topic at turn 2 or 3 was throttled. It now receives the routing prompt. This applies to unmarked sessions as well.
+A file without a `last_rule` field loads unchanged.
 
 State writes are best-effort. A write failure is logged at debug level with the error and path, never the prompt, and does not fail the hook. An unreadable or malformed file is treated as empty, which leans towards emitting the routing prompt, not suppressing it.
 
-A failed write on a new topic is the exception: the hook does not emit the routing prompt. The prompt is held back like a throttled one, so an unmarked prompt receives `{}` and a marked one the note. The throttle cannot see a classification that was never written. Under a runtime that sends no turn number, the hook's own `observed_turns` counter cannot advance either, so every prompt stays at turn 0, which is always a new topic. Emitting the routing prompt after a failed write would therefore route every prompt in every session of the project. This happens when the state root cannot be written or the disk is full. Before this feature, the failed write returned an error and the hook emitted `{}`; unmarked prompts are handled the same way now. A single failed write followed by successful ones costs at most one extra or one missed reminder.
+A failed write on a new topic is the exception: the hook does not emit the routing prompt. The prompt is held back like a throttled one, so an unmarked prompt receives `{}` and a marked one the note. The throttle cannot see a classification that was never written. Under a runtime that sends no turn number, the hook's own `observed_turns` counter cannot advance either, so every prompt stays at turn 0, which is always a new topic. Emitting the routing prompt after a failed write would therefore route every prompt in every session of the project. This happens when the state root cannot be written or the disk is full. A single failed write followed by successful ones costs at most one extra or one missed reminder.
 
 ## Security properties
 

@@ -5,21 +5,20 @@
 This compatibility reference points the old dual-provider workflow prep contract
 at the current provider-neutral workflow API.
 
-> [PLANNED - Implementation Pending]
->
-> The helper commands shown here are the target provider-neutral interface.
+> The `workflow-prep` recipe does not call these helpers, and `amplihack workflow`
+> has no `tracking-item` command. Of the commands below only `detect-provider` exists.
 
-## Current contract
+## Contract
 
-`workflow-prep` uses typed helper commands:
+The provider-neutral interface uses typed helper commands:
 
 ```bash
 amplihack workflow detect-provider --repo . --format json
 amplihack workflow tracking-item ensure --repo . --title "Fix timeout" --body-file body.md --format json
 ```
 
-The old `remote_host_type` / `REMOTE_HOST_TYPE` shell context is a compatibility
-input only. New recipes consume provider JSON:
+`workflow-prep` sets the `remote_host_type` / `REMOTE_HOST_TYPE` shell context
+itself. The interface returns provider JSON:
 
 ```json
 {

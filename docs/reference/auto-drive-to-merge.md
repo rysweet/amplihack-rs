@@ -1,7 +1,6 @@
 ---
 title: Auto Drive To Merge Reference
 description: How auto-drive-to-merge runs as one goal-driven agent loop, its inputs, authorization, endings and operator how-to.
-last_updated: 2026-11-23
 review_schedule: quarterly
 owner: workflow-team
 doc_type: reference
@@ -123,8 +122,8 @@ own work do not reach it.
 
 ### Pause, merge-cleanup and hand-off
 
-A run ends only at merge-and-cleanup, close, or the merge-ready hand-off
-(issue #3931). A hand-off, a stop, a failure or a usage limit pauses the run
+A run ends only at merge-and-cleanup, close, or the merge-ready hand-off.
+A hand-off, a stop, a failure or a usage limit pauses the run
 on a question for the owner (exit 86), leaving a pause record and no process.
 `amplihack recipe resume <run_id>` starts the same run again once the answer
 is given with `amplihack recipe guide`. When the pull request is merged or
@@ -168,14 +167,14 @@ would keep fewer than 900. The task id is `#N` or any other non-blank text. A
 number, with or without `#`, is read as `#N`; zero, and a number of more than 10
 digits after any leading zeros, are refused.
 
-No recipe calls `autodrive_crusty_finalize.sh` at present, so the
+No recipe calls `autodrive_crusty_finalize.sh`, so the
 `autodrive_minor_issues` setting that it forwards applies only when a caller
 runs the script.
 
 ## Crusty round fix evidence
 
 In a round that ended with concerns, `step-05-verify-concerns-addressed` runs
-`autodrive_crusty_concerns_evidence.sh` to measure the fix (#2519). It enters
+`autodrive_crusty_concerns_evidence.sh` to measure the fix. It enters
 `repo_path`, the PR's linked worktree where step-04 commits, clears the
 repository-selecting `GIT_*` variables through
 [`git-repo-env.sh`](git-repo-env-helper.md) and runs
@@ -183,7 +182,7 @@ repository-selecting `GIT_*` variables through
 never measures in the folder it started in.
 
 The base is `reviewed_head_sha`, the commit the loop measured with
-`git rev-parse` before the round started, as the round record uses it (#2814).
+`git rev-parse` before the round started, as the round record uses it.
 The round context's `head_sha`, which an agent writes, is read only when no
 full lowercase commit id arrived as `reviewed_head_sha`; it must then be a hex
 commit id, never a git expression such as `HEAD~1`. Either way the base must
@@ -232,7 +231,7 @@ path with the real script.
 
 The `autodrive_budget_*` keys are accepted and ignored, so older launch commands
 keep working. The run prints one note that these inputs have no effect. See
-[Removed behaviour](./autodrive-goal-loop.md#removed-behaviour).
+[Retired keys and aliases](./autodrive-goal-loop.md#retired-keys-and-aliases).
 
 ## How to
 
@@ -281,5 +280,3 @@ Read what each turn chose and why: `<autodrive_state_dir>/turns/NNN/record.md`.
 
 - [Auto-drive Goal Loop](./autodrive-goal-loop.md)
 - [Auto-Drive-Light Recipe](./auto-drive-light.md)
-- [Merge-ready Round (retired)](./autodrive-merge-ready-round.md)
-- [Crusty Completion (retired)](./autodrive-crusty-completion.md)

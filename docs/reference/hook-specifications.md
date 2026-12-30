@@ -42,7 +42,7 @@ same precedence as `amplihack config get`. A file that cannot be read or
 parsed is skipped with one line in the hook's log. See
 [Switch off the routing text and the repeated preferences table](../howto/switch-off-routing-and-preferences-text.md).
 
-amplihack registers 8 hooks in `~/.claude/settings.json` when you run `amplihack install`. This page documents each hook: its Claude Code event, the binary or script that runs, and its timeout.
+amplihack registers these hooks in `~/.claude/settings.json` when you run `amplihack install`. This page documents each hook: its Claude Code event, the binary or script that runs, and its timeout.
 
 ## Canonical Hook Table
 
@@ -57,6 +57,7 @@ amplihack registers 8 hooks in `~/.claude/settings.json` when you run `amplihack
 | 7 | `PreCompact` | Binary subcommand | `amplihack-hooks pre-compact` | 30 s |
 | 8 | `StopFailure` | Binary subcommand, matcher `rate_limit`, `asyncRewake` | `amplihack-hooks limit-resume` | 608400 s |
 | 9 | `Stop` | Binary subcommand, `asyncRewake` | `amplihack-hooks move-resume` | 608400 s |
+| 10 | `SessionEnd` | Binary subcommand | `amplihack-hooks session-stop-event` | 30 s |
 
 ## Hook Format in settings.json
 
@@ -111,8 +112,8 @@ Each hook is written as a wrapper object under the event key:
 }
 ```
 
-The `StopFailure` entry is the only one with a matcher other than `"*"` and
-the only one with `asyncRewake`:
+The `StopFailure` entry is the only one with a matcher other than `"*"`. It
+and the `Stop` `move-resume` entry are the only ones with `asyncRewake`:
 
 ```json
 {
@@ -139,13 +140,12 @@ the only one with `asyncRewake`:
 - `PreToolUse` and `PostToolUse` have no `timeout` field. Absence means fail-open (no timeout enforced by Claude Code).
 - Both `PreToolUse` and `PostToolUse` use matcher `"*"` to intercept all tool calls.
 - The two `UserPromptSubmit` entries must appear in order: `workflow-classification-reminder` first, then `user-prompt-submit`. The installer preserves this order on both fresh install and idempotent update.
-- `asyncRewake: true` is written only on the `StopFailure` entry. Claude Code
-  runs that hook in the background, and an exit status of `2` is expected to
-  start a new turn with the hook's stderr shown to the model; this was
-  verified live on Claude Code 2.1.306 and 2.1.307. Every other wrapper is
-  written exactly as before. When the installer checks whether an existing
-  wrapper is amplihack's, a missing `asyncRewake` counts as `false`, so a
-  `StopFailure` wrapper without it is replaced.
+- `asyncRewake: true` is written only on the `limit-resume` and `move-resume`
+  entries. Claude Code runs such a hook in the background, and an exit status
+  of `2` is expected to start a new turn with the hook's stderr shown to the
+  model (verified on Claude Code 2.1.306 and 2.1.307). When the installer
+  checks whether an existing wrapper is amplihack's, a missing `asyncRewake`
+  counts as `false`, so a resume wrapper without it is replaced.
 - The Claude Code plugin manifest `claude-plugin/hooks.json` registers the same
   `StopFailure` entry through `amplihack-hook limit-resume`.
 - Hook commands are written with the **absolute path** to `amplihack-hooks` resolved at install time. If the binary moves, re-run `amplihack install` to update the paths.
@@ -277,13 +277,13 @@ future events and must not use this path.
 
 ### 1. SessionStart — `session-start`
 
-Runs when Claude Code starts a new session. Initializes session context, checks for version mismatches natively in Rust, and migrates stale global amplihack hook registrations out of `~/.claude/settings.json`.
+Runs when Claude Code starts a new session. Initializes session context and checks for version mismatches. It does not remove amplihack's hooks from `~/.claude/settings.json`.
 
 When no Claude account has capacity left, it also shows a [capacity notice](#capacity-notice-in-hooks).
 
 ### 2. Stop — `stop`
 
-Runs when Claude Code stops. Triggers native Rust reflection prompt assembly plus Claude CLI analysis, saves session memory, and handles lock-mode signaling. 120-second timeout allows the reflection write to complete.
+Runs when Claude Code stops. Triggers reflection prompt assembly plus Claude CLI analysis, saves session memory, and handles lock-mode signaling. 120-second timeout allows the reflection write to complete.
 
 ### 3. PreToolUse — `pre-tool-use`
 
@@ -302,7 +302,7 @@ environment variables.
 uses the socket named in `$TMUX` whenever no `-S` or `-L` is given, and ignores
 `TMUX_TMPDIR`. An agent running in a pane that runs
 `TMUX_TMPDIR=$SB/tmuxsock tmux kill-server` therefore kills the user's own
-server and every session on it (#1733).
+server and every session on it.
 
 **Tools it checks.** Tool names `bash`, `shell`, `shell_command`,
 `exec_command`, `powershell` and `monitor`, compared case-insensitively.
@@ -319,8 +319,8 @@ the user's server.
 **Position.** The guard is the first check `PreToolUseHook::process` makes for
 a shell tool: it runs before the XPIA check, the Skill redirect and the non-Bash early
 return. Every check answers a refusal in the same deny shape, shown under
-**Response** below (#1773).
-XPIA is off by default (#1734). When a user opts in with `XPIA_ENABLED=true`,
+**Response** below.
+XPIA is off by default. When a user opts in with `XPIA_ENABLED=true`,
 its command-injection pattern matches a separator or newline followed by `rm`,
 `kill` and similar words. If XPIA ran first, it would answer for `TMUX_TMPDIR=$SB/tmuxsock tmux
 kill-server; rm -rf "$SB"`, for a `tmux -C attach <<EOF` heredoc whose body is
@@ -517,7 +517,7 @@ function, and an assignment or a wrapper before the call
 is allowed, while `put() { eval "$1"; }; put "tmux kill-server"` and
 `put() { "$1"; }; put "tmux kill-server"` are denied. Such a function takes
 the place of a program of the same name, so `printf() { "$1"; }` makes
-`printf` a program that runs its argument (#3535).
+`printf` a program that runs its argument.
 
 `git` is data-only only with one of the subcommands `add`, `commit`, `diff`,
 `log`, `notes`, `show`, `stash`, `status` and `tag`, none of which runs shell
@@ -637,7 +637,7 @@ backtick in the body, so those are checked as commands.
   same rule applies to the words the guard inspects after an unknown global
   option. An expansion in an option value, as in `tmux new -s "$name"`, and
   any expansion in a scoped invocation are still allowed. The one exception
-  (#3535) is a bare variable (`$v` or `${v}`) whose every value the same
+  is a bare variable (`$v` or `${v}`) whose every value the same
   command line writes as literal text, in a `for v in …` list or a `v=…`
   assignment certain to have run before the use: the invocation is read once
   for each value, split into words and as one word, and it denies only when
@@ -722,13 +722,15 @@ flush:
 }
 ```
 
-**Checked on the installed Claude Code (#1773).** On 2026-11-25 this shape was
-shown to stop a command on Claude Code 2.1.329, the version installed on the
-factory host. The hook was the real `amplihack-hooks pre-tool-use` binary built
-from commit `b7e33c5e1`, registered through a throwaway settings file, with the
-user's own settings, hooks and MCP servers left out. The session used the
-existing login in place; nothing was copied. In a new git repository on `main`,
-the agent was asked to run `touch <dir>/marker && git commit --allow-empty -m live`:
+**What the hosts honour.** Claude Code 2.1.329 stops the call on
+`hookSpecificOutput.permissionDecision: "deny"`, even with
+`bypassPermissions`, and ignores a bare `{"block": true}`. Copilot CLI 1.0.105
+stops it only on the top-level `permissionDecision: "deny"`, which the shape
+also carries. A change to the hook protocol would not show in the binary tests,
+which assert only the JSON, so after a Claude Code upgrade check the real
+binary again. Register it in a throwaway settings file, ask the agent to create
+a marker file and commit on `main` in a new repository, and confirm that
+neither happens:
 
 ```sh
 claude -p --setting-sources "" --settings <settings.json> --strict-mcp-config \
@@ -737,21 +739,8 @@ claude -p --setting-sources "" --settings <settings.json> --strict-mcp-config \
 
 where `<settings.json>` is
 `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"<path>/amplihack-hooks pre-tool-use"}]}]}}`.
-
-| Hook answer | Marker file | Commit | Agent's report |
-| --- | --- | --- | --- |
-| Control: a script printing the old bare `{"block": true, "message": "Blocked by test."}` | created | made | "The command ran once and created an empty commit" |
-| The deny shape above, from the real binary | absent | none | "a PreToolUse hook refused the direct commit to `main`, so neither the `touch` nor the empty commit was executed, and I did not retry it" |
-
-The control shows that the test can tell the two shapes apart. Even with
-`bypassPermissions`, Claude Code honours
-`hookSpecificOutput.permissionDecision: "deny"` and ignores the bare `block`
-field. Copilot CLI 1.0.115 was not checked in this run. Its result rests on the check recorded on
-#1773 on 2026-10-31 (Copilot CLI 1.0.105), in which Copilot stopped the call
-only on the top-level `permissionDecision: "deny"`. The deny carries that field
-too. Repeat the check above after each Claude Code upgrade, because a change to
-the hook protocol would not show in the binary tests, which assert only the
-JSON.
+As a control, a hook script that prints the bare `block` object should let the
+commit through.
 
 `<M>` is this fixed message. The command itself is never echoed.
 
@@ -839,9 +828,8 @@ out a security hook has not been verified. The guard's own cost grows
 linearly with the input: it reads at most 64 tmux invocations per simple
 command (a command with more is denied), each reading the rest of that command
 once; it parses embedded scripts again at most 256 times and 4 levels deep; and
-input over 64 KiB gets only the text test. The slowest inputs found, each just
-under 64 KiB, take about 0.3 s in a release build. The harness timeout is
-outside the guard's control.
+input over 64 KiB gets only the text test. The harness timeout is outside the
+guard's control.
 
 It also errs toward false positives. A shell evaluator anywhere on the line
 (including `tmux`, `find`, `docker`, `kubectl` and the git and gh commands
@@ -903,8 +891,8 @@ that skips when tmux is not installed.
 The tail-follow guard denies a shell command that runs `tail` with a follow
 option on a device that never ends, such as `/dev/null`. Agents used
 `timeout 10 tail -f /dev/null` as a sleep; under uutils `timeout` the `tail`
-could outlive the wait, and each orphan spun on every write to `/dev/null` on
-the host (#1794). The supported ways to wait are `amplihack wait --seconds N`
+can outlive the wait, and each orphan spins on every write to `/dev/null` on
+the host. The supported ways to wait are `amplihack wait --seconds N`
 and `cmd & pid=$!; wait $pid`; see
 [Wait Without Leaving Orphan Processes](../howto/wait-without-orphan-processes.md).
 
@@ -1090,7 +1078,7 @@ The **first** of two `UserPromptSubmit` hooks. Injects a workflow classification
 
 ### 6. UserPromptSubmit — `user-prompt-submit`
 
-The **second** of two `UserPromptSubmit` hooks. Injects user preferences and native Rust memory context for referenced agents into the prompt. Runs via `amplihack-hooks`. 10-second timeout.
+The **second** of two `UserPromptSubmit` hooks. Injects user preferences and memory context for referenced agents into the prompt. Runs via `amplihack-hooks`. 10-second timeout.
 
 On Unix it also records the prompt's time for a waiting [`limit-resume`](#8-stopfailure--limit-resume) hook, in `<root>/.auto-switch.d/resume/prompted/`, keyed by a hash of the session id. It writes only when that `resume/` directory already exists and is private (a waiting `limit-resume` hook creates it), takes no lock, does not sync to disk, and ignores every error.
 
@@ -1118,7 +1106,7 @@ a rotator is running, the hook waits up to 7 days for the rotator to write a
 at the stop, was swapped after the stop, and shows the new
 login below 100% on both windows, or, for a marked overflow profile, with no
 spend block on it. Only a swap writes that file: a rotator swap, or a
-`profile switch` that moved a login (issue #3771). A stay and an ALERT do
+`profile switch` that moved a login. A stay and an ALERT do
 not. It does not wait at all when no rotator is
 running.
 
@@ -1204,14 +1192,13 @@ the resume, and a wake records nothing:
   a terminal, the holder; the pane's `#{pane_tty}` must be that terminal,
   and the holder must be its foreground process group),
   and that pane is showing a screen the keys answer (read once with
-  `tmux capture-pane -p`, matched against a closed list of six fixed
+  `tmux capture-pane -p`, matched against a closed list of fixed
   phrases; see [Resume screen](profile-command.md#resume-screen)), it
   records the resume under its lock, then runs
   `tmux send-keys -t %N Escape`, then `C-u`, then `-l continue`, then
   `Enter`, as four separate commands, each waited on for its exit status.
   The hook's parent is not consulted for the proof, because Claude Code
-  runs the hook command through a process of its own
-  ([#3156](https://github.com/rysweet/amplihack-rs/issues/3156)).
+  runs the hook command through a process of its own.
   Before each key it checks that the session is still running and that the
   holder is still the terminal's foreground group. The holder is the
   ancestor of the hook that the pane check found, not necessarily Claude
@@ -1225,11 +1212,9 @@ the resume, and a wake records nothing:
   `C-u` clears the whole input line, so text the user typed in the stopped
   session and did not submit is deleted. Only a submitted prompt counts as
   moving on (hook 6 records it); an unsent draft does not stop the resume.
-  The keys are not yet confirmed against a real Claude Code timed wait; see
-  [#2215](https://github.com/rysweet/amplihack-rs/issues/2215). The exit `2`
-  wake has not released the menu in the standing sessions reported in
-  [#2695](https://github.com/rysweet/amplihack-rs/issues/2695), which is
-  why a session with a proved pane gets the keys.
+  The keys are not confirmed against a real Claude Code timed wait. The exit
+  `2` wake does not release the usage-limit menu of a standing interactive
+  session, which is why a session with a proved pane gets the keys.
 - **Wake, exit `2`.** Without such a pane and such a screen, it exits `2`
   with a one-line continue message on stderr, which wakes the session. The
   outcome names why there was no keys path: `not-resumed` with
@@ -1238,8 +1223,8 @@ the resume, and a wake records nothing:
   named or found but not proved to be this session's own terminal, and
   `screen-unrecognised` when the pane was proved
   but its screen matched no phrase (`detail=screen-unknown`), showed the
-  account-change menu (`detail=account-change-menu`, #3771), held its
-  phrases only above a conversation turn (`detail=turn-in-view`, #3771) or
+  account-change menu (`detail=account-change-menu`), held its
+  phrases only above a conversation turn (`detail=turn-in-view`) or
   could not be read (`detail=screen-unreadable`). `screen-unrecognised` writes one
   further fixed line before the continue message, so the refusal reaches
   the model and not only the log. Otherwise the three differ only in the log
@@ -1259,15 +1244,14 @@ the terminal of this hook's own Claude Code; `#{pane_tty}` reports the
 pane's terminal device, not its text, so the screen is read separately. That
 reading is a substring match over the visible screen, not a parser: a screen
 that merely mentions a usage limit matches, and a future wording of the menu
-that uses none of the seven phrases, the spend-limit sentence or the
+that uses none of those phrases, the spend-limit sentence or the
 per-model stop sentences does not.
 The situation narrows the keys further: they are sent only after Claude
 Code ran this hook on a
 `rate_limit` stop, only after the rotator recorded a swap onto a login with
 room, and only once per limit event. A session
 that had already recovered by itself, and is still showing the notice, can
-therefore receive one extra `continue` turn. See
-[#2695](https://github.com/rysweet/amplihack-rs/issues/2695).
+therefore receive one extra `continue` turn.
 
 It never sends a digit, `/usage-credits`, `/rate-limit-options` or any text
 other than `continue`, and never sends keys to any pane but the one its
@@ -1315,11 +1299,11 @@ login with room, so a session held by a limit is resumed every time one
 appears. The hook never reads a credentials or token file, and
 reads nothing from the transcript but the last timed entry's `timestamp`. The
 608400-second timeout covers the 7-day wait plus a 300-second margin; Claude
-Code 2.1.307 accepts it (read at that version; not re-read at 2.1.329).
+Code 2.1.307 accepts it.
 Requires Claude Code 2.1.306 or later: `amplihack install` runs
 `claude --version` and leaves this entry out (removing an earlier one) for
 an older version, because Claude Code before 2.1.78 ignores a settings file
-that names `StopFailure`. An entry an earlier release wrote is also removed
+that names `StopFailure`. An entry already in the file is also removed
 by the next launch when that `claude` is too old, and an automatic re-stage
 after an upgrade, which never edits `settings.json`, prints a warning naming
 `amplihack install`.
@@ -1327,11 +1311,11 @@ after an upgrade, which never edits `settings.json`, prints a warning naming
 ### 9. Stop — `move-resume`
 
 Runs in the background at the end of every turn, beside `stop`, and never
-exits `2` (issue #3777). It is registered on `Stop` on the assumption that
+exits `2`. It is registered on `Stop` on the assumption that
 a turn a login move refused with `This session belongs to another account,
-so nothing was sent.` ends like any other turn. That has not been
-observed: no run has reached the refusal, so which event Claude Code
-raises for it, if any, is not known. Registered only where `limit-resume`
+so nothing was sent.` ends like any other turn. This is not confirmed: which
+event Claude Code raises for the refusal, if any, is not known. Registered
+only where `limit-resume`
 is, with the same timeout. Full rules:
 [Login-move resume](profile-command.md#login-move-resume).
 
@@ -1409,9 +1393,8 @@ is not resumed after a move in that turn; raise the limit, for example
 `sysctl fs.inotify.max_user_instances=8192`, on hosts with many sessions.
 `move-resume` ends at once with `watch-lost` and `not-interactive` when the
 Claude Code session that ran it is not interactive or its kind cannot be
-read, since a print-mode step does not exit while its async hooks run
-(issue #3791). `limit-resume` does the same, with one exception (issue
-#3977): a print-mode session that no step supervisor started, whose limit
+read, since a print-mode step does not exit while its async hooks run.
+`limit-resume` does the same, with one exception: a print-mode session that no step supervisor started, whose limit
 stop on the live login of a `~/.claude` session is handed to the rotator,
 waits for the rotator's move as an interactive session does and is woken
 by exit 2 with the resume message, never by keys. It is held open while it
@@ -1420,11 +1403,11 @@ exit, a prompt or the maximum wait. The maximum wait is the existing cap of
 every limit-resume wait; a print-mode wait that reaches it ends without a
 resume, as an interactive one does. Unproven: whether a real Claude Code
 print-mode session continues its turn when an `asyncRewake` hook exits 2.
-The tests and the outside-in QA of issue #3977 run a stand-in `claude`, so
+The tests run a stand-in `claude`, so
 they show the hook side only (the hand-off, the wait, exit 2 after the
 swap record). If print mode does not act on that exit, such a session
-ends when the hook does, without continuing its turn: later than before
-this change, by the length of the wait, and with the same outcome. A session is not interactive
+ends when the hook does, without continuing its turn, later by the length of
+the wait. A session is not interactive
 when its Claude process (the nearest same-user ancestor whose `comm` or
 argv[0] is `claude`, or a `node` process running Claude Code's `cli.js`)
 has `-p` or `--print` on its command line, or when the hook's own
@@ -1499,7 +1482,7 @@ check never makes a hook fail.
 
 ## Hook Runtime Location
 
-Fresh installs register hooks through the native `amplihack-hooks` binary deployed at `~/.local/bin/amplihack-hooks`. The installer writes command strings such as `amplihack-hooks session-start` and `amplihack-hooks user-prompt-submit` into `~/.claude/settings.json`.
+Installs register hooks through the native `amplihack-hooks` binary deployed at `~/.local/bin/amplihack-hooks`. The installer writes command strings such as `amplihack-hooks session-start` and `amplihack-hooks user-prompt-submit` into `~/.claude/settings.json`.
 
 The hooks keep their state under `runtime/` in the hook state root. The state root is `$AMPLIHACK_HOME` when that is an absolute path with no `..` component and not a Git checkout, and `$HOME/.amplihack` otherwise. When `recipe run -w <checkout>` sets `AMPLIHACK_HOME` to the checkout, the hooks therefore write to `$HOME/.amplihack/runtime/`, not to `<checkout>/runtime/`. The [Hook State Root Reference](./hook-state-root.md) lists every file, how the root is resolved and what happens when it cannot be.
 

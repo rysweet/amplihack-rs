@@ -1,23 +1,12 @@
-<!-- Ported from upstream amplihack. Rust-specific adaptations applied where applicable. -->
-
 # GitHub Copilot CLI Integration with amplihack
-
-**Version**: 1.1.0
-**Status**: Complete Integration (with Copilot CLI Transcript Support)
-**Last Updated**: 2026-03-07
 
 ## Overview
 
 This document describes the complete integration between GitHub Copilot CLI and the amplihack agentic coding framework. The integration provides Copilot users with access to amplihack's agents, skills, workflows, and MCP servers.
 
-!!! note "Upstream Reference"
-    This document was ported from the upstream Python amplihack project. Code
-    examples showing Python hook implementations are preserved as upstream
-    reference. The amplihack-rs Rust implementation may use different hook
-    mechanisms. See [hook specifications](hook-specifications.md) for
-    Rust-specific details.
-
-**New in v1.1.0 (2026-03-07)**: Native Copilot CLI transcript support in Power-Steering checker. The checker now auto-detects and parses both Claude Code and GitHub Copilot CLI transcript formats (real `events.jsonl` format), enabling session completion validation across both platforms.
+!!! note "Python examples"
+    The Python hook examples on this page do not describe amplihack-rs, whose
+    hooks are Rust. See [hook specifications](hook-specifications.md).
 
 ## Table of Contents
 
@@ -37,88 +26,15 @@ This document describes the complete integration between GitHub Copilot CLI and 
 
 ## Where Do Agents Come From?
 
-Copilot CLI agents are **authored by the amplihack project** and stored in `~/.amplihack/.claude/agents/amplihack/`. When you run `amplihack copilot`, the framework symlinks these agents into `.github/agents/` so GitHub Copilot CLI can discover them. You don't need to write agents yourself — amplihack provides 30+ specialized agents (architect, builder, reviewer, tester, security, etc.) that Copilot can delegate to.
+Copilot CLI agents are **authored by the amplihack project** and stored in `~/.amplihack/.claude/agents/amplihack/`. When you run `amplihack copilot`, the framework symlinks these agents into `.github/agents/` so GitHub Copilot CLI can discover them. You don't need to write agents yourself: amplihack provides specialized agents (architect, builder, reviewer, tester, security, etc.) that Copilot can delegate to.
 
 ## Copilot CLI Transcript Support
 
-**New in v1.1.0 (2026-03-07)**: Power-Steering now natively supports GitHub Copilot CLI session transcripts.
-
-### What Changed
-
-The `power_steering_checker` package has been refactored from a monolithic 5,063-line file into 12 focused modules with automatic transcript format detection:
-
-- **Auto-Detection**: Automatically detects whether a transcript is from Claude Code or GitHub Copilot CLI
-- **Copilot CLI Format**: Parses real `events.jsonl` format used by GitHub Copilot CLI
-- **Backward Compatible**: All existing Claude Code transcripts continue to work
-- **Tested**: 48 new parser tests + 22 Copilot CLI end-to-end tests (verified against 5 real Copilot sessions)
-
-### How It Works
-
-```
-Session Transcript → Transcript Parser → Power-Steering Checker
-                            ↓
-                   Auto-detect format:
-                   - Claude Code JSONL
-                   - Copilot CLI events.jsonl
-                            ↓
-                   Parse appropriately
-                            ↓
-                   Validate session completion
-```
-
-### Key Features
-
-1. **Format Auto-Detection**: No configuration needed - the parser detects the format automatically
-2. **SDK Call Safety**: CLAUDECODE environment variable properly unset to prevent nested session errors
-3. **Progress Tracking**: Works with both transcript formats for session completion validation
-4. **Error Resilience**: Fail-open design ensures checker never blocks due to parsing errors
-
-### Module Structure
-
-The refactored checker is organized into specialized modules:
-
-- `main_checker.py` — Orchestration + public API (1,217 lines, 76% reduction)
-- `transcript_parser.py` — Format detection + parsing (both Claude Code and Copilot CLI)
-- `session_detection.py` — Session type classification
-- `considerations.py` — Check configuration + evaluation
-- `sdk_calls.py` — Claude SDK integration + parallel analysis
-- `progress_tracking.py` — State persistence + redirect records
-- `result_formatting.py` — Output generation
-- Plus 5 check-specific modules
-
-### Testing
-
-All Copilot CLI transcript support is thoroughly tested:
-
-```bash
-# Run parser tests (upstream Python)
-pytest .claude/tools/amplihack/hooks/power_steering_checker/tests/test_transcript_parser.py
-
-# Run Copilot CLI integration tests (upstream Python)
-pytest .claude/tools/amplihack/hooks/tests/test_power_steering_copilot_cli.py
-
-# Total test coverage
-# - 121 existing tests (backward compatibility)
-# - 48 parser tests (format detection + parsing)
-# - 22 Copilot CLI e2e tests (real session validation)
-# = 191 tests passing
-```
-
-### Benefits for Copilot CLI Users
-
-1. **Session Completion Validation**: Power-Steering now works in Copilot CLI sessions
-2. **Quality Enforcement**: Same 21 considerations apply (TODOs, tests, CI, PR quality, etc.)
-3. **No Configuration**: Auto-detection means zero setup required
-4. **Cross-Platform**: Same checker logic works in both Claude Code and Copilot CLI
-
-### Migration Notes
-
-**No action required** - if you're already using amplihack with Copilot CLI, the transcript support is automatically enabled. The checker will:
-
-1. Detect you're using Copilot CLI (via transcript format)
-2. Parse the `events.jsonl` format correctly
-3. Apply the same 21 considerations as Claude Code
-4. Provide session completion validation
+The stop hook's power-steering check
+(`crates/amplihack-hooks/src/stop/power_steering/`) reads transcript entries
+that carry `role` and `content`, either at the top level or under `message`.
+It has no parser for Copilot CLI `events.jsonl` records. It fails open: a
+transcript in which it reads no messages is approved.
 
 ## Architecture
 
@@ -134,9 +50,7 @@ pytest .claude/tools/amplihack/hooks/tests/test_power_steering_copilot_cli.py
 ├── commands/                    # Converted slash commands
 │   └── [command-name].md        # Command documentation
 ├── copilot-instructions.md      # Base Copilot instructions
-├── hooks/                       # Git and session hooks
-│   ├── pre-commit               # Pre-commit validation
-│   ├── post-checkout            # Post-checkout setup
+├── hooks/                       # Copilot hook wrappers
 │   ├── session-start            # Session initialization
 │   └── [other hooks]            # Additional hooks
 └── mcp-servers.json             # MCP server configuration
@@ -322,7 +236,7 @@ gh copilot suggest --context .github/agents/amplihack/core/builder.md \
 └── SKILLS_REGISTRY.json                                    (skills registry)
 ```
 
-**Available Skills** (70+ skills):
+**Available Skills**:
 
 #### Development Skills
 
@@ -341,14 +255,14 @@ gh copilot suggest --context .github/agents/amplihack/core/builder.md \
 - **debate-workflow**: Multi-agent debate
 - **consensus-voting**: Consensus decision making
 
-#### Domain Expert Skills (30+ analyst skills)
+#### Domain Expert Skills
 
 - **architect-analyst**: Architecture analysis
 - **security-analyst**: Security review
 - **performance-analyst**: Performance optimization
 - **economist-analyst**: Economic impact analysis
 - **historian-analyst**: Historical context analysis
-- And 25+ more domain experts...
+- And more domain experts...
 
 #### Collaboration Skills
 
@@ -406,71 +320,21 @@ gh copilot suggest --context .github/commands/analyze.md \
 
 **Structure**:
 
-```
-.github/hooks/
-├── pre-commit               # Bash wrapper -> Python implementation
-├── post-checkout            # Bash wrapper -> Python implementation
-├── session-start            # Bash wrapper -> Python implementation
-├── pre-push                 # Bash wrapper -> Python implementation
-├── commit-msg               # Bash wrapper -> Python implementation
-└── post-merge               # Bash wrapper -> Python implementation
-```
+amplihack stages bash wrappers under `.github/hooks/`. Each calls
+`amplihack-hooks` with one or more subcommands:
 
-**Hook Types**:
+| Wrapper              | Copilot event         |
+| -------------------- | --------------------- |
+| `session-start`      | `sessionStart`        |
+| `user-prompt-submit` | `userPromptSubmitted` |
+| `pre-tool-use`       | `preToolUse`          |
+| `post-tool-use`      | `postToolUse`         |
+| `pre-compact`        | `preCompact`          |
+| `stop`               | `agentStop`           |
+| `session-end`        | `sessionEnd`          |
 
-#### Git Hooks
-
-- **pre-commit**: Linting, formatting, type checking
-- **commit-msg**: Commit message validation
-- **pre-push**: Run tests before push
-- **post-checkout**: Setup after branch switch
-- **post-merge**: Cleanup after merge
-
-#### Session Hooks
-
-- **session-start**: Initialize session, check version, load preferences
-- **session-end**: Cleanup, Neo4j shutdown (if applicable)
-
-**Implementation Pattern**:
-
-Each hook is a **bash wrapper** that calls a **Python implementation**:
-
-!!! note "Upstream Python hook pattern"
-    The bash+Python hook implementation below describes the **upstream Python
-    amplihack** pattern. amplihack-rs uses Rust-native hooks where applicable.
-    See [hook specifications](hook-specifications.md) and
-    [configure hooks](../howto/configure-hooks.md) for the Rust approach.
-
-**Bash Wrapper** (`.github/hooks/pre-commit`):
-
-```bash
-#!/usr/bin/env bash
-# GitHub Copilot compatible pre-commit hook
-# Calls Python implementation in .claude/tools/amplihack/hooks/
-
-python3 .claude/tools/amplihack/hooks/pre_commit.py "$@"
-```
-
-**Python Implementation** (`~/.amplihack/.claude/tools/amplihack/hooks/pre_commit.py`):
-
-```rust
-#!/usr/bin/env python3
-"""Pre-commit hook implementation."""
-
-def main():
-    # Implementation here
-    pass
-
-if __name__ == "__main__":
-    main()
-```
-
-**Why This Pattern**:
-
-1. Bash wrappers are simple and GitHub Copilot compatible
-2. Python implementations can be complex and tested
-3. Clear separation of concerns
-4. Easy to maintain and debug
+See [hook specifications](hook-specifications.md) and
+[configure hooks](../howto/configure-hooks.md).
 
 ### 6. Adaptive Hook System
 
@@ -527,7 +391,7 @@ with open(".github/agents/AGENTS.md", "w") as f:
 
 - Preference injection works on both platforms
 - Context loading works everywhere
-- Zero duplication (single Python implementation)
+- Zero duplication (single implementation)
 - Automatic platform adaptation
 
 **What Works Where**:
@@ -730,7 +594,7 @@ gh copilot suggest -a .github/agents/amplihack/core/builder.md \
 
 ## Available Skills
 
-### Development Skills (20+)
+### Development Skills
 
 - **agent-sdk**: Comprehensive Agent SDK knowledge
 - **code-philosophy**: Audits code for anti-patterns and architecture alignment
@@ -739,16 +603,16 @@ gh copilot suggest -a .github/agents/amplihack/core/builder.md \
 - **module-spec-generator**: Generates module specifications
 - **goal-seeking-agent-pattern**: When to use autonomous agents
 
-### Workflow Skills (6)
+### Workflow Skills
 
-- **default-workflow**: Standard 22-step development workflow
-- **investigation-workflow**: 6-phase investigation workflow
+- **default-workflow**: Standard development workflow
+- **investigation-workflow**: Phased investigation workflow
 - **cascade-workflow**: Graceful degradation patterns
 - **n-version-workflow**: N-version programming
 - **debate-workflow**: Multi-agent debate
 - **consensus-voting**: Consensus decision making
 
-### Domain Expert Skills (30+)
+### Domain Expert Skills
 
 #### STEM Analysts
 
@@ -785,7 +649,7 @@ gh copilot suggest -a .github/agents/amplihack/core/builder.md \
 - **epidemiologist-analyst**: Disease patterns, health
 - **indigenous-leader-analyst**: Indigenous knowledge systems
 
-### Collaboration Skills (10+)
+### Collaboration Skills
 
 - **email-drafter**: Professional email generation
 - **meeting-synthesizer**: Meeting notes processing
@@ -795,7 +659,7 @@ gh copilot suggest -a .github/agents/amplihack/core/builder.md \
 - **pm-architect**: Backlog, delegation, workstream tracking, and roadmap planning
 - **storytelling-synthesizer**: Narrative generation
 
-### Utility Skills (10+)
+### Utility Skills
 
 - **context_management**: Token monitoring, context optimization
 - **skill-builder**: Creating new skills
@@ -937,83 +801,7 @@ gh copilot suggest -a .github/agents/amplihack/core/builder.md \
 
 **Note**: For information about how hooks adapt to different platforms (Claude Code vs Copilot CLI), see [Adaptive Hook System](#6-adaptive-hook-system).
 
-### Git Hooks
-
-All git hooks follow the bash wrapper pattern described in the upstream Python implementation:
-
-#### Pre-Commit Hook
-
-**Purpose**: Run linting, formatting, and type checking before commit
-
-**Checks**:
-
-- Linting (ruff, pylint, clippy, etc.)
-- Formatting (black, prettier, rustfmt, etc.)
-- Type checking (mypy, pyright, etc.)
-- Test runs (optional)
-
-#### Commit-Msg Hook
-
-**Purpose**: Validate commit message format
-
-**Validation**:
-
-- Conventional commits format
-- Maximum line length
-- Issue reference (optional)
-
-#### Pre-Push Hook
-
-**Purpose**: Run tests before pushing
-
-**Checks**:
-
-- Unit tests
-- Integration tests (optional)
-- Coverage threshold (optional)
-
-#### Post-Checkout Hook
-
-**Purpose**: Setup environment after branch switch
-
-**Actions**:
-
-- Install dependencies (if needed)
-- Clear caches (if needed)
-- Update submodules (if any)
-
-#### Post-Merge Hook
-
-**Purpose**: Cleanup after merge
-
-**Actions**:
-
-- Remove merged branches
-- Update dependencies (if changed)
-- Clear caches (if needed)
-
-### Session Hooks
-
-#### Session-Start Hook
-
-**Purpose**: Initialize session, check version, load preferences
-
-**Actions**:
-
-- Check amplihack version
-- Load user preferences
-- Initialize logging
-- Check Neo4j status (if used)
-
-#### Session-End Hook
-
-**Purpose**: Cleanup on session end
-
-**Actions**:
-
-- Save session logs
-- Shutdown Neo4j (if auto_shutdown enabled)
-- Clear temporary files
+The wrappers amplihack stages are listed under [Hooks](#5-hooks).
 
 ### Hook Installation
 
@@ -1027,11 +815,6 @@ amplihack install
 
 ## Testing
 
-!!! note "Upstream Python test commands"
-    The `pytest` commands in the Copilot CLI Transcript Support section above
-    reference the upstream Python test suite. For amplihack-rs, use `cargo test`
-    to run the Rust test suite.
-
 ### Running Tests
 
 ```bash
@@ -1043,23 +826,6 @@ cargo test --test integration
 
 # Run with coverage
 cargo llvm-cov
-```
-
-### Test Structure
-
-```
-tests/
-├── unit/                   # Unit tests (60%)
-│   ├── test_hooks.rs
-│   ├── test_agents.rs
-│   └── test_skills.rs
-├── integration/            # Integration tests (30%)
-│   ├── test_copilot_integration.rs
-│   ├── test_mcp_servers.rs
-│   └── test_hooks_workflow.rs
-└── e2e/                    # End-to-end tests (10%)
-    ├── test_full_workflow.rs
-    └── test_copilot_usage.rs
 ```
 
 ## Troubleshooting
@@ -1150,7 +916,7 @@ Enable debug logging:
 ```bash
 # Enable debug for hooks
 export AMPLIHACK_DEBUG=1
-bash .github/hooks/pre-commit
+bash .github/hooks/session-start
 
 # Enable debug for MCP servers
 export MCP_DEBUG=1
@@ -1169,7 +935,6 @@ tail -f .claude/runtime/logs/debug.log
 - Single source of truth (`~/.amplihack/.claude/`)
 - Symlinks instead of duplication
 - Bash wrappers for hooks (simple)
-- Python implementations (testable)
 - No complex sync systems
 
 **What We Avoid**:
@@ -1197,14 +962,6 @@ tail -f .claude/runtime/logs/debug.log
 - Agents are modular
 - Skills are isolated
 
-### Testing Strategy
-
-**Applied to Integration**:
-
-- 60% unit tests (hook wrappers, configs)
-- 30% integration tests (hook workflows, MCP servers)
-- 10% E2E tests (full workflows)
-
 ## Additional Resources
 
 ### Documentation
@@ -1226,6 +983,5 @@ See the project CONTRIBUTING guidelines for contribution details.
 
 ---
 
-**Version**: 1.1.0
 **Framework**: amplihack - Agentic coding framework
 **Philosophy**: Ruthless simplicity + Modular design + AI-regeneratable architecture

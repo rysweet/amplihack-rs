@@ -1,21 +1,20 @@
 ---
 title: Expected Checks at the Head
-description: how auto-drive decides CI green from every expected check at the head SHA (#2186), autodrive_expected_checks.sh and its optional declared scenarios job (#2458), and its limits.
-last_updated: 2026-11-13
+description: how autodrive_expected_checks.sh decides CI green from every expected check at the head SHA, its optional declared scenarios job, and its limits.
 review_schedule: quarterly
 owner: workflow-team
 doc_type: reference
 ---
 
-# Expected checks at the head (#2186)
+# Expected checks at the head
 
 **CI green means every expected check exists at the head SHA and passed.**
 A check that should have run but was never created is named and blocks the
 merge. A set of expected checks that cannot be read also blocks.
 
-Merge readiness used to read `gh pr checks`, which lists only the checks that exist.
-If a job was never created, for example because a workflow failed to start,
-nothing reported it, and "every listed check passed" read as green.
+`gh pr checks` lists only the checks that exist. If a job was never created,
+for example because a workflow failed to start, nothing there reports it, and
+"every listed check passed" reads as green.
 `autodrive_expected_checks.sh` starts from what *should* exist and then looks
 for it at one SHA. It counts defined jobs, not matrix legs: a dropped leg is
 caught only when the base branch requires it (see
@@ -93,7 +92,7 @@ filter, not a block:
 | `types:` without all of `opened`, `synchronize` and `reopened` | `types filter` | A head gets a run only through one of those three activity types, so a list such as `[labeled]` may never run at a given head. `types:` that names all three is evaluated like no `types:`. |
 | A branch pattern jq cannot compile (for example `+main`, with nothing before the `+`), or a `!` pattern in `branches-ignore:` | `branch pattern` | The result is unknown, so the helper does not guess. |
 
-Before this rule, such a workflow could block a merge for ever. For example, a
+Without this rule, such a workflow would block a merge for ever. For example, a
 `types: [labeled]` workflow on a pull request that was never labelled would
 stay `MISSING`. The cost is that a workflow with one of these filters that
 should have run, but failed to start, is not caught; required checks are the
@@ -108,15 +107,11 @@ the job has a job-level `if:`. GitHub reports a job that its `if:` skipped as a
 job, so a job whose condition was false is never absent. A job absent from a
 run that is still going is `PENDING`: the run can still create it.
 
-Earlier versions of this helper passed a job with a job-level `if:` that was
-absent from a completed run. The only time that was observed was `docs.yml`'s
-`deploy` on pull request #2152. That run was created at 18:24Z on 9 November
-2026, inside the GitHub Actions incident that #2186 describes. On later heads,
-GitHub created `deploy` as `skipped`. The exception also passed a run that
-concluded `startup_failure` with no jobs, which is #2186's own failure mode,
-so it was removed. The evidence line for each run gives its status and
-conclusion (`run 1008 is completed/startup_failure`), so the reason for a
-missing job is in the evidence bundle.
+A job with a job-level `if:` is not excused when it is absent: that would also
+pass a run that concluded `startup_failure` with no jobs. The evidence line for
+each run gives its status and conclusion
+(`run 1008 is completed/startup_failure`), so the reason for a missing job is
+in the evidence bundle.
 
 The run that decides for a workflow is chosen from its runs at the head, the
 ones from `actions/runs?head_sha=<HEAD_SHA>&event=pull_request` whose `path`
@@ -130,12 +125,8 @@ the order in which a concurrency group admitted, ran or cancelled them, so
 "highest id" alone does not mean "the run that counts".
 
 **A run cancelled before it created a job does not decide.** Run ids do not
-follow the order in which a concurrency group handles runs. On tokio-rs/tokio
-pull request #8771, `loom.yml` (`types: [labeled, opened, synchronize,
-reopened]`, `cancel-in-progress: true`) has four runs created between
-12:38:07Z and 12:38:09Z. Runs 42618653969, 42618656066 and 42618656471
-completed as `skipped` with six jobs each. Run 42618656717 has the highest id,
-and the concurrency group cancelled it before it created any job. A run that
+follow the order in which a concurrency group handles runs, so the group can
+cancel the run with the highest id before it creates any job. A run that
 concluded `cancelled` with zero jobs holds no evidence, so the helper reads
 the next run down instead, and records it:
 
@@ -146,7 +137,7 @@ evidence: workflow .github/workflows/loom.yml: run 42618656717 was cancelled bef
 The helper skips only a run with **both** conclusion `cancelled` **and** zero
 jobs. A cancelled run that created jobs still decides, so its cancelled jobs
 block as `RED`. A `startup_failure` run with zero jobs still decides, so its
-jobs block as `MISSING`: that is #2186's own failure mode. The next run down
+jobs block as `MISSING`. The next run down
 decides even when it is still going, so the result is then `PENDING`. If
 every run of the workflow at the head was cancelled before it created a job,
 the latest one decides, and the helper prints one blocker for it instead of a
@@ -176,7 +167,7 @@ The expected display name is the job's `name:`, or its key when it has no
 | --- | --- | --- |
 | Plain or quoted, one line | `name: Test`, `name: 'Ubuntu (installed)'` | the value |
 | Plain or quoted, continued on deeper lines | `name: Build` then `  all` on the next line | the lines joined by one space: `Build all` |
-| Folded block scalar (`>`, `>-`, `>+`, `>2-`) | cpython's `name: >-` then `Windows` and `${{ … }}` on two lines | the lines joined by one space |
+| Folded block scalar (`>`, `>-`, `>+`, `>2-`) | `name: >-` then `Windows` and `${{ … }}` on two lines | the lines joined by one space |
 | Literal block scalar (`\|`) of one line | `name: \|` then `Build all` | that line |
 
 A comment after the indicator (`name: >- # note`) is not part of the value,
@@ -194,8 +185,7 @@ workflow is `UNREADABLE` and the blocker says why
 
 A line break **inside** a `${{ … }}` is not refused: it is whitespace in the
 expression, not in the shown name, and the whole expression stands for any
-text. The lines are joined with one space. cpython's `reusable-san.yml`
-splits its name this way:
+text. The lines are joined with one space. A name can be split this way:
 
 ```yaml
     name: >-
@@ -221,23 +211,21 @@ A reported job matches a defined job when its name:
 
 1. equals the expected name exactly, `${{ … }}` included. GitHub reports a
    matrix job that was skipped before its matrix expanded under its raw
-   name: home-assistant/core run 42858618158 shows
-   `Run ${{ matrix.postgresql-group }} tests Python ${{ matrix.python-version }}`
-   as `skipped`, byte for byte the `name:` in `ci.yaml`; or
+   name, byte for byte the `name:` in the workflow file; or
 2. matches the whole expected name with each `${{ … }}` read as any text.
    Runs of expressions with only spaces between them count as one. GitHub
    trims the shown name, so the space beside an expression at either end may
    be missing when the expression was empty. A ` (…` or ` / …` tail, as in
    rules 3 and 4, is allowed too. So `Build ${{ matrix.target }}` matches
-   `Build x86_64-unknown-linux-gnu` but not `Builds`. On tokio's `ci.yml`,
+   `Build x86_64-unknown-linux-gnu` but not `Builds`.
    `features exclude ${{ matrix.name }}` matches the leg GitHub reports as
    `features exclude`, because the expression was empty and GitHub trims the
-   trailing space. On deno's `ci.generated.yml`,
+   trailing space.
    `test ${{ matrix.test_crate }} ${{ matrix.shard_label }}debug macos-x86_64`
    matches `test libs debug macos-x86_64` but not
    `test libs release macos-x86_64`, which belongs to the `…release
    macos-x86_64` job. This rule also covers a raw name whose expression
-   GitHub has rewritten: pydantic/pydantic #14268 reports
+   GitHub has rewritten, such as
    `${{ (matrix.interpreter || 'all') }}` for the `name:` text
    `${{ matrix.interpreter || 'all' }}`; or
 3. starts with `<key> (` or `<name> (`, for a matrix job: GitHub adds the
@@ -254,14 +242,13 @@ up on a name with many expressions, which would make the whole evaluation
 **A reported job satisfies only the defined jobs that match it best.** Rule 1
 beats rules 3 and 4, which beat rule 2. Between two rule-2 matches, the name
 with more literal text wins. So if every leg of `Test ${{ matrix.os }}` is
-never created, a sibling job named `Test docs` does not stand in for them. On
-cpython's `build.yml`, `Windows MSI${{ '' }}` belongs to its own job (literal
+never created, a sibling job named `Test docs` does not stand in for them.
+`Windows MSI${{ '' }}` belongs to its own job (literal
 `Windows MSI`), not to the folded `Windows ${{ … }}` job (literal `Windows`).
 Two sibling jobs that are both skipped and reported under their raw names
-each match their own name by rule 1. home-assistant's
+each match their own name by rule 1, for example
 `Run ${{ matrix.mariadb-group }} tests …` and
-`Run ${{ matrix.postgresql-group }} tests …` are an example, so neither is
-tied.
+`Run ${{ matrix.postgresql-group }} tests …`, so neither is tied.
 
 **A reported job belongs to at most one defined job.** If two defined jobs
 match it equally well, the helper cannot tell whose leg it is. Examples are
@@ -276,25 +263,23 @@ blocker: expected checks unreadable: job 'Test <matrix.os>' of .github/workflows
 
 If neither job reported a leg, nothing is tied, and both are `MISSING`.
 
-**A repository with two jobs that share one `name:` cannot be driven.** No
-rule that matches by name can tell such jobs apart. home-assistant/core's
-`ci.yaml` names `pytest-full` (line 951) and `pytest-partial` (line 1510)
-both `Run tests Python ${{ matrix.python-version }} (${{ matrix.group }})`,
-and they run under opposite `if:` conditions. Whichever one runs reports a
-leg, and the other is reported under the raw name. Both reports match both
-jobs, so both jobs are `UNREADABLE` at every head until one is renamed.
-Treating jobs with one name as one group that passes when any member reports
-would accept, for those jobs, the weakness already accepted for matrix legs
-(see [Limits](#limits-of-the-expected-set)). That is the owner's decision,
-tracked in #2420. Until it is made, the helper keeps the stricter rule.
+**Two jobs that share one `name:` cannot be checked.** No rule that matches by
+name can tell such jobs apart. When two jobs are both named
+`Run tests Python ${{ matrix.python-version }} (${{ matrix.group }})` and run
+under opposite `if:` conditions, whichever one runs reports a leg, and the
+other is reported under the raw name. Both reports match both jobs, so both
+jobs are `UNREADABLE` at every head until one is renamed. Treating jobs with
+one name as one group that passes when any member reports would accept, for
+those jobs, the weakness already accepted for matrix legs (see
+[Limits](#limits-of-the-expected-set)). That is the owner's decision. Until
+it is made, the helper keeps the stricter rule.
 
 **A job whose name is only an expression** (`name: ${{ matrix.target }}`, or
 several expressions with nothing literal between them) has no literal text to
 match. A name such as `${{ matrix.os }} tests` is not expression-only: rule 2
 matches its literal ` tests`. An expression-only job is satisfied by its own
 raw name (rule 1, when it was skipped before its matrix expanded) and by the
-jobs of its run that no other defined job matches. On tokio's `ci.yml`,
-those are `wasm32-wasip1` and `wasm32-wasip1-threads`. While the run is going
+jobs of its run that no other defined job matches. While the run is going
 and no such job exists, it is `PENDING`. When the run has completed and no
 such job exists, it is `MISSING`. No check called `<matrix.target>` can
 exist, so the blocker names the job by its key and gives the reason and the
@@ -330,8 +315,7 @@ both a conclusion and a completion time.
 
 `neutral` passes on every check. GitHub
 [passes a required check](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging)
-that is successful, skipped or neutral, and `gh pr checks`, which merge-evidence
-step-03 waits on, counts `NEUTRAL` as skipping, not failing. A `neutral` check
+that is successful, skipped or neutral, and `gh pr checks` counts `NEUTRAL` as skipping, not failing. A `neutral` check
 ran at the head and reported no failure; blocking it would leave the fixing
 agent nothing to fix. The evidence line records it as `neutral`.
 
@@ -415,7 +399,7 @@ so a check name cannot forge a verdict.
 
 ## Example: a required check that never started
 
-A pull request against `main` in this repository. `main` has no rulesets
+Take a pull request against `main` where `main` has no rulesets
 (`rules/branches/main` returns `[]`); its branch protection requires seven
 checks: `Lint & Format`, `Test`, `Install Smoke Test` and the four
 `Build ${{ matrix.target }}` legs.
@@ -453,49 +437,24 @@ $ echo $?
 
 `Install Smoke Test` is both required and a defined job. It is named once in
 `missing` and gets one blocker line. `docs.yml` has a `paths:` filter and no
-run, so it gets a note, not a block. `invisible-char-scan.yml` runs on
-`pull_request_target`, and `atlas.yml`, `release.yml`, `publish-snapshot.yml`
-and `branch-protection-guard.yml` do not run on `pull_request`, so none of them
-is expected.
+run, so it gets a note, not a block. A workflow that does not run on
+`pull_request` is not expected.
 
-## In the merge evidence step
+## In a drive
 
-The merge-ready loop's CI step (`autodrive-merge-evidence.yaml`
-`step-03-wait-for-ci`) is an agent step (#2329). When the rollup is `GREEN`,
-the agent runs the trusted read-only
-`/bin/bash -p "$AMPLIHACK_HOME/amplifier-bundle/tools/autodrive_expected_checks.sh" <head-sha> <base-branch>`,
-never a copy from the pull request's worktree or the git toplevel, and takes
-its final JSON line:
-
-| Helper says | `ci_status` |
-| --- | --- |
-| `GREEN` | `GREEN` |
-| `MISSING`, `RED` or `PENDING` | the helper's status; `ci_signal` names the missing checks |
-| anything else, or no verdict | `UNREADABLE` |
-
-Only `GREEN` passes the merge round's measured downgrade, so `MISSING`,
-`PENDING`, `RED` and `UNREADABLE` all keep the round `NOT_MERGE_READY`.
-Finalization refreshes the head before any merge request and requires
-expected-head protection, so a head that moves after this read is not merged
-on stale evidence. `autodrive_platform_facts.sh` still reports a `CHECKS`
-fact; it is advisory only.
+The auto-drive goal loop does not run this helper. It reads required checks
+itself (see [the reading](autodrive-goal-loop.md#the-reading)). The helper is
+part of the launch bundle and an agent or operator can run it. Only `GREEN` is
+a pass.
 
 ### Declared scenarios job
 
-Step-03 uses a declaration only from this round's measurement, saved at
-`{{autodrive_qa_evidence}}`, and only if it describes this PR's change. An
-unavailable or unreadable measurement supplies no declaration, and neither do
-PR text, the QA agent's summary or configuration from the PR head. See
-[Auto-drive QA](auto-drive-qa.md).
-
-For an applicable `qa_criterion1_declaration` of `ci-job:<name>`, step-03
-passes the name as a single third argument to the same command. The
-named job must then be a check-run at the head with exactly that name, and
+With the QA declaration `ci-job:<name>`, pass the name as the third argument.
+The named job must then be a check-run at the head with exactly that name, and
 every check-run of that name must be `success` or `neutral`; `skipped` is
 `RED`, a commit status of that name does not count, and an absent job is
 `MISSING` with the name in `missing[]`. A bad name exits `2` before any `gh`
-call and prints no verdict, so step-03 records `UNREADABLE` (the "anything
-else, or no verdict" row of the table above). See
+call and prints no verdict. Take the name only from the measured QA record. See
 [Declaring how criterion 1 is met](auto-drive-qa.md#declaring-how-criterion-1-is-met).
 
 ## Limits of the expected set
@@ -513,8 +472,8 @@ the base branch, which the helper always enforces.
   one reported leg satisfies it (matching rules 2 and 3). If one leg of
   `Build ${{ matrix.target }}` is dropped and the others are reported, the job
   passes. The helper does not expand matrices. The defence is to require each
-  leg on the base branch: this repository requires every `Build` leg, and a
-  required leg that was never created blocks as `MISSING`.
+  leg on the base branch: a required leg that was never created blocks as
+  `MISSING`.
 - **Name matching.** Defined jobs are matched by exact name, or by the whole
   name with each `${{ … }}` read as any text (see
   [Matching a defined job](#matching-a-defined-job-to-a-reported-job)). An
@@ -524,10 +483,9 @@ the base branch, which the helper always enforces.
   that no other defined job matches. Two jobs named only by an expression in
   one workflow, when a job of the run is unclaimed, or two defined jobs that
   match one reported job equally, are `UNREADABLE` by name. **A workflow with
-  two jobs that share one `name:` is therefore `UNREADABLE` at every head,
-  and auto-drive cannot merge in that repository** (home-assistant/core's
-  `pytest-full` and `pytest-partial`; the owner's decision on treating them
-  as "any one of them" is #2420). Rules 3 (`<key> (` or `<name> (` for a
+  two jobs that share one `name:` is therefore `UNREADABLE` at every head**
+  (treating them as "any one of them" is a decision the owner has not made).
+  Rules 3 (`<key> (` or `<name> (` for a
   matrix job) and 4 (`<name> / ` for a reusable workflow) can match a job
   that the name alone would not, so each has its own test.
 - **Commit statuses have no app.** A required check tied to an app that

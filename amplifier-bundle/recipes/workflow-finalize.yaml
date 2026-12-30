@@ -351,7 +351,7 @@ steps:
       jq -nc --arg status "$status" --arg reporting_failure "$reporting_failure" \
         '{status: $status, reporting_failure: $reporting_failure}'
     output: "finalizer_step_status"
-  - id: "assess-finalization"  # decides the terminal state (#2343, #2809); runs on every outcome, see docs/reference/default-workflow-agentic-finalization.md#the-assessment-step
+  - id: "assess-finalization"  # decides the terminal state (#2343, #2809); runs on every outcome, see docs/reference/default-workflow-agentic-finalization.md#the-assessment-decides
     type: "recipe"
     recipe: "workflow-finalization-assessment"
     continue_on_error: true

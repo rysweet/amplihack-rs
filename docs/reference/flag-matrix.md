@@ -1,7 +1,6 @@
 ---
 title: Launch flag matrix
 type: reference
-updated: 2026-11-06
 ---
 
 # Launch Flag Matrix — Reference
@@ -44,7 +43,7 @@ A standalone function determines whether to inject `--allow-all` for
 Copilot:
 
 ```rust
-// command.rs, line 87
+// command.rs
 pub(crate) fn should_inject_copilot_allow_all(extra_args: &[String]) -> bool {
     if std::env::var("AMPLIHACK_COPILOT_NO_ALLOW_ALL").as_deref() == Ok("1") {
         return false;
@@ -90,30 +89,30 @@ The UVX rows describe automatic launcher injection only. Codex accepts explicit 
 
 1. **`--dangerously-skip-permissions`**: Injected only when the user passes
    `--skip-permissions` AND the tool is Claude-compatible. Never injected
-   by default (SEC-2).
+   by default, because it turns off permission prompts.
 
 2. **`--model`**: Injected for Claude-compatible tools when the user did not
    already supply `--model` in extra args, unless `AMPLIHACK_DEFAULT_MODEL` is
    set to an empty value outside the LiteLLM gateway path. The value is `AMPLIHACK_LITELLM_MODEL` on the LiteLLM
    gateway path, otherwise `AMPLIHACK_DEFAULT_MODEL` (a dotted Claude id
-   rewritten to hyphens, issue #1527), otherwise the concrete id
+   rewritten to hyphens), otherwise the concrete id
    `claude-opus-5-6[1m]`. The default is a concrete id rather than an alias
    because an alias is resolved by the tool and goes stale with the tool's
-   version (issue #1421).
+   version.
 
 3. **`--allow-all`**: Injected only for `copilot` unless suppressed by env
    var or the user already provided any `--allow-all*` flag.
 
 4. **`--remote`**: Not injected. A user's `--remote` or `--no-remote` is
-   passed through unchanged; Copilot 1.0.105 rejects both, so use
-   `/remote on` or `/remote off` inside a session (issue #1744). Routed
-   (LiteLLM proxy) launches still add `--no-remote` and `--no-remote-export`;
-   on Copilot 1.0.105 these stop the launch (#1747).
+   passed through unchanged. A Copilot CLI that has removed these flags
+   rejects both, so use `/remote on` or `/remote off` inside a session. Routed
+   (LiteLLM proxy) launches still add `--no-remote` and `--no-remote-export`,
+   and such a CLI stops those launches.
 
 5. **Codex agent step**: when the Codex argv contains an `exec` (or `e`)
    subcommand, `--sandbox danger-full-access` and
    `--dangerously-bypass-hook-trust` are inserted directly after that token,
-   and therefore before `resume` in `exec resume` (issues #1985 and #2317).
+   and therefore before `resume` in `exec resume`.
    This gives Codex agent steps the same trust as Claude agent steps launched
    with `--dangerously-skip-permissions`. The sandbox flag is skipped when the
    caller already chose a sandbox:
@@ -128,7 +127,7 @@ The UVX rows describe automatic launcher injection only. Codex accepts explicit 
    command-line `--sandbox` overrides the profile's `sandbox_mode`. The
    approvals bypass is never injected, and interactive argv (no `exec`) is
    unchanged. When the sandbox flag is added, amplihack writes one stderr
-   line naming the added items (issue #2010); no line is written when the
+   line naming the added items; no line is written when the
    caller chose a sandbox. See [Codex agent-step flags](./launch-flag-injection.md#codex-agent-step-flags)
    and [Sandbox and hook trust for agent steps](../howto/install-codex-plugin.md#sandbox-and-hook-trust-for-agent-steps).
 
@@ -139,7 +138,7 @@ The UVX rows describe automatic launcher injection only. Codex accepts explicit 
    from rule 5 for Codex `exec`),
    appended after injected flags, subject to Codex mode/conflict validation
    and the managed recipe restrictions in [Codex invocation modes](#codex-invocation-modes).
-   Claude and Copilot retain their existing passthrough behavior.
+   Claude and Copilot are not subject to these checks.
 
 ## Proposed design: type-safe refactoring
 
@@ -236,7 +235,7 @@ before `resume` and `exec resume`.
 | --- | --- | --- | --- | --- |
 | Prompt transport | Positional; terminal stdin retained | Positional; terminal stdin retained | Complete stdin with EOF | Complete stdin with EOF |
 | Model | Caller-selected | Caller-selected | Caller-selected | Caller-selected |
-| Profile / add-dir / sandbox | Native caller options | Native caller options | Native caller options | Unsupported local combinations rejected in v1 |
+| Profile / add-dir / sandbox | Native caller options | Native caller options | Native caller options | Unsupported local combinations rejected |
 | Injected sandbox and hook trust | None | None | `danger-full-access`, hook trust bypassed, unless the caller chose a sandbox | Same as exec fresh, placed before `resume` |
 | Final response file | Not used | Not used | `--output-last-message` | `--output-last-message` |
 

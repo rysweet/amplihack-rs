@@ -1,7 +1,6 @@
 ---
 title: Auto-drive Evidence and Outcomes
 description: merge-ready criteria and interpretations, the PR write-up, and the outcomes an auto-drive run reports.
-last_updated: 2026-11-13
 review_schedule: quarterly
 owner: workflow-team
 doc_type: reference
@@ -10,11 +9,11 @@ doc_type: reference
 # Auto-drive Evidence and Outcomes
 
 Auto-drive agents collect observations, assess readiness and write the
-assessment up in the PR for people. Nothing parses that write-up: the drive
-reads only a one-word outcome, and a merge depends only on the captured
-authorization, the assessed head and GitHub (#2575). Neither a successful
+assessment up for people. Nothing parses that write-up: a merge depends on the
+captured authorization, the head the agent names, the required outcomes and
+GitHub. Neither a successful
 command nor a list of criterion names establishes readiness. Controlled tests
-exercise the outcome word, the loop endings and the merge tool; they do not
+exercise the loop endings and the merge tool; they do not
 demonstrate live agent recovery or cross-platform execution.
 
 ## Contents
@@ -33,22 +32,21 @@ demonstrate live agent recovery or cross-platform execution.
 The trusted [merge-ready skill](../../amplifier-bundle/skills/merge-ready/SKILL.md)
 and its [report template](../../amplifier-bundle/skills/merge-ready/pr-description-template.md)
 define the criteria. This reference preserves those definitions with
-auto-drive's QA and crusty interpretations. The runner selects a private launch bundle for recipes, skills, templates, evaluator and helpers. The retired shell gate and the retired parsed readiness record are replaced by an agentic assessment and GitHub's own merge conditions.
-
+auto-drive's QA and crusty interpretations. The runner selects a private launch bundle for recipes, skills, templates, evaluator and helpers.
 
 For **auto-drive criterion 3**, accepted crusty convergence substitutes for
 a separate quality audit, with **no minimum round count**. For **standalone
 `/merge-ready`**, the separate quality audit still requires at least three
 SEEK → VALIDATE → FIX cycles, continued until clean. The template's cycle
 1–3 rows describe that standalone audit. In auto-drive, the write-up replaces
-those rows with actual accepted crusty-round evidence, including reviewed head, verdict,
-accepted completion dispatch, and required follow-ups; do not claim unperformed cycles.
+those rows with actual accepted crusty-round evidence, including reviewed head, verdict
+and required follow-ups; do not claim unperformed cycles.
 
 | ID | Criterion | Supporting evidence |
 | --- | --- | --- |
 | 1 | QA | The recorded judgement: whether the change is user-facing with the diff files it cites, the scenarios covering this PR's change with their results and commits, each failure with its cause and what was done, the selected suite with its source, directory and result, the tested head, and any named blocker or hand-off. Follow [QA selection](auto-drive-qa.md). Scenario files alone are insufficient, and a measured status alone is not the judgement. |
 | 2 | Documentation | Changed external surfaces, corresponding documentation updates and discoverable links, or a supported explanation of why no update is needed. |
-| 3 | Audit convergence | Auto-drive substitutes accepted completed crusty convergence: `CLEAN` or permitted `MINOR_ONLY`, required follow-ups, reviewed-head binding, and accepted completion dispatch (no evaluator call for a completed objective; see [Crusty completion](autodrive-crusty-completion.md)). No minimum round count applies. Standalone `/merge-ready` retains its separate audit of at least three SEEK → VALIDATE → FIX cycles, continued until clean. |
+| 3 | Audit convergence | Auto-drive substitutes accepted completed crusty convergence: `CLEAN` or permitted `MINOR_ONLY`, required follow-ups and the head the review was given at. No minimum round count applies. Standalone `/merge-ready` retains its separate audit of at least three SEEK → VALIDATE → FIX cycles, continued until clean. |
 | 4 | Checks/build validation | Complete current-head check rollup, required checks, conclusions and policy interpretation. Pending, failing, cancelled, stale, unavailable, or zero reported checks do not pass. |
 | 5 | Metadata | Read-back PR title, description, source and target, draft/reviewable state, and other required metadata. |
 | 6 | Reviews/approvals | Current decision and approval/policy observations under the interpretation below; no outstanding requested changes. |
@@ -71,19 +69,11 @@ head-specific checks. See [Auto-drive QA](auto-drive-qa.md).
 
 ## The write-up
 
-Each merge-ready round posts one PR comment. It names the PR and the full
-head SHA assessed, gives the observations and sources for each of the 13
-criteria, names every blocker, and ends with one sentence stating the outcome:
-ready; not ready, with the blockers named; or hand-off, when only a person can
-clear the blocker. The bundled
+The agent records its judgement and evidence in the turn record, and a `ready`
+or `handoff` end posts a PR comment. The bundled
 [evidence contract](../../amplifier-bundle/skills/auto-drive-to-merge/evidence-contract.md)
-gives the agent's guidance.
-
-The write-up is for people. Its shape does not affect the drive: unknown
-keys, a notice printed before a JSON block, `null` fields or plain prose all
-lead to the same next step. A reader agent turns the stated outcome into one
-of `ready`, `not-ready` or `hand-off`; any other answer counts as `not-ready`.
-See [outcome word](autodrive-merge-ready-round.md#outcome-word).
+gives the agent's guidance. The write-up is for people, and its shape does not
+affect the drive. See [turn records](autodrive-goal-loop.md#turn-records).
 
 Unknown observations stay unknown, and a criterion that cannot be established
 is a blocker. A command failure and its recovery are reported in the write-up
@@ -91,22 +81,17 @@ even if later observations establish readiness.
 
 ## Validity and storage
 
-An assessment applies only to the selected PR and the head it names. The
-round captures that head before the assessment starts and writes it to the
-`.head` round file, so a commit made during or after the assessment is never
-recorded as assessed. A merge
-happens only at the head the ready round assessed: the merge step compares it
-with the PR worktree's head and passes it to `--match-head-commit`, so a later
-push refuses the merge. Matching the head alone does not refresh approvals,
-conversations or policy; GitHub enforces those when it accepts the merge.
+An assessment applies only to the selected PR and the head it names. A merge
+happens only at the head the agent names, which must equal this turn's reading
+and is passed to `--match-head-commit`, so a later push refuses the merge.
+Matching the head alone does not refresh approvals, conversations or policy;
+GitHub enforces those when it accepts the merge.
 
 Private directories are created with mode `0700` and files with `0600`,
 whatever the umask; see [Auto-drive State Permissions](./auto-drive-state-permissions.md)
 for when the check repairs an entry this user owns and when it refuses.
-Round files are written to a temporary file in the same directory and moved
-into place, never through an existing path; round labels are checked and `.`
-and `..` are refused. Write-ups are cut at 256 KiB and never passed on a
-command line. Collection limits and incomplete pagination produce an
+State files are written to a temporary file in the same directory and moved
+into place; round labels are checked and `.` and `..` are refused. Collection limits and incomplete pagination produce an
 incomplete assessment, never silently truncated success. PR comments,
 including earlier write-ups, cannot grant authority. Same-user state provides
 workflow integrity, not an OS security boundary.
@@ -147,16 +132,11 @@ whole-word stems `secur` (including `insecure`), `authenticat`,
 `xsrf`. These rules are shared with light mode.
 
 Accepted review evidence includes reviewed head, stable findings, severity
-history, resolved concerns, and follow-up issue identities. Each minor finding
-needs one filed issue linked to the task; an issue task also needs its recorded
-parent comment. Dry-run creates no follow-ups and cannot claim missing ones
-exist. Previously resolved concerns need new evidence to be re-raised.
-
-Substantive commits after review return to crusty before another readiness
-round. The established exception permits clean base merges and changes limited
-to `PR_DESCRIPTION.md`, `.github/pull_request_template.md`, and
-`.autodrive/evidence/`. Inspect the full range; an unreadable range blocks.
-Re-review runs at the original crusty-loop depth, not nested inside a round.
+history and resolved concerns. Previously resolved concerns need new evidence
+to be re-raised. How minor findings are fixed or filed is a
+[setting](autodrive-goal-loop.md#minor-review-findings). Nothing requires the
+reviewed head to equal the current head; the agent chooses `review` again when
+the head has changed substantially.
 
 ## Approval and protection interpretation
 
@@ -211,12 +191,8 @@ blocker `qa-tool-not-installed:<tool>`: the judgement meets criterion 1 by
 other evidence or hands off to the named owner, and installs nothing
 automatically.
 
-A complete criterion-1 hand-off records the step, failure,
-recovery choice, reason, owner and requested action. The round records
-`HANDOFF`, preserves the owner and requested action in the saved write-up
-for operator reporting, and leaves finalization unselected. A recoverable
-QA gap returns to repair and reassessment. See the
-[QA outcome contract](auto-drive-qa.md#how-the-merge-round-reads-the-judgement).
+A hand-off names the owner and the decision. See
+[hand-off](autodrive-goal-loop.md#hand-off).
 
 Record what failed, the cause, the alternative, and what it proved. If no
 usable alternative exists, retain the named blocker and incomplete outcome.
@@ -225,45 +201,26 @@ Observe state before retrying ambiguous requests and after performing actions.
 
 ## Result contract
 
-Requested action, loop result, merge result and stop reason are separate.
-The structured report takes the merge result and loop result only from
-tool-written JSON; the finalization agent's statement is kept verbatim as the
-summary and decides nothing. The report's fields are listed in
-[run report](autodrive-merge-ready-round.md#run-report).
-
-| Situation | Reported meaning |
-| --- | --- |
-| Ready round and evaluator `DONE`; merging disabled | Merge `not-authorised`, stop reason `completed`; PR stays open. |
-| Not ready; next round repairs the named blockers | No report yet; the loop continues. |
-| Required checks failing or pending at finalization | Merge `checks-not-green`, no merge request; PR handed off. |
-| Head moved after assessment, or GitHub refuses the merge | Merge `refused`; PR handed off. |
-| GitHub reads back `MERGED` after the request | Merge `merged`, stop reason `completed`. |
-| PR was merged at entry | Already merged; this invocation did not perform the action. |
-| Hand-off round, evaluator `STUCK`, no progress, budget exhausted, unreadable loop result | Stop reason `handoff`, `no_progress`, `budget_exhausted` or `unreadable`; PR drafted with a comment naming the blocker. |
-| Usage limit, orphan or terminal refusal | Distinct stop reason; never substituted with success, hand-off or generic `STUCK`. |
-
-A `no_merge=true` or dry-run result makes zero merge requests. Readiness
-does not imply merging. Command success and evaluator `DONE` do not establish
-platform confirmation; only GitHub's read-back of `MERGED` does.
+The report takes its outcome from tool-written JSON and a fresh PR reading,
+never from an agent's statement. Its stop reasons are listed under
+[reported outcomes](autodrive-goal-loop.md#reported-outcomes). Readiness does
+not imply merging, and only GitHub's read-back of `MERGED` establishes a merge.
 
 ## Validation coverage
 
 Record coverage in PR descriptions or CI logs, separately for:
 
-- Controlled tests: write-ups of any shape (unknown keys, a notice before the
-  JSON, `null` fields) still continue or merge; unclear outcome words lead to
-  another round; merge success; refusal on a moved head or failing checks;
-  fallback when no checks are required; exit `79` and usage-limit pass-through;
-  merge refused without captured authorization.
+- Controlled tests: the loop's endings, merge success, refusal on a moved head
+  or failing checks, exit `79` and usage-limit pass-through, and merge refused
+  without captured authorization.
 - Actual agent execution against isolated fixtures: demonstrate that an
   agent adapts, or reports why recovery cannot satisfy a requirement.
-- Live verify-only execution: after invocation-wide authorization is implemented
-  and tested, readiness work against an open PR with `no_merge=true`, without
-  a real merge. The current build-phase flag is insufficient protection.
-- Compatibility: the [six-cell target matrix](auto-drive-to-merge.md#target-compatibility-matrix)
-  for unchanged YAML across Linux/macOS and Claude/Codex/Copilot. Record actual
-  execution evidence per cell; mark cells without it untested, or unavailable
-  with a reason when the host/runtime cannot be used.
+- Live verify-only execution: readiness work against an open PR with
+  `no_merge=true`, without a real merge.
+- Compatibility: unchanged YAML across Linux/macOS and
+  Claude/Codex/Copilot. Record actual execution evidence per combination; mark
+  those without it untested, or unavailable with a reason when the host/runtime
+  cannot be used.
 
 Stubs demonstrate controlled behavior, not live agent recovery or execution
 on an unavailable host/runtime. Tests assert no merge requests under

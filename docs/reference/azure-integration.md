@@ -1,5 +1,3 @@
-<!-- Ported from upstream amplihack. Rust-specific adaptations applied where applicable. -->
-
 # Azure OpenAI Integration Guide
 
 This guide covers Azure OpenAI configuration for amplihack.
@@ -88,8 +86,8 @@ OPENAI_BASE_URL="https://mycompany-ai.openai.azure.com/openai/responses?api-vers
 **Q: Does this work with Azure Government Cloud?**
 A: Yes, use the appropriate Azure Government endpoints (e.g., `*.azure.us`).
 
-**Q: What Azure API versions are supported?**
-A: The integration supports all current Azure OpenAI API versions. Use the latest stable version (e.g., `2025-01-01-preview`) for best results.
+**Q: Which Azure API version should I set?**
+A: One your deployment supports, in both `AZURE_API_VERSION` and the URL (for example `2025-01-01-preview`).
 
 ### Getting Help
 

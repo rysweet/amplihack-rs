@@ -1,13 +1,12 @@
 ---
 title: Build Preflight Decision
-description: how autodrive-build step-01 reports PR facts and step-02 decides from them whether to build a new PR or reuse an existing one (#2552).
-last_updated: 2026-11-13
+description: how autodrive-build step-01 reports PR facts and step-02 decides from them whether to build a new PR or reuse an existing one.
 review_schedule: quarterly
 owner: workflow-team
 doc_type: reference
 ---
 
-# Build preflight decision (#2552)
+# Build preflight decision
 
 `autodrive-build` opens with a preflight agent step, `step-01-build-preflight`,
 that looks for an existing pull request for the work. The agent reports what it
@@ -15,10 +14,8 @@ found. It does not decide whether to build. The condition on
 `step-02-default-workflow` makes that decision from the reported facts, so the
 outcome does not depend on how an agent reads a rule.
 
-Previously the preflight prompt asked the agent to set `should_run` and gave two
-rules that disagreed: one required "an observed OPEN PR with verified worktree
-and private state" for `should_run=true`, the other required `should_run=true`
-when no PR existed. A fresh issue lane with no PR could therefore skip the build.
+A decision left to the agent could let a fresh issue lane with no PR skip the
+build.
 
 ## Contents
 
@@ -27,7 +24,7 @@ when no PR existed. A fresh issue lane with no PR could therefore skip the build
 - [Step-02 condition](#step-02-condition)
 - [Worktree and private state](#worktree-and-private-state)
 - [Behaviour test](#behaviour-test)
-- [State key checks (#1680)](#state-key-checks-1680)
+- [State key checks](#state-key-checks)
 - [Related](#related)
 
 ## Outcomes
@@ -111,7 +108,7 @@ existing PR is found and reused:
 
 When no PR exists, the preflight creates no worktree and no state. The PR is not
 known yet, so state keyed by a branch name such as `main` would collide across
-lanes (#1680). Step-03 keys the state once phase 1 has opened the PR.
+lanes. Step-03 keys the state once phase 1 has opened the PR.
 
 ## Behaviour test
 
@@ -156,7 +153,7 @@ sha256sum amplifier-bundle/recipes/autodrive-build.yaml | cut -c1-16
 
 `issue_1802` fails when the manifest entry is stale.
 
-## State key checks (#1680)
+## State key checks
 
 `tests/issue_1680_fresh_run_state_key.sh` reads `autodrive-build.yaml` and
 checks the step-01 and step-03 contract that keeps two fresh runs in one
@@ -167,19 +164,10 @@ does not.
 bash tests/issue_1680_fresh_run_state_key.sh   # exits 0 when every check passes
 ```
 
-PR #2583 (#2552) reworded the step-01 prompt, and three step-01 phrase checks
-were removed rather than rewritten, because the fresh-run decision is a
-behaviour and the Rust tests above cover it. Each removed check is covered
-elsewhere:
-
-| Removed step-01 check | Covered by |
-| --- | --- |
-| The returned JSON carries `state_dir` | The step-01 shape check, the [preflight report fields](#preflight-report-fields), and the step-03 `build_result` `state_dir` check |
-| A fresh preflight does not create branch-keyed state | The `issue_2552_build_preflight_decision.rs` tests and the step-03 check that a fresh run's state is keyed by the PR it resolved |
-| State is private and outside the worktree | `amplihack orch helper autodrive state`, which creates the directory with mode 0700 and refuses unsafe ownership or modes, and the step-03 check of the same clause |
+The fresh-run build decision is covered by the Rust tests above.
 
 ## Related
 
 - [Auto Drive To Merge Reference](./auto-drive-to-merge.md) - the drive that `autodrive-build` feeds
-- [Auto-Drive-Light Recipe](./auto-drive-light.md) - its preflight wording is tracked separately on #2539
+- [Auto-Drive-Light Recipe](./auto-drive-light.md)
 - [Workflow Terminal State](./workflow-terminal-state.md) - what step-02's `default-workflow` run reports back to step-03

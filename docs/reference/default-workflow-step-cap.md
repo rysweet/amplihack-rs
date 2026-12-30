@@ -3,12 +3,10 @@
 `amplifier-bundle/recipes/default-workflow.yaml` sets
 `recursion.max_total_steps` to the recursive step total (the workflow plus every
 referenced sub-recipe, counted per call, including condition-skipped steps) plus
-roughly 25% headroom, rounded to a clean number. Currently the total is 92 and
-the cap is 120.
+some headroom, rounded to a clean number.
 
-A cap below the real total aborts the run with a step-limit error, which made
-`step-22-ensure-mergeable` fail even though earlier phases completed (#1553).
-`max_depth` and other limits are unchanged.
+A cap below the real total aborts the run with a step-limit error in a late
+step, even though earlier phases completed.
 
 ## Regression guard
 

@@ -1,7 +1,6 @@
 ---
 title: Auto-drive Goal Loop
 description: The shared goal-driven agent loop behind auto-drive-to-merge and auto-drive-light. Turns, readings, actions, guidance, turn records, run endings, goal contract v1, and the limits of the design.
-last_updated: 2026-11-23
 review_schedule: quarterly
 owner: workflow-team
 doc_type: reference
@@ -16,8 +15,7 @@ action. Fixed code does only mechanical work: reading state, pushing, merging
 and waiting for an event. It never decides that a run ends because of how the
 run is going.
 
-Issue #3129 describes the design. This page is the specification. It closes
-#1924, #3094, #3109 and #3035.
+This page is the specification.
 
 ## Contents
 
@@ -33,7 +31,6 @@ Issue #3129 describes the design. This page is the specification. It closes
 - [Turn records](#turn-records)
 - [Reported outcomes](#reported-outcomes)
 - [Trust boundaries that stay](#trust-boundaries-that-stay)
-- [Removed behaviour](#removed-behaviour)
 - [Retired keys and aliases](#retired-keys-and-aliases)
 - [Goal contract v1](#goal-contract-v1)
 - [Files](#files)
@@ -44,7 +41,7 @@ Issue #3129 describes the design. This page is the specification. It closes
 
 ```
 auto-drive-to-merge
-  step-recovery-init, autodrive-pr-input, autodrive-build   (unchanged)
+  step-recovery-init, autodrive-pr-input, autodrive-build
   autodrive-loop  ->  autodrive-goal-loop recipe
                         autodrive_goal_loop.sh  (the driver)
                           repeat:
@@ -58,8 +55,8 @@ auto-drive-to-merge
 ```
 
 `auto-drive-light` is the same up to its eligibility measurement. It then runs
-the same loop with that measurement given to the agent as information. It no
-longer escalates to `auto-drive-to-merge`, because both drives run one loop.
+the same loop with that measurement given to the agent as information. It does
+not escalate to `auto-drive-to-merge`, because both drives run one loop.
 Its `no_merge` default stays `true`, so it is merging-off unless the operator
 says otherwise.
 
@@ -104,8 +101,8 @@ The mark and the folder are described under
 [Environment variables](./environment-variables.md#amplihack_claude_run_prompt).
 
 A fresh reading between actions is what keeps the loop from judging a stale
-state (#3090). An agent's tool call also cannot block for a 30-minute check,
-which is why waiting is an action and not part of the agent step.
+state. An agent's tool call also cannot block for as long as a CI check can
+run, which is why waiting is an action and not part of the agent step.
 
 Write a PR comment or other message to a person only when the reader has
 something to act on: a push and what changed; the final check result before
@@ -141,7 +138,7 @@ leaves strictness unknown, `strict_status_checks` is `null` and
 `strict_unreadable` gives the reason. `merge_state_behind` reports whether
 GitHub's `mergeStateStatus` is `BEHIND`, beside the policy and as evidence only:
 it never sets the policy, never overrides one that was read, and never fills in
-one that could not be read (#3141). GitHub can report `BEHIND` under a policy
+one that could not be read. GitHub can report `BEHIND` under a policy
 that does not require an up-to-date branch.
 
 Required workflow rules make CI policy incomplete because check runs and
@@ -158,10 +155,10 @@ The agent picks one. The word is used only to dispatch the mechanical step.
 | Action | What runs |
 |--------|-----------|
 | `review` | One Crusty round (`autodrive-crusty-round`). Its verdict is evidence in the next reading. Nothing requires the reviewed head to equal the current head. |
-| `wait` | Reads the head's checks over REST at the [configured interval](#ci-check-interval). Returns when the checks complete, the head changes or guidance arrives. Returns `base-conflict`, with `head`, `base` and `base_sha`, as soon as a read of the PR shows `mergeable` false and `mergeable_state` dirty, because GitHub runs no checks for a PR that conflicts with its base (#3440). An unknown mergeable state keeps the wait going. |
+| `wait` | Reads the head's checks over REST at the [configured interval](#ci-check-interval). Returns when the checks complete, the head changes or guidance arrives. Returns `base-conflict`, with `head`, `base` and `base_sha`, as soon as a read of the PR shows `mergeable` false and `mergeable_state` dirty, because GitHub runs no checks for a PR that conflicts with its base. An unknown mergeable state keeps the wait going. |
 | `merge` | Merges with an allowed merge method and `--match-head-commit`. Authority comes only from the captured authorisation. Before it merges, guidance must have been read again after the decision, and every [required outcome](#required-outcomes) is checked by name. |
 | `continue` | Nothing mechanical; the next turn reads the live state again. The agent chooses it after it pushed, installed something or did a task step. |
-| `wait-owner` | Waits for the owner's answer: `amplihack recipe guidance wait` with no command. args: `owner`, `question`. Before the wait starts, the turn tool writes `waiting.json` in the run folder and one line in the run log; `amplihack recipe waiting` lists the run while it waits, and the record is removed when the wait returns (issue #3364). |
+| `wait-owner` | Waits for the owner's answer: `amplihack recipe guidance wait` with no command. args: `owner`, `question`. Before the wait starts, the turn tool writes `waiting.json` in the run folder and one line in the run log; `amplihack recipe waiting` lists the run while it waits, and the record is removed when the wait returns. |
 | `handoff` | Posts one PR comment naming the owner, the decision and the evidence. The run ends. args: `owner`, `decision`, `text`. |
 | `ready` | Posts one PR comment that the PR is ready. The run ends. args: `text`, and `owner` when someone other than the operator decides. |
 | `stop` | The owner asked the run to stop. Posts the continuation note. The run ends as `stopped`. args: `owner`, `text`. |
@@ -180,7 +177,7 @@ Work the agent does inside its own step, before it names the action:
 - Fix what a review or CI found and push through the hooks with
   `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`,
   or `... require-for-push && git push -u origin HEAD` for a branch with no
-  upstream yet, never a bare `git push` (#2626).
+  upstream yet, never a bare `git push`.
 - After a full check fails (the pre-push hook, a local full test run or a CI
   job), rerun only the part that failed until it passes: the named failing
   tests or the one failing test binary or script, in the same environment.
@@ -324,7 +321,7 @@ read can still wait, review, hand off or stop.
 ### Required outcomes
 
 An outcome that the task text or guidance requires is one of the run's
-conditions (#3129, the guidance case of 7115122327). The agent names each one
+conditions. The agent names each one
 in the decision's `outcomes` list:
 
 ```json
@@ -340,9 +337,9 @@ it is a string, cut to 16 characters. It is never validated, and no action
 depends on its value.
 
 The list has at most 256 entries with unique names of at most 200 bytes on one
-line. The limit was 64 until #3160: under `fix_all` and `judge` each minor
-finding is a named outcome, and a merge must restate every name in the ledger,
-so a long run could otherwise never merge. `evidence` and `reason` are at most
+line. The limit leaves room because under `fix_all` and `judge` each minor
+finding is a named outcome, and a merge must restate every name in the ledger.
+`evidence` and `reason` are at most
 2000 bytes each, and a `rejected` entry needs a `reason`.
 
 - The ledger. After each turn's decision the driver runs
@@ -372,15 +369,13 @@ evidence on record.
 
 #### Where evidence goes
 
-The agent records evidence wherever the task and the repository allow (#3129,
-the PR 1 case of 7114891207). When the task keeps the PR title or description
+The agent records evidence wherever the task and the repository allow. When the task keeps the PR title or description
 exactly as they are, the agent leaves them alone, posts the evidence in a PR
 comment and names that comment in the outcome's `evidence`. The comment
 counts, and the merge goes ahead on it. The goal text (`goal-merge-pr.md`,
 rule 2) and the turn prompt (`autodrive-goal-turn.yaml`) both say so.
 
-No step requires evidence in the PR description. The parsed-record readiness
-gate is gone (see [Removed behaviour](#removed-behaviour)), so the location of
+No step requires evidence in the PR description, so the location of
 the evidence cannot end a run, hand off or return the PR to draft. The merge
 action reads the description only to build the commit message
 (`autodrive_merge_message.sh`), so a kept description becomes the commit
@@ -425,7 +420,7 @@ asked.
 ## Minor review findings
 
 How a run treats the minor findings of a review is a setting the caller
-passes, not a policy written into the recipe (#3160, #2391).
+passes, not a policy written into the recipe.
 
 ### The setting
 
@@ -611,9 +606,8 @@ an item of that issue.
 - A `treatment` from an earlier turn is kept when a later turn sets the same
   outcome `unmet` without one. The reading shows `fixed` or `filed` only
   beside `met`.
-- A drive that began on an earlier release has no key in its context or state.
-  It resumes as `fix_all`, and its existing findings read `open` until the
-  agent records them.
+- A drive with no key in its context or state resumes as `fix_all`, and its
+  existing findings read `open` until the agent records them.
 - `group` reads the issue and then writes its whole body, with no lock. A
   checkbox ticked on GitHub between the read and the write is lost, and two
   paths that run `group` for the same PR at the same moment can each create
@@ -677,8 +671,8 @@ keeps the blocking guidance wait below. See [Await-Answer](await-answer.md).
   required names or is incomplete. With incomplete policy, both modes apply
   known requirements, mark an otherwise passing result `unverified`, and
   include the observed counts and `required_error` in the result.
-- A login with room. The runner's usage-limit wait (#2992) handles this, and
-  limit-resume (#3112) restarts the run. The loop adds nothing.
+- A login with room. The runner's usage-limit wait handles this, and
+  limit-resume restarts the run. The loop adds nothing.
 - The owner's answer. The waiting step arms a FIFO in the run's
   `guidance-wake/` folder. `amplihack recipe guide` writes one byte to every
   armed FIFO after it stores an entry. The waiter reads guidance again after
@@ -788,7 +782,7 @@ After each turn the driver ends the run when:
 - the turn carried out a `handoff`, `ready` or `stop` action;
 - step recovery recorded a hand-off during the turn (the report's exit 81);
 - a pre-agent failure repeated with the same structured class and detail
-  (#3424; see [A failure that repeats](#a-failure-that-repeats));
+  (see [A failure that repeats](#a-failure-that-repeats));
 - the owner stopped the run.
 
 Trust-boundary refusals also end the run: exit 79 from any child, or the
@@ -798,7 +792,7 @@ wording). Nothing reads the turn record to decide, and nothing counts time.
 The one count is of turns in which no agent made a decision, described below.
 
 For the drive goal (`auto-drive-to-merge`, `auto-drive-light`) an end that
-leaves the pull request open does not leave it untracked (issue #3931).
+leaves the pull request open does not leave it untracked.
 `handoff`, `failed` and `usage_limit` pause the run on a `question` for the
 named owner and exit 86; `refused` (79) keeps its code and also writes a pause
 record. The agent's `stop` action also pauses on a `question` and exits 86. A
@@ -820,7 +814,7 @@ These never end the run. They go into the next turn's reading:
 - a `gh` or `git` error while reading;
 - a wait that returns an error.
 
-A turn run that fails does not end the run either (#3129 R1), except in the
+A turn run that fails does not end the run either, except in the
 cases in the table below. The runner's own handling runs first: the
 usage-limit wait, limit-resume and step recovery. If the turn run still fails,
 the driver resets nothing. The agent may have edited, committed or pushed
@@ -831,7 +825,7 @@ failure. A decision the failed turn saved is not carried out. The guidance
 mark does not move, so guidance the failed turn was given shows as new again.
 
 Each failed turn also writes one line to the run's own log, the file named by
-`AMPLIHACK_RECIPE_LOG`, which a detached run sets (#3286). The line gives the
+`AMPLIHACK_RECIPE_LOG`, which a detached run sets. The line gives the
 turn number, the runner's class and the error: the last line of the turn log
 that is neither blank nor a failure-class marker. The write is best effort: it
 happens only when the variable names an absolute path to a regular file of
@@ -849,7 +843,7 @@ runner's structured class and detail to detect an unchanged pre-agent pair:
 | `agent_finished` | `true` when `decision.json` was saved, or the marker lists `decide` as completed |
 | `usage_limit` | `true` when the marker's class is `usage_limit` |
 | `usage_limit_wait` | For a usage limit, the operator's `recipe.usage_limit_wait`, read with `amplihack config get` in the turn's working folder, as the runner reads it; `null` when it was not read or could not be |
-| `limit_resets_at` | For a usage limit, the marker's `limit_resets_at`: the Unix second the stop itself said the limit lifts. Only a Gemini or agy stop states one (#3819, #3827); `null` otherwise |
+| `limit_resets_at` | For a usage limit, the marker's `limit_resets_at`: the Unix second the stop itself said the limit lifts. Only a Gemini or agy stop states one; `null` otherwise |
 | `log` | The turn log's path. The agent reads the end of it and judges the cause itself. |
 
 Nothing in the driver reads the wording of the turn log. The goal text tells
@@ -883,7 +877,7 @@ differ:
   reads `previous.failure` and can act on it, and the goal text tells it to
   hand off when a failure repeats and nothing it can do changes the cause.
   Nothing in code ends such a run.
-- No agent made a decision (#3424). The turn run can fail before any step ran,
+- No agent made a decision. The turn run can fail before any step ran,
   or its `decide` step can fail before writing `decision.json`, for example
   because the trusted-bundle check refused a group-writable bundle or Codex
   refused a no-worktree launch. The driver compares the runner's structured
@@ -915,8 +909,8 @@ its empty step lists and the error line after it.
 ### Waits after a repeated pre-agent failure
 
 For two classes, no answer from the owner changes the cause of a repeated
-pre-agent failure. The driver then waits for an event instead of the owner
-(#3599). It writes no `wait-owner` decision and publishes no hand-off.
+pre-agent failure. The driver then waits for an event instead of the owner.
+It writes no `wait-owner` decision and publishes no hand-off.
 
 | Class | `recovery` | The wait ends when |
 |-------|------------|--------------------|
@@ -954,7 +948,7 @@ agent text:
   wait.
 - No fixed Copilot connection message is known, so a Copilot connection
   failure classes as `transient_transport` or `indeterminate` and, when it
-  repeats, takes the owner wait. Issue #3607 tracks this.
+  repeats, takes the owner wait.
 - The Codex adapter's login-refusal category is `authentication`. The runner
   then reads the account's rate-limit windows, which takes no model call. A
   window at or above its limit makes the class `usage_limit`. An account with
@@ -990,7 +984,7 @@ the same class wait again, never the owner wait.
 
 ### The limit wait turned off
 
-R1 says a usage limit never ends the run. One case still ends it: a failure the
+A usage limit otherwise never ends the run. One case ends it: a failure the
 runner classed `usage_limit` while the operator's own `recipe.usage_limit_wait`
 is `false` (or `AMPLIHACK_USAGE_LIMIT_WAIT=0`). This is kept on purpose, for
 three reasons:
@@ -1063,14 +1057,11 @@ bound state folder, with a matching run ID.
 Only `completed` counts as success. A merge counts only when `loop-end.json`
 says `merged`, which only the driver writes, after its own reading of GitHub.
 A PR merged by someone else counts as `completed`, and the report says the merge
-was not by this run's merge action. The values `waiting_for_checks`,
-`no_progress`, `budget_exhausted`, `unreadable` and the `base-behind` form of
-`not_merged` no longer occur.
+was not by this run's merge action.
 
 ## Trust boundaries that stay
 
-These are trust boundaries, not run-health gates, and they stay as strict as
-they were:
+These are trust boundaries, not run-health gates:
 
 - Merge authority comes only from the operator's inputs (`no_merge`) and the
   captured invocation: effective = allows merge, PR selected, not `no_merge`, not
@@ -1108,36 +1099,17 @@ they were:
 - Refusing a cross-repository PR.
 - The pane-ownership proof in limit-resume.
 
-## Removed behaviour
-
-| Removed | Was in | Closes |
-|---------|--------|--------|
-| Automatic base merge | `autodrive_merge.sh`, merge loop, finalize, merge-evidence step-01 | #1924, #3094 (and fixes #2342) |
-| End on pending checks (`checks-pending`) and the hand-back to draft | `autodrive_merge.sh`, `autodrive-handoff.yaml` | #3109 |
-| Loop-health STUCK stop and no-progress stop | The auto-drive loop and Crusty loop | #3035 |
-| Round and wall-clock budgets as stopping rules | `autodrive_budget.sh` | |
-| Parsed-record readiness gates | Merge-evidence and merge-round records | |
-| End of a merging-off run at its readiness assessment | Merge round | ui-platform #695, #705 |
-| Eligibility escalation to auto-drive-to-merge | `auto-drive-light.yaml` | |
-
-Hook repair, the issue-claim check and the build stage's other ends are in the
-build recipes, which a later change covers. `loop-health-evaluator.yaml` stays,
-because hook repair still uses it. The loop never calls hook repair or
-`loop-health-evaluator`.
-
 ## Retired keys and aliases
 
 The `autodrive_budget_*` keys are still declared and are accepted, and nothing
 reads them. The run log has one plain note that they are retired. An unknown
-`autodrive_budget_*` key no longer fails the run. `light_eligibility` is accepted
+`autodrive_budget_*` key does not fail the run. `light_eligibility` is accepted
 and ignored.
 
-For one release (#3049), renamed or removed recipes and tools keep a file under
-the old name. Runs in flight keep their pinned bundle: an auto-drive run on
-1.2.212 runs every recipe and tool from the launch copy of the bundle made
-when it started, so an upgrade under it changes nothing it calls (see
-[Callers in 1.2.212](#callers-in-12212)). A tool alias keeps the name, not the
-old interface.
+Renamed or removed recipes and tools keep a file under the old name, as an
+alias for one release. A run in progress keeps its pinned bundle, so an upgrade
+under it changes nothing it calls. A tool alias keeps the name, not the old
+interface.
 
 | Alias | Now |
 |-------|-----|
@@ -1151,62 +1123,9 @@ Every `autodrive_budget.sh` subcommand exits 0, so a call to `check` means
 "carry on". No alias brings back a stop. Aliases are real files, because the
 bundle copy skips symbolic links.
 
-### Callers in 1.2.212
-
-Every 1.2.212 caller of the ten tools this change rewrites was walked against
-this branch's tools (crusty round 3 of #3143). The installed 1.2.212 bundle is
-byte-identical to tag `v1.2.212`, and the five added tools have no 1.2.212
-caller. The table holds for 1.2.213 too. Of these files, 1.2.213 changes only
-`autodrive_merge.sh` (reason wording, and BEHIND and DIRTY each still return
-8) and the round budget in `autodrive_merge_loop_run.sh` (#3131, #3152), and it
-changes no code under `crates/*/src`, so how a run finds its tools is the same.
-
-How a 1.2.212 run finds its tools:
-
-- An `auto-drive-to-merge`, `auto-drive-light` or `autodrive-*` run copies the
-  bundle into its own run folder when it starts. It loads its recipe and
-  sub-recipe search path from that copy, and every step gets `AMPLIHACK_HOME`
-  set to the copy (v1.2.212 `execute.rs` lines 863-889 and 1178-1190). A
-  nested auto-drive run copies its parent's copy.
-- Each 1.2.212 tool that calls another finds it in its own folder, so inside
-  the copy.
-- Other runs have no copy. Their steps read `AMPLIHACK_HOME`, the live
-  `~/.amplihack` link, at step time. Of the ten tools, only
-  `autodrive_refusal.sh` is reached this way. `quick-change` and
-  `workflow-publish` source `workflow_hook_repair.sh`, which runs
-  `loop-health-evaluator`, whose `loop-evidence-collector.yaml` sources it.
-
-| Tool | Reached by a 1.2.212 run after the upgrade | If a 1.2.212 caller reached this branch's version |
-|------|------|------|
-| `autodrive_refusal.sh` | Yes, by runs without a launch copy | Works. The four 1.2.212 functions are byte-identical; `log_body` and `usage_limit_failure` were added. `tests/issue_1437_autodrive_refusal.sh` covers the four. |
-| `autodrive_merge.sh` | No | Same function names, arguments and result fields. The return codes for pending checks (7, now 3) and for base-behind (8, now 4) are gone, because the goal loop has no base-sync path (#3094). |
-| `autodrive_budget.sh`, `autodrive_progress.sh` | No | Status 0 and no output, which the callers read as "no stop". |
-| `autodrive_done_override.sh` | No | Status 0, so the caller always takes its "another round" branch. |
-| `autodrive_crusty_rereview.sh` | No | Status 0 with no re-review. |
-| `autodrive_round_word.sh` | No | The merge-round step that sources it finds no `autodrive_round_word` or `autodrive_round_file` and stops with status 127. |
-| `autodrive_escalate.sh` | No | The 1.2.212 `autodrive_loop.sh` that sources it finds none of the old stop functions and fails at its first call. |
-| `autodrive_loop.sh` | No | Runs one review or the goal loop, but writes no `loop_result` or `merge-ready-result.json`, so a 1.2.212 caller reads its result as unreadable and hands off. `--context pr_number` is ignored; the number comes from `RECIPE_VAR_pr_number`. |
-| `autodrive_merge_loop_run.sh` | No | Runs the goal loop; the 1.2.212 `autodrive-merge-loop` step reads no result and hands off. |
-
-No 1.2.212 run can reach a tool that fails its call. The failures in the last
-four rows would need a 1.2.212 recipe running with this branch's tools in the
-same bundle, and neither an install nor a launch copy produces that mix.
-
-Two mixes of binary and bundle are refused or limited rather than broken:
-
-- A newer `amplihack` typed by an agent inside a 1.2.212 run keeps that run's
-  `AMPLIHACK_HOME`. The commands 1.2.212 prompts ask for (`orch helper
-  autodrive state|worktree`, `orch helper autodrive-completion-write`,
-  `hygiene artifact-guard`) run none of these tools. A newer `recipe run
-  autodrive-*` refuses at launch, because the 1.2.212 copy lacks the goal
-  loop's required files.
-- A 1.2.212 binary run by path against this bundle launches, but it has no
-  `recipe guidance` command, so every guidance read fails. Guidance is then
-  unknown and the merge refuses with `guidance-unknown`.
-
 ## Goal contract v1
 
-The shared module holds no pull request fields. A later change supplies its own
+The shared module holds no pull request fields. Another goal supplies its own
 goal, reading tool and actions without editing the shared files. The driver
 takes a goal text, the task text, a goal tool, the state folder and the
 worktree.
@@ -1320,11 +1239,9 @@ Rust:
   contract only to the goal tool, so the agent step cannot read or steer the
   driver's own state through the environment.
 
-- The agent step can run `gh pr merge` itself. The guard that blocked it (#1551)
-  was removed in #2340. The launch stamp tells the agent only the loop's merge
+- The agent step can run `gh pr merge` itself; no hook blocks it. The launch stamp tells the agent only the loop's merge
   action merges, but that is a directive and not a mechanical block.
   `--match-head-commit` and GitHub's branch protection remain the real boundary.
-  #3144 tracks restoring enforcement.
 - An agent that keeps choosing to continue costs one agent call per turn. The
   agent is told to hand off when a failure keeps repeating. The operator can
   use `amplihack recipe stop`.
@@ -1333,11 +1250,9 @@ Rust:
   ([A failure that repeats](#a-failure-that-repeats)). Where no agent makes a
   decision, the second unchanged marked failure publishes one hand-off and
   waits for an owner event.
-- `gh pr checks --watch` polls GitHub inside `gh`. The loop adds no poll of
-  its own.
 - A CI wait on a head with no checks continues until checks complete, the head
   changes, guidance arrives or the operator stops the run.
-- `--step-timeout` has no effect (#3869): no time limit ends a loop step.
+- `--step-timeout` has no effect: no time limit ends a loop step.
 - A pending required check is reported by the merge action as `checks-not-green`.
 - Guidance newness is by entry name order. An entry stamped before the mark but
   published after it loses its `NEW` flag and its wake, but still reaches later
