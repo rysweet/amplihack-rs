@@ -1699,5 +1699,3 @@ This skill evolves through:
 - Lessons learned from security incidents
 - Updates to frameworks and standards
 - Cross-disciplinary security research
-
-**Target length**: 6–10K tokens

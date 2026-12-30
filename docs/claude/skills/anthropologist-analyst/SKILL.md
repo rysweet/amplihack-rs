@@ -1872,5 +1872,3 @@ This skill evolves through:
 - Decolonial and indigenous critiques
 - Applied and engaged work
 - Cross-disciplinary dialogue
-
-**Target length**: 6–10K tokens

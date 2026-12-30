@@ -456,7 +456,7 @@ pane whose tty is that terminal. Either pane gets the same proof before it
 is used: tmux reports the holder's terminal as the pane's `#{pane_tty}`, and
 the holder is in that terminal's foreground. A pane named by `$TMUX_PANE`
 that fails the proof is refused and never
-replaced by the lookup. The hook then reads that pane once, with `tmux
+replaced by the lookup. The hook then reads that pane with `tmux
 capture-pane -p`, and types nothing unless the visible screen holds one of
 seven fixed phrases: `what do you want to do?`, `usage limit`, `continuing
 automatically`, `session limit`, `5-hour limit`, `weekly limit` or `send a
@@ -470,11 +470,10 @@ send-keys` runs. Esc is the key that dismisses the usage-limit menu and the
 timed wait. If the swap carries an organisation-affinity warning, the hook
 includes it in the continuation text. `resumed-keys` records key delivery,
 and is the only outcome that records the limit event as used; confirm
-continuation in the session. Tests with a stand-in `tmux` verify key delivery.
-With room, a proved pane and a recognised screen, expect one
-`display-message` for the proof, one `capture-pane` and exactly these four
-inputs for that pane alone, even when found by its terminal. If any
-condition fails, the hook sends no input.
+continuation in the session. Tests with a stand-in `tmux` verify that
+a session with room, a proved pane and a recognised screen receives exactly
+these four inputs in that pane alone, even when the hook finds it by its
+terminal. If any condition fails, the hook sends no input.
 
 The proof shows that the keys go to the session's own terminal; the screen
 check shows that the terminal is on a prompt they answer. Neither is a

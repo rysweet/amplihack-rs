@@ -108,7 +108,7 @@ rg 'Copilot|CopilotClient|github/copilot-sdk' .claude/skills/github-copilot-sdk
 
 ### 5. Document Update
 
-In the report, record the SKILL.md frontmatter update (`last_updated: YYYY-MM-DD`) and each source verification date.
+Record the `version` from `SKILL.md` and the date you verified each source.
 
 ## Validation Report
 
@@ -127,7 +127,7 @@ Capture a validation report from the manual checks:
 
 **Report Contents:**
 
-- Last source check date
+- Skill version and verification date for each source
 - Files checked and results
 - Token counts for each file
 - Example syntax validation

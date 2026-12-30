@@ -1595,5 +1595,3 @@ This skill evolves through:
 - Green chemistry innovations
 - Cross-disciplinary applications
 - Understanding of complex systems
-
-**Target length**: 6–10K tokens

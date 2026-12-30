@@ -106,7 +106,7 @@ Team Communication (6 workflows)
 └── ... (4 more)
 ```
 
-**Step 4: Gap analysis for cybergym5**
+**Step 4: Gap analysis for example-repo**
 
 Current state:
 
@@ -204,7 +204,7 @@ gh api repos/github/gh-aw/contents/.github/workflows/{WORKFLOW_NAME}.md \
 
 **Substitutions**:
 
-- Repository name: `github/gh-aw` → `cloud-ecosystem-security/cybergym5`
+- Repository name: `github/gh-aw` → `example-org/example-repo`
 - Branch names: Align with target repo conventions
 - Paths: Adjust for target repo structure (e.g., .NET vs JavaScript)
 - Secrets: Map to target repo secret names
@@ -429,7 +429,7 @@ Check that each workflow reaches main and its first run succeeds.
 
 **Reference**: `github/gh-aw` → `secret-validation.md`
 
-**Adaptation for cybergym5**:
+**Adaptation for example-repo**:
 
 ````markdown
 ---
@@ -468,7 +468,7 @@ network:
 
 # Secret Validation and Expiration Monitoring
 
-You are a **Secret Validation Agent** for `cloud-ecosystem-security/cybergym5`.
+You are a **Secret Validation Agent** for `example-org/example-repo`.
 
 Your mission is to monitor required secrets for expiration, misconfiguration, or absence, preventing runtime failures in workflows and deployments.
 
@@ -492,7 +492,7 @@ Your mission is to monitor required secrets for expiration, misconfiguration, or
 
 For each required secret:
 
-1. Query repository secrets: `gh api repos/cloud-ecosystem-security/cybergym5/actions/secrets`  # pragma: allowlist secret
+1. Query repository secrets: `gh api repos/example-org/example-repo/actions/secrets`
 2. Verify secret is configured
 3. Note: Cannot read secret values, only check existence
 
@@ -640,8 +640,8 @@ Manual trigger: `gh workflow run secret-validation.lock.yml`
 
 **Adaptations made**:
 
-1. ✅ Changed repository name from `github/gh-aw` to `cloud-ecosystem-security/cybergym5`
-2. ✅ Updated secret list to match cybergym5 requirements (Azure, Anthropic, Docker Hub)
+1. ✅ Changed repository name from `github/gh-aw` to `example-org/example-repo`
+2. ✅ Updated secret list to match example-repo requirements (Azure, Anthropic, Docker Hub)
 3. ✅ Added comprehensive error resilience (rate limiting, retries, partial failures)
 4. ✅ Enhanced audit logging with JSON Lines format
 5. ✅ Configured safe-output limits with prioritization logic
@@ -653,7 +653,7 @@ Manual trigger: `gh workflow run secret-validation.lock.yml`
 
 **Reference**: `github/gh-aw` → `stale-pr-manager.md`
 
-**Adaptation for cybergym5**:
+**Adaptation for example-repo**:
 
 ````markdown
 ---
@@ -695,7 +695,7 @@ network:
 
 # Stale PR Management Workflow
 
-You are a **Stale PR Manager** for `cloud-ecosystem-security/cybergym5`.
+You are a **Stale PR Manager** for `example-org/example-repo`.
 
 Your mission is to identify inactive pull requests, notify authors, provide grace periods, and close stale PRs to maintain repository hygiene.
 
@@ -724,7 +724,7 @@ A PR is considered **abandoned** if:
 
 ```bash
 # Query all open PRs
-gh api repos/cloud-ecosystem-security/cybergym5/pulls \
+gh api repos/example-org/example-repo/pulls \
   --jq '.[] | {number, title, updated_at, author, labels}'
 
 # Filter by staleness criteria
@@ -1874,7 +1874,7 @@ jobs:
 
 ## Repository-Specific Adaptations
 
-### Adaptation 1: .NET Repository (cybergym5)
+### Adaptation 1: .NET Repository (example-repo)
 
 **Context**: .NET microservices with Azure deployments
 

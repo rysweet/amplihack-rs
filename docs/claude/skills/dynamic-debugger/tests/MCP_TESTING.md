@@ -45,7 +45,7 @@ python3 -c "import debugpy; print('debugpy ready')"
 
 **Test file:** Create `debug_test_program.py` in a temporary directory with a function that averages a list.
 
-**Bug:** On line 9 of `calculate_average()`, divide the sum by `len(numbers) - 1`.
+**Bug:** On line 9 of the file, have `calculate_average()` return `total / (len(numbers) - 1)`.
 
 **Expected behavior:**
 
@@ -56,7 +56,10 @@ python3 -c "import debugpy; print('debugpy ready')"
 **MCP Testing Steps:**
 
 1. **Start the test** from the bundle's dynamic-debugger directory.
-   Set `config` to the generated configuration for the test file.
+   Save just the `config` object from `configs/debugpy.json` as `debug.json`
+   beside the test file. Replace every `${project_dir}` with the directory's
+   absolute path and `${entry_point}` with `debug_test_program` (the template
+   adds `.py`). Set `config` to the absolute path of `debug.json`.
 
    ```bash
    bash scripts/start_dap_mcp.sh start "$config"

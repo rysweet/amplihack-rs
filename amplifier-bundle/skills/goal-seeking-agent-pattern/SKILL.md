@@ -1003,9 +1003,9 @@ Use this checklist when designing goal-seeking agents:
 - [ ] No over-engineering (right-sized solution)
 - [ ] Regeneratable (clear specifications)
 
-## 7. Agent SDK Integration (Future)
+## 7. Agent SDK Integration
 
-When the Agent SDK Skill is integrated, goal-seeking agents can leverage:
+This pseudocode shows how a goal-seeking agent can use an SDK.
 
 ### Enhanced Autonomy
 
