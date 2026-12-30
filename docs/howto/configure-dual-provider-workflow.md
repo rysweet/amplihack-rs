@@ -7,11 +7,6 @@ workflow contract. Use the current guide:
 
 [Configure Provider-Neutral Workflows](configure-provider-neutral-workflows.md)
 
-> [PLANNED - Implementation Pending]
->
-> The `amplihack workflow ...` helper command shown here is the target
-> provider-neutral interface.
-
 ## Quick check
 
 ```bash

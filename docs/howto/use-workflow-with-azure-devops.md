@@ -2,14 +2,8 @@
 
 > [Home](../index.md) > How-To > Use Default Workflow with Azure DevOps
 
-Use this guide to run `default-workflow` in an Azure DevOps repository. The
-workflow uses the provider-neutral abstraction, so Azure DevOps behavior is
-explicit and GitHub commands are never invoked for Azure DevOps remotes.
-
-> [PLANNED - Implementation Pending]
->
-> The `amplihack workflow ...` helper commands shown here are the target
-> provider-neutral interface.
+Detect the repository provider and inspect the actions available for an
+Azure DevOps remote.
 
 ## Prerequisites
 
@@ -54,17 +48,8 @@ change_request.status=ManualRequired
 
 ## Run with a new work item
 
-```bash
-amplihack workflow tracking-item ensure \
-  --repo . \
-  --title "Fix authentication timeout" \
-  --body-file workflow-body.md \
-  --format json
-```
-
-When Azure Boards is configured, the result contains an Azure Boards work item.
-When Azure Boards is unavailable, the helper returns local/manual or blocked
-state with `next_action`.
+Create the item in Azure Boards and use its `AB#` reference in the task
+description as above.
 
 ## Publish the change request
 
@@ -95,15 +80,11 @@ The default Azure DevOps configuration uses Azure Repos PR automation when the
 
 If Azure Repos automation is unavailable, the helper returns a blocked provider
 state with an explicit `next_action`; it must not report manual success.
-After the PR exists, run terminal-state validation with the PR URL when needed:
+To report a manual step for terminal-state validation, supply its state:
 
 ```bash
-amplihack workflow terminal-state \
-  --repo . \
-  --branch "$(git branch --show-current)" \
-  --base main \
-  --change-request-url "https://dev.azure.com/acme/platform/_git/service/pullrequest/456" \
-  --format json
+amplihack workflow terminal-state --provider azure-devops \
+  --terminal-state MANUAL_REQUIRED --format json
 ```
 
 ## Troubleshooting

@@ -81,21 +81,17 @@ loop, and output interpretation.
 
 ### [Resumable Workstream Timeouts](resumable-workstream-timeouts.md)
 
-Walkthrough of issue #4032's resumable timeout contract.
-Covers runtime budgets, lifecycle states, durable state inspection, and
-checkpoint-boundary continuation.
+Set a runtime budget, inspect saved state and resume from a named checkpoint.
 
 **Topics Covered**:
 
 - Running a workstream with `max_runtime`
-- Reading `timed_out_resumable` from heartbeat output
+- Reading heartbeat counts and finding `timed_out_resumable` in saved state
 - Inspecting preserved worktree, log, and state files
 - Resuming from a preserved workflow checkpoint
-- Verifying cleanup only affects terminal states
+- Previewing cleanup of merged branches
 
-**Prerequisites**: Writable clone of `amplihack`, Python 3
-
-**Status**: Available with issue #4032's resumable timeout implementation
+**Prerequisites**: Writable checkout and the `amplihack` CLI
 
 **Duration**: ~20 minutes
 
@@ -103,7 +99,7 @@ checkpoint-boundary continuation.
 
 ```bash
 # Example
-python .claude/skills/multitask/orchestrator.py workstreams.json \
+amplihack multitask run workstreams.json \
   --max-runtime 300 \
   --timeout-policy interrupt-preserve
 ```

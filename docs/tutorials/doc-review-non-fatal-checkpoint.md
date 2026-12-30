@@ -2,7 +2,6 @@
 title: Inspect a documentation review checkpoint
 description: Practice reading documentation follow-up without inferring workflow completion.
 type: tutorial
-updated: 2026-10-08
 ---
 
 # Inspect a documentation review checkpoint

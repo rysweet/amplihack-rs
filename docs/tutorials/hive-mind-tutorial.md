@@ -5,15 +5,8 @@ to end: storing facts, gossiping between peers, running the eval harness, and
 driving the distributed primitives. Every snippet below uses symbols that are
 re-exported from `amplihack_hive::*` today.
 
-> **Rust port note**
-> Upstream `amplihack` (Python) exposes the hive mind through
-> `amplihack hive ...` CLI commands. The Rust port keeps the
-> same conceptual layers (storage, transport, discovery, query) but with a
-> trimmed public surface — see
-> [`hive-api.md`](../reference/hive-api.md) for the authoritative list. The
-> CLI bridge (`amplihack hive …`) and Azure deployment surface are planned
-> but **not wired** yet. See the [Getting Started](./hive-mind-getting-started.md#status)
-> page for the current status.
+The Rust library handles storage, discovery and queries in process. See
+[Getting Started](./hive-mind-getting-started.md#status) for transport limits.
 
 ## Prerequisites
 
@@ -185,7 +178,7 @@ fn main() -> amplihack_hive::Result<()> {
 }
 ```
 
-## 6. CLI Surface (Planned — Not Yet Wired)
+## 6. Feed and evaluation functions
 
 `crates/amplihack-cli/src/commands/hive_haymaker.rs` defines two arg structs
 plus runner functions:
@@ -197,24 +190,19 @@ fn run_hive_feed(&HiveFeedArgs) -> Result<FeedResult>
 fn run_hive_eval(&HiveEvalArgs) -> Result<HiveEvalResult>
 ```
 
-These functions are exercised by unit tests but are **not yet exposed as
-`amplihack` subcommands** — `cli_subcommands.rs` contains zero `hive`
-references at the time of writing. To use them, call `run_hive_feed` /
-`run_hive_eval` directly from Rust as a library API. Wiring them as real
-CLI subcommands is tracked as planned work.
+Call `run_hive_feed` and `run_hive_eval` directly from Rust. The CLI has no
+`hive` subcommand.
 
-## 7. Cloud Transport (Planned — Stubbed Today)
+## 7. Cloud transport
 
-`HiveFeedArgs::sb_conn_str` and `HiveEvalArgs::sb_conn_str` exist for
-forward-compatibility but are not consumed. The runner logs:
+When `HiveFeedArgs::sb_conn_str` or `HiveEvalArgs::sb_conn_str` is nonempty,
+the runner logs:
 
 ```
 Service Bus transport is not yet implemented in Rust; using local event bus
 ```
 
-…and falls back to a fresh `LocalEventBus`. There is no Event Hubs path
-either. Treat any cloud-mode discussion as design intent until those
-transports land.
+The runner falls back to a fresh `LocalEventBus`. There is no Event Hubs path.
 
 ## Architecture Snapshot
 
@@ -244,7 +232,7 @@ controller::HiveController     ← desired-state YAML manifests (HiveManifest)
 | `crates/amplihack-hive/src/{feed,hive_eval}.rs`      | `run_feed`, `run_eval`, `run_eval_with_responder`               |
 | `crates/amplihack-hive/src/controller.rs`            | `HiveController`, `InMemoryGraphStore`, `InMemoryGateway`       |
 | `crates/amplihack-hive/src/{bloom,crdt,dht,gossip}.rs` | `BloomFilter`, CRDTs, `DHTRouter`, `GossipProtocol`           |
-| `crates/amplihack-cli/src/commands/hive_haymaker.rs` | `HiveFeedArgs`, `HiveEvalArgs`, `run_hive_feed`, `run_hive_eval` (not yet routed) |
+| `crates/amplihack-cli/src/commands/hive_haymaker.rs` | `HiveFeedArgs`, `HiveEvalArgs`, `run_hive_feed`, `run_hive_eval` |
 
 ## Related
 

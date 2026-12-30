@@ -3,11 +3,10 @@
 **Document Type**: How-To (Diátaxis)
 **Audience**: Developers adding or modifying amplihack code
 **Prerequisites**: Basic Python exception handling knowledge
-**Last Updated**: 2026-02-19
 
 ## Goal
 
-Learn how to implement proper exception handling in amplihack following project best practices established in PRs #2407 and #2409.
+Use these patterns to handle exceptions in hooks and CLI commands.
 
 ## Adding Exception Handling to New Code
 
@@ -339,5 +338,3 @@ Before submitting code with exception handling:
 - [Exception Handling Reference](../reference/exception-handling.md) - Complete exception hierarchy
 - [Hook System README](../claude/tools/amplihack/hooks/README.md) - Hook-specific patterns
 - Test both the expected error and the successful recovery path.
-- [Source: PR #2407](https://github.com/rysweet/amplihack-rs/pull/2407) - Hook exception handling fixes
-- [Source: PR #2409](https://github.com/rysweet/amplihack-rs/pull/2409) - CLI exception handling improvements

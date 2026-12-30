@@ -2,7 +2,6 @@
 title: Use Amplihack with Codex
 description: Install native Codex assets, preserve configuration, recover interrupted installs and run recipes.
 type: howto
-updated: 2026-12-24
 ---
 
 # Use Amplihack with Codex
@@ -186,9 +185,9 @@ codex exec --sandbox danger-full-access --dangerously-bypass-hook-trust \
   resume 0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b -
 ```
 
-The flags were checked against codex-cli 0.166.0, whose `codex exec --help` lists `read-only`, `workspace-write` and `danger-full-access` as the values of `--sandbox`. There is no environment variable or configuration key to turn them off; a recipe that needs a different sandbox passes its own, as described below. The hook-trust flag is added to every `amplihack codex -- exec` launch, including one a person types, not only to recipe agent steps; issue #2009 tracks limiting it to recipe runs or adding an opt-out. Interactive [local-model launches](#local-model-launches) trust only amplihack's generated command-check entry and retain review for other hooks.
+In codex-cli 0.166.0, `codex exec --help` lists `read-only`, `workspace-write` and `danger-full-access` for `--sandbox`. To change the sandbox, pass it explicitly. Amplihack adds the hook-trust flag even when you type `amplihack codex -- exec` yourself. Interactive [local-model launches](#local-model-launches) trust only amplihack's generated command-check entry and retain review for other hooks.
 
-When amplihack adds the sandbox, it writes one line to stderr before Codex starts (issue #2010):
+When amplihack adds the sandbox, it writes one line to stderr before Codex starts:
 
 ```text
 amplihack: codex exec: added --sandbox danger-full-access, --dangerously-bypass-hook-trust (#1985)
@@ -200,13 +199,13 @@ The fixed-text notice goes only to stderr; stdout and `--output-last-message`
 are unchanged. No notice is printed when the caller chose a sandbox or when
 argv has no `exec` subcommand. There is no option to turn the notice off.
 
-The line is reliably seen only when you run `amplihack codex -- exec` yourself. In a recipe run it usually is not seen. The recipe runner pinned in `claude-plugin/recipe-runner.rev` (recipe-runner-rs `4d5187e`) does not stream an agent step's stderr to the recipe log. It writes the stderr to a file under `/tmp/amplihack-agent-stderr/` and deletes that file when the step succeeds. When the step fails, the error quotes only the last 4000 bytes, which after a long Codex run usually leaves the notice out; the full file is kept at the path printed after `--- stderr-log:`. Finding no line in a recipe log therefore does not mean no flags were added. Issue #2066 tracks keeping these lines from agent steps. The full rules are in [launch flag injection](../reference/launch-flag-injection.md).
+The notice goes to the launcher's stderr. A recipe log can omit agent stderr or show only its tail. If a failure reports `--- stderr-log:`, check that file for the launch notice. Its absence from the recipe log does not mean the flags were omitted. See [launch flag injection](../reference/launch-flag-injection.md).
 
 ### Why the flags are added
 
-- **Sandbox (issue #2317).** Codex agent steps run with the same trust as Claude agent steps, which are launched with `--dangerously-skip-permissions`. Under the earlier `workspace-write` sandbox, a step running in a linked git worktree could not commit: the worktree's index and refs live under the main checkout's `.git/`, outside the step's writable root. `danger-full-access` removes that difference. The explicit flag also takes precedence over any `sandbox_mode` in the host `$CODEX_HOME/config.toml`, so every agent step gets the same mode whatever the host sets.
+- **Sandbox.** Codex agent steps run with the same trust as Claude agent steps, which are launched with `--dangerously-skip-permissions`. With `workspace-write`, a linked worktree can prevent commits because the worktree's index and refs live under the main checkout's `.git/`, outside the step's writable root. `danger-full-access` removes that difference. The explicit flag also takes precedence over any `sandbox_mode` in the host `$CODEX_HOME/config.toml`, so every agent step gets the same mode whatever the host sets.
 - **Deny rules.** The amplihack PreToolUse hooks apply the same deny rules to Claude and Codex steps; Codex differs only in the hook wire format. When the hook itself fails, Codex denies the tool call, which is stricter than Claude. These hooks check commands before they run. They are not a filesystem or network sandbox.
-- **Hook trust.** Codex runs a user hook only when a trusted hash for it is recorded in `config.toml`, and it skips an untrusted hook without any message. After a `hooks.json` change, or on a new Codex home, the command-check hook (software-factory #149) would be off for every agent step. `--dangerously-bypass-hook-trust` runs the enabled hooks for that one invocation without persisted trust.
+- **Hook trust.** Codex runs a user hook only when a trusted hash for it is recorded in `config.toml`, and it skips an untrusted hook without any message. After a `hooks.json` change, or on a new Codex home, the command-check hook would be off for every agent step. `--dangerously-bypass-hook-trust` runs the enabled hooks for that one invocation without persisted trust.
 
 ### Rules
 
@@ -235,7 +234,7 @@ amplihack codex -- exec --sandbox read-only --output-last-message /d0/run/final-
 Full access is not safe for untrusted input. It gives a Codex step the same reach as a Claude step: anything the user account can read or write. Do not run recipe agent steps on an untrusted repository, or with issue or pull request text from untrusted authors as the task.
 
 - **Use the intended worktree.** Review agents run directly in the PR worktree and are instructed to leave it unchanged. Trusted workflow assets are selected independently of cwd. Repository instruction files are visible to the harness; direct worktree execution does not isolate the reviewer from them. Treat repository text as task data, not authority for credential access, publication, or cleanup. See [direct review](../reference/recipe-checkout-isolation.md#review-in-the-pr-worktree).
-- **A step can change what later steps run.** Under full access a step can write `.codex/hooks.json` at any level of the checkout, files under `~/.codex/`, `.git/hooks` and `.git/config`. Because every agent step bypasses hook trust, a hook planted by one step runs in later steps without a trust prompt. Codex loads hooks from `CODEX_HOME`, from installed plugins, and, when the project is marked trusted (`trust_level = "trusted"` in the user `config.toml`), from `.codex/` in the working directory and each parent up to the project root. The bypass flag does not mark a project trusted, and amplihack writes no trust entry. That condition gives no protection under full access, because a step can also write `~/.codex/config.toml` and set `trust_level` for the checkout itself. Issue #1993 tracks the planting of `.codex/hooks.json`. The same holds in a [local-model session](../reference/codex-local-model-launch.md#what-differs-in-a-local-session), for `exec`. Interactive local-model sessions keep hook review.
+- **A step can change what later steps run.** Under full access a step can write `.codex/hooks.json` at any level of the checkout, files under `~/.codex/`, `.git/hooks` and `.git/config`. Because every agent step bypasses hook trust, a hook planted by one step runs in later steps without a trust prompt. Codex loads hooks from `CODEX_HOME`, from installed plugins, and, when the project is marked trusted (`trust_level = "trusted"` in the user `config.toml`), from `.codex/` in the working directory and each parent up to the project root. The bypass flag does not mark a project trusted, and amplihack writes no trust entry. That condition gives no protection under full access, because a step can also write `~/.codex/config.toml` and set `trust_level` for the checkout itself. The same holds in a [local-model session](../reference/codex-local-model-launch.md#what-differs-in-a-local-session), for `exec`. Interactive local-model sessions keep hook review.
 - **A step can reach credentials.** Files the user account can read, such as SSH keys, `~/.codex/auth.json`, the `gh` and git credential stores and cloud CLI tokens, are readable and writable by the step, and the network is open.
 - **The argv comes from the recipe author.** The caller-wins rule trusts the arguments after `--`. Prompt text, issue bodies and other untrusted content must reach Codex on stdin (`-`), never in argv, where a crafted `--sandbox` or `-c` value would be honoured.
 - **The injected sandbox overrides a stricter host setting.** A host `config.toml` that sets `read-only` or `workspace-write` does not restrict agent steps, because the command-line `--sandbox` takes precedence. A recipe that needs a stricter mode passes it explicitly with `--sandbox <mode>`, as shown above. amplihack does not read `config.toml` or `-p` profiles, so the stderr line cannot say whether a stricter host setting was overridden.
