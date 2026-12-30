@@ -1,4 +1,8 @@
-### Fixed
+### A wait pauses the run when GitHub's allowance is spent
+
+Fixes [#4169](https://github.com/rysweet/amplihack-rs/issues/4169).
+
+#### Fixed
 
 - `amplihack recipe await` pauses the run when GitHub's allowance is spent at
   the check it makes before the pause, for `check`, `pr-merge` and `answer` on a
