@@ -28,10 +28,11 @@
 //! the cycle, or a stay on a credit login at a threshold) reads on.
 //!
 //! While the live login can run, a due swap reads every remaining plan
-//! login it can read and ranks them together. A live limit event or evidence
-//! of no room after a failed live read makes the walk decide at each confirmed
-//! plan candidate instead. It stops when the decision takes that candidate,
-//! so a reading below the threshold but short of the margin cannot end it.
+//! login it can read and ranks them together. When a live limit event, a
+//! measured full session or all-models week, or evidence after a failed
+//! read shows the live login cannot run, the walk stops as soon as the
+//! decision takes a confirmed plan login. A reading below the threshold
+//! but short of the margin cannot end it.
 //! The `wake:` line reports the plan reads and the reason for stopping.
 //!
 //! It does not read again a plan login whose kept reading already shows no
@@ -194,8 +195,9 @@ pub(super) fn measure(
     let mut stays = due::stays_on_429(ctx, snap, &probe, live_label, at);
     let plan_done = |queue: &VecDeque<ProfileName>| queue.front().is_none_or(is_credit);
     let mut confirmed = first
-        .first()
-        .filter(|n| confirms(ctx, snap, n, &got, at))
+        .iter()
+        .chain(&rechecked)
+        .find(|n| confirms(ctx, snap, n, &got, at))
         .cloned();
     let mut decide_now = confirmed.is_some() || plan_done(&queue);
     let mut blocked = false;
@@ -224,9 +226,17 @@ pub(super) fn measure(
             }
             let g = (probe.clone(), live_label, probes, said);
             let mut m = decide::on(ctx, snap, &c, g, stored, Some(&walked))?;
+            let cannot_run = due::blocked(&ctx.settings, snap, &m);
+            // A recheck alone is a decision point only for a blocked login.
+            // Otherwise wait for the next candidate in the ordinary order.
+            let recheck_only = confirmed.is_some() && confirmed == rechecked;
+            if recheck_only && !cannot_run && !ended && !plan_done(&queue) {
+                (confirmed, decide_now) = (None, false);
+                continue;
+            }
             let credit_left = queue.iter().any(is_credit);
             due |= due::is_due(ctx, snap, &m);
-            blocked = due::blocked(&m);
+            blocked = due && cannot_run;
             if stays && due {
                 // Discard the provisional 429 stay and its unread labels.
                 stays = false;
@@ -234,14 +244,12 @@ pub(super) fn measure(
             }
             bound = due.then(|| due::bound(ctx, snap, &m)).flatten();
             let plans_left = due && end.is_none() && !plan_done(&queue);
-            let early = if blocked
-                && end.is_none()
-                && let Some(name) = confirmed.as_ref().filter(|n| !is_credit(n))
-            {
-                due::take_first(ctx, snap, &mut m, name)? && plans_left
-            } else {
-                false
-            };
+            let early =
+                if blocked && end.is_none() && confirmed.as_ref().is_some_and(|n| !is_credit(n)) {
+                    due::take_first(ctx, snap, &mut m)? && plans_left
+                } else {
+                    false
+                };
             let step = if plans_left && !early
                 || credit_left && waits_for_credit(snap, &m, confirmed.is_some())
             {

@@ -1624,15 +1624,20 @@ reads and before the first credit login, and when no candidate is left.
 When a swap is due and the live login can still run, the cycle reads each
 remaining plan login it can read once, then chooses by the
 [ranking](#rotate-target-choice). This includes a swap due only to a
-threshold or projection.
+threshold below 100% or a projection, even one that reaches 100%.
 
-When the live login has a limit event this cycle, or its read fails and
-the decision has evidence that it has no room, the watch stops at the
-first plan login in the same order that a read in this cycle confirms
-with the [session room](#session-room) and relief the swap needs. With
-`--session-at 95 --margin 3`, a candidate at 93% does not stop the walk.
-One at 92% can. If none qualifies, the walk continues through the remaining
-candidates and the usual fallback rules apply.
+The watch stops early when the live plan login has a limit event this
+cycle, its session or all-models week measures 100%, or its read fails
+and the decision has evidence of no room. A full week for one model alone
+does not trigger this stop. Neither does a full plan window on a working
+credit login or the named credit fallback, which can still use credits.
+
+The watch takes the first plan login in the same order that a read in
+this cycle confirms with the [session room](#session-room) and relief
+the swap needs. With `--session-at 95 --margin 3`, a candidate at 93%
+does not stop the walk. One at 92% can. If none qualifies, the walk
+continues through the remaining candidates and the usual fallback rules
+apply.
 
 The watch normally skips a login whose kept reading shows it spent until
 its stated reset. It also skips a plan login whose
@@ -7683,9 +7688,10 @@ One rule chooses the target of every usage swap: `threshold`, `projected`,
 readings a dry run reports the swap a real cycle makes. A `watch` cycle
 reads the candidates one at a time (see [Rotate wake](#rotate-wake)). When
 a swap is due and the live login can still run, the watch reads every
-remaining plan login the rules allow. With a live limit event or evidence
-of no room after a failed live read, it stops at the first confirmed plan
-login with enough room. A cycle with no swap due can also stop early.
+remaining plan login the rules allow. When a limit event, a full session
+or all-models week, or evidence after a failed read shows the live login
+cannot run, the watch stops at the first confirmed plan login with enough
+room. A cycle with no swap due can also stop early.
 In either case a dry run can rank a login the watch never reached ahead
 of the chosen one. The cycle deadline and stop requests still end the
 walk. An `overflow-in` move is chosen
@@ -15040,7 +15046,7 @@ run and prints their `reread:` lines; see
 | `wake: ledger changed` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: ledger changed` follows a new hand-off in `handoff/` or a change in the ledger's records of a limit on one model. `wake: interval` is written only when the previous wake had another reason. |
 | `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event, or for a login whose week is spent until a stated reset; a login read only for its [old kept reading](#a-login-reset-before-its-window-ends) whose read failed is among the others; written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after the live login's read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. The live login's 429 ends the reads only when it may stay; any other read that answered HTTP 429 does not end them (issue #3962). Written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
-| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. When the live login cannot run and the walk stops early, `<why>` says so and identifies the first confirmed target with room. Otherwise it explains the choice. The target is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by staying below `--session-at` at the measured rate, by the earliest known week renewal, by the most room (the weeks of the models `--models` names included), by the lower week at equal room, or by name at equal room and week; or it was chosen by its later sign-in end (the sign-in lifetime preference, when another login's sign-in ends within `--sign-in-end-alert-days`); or a rule other than the room ranking chose it. When the cycle stays, the line reports `no plan login has the session room a swap needs` or `no qualifying login was confirmed by a fresh reading`. A login with room can remain unread if an earlier answer used the confirmation. See [Rotate wake](#rotate-wake). |
+| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, including failed reads, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. When the walk stops early, `<why>` says that the live login cannot run and the walk reached a confirmed target with room. The `swap` line names the target. Otherwise `<why>` explains the choice. The target is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by staying below `--session-at` at the measured rate, by the earliest known week renewal, by the most room (the weeks of the models `--models` names included), by the lower week at equal room, or by name at equal room and week; or it was chosen by its later sign-in end (the sign-in lifetime preference, when another login's sign-in ends within `--sign-in-end-alert-days`); or a rule other than the room ranking chose it. When the cycle stays, the line reports `no plan login has the session room a swap needs` or `no qualifying login was confirmed by a fresh reading`. A login with room can remain unread if an earlier answer used the confirmation. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `shared live: on, folder <dir>` or `shared live: off` | `watch` only, once when it starts: whether the record of each rotator's live login ([`--shared-live-dir`](#rotate-commands)) is on, and its folder. |
 | `shared live: logins live elsewhere changed during the cycle's reads; decided again` | The cycle's decision was a swap, and the folder, read again after the cycle's usage reads and the [live reading freshness](#freshest-live-reading) step and before the confirming read, names other logins live elsewhere than it did before those reads, so the cycle decided again on the readings it has ([`--shared-live-dir`](#rotate-commands)). Never written in `--dry-run`, which reads the folder once. |

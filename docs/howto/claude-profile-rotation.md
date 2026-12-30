@@ -1001,11 +1001,12 @@ The rotator moves `~/.claude` only to a login that has room now. A login is a
 
 On each cycle the rotator compares the live account with the targets:
 
-1. **The live login has no room.** A window is at 100%, or a limit on the
-   login was handed to the current cycle. After a limit event, or a failed
-   read with evidence that the live login has no room, `watch` takes the
-   first qualifying plan login it confirms in target order. Otherwise it
-   chooses the best target on the readings it has. The target's session
+1. **The live login has no room.** The live plan login has a limit event
+   this cycle, its session or all-models week measures 100%, or its read
+   failed and the rotator has evidence of no room. When the live login
+   cannot run, `watch` takes the first qualifying plan login it confirms
+   in target order. A working credit login or the named credit fallback
+   can still run with a full plan window. The target's session
    must be below `--session-at` by at least `--margin`. It never moves to a
    login at 99% of its session, for example. Beyond that, `--margin` does
    not apply. The reason is `threshold`, or `plan-room` when the target's
@@ -1689,9 +1690,10 @@ to the nearest hour. Missing and elapsed ends come last in this group.
 Lower weekly use breaks ties, then name. The watch then reads candidates
 whose readings still show room in target order, including weekly renewal.
 When a swap is due and the live login can still run, the watch compares
-all the plan logins it can read. After a live limit event or a failed live
-read with evidence of no room, it stops at the first confirmed plan login
-with enough room. That can mean just two reads, including the live login.
+all the plan logins it can read. When a limit event, a full session or
+all-models week, or evidence after a failed read shows the live login
+cannot run, the watch stops at the first confirmed plan login with enough
+room. That can mean just two reads, including the live login.
 The `wake: swap due` line reports the plan reads and why the walk stopped.
 The watch normally skips logins whose last reading shows a full session or
 a spent week until the recorded reset, but rechecks the oldest such reading

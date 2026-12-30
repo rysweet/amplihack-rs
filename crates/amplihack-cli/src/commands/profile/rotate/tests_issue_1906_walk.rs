@@ -148,6 +148,29 @@ fn a_recheck_can_settle_the_first_batch_even_when_the_other_read_failed() {
 }
 
 #[test]
+fn a_recheck_alone_does_not_end_a_walk_while_the_live_login_can_run() {
+    let f = fleet(&["aspen", "birch", "cedar"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        c.settings.upgrade_margin = 100;
+        set("work", rd(t, 20.0, 20.0));
+        keep(&mut c, "aspen", rd(t - 60, 93.5, 30.0), t - 60);
+        set("aspen", rd(t, 10.0, 30.0));
+        refuse("birch");
+        set("cedar", rd(t, 50.0, 30.0));
+        set("spare", rd(t, 50.0, 30.0));
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
+        assert_eq!(
+            ["aspen", "birch", "cedar", "spare"].map(reads),
+            [1, 1, 1, 0],
+            "{}",
+            f.log()
+        );
+    });
+}
+
+#[test]
 fn a_full_walk_counts_a_failed_plan_read() {
     let f = fleet(&["aspen", "birch"], &[]);
     private_run(&f, |t| {

@@ -1,9 +1,10 @@
 //! A due swap normally ranks all the plan logins the watch may read.
-//! When the live login cannot run ([`blocked`]), waiting for the rest
-//! would stall every session. Stop at the first confirmed plan candidate
-//! the due decision can take, in the usual order on held readings. The
-//! session bound and relief floor still apply. Credit logins keep their
-//! order and rules.
+//! A limit event, a full session or all-models week, or evidence of no
+//! room after a failed read can leave the live login unable to run
+//! ([`blocked`]). Waiting for the rest would stall every session.
+//! Stop at the first confirmed plan candidate the due decision can take,
+//! in the usual order on held readings. The session bound and relief floor
+//! still apply. Credit logins keep their order and rules.
 //!
 //! The `wake:` line counts the plan logins read and those with room.
 //! It explains an early stop, the final ranking or why no target won.
@@ -13,24 +14,13 @@
 //! HTTP 429 on the live login, `last_due` can read the usage history or the
 //! stored reading of that login, when the watch holds none of its own.
 //!
-//! A due swap does not read a plan login again when the reading the watch
-//! kept of it already shows that it has no session room ([`kept_no_room`]).
-//! A session figure rises until its window resets, unless the login's owner
-//! has it reset, which `walk_recheck.rs` finds (issue #4031). Rule 1 of
-//! `session_room` (`--session-at` minus `--margin`) holds every due swap,
-//! and rule 2's bound, the live login's session, is read in the cycle; with
-//! no rule-2 bound (a swap the week alone makes due, a failed probe, a live
-//! login that cannot run) rule 1 alone applies ([`bound`]). So a kept
-//! reading taken in the session window that is still open, whose session
-//! is at or above the rule-2 bound or above `--session-at` minus
-//! `--margin`, shows no room that a read now could change. Without this, each cycle of a stay
-//! with no session room (`target::NoMove::NoSessionRoom`) read every plan
-//! login again for as long as the stay lasted: 40 reads a cycle with 40
-//! logins. The same holds for one with less room than [`aged_floor`] asks.
-//! Such a login is read again once its session resets, once the
-//! live login's session rises past its kept figure, or when the watch kept
-//! no reading of it that can stand. The line counts these logins apart from
-//! those read.
+//! While a session window stays open, the kept figure can only rise
+//! unless the owner resets it. Skip a plan login already above
+//! `--session-at` minus `--margin`, at or above the live session bound
+//! when it applies, or short of the age-based floor ([`kept_no_room`]).
+//! This avoids rereading every login on each no-room stay. The watch
+//! reconsiders it after reset, when the bound rises or the reading no
+//! longer stands. `walk_recheck.rs` also checks for an early reset.
 
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
@@ -40,7 +30,7 @@ use crate::commands::profile::rotate::decide::target::model_room;
 use crate::commands::profile::rotate::decide::{
     Decision, Measured, Probed, Reading, needs_swap, session_room, target,
 };
-use crate::commands::profile::rotate::fresh::{self, read_at};
+use crate::commands::profile::rotate::fresh;
 use crate::commands::profile::rotate::log::wake_msg::{self, Won};
 use crate::commands::profile::rotate::measure::ProbeLabel;
 use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_with};
@@ -82,42 +72,60 @@ fn aged_floor(ctx: &Ctx, snap: &Snap, m: &Measurement) -> u16 {
 /// apply to a move off it.
 fn not_run(snap: &Snap, m: &Measurement) -> bool {
     let live = snap.measured_live();
-    let credit_live = snap
-        .decision_overflow()
+    snap.decision_overflow()
         .iter()
-        .any(|e| Some(&e.name) == live);
-    credit_live || blocked(m)
+        .any(|e| Some(&e.name) == live)
+        || forced(m)
 }
 
-/// A working credit login also relaxes the live session bound, but only
-/// these two findings let a due walk stop at a confirmed plan target.
-pub(super) fn blocked(m: &Measurement) -> bool {
+/// The decision treats either finding as no room regardless of the probe.
+fn forced(m: &Measurement) -> bool {
     m.seen.live_limited.is_some() || m.seen.live_no_room.is_some()
+}
+
+/// A projection can reach 100% while the session can still run. Check the
+/// probe's own session and all-models week. Neither a single model's week
+/// nor a full plan window on a working credit login stops the walk.
+pub(super) fn blocked(s: &Settings, snap: &Snap, m: &Measurement) -> bool {
+    let full = m.probed.as_ref().is_some_and(|(p, _)| {
+        [p.windows.session, p.windows.week]
+            .into_iter()
+            .flatten()
+            .any(|w| w.used >= 100.0)
+    });
+    forced(m)
+        || full
+            && snap.measured_live().is_some_and(|name| {
+                !s.credit_fallback.is(name)
+                    && !snap.decision_overflow().iter().any(|e| &e.name == name)
+            })
 }
 
 /// Keep the normal decision's eligibility and room checks. If a stored
 /// reading outranks the fresh answer, try the same decision with confirmed
 /// logins first. Carry that preference through the gate and revalidation
-/// only if it actually selects the confirmed candidate.
+/// only if it selects a confirmed plan login. The first batch can confirm
+/// both the next candidate and a login rechecked after a reset.
 pub(super) fn take_first(
     ctx: &Ctx,
     snap: &Snap,
     m: &mut Measurement,
-    name: &ProfileName,
 ) -> Result<bool, ProfileError> {
     let Decision::Swap { to, .. } = &m.decision else {
         return Ok(false);
     };
-    if to == name {
-        return Ok(true);
-    }
-    if m.seen.extra.confirmed.contains(to) || snap.decision_overflow().iter().any(|e| &e.name == to)
-    {
-        return Ok(false);
-    }
     let Some((live, probes)) = &m.probed else {
         return Ok(false);
     };
+    let overflow = snap.decision_overflow();
+    let plan = |n: &ProfileName| !overflow.iter().any(|e| &e.name == n);
+    let confirmed = |n: &ProfileName| m.seen.extra.confirmed.contains(n);
+    if !plan(to) {
+        return Ok(false);
+    }
+    if confirmed(to) {
+        return Ok(true);
+    }
     let mut extra = m.seen.extra.clone();
     extra.confirmed_first = true;
     let mut first = decide_with(
@@ -128,7 +136,7 @@ pub(super) fn take_first(
         m.measured_at,
         &extra,
     )?;
-    if !matches!(&first.decision, Decision::Swap { to, .. } if to == name) {
+    if !matches!(&first.decision, Decision::Swap { to, .. } if plan(to) && confirmed(to)) {
         return Ok(false);
     }
     first.fresh_lines = std::mem::take(&mut m.fresh_lines);
@@ -242,13 +250,8 @@ pub(super) fn finish(
     if !due {
         return;
     }
-    let at = m.measured_at;
-    // An early stop reports how far the walk got, including failed reads.
-    let read_in = |n: &ProfileName| {
-        got.iter()
-            .any(|(g, p)| g == n && (early || read_at(p, at).is_some()))
-    };
-    let read = plan.iter().filter(|n| read_in(n)).count();
+    // Count attempted reads, including failures, however the walk ended.
+    let read = got.iter().filter(|(n, _)| plan.contains(n)).count();
     m.seen.extra.due_walk = Some((plan.into(), read, kept, early));
 }
 
