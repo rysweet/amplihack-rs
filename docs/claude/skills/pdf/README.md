@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PDF skill provides comprehensive PDF manipulation capabilities for Claude Code, enabling text and table extraction, PDF creation, document merging/splitting, and form handling. This is the first Office skill integrated into amplihack, establishing the foundation for the broader Office skills integration.
+The PDF skill provides comprehensive PDF manipulation capabilities for Claude Code, enabling text and table extraction, PDF creation, document merging/splitting, and form handling.
 
 ## Capabilities
 
@@ -32,7 +32,7 @@ The PDF skill follows amplihack's brick philosophy:
 ## Quick Start
 
 1. Install dependencies (see [DEPENDENCIES.md](DEPENDENCIES.md))
-2. Verify installation: `python ../common/verification/verify_skill.py pdf`
+2. Run the [dependency checks](DEPENDENCIES.md#verification)
 3. Use the skill in Claude Code conversations
 
 Example conversation:
@@ -48,7 +48,6 @@ Claude: [Uses PDF skill to extract tables with pdfplumber and saves to .xlsx]
 - **README.md**: This file - amplihack-specific integration notes
 - **DEPENDENCIES.md**: Complete dependency documentation with installation instructions
 - **examples/**: Practical usage examples
-- **tests/**: Verification tests that skip gracefully if dependencies missing
 
 ## Dependencies
 
@@ -120,7 +119,7 @@ This integration follows amplihack's core principles:
 
 **ImportError for dependencies:**
 
-1. Run verification script: `python ../common/verification/verify_skill.py pdf`
+1. Run the [package checks](DEPENDENCIES.md#python-packages)
 2. Install missing dependencies from DEPENDENCIES.md
 3. Re-run tests to confirm
 
@@ -158,6 +157,4 @@ The PDF skill is provided by Anthropic under their proprietary license. See SKIL
 
 ---
 
-**Integration Status**: Complete (PR #1)
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project

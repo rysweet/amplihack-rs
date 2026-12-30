@@ -116,17 +116,3 @@ cat /tmp/amplihack-workstreams/log-100.txt
 # Clean up your run's workstreams whose PRs have merged, keeping the logs
 amplihack multitask cleanup workstreams.json
 ```
-
-## Production Results
-
-**Recipe Runner follow-up work (2026-02-14)**:
-
-| Issue | Branch                             | Task                   | Result   | Runtime |
-| ----- | ---------------------------------- | ---------------------- | -------- | ------- |
-| #2288 | feat/ultrathink-recipe-integration | Ultrathink integration | PR #2295 | ~75min  |
-| #2289 | feat/recipe-test-coverage          | Test coverage 3:1      | PR #2296 | ~60min  |
-| #2290 | feat/recipe-cli-integration        | CLI commands           | PR #2297 | ~90min  |
-| #2291 | feat/copilot-sdk-adapter           | Copilot SDK            | Failed   | N/A     |
-| #2292 | feat/recipe-integration-tests      | Integration tests      | PR #2303 | ~60min  |
-
-**Success rate**: 4/5 (80%) - meets the >80% acceptance criterion.

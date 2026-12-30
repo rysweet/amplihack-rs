@@ -1439,13 +1439,13 @@ Journalistic analysis rests on fundamental principles:
 - **Resources**: Fact-checking, ethics, journalism training
 - **Fact-Checking**: PolitiFact (Truth-O-Meter)
 
-### Journalism Ethics and Standards (2025)
+### Journalism Ethics and Standards
 
 #### SPJ Code of Ethics
 
 - [SPJ Code of Ethics](https://www.spj.org/spj-code-of-ethics/) - Most widely used code in journalism today
 - [Explore SPJ: Ethics](https://www.spj.org/ethics/) - Comprehensive ethics resources
-- [SPJ Ethics Week 2025](https://www.spj.org/spj-ethics-week/) - Annual focus on responsible reporting values
+- [SPJ Ethics Week](https://www.spj.org/spj-ethics-week/) - Annual focus on responsible reporting values
 - [Journalism Organizations Ethics Statement 2025](https://www.spj.org/journalism-organizations-unite-to-defend-ethics-integrity-during-ethics-week-2025/) - Coalition of 50+ organizations defending ethical journalism
 
 #### Columbia Journalism Review Resources

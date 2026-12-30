@@ -161,37 +161,6 @@ pdftk --version
 tesseract --version
 ```
 
-### Automated Verification
-
-Use the verification script to check all dependencies:
-
-```bash
-cd .claude/skills
-bash scripts/check-skills-no-missing-helpers.sh
-```
-
-Expected output:
-
-```
-Verifying pdf skill dependencies...
-
-Python packages:
-  pypdf: Installed
-  pdfplumber: Installed
-  reportlab: Installed
-  pandas: Installed
-  pytesseract: Installed (or Not installed)
-  pdf2image: Installed (or Not installed)
-
-System commands:
-  pdftotext: Available (or Not available)
-  qpdf: Available (or Not available)
-  pdftk: Available (or Not available)
-  tesseract: Available (or Not available)
-
-✓ pdf skill is ready (or ✗ pdf skill is missing dependencies)
-```
-
 ## Dependency Details
 
 ### pypdf
@@ -532,5 +501,4 @@ All dependencies are permissive licenses compatible with commercial use.
 
 ---
 
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project

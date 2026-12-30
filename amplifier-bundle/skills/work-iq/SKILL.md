@@ -166,4 +166,4 @@ Setup, the bridge command, WSL detection and limits are in [reference.md](./refe
 - [NPM Package](https://www.npmjs.com/package/@microsoft/workiq)
 - [Admin Consent Overview](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/user-admin-consent-overview)
 
-**Version:** 1.0.0 | **Updated:** 2026-01-23
+**Version:** 1.0.0

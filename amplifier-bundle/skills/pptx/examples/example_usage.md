@@ -585,5 +585,4 @@ Layouts: Charts in right column, insights in left
 
 ---
 
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project

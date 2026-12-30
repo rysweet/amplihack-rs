@@ -19,12 +19,8 @@ Where "resource accumulation" includes:
 - Subprocess/thread handles not joined or reaped
 - Database connections or sessions not returned to pool
 
-## Origin
-
-These patterns were identified through production incidents on a Rust daemon
-(Simard) that grew from 1G to 32G RSS within 16-24h, requiring periodic
-restarts. Five root causes were found — all variants of the same meta-bug:
-**something grew each cycle and nothing shrank it**.
+Check what grows each cycle and what releases it. Even a small allocation can
+exhaust memory if the daemon retains it on every iteration.
 
 ## Detection Focus
 
@@ -35,7 +31,7 @@ Look for `HashMap`, `Vec`, `BTreeMap`, or custom containers that:
 - Have `insert()`, `push()`, `extend()` calls inside recurring logic (event loops, request handlers, scheduled tasks)
 - Lack corresponding `remove()`, `retain()`, `drain()`, `clear()`, or capacity-check eviction
 
-**Severity**: HIGH — this is the #1 cause of daemon memory leaks.
+**Severity**: HIGH — retained entries can grow without bound.
 
 ```rust
 // BAD: grows forever

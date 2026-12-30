@@ -336,11 +336,3 @@ See `decision-framework.md` for detailed decision criteria.
 ### Issue: Complex debugging
 
 **Solution**: Add logging at integration boundaries, use telemetry for both systems
-
-## Future Integration Opportunities
-
-1. **Unified telemetry**: Single dashboard for both systems
-2. **Shared context store**: Centralized conversation history
-3. **Cross-system tools**: amplihack agents callable as Agent Framework tools
-4. **Hybrid workflows**: Workflow definitions that span both systems
-5. **Automatic routing**: System auto-selects based on task requirements

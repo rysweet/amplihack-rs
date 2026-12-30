@@ -203,4 +203,4 @@ For detailed error scenarios and troubleshooting, see `~/.amplihack/.claude/scen
 
 ---
 
-**Version:** 1.0.0 | **Updated:** 2025-11-24 | **Maintainer:** amplihack team
+**Version:** 1.0.0 | **Maintainer:** amplihack team

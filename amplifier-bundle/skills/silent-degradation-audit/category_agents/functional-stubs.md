@@ -334,12 +334,12 @@ A finding is valid if:
 - Methods with clear names like `stub_*` or `mock_*`
 - Interface default implementations (intentionally minimal)
 
-## Battle-Tested Insights (from CyberGym ~250 bug audit)
+## Audit priorities
 
-1. **Most common**: Empty collection returns (40% of Category F findings)
-2. **Most dangerous**: Payment/auth stubs in production (30%)
-3. **Most overlooked**: Parameters silently ignored (20%)
-4. **Most fixable**: Add NotImplementedError to make stub explicit (60% quick wins)
+1. **Check**: Empty collection returns
+2. **High risk**: Payment/auth stubs in production
+3. **Also check**: Parameters silently ignored
+4. **Remedy**: Add NotImplementedError to make stub explicit
 
 ## Detection Heuristics
 

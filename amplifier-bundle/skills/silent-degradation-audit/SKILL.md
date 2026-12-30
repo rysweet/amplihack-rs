@@ -10,7 +10,7 @@ description: |
 
 ## Overview
 
-Production-ready skill for detecting silent degradation across codebases. Uses multi-wave audit system with 6 specialized category agents, multi-agent validation panel, and convergence detection. Battle-tested on CyberGym codebase (~250 bugs found).
+Production-ready skill for detecting silent degradation across codebases. Uses multi-wave audit system with 6 specialized category agents, multi-agent validation panel, and convergence detection.
 
 ## When to Use This Skill
 
@@ -605,15 +605,3 @@ Audit codebase incrementally:
 - `README.md` - Quick start guide
 - `category_agents/` - Individual category agent documentation
 - `validation_panel/` - Validation panel specifications
-
-## Changelog
-
-### Version 1.0.0 (2025-02-24)
-
-- Initial release
-- 6 category agents (A-F)
-- Multi-agent validation panel (2/3 consensus)
-- Convergence detection (dual thresholds)
-- Language-agnostic (9 languages)
-- Battle-tested on CyberGym (~250 bugs)
-- Integration modes: standalone + sub-loop

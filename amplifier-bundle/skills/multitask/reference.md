@@ -178,12 +178,3 @@ Ctrl+C terminates all running workstreams gracefully (SIGTERM, then SIGKILL afte
 ### Clone Failures
 
 If a branch does not exist or the clone fails, `add()` raises and that workstream is not launched.
-
-## Proven Results
-
-**First production use** (2026-02-14, Recipe Runner follow-up):
-
-- 5 workstreams launched in parallel
-- 4/5 PRs created successfully (#2295, #2296, #2297, #2303)
-- 1 failure (#2291 Copilot SDK - stopped mid-workflow)
-- Average runtime: 60-90 minutes per workstream

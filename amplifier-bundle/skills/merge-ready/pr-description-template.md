@@ -2,7 +2,7 @@
 
 Copy these sections into the readiness report comment and replace every placeholder with actual evidence. Use platform-neutral wording for shared evidence, then include the GitHub or Azure DevOps/AzDO details that apply.
 
-Keep the marker line exactly as written, as the first line of the comment: a later run finds the comment by it and updates it in place (#2477). The description keeps only what stays true after the merge, what changed and why, because it becomes the commit message on the base branch (#2056).
+Keep the marker line exactly as written, as the first line of the comment: a later run finds the comment by it and updates it in place. The description keeps only what stays true after the merge, what changed and why, because it becomes the commit message on the base branch.
 
 <!-- merge-ready-report: everything from this line down is the pre-merge readiness report and is left out of the squash or merge commit -->
 ## Merge readiness

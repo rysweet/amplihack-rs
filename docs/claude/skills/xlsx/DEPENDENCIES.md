@@ -179,30 +179,6 @@ Expected output:
 LibreOffice 7.5.3.2 10(Build:2)
 ```
 
-### Automated Verification
-
-Use the provided verification script:
-
-```bash
-cd .claude/skills
-python common/verification/verify_skill.py xlsx
-```
-
-Expected output if all dependencies installed:
-
-```
-Verifying xlsx skill dependencies...
-
-Python packages:
-  pandas: Installed
-  openpyxl: Installed
-
-System commands:
-  soffice: Available
-
-✓ xlsx skill is ready
-```
-
 ## Troubleshooting
 
 ### LibreOffice Not Found
@@ -383,4 +359,4 @@ For automated testing in CI environments:
 - **pandas documentation**: https://pandas.pydata.org/docs/
 - **openpyxl documentation**: https://openpyxl.readthedocs.io/
 - **LibreOffice documentation**: https://documentation.libreoffice.org/
-- **Verification script**: `~/.amplihack/.claude/skills/common/verification/verify_skill.py`
+- [Dependency verification](#dependency-verification)

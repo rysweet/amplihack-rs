@@ -51,7 +51,7 @@ The destination `<hostname>` must be an azlin-managed VM (reachable via
    - The **active** `~/.copilot/session-state/<id>/` directory only
    - `~/.simard/` **only** when `--include-simard` is passed. It is host-local
      runtime state, not session state, and the destination is often a live
-     Simard host whose own store must not be replaced (issue #1166).
+     Simard host whose own store must not be replaced.
 4. Ships the tarball to the destination via `azlin cp`, extracts it.
 5. Verifies `gh auth`, `copilot --version`, and session-state integrity.
 6. Runs a final delta `rsync` of the active session-state to capture

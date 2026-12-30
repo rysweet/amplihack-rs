@@ -181,37 +181,6 @@ pdftoppm -v
 pdfinfo -v
 ```
 
-### Automated Verification
-
-Use the verification script to check all dependencies:
-
-```bash
-cd .claude/skills
-python common/verification/verify_skill.py pptx
-```
-
-Expected output:
-
-```
-Verifying pptx skill dependencies...
-
-Python packages:
-  markitdown: Installed
-  python-pptx: Installed
-  defusedxml: Installed
-
-Node.js packages:
-  pptxgenjs: Installed
-  playwright: Installed
-  sharp: Installed
-
-System commands:
-  soffice: Available
-  pdftoppm: Available
-
-✓ pptx skill is ready
-```
-
 ## Dependency Details
 
 ### markitdown
@@ -630,5 +599,4 @@ sudo apt-get install -y libreoffice poppler-utils  # Linux
 
 ---
 
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project

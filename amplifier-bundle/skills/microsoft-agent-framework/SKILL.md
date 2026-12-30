@@ -10,7 +10,7 @@ description: |
 
 Model IDs in these examples are configuration placeholders. Replace `<configured-model>` (and any primary/fallback variants) with models available to the selected provider and runtime; use the user’s configuration rather than a skill-defined default.
 
-**Version**: 0.1.0-preview | **Last Updated**: 2025-11-15 | **Framework Version**: 0.1.0-preview
+**Framework Version**: 0.1.0-preview
 **Languages**: Python 3.10+, C# (.NET 8.0+) | **License**: MIT
 
 ## Quick Reference
@@ -24,7 +24,7 @@ Microsoft Agent Framework is an open-source platform for building production AI 
 - Python: `pip install agent-framework-core --pre`
 - C#: `dotnet add package Microsoft.Agents.AI --prerelease`
 
-**Repository**: https://github.com/microsoft/agent-framework (5.1k stars)
+**Repository**: https://github.com/microsoft/agent-framework
 
 ---
 
@@ -433,19 +433,12 @@ For detailed information, see:
 
 ## Working Examples
 
-- `@examples/01-basic-agent.py` - Simple conversational agent
-- `@examples/02-tool-integration.py` - Agent with function calling
-- `@examples/03-simple-workflow.py` - Multi-agent workflow
 - `@examples/04-basic-agent.cs` - C# agent implementation
 - `@examples/05-tool-integration.cs` - C# tool integration
 - `@examples/06-simple-workflow.cs` - C# workflow example
 
 ## Maintenance
 
-Check framework freshness: `python @GitHub release/documentation freshness check`
+Check the framework release notes against the tracked version each month and at each release.
 
-Current version tracking: `@metadata/version-tracking.json`
-
----
-
-**Token Count**: ~4,200 tokens (under 4,800 limit)
+Version tracking: `@metadata/version-tracking.json`

@@ -241,12 +241,12 @@ A finding is valid if:
 - Background work with explicit monitoring (metrics + alerts)
 - Fire-and-forget patterns with clear documentation
 
-## Battle-Tested Insights (from CyberGym ~250 bug audit)
+## Audit priorities
 
-1. **Most common**: Fire-and-forget async without error handling (45%)
-2. **Most dangerous**: Queue consumers dying silently (30%)
-3. **Most overlooked**: Cron jobs failing without alerting (15%)
-4. **Most fixable**: Add try/catch with logging in background handlers (85% quick wins)
+1. **Check**: Fire-and-forget async without error handling
+2. **High risk**: Queue consumers dying silently
+3. **Also check**: Cron jobs failing without alerting
+4. **Remedy**: Add try/catch with logging in background handlers
 
 ## Red Flags
 

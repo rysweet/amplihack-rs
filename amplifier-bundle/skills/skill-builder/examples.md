@@ -2,8 +2,6 @@
 
 Comprehensive examples of creating Claude Code skills using the skill-builder.
 
-**Last Updated**: 2025-11-15
-
 ---
 
 ## Basic Examples
@@ -982,25 +980,14 @@ Enterprise-grade log analysis with ML-powered anomaly detection.
    git commit -m "docs: Update skill-builder reference documentation"
    ```
 
-### Sync Mechanism (Manual for Now)
-
-**Current Approach**:
+### Manual Sync
 
 - Manual quarterly reviews
 - Check official docs for changes
 - Update reference.md and examples.md
 - Version history tracking
 
-**Future Enhancement**:
-
-- Automated doc scraping
-- Change detection
-- PR generation for updates
-- CI-driven validation
-
 ---
 
 **Maintainer**: amplihack framework
-**Last Review**: 2025-11-15
-**Next Review Due**: 2026-02-15 (Quarterly)
 **Sources**: 10 official and community documentation links

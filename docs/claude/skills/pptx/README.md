@@ -2,7 +2,7 @@
 
 ## Overview
 
-The PPTX skill provides comprehensive PowerPoint presentation capabilities for Claude Code, enabling presentation creation, editing, analysis, and template-based workflows. This is the fourth and final Office skill integrated into amplihack, completing the full suite of document manipulation capabilities.
+The PPTX skill provides comprehensive PowerPoint presentation capabilities for Claude Code, enabling presentation creation, editing, analysis, and template-based workflows.
 
 ## Capabilities
 
@@ -30,7 +30,7 @@ The PPTX skill follows amplihack's brick philosophy:
 ## Quick Start
 
 1. Install dependencies (see [DEPENDENCIES.md](DEPENDENCIES.md))
-2. Verify installation: `python ../common/verification/verify_skill.py pptx`
+2. Run the [dependency checks](DEPENDENCIES.md#verification)
 3. Use the skill in Claude Code conversations
 
 Example conversation:
@@ -48,7 +48,6 @@ Claude: [Uses PPTX skill to create presentation with custom color palette and la
 - **scripts/**: PPTX-specific scripts (thumbnail.py, rearrange.py, inventory.py, replace.py, html2pptx.js)
 - **ooxml/**: Symlink to ../common/ooxml for shared OOXML manipulation scripts
 - **examples/**: Practical usage examples
-- **tests/**: Verification tests that skip gracefully if dependencies missing
 
 ## Dependencies
 
@@ -192,7 +191,7 @@ See [../common/ooxml/README.md](../common/ooxml/README.md) for OOXML infrastruct
 
 **ImportError for dependencies:**
 
-1. Run verification script: `python ../common/verification/verify_skill.py pptx`
+1. Run the [package checks](DEPENDENCIES.md#python-packages)
 2. Install missing dependencies from DEPENDENCIES.md
 3. Re-run tests to confirm
 
@@ -244,7 +243,4 @@ The PPTX skill is provided by Anthropic under their proprietary license. See SKI
 
 ---
 
-**Integration Status**: Complete (PR #4)
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project
-**Completion Milestone**: ALL 4 Office skills now integrated (PDF, XLSX, DOCX, PPTX)

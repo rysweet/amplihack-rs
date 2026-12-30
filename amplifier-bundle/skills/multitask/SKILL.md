@@ -3,7 +3,6 @@ name: multitask
 description: |
   Execute multiple independent development tasks in parallel using subprocess isolation.
   Each task runs in a clean /tmp clone with Recipe Runner code-enforced workflow execution.
-  Proven pattern: 4/5 PRs created successfully in first production use.
 version: 1.0.0
 auto_activates:
   - "parallel workstreams"
@@ -88,7 +87,7 @@ Report: PR numbers, success/failure, runtime
 ### Critical Implementation Details
 
 1. **`/tmp` clones** (not worktrees): Worktree symlinks confuse nested Claude sessions. Clean clones avoid this.
-2. **`--subprocess-safe`**: Classic mode passes this flag to skip staging/env updates, preventing concurrent write races on `~/.amplihack/.claude/` (issue #2567).
+2. **`--subprocess-safe`**: Classic mode passes this flag to skip staging/env updates, preventing concurrent write races on `~/.amplihack/.claude/`.
 3. **Recipe Runner adapter**: `CLISubprocessAdapter` shells out to `claude -p` for each agent step within the recipe (no `amplihack` wrapper, so no staging race).
 4. **Child env cleanup**: The shared `build_child_env()` utility strips blocking env vars and propagates session tree context.
 
@@ -109,7 +108,7 @@ amplihack recipe run amplifier-bundle/recipes/default-workflow.yaml \
 ### Classic Mode
 
 Falls back to single-session prompt-based execution with `--subprocess-safe`
-to avoid concurrent staging races (see issue #2567):
+to avoid concurrent staging races:
 
 ```bash
 amplihack claude --subprocess-safe -- -p "@TASK.md Execute autonomously following the default-workflow skill/recipe."

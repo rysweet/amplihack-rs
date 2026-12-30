@@ -68,15 +68,11 @@ knowledge of:
 
 ## Integration with Existing Infrastructure
 
-This is Phase-1 of the formal-verification effort tracked in issue #4610: a
-reusable skill plus a durable applicability assessment. It complements the
-existing `tla-plus-expert` skill -- TLA+ verifies concurrent/distributed
-*designs*, while Verus verifies the *Rust implementation* that realizes them.
+The `tla-plus-expert` skill checks concurrent and distributed *designs*.
+Verus checks the *Rust implementation* that realizes them.
 
-No Verus toolchain or CI wiring is introduced in this phase. Whether and where to
-adopt Verus in the build (annotating specific functions, adding a verification
-gate) is a Phase-2 decision, gated on the assessment's recommendation. The
-durable comparison and phased plan live in the formal-methods assessment:
+This skill does not install Verus or add a CI check. Before choosing functions
+to annotate or adding a verification gate, consult the assessment in
 [Verus vs Lean 4 vs TLA+ for Rust](https://github.com/rysweet/amplihack-rs/blob/main/docs/formal-methods/verus-vs-lean-vs-tla-for-rust.md).
 
 ## Usage Examples
@@ -105,4 +101,3 @@ durable comparison and phased plan live in the formal-methods assessment:
 - Verus standard library (`vstd`): https://verus-lang.github.io/verus/verusdoc/vstd/
 - auto-verus (proof synthesis): https://github.com/microsoft/verus-proof-synthesis
 - Formal-methods assessment: [docs/formal-methods/verus-vs-lean-vs-tla-for-rust.md](https://github.com/rysweet/amplihack-rs/blob/main/docs/formal-methods/verus-vs-lean-vs-tla-for-rust.md)
-- Issue #4610: formal verification for Simard's Rust (Verus / auto-verus / Lean 4 vs TLA+)

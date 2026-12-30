@@ -99,10 +99,6 @@ quality-audit-workflow → Phase 2 → silent-degradation-audit
 
 Python, JavaScript, TypeScript, Rust, Go, Java, C#, Ruby, PHP
 
-## Battle-Tested
-
-Used on CyberGym codebase, found ~250 bugs across all 6 categories.
-
 ## Documentation
 
 - `SKILL.md` - Complete documentation

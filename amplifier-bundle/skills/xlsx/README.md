@@ -205,8 +205,6 @@ For issues or questions:
 
 ## Related Skills
 
-- **PDF Skill**: For PDF manipulation and extraction (planned)
-- **DOCX Skill**: For Word document creation (planned)
-- **PPTX Skill**: For PowerPoint presentations (planned)
-
-See `~/.amplihack/.claude/skills/INTEGRATION_STATUS.md` for current integration status.
+- **PDF Skill**: For PDF manipulation and extraction
+- **DOCX Skill**: For Word document creation
+- **PPTX Skill**: For PowerPoint presentations
