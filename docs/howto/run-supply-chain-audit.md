@@ -4,8 +4,8 @@ The `supply-chain-audit` skill audits your repository's full build and deploymen
 supply chain for security vulnerabilities. It auto-detects which ecosystems are
 present and audits only relevant dimensions.
 
-**Motivated by**: the March 2026 Trivy supply chain compromise, where 75 of 76
-`aquasecurity/trivy-action` tags were force-pushed with attacker-controlled code.
+An action tag can move to another commit. Pin actions to full commit hashes
+to keep the reviewed code in the build.
 
 ## Quick Start
 
@@ -37,8 +37,6 @@ The skill auto-detects ecosystems from signal files:
 | `package.json`                            | Node.js / npm lock files                              |
 | `go.mod`                                  | Go module integrity                                   |
 | `Dockerfile*`                             | Container base image pinning                          |
-| `.github/dependabot.yml`, `renovate.json` | Automation bot configuration _(planned)_              |
-| `.github/CODEOWNERS`                      | Branch protection and governance _(planned)_          |
 
 Only ecosystems with signal files present are audited — no false positives for
 absent technologies.
@@ -144,6 +142,5 @@ and posts findings as a PR comment
 
 - Skill definition: [`amplifier-bundle/skills/supply-chain-audit/SKILL.md`](../../amplifier-bundle/skills/supply-chain-audit/SKILL.md)
 - API & schema reference: [`docs/reference/supply-chain-audit-api.md`](../reference/supply-chain-audit-api.md)
-- Issue: [#3440](https://github.com/rysweet/amplihack-rs/issues/3440)
 - Dimension checks, report format, and eval scenarios (Scenario A/B/C) are
   documented in `SKILL.md` ("12 Audit Dimensions", "Evaluation Scenarios").

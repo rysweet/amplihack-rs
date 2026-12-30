@@ -1,8 +1,6 @@
 # How to Configure Resumable Workstream Timeouts
 
 > [Home](../index.md) > How-To > Configure Resumable Workstream Timeouts
->
-> **Shipped in issue #4032:** This guide covers the implemented configuration and resume contract for resumable multitask workstream timeouts.
 
 This guide shows how to set runtime budgets, preserve workstream identity, inspect saved state, and resume a timed-out workstream without losing its worktree.
 
@@ -16,10 +14,10 @@ Minimum prerequisites:
 
 - the repository is writable
 - the same `issue` value identifies the same workstream across runs
-- your automation keeps the same `tmp_base` between the initial run and the resume run
+- both runs use the same system temporary directory (`TMPDIR` on Unix)
 - you understand which runtime budget and timeout policy you want before launching the workstream
 
-If `tmp_base` changes between runs, the worktree can still exist, but the orchestrator will not find its durable state automatically.
+The orchestrator looks for saved state under `amplihack-workstreams` in the system temporary directory. Changing that directory can hide a preserved workstream.
 
 ---
 
@@ -30,39 +28,16 @@ Use `max_runtime` when you want timeout to behave like a resumable lifecycle tra
 ### CLI
 
 ```bash
-python .claude/skills/multitask/orchestrator.py workstreams.json \
+amplihack multitask run workstreams.json \
   --max-runtime 14400 \
   --timeout-policy interrupt-preserve
 ```
 
-### Recipe context
-
-```bash
-amplihack recipe run smart-orchestrator \
-  -c "task_description=fix resumable timeout handling" \
-  -c "repo_path=/home/user/src/amplihack" \
-  -c "max_runtime=14400" \
-  -c "timeout_policy=interrupt-preserve"
-```
-
-### Environment defaults
-
-```bash
-export AMPLIHACK_MAX_RUNTIME=14400
-export AMPLIHACK_TIMEOUT_POLICY=interrupt-preserve
-```
-
-The default runtime budget is still `7200` seconds, but it becomes only a default. It is no longer a destructive hard-coded path.
-
 ### Precedence
 
-For issue #4032, specific inputs beat general defaults:
-
-1. Per-workstream JSON overrides win for that workstream.
-2. Explicit CLI flags win for the whole multitask run when no per-workstream override exists.
-3. Recipe context passed in by `smart-orchestrator` seeds run-wide defaults when CLI flags are absent.
-4. Environment variables provide ambient defaults.
-5. Built-in fallback remains `7200` seconds.
+For a new workstream, `max_runtime` and `timeout_policy` in JSON take
+precedence over the CLI flags. The defaults are `7200` seconds and
+`continue-preserve`. On resume, saved values override the new settings.
 
 ---
 
@@ -70,14 +45,14 @@ For issue #4032, specific inputs beat general defaults:
 
 | Policy               | Effect                                                                                                                                | When to use it                                                                                                     |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `interrupt-preserve` | Terminate the current subprocess, write resumable state, and require an explicit rerun to continue.                                   | Default. Best when you want deterministic stop-and-resume behavior.                                                |
-| `continue-preserve`  | Write resumable state when the runtime budget is crossed, but let the subprocess keep running until it exits or is interrupted later. | Best when the child process can finish cleanly on its own and you still want durable timeout metadata immediately. |
+| `interrupt-preserve` | Mark the workstream resumable. Interrupt the child only if its process identity is confirmed and its log is idle. | Use when an idle child should stop. |
+| `continue-preserve` | Mark the workstream resumable and let the child run. Its exit can update the state. | Default. Use when the child can finish independently. |
 
 ---
 
 ## 3. Keep Workstream Identity Stable
 
-The preserved workstream is keyed by its `issue` value. A rerun must reuse that same `issue` and the same `tmp_base` or it is a different workstream.
+Use the same positive `issue` number and temporary directory on each run.
 
 Example workstream config:
 
@@ -85,9 +60,9 @@ Example workstream config:
 [
   {
     "issue": 4032,
-    "branch": "fix/issue-4032-resumable-timeouts",
-    "description": "Preserve worktrees after timeout",
-    "task": "Continue from review feedback if the runtime budget expires during pre-commit",
+    "branch": "fix/restore-settings",
+    "description": "Restore saved settings",
+    "task": "Preserve user settings during an update",
     "recipe": "default-workflow",
     "max_runtime": 14400,
     "timeout_policy": "interrupt-preserve"
@@ -99,15 +74,15 @@ Use per-workstream overrides when one stream is expected to run much longer than
 
 ---
 
-## 4. Keep `tmp_base` Stable
+## 4. Keep the temporary directory stable
 
 Resumable timeout handling persists state under:
 
 ```text
-<tmp_base>/state/
+<system temporary directory>/amplihack-workstreams/state/
 ```
 
-With the default temporary base that becomes:
+For example, with `/tmp` as the system temporary directory:
 
 ```text
 /tmp/amplihack-workstreams/state/
@@ -122,7 +97,7 @@ Typical preserved files:
 /tmp/amplihack-workstreams/state/ws-4032.progress.json
 ```
 
-Do not delete `tmp_base`, `ws-*`, or `state/` between the timeout and the resume run.
+Keep the work directory and its state together between attempts.
 
 ---
 
@@ -143,7 +118,7 @@ Example output:
   "cleanup_eligible": false,
   "current_step": "step-12-run-precommit",
   "checkpoint_id": "checkpoint-after-review-feedback",
-  "worktree_path": "/home/user/src/amplihack-rs/worktrees/fix/issue-4032-resumable-timeouts",
+  "worktree_path": "/home/user/src/amplihack-rs/worktrees/fix/restore-settings",
   "log_file": "/tmp/amplihack-workstreams/log-4032.txt"
 }
 ```
@@ -154,53 +129,48 @@ That file is the resume contract. The orchestrator does not need to reconstruct 
 
 ## 6. Resume from the Latest Preserved Checkpoint
 
-The common case is automatic resume: rerun the same workstream identity and let the orchestrator reuse the saved state and worktree.
+First confirm the original child has exited. Rerun with the same issue and temporary directory. The orchestrator reuses an existing work directory when it finds saved state that is ineligible for cleanup.
 
 ```bash
-python .claude/skills/multitask/orchestrator.py workstreams.json \
+amplihack multitask run workstreams.json \
   --max-runtime 14400 \
   --timeout-policy interrupt-preserve
 ```
 
 If the saved state points at `checkpoint-after-implementation` or `checkpoint-after-review-feedback`, the nested `default-workflow` run resumes from that named boundary instead of replaying the full workflow.
 
-The docs intentionally do not promise arbitrary step-based resume or a public `resume_from_*` input surface.
+An empty `checkpoint_id` gives the workflow no named boundary to resume from.
 
 ---
 
 ## 7. Read the Heartbeat Instead of Guessing
 
-Heartbeat output exposes the per-workstream fields you need for automation:
-
-- `lifecycle_state`
-- `step`
-- `checkpoint_id`
-- `worktree_path`
-- `log_path`
-
-Use those fields to decide whether to resume, wait, or mark a workstream abandoned. Do not parse human-written log lines to infer lifecycle transitions.
-
-For compatibility, the top-level heartbeat summary can keep the legacy `running/completed/failed/total` buckets during rollout. A resumable timeout may still increment `failed` in that summary even though the per-workstream `lifecycle_state` is `timed_out_resumable`.
+The JSON heartbeat on stderr gives elapsed time and counts for `running`,
+`completed`, `failed` and `total`. Read `lifecycle_state`, `current_step`,
+`checkpoint_id`, `worktree_path` and `log_file` from the saved state for
+each workstream. A summary count alone cannot tell you whether to resume.
 
 ---
 
 ## 8. Know What Cleanup Will and Will Not Delete
 
-Cleanup only removes workstreams whose lifecycle state is cleanup-eligible.
+Automatic cleanup checks the lifecycle state after the subprocess exits.
 
-Cleanup **does** remove:
+These states are eligible for automatic cleanup:
 
 - `completed`
 - `failed_terminal`
 - `abandoned`
 
-Cleanup **does not** remove:
+These states are preserved:
 
 - `timed_out_resumable`
 - `interrupted_resumable`
 - `failed_resumable`
 
-That rule applies to monitoring cleanup, startup cleanup, and explicit cleanup passes.
+Explicit `amplihack multitask cleanup` checks for a merged PR on the branch
+and an existing work directory, regardless of lifecycle state. Preview it
+with `amplihack multitask cleanup workstreams.json --dry-run`.
 
 ---
 

@@ -1,7 +1,6 @@
 ---
 title: "How to Configure the Copilot Parity Control Plane"
 description: "Configure hook engine selection, Rust runner discovery, XPIA validation, and nested Copilot behavior for the parity control plane."
-last_updated: 2026-03-24
 review_schedule: as-needed
 owner: amplihack
 doc_type: howto

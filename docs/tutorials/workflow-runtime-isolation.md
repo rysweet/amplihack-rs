@@ -3,8 +3,6 @@
 This tutorial shows how a workflow keeps generated runtime output out of a task
 worktree while preserving strict Artifact Guard behavior.
 
-Updated: 2026-06-19
-
 ## What you will learn
 
 - Run `default-workflow` with the default external runtime root.

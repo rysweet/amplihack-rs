@@ -1,8 +1,6 @@
 ---
 title: Run recipe::run Tests Inside a Recipe Session
 type: howto
-updated: 2026-11-09
-related: issue #1984, issue #2033
 ---
 
 # Run recipe::run Tests Inside a Recipe Session
@@ -10,16 +8,8 @@ related: issue #1984, issue #2033
 The `recipe::run` unit tests in `amplihack-cli` start a fake recipe runner as
 a child process. When the tests themselves run inside a recipe run (a QA step,
 a pre-push hook started by a recipe, or an agent's step), the outer run's
-`AMPLIHACK_*` variables used to reach that child. The child then joined the
-outer run's session tree and run directory instead of its own (#1984).
-
-Which tests fail because of the leak is still to be confirmed by reproducing
-#1984. `test_execute_recipe_via_rust_times_out_hung_runner` is the expected
-one; this guide will name it as a confirmed case only once the reproduction
-shows it. If the reproduction shows the stall comes from a variable that is
-not in the list below, the list and this guide change with it.
-
-The tests now remove those variables before they start a child. This guide
+`AMPLIHACK_*` variables can cause that child to join the outer session tree
+and use its run directory. Clear the outer identity before launch. This guide
 shows how to run the tests from inside a recipe session and how to write a new
 test that starts a runner.
 
@@ -111,7 +101,7 @@ Do not write a new list of `AMPLIHACK_*` names in a test. Add the name to
 ## The regression test
 
 `test_execute_recipe_via_rust_child_sees_no_outer_run_identity` in
-`tests_execute.rs` guards #1984:
+`tests_execute.rs` checks the child's environment:
 
 1. It takes `env_lock()` and sets all 7 variables to values a real outer run
    would have:
@@ -130,15 +120,9 @@ Do not write a new list of `AMPLIHACK_*` names in a test. Add the name to
 
 Why these values: `execute.rs` always sets `AMPLIHACK_SESSION_DEPTH` and
 `AMPLIHACK_MAX_DEPTH` on the child, and gives it new tree and run-ID values.
-With placeholder strings such as `outer-…`, "no printed value equals an outer
-value" would pass even without the fix. Non-numeric depth values also send the
-child through the #1326 "nothing corroborates it" path, which is not the #1984
-path. Numeric depth at the limit and a real outer run directory make the test
-fail on the code before the fix.
-
-The test must be shown to fail on the code before the fix. Run it against
-that code once and record the failure output in the pull request, the same way
-as the mutation check for the drift guard.
+Placeholder values can pass this check even if the child inherits the
+outer identity. Non-numeric depth values are ignored. Use a numeric depth
+at the limit and a real outer run directory to exercise the refusal.
 
 The test reads no clock and waits only for the child to exit. Run it alone:
 
@@ -171,14 +155,12 @@ name that names a run and is not in `OUTER_RUN_IDENTITY_VARS` belongs there;
 add it to the constant (and, if a real QA step must clear it too, to the shell
 helper's run-identity list).
 
-**A test now misses `AMPLIHACK_RUN_DIR` it used to read.** The test was
-reading the outer run's value. Set the value the test needs with
+**A test misses `AMPLIHACK_RUN_DIR`.** If it relied on the outer run's
+value, set the directory the test needs with
 `EnvGuard::set` after `clear_outer_run_env()`.
 
-**A test hangs or runs too long.** Do not raise its time limit. The 25-second
-limit and the "ran too long" assertion in the runner tests stay as they are;
-find which inherited variable or shared state the child is waiting on and
-isolate it.
+**A test hangs.** Check which inherited variable or shared state the child
+is waiting on and isolate it.
 
 ## Related
 

@@ -10,8 +10,7 @@ amplihack-rs evaluation framework.
 
 ## Quick Evaluation
 
-Run a complete evaluation using the programmatic API (CLI support is planned
-for a future release):
+Run a complete evaluation using the programmatic API:
 
 ```rust
 use amplihack_agent_eval::{HarnessConfig, run_harness};

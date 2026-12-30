@@ -2,7 +2,6 @@
 title: Clean up after recipe runs
 description: Locate, retain, remove, or archive run-owned files and recovery state, and see which folders cleanup keeps because they hold unsaved Git work.
 doc_type: howto
-last_updated: 2026-11-22
 ---
 
 # Clean Up After Recipe Runs
@@ -129,7 +128,7 @@ The run id is not the same as the **attempt id**. The runner retries an
 attempt that fails with a transient fault, such as a 529 response or a reset
 connection, and gives each attempt its own UUID. The attempt id is what
 `AMPLIHACK_RECIPE_RUN_ID` holds and what `run_id` in the JSON result of
-`amplihack recipe run --format json` reports, as in earlier releases. The run
+`amplihack recipe run --format json` reports. The run
 id is `run_folder_id` in that result, and the printed `Run ID:`. A run
 with no retry has one attempt; `run.json` lists every attempt id of the run
 under `attempts[].correlation_id`.
@@ -163,7 +162,7 @@ Every step of the run sees these variables:
 | `AMPLIHACK_WORK_ROOT` | The resolved work root. |
 | `AMPLIHACK_WORK_ROOT_EXPLICIT` | `1` or `0`; see below. The worktree helpers read this, so a work root that the runner exported by default does not move worktrees. |
 | `AMPLIHACK_RUN_ID` | The run id. |
-| `AMPLIHACK_RECIPE_RUN_ID` | The id of the current attempt (unchanged from earlier releases). |
+| `AMPLIHACK_RECIPE_RUN_ID` | The id of the current attempt. |
 | `AMPLIHACK_RUN_DIR` | `<work root>/runs/<run id>` |
 | `AMPLIHACK_WORKFLOW_RUNTIME_DIR` | `<run dir>/runtime` |
 | `AMPLIHACK_RUNTIME_ROOT` | `<run dir>/runtime` |
@@ -279,8 +278,8 @@ target	/home/you/.amplihack/work/targets/amplihack-precommit-target-5e6f7a8b9c0d
 ```
 
 Cleanup also accepts the older forms: a line with two fields, or three with an
-empty branch. Such a **legacy** target line comes from a hook older than
-#2039, names a target with a `-run-<run id>` suffix, and is handled by the
+empty branch. Such a **legacy** line names a target with a `-run-<run id>`
+suffix and is handled by the
 rules in [When a run is eligible for cleanup](#when-a-run-is-eligible-for-cleanup).
 
 Any other line is dropped when cleanup reads the file: four fields, six or
@@ -348,7 +347,7 @@ relative path, `base` prints the reason and the step stops with
 One exception remains. When the branch a run continues is checked out in the
 caller's own checkout, `default-workflow` step 4 creates an alias worktree,
 `<branch>--wt-<n>`, and that always goes under `<main checkout>/worktrees/`,
-because the #1762 planner and `workflow_alias_reuse.sh` look for it there.
+because the worktree planner and `workflow_alias_reuse.sh` look for it there.
 Alias worktrees are not recorded for the run, and cleanup does not remove
 them. Remove them with `git worktree remove` when you no longer need them.
 
@@ -380,32 +379,15 @@ retired, so a later failure or success continues to exclude older history.
 Deleting the latest attempt's detail means future recovery falls back
 fresh if that detail is needed.
 
-**Retirement tooling is unresolved.** Existing `amplihack cleanup`
-categories cover runtime files, worktrees, targets, and logs; they do not
-provide a coordinated recovery-retirement operation. No supported command
-or manual deletion procedure is specified for retiring sensitive recovery
-records. Deleting directories or markers manually cannot meet the
-concurrency contract. The planned `--fresh` flag only bypasses replay; it
-does not remove records.
-
-A supported retirement interface must coordinate with admission and
-imports, exclude active owners and in-progress imports, and durably preserve
-the latest-attempt sequence/tombstone before deleting detailed records.
-Interrupted retirement must not expose older history as eligible. Its
-selection/reporting contract must account for sensitive inherited copies
-in later attempts: retiring an ancestor does not erase those copies.
-Recovery records never authorize deleting external dependencies or
-worktrees. The command, locking protocol, and handling of interrupted
-retirement must be specified and implemented before publishing operational
-retirement instructions.
+`amplihack cleanup` does not retire recovery records. `--fresh` bypasses
+replay and leaves the records in place. Deleting markers by hand can let a
+run import an older attempt or interrupt an active import. Later attempts
+can hold copies even after the original is gone.
 
 Recovery copies can retain allowed prompts, typed context, outputs, and
 artifact contents after their runtime originals disappear. They are
 private sensitive data: directories are `0700`, regular files `0600`.
-They are not included in a summary-only `run.json`, and log archiving does
-not retire them. Retention policy must cover these durable copies as well
-as logs, but enforcing that policy requires the unresolved retirement
-interface. Private permissions do not provide encryption.
+They are absent from summary-only `run.json` files. Archiving logs leaves them in place. Private permissions do not provide encryption.
 
 For launch behavior, see
 [Resume a recipe after a usage limit](resume-recipe-after-usage-limit.md).
@@ -564,8 +546,7 @@ line on stderr:
 amplihack: running processes cannot be seen on this system, so whether runtime folder "~/.amplihack/work/r/<id>" is still in use is not known; leaving it in place. Cleanup will not remove it either: delete it by hand once nothing started by the run is still running
 ```
 
-The run's exit status does not change. Before issue #2935 the runner removed
-the folder in this case.
+The run's exit status does not change.
 
 The sweep and `amplihack cleanup --apply` have the same limit: they keep every
 folder they cannot prove unused, so on such a system neither removes a kept
@@ -575,24 +556,13 @@ nothing still uses a folder before deleting it.
 
 ##### What this costs, and how to list the kept folders
 
-On such a system every run leaves its `runtime/` folder behind, and nothing
-removes it until the system gets a view of running processes (issue #2936).
+Without a process table, each run leaves its `runtime/` folder behind.
 The folder holds what the run's steps wrote to `TMPDIR` and to `artifacts/`,
 so its size is whatever they left there; there is no upper limit.
 
-Sizes measured on one macOS host on 22 November 2026, over the 14 runtime
-folders it held, each read with `du -sk` while its run was in progress:
-
-| Runtime folders | Size of each |
-| --- | --- |
-| 8 of the 14 | under 1 MiB (0 to 660 KiB) |
-| 5, each an auto-drive run, whose launcher copies its recipe bundle into `TMPDIR` | 12.4 MiB |
-| 1, the largest | 42.2 MiB |
-
-So a run that writes little to `TMPDIR` leaves well under 1 MiB, and an
-auto-drive run about 12 MiB. A step that builds in `TMPDIR` can leave far more
-than any figure above. At 12.4 MiB a run, a host that makes 50 auto-drive runs
-a day keeps about 620 MiB a day.
+The auto-drive launcher copies its recipe bundle into `TMPDIR`. A build
+there can leave much larger files. Check the reported sizes before deciding
+which folders to inspect.
 
 The dry run lists them. It removes nothing:
 
@@ -768,8 +738,8 @@ It removes:
   link, stays on one device, and does not enter a tagged folder, a folder
   holding `.git` or the run's `runtime/`. The rest of the run folder, such as
   the build goal's identity files, turns and logs, stays.
-- each pre-commit target the run recorded in its `owned-paths` as `created`
-  (issue #3871), when it sits directly in `<work root>/targets`, in
+- each pre-commit target the run recorded in `owned-paths` as `created`,
+  when it sits directly in `<work root>/targets`, in
   `${XDG_CACHE_HOME:-$HOME/.cache}/amplihack` or in a usable
   `AMPLIHACK_BUILD_TARGET_ROOT`, and its name is
   `amplihack-precommit-target-<hash>`. It stays when another active run
@@ -898,17 +868,8 @@ A `CARGO_TARGET_DIR` that is unset or does not exist is skipped silently.
 
 #### An empty claimed folder that was kept
 
-An empty claimed folder has been removed at the end of a run since v1.2.194,
-the first release tag that contains #2906. Releases up to v1.2.193 do not
-contain `build_output.rs`, so they have no end-of-run removal of a claimed
-folder at all. To check which case applies to a host, run `amplihack --version`
-with the binary the launcher used.
-
-If an empty claimed folder is still there after a run on v1.2.194 or later,
-and no warning names it, the end-of-run step did not consider it. The code
-allows three ways for that to happen. They are possible causes, not
-established ones: the empty folders reported in #3263 did not reproduce, and
-their cause is still open in #3274.
+If an empty claimed folder remains and no warning names it, check whether
+the run reached the removal step with a valid claim.
 
 - The run was nested. `Launch::from_env` in `build_output.rs` treats a run as
   nested when `AMPLIHACK_RUN_ID` is set and not empty, and a nested run
@@ -1315,9 +1276,8 @@ that `git worktree remove` refused, keeps the target with the reason
 Every removal, whatever the event, also needs the checks in
 [Safety rules](#safety-rules), including a free `.cargo-lock`.
 
-Issue #2039 asked that a run's target be gone when the run ends. Issue #3871
-does that for the targets a run created: the run removes them when it ends,
-also while the worktree is kept, for example an auto-drive PR worktree
+The run removes targets it created even when it keeps the worktree, for
+example an auto-drive PR worktree
 waiting for review. The next commit in that worktree then builds again, from
 nothing or from the compile cache when one is set. A `reused` target stays
 while its worktree is kept, and the sweep removes it with the worktree
@@ -1328,10 +1288,10 @@ A pre-commit target that is a symbolic link stays at run end: the run end
 does not follow links and prints one warning line. On a host where a cargo
 wrapper replaces each new hook build folder with a link to a folder on
 another disk, the compile output therefore stays until the sweep removes the
-worktree, as before issue #3871. Set `AMPLIHACK_BUILD_TARGET_ROOT` to a folder
+worktree. Set `AMPLIHACK_BUILD_TARGET_ROOT` to a folder
 on that disk instead, and the run end removes the folders there.
 
-Example: a run builds in a new worktree for `feat/issue-2039`, commits, and
+Example: a run reuses a target in `feat/issue-2039`, commits, and
 its PR merges. At the next sweep the worktree passes its checks and is
 removed, and its target goes with it in the same sweep:
 
@@ -1615,10 +1575,9 @@ amplihack cleanup --apply --skip-logs
 | `recipe-log` | Files in `recipe.log_dir` older than `--log-days`. | archive |
 | `session-log` | Files in `${CODEX_HOME:-~/.codex}/sessions`, including its nested date folders, older than `--log-days`. Claude sessions under `~/.claude/projects` are listed but skipped with ``archived by `amplihack sessions archive` ``: that command archives each whole session as one restorable unit, never touches a session a running `claude` still uses, and runs once a day from the login rotator. See [the sessions command](../reference/sessions-command.md). | archive |
 
-`amplihack-workflow-*` folders were the per-run temporary folders of earlier
-releases. Runs now use `<run dir>/runtime` instead, so new ones no longer
-appear. `replay-*` and `release-*` come from tools outside amplihack; cleanup
-only collects them.
+`tmp-leftover` collects legacy `amplihack-workflow-*` folders and the
+`replay-*` and `release-*` folders created by other tools. Recipe runs
+use `<run dir>/runtime`.
 
 The `tmp-leftover` category is skipped entirely when cleanup runs as root, and
 when the system temporary folder is neither owned by you nor sticky.
@@ -1657,7 +1616,7 @@ Signature: 8a477f597d28d172789f06886806bc55
 The tag is written by:
 
 - `scripts/git-hook-cargo.sh`, for the pre-commit and pre-push target. It
-  follows the #1771 rules: it tags a target that already exists without a
+  tags a target that already exists without a
   tag, leaves a missing target for cargo to create (cargo writes its own
   tag, with "created by cargo" on the second line), and never writes through
   a `CACHEDIR.TAG` that is a link, dangling or not;

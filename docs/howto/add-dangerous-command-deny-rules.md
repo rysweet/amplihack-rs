@@ -1,7 +1,6 @@
 ---
 title: "Add Dangerous-Command Deny Rules"
 description: "Add your own commands to amplihack's dangerous-command policy, write them into every harness, and check what arrived."
-last_updated: 2026-11-17
 review_schedule: quarterly
 owner: rysweet
 doc_type: howto

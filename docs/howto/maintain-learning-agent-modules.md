@@ -1,7 +1,6 @@
 ---
-title: How to maintain and extend the refactored LearningAgent
+title: How to maintain and extend the Python LearningAgent
 description: Task-oriented guidance for choosing the right module, changing behavior safely, and validating the split LearningAgent implementation.
-last_updated: 2026-03-30
 review_schedule: quarterly
 owner: goal-seeking
 doc_type: howto
@@ -12,9 +11,9 @@ related:
   - ../tutorials/learning-agent-refactor-tutorial.md
 ---
 
-# How to maintain and extend the refactored LearningAgent
+# How to maintain and extend the Python LearningAgent
 
-This guide shows how to change the refactored `LearningAgent` without rebuilding a monolith by accident.
+This guide covers the Python package. The Rust modules live in `crates/amplihack-agent-core/src/`.
 
 ## Prerequisites
 
@@ -93,7 +92,7 @@ def close(self) -> None
 
 Also preserve these compatibility expectations:
 
-- `LearningAgent` still imports from `learning_agent.py`
+- `LearningAgent` imports from `learning_agent.py`
 - `GoalSeekingAgent` callers do not need code changes
 - `__init__.py` behavior stays backward compatible
 
@@ -167,7 +166,7 @@ agent = LearningAgent(
 )
 ```
 
-Use prompt variants for evaluation or controlled experiments. The refactor does not change the prompt-variant interface.
+Use prompt variants for evaluation or controlled experiments.
 
 ## Common maintenance patterns
 
@@ -229,4 +228,4 @@ Do not move answer-formatting rules into retrieval code.
 
 - [LearningAgent module reference](../reference/agent-configuration.md)
 - [LearningAgent module architecture](../concepts/learning-agent-module-architecture.md)
-- [Tutorial: trace the refactored LearningAgent end to end](../tutorials/learning-agent-refactor-tutorial.md)
+- [Tutorial: trace the Python LearningAgent end to end](../tutorials/learning-agent-refactor-tutorial.md)

@@ -1,8 +1,6 @@
 ---
 title: Keep Tests off the Host Process Table
 type: howto
-updated: 2026-11-22
-related: issue #2196, issue #2042, issue #2040, issue #1760, issue #1690, issue #2175, issue #2935
 ---
 
 # Keep Tests off the Host Process Table
@@ -12,17 +10,14 @@ reads `/proc/<pid>/status`, `environ` and `cmdline` to find Claude sessions
 that use a profile. `profile rotate` reads `/proc/<pid>/cmdline` and `exe` to
 find a running rotator. `sessions` reads `/proc` to find live sessions.
 
-Before #2042, every `cli_integration` test that ran one of these commands
-scanned the real host's process table. On a busy host that meant hundreds of
-test children each reading every other process's `cmdline` and `environ`, and
-a test result that depended on whatever else was running.
-
-Now every `amplihack profile`, `sessions` and `cleanup` command a test starts
+Scanning the host process table makes test results depend on unrelated
+processes and forces each child to read their command lines and environments.
+Every `amplihack profile`, `sessions` and `cleanup` command a test starts
 reads a fake process table that the test owns. This guide shows how to write such a test, how to add fake
 processes, and what the guard test checks. It is for contributors who write
 tests in `crates/amplihack-cli/tests/`.
 
-Since #2196 the unit tests inside the crate (`cargo test -p amplihack-cli
+The unit tests inside the crate (`cargo test -p amplihack-cli
 --lib`) also read only a fake table. They do not start a binary, so they
 cannot use the environment variable. A test that needs fake processes
 installs a per-thread scope; every other lib test reads one shared, empty
@@ -78,8 +73,7 @@ the guard test described below also checks the test side.
 The seam is compiled into every build, release included. It gives no new
 power: using it needs the home guard and a private directory you already own.
 
-#2042 routes 10 call sites in 9 files through `proc_root()`. Each one passed
-a literal `Path::new("/proc")` to a function that already takes a root:
+These lookups use the selected process table:
 
 | Call site under `crates/amplihack-cli/src/commands/` | Reads |
 |------------------------------------------------------|-------|
@@ -94,15 +88,11 @@ a literal `Path::new("/proc")` to a function that already takes a root:
 | `sessions/live.rs` (`claude_config_dirs`) | `environ` of each pid, for live Claude sessions |
 | `sessions/live.rs` (`process_dirs` error path) | nothing; the error names the root that was read |
 
-The other `daemon.rs` site, in `watch` (`owner::supervised` and
-`owner::unit_name`, which read `self/cgroup`), already calls `proc_root()`.
-Agent code (`agent/pass.rs`, `register.rs`, `wrapper.rs`) was routed for
-#1760.
+`watch` in `daemon.rs` reads `self/cgroup` through `proc_root()`, as do the
+agent's process lookups in `agent/pass.rs`, `register.rs` and `wrapper.rs`.
+Each production pass caches one process snapshot from that root.
 
-`#2040` adds one cached process snapshot per production pass. That snapshot
-reads through the same `proc_root()`, so tests stay on the fake tree.
-
-#2935 adds `procfs::readable_table()` beside it, for the two readers whose
+`procfs::readable_table()` serves two readers whose
 code runs on every system: the session scan (`auto_switch/liveness.rs`) and
 the cleanup scan (`cleanup/procs.rs`). It applies the same rule S27 and
 returns the same table as `proc_root()`, with one difference: on a system
@@ -205,12 +195,8 @@ separate builder because the two cover different code:
 | Pids | fixed pids such as `5000` and `SELF_PID = 999_999`, which a host process can also hold | `FAKE_PID_BASE..=i32::MAX` only, so no signal can reach a host process |
 | Real processes | none | `link_own(pid)` for a process the test started |
 
-The agent code never signals the pids it reads, so the #1760 pids are safe
-there. `profile rotate stop` does signal the rotator pid, so a profile test
-needs the pid floor. Moving the #1760 tests onto the floor and changing
-`/proc/self` from a link to a directory would rewrite those tests for no
-gain, and neither suite needs the other's files, so the two builders stay
-separate.
+The agent code never signals the fixed pids it reads. `profile rotate stop`
+can signal the rotator pid, so profile tests need the pid floor.
 
 | Method | What it does |
 |--------|--------------|
@@ -376,8 +362,8 @@ resolve exactly as before. The override, its guard, the shared default and
 the changed stderr text are all `#[cfg(test)]`; a release binary contains
 neither the string `amplihack-fake-proc` nor `shared fake table`.
 
-This is the same resolver and the same `FakeProc` builder that #2042 added,
-not a second seam. The shared default asserts nothing about the code under
+Lib tests use the same resolver and `FakeProc` builder. The shared default
+asserts nothing about the code under
 test and never panics on its account: it only gives code that does not ask
 for a table an empty one to read.
 
@@ -471,8 +457,7 @@ seeds processes through `e.proc` and does not call `fake_proc_scope()` as
 well.
 
 The names `is_live`, `switch` and `run_auto_switch` in this section stand for
-the function under test. The tests converted for #2196 call the real
-functions; see the `tests_swap` module for current examples.
+the function under test. See `tests_swap` for examples with real functions.
 
 ### Seed a running session
 
@@ -702,7 +687,7 @@ behind each file descriptor, so a name relative to a `/proc` handle
 and `fchdir` into `/proc` are checked as well. The one allowance, made only
 in the `profile switch` check, is an `O_PATH` open of `/proc` by a process
 running `bwrap`, which the `claude auth status` probe of `profile switch`
-runs (issue #3812); what `bwrap` then names through that handle is still
+runs; what `bwrap` then names through that handle is still
 checked, and a `bwrap` open of `/proc` that can list it is flagged. When
 `strace` splits that open into an unfinished line and a resumed line, the
 flags of the first apply to the second. Each test also checks that the
@@ -769,7 +754,7 @@ lists `/proc`.
 | Governor and launch scans | Not reached by these tests. If one is, that call site alone moves to `proc_root()`. |
 
 Agent code is not in this table: `agent/pass.rs`, `register.rs` and
-`wrapper.rs` already read through `proc_root()`, routed for #1760.
+`wrapper.rs` read through `proc_root()`.
 `amplihack cleanup`'s scan of working folders, open files and `TMPDIR`
 values (`cleanup/procs.rs`) reads through `readable_table()`. It signals
 nothing; the `issue_1808_run_cleanup` fixture writes its fake tree inside the

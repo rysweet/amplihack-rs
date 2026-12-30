@@ -31,19 +31,19 @@ it without re-exporting the variable.
 
 ## 2. Confirm the Existing PR and Branch
 
-From the repository root, inspect the PR without mutating it:
+From the PR branch, inspect its identity without changing it:
 
 ```bash
-PR_NUMBER=579
-EXISTING_BRANCH=fix/issues-577-578-copilot-hooks-and-additive-copy
+PR_NUMBER=$(gh pr view --json number --jq .number)
+EXISTING_BRANCH=$(git branch --show-current)
 
 gh pr view "$PR_NUMBER" --json number,headRefName,baseRefName,state,url,headRefOid
 ```
 
-For the PR 579 recovery example, the head branch is:
+Example head branch:
 
 ```text
-fix/issues-577-578-copilot-hooks-and-additive-copy
+fix/hooks-and-bundle-copy
 ```
 
 If the PR points at a different branch, stop and recover through workflow
@@ -75,7 +75,7 @@ claim readiness for a commit it did not inspect.
 Run the workflow from the recovery worktree:
 
 ```bash
-REPO_PATH=/home/user/src/amplihack-rs
+REPO_PATH=$(git rev-parse --show-toplevel)
 BASE_REF=$(gh pr view "$PR_NUMBER" --json baseRefName --jq .baseRefName)
 PR_URL=$(gh pr view "$PR_NUMBER" --json url --jq .url)
 
@@ -87,8 +87,8 @@ amplihack recipe run default-workflow \
   -c "base_ref=${BASE_REF}" \
   -c "expected_head_sha=${expected_head_sha}" \
   -c "goal_already_met=false" \
-  -c "task_description=Recover PR #579 after interrupted workflow; resolve Copilot hook readiness and additive-copy readiness only; do not manually merge" \
-  -c "issue_requirements=#577: Copilot plugin and native hooks are staged, registered, idempotent, and verified. #578: mapped framework directories replace stale amplihack-owned trees safely, preserve rollback, and guard source/destination aliasing."
+  -c "task_description=Recover PR $PR_NUMBER after interruption. Check hooks and additive copy only. Do not merge manually." \
+  -c "issue_requirements=Copilot plugin and native hooks are staged, registered, idempotent, and verified. Mapped framework directories replace stale amplihack-owned trees safely, preserve rollback, and guard source/destination aliasing."
 ```
 
 The workflow verifies that the PR belongs to the repository at `repo_path` and
@@ -109,13 +109,13 @@ Terminal-state recovery depends on the same configuration context:
 
 ## 4. Check Branch Reuse Evidence
 
-The workflow emits a recovery identity block. This example shows PR 579:
+Example recovery identity block:
 
 ```json
 {
   "pr_recovery": {
-    "pr_number": 579,
-    "existing_branch": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+    "pr_number": 42,
+    "existing_branch": "fix/hooks-and-bundle-copy",
     "branch_reused": true,
     "replacement_branch_created": false,
     "manual_merge_performed": false
@@ -271,7 +271,7 @@ Later steps read the `should_publish` field of this block as
 `terminal_state.should_publish`. It is an internal output that
 `workflow-terminal-state` computes; a caller cannot set it. Do not pass
 `-c should_publish=false` to keep a recovery run from publishing. That
-context key was removed by #1976, and `amplihack recipe run` now refuses it
+context key is rejected by `amplihack recipe run`
 with exit code `1` before any step runs. See
 [Removed context keys](../reference/recipe-cli-reference.md#removed-context-keys).
 
@@ -283,7 +283,7 @@ Use the status exactly as emitted:
 | `CLOSED_OBSOLETE` | The PR is closed without merge evidence, but the branch is clean and the intended changes are already upstream or no meaningful work remains. | Stops successfully and records the obsolete proof. |
 | `NO_DIFF_SUCCESS` | The worktree is clean and no meaningful diff or branch-only commits remain against the intended base. | Stops successfully without creating a no-op commit or follow-up PR. |
 | `FOLLOWUP_CREATED` | Meaningful unmerged work remains and the workflow created or updated a PR for it. | Continues through normal CI and merge readiness checks. |
-| Failing checks | Required checks are failing. | Not a status (#2966): the workflow continues and repairs them (diagnose, fix, push, wait, reassess) until the checks are green. |
+| Failing checks | Required checks are failing. | The workflow does not stop here. Instead, the workflow continues and repairs them (diagnose, fix, push, wait, reassess) until the checks are green. |
 | `BLOCKED_CI` | A check fails for a cause the run cannot fix itself, such as a missing secret. | Fails loudly with the check, the cause, the owner and the exact step; do not reinterpret as terminal success. |
 
 Closed-unmerged PRs are failures unless the workflow proves
@@ -302,13 +302,13 @@ accepted no-op recovery.
 ## 8. Let `workflow-publish` Own Commits and Pushes
 
 If readiness remediation changes files, the workflow commits and pushes those
-changes to the existing branch. This example shows PR 579:
+changes to the existing branch. For example:
 
 ```json
 {
   "workflow_publish": {
-    "target_pr": 579,
-    "target_branch": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+    "target_pr": 42,
+    "target_branch": "fix/hooks-and-bundle-copy",
     "changes_required": true,
     "pushed": true,
     "replacement_branch_created": false
@@ -325,8 +325,8 @@ reported as a no-op publish attempt:
 ```json
 {
   "workflow_publish": {
-    "target_pr": 579,
-    "target_branch": "fix/issues-577-578-copilot-hooks-and-additive-copy",
+    "target_pr": 42,
+    "target_branch": "fix/hooks-and-bundle-copy",
     "publish_status": "MERGED",
     "terminal_success": true,
     "terminal_state": "MERGED",
@@ -354,12 +354,12 @@ Unclassified dirty readiness files block final readiness.
 
 ## 9. Use `workflow-finalize` as the Final Decision
 
-The finalization step emits the recovery decision. This example shows PR 579:
+Example recovery decision:
 
 ```json
 {
   "workflow_finalize": {
-    "pr_number": 579,
+    "pr_number": 42,
     "final_status": "ready",
     "hook_readiness": "ready",
     "additive_copy_readiness": "ready",
@@ -377,8 +377,8 @@ state:
 ```json
 {
   "workflow_finalize": {
-    "pr_number": 579,
-    "head_sha": "8fb46865fb4412038b9313a62c02cc5aa0693132",
+    "pr_number": 42,
+    "head_sha": "abcdef0123456789abcdef0123456789abcdef01",
     "final_status": "ready",
     "changes_required": false,
     "files_modified": [],
@@ -390,7 +390,7 @@ state:
       "test": "in_progress",
       "merge_state": "blocked"
     },
-    "no_op_justification": "No workflow-owned hook or additive-copy readiness changes are required at head 8fb46865fb4412038b9313a62c02cc5aa0693132. Lint/Format and build checks are green; Test is still naturally in progress and branch protection keeps the merge state blocked, so the PR is workflow-ready but not merge-ready.",
+    "no_op_justification": "No workflow-owned hook or additive-copy readiness changes are required at head abcdef0123456789abcdef0123456789abcdef01. Lint/Format and build checks are green; Test is still naturally in progress and branch protection keeps the merge state blocked, so the PR is workflow-ready but not merge-ready.",
     "manual_merge_performed": false,
     "merge_bypass_performed": false,
     "nested_default_workflow_launched": false
@@ -408,11 +408,11 @@ completion. A terminal-success finalization looks like this:
 ```json
 {
   "workflow_finalize": {
-    "pr_number": 579,
+    "pr_number": 42,
     "final_status": "finalized",
     "terminal_success": true,
     "terminal_state": "CLOSED_OBSOLETE",
-    "terminal_reason": "PR #579 is closed without merge evidence, but the branch is clean and equivalent changes are present on origin/main.",
+    "terminal_reason": "PR #42 is closed without merge evidence, but the branch is clean and equivalent changes are present on origin/main.",
     "remaining_blockers": [],
     "version_bump_ran": false,
     "commit_ran": false,
@@ -430,7 +430,7 @@ proof, or a meaningful unmerged diff, it emits a blocking status such as
 A failing check the run cannot fix, such as a missing secret, emits
 `BLOCKED_CI` with the cause and the step to take. Those statuses require
 remediation; they are not successful no-op completions. Failing checks the run
-can fix are repaired by the workflow itself (#2966), and are not a status.
+can fix are repaired by the workflow itself, and are not a status.
 
 Interpret the status exactly as emitted:
 
@@ -447,6 +447,6 @@ through workflow context.
 
 - [Workflow-owned PR recovery readiness](../features/pr-recovery-readiness.md)
 - [PR recovery readiness reference](../reference/pr-recovery-readiness.md)
-- [Tutorial: recover PR 579 readiness](../tutorials/pr-recovery-readiness.md)
+- [Tutorial: check readiness after PR recovery](../tutorials/pr-recovery-readiness.md)
 - [Workflow execution guardrails](../features/workflow-execution-guardrails.md)
 - [amplihack install reference](../reference/install-command.md)

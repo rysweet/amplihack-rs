@@ -400,9 +400,3 @@ echo $NODE_OPTIONS
 - [Memory Management Overview](../reference/memory-backend.md) - How memory system works
 - [Environment Variables Reference](../reference/environment-variables.md) - All available variables
 - [CI/CD Integration Guide](#) - Complete CI/CD setup
-
----
-
-**Last Updated**: 2026-01-17
-**Version**: 1.0.0
-**Status**: Production

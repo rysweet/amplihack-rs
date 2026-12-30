@@ -1,7 +1,6 @@
 ---
 title: Tutorial: Investigate an Automated Action Failure
 description: Walk through a complete automated GitHub Actions failure investigation from user report to merge-ready PR.
-last_updated: 2026-06-14
 review_schedule: quarterly
 owner: amplihack-maintainers
 doc_type: tutorial
@@ -9,10 +8,6 @@ related: "../howto/investigate-automated-action-failures.md, ../reference/automa
 ---
 
 # Tutorial: Investigate an Automated Action Failure
-
-[PLANNED - Implementation Pending]
-
-This tutorial shows the intended end-to-end flow for the planned automated failure-investigation workflow. Until implementation lands, use it as a manual walkthrough and keep examples tied to current repository workflows.
 
 This tutorial walks through the standard flow for a user report such as "many scheduled action runs are failing."
 

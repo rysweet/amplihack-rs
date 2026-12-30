@@ -2,36 +2,35 @@
 
 **Time to Complete**: 20 minutes
 **Skill Level**: Intermediate
-**Prerequisites**: A writable clone of `amplihack`, Python 3, and a repository where the multitask orchestrator can create worktrees.
+**Prerequisites**: The `amplihack` CLI, a writable checkout with a remote, and an issue you can work on.
 
-This tutorial walks through the timeout-and-resume cycle implemented by issue #4032: launch a workstream with a small runtime budget, let it time out, inspect the preserved state, and continue from the saved checkpoint.
-
-> **Issue #4032 behavior:** The commands and output below describe the shipped resumable timeout contract.
+Start a workstream with a small runtime budget, inspect its saved state after
+a timeout and resume from a checkpoint if one was recorded.
 
 ## What You'll Learn
 
 By the end of this tutorial you will know how to:
 
 1. Run a workstream with a configurable runtime budget
-2. Recognize `timed_out_resumable` in heartbeat and state output
+2. Find `timed_out_resumable` in the state file
 3. Inspect the preserved worktree, logs, and state files
 4. Resume from a preserved workflow checkpoint
-5. Understand heartbeat summary compatibility during rollout
-6. Confirm that cleanup ignores resumable workstreams
+5. Interpret heartbeat counts
+6. Distinguish automatic cleanup from cleanup of merged branches
 
 ---
 
 ## Step 1: Create a Workstreams Config
 
-Create a single-workstream config file:
+Substitute your issue, branch and task in this example:
 
 ```json
 [
   {
     "issue": 4032,
-    "branch": "fix/issue-4032-resumable-timeouts",
-    "description": "Preserve active workstreams on timeout",
-    "task": "Continue post-review work without deleting the worktree when the runtime budget expires",
+    "branch": "fix/restore-settings",
+    "description": "Restore saved settings",
+    "task": "Preserve user settings during an update",
     "recipe": "default-workflow",
     "max_runtime": 300,
     "timeout_policy": "interrupt-preserve"
@@ -44,7 +43,7 @@ Save it as `workstreams.json`.
 What this does:
 
 - gives the run a five-minute budget
-- uses the default preservation policy
+- requests interruption if the child is idle at the timeout
 - keeps the workstream identity stable through `issue: 4032`
 
 ---
@@ -54,12 +53,12 @@ What this does:
 Run the multitask orchestrator directly:
 
 ```bash
-python .claude/skills/multitask/orchestrator.py workstreams.json \
+amplihack multitask run workstreams.json \
   --max-runtime 300 \
   --timeout-policy interrupt-preserve
 ```
 
-During execution you will see heartbeat output similar to this:
+Look for a heartbeat on stderr. Here is an excerpt:
 
 ```json
 {
@@ -69,59 +68,38 @@ During execution you will see heartbeat output similar to this:
     "completed": 0,
     "failed": 0,
     "total": 1
-  },
-  "workstreams": [
-    {
-      "issue": 4032,
-      "status": "running",
-      "lifecycle_state": "running",
-      "step": "step-12-run-precommit",
-      "checkpoint_id": "checkpoint-after-review-feedback",
-      "worktree_path": "/home/user/src/amplihack-rs/worktrees/fix/issue-4032-resumable-timeouts",
-      "log_path": "/tmp/amplihack-workstreams/log-4032.txt",
-      "elapsed_s": 244
-    }
-  ]
+  }
 }
 ```
 
-What to notice:
-
-- `issue` identifies the preserved workstream
-- `lifecycle_state` carries the resumable semantics directly
-- `checkpoint-after-review-feedback` is already durable before the timeout occurs
-- the top-level summary keeps the legacy bucket names while the per-workstream fields carry the new meaning
+The summary counts all workstreams. Read the state file for the individual
+workstream's lifecycle and checkpoint.
 
 ---
 
 ## Step 3: Let the Runtime Budget Expire
 
-When the five-minute limit is reached, the orchestrator stops the subprocess and preserves the workstream:
+If the workstream is still running at the five-minute check, look for:
 
 ```text
-[4032] Timed out after 300s, marking workstream timed_out_resumable
-[4032] Preserved work dir: /tmp/amplihack-workstreams/ws-4032
-[4032] Preserved log: /tmp/amplihack-workstreams/log-4032.txt
+[4032] Past max_runtime (300s), marking timed_out_resumable
 ```
 
-This is the behavior change that matters:
-
-- the timeout is visible
-- the worktree is still intact
-- the run transitions to a resumable lifecycle instead of a disposable failure
-- a compatibility heartbeat summary may still count the workstream in the legacy `failed` bucket
+`interrupt-preserve` only interrupts a child whose process identity is
+confirmed and whose log is idle. An active child can keep running. Verify
+the saved state and wait for the child to exit before you relaunch.
 
 ---
 
 ## Step 4: Inspect the Saved State
 
-Read the durable state file:
+With `/tmp` as the system temporary directory, inspect the saved state:
 
 ```bash
 python3 -m json.tool /tmp/amplihack-workstreams/state/ws-4032.json
 ```
 
-Expected resume-state shape:
+Example fields when a checkpoint was recorded:
 
 ```json
 {
@@ -131,19 +109,19 @@ Expected resume-state shape:
   "attempt": 1,
   "current_step": "step-12-run-precommit",
   "checkpoint_id": "checkpoint-after-review-feedback",
-  "worktree_path": "/home/user/src/amplihack-rs/worktrees/fix/issue-4032-resumable-timeouts",
+  "worktree_path": "/home/user/src/amplihack-rs/worktrees/fix/restore-settings",
   "log_file": "/tmp/amplihack-workstreams/log-4032.txt",
   "progress_sidecar": "/tmp/amplihack-workstreams/state/ws-4032.progress.json"
 }
 ```
 
-Now inspect the durable progress sidecar:
+If the workflow wrote a progress sidecar, inspect it too:
 
 ```bash
 python3 -m json.tool /tmp/amplihack-workstreams/state/ws-4032.progress.json
 ```
 
-That file tells you the last durable workflow step without relying on the old PID-specific progress filename.
+Use `checkpoint_id` in the state file to check the resume boundary.
 
 ---
 
@@ -152,46 +130,40 @@ That file tells you the last durable workflow step without relying on the old PI
 Run the same command again:
 
 ```bash
-python .claude/skills/multitask/orchestrator.py workstreams.json \
+amplihack multitask run workstreams.json \
   --max-runtime 300 \
   --timeout-policy interrupt-preserve
 ```
 
-Because the workstream identity and `tmp_base` are the same, the orchestrator:
-
-1. reuses `ws-4032`
-2. reuses the saved worktree
-3. loads `state/ws-4032.json`
-4. resumes `default-workflow` from the latest durable checkpoint, such as `checkpoint-after-review-feedback`
-
-You should see the workstream re-enter close to the saved checkpoint rather than replaying the full workflow from the beginning.
+With the same issue number and temporary directory, the orchestrator reads
+`state/ws-4032.json`. It reuses `ws-4032` if the directory exists and the
+saved state is ineligible for cleanup. It forwards a nonempty `checkpoint_id`
+as `resume_checkpoint` to the recipe.
 
 ---
 
 ## Step 6: Understand the Resume Boundary
 
-Issue #4032's contract is checkpoint-boundary based. The existing named checkpoints most relevant to resume are:
+The workflow recognizes named checkpoints, including:
 
 - `checkpoint-after-implementation`
 - `checkpoint-after-review-feedback`
 
-The design intentionally does not promise arbitrary step replay or a public `resume_from_*` input surface.
+A timed-out run without a checkpoint can restart from the beginning.
 
 ---
 
 ## Step 7: Verify Cleanup Gating
 
-Before the resumed run finishes, ask cleanup what it would remove:
+Preview explicit cleanup without deleting any files:
 
 ```bash
-python .claude/skills/multitask/orchestrator.py workstreams.json --cleanup --dry-run
+amplihack multitask cleanup workstreams.json --dry-run
 ```
 
-The timed-out workstream is not listed for deletion because `timed_out_resumable` is not cleanup-eligible.
-
-After the resumed run completes and the workstream reaches `completed`, the same dry run reports it as removable.
-
-That is the lifecycle contract in practice: resumable states are preserved, terminal states are eligible for cleanup.
+Automatic cleanup preserves `timed_out_resumable` and can remove a completed
+work directory after exit. The explicit command checks for a merged PR and
+an existing directory. It can list a resumable directory if the PR merged.
 
 ---
 

@@ -145,11 +145,7 @@ rather than meeting the limit again.
 The wrapper does not decide whether a session that keeps exiting should be
 stopped. It has no count of attempts, no retry limit, no delay and no timer.
 Every process exit you did not cause is relaunched once a login has room.
-An earlier version of this feature stopped a chain after one relaunch with
-nothing to show; that was a retry count of one, the same kind of stop that
-held a supervisor session for fourteen hours.
-
-Instead, each relaunch is recorded where the supervisor agent reads it:
+Each relaunch is recorded where the supervisor agent reads it:
 
 - a `relaunch` line in the pane and in the supervisor log, one per relaunch
   and with its time, so the log shows how often the session exits;
@@ -264,26 +260,11 @@ stop a session on the strength of this record.
 
 ### Why the size of the transcript is not used
 
-Claude Code writes to the transcript when it does no work, so a start-up crash
-loop measured by size would look like work on every start. These are the bytes
-Claude Code 2.1.330 appended to an existing conversation's transcript when
-started with `claude --continue`, recorded on 2026-11-22 in a private tmux
-server, with the transcript measured before and after each run:
-
-| Run | Bytes appended | Lines appended | A reply? |
-|-----|----------------|----------------|----------|
-| Reached the prompt, no turn, then SIGKILL to the session's process (twice) | 839 each time | `bridge-session`, `cost-state` | No |
-| Started, no turn | 267 | `bridge-session` | No |
-| One turn whose API request failed (`--model` set to a model that does not exist), then SIGKILL | 179,772 | the prompt as `user`, request records, and an `assistant` line with `"model":"<synthetic>"` and `"isApiErrorMessage":true` | No |
-| One turn the model answered, then SIGKILL | 18,019 | the prompt, request records, and an `assistant` line naming the model | Yes |
-| `--continue` that reported `No conversation found to continue` and exited 1 | 0 | none | No |
-
-`claude --continue --fork-session` resumes under a new conversation id. Ended
-before a turn, it wrote no file. After one turn, it wrote a new transcript
-that held the earlier turns, each with the timestamp it was first written
-with, followed by the new one. The wrapper follows the conversation the
-session's record names, and a copied reply is dated before the launch, so a
-resume that copies history is not counted as a reply; only the new turn is.
+A transcript can grow on every restart without a reply. `bridge-session` and
+`cost-state` records, user prompts and synthetic API errors all add bytes.
+Look for an assistant reply from the model after the launch. A session fork
+can copy earlier turns with their original timestamps, so those replies do
+not count.
 
 The lines of the start with no turn, the failed turn and the answered turn are
 fixtures under `crates/amplihack-cli/src/commands/agent/testdata/issue_2912/`,

@@ -1,7 +1,6 @@
 ---
 title: Repair stale amplihack wrappers and PATH conflicts
 description: Use install/update to quarantine stale Python or uvx wrappers that shadow Rust, put the Rust binary first, and report unknown command conflicts.
-last_updated: 2026-07-10
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: howto

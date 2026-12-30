@@ -10,8 +10,7 @@ specialized agent from a natural-language description.
 
 ## Quick Start
 
-The generator is currently a library API. CLI integration is planned for a
-future release. Use the programmatic API below.
+Run `amplihack new --file prompt.md` or use the Rust API below.
 
 ## Programmatic Usage
 

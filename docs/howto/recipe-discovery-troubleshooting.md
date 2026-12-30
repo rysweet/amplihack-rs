@@ -8,48 +8,33 @@ recipe loading issues, especially in subprocess isolation environments like
 
 ## Features
 
-### Global-First Search Priority
+### Search priority
 
-Recipes are discovered in this priority order:
+An explicit directory limits `amplihack recipe list` to that directory.
+With a selected bundle, the default list uses its `amplifier-bundle/recipes`.
+Otherwise the search order is:
 
-1. **Installed Package Path** — `site-packages/amplihack/amplifier-bundle/recipes/` (for installed amplihack)
-2. **Repository Root** — repo-root `amplifier-bundle/recipes/` (for editable installs)
-3. **Global Installation** — `~/.amplihack/.claude/recipes/` (user-installed recipes)
-4. **CWD Bundle** — `amplifier-bundle/recipes/` (CWD-relative, legacy compatibility)
-5. **CWD Source** — `amplifier-bundle/recipes/` (CWD-relative, development)
-6. **Project-local** — `.claude/recipes/` (project-specific recipes, can override)
+1. `amplifier-bundle/recipes` at the repository root
+2. `$AMPLIHACK_HOME/amplifier-bundle/recipes`
+3. `~/.amplihack/.claude/recipes`
+4. `amplifier-bundle/recipes` under the working directory
+5. `src/amplihack/amplifier-bundle/recipes` under the working directory
+6. `.claude/recipes` under the working directory
 
-!!! note "Rust Port"
-    In amplihack-rs, the Rust binary embeds bundled recipes at compile time.
-    The global installation path (`~/.amplihack/.claude/recipes/`) and
-    project-local path (`.claude/recipes/`) still apply for user overrides.
+### Inspect a directory
 
-**Why this matters**: When amplihack is installed and you run from any
-directory, the installed path (1) is the only reliable location for bundled
-recipes. CWD-relative paths (4, 5) only work when running from the amplihack
-repo directory.
-
-### Debug Logging
-
-Enable debug logging to see exactly which paths are searched:
+To isolate a directory, pass its path explicitly:
 
 ```bash
-amplihack recipe list --verbose
+amplihack recipe list ./amplifier-bundle/recipes --verbose
 ```
-
-**Output shows**:
-
-- Each directory searched
-- Whether directories exist
-- Which recipes are found in each location
-- Total recipe count
 
 ### Installation Verification
 
 Check if global recipes are properly installed:
 
 ```bash
-amplihack recipe list --long
+amplihack recipe list ~/.amplihack/.claude/recipes --verbose
 ```
 
 If the list is empty, verify that `~/.amplihack/.claude/recipes/` contains
@@ -62,10 +47,9 @@ recipe YAML files.
 **Symptom**: `amplihack recipe list` returns empty when running from a project
 other than amplihack's own repo.
 
-**Cause**: Discovery used only CWD-relative paths in earlier versions.
-
-**Solution**: Upgrade to amplihack >= 0.9.0 which includes absolute package
-paths in discovery.
+Check whether the original directory supplied the only copy. Point
+`AMPLIHACK_HOME` at the root containing `amplifier-bundle/recipes` or
+install the bundle for use outside the checkout.
 
 ### Issue: "No recipes discovered" in /tmp clone
 
@@ -87,47 +71,8 @@ amplihack install
 
 ### Issue: Wrong recipe version loaded
 
-**Symptom**: Unexpected recipe behavior — a local override shadows the bundled
-version.
-
-**Cause**: Local recipe in `.claude/recipes/` overriding global recipe with
-same name.
-
-**Solution**: Enable verbose logging to see which path won:
-
-```bash
-amplihack recipe list --verbose
-```
-
-### Issue: Recipe not found after pip install
-
-**Symptom**: `amplihack recipe run default-workflow` fails with "recipe not
-found" after `cargo install amplihack`.
-
-**Cause**: The package path is not in the search order (pre-0.9.0).
-
-**Solution**: Upgrade or manually copy recipes:
-
-```bash
-# Copy bundled recipes to global location
-cp -r $(amplihack info --bundle-path)/amplifier-bundle/recipes/* \
-  ~/.amplihack/.claude/recipes/
-```
-
-## Version History
-
-### Version 0.9.0 (March 2026)
-
-- Recipe discovery now includes installed package path
-- Absolute paths resolved via compile-time embedding work for all installs
-- Recipes discoverable from any working directory
-- Added package-relative and repo-root search paths
-
-### Version 0.5.32
-
-- Recipe discovery now works in `/tmp` clones
-- Global recipes prioritized for subprocess isolation
-- Debug logging added for troubleshooting
+If two directories contain the same name, compare their recipes in search
+order. Pass a path to `amplihack recipe run` to select a specific file.
 
 ## Related Documentation
 
