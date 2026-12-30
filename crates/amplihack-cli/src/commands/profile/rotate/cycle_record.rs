@@ -66,18 +66,18 @@ impl Done<'_> {
     /// The login that is live after this cycle has room, as the rotator
     /// itself reads it (issue #2857).
     ///
-    /// This is the one point where the login the cycle leaves in place and
-    /// every reading it took are both in hand. The bit is the rotator's own
-    /// answer to the question a waiting step asks (may a retry use this
-    /// login), decided by [`plan_room::has_room_under`]: both windows below
-    /// 100% and session use below `--session-at`. Since issue #2910 the
-    /// target rule (`target::fit`) may move onto a login at or above
-    /// `--session-at`: from a live login with no room, by the failed-probe
-    /// swap, or from a live login past a threshold once the hold has passed.
-    /// After such a move the bit is `false` and a waiting step is not woken
-    /// until a cycle reads the new login below `--session-at`. `None` for a
-    /// cycle that measured nothing about that login, which every reader
-    /// takes as no room.
+    /// If the plan login left live met a limit this cycle, return
+    /// `Some(false)` regardless of its reading. With a valid sign-in and no
+    /// limit event, a failed or missing read gives `None`, which a waiting
+    /// step treats as no room. For a successful read,
+    /// [`plan_room::has_room_under`] requires both windows below 100% and
+    /// session use below `--session-at`.
+    ///
+    /// Since issue #2910 the target rule (`target::fit`) may move onto a
+    /// login at or above `--session-at`: from a live login with no room, by
+    /// the failed-probe swap, or from a live login past a threshold once the
+    /// hold has passed. When the cycle confirms that reading, it records
+    /// `false` and a waiting step needs a later cycle to record room.
     ///
     /// Issue #3754: a marked overflow profile left live by the cycle (tag
     /// `in` or `on`) is billed per token, and its plan figures, often at

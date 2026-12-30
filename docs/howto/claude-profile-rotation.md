@@ -2950,8 +2950,8 @@ the ledger (see [Steps that wait on a usage limit](#steps-that-wait-on-a-usage-l
 
 A recipe step that hit a usage limit and is waiting
 (see [Waiting for a usage-limit reset](claude-profiles.md#waiting-for-a-usage-limit-reset))
-ends its wait when the rotator puts a login in `~/.claude` that has room, not
-when it merely changes the login. Look for the optional `last_cycle.live_room`
+can retry after a rotator swap only if the new login in `~/.claude` has
+room. Look for the optional `last_cycle.live_room`
 field in `ledger.json`. A live plan login with a valid sign-in and no limit
 event records `true` when its session use is below `--session-at` and its week
 use is below 100%. A marked overflow login the cycle moved onto or stayed on (a
@@ -2981,10 +2981,10 @@ Four things to know:
   with an older rotator. A plan login records `false` when its session is at or
   above the threshold, its week is full, its sign-in ended, or it met a limit
   in this cycle. A limit counts even if the read failed. A move onto marked
-  overflow records `true` unless that login met a limit in that cycle. A move
-  onto a login recorded `false` ends the step's wait with
-  `end reason=login full` and starts a wait for that login, which names it in
-  the recipe log's `account=`.
+  overflow records `true` unless that login met a limit in that cycle. If a
+  rotator swap records `live_room: false` or omits the field, the step ends
+  its current wait with `end reason=login full` and starts a wait for the new
+  login. The recipe log names that login in `account=`.
 - **A `profile switch` still wakes a waiting step.** It records the outcome
   `switched` and no `live_room`, which counts as room unless the record states
   `false`. Switching the login by hand is still the way to unstick a step.

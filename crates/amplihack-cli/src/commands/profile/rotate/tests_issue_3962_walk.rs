@@ -200,6 +200,22 @@ fn a_live_429_after_half_a_session_with_a_limit_records_no_room() {
     check_live_room_after_429(true, Some(serde_json::Value::Bool(false)));
 }
 
+#[test]
+fn a_limit_overrides_a_live_reading_at_half_a_session() {
+    use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
+    let f = fleet(&[], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        set("work", rd(t, 50.0, 30.0));
+        set("spare", rd(t, 100.0, 100.0));
+        f.limit("work", SPEND_LIMIT, t + 3600);
+
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Alerted);
+        assert!(f.live_is("work"), "{}", f.log());
+        assert_eq!(f.live_room(), Some(false));
+    });
+}
+
 /// The live login last read well below the line, then a spend limit event
 /// on it and a read answering 429: it cannot run, so the walk reads every plan login and
 /// the host leaves.
