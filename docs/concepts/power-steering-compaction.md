@@ -1,19 +1,8 @@
 # Power-Steering Re-enable Prompt
 
-> **Status: Shipped (the prompt feature only).** "Power-steering" in
-> amplihack-rs today refers to the **re-enable prompt** implemented in
-> `crates/amplihack-utils/src/power_steering.rs` — a startup check that
-> asks the user whether to re-enable a feature they previously disabled
-> via a `.disabled` marker file. It is **not** a context-window
-> compaction system. The compaction-related sections below are clearly
-> marked as planned and have no implementation in the workspace today.
+The startup prompt in `crates/amplihack-utils/src/power_steering.rs` asks whether to re-enable power steering when a `.disabled` marker exists. It does not compact the context window.
 
-This page documents the shipped prompt feature and adjacent planned work
-under the same umbrella. The page name retains "compaction" only to keep
-existing cross-links working; the user-visible feature today is the
-re-enable prompt.
-
-## What ships today
+## Re-enabling power steering
 
 When amplihack-rs starts up it calls
 `power_steering::prompt_re_enable_if_disabled(project_root)`. That
@@ -35,22 +24,6 @@ Constants of interest (from `power_steering.rs`):
 | Constant          | Value | Meaning                                       |
 |-------------------|-------|-----------------------------------------------|
 | `TIMEOUT_SECONDS` | `30`  | How long to wait for a Y/n response.          |
-
-## Today vs. Planned
-
-| Capability                                | Today        | Planned                                       |
-|-------------------------------------------|--------------|-----------------------------------------------|
-| Re-enable prompt with timeout / fail-open | ✅ shipped   | unchanged                                      |
-| `.disabled` marker shared across worktrees | ✅ shipped   | unchanged                                      |
-| Context-window **compaction** ("autoshrink") | ❌ not implemented | proposed; design TBD                     |
-| `amplihack compact` CLI                    | ❌ not in clap enum | proposed                                  |
-| `compact.*` event-bus events               | ❌ not emitted today | proposed                                 |
-| `AMPLIHACK_COMPACT_*` environment knobs    | ❌ not present | proposed                                      |
-
-The "compaction" portion of this page exists only to anchor the planned
-design discussion. Until those items land, do not include them in
-runbooks, do not assert any thresholds in tests, and do not configure
-non-existent environment variables.
 
 ## Why fail-open
 

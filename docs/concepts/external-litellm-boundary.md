@@ -1,7 +1,6 @@
 ---
 title: Why the LiteLLM Gateway Stays External
 description: Explains amplihack's control-plane-only integration with an operator-managed LiteLLM gateway.
-last_updated: 2026-09-01
 review_schedule: quarterly
 owner: amplihack-maintainers
 doc_type: explanation
@@ -28,16 +27,14 @@ directly between the agent CLI and LiteLLM. Amplihack is not an inference proxy.
 
 ## Why amplihack does not embed LiteLLM
 
-The former Python `litellm` dependency was removed after a supply-chain
-incident. External routing does not reverse that decision:
+Keeping the gateway outside amplihack limits exposure to third-party dependencies. The boundary applies throughout routing.
 
 - no LiteLLM package is linked, imported, downloaded, or installed;
 - no LiteLLM process, container, database, dashboard, or collector is managed;
 - no provider credential is stored by amplihack;
 - no model request or response body passes through amplihack; and
 - no embedded callback runtime or gateway client remains; the deprecated
-  `litellm_callbacks` Rust API is a trace-logger compatibility shim only and
-  will be removed in 0.19.0.
+  `litellm_callbacks` Rust API provides trace-logger compatibility only.
 
 The gateway operator chooses the LiteLLM version, deployment controls, provider
 credentials, model aliases, accounting, retention, and availability policy.

@@ -134,4 +134,4 @@ When a required field is missing, the error message includes format examples:
 ## See Also
 
 - [Workflow-to-Skills Migration Guide](../WORKFLOW_TO_SKILLS_MIGRATION.md)
-- [Recent Fixes March 2026](../recipes/RECENT_FIXES_MARCH_2026.md#ghawcompiler-workflow-frontend-pr-3144)
+- The compiler checks frontmatter and reports field errors with source locations.

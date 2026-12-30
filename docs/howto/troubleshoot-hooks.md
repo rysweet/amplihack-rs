@@ -213,4 +213,4 @@ If hooks still aren't working after trying these solutions:
 ## Related Documentation
 
 - [Hook Configuration Guide](configure-hooks.md) - Complete configuration reference
-- [Changelog v0.9.1](../features/power-steering/changelog-v0.9.1.md) - Hook persistence fix details
+- Check that hook settings persist after the session exits.

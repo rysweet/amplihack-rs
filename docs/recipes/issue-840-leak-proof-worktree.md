@@ -1,24 +1,16 @@
-# Leak-Proof, Self-Healing Worktree Setup (Issue #840)
+# Worktree cleanup and recovery
 
-`default-workflow` worktree setup is now **leak-proof** and **self-healing**.
-A failed or aborted run no longer leaves behind an orphaned worktree directory
-or branch that blocks future runs, and every subsequent setup best-effort
-sweeps orphans left by prior failed runs so re-running always **converges**
-(succeeds) instead of erroring.
+At setup, `default-workflow` checks for stale worktrees left by interrupted runs. It can reclaim clean, merged worktrees while preserving work that has yet to reach the base branch.
 
 **Affects:**
-- `amplifier-bundle/tools/workflow_worktree_sweep.sh` (new helper)
+- `amplifier-bundle/tools/workflow_worktree_sweep.sh`
 - `amplifier-bundle/recipes/workflow-worktree.yaml` — `step-04-setup-worktree`
-
-**Closes:** #840
 
 ---
 
 ## Quick Start
 
-No configuration is required. The behavior is transparent — `step-04-setup-worktree`
-sweeps orphaned worktrees before it creates a new one, so a leftover from a prior
-failed run is reclaimed automatically on the next run.
+No configuration is required. Setup checks for stale orphans before adding a worktree.
 
 ```bash
 # Run the default workflow as usual. Setup self-heals before creating the worktree.
@@ -27,58 +19,25 @@ amplihack recipe run default-workflow \
   -c repo_path="$(pwd)"
 ```
 
-If a prior run crashed and left `worktrees/feat-issue-1234/` behind with no
-unmerged work, the next setup logs:
+For example, when a clean orphan is old enough and has no unmerged commits, the sweep can report
 
 ```
-INFO: workflow_worktree_sweep: pruned orphan worktree 'worktrees/feat-issue-1234' (stale, no unmerged commits)
+INFO: Pruning stale orphan worktree '/repo/worktrees/feat-issue-1234' (branch 'feat-issue-1234', age 86500s, no unmerged commits).
 ```
-
-and proceeds to create a fresh worktree. **Re-running after a failed run is
-always safe** — setup converges to a clean, working worktree.
 
 ---
 
 ## Problem
 
 Each `default-workflow` run creates an isolated git worktree under
-`${REPO_PATH}/worktrees/<branch>` (see [Worktree Support](../worktree-support.md)).
-Two gaps caused worktrees and branches to leak:
-
-1. **No cleanup on failure.** When a run failed or was aborted partway through,
-   its worktree directory and branch were left registered. The next run that
-   resolved the same branch name could collide with the leftover state. The
-   characteristic error reported in #840 was:
-
-   ```
-   error: cannot delete branch 'feat-issue-1234' used by worktree at
-   '/path/to/worktrees/feat-issue-1234'
-   ```
-
-2. **No orphan sweep.** Nothing reclaimed worktrees left by *previous* failed
-   runs. Over time, `worktrees/` accumulated stale directories and dead
-   branches, and a colliding leftover could make a fresh setup error out
-   instead of converging.
-
-> **Already solved (context).** The collision *state machine* in
-> `step-04-setup-worktree` (reuse-if-clean, reset-hard-if-dirty,
-> add-worktree-if-branch-exists-but-worktree-missing, full-create) already
-> prevents the exact `git branch -D` error, because `git branch -D` only runs
-> when the worktree is absent. See
-> [step-04 Re-Prune After Orphan Cleanup](step-04-worktree-reattach-prune.md)
-> and [Resilient Worktree Cleanup (#647)](issue-647-resilient-worktree-cleanup.md).
-> Issue #840 closes the two remaining gaps above: **cleanup-on-failure** and
-> the **orphan sweep**.
+`<main-repo>/worktrees/<branch>` (see [Worktree Support](../worktree-support.md)).
+An interrupted run can leave the branch checked out, preventing another run from deleting or recreating it. Cleanup must distinguish an abandoned checkout from a live one and preserve unmerged work.
 
 ---
 
 ## Solution
 
-The destructive worktree-lifecycle logic lives in a single self-contained shell
-brick, `amplifier-bundle/tools/workflow_worktree_sweep.sh`, so the
-`workflow-worktree.yaml` recipe stays strictly under its 400-line brick limit
-and no new recipe step is introduced (the
-[step inventory contract](#contract--constraints) is untouched).
+`amplifier-bundle/tools/workflow_worktree_sweep.sh` handles pruning and archiving.
 
 `step-04-setup-worktree` invokes the helper's `sweep` mode best-effort near the
 top of the step. The call is a **subprocess CLI invocation** (not a sourced
@@ -93,18 +52,16 @@ bash "${AMPLIHACK_HOME}/amplifier-bundle/tools/workflow_worktree_sweep.sh" \
   sweep "$REPO_PATH" || true
 ```
 
-If the helper is absent (e.g., a partial install), setup proceeds as a graceful
-no-op — consistent with the
-[#829 graceful-degradation precedent](issue-647-resilient-worktree-cleanup.md).
+Setup continues without a sweep if the helper is missing.
 
 ```
 step-04-setup-worktree
         │
         ▼
-  best-effort: workflow_worktree_sweep.sh sweep "$REPO_PATH"   ← NEW (#840)
+  best-effort: workflow_worktree_sweep.sh sweep "$REPO_PATH"
         │  (graceful no-op if helper missing; never aborts setup)
         ▼
-  existing three-state idempotency guard (reuse / reset / create)
+  existing three-state idempotency guard (reuse / attach / create)
         ▼
   worktree ready
 ```
@@ -116,20 +73,7 @@ step-04-setup-worktree
 | **Orphan sweep** (wired) | Start of every `step-04-setup-worktree` | Prunes stale, mergeable orphans left by prior failed runs. This is the active, test-anchored, self-healing leak cleanup. |
 | **Cleanup-on-failure** (utility) | Invoked on demand — by an operator, or by a recipe `hooks.on_error` hook | Archives any unique commits, then prunes that run's own worktree + branch. Provided as a reusable helper mode; not auto-invoked by `default-workflow` today. |
 
-The recipe runner executes steps sequentially with abort-on-failure and has no
-native `try`/`finally`, so the **orphan sweep at the next setup is the primary,
-test-anchored guarantee** that worktrees never permanently leak: an immediate
-re-run is absorbed by the existing reuse/reset state machine, and an abandoned
-orphan is pruned by the next sweep once it goes stale.
-
-`cleanup_on_failure` is a complementary helper mode for *proactive* teardown.
-It is **not currently wired into `default-workflow`** — the runner exposes a
-recipe-level `hooks.on_error` mechanism it could be attached to, but auto-tearing
-down a failed run's worktree also removes the ability to inspect that run, so the
-sweep (with its staleness grace period) is preferred as the default. The mode is
-available for operators who want immediate cleanup, and for callers who choose to
-wire it via `hooks.on_error`. Either way the archive-before-destroy guard means no
-unmerged work is ever lost.
+The grace period allows inspection after failure. An immediate re-run can reuse a clean checkout or choose a fresh branch. Use `cleanup_on_failure` for immediate teardown when appropriate.
 
 ---
 
@@ -152,14 +96,14 @@ The sweep holds a non-blocking lock on
 `<common git dir>/amplihack-worktree-sweep.lock` while it runs. If another
 sweep of the same repository holds it, the sweep logs
 `INFO: sweep skipped: lock held: <abs path>` and exits `0` without doing
-anything else. See [the sweep lock (#2061)](issue-2061-sweep-local-archive.md#sweep-lock).
+anything else. See [the sweep lock](issue-2061-sweep-local-archive.md#sweep-lock).
 
 Algorithm:
 
 1. `git -C "<repo_path>" worktree prune` — clear stale `.git/worktrees/`
    registrations — and add `/worktrees/` to the repository's `info/exclude`,
    so kept task worktrees never show up as untracked files in the main
-   checkout (#1494).
+   checkout.
 2. Enumerate registered worktrees via `git worktree list --porcelain` and
    restrict to entries under `<repo_path>/worktrees/` (realpath
    prefix-containment; symlink / `..` escapes are rejected).
@@ -168,12 +112,11 @@ Algorithm:
    - **Stale** — directory mtime is older than the staleness threshold
      (default 24h; see [Configuration](#configuration)).
    - **Clean** — `git --no-optional-locks status --porcelain` in the worktree
-     is empty: no uncommitted or untracked files (#1560). Ignored files such as
+     is empty: no uncommitted or untracked files. Ignored files such as
      build output do not count. A status that cannot be read, or a directory
      that is not a worktree root, counts as dirty and is kept.
    - **No unmerged meaningful work** — `git rev-list --count <BASE_REF>..HEAD`
-     equals `0` (mirrors the existing cleanliness gate at
-     `workflow-worktree.yaml` lines 284/300), or merging the branch into
+     equals `0`, or merging the branch into
      `<BASE_REF>` would change nothing (`git merge-tree --write-tree`, git
      2.38+), or a commit on `<BASE_REF>` carries the branch's whole diff (same
      `git patch-id`): its changes landed through a squash or rebase merge, even
@@ -195,22 +138,22 @@ Algorithm:
 
 1. If `<branch>` has unique commits (`<BASE_REF>..<branch> > 0`) whose changes
    are not already in `<BASE_REF>`, archive them first to the local ref
-   `refs/amplihack-archive/<branch>`. Nothing is pushed (#2061). If the ref
+   `refs/amplihack-archive/<branch>`. Nothing is pushed. If the ref
    already holds the branch tip, nothing is written.
    **No destructive operation runs until the archive succeeds.**
 2. Prune that run's worktree directory and branch — unless the worktree has
-   uncommitted or untracked files (#1560), in which case both are kept.
+   uncommitted or untracked files, in which case both are kept.
 3. If meaningful unmerged work cannot be archived, **skip the prune** and
    log a `WARN:` — the branch/worktree is preserved so no work is lost.
 
 It exits `0`, or `2` when git cannot list the worktrees. In that case it logs
-a `WARN:` and archives or removes nothing (#3843).
+a `WARN:` and archives or removes nothing.
 
 ### Safety invariant (data-loss gate)
 
 > A worktree or branch with **unmerged meaningful commits is never destroyed.**
 > The local archive must succeed first; only then may a prune proceed.
-> A worktree with **uncommitted or untracked files is never destroyed** (#1560):
+> A worktree with **uncommitted or untracked files is never destroyed**:
 > no commit records that work, so no archive can save it.
 
 This gate is enforced in both modes and is covered by the contract test
@@ -226,7 +169,7 @@ The helper emits stable, greppable prefixes to **stderr** only:
 | `WARN: …` | Best-effort step skipped, per-orphan failure, or sweep running without a lock |
 
 The full list of archive and lock messages is in
-[#2061 log messages](issue-2061-sweep-local-archive.md#log-messages).
+[archive log messages](issue-2061-sweep-local-archive.md#log-messages).
 
 Logs contain only branch and path names — never diff contents, tokens, or
 environment values.
@@ -343,7 +286,7 @@ the same job.
 - Deletions are realpath-scoped strictly to `${REPO_PATH}/worktrees/*`
   registered directories; symlink and `..` escapes are blocked.
 - The staleness mtime gate prevents removing a live concurrent worktree.
-- The sweep never contacts a remote (#2061): it uses no credentials, never runs
+- The sweep never contacts a remote: it uses no credentials, never runs
   the `pre-push` hook, and archive refs stay in the local clone. Logs emit only
   branch/path names, never diff contents, remote URLs or environment values.
 - The sweep lock is opened in append mode and a symlinked lock path is refused.
@@ -352,9 +295,9 @@ the same job.
 
 ## Related Documentation
 
-- [Local Worktree Archives and the Sweep Lock (#2061)](issue-2061-sweep-local-archive.md) — Local-only archive refs, the per-repository sweep lock, and how to remove old remote archive refs
+- [Local Worktree Archives and the Sweep Lock](issue-2061-sweep-local-archive.md) — Local-only archive refs, the per-repository sweep lock, and how to remove old remote archive refs
 - [step-04 Re-Prune After Orphan Cleanup](step-04-worktree-reattach-prune.md) — Three-state idempotency guard and stale-registration prune
-- [Resilient Worktree Cleanup (#647)](issue-647-resilient-worktree-cleanup.md) — Late-stage resilient `cd` fallbacks
+- [Resilient Worktree Cleanup](issue-647-resilient-worktree-cleanup.md) — Late-stage resilient `cd` fallbacks
 - [Recipe Resilience](../concepts/recipe-resilience.md) — Branch sanitization, worktree bases, late-stage resilience
 - [Troubleshoot Worktree](../howto/troubleshoot-worktree.md) — Worktree debugging
 - [Worktree Support](../worktree-support.md) — Feature overview

@@ -1,7 +1,6 @@
 ---
 title: Understanding the LearningAgent Module Architecture
 description: How the refactored LearningAgent splits ingestion, retrieval, temporal reasoning, and synthesis while preserving the existing public API.
-last_updated: 2026-03-30
 review_schedule: quarterly
 owner: goal-seeking
 doc_type: explanation

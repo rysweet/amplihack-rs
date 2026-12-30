@@ -3,8 +3,6 @@
 **Configurable timeout handling, durable workstream state, and checkpoint-boundary resume for parallel orchestrator runs.**
 
 > [Home](../index.md) > [Features](README.md) > Resumable Workstream Timeouts
->
-> **Implemented in issue #4032:** This page describes the shipped contract for configurable timeout handling, durable state, and checkpoint-boundary resume in multitask orchestrator runs.
 
 ## Quick Navigation
 
@@ -15,8 +13,6 @@
 ---
 
 ## What This Feature Does
-
-Issue #4032 moves the multitask orchestrator from a destructive timeout model to a resumable lifecycle contract.
 
 1. **Runtime budgets are configurable.** The orchestrator reads `max_runtime` from the normal CLI, environment, recipe, and workstream-config surfaces instead of treating `7200` seconds as a fixed behavior.
 2. **Timeout is not terminal.** When an active workstream reaches its runtime budget, the orchestrator records a resumable lifecycle state such as `timed_out_resumable` instead of treating the work as disposable.
@@ -29,8 +25,6 @@ This contract applies to parallel `/dev` and `smart-orchestrator` runs that fan 
 ---
 
 ## Examples
-
-These examples show the public surface added for issue #4032.
 
 ### Run `smart-orchestrator` with an explicit runtime budget
 
@@ -80,7 +74,7 @@ The multitask layer already names its on-disk assets by workstream `issue`:
 - `state/ws-<issue>.json`
 - `state/ws-<issue>.progress.json`
 
-Issue #4032 keeps that identity stable. A rerun resumes only when it sees the same `issue` and the same `tmp_base`. That makes retention, report output, and cleanup decisions deterministic instead of guessing from logs or orphaned PIDs.
+A rerun resumes only when it sees the same `issue` and the same `tmp_base`. That makes retention, report output, and cleanup decisions deterministic instead of guessing from logs or orphaned PIDs.
 
 ---
 
@@ -146,7 +140,7 @@ Because those files are keyed by workstream identity rather than PID, reruns can
 - `checkpoint-after-implementation`
 - `checkpoint-after-review-feedback`
 
-Issue #4032's resume contract re-enters from named checkpoints like those instead of pretending arbitrary mid-step replay exists. If later changes add more checkpoints, they need the same named and durable contract.
+A run resumes at a named, durable checkpoint. It cannot replay part of a step.
 
 Typical examples:
 

@@ -1,7 +1,7 @@
-# Caller Branch Worktree Alias (Issue #1762)
+# Caller Branch Worktree Alias
 
 When the branch a run targets is checked out in the caller's own clone,
-`step-04-setup-worktree` no longer stops. It creates the task worktree on a
+`step-04-setup-worktree` can create the task worktree on a
 local alias branch, `<branch>--wt-<n>`, which starts at `origin/<branch>` and
 has `origin/<branch>` as its upstream. Every later step pushes to `<branch>`
 and looks the pull request up by `<branch>`, so the branch on `origin` is the
@@ -13,13 +13,11 @@ one updated. The caller's clone is not changed.
 - `amplifier-bundle/recipes/workflow-pr-review.yaml`: `step-18c-push-feedback-changes`
 - `amplifier-bundle/recipes/workflow-finalize.yaml`: `step-20b-push-cleanup`
 - `amplifier-bundle/recipes/workflow-terminal-state.yaml`: the branch check
-- `amplifier-bundle/tools/workflow_caller_branch_alias.sh` (new): the step-04 planner
-- `amplifier-bundle/tools/workflow_remote_branch.sh` (new): the remote-branch resolver, and the ten tool call sites that use it
-- `amplifier-bundle/tools/workflow_alias_reuse.sh` (new): the checks and fast-forward step 4 runs before reusing an alias worktree
-- `amplifier-bundle/tools/workflow_alias_worktree.sh` (new): reuses or creates the alias worktree
-- `amplifier-bundle/tools/workflow_default_branch.sh` (new): the default-branch rule
-
-**Closes:** #1762
+- `amplifier-bundle/tools/workflow_caller_branch_alias.sh`: the step-04 planner
+- `amplifier-bundle/tools/workflow_remote_branch.sh`: the remote-branch resolver, used by later steps
+- `amplifier-bundle/tools/workflow_alias_reuse.sh`: the checks and fast-forward step 4 runs before reusing an alias worktree
+- `amplifier-bundle/tools/workflow_alias_worktree.sh`: reuses or creates the alias worktree
+- `amplifier-bundle/tools/workflow_default_branch.sh`: the default-branch rule
 
 ---
 
@@ -90,19 +88,14 @@ bash "${AMPLIHACK_HOME:-$HOME/.amplihack}/amplifier-bundle/tools/workflow_remote
 
 ## The problem
 
-Before this change, step 4 stopped the run whenever the target branch was
-checked out in the caller's clone:
+When the caller holds the default branch, setup refuses to reuse that checkout.
 
 ```text
-ERROR: existing branch 'fix/142-band-edge-previous-slice' is checked out in the caller repository — refusing to use the caller checkout as a recipe task worktree (issue #858).
+ERROR: existing branch 'main' is checked out in the caller repository — refusing to use the caller checkout as a recipe task worktree (issue #858).
 ERROR: run the recipe from a clean base checkout or detach/switch the caller checkout before targeting this branch.
 ```
 
-The #858 rule stays: the caller's checkout is never used as the task
-worktree, because it may hold unrelated commits and uncommitted files that a
-failed run would then have to salvage. The stop, however, left a person or a
-worker to work around it by hand, and an agent is often sitting on the PR
-branch that it then asks a recipe to continue.
+A run must leave the caller's checkout alone because it may contain unrelated commits and uncommitted files.
 
 Git does not allow one branch to be checked out in two worktrees, so the task
 worktree needs a second local branch. The alias is that branch. It points at
@@ -115,10 +108,10 @@ provider uses the remote name.
 
 All of the following must hold:
 
-1. The run takes the existing-branch path (#342). That happens when
+1. The run takes the existing-branch path. That happens when
    `-c existing_branch=<B>` is set, when `-c pr_number=<N>` names a PR whose
    head is `<B>`, or when the task description names a branch that already
-   exists (`Branch: <B>`, issue #1426).
+   exists (`Branch: <B>`).
 2. `<B>` is checked out in the caller's checkout. The caller's checkout is the
    `repo_path` directory after symbolic links are resolved; it may be a linked
    worktree. Step 4 detects this either because `git worktree list` reports
@@ -131,16 +124,16 @@ The default branch is `main`, `master`, the branch that
 `refs/remotes/origin/HEAD` points at, and `develop` when
 `refs/remotes/origin/HEAD` does not resolve.
 
-These cases behave as before:
+Other cases follow these rules.
 
 | Situation | Result |
 |---|---|
 | The caller is on another branch | The task worktree is `<main>/worktrees/<B>`, on `<B>` itself. |
 | `<B>` is checked out in a worktree other than the caller's | That worktree is reused (`INFO: Reusing existing worktree at '<path>'.`). See [Limitations](#limitations) for runs started from an alias worktree. |
 | Git reports a worktree for `<B>` at a path that is not accessible (Gate A) | The existing `git worktree prune` error, exit 1. |
-| `<B>` is the default branch | The #858 refusal, exit 1. |
-| The derived-slug path (no existing branch named) | Unchanged. See [#1565](issue-1565-rerun-preserves-worktree.md). |
-| `consensus-issue-worktree.yaml` `step3-setup-worktree` | Keeps the #858 refusal. Only `default-workflow` step 4 creates aliases. |
+| `<B>` is the default branch | Refuse to use the caller checkout, exit 1. |
+| The derived-slug path (no existing branch named) | See [Re-running a task](issue-1565-rerun-preserves-worktree.md). |
+| `consensus-issue-worktree.yaml` `step3-setup-worktree` | Refuses to use the caller checkout. Only `default-workflow` step 4 creates aliases. |
 
 ---
 
@@ -148,7 +141,7 @@ These cases behave as before:
 
 The alias is `<B>--wt-<n>`. `n` is a decimal number starting at 1, with no
 leading zeros. The alias worktree is `<main>/worktrees/<B>--wt-<n>`, where
-`<main>` is the main repository (issue #1134), also when the caller is a
+`<main>` is the main repository, also when the caller is a
 linked worktree. A slash in `<B>` gives subdirectories, as for any task
 worktree: `feat/issue-1762-fixture` becomes
 `<main>/worktrees/feat/issue-1762-fixture--wt-1`.
@@ -191,7 +184,7 @@ uncommitted work in it stops on the cleanliness check.
   link;
 - `git check-ref-format --branch <alias>` prints the alias unchanged.
 
-Step 4 then runs the #1134 nesting check and creates the branch and worktree in
+Step 4 then runs the nesting check and creates the branch and worktree in
 one command:
 
 ```bash
@@ -243,9 +236,7 @@ Nothing on `origin` is overwritten.
 ## Messages
 
 All messages go to stderr. The `INFO` line below and the planner's three stops
-name the branch and the caller's path and end with `(issue #1762).` Every other
-message that #1762 adds mentions `issue #1762` but need not name the caller's
-path. No message contains a remote URL, the names of changed files, a diff or
+name the branch and the caller's path. No message contains a remote URL, the names of changed files, a diff or
 a commit message. When the caller is a linked worktree, `<path>` is that linked
 worktree, not the main repository.
 
@@ -293,7 +284,7 @@ follow it.
 ### Default branch
 
 When `<B>` is the default branch, the planner prints an `INFO` line saying that
-`<B>` is the default branch and gets no alias, and step 4 prints the two #858
+`<B>` is the default branch and gets no alias, and step 4 prints the two
 `ERROR` lines shown under [The problem](#the-problem) and exits 1.
 
 ---
@@ -342,7 +333,7 @@ The alias is in effect when the resolver's output is not empty and differs from
 | `workflow_pr_head_sync.sh` | Sync the worktree to the PR head | Fetches `origin/<B>`; sets the alias's upstream only when it has none |
 | `workflow_publish_pr.sh` | Create the pull request | `gh pr create --draft --head=<B>` |
 | `workflow_final_status.sh` (two sites), `workflow_pr_ready.sh`, `workflow_terminal_evidence.sh` | Look up the pull request by branch | Look up `<B>` |
-| `workflow_finalization_outcome.sh`, `workflow_finalization_pr_signal.sh`, `workflow_finalization_collect.sh` | Finalization's outcome read (#2343, which replaced `workflow_finalization_open_pr.sh`) | Look up `<B>` |
+| `workflow_finalization_outcome.sh`, `workflow_finalization_pr_signal.sh`, `workflow_finalization_collect.sh` | Finalization's outcome read | Look up `<B>` |
 
 ### Push safety
 
@@ -350,7 +341,7 @@ The alias is in effect when the resolver's output is not empty and differs from
   `step-18c-push-feedback-changes` and `step-20b-push-cleanup`) write at most
   `refs/heads/<B>` on `origin`, as a fast-forward, and never push the alias as
   a branch. No push uses `--force`, `--force-with-lease` or a `+` refspec.
-- The orphan sweep never writes to any remote (#2061). For a stale alias
+- The orphan sweep never writes to any remote. For a stale alias
   worktree with unmerged commits it writes the local ref
   `refs/amplihack-archive/<alias>` only. See
   [Cleaning up alias worktrees](#cleaning-up-alias-worktrees).
@@ -435,15 +426,14 @@ gives its full contract. Step 4 acts on the planner's exit status:
 | 0 | `reuse <alias>` or `create <alias>` on stdout, the `INFO` line on stderr | Passes both words to `workflow_alias_worktree.sh`, which stops unless the alias starts with `<branch>--wt-`, and then reuses or creates it |
 | 1 | A check failed; one `ERROR` line | Prints `ERROR: cannot set up an alias worktree for '<branch>' (planner exit <rc>; issue #1762).` and exits 1 |
 | 2 | Usage error, which includes a `<branch>` such as `@{-1}` that `git check-ref-format --branch` does not print back unchanged | Same as exit 1 |
-| 3 | `<branch>` is the default branch; an `INFO` line | Gives the #858 refusal |
+| 3 | `<branch>` is the default branch; an `INFO` line | Refuses to use the caller checkout |
 
 The planner only reads. It never fetches, pushes, or creates branches,
 worktrees, configuration or refs.
 
 On the alias path, step 4 itself writes these and nothing else:
 
-- `refs/remotes/origin/<B>`, through the best-effort fetch it already made
-  before #1762;
+- `refs/remotes/origin/<B>`, through the fetch of the target branch,
 - `refs/heads/<alias>`, `branch.<alias>.remote` and `branch.<alias>.merge`;
 - the worktree at `<main>/worktrees/<alias>`.
 
@@ -469,7 +459,7 @@ worktree.
 
 | Missing | Effect |
 |---|---|
-| Planner | Step 4 prints `WARNING: <TOOLS_DIR>/workflow_caller_branch_alias.sh not found; cannot create an alias worktree for '<B>' (issue #1762).`, then the two #858 `ERROR` lines, and exits 1 with nothing on stdout. This is the behaviour from before #1762. |
+| Planner | Step 4 prints `WARNING: <TOOLS_DIR>/workflow_caller_branch_alias.sh not found; cannot create an alias worktree for '<B>' (issue #1762).`, then the caller-checkout errors, and exits 1 with nothing on stdout. |
 | Resolver | Bash prints `No such file or directory` with the resolver's path, and no caller uses the local branch name instead. Steps 15, 18c and 20b, the step 16b retry command and `workflow_publish_pr.sh` stop before pushing or opening a PR. `workflow_pr_ready.sh`, `workflow-terminal-state`, finalization's evidence collection and the PR scope check in `workflow_final_status.sh` stop with an `ERROR`. The other lookups fail closed: the open-PR check confirms no PR, the branch PR lookup in `workflow_final_status.sh` is skipped, the terminal evidence verdict is `UNCERTAIN`, and `workflow_pr_head_sync.sh` syncs nothing. |
 | Reuse check | Only a re-run that finds `refs/heads/<B>--wt-<n>` already present is affected. Step 4 prints `ERROR: <TOOLS_DIR>/workflow_alias_reuse.sh not found; cannot check alias '<B>--wt-<n>' before reusing it (issue #1762).` and exits 1 with nothing on stdout. The alias worktree is left as it was; it is neither reused unchecked nor fast-forwarded. A first run, which creates the alias, does not call it. |
 | Alias tool | Step 4 prints `No such file or directory` with the tool's path and exits 1. No alias is created or reused. |
@@ -523,19 +513,12 @@ look up the PR, under the alias name. Reinstall the bundle with
   stops with "this worktree is not on the PR head branch". An alias worktree
   is on `<B>--wt-<n>`, so a round run there stops and commits and pushes
   nothing. To use auto-drive on `<B>`, start it from a checkout that is not on
-  `<B>`. Support for alias worktrees in the guard is tracked in
-  [#1834](https://github.com/rysweet/amplihack-rs/issues/1834).
+  `<B>`.
 - **Nested runs from an alias worktree.** A run started from inside an alias
   worktree of `<B>` and targeting `<B>` finds `<B>` checked out in the original
   caller's checkout. That checkout is not the new run's caller, so the existing
   rule for a worktree other than the caller's applies, and the nested run uses
-  the original caller's checkout as its task worktree. This goes against the
-  intent of #858. The same rule applies to a run that targets `<B>` from any
-  third checkout while the original caller is on `<B>`; that behaviour predates
-  #1762. Until it is fixed, do not start a run that targets `<B>` from an alias
-  worktree of `<B>`. The fix, refusing to reuse a checkout of `<B>` outside
-  `<main>/worktrees/`, is tracked in
-  [#1833](https://github.com/rysweet/amplihack-rs/issues/1833).
+  the original caller's checkout as its task worktree. This can also happen from a third checkout. Avoid targeting `<B>` from its alias.
 - **The caller later leaves `<B>`.** The next run takes the ordinary path, on
   `<main>/worktrees/<B>`. The old alias worktree stays until the sweep removes
   it.
@@ -545,14 +528,14 @@ look up the PR, under the alias name. Reinstall the bundle with
 ## Cleaning up alias worktrees
 
 Alias worktrees live under `<main>/worktrees/`, so the orphan sweep
-(`workflow_worktree_sweep.sh`, see [#840](issue-840-leak-proof-worktree.md))
+(`workflow_worktree_sweep.sh`, see [worktree setup](issue-840-leak-proof-worktree.md))
 handles them like any task worktree:
 
 | Alias worktree | Sweep result |
 |---|---|
 | Newer than `AMPLIHACK_WORKTREE_STALE_SECS` (default 86400) | Left alone |
 | Stale, clean, and its changes already in the base | Removed together with the alias branch |
-| Stale and holding commits not in the base | Archived to the local ref `refs/amplihack-archive/<alias>` and kept. Nothing is pushed to `origin` ([#2061](issue-2061-sweep-local-archive.md)). |
+| Stale and holding commits not in the base | Archived to the local ref `refs/amplihack-archive/<alias>` and kept. Nothing is pushed to `origin` ([archive details](issue-2061-sweep-local-archive.md)). |
 | Uncommitted or untracked files | Left alone |
 
 To remove one by hand:
@@ -581,18 +564,17 @@ The fixture branch is `feat/issue-1762-fixture`, so its alias directory is
 | File | Covers |
 |---|---|
 | `step04.rs` | The alias path: creating the alias with the caller left untouched, reuse on a re-run, skipping an alias-shaped branch that fails the reuse conditions or whose path is taken, a caller behind `origin/<B>`, a linked-worktree caller, and a caller not on `<B>` (unchanged) |
-| `step04_stops.rs` | The three stops and first-cause-only reporting, the default branch's #858 refusal, a missing planner, planner output that step 4 must reject, and the two concurrent-create cases, neither of which removes anything |
+| `step04_stops.rs` | The three stops and first-cause-only reporting, the default branch's caller-checkout refusal, a missing planner, planner output that step 4 must reject, and the two concurrent-create cases, neither of which removes anything |
 | `planner.rs` | The planner on its own: its contract, that it writes nothing, rejects `@{-1}`, fails closed when `git status` fails and ignores an inherited `GIT_DIR` |
 | `resolver.rs` | The resolver on its own: its contract and an inherited `GIT_DIR`; and that all three helpers (planner, resolver and reuse check) are executable, start with `set -euo pipefail`, unset the inherited git variables and use nothing newer than bash 3.2 |
 | `consumers.rs` | The open-PR check, the final-status branch lookup and the terminal-state branch check use `<B>`, with a `FAILED_WRONG_BRANCH` control on an alias-shaped branch with another upstream |
 | `push.rs` | Steps 15, 16b, 18c and 20b push to `<B>`: steps 15, 18c and 20b refusing a target other than `worktree_setup.branch_name`, the `-u` fallbacks, a missing resolver stopping every push step, and step 16b getting `<B>` without `{{...}}` templating |
-| `static_checks.rs` | Checks on the files themselves: the planner and resolver contain no write commands, the reuse check's only write is a single `git merge --ff-only` to `origin/<B>`, the step 4 recipe text adds no destructive command (`exit 2`, `branch -D`, `reset --hard`, `clean -f`, `checkout -- .` or a new `--force`; the write it delegates is covered by the reuse-check test), `consensus-issue-worktree.yaml` keeps the #858 refusal, no resolver caller falls back to the local branch name, and this page is linked and in the changelog |
+| `static_checks.rs` | Checks on the files themselves: the planner and resolver contain no write commands, the reuse check's only write is a single `git merge --ff-only` to `origin/<B>`, the step 4 recipe text adds no destructive command (`exit 2`, `branch -D`, `reset --hard`, `clean -f`, `checkout -- .` or a new `--force`; the write it delegates is covered by the reuse-check test), `consensus-issue-worktree.yaml` refuses the caller checkout, no resolver caller falls back to the local branch name, and this page is linked and in the changelog |
 
-`tests/integration/workflow_worktree_caller_refusal_test.rs` keeps the #858
-cases. Its Gate B, Gate B symlink and Gate C cases now expect the #1762 stop:
+`tests/integration/workflow_worktree_caller_refusal_test.rs` checks the caller's checkout. In the Gate B, Gate B symlink and Gate C cases,
 the fixture branch is not on `origin`, so the run exits 1 with an empty
 stdout, no `worktrees/` directory, the caller unchanged, and stderr naming
-`#1762` and `origin/`. In `tests/issue_1426_branch_name_not_prose.sh`, case E2
+`origin/`. In `tests/issue_1426_branch_name_not_prose.sh`, case E2
 expects the same stop for `origin/fix/142-band-edge-previous-slice`, and E2b
 still checks that no competing branch is derived from the task's prose.
 
@@ -611,7 +593,7 @@ shellcheck -S warning amplifier-bundle/tools/workflow_remote_branch.sh \
 
 ## Related
 
-- [Branch name generation (#1426)](../features/branch-name-generation.md#item-6-caller-checkout): how the #1426 request to use the `-w` checkout relates to #858 and the alias
-- [Re-runs never destroy an existing worktree's work (#1565)](issue-1565-rerun-preserves-worktree.md): the derived-slug path, and `consensus-issue-worktree.yaml` step 3
-- [Relative-path-safe, idempotent worktree setup (#1121)](issue-1121-relative-repo-path.md): `wt_add_idempotent` and the three-state guard
-- [Leak-proof worktree setup (#840)](issue-840-leak-proof-worktree.md): the orphan sweep and the archive namespace
+- [Branch name generation](../features/branch-name-generation.md#item-6-caller-checkout) explains why the caller's checkout stays separate.
+- [Re-runs never destroy an existing worktree's work](issue-1565-rerun-preserves-worktree.md): the derived-slug path, and `consensus-issue-worktree.yaml` step 3
+- [Relative-path-safe, idempotent worktree setup](issue-1121-relative-repo-path.md): `wt_add_idempotent` and the three-state guard
+- [Leak-proof worktree setup](issue-840-leak-proof-worktree.md): the orphan sweep and the archive namespace

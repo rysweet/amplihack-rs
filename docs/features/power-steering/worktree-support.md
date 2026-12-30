@@ -1,17 +1,6 @@
 # Power Steering Worktree Support
 
-Power Steering now works seamlessly across git worktrees, providing consistent workflow validation and counter persistence regardless of where you work in your repository structure.
-
-## What Changed
-
-Previously, Power Steering had issues when working in git worktrees:
-
-- `.disabled` file detection failed (only checked current directory)
-- Block counters reset on every invocation (no shared state)
-- No hard maximum enforcement (potential infinite loops)
-- Confusing error messages
-
-These issues are now resolved. Power Steering works identically in worktrees and standard repositories.
+Power steering uses shared state across git worktrees so that disabling checks and tracking blocks do not depend on which checkout is active.
 
 ## Quick Start
 
@@ -220,4 +209,4 @@ rm "$(git rev-parse --git-common-dir)/.claude/runtime/power-steering/workflow_cl
 - [Power Steering Overview](./README.md) - Core concepts and philosophy
 - [Configuration Guide](./configuration.md) - Complete configuration options
 - [Troubleshooting Guide](./troubleshooting.md) - Fix common issues
-- [Migration Guide v0.9.1](./migration-v0.9.1.md) - Upgrade from earlier versions
+- Check the shared state directory when a worktree cannot find its counter.

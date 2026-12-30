@@ -95,10 +95,7 @@ same head into another base, so a branch that already has one is not given a
 second PR into the default branch (see
 [An open pull request on another base](../reference/workflow-delivery-inputs.md#an-open-pull-request-on-another-base)).
 
-This is why the workflow reliably adopts its own PR even when the branch bakes in
-a local tracking issue (`feat/issue-1014-...`) while the PR body references a
-different upstream issue (`#4610`), or when the remote head advances past the
-locally captured SHA. The unique `(head, base, same-repo)` PR is matched;
+A branch can contain a local tracking number while its PR body names a different upstream issue. The remote head can also advance past the locally captured SHA. The unique `(head, base, same-repo)` PR is matched;
 the stale discriminators are ignored rather than treated as hard rejections.
 
 Cross-repository and fork PRs are rejected by default. A workflow that starts in

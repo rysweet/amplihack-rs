@@ -54,7 +54,7 @@ Each install writes a fresh manifest, replacing the previous one. The manifest a
 
 ## Upgrading
 
-Running `amplihack install` after updating the amplihack-rs binary is the upgrade mechanism. Framework assets are now bundled in the amplihack-rs source tree (issue #254), so updating the binary automatically updates the framework:
+Running `amplihack install` after updating the amplihack-rs binary is the upgrade mechanism. Framework assets are bundled in the amplihack-rs source tree, so updating the binary automatically updates the framework:
 
 ```sh
 # Update the binary (framework assets update automatically)

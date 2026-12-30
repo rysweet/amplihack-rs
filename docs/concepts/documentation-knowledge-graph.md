@@ -236,24 +236,11 @@ cargo test --package amplihack-memory -- doc_graph
 # python scripts/test_doc_parsing_standalone.py  # Parsing only (no Neo4j)
 ```
 
-### Upstream Test Results (5 real files)
-
-| Metric | Count |
-|---|---|
-| Sections extracted | 187 |
-| Concepts identified | 362 |
-| Code references found | 5 |
-| Errors | 0 ✓ |
-
 ---
 
 ## Related Documentation
 
 - [Doc Graph Quick Reference](../reference/doc-graph-quick-reference.md) — one-page cheat sheet
-- [External Knowledge Integration](external-knowledge-integration.md) — fetching external docs
+- External documents must be available locally before indexing.
 - [Agent Memory Architecture](agent-memory-architecture.md) — overall memory system
 - [Blarify Integration](blarify-integration.md) — code graph integration
-
----
-
-**Status**: Upstream implementation complete ✓ | Rust port in progress

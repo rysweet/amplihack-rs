@@ -5,8 +5,7 @@
 **Type**: Explanation (Understanding-Oriented)
 
 This page explains why one write to `~/.amplihack/config.toml` skips the
-`fsync` that every other amplihack config write performs. It is the design rationale for
-GitHub issue #1992. The same decision is recorded in the module comment of
+`fsync` used by other config writes. See the module comment of
 `user_config::edit` in `crates/amplihack-cli/src/user_config/edit.rs`.
 
 ## Contents
@@ -156,7 +155,7 @@ amplihack config get node.heap_consent --show-origin
 - The consent prompt itself, its timeout and the non-interactive auto-yes.
 
 `.claude/runtime/launcher_context.json` is written atomically, mode 0600, but
-not synced, because every launch rewrites it (#2068). After a crash it may be
+not synced, because every launch rewrites it. After a crash it may be
 unchanged, missing, empty or unparsable. Readers treat the last three as absent
 and apply the 24-hour staleness check to an unchanged one, as described in
 [agent binary resolution](./agent-binary-routing.md#resolution-algorithm).

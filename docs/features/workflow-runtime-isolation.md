@@ -4,8 +4,6 @@ Workflow runtime isolation keeps generated agent state, provenance, logs,
 metrics, reflection output, and workflow-owned nested worktrees out of commit
 worktrees.
 
-Updated: 2026-06-19
-
 ## Contents
 
 - [What it protects](#what-it-protects)

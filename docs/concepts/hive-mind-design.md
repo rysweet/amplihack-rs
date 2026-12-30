@@ -1,7 +1,5 @@
 # Hive Mind — Design
 
-**Upstream Master Issue**: [rysweet/amplihack-rs#2710](https://github.com/rysweet/amplihack-rs/issues/2710)
-**Upstream PR**: [rysweet/amplihack-rs#2717](https://github.com/rysweet/amplihack-rs/pull/2717)
 **Rust port crate**: [`amplihack-hive`](../reference/hive-api.md)
 
 ## Problem Statement
@@ -88,23 +86,6 @@ let merged = root.query_unified("topic")?;   // local + every peer, dedup'd
 `HiveMindOrchestrator::query_unified` aggregates `query()` across `self` and
 every `add_peer`-attached orchestrator, dedups by `content`, and sorts by
 descending `confidence`.
-
-## Experiment Results (Upstream)
-
-The upstream Python experiments compared four single-mechanism hives
-against a unified composition. The Rust port preserves the same four-layer
-intent.
-
-| #     | Approach               | Tests  | Overall Score |
-| ----- | ---------------------- | ------ | ------------- |
-| 1     | Shared Blackboard      | 31     | 47%           |
-| 2     | Event-Sourced          | 47     | 49%           |
-| 3     | Gossip Protocol        | 42     | 54%           |
-| 4     | Hierarchical Graph     | 54     | 57%           |
-| **5** | **Unified (combined)** | **40** | **94%**       |
-
-The unified composition outperformed the best single mechanism by **+37
-percentage points**, which motivated the four-layer design above.
 
 ## Module Reference (re-exports from `crates/amplihack-hive/src/lib.rs`)
 

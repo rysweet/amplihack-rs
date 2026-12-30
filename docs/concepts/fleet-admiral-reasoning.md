@@ -272,9 +272,7 @@ channel — non-trivial work with risk of introducing race conditions in the
 shared `FleetTuiUiState`.
 
 **Implication:** The TUI appears unresponsive for up to 180 s after pressing
-`d`.  This is a known limitation.  A future version may spawn the reasoner in
-a background thread and render progress events.  Do not add a fake spinner that
-simply polls on a timer — wait for the proper async architecture.
+`d`. The event loop cannot display progress while the synchronous call is running.
 
 ### No per-session backend configuration
 
@@ -283,8 +281,7 @@ is no per-session or per-VM override of `--backend` at the TUI level.
 
 **Why:** Supporting per-session backend configuration in the TUI state would
 significantly increase the complexity of `FleetTuiUiState` and the proposal
-serialisation path.  The use case (different LLM backends for different
-sessions) was not a stated requirement for this release.
+serialisation path.
 
 **Implication:** All sessions in a single dashboard run use the same backend.
 Users who need per-session backends can run separate `fleet dry-run --backend`

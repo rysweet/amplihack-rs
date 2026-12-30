@@ -112,33 +112,9 @@ New Production State (changes persist)
 | Is this user configuration?        | No             | Yes          |
 | Is this part of installation?      | No             | Yes          |
 
-## The Fix (Issue #2335)
+## Persisting hooks
 
-**Before (Buggy):**
-
-```rust
-def launch_interactive():
-    with SettingsManager() as settings:  # Creates backup WITHOUT hooks
-        ensure_settings_json()           # Adds hooks
-        # ... session ...
-        # On exit: restores backup WITHOUT hooks (BUG)
-```
-
-**After (Fixed):**
-
-```rust
-def launch_interactive():
-    ensure_settings_json()  # Direct write - hooks persist
-    # ... session ...
-    # On exit: hooks remain in settings.json
-```
-
-**Impact:**
-
-- Hooks persist across sessions
-- No more "hook not found" errors
-- Simpler code (removed ~15 lines)
-- Correct abstraction usage
+Write permanent hook settings outside a temporary backup and restore block. Otherwise restoring the backup at exit can remove the hooks the session just installed.
 
 ## Architecture Principle
 
@@ -178,23 +154,8 @@ save_config(config)
 # Changes persist - no automatic revert
 ```
 
-## Future Considerations
-
-If temporary hook configuration is needed:
-
-```rust
-# Hypothetical future use case
-def test_with_temporary_hooks():
-    with SettingsManager() as settings:  # OK for temporary testing
-        settings.add_test_hooks()
-        run_integration_tests()
-        # On exit: test hooks removed automatically
-```
-
-Key difference: Explicitly intended as temporary, clearly documented as such.
-
 ## Related Documentation
 
-- [Changelog v0.9.1](../features/power-steering/changelog-v0.9.1.md) - Complete fix details
+- Verify that hook registration survives session exit.
 - [Hook Configuration Guide](../howto/configure-hooks.md) - Hook setup and persistence
 - [Troubleshoot Hooks](../howto/configure-hooks.md) - Diagnosing hook issues

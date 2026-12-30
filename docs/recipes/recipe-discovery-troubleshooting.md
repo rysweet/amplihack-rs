@@ -6,50 +6,35 @@ Recipe Runner includes enhanced discovery diagnostics to help troubleshoot recip
 
 ## Features
 
-### Global-First Search Priority
+### Search order
 
-Recipes are discovered in this priority order:
+An explicit recipe directory restricts discovery to that directory. A selected bundle also supplies a single recipe directory. Otherwise, the CLI searches these locations, skipping duplicates.
 
-1. **Binary-relative Path** - Recipes bundled alongside the `amplihack` binary
-2. **Repository Root** - repo-root `amplifier-bundle/recipes/`
-3. **Global Installation** - `~/.amplihack/.claude/recipes/` (user-installed recipes)
-4. **CWD Bundle** - `amplifier-bundle/recipes/` (CWD-relative, legacy compatibility)
-5. **Project-local** - `.claude/recipes/` (project-specific recipes, can override)
+1. The repository's `amplifier-bundle/recipes/`
+2. The bundle under `AMPLIHACK_HOME`, when available
+3. `~/.amplihack/.claude/recipes/`
+4. `amplifier-bundle/recipes/` under the working directory
+5. `src/amplihack/amplifier-bundle/recipes/` under the working directory
+6. The working directory's `.claude/recipes/`
 
-**Why this matters**: When amplihack is installed via `cargo install` and you run from any directory, the binary-relative path (1) is the only reliable location for bundled recipes. CWD-relative paths (4) only work when running from the amplihack repo directory.
+A named run uses the first matching file, skipping incompatible smart-orchestrator recipes. The list command displays the last parsed definition for each name.
 
 ### Debug Logging
 
-Enable verbose output to see exactly which paths are searched:
+Inspect the available recipes or restrict the listing to one directory to check what it supplies.
 
 ```bash
 amplihack recipe list --verbose
+amplihack recipe list ./amplifier-bundle/recipes --verbose
 ```
-
-**Output shows**:
-
-- Each directory searched
-- Whether directories exist
-- Which recipes are found in each location
-- Total recipe count
-
-### Installation Verification
-
-Check if global recipes are properly installed:
-
-```bash
-amplihack recipe list --verbose
-```
-
-This displays all discovered recipes and the paths they were loaded from. If no recipes are found, verify that `~/.amplihack/.claude/recipes/` exists and contains recipe YAML files.
 
 ## Common Issues
 
 ### Issue: "No recipes discovered" when running from different directory
 
 **Symptom**: `amplihack recipe list` returns empty when running from a project other than amplihack's repo
-**Cause**: Discovery used only CWD-relative paths before version 0.9.0
-**Solution**: Upgrade to amplihack >= 0.9.0 which includes binary-relative paths in discovery
+**Cause**: The recipe is available only in a particular checkout.
+**Solution**: Supply the path to the recipe or install the bundle.
 
 ### Issue: "No recipes discovered" in /tmp clone
 
@@ -60,21 +45,8 @@ This displays all discovered recipes and the paths they were loaded from. If no 
 ### Issue: Wrong recipe version loaded
 
 **Symptom**: Unexpected recipe behavior
-**Cause**: Local recipe overriding global recipe
-**Solution**: Enable debug logging to see which path won
-
-## Version History
-
-### Version 0.9.0 (March 2026)
-
-- Issue #2812, PR #2813: Recipe discovery now includes binary-relative path
-- Recipes discoverable from any working directory after `cargo install`
-
-### Version 0.5.32
-
-- Issue #2381: Recipe discovery now works in /tmp clones
-- Global recipes prioritized for subprocess isolation
-- Debug logging added for troubleshooting
+**Cause**: Multiple directories provide a recipe with that name.
+**Solution**: Check the search order or supply the intended file path.
 
 ## See Also
 

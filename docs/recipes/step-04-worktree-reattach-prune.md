@@ -1,20 +1,16 @@
-# step-04-setup-worktree: Re-Prune After Orphan Directory Cleanup
+# Pruning stale worktree registrations during setup
 
 `step-04-setup-worktree` creates an isolated git worktree for each workflow
 run. When reattaching to an existing branch whose worktree directory was
-deleted out-of-band (e.g., by `rm -rf` or a cleanup script), the step now
-runs `git worktree prune` immediately after removing the orphaned directory
-to clear stale registrations before calling `git worktree add`.
+deleted out of band, `wt_add_idempotent` runs `git worktree prune` before checking the destination and adding the worktree.
 
-**Added in:** PR #4394 (merged 2026-04-18)
-**Affects:** `amplifier-bundle/recipes/default-workflow.yaml`
+**Recipe** `amplifier-bundle/recipes/workflow-worktree.yaml`
 
 ---
 
 ## Quick Start
 
-No configuration required. The fix is transparent — `step-04-setup-worktree`
-handles stale worktree registrations automatically during any reattach path.
+The add helper prunes stale registrations automatically.
 
 ```bash
 # Run the default workflow — step-04 handles stale registrations transparently
@@ -22,94 +18,30 @@ amplihack recipe run default-workflow -c task_description="Fix issue #1234" \
   -c repo_path="$(pwd)"
 ```
 
-If a prior worktree directory was removed without `git worktree remove`, the
-step logs:
-
-```
-INFO: Removing orphaned worktree directory '/path/to/worktrees/fix-issue-1234'
-```
-
-and then prunes the stale `.git/worktrees/` registration before re-creating
-the worktree.
+If an explicitly targeted branch has an inaccessible registered worktree, setup stops. Check `git worktree list --porcelain` and clear the stale registration before retrying.
 
 ---
 
 ## Problem
 
-`step-04-setup-worktree` uses a three-state idempotency guard (see below) to
-handle re-runs. Two of those states involve reattaching to a branch when the
-worktree directory is missing:
-
-- **State 2** — Branch exists, worktree missing → `git worktree add`
-- **State 3** — New branch, but orphan directory present → `rm -rf` + `git worktree add -b`
-
-Both states deleted the orphaned directory with `rm -rf` but did **not**
-re-run `git worktree prune` before calling `git worktree add`. If git's
-internal `.git/worktrees/<name>` registration still existed (because the
-initial prune at the top of the step ran before the directory was removed, or
-because a user/script deleted the directory out-of-band), the subsequent
-`worktree add` would fail with:
+A deleted worktree directory may still have a registration under `.git/worktrees/`. Git then rejects an attempt to add it again.
 
 ```
 fatal: '<path>' is a missing but already registered worktree;
 use 'add -f' to override, or 'prune' or 'remove' to clear
 ```
 
-This made workflow re-runs fragile — any interrupted run that left a stale
-worktree directory would block all subsequent attempts.
+## Setup decisions
 
----
+- Setup reuses a clean, registered worktree on the derived branch when it has no commits ahead of the base. It preserves earlier work by moving to another branch or stopping.
+- With a branch but no worktree, setup attaches the branch. For a new branch it creates the worktree from the selected base without tracking the base.
+- Before either add, the helper prunes stale registrations. If a directory exists, it checks the branch and reuses a match. It removes a mismatched directory before adding.
 
-## Solution
-
-An explicit `git worktree prune >&2` call is inserted immediately after
-every `rm -rf "${WORKTREE_PATH}"` in the reattach branches. This clears
-the stale `.git/worktrees/` registration so the following `worktree add`
-succeeds without `--force`.
-
-### Prune Points in step-04
-
-The step now prunes at four points:
-
-| #   | When                                                     | Purpose                                               |
-| --- | -------------------------------------------------------- | ----------------------------------------------------- |
-| 1   | Top of step (pre-existing)                               | Clear any stale refs before detection                 |
-| 2   | After wrong-base-branch cleanup (pre-existing, PR #4254) | Clear ref after `worktree remove --force`             |
-| 3   | **After orphan cleanup in State 2** (new, PR #4394)      | Clear ref after `rm -rf` of missing worktree dir      |
-| 4   | **After orphan cleanup in State 3** (new, PR #4394)      | Clear ref after `rm -rf` of orphan dir for new branch |
-
----
-
-## Three-State Idempotency Guard
-
-`step-04-setup-worktree` detects three possible states on each run:
-
-```
-input: BRANCH_NAME + WORKTREE_PATH
-         │
-         ▼
-┌─────────────────────────────────────────────────────────┐
-│  State 1 — Branch exists + worktree exists              │
-│  → Reuse silently, output created=false                 │
-│  (Also checks for wrong base branch — PR #4254)        │
-├─────────────────────────────────────────────────────────┤
-│  State 2 — Branch exists + worktree missing             │
-│  → rm -rf orphan dir (if present)                       │
-│  → git worktree prune          ← NEW (PR #4394)        │
-│  → git worktree add <path> <branch>                     │
-├─────────────────────────────────────────────────────────┤
-│  State 3 — Branch missing (new branch)                  │
-│  → rm -rf orphan dir (if present)                       │
-│  → git worktree prune          ← NEW (PR #4394)        │
-│  → git worktree add <path> -b <branch> <base-ref>      │
-└─────────────────────────────────────────────────────────┘
-```
-
----
+See [worktree setup](issue-1121-relative-repo-path.md) for the path and branch checks.
 
 ## Reproduction & Verification
 
-To reproduce the original failure:
+In a disposable repository, compare adding a branch with and without pruning.
 
 ```bash
 # 1. Create a worktree normally
@@ -118,11 +50,11 @@ git worktree add ./worktrees/test-branch -b test-branch main
 # 2. Delete the directory (simulating cleanup script or interrupted run)
 rm -rf ./worktrees/test-branch
 
-# 3. Without the fix, this fails:
+# 3. The stale registration blocks the add.
 git worktree add ./worktrees/test-branch test-branch
 # fatal: './worktrees/test-branch' is a missing but already registered worktree
 
-# 4. With the fix, step-04 runs `git worktree prune` first, so add succeeds
+# 4. Prune stale registrations before adding.
 git worktree prune
 git worktree add ./worktrees/test-branch test-branch
 # ✓ success
@@ -133,6 +65,6 @@ git worktree add ./worktrees/test-branch test-branch
 ## Related Documentation
 
 - [step-03 Idempotency Guards](step-03-idempotency.md) — Issue-creation deduplication
-- [Recent Fixes — March 2026](RECENT_FIXES_MARCH_2026.md) — Worktree execution and hook isolation fixes
+- Workflow steps use the task worktree to keep changes separate from the caller's checkout.
 - [Power Steering Worktree Troubleshooting](../power-steering-worktree-troubleshooting.md) — General worktree debugging
 - [Worktree Support](../worktree-support.md) — Feature overview

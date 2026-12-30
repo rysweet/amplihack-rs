@@ -290,7 +290,7 @@ def launch_interactive():
 
 ## See Also
 
-- [Changelog v0.9.1](../features/power-steering/changelog-v0.9.1.md) - Release notes
+- Persistent hook settings must survive session cleanup.
 - [Hook Configuration Guide](../howto/configure-hooks.md) - User guide
 - [SettingsManager vs Permanent Changes](../concepts/settings-manager-vs-permanent-changes.md) - Architecture concept
 - [Troubleshoot Hooks](../howto/troubleshoot-hooks.md) - Diagnostic guide

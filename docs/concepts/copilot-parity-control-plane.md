@@ -1,7 +1,6 @@
 ---
 title: "Understanding the Copilot Parity Control Plane"
 description: "Why amplihack uses a generated Copilot wrapper, strict Rust-runner execution, and a fail-closed XPIA bridge to reach Python-Rust parity."
-last_updated: 2026-03-24
 review_schedule: as-needed
 owner: amplihack
 doc_type: explanation

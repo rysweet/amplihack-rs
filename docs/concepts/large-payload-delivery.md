@@ -1,7 +1,6 @@
 ---
 title: "Large Payload Delivery to Child Processes"
 description: "Why amplihack never places unbounded text in a single argv element or environment value, and how it delivers large prompts, recipe context and GitHub bodies instead."
-last_updated: 2026-11-07
 review_schedule: quarterly
 owner: rysweet
 doc_type: explanation
@@ -25,7 +24,7 @@ For the API, constants and per-tool table, see the
 ## Contents
 
 - [The kernel limits](#the-kernel-limits)
-- [Where the limits were reached](#where-the-limits-were-reached)
+- [Where the limits apply](#where-the-limits-apply)
 - [One delivery layer instead of per-site fixes](#one-delivery-layer-instead-of-per-site-fixes)
 - [Choosing a channel](#choosing-a-channel)
 - [Bounding text that has no natural size](#bounding-text-that-has-no-natural-size)
@@ -52,11 +51,9 @@ error with no hint as to which string was too long.
 The single-string limit is the one most often reached. A prompt of 200 KiB
 fails even when the rest of the environment is empty.
 
-## Where the limits were reached
+## Where the limits apply
 
-Issue #1570 ranked the sites where agent-generated or user-supplied text
-reached a single argv element or environment value. They fall into four
-groups:
+Agent-generated and user-supplied text can reach a single argv element or environment value in four ways.
 
 | Group | Examples |
 | --- | --- |
@@ -124,9 +121,7 @@ The resulting choices are:
 | GitHub Copilot CLI | file reference |
 | Microsoft Amplifier | file reference |
 
-Short prompts use the same channel. Until issue #2030, prompts of 4096 bytes
-or fewer used argv; that put the operating contract and every short task prompt
-in the process table.
+Short prompts use the same channel to keep task text and the operating contract out of the process table.
 
 ### Stdin without deadlocks
 
@@ -287,14 +282,13 @@ with the file path as its prompt. There is no fallback to argv.
   `BASH_ENV` alias but still arrives as `$RECIPE_VAR_bash_env`.
 - A `{{key}}` placeholder inside a quoted heredoc is pasted into the script
   text, so a value containing the delimiter line ends the heredoc and runs as
-  shell. Recipes converted by this change read such values with
+  shell. Recipes read such values with
   `write_context_value` instead.
 - A runner that does not report `context_file_v1` takes context only as
   `--set` arguments, so `amplihack recipe run` refuses, before spawning that
   runner, a context value longer than one argument (128 KiB), naming the key
   and size. Many values may together exceed 128 KiB. The pinned runner does
-  report it and takes the context as a file, which has no per-value limit
-  (#2582); only a runner supplied through `RECIPE_RUNNER_RS_PATH` and older
+  report it and takes the context as a file, which has no per-value limit. Only a runner supplied through `RECIPE_RUNNER_RS_PATH` and older
   than v0.7.0 reaches the refusal. Values that grow past that size inside a run, such
   as step outputs, reach bash steps intact.
 - Remote and admiral runs support auto mode only.

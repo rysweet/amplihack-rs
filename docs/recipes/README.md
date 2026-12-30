@@ -60,7 +60,7 @@ Set `RECIPE_RUNNER_ENGINE=rust` to use the full feature set.
 - [Choosing between quick-change, auto-drive-light and auto-drive-to-merge](#choosing-between-quick-change-auto-drive-light-and-auto-drive-to-merge)
 - [Creating Custom Recipes](#creating-custom-recipes)
 - [Integration with Amplihack](#integration-with-amplihack)
-- [UltraThink Recipe Runner Integration](./RECIPE_RUNNER_ULTRATHINK_INTEGRATION.md) - How ultrathink uses Recipe Runner for code-enforced workflow execution
+- [Rust runner execution](../concepts/recipe-runner-architecture.md)
 
 ## Documentation
 
@@ -73,23 +73,23 @@ Complete documentation for using the Recipe Runner:
 - **[Recipe Run Correlation Reference](../reference/recipe-run-correlation.md)** - Stable run IDs, log pointer schema, and result fields
 - **[Recipe Context Environment Export](../reference/recipe-context-environment.md)** - How context variables reach bash steps as environment variables (`$TASK_DESCRIPTION`, `$REPO_PATH`), the reserved-name denylist, and precedence
 - **[Tutorial: Propagate Recipe Context to Bash Steps](../tutorials/recipe-context-env-propagation.md)** - Hands-on walkthrough for top-level, nested, and skipped keys
-- **[Recipe Run Failure Cleanup](../RECIPE_RUN_FAILURE_CLEANUP.md)** - Deterministic descendant teardown, the fail-closed recursion-depth guard (`AMPLIHACK_SESSION_DEPTH` / `AMPLIHACK_MAX_DEPTH`), and caller git-state (`core.bare`) restoration on terminal failure (issue #964)
+- **[Recipe Run Failure Cleanup](../RECIPE_RUN_FAILURE_CLEANUP.md)** - Deterministic descendant teardown, the fail-closed recursion-depth guard (`AMPLIHACK_SESSION_DEPTH` / `AMPLIHACK_MAX_DEPTH`), and caller git-state (`core.bare`) restoration on terminal failure
 - **[Recipe CLI Examples](cli-examples.md)** - Real-world usage scenarios (development, testing, CI/CD, team workflows)
 - **[Workflow Provider Abstraction](../features/workflow-provider-abstraction.md)** - Provider-neutral tracking, change requests, terminal state, and stale cleanup through typed helpers
 - **[Recipe Simulation Reference](../reference/workflow-simulation.md)** - Deterministic fake-provider, fake-tool, and fake-agent simulation for recipe regression coverage
 - **[Step 03 Host-Aware Tracking Idempotency](../reference/recipe-step-03-idempotency.md)** - GitHub issue, Azure Boards work-item, and local tracking reuse/create contract
-- **[Tracking Issue Selection (#1595)](../reference/workflow-tracking-issue-selection.md)** - Explicit `issue_number`, marked and bare task-text references, and open-issue validation on GitHub
+- **[Tracking Issue Selection](../reference/workflow-tracking-issue-selection.md)** - Explicit `issue_number`, marked and bare task-text references, and open-issue validation on GitHub
 - **[Default Workflow Step 13 Validation](../reference/default-workflow-step-13-validation.md)** - Toolchain-aware outside-in local validation contract for the pre-commit gate
-- **[Step Outputs Ignore Inherited Bare Variables (#1561)](../reference/auto-drive-to-merge.md#step-outputs-ignore-inherited-bare-variables)** - The autodrive and workflow phase recipes read a step value only as `RECIPE_VAR_<key>`, and an object field only from that key's JSON; set a value with `-c <key>=<value>`. `NO_MERGE` is the one bare override, and it can only stop a merge
+- **[Step Outputs Ignore Inherited Bare Variables](../reference/auto-drive-to-merge.md#step-outputs-ignore-inherited-bare-variables)** - The autodrive and workflow phase recipes read a step value only as `RECIPE_VAR_<key>`, and an object field only from that key's JSON; set a value with `-c <key>=<value>`. `NO_MERGE` is the one bare override, and it can only stop a merge
 - **[Workflow Terminal-State Reference](../reference/workflow-terminal-state.md)** - Target contract for development workflow completion evidence, no-op states, routed failure propagation, and `workflow_final_status.sh` API
 - **[How to Diagnose Workflow Terminal-State Failures](../howto/diagnose-workflow-terminal-state.md)** - Recovery guide for missing terminal evidence after planning, analysis, design, or worktree-only execution
 - **[Tutorial: Workflow Terminal-State Closure](../tutorials/workflow-terminal-state-closure.md)** - Walk through successful evidence, planning-only failure, and rerun behavior
 - **[Scoped Workflow Closure](../reference/scoped-workflow-closure.md)** - Persisted PR, process, and workstream ownership contract for default-workflow closure
-- **[Leak-Proof, Self-Healing Worktree Setup (#840)](issue-840-leak-proof-worktree.md)** - Orphan-worktree sweep and cleanup-on-failure for `step-04-setup-worktree`, with the `workflow_worktree_sweep.sh` helper API, the data-loss safety gate, and `AMPLIHACK_WORKTREE_STALE_SECS` configuration
-- **[Local Worktree Archives and the Sweep Lock (#2061)](issue-2061-sweep-local-archive.md)** - The step-4 orphan sweep keeps `refs/amplihack-archive/*` in the local clone, never pushes or runs the `pre-push` hook, and skips when another sweep of the same repository holds its lock
-- **[Relative-Path-Safe, Idempotent Worktree Setup (#1121)](issue-1121-relative-repo-path.md)** - Canonicalizes `repo_path` (`pwd -P`) and routes every `git worktree add` through a guarded `wt_add_idempotent` helper so `step-04-setup-worktree` reuses an already-present worktree instead of hard-failing with `already exists` (exit 128) under a relative `repo_path`
-- **[Re-runs Never Destroy an Existing Worktree's Work (#1565, #1626)](issue-1565-rerun-preserves-worktree.md)** - `step-04-setup-worktree` and consensus `step3-setup-worktree` keep a dirty or ahead branch and worktree untouched and move the re-run to a fresh branch via `workflow_worktree_deconflict.sh resolve --base`; how to continue the kept branch with `existing_branch`
-- **[Caller Branch Worktree Alias (#1762)](issue-1762-caller-branch-worktree-alias.md)** - When the target branch is checked out in the caller's clone, `step-04-setup-worktree` creates the task worktree on a local alias branch `<branch>--wt-<n>` tracking `origin/<branch>`, and later steps push with `git push origin HEAD:<branch>` and look the PR up by `<branch>`; covers the three stops (uncommitted changes, branch not on origin, unpushed commits), the default-branch exclusion and the `workflow_remote_branch.sh` resolver
+- **[Leak-Proof, Self-Healing Worktree Setup](issue-840-leak-proof-worktree.md)** - Orphan-worktree sweep and cleanup-on-failure for `step-04-setup-worktree`, with the `workflow_worktree_sweep.sh` helper API, the data-loss safety gate, and `AMPLIHACK_WORKTREE_STALE_SECS` configuration
+- **[Local Worktree Archives and the Sweep Lock](issue-2061-sweep-local-archive.md)** - The step-4 orphan sweep keeps `refs/amplihack-archive/*` in the local clone, never pushes or runs the `pre-push` hook, and skips when another sweep of the same repository holds its lock
+- **[Relative-Path-Safe, Idempotent Worktree Setup](issue-1121-relative-repo-path.md)** - Canonicalizes `repo_path` (`pwd -P`) and routes non-alias adds through a guarded `wt_add_idempotent` helper so `step-04-setup-worktree` reuses an already-present worktree instead of hard-failing with `already exists` (exit 128) under a relative `repo_path`
+- **[Re-runs Never Destroy an Existing Worktree's Work](issue-1565-rerun-preserves-worktree.md)** - `step-04-setup-worktree` and consensus `step3-setup-worktree` keep a dirty or ahead branch and worktree untouched and move the re-run to a fresh branch via `workflow_worktree_deconflict.sh resolve --base`; how to continue the kept branch with `existing_branch`
+- **[Caller Branch Worktree Alias](issue-1762-caller-branch-worktree-alias.md)** - When the target branch is checked out in the caller's clone, `step-04-setup-worktree` creates the task worktree on a local alias branch `<branch>--wt-<n>` tracking `origin/<branch>`, and later steps push with `git push origin HEAD:<branch>` and look the PR up by `<branch>`; covers the three stops (uncommitted changes, branch not on origin, unpushed commits), the default-branch exclusion and the `workflow_remote_branch.sh` resolver
 
 ## Why It Exists
 

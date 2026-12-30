@@ -534,58 +534,6 @@ Power-Steering maintains minimal state:
 
 ---
 
-## Changelog
-
-### v0.10.0 (2026-03-07)
-
-**Refactored** (PR #2910):
-
-- **Modular Architecture**: Split monolithic `power_steering_checker.py` (5,063 lines) into 12 focused modules
-  - Largest module: `main_checker.py` at 1,217 lines (76% reduction)
-  - Improved maintainability and testability
-  - All existing imports remain backward compatible via `__init__.py` re-exports
-- **Copilot CLI Support**: Auto-detection and parsing of GitHub Copilot CLI transcripts
-  - Supports real `events.jsonl` format
-  - Verified against 5 real Copilot CLI sessions
-  - 48 new parser tests + 22 Copilot e2e tests
-- **SDK Integration Fix**: CLAUDECODE environment variable now properly unset to prevent nested session errors
-  - Affects all Claude SDK subprocess calls
-  - Applied to both `.claude/` and `amplifier-bundle/` copies
-
-**Testing**:
-
-- 191 unit/integration tests passing (121 existing + 48 parser + 22 Copilot e2e)
-- Quality audit cycle completed (3-agent validation)
-
-**Fixed** (PR #2887, #2886):
-
-- Bash template quoting in quality-audit-cycle (double-quote escaping issue)
-- JSON-as-commands execution in verify-fixes step
-
-### v0.9.2 (Planned)
-
-**Added**:
-
-- Preference awareness for "NEVER Merge Without Permission"
-- USER_PREFERENCES.md integration
-- Evidence-based validation
-
-**Improved**:
-
-- Fail-open error handling
-- gh CLI integration robustness
-
-### v0.9.1
-
-**Fixed**:
-
-- Infinite loop during session end
-- Stop hook exit hang (10-13s delay)
-
-**See**: [Migration Guide v0.9.1](migration-v0.9.1.md)
-
----
-
 ## FAQ
 
 **Q: Can I disable Power-Steering completely?**

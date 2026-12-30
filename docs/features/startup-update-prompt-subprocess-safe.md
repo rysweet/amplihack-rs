@@ -2,8 +2,6 @@
 
 > [Home](../index.md) > [Features](README.md) > Startup Update Prompt — Subprocess-Safe Skip
 
-**Issue:** [#625](https://github.com/rysweet/amplihack-rs/issues/625)
-**Status:** Shipped
 **Scope:** `crates/amplihack-cli` — startup self-update prompt
 (`update::maybe_print_update_notice_from_args`). Distinct from the npm
 pre-launch tool notice — see [Manage Tool Update
@@ -31,9 +29,7 @@ for engineer agents that may spawn `amplihack copilot` dozens of times per
 task — and the prompt itself appearing in delegated agent logs is itself a
 surprise that pollutes captured stderr.
 
-The result was a 5-second stall in front of every subprocess invocation of
-`amplihack copilot`, `amplihack claude`, etc., even though the caller had no
-way to answer the prompt.
+Skipping the check avoids waiting for input that the caller cannot supply.
 
 ## How it works
 
@@ -66,8 +62,7 @@ have the same outcome):
 | Non-launch subcommand       | `args[1]` not in `{launch, claude, copilot, codex, amplifier}` | ❌ silent   |
 | stdin is not a TTY          | `io::stdin().is_terminal() == false` (checked after `classify_skip_reason`) | ✅          |
 
-`AMPLIHACK_AGENT_BINARY` is **not** a signal. #625 made it one; [#1525](https://github.com/rysweet/amplihack-rs/issues/1525)
-removed it again. It names which agent CLI to run, and a user who exports it to
+`AMPLIHACK_AGENT_BINARY` names which agent CLI to run. A user who exports it to
 choose one is still at a terminal and should still be offered the update. It is
 also no longer a signal for `amplihack copilot`'s subprocess-safe defaults, so
 the two places agree. Delegated launches are still skipped: `amplihack recipe
@@ -78,11 +73,8 @@ that:
 
 * `AMPLIHACK_NO_UPDATE_CHECK` users who set the variable to silence the
   update banner permanently do not see a *new* line in its place.
-* `AMPLIHACK_PARITY_TEST` runs continue to produce byte-identical stderr
-  against a pre-#625 baseline.
-* Non-launch subcommands (`amplihack mode`, `amplihack plugin`, `amplihack
-  recipe`, `amplihack install`, `amplihack doctor`, …) never produced an
-  update check before #625 and continue to produce no extra stderr.
+* `AMPLIHACK_PARITY_TEST` suppresses the diagnostic to keep stderr stable.
+* Non-launch subcommands skip the check silently.
 
 The skip-line **is** emitted for the three `SubprocessSafe` arms and the
 non-TTY stdin check (the four emitting paths above) so that operators can
@@ -168,7 +160,7 @@ AMPLIHACK_NONINTERACTIVE=1 amplihack copilot -p "Implement the design spec"
 This is also what `amplihack recipe run` does for every step, and the steps'
 stdio is piped as well, so recipe steps that invoke `amplihack copilot` already
 trigger the skip without further configuration. `AMPLIHACK_AGENT_BINARY` does
-not mark a delegate (#1525).
+not mark a delegate.
 
 ### Explicit per-invocation opt-out
 
@@ -181,9 +173,7 @@ amplihack copilot --subprocess-safe -p "Refactor this module"
 
 ### Permanent per-user opt-out (silent — no skip-line)
 
-Set `AMPLIHACK_NO_UPDATE_CHECK=1` in your shell profile to disable the
-prompt without producing the new skip-line in stderr. Use this if you want
-the pre-#625 silent-skip experience:
+Set `AMPLIHACK_NO_UPDATE_CHECK=1` in your shell profile to suppress both the prompt and the diagnostic.
 
 ```sh
 # ~/.bashrc
@@ -210,7 +200,7 @@ inherited closed/redirected stdin no longer hang on the prompt.
 | Variable                    | Effect                                                                                          | Skip-line? |
 | --------------------------- | ----------------------------------------------------------------------------------------------- | :--------: |
 | `AMPLIHACK_NONINTERACTIVE`  | Set to any non-empty value → skip update check.                                                  |    ✅      |
-| `AMPLIHACK_AGENT_BINARY`    | **No effect** on the update check (#1525). It selects the agent CLI only.                        |    —       |
+| `AMPLIHACK_AGENT_BINARY`    | **No effect** on the update check. It selects the agent CLI only.                        |    —       |
 | `CI`                        | Set to any non-empty value (`1`, `true`, anything) → skip update check.                          |    ✅      |
 | `AMPLIHACK_NO_UPDATE_CHECK` | Set to `1` → silently skip update check; no skip-line.                                           |    ❌      |
 | `AMPLIHACK_PARITY_TEST`     | Set to `1` → silently skip update check; no skip-line; preserves byte-identical stderr.          |    ❌      |
@@ -340,21 +330,10 @@ either:
 
 ### For parity-test harnesses
 
-**No action required.** `AMPLIHACK_PARITY_TEST=1` continues to be the
-silent-skip path. It does not produce the new skip-line and so does not
-introduce stderr diffs against a pre-#625 baseline.
-
-### For callers that previously worked around the hang
-
-Before #625, callers worked around the hang by piping `</dev/null` and
-adding short shell timeouts. These workarounds remain harmless but are no
-longer required:
+`AMPLIHACK_PARITY_TEST=1` skips the check silently. For subprocess calls, you can request a skip directly.
 
 ```bash
-# Before: defensive workaround
-timeout 10 amplihack copilot </dev/null -p "Headless task" || true
-
-# After (any of these works without timeout/redirection):
+# Choose one way to suppress the prompt.
 CI=true                           amplihack copilot -p "Headless task"
 AMPLIHACK_NONINTERACTIVE=1        amplihack copilot -p "Headless task"
                                   amplihack copilot --subprocess-safe -p "Headless task"
@@ -362,9 +341,7 @@ AMPLIHACK_NONINTERACTIVE=1        amplihack copilot -p "Headless task"
 
 The implicit non-TTY skip also covers the `</dev/null` case automatically.
 
-> **Note for permanent `AMPLIHACK_NONINTERACTIVE=1` users:** Pre-#625 this
-> variable silently skipped the prompt. Post-#625 it is classified as
-> `SubprocessSafe` and emits the new skip-line
+> `AMPLIHACK_NONINTERACTIVE=1` is classified as `SubprocessSafe` and emits the skip line
 > (`amplihack: skipping update check (subprocess-safe / no TTY)`). If you
 > rely on byte-identical stderr (e.g. snapshot tests or stderr-diff parity
 > harnesses), switch to `AMPLIHACK_NO_UPDATE_CHECK=1` or
@@ -418,12 +395,9 @@ This feature does **not**:
 * [Manage Tool Update Notifications](../howto/manage-tool-update-checks.md) —
   npm pre-launch tool notice (separate code path).
 * [`COPILOT_SUBPROCESS_SAFE.md`](../COPILOT_SUBPROCESS_SAFE.md) — Related
-  subprocess-safe defaults for `amplihack copilot` argv injection (issue
-  [#621](https://github.com/rysweet/amplihack-rs/issues/621)).
+  subprocess-safe defaults for `amplihack copilot` argv injection.
 * [Environment Variables](../reference/environment-variables.md) — Full
   reference for `AMPLIHACK_NONINTERACTIVE`, `AMPLIHACK_NO_UPDATE_CHECK`,
   `AMPLIHACK_PARITY_TEST`, and `CI`.
 * [`cli.md` — `amplihack update` reference](../reference/cli.md) —
   `amplihack update` subcommand and the startup-prompt flow.
-* [Issue #625](https://github.com/rysweet/amplihack-rs/issues/625) — Source
-  issue.

@@ -347,7 +347,7 @@ Code-enforced workflow execution engine with declarative YAML recipes.
 - [Recipe Command Reference](reference/recipe-command.md) - Launch flags, detached execution, and recovery decisions
 
 - [Recipe Runner Overview](recipes/README.md) - Architecture, YAML format, and creating custom recipes
-- [UltraThink Recipe Runner Integration](recipes/RECIPE_RUNNER_ULTRATHINK_INTEGRATION.md) - How ultrathink uses Recipe Runner for code-enforced workflow execution
+- The CLI delegates recipe execution to `recipe-runner-rs`.
 - [Recipe CLI Commands How-To](howto/recipe-cli-commands.md) - Task-oriented guide for using recipe commands
 - [Dev-Orchestrator Routing Contract](reference/dev-orchestrator-routing.md) - Issue #749 target rules for Development and hybrid workstream routing
 - [Verify Dev-Orchestrator Routing](howto/verify-dev-orchestrator-routing.md) - Check deterministic Development-to-default-workflow routing from the CLI
@@ -783,8 +783,7 @@ Intelligent guidance system that prevents common mistakes:
 - [Configuration Guide](features/power-steering/configuration.md) - Complete configuration reference
 - [Customization Guide](features/power-steering/customization-guide.md) - Customize considerations
 - [Troubleshooting](features/power-steering/troubleshooting.md) - Fix common issues
-- [Migration Guide v0.9.1](features/power-steering/migration-v0.9.1.md) - Upgrade guide
-- [Changelog v0.9.1](features/power-steering/changelog-v0.9.1.md) - Infinite loop fix release notes
+- Power steering records session state so repeated stops can be bounded.
 
 **Compaction Handling** ⭐ NEW
 

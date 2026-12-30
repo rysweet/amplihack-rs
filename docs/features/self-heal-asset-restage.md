@@ -8,17 +8,7 @@ out-of-sync with the on-disk framework.
 
 ## Problem
 
-PR [#488](https://github.com/rysweet/amplihack-rs/pull/488) added a
-post-install hook to `amplihack update` that re-stages framework assets after
-the binary is replaced. That hook only fires when the **old** running binary
-already contains the post-install code path. Users on pre-#488 versions who
-ran `amplihack update` got the new binary but not the asset re-stage — the
-new binary had no idea the prior install was stale.
-
-The result was silent drift: a user upgrades from `0.8.55` → `0.8.111`, then
-runs a command that depends on assets shipped with the newer binary, and the
-command fails or behaves like the older asset version because `~/.amplihack`
-was never re-staged.
+Replacing the binary alone can leave `~/.amplihack` out of sync. A launcher can then load recipes and other assets from an older version. The startup check also covers upgrades from binaries that lack a post-update install hook.
 
 ## How it works
 
@@ -60,7 +50,9 @@ truth.
 Once `0.8.112+` ships and a user runs it once, every subsequent launch
 self-heals automatically — closing the upgrade gap permanently.
 
-## Never an implicit downgrade (#1526)
+<a id="never-an-implicit-downgrade-1526"></a>
+
+## Never an implicit downgrade
 
 An automatic re-stage (self-heal or the launch bootstrap) runs in **implicit
 mode**: it never writes `~/.claude/settings.json`, and it replaces a binary in
@@ -76,9 +68,9 @@ and is the way to downgrade on purpose.
 | Running vs stamp | Assets | Binaries | Stamp |
 |---|---|---|---|
 | older | untouched | untouched | untouched |
-| equal | no-op, or the #1271 bundle repair | untouched | untouched |
+| equal | no-op, or the bundle repair | untouched | untouched |
 | newer | re-staged | replaced if newer than the stamp's binaries version, from this build's own copies | written |
-| missing or unparseable | re-staged (#502) | empty slots filled | written; binaries recorded as unknown if one was kept |
+| missing or unparseable | re-staged | empty slots filled | written; binaries recorded as unknown if one was kept |
 
 When a re-stage keeps an installed binary (including one whose copy failed)
 that the stamp does not already record at the running version, one line goes
@@ -112,14 +104,14 @@ sits beside it (as after `cargo install --git … amplihack`, which installs no
 hooks binary). The stamp does not record which binary is at which version, so
 the line names the path and then both versions, each labelled, for example
 `installed: ~/.local/bin/amplihack; framework v0.19.0; binaries kept from v0.18.1`.
-When the stamp records the kept binaries as unknown (a pre-#502 install, or a
+When the stamp records the kept binaries as unknown (a missing version record, or a
 copy that failed), it ends `binaries kept from an unknown version` rather than
 guessing.
 
 Control characters in printed paths appear as `?`. The launch bootstrap
 (`ensure_framework_installed`) applies the same check first; an unreadable
-stamp now fails the launch, as it already failed self-heal. When the binary is
-not older, its #202 hook repair still writes `settings.json` if the file is
+stamp fails both launch and self-heal. When the binary is
+not older, its hook repair still writes `settings.json` if the file is
 missing or parses with no amplihack hooks. A `settings.json` that does not
 parse is left unchanged and a warning is printed. Builds of untagged `main`
 commits still report `MAJOR.MINOR.0` (see
@@ -134,10 +126,10 @@ own configuration file this way:
 
 | File | Implicit (self-heal, launch bootstrap, `amplihack copilot`) | `amplihack install` |
 |---|---|---|
-| `~/.claude/settings.json` | never written by a re-stage; the bootstrap fills in hooks only when the file has none (#202) | hooks merged, file backed up |
+| `~/.claude/settings.json` | never written by a re-stage; the bootstrap fills in hooks only when the file has none | hooks merged, file backed up |
 | `~/.copilot/config.json` | left byte-identical once it holds any amplihack entry (`installedPlugins`, `plugins` or an amplihack hook); written only when it has none, which is a first install. Decided once per run, before any writer | amplihack entries refreshed |
 | `~/.copilot/installed-plugins/amplihack@local/`, `~/.copilot/.github/hooks/` | refreshed (amplihack-owned) | refreshed |
-| Codex plugin (`~/.codex/hooks.json`, the Codex marketplace) | reconciled only when Codex is the selected client, exactly as by `amplihack install`; a legacy or changed ownership proof, or a Codex without native plugin support, fails the command and leaves `~/.codex` untouched (#1538). Never touched by a binary older than the install. Skipped with a warning when no source was found and the stamp differs from the binary, which is the [kept-bundle](#failed-source-fetch-with-a-compatible-bundle) state | reconciled |
+| Codex plugin (`~/.codex/hooks.json`, the Codex marketplace) | reconciled only when Codex is the selected client, exactly as by `amplihack install`; a legacy or changed ownership proof, or a Codex without native plugin support, fails the command and leaves `~/.codex` untouched. Never touched by a binary older than the install. Skipped with a warning when no source was found and the stamp differs from the binary, which is the [kept-bundle](#failed-source-fetch-with-a-compatible-bundle) state | reconciled |
 
 A Copilot entry that a user disabled stays disabled. When `config.json`
 registers amplihack from a different plugin directory, a re-stage leaves it
@@ -180,7 +172,7 @@ latency to short-circuit invocations.
 
 | Path | `~/.amplihack/.installed-version` |
 |------|-----------------------------------|
-| Format | Plain text, no trailing newline. One line, or two after an implicit re-stage kept a binary (#1526). |
+| Format | Plain text, no trailing newline. One line, or two after an implicit re-stage kept a binary. |
 | Contents | Line one: the framework version, matching `^\d+\.\d+\.\d+(-[\w.]+)?$` (e.g. `0.8.111`, `0.9.0-rc1`). Optional line two: `binaries: <version>` or `binaries: unknown`, the version of the binaries an implicit re-stage kept in `~/.local/bin` when it differs from line one. Binaries that re-stage replaced are at line one's version; the stamp does not record which binaries those are. Builds that predate the second line treat a two-line stamp as malformed and re-stage. |
 | Write semantics | Atomic — staged at `.installed-version.tmp` and renamed into place, mirroring the existing `write_layout_marker` pattern in `commands::install::mod`. A crashed write can never leave a half-written stamp. |
 | Read semantics | Missing file returns `None` (treated as "no prior install"). Malformed contents (failing the semver regex) are treated as "no prior install" so a corrupt stamp triggers a clean re-install rather than wedging the binary. All other I/O errors propagate. |
@@ -207,8 +199,8 @@ on demand, mode `0o600`) for the duration of the decision-and-install window.
   install; see [Versioned Install Layout](../concepts/versioned-install-layout.md).
 - The launch bootstrap (`ensure_framework_installed`) re-stages missing
   framework assets through the same helper as self-heal,
-  `restage_under_install_lock` (issue #1582). Under the lock it re-reads
-  the stamp, applies the #1526 downgrade check and checks
+  `restage_under_install_lock`. Under the lock it re-reads
+  the stamp, applies the downgrade check and checks
   the assets again before it stages anything. Two launches started together
   therefore re-stage once, and a launch that waited behind a newer install
   stages nothing. When the assets are complete, the bootstrap does not take
@@ -252,7 +244,7 @@ amplihack: AMPLIHACK_SKIP_AUTO_INSTALL set; skipping re-stage (stamp=0.8.55 curr
 ```
 
 `current` is the version of the running binary. `installed_bundle` is
-`"compatible"` when the installed bundle passes the #1271 check, and otherwise
+`"compatible"` when the installed bundle passes the compatibility check, and otherwise
 holds the reason it failed.
 
 This makes the "stale assets, intentionally" state visible in CI logs and
@@ -292,9 +284,9 @@ step, skipped in this command by `--skip-update-check` and
 Two checks still run under the bypass. Neither uses the network, takes a lock
 or starts a subprocess:
 
-- The [#1526 downgrade guard](#never-an-implicit-downgrade-1526), which only
+- The [downgrade guard](#never-an-implicit-downgrade-1526), which only
   compares two version strings.
-- The #1271 installed-bundle compatibility check, which reads local files. Its
+- The installed-bundle compatibility check, which reads local files. Its
   verdict is memoised on a stat fingerprint of the bundle in
   `~/.amplihack/.bundle-compat-cache.json`. When no cached verdict matches,
   which is always the case on a fresh `HOME`, the check writes that file. This
@@ -325,7 +317,7 @@ that:
    `could not fetch the framework bundle` or `cannot fetch a release tag`;
 5. stderr contains `AMPLIHACK_SKIP_AUTO_INSTALL set; skipping re-stage`.
 
-The test does not assert that `~/.amplihack` is empty, because the #1271 check
+The test does not assert that `~/.amplihack` is empty, because the bundle check
 writes `.bundle-compat-cache.json` there. The `npm` stub is present so that a
 regression in the update-check flags would also show in the log.
 
@@ -341,7 +333,7 @@ The test works alongside WS3-INT-4,
 `skip_update_check_flag::launch_with_skip_update_check_completes_without_npm_subprocess_overhead`
 in `tests/integration/skip_update_check_flag_test.rs`. WS3-INT-4 runs the same
 launch with a recording `npm` stub as the only `npm` on `PATH` and asserts that
-the stub never ran; it has no time limit (issue #1973). The two tests divide
+the stub never ran; it has no time limit. The two tests divide
 the assertions as follows:
 
 | Assertion | Owned by |
@@ -446,9 +438,9 @@ always prints a warning. It is called out explicitly so reviewers do not mistake
 
 | File | Role |
 |------|------|
-| `crates/amplihack-cli/src/self_heal.rs` | Decision logic, bypass diagnostic, the #1526 downgrade guards and once-per-process warning, and public entrypoint `ensure_assets_match_binary_version(args)`. `restage_under_install_lock` is the one copy of the lock-and-recheck sequence: it takes the install lock, re-reads the stamp, applies Guard #2, asks the caller whether a re-stage is still needed and only then runs the caller's installer. It returns `LockedRestage::{NewerInstalled, NotNeeded, Installed}`. Self-heal and the launch bootstrap both call it (#1582). Uses closure injection (mirroring `update::post_install::run_post_update_install`) so unit tests can verify the decision tree without running a real install. |
-| `crates/amplihack-cli/src/commands/install/version_stamp.rs` | Atomic stamp read/write helpers (`read_installed_version`, `read_binaries_version`, `write_installed_version`, `write_installed_versions`, `installed_version_path`) and the #1526 semver comparison (`relation`). Performs symlink refusal via `symlink_metadata`, semver-regex validation of contents, and `0o600` permission enforcement on write. |
-| `crates/amplihack-cli/src/commands/install/mod.rs` | `local_install` writes the stamp on every successful install (from a local source or a release tag fetch); an implicit one that kept an installed binary also records the binaries' version, or `unknown`. `InstallMode::{Explicit, Implicit}` selects whether settings are written and binaries may be replaced; `ensure_framework_installed` applies the downgrade check before the launch bootstrap changes anything, and runs its framework re-stage only through `restage_under_install_lock` (#1582). |
+| `crates/amplihack-cli/src/self_heal.rs` | Decision logic, bypass diagnostic, the downgrade guards and once-per-process warning, and public entrypoint `ensure_assets_match_binary_version(args)`. `restage_under_install_lock` is the one copy of the lock-and-recheck sequence: it takes the install lock, re-reads the stamp, applies Guard #2, asks the caller whether a re-stage is still needed and only then runs the caller's installer. It returns `LockedRestage::{NewerInstalled, NotNeeded, Installed}`. Self-heal and the launch bootstrap both call it. Uses closure injection (mirroring `update::post_install::run_post_update_install`) so unit tests can verify the decision tree without running a real install. |
+| `crates/amplihack-cli/src/commands/install/version_stamp.rs` | Atomic stamp read/write helpers (`read_installed_version`, `read_binaries_version`, `write_installed_version`, `write_installed_versions`, `installed_version_path`) and the semver comparison (`relation`). Performs symlink refusal via `symlink_metadata`, semver-regex validation of contents, and `0o600` permission enforcement on write. |
+| `crates/amplihack-cli/src/commands/install/mod.rs` | `local_install` writes the stamp on every successful install (from a local source or a release tag fetch); an implicit one that kept an installed binary also records the binaries' version, or `unknown`. `InstallMode::{Explicit, Implicit}` selects whether settings are written and binaries may be replaced; `ensure_framework_installed` applies the downgrade check before the launch bootstrap changes anything, and runs its framework re-stage only through `restage_under_install_lock`. |
 | `crates/amplihack-cli/src/commands/install/binary.rs` | `deploy_binaries` keeps an existing destination in implicit mode unless the running binary is strictly newer than the stamp's binaries version (`implicit_deploy_allowed`) and the source is this build's own copy, and returns the binaries it kept. |
 | `crates/amplihack-cli/src/commands/install/framework_source.rs`, `tag_fetch.rs` | Choose the source and fetch the release tag. See [Framework source selection](../reference/framework-source-selection.md#contributor-api). `SourceFetchFailed` is the only error self-heal may continue past. |
 | `bins/amplihack/src/main.rs` | Calls `self_heal::ensure_assets_match_binary_version(&args)` after the existing update notice and before `Cli::parse_from`. |
@@ -467,12 +459,3 @@ project's 500-line module cap.
 - [Environment Variables Reference](../reference/environment-variables.md) —
   full env var contract, including `AMPLIHACK_SKIP_AUTO_INSTALL` and
   `AMPLIHACK_RELEASE_VERSION`.
-- PR [#488](https://github.com/rysweet/amplihack-rs/pull/488) — the
-  post-update install hook that this feature complements.
-- PR [#500](https://github.com/rysweet/amplihack-rs/pull/500) — the initial
-  shipping change (decision flow, stamp, bypass env var).
-- Issue [#499](https://github.com/rysweet/amplihack-rs/issues/499) — the
-  upgrade gap closed by this feature.
-- Issue [#502](https://github.com/rysweet/amplihack-rs/issues/502) — the
-  hardening pass tracked here (symlink refusal, `0o600`, semver validation,
-  advisory lock, bypass diagnostic, `home_dir()` carve-out).

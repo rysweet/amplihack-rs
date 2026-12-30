@@ -2,7 +2,6 @@
 title: Smart-orchestrator recovery
 description: Adaptive routing recovery and the entry point for durable usage-limit relaunch recovery.
 doc_type: explanation
-last_updated: 2026-11-11
 ---
 
 # Smart-Orchestrator Recovery

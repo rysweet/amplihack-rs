@@ -1,7 +1,6 @@
 ---
 title: "Why Prompt Text Stays Out of argv"
 description: "Why amplihack never puts the operating contract, a task prompt or a recipe brief in an agent process's command line, and the threat model behind the rule."
-last_updated: 2026-11-16
 review_schedule: quarterly
 owner: rysweet
 doc_type: explanation
@@ -16,40 +15,17 @@ related:
 
 # Why Prompt Text Stays Out of argv
 
-amplihack used to start every Claude session with its operating contract in
-argv, as `--append-system-prompt '<text>'`. Since issue
-[#2030](https://github.com/rysweet/amplihack-rs/issues/2030), no agent process
-that amplihack starts has prompt, brief or contract text in
+amplihack keeps agent prompts, briefs and operating contracts out of
 `/proc/<pid>/cmdline`. This page explains why. For the channel each launch path
 uses now, see [Agent Prompt Channels Reference](../reference/agent-prompt-channels.md).
-
-## The incident
-
-On 7 November at 22:33:18Z, one command run to clean up stray sleeps:
-
-```bash
-pkill -f 'tail -f /dev/null'
-```
-
-`pkill -f` matches against the whole command line. The contract contains the
-sentence "Never use `tail -f /dev/null` ... as a sleep", and that sentence was
-in the argv of every amplihack-launched `claude` process. The command matched 63
-of 79 of them and ended 34 sessions across the factory.
-
-The contract was not wrong to mention `tail -f /dev/null`. The defect was that
-any text in the contract was also a pattern every session would match. The same
-is true of a task prompt in `-p <text>` or a recipe brief: `pgrep -f`,
-`pkill -f`, `killall -r` and monitoring tools that search command lines all
-treat that text as part of the process's name.
 
 ## Two problems, one channel
 
 Text in argv causes two separate problems:
 
 - **Accidental matches.** A pattern-based kill or search meant for one process
-  matches every process whose prompt mentions the same words. This is what
-  happened on 7 November.
-- **Exposure.** `/proc/<pid>/cmdline` is readable by every user on the host, and
+  matches every process whose prompt mentions the same words.
+- **Exposure.** `/proc/<pid>/cmdline` may be readable by other users on the host, and
   it appears in `ps`, crash reports and process accounting. A prompt that names
   a private repository, an issue body or a customer is visible to all of them.
 
@@ -91,7 +67,7 @@ Copilot and interactive Codex cannot read a prompt from stdin or a file flag.
 They receive a fixed pointer sentence, "Read and follow the complete
 instructions in the file <path>", which holds a path and no task text.
 `codex exec` reads its prompt from stdin. Neither CLI receives amplihack's
-operating contract, as before #2030.
+operating contract.
 
 The same holds when a caller passes the prompt through the wrapper:
 `amplihack codex -- exec <text>` becomes `exec -` with the text on stdin, and
@@ -107,12 +83,7 @@ and `amplihack amplifier -- run <text>`. See
 
 ## Why fail instead of falling back
 
-Before #2030, prompt delivery chose argv for any prompt of 4096 bytes or fewer,
-and used argv as the last resort for larger ones. Each fallback looked harmless
-on its own, and together they meant that most prompts were in argv most of the
-time.
-
-Now no automatic path selects argv:
+Even a short prompt is visible in the process table if it travels in an argument. Automatic delivery therefore excludes argv at every fallback.
 
 - automatic delivery tries stdin, then a pointer sentence naming a private
   file, then a prompt-file flag, and returns an error if none is available;
@@ -121,11 +92,7 @@ Now no automatic path selects argv:
   contract as text;
 - a launcher that amplihack does not recognise gets an error, not argv.
 
-There is no override that brings argv back. `AMPLIHACK_PROMPT_DELIVERY=argv`
-used to be one, and it was a trap: the variable is inherited by every nested
-step, so a single export in a shell profile put every prompt below it back in
-the process table. The value is now unrecognised, logs a warning and behaves
-as `auto`.
+`AMPLIHACK_PROMPT_DELIVERY=argv` logs a warning and behaves as `auto`. An environment setting inherited by nested steps must not expose their prompts.
 
 ## Why one contract file per install
 
@@ -145,39 +112,13 @@ source of content, so editing the file does not change what the agent gets.
 Task prompts, briefs and agent system prompts differ per session, so they go to
 a new 0700 directory per session, which is removed when the session ends.
 
-## Why the wrapper's own argv was a separate step
+## The wrapper's own argv
 
-Recipe agent steps used to run
-`amplihack claude -- -p <brief> --system-prompt <agent md>`. amplihack rewrote
-those arguments for the `claude` child it started, so the agent process was
-clean, but the `amplihack claude` wrapper process had been started by the
-recipe runner with the brief already in its argv, and no process can change its
-own argv after the fact. The remedy belonged to the runner, a separate
-repository with its own review, and reached amplihack when the pinned runner
-revision moved to one that reports `agent_prompt_file_v1`. Splitting the two
-let the agent processes be clean without waiting for the runner; both halves
-are now in place, and the live `/proc` walk in
-[the transport reference](../reference/recipe-context-transport.md#tests)
-checks the wrapper as well as the runner.
+Rewriting the child command cannot protect a brief already passed to the wrapper in argv. The runner uses `agent_prompt_file_v1` to pass a file instead. The [transport tests](../reference/recipe-context-transport.md#tests) inspect the wrapper and runner in `/proc`.
 
 ## Recipe context on the runner's argv
 
-On 13 November an agent in a live auto-drive ran `pkill -f "vitest.mjs"` to
-stop a hung test run. `amplihack recipe run` was passing every recipe context
-value to `recipe-runner-rs` as `--set key=value`: 153 argv entries and
-12,397 bytes, including the task text. The task text contained "vitest", so the
-pattern matched the runner and ended the drive
-([#2582](https://github.com/rysweet/amplihack-rs/issues/2582)). This is the
-#2030 failure one level up the process tree.
-
-It happened three more times. On 14 November at 08:29Z and 16:44Z, and on
-15 November at 07:24Z, an agent stopping its own quality run with
-`pkill -f "scripts/check full"` matched every recipe runner whose argv carried
-that phrase from its task text. A kill audit rule on the host named the sender
-each time. Those three are this defect; the larger waves in which a `timeout`
-called `kill(0, SIGTERM)` on a process group many runs shared are a separate
-one ([#2674](https://github.com/rysweet/amplihack-rs/issues/2674)), and taking
-text off argv does not address them.
+A task description passed as `--set key=value` can match a process search meant for a test named in the task. Keeping context out of argv prevents that match. It cannot prevent a signal sent to an entire process group.
 
 The same rule now applies to recipe context. The pinned runner reports the
 `context_file_v1` capability, so amplihack writes the context to a 0600 file
@@ -200,18 +141,9 @@ quality loop's PR dispatch, pass agent output and task text with
 nested `amplihack` process therefore has paths, labels and numbers on its argv,
 not the text.
 
-Both halves needed a runner release. `--context-file` came from
-[rysweet/amplihack-recipe-runner#211](https://github.com/rysweet/amplihack-recipe-runner/issues/211)
-and the prompt file from
-[#205](https://github.com/rysweet/amplihack-recipe-runner/issues/205); both
-reached amplihack when the pin moved to v0.7.0, which reports
-`context_file_v1` and `agent_prompt_file_v1`.
+The runner advertises file transport separately for context (`context_file_v1`) and agent prompts (`agent_prompt_file_v1`).
 
-Removing the text does not make a pattern kill safe, so the second half of
-#2582 is guidance: agents are told to stop their own jobs by the PID they
-recorded and never by name or pattern, and the copies of that guidance inside
-recipe prompts name no tool or process, because a word in a prompt delivered to
-every drive is a word every drive would have shared. See
+Agents should stop only their own jobs using the PID recorded at launch. See
 [Stop Background Jobs by PID](../howto/stop-background-jobs-by-pid.md).
 
 Rules, file locations and errors are in the
@@ -219,7 +151,7 @@ Rules, file locations and errors are in the
 
 ## Related
 
-- [Recipe Context Transport Reference](../reference/recipe-context-transport.md) - How recipe context reaches the runner without argv (#2582)
+- [Recipe Context Transport Reference](../reference/recipe-context-transport.md) - How recipe context reaches the runner without argv
 - [Stop Background Jobs by PID](../howto/stop-background-jobs-by-pid.md) - The agent guidance against pattern kills
 - [Agent Prompt Channels Reference](../reference/agent-prompt-channels.md) - Channels, files, the Claude Code version requirement and errors
 - [Check Agent Processes for Prompt Text](../howto/check-agent-argv-for-prompt-text.md) - Run the `/proc` check

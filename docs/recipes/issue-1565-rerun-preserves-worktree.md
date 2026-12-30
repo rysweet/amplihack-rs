@@ -1,6 +1,6 @@
-# Re-runs Never Destroy an Existing Worktree's Work (Issue #1565)
+# Re-runs Never Destroy an Existing Worktree's Work
 
-When a task is re-run, `step-04-setup-worktree` no longer resets, cleans or
+When a task is re-run, `step-04-setup-worktree` never resets, cleans or
 deletes a branch or worktree that already holds work. If the derived branch's
 worktree has uncommitted changes, untracked files or commits ahead of
 `BASE_REF`, the step **keeps** that branch and worktree exactly as they are and
@@ -8,10 +8,8 @@ gives the new run its own fresh branch and worktree.
 
 **Affects:**
 - `amplifier-bundle/recipes/workflow-worktree.yaml`: `step-04-setup-worktree`
-- `amplifier-bundle/recipes/consensus-issue-worktree.yaml`: `step3-setup-worktree` ([issue #1626](#consensus-issue-worktreeyaml-step3-issue-1626))
+- `amplifier-bundle/recipes/consensus-issue-worktree.yaml`: `step3-setup-worktree` ([details](#consensus-issue-worktreeyaml-step3))
 - `amplifier-bundle/tools/workflow_worktree_deconflict.sh`: `resolve --base`
-
-**Closes:** #1565, #1626
 
 ---
 
@@ -26,7 +24,7 @@ gives the new run its own fresh branch and worktree.
 - [Fail-loud guard](#fail-loud-guard)
 - [Cleaning up kept worktrees](#cleaning-up-kept-worktrees)
 - [Testing](#testing)
-- [consensus-issue-worktree.yaml step3 (issue #1626)](#consensus-issue-worktreeyaml-step3-issue-1626)
+- [consensus-issue-worktree.yaml step3](#consensus-issue-worktreeyaml-step3)
 - [Related](#related)
 
 ---
@@ -67,27 +65,7 @@ The first run's files, modifications and commits are untouched.
 
 ## The problem
 
-Before this fix, the State 1 reuse path ran the following on any existing
-worktree it found dirty or ahead of base:
-
-```bash
-git -C "${WORKTREE_PATH}" checkout -- .
-git -C "${WORKTREE_PATH}" clean -fd
-git -C "${WORKTREE_PATH}" reset --hard "${BASE_REF}"
-```
-
-The State 2 path (branch exists, worktree missing) ran `git branch -D` on a
-branch with commits ahead of base. Together they deleted uncommitted edits and
-untracked files and orphaned unpushed commits. The step cannot tell whether
-that work came from an earlier run of the same task or from a person working
-in the worktree, so it must not destroy it.
-
-Issue #1565 offered two fixes: keep the work and move the new run to a new
-branch (option 1), or archive the work under
-`refs/amplihack-archive/<branch>/<timestamp>` before resetting (option 2).
-Option 1 is implemented. It reuses the existing deconfliction helper, writes no
-refs, and leaves the earlier work exactly where the user left it. Option 2
-would still rewrite the user's worktree and need a recovery procedure.
+Setup cannot distinguish earlier work from someone else's edits. Resetting could orphan unpushed commits and cleaning could delete untracked files. A fresh branch leaves the earlier work in place.
 
 ---
 
@@ -129,7 +107,7 @@ runs after `BRANCH_NAME` has been reassigned, so it pushes only the new branch.
 
 | Signal | Check | Notes |
 |---|---|---|
-| Uncommitted or untracked changes | Any output from `git --no-optional-locks -C <worktree> status --porcelain` | Covers modified, staged and untracked files. Ignored files don't count. The old `clean -fd` never touched them either. `--no-optional-locks` avoids taking a live worktree's index lock (#1560). |
+| Uncommitted or untracked changes | Any output from `git --no-optional-locks -C <worktree> status --porcelain` | Covers modified, staged and untracked files. Ignored files don't count. `--no-optional-locks` avoids taking a live worktree's index lock. |
 | Commits ahead | `git rev-list --count "${BASE_REF}..refs/heads/<branch>"` > 0 | Counted whether or not the commits are pushed. |
 | Cannot tell | `status` or `rev-list` fails, the count is not a number, the worktree directory is missing, or `BASE_REF` does not resolve | Treated as work. The run moves to a fresh branch. |
 
@@ -159,7 +137,7 @@ commit messages or the task description.
 ## Continuing an earlier branch on purpose
 
 A plain re-run never adopts a branch that holds work. To carry on with it, name
-it explicitly through the issue #342 `existing_branch` path:
+it explicitly through the `existing_branch` path:
 
 ```bash
 amplihack recipe run default-workflow \
@@ -171,9 +149,7 @@ amplihack recipe run default-workflow \
 The `WARNING` and `ERROR: … refusing to reset …` messages both print the exact
 `existing_branch=<branch>` value to use.
 
-A task description that names the branch on its own line (`Branch: <ref>`,
-issue #1426) does the same thing: when that branch already exists, step-04
-sets `existing_branch` to it and takes the #342 path. Both routes run before
+A task description that names an existing branch on its own line (`Branch: <ref>`) also sets `existing_branch`. Both routes run before
 the deconflict helper and the state machine, so a branch you name is adopted
 as it stands, work included.
 
@@ -218,7 +194,7 @@ git branch -d feat/issue-1565-fix-issue-1565   # -d refuses if unmerged
 ```
 
 The orphan sweep (`workflow_worktree_sweep.sh`, see
-[#840](issue-840-leak-proof-worktree.md)) is unchanged and still skips dirty
+[worktree setup](issue-840-leak-proof-worktree.md)) skips dirty
 worktrees.
 
 ---
@@ -256,13 +232,11 @@ WORKTREE_YAML="$TMPDIR/workflow-worktree.main.yaml" \
 # exits non-zero against a YAML that still resets
 ```
 
-`WORKTREE_YAML` must be a regular file. CI runs the test against the in-repo
-YAML in the step "Recipes — re-run never destroys an existing worktree's work
-(issue #1565)".
+`WORKTREE_YAML` must be a regular file.
 
 ---
 
-## consensus-issue-worktree.yaml step3 (issue #1626)
+## consensus-issue-worktree.yaml step3
 
 `step3-setup-worktree` in `consensus-issue-worktree.yaml` follows the same
 contract as step-04: a re-run never resets, cleans or deletes a branch or
@@ -272,7 +246,7 @@ there after deconfliction, or the helper can't be found and there is work, the
 step stops with an error. A clean existing branch is reused as before.
 
 This applies to the slug path only (branch `feat/consensus-<slug>`). The
-`existing_branch`/`pr_number` path (#342) adopts the named branch as it stands.
+`existing_branch`/`pr_number` path adopts the named branch as it stands.
 It refuses a branch name or worktree path that contains a quote, backslash or
 control character, because the setup JSON cannot carry one.
 
@@ -288,8 +262,7 @@ control character, because the setup JSON cannot carry one.
 | 3 | Branch does not exist | Branch and worktree created from `BASE_REF` | `["create-from-base"]` |
 | Foreign | Branch is checked out by a worktree at another path | This run gets a fresh branch | `["create-from-base"]` |
 
-Step3 contains no destructive or forced git command, and setup never pushes
-(#1930). Branch existence is tested with
+Step3 contains no destructive or forced git command and never pushes. It tests branch existence with
 `git show-ref --verify --quiet refs/heads/<branch>`, not the glob-matching
 `git branch --list`. A concurrent run that creates the same branch between the
 helper call and `git worktree add -b` makes the add fail, and the step exits
@@ -298,7 +271,7 @@ non-zero rather than retrying with `-B`.
 ### Step output
 
 The slug path prints exactly one JSON line on stdout, the same shape as the
-#342 path. All git output goes to stderr. The step's prompt tells the agent to
+existing-branch path. All git output goes to stderr. The step's prompt tells the agent to
 return that line verbatim, so `{{worktree_setup.branch_name}}` and
 `{{worktree_setup.worktree_path}}` in later steps follow the resolved branch.
 
@@ -404,7 +377,7 @@ When the check can't give an answer, it assumes work and refuses: a failed
 `git status --porcelain` is treated as work and printed as
 `uncommitted/untracked changes: unknown`.
 
-To continue a kept branch, name it with `existing_branch` (the #342 path), as
+To continue a kept branch, name it with `existing_branch`, as
 in [Continuing an earlier branch on purpose](#continuing-an-earlier-branch-on-purpose).
 
 ### Known limitation
@@ -424,5 +397,5 @@ bash amplifier-bundle/recipes/tests/test-issue-1626-consensus-rerun-preserves-wo
 ## Related
 
 - [Worktree branch deconfliction](../../amplifier-bundle/tools/workflow_worktree_deconflict.md): the helper and its `--base` flag
-- [Relative-path-safe, idempotent worktree setup (#1121)](issue-1121-relative-repo-path.md): the three-state guard
-- [Leak-proof worktree setup (#840)](issue-840-leak-proof-worktree.md): orphan sweep
+- [Relative-path-safe, idempotent worktree setup](issue-1121-relative-repo-path.md): the three-state guard
+- [Leak-proof worktree setup](issue-840-leak-proof-worktree.md): orphan sweep

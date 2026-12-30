@@ -1,7 +1,6 @@
 ---
 title: "Why Dangerous Commands Are Denied in the Harness"
 description: "Why amplihack writes each harness's own deny configuration from a single policy list, rather than adding a hook, and what a prefix matcher can and cannot do."
-last_updated: 2026-11-17
 review_schedule: quarterly
 owner: rysweet
 doc_type: explanation
@@ -120,8 +119,7 @@ applies a rule to `pkill -f x` but not to `/usr/bin/pkill -f x` or to
 `defaultMode: bypassPermissions` set (the mode amplihack launches in) and
 `Bash(pgrep:*)` denied refused both `pgrep --version` and
 `true && pgrep --version`, which is what the whole Claude rendering rests on.
-The other chain separators (`;`, `|`, `$(...)`) rest on the live testing
-reported in issue #2674. These are third-party behaviours that can change
+Test other chain separators (`;`, `|`, `$(...)`) separately. Third-party behaviour can change
 between releases, so each claim is recorded with what it was checked against in
 [Verified behaviour and open checks](../reference/dangerous-command-policy.md#verified-behaviour-and-open-checks)
 rather than assumed here. Were a later Claude Code to stop consulting

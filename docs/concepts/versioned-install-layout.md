@@ -1,7 +1,6 @@
 ---
 title: Versioned Install Layout
 description: How atomic release switching preserves running processes and trusted auto-drive bundles.
-last_updated: 2026-11-18
 review_schedule: quarterly
 owner: amplihack-maintainers
 doc_type: explanation
@@ -18,9 +17,6 @@ to it. Old releases are
 deleted only when no process uses them. The installer never sends a signal to
 a process it did not start.
 
-This page explains the layout and why it works this way (issue
-[#1954](https://github.com/rysweet/amplihack-rs/issues/1954)).
-
 ## Contents
 
 - [Why releases are versioned](#why-releases-are-versioned)
@@ -32,7 +28,7 @@ This page explains the layout and why it works this way (issue
 - [The install lock](#the-install-lock)
 - [No signals](#no-signals)
 - [Self-heal and update](#self-heal-and-update)
-- [The first update to this release](#the-first-update-to-this-release)
+- [Moving to versioned installs](#the-first-update-to-this-release)
 - [One-time migration from the old layout](#one-time-migration-from-the-old-layout)
 - [Uninstall](#uninstall)
 - [Security rules](#security-rules)
@@ -43,42 +39,7 @@ This page explains the layout and why it works this way (issue
 
 ## Why releases are versioned
 
-Before this layout, an install deleted and replaced files in place:
-
-- `stage_and_swap_bundle` and `copy_mapped_dir` (in
-  `commands/install/directories.rs`) renamed the live tree to `*.old`, renamed
-  the new tree into place and then ran `remove_dir_all` on `*.old`. Between
-  the two renames the path did not exist. After the delete, a run whose
-  working directory or open files were in the old tree lost them.
-- The startup self-heal could re-stage the bundle while an explicit install
-  was doing the same, because the explicit install did not take the install
-  lock.
-
-On 5 Nov at 22:00:27Z a binary and bundle swap of this kind ended two
-long-running recipe drives within seconds. The reproduction in
-`tests/issue_1954_install_leaves_live_runs_alone.rs` shows the cause on the
-code before this layout:
-
-- **What broke the run was a file change, not a signal from another
-  process.** The install renamed `amplifier-bundle` to `amplifier-bundle.old`
-  and deleted it. The run's working directory went with it, and the next
-  read failed:
-
-  ```
-  ls: cannot access './recipes': No such file or directory
-  cwd: $HOME/.amplihack/amplifier-bundle.old (deleted)
-  ```
-
-- **No other process sent a signal.** A sentinel process with `TERM`, `HUP`
-  and `INT` traps, started beside the run, recorded no signal across the
-  install.
-
-Where the `SIGTERM` seen in the 5 Nov drive logs came from has not been
-reproduced. It may have come from the run's own teardown after a step failed,
-but this is not proven, and the fix does not depend on it.
-
-The versioned layout removes the cause: published files are never changed or
-deleted while in use.
+Replacing a live directory in place leaves a gap between renames. Deleting the old tree can also make the next relative file lookup fail for a process still working inside it. Publishing complete releases through symlinks keeps the previous tree available to existing runs. The install lock serializes publication and self-heal.
 
 ## Layout on disk
 
@@ -130,8 +91,7 @@ to `releases/.retired/<ts>-<pid>-<label>/`.
   `.complete` is never a link target.
 - After `.complete` is written, the release root is mode `0755` and no file in
   the release is writable by group or others. Nothing writes into a release
-  after its links switch. Runtime state goes to `~/.amplihack/.claude/`
-  (#1929).
+  after its links switch. Runtime state goes to `~/.amplihack/.claude/`.
 
 Hook commands in `~/.claude/settings.json` keep the stable path
 `~/.local/bin/amplihack-hooks`, so settings do not change on each install.
@@ -301,27 +261,20 @@ only right before deletion.
 Expect about 2–3 times the disk use of a single install while old runs are
 alive.
 
-### Decision for #2024: non-dumpable processes
+### Non-dumpable processes
 
-In the first design of this cleanup (#1954), one non-dumpable process of the
-same user, such as `ssh-agent`, made the scan unknown and kept every old
-release for as long as it ran, so each install added about 640 MB. Issue
-#2024 offered two options: (a) keep a release only for processes that could
-have inherited a path into it, judged by comparing times, or (b) keep the old
-behaviour and report the growth. Option (a), as refined and merged in #2137,
-is the rule adopted:
+A long-lived non-dumpable process such as `ssh-agent` could otherwise keep every release indefinitely. Cleanup compares timestamps to identify releases the process could have inherited.
 
 - A non-dumpable process keeps a release only if the release's birth time is
   at or before the process start time plus 2 seconds.
 - The rule uses the birth time (`statx` `STATX_BTIME`), not the modification
-  time of `.complete` that the issue proposed. A later write into a release
+  time of `.complete`. A later write into a release
   moves its modification time forward, which could let a release be removed
   while a process is still inside it. When the birth time cannot be read,
   the release is kept.
 - Every release that existed when the process started is kept. This covers
   the working directory, open files and environment values the process may
-  have inherited from its parent, which was the concern raised in the #1954
-  security review.
+  have inherited from its parent.
 - The systemd user manager and its `(sd-pam)` helper are exempt, matched by
   their exact cgroup v2 path. Hosts where that path does not match are
   described in [Known limits](#known-limits).
@@ -405,18 +358,11 @@ Rules:
   install does not deadlock. Another thread in the same process waits.
 - `amplihack update` releases the lock before it starts the post-update
   install child, and the child takes it again.
-- Explicit `install`, including the post-update install child, chooses its
-  framework source and runs any release tag fetch before it takes the lock.
-  Self-heal and the launch bootstrap's re-stage take the lock first, so their
-  fetch runs under it, and other installs and launches that need the lock can
-  wait for that fetch (up to its 60-second limit). Whether to fetch before
-  taking the lock is tracked in
-  [#2798](https://github.com/rysweet/amplihack-rs/issues/2798).
+- Explicit install, self-heal and launch repair acquire the framework source before taking the install lock. A release tag fetch therefore need not block other installers from taking the lock.
 - Self-heal and the launch bootstrap re-read the version stamp once they hold
   the lock, through one shared helper (`self_heal::restage_under_install_lock`).
   If the stamp is now newer than the running binary, they stage nothing. If
-  another process has already brought the assets current, they do nothing
-  (#1526, #1582).
+  another process has already brought the assets current, they do nothing.
 - The lock file is opened with `O_NOFOLLOW`, mode `0600` and close-on-exec.
   A symlink at the lock path is refused.
 
@@ -427,14 +373,14 @@ waits for the update to finish. This is intended.
 
 The launch bootstrap (`ensure_framework_installed`) runs before an
 interactive launch and re-stages the framework when files are missing from
-`~/.amplihack/.claude`. It decides in two stages (issue #1582):
+`~/.amplihack/.claude`. It decides in two stages:
 
 1. Without the lock, it checks whether the stamp is newer than the running
-   binary (#1526) and whether the framework assets are complete. If the
+   binary and whether the framework assets are complete. If the
    assets are complete, it takes no lock and carries on with the launch.
    This check can only conclude that there is nothing to do; it never starts
    a re-stage by itself.
-2. Otherwise it takes the lock, re-reads the stamp and checks the assets
+2. Otherwise it prepares the source, takes the lock, re-reads the stamp and checks the assets
    again. Nothing read before the lock is reused. It re-stages only if the
    assets are still incomplete and the stamp is not newer than the running
    binary.
@@ -452,10 +398,8 @@ As a result:
   still takes the lock when the stamp differs from the binary's version or
   the installed bundle is incompatible; see
   [Self-Heal: Auto-Restage Framework Assets](../features/self-heal-asset-restage.md#concurrency).
-- Any release tag fetch on this path runs under the lock, as it does in
-  self-heal.
 - If the stamp re-read under the lock is newer than the running binary, the
-  bootstrap prints the #1526 downgrade warning (none under
+  bootstrap prints the downgrade warning (none under
   `AMPLIHACK_SKIP_AUTO_INSTALL`) and returns at once, exactly as when the
   stamp is already newer before the lock. It skips the steps that follow the
   re-stage: the slash-command top-up, the `settings.json` hook repair, the
@@ -509,9 +453,11 @@ release). The free-space check is made on `releases/`, for the full size of
 both binaries. A binary installed under a system prefix that is not a link is
 updated as before.
 
-## The first update to this release
+<a id="the-first-update-to-this-release"></a>
 
-The first `amplihack update` from an installed 1.2.107 to this release
+## Moving to versioned installs
+
+The first `amplihack update` from an installed 1.2.107 to a versioned layout
 **does not need a window with no recipe runs.** The newly downloaded binary
 does all the re-staging, not the old installed one.
 
@@ -562,18 +508,10 @@ stub, so the old binary's part of the hand-off wrote nothing there. The test
 also checks that a run parked in the old real-directory bundle finishes
 normally.
 
-An old 1.2.107 process still running after the update runs 1.2.107's own
-self-heal code, not this release's. That code already has the #1526
-downgrade guard (in `self_heal.rs` in 1.2.106 and 1.2.107): when the installed
-version stamp is newer than the running binary, it does nothing. So an old
-process does not re-stage over the new release. This release keeps the same
-guard in its own self-heal, pinned by
-`self_heal_from_older_binary_leaves_newer_release_alone` in
-`commands/install/tests/issue_1954_release_layout.rs`. That test covers this
-release's code only; the guard in 1.2.107 is not tested here.
+A process still running 1.2.107 uses its own downgrade guard. If the installed version stamp is newer than the running binary, self-heal leaves the new release alone. `self_heal_from_older_binary_leaves_newer_release_alone` in `commands/install/tests/issue_1954_release_layout.rs` checks the guard in the code under test, not the installed copy.
 
 **Earlier releases.** The same hand-off to the new binary has been in
-`amplihack update` since 0.9.69 (#690, which closed #683), and
+`amplihack update` since 0.9.69, and
 `AMPLIHACK_POST_UPDATE_INSTALL=1` since 0.9.71. Releases from 0.9.69 to
 1.2.106 should behave as 1.2.107 does, but only the 1.2.107 hand-off is
 tested. From 0.9.69 or 0.9.70 the new binary still does the work, but
@@ -659,7 +597,7 @@ new release.
 ```
 
 A binary path recorded in the install manifest that is a regular file (a
-pre-#1954 install) is unlinked as before; a process still running it keeps
+non-versioned install) is unlinked; a process still running it keeps
 its inode. Once nothing is left in them, `releases/.retired/` and
 `releases/` are removed too.
 
@@ -730,13 +668,12 @@ These checks accept a link into a release and still reject anything else:
   release, and the release can be removed while the process still holds a
   path into it. A forward step only keeps more. The reasons for using this
   rule are recorded in
-  [Decision for #2024: non-dumpable processes](#decision-for-2024-non-dumpable-processes).
+  [Non-dumpable processes](#non-dumpable-processes).
 - Within the launch bootstrap, only the re-stage runs under the install
   lock. The steps that follow it (the slash-command top-up, the
   `settings.json` hook repair, the Codex reconciliation, the Codex deny rules
   and the Claude `permissions.deny` refresh) do not take the lock, so two
-  launches started together can run them at the same time. This is tracked in
-  [#2798](https://github.com/rysweet/amplihack-rs/issues/2798).
+  launches started together can run them at the same time.
 - Auto-drive binds its full trusted execution bundle per invocation.
   Other consumers that read `$AMPLIHACK_HOME/amplifier-bundle/<file>` directly
   after a switch can see a different complete file.
@@ -799,14 +736,14 @@ rm -rf ~/.amplihack/releases/1.2.107
 | `tests/issue_1954_install_leaves_live_runs_alone.rs` | A bash run with its working directory and an open file in the bundle, and a signal sentinel, stay alive across two `--force-refresh` installs and a self-heal. The run reports ready through a FIFO and blocks on a "go" FIFO that the test writes only after the installs finish; the test then joins it with `wait()`. The run finishes normally, the sentinel records no signal, and each link read before, between and after the installs names its old target or a complete release. Fails on the code before this layout. |
 | `tests/issue_1954_first_install_restager.rs` | The first update from 1.2.107: a stub old binary hands off as 1.2.107 does, and `.installed-by` shows the new binary (not the stub) built and switched the release, and a listing of `~/.amplihack` taken by the stub just before it starts the new binary matches the one taken before the stub ran. A run parked in the old real-directory bundle finishes. |
 | `tests/issue_1954_no_foreign_signals.rs` | Source scan: no `kill`, `killpg`, `Signal::` or `kill`/`pkill`/`killall` command in install, update, self-heal, lock, layout or uninstall code, except `util.rs` and `Child::kill`. |
-| `commands/install/tests/issue_1954_release_layout.rs` | Release naming, atomic switch over a file, link or directory, switching only planned links, a partial switch report with the per-link keep set, exchange fallback, `EXDEV` retire, in-use cleanup (holders signal readiness on stdout and are released by closing stdin), a non-dumpable process keeps only releases created no later than 2 seconds after it started (#2024), the exact message text and the security rules above. Also the `.installed-by` record (fields, sanitised `exe`, planted symlink not followed, garbage or oversized file reads as `None`) and this release's #1526 downgrade guard (`self_heal_from_older_binary_leaves_newer_release_alone`): self-heal from an older binary leaves a newer release alone. |
+| `commands/install/tests/issue_1954_release_layout.rs` | Release naming, atomic switch over a file, link or directory, switching only planned links, a partial switch report with the per-link keep set, exchange fallback, `EXDEV` retire, in-use cleanup (holders signal readiness on stdout and are released by closing stdin), a non-dumpable process keeps only releases created no later than 2 seconds after it started, the exact message text and the security rules above. Also the `.installed-by` record (fields, sanitised `exe`, planted symlink not followed, garbage or oversized file reads as `None`) and the downgrade guard (`self_heal_from_older_binary_leaves_newer_release_alone`): self-heal from an older binary leaves a newer release alone. |
 | `commands/install/tests/issue_1954_install_lock.rs` | Lock re-entrancy on one thread, a second thread or process waiting (ordering checked through a channel, not a timer), no lock passed to a child, a symlinked lock path refused, no truncation, mode 0600 and the exact wait message. |
 | `commands/install/tests/issue_1582_bootstrap_lock.rs` | The [launch bootstrap's re-stage](#the-launch-bootstraps-re-stage). Two threads that both find the assets missing before the lock (held together by a barrier) re-stage once: one reports `Installed`, the other `NotNeeded`. A newer stamp written between the unlocked check and the lock stops the whole bootstrap with nothing changed in the home, with the downgrade warning written under the lock, and with no warning under `AMPLIHACK_SKIP_AUTO_INSTALL`. With complete assets, the whole bootstrap of a Claude launch creates no lock file. Under `AMPLIHACK_SKIP_AUTO_INSTALL` the bootstrap's re-stage still installs missing assets. The shared helper re-checks and installs with the lock held, and a failed re-stage still fails the launch and releases the lock. |
 | `tests/gadugi/run-issue-1582-concurrent-launch-scenario.sh` | Outside-in, run by CI in the `install-smoke` job (scenario `tests/gadugi/scenarios/issue-1582-concurrent-launch-restage.yaml`). On a temporary home it installs, removes a framework directory, holds the install lock itself, and starts two `amplihack claude` launches under a pseudo-terminal. Once both report the `⏳ waiting` line it releases the lock. Both launches exit 0, one new release appears, one `🔧 Bootstrapping` line is printed across both, and every file present after the install is present again. |
 | `update/tests/build_install_command.rs` (`exact_handoff_contract_matches_v1_2_107`) | The update hand-off has argv exactly `["install", "--force-refresh"]` and `AMPLIHACK_NO_UPDATE_CHECK=1`, `AMPLIHACK_NONINTERACTIVE=1` and `AMPLIHACK_POST_UPDATE_INSTALL=1` set, as in 1.2.107. Other variables (`AMPLIHACK_REPAIR_ORIGINAL_PATH`, `PATH`) are not part of the check. |
 | `commands/recipe/run/tests_merge_guard_pin.rs` | Current guard pinning rejects unsafe ownership/modes and invalid release paths. Planned trusted-bundle tests must also reject PR-authored instruction fallback; that coverage is not established here. |
 | `commands/install/command_staging/tests.rs` | The previous slash-command set is retired under `releases/.retired/`, not deleted. When it cannot be retired, it is removed only if the scan shows no process uses it, and otherwise kept as `.unretired-<n>` and checked again by the next install; a leftover `.staging` tree is never deleted unchecked. |
-| `commands/install/tests/deploy_binary_tests.rs` (`stage_binary`) | The #302, #524 and #885 rules on the production path: a deleted source with an installed binary is left alone, a missing source and destination is an error, and re-staging the installed binary copies it without touching the previous release. |
+| `commands/install/tests/deploy_binary_tests.rs` (`stage_binary`) | On the production path, a deleted source with an installed binary is left alone, a missing source and destination is an error, and re-staging the installed binary copies it without touching the previous release. |
 
 These tests wait on events only: a FIFO or pipe read, `Child::wait`, a
 channel or the lock itself. None uses a sleep, a deadline or a polling loop.
@@ -818,7 +755,7 @@ continuously. That a link never names a missing target during a switch
 follows from `rename(2)` and is checked at the syscall level in
 `issue_1954_release_layout.rs`.
 
-To run the #1582 tests from the repository root:
+To run the concurrent launch tests from the repository root:
 
 ```bash
 cargo test -p amplihack-cli --locked issue_1582

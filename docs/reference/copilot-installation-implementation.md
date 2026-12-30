@@ -565,4 +565,4 @@ approach is correct because:
 
 - [Node.js Runtime Auto-Install](../concepts/node-runtime-auto-install.md) — automatic Node.js provisioning
 - [`NodeVersionError` Reference](../reference/node-version-error.md) — error enum API
-- [Bug Fix #679](../bugfixes/bugfix-679-node-auto-install-quality-fixes.md) — quality audit fixes for auto-install
+- An interrupted Node.js extraction must be retried from a clean directory.

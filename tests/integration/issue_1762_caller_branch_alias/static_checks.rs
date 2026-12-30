@@ -224,15 +224,6 @@ fn alias_behaviour_is_documented_and_linked() {
         read(&root.join("mkdocs.yml")).contains(&format!("recipes/{page}")),
         "mkdocs.yml has the how-to in its nav"
     );
-    for doc in [
-        "docs/features/branch-name-generation.md",
-        "docs/recipes/issue-1121-relative-repo-path.md",
-    ] {
-        assert!(
-            read(&root.join(doc)).contains("#1762"),
-            "{doc} describes the alias"
-        );
-    }
     // The change log is CHANGELOG.md and the entry files under changelog.d/
     // that a release has not moved into it (#3700). The entry that holds
     // #1762 has a Fixed part, at whichever heading level it now sits.

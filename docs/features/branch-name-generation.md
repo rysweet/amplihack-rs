@@ -11,26 +11,9 @@ Step 4 of `default-workflow` (`step-04-setup-worktree`, in
 it can create anything: *what is this branch called?* The answer also names the
 worktree directory, at `<main-repo>/worktrees/<branch>`.
 
-Until issue #1426 the answer was always "slugify the first fifty characters of
-`task_description`". That is how a run whose task opened with
+Tasks can start with paths, repository names or instructions. Using that prose verbatim can leak a path into the ref and create a second branch even when the task names one.
 
-```
-Repository: /Users/you/src/repo-g/ws/142/repo-b (GitHub example-org/repo-b).
-```
-
-ended up on
-
-```
-feat/issue-142-repository-usersyousrcrepo-gws142repo-b-github-exa
-```
-
-— the path separators stripped out, the name cut mid-word at "exa", and created as a
-**second** branch beside `fix/142-band-edge-previous-slice`, which the same task had
-pinned and told the run not to branch away from. The same shape once produced
-`feat/issue-1277-skip-workflow-launch-this-agent-is-already-executi`: a truncated
-prompt fragment living in the git ref namespace.
-
-The name is now resolved by a ladder. Rank 2 below (scanning the task for a branch it
+The recipe resolves the name in order. Rank 2 (scanning the task for a branch it
 names) lives in `amplifier-bundle/tools/workflow_branch_name.sh`; ranks 3 and 4 are
 computed **inline** in the recipe — see [Why the derived name is inline](#why-the-derived-name-is-inline).
 
@@ -40,7 +23,7 @@ computed **inline** in the recipe — see [Why the derived name is inline](#why-
 
 | Rank | Source | Result |
 | ---- | ------ | ------ |
-| 1 | `existing_branch` / `pr_number` context keys | that branch, unchanged (issue #342 path) |
+| 1 | `existing_branch` / `pr_number` context keys | that branch, unchanged |
 | 2 | A branch **named in the task description** | that branch, verbatim |
 | 3 | The issue number plus a bounded slug | `{branch_prefix}/issue-{issue_number}-{slug}` |
 | 4 | Nothing usable | `{branch_prefix}/issue-{issue_number}-{hash}` |
@@ -67,7 +50,7 @@ BRANCH — already created and checked out in this worktree:
 
 The `Branch:`, `Branch name:`, `Branch ref:` and `Branch =` forms take their value
 from the same line or, when it is empty, from the next non-blank line. The dash form
-(`—`, `–` or `-`, any text, then a closing `:`) is the one from the #1426 incident. It
+(`—`, `–` or `-`, any text, then a closing `:`)
 takes its value only from the next non-blank line. Any other line that merely starts
 with "Branch" and contains a colon is prose. For example, `Branch coverage is low in
 these files: src/foo-bar.rs` names nothing.
@@ -134,7 +117,7 @@ construction, stable across re-runs of the same task, and never prose. If the as
 name still fails `git check-ref-format --branch`, the recipe falls back to
 `feat/task-unnamed-<unix-timestamp>`. That last-resort name hardcodes `feat/` rather
 than `$branch_prefix` so an invalid or malicious prefix cannot inject through the
-fallback (issue #3023 / BL-002).
+fallback.
 
 ---
 
@@ -148,10 +131,7 @@ fallback (issue #3023 / BL-002).
 | `existing_branch` | No | Target an existing branch outright (rank 1). | `""` |
 | `pr_number` | No | Resolve a PR's head branch (rank 1). | `""` |
 
-`branch_prefix` is **not** inferred from the task text. Reading the commit type out of
-the prose would reintroduce exactly the class of bug #1426 is about; the caller states
-it, or it stays `feat`. There is also no structured source to read it
-from today — see [Item 5 — the kind prefix](#item-5--the-kind-prefix).
+Pass `branch_prefix` explicitly to override `feat`. The task's prose is ambiguous. See [Choosing a prefix](#choosing-a-prefix).
 
 ---
 
@@ -186,17 +166,11 @@ shape, deterministically, on every machine.
 ## Why the derived name is inline
 
 Rank 2 may live in a bundle helper because it is *optional*: when the helper cannot be
-found, the run simply does not detect a named branch, which is the pre-#1426 behaviour.
+found, the run simply does not detect a named branch.
 The derived name is not optional. It is the key under which a re-run recognises — and
 reuses — the branch and worktree its predecessor registered.
 
-A first cut of this fix put the derivation behind the same helper, with a hash fallback
-when it could not be resolved. The phase bricks are executed with **no `amplifier-bundle`
-on disk** by design (`amplifier-bundle/recipes/tests/`, and the step-04 unit tests), so
-the fallback fired, the name silently became `fix/issue-1121-2052514743` instead of
-`fix/issue-1121-reuse-me`, the already-registered worktree no longer matched, and
-`test-issue-1121-relative-repo-path.sh` went red on lost idempotency — the same defect
-family as #1420 (duplicate issue, branch and PR on relaunch).
+The phase tests run without the bundle. A different fallback name in that environment would prevent a re-run from finding its worktree.
 
 The rule that follows: **a load-bearing value must not change with the environment.**
 Anything whose absence would produce a *different* name stays inline in the recipe;
@@ -242,7 +216,7 @@ TASK_DESCRIPTION="$(cat task.txt)" \
 | 0 | A branch is named and already exists. Reuse it. |
 | 10 | A branch is named and does not exist yet. Create it. |
 | 1 | No branch is named. Derive one (rank 3). |
-| 2 | Usage error: an unknown flag, or a missing or non-directory path. Also: the worktree base cannot be worked out, or git cannot list the worktrees (#3843). |
+| 2 | Usage error: an unknown flag, or a missing or non-directory path. Also: the worktree base cannot be worked out, or git cannot list the worktrees. |
 | 3 | The named branch is checked out in another session's worktree. Refuse. |
 
 Step-04 aborts on any other exit code. If the helper is missing, step-04 prints a
@@ -268,76 +242,35 @@ Step-04 aborts on any other exit code. If the helper is missing, step-04 prints 
 
 ---
 
-## What issue #1426 asked for, item by item
+## Why use the task's words?
 
-The report closed with a six-part "Suggested fix". Three parts are implemented as
-written, two are implemented differently, and one is not done.
+`workflow-prep` passes the issue number to setup. It supplies no title. A bounded, word-based slug keeps the ref readable without putting a whole sentence into it.
 
-| # | #1426 asked for | Outcome |
-| - | --------------- | ------- |
-| 1 | a branch named in the task or context, if present | **As asked** — ranks 1–2 |
-| 2 | otherwise issue number + the **issue title** slug | **Deviated** — issue number + a slug of the task's own words |
-| 3 | otherwise a short stable hash, not prose | **As asked** — rank 4 |
-| 4 | cap the slug (~30 chars), cut on a word boundary | **As asked** — 24 chars, word boundary |
-| 5 | take the kind prefix from the work type | **Not done** — below |
-| 6 | prefer a branch already checked out in the `-w` directory | **Deviated**: a worktree alias of that branch (#858, #1762) |
+### Choosing a prefix
 
-### Item 2 — why the slug is the task's words, not the issue title
-
-No issue *title* reaches `step-04-setup-worktree`. `workflow-prep` extracts an issue
-*number* (`step-03b-extract-issue-number`) and nothing else about the issue; there is
-no `issue_title` key anywhere in the context chain. Supplying one means changing
-`workflow-prep.yaml`, `default-workflow.yaml` and a brick already at its 400-line
-budget — for a tail bounded to 24 characters either way.
-
-What #1426 objected to was a ref built out of a prose sentence. The issue title was a
-suggested *means* to that end, not the end itself, and `issue-<N>` plus a bounded,
-word-boundary slug meets the end. If the title is wanted later it is a separate,
-self-contained change to the context chain.
-
-### Item 5 — the kind prefix
-
-`branch_prefix` is already a context key and already honoured: a caller who knows the
-work is a fix passes `-c branch_prefix=fix` and gets `fix/issue-N-…`. What is not done
-is choosing it *automatically*, and the reason is narrower than "prose parsing is bad":
-
-- Inferring it from the task text is refused outright — that is the #1426 defect.
+Pass `-c branch_prefix=fix` to get `fix/issue-N-…`.
 - The one structured classification the orchestrator does produce, `task_type` in
   `smart-classify-route.yaml`, has the vocabulary `Q&A | Operations | Investigation |
   Development`. It carries no commit kind, so it cannot supply the prefix either.
 
-So there is currently no structured source to read the prefix from; one would have to
-be built (the tracking issue's labels are the obvious candidate). That is a design
-question of its own and is tracked in **#1463** rather than smuggled in here.
-
 <a id="item-6-caller-checkout"></a>
 
-### Item 6 — the branch already checked out in the `-w` directory
+### Branch checked out in the `-w` directory
 
-#1426 asks: if the directory the recipe was pointed at is already on the branch, use it
-instead of creating a second one. Issue **#858** forbids using the caller checkout as a
-recipe task worktree, because it may hold unrelated commits and uncommitted files from
-another recipe that a failed run would then have to salvage. Until #1762, `step-04`
-therefore stopped with an error naming #858.
-
-Since **#1762**, `step-04` gives the run its own worktree on a local alias branch,
+The caller's checkout may contain unrelated changes that must survive a failed run. When the requested branch is checked out there, `step-04` can give the run a local alias branch,
 `<branch>--wt-<n>`, which starts at `origin/<branch>` and has `origin/<branch>` as its
 upstream. Later steps push with `git push origin HEAD:<branch>` and look the pull request
 up by `<branch>`, so the run updates the branch the task named. The caller's checkout is
-not changed and is still never the task worktree, so #858 holds.
+left alone.
 
 The alias needs three things of the caller's checkout: no uncommitted changes to tracked
 files, `<branch>` present on `origin`, and no local commits missing from
 `origin/<branch>`. When one fails, the run stops and the message says which and what to
 do. The default branch (`main`, `master`, the target of `origin/HEAD`, or `develop` when
-`origin/HEAD` is not set) gets no alias and keeps the #858 refusal. The full behaviour is in
-[Caller branch worktree alias (#1762)](../recipes/issue-1762-caller-branch-worktree-alias.md).
+`origin/HEAD` is not set) gets no alias. See
+[Caller branch worktree alias](../recipes/issue-1762-caller-branch-worktree-alias.md).
 
-In #1426's report the pinned branch was checked out in the `-w` directory. When that
-branch is on `origin`, has no local commits missing from it, and the checkout has no
-uncommitted changes to tracked files, the run now gets an alias worktree. The regression
-case `E2` in `tests/issue_1426_branch_name_not_prose.sh` creates the branch locally and
-never pushes it, so it stops with the #1762 message that `origin/<branch>` does not exist.
+Case `E2` in `tests/issue_1426_branch_name_not_prose.sh` creates a local branch without pushing it. Setup stops because `origin/<branch>` does not exist.
 `E2b` checks that no competing `feat/issue-N-<prose>` branch is invented.
 
 ---
@@ -358,10 +291,7 @@ tracking issue and the PR body; the ref only has to be a readable handle.
 
 ### Two runs of the same task create conflicting branches
 
-They do not: for a given issue number and task the name is deterministic. Concurrent
-runs that would collide are separated by `tools/workflow_worktree_deconflict.sh`
-(issues #829/#840), and an issue already claimed by an open PR stops the second run
-(`tools/workflow_issue_claim_check.sh`, issue #1361).
+For valid derived names, `tools/workflow_worktree_deconflict.sh` separates concurrent runs that would collide. `tools/workflow_issue_claim_check.sh` stops a second run when an open PR already claims the issue.
 
 ### A later part of an issue gets a name with a suffix
 
@@ -384,8 +314,7 @@ cause: uncommitted changes to tracked files, `origin/<branch>` missing, or commi
 `origin/<branch>`. Commit and push, push the branch, or discard the changes, then re-run.
 If the branch has diverged from `origin/<branch>`, integrate it first with
 `git pull --rebase`, because a plain push is rejected as a non-fast-forward.
-See [Item 6](#item-6-caller-checkout) and the
-[#1762 how-to](../recipes/issue-1762-caller-branch-worktree-alias.md#messages).
+See [the caller checkout](#item-6-caller-checkout) and [alias diagnostics](../recipes/issue-1762-caller-branch-worktree-alias.md#messages).
 
 ### The run still stops with "refusing to use the caller checkout as a recipe task worktree"
 
@@ -403,7 +332,7 @@ a git ref.
 
 That fallback is keyed to the clock, so it is **not** deterministic: a re-run gets a
 different name and therefore a different worktree, and stops recognising the one its
-predecessor registered. Tracked in **#1464**; until it is fixed, pass a `branch_prefix`
+predecessor registered. Pass a `branch_prefix`
 and an `issue_number` that form a valid ref, or name the branch outright.
 
 ---
@@ -411,7 +340,7 @@ and an `issue_number` that form a valid ref, or name the branch outright.
 ## Portability
 
 `workflow_branch_name.sh` targets bash 3.2, the system bash on macOS: no `${VAR,,}`, no
-`mapfile`, no associative arrays. Issue #1423 was exactly that mistake.
+`mapfile`, no associative arrays.
 
 ---
 
@@ -422,6 +351,4 @@ and an `issue_number` that form a valid ref, or name the branch outright.
   inline derivation (ranks 3-4)
 - `amplifier-bundle/tools/workflow_branch_name.sh` — the explicit-branch scan (rank 2)
 - `tests/issue_1426_branch_name_not_prose.sh` — the regression spec
-- [Caller branch worktree alias (#1762)](../recipes/issue-1762-caller-branch-worktree-alias.md) (item 6)
-- #1463 — deriving `branch_prefix` from a structured source (item 5)
-- #1464 — the non-deterministic `feat/task-unnamed-<epoch>` fallback
+- [Caller branch worktree alias](../recipes/issue-1762-caller-branch-worktree-alias.md)

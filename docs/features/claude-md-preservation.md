@@ -410,15 +410,6 @@ This feature currently handles:
 - **CLAUDE.md file only** (other .claude/ customizations preserved separately)
 - **Single preservation event** (subsequent customizations require manual merge)
 
-## Future Enhancements
-
-Planned improvements fer future versions:
-
-- **Merge strategies**: Intelligent merging of updated custom content
-- **Pip support**: Preservation during pip package installations
-- **Multi-file preservation**: Handle all .claude/ directory customizations
-- **Version tracking**: Track which amplihack version created each backup
-
 ## Related Documentation
 
 - [Installation Prerequisites](../reference/prerequisites.md) - System requirements
@@ -436,9 +427,3 @@ The CLAUDE.md preservation feature ensures yer custom project configuration surv
 4. **Seamless integration** with amplihack agents
 
 Install with confidence - yer custom configuration is protected.
-
----
-
-**Last updated**: 2025-11-30
-**Feature status**: Implemented in amplihack v1.7.0+
-**Applies to**: UVX installations

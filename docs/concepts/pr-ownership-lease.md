@@ -42,7 +42,7 @@ bounded time. The rules are deliberately small:
 The lease is a **cooperation** mechanism among sessions that all honor the same
 protocol. The `owner_session_id` is self-asserted; a hostile process could
 ignore the lease entirely. That is acceptable because the lease is not the
-security boundary — GitHub branch protection and the merge queue (issue #1050)
+security boundary — GitHub branch protection and the merge queue
 are the authoritative gate for untrusted actors. Keeping the lease's scope to
 "stop friendly sessions from colliding" keeps it simple and offline.
 
@@ -107,7 +107,7 @@ expire, or another process could reclaim it, in the instant between the
 in-process ownership check and GitHub actually applying the merge. The lease
 *shrinks* the double-merge window; it does not eliminate it. That is why the
 lease is explicitly coordination, not authorization — GitHub-side gating
-(issue #1050) remains the only hard guarantee against a double merge.
+remains the only hard guarantee against a double merge.
 
 ## Lifecycle at a Glance
 
@@ -131,10 +131,8 @@ lease is explicitly coordination, not authorization — GitHub-side gating
 
 ## What This Is Not
 
-- **Not GitHub branch protection or a merge queue.** Those are issue #1050 and
-  require human sign-off; this lease does not change them.
-- **Not the engine-side reflection-loop bound.** That is
-  `rysweet/amplihack-recipe-runner` issue #132, a separate repository.
+- Branch protection and the merge queue are enforced on the server.
+- The recipe runner controls reflection-loop bounds.
 - **Not a distributed consensus system.** It coordinates cooperating local
   sessions through a shared store; it does not tolerate Byzantine actors.
 
@@ -143,5 +141,3 @@ lease is explicitly coordination, not authorization — GitHub-side gating
 - [PR-Ownership Lease Reference](../reference/pr-ownership-lease.md) - Types, errors, configuration, behavior contract
 - [How to Coordinate Concurrent PR Sessions](../howto/coordinate-concurrent-pr-sessions.md) - Practical usage
 - [Power Steering File Locking](../reference/power-steering-file-locking.md) - Related advisory-lock coordination pattern
-- Issue #1051 - This feature
-- Issue #1050 - Branch protection / merge queue (out of scope)

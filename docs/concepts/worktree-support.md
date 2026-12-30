@@ -33,16 +33,6 @@ location and avoid duplicate or stale state.
 5. Caches the answer in-process (LRU, size 128) to avoid re-shelling to
    `git` on every call.
 
-## Today vs. Planned
-
-| Capability                                        | Today        | Planned                |
-|---------------------------------------------------|--------------|------------------------|
-| Worktree → main-repo runtime resolution           | ✅ shipped   | unchanged              |
-| `AMPLIHACK_RUNTIME_DIR` override with safety check | ✅ shipped   | unchanged              |
-| Sharing power-steering `.disabled` across worktrees | ✅ shipped | unchanged              |
-| `amplihack worktree list/prune/remove` CLI         | ❌ not present | not currently planned |
-| Auto-creating worktrees per session                | ❌ not present | out of scope           |
-
 ## What this is **not**
 
 This module does **not** create, list, or delete git worktrees. Use

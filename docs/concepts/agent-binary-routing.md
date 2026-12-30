@@ -44,7 +44,7 @@ A single shared resolver (`amplihack_utils::agent_binary::resolve`) is now the o
 
 1. `AMPLIHACK_AGENT_BINARY` environment variable (explicit override), unless it
    is tagged `AMPLIHACK_AGENT_BINARY_SOURCE=default:<same binary>` as a parent's
-   guess (issue #1481), or `session:<same binary>` as a description of a
+   guess, or `session:<same binary>` as a description of a
    session amplihack launched or observed
 2. A live session marker: an environment variable the hosting CLI exports,
    such as `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `COPILOT_CLI`
@@ -89,11 +89,9 @@ Walk-up rules for the persisted launcher context:
   the walk continues upward.
   Every skipped file except a stale one is recorded with its path and reason
   (`agent_binary::resolve_detailed`), and `recipe run`'s stderr notice lists it
-  when the answer was inferred (issue #1525). Before that, an empty or
-  malformed file was dropped without a word, and a parent directory's file
-  could answer in its place.
+  when the answer was inferred.
 - Stop at the first `.git` boundary; do not cross into a parent repo.
-- Stop at the first world-writable or foreign-owned directory (issue #1335),
+- Stop at the first world-writable or foreign-owned directory,
   without reading a `.claude/runtime/launcher_context.json` in it. Such a file
   is still recorded, with the directory and why it is not trusted, so the
   notice names it rather than reporting only that no variable or marker was
@@ -121,18 +119,7 @@ in two places at start time:
 
 The launcher also removes every other CLI's session markers from the child.
 
-The export used to be untagged, which made it layer 1, an instruction above
-every marker. That was wrong for the one thing an environment variable cannot
-control: where it ends up. tmux copies the environment of whatever starts its
-server into the server's global environment, and every later session starts
-from that copy. An agent of an `amplihack copilot` session that started a
-server for a build gave `AMPLIHACK_AGENT_BINARY=copilot` to every later
-session on it. A Claude Code session in one of its panes then ran every recipe
-step under copilot, and so did the documented hand-off from that pane, because
-the pane's own resolution was layer 1 (crusty review of #1490). The launcher's
-export only says which session it started, the same kind of evidence as
-`COPILOT_CLI`, so it now ranks with the markers. In that pane, Claude Code's
-own marker answers.
+tmux copies the starting process's environment to its server and later sessions. An untagged export from a Copilot session would therefore override a Claude Code marker in another pane. Tagging the launcher's choice as session evidence lets that pane's own marker win.
 
 The marker stripping is what keeps the ranking honest in the other direction.
 A Copilot session launched from a Claude Code shell would otherwise inherit
@@ -147,9 +134,9 @@ session markers of the CLI that invoked it, and exports the answer to
 `recipe-runner-rs` as `AMPLIHACK_AGENT_BINARY`. Steps run under the runner's
 curated environment, where those markers may be gone. When the answer came
 from the launcher context or the default layer, recipe run prints a notice on
-stderr naming the file it read, and any it skipped as unusable (#1525). Only an
+stderr naming the file it read, and any it skipped as unusable. Only an
 answer from layer 1 is exported untagged. One from the default layer is tagged
-`default:<binary>` (issue #1481), and one from a session marker or a launcher
+`default:<binary>`, and one from a session marker or a launcher
 context `session:<binary>`, so that a step which starts a tmux server does not
 hand the run's answer to every later session on it as an instruction.
 `session:claude` ranks ahead of every Copilot marker, so a Claude-hosted run's
@@ -170,7 +157,7 @@ than reading the env var directly. One older helper,
 so it decides nothing, and it was left as it was rather than taught a ranking
 that no caller exercises.
 Nothing in amplihack reads the variable's presence as a sign of running as a
-subprocess any more (issue #1525). Subprocess safety is decided as described in
+subprocess. Subprocess safety is decided as described in
 [COPILOT_SUBPROCESS_SAFE.md](../COPILOT_SUBPROCESS_SAFE.md), and a set
 `AMPLIHACK_AGENT_BINARY` plays no part in it.
 

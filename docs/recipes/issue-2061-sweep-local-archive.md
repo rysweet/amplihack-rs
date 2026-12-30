@@ -1,4 +1,4 @@
-# Local Worktree Archives and the Sweep Lock (Issue #2061)
+# Local Worktree Archives and the Sweep Lock
 
 **Type**: Reference
 **Applies to**: `amplifier-bundle/tools/workflow_worktree_sweep.sh`, called from
@@ -25,17 +25,7 @@ and exits `0`.
 
 ## Background
 
-Before #2061, `archive_branch` ran `git ls-remote` against `origin` and then
-pushed either `refs/heads/<branch>` or the archive ref. In amplihack-rs the
-`pre-push` hook runs `cargo test --workspace`, so every step 4 with a stale,
-unmerged worktree started the full workspace test suite, and parallel runs
-started it several times over. Lanes worked around this by exporting
-`AMPLIHACK_WORKTREE_STALE_SECS=315360000`, which turns the sweep off.
-
-Archiving and pruning are now local operations. The data-loss guard from
-[#840](issue-840-leak-proof-worktree.md#safety-invariant-data-loss-gate) is
-unchanged: a worktree with unmerged commits, or with uncommitted or untracked
-files, is never removed.
+Local archives keep commits reachable without contacting `origin` or triggering the `pre-push` hook during setup. The [sweep](issue-840-leak-proof-worktree.md#safety-invariant-data-loss-gate) preserves unmerged work and skips worktrees with uncommitted or untracked files.
 
 ## Archive behaviour
 
@@ -96,7 +86,7 @@ descriptor; the lock exists only in the `sweep` subcommand.
 `cleanup_on_failure` takes no lock. It acts on one named branch, and the
 compare-and-swap in `archive_branch` keeps it safe if it overlaps a sweep.
 
-Running unlocked is the pre-#2061 behaviour. Two unlocked sweeps apply the same
+Two unlocked sweeps apply the same
 stale, clean and merged checks, and both run only local git commands.
 
 ## Log messages
@@ -149,8 +139,7 @@ git -C "$REPO_PATH" update-ref -d refs/amplihack-archive/feat/issue-1234-retry-o
 
 ## Removing archive refs left on a remote
 
-Sweeps before #2061 pushed `refs/amplihack-archive/*` to `origin`. The sweep
-does not remove them. To list and delete them by hand:
+The sweep leaves any remote `refs/amplihack-archive/*` untouched. To list and delete them by hand:
 
 ```bash
 git ls-remote origin 'refs/amplihack-archive/*'
@@ -179,15 +168,12 @@ fuser -v "$(git -C "$REPO_PATH" rev-parse --path-format=absolute --git-common-di
 
 ## Configuration
 
-No new variables. The sweep reads the same settings as before:
+The sweep reads these settings.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `AMPLIHACK_WORKTREE_STALE_SECS` | `86400` | Minimum worktree age before the sweep considers it. See [#840 configuration](issue-840-leak-proof-worktree.md#configuration) |
+| `AMPLIHACK_WORKTREE_STALE_SECS` | `86400` | Minimum worktree age before the sweep considers it. See [sweep configuration](issue-840-leak-proof-worktree.md#configuration) |
 | `AMPLIHACK_WORKTREE_BASE_REF` | resolved by setup | Base ref for the merged check |
-
-Lanes that export `AMPLIHACK_WORKTREE_STALE_SECS=315360000` to stop the sweep
-pushing can drop that export once this change is installed.
 
 ## Tests
 
@@ -217,11 +203,10 @@ scenario.
 | K | With a `flock` that fails for a reason other than contention, the sweep warns, archives and does not log a skip |
 | Symlink | With the lock path a symlink, the sweep warns, runs unlocked and leaves the target unchanged |
 
-CI runs it after the #1494/#1560 sweep test, and both the script and the test
-are in the `shellcheck -S warning` lists in `.github/workflows/ci.yml`.
+Both the script and the test are in the `shellcheck -S warning` lists in `.github/workflows/ci.yml`.
 
 ## Related documentation
 
-- [Leak-Proof, Self-Healing Worktree Setup (#840)](issue-840-leak-proof-worktree.md): the sweep and `cleanup_on_failure` algorithms
-- [Caller-branch worktree alias (#1762)](issue-1762-caller-branch-worktree-alias.md#cleaning-up-alias-worktrees): how the sweep treats alias worktrees
-- [Re-runs Never Destroy an Existing Worktree's Work (#1565)](issue-1565-rerun-preserves-worktree.md)
+- [Leak-Proof, Self-Healing Worktree Setup](issue-840-leak-proof-worktree.md): the sweep and `cleanup_on_failure` algorithms
+- [Caller-branch worktree alias](issue-1762-caller-branch-worktree-alias.md#cleaning-up-alias-worktrees): how the sweep treats alias worktrees
+- [Re-runs Never Destroy an Existing Worktree's Work](issue-1565-rerun-preserves-worktree.md)

@@ -1,6 +1,6 @@
 # Power Steering Troubleshooting
 
-Ahoy! This guide helps ye fix common power steering issues, particularly the infinite loop bug that was plaguing the system.
+Use this guide to diagnose repeated stop messages and missing state.
 
 ## Quick Diagnosis
 
@@ -30,28 +30,7 @@ This checks yer power steering state health and shows:
 **Cause:**
 State persistence failures due to cloud sync conflicts, atomic write issues, or file system problems.
 
-**Solution (Fixed in v0.9.1+):**
-
-The fix includes:
-
-1. **Atomic writes with fsync**: Forces disk writes to complete
-2. **Retry logic**: Handles cloud sync delays automatically
-3. **Verification reads**: Confirms state was saved correctly
-4. **Defensive validation**: Catches corrupted state data
-
-**Check your version:**
-
-```bash
-amplihack --version
-```
-
-If ye're on v0.9.0 or earlier, upgrade:
-
-```bash
-cargo install amplihack-rs
-# or
-cargo install --force amplihack-rs
-```
+**Check the state directory.** Verify that it is writable and that the session ID stays the same between invocations.
 
 ### Issue: State File Corruption
 
@@ -100,19 +79,7 @@ Power steering will create fresh state on next run.
 - Check results not reflected in guidance text
 - All messages look identical
 
-**Cause (Pre-v0.9.1):**
-Message customization logic wasn't properly integrated with check results.
-
-**Solution (Fixed):**
-
-The fix ensures:
-
-1. Check results are captured accurately
-2. Messages are customized based on actual check outcomes
-3. Context-specific guidance appears at the right time
-
-**Verify the fix:**
-Trigger power steering in different contexts and observe message variations based on:
+**Check the guidance**
 
 - File modification status
 - Workflow compliance
@@ -230,5 +197,5 @@ Repository: https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issu
 ## Related Documentation
 
 - [Power Steering Overview](./README.md) - What power steering does
-- [Architecture](./architecture-refactor.md) - How the system works
+- The stop hook allows a session to end if transcript analysis fails.
 - [Configuration](./configuration.md) - Customization options

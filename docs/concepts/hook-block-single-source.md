@@ -1,7 +1,6 @@
 ---
 title: One source for the hooks block
 description: Why amplihack's Claude Code hooks are defined in one module, written by every path that touches settings.json, and also passed with --settings at launch.
-last_updated: 2026-11-11
 review_schedule: quarterly
 owner: amplihack-cli
 related:
@@ -19,69 +18,15 @@ exact rules are in the [hooks block reference](../reference/hook-block.md).
 
 ## The problem it addresses
 
-Before issue #2279, the hook list existed in more than one form: the spec table
-used by `amplihack install`, a separate canonical contract used for
-validation, an XPIA branch in `register_hooks`, and ad hoc checks in the launch
-repair and doctor. Each copy could fall out of step with the others.
+A check for any one hook can miss a missing `StopFailure` entry or a stale binary path. Install, launch repair and doctor need the same definition of a complete block. Otherwise a session stopped by a usage limit may lack the hook needed to resume it.
 
-The checks were also weak. The launch repair and doctor both treated a file as
-healthy if any one amplihack hook was present. A file missing `StopFailure`
-alone, or holding an old binary path, passed both. Profile `settings.json`
-files were copied from the home file at seeding and then never compared again,
-so a profile seeded from a stripped home file stayed stripped.
+<a id="the-program-that-stripped-the-file"></a>
 
-The visible symptom was a home `settings.json` of about 1010 bytes whose
-`hooks` object held only a foreign `PreToolUse` entry (a Bash guard), while
-`env`, `permissions` and the status line were intact.
-Every `amplihack install` restored the block, and the backups it wrote show
-the stripped file each time, so something rewrote the file between installs.
-Sessions started in that state had no hooks, so a session stopped by a usage
-limit was not resumed by `limit-resume`.
+## Why home settings need protection
 
-## The program that stripped the file
+When a session starts in `$HOME`, the project and home settings paths can refer to the same file. Removing apparently redundant global hooks would remove the only copy, even if unrelated settings and foreign hooks survived.
 
-The writer is the session-start step `migrate_global_hooks` in
-`amplihack-hooks`, released up to and including 1.2.132. The evidence is a
-reproduction, not a PID capture.
-
-**No PID capture was made.** `fanotify` and `bpftrace` need root, `sudo` on
-the host needs an interactive password, and `inotify` reports that a file
-changed but not which process changed it. A capture is possible only from a
-root shell.
-
-**What the step did.** It read the "project" settings file as
-`<current folder>/.claude/settings.json`. If that file held amplihack hooks,
-it removed every amplihack hook from `~/.claude/settings.json` and left every
-other key and every foreign hook alone. In a session started with `$HOME` as
-its folder, the "project" file **is** the home file, so the step found
-amplihack hooks in the file it was about to strip and stripped it. No separate
-project file is needed. A search for project files holding amplihack hooks
-therefore cannot find this case: the only file involved is
-`~/.claude/settings.json`.
-
-**Reproduction.** On 11 November 2026 the installed
-`~/.local/bin/amplihack-hooks` 1.2.132 was run by hand in a temporary folder
-used as both `HOME` and the current folder. The input was a `SessionStart`
-event, and the folder held only `.claude/settings.json` with `env`, a foreign
-Bash `PreToolUse` guard and amplihack's `PreToolUse` and `SessionStart`
-entries. The step printed "Removed redundant global amplihack hooks" and
-rewrote the file to `env` plus the foreign guard, with keys sorted.
-
-**Match with the live file.** At the same time, the live
-`~/.claude/settings.json` (1010 bytes, last written 08:51:40 local, four
-minutes after the 08:47:44 install backup) had exactly that shape: `env`,
-`permissions`, the status line and a `hooks` object holding only the foreign
-Bash guard, with keys sorted.
-
-**What this does not rule out.** A second writer, such as a long-running
-Claude Code session saving settings it loaded while the file was stripped,
-is not excluded by the reproduction. That is why the design below does not
-rely on the home file alone: launch passes the block with `--settings`, and
-the rotator's repair is counted. `amplihack profile rotate status` prints
-`hooks repaired: N in the last 24h`. With the session-start step fixed, that
-count should stay at none. A count above zero means another writer is still
-removing the hooks, and it should be traced from a root shell with
-`fanotify`.
+Another writer can also save stale settings. Launch passes the block with `--settings` and the rotator counts repairs. `amplihack profile rotate status` reports `hooks repaired: N in the last 24h`. Repeated repairs can indicate another writer removing the hooks.
 
 ## The design
 
@@ -89,8 +34,7 @@ removing the hooks, and it should be traced from a root shell with
 
 `install/hook_block.rs` builds the block from `AMPLIHACK_HOOK_SPECS`. The same
 module provides the merge every writer calls and the drift comparison every
-reader calls. The separate canonical contract is gone; install validation now
-reports the output of the drift comparison. A change to the hook list is made
+reader calls. Install validation reports the output of the drift comparison. A change to the hook list is made
 in one table and reaches every writer and doctor without further edits.
 
 ### The home file is never stripped

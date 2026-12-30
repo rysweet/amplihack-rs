@@ -518,9 +518,3 @@ def get_default_consent(config):
 - Launcher Architecture - How the launcher works
 - [Environment Variables](../reference/environment-variables.md) - All configuration options
 - [Config Write Durability](../concepts/config-write-durability.md) - Why the consent save does not sync
-
----
-
-**Last Updated**: 2026-01-17
-**Version**: 1.0.0
-**Status**: Production

@@ -223,10 +223,7 @@ fn a_limit_that_keeps_coming_back_is_waited_out_each_time_with_the_same_prompt()
 /// Nothing in these tests is timed. No assertion depends on how long a run
 /// takes, and none of them needs more than about a second: the wait itself
 /// runs on the test clock the runner already has. The ceiling is only a
-/// hang detector, and is deliberately far above anything load can cause,
-/// which is what
-/// `docs/bugfixes/bugfix-937-recipe-runner-timeout-test-flake.md` settled
-/// on for the same problem. A tighter one would flake on a busy runner; no
+/// hang detector, deliberately generous to avoid flakes under load. No
 /// ceiling at all would turn one stuck step into a stuck suite with
 /// nothing naming the step that stuck.
 fn finish(child: Child, what: &str) -> Output {

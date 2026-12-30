@@ -126,10 +126,7 @@ completion`). It never stops silently.
 ### No turn time limit
 
 Each turn waits for the agent subprocess to exit, however long that takes.
-Auto mode used to kill a turn after a fixed `QUERY_TIMEOUT` of 1800 seconds
-(30 minutes) of wall-clock time, which cut off long agent work; that limit is
-removed ([#2022](https://github.com/rysweet/amplihack-rs/issues/2022)). The
-turn budget bounds the session, and a signal stops it.
+The turn budget bounds the session. A signal can stop the run. Long turns have no fixed wall-clock deadline.
 
 ### Injected-content size (security bound, kept)
 

@@ -1,18 +1,6 @@
 # Agent Bundle Generator
 
-> **Status: Mixed.** The four-stage agent generator pipeline (analyze →
-> plan → synthesize → assemble) ships today via the `amplihack new` CLI
-> and the `amplihack-agent-generator` crate — see
-> [Goal Agent Generator](./agent-generator.md). The **bundle / package /
-> distribute** layer described on this page is currently a stub
-> (`crates/amplihack-cli/src/cli_extensions.rs`) and the corresponding CLI
-> surface is **planned, not shipped**.
-
-This page describes how the generator output (a `GoalAgentBundle`) is
-intended to be packaged and distributed. For the existing pipeline see the
-[Goal Agent Generator](./agent-generator.md) concept doc and the
-[Generate an Agent from a Goal](../howto/generate-agent-from-goal.md)
-how-to.
+`amplihack new` runs the generator and writes an agent bundle to disk. See [Goal Agent Generator](./agent-generator.md) and [Generate an Agent from a Goal](../howto/generate-agent-from-goal.md).
 
 ## What "bundle" means here
 
@@ -41,35 +29,9 @@ today as a stub:
 }
 ```
 
-Real validation, packaging, and distribution are tracked separately and
-should not be assumed to work yet.
+## Packaging support
 
-## Pipeline overlay (today vs. planned)
-
-| Stage                     | Today                                 | Planned                                  |
-|---------------------------|---------------------------------------|------------------------------------------|
-| Analyze / Plan / Skills   | ✅ shipped (`amplihack new`)           | unchanged                                 |
-| Assemble bundle on disk   | ✅ shipped (`GoalAgentPackager`)       | unchanged                                 |
-| `generate_bundle()` API   | ⚠️ stub — writes empty manifest only   | full validation + smoke tests             |
-| `package_bundle()` API    | ⚠️ stub — writes single placeholder    | tar.gz / zip with checksum                |
-| `distribute_bundle()` API | ⚠️ stub                                | GitHub Releases, PyPI, local install      |
-| `amplihack agent-generator bundle` CLI | ❌ not present in clap enum | proposed wrapper around the above        |
-
-See `crates/amplihack-cli/src/cli_extensions.rs` for the current stub
-shapes; replace them when filling in real implementations.
-
-## Design constraints
-
-When the bundle layer is implemented it must:
-
-1. **Round-trip:** packaging then unpackaging must yield the exact bundle
-   directory tree (no metadata drift).
-2. **Be reproducible:** given the same generator inputs and pinned
-   templates, the bundle bytes should be deterministic.
-3. **Honor zero-BS:** validation / test failures must surface as non-zero
-   exits, never silently degraded to "validated=false in manifest".
-4. **Reuse existing primitives:** the agent generator pipeline already
-   exists; the bundle layer is a thin wrapper, not a parallel pipeline.
+`GoalAgentPackager` assembles the output directory. The separate helpers in `crates/amplihack-cli/src/cli_extensions.rs` provide placeholder manifest, package and distribution operations. There is no `amplihack agent-generator bundle` command.
 
 ## See also
 

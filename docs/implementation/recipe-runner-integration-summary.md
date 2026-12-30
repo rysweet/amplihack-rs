@@ -62,7 +62,7 @@ amplihack recipe run default-workflow \
 
 ### In This Repo
 
-1. `docs/recipes/RECIPE_RUNNER_ULTRATHINK_INTEGRATION.md` - Comprehensive how-to guide
+1. The CLI uses the Rust runner to execute recipes.
    - Three-tier fallback system explanation
    - Usage examples for all scenarios
    - Troubleshooting guide

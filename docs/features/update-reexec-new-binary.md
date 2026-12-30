@@ -10,26 +10,13 @@ in the new version take effect immediately.
 
 ## Problem
 
-Issue [#683](https://github.com/rysweet/amplihack-rs/issues/683).
-
 `amplihack update` performs two major steps:
 
 1. **Binary swap** — downloads and atomically replaces the on-disk binary.
 2. **Post-update repair install** — runs the new binary's
    `amplihack install --force-refresh` path.
 
-Prior to this fix, step 2 called `crate::commands::install::run_install`
-**in-process**. Because the old binary was still the running process image,
-the install step executed the **old** binary's code — not the newly downloaded
-version's code. Any fixes shipped in the new binary (such as PR
-[#687](https://github.com/rysweet/amplihack-rs/pull/687) removing stale XPIA
-hook file verification) would not take effect until the user manually ran
-`amplihack install` with the new binary.
-
-The result was a class of "phantom failures": users ran `amplihack update`,
-saw a success message, but the pre-update install logic — with its old bugs — had
-just re-staged assets. The new binary's fixes were present on disk but had
-never executed.
+Replacing an executable on disk leaves the running process on its old code. Calling install in that process would re-stage assets with the old installer and its checks. Starting the downloaded binary runs the matching installer immediately.
 
 The durable repair also prevents stale Python/uvx wrappers and stale installed
 `amplifier-bundle` assets from regaining control after update. Update must end
@@ -142,7 +129,7 @@ and cleanup run in that child.
 So the first update from 1.2.107 to a release with the
 [versioned install layout](../concepts/versioned-install-layout.md#the-first-update-to-this-release)
 is safe for live recipe runs and needs no quiet window. The same hand-off has
-been in `amplihack update` since 0.9.69 (#690), so updates from 0.9.69 to
+been in `amplihack update` since 0.9.69, so updates from 0.9.69 to
 1.2.106 should behave the same way, but only the 1.2.107 hand-off is tested.
 Installs older than 0.9.69 run the install in-process with their own code
 and re-stage the bundle in place; stop recipe runs before updating them.
@@ -255,7 +242,7 @@ destination.
 
 ### Old binary without `--force-refresh`
 
-If an older binary (pre-#683) is somehow spawned as the subprocess, it will
+If an older binary is somehow spawned as the subprocess, it will
 not recognize the `--force-refresh` flag and clap will exit with an error.
 This is the correct behavior — it surfaces the version mismatch explicitly
 rather than silently running stale install code. The error message will
@@ -360,7 +347,3 @@ own update prompt. The `AMPLIHACK_NO_UPDATE_CHECK=1` env var set by
   how the update check is suppressed in the subprocess.
 - [Environment Variables Reference](../reference/environment-variables.md) —
   `AMPLIHACK_NO_UPDATE_CHECK`, `AMPLIHACK_NONINTERACTIVE`.
-- Issue [#683](https://github.com/rysweet/amplihack-rs/issues/683) — the
-  bug report that motivated this change.
-- PR [#687](https://github.com/rysweet/amplihack-rs/pull/687) — the XPIA
-  hook removal that exposed the stale-code problem.
