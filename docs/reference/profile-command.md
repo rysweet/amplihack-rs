@@ -10658,7 +10658,7 @@ Three tests use that figure, and they are not the same:
 | Test | Definition | Used by |
 |------|------------|---------|
 | Has room | `ok` reading, session and week below 100% | The [overflow](#overflow-decision) rules, which spend nothing while a plan login has room, and [auto-switch](#auto-switch-and-overflow-profiles) |
-| Session room | Has room, and session below `--session-at` | The [`live_room`](#plan-room-in-the-ledger) bit the rotator records for a [waiting step](#waking-only-on-room), which applies the same test to whichever login is live |
+| Session room | Has room, and session below `--session-at` | The rotator records [`live_room`](#plan-room-in-the-ledger) for a [waiting step](#waking-only-on-room) using this test when the live plan login has a successful reading, a valid sign-in and no limit event in the cycle |
 | Eligible target | The [target rule](#rotate-target-choice): a reading in use, both windows below 100%, week at or below `--target-week-max`, no limit event or declined call in the cycle, not failed | Every usage swap the rotator makes |
 
 A *plan-room target* is an eligible plan login that qualifies against the
