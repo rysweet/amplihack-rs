@@ -1088,9 +1088,9 @@ still has room onto a login at or above `--session-at`. In the example,
 writes a `stay:` line until the hold ends. A swap off a login that has no
 room is never held, and nor is a swap to a login below `--session-at`.
 
-Before any swap based on usage, the rotator reads the chosen target once
-with the configured direct probe mechanism, even if its current reading is
-fresh. Passive readings are disabled for this confirmation. A counted model
+Before a swap based on usage, the rotator confirms the chosen target with
+the configured probe method. A successful read made during the watch's
+candidate walk can confirm the target. Passive readings cannot. A counted model
 week at or above `--week-at` rejects the target, including equality. The
 session limits and all-models weekly ceiling still apply.
 
@@ -1104,10 +1104,13 @@ when a limit on the live login was handed to the current cycle. A login with
 such a limit is never a target in that cycle. See the
 [confirmation reference](../reference/profile-command.md#rotate-confirmation).
 
-After a 100% to 90% swap, an older 0%/0% reading for the login just left
-cannot authorise a swap back. The rotator reads that target again and
-decides on the replacement evidence. A fresh exhausted result excludes it;
-a failed or still-stale result makes it unknown for the cycle. See the
+If the `claude` fallback shows older usage for a login just left, the
+cycle line shows the usable held figures with their age (`cached=<n>s`).
+A `reject:` line saying `text reading older than one already held` means
+the rotator discarded those figures, even if the read finished in a
+later cycle. It considers the next plan candidate. For a credit login,
+the entry call still decides whether to move. A lower direct reading
+still counts because an allowance can reset midweek. See the
 [freshness gate](../reference/profile-command.md#rotate-reading-freshness-and-swap-back-damping)
 and [Rotate target choice](../reference/profile-command.md#rotate-target-choice).
 

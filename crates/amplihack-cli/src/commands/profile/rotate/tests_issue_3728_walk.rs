@@ -60,6 +60,8 @@ mod issue_3977;
 mod issue_3977_reset;
 #[path = "tests_issue_4158.rs"]
 mod issue_4158;
+#[path = "tests_issue_4167.rs"]
+mod issue_4167;
 /// Issue #3808: lifetime preference through the real walk and cycle.
 #[path = "tests_issue_3808_selection.rs"]
 mod lifetime;

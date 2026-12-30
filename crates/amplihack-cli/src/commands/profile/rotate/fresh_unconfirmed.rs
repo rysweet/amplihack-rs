@@ -15,8 +15,8 @@
 //! Off such a login the gate reads the candidates on, one after another
 //! (`fresh::settle`), and a candidate that reads with room is a confirmed
 //! move. Only when the gate ends with no move, and one or more candidates
-//! were rejected because a read failed, answered 429 or ran out of time, is
-//! the last resort taken: the move onto the one of them with the most recent
+//! were rejected because a read failed, answered 429, gave older fallback
+//! text (issue #4167) or ran out of time, is the last resort taken: the move onto the one of them with the most recent
 //! good reading ([`note`]; the first, at equal times) goes ahead on the
 //! reading the decision used. Issue #3965: the last resort is for a cycle in
 //! which no candidate's read answered. When another candidate's read
@@ -185,19 +185,21 @@ pub(super) fn newer(kept: Option<Kept>, aged: Option<i64>, held: &mut bool) -> O
 }
 
 /// Notes the candidate [`before`] kept as the move to fall back on, with
-/// why it is unconfirmed, given the reading's age, and the index in the
+/// why it is unconfirmed, given the reading's age (`None`: its rejection
+/// leaves no last resort, so it is not noted), and the index in the
 /// gate's lines its rejection line is pushed at next (`line`), if any.
 /// Issue #3962: of the candidates noted, the one with the most recent good
 /// reading is kept; at equal times, the first.
 pub(super) fn note(
     noted: &mut Option<Fallback>,
     kept: Option<Kept>,
-    why: impl FnOnce(u64) -> Unconfirmed,
+    why: impl FnOnce(u64) -> Option<Unconfirmed>,
     line: Option<usize>,
 ) {
     let newer = |k: &Kept| noted.as_ref().is_none_or(|n| k.at > n.kept.at);
-    if let Some(kept) = kept.filter(newer) {
-        let why = why(kept.age);
+    if let Some(kept) = kept.filter(newer)
+        && let Some(why) = why(kept.age)
+    {
         *noted = Some(Fallback { kept, why, line });
     }
 }

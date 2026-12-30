@@ -7,6 +7,7 @@
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::LastGood;
+use super::super::decide::target::Unfit;
 use super::super::decide::target_confirm::Why;
 use super::super::decide::target_msg::reject;
 use super::super::decide::target_seen::Extra;
@@ -15,7 +16,7 @@ use super::super::fresh_msg;
 use super::super::ledger::RotateLedger;
 use super::super::log::Shown;
 use super::super::measure::{self, ProbeLabel};
-use super::super::observe::Measurement;
+use super::super::observe::{Measurement, Snap};
 use super::super::overflow::Tag;
 use super::super::swap_back;
 use super::Reread;
@@ -118,24 +119,32 @@ pub fn reread_live_as_configured(
 }
 
 /// The probe that replaces `old` after a re-read returned `p`, and its log
-/// lines. A failed read is unknown; a successful one is read now.
+/// lines. Reject older fallback text before assigning a completion time or
+/// merging model weeks. The figures have no timestamp of their own (#4167).
 pub(super) fn fresh_probe(
-    ctx: &Ctx,
+    (ctx, snap): (&Ctx, &Snap),
     to: &ProfileName,
     old: &Probed,
-    mut p: Probed,
+    (mut p, label): (Probed, Option<ProbeLabel>),
     m: &Measurement,
     damped: bool,
     lines: &mut Vec<String>,
-) -> Probed {
+) -> Result<Probed, Why> {
     // Issue #2910: a spend limit is what the login reported, not a failed read.
     let spent = p.spend_limit && !p.unknown && !p.still_running && !p.carried;
     if !spent && (p.reading == Reading::Failed || p.unknown || p.still_running || p.carried) {
         lines.push(fresh_msg::failed(to));
-        return Probed::failed();
+        return Err(label.map_or(Why::Unfit(Unfit::NoReading), Why::Unknown));
     }
-    // Preserve the evidence time. Only an undated direct result receives
-    // the completion time; the next gate pass validates dated results.
+    if p.text {
+        // A probe still running has no figures, even when the watch
+        // already holds a reading of this account from another cycle.
+        let at = (ctx.now)();
+        if super::live::old_text::older(old, &p, at) || ctx.stored.older_text(snap, to, &p, at) {
+            return Err(Why::OlderText);
+        }
+    }
+    // Preserve any supplied evidence time for the next gate pass.
     p.observed_at.get_or_insert_with(ctx.now);
     p.carried = false;
     // Issue #1970: a re-read is made with passive readings off, so it is a
@@ -147,7 +156,22 @@ pub(super) fn fresh_probe(
     if damped && !swap_back::room(&p.reading, &ctx.settings) {
         lines.push(fresh_msg::still_damped(to));
     }
-    p
+    Ok(p)
+}
+
+/// The passed-reset and credit reads decide again with an unknown probe.
+/// A failed read already has a line from `fresh_probe`; older text needs
+/// the same rejection line as a plan target.
+pub(super) fn failed_probe(
+    ctx: &Ctx,
+    to: &ProfileName,
+    why: Why,
+    lines: &mut Vec<String>,
+) -> Probed {
+    if why == Why::OlderText {
+        lines.push(reject(to, &why, ctx.settings.target_week_max));
+    }
+    Probed::failed()
 }
 
 /// The other logins' probes, by name.
@@ -179,7 +203,7 @@ type Probes = Vec<(ProfileName, Probed)>;
 /// and a rejection would stop it holding a move onto credits. These reads
 /// share the confirmation's time limit.
 pub(super) fn passed(
-    ctx: &Ctx,
+    (ctx, snap): (&Ctx, &Snap),
     mut m: Measurement,
     mode: Reread,
     budget: Duration,
@@ -217,7 +241,16 @@ pub(super) fn passed(
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);
         let (p, label) = read(ctx, &to, left);
-        let p = fresh_probe(ctx, &to, &probes[i].1, p, &m, false, &mut lines);
+        let p = fresh_probe(
+            (ctx, snap),
+            &to,
+            &probes[i].1,
+            (p, label),
+            &m,
+            false,
+            &mut lines,
+        )
+        .unwrap_or_else(|why| failed_probe(ctx, &to, why, &mut lines));
         let mut extra = m.seen.extra.clone();
         if p == Probed::failed() {
             // Unknown, as a probe that said nothing in the measurement is.

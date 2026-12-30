@@ -34,7 +34,7 @@
 //! credit login. There a stay is a certain stop. The gate reads candidates
 //! on past the one confirmation. When it ends with no move, or only the
 //! credit fallback's, and a candidate was rejected because its read failed,
-//! answered 429 or ran out of time, the move onto the one of them with the
+//! answered 429, gave older fallback text or ran out of time, the move onto the one of them with the
 //! most recent good reading goes ahead on that reading
 //! (`fresh_unconfirmed.rs`), with two exceptions. Issue #3965: when another
 //! candidate's read answered in the cycle and that candidate's own did not,
@@ -122,6 +122,8 @@ pub enum Why {
     /// Its confirming read is this many seconds older than a reading already
     /// held for it (issue #3105).
     Older(u64),
+    /// The fallback figures predate the held reading by an unknown amount.
+    OlderText,
 }
 
 /// Issue #2820, kept for a live login that cannot run (#3848 ruling): why
@@ -132,6 +134,9 @@ pub enum Why {
 pub enum Unconfirmed {
     /// Its read failed or answered 429, with the probe's label.
     Unknown { label: ProbeLabel, age: u64 },
+    /// Its fallback text was older than the reading held for it, which says
+    /// as little about the login as a failed read (issue #4167).
+    OlderText { age: u64 },
     /// The gate's time limit left it unread. Issue #3962: a live login
     /// that cannot run reads on past the one confirmation, so the time limit
     /// is the only one that leaves a target unread for this move.
@@ -139,11 +144,22 @@ pub enum Unconfirmed {
 }
 
 impl Unconfirmed {
-    /// The text in ` unconfirmed (<text>)` on the swap line: the label or
-    /// `time limit`, then `, reading <n>s old`.
+    /// The reason for a candidate rejected with `why`, whose held reading is
+    /// `age` seconds old. `None` when that rejection leaves no last resort.
+    pub fn rejected(why: Why, age: u64) -> Option<Self> {
+        match why {
+            Why::Unknown(label) => Some(Self::Unknown { label, age }),
+            Why::OlderText => Some(Self::OlderText { age }),
+            Why::ModelWeek(_) | Why::Unfit(_) | Why::Older(_) => None,
+        }
+    }
+
+    /// The text in ` unconfirmed (<text>)` on the swap line: the label,
+    /// `old text` or `time limit`, then `, reading <n>s old`.
     pub fn text(&self) -> String {
         let (why, age) = match self {
             Self::Unknown { label, age } => (label.as_str(), age),
+            Self::OlderText { age } => ("old text", age),
             Self::TimeLimit { age } => ("time limit", age),
         };
         format!("{why}, reading {age}s old")
@@ -203,7 +219,7 @@ impl super::target_seen::Extra {
         let labels = self.labels.iter().map(|(n, l)| (n, *l));
         let kept = self.unconfirmed.iter().filter_map(|(n, u)| match *u {
             Unconfirmed::Unknown { label, .. } => Some((n, label)),
-            Unconfirmed::TimeLimit { .. } => None,
+            Unconfirmed::OlderText { .. } | Unconfirmed::TimeLimit { .. } => None,
         });
         labels.chain(kept).filter(|(_, l)| refused_read(*l))
     }
