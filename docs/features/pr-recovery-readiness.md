@@ -9,7 +9,7 @@ manual merge.**
 ## Quick Navigation
 
 - [How to recover an existing PR with `default-workflow`](../howto/recover-existing-pr-with-default-workflow.md)
-- [Tutorial: recover PR readiness](../tutorials/pr-recovery-readiness.md)
+- [Tutorial: check readiness after an interrupted PR](../tutorials/pr-recovery-readiness.md)
 - [PR recovery readiness reference](../reference/pr-recovery-readiness.md)
 
 ## What This Feature Does
@@ -319,6 +319,6 @@ Manual merge is never part of this feature's recovery contract.
 ## Related Documentation
 
 - [How to recover an existing PR with `default-workflow`](../howto/recover-existing-pr-with-default-workflow.md)
-- [Tutorial: recover PR readiness](../tutorials/pr-recovery-readiness.md)
+- [Tutorial: check readiness after an interrupted PR](../tutorials/pr-recovery-readiness.md)
 - [PR recovery readiness reference](../reference/pr-recovery-readiness.md)
 - [amplihack install reference](../reference/install-command.md)

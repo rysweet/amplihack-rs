@@ -91,7 +91,6 @@ shell snippets. Recipes call these helpers and validate their JSON.
 | `amplihack workflow detect-provider` | Normalize the Git remote and classify the provider. |
 | `amplihack workflow tracking-item ensure` | Reuse or create a tracking item, or return local/manual state. |
 | `amplihack workflow change-request publish` | Publish or describe the required manual publication action. |
-| `amplihack workflow change-request status` | Query provider status and normalize it into `ChangeRequestStatus`. |
 | `amplihack workflow terminal-state` | Validate final workflow evidence and emit one terminal state. |
 | `amplihack workflow cleanup-stale` | Dry-run or apply stale/superseded cleanup through the provider abstraction. |
 | `amplihack workflow validate-agent-contract` | Validate structured agentic step output against a named contract. |

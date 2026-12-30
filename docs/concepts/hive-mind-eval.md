@@ -22,8 +22,8 @@ runner must preserve.
 - The companion learning feed:
   [`amplihack_hive::feed::run_feed`](../reference/hive-api.md)
 - CLI argument structs and runner functions in
-  `crates/amplihack-cli/src/commands/hive_haymaker.rs` (not yet routed as
-  `amplihack` subcommands)
+  `crates/amplihack-cli/src/commands/hive_haymaker.rs`, for library callers:
+  no `amplihack` subcommand runs them
 
 ## What Does **Not** Live In This Repo
 
@@ -115,15 +115,10 @@ let result = run_eval_with_responder(&mut bus, &cfg, |q| {
 assert_eq!(result.total_queries, 1);
 ```
 
-## CLI Surface (Planned — Not Yet Wired)
+## Argument Structs
 
-`hive_haymaker.rs` defines `HiveFeedArgs` and `HiveEvalArgs`. Today these
-are exercised via unit tests and direct library calls, **not** via
-`amplihack hive feed` or `amplihack hive eval` — those subcommands are not
-registered in `cli_subcommands.rs` yet. A tracking issue should land before
-the docs claim a CLI invocation form.
-
-The argument shape that *will* be exposed once wired:
+`hive_haymaker.rs` defines `HiveFeedArgs` and `HiveEvalArgs` for library
+callers. There is no `amplihack hive` command. Their fields are:
 
 | Struct          | Field            | Default       | Notes                                            |
 | --------------- | ---------------- | ------------- | ------------------------------------------------ |
