@@ -156,6 +156,7 @@ pub(super) fn read_into(
         return Credit::Read;
     };
     probes[i].1 = match ctx.reread.filter(|_| mode == Reread::Allowed) {
+        Some(_) if extra.older_text.contains(to) => Probed::failed(),
         Some(_) if left.is_zero() => {
             lines.push(fresh_msg::time_limit(to));
             Probed::failed()
@@ -169,7 +170,8 @@ pub(super) fn read_into(
             // it is a failed read and a move onto the login never stands on
             // it. Tested on the reader's answer: `fresh_probe` clears the flag.
             let p = if p.passive { Probed::failed() } else { p };
-            fresh_probe(ctx, to, &probes[i].1, p, m, false, lines)
+            fresh_probe(ctx, to, &probes[i].1, (p, label), m, false, lines)
+                .unwrap_or_else(|_| Probed::failed())
         }
         // Under the lock, or with no reader: no read is made.
         None => Probed::failed(),

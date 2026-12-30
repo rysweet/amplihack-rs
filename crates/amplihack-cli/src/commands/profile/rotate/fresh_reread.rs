@@ -7,6 +7,7 @@
 
 use super::super::cycle::Ctx;
 use super::super::decide::last_good::LastGood;
+use super::super::decide::target::Unfit;
 use super::super::decide::target_confirm::Why;
 use super::super::decide::target_msg::reject;
 use super::super::decide::target_seen::Extra;
@@ -118,24 +119,27 @@ pub fn reread_live_as_configured(
 }
 
 /// The probe that replaces `old` after a re-read returned `p`, and its log
-/// lines. A failed read is unknown; a successful one is read now.
+/// lines. Reject older fallback text before assigning a completion time or
+/// merging model weeks. The figures have no timestamp of their own (#4167).
 pub(super) fn fresh_probe(
     ctx: &Ctx,
     to: &ProfileName,
     old: &Probed,
-    mut p: Probed,
+    (mut p, label): (Probed, Option<ProbeLabel>),
     m: &Measurement,
     damped: bool,
     lines: &mut Vec<String>,
-) -> Probed {
+) -> Result<Probed, Why> {
     // Issue #2910: a spend limit is what the login reported, not a failed read.
     let spent = p.spend_limit && !p.unknown && !p.still_running && !p.carried;
     if !spent && (p.reading == Reading::Failed || p.unknown || p.still_running || p.carried) {
         lines.push(fresh_msg::failed(to));
-        return Probed::failed();
+        return Err(label.map_or(Why::Unfit(Unfit::NoReading), Why::Unknown));
     }
-    // Preserve the evidence time. Only an undated direct result receives
-    // the completion time; the next gate pass validates dated results.
+    if p.text && super::live::old_text::older(old, &p, (ctx.now)()) {
+        return Err(Why::OlderText);
+    }
+    // Preserve any supplied evidence time for the next gate pass.
     p.observed_at.get_or_insert_with(ctx.now);
     p.carried = false;
     // Issue #1970: a re-read is made with passive readings off, so it is a
@@ -147,7 +151,7 @@ pub(super) fn fresh_probe(
     if damped && !swap_back::room(&p.reading, &ctx.settings) {
         lines.push(fresh_msg::still_damped(to));
     }
-    p
+    Ok(p)
 }
 
 /// The other logins' probes, by name.
@@ -217,7 +221,13 @@ pub(super) fn passed(
         }
         let mut lines = std::mem::take(&mut m.fresh_lines);
         let (p, label) = read(ctx, &to, left);
-        let p = fresh_probe(ctx, &to, &probes[i].1, p, &m, false, &mut lines);
+        let p = fresh_probe(ctx, &to, &probes[i].1, (p, label), &m, false, &mut lines)
+            .unwrap_or_else(|why| {
+                if why == Why::OlderText {
+                    lines.push(reject(&to, &why, ctx.settings.target_week_max));
+                }
+                Probed::failed()
+            });
         let mut extra = m.seen.extra.clone();
         if p == Probed::failed() {
             // Unknown, as a probe that said nothing in the measurement is.

@@ -256,7 +256,9 @@ pub(super) fn settle_timed(
         // whose probe failed is still rejected without a read, so a candidate confirmed in the
         // cycle is reached. Issue #3962: not off a live login that has to be left or cannot run.
         must_go |= leaving;
-        let step = if answered_read && !failed_now && !must_go {
+        let step = if extra.older_text.contains(&to) {
+            Step::Reject(Why::OlderText)
+        } else if answered_read && !failed_now && !must_go {
             confirmation_spent(&facts)
         } else {
             next(&facts)
@@ -267,7 +269,7 @@ pub(super) fn settle_timed(
                     let why = |age| Unconfirmed::Unknown { label, age };
                     unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                 }
-                rejected_unknown |= matches!(why, Why::Unknown(_));
+                rejected_unknown |= matches!(why, Why::Unknown(_) | Why::OlderText);
                 lines.push(reject(&to, &why, week_max));
                 extra.rejected.insert(to.clone());
                 // Unknown for the rest of the cycle, as the arms below make it.
@@ -298,17 +300,19 @@ pub(super) fn settle_timed(
             }
             Step::ReadAgain => {
                 confirmed_read = true;
-                let (p, label) = reread::join::read(ctx, &to, &probes[i].1, remaining);
-                let mut p = reread::fresh_probe(
+                let answer = reread::join::read(ctx, &to, &probes[i].1, remaining);
+                let result = reread::fresh_probe(
                     ctx,
                     &to,
                     &probes[i].1,
-                    p,
+                    answer,
                     &m,
                     damped_at.is_some(),
                     &mut lines,
                 );
-                answered_read |= p != Probed::failed();
+                answered_read |= result.is_ok();
+                let rejected = result.as_ref().err().copied();
+                let mut p = result.unwrap_or_else(|_| Probed::failed());
                 // A read that gave a reading answered, whatever it showed.
                 if made_read(&p, m.measured_at) {
                     answered.insert(to.clone());
@@ -322,21 +326,17 @@ pub(super) fn settle_timed(
                 if model_full {
                     lines.push(reject(&to, &Why::ModelWeek(ctx.settings.week_at), week_max));
                     extra.rejected.insert(to.clone());
-                } else if p == Probed::failed() || older.is_some() || !fresh {
-                    let why = match (older, label) {
-                        (Some(n), _) => Why::Older(n),
-                        // Issue #3848: a 429 or a failed read is never
-                        // replaced by the stored figure the decision used.
-                        (None, Some(l)) => {
-                            let why = |age| Unconfirmed::Unknown { label: l, age };
-                            let at = Some(lines.len()); // The reject line below.
-                            unconfirmed::note(&mut fallback, before, why, at);
-                            extra.labels.insert(to.clone(), l);
-                            Why::Unknown(l)
-                        }
-                        (None, None) => Why::Unfit(Unfit::NoReading),
-                    };
-                    rejected_unknown |= matches!(why, Why::Unknown(_) | Why::Older(_));
+                } else if rejected.is_some() || older.is_some() || !fresh {
+                    let why = rejected
+                        .or_else(|| older.map(Why::Older))
+                        .unwrap_or(Why::Unfit(Unfit::NoReading));
+                    if let Why::Unknown(label) = why {
+                        let why = |age| Unconfirmed::Unknown { label, age };
+                        unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
+                        extra.labels.insert(to.clone(), label);
+                    }
+                    rejected_unknown |=
+                        matches!(why, Why::Unknown(_) | Why::Older(_) | Why::OlderText);
                     let named = fresh_msg::named(&why, &limits, &probes[i]); // #3714
                     lines.push(reject(&to, &why, week_max) + &named);
                     extra.rejected.insert(to.clone());

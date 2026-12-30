@@ -122,6 +122,8 @@ pub enum Why {
     /// Its confirming read is this many seconds older than a reading already
     /// held for it (issue #3105).
     Older(u64),
+    /// The fallback figures predate the held reading by an unknown amount.
+    OlderText,
 }
 
 /// Issue #2820, kept for a live login that cannot run (#3848 ruling): why

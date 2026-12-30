@@ -60,6 +60,42 @@ pub(super) struct Walked {
     /// Why the walk read no further while candidates were left; `None` when
     /// it read every candidate.
     pub why: Option<Unread>,
+    /// Candidates whose one read gave older fallback figures (#4167).
+    pub older_text: BTreeSet<ProfileName>,
+}
+
+impl Walked {
+    /// Check each batch before it can end the walk or confirm a target.
+    /// A usable prior reading still ranks, with its original observation time.
+    pub(super) fn check_text(
+        &mut self,
+        ctx: &Ctx,
+        snap: &Snap,
+        probes: &mut [(ProfileName, Probed)],
+        at: i64,
+    ) {
+        for (name, p) in probes {
+            if !p.text || !made_read(p, at) {
+                continue;
+            }
+            let same = snap
+                .measured_account(name)
+                .is_some_and(|a| ctx.stored.accounts.get(name).is_some_and(|old| old.same(a)));
+            if same
+                && ctx
+                    .stored
+                    .kept(name)
+                    .is_some_and(|(t, held)| t <= at && older(held, p, at))
+            {
+                self.older_text.insert(name.clone());
+                *p = ctx
+                    .stored
+                    .usable(name, at, i64::MAX)
+                    .filter(|kept| super::models_belong(ctx, snap, name, kept))
+                    .unwrap_or_else(Probed::failed);
+            }
+        }
+    }
 }
 
 /// The decision on the live probe and the candidates' probes in `g`, with
@@ -149,6 +185,9 @@ pub(super) fn on(
     extra.model_accepted = c.calls.0.clone();
     extra.limited = ctx.limited.clone(); // Issue #3997: this cycle's limit events.
     extra.confirmed.extend(read_now);
+    if let Some(walked) = walked {
+        extra.older_text.clone_from(&walked.older_text);
+    }
     let mut m = decide_with(ctx, snap, probe, probes, c.at, &extra)?;
     // Written after the cycle line, before the freshness gate's lines.
     m.fresh_lines.extend(line);

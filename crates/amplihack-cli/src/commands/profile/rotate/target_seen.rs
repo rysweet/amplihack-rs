@@ -47,16 +47,16 @@ pub struct Extra {
         Option<Arc<BTreeMap<ProfileName, super::super::observe::model_evidence::Known>>>,
     /// The label of the live probe, for the cycle log.
     pub live_label: Option<ProbeLabel>,
-    /// Targets directly confirmed in this cycle, also used during the
-    /// locked revalidation, which cannot probe another target.
+    /// Targets confirmed this cycle, including for locked revalidation.
     pub confirmed: BTreeSet<ProfileName>,
     /// Issue #4103: the cycle's one confirming read put an unread login
     /// first, so the [`confirmed`](Self::confirmed) ones rank before it.
     pub confirmed_first: bool,
     /// The label of each candidate whose probe said nothing about its room.
     pub labels: BTreeMap<ProfileName, ProbeLabel>,
-    /// Candidates rejected at confirmation for an unknown reading: their
-    /// last good reading is no longer used in this cycle.
+    /// The walk got older text. Rank the held figures but do not probe again.
+    pub older_text: BTreeSet<ProfileName>,
+    /// Rejected candidates no longer use their last good reading this cycle.
     pub rejected: BTreeSet<ProfileName>,
     /// Issue #2820, kept for a live login that cannot run (#3848 ruling): the candidate the gate
     /// took on the reading the decision used after its read failed, with why, so the gate under
