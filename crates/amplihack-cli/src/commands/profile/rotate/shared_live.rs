@@ -165,6 +165,7 @@ fn say(ctx: &Ctx, line: &str) {
 
 #[cfg(test)]
 thread_local! {
+    pub(super) static LISTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The lines [`say`] printed in `--dry-run`, for tests.
     pub(in crate::commands::profile::rotate) static PRINTED: std::cell::RefCell<Vec<String>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -322,6 +323,8 @@ pub fn skip_line(name: &str, why: &Skip) -> String {
 /// file, is not a record. A record's entry whose type cannot be read is set
 /// aside with its own reason.
 pub fn read_dir(dir: &Path, own: &str) -> (BTreeSet<ProfileName>, Vec<(String, Skip)>) {
+    #[cfg(test)]
+    LISTED.set(true);
     let (mut live, mut skips) = (BTreeSet::new(), Vec::new());
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,

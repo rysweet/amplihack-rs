@@ -278,3 +278,60 @@ fn an_unreadable_ledger_at_watch_start_leaves_the_record() {
     let recs = records(dir.path());
     assert_eq!(recs.get(&own(&b)).map(|r| &r["live"]), Some(&"aa".into()));
 }
+
+/// Publish the competing record in the locked snapshot, after the gate
+/// confirms the cached favourite. The next best reading is also cached,
+/// so only the walk's direct read of the spare can offer another target.
+fn swap_after_confirmation(sharing: bool, confirmed_spare: bool, expected: &str) {
+    use crate::commands::profile::auto_switch::kit::Liveness;
+
+    thread_local! {
+        static PUBLISH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    let a = fleet(&["aa", "bb"], &[]);
+    let dir = a.e.home.join("shared");
+    std::fs::create_dir(&dir).unwrap();
+    table(at_threshold());
+    set("aa", rd(10.0, 20.0, Some(clock())));
+    set("bb", rd(20.0, 30.0, Some(clock())));
+    set("spare", rd(40.0, 50.0, (!confirmed_spare).then(clock)));
+    let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
+    let (_env, mut c) = ctx_env(&a, sharing.then_some(&dir));
+    c.reread = Some(|ctx, who, _| {
+        assert_eq!(who.as_str(), "aa", "only the original target needs a read");
+        PUBLISH.set(Some(ctx.home.join("shared")));
+        (with_room(), None)
+    });
+    c.scan = |_| {
+        if let Some(dir) = PUBLISH.take() {
+            shared_live::write(&dir, "other.json", Some("aa"), clock()).unwrap();
+            shared_live::LISTED.set(false);
+        }
+        Liveness::Known(Default::default())
+    };
+    set_clock(clock() + 60);
+    let outcome = run_cycle(&mut c, Mode::Watch).unwrap();
+    assert!(
+        dir.join("other.json").is_file(),
+        "record appeared after confirmation"
+    );
+    assert_eq!(outcome, CycleOutcome::Swapped, "{}", log_of(&a.e));
+    assert!(a.live_is(expected), "expected {expected}, {}", log_of(&a.e));
+    assert_eq!(shared_live::LISTED.get(), sharing);
+}
+
+#[test]
+fn late_record_prefers_another_confirmed_login_with_room() {
+    swap_after_confirmation(true, true, "spare");
+}
+
+#[test]
+fn late_record_keeps_the_target_without_another_confirmed_login() {
+    swap_after_confirmation(true, false, "aa");
+}
+
+#[test]
+fn late_record_is_not_listed_when_sharing_is_off() {
+    swap_after_confirmation(false, true, "aa");
+}
