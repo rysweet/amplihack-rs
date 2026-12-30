@@ -1094,7 +1094,6 @@ Enterprise-grade log analysis with ML-powered anomaly detection.
 
    ```bash
    # Edit reference.md
-   # Add version history entry
    # Update examples if needed
    ```
 
@@ -1117,7 +1116,6 @@ Enterprise-grade log analysis with ML-powered anomaly detection.
 - Manual quarterly reviews
 - Check official docs for changes
 - Update reference.md and examples.md
-- Version history tracking
 
 ---
 

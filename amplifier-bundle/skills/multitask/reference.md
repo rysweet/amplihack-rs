@@ -2,22 +2,10 @@
 
 ## Architecture
 
-```
-/multitask skill
-    |
-    v
-amplihack multitask / amplihack orch
-    |
-    +---> Workstream 1: /tmp/ws-123/
-    |         run.sh -> amplihack recipe run default-workflow -c ... -v
-    |         CLISubprocessAdapter -> claude -p (per recipe step)
-    |
-    +---> Workstream 2: /tmp/ws-124/
-    |         (same structure)
-    |
-    +---> Workstream N: /tmp/ws-NNN/
-              (same structure)
-```
+Run `amplihack multitask run workstreams.json` from the repository.
+`amplihack orch run workstreams.json` uses the same runner with default options.
+The runner prepares a separate directory per issue, launches the children,
+monitors them and writes a report.
 
 ## JSON Config Format
 
@@ -27,72 +15,52 @@ amplihack multitask / amplihack orch
     "issue": 123,
     "branch": "feat/my-feature",
     "description": "Brief description shown in reports",
-    "task": "Detailed task instructions for the agent",
+    "task": "Add a search box to the project list",
     "recipe": "default-workflow",
-    "timeout_policy": "interrupt-preserve",
-    "max_runtime": 7200
+    "timeout_policy": "continue-preserve",
+    "max_runtime": 10800
   }
 ]
 ```
 
-### Required Fields
+Use one entry per issue. Each entry requires three fields.
 
-| Field    | Type         | Description                                            |
-| -------- | ------------ | ------------------------------------------------------ |
-| `issue`  | int or `"TBD"` | GitHub issue number; `"TBD"` auto-creates an issue   |
-| `branch` | string       | Git branch name (must exist in remote)                 |
-| `task`   | string       | Detailed task instructions                             |
+| Field | Value |
+| --- | --- |
+| `issue` | Positive issue number, as an integer or decimal string |
+| `branch` | Branch name for the workstream and pull request lookup |
+| `task` | Instructions for the agent |
 
-### Optional Fields
+You can also set these fields.
 
-| Field            | Type   | Default              | Description                                                                 |
-| ---------------- | ------ | -------------------- | --------------------------------------------------------------------------- |
-| `description`    | string | `"Issue #N"`         | Short description for reports                                               |
-| `recipe`         | string | `"default-workflow"` | Recipe to execute                                                           |
-| `timeout_policy` | string | `"interrupt-preserve"` | What to do when `max_runtime` is exceeded: `"interrupt-preserve"` or `"continue-preserve"` |
-| `max_runtime`    | int    | `7200`               | Per-workstream wall-clock budget in seconds                                 |
+- `description` appears in reports and defaults to `Issue #N` for issue N.
+- `recipe` overrides `--recipe`, which defaults to `default-workflow`.
+- `max_runtime` and `timeout_policy` set the [time budget and policy](TIMEOUT_LIFECYCLE.md#set-a-time-budget).
 
-## Orchestrator API
+## Preparing workstreams
 
-### `ParallelOrchestrator(repo_url, tmp_base, mode)`
+The runner looks up the URL of `origin`, falling back to `AMPLIHACK_REPO_PATH`
+or the current directory. For a fresh workstream it makes a shallow clone
+of the remote's default branch. If branch detection fails it tries `main`.
+The clone has a 300-second timeout. A failed clone stops setup before launch.
 
-| Parameter  | Type | Default                      | Description                               |
-| ---------- | ---- | ---------------------------- | ----------------------------------------- |
-| `repo_url` | str  | required                     | Git remote URL                            |
-| `tmp_base` | str  | `/tmp/amplihack-workstreams` | Base directory for clones                 |
-| `mode`     | str  | `"recipe"`                   | Execution mode: `"recipe"` or `"classic"` |
-
-### Methods
-
-- `setup()` - Create clean temporary directory
-- `add(issue, branch, description, task, recipe, *, max_runtime, timeout_policy)` - Add and clone a workstream
-- `launch(ws)` - Launch single workstream subprocess
-- `launch_all()` - Launch all workstreams in parallel
-- `get_status()` - Returns `{"running": [...], "completed": [...], "failed": [...]}`
-- `monitor(check_interval=60, max_runtime=7200)` - Block until all complete or timeout
-- `report()` - Print and save final report, returns report text
-- `cleanup_running()` - Terminate all running subprocesses
-
-### `run(config_path, mode, recipe)`
-
-Top-level entry point. Auto-detects repo URL from git remote.
+Use `--dry-run` to see what would launch. Setup still prepares directories,
+clones or reuses repositories, writes launchers and saves state.
 
 ## Recipe Runner Integration
 
 ### How Steps Execute
 
-In recipe mode, each workstream runs via the `amplihack recipe run` CLI:
+In recipe mode (the default), `run.sh` sets the session environment and
+runs `launcher.sh`. The launcher passes the task and other context as JSON
+so the shell never splits a task into arguments.
 
 ```bash
-# Inside launcher.sh (generated per workstream)
-# Invokes the Rust recipe-runner-rs binary which handles:
-# - Step execution (bash commands, agent sessions)
-# - Progress tracking and context variable passing
-# - Error recovery and step ordering
-amplihack recipe run <recipe> -c key=value --verbose
+exec amplihack recipe run "$RECIPE" --context-file "$CONTEXT_JSON" --verbose
 ```
 
-The recipe runner binary handles the dispatch. Each agent step creates a new agent session.
+Recipe names and paths must be nonempty, cannot start with a hyphen and
+may contain only ASCII letters, digits and `_.-/+@:`.
 
 ### Context Flow Between Steps
 
@@ -111,70 +79,33 @@ Recipe steps pass outputs via template variables:
   prompt: "Design based on: {{clarified_requirements}}"
 ```
 
-### Fallback Behavior
+### Classic mode and delegates
 
-If the `amplihack` CLI binary is not available in the clone environment, `launcher.sh` exits with a non-zero code. The orchestrator reports this as a failure.
+If the recipe launcher cannot find `amplihack`, it exits with a nonzero
+status. Other running workstreams continue independently. Use
+`--mode classic` for a single agent session that reads `TASK.md`.
 
-To use classic mode as fallback, specify `--mode classic` when invoking the orchestrator.
+Set `AMPLIHACK_DELEGATE` to `amplihack agy`, `amplihack amplifier`,
+`amplihack claude`, `amplihack codex`, `amplihack copilot` or
+`amplihack gemini`. An absent or invalid override selects the active
+agent binary. The launcher passes on `AMPLIHACK_MAX_DEPTH` (default 3)
+and `AMPLIHACK_MAX_SESSIONS` (default 10).
 
-## File Layout Per Workstream
+## File layout per workstream
 
-```
-/tmp/amplihack-workstreams/
-  ws-123/           # Clone of feat/my-feature branch
-    launcher.sh     # Recipe runner invocation (recipe mode)
-    run.sh          # Shell wrapper (sets session tree vars)
-    TASK.md         # Task description (classic mode only)
-    ...             # Full repo clone
-  log-123.txt       # Combined stdout/stderr log
-  ws-124/
-  log-124.txt
-  REPORT.md         # Final report from orchestrator
-```
-
-## Timeouts
-
-| Operation                         | Timeout       |
-| --------------------------------- | ------------- |
-| Git clone                         | 120s          |
-| Orchestrator max runtime          | 7200s (2h)    |
-| Subprocess termination grace      | 10s           |
-| Agent step (CLISubprocessAdapter) | 300s per step |
-| Bash step (CLISubprocessAdapter)  | 120s per step |
-
-### Timeout Policies
-
-When a workstream reaches its `max_runtime`, the `timeout_policy` controls what happens:
-
-| Policy | Behaviour |
-| ---------------------- | --------------------------------------------------------------- |
-| `interrupt-preserve` | Terminate subprocess; save state as `timed_out_resumable` (default) |
-| `continue-preserve` | Let subprocess run; mark state `timed_out_resumable`; orchestrator moves on |
-
-Set per-workstream in the JSON config or in `add()`:
-
-```json
-{ "timeout_policy": "continue-preserve", "max_runtime": 10800 }
-```
-
-Set globally:
+Within the [workstream directory tree](TIMEOUT_LIFECYCLE.md#state-and-resumption),
+a run for issue 123 has the following layout.
 
 ```
-AMPLIHACK_TIMEOUT_POLICY=continue-preserve
+ws-123/
+  run.sh          # Session environment and launch command
+  launcher.sh     # Recipe mode
+  context.json    # Recipe mode
+  TASK.md         # Classic mode
+REPORT.md         # Final report for the run
 ```
 
-See [`TIMEOUT_LIFECYCLE.md`](TIMEOUT_LIFECYCLE.md) for the full lifecycle state machine, resume behaviour, state file schema, and security details.
-
-## Error Handling
-
-### Workstream Failures
-
-Failed workstreams do not affect running ones. The orchestrator continues monitoring until all are complete or timed out.
-
-### SIGINT Handling
-
-Ctrl+C terminates all running workstreams gracefully (SIGTERM, then SIGKILL after 10s).
-
-### Clone Failures
-
-If a branch does not exist or the clone fails, `add()` raises and that workstream is not launched.
+See [timeout policies](TIMEOUT_LIFECYCLE.md#timeout-policies) for how the
+monitor handles live children, [lifecycle states](TIMEOUT_LIFECYCLE.md#lifecycle-states)
+for exit and interruption handling, and [cleanup](TIMEOUT_LIFECYCLE.md#cleanup)
+for removing merged workstreams.

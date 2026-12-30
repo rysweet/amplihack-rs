@@ -2,7 +2,7 @@
 
 ## Overview
 
-The XLSX skill requires Python packages for spreadsheet manipulation and LibreOffice for formula recalculation. All dependencies are optional in the sense that tests will skip gracefully if they are not installed, but full functionality requires all dependencies.
+The XLSX skill requires Python packages for spreadsheet manipulation and LibreOffice for formula recalculation.
 
 ## Python Packages
 
@@ -324,20 +324,20 @@ WORKDIR /app
 
 ## CI/CD Integration
 
-For automated testing in CI environments:
+Run the [dependency checks](#dependency-verification) in CI.
 
 ```yaml
 # GitHub Actions example
 - name: Install dependencies
   run: |
-    pip install pandas openpyxl pytest
+    pip install pandas openpyxl
     sudo apt-get install -y libreoffice
 
-- name: Test XLSX skill
-  run: pytest .claude/skills/xlsx/tests/
+- name: Check XLSX dependencies
+  run: |
+    python -c "import pandas, openpyxl"
+    soffice --version && soffice --headless --terminate_after_init
 ```
-
-**Note**: Tests skip gracefully if LibreOffice is not available.
 
 ## Version Compatibility
 

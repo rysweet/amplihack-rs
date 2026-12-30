@@ -2,7 +2,7 @@
 name: multitask
 description: |
   Execute multiple independent development tasks in parallel using subprocess isolation.
-  Each task runs in a clean /tmp clone with Recipe Runner code-enforced workflow execution.
+  Each task runs in its own clone with Recipe Runner enforcing workflow steps by default.
 version: 1.0.0
 auto_activates:
   - "parallel workstreams"
@@ -17,7 +17,7 @@ auto_activates:
 
 ## Purpose
 
-Execute multiple independent development tasks in parallel. Each workstream runs in an isolated `/tmp` clone with its own Recipe Runner process following code-enforced workflow steps.
+Execute multiple independent development tasks in parallel. Each workstream runs in an isolated clone with its own Recipe Runner process following code-enforced workflow steps.
 
 **Key Advantage**: Uses Recipe Runner YAML recipes instead of prompt-based markdown workflows. recipe-runner-rs controls step execution, making it impossible to skip steps.
 
@@ -63,16 +63,16 @@ User provides task list
         |
         v
 For each task:
-  1. Clone branch to /tmp/amplihack-workstreams/ws-{issue}/
-  2. Write launcher.sh (Recipe Runner via amplihack CLI)
-  3. Write run.sh (sets session tree vars, runs launcher.sh)
-  4. Launch subprocess via Popen
+  1. Clone the default branch or reuse the saved directory
+  2. Write context.json and launcher.sh for recipe mode
+  3. Write run.sh to set the session environment and start the task
+  4. Launch bash run.sh
         |
         v
-Monitor all workstreams (60s intervals)
+Monitor workstreams every 10 seconds
         |
         v
-Report: PR numbers, success/failure, runtime
+Report issue numbers, outcomes and runtimes
 ```
 
 ### Why Recipe Runner?
@@ -86,24 +86,17 @@ Report: PR numbers, success/failure, runtime
 
 ### Critical Implementation Details
 
-1. **`/tmp` clones** (not worktrees): Worktree symlinks confuse nested Claude sessions. Clean clones avoid this.
+1. **Separate clones** avoid worktree symlinks that confuse nested Claude sessions.
 2. **`--subprocess-safe`**: Classic mode passes this flag to skip staging/env updates, preventing concurrent write races on `~/.amplihack/.claude/`.
-3. **Recipe Runner adapter**: `CLISubprocessAdapter` shells out to `claude -p` for each agent step within the recipe (no `amplihack` wrapper, so no staging race).
-4. **Child env cleanup**: The shared `build_child_env()` utility strips blocking env vars and propagates session tree context.
+3. **Agent selection** follows the [delegate settings](reference.md#classic-mode-and-delegates).
+4. **Child environment** is inherited. The wrapper sets the session tree and depth.
 
 ## Execution Modes
 
 ### Recipe Mode (Default)
 
-Each workstream runs `amplihack recipe run` via a launcher script:
-
-```bash
-amplihack recipe run amplifier-bundle/recipes/default-workflow.yaml \
-  -c task_description="TASK_DESCRIPTION_HERE" \
-  -c repo_path="."
-```
-
-
+The [launcher](reference.md#how-steps-execute) passes each task to
+`amplihack recipe run` in a context file.
 
 ### Classic Mode
 
@@ -135,6 +128,8 @@ Specify per-task: `"recipe": "investigation-workflow"` in JSON config.
 
 ## Monitoring
 
+The examples assume the system temporary directory is `/tmp`.
+
 ```bash
 # Watch all logs
 tail -f /tmp/amplihack-workstreams/log-*.txt
@@ -142,8 +137,8 @@ tail -f /tmp/amplihack-workstreams/log-*.txt
 # Check specific workstream
 tail -f /tmp/amplihack-workstreams/log-123.txt
 
-# Check running processes
-ps aux | grep launcher.sh
+# Read saved workstream states
+amplihack multitask status
 
 # Final report
 cat /tmp/amplihack-workstreams/REPORT.md
@@ -153,7 +148,7 @@ cat /tmp/amplihack-workstreams/REPORT.md
 
 | Need                                   | File                   |
 | -------------------------------------- | ---------------------- |
-| Full API, config options, architecture | `reference.md`         |
+| Commands, config options, architecture | `reference.md`         |
 | Timeout policies & lifecycle states    | `TIMEOUT_LIFECYCLE.md` |
 | Real-world usage examples              | `examples.md`          |
 | Native orchestrator behavior           | `reference.md`         |
@@ -162,7 +157,7 @@ cat /tmp/amplihack-workstreams/REPORT.md
 
 ### Understanding Disk Usage
 
-Each workstream creates a full git clone (~1.5GB). With 10 parallel workstreams, this is ~15GB of temporary disk usage.
+Allow space for each shallow clone and its build outputs.
 
 **Locations:**
 
@@ -257,7 +252,7 @@ its full path. The workstream folder is shared with other sessions.
 
 ## Troubleshooting
 
-**Empty log files**: Process started but exited immediately. Check if `amplihack` package is importable in the clone's environment.
+**Empty log files**: Check the saved state and confirm that `amplihack` is on the child’s PATH. The log captures standard output only.
 
 **Recipe not found**: Ensure `amplifier-bundle/recipes/` exists in the cloned branch. The recipe discovery checks this directory first.
 

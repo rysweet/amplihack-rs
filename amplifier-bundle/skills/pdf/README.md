@@ -72,14 +72,7 @@ See [DEPENDENCIES.md](DEPENDENCIES.md) for detailed installation instructions.
 
 ## Testing
 
-Run tests to verify the skill:
-
-```bash
-cd .claude/skills/pdf
-pytest tests/ -v
-```
-
-Tests will skip gracefully if dependencies are not installed, showing which features are available.
+Run the [dependency checks](DEPENDENCIES.md#verification) for the packages and tools your workflow uses.
 
 ## Usage Examples
 
@@ -121,7 +114,7 @@ This integration follows amplihack's core principles:
 
 1. Run the [package checks](DEPENDENCIES.md#python-packages)
 2. Install missing dependencies from DEPENDENCIES.md
-3. Re-run tests to confirm
+3. Repeat the package checks to confirm the imports work
 
 **OCR not working:**
 
@@ -148,12 +141,11 @@ This skill is sourced from Anthropic's official skills repository. For issues:
 - [SKILL.md](SKILL.md) - Official skill documentation
 - [DEPENDENCIES.md](DEPENDENCIES.md) - Complete dependency list
 - [examples/example_usage.md](examples/example_usage.md) - Usage examples
-- tests/test_pdf_skill.py - Verification tests
 - [Anthropic Skills Repository](https://github.com/anthropics/skills/tree/main/document-skills/pdf)
 
 ## License
 
-The PDF skill is provided by Anthropic under their proprietary license. See SKILL.md and Anthropic's LICENSE.txt for complete terms. The amplihack integration code (this README, DEPENDENCIES.md, tests, examples) follows amplihack's license.
+The PDF skill is provided by Anthropic under their proprietary license. See SKILL.md and Anthropic's LICENSE.txt for complete terms. The amplihack integration code (this README, DEPENDENCIES.md, examples) follows amplihack's license.
 
 ---
 

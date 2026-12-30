@@ -1033,10 +1033,8 @@ For automated sync, compare the source pages with the skill, flag outdated secti
 **Update Protocol**:
 When official documentation changes:
 
-1. Note change in version history
-2. Update relevant section
-3. Increment version number
-4. Add changelog entry
+1. Update the relevant section
+2. Increment the skill version number
 
 ---
 

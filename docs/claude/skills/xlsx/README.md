@@ -102,14 +102,8 @@ See [examples/example_usage.md](examples/example_usage.md) for comprehensive exa
 
 ## Testing
 
-Run the test suite to verify the skill works correctly:
-
-```bash
-cd .claude/skills/xlsx
-pytest tests/ -v
-```
-
-Tests will skip gracefully if dependencies are not installed.
+Run the [dependency checks](DEPENDENCIES.md#dependency-verification).
+Open the workbook in LibreOffice or Excel and check formulas, charts and formatting.
 
 ## Known Issues and Limitations
 
@@ -212,7 +206,7 @@ For issues or questions:
 
 1. Check [DEPENDENCIES.md](DEPENDENCIES.md) for installation problems
 2. Review [examples/example_usage.md](examples/example_usage.md) for usage patterns
-3. Run tests to verify your environment: `pytest tests/`
+3. [Recheck dependencies](DEPENDENCIES.md#dependency-verification)
 4. Check [SKILL.md](SKILL.md) for complete skill documentation
 
 ## Related Skills

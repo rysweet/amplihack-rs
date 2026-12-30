@@ -87,18 +87,18 @@ When Recipe Runner is unavailable or you prefer single-session execution:
 /multitask sprint.json --mode classic
 ```
 
-Each workstream gets a single long-running Claude session that follows the `default-workflow` skill/recipe via prompt instructions.
+Each workstream uses one [delegate session](reference.md#classic-mode-and-delegates) with workflow instructions in its prompt.
 
 ## Example 5: Monitoring During Execution
 
-While workstreams are running:
+These examples assume `/tmp`.
 
 ```bash
 # Real-time log of workstream #100
 tail -f /tmp/amplihack-workstreams/log-100.txt
 
-# Check which processes are still running
-ps aux | grep launcher.sh
+# Inspect saved states
+amplihack multitask status
 
 # See the final report after completion
 cat /tmp/amplihack-workstreams/REPORT.md
@@ -110,7 +110,7 @@ cat /tmp/amplihack-workstreams/REPORT.md
 # Check created PRs
 gh pr list --limit 10
 
-# Review a specific workstream's full output
+# Review a workstream's captured output
 cat /tmp/amplihack-workstreams/log-100.txt
 
 # Clean up your run's workstreams whose PRs have merged, keeping the logs

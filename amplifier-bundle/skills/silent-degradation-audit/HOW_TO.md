@@ -8,11 +8,9 @@ Step-by-step guide to detecting silent failures in your codebase.
 /silent-degradation-audit /path/to/your/project
 ```
 
-Runs multi-wave audit detecting 6 categories of silent failures.
+The audit checks 7 categories in waves.
 
 ## What You'll Find
-
-The audit detects bugs where systems silently degrade instead of failing visibly:
 
 - API errors returned as empty data
 - Config errors using unsafe defaults
@@ -20,6 +18,7 @@ The audit detects bugs where systems silently degrade instead of failing visibly
 - Tests that pass on both success AND failure
 - Errors invisible to monitoring
 - Functions that don't do what their names say
+- Resources that accumulate without limit
 
 ## Step 1: Run Your First Audit
 

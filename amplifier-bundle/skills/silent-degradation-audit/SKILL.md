@@ -1,16 +1,15 @@
 ---
 name: silent-degradation-audit
 description: |
-  Production-ready skill for detecting silent degradation across codebases.
-  Uses multi-wave audit system with 6 specialized category agents, multi-agent
-  validation panel, and convergence detection.
+  Detect silent failures with 7 category agents, multiple audit waves,
+  a validation panel and convergence detection.
 ---
 
 # Silent Degradation Audit Skill
 
 ## Overview
 
-Production-ready skill for detecting silent degradation across codebases. Uses multi-wave audit system with 6 specialized category agents, multi-agent validation panel, and convergence detection.
+Choose from 7 categories. A panel validates findings after each wave until the audit converges.
 
 ## When to Use This Skill
 
@@ -121,7 +120,8 @@ Create `.silent-degradation-config.json` in codebase root:
       "background-work",
       "test-effectiveness",
       "operator-visibility",
-      "functional-stubs"
+      "functional-stubs",
+      "resource-accumulation"
     ]
   }
 }
@@ -203,7 +203,7 @@ Reason: Relative threshold met: 4.2% < 5.0%
 - Medium: 20
 - Low: 7
 
-[... continues for all 6 categories ...]
+[... continues for all 7 categories ...]
 ```
 
 ### Findings Format
@@ -261,7 +261,7 @@ Generates `.silent-degradation-findings.json`:
 
 For each wave (until convergence):
 
-1. **Category Analysis** (6 agents in parallel)
+1. **Category Analysis** (up to 7 built-in agents in parallel)
    - Each agent scans for category-specific issues
    - Uses language-specific patterns
    - Excludes previous findings
@@ -308,13 +308,14 @@ For each wave (until convergence):
 ├── examples.md                 # Usage examples
 ├── patterns.md                 # Language-specific patterns
 ├── README.md                   # Quick start
-├── category_agents/            # 6 category agent definitions
+├── category_agents/            # 7 category agent definitions
 │   ├── dependency-failures.md
 │   ├── config-errors.md
 │   ├── background-work.md
 │   ├── test-effectiveness.md
 │   ├── operator-visibility.md
-│   └── functional-stubs.md
+│   ├── functional-stubs.md
+│   └── resource-accumulation.md
 ├── validation_panel/           # Validation panel specs
 │   ├── panel-spec.md
 │   └── voting-rules.md
@@ -559,6 +560,7 @@ Then enable in config:
       "test-effectiveness",
       "operator-visibility",
       "functional-stubs",
+      "resource-accumulation",
       "custom"
     ]
   }
