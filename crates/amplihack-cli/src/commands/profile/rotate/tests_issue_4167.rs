@@ -151,3 +151,49 @@ fn a_spent_live_profile_moves_unconfirmed_when_the_only_candidate_gives_old_text
         });
     }
 }
+
+#[test]
+fn old_text_cannot_confirm_a_target_whose_read_is_still_running() {
+    let f = fleet(&[], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set("work", rd(t, 96., 79.));
+        keep(&mut c, "spare", early(t, 80., 92.), t - 30);
+        f.history("spare", 30, 80, 92);
+        let mut running = unread();
+        running.still_running = true;
+        TABLE.with(|table| {
+            table
+                .borrow_mut()
+                .insert("spare".into(), (running, Some(ProbeLabel::StillRunning)))
+        });
+        c.reread = Some(|_, _, _| (old_text(clock()), None));
+
+        cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert!(f.live_is("work"), "{log}");
+        assert!(log.contains("reject: spare text reading older"), "{log}");
+    });
+}
+
+#[test]
+fn old_text_collected_from_an_earlier_cycle_keeps_the_held_age_and_cannot_confirm() {
+    let f = fleet(&[], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        set("work", rd(t, 96., 79.));
+        keep(&mut c, "spare", early(t, 80., 92.), t - 30);
+        let mut carried = old_text(t);
+        carried.carried = true;
+        set("spare", carried);
+        c.reread = Some(|_, _, _| (old_text(clock()), None));
+
+        cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert!(f.live_is("work"), "{log}");
+        assert!(log.contains("spare:s=80%,w=92%,cached=30s"), "{log}");
+        assert!(log.contains("reject: spare text reading older"), "{log}");
+    });
+}
