@@ -187,11 +187,12 @@ pub(super) fn measure(
     let (mut probe, mut live_label, mut got, mut labels): Gathered =
         recheck::once(ctx, picked.as_ref(), reads);
     fresh::live::old_text::resolve(ctx, snap, at, &mut probe, &mut live_label);
+    let mut walked = Walked::default();
+    walked.check_text(ctx, snap, &mut got, at);
     let rechecked = recheck::settle(&mut c, picked, &mut got, &mut labels, &mut carried);
     recheck::run_text(ctx, &mut c, deadline);
     // Issue #3962: no candidate's reading can end this stay.
     let mut stays = due::stays_on_429(ctx, snap, &probe, live_label, at);
-    let mut walked = Walked::default();
     let plan_done = |queue: &VecDeque<ProfileName>| queue.front().is_none_or(is_credit);
     let mut confirmed = first.iter().any(|n| confirms(ctx, snap, n, &got, at));
     let mut decide_now = confirmed || plan_done(&queue);
@@ -259,7 +260,8 @@ pub(super) fn measure(
             continue;
         }
         let one: (&[ProfileName], &[ProfileName]) = (std::slice::from_ref(&next), &[]);
-        let (_, _, g, l) = read(ctx, snap, Live::Done, one, at, start);
+        let (_, _, mut g, l) = read(ctx, snap, Live::Done, one, at, start);
+        walked.check_text(ctx, snap, &mut g, at);
         got.extend(g);
         labels.extend(l);
         confirmed = confirms(ctx, snap, &next, &got, at);

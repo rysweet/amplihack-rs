@@ -132,9 +132,10 @@ pub(super) fn settle_timed(
     mut spent: impl FnMut() -> Duration,
     mut decide: impl FnMut(Probed, Probes, &Extra, i64) -> Result<Measurement, ProfileError>,
 ) -> Result<Measurement, ProfileError> {
-    m = reread::passed(ctx, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
+    let cycle = (ctx, snap);
+    m = reread::passed(cycle, m, mode, budget, &mut spent, &mut decide)?; // Issue #3558.
     let live_now = credit::live(snap);
-    m = credit::read(ctx, m, mode, budget, &mut spent, &mut decide)?; // #3728.
+    m = credit::read(cycle, m, mode, budget, &mut spent, &mut decide)?; // #3728.
     let credit = credit::logins(snap);
     let live_credit = snap.measured_live().is_some_and(|n| credit.contains(n));
     if gated(&m, &credit).is_none() {
@@ -210,7 +211,7 @@ pub(super) fn settle_timed(
             confirmation_used &= extra.confirmed_first;
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
             let state = (&mut probes, &mut extra, &mut lines);
-            m = credit::read_on(ctx, m, &live, state, how, &mut spent, &mut decide)?;
+            m = credit::read_on(cycle, m, &live, state, how, &mut spent, &mut decide)?;
             continue;
         }
         // An earlier gate of this cycle took `to` unconfirmed (#2820).
@@ -259,18 +260,18 @@ pub(super) fn settle_timed(
         } else {
             week_max
         };
-        let step = if confirmation_used && !failed_now && !must_go {
+        let step = if extra.older_text.contains(&to) {
+            Step::Reject(Why::OlderText)
+        } else if confirmation_used && !failed_now && !must_go {
             confirmation_spent(&facts)
         } else {
             next(&facts)
         };
         match step {
             Step::Reject(why) => {
-                if let Why::Unknown(label) = why {
-                    let why = |age| Unconfirmed::Unknown { label, age };
-                    unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
-                }
-                rejected_unknown |= matches!(why, Why::Unknown(_));
+                let last_resort = |age| Unconfirmed::rejected(why, age);
+                unconfirmed::note(&mut fallback, before, last_resort, Some(lines.len()));
+                rejected_unknown |= matches!(why, Why::Unknown(_) | Why::OlderText);
                 lines.push(reject(&to, &why, week_max));
                 extra.rejected.insert(to.clone());
                 // Unknown for the rest of the cycle, as the arms below make it.
@@ -292,7 +293,7 @@ pub(super) fn settle_timed(
             }
             Step::NotTried(Limit::Time) => {
                 // The gate's time budget is spent: unknown for this cycle.
-                let why = |age| Unconfirmed::TimeLimit { age };
+                let why = |age| Some(Unconfirmed::TimeLimit { age });
                 unconfirmed::note(&mut fallback, before, why, Some(lines.len()));
                 lines.push(fresh_msg::time_limit(&to));
                 extra.labels.insert(to.clone(), ProbeLabel::Timeout);
@@ -301,16 +302,18 @@ pub(super) fn settle_timed(
             }
             Step::ReadAgain => {
                 confirmed_read = true;
-                let (p, label) = reread::join::read(ctx, &to, &probes[i].1, remaining);
-                let mut p = reread::fresh_probe(
-                    ctx,
+                let answer = reread::join::read(ctx, &to, &probes[i].1, remaining);
+                let result = reread::fresh_probe(
+                    cycle,
                     &to,
                     &probes[i].1,
-                    p,
+                    answer,
                     &m,
                     damped_at.is_some(),
                     &mut lines,
                 );
+                let rejected = result.as_ref().err().copied();
+                let mut p = result.unwrap_or_else(|_| Probed::failed());
                 if made_read(&p, m.measured_at) {
                     answered.insert(to.clone());
                 }
@@ -323,25 +326,21 @@ pub(super) fn settle_timed(
                 let usable = fresh && older.is_none();
                 let keeps =
                     usable && reread::keeps_confirmation(ctx, &live, &to, &p, ceiling, model_full);
-                confirmation_used |= p != Probed::failed() && !keeps;
+                confirmation_used |= rejected.is_none() && !keeps;
                 if model_full {
                     lines.push(reject(&to, &Why::ModelWeek(ctx.settings.week_at), week_max));
                     extra.rejected.insert(to.clone());
-                } else if p == Probed::failed() || !usable {
-                    let why = match (older, label) {
-                        (Some(n), _) => Why::Older(n),
-                        // Issue #3848: a 429 or a failed read is never
-                        // replaced by the stored figure the decision used.
-                        (None, Some(l)) => {
-                            let why = |age| Unconfirmed::Unknown { label: l, age };
-                            let at = Some(lines.len()); // The reject line below.
-                            unconfirmed::note(&mut fallback, before, why, at);
-                            extra.labels.insert(to.clone(), l);
-                            Why::Unknown(l)
-                        }
-                        (None, None) => Why::Unfit(Unfit::NoReading),
-                    };
-                    rejected_unknown |= matches!(why, Why::Unknown(_) | Why::Older(_));
+                } else if rejected.is_some() || !usable {
+                    let why = rejected
+                        .or_else(|| older.map(Why::Older))
+                        .unwrap_or(Why::Unfit(Unfit::NoReading));
+                    let last_resort = |age| Unconfirmed::rejected(why, age);
+                    unconfirmed::note(&mut fallback, before, last_resort, Some(lines.len()));
+                    if let Why::Unknown(label) = why {
+                        extra.labels.insert(to.clone(), label);
+                    }
+                    rejected_unknown |=
+                        matches!(why, Why::Unknown(_) | Why::Older(_) | Why::OlderText);
                     let named = fresh_msg::named(&why, &limits, &probes[i]); // #3714
                     lines.push(reject(&to, &why, week_max) + &named);
                     extra.rejected.insert(to.clone());
@@ -372,7 +371,7 @@ pub(super) fn settle_timed(
         m = again;
         // Issue #3728, point 12: a credit login on a carried reading is read.
         let state = (&mut probes, &mut extra, &mut lines);
-        m = credit::read_on(ctx, m, &live, state, how, &mut spent, &mut decide)?;
+        m = credit::read_on(cycle, m, &live, state, how, &mut spent, &mut decide)?;
     }
     let aged_stay = held_back && fallback.is_none();
     // A credit login read by `credit::read_into` above answered too.
