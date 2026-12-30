@@ -30,6 +30,16 @@ impl Series {
         self.rate_of(Figure::Session, min_span)
     }
 
+    /// The work moves with the login. Only the current live series can
+    /// predict the session points it will use over the next look-ahead.
+    pub fn session_rise(&self, live: Option<&ProfileName>, s: &Settings) -> f64 {
+        if live.is_none() || self.name.as_ref() != live {
+            return 0.0;
+        }
+        let span = i64::try_from(s.interval).unwrap_or(i64::MAX);
+        self.rate(span).unwrap_or_default().max(0.0) * self.ahead(s.interval) as f64
+    }
+
     /// Issue #3977: [`Series::rate`] over the figure `f` of each point: the
     /// session, the all-models week or one model's week, by the same rules.
     /// A weekly rate reads only points in the newest point's weekly window

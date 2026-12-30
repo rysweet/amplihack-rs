@@ -429,6 +429,7 @@ fn session_room_is_below_the_line_by_the_margin_and_below_the_live_login() {
         live_elsewhere: false,
         model_unread: false,
         confirmed_first: false,
+        short_session: false,
     };
     let s = settings();
     assert!(has_room(&s, 97.0, &target(92.0)));

@@ -466,6 +466,7 @@ fn a_confirmed_suspicion_moves_the_duplicate_aside_and_swaps_to_capacity() {
         live_elsewhere: false,
         model_unread: false,
         confirmed_first: false,
+        short_session: false,
     };
     let d = decide(&settings(), &Reading::EXHAUSTED, &[target], None, T);
     assert!(

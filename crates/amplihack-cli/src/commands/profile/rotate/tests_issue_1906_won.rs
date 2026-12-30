@@ -202,3 +202,13 @@ fn a_target_with_less_room_first_because_the_other_is_live_elsewhere_won_by_that
     ];
     assert_eq!(why(&kept, "birch"), Won::NotLiveElsewhere);
 }
+
+#[test]
+fn a_session_that_lasts_wins_before_renewal() {
+    let s = reporter_deployed();
+    let mut soon = login("aspen", 83., 20., None);
+    soon.windows.week.as_mut().unwrap().resets_at = Some(3600);
+    let later = login("birch", 0., 20., None);
+    let kept = [soon.with_rise(&s, 12.), later.with_rise(&s, 12.)];
+    assert_eq!(why(&kept, "birch"), Won::SessionLasts);
+}

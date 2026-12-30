@@ -182,3 +182,26 @@ fn due_walk_prefers_a_session_that_lasts_then_the_earlier_renewal() {
         });
     }
 }
+
+#[test]
+fn the_live_read_that_first_establishes_a_rate_changes_the_due_choice() {
+    let f = fleet(&["alder"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings.session_at = 95;
+        c.live_series.note_weeks(
+            &name("work"),
+            t - 60,
+            85.,
+            Some(t + 3600),
+            Default::default(),
+            t,
+        );
+        set("work", rd(t, 97., 20.));
+        set("alder", plan(t, 83., 30., Some(t + DAY)));
+        set("spare", plan(t, 0., 20., Some(t + 3 * DAY)));
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Swapped);
+        assert!(f.live_is("spare"), "{}", f.log());
+        assert_eq!((reads("alder"), reads("spare")), (1, 1));
+    });
+}

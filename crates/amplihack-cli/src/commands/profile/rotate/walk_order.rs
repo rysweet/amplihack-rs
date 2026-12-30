@@ -10,7 +10,7 @@
 //!    last if unknown), then by name (#3977);
 //! 2. plan logins whose kept reading still stands (`Stored::usable`, kept
 //!    under the login's account) and shows room below the lines
-//!    (`fresh::post::below`), by the same renewal hour and room ranking
+//!    (`fresh::post::below`), by the same session projection, renewal hour and room ranking
 //!    (`target::ranked`), name order breaking ties;
 //! 3. plan logins with no such reading (never read by this watch, every read
 //!    failed, or logged in again under another account), then those whose
@@ -61,6 +61,7 @@ pub(super) fn order(
     credit.sort_by_key(|n| tier(n));
     plan.sort();
     let s = &ctx.settings;
+    let rise = ctx.live_series.session_rise(snap.measured_live(), s);
     let (mut reset, mut room, mut unknown, mut without) = (vec![], vec![], vec![], vec![]);
     for name in plan {
         let same = snap.measured_account(&name).is_some_and(|a| {
@@ -82,7 +83,11 @@ pub(super) fn order(
             .map(|p| p.for_models(s.models))
         {
             Some(p) if fresh::post::below(s, &name, &p) => {
-                room.push(Measured::new(name, &p).elsewhere(elsewhere));
+                room.push(
+                    Measured::new(name, &p)
+                        .elsewhere(elsewhere)
+                        .with_rise(s, rise),
+                );
             }
             Some(_) => without.push(name),
             None => unknown.push(name),

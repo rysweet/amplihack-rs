@@ -57,7 +57,9 @@
 //! confirming read (issue #3848), and nor does a read that failed (issue
 //! #4026). Such rejections are bounded by the
 //! candidates: none is rejected twice in a cycle. [`confirmation_spent`]
-//! applies once a read has answered. No retry loop, backoff or timer is
+//! applies once an answer spends the confirmation. A fresh answer showing
+//! no room leaves the next candidate its read when the measured live session
+//! has reached `--session-at`. No retry loop, backoff or timer is
 //! added: the one confirmation and the shared time budget bound the step.
 //!
 //! Issue #3734: a refused read is not a reading. Issue #3962: a 429 is one

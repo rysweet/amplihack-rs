@@ -166,10 +166,8 @@ pub(super) fn settle_timed(
     let how = (mode, budget);
     let mut done: Vec<ProfileName> = Vec::new();
     let mut rejected_unknown = false;
-    // Issue #3848: whether a confirming read was made, and whether one answered, which spends the
-    // decision's one confirmation. Issue #4026: one that failed, HTTP 429 included, does not, nor
-    // does a rejection without a read, so the next candidate keeps its confirming read.
-    let (mut confirmed_read, mut answered_read) = (false, false);
+    // Track reads separately from answers that spend the confirmation.
+    let (mut confirmed_read, mut confirmation_used) = (false, false);
     let mut must_go = false;
     // Review finding 1 on #3962: off a live login left for the age of its
     // reading alone, no unconfirmed move onto a reading no newer than its
@@ -209,7 +207,7 @@ pub(super) fn settle_timed(
             }
             // The next candidate, if the read moved the choice, keeps its confirming
             // read, unless `to` was taken for want of one (issue #4103).
-            answered_read &= extra.confirmed_first;
+            confirmation_used &= extra.confirmed_first;
             m = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
             let state = (&mut probes, &mut extra, &mut lines);
             m = credit::read_on(ctx, m, &live, state, how, &mut spent, &mut decide)?;
@@ -252,11 +250,16 @@ pub(super) fn settle_timed(
             can_read: !remaining.is_zero(),
             label: extra.labels.get(&to).copied(),
         };
-        // After a confirming read that answered, a target that would need a read is not read; one
-        // whose probe failed is still rejected without a read, so a candidate confirmed in the
-        // cycle is reached. Issue #3962: not off a live login that has to be left or cannot run.
+        // Even after confirmation is spent, reject failed probes without a read
+        // so an already confirmed candidate can still be reached.
         must_go |= leaving;
-        let step = if answered_read && !failed_now && !must_go {
+        // #3860: a target taken above the ceiling is not rejected for it.
+        let ceiling = if m.seen.above_ceiling.as_ref() == Some(&to) {
+            100
+        } else {
+            week_max
+        };
+        let step = if confirmation_used && !failed_now && !must_go {
             confirmation_spent(&facts)
         } else {
             next(&facts)
@@ -308,8 +311,6 @@ pub(super) fn settle_timed(
                     damped_at.is_some(),
                     &mut lines,
                 );
-                answered_read |= p != Probed::failed();
-                // A read that gave a reading answered, whatever it showed.
                 if made_read(&p, m.measured_at) {
                     answered.insert(to.clone());
                 }
@@ -319,10 +320,14 @@ pub(super) fn settle_timed(
                 let older = p.observed_at.and_then(|at| extra.older_by(&to, at));
                 let model_full = reread::model_rejects(ctx, &m, &to, &p);
                 let fresh = !stale(read_at(&p, m.measured_at), live_at, after, (ctx.now)());
+                let usable = fresh && older.is_none();
+                let keeps =
+                    usable && reread::keeps_confirmation(ctx, &live, &to, &p, ceiling, model_full);
+                confirmation_used |= p != Probed::failed() && !keeps;
                 if model_full {
                     lines.push(reject(&to, &Why::ModelWeek(ctx.settings.week_at), week_max));
                     extra.rejected.insert(to.clone());
-                } else if p == Probed::failed() || older.is_some() || !fresh {
+                } else if p == Probed::failed() || !usable {
                     let why = match (older, label) {
                         (Some(n), _) => Why::Older(n),
                         // Issue #3848: a 429 or a failed read is never
@@ -352,12 +357,6 @@ pub(super) fn settle_timed(
         if read.as_ref().is_some_and(|p| regain::kept(ctx, &m, &to, p)) {
             extra.regains_first = Some(to.clone()); // The first reads fixed the order.
         }
-        // #3860: a target taken above the ceiling is not rejected for it.
-        let ceiling = if m.seen.above_ceiling.as_ref() == Some(&to) {
-            100
-        } else {
-            week_max
-        };
         let again = decide(live.clone(), probes.clone(), &extra, m.measured_at)?;
         debug_assert_eq!(
             again.failed, m.failed,

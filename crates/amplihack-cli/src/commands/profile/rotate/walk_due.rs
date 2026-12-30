@@ -191,13 +191,9 @@ fn refused<'a>(
     (live.reading == Reading::Failed && is_429(label) && !leaves).then_some(name)
 }
 
-/// Adds the due swap's line to the decision `m` when `due`; `plan` is the
-/// plan logins the walk could read, `got` the reads it made and `kept` the
-/// number it did not read because a kept reading showed no room
-/// ([`kept_no_room`]).
+/// Keep the walk counts until the live step and target confirmation have
+/// settled the rate and the choice that the line explains.
 pub(super) fn finish(
-    ctx: &Ctx,
-    snap: &Snap,
     m: &mut Measurement,
     (due, plan, got, kept): (bool, &[ProfileName], &[(ProfileName, Probed)], usize),
 ) {
@@ -207,11 +203,21 @@ pub(super) fn finish(
     let at = m.measured_at;
     let read_in = |n: &ProfileName| got.iter().any(|(g, p)| g == n && read_at(p, at).is_some());
     let read = plan.iter().filter(|n| read_in(n)).count();
-    let not_run = not_run(snap, m);
-    let end = |n: &ProfileName| target_lifetime::ranked_end(snap, &ctx.settings, n, at);
-    let floor = aged_floor(ctx, snap, m);
-    let line = line(&ctx.settings, m, plan, (read, kept), (not_run, floor), end);
-    m.fresh_lines.extend(line);
+    m.seen.extra.due_walk = Some((plan.into(), read, kept));
+}
+
+impl Ctx {
+    pub(in crate::commands::profile::rotate) fn due_line(
+        &self,
+        m: &Measurement,
+        snap: &Snap,
+    ) -> Option<String> {
+        let (plan, read, kept) = m.seen.extra.due_walk.as_ref()?;
+        let end =
+            |n: &ProfileName| target_lifetime::ranked_end(snap, &self.settings, n, m.measured_at);
+        let bounds = (not_run(snap, m), aged_floor(self, snap, m));
+        line(&self.settings, m, plan, (*read, *kept), bounds, end)
+    }
 }
 
 /// The line for the decision `m` of a cycle whose swap was due, with `plan`
@@ -238,7 +244,7 @@ fn line(
     let kept: Vec<Measured> = probes
         .iter()
         .filter(|(n, _)| plan.contains(n))
-        .map(|(n, p)| Measured::new(n.clone(), &p.for_models(s.models)).marked(&m.seen.extra))
+        .map(|(n, p)| Measured::new(n.clone(), &p.for_models(s.models)).marked(&m.seen.extra, s))
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();
     let floor = target::relief_floor(target::live_room(&m.live, not_run), s.margin).max(aged);
@@ -317,6 +323,8 @@ fn ahead(s: &Settings, a: (&Measured, u8), b: (&Measured, u8), now: i64) -> Won 
         Won::ModelRoom
     } else if past_a != past_b {
         Won::SessionBelow
+    } else if a.0.short_session != b.0.short_session {
+        Won::SessionLasts
     } else if target::renewal_hour(s, a.0, now) != target::renewal_hour(s, b.0, now) {
         Won::Renewal
     } else if room(a) != room(b) {

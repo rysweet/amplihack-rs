@@ -238,7 +238,7 @@ pub(super) fn measure(
                 settle(&m)
             };
             let finish = |mut m| {
-                due::finish(ctx, snap, &mut m, (due, &plan, &got, kept_no_room));
+                due::finish(&mut m, (due, &plan, &got, kept_no_room));
                 Ok(m)
             };
             match step {

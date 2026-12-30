@@ -180,6 +180,9 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     if ctx.stopping() {
         return Ok(outcome::stopped(&mut out, &m)); // #3782: a stop in the gate or a call
     }
+    if let Some(line) = ctx.due_line(&m, &first) {
+        out.emit(now(), &line);
+    }
     m.fresh_lines.iter().for_each(|line| out.emit(now(), line));
     ctx.probe_whys.emit_new(&mut out, now(), (&first, &m)); // Issue #3778: re-reads.
     let failed_before = std::mem::replace(&mut ctx.failed_live, m.failed);
@@ -198,10 +201,7 @@ fn cycle_steps(ctx: &mut Ctx, mode: Mode) -> Result<CycleOutcome, ProfileError> 
     }
     let m = match checked.verdict {
         Verdict::Proceed => m,
-        // Issue #1721: only the target changed, and the probes taken chose
-        // another; the cycle is now that one. `ctx.failed_live` stays: the
-        // live probe, live name and overflow entries are as they were, so
-        // `retry.failed == m.failed`. Widen the retry rule, assign it here.
+        // Only the target changed. Keep the same live probe and failure count.
         Verdict::Reconsidered { m, fresh, line } => {
             out.emit(t, &line);
             first = *fresh;

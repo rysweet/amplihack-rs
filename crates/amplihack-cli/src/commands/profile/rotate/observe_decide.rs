@@ -85,18 +85,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
         };
         raised.for_models(s.models).into_owned()
     };
-    let mut measured: Vec<Measured> = probes
-        .iter()
-        .map(|(name, p)| {
-            let used = Probed {
-                reading: reading_used(&extra, name, p),
-                ..p.clone()
-            };
-            Measured::new(name.clone(), &floor(Some(name), used)).marked(&extra)
-        })
-        .collect();
-    // #3627, #3768, #3997: a login in `Extra::kept_out` has no room this cycle whatever its reading:
-    // a limit event this cycle, the API key's included, or a call not accepted. Nothing is stored.
+    // Limit events and rejected calls keep a login out of every pass.
     let no_room: BTreeSet<ProfileName> = extra.kept_out().cloned().collect();
     let kept_out = |n: &ProfileName| no_room.contains(n);
     let on_overflow =
@@ -116,8 +105,25 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     let limits = ledger.as_ref().map(|l| &l.model_limits);
     let j = week::judge(s, raw, plan_live, live_name, limits, t); // Issues #3799, #3885.
     let (decided, due_models, removed) = (j.probe, j.due_models, j.removed);
-    // Issue #3538: a plan candidate whose probe failed, with room this cycle, that its newest
-    // stored reading shows full until a reset still ahead counts as measured and full.
+    let due = super::super::decide::needs_swap(s, &decided.reading)
+        || live_name.is_some_and(kept_out)
+        || ctx
+            .live_outlook
+            .as_ref()
+            .is_some_and(|o| Some(&o.name) == live_name);
+    let source = live_name.filter(|n| due && !is_overflow(n));
+    extra.session_rise = ctx.live_series.session_rise(source, s);
+    let mut measured: Vec<Measured> = probes
+        .iter()
+        .map(|(name, p)| {
+            let used = Probed {
+                reading: reading_used(&extra, name, p),
+                ..p.clone()
+            };
+            Measured::new(name.clone(), &floor(Some(name), used)).marked(&extra, s)
+        })
+        .collect();
+    // A failed probe can still be known full until reset.
     let skip = |n: &ProfileName| kept_out(n) || is_overflow(n) || Some(n) == live_name;
     let full = stored_full::apply(&mut measured, &extra.full, skip);
     let live_over = live_name.is_some_and(is_overflow);
@@ -256,9 +262,7 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     } else {
         counted(ctx.failed_live, &probe.reading, label)
     };
-    // Issue #2820: the failed-probe rules read the live reading the decision
-    // used. A live login with a limit event has no room (E11), which is evidence, so a
-    // failed live probe neither damps the move off it nor keeps it for the home key.
+    // A limit event prevents failed-probe damping and a stay for the home key.
     let before = &verdict.decision; // #3879: what `damp` was given
     let (decision, note, evidence) = damp(
         verdict.decision.clone(),
@@ -310,17 +314,13 @@ pub(in crate::commands::profile::rotate) fn decide_with(
     ) {
         seen.failed_probe_use = evidence;
     }
-    // Issue #3489: a swap decided on the outlook that a failed live re-read's high-use evidence
-    // gave ends its line with that evidence. The outlook stands for the whole cycle, so the target
-    // gate's and the revalidation's decisions keep it.
+    // Keep failed re-read evidence through the gate and revalidation.
     if matches!(decision, Decision::Swap { .. })
         && let Some(e) = outlook.and_then(|o| o.evidence.clone())
     {
         seen.failed_probe_use = Some(e);
     }
-    // Issue #2820, kept by the #3848 ruling: a live plan login with a limit
-    // event this cycle cannot run, so when no candidate is confirmed it may be
-    // left for one whose read failed, on a recent reading (`fresh_unconfirmed`).
+    // A limit event permits the last resort when no target is confirmed.
     seen.live_limited = live_name
         .filter(|_| !on_overflow && live_out)
         .and_then(|n| seen.extra.limited.get(n).copied());

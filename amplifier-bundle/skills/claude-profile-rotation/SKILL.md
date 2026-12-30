@@ -230,7 +230,9 @@ that ranks first. A target is a plan login below 100% on both
 windows with its week at or below `--target-week-max` (95%), no limit met
 this cycle and a valid token; a login above the ceiling is a target only as a
 last resort before credits. Targets are ranked by session use below `--session-at`
-first, then the earliest future end of the all-models week (to the nearest
+first. On a due swap, prefer sessions that stay below that threshold over
+the watch’s look-ahead at the measured live rate. Within each group,
+prefer the earliest future end of the all-models week (to the nearest
 hour, among logins with room), then the most room, then the lowest weekly
 use, then name. While the
 live login has room, a target needs `--margin` more room than it, and a
