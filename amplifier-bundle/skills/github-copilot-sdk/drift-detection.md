@@ -8,15 +8,15 @@ This document describes how this skill stays current with the official GitHub Co
 
 This skill is based on the following official sources:
 
-| Source           | URL                                                                            | Last Verified |
-| ---------------- | ------------------------------------------------------------------------------ | ------------- |
-| SDK Repository   | https://github.com/github/copilot-sdk                                          | 2025-01-25    |
-| Getting Started  | https://github.com/github/copilot-sdk/blob/main/docs/getting-started.md        | 2025-01-25    |
-| Node.js Cookbook | https://github.com/github/copilot-sdk/tree/main/cookbook/nodejs                | 2025-01-25    |
-| Python Cookbook  | https://github.com/github/copilot-sdk/tree/main/cookbook/python                | 2025-01-25    |
-| Go Cookbook      | https://github.com/github/copilot-sdk/tree/main/cookbook/go                    | 2025-01-25    |
-| .NET Cookbook    | https://github.com/github/copilot-sdk/tree/main/cookbook/dotnet                | 2025-01-25    |
-| Awesome Copilot  | https://github.com/github/awesome-copilot/blob/main/collections/copilot-sdk.md | 2025-01-25    |
+| Source           | URL                                                                            |
+| ---------------- | ------------------------------------------------------------------------------ |
+| SDK Repository   | https://github.com/github/copilot-sdk                                          |
+| Getting Started  | https://github.com/github/copilot-sdk/blob/main/docs/getting-started.md        |
+| Node.js Cookbook | https://github.com/github/copilot-sdk/tree/main/cookbook/nodejs                |
+| Python Cookbook  | https://github.com/github/copilot-sdk/tree/main/cookbook/python                |
+| Go Cookbook      | https://github.com/github/copilot-sdk/tree/main/cookbook/go                    |
+| .NET Cookbook    | https://github.com/github/copilot-sdk/tree/main/cookbook/dotnet                |
+| Awesome Copilot  | https://github.com/github/awesome-copilot/blob/main/collections/copilot-sdk.md |
 
 ## Drift Detection Process
 
@@ -89,7 +89,7 @@ gh api repos/github/copilot-sdk/commits \
 3. **examples.md**: Add/update code examples
 4. **patterns.md**: Add new production patterns
 5. **README.md**: Update version info
-6. **drift-detection.md**: Update "Last Verified" dates
+6. **drift-detection.md**: Verify source URLs and record check dates in the validation report
 
 ### 4. Validate Updates
 
@@ -108,13 +108,7 @@ rg 'Copilot|CopilotClient|github/copilot-sdk' .claude/skills/github-copilot-sdk
 
 ### 5. Document Update
 
-Update the SKILL.md frontmatter:
-
-```yaml
-last_updated: YYYY-MM-DD
-```
-
-Update this file's verification dates.
+In the report, record the SKILL.md frontmatter update (`last_updated: YYYY-MM-DD`) and each source verification date.
 
 ## Validation Report
 
@@ -150,9 +144,7 @@ When a breaking SDK change is detected:
 
 ## Version Tracking
 
-| Skill Version | SDK Version       | Date       |
-| ------------- | ----------------- | ---------- |
-| 1.0.0         | Technical Preview | 2025-01-25 |
+Skill version 1.0.0 covers the SDK Technical Preview.
 
 ## Self-Validation
 

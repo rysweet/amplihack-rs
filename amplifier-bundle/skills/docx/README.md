@@ -2,7 +2,7 @@
 
 ## Overview
 
-The DOCX skill provides comprehensive Word document manipulation capabilities for Claude Code, enabling document creation, editing with tracked changes (redlining), text extraction, and complex OOXML operations. This is the third Office skill integrated into amplihack, building on the common OOXML infrastructure established in PR #3.
+The DOCX skill provides comprehensive Word document manipulation capabilities for Claude Code, enabling document creation, editing with tracked changes (redlining), text extraction, and complex OOXML operations. It uses the shared OOXML utilities.
 
 ## Capabilities
 
@@ -238,6 +238,4 @@ The DOCX skill is provided by Anthropic under their proprietary license. See SKI
 
 ---
 
-**Integration Status**: Complete (PR #3)
-**Last Updated**: 2025-11-08
 **Maintained By**: amplihack project

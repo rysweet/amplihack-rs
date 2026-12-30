@@ -362,10 +362,6 @@ To enhance this skill:
 3. **Update references**: Keep reference materials current
 4. **Report issues**: Document problems in docs/troubleshooting.md
 
-## Version History
-
-- **1.0.0** (2025-01-22): Initial release with comprehensive Azure administration coverage
-
 ## License
 
 This skill is part of the amplihack framework and follows the same license terms.

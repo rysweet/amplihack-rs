@@ -2,9 +2,6 @@
 
 Production-proven patterns, anti-patterns, and best practices for building robust agentic workflows at scale.
 
-**Last Updated**: 2026-02-15
-**Based On**: 100+ workflows analyzed from gh-aw repository and cybergym5 adoption
-
 ---
 
 ## Table of Contents
@@ -270,7 +267,7 @@ fi
 
 ```bash
 # Define priority levels. A case lookup, not `declare -A`: associative arrays
-# are bash 4.0 and macOS ships bash 3.2 as /bin/bash (issue #1423).
+# are bash 4.0 and macOS ships bash 3.2 as /bin/bash.
 priority_of() {
   case "$1" in
     security)     echo 1 ;;
@@ -740,7 +737,7 @@ max_parallel=10
 
 for issue in $issues; do
   # Wait if at max concurrency. Poll the running-job count rather than using
-  # `wait -n`: that is bash 4.3, and macOS ships bash 3.2 (issue #1423).
+  # `wait -n`: that is bash 4.3, and macOS ships bash 3.2.
   while [ "$(jobs -pr | wc -l | tr -d ' ')" -ge "$max_parallel" ]; do
     sleep 0.2
   done
@@ -1333,4 +1330,4 @@ record_metric "workflow.items_processed" "$items_count" '{"workflow":"issue-tria
 
 ---
 
-**These patterns represent battle-tested production practices from 100+ agentic workflows. Apply them to build robust, reliable, and maintainable automation.**
+**Apply these patterns to build robust, reliable, and maintainable automation.**

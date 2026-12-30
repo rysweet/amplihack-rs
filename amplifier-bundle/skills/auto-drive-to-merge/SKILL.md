@@ -7,7 +7,6 @@ description: goal-driven agent loop that gets a pull request merged under the ow
 version: 2.0.0
 allowed-tools: ["Read", "Grep", "Glob", "Bash", "Agent", "Edit", "Write"]
 user-invocable: true
-last_updated: 2026-11-23
 doc_type: reference
 auto-activation:
   priority: 4
@@ -37,7 +36,7 @@ input, carry out a later task step), then pick one action: the goal's
   repository requires an up-to-date branch. Use a merge commit. Never rebase,
   amend, squash or force-push. Push through the hooks, with
   `bash "$AMPLIHACK_HOME/amplifier-bundle/tools/workflow_repo_hooks.sh" require-for-push && git push`
-  so that a checkout missing them stops with an ERROR before it pushes (#2626).
+  so that a checkout missing them stops with an ERROR before it pushes.
 - A running required check is a wait. Merge when it completes.
 - Install a missing host input by the repository's own instructions, from
   `origin/<base>`. No sudo, no system package manager, never touch `~/.claude`

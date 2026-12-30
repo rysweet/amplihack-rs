@@ -3,12 +3,12 @@
 **Version:** 1.1.0
 **Role:** API contract specification for all interfaces the `code-atlas` skill exposes and consumes.
 
-**v1.1.0 additions (backward compatible):**
+**Backward-compatible contracts:**
 
 - Layer 7 (Service Component Architecture) and Layer 8 (AST+LSP Symbol Bindings) contracts
-- `BugReport.pass` extended to `1 | 2 | 3`
+- `BugReport.pass` accepts `1 | 2 | 3`
 - `JourneyVerdict` schema for Pass 3 per-journey outputs
-- Three new error codes: `DENSITY_THRESHOLD_EXCEEDED`, `LAYER7_SOURCE_NOT_FOUND`, `LAYER8_LSP_UNAVAILABLE`
+- Error codes: `DENSITY_THRESHOLD_EXCEEDED`, `LAYER7_SOURCE_NOT_FOUND`, `LAYER8_LSP_UNAVAILABLE`
 - Density threshold contract (§1b) and `lsp-setup` delegation contract (§2f)
 - Backend-agnostic graph contract (§6b): portable OpenCypher artifacts always emitted; live
   ingestion is a pluggable, recorded backend (`kuzu` | `lbug` | `neo4j` | `portable-cypher-only`).
@@ -442,12 +442,12 @@ docs/atlas/
 │   ├── data-stores.md            # 6c: Data store inventory (REQUIRED)
 │   └── external-deps.md          # 6d: External dependency inventory (REQUIRED)
 │
-├── service-components/         # NEW in v1.1.0
+├── service-components/
 │   ├── README.md                      # States purpose, service list, and mode used
 │   ├── {service-name}.mmd             # One Mermaid graph TD per service (REQUIRED)
 │   └── {service-name}.svg             # Pre-rendered SVG (optional; depends on mmdc)
 │
-├── ast-lsp-bindings/           # NEW in v1.1.0
+├── ast-lsp-bindings/
 │   ├── README.md                      # MUST state operating mode on first line
 │   ├── symbol-references.mmd          # Cross-file symbol reference graph (REQUIRED)
 │   ├── dead-code.md                   # Dead code report table (REQUIRED)
@@ -456,7 +456,7 @@ docs/atlas/
 ├── bug-reports/
 │   ├── {YYYY-MM-DD}-pass1-{slug}.md   # Pass 1 findings
 │   ├── {YYYY-MM-DD}-pass2-{slug}.md   # Pass 2 findings
-│   └── {YYYY-MM-DD}-pass3-{slug}.md   # Pass 3 per-journey verdict (NEW in v1.1.0)
+│   └── {YYYY-MM-DD}-pass3-{slug}.md   # Pass 3 per-journey verdict
 │
 ├── cypher/                            # ALWAYS emitted — portable, engine-neutral graph deliverable
 │   ├── schema.cypher                  # Canonical graph model; backend-specific schema adapter
@@ -466,7 +466,7 @@ docs/atlas/
 │   ├── atlas-relationships.cypher     # Inter-layer link relationships (REQUIRED)
 │   └── queries.cypher                 # Ready-to-run example queries
 │
-└── experiments/                       # NEW in v1.1.0 — Appendix A artifacts
+└── experiments/                       # Appendix A artifacts
     └── {YYYY-MM-DD}-mermaid-vs-graphviz-L{N}.md
 ```
 
@@ -561,8 +561,8 @@ interface BugReport {
   id: string; // Slug: "route-dto-mismatch-order-customerid"
   title: string; // One sentence: "POST /api/orders handler reads undeclared field"
   severity: "critical" | "major" | "minor" | "info";
-  pass: 1 | 2 | 3; // Which bug-hunt pass found this (v1.1.0: added 3)
-  layers_involved: (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)[]; // v1.1.0: extended to include 7 and 8
+  pass: 1 | 2 | 3; // Which bug-hunt pass found this
+  layers_involved: (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)[];
   evidence: Evidence[]; // Minimum 1 required
   recommendation: string; // One actionable sentence
 }
@@ -707,7 +707,6 @@ interface SkillError {
 }
 
 type ErrorCode =
-  // Existing codes (v1.0.0)
   | "LAYER_SOURCE_NOT_FOUND"       // No source files matched for this layer
   | "DELEGATION_FAILED"            // Sub-skill/agent returned invalid output
   | "DOT_RENDER_FAILED"            // graphviz not installed or DOT syntax invalid
@@ -715,7 +714,6 @@ type ErrorCode =
   | "PUBLISH_FAILED"               // GitHub Pages push failed
   | "JOURNEY_UNDER_MINIMUM"        // Fewer than 3 journeys could be derived
   | "INCOMPLETE_INVENTORY"         // Required inventory columns are missing
-  // New codes (v1.1.0)
   | "DENSITY_THRESHOLD_EXCEEDED"   // User selected table via density prompt (option c)
   | "LAYER7_SOURCE_NOT_FOUND"      // No intra-service structure discoverable for Layer 7
   | "LAYER8_LSP_UNAVAILABLE";      // LSP tooling not found; fell back to static-approximation
@@ -907,10 +905,10 @@ staleness_map:
 
 | Change Type                                | Action                           | Example                               |
 | ------------------------------------------ | -------------------------------- | ------------------------------------- |
-| Add optional invocation parameter          | Backward compatible — minor bump | `--density-threshold` added in v1.1.0 |
-| Add new layer ID (7, 8, …)                 | Backward compatible — minor bump | Layers 7/8 added in v1.1.0            |
-| Add new `ErrorCode` value                  | Backward compatible — minor bump | 3 codes added in v1.1.0               |
-| Add new delegation contract (§2x)          | Backward compatible — minor bump | §2f lsp-setup added in v1.1.0         |
+| Add optional invocation parameter          | Backward compatible — minor bump | `--density-threshold`                 |
+| Add new layer ID (7, 8, …)                 | Backward compatible — minor bump | Layers 7/8                            |
+| Add new `ErrorCode` value                  | Backward compatible — minor bump | `LAYER8_LSP_UNAVAILABLE`              |
+| Add new delegation contract (§2x)          | Backward compatible — minor bump | §2f lsp-setup                         |
 | Add new BugReport field (optional)         | Backward compatible — minor bump | —                                     |
 | Rename existing `docs/atlas/` subdirectory | **Breaking — bump to v2.0.0**    | —                                     |
 | Remove existing output artifact            | **Breaking — bump to v2.0.0**    | —                                     |
@@ -919,11 +917,6 @@ staleness_map:
 | Change `staleness-map.yaml` key names      | **Breaking — bump to v2.0.0**    | —                                     |
 
 **v2 trigger condition:** Any change to `docs/atlas/` layout or `BugReport` schema that breaks existing CI integrations.
-
-**Version history:**
-
-- `v1.0.0` — Initial release: Layers 1–6, 2-pass bug hunt
-- `v1.1.0` — Layers 7–8, 3-pass bug hunt, density guard, lsp-setup delegation
 
 ---
 

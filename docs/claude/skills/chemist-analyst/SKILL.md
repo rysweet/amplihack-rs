@@ -1596,8 +1596,4 @@ This skill evolves through:
 - Cross-disciplinary applications
 - Understanding of complex systems
 
----
-
-**Skill Status**: Complete - Comprehensive Chemistry Analysis Capability
-**Quality Level**: High - Rigorous chemical analysis across subdisciplines
-**Token Count**: ~9,500 words (target 6-10K tokens)
+**Target length**: 6–10K tokens

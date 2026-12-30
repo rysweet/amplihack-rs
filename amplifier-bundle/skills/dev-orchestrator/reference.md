@@ -91,7 +91,7 @@ The invariant is enforced in the native orchestration helper when workstream con
   after reading it (with the other session markers) to pick the agent CLI and
   export `AMPLIHACK_AGENT_BINARY` to every step. Unsetting it yourself can leave
   nothing that says which CLI you are in, and the steps then fall back to the
-  `copilot` default (#1481). When that happens recipe run says so on stderr.
+  `copilot` default. When that happens recipe run says so on stderr.
 
 **Fallback: Direct recipe invocation when smart-orchestrator fails.**
 
