@@ -23,6 +23,7 @@ pub(crate) mod answered;
 pub(crate) mod close;
 pub(crate) mod event;
 pub(crate) mod failed_drive;
+mod limit;
 mod liveness;
 pub(crate) mod record;
 pub(crate) mod resume;
@@ -186,7 +187,8 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
     }
     // An `answer` on a pull request comment is marked now, so the run's own
     // comments and those already there do not answer it.
-    let params = answer_mark_now(&args.kind, &params)?;
+    let paused_at = now_rfc3339();
+    let params = answer_mark_now(&args.kind, &params, &paused_at)?;
     let run_dir = PathBuf::from(env_or(&args.run_dir, RUN_DIR_ENV));
     if run_dir.as_os_str().is_empty() || !run_dir.is_absolute() {
         bail!("no run folder: give --run-dir or run inside a recipe run ({RUN_DIR_ENV})");
@@ -263,7 +265,7 @@ fn pause(args: &AwaitArgs) -> Result<(i32, Value)> {
         target: text(&args.target),
         owner: text(&args.owner),
         question: text(&args.question),
-        paused_at: now_rfc3339(),
+        paused_at,
         pause_for,
     };
     let path = record::write_record(&run_dir, &record)?;
