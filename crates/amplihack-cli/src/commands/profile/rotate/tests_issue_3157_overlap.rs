@@ -281,7 +281,12 @@ fn an_unreadable_ledger_at_watch_start_leaves_the_record() {
 /// Publish the competing record in the locked snapshot, after the gate
 /// confirms the cached favourite. The next best reading is also cached,
 /// so only the walk's direct read of the spare can offer another target.
-fn swap_after_confirmation(sharing: bool, confirmed_spare: bool, expected: &str) {
+fn late_record_cycle(
+    mode: Mode,
+    work: Probed,
+    sharing: bool,
+    spare: impl FnOnce() -> Probed,
+) -> (CycleOutcome, Fleet) {
     use crate::commands::profile::auto_switch::kit::Liveness;
 
     thread_local! {
@@ -291,10 +296,10 @@ fn swap_after_confirmation(sharing: bool, confirmed_spare: bool, expected: &str)
     let a = fleet(&["aa", "bb"], &[]);
     let dir = a.e.home.join("shared");
     std::fs::create_dir(&dir).unwrap();
-    table(at_threshold());
+    table(work);
     set("aa", rd(10.0, 20.0, Some(clock())));
     set("bb", rd(20.0, 30.0, Some(clock())));
-    set("spare", rd(40.0, 50.0, (!confirmed_spare).then(clock)));
+    set("spare", spare());
     let _lock = env_lock().lock().unwrap_or_else(|p| p.into_inner());
     let (_env, mut c) = ctx_env(&a, sharing.then_some(&dir));
     c.reread = Some(|ctx, who, _| {
@@ -310,14 +315,20 @@ fn swap_after_confirmation(sharing: bool, confirmed_spare: bool, expected: &str)
         Liveness::Known(Default::default())
     };
     set_clock(clock() + 60);
-    let outcome = run_cycle(&mut c, Mode::Watch).unwrap();
+    let outcome = run_cycle(&mut c, mode).unwrap();
     assert!(
         dir.join("other.json").is_file(),
         "record appeared after confirmation"
     );
+    assert_eq!(shared_live::LISTED.get(), sharing);
+    (outcome, a)
+}
+
+fn swap_after_confirmation(sharing: bool, confirmed_spare: bool, expected: &str) {
+    let spare = || rd(40.0, 50.0, (!confirmed_spare).then(clock));
+    let (outcome, a) = late_record_cycle(Mode::Watch, at_threshold(), sharing, spare);
     assert_eq!(outcome, CycleOutcome::Swapped, "{}", log_of(&a.e));
     assert!(a.live_is(expected), "expected {expected}, {}", log_of(&a.e));
-    assert_eq!(shared_live::LISTED.get(), sharing);
 }
 
 #[test]
@@ -333,4 +344,16 @@ fn late_record_keeps_the_target_without_another_confirmed_login() {
 #[test]
 fn late_record_is_not_listed_when_sharing_is_off() {
     swap_after_confirmation(false, true, "aa");
+}
+
+/// Only the target qualifies for an upgrade. The one-shot cycle confirms
+/// it alone. The watch also confirms a spare with too little improvement.
+#[test]
+fn late_record_keeps_the_live_login_when_no_other_upgrade_qualifies() {
+    for mode in [Mode::OneShot, Mode::Watch] {
+        let spare = || rd(60.0, 60.0, None);
+        let (outcome, a) = late_record_cycle(mode, upgradable(), true, spare);
+        assert_eq!(outcome, CycleOutcome::Stayed, "{mode:?}: {}", log_of(&a.e));
+        assert!(a.live_is("work"), "{mode:?}: {}", log_of(&a.e));
+    }
 }
