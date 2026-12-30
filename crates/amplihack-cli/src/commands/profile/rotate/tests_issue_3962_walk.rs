@@ -165,6 +165,41 @@ fn a_live_429_well_below_the_line_stays_and_reads_no_further_login() {
     });
 }
 
+/// Keep the same login live so the second cycle records the failed read,
+/// even when a limit event would otherwise send it to another login.
+fn check_live_room_after_429(limited: bool, expected: Option<serde_json::Value>) {
+    use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
+    let f = fleet(&[], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        set("work", rd(t, 50.0, 30.0));
+        set("spare", rd(t, 100.0, 100.0));
+        assert_eq!(cycle(&mut c, t, Mode::Watch), CycleOutcome::Stayed);
+        assert_eq!(f.live_room(), Some(true));
+
+        refuse("work");
+        if limited {
+            f.limit("work", SPEND_LIMIT, t + 3600);
+        }
+        cycle(&mut c, t + 60, Mode::Watch);
+        assert!(f.live_is("work"), "{}", f.log());
+        let raw = std::fs::read(&f.e.rs.ledger).unwrap();
+        let ledger: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let last = ledger["last_cycle"].as_object().unwrap();
+        assert_eq!(last.get("live_room"), expected.as_ref());
+    });
+}
+
+#[test]
+fn a_live_429_after_half_a_session_omits_live_room() {
+    check_live_room_after_429(false, None);
+}
+
+#[test]
+fn a_live_429_after_half_a_session_with_a_limit_records_no_room() {
+    check_live_room_after_429(true, Some(serde_json::Value::Bool(false)));
+}
+
 /// The live login last read well below the line, then a spend limit event
 /// on it and a read answering 429: it cannot run, so the walk reads every plan login and
 /// the host leaves.
@@ -307,7 +342,7 @@ fn with_every_read_refused_the_most_recent_good_reading_is_taken() {
         assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
         assert!(f.live_is("birch"), "{log}");
         assert_eq!(got, [1; 4], "each read once: {log}");
-        assert_eq!(f.live_room(), Some(false), "unconfirmed: {log}");
+        assert_eq!(f.live_room(), None, "unconfirmed: {log}");
     });
 }
 
