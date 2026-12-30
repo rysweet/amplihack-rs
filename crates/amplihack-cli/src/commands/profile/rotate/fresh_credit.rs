@@ -65,13 +65,14 @@
 //! call decides on it.
 
 use super::super::cycle::Ctx;
+use super::super::decide::target_confirm::Why;
 use super::super::decide::target_seen::Extra;
 use super::super::decide::{Decision, Probed, Reading, Reason, Win};
 use super::super::fresh_msg;
 use super::super::observe::{Measurement, Snap, live_name};
 use super::super::overflow::Tag;
 use super::Reread;
-use super::reread::fresh_probe;
+use super::reread::{failed_probe, fresh_probe};
 use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::overflow::PLATFORM_TIER;
@@ -143,7 +144,7 @@ pub(super) enum Credit {
 /// `lines`; `left` is what is left of the gate's time limit. No read on a
 /// stop request.
 pub(super) fn read_into(
-    ctx: &Ctx,
+    (ctx, snap): (&Ctx, &Snap),
     m: &Measurement,
     to: &ProfileName,
     (probes, extra, lines): (&mut Probes, &mut Extra, &mut Vec<String>),
@@ -156,6 +157,7 @@ pub(super) fn read_into(
         return Credit::Read;
     };
     probes[i].1 = match ctx.reread.filter(|_| mode == Reread::Allowed) {
+        Some(_) if extra.older_text.contains(to) => failed_probe(ctx, to, Why::OlderText, lines),
         Some(_) if left.is_zero() => {
             lines.push(fresh_msg::time_limit(to));
             Probed::failed()
@@ -169,7 +171,8 @@ pub(super) fn read_into(
             // it is a failed read and a move onto the login never stands on
             // it. Tested on the reader's answer: `fresh_probe` clears the flag.
             let p = if p.passive { Probed::failed() } else { p };
-            fresh_probe(ctx, to, &probes[i].1, p, m, false, lines)
+            fresh_probe((ctx, snap), to, &probes[i].1, (p, label), m, false, lines)
+                .unwrap_or_else(|why| failed_probe(ctx, to, why, lines))
         }
         // Under the lock, or with no reader: no read is made.
         None => Probed::failed(),
@@ -273,7 +276,7 @@ pub(super) fn goes_on(m: &mut Measurement, read: Credit) -> bool {
 /// [`read_into`] and `decide`, until the decision moves onto none. On a stop
 /// request the decision is a stay.
 pub(super) fn read(
-    ctx: &Ctx,
+    cycle: (&Ctx, &Snap),
     mut m: Measurement,
     mode: Reread,
     budget: Duration,
@@ -288,7 +291,7 @@ pub(super) fn read(
         let mut extra = m.seen.extra.clone();
         let left = budget.saturating_sub(spent());
         let state = (&mut probes, &mut extra, &mut lines);
-        let read = read_into(ctx, &m, &to, state, (mode, left));
+        let read = read_into(cycle, &m, &to, state, (mode, left));
         if !goes_on(&mut m, read) {
             m.fresh_lines = lines;
             break;
@@ -303,7 +306,7 @@ pub(super) fn read(
 /// [`carried`] is read, in the gate's own state, and decided again on, as
 /// [`read`] does before the gate (issue #3728, point 12).
 pub(super) fn read_on(
-    ctx: &Ctx,
+    cycle: (&Ctx, &Snap),
     mut m: Measurement,
     live: &Probed,
     (probes, extra, lines): (&mut Probes, &mut Extra, &mut Vec<String>),
@@ -314,7 +317,7 @@ pub(super) fn read_on(
     while let Some(to) = carried(&m) {
         let left = budget.saturating_sub(spent());
         let state = (&mut *probes, &mut *extra, &mut *lines);
-        let read = read_into(ctx, &m, &to, state, (mode, left));
+        let read = read_into(cycle, &m, &to, state, (mode, left));
         if !goes_on(&mut m, read) {
             break;
         }

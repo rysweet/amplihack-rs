@@ -20,6 +20,7 @@ pub fn reject(who: &ProfileName, why: &Why, week_max: u8) -> String {
         Why::Unfit(Unfit::SpendLimit) => "spend limit on a fresh reading".to_string(),
         Why::Unfit(Unfit::NoReading) => "no usable reading".to_string(),
         Why::Unknown(label) => format!("reading unknown ({})", label.as_str()),
+        Why::OlderText => "text reading older than one already held".to_string(),
         Why::Older(secs) => format!("reading {secs}s older than one already held"),
     };
     format!("reject: {who} {reason}")

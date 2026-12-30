@@ -1683,6 +1683,11 @@ has not passed sends no request: that deadline belongs to one login, so the
 login is unknown, labelled `HTTP 429 (usage retry deadline not passed)`, and
 the cycle reads the next candidate.
 
+When the `claude` fallback gives older figures for a candidate, the walk
+continues. The rotator ranks that candidate on its last usable reading and
+shows its original age as `cached=<n>s`. If selected, the candidate is
+[rejected without a second read](#rotate-confirmation) in that cycle.
+
 A candidate the cycle did not reach is decided on the reading the rotator
 kept of it while every window that reading reports is still open. Such a
 plan login is read by the confirmation before any swap to it, and such a
@@ -8539,8 +8544,19 @@ cases each candidate is read at most once, within the one time limit.
 | The live login has to be left on its HTTP 429, or cannot run (a limit event in the cycle included) | A target read in this cycle with room is taken as confirmed on that read, with no second read (issues #3962 and #3943). Off a login left on its 429 this holds for the first target too. Any other target is read. A target whose read shows no room or fails is rejected and the next candidate is read: each login at most once in the cycle, within the time limit. The one confirmation per decision does not apply. |
 | The confirmation's time limit is used up, or, while the live login can still run, a confirming read has answered for another login | The target is unknown for this cycle. The log names it: `reread: <name> time limit reached; treated as unknown`, or `reread: <name> not read; the cycle's one confirming read answered for another login`. In the second case a login that a read in this cycle confirmed is taken in its place when it still qualifies (issue #4103, below). |
 | The target's measurement read is still running | Not a failed read. When that read is still in flight, the gate waits for it to end, with no timer of its own, and confirms on its result in the same cycle. When nothing is in flight for it, the gate reads the target again. Either is the target's one confirmation. |
+| The fallback text is older than the reading held for this candidate | Reject the target and read the next candidate. Older text does not use up the confirmation. |
 | Superseded or still-stale confirmation | Reject the target. |
 | Selection proposes another target after a confirmation that answered | Swap to it only when it is already confirmed by a read made in this cycle. Otherwise take the confirmed login when it still qualifies (issue #4103, below), and stay when none does. |
+
+The `claude` fallback can show earlier figures without a timestamp. The
+rotator compares the session and all-models week with the reading it holds
+for the same account, using the [same rule as for live text](#stale-live-reading).
+This includes a read collected from an earlier cycle and a read that was
+still running when the walk ended. The gate compares the answer with the
+reading the watch kept and with any figures the walk returned.
+A higher session in the same window or a later session window can establish
+that a lower week is current. With no held reading, the text counts. A
+direct reading can show a reset even if the week still ends at the same time.
 
 A swap target's usage figure always comes from a successful read made in
 the cycle that makes the swap. In a one-shot `rotate`, a successful probe of
@@ -8600,18 +8616,19 @@ login with a limit event in the cycle, or its reading shows a window at
 failed or full target does not end the reads: the next candidate is read,
 each once (issue #3962). An unconfirmed move is the last resort. When every
 candidate has been read or rejected and none was confirmed with room, and a
-candidate was rejected because its read failed, answered HTTP 429 or ran
-out of time, the rotator moves onto the one of those with the most recent
-good reading (the first of equal ones), on that reading. The swap line
-gives the reading's age. When every read answered and showed no room, no
-move is made.
+candidate was rejected because its read failed, answered HTTP 429, gave
+older fallback text or ran out of time, the rotator moves onto the one of
+those with the most recent good reading (the first of equal ones), on that
+reading. The swap line gives the reading's age. When every read answered
+and showed no room, no move is made.
 
 That reading must have a time, be at most five hours old and be later
 than when the rotator last left or damped the login, and the login's
 per-model weeks of its current week must be known with none at or above
 `--week-at` (issues #3347, #3706, #3707 and #3724). No read is added for
 the move. The swap line ends with ` unconfirmed (<why>, reading <n>s old)`,
-followed, for a live login with a limit event in the cycle, by which limit:
+where `<why>` is `old text` for older fallback text, followed, for a live
+login with a limit event in the cycle, by which limit:
 
 ```
 2026-11-23T18:40:12Z swap work->aa live s=94% w=75% target s=30% w=40% last 30m ago at 2026-11-23T18:10Z reason=limit-event unconfirmed (HTTP 429, reading 1800s old); live work has no room: spend limit this cycle
@@ -8639,9 +8656,9 @@ twenty minutes old and the login spent since, while the reads of the cycle
 show the endpoint answering. A read answered when it gave a reading: a
 read in the measurement or the walk, the confirming read, or the read of a
 credit login before a move onto it. A read that failed, answered HTTP 429,
-ran out of time or was declined under a saved retry deadline did not
-answer, and nor did a stored, passive or carried reading. The API key is
-never read, so it never counts. A candidate whose own read answered in the
+gave older fallback text, ran out of time or was declined under a saved
+retry deadline did not answer, and nor did a stored, passive or carried
+reading. The API key is never read, so it never counts. A candidate whose own read answered in the
 cycle, and whose confirming read then failed or ran out of time, is still
 moved onto on that cycle's reading.
 
@@ -8789,6 +8806,7 @@ The reasons in a `reject:` line are fixed text:
 | `spend limit on a fresh reading` | The reading is a spend limit. |
 | `no usable reading` | The reading has no figures, or a figure that is `NaN`, infinite or negative. |
 | `reading unknown (<label>)` | The confirmation was unknown, with its probe label. |
+| `text reading older than one already held` | The fallback figures predate the held reading. The text gives no observation time. |
 | `reading <n>s older than one already held` | The re-read is dated `<n>` seconds before the newest reading the rotator holds for the login. |
 | `hit its <limit> this cycle` | The login has a limit event in the cycle; see [Limit reject lines](#limit-reject-lines). |
 
@@ -8797,9 +8815,9 @@ carries a step's [record of a limit on one model](#a-limit-on-one-model),
 the `reading unknown (<label>)` line ends with
 `; no room for <model> until <time>` for each such record.
 
-The target confirmation uses the existing probe deadline. Rejected targets
-are reconsidered on the updated readings, but an alternative is not probed
-or swapped to in the same decision. See [Re-reads](#re-reads).
+The target confirmation uses the existing probe deadline. After a rejection,
+the rotator reconsiders the remaining candidates under the
+[confirmation rules](#rotate-confirmation).
 
 #### Rotate no target
 
@@ -9209,8 +9227,9 @@ a stay or an ALERT. It checks only the target the decision chose, after
 | Reading | Reading time |
 |---------|--------------|
 | [Passive](#passive-readings) | Its `observed_at`. |
-| A direct or `claude` read started and finished in this cycle | Its evidence timestamp when supplied; otherwise when this cycle started measuring (`last_cycle.measured_at`). |
+| An accepted direct or `claude` read started and finished in this cycle | Its evidence timestamp when supplied; otherwise when this cycle started measuring (`last_cycle.measured_at`). |
 | A target re-read by the gate | Its evidence timestamp when supplied; otherwise when the re-read finished. |
+| A candidate fallback that the figures show is older than the held reading | None. The walk retains the original observation time of any usable held reading. |
 | A live re-read | Its evidence timestamp when supplied; otherwise the cycle clock taken after the re-read. |
 | A result collected from a read started in an earlier cycle | None. |
 | `unknown, still running` or failed | None. |
@@ -9303,9 +9322,9 @@ the default setting is never too old on age alone. Raising the passive
 setting above 300 lets older passive readings rank candidates, but a target
 chosen on one is still read again.
 
-Every proposed swap confirms its selected target directly, regardless of
-whether measurement used a direct or passive reading. A changed selection
-waits for a subsequent cycle. See [Re-reads](#re-reads).
+A watch can confirm its target during the walk. A passive reading still
+needs a [confirming read](#re-reads). An older fallback answer cannot
+confirm the target, even when it arrived in this cycle.
 
 ##### Re-reads
 
@@ -9328,15 +9347,11 @@ login whose direct read fails because usage credits are on is still read by
 
 The target confirmation uses the existing probe deadline. It takes no rotate
 lock; a direct request may take the existing token-refresh lock outside a
-dry run. Its figures replace the previous ones for the rest of the cycle,
-and selection runs again. Only the same successfully confirmed target may
-be swapped to. A changed choice waits for the next cycle, unless the live
-login cannot run and the [unconfirmed move](#rotate-confirmation) takes it
-on its recent reading.
-
-One target confirmation per decision may answer. A failed or still-stale
-result becomes unknown rather than exhausted; it cannot authorise a swap,
-and the next candidate is read.
+dry run. A usable answer replaces the previous figures and selection runs
+again. While the live login can run, only one confirmation may answer.
+A failed read or [older fallback text](#rotate-confirmation) leaves that
+confirmation available for the next candidate. When the live login
+cannot run, the existing [last resort](#rotate-confirmation) still applies.
 The optional [live re-read](#stale-live-reading) runs before target
 confirmation and retains its separate existing probe deadline. No new
 schedule or retry is introduced. A stop received before confirmation makes
@@ -9345,8 +9360,7 @@ no further read and no swap.
 Older versions could swap off a live login with no room without confirming
 the target. Their swap lines could include ` unconfirmed (time limit)`,
 `read <N>m ago` and `; live <from> has no room: <kind> until <UTC minute>`.
-These suffixes describe the older behaviour. A failed confirmation now
-leaves the live login unchanged for that cycle.
+See [Rotate confirmation](#rotate-confirmation) for the current rules.
 
 `--dry-run` makes the same re-reads, since they write no rotate state, and
 prints their `reread:` lines and any
@@ -9374,7 +9388,8 @@ exhaustion, `work` is not eligible. If it fails or is still stale, `work`
 is unknown for this cycle, and is not chosen while `spare` still has room.
 Only a reading taken after
 the swap away can make `work` a target again, under the existing decision
-rules. A different target waits for a subsequent cycle to be confirmed.
+rules. If the fallback gives older figures for `work`, the next candidate
+can still be confirmed in this cycle.
 
 For example, live `rrowan`
 is past `--week-at`, and `login-ag` has a stored reading from before it was
@@ -14890,8 +14905,8 @@ run and prints their `reread:` lines; see
 
 | Message | Meaning |
 |---------|---------|
-| `cycle live=<name\|-> <name>:s=<n>%,w=<n>% ...` | One per cycle: every measured profile, live first, then by name. Percentages are rounded down and come from the windows read. The line is written after the [live reading freshness](#freshest-live-reading) step, so the live entry shows the figures the cycle decided on, and carries `,cached=<n>s` (whole seconds) when those figures were read before this cycle's measurement began, for example `work:s=5%,w=95%,cached=612s`. Candidate entries show their figures as measured when the probe succeeds. A candidate whose figures come from a reading the rotator kept from an earlier cycle (an event cycle's kept reading, or a spent login's; see [Rotate wake](#rotate-wake)) carries `,cached=<n>s`, the age of that reading, for example `alder:s=0%,w=99%,cached=3600s above ceiling 95%`. An exhausted profile (`session_exhausted` or `weekly_exhausted`) shows the figures read, with the window that ran out never below `100%`, for example `team:s=100%,w=55%` or `team:s=30%,w=100%`; see [Exhausted figures](#rotate-exhausted-figures). `w=?` means no weekly window was read. A profile whose probe did not read it shows `<name>:unknown, <label>` when the cause is one of the [labelled kinds](#rotate-unknown-readings) (`HTTP 429`, `transport`, `timeout`, `still running`, `probe error`; a login whose identity could not be read is not probed, so it is not on this line and is counted in the [no-target line](#rotate-no-target)), and `<name>:failed` for every other cause, never a percentage: its usage is unknown, and it is probed again on the next cycle. For a labelled failure, a last good reading up to 300 seconds old adds its figures and age, for example `login-al:unknown, HTTP 429, last s=78%,w=92%,cached=41s`. For the live login, the last reading the [live reading freshness](#freshest-live-reading) step accepted shows the same way at any age, until a newer reading replaces it or its session or weekly window has closed (issue #3702). A restarted rotator, which holds no such reading, shows the live login's newest usage-history entry the same way while it is less than five hours old. The `swap` line shows the live login the same way, so a swap made while the live reading is unknown says so and gives the last reading's age. A profile whose read had not finished when the cycle stopped waiting shows `<name>:unknown, still running`; its result is used by the next cycle. `spend_limit`, `not_logged_in` and `unparsed` without a failure label also show `<name>:failed`. A measured profile that the [target rule](#rotate-target-choice) leaves out carries its reason after its figures: `hit its <kind> this cycle` when a limit event read at the start of the cycle names it, where `<kind>` is the limit's fixed label (`spend limit`, `session limit`, `week limit`, `credit limit`, `API key exhausted`, `API key revoked`, `API key rate limited`, or `a limit` for any other kind), for example `y:s=10%,w=40% hit its week limit this cycle`, or else `above ceiling <n>%` when its week is above `--target-week-max`. A profile with [no session limit](#no-session-limit) shows `s=0%`. A skipped profile is not listed. A live profile in the auto-switch `exclude` list shows `<name>:excluded (not probed)`; see [Rotate excluded live profile](#rotate-excluded-live-profile). A login no profile owns is shown as `-`. An API-key profile is never probed. A marked one shows as `<name>:per-token`, live or not. An unmarked one is listed, as `<name>:per-token`, only while it is live; otherwise it is not listed. |
-| `swap <from>-><to> live s=<n>% w=<n>% target s=<n>% w=<n>% [target-week-end=<UTC>] reason=threshold\|limit-event\|projected\|upgrade\|failed-probe\|plan-room\|credit-fallback\|overflow-in\|overflow-out` | A completed swap. The readings are formatted as in the `cycle` line, with a space in place of the comma, so an exhausted target can show `target s=100% w=55%`. The live figures carry ` cached=<n>s` under the same rule as the `cycle` line, for example `live s=5% w=95% cached=612s`; the target figures never do. For an adopted login, `<from>` is the new profile's name. A failed live probe shows `live failed`, one still running shows `live unknown, still running`, and an excluded live profile shows `live excluded (not probed)`. `reason=failed-probe` is a swap made after three consecutive failed live probes; see [Failed live probes](#rotate-failed-live-probes). `reason=projected` is a swap made because the live login's [projected session use](#projected-swap) reached `--session-at`, or because its last known reading was near `--session-at` when the live probe failed, or a stale reading could not be re-read, and that reading would not itself have needed a swap, or because a failed re-read left evidence of high use (see [Failed or stale reading near the threshold](#failed-or-stale-reading-near-the-threshold)); the `live` figures are those the cycle decided on, as described in [Freshest live reading](#freshest-live-reading). A cycle that decides on a held reading at or above `--session-at` needs a swap on the reading itself, so it is labelled `reason=threshold`, not `reason=projected`. `reason=threshold` means the target is below both `--session-at` and `--week-at`, or is [weekly room above the ceiling](#weekly-room-above-the-ceiling); `reason=plan-room` is a [plan-room swap](#rotate-plan-room-swap), onto a target that has room but is at or above one of them. The target figures come from the read made for the swap. When the reading reports an all-models week end, `target-week-end=<YYYY-MM-DDTHH:MMZ>` appears before the reason, in UTC to the minute. This also appears in `--dry-run`. The one exception is the move kept for a live login that cannot run when no candidate's read succeeded: its line includes ` unconfirmed (<label or limit>, reading <n>s old)`, where `<n>` is the age of the reading the decision used; see [Rotate confirmation](#rotate-confirmation). `credit-fallback` is a swap onto the [credit fallback](#rotate-credit-fallback) for want of plan room. `overflow-in` and `overflow-out` are swaps onto and off an [overflow](#rotate-overflow) profile. `reason=limit-event` takes the place of any of these when this cycle received a limit event for `<from>`, and the line ends with `; live <from> has no room: <kind> this cycle` (see [Swap reason](#swap-reason)). Any credit, model or confirmation detail comes before the final limit clause. A swap onto a plan login at or above `--session-at`, off a live plan login that met a limit this cycle or with `reason=overflow-out`, includes `; no credit login was usable; plan target at or above --session-at` when no credit login was usable. When one was, and an overflow rule such as `--overflow-wait` kept the rotator off it, the line includes `; credit move deferred by overflow policy; plan target at or above --session-at`. Either detail is followed by `; credit logins unavailable (link not possible): <profiles>` when a session runs on a credit login on a host that cannot make the [credit link](#the-credit-link). A swap onto a credit login at or above `--session-at`, taken because no login below it had room, includes `; no login below --session-at had room; credit target at or above --session-at` (issue #3728). A swap onto a plan login taken ahead of overflow under `--overflow-ignores-model-week` includes `; taken ahead of overflow: its session and all-models week have room, its <model> week is at or above --week-at, so <model> sessions there will meet their limit` (issue #3689). |
+| `cycle live=<name\|-> <name>:s=<n>%,w=<n>% ...` | One per cycle: every measured profile, live first, then by name. Percentages are rounded down and come from the windows read. The line is written after the [live reading freshness](#freshest-live-reading) step, so the live entry shows the figures the cycle decided on, and carries `,cached=<n>s` (whole seconds) when those figures were read before this cycle's measurement began, for example `work:s=5%,w=95%,cached=612s`. Candidate entries show their figures as measured when the probe succeeds. A candidate whose figures come from a reading the rotator kept from an earlier cycle (on an event, for a spent login or after older fallback text; see [Rotate wake](#rotate-wake)) carries `,cached=<n>s`, the age of that reading, for example `alder:s=0%,w=99%,cached=3600s above ceiling 95%`. An exhausted profile (`session_exhausted` or `weekly_exhausted`) shows the figures read, with the window that ran out never below `100%`, for example `team:s=100%,w=55%` or `team:s=30%,w=100%`; see [Exhausted figures](#rotate-exhausted-figures). `w=?` means no weekly window was read. A profile whose probe did not read it shows `<name>:unknown, <label>` when the cause is one of the [labelled kinds](#rotate-unknown-readings) (`HTTP 429`, `transport`, `timeout`, `still running`, `probe error`; a login whose identity could not be read is not probed, so it is not on this line and is counted in the [no-target line](#rotate-no-target)), and `<name>:failed` for every other cause, never a percentage: its usage is unknown, and it is probed again on the next cycle. For a labelled failure, a last good reading up to 300 seconds old adds its figures and age, for example `login-al:unknown, HTTP 429, last s=78%,w=92%,cached=41s`. For the live login, the last reading the [live reading freshness](#freshest-live-reading) step accepted shows the same way at any age, until a newer reading replaces it or its session or weekly window has closed (issue #3702). A restarted rotator, which holds no such reading, shows the live login's newest usage-history entry the same way while it is less than five hours old. The `swap` line shows the live login the same way, so a swap made while the live reading is unknown says so and gives the last reading's age. A profile whose read had not finished when the cycle stopped waiting shows `<name>:unknown, still running`; its result is used by the next cycle. `spend_limit`, `not_logged_in` and `unparsed` without a failure label also show `<name>:failed`. A measured profile that the [target rule](#rotate-target-choice) leaves out carries its reason after its figures: `hit its <kind> this cycle` when a limit event read at the start of the cycle names it, where `<kind>` is the limit's fixed label (`spend limit`, `session limit`, `week limit`, `credit limit`, `API key exhausted`, `API key revoked`, `API key rate limited`, or `a limit` for any other kind), for example `y:s=10%,w=40% hit its week limit this cycle`, or else `above ceiling <n>%` when its week is above `--target-week-max`. A profile with [no session limit](#no-session-limit) shows `s=0%`. A skipped profile is not listed. A live profile in the auto-switch `exclude` list shows `<name>:excluded (not probed)`; see [Rotate excluded live profile](#rotate-excluded-live-profile). A login no profile owns is shown as `-`. An API-key profile is never probed. A marked one shows as `<name>:per-token`, live or not. An unmarked one is listed, as `<name>:per-token`, only while it is live; otherwise it is not listed. |
+| `swap <from>-><to> live s=<n>% w=<n>% target s=<n>% w=<n>% [target-week-end=<UTC>] reason=threshold\|limit-event\|projected\|upgrade\|failed-probe\|plan-room\|credit-fallback\|overflow-in\|overflow-out` | A completed swap. The readings are formatted as in the `cycle` line, with a space in place of the comma, so an exhausted target can show `target s=100% w=55%`. The live figures carry ` cached=<n>s` under the same rule as the `cycle` line, for example `live s=5% w=95% cached=612s`; the target figures never do. For an adopted login, `<from>` is the new profile's name. A failed live probe shows `live failed`, one still running shows `live unknown, still running`, and an excluded live profile shows `live excluded (not probed)`. `reason=failed-probe` is a swap made after three consecutive failed live probes; see [Failed live probes](#rotate-failed-live-probes). `reason=projected` is a swap made because the live login's [projected session use](#projected-swap) reached `--session-at`, or because its last known reading was near `--session-at` when the live probe failed, or a stale reading could not be re-read, and that reading would not itself have needed a swap, or because a failed re-read left evidence of high use (see [Failed or stale reading near the threshold](#failed-or-stale-reading-near-the-threshold)); the `live` figures are those the cycle decided on, as described in [Freshest live reading](#freshest-live-reading). A cycle that decides on a held reading at or above `--session-at` needs a swap on the reading itself, so it is labelled `reason=threshold`, not `reason=projected`. `reason=threshold` means the target is below both `--session-at` and `--week-at`, or is [weekly room above the ceiling](#weekly-room-above-the-ceiling); `reason=plan-room` is a [plan-room swap](#rotate-plan-room-swap), onto a target that has room but is at or above one of them. The target figures come from the read made for the swap. If the rotator moves onto a credit login whose read failed or returned older text, the swap line shows `target failed`. For older text, the preceding `reject: <name> text reading older than one already held` line explains why the rotator discarded the figures. When the reading reports an all-models week end, `target-week-end=<YYYY-MM-DDTHH:MMZ>` appears before the reason, in UTC to the minute. This also appears in `--dry-run`. The one exception is the move kept for a live login that cannot run when no candidate's read succeeded: its line includes ` unconfirmed (<label, old text or limit>, reading <n>s old)`, where `<n>` is the age of the reading the decision used; see [Rotate confirmation](#rotate-confirmation). `credit-fallback` is a swap onto the [credit fallback](#rotate-credit-fallback) for want of plan room. `overflow-in` and `overflow-out` are swaps onto and off an [overflow](#rotate-overflow) profile. `reason=limit-event` takes the place of any of these when this cycle received a limit event for `<from>`, and the line ends with `; live <from> has no room: <kind> this cycle` (see [Swap reason](#swap-reason)). Any credit, model or confirmation detail comes before the final limit clause. A swap onto a plan login at or above `--session-at`, off a live plan login that met a limit this cycle or with `reason=overflow-out`, includes `; no credit login was usable; plan target at or above --session-at` when no credit login was usable. When one was, and an overflow rule such as `--overflow-wait` kept the rotator off it, the line includes `; credit move deferred by overflow policy; plan target at or above --session-at`. Either detail is followed by `; credit logins unavailable (link not possible): <profiles>` when a session runs on a credit login on a host that cannot make the [credit link](#the-credit-link). A swap onto a credit login at or above `--session-at`, taken because no login below it had room, includes `; no login below --session-at had room; credit target at or above --session-at` (issue #3728). A swap onto a plan login taken ahead of overflow under `--overflow-ignores-model-week` includes `; taken ahead of overflow: its session and all-models week have room, its <model> week is at or above --week-at, so <model> sessions there will meet their limit` (issue #3689). |
 | `per-token <name>: no measured plan login below 100%, 0 not measured; <gate>; marked overflow tier <N>; <check>` | Written before the `swap` line of every move onto a per-token profile, credit or API key, by the rotator or by auto-switch. Auto-switch writes it before it swaps a session's login or starts a launch or a rerun on the profile, also prints it on stderr, and ends the line with `; auto-switch from <profile>`; the rotate log is created if no rotator has run. `<gate>` is `earliest reset <time> beyond overflow_wait`, with `--overflow-unknown-reset 1` `reset unknown`, or `leaving the API key, credits cost less` for a move off the API key, which passes no gate. `<N>` is the profile's [tier](#overflow-tiers), `10` for an API-key profile. `0 not measured` gives the count of plan logins the decision counted as not measured; when there are any, it reads `<N> not measured (<names>)` (issue #3689). `<check>` is `login check passed (<detail>)` for an API-key profile, with `<detail>` from [API-key login check](#api-key-login-check), or `probe ok, no spend limit` for a credit profile the rotator probed. Auto-switch runs no probe, so for a credit profile `<check>` is `not probed`. When the rotator [counted a plan login full](#a-rejected-plan-login-counted-full) from a stored reading, its line ends with `; counted full from a stored reading: <names>`, and so do its `API key not used` and `overflow marked but held` ALERTs. When the rotator moved onto credits past eligible plan logins at or above `--session-at` ([Plan logins near their session limit](#plan-logins-near-their-session-limit)), its line reads `no measured plan login below --session-at (<names> at or above it)` in place of `no measured plan login below 100%`. The line never holds a key value. |
 | `key_check_refused <name>: <reason>` | The [API-key login check](#api-key-login-check) failed for the target `<name>`; no swap was made. |
 | `ALERT: home_key (<detail>): <effect>` | A key is in `~/.claude.json` or `~/.claude/settings.json` while a plan login is live, so sessions bill per token. Written once, and again if the setting changes; see [API-key login check](#api-key-login-check). The cycle carries on. |
@@ -14933,6 +14948,7 @@ run and prints their `reread:` lines; see
 | `stay: <name> left only for the age of its reading (<n>s old); no candidate's last good reading is newer, so none is taken unconfirmed` | Issue #3962. The live login's read answered HTTP 429, its session, or a week near `--week-at`, did not rise between the readings the rotator holds, and its last good reading is older than the age limit, but it is not near its swap point, at 100% or named by a limit event this cycle, and its sign-in does not end within the margin; no candidate was confirmed with room, and none whose read failed has a last good reading newer than the live login's, so no unconfirmed move is made. Written only when the cycle ends with no move (issue #3965). See [Rotate confirmation](#rotate-confirmation). |
 | `reject: <name> <reason>` | Confirmation rejected the selected target. The reason may be a model week at or above `--week-at`, no room, a week above the ceiling, a spend limit, unusable figures or an unknown reading. Selection is reconsidered. After a read that failed, the next candidate is read in the same cycle; after one that answered, only when the live login cannot run or has to be left. See [Rotate confirmation](#rotate-confirmation). |
 | `reject: <name> hit its <kind> this cycle` | A plan login that a limit event names this cycle, ruled out of the target choice for this cycle. One line per such login, in name order, in each cycle whose decision looks for a target (a swap or an ALERT); a stay writes none. No read, so it does not use the target confirmation probe. |
+| `reject: <name> text reading older than one already held` | The fallback showed older figures. The rotator discards them and considers the next candidate. For an overflow move onto a credit login, the entry call still decides whether to enter it. |
 | `reject: <name> reading <n>s older than one already held` | A confirming read was older than the newest reading held for the login, so it was not used. No swap is made on this confirmation. |
 | `note: login <name> <kind> not counted (credit login; its own probe decides)` | A step met a session, weekly or credits limit on a credit login that the rotate ledger does not record as live, or the rotator found a hand-off for one. Nothing is handed on, or the hand-off is removed and not counted. Also printed on the step's stderr. A spend limit on any credit login is handed on as an event, with its `ALERT: login <name> hit its spend limit; handed to the next rotate cycle` line. |
 | `overflow: credit login <name> not entered this cycle; a call on it was declined` | A cycle decided to move to the credit login, and the call on it before the move was not accepted ([Entering a credit login](#entering-a-credit-login)). The cycle decides again without that login, for this cycle only; nothing is stored, and the next cycle that would move to it calls it again. A pointer the rotator holds on that login is cleared. With `was answered with a spend limit` in place of `was declined`, the call met the spend limit; the login is kept out in the same way. With `no answer to a call on it: <cause>`, the call got no answer for a cause on this host, which the line names: `no claude was found`, `its profile directory was refused`, `claude could not be started`, `claude's output could not be read`, `claude could not be waited for`, `the call did not end within the probe deadline` or `the call was cancelled`. When the call named the host's model ([A model this host uses](#a-model-this-host-uses)), `a call on it` reads `a call on it naming <model>`; a limit answer writes only an ordinary record for that model, and nothing for the whole login. A call that a `watch` stop request cut short writes no such line, whatever its answer: the cycle ends with the stop line (#3782). |
