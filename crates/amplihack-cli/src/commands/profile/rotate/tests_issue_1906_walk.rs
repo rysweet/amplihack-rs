@@ -1,8 +1,5 @@
-//! Issue #1906, the maintainer's addition: when a swap is due, a watch
-//! cycle reads every plan login before it chooses, and chooses by the one
-//! ranking among those with session room. Before, it took the first
-//! confirmed candidate in name order, which could be nearly spent, while
-//! logins with room were never read.
+//! A due swap reads all candidates while the live login can run. After a
+//! limit it takes the first confirmed plan login with enough session room.
 //!
 //! The tests run the real watch cycle through the harness of
 //! `tests_issue_3728_walk.rs` (the parent module), with the flags of the
@@ -18,13 +15,55 @@ fn due_lines(f: &Fleet) -> usize {
     lines_with(&f.log(), "wake: swap due").len()
 }
 
+/// A limit overrides the live reading. The last candidate has the most
+/// room in the swap cases but need never be read.
+fn limited_walk(sessions: [f64; 3], expected: (usize, usize, usize), live: &str) {
+    use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
+
+    let f = fleet(&["aspen", "birch"], &[]);
+    private_run(&f, |t| {
+        let mut c = watch(&f);
+        c.settings = reporter_deployed();
+        c.event = true;
+        f.limit("work", SPEND_LIMIT, t + 3600);
+        set("work", rd(t, 20.0, 20.0));
+        for (who, session) in ["aspen", "birch", "spare"].into_iter().zip(sessions) {
+            set(who, rd(t, session, 30.0));
+        }
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        assert_eq!(plan_reads(), expected);
+        assert_eq!(reads("work"), 1);
+        assert!(f.live_is(live), "{}", f.log());
+        if live == "work" {
+            assert_eq!(outcome, CycleOutcome::Alerted, "{}", f.log());
+        } else {
+            assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
+        }
+    });
+}
+
+#[test]
+fn a_limit_takes_the_first_confirmed_target_at_the_margin() {
+    limited_walk([92.0, 50.0, 10.0], (1, 0, 0), "aspen");
+}
+
+#[test]
+fn a_limit_passes_a_confirmed_target_short_of_the_margin() {
+    limited_walk([93.0, 50.0, 10.0], (1, 1, 0), "birch");
+}
+
+#[test]
+fn a_limit_with_no_session_room_reads_every_candidate() {
+    limited_walk([93.0, 94.0, 93.5], (1, 1, 1), "work");
+}
+
 /// `aspen`, first in name order, reads 91%: below `--session-at`, so the
 /// walk confirms it, and within the margin, so it has session room. `birch`
 /// reads 10%. The live login is at 97%, so the swap is due. The walk reads
 /// `birch` and `spare` too, each once, and the ranking takes `birch`, which
 /// has the most room.
 #[test]
-fn a_due_swap_takes_a_later_login_with_more_room_over_the_first_confirmed() {
+fn a_session_threshold_alone_reads_all_and_takes_a_later_login_with_more_room() {
     let f = fleet(&["aspen", "birch"], &[]);
     private_run(&f, |t| {
         let mut c = watch(&f);

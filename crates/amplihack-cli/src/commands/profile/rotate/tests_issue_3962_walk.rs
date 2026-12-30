@@ -217,8 +217,8 @@ fn a_limit_overrides_a_live_reading_at_half_a_session() {
 }
 
 /// The live login last read well below the line, then a spend limit event
-/// on it and a read answering 429: it cannot run, so the walk reads every plan login and
-/// the host leaves.
+/// on it and a read answering 429. The first confirmed plan login has
+/// room, so the cycle moves without reading the others.
 #[test]
 fn a_live_429_with_a_limit_event_is_left() {
     use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
@@ -230,9 +230,15 @@ fn a_live_429_with_a_limit_event_is_left() {
         assert_eq!(cycle(&mut c, t0, Mode::Watch), CycleOutcome::Stayed);
         f.limit("work", SPEND_LIMIT, t0 + 4 * 3600);
         refuse("work");
+        // The held order puts birch first. Its answer still qualifies,
+        // even though the unread spare now looks better on its held figures.
+        keep(&mut c, "birch", rd(t0, 5.0, 20.0), t0);
+        keep(&mut c, "spare", rd(t0, 10.0, 25.0), t0);
+        set("birch", rd(t0, 50.0, 30.0));
         let (outcome, got) = counted(&mut c, t0 + 60, Mode::Watch);
         assert_eq!(outcome, CycleOutcome::Swapped, "{}", f.log());
-        assert_eq!(got, [1; 4], "{}", f.log());
+        assert_eq!(got, [1, 0, 1, 0]);
+        assert!(f.live_is("birch"), "{}", f.log());
     });
 }
 
