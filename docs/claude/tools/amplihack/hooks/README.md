@@ -9,6 +9,7 @@ and a table of native commands.
 | --- | --- | --- |
 | SessionStart | `amplihack-hooks session-start` | Capture the original request and load project context and preferences. |
 | UserPromptSubmit | `amplihack-hooks user-prompt-submit` | Add [preference reminders](USER_PROMPT_SUBMIT_README.md) when enabled. |
+| PreToolUse | `amplihack-hooks pre-tool-use` | Check a tool call before it runs and refuse unsafe commands. |
 | PostToolUse | `amplihack-hooks post-tool-use` | Record tool usage and check file operations. |
 | PreCompact | `amplihack-hooks pre-compact` | Save the transcript path and byte count in the session's `logs/compaction_metadata.jsonl`. The transcript stays in place. |
 | Stop | `amplihack-hooks stop` | Decide whether the agent can end its turn. |
