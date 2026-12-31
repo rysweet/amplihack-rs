@@ -416,7 +416,8 @@ earlier one failed, and the final error names every failure.
       A folder that was replaced by another one is kept and the run fails;
       see [A replaced runtime folder is refused](#a-replaced-runtime-folder-is-refused).
    2. Finalises `run.json` with the end time, outcome and step summary.
-   3. Removes the run's own build output: the private `CARGO_TARGET_DIR`,
+   3. Unless the attempt ended as `paused`, removes the run's own build
+      output: the private `CARGO_TARGET_DIR`,
       `target/` in each linked worktree the run owns or was started in, and
       each pre-commit target the run recorded as `created`, also when its
       worktree is kept and when the checkout is a main checkout. This
@@ -721,9 +722,14 @@ keeps it, which is correct while the run lives.
 ## Remove a run's own build output
 
 Build output holds no unsaved work, so a run removes the build output it made
-for itself when it ends, whether it succeeded or failed. This
-step runs after `run.json` is written and before the sweep, and does not depend
-on `AMPLIHACK_CLEANUP_ON_EXIT`.
+for itself when it ends, whether it succeeded, failed or was interrupted. A
+pause is no end: an attempt that ends as `paused` (exit 86, after `amplihack
+recipe await`) keeps all of it, so that the next build after `recipe resume`
+does not start from nothing. The end that follows the resume removes it. To
+have the disk space back during a pause, remove the folder yourself.
+
+This step runs after `run.json` is written and before the sweep, and does not
+depend on `AMPLIHACK_CLEANUP_ON_EXIT`.
 It removes:
 
 - the folder named by `CARGO_TARGET_DIR`, when the launcher states that the
@@ -760,9 +766,9 @@ It removes:
 A main checkout's own folder is never touched, and only the `target` folder at a worktree
 root is considered, not those of nested crates.
 
-**A linked worktree's `target/` is removed at the end of every run, and there
-is no setting that turns this off.** If you run recipes from a linked
-worktree, the next build there starts from scratch. Removing a large target
+**A linked worktree's `target/` is removed when a run ends, and there is no
+setting that turns this off.** If you run recipes from a linked worktree, the
+next build there after the run has ended starts from scratch. Removing a large target
 delays the end of the run until it is done. The removal has no deadline and
 no retry. A partial removal is harmless, because build output can be rebuilt.
 

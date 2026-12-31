@@ -16,7 +16,8 @@
 //!
 //! Every candidate passes the same guards before anything is deleted, and
 //! anything unexpected is a refusal: one warning line, the folder kept. This
-//! runs after the run's outcome is settled, so it returns unit on every path,
+//! runs after the run's outcome is settled, and not when that outcome is
+//! `paused`: the run has not ended. It returns unit on every path,
 //! never panics and never changes the run's result, its exit status or its
 //! standard output.
 
