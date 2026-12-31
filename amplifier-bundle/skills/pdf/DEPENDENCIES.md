@@ -467,8 +467,6 @@ For GitHub Actions or other CI environments:
     sudo apt-get install -y poppler-utils qpdf tesseract-ocr
 ```
 
-Note: Tests should skip gracefully if optional dependencies are missing.
-
 ## Upgrading Dependencies
 
 To upgrade to latest versions:

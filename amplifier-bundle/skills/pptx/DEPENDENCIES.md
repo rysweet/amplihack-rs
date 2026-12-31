@@ -508,8 +508,6 @@ For GitHub Actions or other CI environments:
     playwright install --with-deps chromium
 ```
 
-Note: Tests should skip gracefully if optional dependencies are missing.
-
 ## Upgrading Dependencies
 
 To upgrade to latest versions:
@@ -585,16 +583,6 @@ pip install markitdown defusedxml  # Text extraction only
 pip install python-pptx defusedxml  # OOXML manipulation only
 # OR
 # Full installation if creating presentations
-```
-
-### Testing Environment
-
-```bash
-# Install all dependencies for comprehensive testing
-pip install markitdown python-pptx defusedxml pytest
-npm install -g pptxgenjs playwright sharp react-icons react react-dom
-playwright install --with-deps
-sudo apt-get install -y libreoffice poppler-utils  # Linux
 ```
 
 ---

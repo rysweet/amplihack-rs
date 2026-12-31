@@ -117,12 +117,12 @@ Use `--mode classic` when Recipe Runner is unavailable or for tasks that benefit
 
 Any recipe in `amplifier-bundle/recipes/` can be used per-workstream:
 
-| Recipe                   | Steps | Best For                              |
-| ------------------------ | ----- | ------------------------------------- |
-| `default-workflow`       | 52    | Features, bugs, refactoring (default) |
-| `investigation-workflow` | 23    | Research, codebase analysis           |
-| `verification-workflow`  | 5     | Trivial changes, config updates       |
-| `auto-workflow`          | 9     | Autonomous iteration until complete   |
+| Recipe                   | Best For                              |
+| ------------------------ | ------------------------------------- |
+| `default-workflow`       | Features, bugs, refactoring (default) |
+| `investigation-workflow` | Research, codebase analysis           |
+| `verification-workflow`  | Trivial changes, config updates       |
+| `auto-workflow`          | Autonomous iteration until complete   |
 
 Specify per-task: `"recipe": "investigation-workflow"` in JSON config.
 

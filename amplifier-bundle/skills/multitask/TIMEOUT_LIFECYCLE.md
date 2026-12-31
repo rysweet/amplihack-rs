@@ -53,13 +53,15 @@ seconds no longer passes verification. Expiry alone does not stop the child.
 | `failed_resumable` | Nonzero exit with a checkpoint ID |
 | `failed_terminal` | Nonzero exit without a checkpoint ID |
 | `timed_out_resumable` | Budget reached, possibly with a live child |
-| `interrupted_resumable` | Shutdown cleanup interrupted the workstream |
+| `interrupted_resumable` | Reserved for shutdown cleanup, which the command does not reach |
 | `abandoned` | Marked for cleanup |
 
-On exit, the monitor retains an interruption state or an
-`interrupt-preserve` timeout. Otherwise it records completion or failure.
-Shutdown cleanup kills verified running children immediately and waits for
-them. Check the children after Ctrl+C before starting another run.
+On exit, the monitor retains an `interrupt-preserve` timeout. Otherwise it
+records completion or failure. Ctrl+C does not stop the monitor. A terminal
+also sends it to the children, and a child that it ends is recorded by its
+exit status like any other. Without a checkpoint ID that is `failed_terminal`,
+and the monitor then removes the work directory. Save any work you need
+from that directory before you press Ctrl+C.
 
 ## State and resumption
 
