@@ -61,7 +61,7 @@ hook-event inference and `extra` field stripping, so it never leaks into the
 > tool-input field implies `PreToolUse`. A Copilot `PostToolUse` payload
 > therefore needs either an explicit event name or a result field to be
 > classified as post rather than pre. Emitting a `hookEventName` is the reliable
-> path; result-field inference for Copilot is out of scope for this change.
+> path for Copilot.
 
 ## Tool-input value normalization
 
@@ -111,21 +111,16 @@ helper itself never substitutes an empty `{}`.
 What the run-hook harness does with that error depends on the hook's
 `FailurePolicy`. `PreToolUse` and `PostToolUse` are `FailurePolicy::Open`, so on
 a deserialize error the harness emits an `"error"` telemetry event **and still
-fail-opens** — it writes `{}` to stdout and the tool call is allowed. The
-improvement over the pre-#912 behavior is *visibility*, not blocking: previously
-Copilot's `toolArgs` payload silently failed deserialization and no guard ever
-ran; now a valid payload runs every guard, and a malformed one fail-opens **with
-a surfaced telemetry error** instead of failing invisibly.
+fail-opens** — it writes `{}` to stdout and the tool call is allowed. A valid
+Copilot `toolArgs` payload runs the guards.
 
 > In short: malformed input is not *silently* swallowed — the parse failure is
 > recorded as visible telemetry. But because pre-/post-tool-use are fail-open,
 > the tool call itself is not blocked on a parse error. Guards only block when
 > the payload deserializes and a guard condition matches.
 
-> Historical note: prior to this normalization, Copilot CLI's `toolArgs` payload
-> failed `HookInput` deserialization outright ("missing required field
-> `tool_input`/`toolInput`"). The harness fail-opened to `{}`, so **none** of the
-> pre-tool-use protections ran under Copilot CLI. They now run correctly.
+> Normalizing `toolArgs` lets `HookInput` deserialize Copilot CLI calls so
+> pre-tool-use protections can run.
 
 ## Worked examples
 

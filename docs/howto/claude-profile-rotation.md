@@ -2484,11 +2484,9 @@ room, a proved pane and a pane showing the menu receives one
 other; a session with no room, no proved pane, or a pane showing anything
 else receives none.
 
-The exit `2` wake does not reliably clear the `What do you want to do?` menu
-in a standing session, which is why the keys path exists. A route that needs no
-terminal input depends on Claude Code, and the
-[upstream request](../investigations/2695-claude-code-upstream-request.md)
-describes it.
+An exit `2` wake can leave the usage-limit menu open. The hook sends keys
+to dismiss it in a managed terminal. Resuming without terminal input would
+require Claude Code to recheck the login and continue the same conversation.
 
 ### Verify a wake
 

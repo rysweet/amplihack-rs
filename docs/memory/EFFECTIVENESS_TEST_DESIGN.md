@@ -1,8 +1,6 @@
 # Memory System A/B Test Design
 
 **Version**: 1.0.0
-**Date**: 2025-11-03
-**Status**: Design Complete
 **Goal**: Prove (or disprove) that Neo4j memory provides measurable value vs SQLite memory
 
 ---
@@ -46,8 +44,8 @@ We will test **three configurations**:
 | Configuration | Description                                  | Purpose                            |
 | ------------- | -------------------------------------------- | ---------------------------------- |
 | **Control**   | No memory system (current baseline)          | Establish if memory provides value |
-| **SQLite**    | SQLite-based memory (Phase 1 implementation) | Measure basic memory effectiveness |
-| **Neo4j**     | Neo4j-based memory (Phase 3 implementation)  | Measure graph capabilities value   |
+| **SQLite**    | SQLite-based memory | Measure basic memory effectiveness |
+| **Neo4j**     | Neo4j-based memory  | Measure graph capabilities value   |
 
 ### 1.2 Test Structure
 
@@ -1144,45 +1142,11 @@ Generate plots for report:
 
 ---
 
-## 10. Implementation Timeline
+## 10. Test sequence
 
-### Week 1: Test Harness Development
-
-- Day 1-2: Design test harness architecture
-- Day 3-5: Implement core harness functionality
-- Weekend: Review and refinement
-
-### Week 2: Scenario Implementation
-
-- Day 1-2: Implement 5 scenarios
-- Day 3-4: Implement remaining 5 scenarios
-- Day 5: Validate scenarios, dry runs
-
-### Week 3: Baseline Testing
-
-- Day 1-3: Run baseline tests (Control configuration)
-- Day 4: Analyze baseline results
-- Day 5: Document baseline, prepare for Phase 2
-
-### Week 4: SQLite Testing
-
-- Day 1-3: Run SQLite memory tests
-- Day 4: Statistical analysis, comparison to baseline
-- Day 5: Phase 2 decision gate meeting
-
-### Week 5: Neo4j Testing (if Phase 2 successful)
-
-- Day 1-3: Run Neo4j memory tests
-- Day 4: Statistical analysis, comparison to SQLite
-- Day 5: Generate final report
-
-### Week 6: Analysis and Reporting
-
-- Day 1-2: Comprehensive analysis
-- Day 3-4: Create visualizations, write report
-- Day 5: Present findings, make final decision
-
-**Total Duration**: 6 weeks (assuming no major issues)
+Run the same scenarios against the control and SQLite configurations.
+Compare results before proceeding to Neo4j, then report the differences
+and the uncertainty in each measurement.
 
 ---
 
@@ -1234,16 +1198,3 @@ This A/B test design provides a **rigorous, fair, and scientifically sound** met
 3. **Fair comparison**: Controlled variables, randomization
 4. **Practical focus**: Measures what matters (time, errors, quality)
 5. **Phased approach**: Decision gates prevent over-investment
-
-**Next Steps**:
-
-1. Review and approve design
-2. Implement test harness (Week 1-2)
-3. Run baseline tests (Week 3)
-4. Make data-driven decisions at each gate
-
----
-
-**Document Status**: ✅ Design Complete - Ready for Implementation
-**Author**: Architect Agent
-**Review Date**: 2025-11-03

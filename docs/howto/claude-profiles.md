@@ -2810,8 +2810,7 @@ and the variable in
 - amplihack keeps no token vault, by design. `profile usage` and the rotator
   may refresh an expired token and save it where it was read from. Automatic
   switching is opt-in and only moves logins between your own profiles; see
-  [Switch accounts automatically](#switch-accounts-automatically) and the
-  [ccswitch review](../reviews/ccswitch-review.md).
+  [Switch accounts automatically](#switch-accounts-automatically).
 
 ## Testing without touching real state
 

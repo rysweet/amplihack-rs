@@ -1,9 +1,5 @@
 # Hive Mind System — Educational Guide
 
-> Investigation date: 2026-03-08
-> Branch: `feat/distributed-hive-mind`
-> Scope: Complete architectural walkthrough of the distributed hive mind system
-
 ## What Is the Hive Mind?
 
 The hive mind is a **distributed knowledge-sharing system** for goal-seeking AI agents. Instead of each agent learning in isolation, agents pool knowledge through a shared graph structure — like a colony of ants sharing pheromone trails, but for factual knowledge.
@@ -226,13 +222,6 @@ The `Memory` facade (`memory/facade.py`) provides a clean interface:
 | `DEFAULT_REPLICATION_FACTOR`  | 3     | DHT copies per fact                     |
 | `DEFAULT_QUERY_FANOUT`        | 5     | Agents queried per DHT search           |
 | `RRF_K`                       | 60    | Reciprocal Rank Fusion constant         |
-
-## Known Issues (as of 2026-03-06)
-
-1. **Empty root hive**: Facts go to group hives but queries hitting root find nothing (facts don't auto-escalate unless ≥0.9)
-2. **Swallowed errors**: `_synthesize_with_llm()` silently catches exceptions
-3. **Routing precision at scale**: Degrades to 45.8% at 100 agents (vs 94.1% single-agent baseline)
-4. **High variance**: Random fallback in routing causes 31% stddev
 
 ## File Map
 

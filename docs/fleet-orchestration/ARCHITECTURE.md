@@ -148,7 +148,7 @@ New backends can be added by implementing the `complete` method.
 amplihack fleet                 # Launch interactive TUI dashboard
 amplihack fleet status          # VM/session inventory
 amplihack fleet dry-run         # Show what admiral would do (no action)
-amplihack fleet dry-run --vm devo   # Dry-run for specific VM
+amplihack fleet dry-run --vm vm-a   # Dry-run for specific VM
 amplihack fleet watch vm session    # Live snapshot of remote session
 amplihack fleet snapshot        # Capture all sessions at once
 amplihack fleet observe vm      # Pattern-based session classification
@@ -171,12 +171,12 @@ amplihack fleet project remove <name>           # Remove a project
 
 ### Session Targeting
 
-Use `--session vm:session` to target a specific session across scout, advance,
-and dry-run commands:
+Use `--session vm:session` to target one session in scout, advance,
+or dry-run commands:
 
 ```bash
-amplihack fleet scout --session dev:cybergym-intg
-amplihack fleet advance --session dev:parallel-deploy-wk
+amplihack fleet scout --session vm-d:example-repo
+amplihack fleet advance --session vm-d:parallel-deploy-wk
 ```
 
 ### Default LLM Configuration
@@ -195,7 +195,7 @@ These defaults are defined in `_constants.py` and can be overridden via the
 Users can start sessions manually, then hand them to the admiral:
 
 ```bash
-amplihack fleet adopt devo          # Discovers sessions, infers context, begins tracking
+amplihack fleet adopt vm-a          # Discovers sessions, infers context, begins tracking
 amplihack fleet start --adopt       # Adopt all managed VMs at startup
 ```
 

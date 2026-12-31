@@ -146,24 +146,6 @@ Every evaluation generates a markdown report with:
 4. **Detailed Results** - Per-scenario breakdowns
 5. **Recommendations** - Specific guidance for your team
 
-## Framework Status
-
-**Current Version:** 1.0.0
-
-**Maturity:** Production-ready
-
-- 6/6 tests passing (100% test coverage)
-- 1 complete tool adapter (Serena filesystem tools)
-- Generic design validated with multiple tool types
-- Used in production evaluations
-
-**Roadmap:**
-
-- Additional reference adapters for common tool types
-- Performance benchmarking suite
-- Multi-tool comparison mode
-- Integration with amplihack workflows
-
 ## Example: Reading a Report
 
 Here's what a typical evaluation report tells you:
@@ -290,7 +272,3 @@ Pick your path:
 - **Need technical details?** → Specs/MCP_EVALUATION_FRAMEWORK.md
 - **Want to build an adapter?** → tests/mcp_evaluation/README.md
 - **Ready to evaluate?** → `cd tests/mcp_evaluation && python run_evaluation.py`
-
----
-
-_Last updated: November 2025 | Framework Version: 1.0.0_

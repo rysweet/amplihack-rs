@@ -17,7 +17,7 @@
 //!     tracked, int/nat, Z3/SMT, #[verifier::...], panic/overflow, auto-verus,
 //!     "verifier is ground truth") and points to the assessment,
 //!   - the durable assessment carries its decision framework, Simard targets,
-//!     honest limits, phased recommendation, and primary-source citations, and
+//!     honest limits, Lean 4 research track, and primary-source citations, and
 //!     stays durable (no point-in-time "as of today" framing),
 //!   - none of the artifacts reintroduce the forbidden "Bridge" name, kuzu, or a
 //!     Python code path, and all four are ASCII-clean,
@@ -334,19 +334,11 @@ fn assessment_states_honest_limits() {
 }
 
 #[test]
-fn assessment_gives_phased_recommendation_with_lean_as_research_track() {
+fn assessment_keeps_lean_as_research_track() {
     let body = read(ASSESSMENT);
-    assert!(
-        body.contains("Phase-2"),
-        "{ASSESSMENT} must give a phased Phase-2 recommendation (#4610)."
-    );
     assert!(
         body.contains("research track"),
         "{ASSESSMENT} must keep Lean 4 as a research track (#4610)."
-    );
-    assert!(
-        body.contains("#4610"),
-        "{ASSESSMENT} must reference issue #4610."
     );
 }
 

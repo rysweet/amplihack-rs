@@ -484,7 +484,3 @@ If you encounter issues not covered in this guide:
    - Your platform and OS version
    - Command output showing the error
    - Steps you've already tried
-
----
-
-**Last Updated:** 2026-03-17

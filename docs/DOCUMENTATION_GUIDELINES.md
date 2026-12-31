@@ -85,14 +85,13 @@ single provider's implementation details.
 - Put GitHub issue, GitHub pull request, Azure Boards, and Azure Repos details in
   provider-specific sections
 - Document manual and blocked provider states explicitly with `next_action`
-- Do not present Azure DevOps or unsupported-provider manual paths as completed
-  automation
+- Describe manual actions as pending until completion is confirmed
 
 **Example - Good**:
 
 ```markdown
-The workflow publishes a change request. GitHub uses a pull request through
-`gh`; Azure DevOps returns `ManualRequired` with an Azure Repos manual action.
+The workflow finds or creates a pull request with `gh` on GitHub or `az` on
+Azure Repos. A missing CLI gives `BlockedManualProvider` in the publish helper.
 ```
 
 **Example - Bad**:

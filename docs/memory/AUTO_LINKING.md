@@ -1,6 +1,5 @@
 # Automated Memory-Code Linking
 
-**Status**: ✅ Implemented (Week 3)
 
 ## Overview
 
@@ -261,14 +260,6 @@ Output shows:
 - Mixed linking (both file and function)
 - Deduplication behavior
 - Disabled linking mode
-
-## Future Enhancements (Week 5-6)
-
-1. **Code context injection** at retrieval time
-2. **Semantic similarity** for fuzzy matching
-3. **Class linking** based on class names in content
-4. **Configurable relevance scoring** via custom rules
-5. **Background batch linking** for historical memories
 
 ## Related Documentation
 

@@ -80,10 +80,8 @@ already downloads and unpacks the official archive:
 3. On the next agent session, the `amplihack-hooks` SessionStart path can now
    start the Signal channel because the code is present in the binary.
 
-Because the fix is in the artifact itself, **fleet distribution, install
-scripts, and deploy tooling need no edits.** A host that previously received a
-Signal-less hook binary now receives a Signal-enabled one simply by upgrading
-to a build produced after this change.
+Upgrade the distributed hook binary to a build with the `signal` feature.
+The install and deployment scripts can use the same archive layout.
 
 > Onboarding the *runtime* (linking a device, starting the local signal-cli
 > daemon, writing config) is still handled separately by

@@ -614,16 +614,16 @@ amplihack new --file organize.md
 ## FAQ
 
 **Q: Can agents run without amplihack installed?**
-A: No, generated agents currently require amplihack for AutoMode. This may be addressed in future versions.
+A: Generated agents require amplihack for AutoMode.
 
 **Q: How many agents can I create?**
 A: Unlimited. Each agent is independent.
 
 **Q: Can agents communicate with each other?**
-A: Not in Phase 1 MVP. Multi-agent coordination is deferred pending evidence of need.
+A: The generator creates one agent per goal without inter-agent communication.
 
 **Q: Do agents learn from previous executions?**
-A: Not in Phase 1 MVP. Learning features are deferred pending evidence of need.
+A: The generated agent does not learn from execution history by default.
 
 **Q: Can I modify generated agents?**
 A: Yes! They're just Python scripts and markdown files. Customize as needed.
@@ -635,7 +635,7 @@ A: A generic executor will be used. Consider adding custom skills to `~/.ampliha
 A: Yes, if Claude SDK has access. Agents use same permissions as Claude.
 
 **Q: How do I update agents?**
-A: Regenerate from prompt. Update commands are deferred pending evidence of need.
+A: Regenerate the agent from its prompt.
 
 ---
 
@@ -644,22 +644,3 @@ A: Regenerate from prompt. Update commands are deferred pending evidence of need
 - **Documentation**: See `crates/amplihack-agent-generator/`
 - **Examples**: Check `examples/goal_agent_generator/`
 - **Issues**: Report at https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues
-
----
-
-## What's Next?
-
-**Current:** Phase 1 MVP (validated, production-ready)
-
-**Future Phases** (pending evidence of need):
-
-- **Phase 2**: AI-generated custom skills (if skill gaps emerge)
-- **Phase 3**: Multi-agent coordination (if complex goals require it)
-- **Phase 4**: Learning from execution history (after 100+ runs)
-
-**Philosophy:** Build based on evidence, not speculation.
-
----
-
-**Last Updated:** 2025-11-11
-**Version:** 1.0.0 (Phase 1 MVP)

@@ -1,7 +1,6 @@
 # Eval Retrieval Methods Reference
 
 **Type**: Reference (Information-Oriented)
-**Last Updated**: 2026-02-28
 **Source Files**:
 
 - `crates/amplihack-agent-core/`

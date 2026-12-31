@@ -466,6 +466,4 @@ DDD differs from traditional spec-driven development:
 
 ---
 
-**Document Version**: 2.0
-**Last Updated**: 2025-10-25
 **Ported From**: microsoft/amplifier Document-Driven Development methodology

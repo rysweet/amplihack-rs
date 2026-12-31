@@ -561,6 +561,5 @@ If these solutions don't work:
 
 ---
 
-**Last Updated**: 2026-01-17
 **Version**: 1.0.0
 **Status**: Production

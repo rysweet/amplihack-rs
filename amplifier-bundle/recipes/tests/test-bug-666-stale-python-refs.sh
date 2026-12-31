@@ -148,8 +148,6 @@ HISTORICAL_DOCS=(
     "${REPO_ROOT}/docs/tutorials/workflow-publish-import-validation.md"
     "${REPO_ROOT}/docs/reference/workflow-publish-import-validation.md"
     "${REPO_ROOT}/docs/reference/resolve-bundle-asset-command.md"
-    "${REPO_ROOT}/docs/recipes/P1_WORKFLOW_RELIABILITY_FIXES.md"
-    "${REPO_ROOT}/docs/audits/recipe-runner-quality-robustness-audit.md"
     "${REPO_ROOT}/docs/howto/configure-workflow-publish-import-validation.md"
 )
 

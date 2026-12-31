@@ -4,14 +4,6 @@
 
 Ahoy, matey! Hit a snag? This be yer map to fix common issues and get back on course.
 
-## 🚨 Start Here - Common Issues
-
-**CHECK THIS FIRST!** Most problems have already been solved:
-
-- **[Discoveries](../context/DISCOVERIES.md)** - Known issues and solutions (CHECK HERE FIRST!)
-
----
-
 ## Quick Fixes by Category
 
 ### Auto Mode Issues
@@ -20,7 +12,7 @@ Ahoy, matey! Hit a snag? This be yer map to fix common issues and get back on co
 
 ### Exit & Shutdown Issues
 
-- [Stop Hook Exit Hang](stop-hook-exit-hang.md) - Fix 10-13 second hang on exit (resolved in v0.9.1)
+- [Stop Hook Exit Hang](stop-hook-exit-hang.md) - Fix 10-13 second hang on exit
 
 ### Installation Issues
 
@@ -67,7 +59,7 @@ Problems during development?
 
 ### Code Quality
 
-- [Code Review Guide](../CODE_REVIEW.md) - Review process and standards
+- [Code Review Guide](../reference/code-review.md) - Review process and standards
 - [Default Workflow](../claude/skills/default-workflow/SKILL.md) - End-to-end checklist for finishing work
 - [CS Validator](../cs-validator/README.md) - Code style validation
 
@@ -79,7 +71,6 @@ Problems with agent memory?
 
 - [Memory System Docs](../memory/README.md) - Complete memory documentation
 - [Memory Testing Strategy](../memory/TESTING_STRATEGY.md) - Validate memory behavior and coverage
-- [Memory Code Review](../memory/CODE_REVIEW_PR_1077.md) - Example troubleshooting
 
 ---
 
@@ -97,7 +88,7 @@ Security-related problems?
 
 Still stuck? Here's what to do:
 
-1. **Check Discoveries** - [DISCOVERIES.md](../context/DISCOVERIES.md) has most known issues
+1. **Find the symptom** in the relevant guide above.
 2. **Search Documentation** - Use the [Documentation Graph](../doc_graph_quick_reference.md)
 3. **Review Patterns** - Check [Development Patterns](../../amplifier-bundle/context/PATTERNS.md)
 4. **Ask for Help** - [GitHub Issues](https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues)
@@ -119,7 +110,3 @@ Learn how to avoid common issues:
 - [Commands](../commands/COMMAND_SELECTION_GUIDE.md) - Choose the right command
 - [Agents](../claude/agents/README.md) - Agent-specific issues
 - [Features](../features/README.md) - Feature troubleshooting
-
----
-
-**Pro Tip**: Most issues are already documented in [DISCOVERIES.md](../context/DISCOVERIES.md). Always check there first!

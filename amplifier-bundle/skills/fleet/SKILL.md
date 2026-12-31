@@ -76,7 +76,7 @@ Invoke as `/fleet <command>` or just describe what you want and Claude will pick
 | "Show me the fleet"                | `fleet status`                     |
 | "Send next steps to all sessions"  | `fleet advance`                    |
 | "Advance without confirmation"     | `fleet advance --force`            |
-| "Watch what dev/cybergym is doing" | `fleet watch dev cybergym`         |
+| "Watch vm-d/example-repo"          | `fleet watch vm-d example-repo`    |
 | "Add auth to the new VM"           | `fleet auth <vm>`                  |
 | "Queue this task for the fleet"    | `fleet add-task "prompt"`          |
 | "Track issue #42 for myapp"        | `fleet project add-issue myapp 42` |

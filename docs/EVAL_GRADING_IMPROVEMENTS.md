@@ -1,12 +1,10 @@
 # Eval Grading Improvements Tutorial
 
 **Type**: Tutorial (Learning-Oriented)
-**Last Updated**: 2026-02-28
-**Related PRs**: [#2673](https://github.com/rysweet/amplihack-rs/pull/2673), [#2674](https://github.com/rysweet/amplihack-rs/pull/2674)
 
 ## Overview
 
-This tutorial teaches you how to fix grader false negatives and implement advanced retrieval strategies for eval systems. These improvements increased evaluation accuracy from 96.0% to 97.8% in the amplihack eval system.
+This tutorial shows how to reduce grader false negatives and retrieve related facts across contexts.
 
 ## What You'll Learn
 
@@ -38,7 +36,7 @@ The agent's answer contains the correct current value ($1.4M) but also mentions 
 The grader was checking for incorrect patterns WITHOUT first verifying that the correct answer was present:
 
 ```rust
-# BUGGY VERSION (from before PR #2674)
+# Checking incorrect patterns first can reject a correct answer.
 if any(pattern in answer.lower() for pattern in incorrect_patterns):
     score = 0.0  # Wrong! Penalizes even when correct answer is present
 ```
@@ -52,7 +50,7 @@ This caused false negatives when answers contained both historical and current i
 Only apply incorrect pattern penalties when the correct keywords are NOT present:
 
 ```rust
-# FIXED VERSION (from PR #2674)
+# Check the rubric before rejecting a match.
 def _deterministic_grade(answer: str, rubric: GradingRubric) -> float:
     answer_lower = answer.lower()
 
@@ -83,11 +81,6 @@ def _deterministic_grade(answer: str, rubric: GradingRubric) -> float:
 1. Complete answers get full credit even if they mention historical data
 2. Incomplete answers still get penalized for incorrect patterns
 3. Grading is more aligned with human judgment
-
-### Impact
-
-- **temporal_evolution**: 86.6% → 99.8%
-- **Overall accuracy**: 96.0% → 97.4%
 
 ## Solution 2: Entity-Linked Retrieval
 
@@ -156,10 +149,7 @@ Use entity-linked retrieval when:
 2. Related facts are stored across multiple context tags
 3. Standard context-based retrieval misses relevant information
 
-### Impact
-
-- **security_log_analysis**: 88% → 100%
-- **incident_tracking**: Improved multi-source fact aggregation
+Entity-linked retrieval combines incident reports with related security logs.
 
 ## Solution 3: Multi-Entity Retrieval
 
@@ -355,18 +345,6 @@ amplihack eval progressive-test-suite --sdk mini
 amplihack eval progressive-test-suite --grader-votes 3 --sdk mini
 ```
 
-## Results
-
-Applying these three improvements to the amplihack eval system:
-
-| Category              | Before    | After     | Improvement |
-| --------------------- | --------- | --------- | ----------- |
-| temporal_evolution    | 86.6%     | 99.8%     | +13.2%      |
-| security_log_analysis | 88.0%     | 100.0%    | +12.0%      |
-| incident_tracking     | ~85%      | ~95%      | +10.0%      |
-| multi_hop_reasoning   | ~90%      | ~95%      | +5.0%       |
-| **Overall**           | **96.0%** | **97.8%** | **+1.8%**   |
-
 ## Next Steps
 
 1. **Apply to your eval system**: Implement deterministic grading fixes in your grader
@@ -378,6 +356,3 @@ Applying these three improvements to the amplihack eval system:
 
 - [EVAL_SYSTEM_ARCHITECTURE.md](./EVAL_SYSTEM_ARCHITECTURE.md) - Complete eval system overview
 - [EVAL_RETRIEVAL_REFERENCE.md](./EVAL_RETRIEVAL_REFERENCE.md) - Detailed API reference
-- [PR #2673](https://github.com/rysweet/amplihack-rs/pull/2673) - Original implementation
-- [PR #2674](https://github.com/rysweet/amplihack-rs/pull/2674) - Grading regression fix
-- [PR #2675](https://github.com/rysweet/amplihack-rs/pull/2675) - Security domain improvements

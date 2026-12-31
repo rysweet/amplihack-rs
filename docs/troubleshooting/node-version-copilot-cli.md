@@ -40,9 +40,7 @@ manual installation guidance instead of downloading Node.js.
 ### Cause
 
 GitHub Copilot CLI v1.x requires Node.js v24 or higher. Systems running
-Node.js v20 or v22 (common LTS versions at time of writing) cannot launch
-Copilot CLI. Prior to this check, `amplihack install` would succeed silently
-and `amplihack copilot` would fail with an opaque Node.js error.
+Node.js v20 or v22 cannot launch Copilot CLI.
 
 ### Solution
 
@@ -123,8 +121,7 @@ whitespace-only `config.json`, it treats the file as equivalent to `{}`
 is inserted into the recovered object, and the file is rewritten with
 valid JSON content.
 
-**No manual intervention is required.** If you still see errors after
-upgrading to the version with this fix, verify the file manually:
+If errors persist, verify the file manually.
 
 ```bash
 cat ~/.copilot/config.json
@@ -162,6 +159,4 @@ a parse error, because guessing the user's intended content would be unsafe.
 
 ---
 
-**Last Updated**: 2026-06-05
-**Introduced In**: Issue #679
 **Affects**: `amplihack install` (warning), `amplihack copilot` (launch-time remediation or hard error)

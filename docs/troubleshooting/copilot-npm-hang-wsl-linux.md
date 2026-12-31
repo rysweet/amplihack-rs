@@ -50,11 +50,10 @@ indefinitely — likely due to a combination of npm's internal locking and
 the fact that these packages contain platform-specific native code that
 confuses npm's integrity checks.
 
-## Fix (Planned)
+## How the installer selects the platform
 
-Issue [#585](https://github.com/rysweet/amplihack-rs/issues/585) implements a
-two-phase installation strategy in `bootstrap.rs` that avoids the npm bug
-entirely. Once merged, `amplihack copilot` will apply this automatically:
+`amplihack copilot` installs the CLI and its matching platform binary separately
+to avoid processing optional dependencies for unrelated platforms.
 
 ### Phase 1: Install with `--omit=optional`
 

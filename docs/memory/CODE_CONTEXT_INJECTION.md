@@ -1,9 +1,8 @@
 # Code Context Injection at Memory Retrieval
 
-> ℹ️ **Historical / legacy document.** This page documents an implementation that lived in the removed Python `src/amplihack/` package (deleted in #637). Paths below reference that former tree and generally have **no direct Rust equivalent**; they are retained for historical context.
-<!-- legacy-src-amplihack-refs:#877 -->
+> The Python examples use `src/amplihack/`, which is absent from the Rust
+> distribution. The paths describe the Python implementation.
 
-**Status**: Implemented (Week 5-6)
 **Feature**: Enrich memory retrieval with related code files and functions
 
 ## Overview
@@ -214,69 +213,11 @@ print(f"Retrieval with code context: {elapsed_ms:.1f}ms")
 # Expected: <150ms
 ```
 
-## Injection Points (Priority Implementation)
+## Memory retrieval
 
-### ✅ 1. Memory Retrieval API
-
-**File**: `src/amplihack/memory/coordinator.py`
-**Status**: **IMPLEMENTED**
-
-- Added `include_code_context` parameter to `RetrievalQuery`
-- Implemented `_enrich_with_code_context()` helper method
-- Queries Kuzu for `RELATES_TO_FILE_*` and `RELATES_TO_FUNCTION_*` links
-- Formats code context into readable format
-- Injects into memory metadata
-
-### 🚧 2. Agent Context Building (Future)
-
-**File**: To be implemented in agent memory hooks
-**Status**: Planned
-
-Extend memory hooks to automatically inject code context:
-
-```rust
-# In PreRequest hook or agent initialization
-def inject_memory_context(agent_context: dict) -> dict:
-    """Inject memories with code context into agent context."""
-    query = RetrievalQuery(
-        query_text=agent_context.get("task", ""),
-        include_code_context=True,  # Auto-enable
-    )
-    memories = await coordinator.retrieve(query)
-    agent_context["relevant_memories"] = memories
-    return agent_context
-```
-
-### 🚧 3. Session Start (Future)
-
-**Status**: Planned
-
-Add code overview to session initialization:
-
-```rust
-# In SessionStart hook
-async def load_code_overview(session: Session):
-    """Load code structure overview into session context."""
-    code_graph = backend.get_code_graph()
-    if code_graph:
-        stats = code_graph.get_code_stats()
-        session.context["code_stats"] = stats
-```
-
-### 🚧 4. File Edit Operations (Future)
-
-**Status**: Planned
-
-Hook into edit operations to inject related memories:
-
-```rust
-# Before file edit
-def get_file_context(file_path: str) -> dict:
-    """Get memories and code context for file."""
-    # Query memories linked to this file
-    # Include related functions and classes
-    # Return context for agent
-```
+When `RetrievalQuery.include_code_context` is enabled, `_enrich_with_code_context()`
+queries Kuzu for `RELATES_TO_FILE_*` and `RELATES_TO_FUNCTION_*` links,
+formats the related code and adds it to memory metadata.
 
 ## Testing
 
@@ -318,25 +259,6 @@ python examples/code_context_injection_demo.py
 # Run simple test
 python examples/simple_code_context_test.py
 ```
-
-## Success Criteria
-
-### ✅ Completed
-
-1. ✓ Memory retrieval can include related code files/functions
-2. ✓ Agent context includes code structure information
-3. ✓ Code context formatted for LLM consumption
-4. ✓ Tests validate code injection functionality
-5. ✓ Graceful fallback for non-Kuzu backends
-6. ✓ Performance requirements met (<100ms enrichment)
-
-### 🚧 Future Enhancements
-
-1. ⏳ Integrate with agent memory hooks
-2. ⏳ Add to session start/end workflows
-3. ⏳ Hook into file edit operations
-4. ⏳ Add caching for frequently queried code context
-5. ⏳ Support configurable context depth (1-hop, 2-hop traversal)
 
 ## Configuration
 
@@ -406,18 +328,3 @@ if code_graph:
 3. **Graceful fallback**: Non-Kuzu backends silently skip enrichment
 4. **Format for LLMs**: Markdown-style formatting optimized for language model consumption
 5. **Performance budget**: <100ms enrichment keeps total retrieval under 150ms
-
-### Future Considerations
-
-1. **Vector embeddings**: Add semantic code search
-2. **Multi-hop traversal**: Support configurable depth (1-hop, 2-hop, etc.)
-3. **Caching**: Cache code context for frequently queried memories
-4. **Streaming**: Stream code context for large results
-5. **Filtering**: Allow filtering code context by file type, complexity, etc.
-
----
-
-**Implementation**: Week 5-6
-**Version**: 1.0
-**Status**: Complete
-**Performance**: <100ms enrichment, <150ms total retrieval
