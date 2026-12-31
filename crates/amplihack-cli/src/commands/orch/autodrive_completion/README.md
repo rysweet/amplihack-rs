@@ -26,7 +26,7 @@ The public CLI is `amplihack orch helper autodrive-completion-{prepare,seal,writ
   `MINOR_ONLY` completion returns `DONE`, `source=objective-completion` and
   `evaluator_invoked=false`. An atomic receipt prevents repeat dispatch.
 
-`evaluate` is never refused, because a refusal would end the drive with
+`evaluate` is never refused, because refusing it ended the whole drive with
 `INVALID_DECISION`. Only a completion claim that the evidence cannot carry is
 refused. The evaluator runs with typed process
 arguments, file-backed context, the captured sibling depth and inherited policy
