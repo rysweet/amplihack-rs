@@ -1307,7 +1307,9 @@ still ends at that reset. An unreadable reset starts a capacity wait with no
 deadline, and an organisation spend limit with no reset starts a
 [login-change wait](./profile-command.md#login-change-wait) with no deadline;
 each ends when a login has room or the login changes. `false` or `0` turns the
-wait off, and a limit is then passed up at once as `skipped reason=disabled`.
+wait off, and a limit is then passed up at once as `skipped reason=disabled`,
+with exit status `83` and one
+[reason line](./usage-limit-waits.md#a-launch-that-was-turned-away).
 It is the only usage-limit wait setting: no variable sets how long a wait
 lasts ([AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS](#amplihack_usage_limit_max_wait_secs)
 is not read). Overrides the config files; empty means unset; an invalid

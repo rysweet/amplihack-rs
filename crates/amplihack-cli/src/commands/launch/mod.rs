@@ -160,6 +160,7 @@ use power_steering::maybe_prompt_re_enable_power_steering_with;
 
 use crate::binary_finder::BinaryInfo;
 use crate::bootstrap;
+use crate::commands::turned_away;
 use crate::docker::{DockerDetector, DockerManager};
 use crate::env_builder::EnvBuilder;
 use crate::launcher::ManagedChild;
@@ -641,7 +642,7 @@ fn run_launch_core(
     let codex_binary = if tool == "codex" && prevalidated_binary.is_none() {
         Some(
             bootstrap::ensure_tool_available(tool, override_origin)
-                .with_context(|| missing_binary_context(tool))?,
+                .map_err(|error| program_unavailable(tool, error))?,
         )
     } else {
         None
@@ -697,7 +698,7 @@ fn run_launch_core(
                     ) {
                         return Err(gate);
                     }
-                    return Err(error.context(missing_binary_context(tool)));
+                    return Err(program_unavailable(tool, error));
                 }
             },
         },
@@ -1128,7 +1129,7 @@ fn run_launch_core(
                 // The tool and its package, not claude's: this path runs for
                 // copilot and codex too.
                 let package = crate::bootstrap::npm_package_for_install(tool).unwrap_or(tool);
-                anyhow::bail!(
+                let error = anyhow::anyhow!(
                     "{}",
                     crate::launcher::enrich_spawn_error(
                         raw_os_error,
@@ -1138,6 +1139,14 @@ fn run_launch_core(
                             .rejection_report(tool, package),
                     )
                 );
+                let missing = err
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                return Err(if missing {
+                    turned_away::launch_error(turned_away::Reason::ProgramUnavailable, error)
+                } else {
+                    error
+                });
             }
         };
 
@@ -1857,6 +1866,15 @@ fn describe_child_signal(signal: i32) -> String {
         );
     }
     message
+}
+
+/// The launch error for a `tool` of which no runnable program was resolved:
+/// the turn never began, so the launch was turned away.
+fn program_unavailable(tool: &str, error: anyhow::Error) -> anyhow::Error {
+    turned_away::launch_error(
+        turned_away::Reason::ProgramUnavailable,
+        error.context(missing_binary_context(tool)),
+    )
 }
 
 /// Error context for "the tool could not be found", with the one explanation

@@ -183,6 +183,17 @@ pub(crate) enum LimitKind {
 }
 
 impl LimitKind {
+    /// The one word a log line's `limit=` or `kind=` field names this kind
+    /// with.
+    pub(crate) fn token(self) -> &'static str {
+        match self {
+            LimitKind::Session => "session",
+            LimitKind::Weekly => "weekly",
+            LimitKind::Spend => "spend",
+            LimitKind::Credits => "credits",
+        }
+    }
+
     /// The words a log line names this kind with: fixed text, one per
     /// variant. `Spend`'s wording is what 1.2.193 wrote, so the spend ALERT
     /// line is unchanged byte for byte.

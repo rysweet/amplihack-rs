@@ -115,7 +115,9 @@ fn implicit_recipe_uses_live_host_config_when_waiting_is_disabled() {
         .env("AMPLIHACK_CLAUDE_PROFILE", "")
         .env("LIMIT_EXIT", "7");
     let out = f.run(&mut cmd);
-    assert_eq!(out.status.code(), Some(7), "{}", describe(&out));
+    // A limit with the wait off is a turned-away launch, whatever status the
+    // client gave.
+    assert_eq!(out.status.code(), Some(83), "{}", describe(&out));
     assert_eq!(f.count("0"), 1);
     assert_live_host_attempt(&f, 1);
 }

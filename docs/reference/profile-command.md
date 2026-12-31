@@ -6638,8 +6638,10 @@ never later than five hours from now. A note naming both profiles goes to
 stderr, and the step runs again under the next eligible profile. Each
 remaining profile is tried at most once per step. When none is left, the
 [usage-limit wait](#usage-limit-wait) runs if it is enabled. Otherwise the
-last attempt's output and exit code are passed back unchanged, and the
-recipe runner reports the usage limit and ends the run.
+last attempt's output is passed back unchanged, with its exit code, or, in a
+recipe step with the wait off, with
+[exit status `83`](./usage-limit-waits.md#a-launch-that-was-turned-away), and
+the recipe runner reports the usage limit and ends the run.
 
 Reruns happen at the step-launch layer: inside the nested
 `amplihack claude -p` that each agent step runs. The recipe runner's retry
@@ -17412,13 +17414,20 @@ A launch is supervised for the wait when all of these hold:
 4. `AMPLIHACK_NONINTERACTIVE` is exactly `1` (`amplihack recipe run` sets
    it for every step). The [settings](#usage-limit-wait-settings) are read
    only after this check;
-5. the wait is enabled; and
+5. without an inherited profile, or with auto-switch off, nothing more is
+   asked: a recipe step is supervised with the wait on or off, so that a
+   limit can be reported as
+   [turned away](./usage-limit-waits.md#a-launch-that-was-turned-away); and
 6. the mode is not `--docker` or `--auto`. With an inherited profile those
    modes are refused earlier, so this matters only without one.
 
-When checks 1 to 5 pass but the step cannot be supervised (check 6, or a
+With the wait off a supervised step runs once; it waits for nothing. A step
+with an inherited profile and auto-switch on is supervised whether or not
+check 4 holds.
+
+When checks 1 to 4 pass but the step cannot be supervised (check 6, or a
 scratch directory failure), the launch writes `skipped reason=not_supervised`
-once and runs unsupervised. That launch inherits fd 0 whole: no
+once, if the wait is on, and runs unsupervised. That launch inherits fd 0 whole: no
 prompt copier has read anything, because one reads only once a first attempt
 is running; see [Stdin handling](#stdin-handling).
 
@@ -17630,7 +17639,10 @@ After an attempt hits a usage limit, in this order:
    if the prompt could not be read to its end;
 4. the wait turned off by `recipe.usage_limit_wait = false` or
    `AMPLIHACK_USAGE_LIMIT_WAIT=0`: `skipped reason=disabled`, and the result
-   is passed up. This is the one configured ending, and it is intended;
+   is passed up, with
+   [exit status `83`](./usage-limit-waits.md#a-launch-that-was-turned-away)
+   when the output carries a limit message. This is the one configured ending,
+   and it is intended;
    `CI` does not turn the wait off;
 5. the output carries no limit message in a harness's shape
    (`skipped reason=no_limit_message`), or the prompt is piped and could not
@@ -18970,7 +18982,8 @@ the user or project `config.toml`, or with the variable, which outranks the
 files. The variable takes `true`, `false`, `1` or `0`; an invalid value is
 reported by the config loader, by the variable's name only, and ignored.
 `false` or `0` turns the wait off, and a limit is passed up at once as
-`skipped reason=disabled`.
+`skipped reason=disabled`, with
+[exit status `83`](./usage-limit-waits.md#a-launch-that-was-turned-away).
 
 It is the only setting. A wait has no length: a wait for a stated reset ends
 at that reset plus 120 s, or sooner on room or a login change, and a capacity

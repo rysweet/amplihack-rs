@@ -66,7 +66,7 @@ A limit never ends a supervised step. These end a step that has met one:
 |--------|--------|
 | A stop signal | Returns at once, also during a wait. |
 | The session ends | Nothing is left to continue. |
-| `recipe.usage_limit_wait = false` or `AMPLIHACK_USAGE_LIMIT_WAIT=0` | The operator turned the wait off, so the limit result is passed up at once (`skipped reason=disabled`). This is intended ([below](#turning-the-wait-off)). |
+| `recipe.usage_limit_wait = false` or `AMPLIHACK_USAGE_LIMIT_WAIT=0` | The operator turned the wait off, so the limit result is passed up at once (`skipped reason=disabled`), with exit status `83`. This is intended ([below](#turning-the-wait-off)). |
 | `skipped reason=no_limit_message` | The output carried no message in a harness's limit shape, so it is not a limit. |
 | `failed reason=prompt_cut_short` | The step's prompt came on a pipe and could not be read to its end. This is a lost prompt, not a limit ending ([below](#a-prompt-that-could-not-be-read-to-its-end)). |
 
@@ -86,12 +86,58 @@ key or its variable; only an operator does.
 `CI=true` does not disable waits. Tools set it to suppress prompts, including
 the delegation layer for every delegated `claude -p`.
 
+A recipe `-p` step is supervised with the wait off too, so that amplihack can
+read the limit. It runs once, with nothing added to wait or retry. As for
+every supervised step, its standard output is held until the step ends, and a
+piped prompt is copied.
+
+### A launch that was turned away
+
+`amplihack <program>` exits `83` when a launch was turned away: the turn did no
+work that a second attempt would repeat. It writes one line on standard error
+with the reason:
+
+```
+amplihack.launch.turned_away reason=<reason>[ kind=<kind>][ reset=<instant>]
+```
+
+| Field | Values |
+|-------|--------|
+| `reason` | `usage_limit`, `rate_limit`, `sign_in_rejected` or `program_unavailable` |
+| `kind` | Only with `usage_limit`: `session`, `weekly`, `spend` or `credits` |
+| `reset` | Only with `usage_limit`, when the limit message stated a reset: UTC, such as `2026-10-18T15:30:00Z` |
+
+The fields are in this order. The line holds no account, profile, path or
+program name and no text of the client.
+
+| `reason` | When |
+|----------|------|
+| `usage_limit` | A recipe `-p` step with the wait off met a limit message, and no login of the same program could take it. |
+| `rate_limit` | A recipe `-p` step with the wait off failed on a 429 report. |
+| `sign_in_rejected` | A supervised step failed because the client rejected the sign-in, with the wait on or off. |
+| `program_unavailable` | No runnable program was found, or the file to start does not exist. Every `amplihack <program>` launch reports this, a launch by a person too. |
+
+`usage_limit`, `rate_limit` and `sign_in_rejected` are read from the output of
+a failed attempt where a limit is read: a line of standard error, or the last
+non-empty line of standard output.
+
+A turn that ran and failed for another cause keeps its own exit status and
+writes no such line. So does a step told to stop by a signal (`128` plus the
+signal), a step whose prompt was cut short, output with a limit word but no
+limit message, and a step that
+[harness overflow](#harness-overflow) has already run on another harness. With
+the wait on, a usage limit is waited for and a 429 is passed up with the
+client's own status.
+
 ### A step that is not supervised
 
 When the supervisor cannot start (Docker or auto mode, no profile store, no
 private scratch directory, no stop-signal handler, or a first attempt that
 never spawned), the step writes `skipped reason=not_supervised` and runs once
-as a plain launch, which waits for nothing. The stop-signal handlers and the
+as a plain launch, which waits for nothing and reports no limit: a limit there
+ends with the client's own status, not `83`, and `skipped
+reason=not_supervised` is written only while the wait is on. A launch with
+`--profile` is not supervised either. The stop-signal handlers and the
 socket they write to, which wakes a wait on a stop signal, are made together,
 so a supervisor that cannot make the socket stands down in the same way
 (`warning: the usage-limit wait cannot supervise this step (cannot catch stop
@@ -648,8 +694,8 @@ warning: AMPLIHACK_USAGE_LIMIT_MAX_WAIT_SECS is no longer read. A usage-limit wa
 The one setting is
 [recipe.usage_limit_wait](./user-config.md#recipeusage_limit_wait)
 (`AMPLIHACK_USAGE_LIMIT_WAIT`). `false` or `0` turns the wait off, and the
-limit is passed up at once as `skipped reason=disabled`
-([Turning the wait off](#turning-the-wait-off)).
+limit is passed up at once as `skipped reason=disabled`, with exit status
+`83` and a reason line ([A launch that was turned away](#a-launch-that-was-turned-away)).
 
 ## Codex limit messages
 
@@ -739,6 +785,14 @@ reset. When the login changed to one with room while the step was failing,
 the step retries on its own harness first, as it does without overflow. With
 the wait turned off (`recipe.usage_limit_wait = false`) a step that meets a
 limit ends as it does without overflow, because there is no wait to replace.
+
+For one usage limit a step is moved at most once. A move to another login of
+the same program comes first, then harness overflow, then the wait, or exit
+status `83` with the wait off. A step for which overflow has started an attempt
+never ends with `83`: it ends with that attempt's result, or, when that attempt
+met a limit or a rejected sign-in of its own, as this page describes under
+[A limit on the overflow harness](#a-limit-on-the-overflow-harness). A caller
+that names its own stand-ins sets `AMPLIHACK_OVERFLOW_HARNESSES=off`.
 
 The overflow attempt is a new run of the whole step: the same prompt, the
 same tier and the same working directory, on the other harness. A step never
@@ -862,6 +916,9 @@ output, login, host or path.
 ## Limits of this behaviour
 
 - A Codex step launched directly does not wait.
+- `amplihack codex`, `copilot`, `gemini` and `agy` launches do not report a
+  limit, a rate limit or a rejected sign-in by exit status `83`. They report
+  only `program_unavailable`.
 - A forged `session` or `weekly` line can keep a step waiting for up to five
   hours or seven days, and a forged `spend` line until its stated reset,
   within 62 days. It keeps

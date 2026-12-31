@@ -2318,7 +2318,8 @@ fn each_candidate_is_tried_once_then_the_last_failure_is_passed_back() {
     let mut c = f.nested("X");
     c.env("LIMITED", "X Y Z");
     let out = f.run(&mut c);
-    assert_eq!(out.status.code(), Some(1));
+    // With the wait off the limit is a turned-away launch.
+    assert_eq!(out.status.code(), Some(83));
     assert_eq!(f.attempts(), vec!["X", "Y", "Z"]);
     assert_eq!(claude_stdout(&out), "partial output from Z\n");
     let stderr = text(&out.stderr);
@@ -2333,6 +2334,7 @@ fn each_candidate_is_tried_once_then_the_last_failure_is_passed_back() {
             !l.trim().is_empty()
                 && !l.starts_with("amplihack.recipe.usage_limit_wait ")
                 && !l.ends_with(" not handed to the rotator (no rotate ledger)")
+                && !l.starts_with("amplihack.launch.turned_away ")
         })
         .unwrap();
     assert!(
@@ -2361,7 +2363,8 @@ fn marker_followed_by_another_stderr_line_reruns() {
         &format!("{LIMIT_MARKER}|{}\nError: request failed", now() + 600),
         1,
     );
-    assert_eq!(out.status.code(), Some(1));
+    // With the wait off the limit is a turned-away launch.
+    assert_eq!(out.status.code(), Some(83));
     assert_eq!(f.attempts(), vec!["X", "Y", "Z"]);
     assert!(
         text(&out.stderr).contains(
@@ -2427,7 +2430,8 @@ fn usage_limit_with_switch_off_is_passed_straight_back() {
     let mut c = f.nested("X");
     c.env("LIMITED", "X");
     let out = f.run(&mut c);
-    assert_eq!(out.status.code(), Some(1));
+    // Passed back at once, as a turned-away launch: the wait is off too.
+    assert_eq!(out.status.code(), Some(83));
     assert_eq!(f.attempts(), vec!["X".to_string()]);
     assert!(
         !f.state().exists(),
@@ -2497,7 +2501,7 @@ fn off_changes_nothing() {
     let mut c = f.nested("X");
     c.env("LIMITED", "X");
     let out = f.run(&mut c);
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(83), "a limit with the wait off");
 
     assert!(!f.state().exists(), "off must not create .auto-switch.d");
     assert_eq!(
@@ -2516,8 +2520,11 @@ fn off_changes_nothing() {
             rec.contains(&format!("{SUPERVISED_ENV}=<unset>\n")),
             "{rec}"
         );
-        assert!(
+        // X ran last as a recipe step, which is supervised with the wait off
+        // too; a `--profile` launch never is.
+        assert_eq!(
             rec.contains(&format!("{STEP_SUPERVISED_ENV}=<unset>\n")),
+            p == "Y",
             "{rec}"
         );
         assert!(

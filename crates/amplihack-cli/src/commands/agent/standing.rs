@@ -104,7 +104,7 @@ pub enum AfterExit {
 /// `signalled` is whether the wrapper has had SIGHUP or SIGTERM,
 /// `ended_marker` whether the session's SessionEnd marker is on disk, and
 /// `result` what the launch returned. Claude Code's own exit status comes
-/// back as an error that carries it (`command_error::exit_code`); a signal
+/// back as an error that carries it (`command_error::child_exit_code`); a signal
 /// that killed it comes back as the status `128 + N`.
 pub fn after_exit(
     standing: bool,
@@ -118,7 +118,7 @@ pub fn after_exit(
         AfterExit::OwnerEnded
     } else if result
         .as_ref()
-        .is_err_and(|e| crate::command_error::exit_code(e).is_none())
+        .is_err_and(|e| crate::command_error::child_exit_code(e).is_none())
     {
         AfterExit::LaunchFailed
     } else {

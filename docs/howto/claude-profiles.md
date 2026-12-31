@@ -1689,8 +1689,9 @@ problems, so they are not rerun either.
 Each profile is tried at most once per step. When none is left, the step
 waits for the limit to reset and runs once more, as described in
 [Waiting for a usage-limit reset](#waiting-for-a-usage-limit-reset). With
-that wait turned off, the last attempt's output and exit code are passed
-back, and the recipe run stops with the usual usage-limit message. With the
+that wait turned off, the last attempt's output is passed back with
+[exit status `83`](../reference/usage-limit-waits.md#a-launch-that-was-turned-away),
+and the recipe run stops with the usual usage-limit message. With the
 switch off, the wait still applies; with both off, a usage limit ends the
 run.
 
@@ -2693,8 +2694,9 @@ export AMPLIHACK_USAGE_LIMIT_WAIT=0
 ```
 
 With the wait off, a limit ends the step at once with
-`skipped reason=disabled`, and the run is recorded as resumable with the cause
-`usage_limit`.
+`skipped reason=disabled` and
+[exit status `83`](../reference/usage-limit-waits.md#a-launch-that-was-turned-away),
+and the run is recorded as resumable with the cause `usage_limit`.
 
 There is no setting for how long a wait lasts. A wait for a stated reset ends
 at the reset plus two minutes, however far away; a weekly limit is waited for
@@ -2712,9 +2714,9 @@ and the variable in
 
 ### Limits of the wait
 
-- **Standard output is held back.** While the wait is on, a recipe step's
-  standard output is printed when the step ends, even for steps that never
-  hit a limit. Error output still streams.
+- **Standard output is held back.** A recipe step's standard output is
+  printed when the step ends, with the wait on or off, even for steps that
+  never hit a limit. Error output still streams.
 - **Piped input is replayed from a copy kept in memory.** A recipe agent
   step is given its prompt on stdin, so the supervisor keeps a copy of that
   prompt in memory as it arrives and gives every attempt the same bytes. A

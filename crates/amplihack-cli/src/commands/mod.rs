@@ -38,6 +38,7 @@ pub mod session_tree;
 #[cfg(unix)]
 pub mod sessions;
 pub mod signal;
+pub mod turned_away;
 pub mod usage;
 pub mod uvx_help;
 pub mod wait;

@@ -191,7 +191,12 @@ fn settings_are_not_read_unless_noninteractive_is_exactly_one() {
         let f = Fixture::new();
         let mut c = f.step();
         c.env("AMPLIHACK_NONINTERACTIVE", v);
-        assert_today(&f, &f.run(&mut c));
+        // Not a recipe step, so nothing supervises it: the client's status
+        // passes through.
+        let out = f.run(&mut c);
+        assert_eq!(out.status.code(), Some(1), "{}", describe(&out));
+        assert_eq!(f.count("0"), 1, "one invocation, as before");
+        assert!(wait_lines(&out).is_empty(), "{:?}", wait_lines(&out));
     }
 }
 

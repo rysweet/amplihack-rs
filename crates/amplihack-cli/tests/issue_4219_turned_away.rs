@@ -51,58 +51,58 @@ fn assert_own_status(f: &Fixture, out: &Output, code: i32) {
 
 #[test]
 fn each_limit_sentence_with_the_wait_off_is_turned_away() {
-    // The sentence, and the reason line's fields after `reason=usage_limit `.
-    // `None` for a reset: the line states one, whose instant the sentence
-    // gives relative to the fixture's clock.
-    let cases: &[(&str, &str, Option<&str>)] = &[
-        (LIMIT_TEXT, "session", Some("2026-10-18T15:30:00Z")),
+    // The sentence, the reason line's `kind=`, and its `reset=`, empty when
+    // the sentence states none.
+    let cases: &[(&str, &str, &str)] = &[
+        (LIMIT_TEXT, "session", "2026-10-18T15:30:00Z"),
         (
             "You've hit your 5-hour limit · resets 8:30am (America/Los_Angeles)",
             "session",
-            Some("2026-10-18T15:30:00Z"),
+            "2026-10-18T15:30:00Z",
         ),
-        (WEEKLY_TEXT, "weekly", None),
+        // "Oct 8" is past on the fixture's clock, so it is next year's.
+        (WEEKLY_TEXT, "weekly", "2027-10-08T07:00:00Z"),
         (
             "You've hit your Opus limit · resets 8:30am (America/Los_Angeles)",
             "session",
-            Some("2026-10-18T15:30:00Z"),
+            "2026-10-18T15:30:00Z",
         ),
         (
             "You've hit your Sonnet limit · resets 8:30am (America/Los_Angeles)",
             "session",
-            Some("2026-10-18T15:30:00Z"),
+            "2026-10-18T15:30:00Z",
         ),
         (
             "You've hit your Fable limit · resets 8:30am (America/Los_Angeles)",
             "session",
-            Some("2026-10-18T15:30:00Z"),
+            "2026-10-18T15:30:00Z",
         ),
-        (SPEND_TEXT, "spend", Some("")),
+        (SPEND_TEXT, "spend", ""),
         (
             "Your workspace is out of credits. Add credits to continue.",
             "credits",
-            Some(""),
+            "",
         ),
         (
             "usage limit reached. You've reached your usage limit",
             "session",
-            Some(""),
+            "",
         ),
-        ("You've hit your usage limit.", "session", Some("")),
+        ("You've hit your usage limit.", "session", ""),
         (
             "service rate limit; retry later or check account quota",
             "session",
-            Some(""),
+            "",
         ),
         (
             "Gemini usage limit (session): quota exceeded · resets 2026-10-18T15:30:00Z",
             "session",
-            Some("2026-10-18T15:30:00Z"),
+            "2026-10-18T15:30:00Z",
         ),
         (
             "agy usage limit (weekly): quota exhausted · resets 2026-10-20T00:00:00Z",
             "weekly",
-            Some("2026-10-20T00:00:00Z"),
+            "2026-10-20T00:00:00Z",
         ),
     ];
     for &(sentence, kind, reset) in cases {
@@ -119,13 +119,8 @@ fn each_limit_sentence_with_the_wait_off_is_turned_away() {
         assert_eq!(lines.len(), 1, "{sentence}: {}", describe(&out));
         let head = format!("reason=usage_limit kind={kind}");
         match reset {
-            Some("") => assert_eq!(lines[0], head, "{sentence}"),
-            Some(at) => assert_eq!(lines[0], format!("{head} reset={at}"), "{sentence}"),
-            None => assert!(
-                lines[0].starts_with(&format!("{head} reset=2026-")),
-                "{sentence}: {}",
-                lines[0]
-            ),
+            "" => assert_eq!(lines[0], head, "{sentence}"),
+            at => assert_eq!(lines[0], format!("{head} reset={at}"), "{sentence}"),
         }
         assert_eq!(
             wait_lines(&out),
@@ -173,6 +168,17 @@ fn a_missing_program_is_turned_away_for_another_program() {
     assert_eq!(out.status.code(), Some(STATUS), "{}", describe(&out));
     assert_eq!(reasons(&out), vec!["reason=program_unavailable"]);
     assert!(text(&out.stderr).contains("error: "), "{}", describe(&out));
+}
+
+#[test]
+fn a_missing_codex_is_turned_away() {
+    let f = Fixture::new();
+    let mut c = f.cmd(&["codex", "--", "exec", "-"]);
+    c.env("AMPLIHACK_CODEX_BINARY_PATH", f.root.join("absent"))
+        .env("CODEX_BINARY_PATH", f.root.join("absent"));
+    let out = f.run(&mut c);
+    assert_eq!(out.status.code(), Some(STATUS), "{}", describe(&out));
+    assert_eq!(reasons(&out), vec!["reason=program_unavailable"]);
 }
 
 #[test]

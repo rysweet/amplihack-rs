@@ -41,6 +41,7 @@ use crate::commands::profile::rotate;
 use crate::commands::profile::store::ProfileStore;
 use crate::commands::profile::usage_cmd;
 use crate::commands::recipe::run::limit_patterns::Harness;
+use crate::commands::turned_away;
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -445,10 +446,10 @@ pub(crate) struct Switch<'a> {
 }
 
 /// Runs a launch that inherited a profile under supervision. `None` when
-/// neither auto-switch nor the wait applies; otherwise as [`run`].
+/// auto-switch is off and this is not a recipe step; otherwise as [`run`].
 ///
 /// `overflow` reads the step's overflow context (issue #1621), and is called
-/// only for a step that is supervised.
+/// only for a supervised step that may wait or has auto-switch on.
 pub(crate) fn supervise(
     store: &ProfileStore,
     inherited: ProfileName,
@@ -456,10 +457,11 @@ pub(crate) fn supervise(
     overflow: impl FnOnce() -> Option<harness_overflow::Step>,
 ) -> Result<Option<i32>> {
     let eff = config::effective(store.root());
-    if !eff.on && !waiter.enabled() {
+    if !eff.on && !waiter.applies() {
         return Ok(None);
     }
-    let waiter = waiter.with_overflow(overflow());
+    let overflow = (eff.on || waiter.enabled()).then(overflow).flatten();
+    let waiter = waiter.with_overflow(overflow);
     // Auto-switch off creates nothing under the profile root (#1618).
     let switch = if eff.on {
         Some(Switch {
@@ -798,10 +800,30 @@ fn attempts(
                         *ran = Ran::Overflow(target.harness, reason);
                         return finish_overflow(done, &mut stdin);
                     }
-                    Overflowed::Spent | Overflowed::NotRun => {}
+                    Overflowed::Spent => overflow_spent = true,
+                    Overflowed::NotRun => {}
                 }
             }
-            return finish(attempt, None, &mut stdin);
+            // A launch that was turned away says so by its status: a
+            // rejected login, or a 429 on a recipe step that may not wait.
+            // Never for a step the launcher has already moved to another
+            // harness, or that was told to stop or given part of its prompt.
+            stdin.settle();
+            let turned_away =
+                if overflow_spent || signals.received().is_some() || stdin.prompt_cut_short() {
+                    None
+                } else if output.login_rejected() {
+                    Some(turned_away::Reason::SignInRejected)
+                } else if waiter.applies() && !waiter.enabled() && output.rate_limited() {
+                    Some(turned_away::Reason::RateLimit)
+                } else {
+                    None
+                };
+            let code = turned_away.map(|why| {
+                turned_away::report(&why);
+                turned_away::TURNED_AWAY_EXIT
+            });
+            return finish(attempt, code, &mut stdin);
         }
         // Issue #2816: the copier knows at once when the prompt could not be
         // read to its end, but `for_attempt` only asks when a rerun is
@@ -1099,6 +1121,20 @@ fn attempts(
             // to the retry as it arrives.
             match waiter.after_limit(wait, n, &signals, &probe, &mut || stdin.replay(), resumed) {
                 AfterLimit::Finish(code) => return finish(attempt, code, &mut stdin),
+                AfterLimit::TurnedAway => {
+                    // A marker with no limit message is not a limit, and
+                    // keeps the attempt's status.
+                    stdin.settle();
+                    let code = limited
+                        .as_ref()
+                        .and_then(|lim| lim.block)
+                        .filter(|_| !overflow_spent && !stdin.prompt_cut_short())
+                        .map(|(kind, reset)| {
+                            turned_away::report(&turned_away::Reason::UsageLimit { kind, reset });
+                            turned_away::TURNED_AWAY_EXIT
+                        });
+                    return finish(attempt, code, &mut stdin);
+                }
                 AfterLimit::Retry => {
                     attempt.discard();
                     profile = retry_profile(switch.as_ref(), &waiter);
