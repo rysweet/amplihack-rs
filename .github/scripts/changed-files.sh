@@ -97,8 +97,10 @@ while IFS= read -r -d '' path; do
       if [[ $path == amplifier-bundle/tools/statusline.sh ]]; then build=true; fi
       ;;
     docs/*|changelog.d/*|mkdocs.yml|LICENSE|crates/*/README.md|bins/*/README.md) ;;
+    # Rust tests that the macOS check compiles, also from outside its crates.
     crates/*/tests/*|crates/*_tests/*|crates/*_tests.rs|crates/*/tests.rs|crates/*/tests_*.rs|\
-    tests/support/*.rs|tests/integration/recipe_step_body.rs|tests/golden/*.rs)
+    tests/support/*.rs|tests/integration/recipe_step_body.rs|tests/golden/*.rs|\
+    bins/amplihack-hooks/tests/support/compiled_reflection_fixture.rs)
       build=true rust=true test=true ;;
     tests/golden/*) test=true ;;
     bins/*/tests/*|tests/*.rs)

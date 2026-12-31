@@ -11,12 +11,14 @@ The published site lives at
 
 Documentation under `docs/` is built with MkDocs (Material theme) and
 published to GitHub Pages via the workflow defined in
-`.github/workflows/docs.yml`. Two jobs run on every push and pull request:
+`.github/workflows/docs.yml`. The workflow starts when a push to `main` or a
+pull request changes `docs/`, `mkdocs.yml`, the root `README.md` or the workflow
+itself, and when it is started by hand. It has two jobs:
 
 - **`build`** — runs `mkdocs build --strict` to validate the docs site.
   Strict mode fails on broken links, missing nav targets, and unrecognised
-  references. This job runs for both `push` and `pull_request` events so
-  every PR gets validated before merge.
+  references. This job runs for both `push` and `pull_request` events, so
+  a change to the docs is validated before merge.
 - **`deploy`** — runs **only on push to `main`** (gated by
   `if: github.event_name == 'push'`). It uses
   `actions/configure-pages@v5` and `actions/deploy-pages@v4` with OIDC to
@@ -65,8 +67,9 @@ pointing at the published site.
 
 ### `build` job
 
-- Triggers: every `push` and every `pull_request` touching `docs/**`,
-  `mkdocs.yml`, or the workflow file itself.
+- Triggers: every `push` to `main` and every `pull_request` touching
+  `docs/**`, `mkdocs.yml`, the root `README.md`, or the workflow file itself,
+  and a run started by hand.
 - Runs `mkdocs build --strict`. Any broken internal link, missing nav
   target, or duplicate anchor causes the job (and therefore the PR check)
   to fail.

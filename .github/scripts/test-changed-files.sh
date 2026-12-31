@@ -115,7 +115,9 @@ pr 'build rust test' crates/a/tests/example.rs
 pr 'build rust test' tests/support/example.rs
 pr 'build rust test' tests/integration/recipe_step_body.rs
 pr 'build rust test' tests/golden/run_golden.rs
+pr 'build rust test' bins/amplihack-hooks/tests/support/compiled_reflection_fixture.rs
 pr 'rust test' tests/integration/example.rs
+pr 'rust test' bins/b/tests/example.rs
 pr "$bundle" amplifier-bundle/recipes/example.yaml
 pr "$bundle" docs/claude/commands/x.md
 pr "build $bundle" amplifier-bundle/tools/statusline.sh
