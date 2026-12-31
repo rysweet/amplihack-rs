@@ -304,7 +304,7 @@ effort = "high"
 ```
 
 A concrete model id written by hand on a step (`--model claude-opus-5-6[1m]`
-rather than a tier word) gets no tier, no effort and no record line, as before:
+rather than a tier word) gets no tier, no effort and no record line:
 `--effort` appears only where a tier word was present.
 
 ### A Claude Code that does not accept `--effort`
@@ -513,7 +513,7 @@ private directory under the run directory, and gives the runner that directory
 as its **first `-R`**. The patch is one line per named step: that step's own
 `model:` line is rewritten, or added if it had none, to one of the three words.
 With no `[step_tiers]` configured nothing is staged, no extra argument is
-added, and the run behaves as before.
+added, and no step's tier changes.
 
 `-R` is the delivery route because it is the only one that wins. The runner
 resolves a recipe name from its `-R` directories first, then an anchored search

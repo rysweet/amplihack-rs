@@ -318,7 +318,7 @@ target is left behind until the "checkout gone" rule of a newer binary, or the
 wrapper's TTL reclaim, removes it.
 
 Targets recorded by older wrappers carry a `-run-<run id>` suffix and a
-two- or three-field line. Cleanup handles them as before, by the run's
+two- or three-field line. Cleanup handles them by the run's
 eligibility and keep period. The TTL reclaim recognises both name forms.
 
 ## Reclaim rules

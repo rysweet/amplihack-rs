@@ -213,10 +213,8 @@ completed (or was a legitimate no-op). It is **bookkeeping**, so it degrades.
 The helper uses [shared workflow context transport](workflow-context-transport.md)
 for file-first and canonical namespaced input, with legacy-only fallback.
 Canonical malformed, empty or negative input cannot revive stale positive or
-no-op scalars. Its four response fields, String-valued booleans, exact positive
-verdict tokens and no-op/sentinel policies remain unchanged. The enforcer retains
-its separate synonym and literal-`true` policies; strict finalization still
-rejects insufficient implementation evidence.
+no-op scalars. The enforcer has separate synonym and literal-`true` policies;
+strict finalization rejects insufficient implementation evidence.
 
 ---
 
@@ -275,7 +273,7 @@ Rules:
 | SEC-INPUT-3 | Helper filenames are hard-coded literals; no dynamic construction. |
 | SEC-INPUT-4 | No `eval`, no `source` of untrusted input, no `${!var}` / `${var@P}` / chained-substitution constructs. |
 | SEC-DATA-1 | Degrade output is helper name + outcome only; no env or secret dumps. |
-| SEC-DATA-2 | `workflow_runtime_artifacts.sh` cleanup scope is unchanged: `path_is_tracked` fail-closed guard and linked-worktree gating are preserved; no `rm -rf` widening. |
+| SEC-DATA-2 | `workflow_runtime_artifacts.sh` cleanup is limited by the `path_is_tracked` fail-closed guard and by linked-worktree gating. |
 | SEC-R5 | The degrade branch is guarded by `if [ -f "$H" ]; then … else WARN … fi` (the miss branch has no unconditional `exit`), so an unresolvable bookkeeping helper warns and the step continues rather than aborting. |
 
 ---

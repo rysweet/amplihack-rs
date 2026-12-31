@@ -338,7 +338,7 @@ the recorded folder is used: it is the folder the run actually uses.
 
 A run with no recorded `run_dir` (one started before the field existed, or a
 run whose pointer line was not kept in a log) is still looked up by run ID or
-session name through the work root in the environment, as it was before. It
+session name through the work root in the environment. It
 is not found by issue, because the issue lookup depends on the recorded
 pointer line.
 
@@ -709,7 +709,7 @@ The reason in brackets is the one the folder checks of `recipe guide` give for a
 
 A skipped run takes guidance by its session name, once the cause named in the
 message is repaired. With no live run for the pull request, the
-state folder is written, as it was before, so guidance can be given before a
+state folder is written, so guidance can be given before a
 drive starts.
 
 **Several folders.** Each folder written gets its own first line, in the order
@@ -885,12 +885,12 @@ The step's PostToolUse and UserPromptSubmit hooks run the internal command
 step has not been given yet, in the form shown above, and records them in a
 `guidance_injected` record with the step's `step_id`. The hook adds the block
 to the context it returns, after any context it already adds and one blank
-line. Hook output with no new entries is unchanged.
+line. With no new entries, the hook adds nothing.
 
 An entry is given to a step once: at launch, or by the first hook that runs
 after it was appended. The launcher records the entries it put in the prompt
 with the same `step_id`, so the hooks do not give them again. A step launched
-later has a new id and receives every entry at launch, as before. The hook
+later has a new id and receives every entry at launch. The hook
 takes an exclusive lock on each folder's `guidance.log`, in one fixed order,
 while it reads what the step was given and writes the record, so hooks of
 parallel tool calls give an entry once. The lock waits until it is free; there
@@ -907,7 +907,7 @@ Which launch forms have such a hook:
 
 A launch form that no prompt can take (an interactive Claude launch, Claude
 with an `--input-format` other than `text`, a Codex form other than
-`exec … -`, an interactive agy launch) is no longer a
+`exec … -`, an interactive agy launch) is not a
 `launch_form_unsupported` drop when it has a hook: its first prompt or tool
 call gives it the entries. A hook that runs still gives guidance, whatever the
 launch recorded.
@@ -1142,7 +1142,7 @@ guidance saved for pull request: /home/alice/.amplihack/state/auto-drive/https__
 status: appended; not yet read; no detached run for this pull request was found, and a run with the pull request in its context reads the pull request folder at its next agent step
 ```
 
-Scripts that need the path read the first line, whose format is unchanged.
+Scripts that need the path read the first line.
 Match the `status:` prefix and the `dropped by` prefix rather than the words
 after them.
 
@@ -1172,7 +1172,7 @@ not reachable while running: step 8c0e2a54-1f7d-4c56-9a39-2d1b6f0c7e15-9d2e4b6a8
 
 The format is `not reachable while running: step STEP_ID, TOOL
 (LAUNCH_FORM)[ agent AGENT] in run RUN_ID: DETAIL`. Match the prefix. The
-append itself is unchanged and the exit code stays 0.
+append still succeeds and the exit code is 0.
 
 **Running steps whose hook is not yet confirmed.** For each step that is
 still running, was judged at launch to have a hook (a `guidance_step_hooked`
@@ -1244,7 +1244,7 @@ message.
 
 The same escaping applies to every line the command prints, on stdout as well
 as stderr and on success as well as failure. The success line names the folder
-the entry was written to, and that folder is no longer taken only from the
+the entry was written to, and that folder can come from outside the
 caller's own environment, so it is escaped in the same way: a path printed back
 is never a way for a terminal sequence to reach the terminal.
 
@@ -1731,18 +1731,16 @@ or malformed surrogate escapes are rejected, including `"\uD83D"`,
 The parser tries YAML decoding first. If decoding fails, it tries JSON decoding
 on the original input, requiring a complete JSON document without trailing
 content. If both decoders fail, it returns the original YAML error. A schema
-error after successful YAML decoding does not trigger a JSON retry. Existing
-YAML syntax and scalar behaviour remain unchanged.
+error after successful YAML decoding does not trigger a JSON retry.
 
 Both decoding paths apply the same recipe validation. The original file and
 input limits remain 1,000,000 bytes, measured before escape decoding. Recipes
 require a top-level mapping, a string `name`, non-empty `steps` and non-blank,
-unique step identifiers. Field types and the supported explicit step types
-(`bash`, `agent` and `recipe`) remain unchanged, as does step-type inference.
+unique step identifiers. The supported explicit step types are `bash`, `agent`
+and `recipe`.
 Duplicate mapping keys are rejected at every depth, including context and
 additional fields. Keys that become equal after escape decoding also count
-as duplicates. Additional fields remain available in the parsed recipe;
-unknown-field and retired-field warning behaviour remains unchanged.
+as duplicates. Additional fields remain available in the parsed recipe.
 
 This encoding contract applies to CLI recipe parsing and pre-validation.
 Recipe execution passes the original file to `recipe-runner-rs`, whose parsing

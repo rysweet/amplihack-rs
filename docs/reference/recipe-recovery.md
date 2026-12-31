@@ -297,8 +297,8 @@ would re-read the same values and fail identically, so the step offers the
 agent the move it can actually make: hand off with the reason. Repairing the
 run's outcome belongs one step earlier, to `assess-finalization`, which is
 allowed exactly those two actions -- push the run branch, open the pull
-request -- and then decides the terminal state on what it did. A finished run no longer
-reaches recovery in error: the step reports the terminal state
+request -- and then decides the terminal state on what it did. A finished run does not
+reach recovery in error: the step reports the terminal state
 `assess-finalization` decided on the pushed head, the open pull request and its
 checks, which is a success with the request handed on when CI is still pending.
 `assess-finalization` runs with `continue_on_error: true` and takes no recovery

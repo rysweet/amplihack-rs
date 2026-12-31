@@ -527,8 +527,7 @@ the caller's scope. None of them calls `exit`. All are bash 3.2 compatible.
 | `0` | Local metadata block | Explicit number whose lookup failed (see above) |
 | `1` | Empty | Nothing selected; step-03 checks `create_issue` |
 
-Step-03 calls it in one line, in place of the old `gh issue view
-"$REF_ISSUE_NUM"` line:
+Step-03 calls it in one line:
 
 ```bash
 GH_TRACKING=$(select_github_tracking_issue) && { printf '%s\n' "$GH_TRACKING"; exit 0; }
@@ -844,8 +843,7 @@ The selection described above applies only to `github` hosts.
   `workflow_issue_create.sh` contains `gh issue create`.
 - `tests/integration/issue_815_804_local_tracking_extract_test.rs` and
   `tests/integration/issue_815_804_local_tracking_scope_args_test.rs` check
-  that the local metadata format and `derive_local_tracking_id` still behave
-  as before, apart from the anchored pattern.
+  the local metadata format and `derive_local_tracking_id`.
 - `tests/integration/workflow_prep_requirements_sanitizer_test.rs` checks that
   `workflow-prep` still filters launcher preference notices out of the task
   requirements after step-03 is edited.

@@ -152,7 +152,7 @@ backtick in its body. The refusal then says that it read the whole text and
 which of these was the reason. To avoid it, write the text to a file in one
 call and use the file in another, or run the removal in a call of its own.
 The whole-text decision does not look inside a quoted script, so
-`bash -c 'rm -rf .'` and `eval "rm -rf ."` are not refused, as before.
+`bash -c 'rm -rf .'` and `eval "rm -rf ."` are not refused.
 
 The hook checks relative paths against its starting directory. It cannot
 know the shell's eventual directory before execution, so it deliberately

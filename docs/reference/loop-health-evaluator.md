@@ -36,7 +36,7 @@ It is deliberately **not** an iteration counter. See
   - [The wait is visible in the recipe log](#the-wait-is-visible-in-the-recipe-log)
   - [When the wait does not lift the limit](#when-the-wait-does-not-lift-the-limit)
 - [Fail-safe guarantees](#fail-safe-guarantees)
-- [Worked example — terminal refusal](#worked-example--terminal-refusal)
+- [Worked example: terminal refusal](#worked-example-terminal-refusal)
 - [Tests](#tests)
 - [Related references](#related-references)
 
@@ -107,8 +107,8 @@ non-clean, so the model does not have to guess what the marker means.
 
 When `loop_clean_token` is empty, the evaluator applies the same rule to the
 reviewer verdict shown for this round in `loop_history`, if there is one;
-otherwise it decides as before. The quality, self-improvement and
-smart-reflect loops pass neither input, so their behaviour does not change.
+otherwise it decides on the rest of the evidence. The quality, self-improvement
+and smart-reflect loops pass neither input.
 
 The rule lives in the prompt only. Steps 03 and 04 do not compare the two
 inputs, and nothing about how the verdict is parsed changes. A caller that needs
@@ -582,7 +582,7 @@ caller that wants the numbers alone can invoke the collector directly. Its
 | `loop_findings_current` / `loop_findings_previous` | `""` | Newline-separated finding identifiers for the last two rounds. |
 | `loop_test_signal` / `loop_test_signal_previous` | `""` | Test result summaries for the last two rounds. |
 | `loop_ci_signal` / `loop_ci_signal_previous` | `""` | CI result summaries for the last two rounds. |
-| `loop_clean_token` | `""` | The verdict that makes a round clean for this loop: `CLEAN` (crusty) or `MERGE_READY` (merge-ready). `DONE` is legal only when `loop_round_verdict` equals it. Empty means: use the reviewer verdict for this round in `loop_history` if there is one, otherwise decide as before. |
+| `loop_clean_token` | `""` | The verdict that makes a round clean for this loop: `CLEAN` (crusty) or `MERGE_READY` (merge-ready). `DONE` is legal only when `loop_round_verdict` equals it. Empty means: use the reviewer verdict for this round in `loop_history` if there is one, otherwise decide on the rest of the evidence. |
 | `loop_round_verdict` | `""` | The reviewer's verdict for the round just finished, for example `CONCERNS` or `MERGE_READY`, or `MISSING` when the round wrote no record. A caller should pass it with every character outside `A-Za-z0-9_` removed; a non-clean verdict that would then equal the clean token (`CLEAN!`) arrives as `CLEAN_NONCANONICAL`. |
 | `loop_health_enforce` | `"true"` | When `"false"`, `STUCK` is reported loudly but exits `0`, leaving the stop entirely to the caller's `condition:`. |
 
@@ -798,7 +798,7 @@ amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=20
 amplihack.recipe.usage_limit_wait end reason=login changed
 ```
 
-A waiting step therefore no longer reads as a hung one: the log says what it
+A waiting step can be told from a hung one: the log says what it
 is waiting for, on which login and until when. The tokens are the ones the
 step's own stderr uses, so a capacity or login-change wait carries its
 `wait=` field here too, and a login-change wait, which only an organisation
@@ -938,7 +938,7 @@ No step in this brick declares a `timeout` or `timeout_seconds`, and the recipe
 declares no `default_step_timeout`. `repeated_duration_count` lets the
 evaluator see repeated durations without imposing a time limit.
 
-## Worked example — terminal refusal
+## Worked example: terminal refusal
 
 Example output from `step-01-collect-loop-evidence`:
 

@@ -178,7 +178,7 @@ nothing to stdout, it cannot affect that JSON.
 (guarded by `[ "${BASH_SOURCE[0]}" != "${0}" ]`). Sourcing the script with this
 seam defines `apply_pr_labels_best_effort` (and the other helpers) without
 running the wider publish machinery, so the helper can be unit-tested without a
-git remote. This seam is unchanged by the labeling simplification.
+git remote.
 
 ## Configuration examples
 

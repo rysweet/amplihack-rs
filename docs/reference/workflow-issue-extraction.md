@@ -340,8 +340,8 @@ to GitHub issue and PR patterns:
 | Local | `tracking_reference=local-*` or `tracking_issue=local-*` | Return the entire local reference |
 | Local legacy | `local-tracking:*` | Return the entire local reference |
 
-The remote `issue_number` output contract is unchanged: GitHub and Azure DevOps
-produce plain integers. Local tracking intentionally does not. See
+For a remote `issue_number`, GitHub and Azure DevOps produce plain integers.
+Local tracking intentionally does not. See
 [Multi-Provider Workflow Reference](multi-provider-workflow.md) for full
 details.
 

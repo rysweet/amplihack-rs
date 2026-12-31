@@ -69,7 +69,7 @@ repository's default branch. Finalize does not assume either of those. It
 checks the pull request against the base that pull request actually has, as
 described in [How finalize finds the base](#how-finalize-finds-the-base). A
 local `origin/HEAD` that is out of date, for example after the repository's
-default branch on GitHub changed to `dev`, no longer makes step-21 miss the
+default branch on GitHub changed to `dev`, does not make step-21 miss the
 pull request. On GitHub, before it creates anything, step-16 also looks for an
 open pull request from the branch into any base, and uses it instead of
 opening a second one; see
@@ -134,10 +134,10 @@ makes no extra GitHub call. The first rule that applies decides:
 
 | Order | Pull requests from the branch | What step-16 does |
 | ----- | ----------------------------- | ----------------- |
-| 1 | An open one into the resolved base | Uses it, as before. Open pull requests into other bases are ignored. |
+| 1 | An open one into the resolved base | Uses it. Open pull requests into other bases are ignored. |
 | 2 | Exactly one open one into another base | Uses it, and records its base as `base_branch` in the publish result. |
 | 3 | Two or more open ones into other bases | Exits 1 before any create, with no publish result (shown below). |
-| 4 | No open one on any base | As before: a merged or closed pull request into the resolved base is classified, and otherwise `gh pr create` runs without `--base`. |
+| 4 | No open one on any base | A merged or closed pull request into the resolved base is classified, and otherwise `gh pr create` runs without `--base`. |
 
 Closed and merged pull requests into other bases are never used and do not
 change the outcome.
@@ -323,7 +323,7 @@ The two evidence steps (`workflow_terminal_evidence.sh` and
 `delivery_run_base` fails they fall back to the old discovery and write one
 line to stderr naming the base they used. The terminal-state probe never
 reports success when the base cannot be worked out: a pull request that does
-not match ends in `FAILED_INVALID_INPUT`, as before.
+not match ends in `FAILED_INVALID_INPUT`.
 
 ### When step-22b cannot read the base
 
@@ -497,7 +497,7 @@ Required inputs:
 | step-03 | `delivery_strict_mode` first refuses a `strict_delivery` other than `"true"`, `"false"` or empty, and `repository`, `pr_repository` or `closing_reference` set without strict delivery. Then `select_strict_delivery_issue` checks the inputs above. `pr_repository` must be the checkout's `origin` and `closing_reference` must match. A set `base_branch` must pass `delivery_base_ref`. It then reads `repos/<repository>/issues/<N>` with `gh api --hostname github.com`. The read has a 30-second timeout and closed stdin. The answer must be an open issue, not a pull request, at `https://github.com/<repository>/issues/<N>`. Any failure ends the step with exit 2. The step does not read the task text, consult `remote_host_type`, create an issue or fall back to local tracking. |
 | step-03c | Skipped: `existing_branch` is set. |
 | step-04 | Uses `existing_branch`. Step-03 has already refused a strict run without one, and the new-branch path refuses a strict run as well. |
-| step-06d | Reads the issue with `gh issue view N --repo github.com/<repository>`. A closed issue in this checkout's repository that shares the number no longer skips implementation. |
+| step-06d | Reads the issue with `gh issue view N --repo github.com/<repository>`. A closed issue in this checkout's repository that shares the number does not skip implementation. |
 | step-08c | The work verifier reads the issue through the URL step-03 recorded, which names the owning repository. |
 | step-15 | The commit message names the issue with `strict_issue_tag`, the rule step-03 and step-16 use: `owner/repo#N` when the issue is in another repository, compared case-insensitively. |
 | step-16 | `pr_repository` and `closing_reference` are checked again against the checkout's `origin` before any write. The title suffix, summary and issue line use the reference. The issue title is read from `repository`. The issue claim check is skipped when the issue is in another repository (see below). With `base_branch` empty, the lookup can still use an open pull request on another base ([details](#an-open-pull-request-on-another-base)). |
@@ -543,7 +543,7 @@ must equal this reference exactly. Step-03 and step-16 fail when it does not.
   about its constraints puts them in `requirements`, which step-02 receives
   verbatim. Most guarantees come from the shell steps above. The exception is
   step-08c, where an agent reads the issue through the URL step-03 recorded.
-- It does not merge. Use `should_merge` and `no_merge` as before.
+- It does not merge. Use `should_merge` and `no_merge` for that.
 - It does not fix the base when `base_branch` is empty. Step-16 then uses an
   open pull request from the branch into another base, if there is exactly
   one ([details](#an-open-pull-request-on-another-base)). A caller that needs a

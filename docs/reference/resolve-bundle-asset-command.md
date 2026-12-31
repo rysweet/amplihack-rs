@@ -156,11 +156,11 @@ The CLI and standalone binary share the same resolver module.
 | `validate_relative_path(relative_path)` | Reject traversal, absolute paths, unsafe characters, and paths outside `amplifier-bundle/`. |
 | `run_cli(arg)` | Dispatch one CLI argument and return the process exit code. |
 
-### Canonical mapping refactor contract
+### Canonical mapping contract
 
 - `runtime_assets` delegates its named-asset map to the
-  `named_asset_relative_paths()` helper, preserving its public behavior while
-  removing duplicate mapping data.
+  `named_asset_relative_paths()` helper, so the
+  mapping data exists once.
 - `amplihack-asset-resolver` delegates argument dispatch, supported-name
   listing, and resolution to the CLI library. It does not keep independent
   asset-name knowledge.

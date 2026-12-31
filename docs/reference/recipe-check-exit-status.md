@@ -293,8 +293,7 @@ A passing check and a skipped check do not start a diagnosis.
   `ci_status`.
 
 `ci_status` is written by the bash step from `gh`'s exit code, so agent text
-such as the diagnosis cannot establish that CI passed. The verifier's JSON
-output schema is unchanged.
+such as the diagnosis cannot establish that CI passed.
 
 ## autodrive-merge-evidence: CI read
 
@@ -306,11 +305,11 @@ The CI read is:
 JSON="$(gh pr checks "$PR" --json name,state,bucket)"
 ```
 
-`gh` stderr is no longer redirected to `/dev/null`, but the pinned runner
-discards it when this bash step exits zero. This step retains only the
+`gh` writes its errors to the step's stderr, but the pinned runner
+discards that when this bash step exits zero. This step retains only the
 structured CI summary in `ci_evidence`; it does not preserve raw diagnostics.
-Stdout still feeds `$JSON`, and an empty result is still reported as
-`UNREADABLE`, which is a failure. Nothing else in this recipe changed.
+Stdout feeds `$JSON`, and an empty result is reported as `UNREADABLE`, which
+is a failure.
 
 ## Value conventions
 

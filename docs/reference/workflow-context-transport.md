@@ -364,8 +364,8 @@ rule of its own to reach a state: there is no reporting-failure rule, no
 completion-field rule and no no-op rule in bash. `FAILED_REPORTING`,
 `IMPLEMENTED_VERIFIED`, `ALLOW_NO_OP` and `HOLLOW_SUCCESS` are decisions the
 assessment reaches on the facts, which include the typed `finalizer_step_status`
-and the completion fields; `FAILED_INVALID_EVIDENCE` is no longer produced at
-all. Every such state remains subject to the blockers above, which precede the
+and the completion fields; `FAILED_INVALID_EVIDENCE` is never
+produced. Every such state remains subject to the blockers above, which precede the
 decision, and a state whose definition is an open pull request is not published
 when the decision names none. See
 [Terminal Classification](./default-workflow-agentic-finalization.md#terminal-classification).

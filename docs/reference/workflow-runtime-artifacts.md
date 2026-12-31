@@ -188,14 +188,14 @@ Behaviour:
 | Untracked product file anywhere else | Still reported. |
 
 The cleanup does not delete `.amplihack/graph_db` or the indexer files, since the
-indexer may hold them open. They are excluded only. The existing removal of
-`.claude/runtime` is unchanged.
+indexer may hold them open. They are excluded only. The removal of
+`.claude/runtime` is separate.
 
 ### Dirty-worktree message
 
-Step 16 keeps its failure contract: state `FAILED_DIRTY_WORKTREE`, legacy state
+Step 16 fails with state `FAILED_DIRTY_WORKTREE`, legacy state
 `dirty-worktree`, outcome `failure` and exit code 1. The first sentence of the
-message is unchanged. It is followed by the entries found and by guidance for
+message is followed by the entries found and by guidance for
 the recovery agent (`step-failure-recovery.yaml`), which reads the message and
 decides what to do. There is no extra exit code, parser or marker string:
 
@@ -215,8 +215,8 @@ Rules for the entry list:
 - The text is repository-controlled, so it is framed as data. The recovery
   advice never names `git clean`, `git reset --hard` or `git checkout .`.
 
-The runtime-only case no longer reaches this message, because those files are
-excluded before the check runs. When product files are dirty, the run still
+Runtime files alone do not cause this message, because they are
+excluded before the check runs. When product files are dirty, the run
 fails loudly, and the message names each file so the agent can commit it,
 remove it, or exclude it if it is tool output.
 
@@ -254,7 +254,6 @@ When `AMPLIHACK_HOME` is unset and the target repository does not vendor an
 `~/.amplihack` (or `~/.copilot`) bundle. The step fails with a clear error only
 when no candidate resolves. This prevents a successful implementation from being
 reported as failed at `checkpoint-after-implementation`.
-
 
 ### `cleanup_known_workflow_runtime_artifacts`
 
@@ -454,10 +453,10 @@ whose worktree list failed). If any unrelated artifact remains, Artifact Guard f
 
 Regression coverage for workflow runtime isolation verifies:
 
-1. Creating `.claude/runtime` under a task worktree no longer breaks later
+1. Creating `.claude/runtime` under a task worktree does not break later
    checkpoint, staging, publish, or finalization gates because preflight removes
    the known workflow-owned path.
-2. Creating `worktrees/` under a task worktree no longer breaks later lifecycle
+2. Creating `worktrees/` under a task worktree does not break later lifecycle
    gates because preflight removes the known workflow-owned path.
 3. User-authored `.claude` files, including `.claude/settings.json`, remain
    untouched.

@@ -1,6 +1,6 @@
 ---
 title: LearningAgent Module Reference
-description: Public API, configuration surface, file ownership, and validation references for the refactored LearningAgent.
+description: Public API, configuration surface, file ownership, and validation references for the LearningAgent.
 review_schedule: quarterly
 owner: goal-seeking
 doc_type: reference
@@ -143,7 +143,7 @@ Closes the underlying memory backend and releases agent resources.
 
 ## Module ownership map
 
-The eight primary files are the stable ownership boundaries for the refactor.
+Each of the eight primary files owns one area.
 
 | File                      | Owns                                                                       |
 | ------------------------- | -------------------------------------------------------------------------- |
@@ -158,7 +158,7 @@ The eight primary files are the stable ownership boundaries for the refactor.
 
 ## Expected method placement
 
-The refactor keeps these methods with their owning modules.
+These methods belong in their owning modules.
 
 ### `learning_ingestion.py`
 
@@ -240,8 +240,6 @@ The facade still registers the same high-level actions on `ActionExecutor`.
 
 ## Configuration surface
 
-The refactor does not add new runtime configuration. It preserves the existing knobs.
-
 ### Constructor-driven configuration
 
 | Knob               | Scope                    | Effect                                                              |
@@ -256,8 +254,6 @@ The refactor does not add new runtime configuration. It preserves the existing k
 | Variable     | Used when          | Effect                              |
 | ------------ | ------------------ | ----------------------------------- |
 | `EVAL_MODEL` | `model` is omitted | Provides the default LLM model name |
-
-No new environment variables are introduced by the module split.
 
 ## Internal helper modules
 
@@ -293,5 +289,5 @@ uv run python -m pytest tests/agents/goal_seeking/
 ## Related docs
 
 - [Understanding the LearningAgent module architecture](../concepts/learning-agent-module-architecture.md)
-- [How to maintain and extend the refactored LearningAgent](../howto/maintain-learning-agent-modules.md)
-- [Tutorial: trace the refactored LearningAgent end to end](../tutorials/learning-agent-refactor-tutorial.md)
+- [How to maintain and extend the LearningAgent](../howto/maintain-learning-agent-modules.md)
+- [Tutorial: trace the LearningAgent end to end](../tutorials/learning-agent-refactor-tutorial.md)

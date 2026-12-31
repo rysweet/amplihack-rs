@@ -281,7 +281,7 @@ tree did not change and the hook output was identical to the previous
 attempt`, and the result line's `loop_verdict` is empty. Such a round is
 recorded in `HR_DIR/history` like any other. This is a fact about the round,
 not an iteration cap: a round in which any of the three differs goes
-to the evaluator as before.
+to the evaluator.
 
 ### Finding the evaluator
 

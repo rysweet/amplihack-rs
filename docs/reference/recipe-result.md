@@ -113,8 +113,8 @@ for step in result.step_results:
 
 ## Progress, Failure, and Correlation Context
 
-The JSON schema is backward-compatible. Existing fields remain unchanged; newer
-runner versions add optional progress and diagnostic fields.
+The JSON schema is backward-compatible. The progress and
+diagnostic fields are optional, because older runner versions omit them.
 
 ### `progress_summary`
 

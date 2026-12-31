@@ -314,9 +314,8 @@ helper flows are rejected. `helper-path` itself remains valid and continues to
 resolve to `amplifier-bundle/bin/multitask-orchestrator.sh`.
 
 Those stale-marker checks are scoped to the current
-`recipes/smart-orchestrator.yaml` behavior. Historical docs and tests may still
-mention `orch_helper.py` or old helper-path behavior when describing past
-failures.
+`recipes/smart-orchestrator.yaml` behavior. A mention in docs or tests is not
+rejected.
 
 Located in `crates/amplihack-cli/src/commands/install/bundle_compat.rs`.
 

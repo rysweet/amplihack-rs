@@ -90,11 +90,10 @@ families:
 | Provider capability and operation status values | Rust variant names | `Automated`, `ManualRequired`, `BlockedManualProvider`, `Succeeded`, `Failed` |
 | Terminal states | `SCREAMING_SNAKE_CASE` | `FOLLOWUP_CREATED`, `MANUAL_REQUIRED`, `BLOCKED_MANUAL_PROVIDER`, `HOLLOW_SUCCESS` |
 
-Terminal-state validators may accept older Rust-style terminal names during a
-migration window, but they must normalize emitted JSON to the canonical
+Terminal-state validators may accept Rust-style terminal names, but they must normalize emitted JSON to the canonical
 `SCREAMING_SNAKE_CASE` names:
 
-| Legacy terminal value | Canonical terminal value |
+| Accepted terminal value | Canonical terminal value |
 | --- | --- |
 | `FollowupCreated` | `FOLLOWUP_CREATED` |
 | `ManualRequired` | `MANUAL_REQUIRED` |

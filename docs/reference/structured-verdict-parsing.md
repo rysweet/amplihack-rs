@@ -208,9 +208,9 @@ amplihack session-tree register
 # TREE_ID=a1b2c3d4 DEPTH=0
 ```
 
-The `TREE_ID=… DEPTH=…` line is byte-for-byte the historical contract. Both
-`smart-classify-route.yaml` and `smart-orchestrator.yaml` still read it, so it
-is never removed or reordered.
+The `TREE_ID=… DEPTH=…` line is a fixed contract. Both
+`smart-classify-route.yaml` and `smart-orchestrator.yaml` read it, so do not
+remove or reorder it.
 
 ### Opt-in JSON output
 
@@ -267,12 +267,10 @@ a JSON `"verdict"` **or** a bare prose `VERDICT: FAILED` token:
 - **JSON verdict**: extracted via `extract-json | extract-field --field verdict`
   then normalised; `HOLLOW_SUCCESS` / failure is fatal.
 - **Prose `VERDICT: FAILED`**: a narrow literal match is **retained** as a
-  documented defensive fatal branch. This is not the brittle
-  mechanism — the removed mechanism was the ad-hoc combined dual-format regex.
-  The structured JSON path now goes through the helper; only the prose-failure
-  fail-safe token remains.
+  documented defensive fatal branch. The structured JSON path goes through the
+  helper.
 
-Contract preserved: prose `VERDICT: FAILED` → exit 1; empty evidence → exit 0
+The contract: prose `VERDICT: FAILED` → exit 1; empty evidence → exit 0
 with a visible `WARNING` degrade; populated benign evidence → exit 0.
 
 ### A3 — Design doc-review checkpoint (`verdict` / `status`)
@@ -316,9 +314,9 @@ conditions test the field for equality:
 condition: "reflection_1.goal_status == 'PARTIAL' or reflection_1.goal_status == 'NOT_ACHIEVED'"
 ```
 
-Equality on a structured field replaces substring `'PARTIAL' in reflection_1`,
-so a stray "partial" in a reviewer's narrative can no longer false-trigger the
-loop. The `GOAL_STATUS:` prose lines remain in the prompts as documentation. A
+The condition uses equality on a structured field, because a substring test
+such as `'PARTIAL' in reflection_1` would let a stray "partial" in a reviewer's
+narrative trigger the loop. The `GOAL_STATUS:` prose lines remain in the prompts as documentation. A
 `normalise-goal-status` helper is optional and only added if a reviewer emits
 synonyms; equality on the field is the baseline.
 

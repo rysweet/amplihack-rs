@@ -558,7 +558,7 @@ login change to a login the rotate ledger records with no room (its
 `live_room` is `false` or absent, or the cycle is not one with capacity):
 
 1. It reads the rotator's capacity once more. If the ledger now records room,
-   the wait ends `rotator capacity` and the step runs again, as before.
+   the wait ends `rotator capacity` and the step runs again.
 2. Otherwise the wait ends `end reason=login full`, which earns no retry and
    claims nothing about the login, and a wait for the new login starts at
    once. That wait's recipe-log `account=` is the new login, and its `limit=`
@@ -582,10 +582,10 @@ A capacity reading counts for the new wait if it was taken after the step met
 its limit, as it would have for the wait it replaced.
 
 The rule is closed. A rotate ledger that cannot be read, or one whose live
-login is the one already waited on, is not a full login: the wait goes on as
-before. A login-change wait (a spend limit) is not held to the room gate, and
-a step under an inherited profile or an explicit `CLAUDE_CONFIG_DIR`, or on a
-host with no rotate ledger, is unchanged.
+login is the one already waited on, is not a full login: the wait goes on.
+The room gate does not apply to a login-change wait (a spend limit), to a step
+under an inherited profile or an explicit `CLAUDE_CONFIG_DIR`, or on a host
+with no rotate ledger.
 
 ## What a start line says it waits for
 
@@ -604,7 +604,7 @@ still matches it:
 amplihack.recipe.usage_limit_wait start reason=usage_limit harness=claude reset=2026-10-18 08:30:00 -07:00 until=2026-10-18 08:32:00 -07:00 bound=reset+margin limit=session ends_on=reset_or_room
 ```
 
-In the recipe log `account=<login>` takes the place of `harness=`, as before.
+In the recipe log `account=<login>` takes the place of `harness=`.
 
 ## The timed parts that remain
 

@@ -238,8 +238,8 @@ branches, and worktree registration so work can continue.
 
 There are no execution-copy leases, release operations, `run-exec` cleanup
 category, review-generation allocation or retirement, launch-folder manifests,
-or review-folder ownership commands. Removing that machinery does not authorize
-sweeping legacy directories: they may hold recoverable work. Unrelated runtime
+or review-folder ownership commands. Do not sweep leftover execution copies
+without looking: they may hold recoverable work. Unrelated runtime
 cleanup remains separate; see
 [cleanup and retention](../howto/clean-up-after-recipe-runs.md). Before cleanup
 removes a run folder or temporary folder, it keeps any folder that holds a Git
@@ -259,7 +259,7 @@ directory by hand:
 rm -rf "${AMPLIHACK_WORK_ROOT:-$HOME/.amplihack/work}/exec"
 ```
 
-No isolation setting replaces the removed mechanism. Build, Crusty-loop,
+There is no isolation setting. Build, Crusty-loop,
 and merge-loop entry gates use their declared `fast` tier without host-level
 strong-tier overrides. Agents resolve their inputs from the named repository
 and legitimate worktrees.

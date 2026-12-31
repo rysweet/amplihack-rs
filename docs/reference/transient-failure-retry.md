@@ -99,13 +99,13 @@ its table there.
   after it ends on a 429 report, the wait supervisor waits again instead of
   passing the failure up as `indeterminate`, provided a capacity wait could
   start for the step. Without that the 429 is classified and retried by the
-  [rules below](#classification) as before, as is a 429 anywhere else, and a
+  [rules below](#classification), as is a 429 anywhere else, and a
   429 is never filed as `usage_limit`. The position and line rules for the
   wait's reading are in
   [A limit after a wait](./profile-command.md#a-limit-after-a-wait).
 
 - **`5-hour limit` names the session window.** Claude Code
-  now reports the session window this way:
+  reports the session window this way:
 
   ```text
   You've hit your 5-hour limit · resets 8:20pm (America/Los_Angeles)
@@ -358,9 +358,6 @@ if terminal_refusal 1 run.log; then echo "terminal: $TERMINAL_WHY"; else echo "n
 child_failure_summary 1 run.log
 # rc=1 class=agent_api retryable=false signal=execution failed: 400
 ```
-
-The field was added without changing `schema_version`, the marker prefix or
-any existing key; a consumer that does not read it is unaffected.
 
 The same object is attached to the structured run result under
 `failure_classification`, so an agentic step consumes it as data rather than

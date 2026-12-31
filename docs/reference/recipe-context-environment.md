@@ -30,25 +30,18 @@ same values available to the *process environment* of every shell step.
 
 ## Why it exists
 
-Recipe context variables such as `task_description` and `repo_path` were
-substituted into bash step text as `{{task_description}}` placeholders but were
-**not** present in the process environment of the shell step. A bash step that
-referenced `$TASK_DESCRIPTION` or `$REPO_PATH` directly would therefore fail
-under `set -u` (the default hardening for recipe shell steps):
+Recipe context values such as `task_description` and `repo_path` replace
+`{{task_description}}` placeholders in a bash step's text. They are also
+exported as environment variables, so a bash step may use either form. Without
+the export, a step that reads `$TASK_DESCRIPTION` or `$REPO_PATH` fails under
+`set -u` (the default hardening for recipe shell steps):
 
 ```
 TASK_DESCRIPTION: unbound variable
 REPO_PATH: unbound variable
 ```
 
-This blocked every multi-workstream campaign that reached
-`step-03-create-issue`, because that step reads context from the environment.
-Six prior follow-up workstreams all failed at the same step and produced no
-pull requests.
-
-Context environment export closes the gap: the values that feed
-`{{placeholders}}` are now **also** exported as environment variables, so bash
-steps may use either form interchangeably. The export happens once on the
+The export happens once on the
 `recipe-runner-rs` subprocess and is inherited by every nested shell step,
 including those launched from sub-recipes.
 
@@ -83,9 +76,7 @@ process environment:
 | Safety | Reserved/dangerous names are never exported (see [denylist](#reserved-name-denylist)) |
 | Precedence | Lowest — builder-managed and correlation variables always win |
 
-No recipe YAML changes are required. Existing recipes that only use
-`{{placeholders}}` are unaffected; recipes that read `$UPPERCASE_NAME` from the
-environment now work.
+The export needs no setting in the recipe YAML.
 
 ---
 
@@ -339,9 +330,8 @@ Guarantees that follow from this ordering:
   the `AMPLIHACK_` prefix rule).
 - **`PATH`/`HOME` are never clobbered.** These are on the denylist, so a context
   key such as `path=/evil` is dropped rather than replacing the process `PATH`.
-- **`--set` placeholder delivery is unchanged.** The
-  existing argv-based delivery used for `{{placeholder}}`
-  substitution is untouched; environment export is additive.
+- **`--set` placeholder delivery is separate.** The export does not
+  affect the argv-based delivery used for `{{placeholder}}` substitution.
 
 ---
 
@@ -399,12 +389,12 @@ Names on the [reserved-name denylist](#reserved-name-denylist), all other
 `AMPLIHACK_*` names and names that are not valid environment identifiers are
 never removed,
 so `RECIPE_VAR_path` in the parent never removes `PATH`. Removed variables are
-also excluded from `inherited_env_bytes()`, so a large parent value no longer
-shrinks the nested run's [aggregate budget](#aggregate-environment-budget).
+also excluded from `inherited_env_bytes()`, so a large parent value does not
+shrink the nested run's [aggregate budget](#aggregate-environment-budget).
 
-Without this rule, each nesting level carried every ancestor's context twice
-and added its own, and a large value such as `cycle_history` pushed the nested
-spawn past `ARG_MAX`. A nested recipe now receives only what its step passes
+Without this rule, each nesting level would carry every ancestor's context
+twice and add its own, and a large value such as `cycle_history` could push the
+nested spawn past `ARG_MAX`. A nested recipe receives only what its step passes
 with `-c`, `--context-from-file` or `--context-file`; see
 [Give a nested recipe the context it needs](../howto/pass-large-recipe-context.md#give-a-nested-recipe-the-context-it-needs).
 
@@ -612,7 +602,7 @@ repo: .
 ```
 
 The same step could equivalently use `{{task_description}}` in the command text;
-both forms now resolve to the same value.
+both forms resolve to the same value.
 
 ### Nested sub-recipe inheriting the environment
 
@@ -729,7 +719,7 @@ Additional notes:
 Every context pair is delivered as a `--set` argument for `{{placeholder}}`
 substitution, including every value the mirror drops; a pair longer than one
 argument (131072 bytes) is refused before the runner starts. The aggregate budget guarantees the mirror never pushes
-the inherited environment past `ARG_MAX`, so late shell steps no longer fail with
+the inherited environment past `ARG_MAX`, so late shell steps do not fail with
 `Argument list too long (os error 7)`.
 
 ---

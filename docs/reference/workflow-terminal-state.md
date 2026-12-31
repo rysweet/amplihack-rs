@@ -532,7 +532,7 @@ keeping this priority. In the other direction, the hand-off depends on the
 `"true"` that step-02 passes to its sub-recipe overriding the `""` declared in
 `default-workflow.yaml`. If it does not, the flag is never on and an
 auto-drive build that ends `BLOCKED_CI` or `FAILED_IMPLEMENTATION` fails
-closed as before. See the
+closed. See the
 [allow-list](#finalization-hand-off-allow-list) and
 [Auto-Drive Finalization Hand-Off](./default-workflow-agentic-finalization.md#auto-drive-finalization-hand-off-1714).
 

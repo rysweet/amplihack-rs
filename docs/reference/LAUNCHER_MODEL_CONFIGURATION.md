@@ -99,8 +99,7 @@ amplihack launch --model haiku
 Claude Code owns the model catalogue and resolves aliases such as `opus[1m]`,
 `sonnet`, and `haiku`. Which concrete model each alias maps to changes with the
 Claude Code version you have installed, so this page deliberately does not
-tabulate them; a table here would go stale exactly the way the old hardcoded
-alias did. Run `claude --help`, or consult the Claude Code release notes, for
+tabulate them. Run `claude --help`, or consult the Claude Code release notes, for
 the models your install supports.
 
 Claude Code's full model ids use hyphens (`claude-opus-5-5`), not dots.

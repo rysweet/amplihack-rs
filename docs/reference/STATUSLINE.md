@@ -120,7 +120,7 @@ object on standard input. Both arguments are optional.
 | (no `--root`)    | Resolves the root as other profile commands do: `AMPLIHACK_CLAUDE_PROFILE_ROOT`, then the saved `profile root` setting, then `~/.amplihack/claude-profiles`. |
 | `--owner <name>` | Runs as the [status-line wrapper](./profile-command.md#status-line-wrapper) of profile `<name>`.                                                               |
 
-`--owner` no longer needs `--root`. When the root cannot be resolved, the
+`--owner` works without `--root`. When the root cannot be resolved, the
 reason goes to stderr and nothing about it is printed on standard output.
 The root is never created.
 
@@ -418,7 +418,7 @@ In profile mode, for profile `<p>`, the command:
 
 New profiles receive the `~/.claude` entry through the shared settings keys,
 so a profile without a wrapper still gets the capacity line for its own
-login. Seeding is unchanged. Such a profile gets no in-session swap:
+login. Such a profile gets no in-session swap:
 auto-switch moves a login only for a profile with the wrapper installed,
 which `profile auto-switch status` reports and `install` adds.
 

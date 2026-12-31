@@ -3,9 +3,8 @@
 ## Overview
 
 `amplihack orch run` executes a parallel workstreams plan described by a JSON
-file. It is the native Rust replacement for the legacy
-`python3 -u multitask/orchestrator.py <ws_file>` invocation used by
-`smart-orchestrator.yaml`.
+file. `smart-orchestrator.yaml` uses it to run its workstreams. It needs no
+Python.
 
 The subcommand is a thin alias over `amplihack multitask run`, providing the
 exact CLI surface and stdout/stderr semantics required by recipe-driven
@@ -88,8 +87,7 @@ trap 'rm -f -- "$WS_FILE"' EXIT
 
 The `tee /dev/stderr` preserves the recipe's `output: round_N_result` stdout
 capture while also mirroring to stderr for live observation. Note that this
-duplicates output across both streams — this matches the legacy
-`python3 -u …/orchestrator.py` behavior and is intentional.
+duplicates output across both streams, which is intentional.
 
 ## Workstreams JSON Schema
 
@@ -181,23 +179,8 @@ change the behaviour of an older binary already running.
 `orch run` is intentionally minimal — for advanced flags (mode selection,
 concurrency limits, dry-run, etc.) use `multitask run` directly.
 
-## Migration Notes
+## Calling It from a Recipe
 
-Recipes previously invoking:
-
-```bash
-python3 -u "$ORCH_SCRIPT" "$WS_FILE"
-```
-
-should be updated to:
-
-```bash
-"${AMPLIHACK_BIN:-amplihack}" orch run -- "$WS_FILE"
-```
-
-The `ORCH_SCRIPT` candidate-search loop is no longer needed — the native
-binary is resolved through `$PATH` (or the `$AMPLIHACK_BIN` recipe override).
-Python is no longer a runtime dependency for this code path.
-
-Stdout/stderr semantics are preserved: callers using `| tee /dev/stderr` and
-the `output:` capture in recipe YAMLs continue to work without modification.
+The binary is resolved through `$PATH`, or through the `$AMPLIHACK_BIN` recipe
+override. Callers can use `| tee /dev/stderr` with the
+`output:` capture in recipe YAMLs.

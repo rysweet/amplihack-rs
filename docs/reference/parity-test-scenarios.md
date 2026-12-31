@@ -1,8 +1,7 @@
 # Parity Test Scenarios — Reference
 
-The parity scenario files are retained as historical migration fixtures. The
-Python-based parity harness has been retired; native Rust tests and
-`scripts/probe-no-python.sh` now guard the shipped implementation.
+The parity scenario files are fixtures. Native Rust tests
+and `scripts/probe-no-python.sh` guard the shipped implementation.
 
 This document describes every scenario tier file, the test cases each contains,
 and what behaviour each tier validates.

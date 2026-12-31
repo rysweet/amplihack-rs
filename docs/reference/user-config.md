@@ -1,9 +1,8 @@
 # User Configuration — Reference
 
 `amplihack` reads persistent defaults from two TOML files: one for you, one for
-a project. `amplihack config` reads and edits them. Every environment variable
-and command-line flag that existed before still works and still wins over the
-files.
+a project. `amplihack config` reads and edits them. Environment variables
+and command-line flags win over the files.
 
 ## Contents
 
@@ -92,7 +91,7 @@ text.routing = "on"  # default
 text.prompt_preferences = "on"  # default
 ```
 
-`amplihack agent-binary` now answers `claude (user_config)`, even inside a tmux
+`amplihack agent-binary` then answers `claude (user_config)`, even inside a tmux
 server that some other CLI started.
 
 ## Files
@@ -402,13 +401,13 @@ the user file. The launcher reports the saved choice on every launch:
 
 - `node.heap_consent = true` applies the limit without asking.
 - `node.heap_consent = false` skips it without asking.
-- Unset, the launcher asks, as before.
+- Unset, the launcher asks.
 - The launcher saves your answer without an `fsync`, so a crash soon after the
   first launch can lose it and the launcher asks again. `amplihack config set
   node.heap_consent` saves it durably. See
   [How files are written](#how-files-are-written).
 - `node.max_old_space_mb` overrides the limit. Unset, the limit is computed
-  from the machine's RAM on every launch, as before. Values outside 8192 to
+  from the machine's RAM on every launch. Values outside 8192 to
   32768 are rejected.
 
 Both keys are user-only.
@@ -595,7 +594,7 @@ when `recipe run`, `claude` and `launch` may start.
 
 | Key | Effect |
 |-----|--------|
-| `governor.enabled` | Turns the governor on or off. Off by default: the governor is opt-in, because the owner has retired admission controls and capacity holds. `AMPLIHACK_GOVERNOR` (`off`, `0`, `false`, `on`, `1`, `true`) outranks it. |
+| `governor.enabled` | Turns the governor on or off. Off by default: the governor is opt-in. `AMPLIHACK_GOVERNOR` (`off`, `0`, `false`, `on`, `1`, `true`) outranks it. |
 | `governor.max_concurrency` | Highest concurrency limit; the limit never goes below 1. |
 | `governor.reserve_points` | Weekly points kept for coordination, recovery and review work. |
 | `governor.step` | How far one rate evaluation moves the limit. |
@@ -779,8 +778,7 @@ an install refreshes.
 
 Two switches for text that amplihack inserts into a session. Both take `on`
 or `off`, default to `on`, and may be set in the user file or a project
-file. With nothing set, a session receives the same text as before these
-keys existed.
+file. With nothing set, a session receives all of this text.
 
 - `text.routing = "off"` leaves out the routing reminder on prompt events,
   the session-start section that sends development and investigation work
@@ -1063,7 +1061,7 @@ so the user file is the only place the consent lives.
 
 - `node_options_limit_mb` is **not** copied to `node.max_old_space_mb`. It
   only recorded the recommendation at the time it was saved; the limit is
-  still computed from RAM on each launch, exactly as before. Set
+  computed from RAM on each launch. Set
   `node.max_old_space_mb` yourself to pin a limit.
 - `amplifier-bundle/tools/git-identity.sh` reads a `git_identity` block from
   JSON files. It checks `$AMPLIHACK_CONFIG`, `$HOME/.amplihack/config`,

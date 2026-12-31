@@ -275,7 +275,7 @@ whichever text produced it, while `--set n=03` yields the string `03`.
 This property is the reason the payload is strings and not native JSON. The
 parsing rule stays in the runner and is not duplicated in amplihack.
 
-The runner's own precedence is unchanged: `--set` pairs given alongside
+In the runner, `--set` pairs given alongside
 `--context-file` override keys from the file. amplihack never passes both.
 
 ## Set transport (older runners)

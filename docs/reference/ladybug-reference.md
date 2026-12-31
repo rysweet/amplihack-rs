@@ -1,9 +1,7 @@
 # LadybugDB Reference
 
-> Ported from legacy upstream `docs/memory/LADYBUG_GRAPH_STORE.md`.
-> Concepts and Cypher patterns preserved; install/import snippets and call
-> sites adapted for the Rust `lbug` crate (the LadybugDB binding, formerly
-> Kuzu) used by amplihack-rs in
+> LadybugDB concepts, Cypher patterns and call sites for the Rust `lbug` crate
+> (the LadybugDB binding, still called Kuzu in some names) that amplihack-rs uses in
 > `crates/amplihack-cli/src/commands/memory/backend/graph_db/`.
 >
 > **See also:** [LadybugDB Code Graph](../concepts/kuzu-code-graph.md) ·

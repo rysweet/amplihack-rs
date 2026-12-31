@@ -169,8 +169,6 @@ pub fn deliver(
 ) -> std::io::Result<DeliveryHandle>;
 ```
 
-`PromptDelivery` (the requested mode) is unchanged.
-
 ### `DeliveryHandle` lifetime
 
 `DeliveryHandle` owns the temporary file for `Tempfile` and `FileReference`
@@ -358,7 +356,7 @@ error: unexpected argument '--prompt-file' found
 ```
 
 That error, rather than a run that starts with the wrong prompt, is the
-reason the option is a subcommand option. An older release treats any text
+reason the option is a subcommand option. A release without the option treats any text
 after `--` as agent arguments, so `-- --prompt-file /var/tmp/task.md` would
 start auto mode with the path itself as the prompt.
 
@@ -417,7 +415,7 @@ export ANTHROPIC_API_KEY
 PROMPT_FILE=$(umask 077; mktemp)
 trap 'rm -f -- "$PROMPT_FILE"' EXIT
 cat > "$PROMPT_FILE"
-# ... unpack context.tar.gz and clone the workspace, as before ...
+# ... unpack context.tar.gz and clone the workspace ...
 amplihack claude --auto --max-turns 10 --prompt-file "$PROMPT_FILE"
 ```
 

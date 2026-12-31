@@ -6,7 +6,7 @@ owner: workflow-team
 
 # Step Failure Recovery Reference
 
-A recipe step that opts in no longer ends the run when it fails. An agent
+A recipe step that opts in does not end the run when it fails. An agent
 reads the failure and chooses one of four ways forward; the driver validates
 the choice and appends it to a record. Only a recorded handoff can end the
 run, always with exit 81. Recovery has no timers, no waits and
@@ -230,7 +230,7 @@ from `{{…}}`:
 
 Without a recovery directory the body runs in bash. That
 fallback stays in each step, not in the driver, so a step with recovery off
-needs no `amplihack` binary on `PATH`, exactly as before. A recovery step
+needs no `amplihack` binary on `PATH`. A recovery step
 after a sub-recipe instead prints an error and exits 1, since there is
 nothing to run.
 
@@ -443,7 +443,7 @@ check failing for a cause the run cannot fix (`BLOCKED_CI`, which names the
 check, the cause, the owner and the step), a dirty worktree or missing
 `git`/`jq`. A red CI the run can fix is repaired before the step runs, and
 does not reach it. A missing or unreadable
-context file, an unset empty object key and pending CI no longer produce a
+context file, an unset empty object key and pending CI do not produce a
 failure, so they never reach the guard. See
 [The Run's Real Outcome](./default-workflow-agentic-finalization.md#the-runs-real-outcome-2343).
 

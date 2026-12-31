@@ -179,7 +179,7 @@ With the variable set and not empty:
   is created or changed.
 
 With the variable unset or empty, no file is opened, `flock` is not looked up
-and the steps behave as before.
+and the steps take no lock.
 
 The lock needs util-linux `flock`, so the setting is supported on Linux only.
 On macOS, setting it makes the steps stop with the error above.

@@ -61,7 +61,7 @@ After `default-workflow` step 04, downstream code reads `worktree_setup`.
 - `execution_root` must be absolute.
 - `execution_root` must be canonicalized before downstream use.
 - `execution_root` must be trusted, existing, and writable before execution proceeds.
-- `worktree_path` is a migration alias, not a second source of truth.
+- `worktree_path` is a compatibility alias, not a second source of truth.
 - New workflow code must read `execution_root`.
 
 ---
@@ -185,14 +185,9 @@ If a run cannot satisfy one of these invariants, it fails closed.
 
 ## Compatibility Rules
 
-During migration from `worktree_path` to `execution_root`:
-
 - `execution_root` is the canonical field.
 - `worktree_path` remains available only as a compatibility alias.
 - New code and new tests must use `execution_root`.
-- Existing code that still depends on `worktree_path` should be migrated and then deleted.
-
-The compatibility alias exists to make rollout staged and safe, not to preserve a permanent dual-contract.
 
 ---
 

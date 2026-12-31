@@ -64,9 +64,8 @@ Step-20b (`step-20b-push-cleanup` in `workflow-finalize.yaml`) is not covered
 here. Its failures belong to the general recovery step
 (`step-recovery run --essential --stop-on-handoff`).
 
-Each covered push step sets `continue_on_error: true`. Its
-`command:` text is byte-for-byte the same as before, so the tests that pull
-commands out of the YAML by step id still see the same script.
+Each covered push step sets `continue_on_error: true`. Tests
+pull its `command:` text out of the YAML by step id.
 
 Each phase recipe declares its push step's output key as an empty string in
 its `context:` map (`commit_result: ""`, `feedback_push_result: ""`).
@@ -108,7 +107,6 @@ conflicts, run `git commit`, push, and never rebase.
 Steps 9 and 12 pass the pull's and the push's output through
 `redact_to_stderr`, so a credential in a remote URL does not reach the log.
 Steps 18c and 16b do not redact. A test covers the redaction in steps 9 and 12.
-A shared redaction helper for all four steps is a mandatory follow-up.
 
 Accepted risks:
 
@@ -125,7 +123,7 @@ recovery when its merge conflicts.
 
 ```text
 push step (continue_on_error: true)
-   │ succeeded ──────────────────────────────► recovery skipped; run as before
+   │ succeeded ──────────────────────────────► recovery skipped; run continues
    │ failed or not pushed
    ▼
 <step>-push-recovery  (type: recipe → push-failure-recovery)
@@ -226,11 +224,10 @@ step-18c follows the same pattern with its own `push_step`,
 `push_recovery_snapshot`, `push_recovery` and `push_recovery_result` to `""`.
 See [Stale values](#stale-values-from-earlier-steps-or-runs).
 
-`default-workflow.yaml` gets one change to go with this. Its call steps for
-the two phase recipes reset each push output key: `workflow-publish` gets
+In `default-workflow.yaml`, the call steps for the two phase recipes reset each push output key: `workflow-publish` gets
 `context: { commit_result: "" }` and `workflow-pr-review` gets
 `context: { feedback_push_result: "" }`. The `workflow-finalize` call step
-is unchanged.
+resets neither.
 
 ## The snapshot
 
@@ -975,7 +972,7 @@ budget; the next step added to either of them needs a split.
 - Agent output is untrusted: it is validated, defanged, redacted and cut
   before it is stored or printed.
 - Steps 9 and 12 redact the pull and push output with `redact_to_stderr`.
-  Steps 18c and 16b do not, and a shared helper is a mandatory follow-up
+  Steps 18c and 16b do not
   ([Merging a moved remote](#merging-a-moved-remote)).
 
 ## Residual risks

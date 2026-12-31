@@ -47,7 +47,7 @@ smart-orchestrator selects `quick-change` for a `Development` task with exactly 
 
 The prompt tells the classifier to choose `default-workflow` when in doubt, and never to recommend `quick-change` for a feature, a behaviour change visible to users, or a task with more than one workstream.
 
-A task that targets a branch it already has, through `existing_branch`, `pr_number` or a `Branch: <ref>` line in the task text, gets `default-workflow` instead. Everything else, including every non-Development task, routes as before. See [Routing from smart-orchestrator](#routing-from-smart-orchestrator).
+A task that targets a branch it already has, through `existing_branch`, `pr_number` or a `Branch: <ref>` line in the task text, gets `default-workflow` instead. Everything else, including every non-Development task, takes its normal route. See [Routing from smart-orchestrator](#routing-from-smart-orchestrator).
 
 ## Running it
 
@@ -480,7 +480,7 @@ After creation, the tool reads the text back, corrects it with one `gh pr edit` 
 
 The steps after the tool behave as follows:
 
-- Commit, push and create-pr are non-fatal. `quick-change-finish-in-loop` runs `default-workflow` (now the goal loop) when the verdict is `proceed` and no pull request exists, with `existing_branch` set from the worktree's branch, the task, and a fixed hand-over note. A failed commit therefore continues in the loop with the worktree and the failure, and does not end the run.
+- Commit, push and create-pr are non-fatal. `quick-change-finish-in-loop` runs `default-workflow` (the goal loop) when the verdict is `proceed` and no pull request exists, with `existing_branch` set from the worktree's branch, the task, and a fixed hand-over note. A failed commit therefore continues in the loop with the worktree and the failure, and does not end the run.
 
 Step 04 of `workflow-worktree` links the launch checkout's git-ignored `.venv` and `.venv-*` folders into the quick-change worktree, so a hook that calls `.venv/bin/python` passes.
 

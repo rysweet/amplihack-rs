@@ -33,7 +33,7 @@ string tokens.
 | Token | Backend | Notes |
 |-------|---------|-------|
 | `sqlite` | SQLite (`~/.amplihack/memory.db`) | Default for new installs |
-| `graph-db` | LadybugDB (formerly Kuzu) graph database | Default when an existing graph DB is detected |
+| `graph-db` | LadybugDB graph database | Default when an existing graph DB is detected |
 | `kuzu` | LadybugDB graph database | Backward-compatible alias for `graph-db`; deprecated for new automation |
 
 Any value outside this allowlist is rejected with a structured error. Casing

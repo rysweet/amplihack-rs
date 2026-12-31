@@ -83,11 +83,10 @@ export ENABLE_TOOL_FALLBACK=true
 
 ### 3. Supply Chain Security
 
-The `litellm` dependency was removed from upstream amplihack due to a PyPI
-supply-chain attack. Amplihack does not install, embed, import, start, or
-manage LiteLLM. Optional
+Amplihack does not install, embed, import, start, or manage LiteLLM,
+so a supply-chain attack on that PyPI package does not reach amplihack. Optional
 [external-gateway routing](../concepts/external-litellm-boundary.md) connects
-supported agent CLIs to a separately operated service without restoring the
+supported agent CLIs to a separately operated service without adding the
 dependency.
 
 That prohibition covers LiteLLM as an **in-process dependency**. An

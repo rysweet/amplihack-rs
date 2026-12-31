@@ -83,7 +83,7 @@ normalized JSON object, trying each tier in order until one succeeds:
 | 3    | Trim to first `{` … last `}` and stream-scan candidates, **preferring the object that contains a `validated` key**; fall back to the last parseable object | object (PARSED)   |
 | 4    | Nothing parseable                                                                          | `{}` (UNPARSEABLE)|
 
-Tier 3 fixes a weakness in the earlier approach: when a validator prepends a
+Tier 3 handles a prepended log line: when a validator prepends a
 log line such as `{"level":"info","msg":"validating"}` before the real verdict,
 the extractor selects the object carrying the `validated` key rather than the
 first object it encounters. Each recovered candidate is re-validated by `jq`
@@ -130,7 +130,7 @@ trusted context variables (`output_dir`, `cycle_number`) and the fixed labels
 where its raw output is written.
 
 The merge then proceeds with the validators that did parse, so a single
-malformed validator can no longer take down the entire cycle.
+malformed validator cannot take down the entire cycle.
 
 #### All-unparseable fatal gate
 
@@ -177,12 +177,11 @@ produced no output to parse), so an EMPTY + UNPARSEABLE mix with zero PARSED is
 fatal, while an all-EMPTY cycle is not.
 
 The deterministic majority-vote merge (`group_by` on `finding_id`, confirm when
-`≥ validation_threshold` validators agree) is unchanged — it already tolerates
-`{}` inputs via `?` — only the inputs are normalized.
+`≥ validation_threshold` validators agree) tolerates `{}` inputs via `?`.
 
 #### Preserved security properties
 
-The step retains all hardening introduced for earlier safety fixes:
+The step has these protections:
 
 - Validator content is captured via single-quoted, long-unique-delimiter
   heredocs (`<<'__AMPLIHACK_SAFE_HEREDOC_V1_TMPWRITE__'`), so it is never
@@ -213,9 +212,8 @@ The `verify-fixes` step performs a two-layer verification:
    VERIFY: FAIL — fix-agent claims N files fixed but git diff shows no file modifications
    ```
 
-   This prevents a class of bugs where the fix-agent produces structurally
-   valid JSON with `fixes_applied` entries but does not actually write changes
-   to disk.
+   This catches a fix-agent that produces structurally
+   valid JSON with `fixes_applied` entries but writes no changes to disk.
 
 **Decision table:**
 

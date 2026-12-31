@@ -2,7 +2,10 @@
 
 > [Home](../index.md) > Reference > Resumable Workstream Timeouts
 
-Field-level contract for configurable timeout handling, durable workstream state, checkpoint-boundary resume, and cleanup gating in the multitask orchestrator.
+Field-level contract for configurable timeout handling, durable workstream state, reuse of a kept work directory, and cleanup in the multitask orchestrator.
+
+Most ways a workstream can end remove its work directory. Commit and push any
+work that has to be kept.
 
 ## Contents
 
@@ -20,9 +23,9 @@ Field-level contract for configurable timeout handling, durable workstream state
 
 ## Contract Status
 
-- `ParallelOrchestrator.monitor()` enforces configurable runtime budgets and transitions over-budget workstreams to resumable lifecycle states instead of deleting them.
+- `ParallelOrchestrator.monitor()` marks a workstream that passes its runtime budget as `timed_out_resumable`. What happens when its process exits depends on the [timeout policy](#timeout_policy-values).
 - Each recipe workstream gets a progress file path in `state/`.
-- `timeout_policy`, `lifecycle_state`, and `checkpoint_id` are shipped contract names for automation, reporting, and cleanup decisions.
+- `timeout_policy` and `lifecycle_state` decide whether a work directory is kept. `checkpoint_id` is a field of the state file that the program never fills in.
 
 ---
 
@@ -60,28 +63,30 @@ contains a runtime or policy, that value takes precedence on resume.
 
 ### `timeout_policy` Values
 
-| Value                | Behavior                                                                                                                                         |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `interrupt-preserve` | Interrupt only an idle child whose process ownership is verified. Preserve the work directory, logs and resumable state. |
-| `continue-preserve`  | Persist resumable state as soon as the runtime budget is crossed, but keep the subprocess running until it exits on its own or is stopped later. |
+| Value | Behavior |
+| --- | --- |
+| `continue-preserve` (default) | Saves `timed_out_resumable` when the budget is crossed and lets the process run on. When the process exits, the state becomes `completed` or `failed_terminal`, and the work directory is removed. |
+| `interrupt-preserve` | Stops the process only if its log is idle and its ownership is verified. Once marked, the workstream stays `timed_out_resumable` after its process exits, and the work directory is kept. |
 
 ---
 
 ## Lifecycle States
 
-`lifecycle_state` is the canonical retention and resume signal.
+`lifecycle_state` decides whether the work directory is kept.
 
 | Value                   | Meaning                                                                | Cleanup eligible |
 | ----------------------- | ---------------------------------------------------------------------- | ---------------- |
 | `running`               | Active subprocess with a live workstream.                              | No               |
 | `completed`             | Terminal success.                                                      | Yes              |
-| `failed_terminal`       | Terminal failure with no supported continuation path.                  | Yes              |
-| `failed_resumable`      | Failure after durable state exists and the run can be continued.       | No               |
-| `timed_out_resumable`   | Runtime budget expired while work remained resumable.                  | No               |
-| `interrupted_resumable` | Shutdown, `SIGINT`, or manual stop preserved the run for continuation. | No               |
+| `failed_terminal`       | The process failed. The work directory is removed, with any uncommitted work in it. | Yes |
+| `failed_resumable`      | The process failed and the saved state holds a `checkpoint_id`. Nothing writes that field, so a failure ends as `failed_terminal`. | No |
+| `timed_out_resumable`   | The runtime budget expired. Under `continue-preserve` this lasts only until the process exits. | No |
+| `interrupted_resumable` | Reserved for shutdown cleanup. No signal or command sets it. | No |
 | `abandoned`             | Operator intentionally marked the workstream disposable.               | Yes              |
 
-Use `lifecycle_state` to distinguish an interrupted run from a terminal failure.
+Ctrl+C does not preserve a run. In a terminal it also reaches the child
+processes, and a workstream stopped that way normally ends as
+`failed_terminal`, so its work directory is removed.
 
 ---
 
@@ -91,7 +96,7 @@ Use `lifecycle_state` to distinguish an interrupted run from a terminal failure.
 
 | Path                               | Purpose                                                                                  |
 | ---------------------------------- | ---------------------------------------------------------------------------------------- |
-| `ws-<issue>/`                      | Preserved workstream directory containing launcher files and local workstream artifacts. |
+| `ws-<issue>/`                      | Work directory containing launcher files and local workstream artifacts.                 |
 | `log-<issue>.txt`                  | Persistent log for the workstream.                                                       |
 | `state/ws-<issue>.json`            | Canonical durable workstream state file.                                                 |
 | `state/ws-<issue>.progress.json`   | Durable progress sidecar keyed by workstream identity.                                   |
@@ -109,10 +114,10 @@ This example uses `/tmp` as the system temporary directory.
   "attempt": 2,
   "last_pid": 424242,
   "last_exit_code": -15,
-  "current_step": "step-12-run-precommit",
-  "checkpoint_id": "checkpoint-after-review-feedback",
+  "current_step": "unknown",
+  "checkpoint_id": "",
   "work_dir": "/tmp/amplihack-workstreams/ws-4032",
-  "worktree_path": "/home/user/src/amplihack-rs/worktrees/fix/issue-4032-resumable-timeouts",
+  "worktree_path": "",
   "log_file": "/tmp/amplihack-workstreams/log-4032.txt",
   "progress_sidecar": "/tmp/amplihack-workstreams/state/ws-4032.progress.json",
   "created_at": "2026-04-01T06:10:00Z",
@@ -150,35 +155,39 @@ stores the same path as `progress_sidecar`.
 
 ## Resume Contract
 
-Resume is checkpoint-boundary based.
+A later run with the same `issue` can use a kept work directory again. The
+workflow then starts at its first step.
 
 ### Automatic Resume
 
-When a rerun finds:
+The orchestrator reuses the work directory when all of these hold:
 
-- the same workstream identity
-- preserved `ws-<issue>/` and state files in the same `amplihack-workstreams` directory
-- a resumable lifecycle state
+- the saved state file for the `issue` can be read
+- the saved state is not cleanup-eligible
+- `ws-<issue>/` still exists in the same `amplihack-workstreams` directory
 
-the orchestrator reuses the saved worktree and injects the saved resume metadata into the nested workflow run.
+Otherwise it removes any leftover directory and clones the default branch again.
 
-For a saved checkpoint, the launcher passes `resume_checkpoint` to the recipe.
+The launcher passes a nonempty saved `checkpoint_id` to the recipe as
+`resume_checkpoint`. The program does not record checkpoints, so the field is
+normally empty and no step is skipped.
 
 ### What Resume Does Not Do
 
 Resume does not:
 
-- reconstruct state from logs alone
-- depend only on a stale PID-scoped temp file
-- pretend arbitrary mid-step replay exists
-- delete and recreate the worktree before continuing
+- continue from the step where the last run stopped
+- reconstruct state from logs
+- recover uncommitted work from a directory that was removed
 
 ---
 
 ## Cleanup Eligibility Rules
 
 `completed`, `failed_terminal` and `abandoned` make the work directory
-eligible for replacement on startup. A timeout by itself does not.
+disposable. The orchestrator removes it soon after the process exits, or when
+a later run starts. The log stays. A timeout by itself does not make the
+directory disposable.
 
 The explicit `multitask cleanup` command checks the branch’s PR state
 independently. If the PR has merged and the work directory exists, it
@@ -194,7 +203,7 @@ The feature relies on these invariants:
 - timeout alone never marks a workstream cleanup-eligible
 - state files and progress sidecars share the `state/` directory
 - state writes use atomic replace semantics
-- preserved worktrees are reused, not reconstructed from logs
+- a kept work directory is reused, not reconstructed from logs
 
 ---
 
