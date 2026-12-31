@@ -2,7 +2,6 @@
 title: Recipe Execution in Named Checkouts
 description: Execution directories, PR-worktree review, preservation of local work, and Git environment handling.
 doc_type: reference
-last_updated: 2026-11-18
 ---
 
 # Recipe execution in named checkouts
@@ -239,8 +238,8 @@ branches, and worktree registration so work can continue.
 
 There are no execution-copy leases, release operations, `run-exec` cleanup
 category, review-generation allocation or retirement, launch-folder manifests,
-or review-folder ownership commands. Removing that machinery does not authorize
-sweeping legacy directories: they may hold recoverable work. Unrelated runtime
+or review-folder ownership commands. Do not sweep leftover execution copies
+without looking: they may hold recoverable work. Unrelated runtime
 cleanup remains separate; see
 [cleanup and retention](../howto/clean-up-after-recipe-runs.md). Before cleanup
 removes a run folder or temporary folder, it keeps any folder that holds a Git
@@ -260,7 +259,7 @@ directory by hand:
 rm -rf "${AMPLIHACK_WORK_ROOT:-$HOME/.amplihack/work}/exec"
 ```
 
-No isolation setting replaces the removed mechanism. Build, Crusty-loop,
+There is no isolation setting. Build, Crusty-loop,
 and merge-loop entry gates use their declared `fast` tier without host-level
 strong-tier overrides. Agents resolve their inputs from the named repository
 and legitimate worktrees.
@@ -285,25 +284,13 @@ uncommitted and unpushed work. The retained worktree helper accepts a valid
 worktree and refuses invalid registration, branch, or intended-head evidence.
 Completion coverage follows the existing rules described above.
 
-That coverage lands with this change, as the `issue_2808` contracts under
-`crates/amplihack-cli/tests`. They run in the workspace suite against hermetic
+The `issue_2808` contracts under `crates/amplihack-cli/tests` run against hermetic
 Git fixtures, the real runner library and real shell steps; only the hosting
 evidence and the agents are scripted. They therefore establish checkout
 selection, preflight routing, tier delivery and Git-visible effects, not live
-model judgment. A whole build and a whole drive under live agents stay outside
-this change and are tracked in
-[#2806](https://github.com/rysweet/amplihack-rs/issues/2806), which this change
-does not depend on. `tests/gadugi` scenarios run exclusively in CI. Validation
+model judgment. `tests/gadugi` scenarios run exclusively in CI. Validation
 records distinguish behavioral stubs from live agent execution; source-text or
 prompt-phrase tests do not establish this contract. Results belong in CI logs
 and the delivery PR.
 
-The owner decision in
-[#2808](https://github.com/rysweet/amplihack-rs/issues/2808) supersedes the
-historical isolation requirements and proposed repairs in
-[#2802](https://github.com/rysweet/amplihack-rs/issues/2802) and
-[#2807](https://github.com/rysweet/amplihack-rs/issues/2807); those two issues
-close when the removal merges.
-[#2785](https://github.com/rysweet/amplihack-rs/issues/2785) remains open for
-the separate cleanup-retention work. Removing execution-copy machinery does
-not resolve or authorize sweeping its legacy recovery data.
+Legacy recovery data is outside the scope of checkout cleanup.

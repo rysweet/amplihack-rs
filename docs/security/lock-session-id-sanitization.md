@@ -191,8 +191,7 @@ pytest tests/test_lock_unlock.py \
 
 ## Related
 
-- [Power Steering File Locking](../reference/power-steering-file-locking.md) — lock
-  acquisition, timeout, and fail-open behaviour
+- Stop hooks take a blocking lock for counter updates.
 - [Security Recommendations](../reference/security-recommendations.md) — input validation
   patterns used across the codebase
 - [Token Sanitization](../reference/token-sanitizer.md) — analogous

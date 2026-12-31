@@ -2,7 +2,6 @@
 title: Recipe runner validation
 description: Runner capability schema, provider rules and managed source provenance.
 type: reference
-updated: 2026-11-21
 ---
 
 # Recipe runner validation
@@ -48,7 +47,7 @@ have no time limit. Every run takes one; a run that uses Codex first takes
 another, to check for `codex_exec`. Each ends when the runner answers or when
 the run is stopped (a stop signal, or the parent run's exit), as the wait for
 the runner itself does. A loaded host therefore cannot fail a run at either
-probe (#3914).
+probe.
 
 - Nothing is printed while a probe waits. A runner that never answers
   `--capabilities` keeps the run waiting, with no output and no run record,

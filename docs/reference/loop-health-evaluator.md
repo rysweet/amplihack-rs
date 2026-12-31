@@ -1,6 +1,5 @@
 ---
 title: Loop-Health Evaluator Reference
-last_updated: 2026-11-11
 review_schedule: quarterly
 owner: workflow-team
 ---
@@ -37,37 +36,24 @@ It is deliberately **not** an iteration counter. See
   - [The wait is visible in the recipe log](#the-wait-is-visible-in-the-recipe-log)
   - [When the wait does not lift the limit](#when-the-wait-does-not-lift-the-limit)
 - [Fail-safe guarantees](#fail-safe-guarantees)
-- [Worked example — the 2h47m run](#worked-example--the-2h47m-run)
+- [Worked example: terminal refusal](#worked-example-terminal-refusal)
 - [Tests](#tests)
 - [Related references](#related-references)
 
 ## Why this exists
 
-A measured default-workflow run spent **2h47m and produced zero commits**.
-Inside that run:
-
-- seven consecutive steps each reported exactly `10m 0s` with no artifacts
-  produced — a ceiling being hit seven times, not seven units of work;
-- one child returned `BLOCKED_TERMINAL` at depth 4/3 with exit code `79`;
-- the run itself said *"The review workflow is still running; I'm waiting for
-  its structured findings."*
-
-Every one of those was a visible signal in the run log, and nothing acted on
-any of them. Fixed control flow cannot notice this shape; judgement can. This
-brick is where that judgement lives, and it is one contract shared by every
-loop that needs it rather than a bespoke check per recipe.
+Repeated identical durations, no new artifacts and a child that refuses to
+run can all signal a stalled loop. The evaluator weighs the evidence from
+each round so callers can distinguish slow progress from a stalled run.
 
 ## Why not a numeric iteration cap
 
-There is no `max_iterations` integer in this brick, and none is coming — not
-even "as a backstop". Two independent failures make integer caps the wrong
-terminator:
+Two problems rule out a fixed `max_iterations`.
 
 - **A cap cuts off work that was about to converge.** Round 12 of a loop that
   is steadily resolving findings is exactly the round you least want to kill.
-- **A cap lets a genuinely stuck loop burn the whole budget first.** The 2h47m
-  run above would have satisfied any cap of five or more. The waste happened
-  *before* the counter would have fired.
+- **A cap lets a stuck loop consume the whole budget** even when the first
+  round already shows a terminal refusal.
 
 The signal to act on is **absence of progress**, not number of attempts. A
 loop on round 2 that produced nothing twice is `STUCK`; a loop on round 12
@@ -78,8 +64,8 @@ structurally one layer down:
 
 | Guard | Bounds | Refusal |
 | ----- | ------ | ------- |
-| [#1327 sealed recursion ceiling](session-tree-recursion-control.md) | depth | exit `79` |
-| #1332 width cap + free-memory floor | fan-out, memory | exit `79` |
+| [Sealed recursion ceiling](session-tree-recursion-control.md) | depth | exit `79` |
+| Width cap + free-memory floor | fan-out, memory | exit `79` |
 
 Both refuse with exit code `79` before a child ever runs. This brick is about
 not wasting hours; it is not runaway protection, and it must not be given that
@@ -110,12 +96,8 @@ fix, so the evaluator answers `CONTINUE` if the round acted on its findings
 and `STUCK` only if it neither changed the code nor acted on a finding. A fix
 made outside the diff counts as movement **even with zero commits**: a pull
 request description edit or a reply on a review thread that the round output
-shows is `CONTINUE`, and the re-review is the next step. Issue #1597 is the
-case this rule closes: a crusty round said `CONCERNS`, the concerns were fixed
-by a description edit with no commit, and the evaluator answered `DONE`.
-Without the zero-commit clause, the measured `commits_since_baseline = 0` and
-the "if you are not sure, answer `STUCK`" fallback would steer the same round
-to `STUCK`, which the loop honours, and the run would end one round short.
+shows is `CONTINUE`, and the re-review is the next step. Otherwise zero
+commits could cause the loop to stop before the finding is checked.
 
 The prompt also defines the `done_overridden=1` marker. A caller that refuses a
 `DONE` because the round's verdict was not clean appends that marker to the
@@ -125,8 +107,8 @@ non-clean, so the model does not have to guess what the marker means.
 
 When `loop_clean_token` is empty, the evaluator applies the same rule to the
 reviewer verdict shown for this round in `loop_history`, if there is one;
-otherwise it decides as before. The quality, self-improvement and
-smart-reflect loops pass neither input, so their behaviour does not change.
+otherwise it decides on the rest of the evidence. The quality, self-improvement
+and smart-reflect loops pass neither input.
 
 The rule lives in the prompt only. Steps 03 and 04 do not compare the two
 inputs, and nothing about how the verdict is parsed changes. A caller that needs
@@ -181,10 +163,8 @@ The role paragraphs have no heading of their own, so they sit under
 
 The example shows the shape of the answer, not a default verdict. It uses
 `STUCK` on purpose: an evaluator that copies the example instead of deciding
-stops the loop, which is the fail-safe direction. An earlier version showed
-`CONTINUE`, and a copied example was a well-formed `CONTINUE` that passed
-every gate; the loops have no iteration cap, so that could keep a stalled
-loop running.
+stops the loop. Copying a `CONTINUE` example could keep a stalled loop
+running indefinitely.
 
 The order is checked in two places. The shell test reads the step-02 prompt
 on its own, not the whole recipe file, and runs three checks:
@@ -207,13 +187,8 @@ The order exists so that the model finds the contract. It is not a defence
 against round output that imitates a verdict; see the residual risk under
 [The alternate key is final](#the-alternate-key-is-final).
 
-A contract that appears only once, between pages of evidence, is easy for a
-model to lose. Real evaluators answered with prose such as
-`CONTINUE — round 1 made real progress…`, or with the wrong key
-(`{"verdict":"converging"}`), and every such answer stopped the loop as
-`STUCK` even when the loop was moving (issue #1513). Stating the contract at
-both ends makes the JSON answer the normal case. The fallbacks in the next
-section handle the rest.
+Repeating the contract at both ends keeps the required JSON format visible
+even with long evidence. The gate also handles prose and alternate keys.
 
 No prompt line, indented or not, starts with `LOOP_HEALTH: CONTINUE`,
 `LOOP_HEALTH: DONE` or `Output: LOOP_HEALTH:`. Those strings are what a caller
@@ -249,8 +224,7 @@ when the text around it contains a different prose token, and even when a
 
 The prompt is stricter than the gate on purpose. It tells the evaluator a
 missing `loop_verdict` is `STUCK` to keep pressure on it to emit the object.
-The gate still accepts sources 2 and 3, because #1513 showed evaluators that
-answered clearly without it.
+The gate accepts sources 2 and 3 when the answer is clear without that key.
 
 ### The alternate key is final
 
@@ -272,7 +246,7 @@ the loop running.
 
 A pretty-printed or fenced `verdict` object is not one line, so it is not
 read. It falls through to the prose scan, and with no clear prose token the
-result is `STUCK`, which is what every `verdict` object gave before #1513.
+result is `STUCK`.
 
 **Residual risk:** output that *ends* with a quoted object is still read as
 the answer. If the evaluator gives no answer of its own and its last line is a
@@ -309,8 +283,7 @@ The prose scan accepts a verdict token only when there is no doubt about it:
 - A token followed by an ordinary word is a sentence, not a verdict, and
   does not match. `CONTINUE is not warranted; the loop has stalled.` and
   `DONE is premature: two blockers remain.` both give `STUCK` with
-  `verdict_source=unparseable_verdict`. This is the rule proposed in the
-  issue #1513 discussion; a plain space after the token is not an ending.
+  `verdict_source=unparseable_verdict`. A plain space is not an ending.
 - A legal ending does not rescue a negated qualifier. When the text after
   the ending, with leading punctuation and spaces removed, starts with the
   word `not`, `no` or `never` (any case), a `CONTINUE` or `DONE` line counts
@@ -554,8 +527,7 @@ another round of a dead loop. Under equality they fall through to `STUCK`.
 
 The `CONTINUE` cluster is kept deliberately tight. Anything doubtful belongs in
 the `STUCK` default, not in the permissive one. `CONVERGING` and `PROGRESSING`
-are in it because evaluators use them to mean "the loop is moving" (issue
-#1513); `CONVERGED` is the finished form and maps to `DONE`. Their negations and
+mean the loop is moving. `CONVERGED` maps to `DONE`. Their negations and
 variants are not synonyms: `NOT_CONVERGING`, `NOT_CONVERGED`,
 `NOT_PROGRESSING`, `CONVERGING_SLOWLY`, `UNCONVERGING` and `PROGRESSING_NOT`
 all give `STUCK`.
@@ -604,13 +576,13 @@ caller that wants the numbers alone can invoke the collector directly. Its
 | `loop_history` | `""` | Accumulated structured verdicts from every round so far, oldest first. |
 | `loop_last_round_output` | `""` | Raw output of the round just finished. |
 | `loop_repo_path` | `.` | Repo to measure diff/commit evidence in. |
-| `loop_agent_working_dir` | `.` | Where the `step-02` analyzer agent starts. Kept separate from `loop_repo_path` so a caller that measures the tree under judgement (a caller can pass a pull request worktree) can start the agent elsewhere: the agent CLI loads `AGENTS.md`, `CLAUDE.md` and `.claude/` hooks from its working directory, and the judged tree must not instruct its judge (issue #1528). |
+| `loop_agent_working_dir` | `.` | Where the `step-02` analyzer agent starts. Kept separate from `loop_repo_path` so a caller that measures the tree under judgement (a caller can pass a pull request worktree) can start the agent elsewhere: the agent CLI loads `AGENTS.md`, `CLAUDE.md` and `.claude/` hooks from its working directory, and the judged tree must not instruct its judge. |
 | `loop_baseline_ref` | `""` | Git ref at the start of the round just finished. Falls back to the working-tree diff with a visible `WARNING` when unresolvable. |
 | `loop_child_exit_code` | `""` | Exit code of the last child. `79` is a terminal policy refusal. |
 | `loop_findings_current` / `loop_findings_previous` | `""` | Newline-separated finding identifiers for the last two rounds. |
 | `loop_test_signal` / `loop_test_signal_previous` | `""` | Test result summaries for the last two rounds. |
 | `loop_ci_signal` / `loop_ci_signal_previous` | `""` | CI result summaries for the last two rounds. |
-| `loop_clean_token` | `""` | The verdict that makes a round clean for this loop: `CLEAN` (crusty) or `MERGE_READY` (merge-ready). `DONE` is legal only when `loop_round_verdict` equals it. Empty means: use the reviewer verdict for this round in `loop_history` if there is one, otherwise decide as before. |
+| `loop_clean_token` | `""` | The verdict that makes a round clean for this loop: `CLEAN` (crusty) or `MERGE_READY` (merge-ready). `DONE` is legal only when `loop_round_verdict` equals it. Empty means: use the reviewer verdict for this round in `loop_history` if there is one, otherwise decide on the rest of the evidence. |
 | `loop_round_verdict` | `""` | The reviewer's verdict for the round just finished, for example `CONCERNS` or `MERGE_READY`, or `MISSING` when the round wrote no record. A caller should pass it with every character outside `A-Za-z0-9_` removed; a non-clean verdict that would then equal the clean token (`CLEAN!`) arrives as `CLEAN_NONCANONICAL`. |
 | `loop_health_enforce` | `"true"` | When `"false"`, `STUCK` is reported loudly but exits `0`, leaving the stop entirely to the caller's `condition:`. |
 
@@ -687,7 +659,7 @@ this brick is the pattern new loops should use.
 ## Exit code 79 is terminal
 
 Exit code `79` and a failed child's final `structural_refusal: true` marker
-are authoritative answers from a structural guard (#1327 / #1332). They are
+are authoritative answers from a structural guard. They are
 surfaced and the loop stops. They are **never** retried into, and the agentic step is skipped entirely on a terminal refusal
 (`condition: "loop_evidence.terminal_refusal == 'false'"`) — not even a model
 call is spent deciding whether to re-enter a sealed guard. A terminal refusal
@@ -696,12 +668,8 @@ forces `STUCK` even if an evaluator verdict from an earlier round said
 round text, the guard's own phrase included, is a refusal (see
 [Round text never decides a refusal](#round-text-never-decides-a-refusal)).
 
-Historically, agents read a `79` refusal as an infrastructure fault and retried
-one level deeper with a raised ceiling. That is what #1327 sealed, and it is
-what this branch refuses to re-open.
-
-The opposite mistake, reading an ordinary failure as a refusal, is as costly
-(issue #1437). A caller should treat a child as refused only when its exit
+Do not retry a refusal deeper in the tree or raise the ceiling. Treat a
+child as refused only when its exit
 status is `79`, or when it failed and the last `amplihack.recipe.failure_class`
 marker in its log has `"structural_refusal": true`. A transcript that quotes
 `BLOCKED_TERMINAL orchestration_unavailable` is not a refusal; the
@@ -730,16 +698,8 @@ unknown model still counts as an infrastructure fault.
 ### Round text never decides a refusal
 
 Round text, the guard's own phrase included, never sets `terminal_refusal`.
-Before #1437 the collector also read text: it cut the runner's run summary,
-dropped agent and `amplihack.recipe.log_pointer` lines, and then looked for
-`BLOCKED_TERMINAL orchestration_unavailable` and for `exit 79`-like phrases.
-Each filter closed one path by which quoted text stopped a loop (#1510; PR
-#1586; rounds 1 and 3 of PR #1632), and each left another open. The #1437
-incident was one of those: an agent handled a descendant's refusal inline,
-as the refusal tells it to, and later lost its API session, and the phrase
-in its transcript ended a run that had pushed its work.
-
-The collector now applies `terminal_refusal` from
+An agent can quote a descendant’s refusal while handling it successfully.
+The collector therefore applies `terminal_refusal` from
 `amplifier-bundle/tools/autodrive_refusal.sh`, the shared refusal helper, to `loop_child_exit_code` and `loop_last_round_output`
 alone:
 
@@ -805,13 +765,11 @@ runner sees the failure:
    its retry runs on whatever login is live in `~/.claude`. One started by a
    spend limit on a credit login also ends on `block lifted`, when the
    rotator lifts that login's block after a call on it is accepted, and on
-   `block ended`, when that block reaches its own end with no call accepted
-   ([#3627](https://github.com/rysweet/amplihack-rs/issues/3627)). A reset
+   `block ended`, when that block reaches its own end with no call accepted. A reset
    or capacity wait started by a limit on one model, such as the Fable
    limit, met on a credit login also ends on `record ended`, when that
    login's record of the limit no longer stands: the rotator ended it after
-   a call naming the model was accepted, or it reached its `until`
-   ([#3768](https://github.com/rysweet/amplihack-rs/issues/3768)). On a
+   a call naming the model was accepted, or it reached its `until`. On a
    host where every step shares one `~/.claude` login, the wait usually ends
    on `login changed` within seconds, because the rotator has already
    swapped the login by the time the failed attempt returns.
@@ -828,7 +786,7 @@ its waits or caps their total. No timer ends a wait: a wait for a stated
 reset ends at that reset, and one whose limit stated no usable reset has no
 deadline and ends when a login has room or the login changes. Nothing bounds
 the chain but the limit lifting, a stop signal or the end of the session; the
-step timeout does not cut a wait (issue #3037). See
+step timeout does not cut a wait. See
 [Usage-limit waits](usage-limit-waits.md).
 
 ### The wait is visible in the recipe log
@@ -840,7 +798,7 @@ amplihack.recipe.usage_limit_wait start reason=usage_limit account=work reset=20
 amplihack.recipe.usage_limit_wait end reason=login changed
 ```
 
-A waiting step therefore no longer reads as a hung one: the log says what it
+A waiting step can be told from a hung one: the log says what it
 is waiting for, on which login and until when. The tokens are the ones the
 step's own stderr uses, so a capacity or login-change wait carries its
 `wait=` field here too, and a login-change wait, which only an organisation
@@ -977,14 +935,12 @@ stdin with `printf '%s'`, and is never interpolated into a command position,
 ### No short timeouts
 
 No step in this brick declares a `timeout` or `timeout_seconds`, and the recipe
-declares no `default_step_timeout`. Per issue #439 the runner owns the ceiling;
-nothing here is bounded at seconds or single-digit-minute scale. A false
-timeout costs more than a slow run — and a step that keeps hitting a ceiling is
-precisely what `repeated_duration_count` is for.
+declares no `default_step_timeout`. `repeated_duration_count` lets the
+evaluator see repeated durations without imposing a time limit.
 
-## Worked example — the 2h47m run
+## Worked example: terminal refusal
 
-Feeding the real run's evidence to `step-01-collect-loop-evidence`:
+Example output from `step-01-collect-loop-evidence`:
 
 ```json
 {
@@ -1004,22 +960,18 @@ Feeding the real run's evidence to `step-01-collect-loop-evidence`:
 
 Seven identical `10m 0s` durations, zero commits, zero diff lines, nothing
 resolved, the test signal unmoved, the run waiting on output that never
-arrives, and a terminal `79` refusal. The evidence paraphrases the child's
-refusal ("child BLOCKED_TERMINAL at depth 4/3, exit 79"), so only the exit-79
-check fires; had the guard's own `BLOCKED_TERMINAL orchestration_unavailable`
-line been present, the reason would also cite it. Verdict: **`STUCK`** — on the first round
-the evidence becomes visible, not after some number of attempts. The loop stops
-and reports what is not converging instead of consuming the remaining budget.
+arrives, and a terminal `79` refusal. The exit code establishes the refusal
+even if the transcript only paraphrases it. The loop stops at `STUCK`.
 
 ## Tests
 
 | Test | Location |
 | ---- | -------- |
 | Helper unit tests (synonyms including `CONVERGING` / `PROGRESSING`, canonical pass-through, malformed → `STUCK`, negation-adjacent equality regression including `NOT_PROGRESSING`, opposite-default guard) | `crates/amplihack-cli/src/commands/orch.rs` |
-| Executable contract test (STUCK path, malformed-verdict path, exit-79 terminal path, the 2h47m worked example, no-cap and no-timeout guards, and a hand-written `check_rs` line, run through `resolve_verdict_and_source`, for every row of the [step-03 examples](#examples) — the test does not read the table, so a new row needs its own `check_rs` line — plus the round-trip guard, `LOOP_NAME` cleaning, prompt-marker and [contract-position](#where-the-prompt-states-the-contract) cases, and step-04's stdout being at most one `LOOP_HEALTH: ` line for `CONTINUE`, `DONE` and `STUCK`) | `amplifier-bundle/recipes/tests/test-issue-1337-loop-health-evaluator.sh` |
+| Executable contract test (STUCK path, malformed-verdict path, exit-79 terminal path, the terminal refusal example, no-cap and no-timeout guards, and a hand-written `check_rs` line, run through `resolve_verdict_and_source`, for every row of the [step-03 examples](#examples) — the test does not read the table, so a new row needs its own `check_rs` line — plus the round-trip guard, `LOOP_NAME` cleaning, prompt-marker and [contract-position](#where-the-prompt-states-the-contract) cases, and step-04's stdout being at most one `LOOP_HEALTH: ` line for `CONTINUE`, `DONE` and `STUCK`) | `amplifier-bundle/recipes/tests/test-issue-1337-loop-health-evaluator.sh` |
 | **End-to-end probe** — the real recipe files run through the real `recipe-runner-rs` with only step-02 stubbed as a bash step: `CONTINUE` → exit 0, `STUCK` → exit 1, verdict selection, exit-79 terminal, self-poisoning | same file, section 7 (skipped with a loud notice when `recipe-runner-rs` is not installed; set `RECIPE_RUNNER_RS_PATH` to force it) |
 | Structural + end-to-end wiring, including `evaluator_prompt_states_the_contract_first_and_last` and the [RECIPE_VAR-only read check](#reading-step-outputs-recipe_var-only) for `loop_evidence`, `loop_health` and `loop_health_assessment` | `tests/integration/issue_1337_loop_health_evaluator_test.rs` |
-| Collector refusals come from the exit code and the runner's final marker only (#1510, #1437): the real step-01 command run through `bash` in an isolated environment, with `AMPLIHACK_HOME` and the built `amplihack` binary for the shared helper. Every #1510 case that quoted the guard (agent prose, an indented or failed-step tail, a bare token, `log_pointer` echoes, a real successful round log whose run summary quotes the marker and "exit 79", a byte tail cut inside an agent line) is still not terminal. Every case #1510 kept terminal on text (the guard's phrase at column 0, indented, after agent prose, after a `log_pointer` line, inside other JSON, before or after a summary header, in history; an unprefixed "exit status 79"; near-miss agent prefixes) is now not terminal with no exit code or exit `1`/`2`, and terminal with the runner's final `structural_refusal: true` marker after it. The marker cases check exit `0`, a missing or non-numeric exit code, an indented copy, the string `"true"`, a later `false` marker and history. `issue_1437_collector_and_loop_share_one_refusal_helper` fails if either reader stops sourcing `autodrive_refusal.sh` or matches the guard's text again. The round-tail tests check that only whole lines are printed and that a long summary keeps its header | `tests/integration/issue_1510_collector_agent_prose_test.rs` |
+| Guard text in prose, history, summaries or partial lines cannot stop the loop. The collector checks exit 79 or the final structural refusal marker on failure. Tests cover missing and malformed exit codes, quoted markers, a later false marker and the shared `autodrive_refusal.sh` helper. | `tests/integration/issue_1510_collector_agent_prose_test.rs` |
 | Usage limit on step-02, retried: a fake `claude` that prints the weekly-limit message on its first call and a valid verdict on its second, a fake rotator cycle written during the wait, run through a stub `recipe-runner-rs` under an isolated `HOME`. Checks exit `0`, the verdict once, two calls, the `start` and `end reason=rotator capacity` lines, and no `usage_limit` failure class | `crates/amplihack-cli/tests/issue_1801_evaluator_retry.rs` |
 | Usage limit on step-02, retried and expired, as seen by `autodrive_loop.sh`: `1801-evaluator-retry-verdict` records the verdict with no `STUCK`; `1801-evaluator-usage-limit` stops as `USAGE_LIMIT`; negative cases for a nested `class`, the marker with exit `0`, an indented or echoed marker, and wait lines alone | `amplifier-bundle/recipes/tests/test-auto-drive-to-merge.sh` |
 
@@ -1052,7 +1004,7 @@ probe, which must print exactly `CONTINUE`:
 printf converging | "$candidate" orch helper normalise-loop-verdict
 ```
 
-A binary built before the `CONVERGING` synonym existed (issue #1513) prints
+A binary without the `CONVERGING` synonym prints
 `STUCK`, so it is skipped even when it comes first on `PATH`. If no candidate
 passes, the test prints a `HARNESS-ERROR` saying that no candidate maps
 `converging` to `CONTINUE` (each one is missing or stale), and exits `2`.
@@ -1065,7 +1017,6 @@ $ export CARGO_TARGET_DIR="$HOME/.cache/cargo-target"
 $ cargo build -p amplihack --bin amplihack
 $ bash amplifier-bundle/recipes/tests/test-issue-1337-loop-health-evaluator.sh
 amplihack binary: /home/dev/.cache/cargo-target/debug/amplihack
-=== Issue #1337: agentic loop-health evaluator contract ===
 ...
 ```
 

@@ -8,8 +8,7 @@ still add other text to stdout; see [Known exceptions](#known-exceptions).
 This contract matters most for recipe agent steps. The recipe runner captures
 the stdout of `amplihack claude --dangerously-skip-permissions -p <prompt>` as
 the step's result, so a launcher line on stdout would become part of that
-result. Issue #2585 moved the last launch-path notices off stdout; see also
-issues #2575 and #2556.
+result.
 
 ## Contents
 
@@ -31,9 +30,8 @@ For any launch of the form `amplihack <agent> ... -p <prompt>`:
 | stdout | The agent's stdout, byte for byte. Nothing is added before, after or in between. |
 | stderr | Launcher notices, progress lines, warnings and errors, and the agent's own stderr. The order of lines from the two sources is not guaranteed. |
 
-The notice text is unchanged. Only the stream it is written to differs from
-earlier releases. On a terminal both streams are shown, so an interactive user
-sees the same lines as before.
+On a terminal both streams are shown, so an interactive user sees the notices
+and the agent's output together.
 
 The contract does not depend on `--subprocess-safe` or on any environment
 variable. It covers the notices written by the files listed under
@@ -60,9 +58,6 @@ $ amplihack claude --dangerously-skip-permissions -p "Return a JSON status" 2>/d
 true
 ```
 
-Earlier releases wrote the `ℹ NODE_OPTIONS=...` line to stdout, and the same
-pipeline failed with a `jq` parse error.
-
 ## Notices that go to stderr
 
 All of these are written with `eprintln!`. Files are under
@@ -83,7 +78,7 @@ through `tracing`, and are unchanged.
 
 The blarify banner ends with a flush of stderr. When indexing runs in the
 background, the indexer child process has its stdout and stderr set to
-`Stdio::null()`. Synchronous indexing does not (issue #2609); see
+`Stdio::null()`. Synchronous indexing does not; see
 [Known exceptions](#known-exceptions).
 
 ## Output that stays on stdout
@@ -94,14 +89,12 @@ These are output the user asked for, or are not on the launch path:
 | ------ | ------------ |
 | `util.rs` (`read_user_input_with_timeout`) | The interactive question has to appear next to the input. Non-interactive runs never reach it. |
 | `amplihack --version` | Requested output. |
-| `amplihack install`, `update`, `doctor` result lines | Requested output. Their progress lines from `bootstrap.rs` now go to stderr. |
+| `amplihack install`, `update`, `doctor` result lines | Requested output. Their progress lines from `bootstrap.rs` go to stderr. |
 | `query_code` | Requested output. |
 
 ## Known exceptions
 
-These paths can still write to stdout during a launch, and are outside the
-scope of issue #2585. Both are tracked in
-[#2609](https://github.com/rysweet/amplihack-rs/issues/2609):
+These paths can write to stdout during a launch.
 
 | Path | What reaches stdout |
 | ---- | ------------------- |
@@ -122,9 +115,8 @@ amplihack claude --dangerously-skip-permissions -p "Summarise the diff" \
   >result.txt 2>launch.log
 ```
 
-A script that used to read the `NODE_OPTIONS` line from stdout must read it from
-stderr instead. The notices were never a stable interface, and their wording
-may change.
+A script that needs the `NODE_OPTIONS` line must read it from stderr. The
+notices are not a stable interface, and their wording may change.
 
 ## Behaviour test
 

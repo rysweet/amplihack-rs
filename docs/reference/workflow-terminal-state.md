@@ -14,7 +14,7 @@ code-change completion.
 - [What the Gate Protects](#what-the-gate-protects)
 - [Valid Success Evidence](#valid-success-evidence)
 - [Default Workflow Agentic Finalization](#default-workflow-agentic-finalization)
-- [Failing Checks at the Probe](#failing-checks-at-the-probe-2966)
+- [Failing Checks at the Probe](#failing-checks-at-the-probe)
 - [Evidence Precedence](#evidence-precedence)
 - [Evidence Marker API](#evidence-marker-api)
 - [Recipe Output Contract](#recipe-output-contract)
@@ -73,41 +73,30 @@ A protected workflow exits `0` only when one of these evidence groups is present
 evidence. It proves the workflow reached a known failing terminal state and must
 exit nonzero.
 
-Unknown, empty, malformed, or contradictory evidence is failure evidence.
+An empty boolean marker counts as false. An unrecognized value fails the
+final-status check even when another marker indicates success.
 
 ---
 
 ## Default Workflow Agentic Finalization
 
-`default-workflow` finalization uses the terminal-state gate as its deterministic
-classifier, not as a brittle text parser. Deterministic shell/JSON steps collect
-Git, PR, CI, implementation, verification, publish, and observed-phase evidence
-into typed recipe state. The classifier derives one terminal state from that
-typed evidence, applying guards before any success state, and chooses the recipe
-exit status.
+In `default-workflow`, `step-22b-final-status` runs `workflow_final_status.sh`.
+The helper reports `FAILED_INVALID_EVIDENCE` if it cannot recognize a boolean
+marker.
 
-An agentic finalizer step contributes a human-readable narrative only. That
-narrative is captured as an artifact and is **never** parsed with `jq`, regex,
-fence stripping, or JSON extraction to drive control flow. A successful run
-cannot be reported as failed merely because the finalizer emitted prose instead
-of parser-compatible JSON. Malformed or contradictory typed evidence fails
-closed as `FAILED_INVALID_EVIDENCE`; a failed reporting step after a successful
-implementation classifies as `FAILED_REPORTING` and preserves durable evidence.
+Later, `assess-finalization` decides the terminal state from the run’s evidence.
+`validate-agentic-finalization` checks for blockers and reports that decision.
+It does not classify malformed fields as `FAILED_INVALID_EVIDENCE`. The
+finalizer’s narrative is for readers and never drives control flow.
 
 See [Default Workflow Agentic Finalization](default-workflow-agentic-finalization.md)
 for the evidence document, finalizer output schema, configuration, and examples.
 
 ---
 
-## Failing Checks at the Probe (#2966)
+## Failing Checks at the Probe
 
-The probe does not end a run because checks are failing. Until #2966 it called
-`fail_terminal_state "BLOCKED_CI"` when the pull request's rollup carried a
-failing entry, which ended the run at finalize and, with `terminal_fail_mode:
-exit`, at publish as well. A run that reached finalization with an ordinary
-fixable failure therefore ended as failed instead of fixing it.
-
-Now failing checks take the continue path. In both `exit` and `report` modes
+Failing checks take the continue path so the run can repair them. In both `exit` and `report` modes
 the probe prints:
 
 ```text
@@ -137,23 +126,17 @@ safeguards on the repair.
 
 ## Evidence Precedence
 
-The gate evaluates evidence in this order. Implementations and tests must use
-the same precedence so ambiguous marker combinations do not behave differently
-across helper, recipe, and CLI layers.
+`workflow_final_status.sh` applies the first matching rule when it evaluates
+the terminal markers.
 
 | Precedence | Evidence | Result |
 | --- | --- | --- |
-| 1 | `terminal_failure=true`, or a known failing `terminal_state` | Fail nonzero. Failure evidence overrides all success-looking markers. |
-| 2 | Malformed, unknown, empty, or contradictory evidence | Fail nonzero with `FAILED_INVALID_EVIDENCE`. |
-| 3 | Valid publish/PR/merge/no-diff state with required details, including an open PR for the run's worktree branch found by the [branch PR lookup](#branch-pr-lookup) | Succeed, because publish/finalize proves the workflow reached terminal semantics. |
-| 4 | `terminal_no_op=true` with known no-op state and non-empty reason | Succeed only for eligible no-op paths. |
-| 5 | `implementation_completed=true` and `verification_completed=true` | Succeed only when the selected workflow path does not require publish/finalize evidence. |
-| 6 | Anything else | Fail nonzero with `FAILED_MISSING_TERMINAL_EVIDENCE`. |
-
-Contradictory examples include `terminal_failure=true` with
-`terminal_success=true`, `terminal_no_op=true` without a no-op state and reason,
-or `implementation_completed=true` with `verification_completed=false` and no
-valid publish or no-op state.
+| 1 | Unrecognized boolean marker | Exit `2` with `FAILED_INVALID_EVIDENCE`. |
+| 2 | `terminal_failure=true` | Exit `1` even if success markers are present. |
+| 3 | `terminal_no_op=true` | Accept the no-op. |
+| 4 | `publish_state_reached=true`, including an open PR found by the [branch PR lookup](#branch-pr-lookup) | Accept the publish evidence. |
+| 5 | `implementation_completed=true` and `verification_completed=true` | Accept the verified implementation. |
+| 6 | Anything else | Exit `1` with `FAILED_MISSING_TERMINAL_EVIDENCE`. |
 
 ---
 
@@ -195,7 +178,7 @@ canonical strings.
 | `verification_summary` | string/object | Verification completed | Commands or checks that satisfied verification. |
 | `required_next_action` | string | Finalization output | Operator or agent action needed after the terminal decision. |
 | `hollow_success_detected` | boolean | Finalization output | Whether finalization detected a success-looking run without meaningful completion evidence. |
-| `evidence_used` | list/string | Finalization output | Stable typed-evidence keys the reported decision was made on. Since #2343 finalization has no deterministic classifier: `assess-finalization` decides the state and these are the facts it was given. |
+| `evidence_used` | list/string | Finalization output | Stable typed-evidence keys the reported decision was made on. Finalization has no deterministic classifier: `assess-finalization` decides the state and these are the facts it was given. |
 | `reporting_failure` | boolean | Finalization output | `true` when a reporting/finalization step itself failed (from that step's exit status). It is a fact passed to `assess-finalization`, which may combine it with implementation/verification evidence to decide `FAILED_REPORTING` while durable evidence is preserved; no bash rule produces that state. |
 
 ### Terminal State Vocabulary
@@ -212,7 +195,7 @@ canonical strings.
 | `MANUAL_REQUIRED` | No | A provider action is intentionally manual; `required_next_action` names the action. |
 | `BLOCKED_MANUAL_PROVIDER` | No | Required provider tooling, credentials, permissions, or APIs are unavailable. |
 | `FAILED_MISSING_TERMINAL_EVIDENCE` | No | The workflow stopped before implementation, verification, publish, or valid no-op evidence. |
-| `FAILED_INVALID_EVIDENCE` | No | Typed evidence is malformed, unknown, empty, or contradictory. |
+| `FAILED_INVALID_EVIDENCE` | No | The final-status helper found an unrecognized boolean marker. |
 | `FAILED_IMPLEMENTATION` | No | Durable implementation or verification evidence is absent or failed while meaningful work remains. |
 | `FAILED_REPORTING` | No | Implementation succeeded but a reporting/finalization step failed. Durable evidence (`pr_url`, `pr_number`, implementation/verification markers) is preserved and reported. |
 | `FAILED_DIRTY_WORKTREE` | No | Uncommitted work exists and terminal success cannot be proven. |
@@ -222,15 +205,9 @@ canonical strings.
 | `FAILED_MISSING_TOOLING` | No | Required deterministic tooling is unavailable for the selected finalization path. |
 | `FAILED_PR_METADATA_UNAVAILABLE` | No | Provider change-request proof is required but metadata, auth, or provider output is unavailable or ambiguous. |
 | `FAILED_CLOSED_UNMERGED` | No | A PR is closed without merge evidence and meaningful local branch diff remains. |
-| `BLOCKED_CI` | No | A check on the PR head fails, or cannot run, for a cause the run cannot fix itself, such as a missing secret (#2966). The probe does not emit it: failing checks continue to repair, and only `assess-finalization` reports it, naming the cause and the human step. |
+| `BLOCKED_CI` | No | A check on the PR head fails, or cannot run, for a cause the run cannot fix itself, such as a missing secret. The probe does not emit it: failing checks continue to repair, and only `assess-finalization` reports it, naming the cause and the human step. |
 | `HOLLOW_SUCCESS` | No | The recipe appeared successful but lacked implementation, verification, publish, or valid no-op evidence. |
 | `INCOMPLETE` | No | Work remains and no more specific terminal failure state applies. |
-
-> **Retired:** `FAILED_FINALIZER_OUTPUT` no longer exists. Terminal
-> classification is derived from typed evidence, so an agentic finalizer can no
-> longer produce a machine-control parse failure. Reporting-step failures now
-> classify as `FAILED_REPORTING` (durable evidence preserved), and malformed
-> deterministic evidence classifies as `FAILED_INVALID_EVIDENCE`.
 
 > **Vocabulary scope:** `MANUAL_REQUIRED` and `BLOCKED_MANUAL_PROVIDER` are part
 > of this broader terminal-state vocabulary but are not emitted by the agentic
@@ -317,13 +294,11 @@ The recipe runner treats a nonzero terminal-state step as recipe failure.
 `smart-execute-routing.yaml` and `smart-orchestrator.yaml` must propagate that
 failure instead of converting it into orchestration success.
 
-`workflow-finalize` emits the same normalized fields after classifying the
-terminal state from typed evidence. The agentic finalizer narrative is never
-parsed; if a reporting/finalization step fails after successful implementation,
-the normalized result uses `terminal_state=FAILED_REPORTING`,
-`terminal_success=false`, and `reporting_failure=true`, and preserves durable
-`pr_url`/`pr_number` and implementation/verification markers. Malformed typed
-evidence uses `terminal_state=FAILED_INVALID_EVIDENCE`.
+When `assess-finalization` finds that the work was published and only reporting
+failed, `workflow-finalize` returns `terminal_state=FAILED_REPORTING` with
+`terminal_success=false` and `reporting_failure=true`. It retains the PR and
+implementation/verification evidence. The earlier final-status helper reports
+`FAILED_INVALID_EVIDENCE` for an unrecognized boolean marker.
 
 ---
 
@@ -346,7 +321,7 @@ them. A dotted input `key.field` is the `field` of the JSON object in
 `RECIPE_VAR_<key>__<field>` name or a bare upper-case name such as `PR_NUMBER`
 is never read. When you run the helper directly, set the `RECIPE_VAR_` names;
 in a recipe run, pass values with `-c <key>=<value>` (see
-[Step outputs ignore inherited bare variables](auto-drive-to-merge.md#step-outputs-ignore-inherited-bare-variables)).
+[Reading step outputs](loop-health-evaluator.md#reading-step-outputs-recipe_var-only)).
 `workflow_pr_ready.sh` and `workflow_terminal_evidence.sh` read the PR inputs
 the same way.
 
@@ -356,7 +331,7 @@ The `probe-terminal-state` step reads its own inputs (`repo_path`,
 [`worktree_setup_path.sh`](../../amplifier-bundle/tools/worktree_setup_path.sh)
 (no path uses `repo_path`; a rejected path is `FAILED_INVALID_INPUT`), and
 `no_merge` through `no_merge_flag`, so a bare `NO_MERGE` can only switch
-merging off (see the [`NO_MERGE` override](auto-drive-to-merge.md#no_merge-override)).
+merging off (see [Merge authority](auto-drive-to-merge.md#merge-authority)).
 
 | Input | Type | Description |
 | --- | --- | --- |
@@ -411,7 +386,7 @@ helper's numeric code.
 
 ## Branch PR Lookup
 
-Issue #1596. A run can open its PR from an agent step instead of the publish
+A run can open its PR from an agent step instead of the publish
 step. When that happens `pr_publish_result.pr_url` is empty. Before
 `workflow_final_status.sh` declares `FAILED_MISSING_TERMINAL_EVIDENCE`, it asks
 GitHub once, read-only, whether the **run's branch** already has an open PR in
@@ -421,7 +396,7 @@ the origin repository:
 gh pr list --repo "$repo" --head "$branch" --state open --json url,number,isCrossRepository,headRefOid
 ```
 
-A PR counts only when its head commit is the worktree's `HEAD` (issue #1679), so
+A PR counts only when its head commit is the worktree's `HEAD`, so
 a PR that does not hold exactly this run's work is ignored.
 
 **Which branch.** The branch is read from the run's worktree
@@ -445,7 +420,7 @@ path; there the current directory is the run's checkout.
 
 - GitHub host. When `REMOTE_HOST_TYPE` is unset because the run recorded no
   workflow-prep output, the host is taken from the worktree's `origin`: only a
-  `github.com` origin is looked up (issue #1679). An explicit non-GitHub
+  `github.com` origin is looked up. An explicit non-GitHub
   `REMOTE_HOST_TYPE` still means no lookup.
 - no PR URL
 - no success publish state
@@ -456,8 +431,7 @@ The guard list lives in the comment above `resolve_open_pr_for_current_branch`
 in `amplifier-bundle/tools/workflow_final_status.sh`. The code is the
 authority; this page does not repeat the list.
 
-**Fail closed.** The lookup changes nothing, and the run fails exactly as it
-did before, when any of the following is true:
+**Fail closed.** The lookup supplies no PR evidence in these cases:
 
 - the worktree path is set but missing
 - the worktree path is unset and the current directory is the `REPO_PATH`
@@ -470,17 +444,16 @@ did before, when any of the following is true:
 - no same-repository PR has the worktree's `HEAD` as its head commit
 - the URL and number do not agree with each other or with the origin repository
 
-Failures print one fixed-phrase line on `stderr`,
-`WARNING: branch PR lookup failed (#1596): <reason>`. When the lookup is skipped
-because the worktree or branch cannot be established, it prints
-`INFO: branch PR lookup skipped (#1679): <reason>` instead, so a
-`FAILED_MISSING_TERMINAL_EVIDENCE` result says which check stopped it. The
-lookup never writes to `stdout`.
+On failure, the diagnostic on `stderr` begins with
+`WARNING: branch PR lookup failed`. If the worktree or branch cannot be
+established, it begins with `INFO: branch PR lookup skipped`. The reason
+identifies which check stopped the lookup. The lookup never writes to
+`stdout`.
 
 **Effect.** A validated PR sets `PR_URL`, `PR_NUMBER` and
 `PUBLISH_STATE=EXISTING_OPEN_PR`. It is evidence, not proof:
 `validate_final_pr_scope` and the
-[#1268 adjudication](#scoped-pr-signal-and-agentic-adjudication) still decide
+[terminal adjudication](#scoped-pr-signal-and-agentic-adjudication) still decide
 the exit status. Read the exit status and `terminal_verdict`, not
 `terminal_success` alone.
 
@@ -495,7 +468,7 @@ specification. Section 15 runs step-22b's own command from
 In each, the run's branch lives in a separate `git worktree`. Section 15 also
 runs step-22b with the worktree path set-but-missing and unset; in both, an
 open PR on `REPO_PATH`'s unrelated branch is never looked up. Section 17
-(issue #1679) runs step-22b with no recorded outputs at all, not even
+runs step-22b with no recorded outputs at all, not even
 `REMOTE_HOST_TYPE`: an open PR at the worktree's `HEAD` resolves, a PR at
 another commit does not, and with no PR the run still fails.
 
@@ -533,7 +506,7 @@ and the result still reports `terminal_success=false`.
 Set only by `autodrive-build` step-02, so that a `BLOCKED_CI`,
 `FAILED_IMPLEMENTATION` or `FAILED_REPORTING` build whose pull request the
 assessment named reaches auto-drive's goal loop instead of
-ending the run (issue #1714). Since #2966 a `BLOCKED_CI` build names a cause
+ending the run. A `BLOCKED_CI` build names a cause
 the run could not fix itself, because CI it can fix is repaired first. It is on only when
 `RECIPE_VAR_finalization_handoff` is exactly `true`; there is no truthy alias
 and no bare-environment fallback. `default-workflow.yaml` declares it `""`, so
@@ -546,7 +519,7 @@ keeping this priority. In the other direction, the hand-off depends on the
 `"true"` that step-02 passes to its sub-recipe overriding the `""` declared in
 `default-workflow.yaml`. If it does not, the flag is never on and an
 auto-drive build that ends in one of the three states fails
-closed as before. See the
+closed. See the
 [allow-list](#finalization-hand-off-allow-list) and
 [Auto-Drive Finalization Hand-Off](./default-workflow-agentic-finalization.md#auto-drive-finalization-hand-off).
 
@@ -587,7 +560,7 @@ expressions, trimming or case folding.
 
 | State | Allowed | Reason |
 | --- | --- | --- |
-| `BLOCKED_CI` | Yes | A check on the PR head fails for a cause the run could not fix itself (#2966), so the PR needs the named human step and then work on its checks. |
+| `BLOCKED_CI` | Yes | A check on the PR head fails for a cause the run could not fix itself, so the PR needs the named human step and then work on its checks. |
 | `FAILED_IMPLEMENTATION` | Yes, only on a PR the assessment named | `assess-finalization` decided the work is not complete and named the pull request it read, which the goal loop reviews. Naming none fails closed. |
 | `FAILED_CLOSED_UNMERGED` | No | The PR is closed. |
 | `FAILED_PR_METADATA_UNAVAILABLE` | No | No PR could be identified. |
@@ -595,7 +568,7 @@ expressions, trimming or case folding.
 | `FAILED_DIRTY_WORKTREE` | No | The local checkout is not the PR's. |
 | `FAILED_WRONG_BRANCH` | No | The local checkout is not the PR's. |
 | `FAILED_INVALID_INPUT` | No | The evidence cannot be read. |
-| `FAILED_INVALID_EVIDENCE` | No | The evidence cannot be read. |
+| `FAILED_INVALID_EVIDENCE` | No | The final-status helper rejected a boolean marker. |
 | `FAILED_MISSING_TERMINAL_EVIDENCE` | No | The evidence cannot be read. |
 | `FAILED_REPORTING` | Yes, only on a PR the assessment named | `assess-finalization` decided the work is published and only the reporting step failed; the reporting narrative has no effect on the PR the goal loop reviews and fixes. Naming none fails closed. |
 | `FAILED_MISSING_TOOLING` | No | The tooling to read the evidence is missing. |
@@ -608,7 +581,7 @@ A handed-off result keeps its `terminal_state` (`BLOCKED_CI`,
 `handoff=merge_ready_loop`. Only the process exit code changes, to `0`.
 `autodrive-build` step-03 still checks that the PR is open and is the one
 phase 1 resolved before it continues; see
-[Finalization hand-off from phase 1](./auto-drive-to-merge.md#finalization-hand-off-from-phase-1-1714).
+[Auto-Drive Finalization Hand-Off](./default-workflow-agentic-finalization.md#auto-drive-finalization-hand-off).
 
 ---
 
@@ -711,26 +684,20 @@ missing_evidence=verification_completed,publish_state_reached,terminal_no_op
 
 ## Scoped-PR Signal and Agentic Adjudication
 
-Issue #1268. `workflow_pr_scope.sh` answers a genuinely semantic question — *is
-this the PR this workflow was supposed to produce?* — by string-matching
-`headRefName`, `baseRefName`, `headRefOid`, `isCrossRepository`, an expected
-title prefix, and `created_after`. On 2026-08-21 that match missed and
-`step-22b-final-status` exited non-zero **after** the run's PR had been created,
-reviewed, quality-audited and merged. The run was reported failed, and the two
-follow-up PRs it had opened were abandoned; one went `DIRTY` as `main` moved
-underneath it.
-
-The scope match is now a **signal**, not the arbiter.
+`workflow_pr_scope.sh` compares `headRefName`, `baseRefName`, `headRefOid`,
+`isCrossRepository`, an expected title prefix and `created_after`. A mismatch
+can occur even after a pull request has merged. The workflow checks the
+publication evidence before reporting failure or abandoning follow-up work.
 
 ### A PR behind local HEAD is unpushed work
 
-Issue #1467. An agent step can open the PR early, and a later step can commit
+An agent step can open the PR early, and a later step can commit
 without pushing (the pre-commit phase's fixes, the step-20c quality audit). The
 PR's `headRefOid` is then an ancestor of local `HEAD`: the branch is ahead, not
 stale. While the PR is `OPEN`:
 
 - the terminal-state probe accepts it, prints
-  `INFO: ... commit(s) ahead of open PR head ...; the next push step pushes them (#1467)`,
+  `INFO: ... commit(s) ahead of open PR head ...; the next push step pushes them …`,
   and skips the failing-checks gate, because those checks ran on the superseded
   head (often the very commit the unpushed fix repairs). `step-15-commit-push`,
   or `step-20b-push-cleanup` in finalize, then pushes the commits;
@@ -747,7 +714,9 @@ fetched is caught too), still fails as
 `stale PR metadata` or `no_scoped_pr`. Merged-with-unpushed-commits must not be
 reported as `MERGED`, because the local commits would be lost.
 
-### A PR ahead of local HEAD is the same PR (#1714)
+<a id="a-pr-ahead-of-local-head-is-the-same-pr-1714"></a>
+
+### A PR ahead of local HEAD is the same PR
 
 The opposite case: a merge of main was pushed to the PR from another checkout,
 or with GitHub's "Update branch" button, so the PR's `headRefOid` is a
@@ -767,10 +736,10 @@ probe:
 - keeps the rewind guard above: every value `origin/<branch>` held must be an
   ancestor of the PR head;
 - prints
-  `INFO: ... open PR head ... commit(s) ahead of local HEAD, a fast-forward of it; same PR (#1714)`
+  `INFO: ... open PR head ... commit(s) ahead of local HEAD, a fast-forward of it; same PR …`
   and continues. Failing checks on that head still count, because they ran on a
   commit that holds the run's work; they are repaired, not reported as a
-  terminal state (#2966);
+  terminal state;
 - passes `--allow-head-ahead` to `workflow_pr_scope.sh`, which then accepts a
   named PR that is `OPEN` and whose head is a fast-forward of local `HEAD`.
 
@@ -822,9 +791,8 @@ before `step-21-pr-ready` validates the PR.
 | `UNCERTAIN` | The evidence could not be read. Nothing is claimed; every outstanding PR is enumerated and handed back to the goal-seeking loop. | exit 0, and success is **not** reported |
 | `FAILED` | The evidence **was** readable and shows the work did not land and no PR carries it. | exit non-zero |
 
-A merged PR is not in the open-PR list. Treating that absence as failure was the
-precise bug; `--state all` is why the collector cannot repeat it. Several PRs
-from one run — a main PR plus follow-ups — is a normal outcome, not an anomaly.
+The collector uses `--state all` because merged PRs are absent from the open
+list. A single run can produce a main PR and several follow-ups.
 
 ### Why this cannot become a rubber stamp
 
@@ -852,13 +820,12 @@ it, and the shell adjudicator then re-checks that token against the evidence.
 ### Where it runs
 
 `workflow-finalize.yaml` calls the `workflow-terminal-adjudication` sub-recipe
-as `terminal-adjudication-gate`, immediately before `step-22b-final-status` —
-the incident's own path. The sub-recipe is three steps:
+as `terminal-adjudication-gate` immediately before `step-22b-final-status`.
+The sub-recipe has three steps.
 
 1. `collect-terminal-adjudication-evidence` — deterministic, fail-soft
    (`workflow_terminal_evidence.sh collect-for-step`). A missing collector
-   degrades to `UNCERTAIN` rather than aborting, because a bookkeeping helper
-   vetoing a successful run *is* issue #1268.
+   degrades to `UNCERTAIN` so a missing helper cannot veto successful work.
 2. `terminal-state-adjudicator` — the agentic step, conditioned on
    `mechanical_verdict != 'SUCCESS'`, so the healthy path costs nothing extra.
 3. `terminal-adjudication` — deterministic token extraction
@@ -870,36 +837,16 @@ the incident's own path. The sub-recipe is three steps:
 the `terminal_adjudication` step output), and adjudicates from the
 collected evidence whenever the scope match misses — including on the
 `strict-terminal-state` path, which reaches the same helper without an agent
-verdict and so gets the deterministic half of the contract. Outstanding open
-PRs are printed as `outstanding_pr=#N …` lines **whatever the verdict** — the
-incident's `no_scoped_pr` message named neither the PR that had merged nor the
-two left dangling.
+verdict and so gets the deterministic half of the contract. Every verdict
+lists outstanding open PRs as `outstanding_pr=#N …` lines.
 
-### Audit: other gates that can veto a successful run
+### Other gates
 
-Every bash gate reachable after publish was reviewed against the same rule — a
-bookkeeping step must not turn a successful run into a failed one:
-
-- `step-22b-final-status` / `strict-terminal-state` — **fixed here.** The scope
-  miss no longer exits non-zero on its own.
-- `step-20b-push-cleanup` (missing git repo, detached HEAD) — fails closed, and
-  correctly so: it runs *before* publish, so there is no landed work to discard.
-- The probe's `BLOCKED_CI` exit on failing checks (#1467): **removed (#2966).** A
-  red CI is repaired instead of ending the run; see
-  [Failing Checks at the Probe](#failing-checks-at-the-probe-2966).
-- `step-21-pr-ready` closed-unmerged exit — a readable negative about the PR
-  itself, not a string comparison. Retained.
-- `step-20a-artifact-guard`, `step-17a-testing-evidence-gate`,
-  `implementation-terminal-evidence` — already degraded to visible warnings
-  under issue #962's no-discard policy; see
-  [Fatal allowlist and degrade policy](#no-silent-relaxation).
-- Helper-resolution ladders — the post-publish `exit 2` sites are genuine
-  "amplihack is not installed" faults, kept fail-visible by #962; the new
-  collector deliberately opts out and degrades instead.
-
-The remaining `exit 1` sites in `workflow-publish.yaml` and
-`workflow-pr-review.yaml` all run before a PR exists, so none of them can
-orphan a live artifact.
+- A scope miss alone does not fail `step-22b-final-status` or `strict-terminal-state`.
+- `step-20b-push-cleanup` refuses a missing repository or detached HEAD.
+- The probe lets repairable [failing checks](#failing-checks-at-the-probe) continue.
+- `step-21-pr-ready` can fail on direct evidence that a PR closed unmerged.
+- Bookkeeping failures warn visibly. See [the gate policy](workflow-implementation-evidence.md#the-fatal-allowlist).
 
 
 ## Security Invariants
@@ -910,9 +857,9 @@ orphan a live artifact.
   never parsed, evaluated, or interpolated to drive control flow, so adversarial
   tokens such as `terminal_state: MERGED` cannot flip a decision.
 - Protected workflow classifications are validated against a small known set.
-- Missing, empty, unknown, malformed, and contradictory evidence fails closed.
+- The final-status helper rejects unrecognized boolean values.
 - `terminal_failure=true` overrides all success-looking markers.
-- Terminal-state adjudication (issue #1268) admits judgement through a one-way
+- Terminal-state adjudication admits judgement through a one-way
   lattice: a readable hard negative is never lifted, an asserted `SUCCESS` is
   honoured only when the collected evidence carries a positive artifact, and
   verdict tokens are matched as exact tokens so `NOT_MERGED` and `UNSUCCESSFUL`
@@ -921,13 +868,13 @@ orphan a live artifact.
 - Git and PR evidence is read only from the workflow checkout or configured
   repository path.
 - Branch names, PR numbers, and PR URLs are validated before use.
-- The branch PR lookup (issue #1596) uses ambient `gh` auth and the read-only
+- The branch PR lookup uses ambient `gh` auth and the read-only
   `pr list` call only. It ignores fork PRs, accepts only a URL on the validated
   origin repository, never logs the raw `remote.origin.url`, and fails closed
   on any `gh`, JSON, or validation error.
 - Origin and PR URL identity comes only from the shared
-  [GitHub repo identity parser](workflow-github-repo-identity.md) (issue
-  #1642). The step finds it with the same resolution ladder as the strict
+  [GitHub repo identity parser](workflow-github-repo-identity.md).
+  The step finds it with the same resolution ladder as the strict
   terminal gate, sources it before `cd "$TARGET_REPO_DIR"`, rejects hostile
   userinfo such as `https://evil.example/x@github.com/o/r`, and fails with
   `FAILED_INVALID_INPUT` when no helper is found or when
@@ -936,7 +883,7 @@ orphan a live artifact.
 - Diagnostics do not print full environments, tokens, credentials, or auth
   headers.
 - Nonzero exit codes are preserved through nested recipe routing. The one
-  exception is the auto-drive finalization hand-off (issue #1714), which exits
+  exception is the auto-drive finalization hand-off, which exits
   `0` only when `RECIPE_VAR_finalization_handoff` is exactly `true`, the
   state is `BLOCKED_CI` or `FAILED_IMPLEMENTATION` on a confirmed open PR,
   and the result has a numeric `pr_number`. Its result still reports

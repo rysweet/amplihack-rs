@@ -1,7 +1,5 @@
 # Install test isolation and release preflight
 
-This document specifies the change for issue #3416.
-
 ## Home resolution
 
 `commands/install/paths.rs::home_dir` reads `HOME` on every call. It rejects
@@ -10,30 +8,19 @@ the home. Staging, release allocation, binary links and global settings use
 this helper. An environment change between calls can therefore redirect one
 install's writes.
 
-`issue_3203_bundle_memory_files::install_stages_home_claude_md_and_no_bundle_memory_file`
-uses `issue_527_tests::with_install_env`, which holds the shared environment
-lock while the install runs. The competing `issue_3220_directory_index`
-fixture had a concrete teardown defect: `InstalledHome` declared its lock
-before its environment guard. Rust drops fields in declaration order, so
-the lock becomes available before the guard restores `HOME`. That restoration
-can overwrite a subsequent fixture's home after it acquires the lock. This
-explains a possible route; the historical incident's exact interleaving is
-not established.
+Rust drops struct fields in declaration order. `InstalledHome` declares its
+environment guard before its lock so `HOME` is restored while the fixture
+still owns the lock. Otherwise a late restore can overwrite another test’s home.
 
-There is a separate subprocess route.
-`no_python_probe_test::probe_script_exits_zero_and_covers_tc04_through_tc08`
-starts `scripts/probe-no-python.sh` with the built CLI path and no fixture
-home. The script invokes the CLI directly, including `query-code` and
-`index-code`, so startup installation inherits the test runner's home. This
-route bypasses `tests/support/isolated_amplihack.rs`.
+The no-Python probe starts `scripts/probe-no-python.sh` with the built CLI
+and a private environment. Its CLI grandchildren inherit that fixture home.
 
 Native Codex installation has the same repeated-home path:
 `codex_plugin::root` derives `.amplihack/codex` from `paths::home_dir`, while
 `codex_plugin::codex_home` reads `CODEX_HOME` or derives `.codex` from that
 helper. Neither lookup caches the home. Its operation scope captures paths
 for that operation, rather than the process lifetime. A competing restoration
-can therefore affect native package tests too. The precise historical native
-plugin interleaving remains unproven. An inherited `CODEX_HOME` is a separate
+can therefore affect native package tests too. An inherited `CODEX_HOME` is a separate
 redirection route; `AMPLIHACK_HOME` is also read first during framework source
 selection, so changing `HOME` alone does not isolate source discovery.
 
@@ -80,11 +67,7 @@ Preflight accepts a source only when all of these conditions hold:
    `context/AMPLIHACK_HOME_CLAUDE.md`, bundle `CLAUDE.md`, then parent
    `CLAUDE.md`.
 
-The checkout and locally available release trees at v1.2.200, v1.2.247 and
-v1.2.249 contain the named recipes and skill entrypoints. The orchestrator
-routes work to the two supported workflows. These are execution entrypoints,
-not incidental catalog names. The older tree demonstrates why the earlier
-home-instructions location must remain supported. The existing directory and
+The orchestrator needs both workflows’ execution entrypoints. The directory and
 file mappings define the remaining framework requirements; modules can contain
 documentation, so preflight does not invent a module-code requirement.
 
@@ -97,8 +80,8 @@ Resolve and preflight the source before creating an installation lock file,
 allocating a release, creating staging directories, retiring leftovers or
 copying files. Apply the same ordering to implicit installation callers that
 hold an outer install lock. Keep the existing under-lock rechecks that prevent
-duplicate staging and implicit downgrades. This change gives incomplete input
-no installation side effects; it does not promise rollback for unrelated
+duplicate staging and implicit downgrades. Incomplete sources cause no
+installation writes. This does not guarantee rollback for unrelated
 failures after valid input passes preflight.
 
 ## Behavioral evidence
@@ -126,11 +109,11 @@ installation lock or staging tree. A representative complete source must
 install successfully. Keep existing install, update, startup and memory-file
 regressions, and assert outcomes rather than diagnostic wording.
 
-## Implementation status
+## Preflight and isolation checks
 
-`release_preflight::inspect` now checks the source before
+`release_preflight::inspect` checks the source before
 `local_install_scoped` acquires its installation lock. It shares the home
-instructions lookup with staging. The source fixtures now contain the three
+instructions lookup with staging. The source fixtures contain the three
 workflow skill entrypoints required by the predicate.
 
 `issue_3416_release_preflight` covers complete sources, recipe-free and
@@ -140,7 +123,7 @@ with an explicit temporary home and no inherited environment overrides. It
 compares files, directories and link targets for an empty destination and a
 seeded live release with staging leftovers.
 
-Startup self-heal and launch bootstrap now prepare and validate their source
+Startup self-heal and launch bootstrap prepare and validate their source
 before taking the outer installation lock. Preparation owns any fetched tree
 until installation finishes. Both paths retain the stamp and asset rechecks
 under the lock, so a completed competing install still suppresses staging.
@@ -154,14 +137,14 @@ without skills. It uses source acquisition with a selected fixture path and
 checks complete destination snapshots, including compatibility-cache and lock
 files. Source fetch failures retain the existing compatible-bundle fallback.
 
-`test_support::install_process` now starts selected installation tests in a
+`test_support::install_process` starts selected installation tests in a
 fresh test-binary process with the destinations set before startup. Direct
 installation, force-refresh, directory-index, memory-file and several repair
 regressions use it. Fixture recipe runners are explicit test doubles, so those
-tests no longer depend on an executable inherited from the surrounding session.
+tests do not depend on an executable inherited from the surrounding session.
 Workflow skill fixtures include the front matter used by native registration.
 
-`InstalledHome` now drops its environment guard before its shared lock. Both
+`InstalledHome` drops its environment guard before its shared lock. Both
 `with_install_env` helpers use existing environment guards to restore values on
 panic as well as normal return. The panic-restoration regression covers both.
 
@@ -182,52 +165,38 @@ command plans or inject counting closures do not run installation and remain
 in process. The native plugin install/update acceptance test uses the same
 child launcher and retains its explicit executable input.
 
-The three no-Python shell probes now use a private environment for the shell
+The three no-Python shell probes use a private environment for the shell
 and its CLI grandchildren. The two workflow-publish shell paths that expose
 the built CLI through `PATH` also use private environments. These graph and
 publication tests disable unrelated startup installation. Existing direct CLI
 invocations retain their common isolated launcher; first-update and live-run
 installation scenarios retain their explicit fixture environments.
 
-The recipe-runner missing-tool fixture now restores originally absent `HOME`
+The recipe-runner missing-tool fixture restores originally absent `HOME`
 and `CARGO_HOME` values as well as present ones. Both recipe-runner fixtures
 that change `HOME` use an environment guard that drops before their shared
 lock, including on panic.
 
 The two binary-deployment tests that derive release and link destinations from
-`HOME` now use isolated children too. Their home and override guards restore
+`HOME` use isolated children too. Their home and override guards restore
 on panic. The direct home mutations in fleet, mode, help, update-shell and
 self-heal tests use restore-on-drop guards under the shared environment lock.
 Other fixtures that own both a lock and an environment guard restore before
-unlocking. The shared `set_home` helper now returns the existing `HomeGuard`,
+unlocking. The shared `set_home` helper returns the existing `HomeGuard`,
 so legacy callers also restore on panic before their shared lock drops. Early
-restoration through `restore_home` drops that guard. The redundant memory-config
-wrapper and the bootstrap test's manual restore closure have been removed.
+restoration through `restore_home` drops that guard.
 `shared_home_helper_restores_home_and_profiles_after_panic` checks present and
 absent original homes, and restores an inherited profile override as well.
 
-The sentinel guard's negative control replaced the launcher's assigned home
-with the competing parent's disposable sentinel home. The same test failed
-because `.amplihack/CLAUDE.md` was absent from the assigned fixture. The
-launcher source was restored immediately after the experiment. The negative
-control used no actual home as an installation destination. With the protection
-restored, the guard passed both parent-home cases. The focused run also passed
-the binary-deployment, directory-index, self-heal, update, help, mode and fifteen
-fleet home cases, for 178 passing tests in total.
-
-The repaired complete installer suite passed 790 tests with one existing ignored
-test. The outside-in CLI scenario in
+The outside-in CLI scenario in
 `tests/qa/scenarios/issue-3416-release-preflight.yaml` uses the compiled CLI
 and the checkout's release assets. It checks a successful installation before
 rejecting recipe-free and marker-only-skill replacements, comparing the live
 files, link targets and staged leftovers after each refusal. Ancillary
 executables are fixture test doubles; the scenario requires no downloads or
-client login. The scenario passed after adding the fixture client required
-by native registration. The all-target lint gate also passed.
+client login.
 
-Broader repository checks and external review remain pending.
-
-Native Codex transaction, upgrade, recovery and probe-install tests now enter
+Native Codex transaction, upgrade, recovery and probe-install tests enter
 isolated test children before taking their environment locks. The inherited
 Codex-home regression uses the same boundary. Pure package planning and path
 validation tests retain their explicit disposable path arguments.
@@ -235,9 +204,5 @@ validation tests retain their explicit disposable path arguments.
 All five `fixture_environment` helpers capture and clear the shared profile
 and framework-source override set, including `AMPLIHACK_HOME` and `CODEX_HOME`,
 and restore it before their callers release the lock. The shared `HomeGuard`
-already clears that set. Regression tests now exercise both overrides through
+already clears that set. Regression tests exercise both overrides through
 shared-home panic restoration and every installer fixture helper.
-
-The native Codex installer suite passed 215 tests after this isolation change.
-Six external upgrade and recovery cases and the inherited-home regression
-also passed, as did the four isolation and restoration guards.

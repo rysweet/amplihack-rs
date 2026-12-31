@@ -1,8 +1,6 @@
 ---
 title: Recipe Check Exit Status
 description: How recipe bash steps that run tests, hooks and CI checks report the real exit status, preserve diagnostics, and route failures to a fix or diagnosis step.
-last_updated: 2026-11-12
-issue: 2190
 ---
 
 # Recipe Check Exit Status
@@ -89,8 +87,7 @@ Before it creates the log or runs a check, the step reads the path with
 [`worktree_setup_path.sh consensus-test-fix/step7-run-tests`](../../amplifier-bundle/tools/worktree_setup_path.sh)
 and enters it with `cd`. It prints `[dir] checks run in the worktree <path>`
 on stderr. The recipe declares `worktree_setup: ""` in its `context:`, so the
-step reads this run's value and not one inherited from a parent run
-([#1561](https://github.com/rysweet/amplihack-rs/issues/1561)).
+step reads this run's value and not one inherited from a parent run.
 
 The step does not use a `working_dir:` line. When `worktree_setup` is unset,
 `{{worktree_setup.worktree_path}}` renders empty, and the pinned runner then
@@ -120,8 +117,7 @@ recipe-runner-rs amplifier-bundle/recipes/consensus-test-fix.yaml \
 
 The other consensus bash steps (`step9-commit`, `step10-create-pr`,
 `step12-push-updates`, `step14-check-ci`) still run in the launch
-directory. That is tracked in
-[#2495](https://github.com/rysweet/amplihack-rs/issues/2495).
+directory.
 
 ### Log file
 
@@ -130,8 +126,7 @@ The step creates the log with
 file has a random name and mode `0600`. After the checks it copies the last
 256 KiB of the log to stderr (`tail -c 262144`) and prints one `[result]`
 summary line. The runner discards stderr from successful bash steps, so
-downstream agents use the full log on disk. It is not deleted; see
-[#2213](https://github.com/rysweet/amplihack-rs/issues/2213).
+downstream agents use the full log on disk. The file survives the run.
 
 If `mktemp` fails, or the path contains any character outside
 `A-Z a-z 0-9 . _ / + -`, the step prints the fail-closed JSON shown under
@@ -192,8 +187,6 @@ File: `amplifier-bundle/recipes/consensus-merge-finalize.yaml`.
 
 The step runs in the runner's launch directory, as `step10-create-pr` does,
 so `gh pr checks` with no argument reads the branch the workflow published.
-Moving both into the worktree is
-[#2495](https://github.com/rysweet/amplihack-rs/issues/2495).
 
 Inside a git work tree with an `origin` remote, the step creates a private
 log and runs `gh pr checks` once into it:
@@ -218,7 +211,7 @@ The step does not wait, poll or retry.
 | Mode | `0600`, created under `umask 077` (`mktemp` uses `O_EXCL`) |
 | Contents | Both stdout and stderr of `gh pr checks`, appended |
 | JSON field | `log_file` in `ci_status` |
-| Lifetime | Not deleted when the run ends; see [#2213](https://github.com/rysweet/amplihack-rs/issues/2213) |
+| Lifetime | Not deleted when the run ends |
 
 After `gh` returns, the step copies the last 256 KiB of the log to stderr
 (`tail -c 262144`) and prints one `[result]` line. The runner discards
@@ -300,8 +293,7 @@ A passing check and a skipped check do not start a diagnosis.
   `ci_status`.
 
 `ci_status` is written by the bash step from `gh`'s exit code, so agent text
-such as the diagnosis cannot establish that CI passed. The verifier's JSON
-output schema is unchanged.
+such as the diagnosis cannot establish that CI passed.
 
 ## autodrive-merge-evidence: CI read
 
@@ -313,11 +305,11 @@ The CI read is:
 JSON="$(gh pr checks "$PR" --json name,state,bucket)"
 ```
 
-`gh` stderr is no longer redirected to `/dev/null`, but the pinned runner
-discards it when this bash step exits zero. This step retains only the
+`gh` writes its errors to the step's stderr, but the pinned runner
+discards that when this bash step exits zero. This step retains only the
 structured CI summary in `ci_evidence`; it does not preserve raw diagnostics.
-Stdout still feeds `$JSON`, and an empty result is still reported as
-`UNREADABLE`, which is a failure. Nothing else in this recipe changed.
+Stdout feeds `$JSON`, and an empty result is reported as `UNREADABLE`, which
+is a failure.
 
 ## Value conventions
 

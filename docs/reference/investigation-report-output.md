@@ -1,6 +1,6 @@
 # investigation-report: the report file is really written
 
-`amplifier-bundle/recipes/investigation-report.yaml` (#1552). The
+`amplifier-bundle/recipes/investigation-report.yaml`. The
 `create-investigation-report` step writes the runner-exported `synthesis`
 verbatim to `output_dir/investigation_report.md` and exits non-zero if the file
 is missing, empty, or whitespace-only. `final-output` runs after it, so the

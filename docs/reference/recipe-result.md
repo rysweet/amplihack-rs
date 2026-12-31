@@ -2,7 +2,6 @@
 title: RecipeResult reference
 description: Structured recipe results, progress, failure context, and recovery metadata.
 doc_type: reference
-last_updated: 2026-11-11
 ---
 
 # RecipeResult Reference
@@ -15,7 +14,7 @@ last_updated: 2026-11-11
 - [Attributes](#attributes)
 - [String Representation](#string-representation)
 - [Step Results](#step-results)
-- [Progress and Failure Context](#progress-and-failure-context)
+- [Progress, Failure, and Correlation Context](#progress-failure-and-correlation-context)
 - [Terminal-state failures](#terminal-state-failures)
 - [Recovery metadata](#recovery-metadata)
 - [Usage Examples](#usage-examples)
@@ -75,7 +74,7 @@ The summary includes:
 - The overall `STATUS` in uppercase
 - The count of steps that **completed** (not the total steps defined in the recipe)
 
-> **Note:** Prior to v0.9.2, `str(result)` returned a verbose multi-line representation that included individual step IDs (e.g. `step-1`). Code that parsed `str(result)` should be updated to use `result.step_results` directly for structured access.
+Use `result.step_results` for structured access to individual step IDs.
 
 ---
 
@@ -114,8 +113,8 @@ for step in result.step_results:
 
 ## Progress, Failure, and Correlation Context
 
-The JSON schema is backward-compatible. Existing fields remain unchanged; newer
-runner versions add optional progress and diagnostic fields.
+The JSON schema is backward-compatible. The progress and
+diagnostic fields are optional, because older runner versions omit them.
 
 ### `progress_summary`
 

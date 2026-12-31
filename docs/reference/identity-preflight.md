@@ -10,17 +10,9 @@ invoked from `step-00a-identity-preflight` in
 
 ## Why it exists
 
-Issue #1290. A run completed workflow preparation, workspace preparation,
-requirements clarification, codebase analysis, ambiguity resolution and host
-detection, then failed at `step-03-create-issue` because the account that
-happened to be active was not authorised for the target repository. Six steps
-of real work were discarded over a condition that was knowable before the first
-one started.
-
-Nothing had ever asked the question. `amplifier-bundle/tools/git-identity.sh`
-resolves `gh api user`, but only to derive a *commit* identity; it never checks
-that the identity can do anything. Whichever account was ambient acted, and the
-mismatch surfaced only when a remote refused.
+Check repository access before preparing the workspace and analyzing the
+task. `git-identity.sh` uses `gh api user` to derive a commit identity,
+which does not establish permission to create an issue in the target repository.
 
 ## What it checks
 
@@ -53,10 +45,8 @@ unrecognised API error, and `gh` not being installed. "Nothing to check" covers
 a non-git directory, a repository with no `origin`, and a non-GitHub remote such
 as Azure DevOps.
 
-This asymmetry is deliberate. Issue #1268 is the local precedent for what a
-brittle gate costs: a finalisation gate failed a run whose work had already
-merged, and two live PRs were abandoned. A preflight that blocks work because it
-could not check is worse than no preflight, so only a readable "no" stops a run.
+An unavailable check does not establish a lack of access. Only an explicit
+denial stops the run.
 
 ## The failure message
 

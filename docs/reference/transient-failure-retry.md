@@ -1,14 +1,8 @@
 # Transient Failure Classification and Retry — Reference
 
-_Issue [#1267](https://github.com/rysweet/amplihack-rs/issues/1267)._
-
-`amplihack recipe run` used to treat every non-zero exit from `recipe-runner-rs`
-as terminal. A single `API Error: 529 Overloaded` — a server-side blip the error
-text itself calls "usually temporary" — unwound a six-hour workstream and
-discarded five completed phases.
-
-This page describes what the runner does now, and, more importantly, what it
-deliberately does **not** decide for itself.
+`amplihack recipe run` can retry a temporary transport failure such as
+`API Error: 529 Overloaded` without discarding completed work. The runner
+classifies the failure and leaves the progress decision to the evaluator.
 
 ## The split: mechanical facts vs. judgement
 
@@ -16,7 +10,7 @@ deliberately does **not** decide for itself.
 | ----------------------------------------------------- | --------------------------------------------------- |
 | Was this an HTTP 529 / a reset connection?             | Code. `failure_class.rs` — a table of literal markers |
 | Should the identical invocation be tried again?        | Code, bounded. `retry.rs`                            |
-| Is this run still making progress?                     | **An agent.** `loop-health-evaluator.yaml` (#1337)   |
+| Is this run still making progress?                     | **An agent.** `loop-health-evaluator.yaml`   |
 | Is this task genuinely impossible?                     | **An agent.** Same evaluator                         |
 
 Transport classification is a mechanical fact about a mechanical fault, so code
@@ -32,7 +26,7 @@ unit-tested in isolation
 (`crates/amplihack-cli/src/commands/recipe/run/tests_failure_class.rs`, and
 `tests_failure_class_1437.rs` for `agent_api` and `structural_refusal`).
 The marker tables live in `failure_markers.rs` beside it, except the
-usage-limit markers, which live in `limit_patterns.rs` (#1618); the evidence
+usage-limit markers, which live in `limit_patterns.rs`; the evidence
 helpers are in `failure_evidence.rs`, and `failure_class.rs` holds the decision
 and the marker writer.
 
@@ -49,13 +43,13 @@ Six rules matter more than the tables:
 
 - **401 and 403 are not transient.** They are stable server answers. Retrying
   them burns the budget and can never succeed, so they are `environmental`.
-- **An agent endpoint rejection is `agent_api`, not `indeterminate`** (issue
-  #1437). `Execution failed: 400 The resource you requested was not found`
+- **An agent endpoint rejection is `agent_api`, not `indeterminate`**.
+  `Execution failed: 400 The resource you requested was not found`
   names its own cause. It is not retried mechanically, because the identical
   request gets the identical rejection, and it is not a policy refusal: a
   supervising loop may start a fresh round.
-- **A 404 that names an unknown model is `environmental`, not `agent_api`**
-  (issue #1421). `API Error: 404`, `404 Not Found`, `not_found_error` and
+- **A 404 that names an unknown model is `environmental`, not `agent_api`**.
+  `API Error: 404`, `404 Not Found`, `not_found_error` and
   `model_not_found` are environmental markers, and environmental markers are
   checked before agent-API markers, so the same evidence never gets two
   classes depending on which phrase a provider used.
@@ -72,10 +66,9 @@ Six rules matter more than the tables:
   costs one run; an unbounded retry of an impossible step costs the whole budget
   and hides the real failure.
 
-Evidence is drawn from the tail of the **failed** steps — their `error`, their
-captured stdout/stderr — plus the runner's own stderr tail. In the reported
-incident the step's `error` said only `agent step failed: amplihack claude
-failed (exit 1)`; the 529 was in the captured stdout, which is why both are read.
+The classifier reads the tail of each **failed** step’s `error`, stdout and
+stderr, plus the runner’s stderr tail. A generic exit error can leave the
+HTTP 529 response visible only in captured stdout.
 
 ### Usage-limit markers
 
@@ -106,13 +99,13 @@ its table there.
   after it ends on a 429 report, the wait supervisor waits again instead of
   passing the failure up as `indeterminate`, provided a capacity wait could
   start for the step. Without that the 429 is classified and retried by the
-  [rules below](#classification) as before, as is a 429 anywhere else, and a
+  [rules below](#classification), as is a 429 anywhere else, and a
   429 is never filed as `usage_limit`. The position and line rules for the
   wait's reading are in
   [A limit after a wait](./profile-command.md#a-limit-after-a-wait).
 
-- **`5-hour limit` is the session window's newer name (#2230).** Claude Code
-  now reports the session window this way:
+- **`5-hour limit` names the session window.** Claude Code
+  reports the session window this way:
 
   ```text
   You've hit your 5-hour limit · resets 8:20pm (America/Los_Angeles)
@@ -136,7 +129,7 @@ its table there.
   `Opus limit reached · now using Sonnet`. Those stay `indeterminate`, so
   auto-drive does not stop as USAGE_LIMIT on them.
 - **Why `spend limit` is listed.** `monthly limit` alone does not match Claude
-  Code's `monthly spend limit` message, so both are markers (#1546).
+  Code's `monthly spend limit` message, so both are markers.
 - **Reset hint.** The reset time the message states is quoted in the verdict:
   `You've hit your weekly limit · resets Oct 8, 12am (America/Los_Angeles)`
   gives `it resets Oct 8, 12am (America/Los_Angeles)`.
@@ -203,7 +196,7 @@ judgement about progress. Exhausting either produces a terminal error that names
 the class, the deciding signal, the attempts made, the time spent waiting, and
 the phases that completed.
 
-Between attempts the caller checkout's git state is repaired (issue #964), so a
+Between attempts the caller checkout's git state is repaired, so a
 retry never runs against state the previous attempt corrupted.
 
 ## Observability
@@ -225,7 +218,7 @@ grep amplihack.recipe.failure_class run.log | jq -r '.class + " " + .action'
 
 A `usage_limit` marker whose evidence holds a Gemini or agy quota stop that stated
 its reset has one more field, `limit_resets_at`: that reset in Unix seconds,
-counted from the stop (issues #3819 and #3827). Every other marker leaves it out. The
+counted from the stop. Every other marker leaves it out. The
 `reasoning` then quotes the same instant, as `it resets 2026-10-18T17:30:15Z`.
 The goal loop passes it to its usage-limit wait
 ([Waits after a repeated pre-agent failure](autodrive-goal-loop.md#waits-after-a-repeated-pre-agent-failure)).
@@ -283,9 +276,7 @@ exited `79`, the decoder reads the first step's status, and
 `structural_refusal` is `false`. None of the shipped auto-drive loop recipes
 has a non-fatal step before its exit-79 step. The
 [retry veto](#quoted-guard-text-vetoes-a-retry) still keeps such a run from
-being retried when the guard's line is in the failed step's evidence. The
-runner reporting each step's exit code as a number would close the miss
-(issue #2490).
+being retried when the guard’s line is in the failed step’s evidence.
 
 #### When the runner pin moves
 
@@ -301,8 +292,7 @@ change that text and make every refusal decode to no status. To catch this,
 
 If a pin bump changes either, those tests fail. Two pieces are still copied
 because the runner builds them in private code: the `bash step failed: `
-prefix and the sub-recipe header above. Issue #2490 removes the need for the
-decoder and for both copies.
+prefix and the sub-recipe header above.
 
 #### Quoted guard text vetoes a retry
 
@@ -357,7 +347,7 @@ keeps the runner's own marker last.
 A supervising loop reads this field from the **last** marker in a child's log
 instead of searching the transcript. `autodrive_loop.sh` does so through
 `terminal_refusal` in
-[`autodrive_refusal.sh`](auto-drive-to-merge.md#autodrive_refusalsh), which
+[`autodrive_refusal.sh`](../../amplifier-bundle/tools/autodrive_refusal.sh), which
 treats a child as refused only when it exited `79` or its last marker has
 `"structural_refusal": true`:
 
@@ -368,9 +358,6 @@ if terminal_refusal 1 run.log; then echo "terminal: $TERMINAL_WHY"; else echo "n
 child_failure_summary 1 run.log
 # rc=1 class=agent_api retryable=false signal=execution failed: 400
 ```
-
-The field was added without changing `schema_version`, the marker prefix or
-any existing key; a consumer that does not read it is unaffected.
 
 The same object is attached to the structured run result under
 `failure_classification`, so an agentic step consumes it as data rather than
@@ -389,8 +376,7 @@ work should continue. That decision belongs to
 [`loop-health-evaluator.yaml`](../../amplifier-bundle/recipes/loop-health-evaluator.yaml),
 which reads the accumulated evidence — what the last round actually produced,
 which findings recur, whether test and CI signals moved — and returns
-`CONTINUE` / `DONE` / `STUCK`. Feeding it an honest classification instead of an
-undifferentiated `exit 1` is the point of this change.
+`CONTINUE` / `DONE` / `STUCK`.
 
 ## Source
 

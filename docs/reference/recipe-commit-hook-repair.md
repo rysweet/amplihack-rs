@@ -1,6 +1,5 @@
 ---
 title: Recipe Commit Hook Repair Reference
-last_updated: 2026-10-25
 review_schedule: quarterly
 owner: workflow-team
 ---
@@ -8,11 +7,10 @@ owner: workflow-team
 # Recipe Commit Hook Repair Reference
 
 When a git `pre-commit`, `commit-msg` or `pre-push` hook rejects a commit or
-push made by a recipe-owned step, the step no longer ends the run. The hook's
+push made by a recipe-owned step, the step does not end the run. The hook's
 output goes to a fixing agent, the step re-stages and retries the same git
 operation, and the [loop-health evaluator](./loop-health-evaluator.md) decides
-after each failed retry whether the loop is still making progress
-(issue #1671).
+after each failed retry whether the loop is still making progress.
 
 Hooks are never bypassed and never weakened. `--no-verify`, `SKIP=`,
 `core.hooksPath` overrides, edits to hook or lint configuration and inline
@@ -59,12 +57,12 @@ This page concerns **git hooks**. It has nothing to do with Claude Code hooks
 | `workflow-publish.yaml` | `step-15-commit-push` | commit and push |
 
 Each of these steps sources two helpers from `amplifier-bundle/tools/`. In
-`checkpoint-after-implementation` the first add is the scoped add from #1672,
+`checkpoint-after-implementation` the first add is the scoped add,
 which stages only the paths captured before validation; its untracked paths
 pass through `workflow_stage_filter`, the same exclusions as
 `stage_workflow_changes`, which is then used for the agent's changes between
 rounds. That filter sees untracked paths only, so the scoped add is followed
-by `unstage_root_run_reports_here` (#2839) — the same index-only correction
+by `unstage_root_run_reports_here` — the same index-only correction
 `stage_workflow_changes` ends with, packaged for a caller that has already
 staged. Without it a `run/reports/` file an earlier agent had already staged,
 or one already tracked and since rewritten, still reached the checkpoint
@@ -79,10 +77,8 @@ nothing to commit does not fail because either is missing.
 
 The checkpoint commits still go through `commit_with_pre_commit_guard` from
 `workflow_checkpoint_commit.sh`, so their `PRE_COMMIT_ALLOW_NO_CONFIG=1`
-handling is unchanged. Step-15's commit stays a plain `git commit -m`, run
-through `hook_repair_run`; it never sets `PRE_COMMIT_ALLOW_NO_CONFIG`, so in a
-repository without `.pre-commit-config.yaml` it behaves as it did before
-#1671. The fix commit a push round makes is a plain `git commit -m` as well.
+handling applies. Step-15 and push-round fixes use `git commit -m` without
+setting `PRE_COMMIT_ALLOW_NO_CONFIG`. Step-15 runs it through `hook_repair_run`.
 
 A checkpoint call site reads:
 
@@ -105,9 +101,9 @@ hook_repair_run push step-15-commit-push \
   -- git push
 ```
 
-The checks that run before step-15's push are untouched: the #978 divergence
-check, the no-upstream check (a branch with no upstream and an `origin` remote is pushed with `-u` through the same `hook_repair_run`, #1930) and the already-pushed check. After a push that
-succeeds, `verify_pushed_ref.sh` (#1269) still runs.
+Step-15 checks for divergence, missing upstream and an already-pushed head.
+With `origin` and no upstream, it pushes with `-u` through `hook_repair_run`.
+After success, `verify_pushed_ref.sh` checks the remote ref.
 
 ## Launcher environment and agent environment
 
@@ -119,7 +115,7 @@ token that a hook needs, do not exist when the hook runs.
 
 A hook that depends on such a variable fails in the bash step even though it
 passed when the agent ran it. When the missing input is one the worktree can
-hold, such as a `.venv` the hooks call (#3102), the fixing agent installs it
+hold, such as a `.venv` the hooks call, the fixing agent installs it
 inside the worktree by the repository's own setup instructions, read from the
 base branch, and reports `fixed` with class `environment` and the cause named,
 for example "the worktree has no .venv; the launch checkout has one". A linked
@@ -134,15 +130,10 @@ the evidence. See
 [No-progress stop](#no-progress-stop) and
 [Agent output contract](#agent-output-contract).
 
-Running commit and push steps under the agent's environment is outside the
-scope of this mechanism and is tracked in issue #1673.
-
 ## Classifying a failure
 
 `hook_repair_run` repairs only failures it can attribute to a hook. Any other
-failure returns the command's own exit code, and the call site's existing
-failure path runs exactly as before. A false negative therefore restores the
-behaviour from before #1671.
+failure returns the command’s exit code to the caller.
 
 The hooks directory is resolved with `git rev-parse --git-path hooks`, which
 honours `core.hooksPath`, and made absolute. Git configuration is only read,
@@ -246,7 +237,7 @@ create HR_DIR under TMPDIR ── fails or inside the worktree ─► status usa
 
 There is no iteration cap. `ROUND` is a label used in evidence file names and
 in `loop_history`; termination is the evaluator's decision, as in
-`autodrive_loop.sh` (#1337), except for the refusals and the no-progress
+`autodrive_loop.sh`, except for the refusals and the no-progress
 stop, which are facts about one round rather than a count of rounds. Rounds run one after another at constant nesting
 depth, so a long loop does not climb the session-tree depth ceiling.
 
@@ -289,8 +280,8 @@ The reason is `no progress: the agent reported not_fixable_in_code, the staged
 tree did not change and the hook output was identical to the previous
 attempt`, and the result line's `loop_verdict` is empty. Such a round is
 recorded in `HR_DIR/history` like any other. This is a fact about the round,
-not an iteration cap (#1337): a round in which any of the three differs goes
-to the evaluator as before.
+not an iteration cap: a round in which any of the three differs goes
+to the evaluator.
 
 ### Finding the evaluator
 
@@ -324,7 +315,7 @@ malformed verdict, or a non-zero exit other than 79, counts as `STUCK`.
 | `loop_name` | `hook-repair:<step-id>:<op>` |
 | `loop_round_label` | `ROUND`, the round number; a label only |
 | `loop_repo_path` | absolute path of the task worktree |
-| `loop_agent_working_dir` | `HR_DIR`, which lies outside the worktree (#1528) |
+| `loop_agent_working_dir` | `HR_DIR`, which lies outside the worktree |
 | `loop_health_enforce` | `false` |
 | `loop_last_round_output` | the last 16 KiB of the retry's redacted output, passed as a file |
 | `loop_findings_current` | sorted hook ids from the retry |
@@ -347,8 +338,8 @@ own rules. A round becomes clean only when the git operation succeeds, and
 the driver then returns `ok` without calling the evaluator. If the evaluator
 returns `DONE` regardless, the status is `evaluator_done_unresolved`.
 
-The agent's evaluator step starts in `HR_DIR`, never in the worktree, as
-#1528 requires; it reads the worktree through `loop_repo_path`.
+The evaluator starts in `HR_DIR` outside the worktree and reads the tree
+through `loop_repo_path`.
 
 The output hashes in `loop_history` let the evaluator see that consecutive
 rounds produced identical output with no diff, which is how environment-class
@@ -436,7 +427,7 @@ number.
 | step id | `fix-hook-rejection` |
 | agent | `amplihack:pre-commit-diagnostic` |
 | `working_dir` | `{{hook_repair_worktree}}` |
-| timeout | none (#439) |
+| timeout | none |
 
 Context inputs:
 
@@ -630,7 +621,7 @@ Excluded paths are printed on stderr, one per line, prefixed
 staged when modified, including a tracked file under `.claude/runtime/` or
 `.amplihack/`.
 
-`run/reports/` is also handled in the index (#2839), because `git add -u`
+`run/reports/` is also handled in the index, because `git add -u`
 refreshes every path already staged or tracked, and because a path an earlier
 agent staged is already there before the helper runs at all. After staging,
 the helper drops a staged `run/reports/` addition and resets a rewritten,
@@ -641,8 +632,7 @@ moved *into* `run/reports/` leaves only its deletion staged, so the commit
 takes it out of the product, which is what the move asked for. When the moved file is a regular,
 non-empty file whose content did not change, and its new path is not already
 tracked, the helper reports it on stderr as
-`stage_workflow_changes: <path> was moved to <path>: its deletion is staged, the new copy is not committed`
-(#2855).
+`stage_workflow_changes: <path> was moved to <path>: its deletion is staged, the new copy is not committed`.
 Any other move, such as one that also edits the file, is not reported as a move.
 The operation is index-only: report
 files keep their bytes on disk, unrelated staged source stays staged, and
@@ -659,16 +649,15 @@ older than 2.25 the helper falls back to `xargs -0`.
 Both entry points take their path lists in one private directory allocated by
 `workflow_stage_scratch`, inside the repository's Git metadata and never
 inside the tree being staged. A failed or malformed allocation is refused with
-status 2 and is never consumed or removed (#1937).
+status 2 and is never consumed or removed.
 
 The `artifact-guard` calls are unchanged. `stage_workflow_changes` runs
 between the call before staging and the call after it at each step that stages
 the whole tree. Each step resolves `workflow_stage_changes.sh` through the same
 search chain as its other helpers and exits with status 2 when it is missing,
-rather than falling back to a raw add. This changes the posture of step 20b of
-`workflow-finalize`, which staged with a raw `git add -A` and is still the one
-step that warns and continues when its *runtime artifact* helper is missing: a
-missing staging helper now fails it with status 2 instead. That failure goes
+rather than falling back to a raw add. In `workflow-finalize`, step 20b
+warns if the runtime artifact helper is missing. A missing staging helper
+fails the step with status 2. That failure goes
 to the step's recovery agent, which hands the run off (exit 81), because step
 20b runs with `--no-repair`. See
 [Step Failure Recovery](step-failure-recovery.md).
@@ -679,8 +668,8 @@ Resetting a rewritten, tracked report in the index leaves it on disk as an
 unstaged modification. `git pull --rebase` refuses to run with one, exiting
 128 with `cannot pull with rebase: You have unstaged changes`. A rebase also
 rewrites the branch's published history, and on a conflict it leaves the
-worktree with a detached `HEAD`, which every later step treats as unsafe
-(#2994). Publishing steps therefore never rebase. They merge the remote
+worktree with a detached `HEAD`, which every later step treats as unsafe.
+Publishing steps therefore never rebase. They merge the remote
 branch into the local one and push the result through the hooks.
 
 Every pull that can follow `stage_workflow_changes` within the same step goes
@@ -737,7 +726,7 @@ it cannot, and the run does not end on the refusal.
 The worktree is still left with the report modified, which is the residue
 described under [Residual risks](#residual-risks-and-detection-limits).
 `step-15-commit-push` of `workflow-publish` needs none of this: it
-fast-forwards or refuses by ancestry (#978) and never rebases.
+fast-forwards or refuses by ancestry and never rebases.
 
 Two cases remain. If the upstream branch has rewritten the *same* report path
 since the local commit, reapplying the autostash conflicts: git completes the
@@ -782,7 +771,7 @@ inputs as arguments:
   the same `usage_limit_failure` check as `autodrive_loop.sh` on the
   evaluator's exit code and output: a non-zero exit with the runner's
   `usage_limit` failure-class marker gives `USAGE_LIMIT`, never `STUCK`. See
-  [Usage limits are not STUCK](auto-drive-to-merge.md#usage-limits-are-not-stuck-or-hand-off).
+  [Usage limit waits](usage-limit-waits.md).
 
 **Return codes:**
 
@@ -871,7 +860,7 @@ Step-15's `commit_result` line keeps its shape. On failure, `pushed` is
 | `commit-failed` | commit failed and was not a hook rejection (new; see below) |
 | `push-failed` | push failed and was not a hook rejection (unchanged) |
 | `orchestration-unavailable` | status `terminal`; the step exits 79 |
-| `hooks-missing:<op>:<ids>` | the checkout has a `.pre-commit-config.yaml` and lacks the hooks named in `<ids>`; nothing was pushed (#2626) |
+| `hooks-missing:<op>:<ids>` | the checkout has a `.pre-commit-config.yaml` and lacks the hooks named in `<ids>`; nothing was pushed |
 | `hook-rejected-<status>:<op>:<ids>` | the repair loop failed; `<status>` is `stuck`, `refused`, `evaluator_done_unresolved` or `usage_limit`, `<op>` is `commit` or `push`, `<ids>` is the comma-separated id list |
 
 For example: `hook-rejected-stuck:push:cargo-test,check-brick-budget`.
@@ -881,19 +870,15 @@ prints `orchestration-unavailable` or `hook-rejected-<status>:<op>:<ids>` from
 the last `hook_repair_run`, and returns 1 when the failure was not a hook
 rejection, so that the step falls back to `commit-failed` or `push-failed`.
 
-`commit-failed` is new. Before #1671 a failed `git commit -m` in step-15 ended
-the step through its EXIT trap with the initial reason `aborted`. That case
-now reports `commit-failed`. `aborted` remains the reason for any other early
-exit that sets no reason of its own.
+Step-15 reports `commit-failed` for a failed `git commit -m` and `aborted`
+for an early exit without a more specific reason.
 
 The reason is built only from the status, the operation and the sanitised
 ids. The agent's summary and the hook output never appear in it.
 
 ## Hooks in a run's checkout
 
-Issue #2626. A clone or worktree starts with no hooks, so a run's commits and
-pushes skipped the repository's checks until something ran
-`pre-commit install`. `amplifier-bundle/tools/workflow_repo_hooks.sh` now
+A new clone may lack the repository’s hooks. `amplifier-bundle/tools/workflow_repo_hooks.sh`
 installs both hook types where a run's checkout is made, and stops a recipe
 push when they are still missing.
 
@@ -984,8 +969,7 @@ stops rather than continuing.
 | `HOOK_REPAIR_HEALTH_RECIPE` | `<bundle>/recipes/loop-health-evaluator.yaml` | path to the evaluator |
 
 `<bundle>` is the parent of the driver's directory, as described in
-[Finding the evaluator](#finding-the-evaluator). The two recipe overrides were
-added by #1671 and are not in its design; they exist so tests can point the
+[Finding the evaluator](#finding-the-evaluator). The recipe overrides let tests point the
 driver at stub recipes. The helper overrides exist so tests can point at the
 repository's own copies.
 
@@ -1020,16 +1004,12 @@ means moving HEAD, which is refused in its own right.
 
 A pre-push hook that prints its own `error:` or `fatal:` line with an
 excluded marker, such as `error: request timed out`, is classed as
-`not_hook`, and the step fails as it did before #1671.
+`not_hook`, and the step fails with the command’s exit code.
 
 The evaluator is the loop's only terminator, so one that keeps returning
 `CONTINUE` runs the loop indefinitely. Its prompt includes the redacted hook
 output, so planted text can steer it; steering towards `DONE` or `STUCK`
-fails closed. This is tracked in #1675.
-
-`terminal_refusal` in `autodrive_loop.sh`, from which
-`hook_repair_terminal_refusal` was copied, still misses the marker under
-`pipefail` when a large log follows it. #1674 tracks it.
+fails closed.
 
 A `run/reports/` file that the repository already tracks and that the run has
 since rewritten is reset in the index but kept on disk, so it stays as an
@@ -1045,7 +1025,7 @@ run of the helper resets the same path again and no commit can carry it.
 | `amplifier-bundle/recipes/tests/test-issue-1671-hook-rejection-repair.sh` | staging and exclusions (including private `run/reports/` files, in temporary repositories), classification, id sanitising, redaction, verdict parsing, refusal cases, usage errors, result-line JSON, and the extracted checkpoint and step-15 bodies against a stub `AMPLIHACK_BIN` |
 | `tests/integration/issue_1671_hook_rejection_repair_test.rs` | runs the shell test from `cargo test` |
 | `amplifier-bundle/recipes/tests/test-issue-2626-run-checkout-hooks.sh` | a fresh clone's first commit and first push run the hooks, a failing hook blocks each, a consensus worktree runs both, `hook_repair_run push` stops on a missing hook, a checkpoint commit runs pre-commit, a repository without a config is left alone, and each of the five plain push lines pushes with both hooks, stops on a missing hook, and stops when the helper itself is absent; with the pre-push hook removed, step-15's push and then the push recovery leave the remote ref unchanged |
-| `tests/integration/issue_2626_run_checkout_hooks_test.rs` | runs the #2626 shell test from `cargo test` |
+| `tests/integration/issue_2626_run_checkout_hooks_test.rs` | runs the checkout hook test from `cargo test` |
 | `crates/amplihack-git/tests/issue_2626_repo_hooks.rs`, `crates/amplihack-cli/src/commands/launch/tests_issue_2626_checkout_hooks.rs` | the Rust installer, and a `--checkout-repo` clone that has both hooks before its first commit |
 
 The stub agent is driven by `STUB_AGENT_ACTION`, a space-separated list of

@@ -113,4 +113,4 @@ threat model even where Rust provides stronger defaults.
 ## Related
 
 - [Security Recommendations](../reference/security-recommendations.md) — operational security checklist
-- [Security Audit: Copilot CLI Flags](../reference/security-audit-copilot-cli-flags.md) — review of flag isolation
+- A prompt restriction cannot enforce a tool ban when the CLI allows all tools.

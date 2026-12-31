@@ -17,11 +17,9 @@ Override with `AMPLIHACK_SESSION_TREE_DIR`. The root run pins its resolved value
 that variable for every descendant, so a whole tree agrees on one location instead of
 each level re-deriving it.
 
-The location must be identical for every process in a tree. It previously derived from
-`TMPDIR`, and each nested run is handed a fresh per-run tempdir, so every level saw an
-empty tree: the session cap was evaluated against a file that had just been created, and
-the store vanished when the run ended (issue #1326). `AMPLIHACK_HOME` is not a valid
-anchor either — it resolves to the current worktree's bundle root and varies the same way.
+All processes in a tree must share one store. `TMPDIR` changes for each nested
+run and disappears at cleanup. `AMPLIHACK_HOME` can point to different
+worktree bundles. Neither provides a stable tree location.
 
 ## The controls
 
@@ -35,14 +33,13 @@ anchor either — it resolves to the current worktree's bundle root and varies t
 
 The root run **seals** the ceiling into the tree's state. Afterwards the environment may
 lower it and cannot raise it. This matters because the environment belongs to the agent
-being constrained: during the incident behind issue #1326, agents responded to a depth
-refusal by re-running with a larger `AMPLIHACK_MAX_DEPTH` and descending one level
-further, a ladder of 5 → 6 → 7 → 8 → 9.
+being constrained. A retry with a higher `AMPLIHACK_MAX_DEPTH` must not
+allow another level of recursion.
 
 ## When a run is refused
 
 ```
-BLOCKED_TERMINAL orchestration_unavailable: depth 3 of max 3 (issue #964/#1326).
+BLOCKED_TERMINAL orchestration_unavailable: depth 3 of max 3 …
 This is a POLICY decision, not an infrastructure fault. Retrying, switching recipe,
 or setting AMPLIHACK_MAX_DEPTH will NOT change it -- the ceiling is read from the
 session-tree state and the environment may only lower it.
@@ -86,15 +83,12 @@ amplihack session-tree gc --older-than-days 7 --dry-run   # report
 amplihack session-tree gc --older-than-days 7             # remove
 ```
 
-Removes tree state and lock files whose last activity predates the window. Worth running
-periodically on long-lived hosts; the previous `TMPDIR` location got free cleanup, and
-that free cleanup is exactly what made the session cap meaningless.
+Removes tree state and lock files whose last activity predates the window.
+Run periodically because the tree store persists across runs.
 
 ## Mixed-version fleets
 
-`TreeState.writer_version` records the build that sealed a tree. A build predating issue
-#1326 resolves the store from `TMPDIR` and will not share a tree with a fixed build, so
-both under-count. A mismatch logs a warning rather than refusing, so rolling upgrades
-still work — but **the controls are only fully effective once every `amplihack` on `PATH`
-is a fixed build.** A partial rollout leaves ceilings unsealed. Check with `which -a
-amplihack`.
+`TreeState.writer_version` records the build that sealed a tree. Builds that
+store state under `TMPDIR` cannot share the tree, so mixed versions may
+undercount sessions. A version mismatch logs a warning. Check `which -a
+amplihack` for multiple installations.

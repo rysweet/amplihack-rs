@@ -1,7 +1,6 @@
 ---
 title: "Large Payload Delivery Reference"
 description: "API, constants, per-tool channels and shell helpers that keep large prompts, recipe context and GitHub bodies out of single argv elements and environment values."
-last_updated: 2026-11-07
 review_schedule: quarterly
 owner: rysweet
 doc_type: reference
@@ -60,8 +59,7 @@ affect the choice and `argv` is never selected:
 | --- | --- |
 | `stdin`, `file-reference`, `tempfile` | `NoSafeChannel` error; nothing is spawned |
 
-Before issue #2030, `auto` used `argv` for prompts of 4096 bytes or fewer. That
-threshold and `AUTO_TEMPFILE_THRESHOLD_BYTES` are gone; see
+`auto` keeps prompts of every size out of `argv`. See
 [Agent Prompt Channels Reference](./agent-prompt-channels.md#automatic-prompt-delivery-never-selects-argv).
 
 ### Explicit requests
@@ -170,8 +168,6 @@ pub fn deliver(
     caps: &DeliveryCaps,
 ) -> std::io::Result<DeliveryHandle>;
 ```
-
-`PromptDelivery` (the requested mode) is unchanged.
 
 ### `DeliveryHandle` lifetime
 
@@ -360,7 +356,7 @@ error: unexpected argument '--prompt-file' found
 ```
 
 That error, rather than a run that starts with the wrong prompt, is the
-reason the option is a subcommand option. An older release treats any text
+reason the option is a subcommand option. A release without the option treats any text
 after `--` as agent arguments, so `-- --prompt-file /var/tmp/task.md` would
 start auto mode with the path itself as the prompt.
 
@@ -405,9 +401,8 @@ for any other command, before anything is sent to the VM:
 remote command 'ultrathink' is not supported: only 'auto' accepts --prompt-file
 ```
 
-Other commands, such as `ultrathink`, `analyze`, `fix` or a recipe name, already
-failed on the VM before this change, because `amplihack claude` has no such
-option. They now fail locally with the message above.
+Other commands, such as `ultrathink`, `analyze`, `fix` or a recipe name,
+fail locally because `amplihack claude` has no corresponding option.
 
 The remote script reads its stdin in two parts: the API key on the first line,
 then the prompt up to end of file. It saves the prompt before running any
@@ -420,7 +415,7 @@ export ANTHROPIC_API_KEY
 PROMPT_FILE=$(umask 077; mktemp)
 trap 'rm -f -- "$PROMPT_FILE"' EXIT
 cat > "$PROMPT_FILE"
-# ... unpack context.tar.gz and clone the workspace, as before ...
+# ... unpack context.tar.gz and clone the workspace ...
 amplihack claude --auto --max-turns 10 --prompt-file "$PROMPT_FILE"
 ```
 
@@ -451,10 +446,9 @@ script, in base64 or otherwise, and there is no argv fallback.
 ### Fleet admiral `start_agent`
 
 `start_agent` launches `amplihack <agent> --auto --max-turns <n>` in a new
-tmux session on a VM. Its mode allowlist is reduced to `auto`, the only mode
+tmux session on a VM. Its mode allowlist contains only `auto`, the only mode
 with a prompt-file form. A task with mode `ultrathink` is refused with the
-existing `ERROR: Invalid agent mode: "ultrathink"` result; it already failed on
-the VM before this change.
+message `ERROR: Invalid agent mode: "ultrathink"`.
 
 The prompt is sent in two stages:
 
@@ -875,7 +869,7 @@ regular file again from where the step started.
 
 The exception is a prompt that arrives on stdin, which is how the recipe
 runner gives every Claude agent step its task: a bare `-p` on argv and the
-task written to the launch's stdin. Since issue #2815 the supervisor copies
+task written to the launch's stdin. The supervisor copies
 that prompt aside as it arrives and gives every attempt the same bytes, so
 such a step is rerun and waited for like any other. The copy is kept in the
 supervisor's own memory and dropped when the step ends; nothing is written
@@ -892,7 +886,7 @@ the step rather than report the attempt's result as the step's.
 A caller that has not closed the pipe when a rerun is due holds nothing up.
 The rerun starts at once, fed what has arrived and then the rest as it
 arrives, and reaches the end of its stdin when the caller closes the pipe, as
-the first attempt did (issue #3036). Nothing waits on the
+the first attempt did. Nothing waits on the
 caller's pipe, so a caller that never closes it holds up only an attempt that
 reads it. An `--input-format` channel is copied and replayed like any other
 piped prompt.
@@ -942,7 +936,7 @@ see [Security properties](../concepts/large-payload-delivery.md#security-propert
 
 ## Sites that still use argv
 
-None. Since issue #2030 every site that hands a prompt to an agent CLI uses
+None. Every site that hands a prompt to an agent CLI uses
 stdin, a `*-file` flag or a file reference: `platform_cli` sends Claude prompts
 on stdin and `amplifier run` prompts as a file reference and refuses
 `gh copilot suggest`, which has no channel but argv, and `copilot_strategy` and the `amplihack-turn` Copilot turn use a

@@ -9,7 +9,7 @@ Complete reference for the environment variables, prerequisite checks, and conte
 - [Recipe context environment export](#recipe-context-environment-export)
 - [Shell step environment injection](#shell-step-environment-injection)
 - [Agent step context augmentation](#agent-step-context-augmentation)
-- [Reviewer reflection early-exit (issue #1025)](#reviewer-reflection-early-exit-issue-1025)
+- [Reviewer reflection early-exit](#reviewer-reflection-early-exit)
 - [Prerequisite validation](#prerequisite-validation)
 - [Interaction with AMPLIHACK_NONINTERACTIVE](#interaction-with-amplihack_noninteractive)
 
@@ -184,7 +184,7 @@ Every agent step receives an augmented context map before the agent backend is i
 
 ---
 
-## Reviewer reflection early-exit (issue #1025)
+## Reviewer reflection early-exit
 
 The goal-seeking reflection loop in `smart-reflect-loop.yaml` instructs the
 reviewer agent (`amplihack:core:reviewer`) to conclude `GOAL_STATUS: ACHIEVED`
@@ -205,9 +205,7 @@ check-set or unknown states; it fails toward continuing the loop.
 
 **Scope / nature:** This is a **recipe-prompt-level, reviewer-honored** control,
 not an executor-enforced variable — the reviewer agent runs inside the recipe
-subprocess (where the flag is visible) and applies the rule. A **deterministic,
-engine-enforced** bound (and graceful cancellation) is tracked separately in the
-recipe engine repository: `rysweet/amplihack-recipe-runner#132`.
+subprocess and applies the rule there.
 
 **Source:** `amplifier-bundle/recipes/smart-reflect-loop.yaml`, reviewer steps
 `reflect-round-1`, `reflect-round-2`, `reflect-final`.

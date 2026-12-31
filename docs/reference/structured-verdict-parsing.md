@@ -1,6 +1,5 @@
 ---
 title: Structured Verdict & Intent Parsing Reference
-last_updated: 2026-10-06
 review_schedule: quarterly
 owner: workflow-team
 ---
@@ -31,22 +30,11 @@ flag, and the structured fields (`verdict`, `no_merge`, `goal_status`,
 
 ## Why this exists
 
-Agent output is free text. Three problems used to be solved three different
-brittle ways:
-
-- A verdict was read with line-anchored `grep -E '^{.*"verdict"'`, an `awk`
-  "last line" heuristic, a `jq` fallback, and an inline `case` synonym block.
-- A no-merge directive was guessed from user prose with a regex.
-- A goal status was matched by substring `'PARTIAL' in reflection_1` on prose.
-
-Each degraded silently when an agent emitted a slightly different shape or
-phrasing. The fix routes every one of these signals through one tested tool
-(`orch helper extract-json | extract-field`) plus a small centralised
-normaliser, and moves intent/outcome signals into agent-emitted `parse_json`
-fields that engine `condition:` expressions read directly.
-
-The parsing mechanism changed. The fail-safe defaults, loud `WARNING` stderr
-messages, and issue-referenced defensive branches did not.
+Free-text verdicts vary in format. A stray word such as `PARTIAL` in a
+review does not establish a goal status. The workflow extracts structured
+fields with `orch helper extract-json` and `extract-field`, then normalizes
+verdicts centrally. Recipe conditions read intent and outcome from
+agent-emitted `parse_json` fields.
 
 ## The canonical extraction pipeline
 
@@ -135,14 +123,8 @@ the `INSUFFICIENT_EVIDENCE` default. This is the security-critical property from
 the design (R2: equality, not containment — `PASS ⊄ PASSED`, `ACHIEVED ⊄
 NOT_ACHIEVED`); a `str::contains` implementation would fail **open**.
 
-The mapping reproduces the bash `case` block that previously lived inline in
-`workflow-tdd.yaml` (lines 265–268), whose patterns
-(`VERIFIED|SUCCESS|APPROVED|PASS|PASSED)` …) are **exact globs** — token
-equality, not substring. Implement with an exact-match comparison, **not**
-`str::contains`, even though the sibling `normalise_type` uses `contains`:
-task-type labels have no negation-adjacent tokens, verdict labels do. The added
-synonyms (`FAIL`, `HOLLOW`, `INSUFFICIENT`, `NEEDS`, …) are additive exact tokens
-and remain safe under equality. Issue #615 work-verifier behaviour is preserved.
+Verdict labels can differ by negation, so each synonym (`FAIL`, `HOLLOW`,
+`INSUFFICIENT`, `NEEDS`, …) must match a whole token.
 
 ### Examples
 
@@ -179,7 +161,7 @@ printf '' | amplihack orch helper normalise-verdict
 
 ## `amplihack orch helper normalise-loop-verdict`
 
-The sibling normaliser for **loop-health** verdicts (issue #1337). Same shape —
+The sibling normaliser for **loop-health** verdicts. Same shape —
 one already-extracted token on stdin, one canonical token on stdout, exit `0`
 always, case-insensitive **exact-token equality** — but a different token set
 and, critically, a different fail-safe direction.
@@ -226,9 +208,9 @@ amplihack session-tree register
 # TREE_ID=a1b2c3d4 DEPTH=0
 ```
 
-The `TREE_ID=… DEPTH=…` line is byte-for-byte the historical contract. Both
-`smart-classify-route.yaml` and `smart-orchestrator.yaml` still read it, so it
-is never removed or reordered.
+The `TREE_ID=… DEPTH=…` line is a fixed contract. Both
+`smart-classify-route.yaml` and `smart-orchestrator.yaml` read it, so do not
+remove or reorder it.
 
 ### Opt-in JSON output
 
@@ -285,12 +267,10 @@ a JSON `"verdict"` **or** a bare prose `VERDICT: FAILED` token:
 - **JSON verdict**: extracted via `extract-json | extract-field --field verdict`
   then normalised; `HOLLOW_SUCCESS` / failure is fatal.
 - **Prose `VERDICT: FAILED`**: a narrow literal match is **retained** as a
-  documented defensive fatal branch (issue #962). This is not the brittle
-  mechanism — the removed mechanism was the ad-hoc combined dual-format regex.
-  The structured JSON path now goes through the helper; only the prose-failure
-  fail-safe token remains.
+  documented defensive fatal branch. The structured JSON path goes through the
+  helper.
 
-Contract preserved: prose `VERDICT: FAILED` → exit 1; empty evidence → exit 0
+The contract: prose `VERDICT: FAILED` → exit 1; empty evidence → exit 0
 with a visible `WARNING` degrade; populated benign evidence → exit 0.
 
 ### A3 — Design doc-review checkpoint (`verdict` / `status`)
@@ -299,7 +279,7 @@ The doc-review agent emits `parse_json` `{"verdict": …}` (or `{"status": …}`
 read via `extract-field --field verdict --default NEEDS_ATTENTION` and
 normalised. The English-keyword `grep -qiE 'fail|error|cannot|…'` NLU is gone.
 Empty output still defaults to `NEEDS_ATTENTION`, the `WARNING` stderr and the
-stdout markers are unchanged, and the checkpoint remains non-fatal (issue #834).
+stdout markers are unchanged, and the checkpoint remains non-fatal.
 
 > **Note:** `normalise-verdict` has no `NEEDS_ATTENTION` output — an empty or
 > unknown doc-review verdict normalises to `INSUFFICIENT_EVIDENCE`. The
@@ -315,15 +295,14 @@ The classifier (`smart-classify-route.yaml`) emits a `no_merge` boolean in its
 `parse_json` output, derived from the task description it already reads. It
 threads down as the context var `no_merge`, which
 `workflow-terminal-state.yaml` reads from `RECIPE_VAR_no_merge` through
-`no_merge_flag`. A bare `NO_MERGE` can only switch merging off; see the
-[`NO_MERGE` override](auto-drive-to-merge.md#no_merge-override).
+`no_merge_flag`. A bare `NO_MERGE` can only switch merging off; see
+[Merge authority](auto-drive-to-merge.md#merge-authority).
 Terminal-state consumes the structured flag via an engine `condition:` or that
 read, never a prose regex. The "only suppress merge, never fabricate"
 semantics and the explicit-flag path are unchanged.
 
-Because intent is now a structured field, previously unmatched phrasings — "hold
-off merging", "keep it as a draft", "wait for my review" — are honoured by the
-classifier instead of silently auto-merging.
+The classifier can express requests such as “hold off merging”, “keep it as
+a draft” or “wait for my review” through the structured flag.
 
 ### C — Reflect-loop goal status (`goal_status`)
 
@@ -335,9 +314,9 @@ conditions test the field for equality:
 condition: "reflection_1.goal_status == 'PARTIAL' or reflection_1.goal_status == 'NOT_ACHIEVED'"
 ```
 
-Equality on a structured field replaces substring `'PARTIAL' in reflection_1`,
-so a stray "partial" in a reviewer's narrative can no longer false-trigger the
-loop. The `GOAL_STATUS:` prose lines remain in the prompts as documentation. A
+The condition uses equality on a structured field, because a substring test
+such as `'PARTIAL' in reflection_1` would let a stray "partial" in a reviewer's
+narrative trigger the loop. The `GOAL_STATUS:` prose lines remain in the prompts as documentation. A
 `normalise-goal-status` helper is optional and only added if a reviewer emits
 synonyms; equality on the field is the baseline.
 
@@ -372,7 +351,7 @@ Every gate remains fail-closed. The parsing change never weakens these:
   `INSUFFICIENT_EVIDENCE`.
 - `normalise-loop-verdict` resolves any unrecognised or empty loop verdict to
   `STUCK` — never `CONTINUE`. Failing safe on a loop means stopping, not
-  spending another round (issue #1337).
+  spending another round.
 - The `WARNING` stderr messages, `continue_on_error` settings, additive
   "suppress-only" gate semantics, and `# issue #NNN` defensive branches are
   preserved byte-for-behaviour.
@@ -389,7 +368,7 @@ agent-prose scraping, and are left unchanged:
   5xx / transient failures.
 - Token-redaction `sed` and slug-building `tr`.
 - The exact `grep -qF` orchestration sentinel.
-- The merge-ready write-up (#2575). It is a PR comment for people; no
+- The merge-ready write-up. It is a PR comment for people; no
   extractor, schema or condition reads it. The drive reads only the reader
   agent's one-word outcome.
 
