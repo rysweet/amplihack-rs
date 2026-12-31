@@ -1,44 +1,25 @@
-//! Issue #1906: a watch cycle whose swap is due reads every plan login it
-//! may read before it chooses (`walk_read.rs`). A swap is due when the
-//! decision moves the live login at its threshold or on its projected
-//! session, when the live login has a limit event this cycle (`fresh::due`), or
-//! when the live figures need a swap and the decision found no target. From
-//! the first such decision the walk no longer stops at a confirmed
-//! candidate: it reads the plan logins left, each once, and decides again
-//! when none is left, by the one ranking (`target::ranked`) among those with
-//! the room the swap needs. The credit logins keep their order and rules.
+//! A due swap normally ranks all the plan logins the watch may read.
+//! A limit event, a full session or all-models week, or evidence of no
+//! room after a failed read can leave the live login unable to run
+//! ([`blocked`]). Waiting for the rest would stall every session.
+//! Stop at the first confirmed plan candidate the due decision can take,
+//! in the usual order on held readings. The session bound and relief floor
+//! still apply. Credit logins keep their order and rules.
 //!
-//! The cycle then writes a `wake:` line that says how many plan logins it
-//! read, how many had the room the swap needs, and why the target won: the
-//! step of the ranking that put it ahead of the next login with room, that
-//! it was the only one, or whether the cycle lacked room or confirmation.
-//! The count uses the same room as the decision: the room a relief needs
-//! (`target::relief_floor`), or, for a live login left on an HTTP 429 for the
-//! age of its reading alone, the room of issue #4036 ([`aged_floor`]), and,
-//! while the live login can still run, the session room of
-//! `session_room::has_room`. No clock, no request and no write. After an
-//! HTTP 429 on the live login, `last_due` can read the usage history or the
-//! stored reading of that login, when the watch holds none of its own.
+//! The `wake:` line counts answered plan reads across the entire walk.
+//! Count room after refusals using the decision's session bound and
+//! relief floor, including [`aged_floor`] for a move due to age alone.
+//! Report the final stop, ranking or reason no target won.
 //!
-//! A due swap does not read a plan login again when the reading the watch
-//! kept of it already shows that it has no session room ([`kept_no_room`]).
-//! A session figure rises until its window resets, unless the login's owner
-//! has it reset, which `walk_recheck.rs` finds (issue #4031). Rule 1 of
-//! `session_room` (`--session-at` minus `--margin`) holds every due swap,
-//! and rule 2's bound, the live login's session, is read in the cycle; with
-//! no rule-2 bound (a swap the week alone makes due, a failed probe, a live
-//! login that cannot run) rule 1 alone applies ([`bound`]). So a kept
-//! reading taken in the session window that is still open, whose session
-//! is at or above the rule-2 bound or above `--session-at` minus
-//! `--margin`, shows no room that a read now could change. Without this, each cycle of a stay
-//! with no session room (`target::NoMove::NoSessionRoom`) read every plan
-//! login again for as long as the stay lasted: 40 reads a cycle with 40
-//! logins. The same holds for one with less room than [`aged_floor`] asks.
-//! Such a login is read again once its session resets, once the
-//! live login's session rises past its kept figure, or when the watch kept
-//! no reading of it that can stand. The line counts these logins apart from
-//! those read.
+//! While a session window stays open, the kept figure can only rise
+//! unless the owner resets it. Skip a plan login already above
+//! `--session-at` minus `--margin`, at or above the live session bound
+//! when it applies, or short of the age-based floor ([`kept_no_room`]).
+//! This avoids rereading every login on each no-room stay. The watch
+//! reconsiders it after reset, when the bound rises or the reading no
+//! longer stands. `walk_recheck.rs` also checks for an early reset.
 
+use crate::commands::profile::ProfileError;
 use crate::commands::profile::name::ProfileName;
 use crate::commands::profile::rotate::cycle::Ctx;
 use crate::commands::profile::rotate::damp::is_429;
@@ -49,7 +30,7 @@ use crate::commands::profile::rotate::decide::{
 use crate::commands::profile::rotate::fresh::{self, read_at};
 use crate::commands::profile::rotate::log::wake_msg::{self, Won};
 use crate::commands::profile::rotate::measure::ProbeLabel;
-use crate::commands::profile::rotate::observe::{Measurement, Snap};
+use crate::commands::profile::rotate::observe::{Measurement, Snap, decide_with};
 use crate::commands::profile::rotate::settings::Settings;
 use crate::commands::profile::rotate::sign_in_end;
 use crate::commands::profile::rotate::target_lifetime;
@@ -88,11 +69,76 @@ fn aged_floor(ctx: &Ctx, snap: &Snap, m: &Measurement) -> u16 {
 /// apply to a move off it.
 fn not_run(snap: &Snap, m: &Measurement) -> bool {
     let live = snap.measured_live();
-    let credit_live = snap
-        .decision_overflow()
+    snap.decision_overflow()
         .iter()
-        .any(|e| Some(&e.name) == live);
-    credit_live || m.seen.live_limited.is_some() || m.seen.live_no_room.is_some()
+        .any(|e| Some(&e.name) == live)
+        || forced(m)
+}
+
+/// The decision treats either finding as no room regardless of the probe.
+fn forced(m: &Measurement) -> bool {
+    m.seen.live_limited.is_some() || m.seen.live_no_room.is_some()
+}
+
+/// A projection can reach 100% while the session can still run. Check the
+/// probe's own session and all-models week. Neither a single model's week
+/// nor a full plan window on a working credit login stops the walk.
+pub(super) fn blocked(s: &Settings, snap: &Snap, m: &Measurement) -> bool {
+    let full = m.probed.as_ref().is_some_and(|(p, _)| {
+        [p.windows.session, p.windows.week]
+            .into_iter()
+            .flatten()
+            .any(|w| w.used >= 100.0)
+    });
+    forced(m)
+        || full
+            && snap.measured_live().is_some_and(|name| {
+                !s.credit_fallback.is(name)
+                    && !snap.decision_overflow().iter().any(|e| &e.name == name)
+            })
+}
+
+/// Keep the normal decision's eligibility and room checks. If a stored
+/// reading outranks the fresh answer, try the same decision with confirmed
+/// logins first. Carry that preference through the gate and revalidation
+/// only if it selects a confirmed plan login. The first batch can confirm
+/// both the next candidate and a login rechecked after a reset.
+pub(super) fn take_first(
+    ctx: &Ctx,
+    snap: &Snap,
+    m: &mut Measurement,
+) -> Result<bool, ProfileError> {
+    let Decision::Swap { to, .. } = &m.decision else {
+        return Ok(false);
+    };
+    let Some((live, probes)) = &m.probed else {
+        return Ok(false);
+    };
+    let overflow = snap.decision_overflow();
+    let plan = |n: &ProfileName| !overflow.iter().any(|e| &e.name == n);
+    let confirmed = |n: &ProfileName| m.seen.extra.confirmed.contains(n);
+    if !plan(to) {
+        return Ok(false);
+    }
+    if confirmed(to) {
+        return Ok(true);
+    }
+    let mut extra = m.seen.extra.clone();
+    extra.confirmed_first = true;
+    let mut first = decide_with(
+        ctx,
+        snap,
+        live.clone(),
+        probes.clone(),
+        m.measured_at,
+        &extra,
+    )?;
+    if !matches!(&first.decision, Decision::Swap { to, .. } if plan(to) && confirmed(to)) {
+        return Ok(false);
+    }
+    first.fresh_lines = std::mem::take(&mut m.fresh_lines);
+    *m = first;
+    Ok(true)
 }
 
 /// The reading the watch kept of the plan login `name`, at `at`, when it
@@ -196,14 +242,16 @@ fn refused<'a>(
 pub(super) fn finish(
     m: &mut Measurement,
     (due, plan, got, kept): (bool, &[ProfileName], &[(ProfileName, Probed)], usize),
+    early: bool,
 ) {
     if !due {
         return;
     }
+    // Count only the reads that gave an answer, however the walk ended.
     let at = m.measured_at;
     let read_in = |n: &ProfileName| got.iter().any(|(g, p)| g == n && read_at(p, at).is_some());
     let read = plan.iter().filter(|n| read_in(n)).count();
-    m.seen.extra.due_walk = Some((plan.into(), read, kept));
+    m.seen.extra.due_walk = Some((plan.into(), read, kept, early));
 }
 
 impl Ctx {
@@ -212,26 +260,26 @@ impl Ctx {
         m: &Measurement,
         snap: &Snap,
     ) -> Option<String> {
-        let (plan, read, kept) = m.seen.extra.due_walk.as_ref()?;
+        let (plan, read, kept, early) = m.seen.extra.due_walk.as_ref()?;
         let end =
             |n: &ProfileName| target_lifetime::ranked_end(snap, &self.settings, n, m.measured_at);
         let bounds = (not_run(snap, m), aged_floor(self, snap, m));
-        line(&self.settings, m, plan, (*read, *kept), bounds, end)
+        line(&self.settings, m, plan, (*read, *kept, *early), bounds, end)
     }
 }
 
 /// The line for the decision `m` of a cycle whose swap was due, with `plan`
 /// the plan logins it could decide on, `read` the number it read in the
-/// cycle and `kept` the number left unread on a kept reading with no room;
-/// `not_run` is a live credit login or a limit event on the live login
-/// this cycle, and `aged` the least room of [`aged_floor`]. `end` is the
+/// cycle and `kept` the number skipped on a kept reading with no room.
+/// `early` marks a stop at the first confirmed target. `not_run` relaxes
+/// the live bound and `aged` gives the least room of [`aged_floor`]. `end` is the
 /// sign-in end the lifetime preference ranks a login by. `None` when the
 /// decision kept no probes (a test stub).
 fn line(
     s: &Settings,
     m: &Measurement,
     plan: &[ProfileName],
-    (read, kept_no_room): (usize, usize),
+    (read, kept_no_room, early): (usize, usize, bool),
     (not_run, aged): (bool, u16),
     end: impl Fn(&ProfileName) -> Option<i64>,
 ) -> Option<String> {
@@ -243,7 +291,11 @@ fn line(
     let bound = session_room::live_session(s, &live, not_run).unwrap_or(f64::INFINITY);
     let kept: Vec<Measured> = probes
         .iter()
-        .filter(|(n, _)| plan.contains(n))
+        .filter(|(n, _)| {
+            plan.contains(n)
+                && !m.seen.extra.rejected.contains(n)
+                && !m.seen.extra.model_entry.refused.contains(n)
+        })
         .map(|(n, p)| Measured::new(n.clone(), &p.for_models(s.models)).marked(&m.seen.extra, s))
         .filter(|c| session_room::has_room(s, bound, c))
         .collect();
@@ -251,6 +303,7 @@ fn line(
     let now = m.seen.decided_at;
     let ranked = target::ranked(s, &kept, floor, now);
     let won = match &m.decision {
+        Decision::Swap { .. } if early => Won::LiveBlocked,
         Decision::Swap { to, .. } => match won(s, &kept, &ranked, to, now) {
             Won::Other if by_lifetime(&ranked, to, end) => Won::Lifetime,
             w => w,

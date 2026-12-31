@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 const DAY: i64 = 86_400;
 
-/// Issue #1906: a due swap reads every plan login before it chooses.
+/// Due swaps with and without a limit on the live login.
 #[path = "tests_issue_1906_walk.rs"]
 mod due_swap;
 /// After the walk ends early, and the second event in the walk's own order.

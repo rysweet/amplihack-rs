@@ -1608,22 +1608,42 @@ below `--session-at` ([overflow](#rotate-overflow)).
 
 The cycle decides at a confirmed candidate, after the last plan login it
 reads and before the first credit login, and when no candidate is left.
-Once a decision shows the swap due (a `threshold` or `projected` move, a
-limit event on the live login in the cycle, or live figures that need a swap with no
-target found), the cycle no longer stops at a confirmed candidate: it reads
-every plan login left, each once, then chooses by the
-[ranking](#rotate-target-choice) among those with the room the swap needs.
-With 40 logins, a due swap reads the live login and the 39 others once
-each: 40 reads, where a stop at the first candidate with room can take as
-few as 4. A login whose kept reading shows
-it spent until a stated reset is still not read. Nor is a plan login whose
+When a swap is due and the live login can still run, the cycle reads each
+remaining plan login it can read once, then chooses by the
+[ranking](#rotate-target-choice). This includes a swap due only to a
+threshold below 100% or a projection, even one that reaches 100%.
+
+The watch stops early when the live plan login has a limit event this
+cycle, its session or all-models week measures 100%, or its read fails
+and the decision has evidence of no room. A full week for one model alone
+does not trigger this stop. Neither does a full plan window on a working
+credit login or the named credit fallback, which can still use credits.
+
+The watch takes the first plan login in the same order that a read in
+this cycle confirms with the [session room](#session-room) and relief
+the swap needs. With `--session-at 95 --margin 3`, a candidate at 93%
+does not stop the walk. One at 92% can. If none qualifies, the walk
+continues through the remaining candidates and the usual fallback rules
+apply.
+
+Before the swap, the watch checks the chosen login for the models named
+by `--models`. If the model-week read rules it out or the entry call
+naming a model meets a limit, the watch keeps that login out for the
+cycle. It continues in the same order from where it stopped, under the
+original deadline. It can stop again at the next confirmed login with
+enough room. It reads no login twice and stops reading on a stop request
+or when the deadline passes. The `wake: swap due` line counts answered
+plan reads across the whole walk and gives the final reason for stopping.
+
+The watch normally skips a login whose kept reading shows it spent until
+its stated reset. It also skips a plan login whose
 kept reading, taken in its session window that is still open, already
 shows it without the session room the swap needs: above `--session-at`
 minus `--margin` for every due swap, whatever made it due, or, for a swap
 the live session makes due, at or above the live login's session. Short of a
 [reset before the window ends](#a-login-reset-before-its-window-ends), a read
-now could not give it room. The one of these logins with the oldest reading is
-read all the same.
+now could not give it room. Except on a live limit event, the watch
+rechecks the login with the oldest such reading.
 A no-room stay is a due swap with no target found; its first cycle reads
 the plan logins. Each later cycle of the stay reads the live login and the
 candidates up to its first decision, as any cycle does (the first in the
@@ -1660,7 +1680,8 @@ margin, and whose swap is not due on what is known of it ([Failed or stale
 reading near the threshold](#failed-or-stale-reading-near-the-threshold)).
 So a run of live 429s below the line makes the reads of a stay, not one read
 of every plan login a cycle. A limit event on the live login in the cycle
-makes the swap due, and the cycle then reads every plan login as for any due swap.
+overrides that stay. The watch looks for the first confirmed plan login
+with enough room, as above.
 
 Any other read that answers HTTP 429 or `retry not saved` does not end the
 reads: the 429, and the retry deadline it saves, belong to that
@@ -1704,9 +1725,10 @@ not need it. A target read in the cycle
 is not read again before the swap, so no login is read twice in one cycle.
 The cycle has no delay, timer, poll or retry of its own.
 
-The number of reads in a cycle depends on how far down the order the first
-login with room is. With 40 logins and the first plan login with room third
-in candidate order, a cycle reads 4 logins. A one-shot `rotate` on the same
+When the walk can stop early, the number of reads depends on how far down
+the order the first qualifying login is. With 40 logins and the first
+qualifying plan login third in candidate order, a live limit event can
+mean just 4 reads. A one-shot `rotate` on the same
 logins reads 41: the live login, the 39 candidates, and the chosen target
 again before the swap. When no plan login has room, a cycle reads every plan
 login the rules above do not rule out, a 429 on one of them included, so a
@@ -7647,13 +7669,14 @@ One rule chooses the target of every usage swap: `threshold`, `projected`,
 `rotate`, `rotate watch` and `--dry-run` all go through it, so on the same
 readings a dry run reports the swap a real cycle makes. A `watch` cycle
 reads the candidates one at a time (see [Rotate wake](#rotate-wake)). When
-a swap is due it reads every plan login left before it chooses, so on a
-full read it takes the target a dry run would. It still stops early
-at the cycle's deadline or on a stop request, and it does not read
-a login whose kept reading shows it spent until a stated reset. When no swap is due it can stop at the first
-candidate with room, and for logins the rotator has not yet read it can
-then take a target that a dry run, which reads every login, ranks below
-another. An `overflow-in` move is chosen
+a swap is due and the live login can still run, the watch reads every
+remaining plan login the rules allow. When a limit event, a full session
+or all-models week, or evidence after a failed read shows the live login
+cannot run, the watch stops at the first confirmed plan login with enough
+room. A cycle with no swap due can also stop early.
+In either case a dry run can rank a login the watch never reached ahead
+of the chosen one. The cycle deadline and stop requests still end the
+walk. An `overflow-in` move is chosen
 by [tier](#overflow-tiers) and the session line
 ([Overflow decision](#overflow-decision)), and is outside it. The rule
 has four parts: which logins are eligible, which of them qualify against the
@@ -8181,12 +8204,12 @@ live 429 that swap takes a target the cycle read with room on that read,
 reads any other candidate, and is made unconfirmed on a last good reading
 only when no candidate is confirmed with room, never onto a candidate whose
 read did not answer while another's answered. A threshold swap on a measured
-live reading, or off a login with a limit event in the cycle, is also left as
-it is (after a limit event its line reads `reason=limit-event`), and its
-target must still have more
-room than the live login. Both stay due, so a watch cycle reads every plan
-login left before it chooses ([Rotate wake](#rotate-wake)); it does not for a
-`reason=sign-in-end` swap. The target is the best
+live reading also stays due. While the live login can run, the watch reads
+the remaining plan logins and requires more room than the live login has.
+A limit event makes the live login count as having no room. The watch then
+stops at the first confirmed target with enough room and reports
+`reason=limit-event` ([Rotate wake](#rotate-wake)). A `reason=sign-in-end`
+swap does not require a full walk. Its target is the best
 login the threshold rule ranks, in the live login's organisation, among the
 eligible logins with [session room](#session-room) under rule 1: a session
 below `--session-at` and at or below `--session-at` minus `--margin`. With
@@ -12069,8 +12092,11 @@ both checks, in one call:
   invalid or passed reset uses seven days. Plan and credit logins both get
   ordinary bounded records, with nothing written for the whole login and no
   ALERT.
-  The login counts as without room for the rest of the cycle,
-  and the cycle decides again on the same readings. One line:
+  The login counts as without room for the rest of the cycle, and the cycle
+  decides again. When the watch had stopped early because the live login
+  cannot run, it goes on with the plan logins left unread, as
+  [Rotate wake](#rotate-wake) describes. Otherwise it decides on the same
+  readings. The log shows the refusal.
 
   ```
   2026-12-13T07:25:01Z model entry: login login-b not entered this cycle; a call naming Fable met a limit; no room for Fable until 2026-12-20T07:25:01Z
@@ -14900,7 +14926,7 @@ run and prints their `reread:` lines; see
 | `wake: ledger changed` / `wake: interval` | `watch` only: why the wait after the last cycle ended, written before the next cycle; see [Rotate wake](#rotate-wake). `wake: ledger changed` follows a new hand-off in `handoff/` or a change in the ledger's records of a limit on one model. `wake: interval` is written only when the previous wake had another reason. |
 | `wake: read <r> of <t> logins, the others from their last reading` | `watch` only: a cycle read `<r>` of the `<t>` logins it decides on and took the others' figures from their last reading, after a limit event, or for a login whose week is spent until a stated reset; a login read only for its [old kept reading](#a-login-reset-before-its-window-ends) whose read failed is among the others; written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
 | `wake: read <r> of <t> logins, <c> from their last reading, <u> not read <why>` | `watch` only: the cycle read the live login and the candidates in order, took `<c>` candidates' figures from their last reading and left `<u>` out of the decision. `<why>` says why it read no further: `after a confirmed candidate`, `as the decision needed no credit login`, `after the live login's read answered HTTP 429`, `after the cycle's deadline passed` or `after a stop request`; the last three are written even when `<u>` is `0`. The live login's 429 ends the reads only when it may stay; any other read that answered HTTP 429 does not end them. Written after the `cycle` line, or before the stop line in a cycle stopped before its `cycle` line. See [Rotate wake](#rotate-wake). |
-| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins before it chose, left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. `<why>` says why the target won: it is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by staying below `--session-at` at the measured rate, by the earliest known week renewal, by the most room (the weeks of the models `--models` names included), by the lower week at equal room, or by name at equal room and week; or it was chosen by its later sign-in end (the sign-in lifetime preference, when another login's sign-in ends within `--sign-in-end-alert-days`); or a rule other than the room ranking chose it. When the cycle stays, the line reports `no plan login has the session room a swap needs` or `no qualifying login was confirmed by a fresh reading`. A login with room can remain unread if an earlier answer used the confirmation. See [Rotate wake](#rotate-wake). |
+| `wake: swap due, read <r> of <p> plan logins, <n> kept without session room, <k> with room; <why>` | `watch` only: a cycle whose swap was due read `<r>` of its `<p>` plan logins with an answer before it chose (a failed read is not counted), left `<n>` unread because the reading the watch kept of each, in its open session window, shows no session room a read could change, and `<k>` of them had the room the swap needs. When the walk stops early, `<why>` says that the live login cannot run and the walk reached a confirmed target with room. The `swap` line names the target. Otherwise `<why>` explains the choice. The target is the only plan login with room, or it ranks first by room in every model week, by a session below `--session-at`, by not being live in another rotator (with `--shared-live-dir` set: of two logins with room, or at equal room and week), by staying below `--session-at` at the measured rate, by the earliest known week renewal, by the most room (the weeks of the models `--models` names included), by the lower week at equal room, or by name at equal room and week; or it was chosen by its later sign-in end (the sign-in lifetime preference, when another login's sign-in ends within `--sign-in-end-alert-days`); or a rule other than the room ranking chose it. When the cycle stays, the line reports `no plan login has the session room a swap needs` or `no qualifying login was confirmed by a fresh reading`. A login with room can remain unread if an earlier answer used the confirmation. See [Rotate wake](#rotate-wake). |
 | `wake: watch rebuilt` / `wake: unavailable (<cause>), using --interval` / `wake: lost (<cause>), using --interval` | `watch` only: the ledger watch was lost and rebuilt, could not be made, or stopped working. `<cause>` is fixed text; see [Rotate wake](#rotate-wake). Each is written at most once per process, and none ends the rotator. |
 | `shared live: on, folder <dir>` or `shared live: off` | `watch` only, once when it starts: whether the record of each rotator's live login ([`--shared-live-dir`](#rotate-commands)) is on, and its folder. |
 | `shared live: logins live elsewhere changed during the cycle's reads; decided again` | The cycle's decision was a swap, and the folder, read again after the cycle's usage reads and the [live reading freshness](#freshest-live-reading) step and before the confirming read, names other logins live elsewhere than it did before those reads, so the cycle decided again on the readings it has ([`--shared-live-dir`](#rotate-commands)). Never written in `--dry-run`, which reads the folder once. |

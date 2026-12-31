@@ -127,10 +127,9 @@ fn a_limit_event_makes_the_rotator_swap_inside_its_interval() {
             .any(|l| l.contains(" swap ") && l.contains("work->"))
     });
     let log = f.log();
-    // Issue #1906: when a swap is due, the cycle reads every eligible plan
-    // login before it chooses, so spare (10/20) is read and ranks first by
-    // the most room over extra (50/50).
-    assert!(log.contains(" swap work->spare live "), "{log}");
+    // Neither reading has a stated reset. The first login in walk order
+    // has room, so the event moves to it even though the next has more.
+    assert!(log.contains(" swap work->extra live "), "{log}");
     // With `--interval 3600` the only way to a second cycle inside the
     // test's ceiling is a wake, and the wake the log names is the event.
     let woke = first(&log, "wake: ledger changed").expect("the event woke the rotator");
@@ -170,7 +169,7 @@ fn stop_finishes_while_the_rotator_waits_out_a_long_interval() {
 /// Any limit kind is an event (#2909), in a running rotator: a credits
 /// limit handed on for the live login moves it at once. A hand-off naming a
 /// kind this binary does not know is removed unread and holds no login
-/// back: spare, the login with the most room, is the target. The log never
+/// back. The first candidate still qualifies. The log never
 /// quotes the unknown word, which another writer chose. Issue #3997: every
 /// hand-off is gone once read and nothing is stored.
 #[test]
@@ -179,7 +178,7 @@ fn a_running_rotator_honours_a_credits_limit_and_drops_an_unknown_kind() {
     f.usage("work", 10, 10);
     fs::create_dir_all(f.rotate_dir()).unwrap();
     fs::set_permissions(f.rotate_dir(), fs::Permissions::from_mode(0o700)).unwrap();
-    hand_on(&f, "spare", "org_monthly_cap", now() - 60);
+    hand_on(&f, "extra", "org_monthly_cap", now() - 60);
     let (_r, pid) = start_long(&f);
     wait_until("the first cycle", || cycles(&f) >= 1);
     assert!(!f.log().contains(" swap "), "work has room: {}", f.log());
@@ -194,7 +193,7 @@ fn a_running_rotator_honours_a_credits_limit_and_drops_an_unknown_kind() {
     let (out, refused) = f.stop_until_gone(pid);
     f.assert_stopped(&out, refused, pid);
     let log = f.log();
-    assert!(log.contains(" swap work->spare live "), "{log}");
+    assert!(log.contains(" swap work->extra live "), "{log}");
     let woke = first(&log, "wake: ledger changed").expect("the event woke the rotator");
     assert!(Some(woke) < first(&log, " swap work->"), "{log}");
     assert!(!log.contains("wake: interval"), "no interval tick: {log}");
@@ -262,7 +261,7 @@ fn a_ledger_write_that_changes_no_model_record_starts_no_cycle() {
         2,
         "the first cycle and the event's, and no other:\n{log}"
     );
-    assert!(log.contains(" swap work->spare live "), "{log}");
+    assert!(log.contains(" swap work->extra live "), "{log}");
     assert!(!log.contains("wake: interval"), "no interval tick: {log}");
     println!("[#2909 same] {}", log.replace('\n', "\n[#2909 same] "));
     for l in log.lines() {
