@@ -1,19 +1,15 @@
 ---
 title: Keep Tests from Writing to an Inherited Claude Profile
 type: howto
-updated: 2026-11-21
-related: issue #2922, issue #1699, issue #1526
 ---
 
 # Keep Tests from Writing to an Inherited Claude Profile
 
-On 21 November 2026 a `cargo test --workspace` run replaced a live Claude
-profile's `settings.json` with a fixture's settings. The test run had been
-started inside an agent launch, so its environment held `CLAUDE_CONFIG_DIR`
-and `AMPLIHACK_CLAUDE_PROFILE`. A test pointed `HOME` at a temporary folder
-and left those two variables alone. The install code honours
-`CLAUDE_CONFIG_DIR` when it is set, so it wrote the fixture's hooks, with
-paths into a deleted temporary home, into the real profile (issue #2922).
+An agent launch puts `CLAUDE_CONFIG_DIR` and `AMPLIHACK_CLAUDE_PROFILE` in the
+environment, and the install code honours `CLAUDE_CONFIG_DIR` when it is set.
+A test that points `HOME` at a temporary folder and leaves such variables alone
+writes the fixture's hooks, with paths into a temporary home that is later
+deleted, into the real profile.
 
 This guide is for contributors who write tests. It describes what the shared
 helper clears, how it is applied, and how to write a test that needs one of
@@ -38,7 +34,7 @@ has one, into `cli_integration`'s `tests/support/mod.rs`, into
 It uses the standard library only, and it lives under `tests/`, so it
 compiles into no release binary.
 
-It owns exactly five variables, listed in the constant
+It owns exactly six variables, listed in the constant
 `CLAUDE_PROFILE_ENV_VARS`:
 
 | Variable | Why it matters |
@@ -48,6 +44,7 @@ It owns exactly five variables, listed in the constant
 | `AMPLIHACK_CLAUDE_PROFILE_ROOT` | Names the folder that holds every profile. |
 | `AMPLIHACK_CLAUDE_AUTO_SWITCH` | Enables the auto-switch launch path. |
 | `AMPLIHACK_HOME` | Redirects the framework root. |
+| `CODEX_HOME` | Selects Codex's configuration and plugin installation root. |
 
 The helper clears these variables. It does not redirect them. A cleared
 `CLAUDE_CONFIG_DIR` makes the install code fall back to the path derived
@@ -66,12 +63,12 @@ helper.
 
 | Primitive | Behaviour |
 | --- | --- |
-| `env_lock()` | Creating the lock fires `purge_inherited()` once per process, which removes the five variables. Nothing restores them. |
-| `HomeGuard::set` | Takes a `ClaudeProfileIsolation` with the new `HOME` and carries it as a field. `HOME` is restored first on drop, then the five. |
-| `set_home` | Fires `purge_inherited()`. It returns only the old `HOME`, so it cannot restore the five; use `HomeGuard` when restore on drop matters. |
-| `EnvGuard::set`, `env_paths`, `with_env` | Clear the five before setting anything when the key set contains `HOME`, and restore them with the other variables on drop. A profile variable named in the same call keeps the value given. A key set with no `HOME` in it leaves the five alone. |
-| `EnvGuard::assign` | Clears the five whenever the key is `HOME`, so a guard built with `EnvGuard::capture` and then pointed at a temporary home is isolated in the same way. Assign a profile variable after `HOME`, not before. |
-| `IsolatedHome::new` | Carries a `ClaudeProfileIsolation` field, which is the sole owner of the five in that guard. The names are no longer in its own clear list. |
+| `env_lock()` | Creating the lock fires `purge_inherited()` once per process, which removes the six variables. Nothing restores them. |
+| `HomeGuard::set` | Takes a `ClaudeProfileIsolation` with the new `HOME` and carries it as a field. `HOME` is restored first on drop, then the six. |
+| `set_home` | Fires `purge_inherited()`. It returns only the old `HOME`, so it cannot restore the six; use `HomeGuard` when restore on drop matters. |
+| `EnvGuard::set`, `env_paths`, `with_env` | Clear the six before setting anything when the key set contains `HOME`, and restore them with the other variables on drop. A profile variable named in the same call keeps the value given. A key set with no `HOME` in it leaves the six alone. |
+| `EnvGuard::assign` | Clears the six whenever the key is `HOME`, so a guard built with `EnvGuard::capture` and then pointed at a temporary home is isolated in the same way. Assign a profile variable after `HOME`, not before. |
+| `IsolatedHome::new` | Carries a `ClaudeProfileIsolation` field, which is the sole owner of the six in that guard. |
 
 Coverage differs by crate:
 
@@ -80,21 +77,21 @@ Coverage differs by crate:
 | `amplihack-cli` | `env_lock()`, `HomeGuard`, `set_home`, `EnvGuard`, `env_paths` and `IsolatedHome`, as described above. |
 | `amplihack-utils` | `env_lock()`, `HomeGuard`, `set_home` and `EnvGuard::set`. |
 | `amplihack-memory` | `env_lock()`, `HomeGuard` and `set_home`. It has no `EnvGuard`. |
-| `amplihack-hooks` | `env_lock()`, and `isolate_state_home`, which now carries a `ClaudeProfileIsolation` instead of its own `AMPLIHACK_HOME` guard. It has no `EnvGuard` or `set_home`. |
+| `amplihack-hooks` | `env_lock()`, and `isolate_state_home`, which carries a `ClaudeProfileIsolation`. It has no `EnvGuard` or `set_home`. |
 | `amplihack-types`, `amplihack-context` | `env_lock()` only, with the same one-shot purge. |
 | `tests/golden/run_golden.rs` | Fires the purge from `golden_env_lock()`. `GoldenEnv` already keeps only `isolated_hook::is_kept` names. |
 | `quiet_process` | Fires the purge in each quiet child before the test body runs, and again in `child_set_var` when the key is `HOME`. This covers `cli_integration`, which has no `env_lock()`. |
-| `isolated_amplihack` | Removes the five from every `amplihack` command a test starts, on top of its `env_clear()` and allowlist. |
+| `isolated_amplihack` | Removes the six from every `amplihack` command a test starts, on top of its `env_clear()` and allowlist. |
 
-Direct `env::set_var("HOME", ...)` calls elsewhere are not converted to these
-primitives. They do not need to be: each one sits in a binary that also has an
-`env_lock()`, whose first acquisition has already removed the five from the
+Direct `env::set_var("HOME", ...)` calls elsewhere do not use these
+primitives. They do not need to: each one sits in a binary that also has an
+`env_lock()`, whose first acquisition has already removed the six from the
 process, and holding that lock is already required for the call to be sound.
 What such a call site does not get is restore on drop, so a test in
 `amplihack-hooks`, `amplihack-types` or `amplihack-context` that needs the
 variables put back must do that itself.
 
-One binary had no lock to hang the purge on:
+One binary has no lock to hang the purge on:
 `crates/amplihack-utils/tests/launch_target_memo.rs` is its own target with a
 single test in it, and the crate's `test_support` is `#[cfg(test)]` and so out
 of its reach. It calls `purge_inherited()` directly, beside the `HOME` it
@@ -104,7 +101,7 @@ The helper reuses each binary's existing lock. It adds no second mutex.
 
 ## Write a test that sets HOME
 
-Use `HomeGuard`. The five variables are cleared for the guard's lifetime and
+Use `HomeGuard`. The six variables are cleared for the guard's lifetime and
 restored when it drops, including when the test panics.
 
 ```rust
@@ -124,12 +121,12 @@ fn install_writes_only_inside_the_temporary_home() {
 }
 ```
 
-If a test sets one of the five variables itself, it sets it after taking the
+If a test sets one of the six variables itself, it sets it after taking the
 `HomeGuard`. A variable set earlier is cleared by the guard.
 
-### Fix an existing test that now fails
+### Fix a test whose variable is cleared
 
-A test that set one of the five variables before taking a guard will see the
+A test that sets one of the six variables before taking a guard sees the
 value cleared. Either move the `set_var` call after the guard, or, for
 `CLAUDE_CONFIG_DIR`, use `with_config_dir` as described below.
 
@@ -152,7 +149,7 @@ let _config = with_config_dir(home.path(), &config);
 
 `with_config_dir` returns a `ClaudeProfileIsolation`. It sets
 `CLAUDE_CONFIG_DIR` to the directory given, and the guard's `Drop` restores
-the prior value of all five, including when the test panics.
+the prior value of all six, including when the test panics.
 
 It panics when the directory is not inside the home, before changing
 anything. It canonicalises both paths, resolves the nearest existing
@@ -182,13 +179,13 @@ A spawned child inherits the test process's environment unless told
 otherwise.
 
 - Children built through `isolated_amplihack` (`tests/support/`) have the
-  five variables removed, on top of `env_clear()` and the kept-name
+  six variables removed, on top of `env_clear()` and the kept-name
   allowlist.
 - For a `Command` of your own, call
   `claude_profile_isolation::remove_from_command(&mut cmd)`.
 - For a child that reaches a settings writer, prefer `env_clear()` and an
-  explicit allowlist (`PATH`, `HOME`, `TMPDIR`, `LANG`). A list of five
-  names fails open when a sixth variable becomes relevant.
+  explicit allowlist (`PATH`, `HOME`, `TMPDIR`, `LANG`). A fixed list of
+  names fails open when another variable becomes relevant.
 - `in_quiet_process` fires the purge inside each quiet child, before the
   test body runs, and `child_set_var` fires it again whenever the key is
   `HOME`. That is where changing the environment is sound in
@@ -222,7 +219,7 @@ as a unit test under `crates/amplihack-cli/src/commands/install/tests/`:
 Snapshot failures report changed paths only, never file contents.
 
 `issue_2922_helper_contract` pins the helper's own behaviour, and
-`issue_2922_quiet_child_purge` checks that none of the five variables is
+`issue_2922_quiet_child_purge` checks that none of the six variables is
 visible inside a quiet child, even when the parent exported them.
 
 Run them with the profile variables unset, then again with them set to a
@@ -245,8 +242,8 @@ Never point either variable at a real profile.
 The QA scenario `tests/qa/scenarios/inherited-claude-profile.yaml` makes the
 same check from outside. Its driver, `tests/qa/inherited-claude-profile.sh`,
 builds a temporary `HOME` and stand-ins for a profile, a profile root and an
-amplihack home, exports all five variables at them, runs `cargo test`, and
-compares a manifest of every stand-in (type, mode and SHA-256 per entry)
+amplihack home, exports all of these variables but `CODEX_HOME`,
+runs `cargo test`, and compares a manifest of every stand-in (type, mode and SHA-256 per entry)
 before and after:
 
 ```bash
@@ -258,9 +255,9 @@ Set `QA_EVIDENCE_DIR` to keep the cargo log and both manifests.
 
 The driver also checks the `.claude` and `.amplihack` folders of the `HOME`
 it runs under, which stands in for the real home. The `workspace` step fails
-on `.amplihack` until issue #2986 is fixed: tests that leave `HOME` alone
-write session-tree state and the bundle compatibility cache there, through
-paths taken from `HOME` rather than from any of the five variables.
+on `.amplihack`: tests that leave `HOME` alone write session-tree state and the
+bundle compatibility cache there, through paths taken from `HOME` rather than
+from any of the six variables.
 
 ## Limits
 
@@ -269,13 +266,10 @@ paths taken from `HOME` rather than from any of the five variables.
 - A test that builds a temporary home and never reaches `env_lock()`,
   `set_home`, `HomeGuard`, `EnvGuard` or `env_paths` is not covered.
   `scratch_base()` does not fire the purge.
-- `remove_from_command` is a list of five names. A sixth relevant variable
+- `remove_from_command` is a fixed list of names. Another relevant variable
   is not removed until it is added to `CLAUDE_PROFILE_ENV_VARS`.
 - `AMPLIHACK_ROTATE_AUTOSTART`, `AMPLIHACK_TEST_HOME_GUARD`,
-  `AMPLIHACK_CLAUDE_BINARY_PATH`, `XDG_CONFIG_HOME` and any Codex equivalent
-  are not cleared. They are tracked as follow-up issues, as is a stderr
-  notice from `launch_settings_target` when the settings target lies outside
-  the `HOME` the process was given.
+  `AMPLIHACK_CLAUDE_BINARY_PATH` and `XDG_CONFIG_HOME` are not cleared.
 
 See [Keep Tests out of the Real Profile Root](keep-tests-out-of-the-real-profile-root.md)
 for the profile-root guard and
