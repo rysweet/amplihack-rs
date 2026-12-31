@@ -77,8 +77,8 @@ Examples that are **rejected** (fail closed, non-zero exit, no side effects):
 Examples that are **accepted**:
 
 ```text
---host local          --host deva          --host ia3.internal
---resource-group rysweet-linux-vm-pool
+--host local          --host demo          --host vm.example
+--resource-group demo-pool
 --resource-group my_rg(prod)
 --group amplihack     --group "amplihack fleet"
 --phone +15551234567

@@ -2,7 +2,6 @@
 title: Launch Flag Injection — Reference
 description: Automatically injected agent CLI flags, Codex worktree and local-model launches, and caller overrides.
 doc_type: reference
-last_updated: 2026-11-24
 ---
 
 # Launch Flag Injection — Reference
@@ -118,7 +117,7 @@ Highest precedence first:
 A recipe agent step, a launch with `AMPLIHACK_RECIPE_RUN_ID` set as the recipe
 runner sets it, skips the three `AMPLIHACK_DEFAULT_MODEL` rows: with no
 `--model` it receives `--model claude-opus-5-6[1m]` whatever the variable is set to,
-blank included (issue #2804). `model.force` and `AMPLIHACK_FORCE_MODEL` still
+blank included. `model.force` and `AMPLIHACK_FORCE_MODEL` still
 apply there; see [Model Tiers: Precedence](./model-tiers.md#precedence).
 
 ### Default: a concrete model id
@@ -134,14 +133,9 @@ amplihack claude
 claude --model claude-opus-5-6[1m]
 ```
 
-**Why a concrete id and not an alias (issue #1421):** amplihack used to force
-`--model opus[1m]`. That string is an alias resolved by the tool, not by
-amplihack, and what it resolves to depends on the tool's version. On one
-install it resolved to the retired `claude-opus-4-1-20250805`, so every agent
-step failed with `API Error: 404 ... model: claude-opus-4-1-20250805`, an id
-the user had never chosen and could not find in any config file or binary. A
-concrete id cannot drift that way: a given Claude Code version either accepts
-`claude-opus-5-6[1m]` or fails naming that exact string.
+Claude Code resolves aliases such as `opus[1m]` differently across versions.
+An alias can select a retired model. A concrete default makes any rejection
+name the requested id, `claude-opus-5-6[1m]`.
 
 Because amplihack passes `--model` by default, its choice outranks the
 `"model"` in `~/.claude/settings.json`. To let the tool and that file decide,
@@ -168,7 +162,7 @@ claude --model claude-sonnet-4-5
 ```
 
 A dotted Claude id, the spelling GitHub Copilot CLI uses, is rewritten to the
-hyphenated id Claude Code accepts (issue #1527):
+hyphenated id Claude Code accepts:
 
 ```sh
 export AMPLIHACK_DEFAULT_MODEL='claude-opus-5.5[1m]'
@@ -224,8 +218,8 @@ claude --model claude-haiku-4-5
 ```
 
 A dotted Claude id given to `--model` is also forwarded unchanged. Claude model
-ids use hyphens, and the launched tool may not report the problem itself
-(issue #1527), so amplihack prints a warning to stderr naming the hyphenated
+ids use hyphens, and the launched tool may not report the problem itself,
+so amplihack prints a warning to stderr naming the hyphenated
 spelling:
 
 ```sh
@@ -249,10 +243,8 @@ Detection is exact: an argument equal to `--model`, or one starting with
 Apart from the dotted-id rewrite of `AMPLIHACK_DEFAULT_MODEL`, amplihack does
 not validate the model string; it forwards it to the tool. Aliases such as
 `opus[1m]`, `sonnet`, and `haiku` are resolved by the tool, and which concrete
-model each maps to changes with the tool's version. This document deliberately
-does not tabulate those mappings: a table here would go stale exactly the way
-the old hardcoded alias did. Ask the tool (`claude --help`, or its release
-notes) for the current list.
+model each maps to depends on the tool version. Check `claude --help` or the
+release notes for supported identifiers.
 
 ---
 
@@ -349,13 +341,13 @@ The following table describes sandbox and hook-trust injection.
 | (none), `resume --last`, `"Explain this repository"` | nothing; interactive argv is unchanged on an ordinary launch (a [local-model launch](#codex-local-model-launches) puts `-c features.hooks=true` first) |
 | `-c exec`, `-m exec`, `-- exec` | nothing; `exec` here is a value or a positional, not the subcommand |
 
-**Notice (issue #2010).** When amplihack adds
+**Notice.** When amplihack adds
 `--sandbox danger-full-access`, it writes one line to stderr before Codex starts:
 
-| Caller already set | Line written to stderr |
+| Caller already set | Start of the stderr line |
 | --- | --- |
-| nothing | `amplihack: codex exec: added --sandbox danger-full-access, --dangerously-bypass-hook-trust (#1985)` |
-| `--dangerously-bypass-hook-trust` | `amplihack: codex exec: added --sandbox danger-full-access (#1985)` |
+| nothing | `amplihack: codex exec: added --sandbox danger-full-access, --dangerously-bypass-hook-trust` |
+| `--dangerously-bypass-hook-trust` | `amplihack: codex exec: added --sandbox danger-full-access` |
 
 The line is written once per launch, and only to stderr, so a step's stdout
 and its `--output-last-message` file are unchanged. The line is built from
@@ -379,16 +371,13 @@ the recipe log:
 - when a failed attempt is retried because of a rate limit, its file is deleted
   before the retry.
 
-Issue #2066 tracks keeping or surfacing `amplihack:` lines from agent steps.
-Until it is fixed, finding no line in a recipe log does not mean no flags were
-added; the table above is the record of what an agent step receives.
+Missing log output does not establish which flags were added. Use the table
+above to determine the arguments an agent step receives.
 
 No line is written when:
 
 - the caller chose a sandbox, in any of the forms listed above. The hook-trust
-  flag is still added in
-  that case, without a line. Issue #2048 tracks reporting it; issue #2009 is
-  limited to whether the flag is added at all;
+  flag is still added silently in that case.
 - the argv has no `exec`/`e` subcommand, including an empty argv,
   `resume --last`, `-c exec` and `-- exec`.
 
@@ -402,17 +391,17 @@ environment variable to turn the injection off; pass your own sandbox to change
 it. Because the caller's sandbox wins, untrusted text (prompts, issue bodies)
 must reach Codex on stdin, never in argv.
 
-**Rationale (issues #1985 and #2317):** Codex agent steps run with the same
+**Rationale:** Codex agent steps run with the same
 trust as Claude agent steps, which are launched with
-`--dangerously-skip-permissions`. Under the earlier `workspace-write` sandbox a
-step in a linked git worktree could not commit, because the worktree's index
+`--dangerously-skip-permissions`. Under `workspace-write` a step in a
+linked Git worktree can lack permission to commit because the index
 and refs live under the main checkout's `.git/`, outside the writable root. An
 explicit `--sandbox` also overrides any `sandbox_mode` in the host
 `config.toml`, so every agent step gets the same mode. The amplihack
 PreToolUse hooks apply the same deny rules to Claude and Codex steps; they
 check commands and are not a filesystem or network sandbox. Codex skips
-untrusted hooks without saying so, which would turn off the command-check hook
-(software-factory #149), so hook trust is bypassed. Full access means a step
+untrusted hooks without saying so, which would turn off the command-check hook,
+so hook trust is bypassed. Full access means a step
 can write `.codex/hooks.json`, `~/.codex/`, `.git/hooks` and credential
 stores, and a hook planted by one step runs in later steps without a trust
 prompt. The execution-directory preconditions are in
@@ -425,9 +414,7 @@ in the actual linked PR worktree. Codex discovers Git there normally.
 Amplihack does not inspect review-folder ownership, authorize launch folders,
 write project trust entries, or automatically add `--skip-git-repo-check`.
 A caller-supplied flag is forwarded as an explicit argument.
-Removing `--skip-git-repo-check` is not offset by a broader trust flag: the
-agent-step injection now decides only the sandbox and hook trust, as it did
-before #2788.
+Agent-step injection controls only sandbox and hook trust.
 
 The reviewer's working directory is the PR worktree, so it is controlled by the
 branch under review, and the agent-step trust each provider already receives is
@@ -544,7 +531,7 @@ command lines are unchanged; see
 [Dangerous Command Policy](./dangerous-command-policy.md).
 
 They are not the only flags a `copilot` launch receives. amplihack also
-injects `--allow-all` (issue #303), unless the caller passed an allow-all flag
+injects `--allow-all`, unless the caller passed an allow-all flag
 of its own or set `AMPLIHACK_COPILOT_NO_ALLOW_ALL=1`. The opt-out suppresses
 `--allow-all` and leaves the deny flags in place. Which of the two wins for a
 command they both cover is Copilot's resolution order, not amplihack's:
@@ -558,10 +545,8 @@ amplihack passes both and does not enforce a precedence between them.
   whichever spellings were used; both deny the same command. Whether Copilot
   accepts the repetition is not verified; see
   [Verified behaviour and limits](./dangerous-command-policy.md#verified-behaviour-and-limits).
-  An earlier version did skip a prefix that already followed a `--deny-tool`
-  in your arguments; it was removed because the scan matched any adjacent
-  pair, including one where Copilot reads `--deny-tool` as another flag's
-  value, and so could drop a policy rule silently.
+  Suppressing a duplicate by scanning adjacent arguments could drop a rule
+  when Copilot reads `--deny-tool` as the value of another flag.
 - Entries from `policy.deny_commands` in `~/.amplihack/config.toml` follow the
   shipped defaults, in the order written. A change applies to the next launch;
   no install or update is needed.
@@ -678,7 +663,7 @@ contract:
 | Behaviour | Python launcher | Rust launcher |
 |-----------|----------------|---------------|
 | `--dangerously-skip-permissions` | always injected | conditional: Claude-compatible tool AND `--skip-permissions` |
-| `--model <default>` | `opus[1m]` unless `AMPLIHACK_DEFAULT_MODEL` set | **intentional divergence (#1421):** the concrete id `claude-opus-5-6[1m]` unless `AMPLIHACK_DEFAULT_MODEL` is set; an empty value passes none; a dotted Claude id is rewritten to hyphens (#1527); Claude-compatible tools only |
+| `--model <default>` | `opus[1m]` unless `AMPLIHACK_DEFAULT_MODEL` set | **intentional divergence:** the concrete id `claude-opus-5-6[1m]` unless `AMPLIHACK_DEFAULT_MODEL` is set; an empty value passes none; a dotted Claude id is rewritten to hyphens; Claude-compatible tools only |
 | `--model` suppressed when user provides it | yes | yes |
 | `--resume` passthrough | yes | `launch` subcommand only |
 | `--continue` passthrough | yes | `launch` subcommand only |

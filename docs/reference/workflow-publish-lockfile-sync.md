@@ -1,7 +1,6 @@
 ---
 title: "Workflow Publish Lockfile Sync Reference"
 description: "Contract for the offline Cargo.lock sync step that keeps the lockfile in sync with the bumped workspace version so --locked pre-commit gates pass."
-last_updated: 2026-07-15
 review_schedule: quarterly
 owner: amplihack
 doc_type: reference
@@ -23,21 +22,17 @@ pass deterministically instead of aborting the run.
 
 `step-14-bump-version` rewrites the `version = "X.Y.Z"` line in the workspace
 `Cargo.toml`. Without a matching lockfile update, `Cargo.lock` still records the
-old version for every `amplihack-*` workspace crate. Every pre-commit gate in
-`.pre-commit-config.yaml` — `artifact-guard`, `cargo-clippy`, and `cargo-test` —
-runs Cargo with `--locked`. Cargo refuses to reconcile the drift and fails:
+old version for workspace crates that inherit the version. The pre-commit
+`artifact-guard` and `cargo-clippy` hooks and the pre-push `cargo-test` hook
+run Cargo with `--locked`. Cargo refuses to reconcile the drift and fails:
 
 ```text
 error: cannot update the lock file ... because --locked was passed to prevent this
 ```
 
-`step-15-commit-push` triggers those `--locked` gates through the pre-commit
-hook that fires on `git commit`, so the mismatch made `step-15` fail on every
-run, blocking pull-request creation for all workflows — not only Rust changes
-that touched dependencies. See
-[issue #915](https://github.com/rysweet/amplihack-rs/issues/915).
-
-The fix keeps the lock **in sync**. It does not weaken or remove `--locked`, so
+`step-15-commit-push` triggers these gates on commit and push. A stale
+lock file can block publication even for a change that does
+not touch dependencies. Step 14b synchronizes the lock without weakening `--locked`, so
 reproducible builds are preserved.
 
 ## Step contract
@@ -57,19 +52,7 @@ following invariants:
 
 ### Command
 
-```bash
-set -euo pipefail
-WT_TOOL=""; for c in "${AMPLIHACK_HOME:-}" "${REPO_PATH:-}" "$(pwd)" "${HOME:-/root}/.copilot" "${HOME:-/root}/.amplihack"; do [ -n "$c" ] && [ -f "$c/amplifier-bundle/tools/worktree_setup_path.sh" ] && { WT_TOOL="$c/amplifier-bundle/tools/worktree_setup_path.sh"; break; }; done
-WORKTREE_SETUP_WORKTREE_PATH="$(bash "${WT_TOOL:?worktree_setup_path.sh not found}" step-14b-sync-lockfile)" || { [ $? -eq 3 ] || exit 1; WORKTREE_SETUP_WORKTREE_PATH="${RECIPE_VAR_repo_path:-}"; }
-cd "${WORKTREE_SETUP_WORKTREE_PATH:?step-14b requires worktree_setup.worktree_path from step-04 (workflow-worktree); ensure parent recipe ran worktree-setup and propagated outputs}"
-if [ -f Cargo.toml ] && [ -f Cargo.lock ]; then
-  echo "step-14b: syncing Cargo.lock to bumped version (offline)"
-  cargo update --workspace --offline
-  git diff --stat -- Cargo.lock || true
-else
-  echo "step-14b: no Cargo.toml/Cargo.lock present; skipping lockfile sync (non-Rust workspace)"
-fi
-```
+[publish_sync_lockfile_step.sh](../../amplifier-bundle/tools/publish_sync_lockfile_step.sh) runs `cargo update --workspace --offline` in the selected worktree.
 
 ### Why `--offline`
 
@@ -107,8 +90,6 @@ publish phase unchanged.
 
 ```text
 step-14b: syncing Cargo.lock to bumped version (offline)
- Cargo.lock | 8 ++++----
- 1 file changed, 4 insertions(+), 4 deletions(-)
 ```
 
 `step-15-commit-push` then runs `git add -A`, staging the updated `Cargo.lock`

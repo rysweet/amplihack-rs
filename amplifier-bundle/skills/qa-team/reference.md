@@ -351,25 +351,13 @@ scenario:
 
 ## Framework Freshness Check [LEVEL 3]
 
-This skill embeds knowledge of gadugi-agentic-test version 0.1.0. To check if a newer version exists:
+This skill covers gadugi-agentic-test version 0.1.0. Check the package version on the default branch.
 
 ```bash
-# Check the latest published framework version
-gh release view --repo rysweet/gadugi-agentic-test --json tagName,publishedAt
-
-# Output if outdated:
-# WARNING: Embedded framework version is 0.1.0
-# Latest GitHub version is 0.2.5
-#
-# New features in 0.2.5:
-# - Native Playwright support for web testing
-# - Video recording for all test types
-# - Parallel test execution
-#
-# Update with: npm update -g @gadugi/agentic-test
+gh api repos/rysweet/gadugi-agentic-test/contents/package.json -H "Accept: application/vnd.github.raw+json" --jq .version
 ```
 
-The script checks the GitHub repository for releases and compares against the embedded version. This ensures you're aware of new features and improvements.
+If the package version is newer than the embedded version, review the framework documentation for new features and follow the installation instructions to update.
 
 **When to Update This Skill**:
 
@@ -441,38 +429,3 @@ The script checks the GitHub repository for releases and compares against the em
 | `continue_on_failure` | Boolean    | Don't fail scenario if step fails    |
 | `id`                  | String     | Step identifier for conditionals     |
 | `condition`           | Expression | Execute step only if condition true  |
-
-## Changelog [LEVEL 3]
-
-### Version 1.2.0 (2026-03-11)
-
-- **NEW**: Level 4 - A/B Comparison Harness & Self-Improving Audit
-- Generic `ab_comparison_harness.py` for any side-by-side CLI comparison
-  (migration parity, A/B testing, feature flags, version regression, canary)
-- Generic `ab_audit_cycle.py` self-improvement loop
-- `SCENARIO_FORMAT.md` YAML specification
-- Supports `--a`/`--b` flags (also `--legacy`/`--candidate` for backward compat)
-- Example scenario file
-- Extracted from amplihack-rs parity validation (118/118 tests)
-
-### Version 1.1.0 (2026-01-29)
-
-- **NEW**: Level 4 - Shadow Environment Integration
-- Added complete shadow testing workflow patterns
-- Integration examples for Amplifier native and standalone CLI
-- Multi-repo integration test patterns
-- Web app testing in shadow environments
-- Complete workflow example for library change validation
-- References to shadow-testing skill for deep-dive documentation
-
-### Version 1.0.0 (2025-11-16)
-
-- Initial skill release
-- Support for CLI, TUI, Web, and Electron applications
-- 15 complete working examples
-- Progressive disclosure levels (1, 2, 3)
-- Embedded gadugi-agentic-test framework documentation (v0.1.0)
-- Freshness check script for version monitoring
-- Full integration with amplihack philosophy
-- Comprehensive troubleshooting guide
-- Action reference catalog

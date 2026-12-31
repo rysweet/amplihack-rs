@@ -335,5 +335,3 @@ powershell.exe -NoProfile -Command "copilot -p 'Use the workiq ask_work_iq tool 
 
 - [SKILL.md](./SKILL.md) - Overview and quick start
 - [reference.md](./reference.md) - Technical reference
-
-**Last Updated:** 2026-01-23

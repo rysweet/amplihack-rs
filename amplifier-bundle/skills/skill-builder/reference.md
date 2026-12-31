@@ -1035,30 +1035,13 @@ Without this, the SDK doesn't load any filesystem settings including skills.
 4. Track community skill examples for new patterns
 5. Update this file when changes detected
 
-**Automated Sync** (Future Enhancement):
-
-- Could use web scraping to detect doc changes
-- Compare current content vs source
-- Flag outdated sections
-- Generate update PRs
-
-### Version History
-
-**v1.0.0** (2025-11-15):
-
-- Initial comprehensive research compilation
-- 10 primary documentation sources
-- All core patterns documented
-- Agent SDK integration included
-- Best practices from official guides
+For automated sync, compare the source pages with the skill, flag outdated sections and open update PRs for CI validation.
 
 **Update Protocol**:
 When official documentation changes:
 
-1. Note change in version history
-2. Update relevant section
-3. Increment version number
-4. Add changelog entry
+1. Update the relevant section
+2. Increment the skill version number
 
 ---
 
@@ -1092,6 +1075,5 @@ When official documentation changes:
 
 ---
 
-**Last Updated**: 2025-11-15
 **Maintainer**: amplihack framework
 **Sources**: 10 official and community references

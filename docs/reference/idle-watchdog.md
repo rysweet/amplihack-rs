@@ -3,8 +3,7 @@
 > [Home](../index.md) > Reference > Idle Watchdog
 
 > This page specifies the `amplihack-utils::idle_watchdog` module and the
-> subprocess call sites that use it. It is the implementation reference for
-> GitHub issue #867.
+> subprocess call sites that use it.
 
 **Type**: Reference (Information-Oriented)
 
@@ -175,10 +174,6 @@ Notes:
 - A per-call `Option<Duration>` (e.g. a step's configured timeout) is
   reinterpreted as an **idle-timeout override** via `IdleConfig::with_idle`, not
   as a wall-clock deadline.
-- The Copilot adapter's `f64` timeout (site 5) is no longer a wall-clock cap: the
-  `MAX_TIMEOUT` clamp is removed so large values pass through unchanged (only a
-  1.0 s lower bound remains). The subprocess is supervised by the site-3 client's
-  idle watchdog.
 
 ## Call-Site Behavior
 
@@ -187,7 +182,7 @@ Notes:
 | 6    | `amplihack-orchestration/src/claude_process.rs`     | tokio          | `wait_with_idle_watchdog`          | No stdout/stderr for the idle window.            |
 | 1    | `amplihack-orchestration/src/patterns/cascade.rs`   | tokio          | via site 6 (`create_process` uses `None`) | Cascade advances on child **exit status**; kills only via site-6 idle watchdog. |
 | 3    | `amplihack-agent-core/src/sdk_adapters/copilot_cli_client.rs` | std::process | `wait_with_idle_watchdog_sync`     | No stdout/stderr for the idle window.            |
-| 5    | `amplihack-agent-core/src/sdk_adapters/copilot.rs`  | n/a            | none — subprocess supervised by site 3 | `MAX_TIMEOUT` clamp removed so the adapter timeout is no longer a wall-clock cap; the site-3 client supervises the subprocess with its own idle watchdog. |
+| 5    | `amplihack-agent-core/src/sdk_adapters/copilot.rs`  | n/a            | none — subprocess supervised by site 3 | The adapter sets no wall-clock deadline. |
 | 2    | `amplihack-cli/src/commands/multitask/state.rs`     | std::process   | `file_idle_since(ws.log_file, ..)` | Log file mtime idle **and** policy allows a kill. |
 | 4    | `amplihack-remote/src/executor.rs`                  | tokio          | `wait_with_idle_watchdog`          | No stdout/stderr for the idle window.            |
 
@@ -195,38 +190,28 @@ Notes:
 
 `enforce_timeouts` never kills purely because `elapsed >= max_runtime`.
 
-- Default policy is **`continue-preserve`**: the run continues; elapsed runs are
-  marked resumable but are not killed.
-- Under **`interrupt-preserve`**, a child is killed **only** when
-  `file_idle_since(ws.log_file, idle)` is `true` — i.e., its log file has stopped
-  growing for the idle window.
-- In **both** policies the run is still marked `timed_out_resumable` once
-  `elapsed >= max_runtime`, so state is preserved for resume regardless of
-  whether the child is killed.
+Both [timeout policies](./resumable-workstream-timeouts.md) mark the workstream
+`timed_out_resumable` when it reaches its runtime limit.
+
+- **`continue-preserve`** lets the child run. When it exits, the timeout mark
+  expires and the orchestrator removes the work directory.
+- **`interrupt-preserve`** keeps the mark and directory. It stops the child
+  only after verifying ownership and checking that the log has been idle
+  for the full idle window.
 
 | Constant                 | Value                | Meaning                                             |
 | ------------------------ | -------------------- | --------------------------------------------------- |
 | `DEFAULT_MAX_RUNTIME`    | `7200`               | Marks a run resumable after this many seconds.      |
-| `DEFAULT_TIMEOUT_POLICY` | `continue-preserve`  | Non-killing default (flipped from `interrupt-preserve`); preserves state, keeps running.|
+| `DEFAULT_TIMEOUT_POLICY` | `continue-preserve`  | Keeps the child running past the limit. |
 
 ### Site 5: adapter timeout propagation
 
-The Copilot adapter (`run_agent`) spawns no subprocess itself — it delegates to
-the site-3 Copilot CLI client, whose subprocess is supervised by
-`wait_with_idle_watchdog_sync`. Its role changes as follows:
-
-- The `MAX_TIMEOUT` (600 s) clamp on the adapter's configured `timeout` is
-  removed. Large values pass through unchanged; only a 1.0 s lower bound remains.
-  There is no wall-clock cap on a run.
-- The subprocess idle window is owned by the site-3 `CopilotCliClient`. It
-  defaults to `DEFAULT_CLI_TIMEOUT` (300 s) and can be set explicitly via
-  `CopilotCliClient::with_timeout(..)`, which the client feeds into
-  `IdleConfig::with_idle(..)` for `wait_with_idle_watchdog_sync` — never as a
-  kill deadline.
-
-So removing the clamp is observable: the adapter no longer imposes any upper
-wall-clock bound. Site 5 itself performs no wait and imposes no deadline of its
-own.
+The Copilot adapter (`run_agent`) sets a minimum `timeout` of 1.0 second
+and no upper bound. It delegates subprocess supervision to the site-3
+`CopilotCliClient`. The client passes its own timeout to
+`IdleConfig::with_idle` for `wait_with_idle_watchdog_sync`. This idle window
+defaults to `DEFAULT_CLI_TIMEOUT` (300 seconds). Set it with
+`CopilotCliClient::with_timeout`.
 
 ## Preserved (Non-Idle) Timeouts
 

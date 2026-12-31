@@ -120,7 +120,7 @@ object on standard input. Both arguments are optional.
 | (no `--root`)    | Resolves the root as other profile commands do: `AMPLIHACK_CLAUDE_PROFILE_ROOT`, then the saved `profile root` setting, then `~/.amplihack/claude-profiles`. |
 | `--owner <name>` | Runs as the [status-line wrapper](./profile-command.md#status-line-wrapper) of profile `<name>`.                                                               |
 
-`--owner` no longer needs `--root`. When the root cannot be resolved, the
+`--owner` works without `--root`. When the root cannot be resolved, the
 reason goes to stderr and nothing about it is printed on standard output.
 The root is never created.
 
@@ -180,12 +180,9 @@ Control characters are removed from the login name before it is printed.
 
 #### Percentages and bars
 
-The percentage is `used_percentage` from the input, rounded half away from
-zero. The line prints the value it is given: a value over 100 is printed as
-reported, with a full bar, and a negative value as `0`. Before that, each
-window passes the same bounds check that `profile usage` applies to its
-readings, which limits `used_percentage` to 0 to 100; Claude Code's input
-therefore never shows more than `100%`. A window is treated as missing when
+As in `profile usage`, each window’s `used_percentage` is limited to the
+range 0 to 100, then rounded half away from zero for display. Inputs above
+100 print as `100%` and negative inputs as `0%`. A window is missing when
 its value is not a finite number, or when its `resets_at` is earlier than
 one day before now or later than eight days after now.
 
@@ -201,7 +198,7 @@ are empty (`░`).
 | 42.5 | `████░░░░░░ 43%`  |
 | 43   | `████░░░░░░ 43%`  |
 | 96   | `██████████ 96%`  |
-| 112  | `██████████ 112%` |
+| 112  | `██████████ 100%` |
 | -3   | `░░░░░░░░░░ 0%`   |
 
 The input is read once, up to 16 MiB. Only the first 1 MiB is parsed for
@@ -232,7 +229,7 @@ tick that records a reading with auto-switch on, and a profile tick without
 
 The installed `--owner` wrapper has one exception. Auto-switch has to tell
 an API-key profile from a plan login, because an API-key profile is never
-swapped into a running session (issue #1804) and does not count towards the
+swapped into a running session and does not count towards the
 capacity state, and a login's kind is read from its login file. So the
 wrapper resolves profile kinds in two steps, and only when that step has
 work to do. A third step, recovery, moves login files without reading them:
@@ -418,7 +415,7 @@ In profile mode, for profile `<p>`, the command:
 
 New profiles receive the `~/.claude` entry through the shared settings keys,
 so a profile without a wrapper still gets the capacity line for its own
-login. Seeding is unchanged. Such a profile gets no in-session swap:
+login. Such a profile gets no in-session swap:
 auto-switch moves a login only for a profile with the wrapper installed,
 which `profile auto-switch status` reports and `install` adds.
 
@@ -550,14 +547,9 @@ binary over the running one. The repo-local
 path, which passes no command, is tested in `install/tests/settings_tests.rs`
 (`a_repo_local_install_*`).
 
-### Differences from issue #1745
+### Home readings and wrapper behavior
 
-Three parts of the build differ from what was asked for on issue #1745. All
-are recorded on the issue.
-
-1. **Readings from `~/.claude` do not reach the rotator.** The issue asked
-   that home mode record its reading "as the wrapper does today (so readings
-   from ~/.claude sessions also feed the rotator)". Home mode writes
+1. **Home readings are separate.** Home mode writes
    `home-usage.json` instead, which only the spare count reads. `profile
    usage`, `profile rotate` and auto-switch read `usage.json` alone. The
    reason is in [Why the readings are kept apart](#why-the-readings-are-kept-apart):
@@ -565,20 +557,14 @@ are recorded on the issue.
    reading filed under the wrong login would change which login is
    measured, picked or rotated to. Under rotation most sessions run in
    `~/.claude`, so the rotator gets no readings from them and relies on its
-   own measurements. A way to attribute those readings safely is left to a
-   follow-up issue.
+   own measurements.
 2. **The profile wrapper adds the capacity line only where it stands in for
-   the home command.** The issue said the wrapper "prints the same line after
-   the original command". It does so only when started without `--owner`,
+   the home command.** It does so when started without `--owner`,
    or when the saved original is the home command or `statusline.sh` (see
    [Inside profiles](#inside-profiles), step 4). A wrapper with no saved
-   original prints nothing, as the #1569 wrapper tests require. A wrapper around a user's
-   own status line copies its output through byte for byte, as it did
-   before #1745 and as the #1569 wrapper tests require, so a user's own line
-   is never changed by amplihack.
-3. **The `--owner` wrapper can still open login files.** The requirement was
-   that the status-line path never reads credentials. That holds for the
-   capacity line, home mode and profile mode without `--owner`. The installed
+   original prints nothing. A user’s own status line passes through unchanged.
+3. **The `--owner` wrapper can open login files.** The capacity line, home
+   mode and profile mode without `--owner` do not read credentials. The installed
    wrapper keeps the exception in [Credentials](#credentials), because
    auto-switch cannot choose a swap target safely without each profile's
    kind, and the kind is read from the login file. Removing the reads would

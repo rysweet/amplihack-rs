@@ -386,7 +386,3 @@ If something is missing, the setup in short is:
 - Use least-privilege principle
 - Revoke access when no longer needed
 - Regular access reviews for enterprise
-
----
-
-**Last Updated:** 2026-01-23

@@ -196,9 +196,9 @@ A finding is valid if:
 - Explicitly documented optional features
 - Features with clear "requires X" documentation
 
-## Battle-Tested Insights (from CyberGym ~250 bug audit)
+## Audit priorities
 
-1. **Most common**: Import-time failures with no visibility (40% of findings)
-2. **Most dangerous**: Silent API fallbacks that return stale/wrong data (25%)
-3. **Most overlooked**: Transitive dependency failures (20%)
-4. **Most fixable**: Add logging at fallback points (80% quick wins)
+1. **Check**: Import-time failures with no visibility
+2. **High risk**: Silent API fallbacks that return stale/wrong data
+3. **Also check**: Transitive dependency failures
+4. **Remedy**: Add logging at fallback points

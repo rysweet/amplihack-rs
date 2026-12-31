@@ -2,7 +2,7 @@
 
 ## Overview
 
-The XLSX skill requires Python packages for spreadsheet manipulation and LibreOffice for formula recalculation. All dependencies are optional in the sense that tests will skip gracefully if they are not installed, but full functionality requires all dependencies.
+The XLSX skill requires Python packages for spreadsheet manipulation and LibreOffice for formula recalculation.
 
 ## Python Packages
 
@@ -179,30 +179,6 @@ Expected output:
 LibreOffice 7.5.3.2 10(Build:2)
 ```
 
-### Automated Verification
-
-Use the provided verification script:
-
-```bash
-cd .claude/skills
-bash scripts/check-skills-no-missing-helpers.sh
-```
-
-Expected output if all dependencies installed:
-
-```
-Verifying xlsx skill dependencies...
-
-Python packages:
-  pandas: Installed
-  openpyxl: Installed
-
-System commands:
-  soffice: Available
-
-✓ xlsx skill is ready
-```
-
 ## Troubleshooting
 
 ### LibreOffice Not Found
@@ -348,20 +324,20 @@ WORKDIR /app
 
 ## CI/CD Integration
 
-For automated testing in CI environments:
+Run the [dependency checks](#dependency-verification) in CI.
 
 ```yaml
 # GitHub Actions example
 - name: Install dependencies
   run: |
-    pip install pandas openpyxl pytest
+    pip install pandas openpyxl
     sudo apt-get install -y libreoffice
 
-- name: Test XLSX skill
-  run: pytest .claude/skills/xlsx/tests/
+- name: Check XLSX dependencies
+  run: |
+    python -c "import pandas, openpyxl"
+    soffice --version && soffice --headless --terminate_after_init
 ```
-
-**Note**: Tests skip gracefully if LibreOffice is not available.
 
 ## Version Compatibility
 
@@ -383,4 +359,4 @@ For automated testing in CI environments:
 - **pandas documentation**: https://pandas.pydata.org/docs/
 - **openpyxl documentation**: https://openpyxl.readthedocs.io/
 - **LibreOffice documentation**: https://documentation.libreoffice.org/
-- **Verification script**: `~/.amplihack/.claude/skills/scripts/check-skills-no-missing-helpers.sh`
+- [Dependency verification](#dependency-verification)

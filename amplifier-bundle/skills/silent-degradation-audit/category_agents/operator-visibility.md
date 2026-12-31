@@ -244,12 +244,12 @@ A finding is valid if:
 - Expected errors with documented visibility (e.g., user input validation)
 - Errors with automatic alerting (verify alerts actually fire)
 
-## Battle-Tested Insights (from CyberGym ~250 bug audit)
+## Audit priorities
 
-1. **Most common**: Exceptions caught but not logged (55%)
-2. **Most dangerous**: Critical path failures with no metrics (30%)
-3. **Most overlooked**: Async failures not visible to operators (10%)
-4. **Most fixable**: Add logging to existing exception handlers (90% quick wins)
+1. **Check**: Exceptions caught but not logged
+2. **High risk**: Critical path failures with no metrics
+3. **Also check**: Async failures not visible to operators
+4. **Remedy**: Add logging to existing exception handlers
 
 ## Observability Checklist
 

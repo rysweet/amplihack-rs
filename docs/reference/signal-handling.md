@@ -19,7 +19,7 @@ in each case.
 
 ## Signal handler registration
 
-When `amplihack` starts a tool subprocess it immediately registers handlers for
+On Unix, when `amplihack` starts a tool subprocess it immediately registers handlers for
 three signals on the parent process:
 
 | Signal  | Number | Trigger                          |
@@ -30,7 +30,7 @@ three signals on the parent process:
 
 All three handlers set a shared `AtomicBool` flag (`shutdown`). The launcher
 main loop polls this flag every 50 ms. When the flag becomes `true`, the loop
-exits with code 0 and `ManagedChild::drop` handles graceful child shutdown.
+terminates the child with `ManagedChild::terminate` and exits with code 0.
 
 ```rust
 // crates/amplihack-cli/src/signals.rs
@@ -86,20 +86,14 @@ echo $?
 
 ### Signal-killed child (no exit code)
 
-If the child is killed by a signal and the OS reports no integer exit code
-(POSIX: `WIFEXITED` is false), `amplihack` exits **0**.
+On Unix, when the launcher observes a child killed by SIGINT, it returns
+**0**. For any other signal, it prints the signal name to stderr and returns
+**128 + the signal number**. For example, a child that aborts with SIGABRT
+(signal 6) gives exit code 134. This differs from a shutdown signal received
+by the parent, which requests a graceful stop.
 
-```
-Child killed by signal → status.code() returns None → unwrap_or(0) → exit 0
-```
-
-> **Note:** The `unwrap_or(0)` behavior described here is introduced by
-> PR `fix/sigint-exit-code-parity`. It is not present in versions prior to
-> that fix (which used `unwrap_or(1)` and would exit 1 in this case).
-
-This case arises when the stub claude binary in parity tests runs `kill -INT $$`
-— the child exits via signal delivery rather than a `sys.exit()` call, so no
-numeric exit code is available.
+If the platform supplies neither a numeric exit code nor a signal, the
+launcher returns 0.
 
 ---
 
@@ -114,14 +108,11 @@ The Rust and Python launchers agree on SIGINT exit code behavior:
 | Child exits normally (code N)     | N               | N              |
 | Child killed by SIGINT (no code)  | 0               | 0              |
 
-**Python mechanism:** `signal_handler` in `crates/amplihack-launcher/` is
-registered for SIGINT via `signal.signal(signal.SIGINT, signal_handler)`. The
-handler calls `sys.exit(0)`.
+**Python mechanism:** The SIGINT handler calls `sys.exit(0)`.
 
 **Rust mechanism:** `signals::register_handlers()` sets an `AtomicBool` on
 SIGINT. `wait_for_child_or_signal()` detects the flag and returns `Ok(0)`.
-When the child exits without a numeric code, `status.code().unwrap_or(0)`
-returns 0 (introduced by PR `fix/sigint-exit-code-parity`).
+If only the child receives SIGINT, `exit_code_for_status` returns 0.
 
 ---
 

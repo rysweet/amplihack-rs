@@ -142,6 +142,6 @@ remains the only hard guarantee against a double merge.
 
 - [PR-Ownership Lease Reference](../reference/pr-ownership-lease.md) - Types, errors, configuration, behavior contract
 - [How to Coordinate Concurrent PR Sessions](../howto/coordinate-concurrent-pr-sessions.md) - Practical usage
-- [Power Steering File Locking](../reference/power-steering-file-locking.md) - Related advisory-lock coordination pattern
+- Stop hooks also lock counters across the read, increment and write.
 - Issue #1051 - This feature
 - Issue #1050 - Branch protection / merge queue (out of scope)

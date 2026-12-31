@@ -13,11 +13,9 @@ It ships as both a **library** (`amplihack_supply_chain_audit`) and a
 `SKILL.md` Prerequisites invoke the binary directly; other crates and tools may
 depend on the library API.
 
-The crate replaces the upstream Python package `supply_chain_audit/` with an
-equivalent, dependency-light Rust implementation. Detection logic, the finding
-schema, report format, error conditions, and security invariants are preserved
-verbatim so that existing eval scenarios and the SKILL.md contract remain
-stable.
+The eval scenarios and the SKILL.md contract depend on the detection logic, the
+finding schema, the report format, the error conditions and the security
+invariants.
 
 ## Contents
 

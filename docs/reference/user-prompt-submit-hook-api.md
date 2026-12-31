@@ -16,7 +16,7 @@ This document focuses on the framework injection mechanism (item 3).
 
 Memories are injected only when the prompt names an amplihack agent: by a slash command (`/analyze`, `/fix`), by an agent definition reference, or by `Use <name>.md agent` (with a capital `U`; it names any agent, and `<name>` is a file stem as in a definition reference). A slash word is its own whitespace-separated token, ignoring surrounding punctuation (`(/analyze`, `/reflect.`). It counts wherever it appears, including at the end of the prompt. An agent definition reference is `@` and a path to a `.md` file under a `.claude/agents/` directory, and it counts for any agent: bundled, project-defined (`@.claude/agents/my-reviewer.md`) or user-level (`@~/.claude/agents/my-reviewer.md`). The file can be at any directory depth below `.claude/agents/` (`@.claude/agents/team/security-reviewer.md`), and the `.claude` directory can have a relative, `~` or absolute path before it (`Include @~/.amplihack/.claude/agents/amplihack/core/architect.md`, `@/home/me/proj/.claude/agents/builder.md`). The agent is the file's stem, one path component, so a later `.md` in the prompt (`then check README.md`) is not part of its name. Ordinary words are not agents. Neither are path segments, even ones named like an agent (`docs/security`), or slash words that name no agent (`/skills`, `/bin`).
 
-Each stored memory is scored against the prompt, and only relevant memories are injected (issue #1483). The code is in `crates/amplihack-hooks/src/user_prompt/`:
+Each stored memory is scored against the prompt, and only relevant memories are injected. The code is in `crates/amplihack-hooks/src/user_prompt/`:
 
 | File | What it holds |
 | --- | --- |
@@ -168,11 +168,7 @@ def _inject_amplihack_if_different(self) -> str:
     return result
 ```
 
-**Performance**:
-
-- First call: ~50-100ms (reads 2 files, ~2000 lines each)
-- Cached calls: <1ms (mtime check only)
-- Cache invalidation: Only when either file's mtime changes
+The cache is invalidated when either file’s mtime changes.
 
 ### File Resolution Priority
 
@@ -236,20 +232,10 @@ Cache is **not** invalidated when:
 
 ### Cache Performance
 
-**Cache hit rate**: ~99% in typical usage
-
 - First message: Cache miss (reads files)
 - Subsequent messages: Cache hits (uses mtimes)
 - File edit: Cache miss (mtime changed)
 - Next message: Cache hit again
-
-**Timing measurements**:
-
-```
-Cache miss (read + compare): ~80ms
-Cache hit (mtime check):     <1ms
-Speedup factor:              80x
-```
 
 ## Whitespace Normalization
 
@@ -439,20 +425,6 @@ echo '{"userMessage": {"text": "test"}, "cwd": "'$(pwd)'"}' | \
 # Verify output contains AMPLIHACK.md
 ```
 
-### Performance Testing
-
-Measure cache performance:
-
-```bash
-# Run 100 messages and measure timing
-for i in {1..100}; do
-  time echo '{"userMessage": {"text": "test '$i'"}}' | \
-    python3 .claude/tools/amplihack/hooks/user_prompt_submit.py > /dev/null
-done
-
-# Expected: First run ~80ms, rest <1ms
-```
-
 ## Development Guidelines
 
 ### When to Modify This API
@@ -487,8 +459,6 @@ Keep these performance targets:
 - **Cached messages**: <5ms total hook time
 - **Cache hit rate**: >95%
 - **Memory usage**: <10MB per hook process
-
-The current implementation exceeds all targets.
 
 ## Related APIs
 

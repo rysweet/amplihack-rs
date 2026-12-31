@@ -156,11 +156,6 @@ Fix: ensure `~/.local/bin` is before `~/.cache/uv/...` in your `$PATH`.
 ### `mode detect` says "no .claude installation found"
 This checks for a Claude Code-specific installation marker. If you use Copilot as your primary agent, this is expected — the mode command targets Claude Code installations.
 
-### Memory commands show WAL corruption
-```bash
-amplihack memory clean    # Resets the memory database
-```
-
 ### Missing recipe-runner-rs
 ```bash
 amplihack doctor    # Will show if recipe-runner-rs is missing

@@ -1,7 +1,6 @@
 ---
 title: "Recipe Context Transport Reference"
 description: "How amplihack recipe run hands recipe context to recipe-runner-rs: the context_file_v1 capability, the private 0600 context file, input validation, the --set compatibility path, cleanup, errors, the detached and nested paths, and the bundled nested calls that pass text by file."
-last_updated: 2026-11-16
 review_schedule: quarterly
 owner: rysweet
 doc_type: reference
@@ -23,8 +22,6 @@ no value. This page lists the rules, the file's location and mode, the input
 validation, the compatibility path for an older runner, cleanup, and the
 errors a user can see. For the reasons behind them, see
 [Why Prompt Text Stays Out of argv](../concepts/prompt-text-out-of-argv.md#recipe-context-on-the-runners-argv).
-
-Issue: [#2582](https://github.com/rysweet/amplihack-rs/issues/2582).
 
 Two options share the name `--context-file`, on either side of amplihack. The
 one a user passes to `amplihack recipe run` names a JSON file of context to
@@ -77,7 +74,7 @@ workspace is prepared, in this order:
    `autodrive_dry_run`, `autodrive_authorization`,
    `autodrive_invocation_file` and `autodrive_state_dir`. They are written
    after the user's context and after admission, so no recipe context value
-   can replace one (#2329), and whichever transport is chosen carries what
+   can replace one, and whichever transport is chosen carries what
    this step produced.
 2. A reserved key ends the run with an error. Nothing is written. See
    [Input validation](#input-validation).
@@ -98,7 +95,7 @@ file is written.
 | Runner reports | Runner argv | Context file |
 | --- | --- | --- |
 | `context_file_v1`, non-empty context | `--context-file <runtime_dir>/context/context.json` | Written, 0600 |
-| No `context_file_v1`, non-empty context | `--set key=value` per key, as before #2582 | None |
+| No `context_file_v1`, non-empty context | `--set key=value` per key | None |
 | Any report, empty context | Neither flag | None |
 
 ## Seeing which transport a run used
@@ -223,12 +220,12 @@ refuses the key. The message names the key, escaped, and no value.
 
 A key is reserved when its uppercase form is any of:
 
-| Reserved form | Why | Issue |
-| --- | --- | --- |
-| Anything beginning with `AMPLIHACK_` | The namespace belongs to the subprocess environment builder; a context key here could repoint a launch, including the Claude profile it selects | #1567 |
-| A name in `amplihack_git::REPOSITORY_ENV_VARS` (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and the rest) | Git repository routing. A context value here would point a step's `git` at another repository | #2096 |
-| Anything beginning with `GIT_CONFIG` | `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_COUNT` and the `GIT_CONFIG_KEY_<n>`/`GIT_CONFIG_VALUE_<n>` pairs carry configuration, and git configuration includes execution-bearing settings such as `core.pager` and the `*.sshCommand` family | #2096 |
-| `GIT_EXEC_PATH` or `GIT_TEMPLATE_DIR` | Both name a folder git executes from or copies hooks out of | #2096 |
+| Reserved form | Why |
+| --- | --- |
+| Anything beginning with `AMPLIHACK_` | The namespace belongs to the subprocess environment builder; a context key here could repoint a launch, including the Claude profile it selects |
+| A name in `amplihack_git::REPOSITORY_ENV_VARS` (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and the rest) | Git repository routing. A context value here would point a step's `git` at another repository |
+| Anything beginning with `GIT_CONFIG` | `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_COUNT` and the `GIT_CONFIG_KEY_<n>`/`GIT_CONFIG_VALUE_<n>` pairs carry configuration, and git configuration includes execution-bearing settings such as `core.pager` and the `*.sshCommand` family |
+| `GIT_EXEC_PATH` or `GIT_TEMPLATE_DIR` | Both name a folder git executes from or copies hooks out of |
 
 The command policy already removes these names from a runner child's
 environment before launch. Refusing them as context keys closes the other
@@ -278,7 +275,7 @@ whichever text produced it, while `--set n=03` yields the string `03`.
 This property is the reason the payload is strings and not native JSON. The
 parsing rule stays in the runner and is not duplicated in amplihack.
 
-The runner's own precedence is unchanged: `--set` pairs given alongside
+In the runner, `--set` pairs given alongside
 `--context-file` override keys from the file. amplihack never passes both.
 
 ## Set transport (older runners)
@@ -296,21 +293,20 @@ do, and CI compiles Linux and macOS targets only. So the stderr notice — or
 above.
 
 This is a compatibility path for that one case, not a transport to rely on.
-The argv is identical, byte for byte, to the one amplihack built before
-#2582:
+For example:
 
 ```text
 recipe-runner-rs <recipe> --set repo_path=/work/clone --set task_description=... [fixed flags]
 ```
 
-The #1570 size checks and messages are unchanged:
+Two size checks apply.
 
 - each `key=value` pair must fit in one argument (`MAX_ARG_STRLEN`, 131072
   bytes);
 - the whole argv plus environment must fit in `ARG_MAX`.
 
 On this transport, values are readable in `/proc/<pid>/cmdline` and are matched
-by `pkill -f`, as they were before #2582.
+by `pkill -f`.
 
 ## Rules common to both transports
 
@@ -325,8 +321,7 @@ The environment mirror described in
 [Recipe Context Environment Export](./recipe-context-environment.md) still
 runs on both transports. The environment is not part of the command line, so
 `pkill -f` and `pgrep -f` do not match it. Its values are readable by a
-process running as the same user through `/proc/<pid>/environ`, as they were
-before #2582; see
+process running as the same user through `/proc/<pid>/environ`. See
 [What this does and does not protect](#what-this-does-and-does-not-protect).
 
 ### Dry runs
@@ -348,7 +343,7 @@ environment mirror.
 | --- | --- |
 | None (empty context) | `0` |
 | File | `len("--context-file") + 1 + len(path) + 1 + 2 * size_of::<usize>()` |
-| Set | Sum over pairs, as before #2582 |
+| Set | Sum over pairs |
 
 The environment budget is `budget - context_argv_cost`. On the file transport
 the cost is a few hundred bytes whatever the size of the context, so more room
@@ -403,7 +398,7 @@ The file is owned by a guard created when the transport is chosen.
 `amplihack recipe run --detach` starts a tmux session that runs
 `amplihack recipe detached-child`. The tmux command and the detached child's
 argv hold paths only: the spec file and the log path. The context goes into
-`<session>.context.json` at 0600, as it did before #2582. The detached child
+`<session>.context.json` at 0600. The detached child
 then runs an ordinary `recipe run`, which applies the transport rules above.
 
 A nested `amplihack recipe run` started from a bash step chooses its own
@@ -448,7 +443,7 @@ differences are deliberate and are described under the table.
 | `amplifier-bundle/tools/workflow_hook_repair.sh` | `hook_repair_evaluate` | `loop_last_round_output` (the tail of the hook output), `loop_history` |
 | `amplifier-bundle/recipes/quality-loop.yaml`, `drive-red-prs-to-fix` | the step itself | `task_description`, which holds the PR title and the failing check names |
 | `amplifier-bundle/recipes/quality-audit-cycle.yaml`, `run-recursive-cycle` | the step itself | `task_description`, `cycle_history` |
-| `amplifier-bundle/tools/autodrive_escalate.sh`, called from `autodrive_loop.sh` in the merge-ready loop only | `merge_ready_prior` | `prior_writeup`, the previous round's write-up ([#2575](https://github.com/rysweet/amplihack-rs/issues/2575)) |
+| `amplifier-bundle/tools/autodrive_escalate.sh`, called from `autodrive_loop.sh` in the merge-ready loop only | `merge_ready_prior` | `prior_writeup`, the previous round's write-up |
 
 Short scalars stay on argv deliberately: `loop_child_exit_code`,
 `loop_round_verdict`, `loop_round_label`, `loop_name`, `loop_repo_path`,
@@ -528,10 +523,7 @@ command line as text.
 | A nested `amplihack recipe run` from a bundled caller | `--context-from-file key=<path>`, labels, exit codes and paths |
 
 This is the `agent_prompt_file_v1` capability, which the pinned runner reports
-alongside `context_file_v1`. Both came from runner changes
-[#211](https://github.com/rysweet/amplihack-recipe-runner/issues/211) and
-[#205](https://github.com/rysweet/amplihack-recipe-runner/issues/205), and both
-took effect in amplihack when the pin moved to v0.7.0.
+alongside `context_file_v1`.
 
 The interface amplihack expects for `--context-file`:
 
@@ -562,17 +554,16 @@ environment mirror the same values already travel in.
 
 Confidentiality against a process running as the run's own user but outside
 the run is not achieved and is not claimed. Three copies of the same values
-remain readable by that user, and each of them was there before #2582:
+remain readable by that user:
 
 | Copy | Where | Lifetime | Matched by `pkill -f` |
 | --- | --- | --- | --- |
 | The environment mirror | `RECIPE_VAR_*` and the uppercase names in `/proc/<pid>/environ`, mode 0400 | The runner child's life | No |
 | The context file | `<runtime_dir>/context/context.json`, mode 0600 in a 0700 folder | Until the guard is released, or until the sweep after a SIGKILL | No |
-| The correlation record | The `log_pointer` events, which name `task_description` on the `amplihack` process's own stderr and in its 0600 run log (#1606) | The log's retention | No |
+| The correlation record | The `log_pointer` events, which name `task_description` on the `amplihack` process's own stderr and in its 0600 run log | The log's retention | No |
 
 None of the three is on a command line, so none can be matched by a pattern
-kill; that is the property #2582 restores, and it is narrower than
-confidentiality. Recipe context is not a place for secrets; let a step read
+kill. This does not ensure confidentiality. Keep secrets out of recipe context and read
 those from its own environment or a credential helper.
 
 The context file is the one of the three that holds authorization material on
@@ -613,8 +604,8 @@ a pass.
 
 | Test | What it proves |
 | --- | --- |
-| `crates/amplihack-cli/tests/issue_2582_real_runner_argv.rs` (Linux only) | The acceptance condition. A live `amplihack recipe run`, through the pinned runner, over a tree with a nested sub-recipe, a nested `amplihack recipe run` and an agent step: the sentinel reaches the recipe's context, and `/proc/<pid>/cmdline` holds it in no process of the tree, nor does any `run.json`. Asserts a minimum tree size, that `--context-file` is on both runners, and that the agent step received the task, so an empty walk fails rather than passing. `task_description` is excluded from the stdout and stderr check alone, because both log-pointer events name it (#1606): that is the correlation record working, on this process's own stderr and its 0600 log, which no other account can read and `pkill -f` cannot match |
-| `tests/support/pinned_runner.rs` | Shared with `main` (#2658): resolves a runner built at the revision in `claude-plugin/recipe-runner.rev`, caching the build. It does not read capabilities; the acceptance test above runs `--capabilities` on the runner it resolves and fails, naming what the runner reported, if `context_file_v1` is absent |
+| `crates/amplihack-cli/tests/issue_2582_real_runner_argv.rs` (Linux only) | The acceptance condition. A live `amplihack recipe run`, through the pinned runner, over a tree with a nested sub-recipe, a nested `amplihack recipe run` and an agent step: the sentinel reaches the recipe's context, and `/proc/<pid>/cmdline` holds it in no process of the tree, nor does any `run.json`. Asserts a minimum tree size, that `--context-file` is on both runners, and that the agent step received the task, so an empty walk fails rather than passing. `task_description` is excluded from the stdout and stderr check alone, because both log-pointer events name it: that is the correlation record working, on this process's own stderr and its 0600 log, which no other account can read and `pkill -f` cannot match |
+| `tests/support/pinned_runner.rs` | Resolves a runner built at the revision in `claude-plugin/recipe-runner.rev`, caching the build. It does not read capabilities; the acceptance test above runs `--capabilities` on the runner it resolves and fails, naming what the runner reported, if `context_file_v1` is absent |
 | `crates/amplihack-cli/tests/issue_2582_context_off_argv.rs` | The same `/proc` walk against a runner stub, for a runner that reports the capability, one that does not (the `--set` path, the walker's positive control), and a `recipe detached-child` running a nested `recipe run` |
 | `crates/amplihack-cli/src/commands/recipe/run/tests_context.rs` | Payload parity across the two transports, reserved-key parity, the argv byte count per variant, an empty context emitting neither flag, the folder and file modes, a symlink planted at `context` ending the run with nothing written, a failed write leaving nothing on disk, and the file and folder gone after the guard is released |
 | `crates/amplihack-cli/src/commands/recipe/run/tests_execute.rs` | A run whose context transport fails returns an error holding no context value, makes no runner call after `--capabilities`, records a failed run in `run.json`, and finishes its admission. A dry run writes the file at 0600 in a 0700 folder and leaves neither behind. A recipe context that sets `no_merge` or `autodrive_authorization` does not win: the authorization keys are written after it, so the transport carries the authorized values |
@@ -624,8 +615,7 @@ injected through the launcher-binary mechanism, which blocks on a FIFO. That
 holds the process tree live while the walk runs, and the test releases it by
 writing to the FIFO. There is no sleep, no timer, no `timeout` wrapper and no
 retry anywhere in it: a hang in that test is a defect in the test, and wrapping
-it in a `timeout` is how a shared process group comes to be signalled
-([#2674](https://github.com/rysweet/amplihack-rs/issues/2674)).
+it in a `timeout` is how a shared process group comes to be signalled.
 
 The resolver has no skip path. A test that skipped when the capability was
 absent would pass against the v0.6.0 runner on `PATH` for the wrong reason,
@@ -647,8 +637,7 @@ Every test in this area uses tempfile `HOME`, `AMPLIHACK_HOME` and profile
 roots, and reads and writes neither the real `~/.claude` nor the real
 `~/.amplihack`. Any process a test starts is stopped by its recorded PID and
 waited for; no test uses `pkill`, `pkill -f`, `killall` or `kill $(pgrep ...)`,
-in teardown or anywhere else, since the pattern kill is one of the two
-capabilities this change removes.
+in teardown or anywhere else. Pattern matching can select unrelated processes.
 
 ### Source comments about the capability
 
@@ -669,9 +658,9 @@ can read it.
 
 ## Related
 
-- [Why Prompt Text Stays Out of argv](../concepts/prompt-text-out-of-argv.md) - The threat model and the #2030 and #2582 incidents
+- [Why Prompt Text Stays Out of argv](../concepts/prompt-text-out-of-argv.md) - The threat model for prompt and context delivery
 - [Agent Prompt Channels Reference](./agent-prompt-channels.md) - The channel each agent launch path uses
 - [Recipe runner validation](./recipe-runner-validation.md) - The capability report this page reads
 - [Pass Large Recipe Context and Agent Text](../howto/pass-large-recipe-context.md) - Getting context into `amplihack recipe run`
-- [Keep Shell Test Stubs from Blocking on stdin](../howto/keep-test-stubs-from-blocking-on-stdin.md) - The stdin rule for the shell stubs the #2582 rounds touched
-- [Stop Background Jobs by PID](../howto/stop-background-jobs-by-pid.md) - The agent guidance from #2582 part 2
+- [Keep Shell Test Stubs from Blocking on stdin](../howto/keep-test-stubs-from-blocking-on-stdin.md) - The stdin rule for the shell stubs
+- [Stop Background Jobs by PID](../howto/stop-background-jobs-by-pid.md)

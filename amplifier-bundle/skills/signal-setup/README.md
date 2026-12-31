@@ -16,13 +16,13 @@ and troubleshooting. The executable lives at
 scripts/signal-setup.sh --host "$(hostname -s)"
 
 # Link a remote azlin VM (auto-detected; links via `az vm run-command`)
-scripts/signal-setup.sh --host deva2
+scripts/signal-setup.sh --host demo
 
 # Skip the interactive prompt (scan screen already open)
-scripts/signal-setup.sh --host dev -y
+scripts/signal-setup.sh --host vm -y
 
 # Link only, skip the daemon + self-group + post-test phase
-scripts/signal-setup.sh --host dev --no-daemon
+scripts/signal-setup.sh --host vm --no-daemon
 ```
 
 ## What it does

@@ -261,8 +261,7 @@ Provider labels are validated, preserving spelling for unsupported providers.
 Only exact `claude` and `codex` select adapters. An unsupported provider retains
 its session, unknown usage and context, and incomplete coverage. Because its
 tokens are unknown, `governor status` shows no `token_share` for a manifest that
-names one, as it did when such a manifest was rejected. The manifest,
-report and publication marker remain version 1; no manifest fields were added.
+names one. The manifest, report and publication marker are version 1.
 The canonical Markdown renderer used by both report and publish lists every
 session's operands, count, estimate or specific unknown reasons under its own
 "Session context per request" heading, separate from the direct / inclusive
@@ -309,8 +308,5 @@ Tests make no model or network calls. Fixtures include native stable response
 records, cumulative-only fallbacks, cache writes, missing prefixes and unknown
 ownership, and distinguish unobserved/null from non-additive partial evidence.
 
-The usage collector maintainers own additional provider/schema adapters,
-provider-exact invocation counts, reset-epoch attribution, numerical shared-PR
-allocation and optional versioned price tables. These are follow-ups; partial
-historical inputs are not represented as complete accounting. Workstream owners
+Partial historical inputs cannot establish complete usage. Workstream owners
 remain responsible for reliable manifests and completion publication.

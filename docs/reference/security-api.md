@@ -226,20 +226,8 @@ All patterns are compiled at initialization time and immutable thereafter.
 
 ## Performance Characteristics
 
-### Benchmarks
-
-| Operation | Input Size | Latency |
-|---|---|---|
-| `contains_token` | 100 bytes (no token) | 0.02ms |
-| `contains_token` | 1 KB (with token) | 0.08ms |
-| `sanitize` | 100 bytes (1 token) | 0.05ms |
-| `sanitize` | 1 KB (3 tokens) | 0.15ms |
-| `sanitize` | 10 KB (10 tokens) | 0.8ms |
-| Init (`new()`) | — | 0.5ms |
-
 ### Memory Usage
 
-- Per instance: ~2KB (compiled regex patterns)
 - Per sanitization: O(n) temporary allocation for output string
 - Patterns: Shared across all operations, immutable
 

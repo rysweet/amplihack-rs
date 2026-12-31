@@ -424,14 +424,4 @@ After generating a spec, measure:
 
 **Target**: Completeness = 1.0, Clarity >= 4, Precision >= 4, Regenerability >= 4
 
-## Automation Possibilities
-
-While this skill is designed for Claude to guide the analysis, future enhancements could include:
-
-1. **AST Analysis**: Automatically extract function signatures
-2. **Import Analysis**: Automatically categorize dependencies
-3. **Coverage Detection**: Read coverage reports
-4. **Documentation Generation**: Auto-populate from docstrings
-5. **Diff Detection**: Compare spec vs. implementation
-
-However, the human expertise in understanding PURPOSE and RESPONSIBILITY is irreplaceable and should always drive specification quality.
+Tools can extract signatures, classify imports, check coverage, draft text from docstrings and compare a spec with its implementation. Use human judgment to assess PURPOSE and RESPONSIBILITY.

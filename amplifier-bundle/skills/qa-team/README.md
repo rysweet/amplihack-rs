@@ -2,7 +2,7 @@
 
 ## Overview
 
-QA Team is the renamed primary skill for outside-in validation. It helps you create behavior-driven tests that verify applications from an external user's perspective without requiring knowledge of internal implementation, and it now also covers side-by-side parity loops for legacy-vs-new or A-vs-B comparisons.
+QA Team is the primary skill for outside-in validation. It helps you create behavior-driven tests that verify applications from an external user's perspective without requiring knowledge of internal implementation, and it also covers side-by-side parity loops for legacy-vs-new or A-vs-B comparisons.
 
 **Key Benefits**:
 
@@ -515,7 +515,7 @@ cleanup:
 
 **Problem**: `@types/node-pty` not found error
 
-**Solution**: This was fixed in gadugi-agentic-test. If you see this:
+**Solution**: Update gadugi-agentic-test.
 
 ```bash
 # Update to latest version
@@ -614,14 +614,13 @@ scenario:
 
 This skill embeds gadugi-agentic-test version **0.1.0**.
 
-To check for newer versions:
+Read the package version on the default branch.
 
 ```bash
-gh release view --repo rysweet/gadugi-agentic-test --json tagName,publishedAt
+gh api repos/rysweet/gadugi-agentic-test/contents/package.json -H "Accept: application/vnd.github.raw+json" --jq .version
 ```
 
-Compare the embedded version against the latest GitHub release to decide
-whether the bundled skill needs a refresh.
+Compare it with the embedded version to decide whether to refresh the skill.
 
 ## Related Skills
 
@@ -643,7 +642,7 @@ whether the bundled skill needs a refresh.
 - Review examples in `examples/` directory
 - Check `SKILL.md`, `reference.md`, `practice.md`, `parity-and-shadow.md` and `writing-e2e-tests.md` for detailed explanations
 - See troubleshooting section in `practice.md`
-- Open issues at: https://github.com/rysweet/MicrosoftHackathon2025-AgenticCoding/issues
+- Open issues at: https://github.com/rysweet/amplihack-rs/issues
 
 ## Quick Reference
 
@@ -716,8 +715,6 @@ Start with Level 1 examples and progressively add complexity as needed. The AI a
 
 ## Real-World Example: Testing amplihack Guide Agent
 
-Based on actual testing of amplihack's guide agent, here's a complete working example:
-
 ### Scenario: Naive Student Learning Flow
 
 ```yaml
@@ -776,12 +773,10 @@ cd gadugi-agentic-test
 node dist/cli.js run scenarios/amplihack-guide-test.yaml --verbose
 ```
 
-### What We Learned
-
-**From testing amplihack guide agent**:
+### Test design
 
 - Long-running AI commands need 180s+ timeouts
 - Testing in a new `mktemp -d` folder avoids state pollution
 - Combining `uvx --from git+...` with gadugi tests unreleased branches
 - Checking file content (guide.md) verifies features beyond just output
-- Real-world tests exposed gaps (guide showing bash commands in REPL context)
+- Check that the guide gives commands suitable for the current shell or REPL

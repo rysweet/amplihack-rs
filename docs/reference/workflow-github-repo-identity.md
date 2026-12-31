@@ -6,7 +6,7 @@ Workflow helpers decide which GitHub repository `gh` may act on by parsing an
 origin URL, or a PR URL, into `owner/repo`. That parsing lives in one bash
 file, `amplifier-bundle/tools/workflow_github_repo.sh`, and every bundle caller
 sources it. The Rust crates cannot source bash, so their parsers follow the
-same contract and run the same test cases. Issues: #1642, building on #1643.
+same contract and run the same test cases.
 
 ## Contents
 
@@ -57,8 +57,7 @@ header comment states the rules. In outline:
   `git@github.com:`, `ssh://git@github.com/` or
   `http(s)://<userinfo>@github.com/`, exact and case-sensitive, with no trim;
 - the userinfo is the text before the **first** `@github.com/` and must match
-  `^[A-Za-z0-9._~%!$&'()*+,;=:-]+$`, which rejects every origin reported in
-  #1642 (each makes git contact `evil.example`);
+  `^[A-Za-z0-9._~%!$&'()*+,;=:-]+$`, excluding slashes and extra `@` signs.
 - `?query` and `#fragment` are cut, then one trailing `/` and one `.git`;
 - <a id="path-shape"></a>the path must be exactly `owner/repo`, or
   `owner/repo/pull/<n>` with `<n>` matching `^[1-9][0-9]{0,9}$`, so the
@@ -108,7 +107,7 @@ A missing or unreadable helper never leads to an inline fallback parser:
 **Recipe.** The `probe-terminal-state` step uses
 `$WORKFLOW_GITHUB_REPO_HELPER` when it is set, and fails with
 `FAILED_INVALID_INPUT` if that file is missing or unreadable. Otherwise it
-uses the same resolution ladder as the strict terminal gate (issue #962):
+uses the same resolution ladder as the strict terminal gate:
 `$AMPLIHACK_HOME`, `$REPO_PATH`, `$(pwd)`, `~/.copilot` and `~/.amplihack`,
 each followed by `amplifier-bundle/tools/workflow_github_repo.sh`. When no
 rung holds a readable helper, the step fails with `FAILED_INVALID_INPUT` and
@@ -117,7 +116,7 @@ says to run `amplihack install`.
 ### Self-hosted runs need a reinstalled bundle
 
 A run on the amplihack-rs repository itself needs an installed bundle that
-contains the helper. Bundles installed before #1642 do not, so refresh them:
+contains the helper. If the installed bundle lacks it, refresh the bundle:
 
 ```bash
 amplihack install

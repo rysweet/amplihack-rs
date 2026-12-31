@@ -12,7 +12,7 @@ Power-Steering respects the USER_PREFERENCES.md setting "NEVER Merge PRs Without
 
 - Detection: `_user_prefers_no_auto_merge()` method
 - Validation: `_check_ci_status_no_auto_merge()` method
-- Integration: `_check_ci_status()` method modification
+- Integration: `_check_ci_status()` method
 - Location: `.claude/tools/amplihack/hooks/power_steering_checker.py`
 
 ---
@@ -501,36 +501,12 @@ class TestMergePreferenceIntegration:
 
 ---
 
-## Migration Guide
+## Turning It On
 
-### From Standard Behavior
-
-**Before** (standard Power-Steering):
-
-```yaml
-# considerations.yaml
-- id: ci_status
-  question: Are CI checks passing and PR merged?
-  checker: _check_ci_status
-```
-
-**After** (with preference awareness):
-
-```yaml
-# No changes to considerations.yaml required
-- id: ci_status
-  question: Are CI checks passing and PR merged?
-  checker: _check_ci_status # Now preference-aware
-```
-
-**Migration Steps**:
-
-1. Update Power-Steering code (already done)
-2. Add preference to `USER_PREFERENCES.md` (user action)
-3. **No restart needed** - changes detected on next CI check
-4. Verify behavior with test PR
-
-**Note**: If creating `USER_PREFERENCES.md` for the first time, restart Claude to ensure the file is accessible. Subsequent changes take effect immediately.
+Add the preference to `USER_PREFERENCES.md`. `considerations.yaml` needs no
+change. The next CI check reads the preference. If you create
+`USER_PREFERENCES.md` for the first time, restart Claude so that the file is
+accessible.
 
 ---
 
@@ -595,46 +571,3 @@ cat .claude/context/USER_PREFERENCES.md | grep -i "never.*merge.*without.*permis
 - [How-To: Configure Merge Preferences](../howto/power-steering-merge-preferences.md) - User guide
 - [Power-Steering Overview](../features/power-steering/README.md) - Feature overview
 - [Power-Steering Configuration](../features/power-steering/configuration.md) - General configuration
-
----
-
-## Changelog
-
-### v0.10.0 (Planned)
-
-**Added**:
-
-- `_user_prefers_no_auto_merge()` method for preference detection
-- `_check_ci_status_no_auto_merge()` method for no-merge validation
-- Preference-aware logic in `_check_ci_status()`
-
-**Changed**:
-
-- `_check_ci_status()` now respects USER_PREFERENCES.md merge setting
-
-**Technical Details**:
-
-- No breaking changes
-- Backward compatible with existing workflows
-- Fail-open design for robustness
-
----
-
-## Future Enhancements
-
-### Planned Improvements
-
-1. **Caching**: Cache preference state per session to reduce file I/O
-2. **Configuration**: Add explicit toggle in considerations.yaml for preference awareness
-3. **Metrics**: Track preference usage and CI check success rates
-4. **Documentation**: Auto-detect preference format variations
-
-### Research Directions
-
-1. **Granular Preferences**: Per-PR merge preferences (e.g., "auto-merge bug fixes, manual for features")
-2. **Time-Based**: Preference inheritance from parent branch or project defaults
-3. **Team Policies**: Organization-wide merge preferences
-
----
-
-**Questions?** Open an issue on [GitHub](https://github.com/rysweet/amplihack-rs/issues) with the `power-steering` label.

@@ -33,7 +33,7 @@ string tokens.
 | Token | Backend | Notes |
 |-------|---------|-------|
 | `sqlite` | SQLite (`~/.amplihack/memory.db`) | Default for new installs |
-| `graph-db` | LadybugDB (formerly Kuzu) graph database | Default when an existing graph DB is detected |
+| `graph-db` | LadybugDB graph database | Default when an existing graph DB is detected |
 | `kuzu` | LadybugDB graph database | Backward-compatible alias for `graph-db`; deprecated for new automation |
 
 Any value outside this allowlist is rejected with a structured error. Casing
@@ -93,8 +93,8 @@ amplihack memory tree --backend sqlite
 # View graph-db flat memory tree
 amplihack memory tree --backend graph-db
 
-# Clean sessions from the SQLite store matching a glob
-amplihack memory clean "test_*" --backend sqlite --dry-run
+# Preview matches by default. Add --no-dry-run to delete.
+amplihack memory clean --pattern "test_*" --backend sqlite
 ```
 
 ### `--storage-path <path>`

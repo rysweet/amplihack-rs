@@ -3,9 +3,8 @@
 ## Overview
 
 `amplihack orch run` executes a parallel workstreams plan described by a JSON
-file. It is the native Rust replacement for the legacy
-`python3 -u multitask/orchestrator.py <ws_file>` invocation used by
-`smart-orchestrator.yaml`.
+file. `smart-orchestrator.yaml` uses it to run its workstreams. It needs no
+Python.
 
 The subcommand is a thin alias over `amplihack multitask run`, providing the
 exact CLI surface and stdout/stderr semantics required by recipe-driven
@@ -36,10 +35,9 @@ it with `--` (the standard end-of-options separator) when invoking — see
   as bare `amplihack multitask run` (see [Defaults](#defaults-equivalent-to-multitask-run)).
 - Streams progress and per-workstream output to stdout; diagnostics go to
   stderr.
-- Exits `0` on success — including the empty-workstreams short-circuit, which
-  emits `No workstreams defined in <WS_FILE>` to stderr and returns cleanly.
-- Returns a non-zero exit on parse or execution failure (see
-  [Exit Codes](#exit-codes)).
+- Exits `0` for an empty list or after printing the report, even if workstreams failed.
+  Check the `Failed:` count in the output or `REPORT.md`.
+- Returns a non-zero [exit code](#exit-codes) for argument, configuration or setup errors.
 - Does **not** delete `<WS_FILE>`. Cleanup is the caller's responsibility (the
   smart-orchestrator recipe uses a `trap` for that).
 
@@ -88,8 +86,7 @@ trap 'rm -f -- "$WS_FILE"' EXIT
 
 The `tee /dev/stderr` preserves the recipe's `output: round_N_result` stdout
 capture while also mirroring to stderr for live observation. Note that this
-duplicates output across both streams — this matches the legacy
-`python3 -u …/orchestrator.py` behavior and is intentional.
+duplicates output across both streams, which is intentional.
 
 ## Workstreams JSON Schema
 
@@ -139,14 +136,11 @@ full multitask schema and engine-level details.
 
 ## Exit Codes
 
-| Code     | Meaning                                                                                          |
-| -------- | ------------------------------------------------------------------------------------------------ |
-| `0`      | All workstreams completed successfully (or the workstreams array was empty)                      |
-| non-zero | Argument parsing failure, JSON parse failure, I/O error, or one or more workstreams failed       |
-
-`amplihack orch run` does not distinguish exit codes by failure category
-beyond what `clap` and `anyhow` provide for the underlying `multitask run`
-implementation. If you need finer-grained categorisation, parse stderr.
+| Code | Meaning |
+| ---- | ------- |
+| `0` | Empty list or run finished. Workstream failures appear in the report. |
+| `1` | Configuration, argument or setup error, such as an unreadable JSON file. |
+| `2` | Command-line parsing error, such as a missing `<WS_FILE>`. |
 
 ## Environment
 
@@ -181,23 +175,8 @@ change the behaviour of an older binary already running.
 `orch run` is intentionally minimal — for advanced flags (mode selection,
 concurrency limits, dry-run, etc.) use `multitask run` directly.
 
-## Migration Notes
+## Calling It from a Recipe
 
-Recipes previously invoking:
-
-```bash
-python3 -u "$ORCH_SCRIPT" "$WS_FILE"
-```
-
-should be updated to:
-
-```bash
-"${AMPLIHACK_BIN:-amplihack}" orch run -- "$WS_FILE"
-```
-
-The `ORCH_SCRIPT` candidate-search loop is no longer needed — the native
-binary is resolved through `$PATH` (or the `$AMPLIHACK_BIN` recipe override).
-Python is no longer a runtime dependency for this code path.
-
-Stdout/stderr semantics are preserved: callers using `| tee /dev/stderr` and
-the `output:` capture in recipe YAMLs continue to work without modification.
+The binary is resolved through `$PATH`, or through the `$AMPLIHACK_BIN` recipe
+override. Callers can use `| tee /dev/stderr` with the
+`output:` capture in recipe YAMLs.

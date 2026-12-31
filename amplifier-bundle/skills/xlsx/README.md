@@ -95,9 +95,8 @@ See [examples/example_usage.md](examples/example_usage.md) for comprehensive exa
 
 ## Testing
 
-No bundled Python test suite is shipped in `amplihack-rs`. Verify generated
-workbooks by opening them with LibreOffice/Excel and checking formulas, charts,
-and formatting.
+Run the [dependency checks](DEPENDENCIES.md#dependency-verification).
+Open the workbook in LibreOffice or Excel and check formulas, charts and formatting.
 
 ## Known Issues and Limitations
 
@@ -200,13 +199,11 @@ For issues or questions:
 
 1. Check [DEPENDENCIES.md](DEPENDENCIES.md) for installation problems
 2. Review [examples/example_usage.md](examples/example_usage.md) for usage patterns
-3. Run tests to verify your environment: `pytest tests/`
+3. [Recheck dependencies](DEPENDENCIES.md#dependency-verification)
 4. Check [SKILL.md](SKILL.md) for complete skill documentation
 
 ## Related Skills
 
-- **PDF Skill**: For PDF manipulation and extraction (planned)
-- **DOCX Skill**: For Word document creation (planned)
-- **PPTX Skill**: For PowerPoint presentations (planned)
-
-See `~/.amplihack/.claude/skills/INTEGRATION_STATUS.md` for current integration status.
+- **PDF Skill**: For PDF manipulation and extraction
+- **DOCX Skill**: For Word document creation
+- **PPTX Skill**: For PowerPoint presentations

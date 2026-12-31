@@ -45,18 +45,13 @@ This skill delegates to the `tla-plus-expert` agent which has deep knowledge of:
 3. **Seven mental models** (Demirbas) — abstraction, global shared memory, local guards, invariants, stepwise refinement, atomicity refinement, communication
 4. **Industry case studies** — 8 production uses from AWS, MongoDB, Microsoft Azure
 5. **AI + TLA+ limitations** — SysMoBench findings on LLM capabilities and guardrails
-6. **amplihack experiment infrastructure** — manifest-driven experiments, heuristic scoring, TLC validation integration
+6. **amplihack experiment infrastructure** — manifest-driven experiments and heuristic scoring
 
 ## Integration with Existing Infrastructure
 
-The amplihack repo includes a TLA+ experiment runner at `crates/amplihack-agent-eval/` with:
-
-- Manifest-driven experiment matrix (models x prompt variants x repeats)
-- 6 heuristic scoring dimensions
-- Real TLC validation support
-- Replay and live execution modes
-
-TLA+ specs live in `experiments/hive_mind/tla_prompt_language/specs/`.
+The experiment module builds a matrix of models, prompt variants and repeats.
+It loads specs relative to the experiment directory and scores generated
+artifacts heuristically. Run TLC separately to check the model.
 
 ## Usage Examples
 
@@ -79,7 +74,6 @@ TLA+ specs live in `experiments/hive_mind/tla_prompt_language/specs/`.
 
 ## Key Resources
 
-- TLA+ specs: `experiments/hive_mind/tla_prompt_language/specs/`
-- Experiment runner: `crates/amplihack-agent-eval/`
+- Example spec: `docs/spec/OrchLedger.tla`
+- Experiment module: `crates/amplihack-agent-eval/src/tla_prompt_experiment.rs`
 - TLC binary: `/usr/local/bin/tlc` (if installed)
-- Issue #3939: TLA+ integration roadmap

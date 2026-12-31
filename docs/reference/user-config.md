@@ -1,9 +1,8 @@
 # User Configuration — Reference
 
 `amplihack` reads persistent defaults from two TOML files: one for you, one for
-a project. `amplihack config` reads and edits them. Every environment variable
-and command-line flag that existed before still works and still wins over the
-files.
+a project. `amplihack config` reads and edits them. Environment variables
+and command-line flags win over the files.
 
 ## Contents
 
@@ -92,7 +91,7 @@ text.routing = "on"  # default
 text.prompt_preferences = "on"  # default
 ```
 
-`amplihack agent-binary` now answers `claude (user_config)`, even inside a tmux
+`amplihack agent-binary` then answers `claude (user_config)`, even inside a tmux
 server that some other CLI started.
 
 ## Files
@@ -402,13 +401,13 @@ the user file. The launcher reports the saved choice on every launch:
 
 - `node.heap_consent = true` applies the limit without asking.
 - `node.heap_consent = false` skips it without asking.
-- Unset, the launcher asks, as before.
+- Unset, the launcher asks.
 - The launcher saves your answer without an `fsync`, so a crash soon after the
   first launch can lose it and the launcher asks again. `amplihack config set
   node.heap_consent` saves it durably. See
   [How files are written](#how-files-are-written).
 - `node.max_old_space_mb` overrides the limit. Unset, the limit is computed
-  from the machine's RAM on every launch, as before. Values outside 8192 to
+  from the machine's RAM on every launch. Values outside 8192 to
   32768 are rejected.
 
 Both keys are user-only.
@@ -422,8 +421,7 @@ flag to turn a configured `true` off for one run. Use
 
 ### recipe.step_timeout
 
-A value, in seconds, exported to the recipe runner. It has no effect (issue
-#3869): the runner only records it, no step has a time limit, and when any of
+The runner records this value in seconds. No step has a time limit. When any of
 the three below is set `recipe run` prints one warning line at start. The
 first of these wins:
 
@@ -473,10 +471,9 @@ Whether a recipe agent step that fails on a Claude usage limit waits, for
 the reset, for another login with capacity, or for the login in `~/.claude`
 to change, and runs once more, instead of ending the run. See the
 [usage-limit wait](./profile-command.md#usage-limit-wait). With no setting
-in the environment or a file, it is on. `CI` does not turn it off
-(issue #2911): it used to, but amplihack's delegation layer exports
-`CI=true` to every delegated `claude -p`, so a recipe run started from one
-ended at its first limit. Setting it to `false` is the one way to let a limit end a step,
+in the environment or a file, it is on. `CI=true` does not disable waits
+because the delegation layer sets it for every delegated `claude -p`.
+Set the option to `false` to let a limit end a step,
 and that is intended: the limit result is passed up at once
 (`skipped reason=disabled`) and the run is recorded as resumable with the
 cause `usage_limit`. The environment variable also accepts `1` and `0`.
@@ -520,7 +517,7 @@ amplihack config set model.force claude-sonnet-5-5
 ```
 
 This is the only setting that replaces a concrete `--model` already on a
-launched command line, which is a deliberate exception to issue #1527. It
+launched command line. It
 fires only from your own user file or your own environment, and the stderr
 line names it as the origin:
 
@@ -597,7 +594,7 @@ when `recipe run`, `claude` and `launch` may start.
 
 | Key | Effect |
 |-----|--------|
-| `governor.enabled` | Turns the governor on or off. Off by default: the governor is opt-in, because the owner has retired admission controls and capacity holds. `AMPLIHACK_GOVERNOR` (`off`, `0`, `false`, `on`, `1`, `true`) outranks it. |
+| `governor.enabled` | Turns the governor on or off. Off by default: the governor is opt-in. `AMPLIHACK_GOVERNOR` (`off`, `0`, `false`, `on`, `1`, `true`) outranks it. |
 | `governor.max_concurrency` | Highest concurrency limit; the limit never goes below 1. |
 | `governor.reserve_points` | Weekly points kept for coordination, recovery and review work. |
 | `governor.step` | How far one rate evaluation moves the limit. |
@@ -781,8 +778,7 @@ an install refreshes.
 
 Two switches for text that amplihack inserts into a session. Both take `on`
 or `off`, default to `on`, and may be set in the user file or a project
-file. With nothing set, a session receives the same text as before these
-keys existed.
+file. With nothing set, a session receives all of this text.
 
 - `text.routing = "off"` leaves out the routing reminder on prompt events,
   the session-start section that sends development and investigation work
@@ -1027,10 +1023,9 @@ have just cloned, so it is trusted less.
 
 ## Migration from ~/.amplihack/config
 
-Earlier versions saved the NODE_OPTIONS consent in `~/.amplihack/config` as
-JSON (`node_options_consent`, `node_options_limit_mb`). Every amplihack
-process that loads the config checks that file. When it holds either key, the
-process migrates it:
+When loading the config, amplihack checks `~/.amplihack/config` for the JSON
+keys `node_options_consent` and `node_options_limit_mb`. If either is present,
+amplihack migrates the settings as follows.
 
 1. It parses the JSON. A file that is not a JSON object, or has values of the
    wrong type, is reported as a config problem and left untouched. It never
@@ -1066,7 +1061,7 @@ so the user file is the only place the consent lives.
 
 - `node_options_limit_mb` is **not** copied to `node.max_old_space_mb`. It
   only recorded the recommendation at the time it was saved; the limit is
-  still computed from RAM on each launch, exactly as before. Set
+  computed from RAM on each launch. Set
   `node.max_old_space_mb` yourself to pin a limit.
 - `amplifier-bundle/tools/git-identity.sh` reads a `git_identity` block from
   JSON files. It checks `$AMPLIHACK_CONFIG`, `$HOME/.amplihack/config`,

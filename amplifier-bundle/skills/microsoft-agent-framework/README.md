@@ -2,7 +2,7 @@
 
 Model IDs in these examples are configuration placeholders. Replace `<configured-model>` (and any primary/fallback variants) with models available to the selected provider and runtime; use the user’s configuration rather than a skill-defined default.
 
-**Version**: 1.0.0 | **Status**: Production Ready | **Last Updated**: 2025-11-15
+**Version**: 1.0.0
 
 The standalone C# examples read `AGENT_MODEL` from the environment. Set it to a model available to your configured provider before running them; they fail with a clear configuration error if it is missing.
 
@@ -61,14 +61,14 @@ This skill uses a tiered approach to balance comprehensive knowledge with token 
 - Function interception and middleware
 - Production deployment patterns
 
-**Total Skill**: ~35,000 tokens (full content)
+**Full content budget**: ~35,000 tokens
 **Typical Load**: ~5,000 tokens (most queries)
 
 ## Directory Structure
 
 ```
 .claude/skills/microsoft-agent-framework/
-├── skill.md                     # Tier 1+2: Core skill content (4,800 tokens)
+├── SKILL.md                     # Tier 1+2: Core skill content (4,800 tokens)
 ├── README.md                    # This file - skill documentation
 ├── reference/                   # Tier 3: Detailed technical documentation
 │   ├── 01-overview.md          # Architecture and components
@@ -79,9 +79,6 @@ This skill uses a tiered approach to balance comprehensive knowledge with token 
 │   ├── 06-telemetry-monitoring.md # Observability
 │   └── 07-advanced-patterns.md # Multi-agent patterns
 ├── examples/                    # Working code examples
-│   ├── 01-basic-agent.py       # Python: Simple agent
-│   ├── 02-tool-integration.py  # Python: Tool usage
-│   ├── 03-simple-workflow.py   # Python: Workflow
 │   ├── 04-basic-agent.cs       # C#: Simple agent
 │   ├── 05-tool-integration.cs  # C#: Tool usage
 │   └── 06-simple-workflow.cs   # C#: Workflow
@@ -89,12 +86,9 @@ This skill uses a tiered approach to balance comprehensive knowledge with token 
 │   ├── decision-framework.md   # When to use Agent Framework
 │   ├── amplihack-integration.md # Integration patterns
 │   └── migration-guide.md      # Migration strategies
-├── metadata/                    # Version tracking and sources
-│   ├── version-tracking.json   # Framework and doc versions
-│   ├── sources.json           # URL mappings and priorities
-│   └── last-updated.txt       # Human-readable update info
-└── scripts/
-    └── freshness check      # Documentation freshness checker
+└── metadata/                    # Version tracking and sources
+    ├── version-tracking.json   # Framework and doc versions
+    └── sources.json            # URL mappings and priorities
 ```
 
 ## Usage Examples
@@ -103,7 +97,7 @@ This skill uses a tiered approach to balance comprehensive knowledge with token 
 
 ```
 User: "How do I create a basic agent with tools?"
-Claude loads: skill.md (Tier 1+2) = ~4,800 tokens
+Claude loads: SKILL.md (Tier 1+2) = ~4,800 tokens
 Response: Quick start example with code
 ```
 
@@ -111,7 +105,7 @@ Response: Quick start example with code
 
 ```
 User: "Show me how to build a workflow with conditional branching"
-Claude loads: skill.md + reference/03-workflows.md + examples
+Claude loads: SKILL.md + reference/03-workflows.md + examples
 Response: Full workflow tutorial with examples
 ```
 
@@ -119,7 +113,7 @@ Response: Full workflow tutorial with examples
 
 ```
 User: "Build a RAG agent with async multi-agent coordination"
-Claude loads: skill.md + reference/ (RAG + async) + examples
+Claude loads: SKILL.md + reference/ (RAG + async) + examples
 Response: Complete implementation with patterns
 ```
 
@@ -127,7 +121,7 @@ Response: Complete implementation with patterns
 
 ```
 User: "Should I use Agent Framework or amplihack for this feature?"
-Claude loads: skill.md + integration/decision-framework.md
+Claude loads: SKILL.md + integration/decision-framework.md
 Response: Decision framework with recommendation
 ```
 
@@ -172,19 +166,7 @@ See `@integration/amplihack-integration.md` for detailed patterns including:
 
 ### Version Tracking
 
-The skill tracks framework versions and documentation freshness:
-
-```bash
-# Check if documentation needs updating
-python GitHub release/documentation freshness check
-```
-
-**Current Versions**:
-
-- Skill Version: 1.0.0
-- Framework Version: 0.1.0-preview
-- Last Updated: 2025-11-15
-- Next Verification Due: 2025-12-15
+Compare the framework releases and documentation with `metadata/version-tracking.json`. Check for API changes since **0.1.0-preview**, the version used in these examples.
 
 ### Source URLs (10 Total)
 
@@ -316,7 +298,7 @@ This skill follows amplihack philosophy:
 
 - Default load: 4,800 tokens (Tier 1+2)
 - Lazy loading: Tier 3+4 on-demand only
-- Content distillation: 10 URLs → 35K tokens (not 100K+ raw)
+- Distill source material to fit each tier’s token budget
 
 ## Resources
 
@@ -341,7 +323,7 @@ This skill follows amplihack philosophy:
 
 To update this skill:
 
-1. **Check Freshness**: Run `python GitHub release/documentation freshness check`
+1. **Check Freshness**: Compare release notes with the tracked version.
 2. **Review Sources**: Check all 10 source URLs for updates
 3. **Update Content**: Maintain token budgets for each tier
 4. **Update Metadata**: Increment version, update dates
@@ -351,10 +333,3 @@ To update this skill:
 ## License
 
 This skill documentation is maintained by the amplihack team. Microsoft Agent Framework is MIT licensed.
-
----
-
-**Skill Status**: Production Ready ✓
-**Framework Version**: 0.1.0-preview
-**Documentation Current**: Yes (0 days old)
-**Next Verification**: 2025-12-15

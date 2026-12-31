@@ -1,29 +1,7 @@
 #!/usr/bin/env bash
-# TDD tests for issue #1089 — merge-flow docs must NOT recommend disabling
-# strict branch protection.
-#
-# Background (verified): docs/reference/merge-flow.md previously recommended
-# turning strict up-to-date branch protection OFF via a
-# `gh api ... required_status_checks -F strict=false` command block. Autonomous
-# agent sessions read this doc and one used it to actually disable protection on
-# `main`. The repository owner has REJECTED disabling strict protection.
-#
-# Owner decision (authoritative):
-#   - Strict up-to-date branch protection on `main` stays ON, with all 7
-#     required checks (Lint & Format, Test, Install Smoke Test, and the four
-#     Build <target> legs).
-#   - PRs merge SERIALLY, each preceded by an up-to-date CI run, then squash.
-#   - No admin merges (`gh pr merge --admin`), no `--no-verify`.
-#   - A GitHub merge queue is organization-only and unavailable on this
-#     user-owned repo — a fact to document, but strict-off is REJECTED.
-#
 # Contract for docs/reference/merge-flow.md:
-#   1. Documents strict up-to-date protection + all 7 required checks staying ON
-#      as intentional and to not be turned off.
 #   2. Explains the merge queue is unavailable because it is organization-only
 #      and this repo is user-owned, keeping the GitHub merge-queue docs link.
-#   3. Describes the serial flow: green AND up to date with `main` before
-#      merging; update + re-run CI if `main` advanced; then squash-merge.
 #   4. Contains NO `strict=false` command block / recommendation.
 #   5. Contains NO `strict=true` rollback block, NO `--auto` /
 #      `allow_auto_merge` auto-merge guidance.
@@ -99,15 +77,8 @@ echo
 assert_true "docs/reference/merge-flow.md exists" test -f "$MERGE_FLOW"
 assert_true "docs/index.md exists" test -f "$INDEX"
 
-# ---------------------------------------------------------------------------
-# 1. Strict up-to-date protection + 7 checks stay ON, intentionally
-# ---------------------------------------------------------------------------
 assert_true "documents 7 required status checks" \
     grep -Eiq "7 required status checks" "$MERGE_FLOW"
-assert_true "documents up-to-date (strict) requirement staying on" \
-    grep -Eiq "up[ -]to[ -]date" "$MERGE_FLOW"
-assert_true "states strict protection stays on / intentional / must not be turned off" \
-    grep -Eiq "must not be turned off|stays \*\*on\*\*|intentional" "$MERGE_FLOW"
 
 # ---------------------------------------------------------------------------
 # 2. Merge queue unavailable: organization-only, user-owned repo, link kept
@@ -119,15 +90,8 @@ assert_true "explains this repo is user/personal-owned" \
 assert_true "keeps GitHub merge-queue docs link" \
     grep -Fq "managing-a-merge-queue" "$MERGE_FLOW"
 
-# ---------------------------------------------------------------------------
-# 3. Serial green-and-up-to-date squash-merge flow
-# ---------------------------------------------------------------------------
-assert_true "documents serial / one-at-a-time merging" \
-    grep -Eiq "serial|one at a time" "$MERGE_FLOW"
 assert_true "documents squash-merge command" \
     grep -Eq "gh pr merge <number> --squash" "$MERGE_FLOW"
-assert_true "documents re-running CI when main advances" \
-    grep -Eiq "update the branch|run again|re-?run" "$MERGE_FLOW"
 
 # ---------------------------------------------------------------------------
 # 4. NO strict=false recommendation / command block

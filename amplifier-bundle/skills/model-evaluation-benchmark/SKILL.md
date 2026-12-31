@@ -101,6 +101,4 @@ Artifacts: https://github.com/.../releases/tag/benchmark-suite-v3-artifacts
 
 ---
 
-**Last Updated**: 2025-11-26
 **Reference Implementation**: Benchmark Suite V3
-**GitHub Issue Example**: #1698

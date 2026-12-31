@@ -100,8 +100,7 @@ expect:
   terminal_state: FOLLOWUP_CREATED
 ```
 
-Legacy Rust-style terminal names may be accepted by fixture loaders during the
-migration window, but snapshots must store canonical `SCREAMING_SNAKE_CASE`
+Fixture loaders may accept Rust-style terminal names, but snapshots must store canonical `SCREAMING_SNAKE_CASE`
 values.
 
 ## Fake runtime contracts
