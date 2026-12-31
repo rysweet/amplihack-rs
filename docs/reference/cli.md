@@ -43,7 +43,7 @@ amplihack --version
 # amplihack 0.9.2
 ```
 
-The version string comes from the `__version__` attribute in `amplihack/__init__.py`, which is set from `pyproject.toml` at build time. It follows [Semantic Versioning](https://semver.org/).
+The version string is fixed at build time: `AMPLIHACK_RELEASE_VERSION` when it is set, as in release builds, and otherwise the Cargo package version. It follows [Semantic Versioning](https://semver.org/).
 
 ---
 
@@ -52,7 +52,7 @@ The version string comes from the `__version__` attribute in `amplihack/__init__
 | Subcommand   | Description                                                                                 |
 | ------------ | ------------------------------------------------------------------------------------------- |
 | `version`    | Show amplihack version.                                                                     |
-| `agent-binary` | Print the agent CLI that agent steps would run under, and why. `--shell` prints `env -u <each session marker> AMPLIHACK_AGENT_BINARY=<cli> AMPLIHACK_AGENT_BINARY_SOURCE=<tag>`, a prefix for a command started with `tmux new-session`, which gets the tmux server's environment rather than the caller's. The `env -u` part removes the markers the server holds from whatever started it, and the parent-watch variables `AMPLIHACK_PARENT_RECIPE_PID`, `AMPLIHACK_PARENT_RECIPE_STARTTIME` and `AMPLIHACK_AUTODRIVE_STATE_DIR` (#1976), and `AMPLIHACK_RUN_GUIDANCE_DIRS` (#2535), so use the line inline, inside the double-quoted tmux command, rather than rebuilding it with `tmux new-session -e`, which cannot unset a variable; see [Active Agent Binary](./active-agent-binary.md#handing-the-binary-to-a-detached-launch). |
+| `agent-binary` | Print the agent CLI that agent steps would run under, and why. `--shell` prints `env -u <each session marker> AMPLIHACK_AGENT_BINARY=<cli> AMPLIHACK_AGENT_BINARY_SOURCE=<tag>`, a prefix for a command started with `tmux new-session`, which gets the tmux server's environment rather than the caller's. The `env -u` part removes the markers the server holds from whatever started it, and the parent-watch variables `AMPLIHACK_PARENT_RECIPE_PID`, `AMPLIHACK_PARENT_RECIPE_STARTTIME` and `AMPLIHACK_AUTODRIVE_STATE_DIR`, and `AMPLIHACK_RUN_GUIDANCE_DIRS`, so use the line inline, inside the double-quoted tmux command, rather than rebuilding it with `tmux new-session -e`, which cannot unset a variable; see [Active Agent Binary](./active-agent-binary.md#handing-the-binary-to-a-detached-launch). |
 | `wait`       | Sleep for `--seconds N` (0 to 86400) inside the amplihack process, then exit 0. Starts no child process and prints nothing. Use it instead of `tail -f /dev/null` or `timeout N tail -f /dev/null`, which the `pre-tool-use` hook denies; to wait for a command, run it in the background and use `wait $pid`. See [Wait Without Leaving Orphan Processes](../howto/wait-without-orphan-processes.md). |
 | `install`    | Install amplihack agents and tools to `~/.claude`.                                          |
 | `uninstall`  | Remove amplihack agents and tools from `~/.claude`.                                         |
@@ -150,7 +150,7 @@ amplihack update [--skip-install | --no-install]
 
 | Flag             | Description                                                                                                                       |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `--skip-install` | Skip the automatic post-update `install` step (binary-only update — legacy behavior). Alias: `--no-install`.                      |
+| `--skip-install` | Skip the automatic post-update `install` step (binary-only update). Alias: `--no-install`.                                        |
 
 **Behavior**
 
@@ -196,19 +196,12 @@ out of sync with the new binary, producing confusing behavior (missing skills,
 stale prompts, hook signature mismatches). Running `install` immediately after
 a successful update keeps the binary and the staged framework consistent.
 
-Prior to issue #675, the post-update install could re-stage the **old** bundle
-from `~/.amplihack/amplifier-bundle/` instead of downloading the new one,
-because `find_bundled_framework_root()` found the stale local copy before
-falling through to the network download. The post-update install no longer uses
-that copy. It stages from a same-version `AMPLIHACK_HOME` or fetches the release
-tag, so the recipes always match the new binary.
-
 **Startup-prompt updates**
 
 When `amplihack` prompts you to update at startup ("Update now? [y/N]") and you
 accept, the same flow runs: binary swap followed by automatic `install`. There
 is no way to pass `--skip-install` through the startup prompt — answer `N` and
-run `amplihack update --skip-install` manually if you want the legacy behavior
+run `amplihack update --skip-install` manually if you want a binary-only update
 in that situation.
 
 ---
@@ -218,8 +211,8 @@ in that situation.
 | Code | Meaning                                                               |
 | ---- | --------------------------------------------------------------------- |
 | `0`  | Completed successfully (or `--version` / `--help` printed).           |
-| `1`  | User error (bad argument, missing config). Stderr contains a message. |
-| `2`  | Internal error. Stderr contains a traceback.                          |
+| `1`  | The command failed. Stderr contains a message.                        |
+| `2`  | Usage error (bad argument). Some commands define further codes.       |
 
 ---
 
@@ -230,10 +223,9 @@ These variables are read at startup. All are optional.
 | Variable                   | Default         | Effect                                                                                                                                                                                                                                                        |
 | -------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AMPLIHACK_AGENT_BINARY`   | set by launcher | Identifies the active agent binary in child processes. Set automatically to `claude`, `copilot`, `codex`, or `amplifier`. Hook wire-protocol selection uses a separate host marker so a nested agent does not inherit its parent's protocol. |
-| `AMPLIHACK_DEBUG`          | unset           | Set to `true` to print debug messages during CLI execution.                                                                                                                                                                                                   |
 | `AMPLIHACK_ENABLE_BLARIFY` | unset           | Set to `1` to enable blarify code-graph indexing.                                                                                                                                                                                                             |
 | `AMPLIHACK_HOME`           | `~/.amplihack`  | Override the root directory for staged framework files and runtime data. Set automatically by each launcher when not already present in the environment; an existing value is always preserved.                                                               |
-| `AMPLIHACK_LOG_LEVEL`      | `WARNING`       | Python logging level for the launcher (`DEBUG`, `INFO`, `WARNING`, `ERROR`).                                                                                                                                                                                  |
+| `RUST_LOG`                 | `error`         | Log filter for the CLI, for example `debug`. Logs go to stderr.                                                                                                                                                                                               |
 
 ---
 

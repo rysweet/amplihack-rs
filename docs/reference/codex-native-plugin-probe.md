@@ -2,7 +2,6 @@
 title: Codex native plugin probe
 description: Timeouts, failure classification and error messages for the native Codex plugin inventory probe.
 type: reference
-updated: 2026-10-28
 ---
 
 # Codex native plugin probe
@@ -60,9 +59,9 @@ The probe and the capability check both use the absolute Codex path that was sel
 | Capability check | `codex plugin --help` | 10 s (`CAPABILITY_TIMEOUT`) | 64 KiB per stream | null |
 | All other native calls (planning, registration, rollback, uninstall) | `codex plugin … --json` | 30 s (`NATIVE_TIMEOUT`) | 1 MiB per stream | null |
 
-The inventory probe has a longer limit when Codex is the selected provider, because the first `plugin list` after a Codex update can be slow. On codex-cli 0.165.0 a cold run took 32.8 s, over the 30 s limit the other calls use. When another provider is selected the plugin is optional and is skipped on failure, so the probe keeps the 30 s limit. The limits are fixed in the source and have no environment variable or configuration key.
+The inventory probe has a longer limit when Codex is the selected provider, because the first `plugin list` after a Codex update can take longer than the 30 s limit the other calls use. When another provider is selected the plugin is optional and is skipped on failure, so the probe keeps the 30 s limit. The limits are fixed in the source and have no environment variable or configuration key.
 
-These limits are deliberate and should stay. Every call in the table is a short inventory or registration query, not an agentic step, so the [idle watchdog](../concepts/idle-watchdog.md) rule against wall-clock limits does not apply. The probe also runs for users who have Codex on `PATH` but did not select it, and in detached or unattended runs nobody is there to stop a hung child. Issue #1728 (D4 and requirement 3) fixes the scope: only the selected-Codex probe gets the longer limit, and every other native call keeps 30 s.
+These limits are deliberate and should stay. Every call in the table is a short inventory or registration query, not an agentic step, so the [idle watchdog](../concepts/idle-watchdog.md) rule against wall-clock limits does not apply. The probe also runs for users who have Codex on `PATH` but did not select it, and in detached or unattended runs nobody is there to stop a hung child. Only the selected-Codex probe gets the longer limit, because only there does a failed probe stop the command.
 
 When a limit is reached, Amplihack kills the child process. On Linux it also tries to kill the child's descendants by walking `/proc`; this is best effort, and a descendant that has already been re-parented can be missed.
 
@@ -141,8 +140,7 @@ Only `amplihack install` and `amplihack update` print this warning, when a provi
   ⚠️ Optional Codex plugin skipped: native plugin inventory probe failed: subprocess `/usr/local/bin/codex` timed out after 30s (pid 41213)
 ```
 
-The text after `native plugin inventory probe failed: ` is the probe's own failure, in the same form as the errors above. This line replaces the earlier `native plugin support unavailable` warning.
-
+The text after `native plugin inventory probe failed: ` is the probe's own failure, in the same form as the errors above.
 ## Diagnosing a failure
 
 Run the checks against the same executable and the same Codex home that Amplihack used. `which -a codex` is not enough on its own: `AMPLIHACK_CODEX_BINARY_PATH`, then `CODEX_BINARY_PATH`, take precedence over `PATH`. Amplihack uses `CODEX_HOME` when it is set and not empty, and `~/.codex` otherwise.
@@ -197,7 +195,7 @@ This keeps tokens, terminal escape sequences and other content that Codex writes
 The tests run fake `#!/bin/sh` Codex executables from temporary directories and cover:
 
 - a probe that outlasts a short limit;
-- the 0.165.0 `plugin --help` format;
+- the `plugin --help` format;
 - top-level usage with exit status 2;
 - a non-zero exit with plugin support present;
 - a `plugin --help` that fails for a reason other than a missing subcommand;

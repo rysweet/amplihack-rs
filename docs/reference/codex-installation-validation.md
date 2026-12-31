@@ -2,7 +2,6 @@
 title: Codex installation validation
 description: Startup validation, executable selection, and repair policy for Codex.
 type: reference
-updated: 2026-11-10
 ---
 
 # Codex installation validation
@@ -30,7 +29,7 @@ when its environment setup is needed.
 The supported scope is complete standalone release layouts, symlinks to those
 layouts, and official npm wrappers with the native layout for their version.
 The following pinned upstream sources establish distinct npm layouts; they do
-not establish a continuous supported version range or prove runtime usability.
+not prove runtime usability.
 
 | Upstream version | Native layout relative to the vendor root | Primary-source evidence |
 | --- | --- | --- |
@@ -42,9 +41,9 @@ platform mappings do not by themselves promise amplihack support on every target
 Validation must follow the selected wrapper's layout and preserve its environment
 setup rather than guess a native path from a neighboring executable.
 
-The validator accepts stable standalone versions through 0.98.0 without a
-code-mode host, and stable 0.147.0 through 0.166.0 with the required host.
-The 0.98.0 workspace predates the host crate. Upstream
+The validator accepts standalone versions through 0.98.0 without a
+code-mode host, and 0.147.0 and every later release with the required host.
+A pre-release is judged by its release numbers. The 0.98.0 workspace predates the host crate. Upstream
 [commit 97576b179487](https://github.com/openai/codex/commit/97576b179487)
 removed the in-process fallback. The
 [0.146.0 provider](https://github.com/openai/codex/blob/rust-v0.146.0/codex-rs/code-mode/src/remote_session.rs)
@@ -58,7 +57,7 @@ prefer a packaged `codex-resources/codex-code-mode-host` when package metadata
 establishes that layout, then the helper beside the native executable.
 
 Official npm wrappers are supported at 0.98.0 (bundled vendor layout) and
-0.147.0 through 0.166.0 (platform package, with bundled vendor fallback).
+from 0.147.0 (platform package, with bundled vendor fallback).
 The [0.147.0 wrapper](https://github.com/openai/codex/blob/rust-v0.147.0/codex-cli/bin/codex.js)
 already uses the latter layout. The
 [0.166.0 npm package builder](https://github.com/openai/codex/blob/rust-v0.166.0/codex-cli/scripts/build_npm_package.py)
@@ -67,8 +66,8 @@ publishes platform packages as npm aliases: their actual package name remains
 `0.166.0-linux-x64`). Validation checks the alias dependency and platform
 package metadata and retains the wrapper for launch.
 
-Versions 0.99 through 0.146, prereleases, and versions newer than 0.166.0 are
-inconclusive: their exact capability contract is not established here.
+Versions 0.99 through 0.146 are inconclusive, because their host and fallback
+behaviour varied.
 Other legacy npm wrapper versions and unrecognized wrapper extensions are also
 inconclusive. This deliberately conservative boundary can reject an otherwise
 working installation; select a verified version rather than repeatedly

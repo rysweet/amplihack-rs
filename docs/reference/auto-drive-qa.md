@@ -1,7 +1,6 @@
 ---
 title: Auto-drive QA (Criterion 1)
-description: How criterion 1 is judged inside auto-drive - the measured QA record, the declared QA command, the named recoverable blockers, and the recorded judgement the merge round reads.
-last_updated: 2026-11-21
+description: How criterion 1 is judged inside auto-drive - the measured QA record, the declared QA command, the named recoverable blockers, and the recorded judgement.
 review_schedule: quarterly
 owner: workflow-team
 doc_type: reference
@@ -40,47 +39,42 @@ the actual linked worktree. See [shared evidence and finalization](auto-drive-ev
 - [Scenario judgement](#scenario-judgement)
 - [Documentation-only measurement](#documentation-only-measurement)
 - [The record hash](#the-record-hash)
-- [How the merge round reads the judgement](#how-the-merge-round-reads-the-judgement)
+- [How readiness reads the judgement](#how-readiness-reads-the-judgement)
 - [Evidence](#evidence)
 
 ## How a round judges criterion 1
 
-| Step | Responsibility |
+| Step in `auto-drive-light.yaml` | Responsibility |
 | --- | --- |
-| `step-02a-qa-inputs` | Runs `autodrive_qa_evidence.sh` from the round's tools directory (or `$AMPLIHACK_HOME/amplifier-bundle/tools`) in the PR worktree. The tool measures the change set, the scenario inventory, whether `gadugi-test` is present, and the suite command outcomes. It runs no scenario. |
-| `step-02-qa-team-scenarios` | Reads the linked issue, the diff, the guidance and the measurement. Records a judgement backed by the diff and, for a user-facing change, by outside-in results. Diagnoses failures, repairs the product or the scenario, and runs the affected scenario again. |
+| `light-qa-inputs` | Runs `autodrive_qa_evidence.sh` in the worktree. The tool measures the change set, the scenario inventory, whether `gadugi-test` is present, and the suite command outcomes. It runs no scenario. |
+| `light-qa` | Reads the guidance and the measurement. Records a judgement backed by the diff and, for a user-facing change, by outside-in results. |
 
-The measurement step passes the tool's output on unchanged, and the agent
-reads whatever facts it carries. Where the tool is missing or prints
-nothing, the step prints a record naming `qa-measurement-unavailable` and
-exits 0, and the agent judges from the diff. The agent reads the guidance
-from the installed bundle, never from the worktree under review.
+Where the tool is missing or prints nothing, the step prints a record naming
+`qa-measurement-unavailable` and exits 0, and the agent judges from the diff.
+The agent reads the guidance from the installed bundle, never from the worktree
+under review.
 
 ### The measurement base
 
 The base decides the merge base used for the changed paths, `docs_only` and
 the repository's committed QA configuration. The measurement takes it from
-`AUTODRIVE_QA_BASE` and records it as `qa_base`. On the merge path the round
-passes down the base its own preflight observed for the PR
-(`autodrive_base_branch`); before #2569 the step-02 agent set
-`AUTODRIVE_QA_BASE` to the same value. Before a PR exists, `light-qa-inputs`
-passes the branch `origin/HEAD` names, which is the branch the light run
-starts from and opens the PR against. Where no base is passed, or the scope
-helper cannot resolve it, the changed paths read `(unknown)` and `docs_only`
-reads `unknown`, and the agent takes the change set from the diff.
+`AUTODRIVE_QA_BASE` and records it as `qa_base`. `light-qa-inputs` passes the
+branch `origin/HEAD` names, which is the branch the light run starts from and
+opens the PR against. Where no base is passed, or the scope helper cannot
+resolve it, the changed paths read `(unknown)` and `docs_only` reads `unknown`,
+and the agent takes the change set from the diff.
 
 ### Light drives
 
-A light run with an existing PR uses the merge-round QA path. For a new
-change, `light-qa-inputs` measures and `light-qa` records a pre-publication
-judgement as `light_checks`. The change is not committed yet, so the agent
-reviews `git diff <starting commit>` and `git status --porcelain
---untracked-files=all` rather than the measured paths. The merge round judges
-again at the published PR head.
+For a new change, `light-qa-inputs` measures and `light-qa` records a
+pre-publication judgement as `light_checks`. The change is not committed yet, so
+the agent reviews `git diff <starting commit>` and `git status --porcelain
+--untracked-files=all` rather than the measured paths. A light run on an
+existing PR or branch skips both steps.
 
 ### Measuring by hand
 
-To see the facts a round would judge from, run the tool in the PR's
+To see the facts to judge from, run the tool in the PR's
 checkout:
 
 ```bash
@@ -125,7 +119,7 @@ and, when `AUTODRIVE_QA_EVIDENCE` is set, written to that file with mode
 | `qa_status`, `qa_reason` | The measurement's own summary. See [the status values](#the-status-values). |
 | `qa_repo_type` | `rust-cli`, `python`, `node`, `unknown`, or `configured` for a command selected from configuration. |
 | `qa_dir`, `qa_command`, `qa_command_source`, `qa_exit_code` | Where and what ran, from which source, and its exit status. See [source precedence](#source-precedence). |
-| `qa_criterion1_declaration` | The merge-base `.amplihack/qa.toml` declaration (#2458): `none`, `multi-area-command` or `ci-job:<name>`. |
+| `qa_criterion1_declaration` | The merge-base `.amplihack/qa.toml` declaration: `none`, `multi-area-command` or `ci-job:<name>`. |
 | `qa_command_paths` | The changed paths, or `(unknown)`. |
 | `qa_candidates`, `qa_ci_skip`, `qa_suite_commands_count` | Unresolved candidate projects, why CI selection was skipped, and how many suite commands ran. |
 | `qa_scenarios` | Scenario files, as repository-relative paths. From `gadugi_scenario_dir` where it was consulted; for a Rust CLI project, the selected project's `tests/parity/scenarios/*.y{a,}ml`. |
@@ -134,7 +128,7 @@ and, when `AUTODRIVE_QA_EVIDENCE` is set, written to that file with mode
 | `qa_base` | The base the change set was measured against, as the caller supplied it; empty where none was. |
 | `head_sha` | The commit measured, or empty where there is none. |
 | `docs_only` | `true`, `false` or `unknown`, from the [documentation-only measurement](#documentation-only-measurement). |
-| `gadugi_required` | What `autodrive_gadugi_required` reports: `true` for a Node project and wherever `AUTODRIVE_QA_SCENARIO_DIR` is set; `false` for a documentation-only PR, a Rust CLI or Python project, and under a #2458 declaration. It decides only whether the tool looks for a scenario directory. |
+| `gadugi_required` | What `autodrive_gadugi_required` reports: `true` for a Node project and wherever `AUTODRIVE_QA_SCENARIO_DIR` is set; `false` for a documentation-only PR, a Rust CLI or Python project, and under a criterion-1 declaration. It decides only whether the tool looks for a scenario directory. |
 | `gadugi_status` | `NOT_REQUIRED` (no directory consulted), `NOT_INSTALLED`, `NO_SCENARIOS` or `FOUND` (scenarios listed; none run). |
 | `gadugi_scenario_dir`, `gadugi_scenario_dir_state` | The scenario directory, and how it was found: `not-consulted`, `operator` (named by `AUTODRIVE_QA_SCENARIO_DIR`), `operator-missing` (named and absent), `detected` (the first present of `tests/agentic`, `tests/gadugi/scenarios` and `scenarios`) or `absent` (none present; `tests/agentic` is reported). |
 | `gadugi_scenario_count` | How many scenario files a consulted directory held. |
@@ -155,7 +149,7 @@ the judgement, not its answer.
 
 `qa_reason` is the first token that applies. Where nothing failed by name
 and the measurement is still incomplete, the tool records
-`qa-command-missing` with `BLOCKED` rather than `PASS`. The tool no longer
+`qa-command-missing` with `BLOCKED` rather than `PASS`. The tool never
 writes `gadugi-validate-failed`, `gadugi-run-failed` or
 `gadugi-scenario-unnamed`, because it runs no scenario.
 
@@ -297,7 +291,7 @@ is no base to compare with. The head declaration has one effect:
 `invalid` `paths-unknown` and chooses no command, so a preflight measures the
 head commit only. An `AUTODRIVE_QA_BASE` that is set but empty, or names a
 base whose merge base cannot be resolved, does not fall back to the head; the
-declaration is then `none`. Merge evidence measures against the PR's own
+declaration is then `none`. A measurement of a pull request uses its own
 base, as [the measurement base](#the-measurement-base) sets out. A
 record measured where no base resolved describes the head commit only, and its
 declaration does not count for a merge.
@@ -313,13 +307,14 @@ Rust or Python project or a
 [documentation-only change](#documentation-only-measurement), the evidence also
 records `none`.
 
-**The declared job is an expected check.** For `ci-job:<name>`, the merge
-evidence step passes `<name>` as the third argument to
-[`autodrive_expected_checks.sh`](autodrive-expected-checks.md#declared-scenarios-job),
-taking it from the measured QA evidence record, never from an agent's
-summary. The named check must pass at the assessed head for the declaration to count.
+**The declared job is an expected check.** For `ci-job:<name>`, the agent
+checks the new head and calls
+[`autodrive_expected_checks.sh`](autodrive-expected-checks.md#declared-scenarios-job)
+itself, with `<name>` as the third argument, taken from the measured QA record
+and never from a summary. The named check must pass at that head for the
+declaration to count.
 
-Readiness and expected checks use a declaration only from this round's
+Readiness and expected checks use a declaration only from a
 measurement, and only if it describes this PR's change. A PR description,
 agent summary, or `qa.toml` read from the PR head cannot supply it. The QA
 judgement still says how the declared suite or CI job exercises the PR's own
@@ -448,22 +443,16 @@ scenarios.
 
 ## The record hash
 
-The round binds the record it judged, so a later edit is visible:
-
-| Step | What it does |
-| --- | --- |
-| `step-00d-qa-evidence-hash` | Runs `autodrive_round_evidence.sh qa-evidence-hash` on `AUTODRIVE_QA_EVIDENCE` after the evidence sub-recipe wrote it and before the assessment agent runs, and reports `qa_evidence_sha`. |
-| `step-03`, `step-05` | Re-read the hash, so a record changed after it was judged reports `qa_evidence=modified` and the next round measures and judges again. |
-
+`autodrive_round_evidence.sh qa-evidence-hash <file>` reports
+`qa_evidence_sha` for a record, so a later edit is visible. No recipe calls it.
 When the path is not a regular file, `qa_evidence_sha` is empty and the tool
-prints a `WARNING:` line saying the record was not written, so this round
-cannot show the record was unmodified. The hash is a tamper check on a file;
-it decides no criterion.
+prints a `WARNING:` line. The hash is a tamper check on a file; it decides no
+criterion.
 
-## How the merge round reads the judgement
+## How readiness reads the judgement
 
-The read-only readiness agent reviews the QA judgement against the PR's
-actual diff and current head. It records criterion 1 as verified when:
+Readiness reviews the QA judgement against the PR's actual diff and current
+head. It records criterion 1 as verified when:
 
 - A `not_user_facing` judgement cites files in the diff and explains why
   the complete change leaves behavior unchanged. When `docs_only` is
@@ -472,16 +461,9 @@ actual diff and current head. It records criterion 1 as verified when:
   own change, including any repair and passing rerun.
 
 Any applicable declared command and named CI check must pass at the
-assessed head. Missing coverage, unresolved failures, or a changed head can leave
-readiness incomplete. The existing loop sends actionable blockers to
-repair and reassesses the resulting commit. Ordinary CI, evidence
-integrity, and finalization checks continue to apply.
-
-If the agent records a complete QA hand-off through
-[step failure recovery](step-failure-recovery.md), the assessment reports the
-owner and requested action in the closing outcome. The round records
-`HANDOFF` and retains the owner and requested action in the write-up used
-for operator reporting. Finalization remains unselected.
+assessed head. Missing coverage, unresolved failures, or a changed head can
+leave readiness incomplete. A QA hand-off names its owner and the requested
+action (see [step failure recovery](step-failure-recovery.md)).
 
 ## Evidence
 
@@ -495,9 +477,8 @@ how it was cleared, and any hand-off. A configured suite does not settle what
 the judgement must exercise.
 
 Readiness and finalization use evidence for the verified head. When the
-head moves, the drive measures and judges the new diff and reassesses its
-checks. See [evidence validity](auto-drive-evidence.md) and
-[workflow configuration](auto-drive-to-merge.md).
+head moves, the agent checks the new diff and its checks itself. See
+[evidence validity](auto-drive-evidence.md) and [workflow configuration](auto-drive-to-merge.md).
 
 ## Related
 

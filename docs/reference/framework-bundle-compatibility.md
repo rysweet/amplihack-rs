@@ -1,7 +1,6 @@
 ---
 title: Framework bundle compatibility reference
 description: Compatibility contract for staged amplifier-bundle activation, smart-orchestrator recipes, and active orch_helper.py rejection.
-last_updated: 2026-11-05
 review_schedule: as-needed
 owner: amplihack-maintainers
 doc_type: reference
@@ -62,8 +61,8 @@ Rejected active patterns include:
 
 | Pattern | Why it is rejected |
 | --- | --- |
-| `orch_helper.py` in `smart-orchestrator.yaml` command, script, env, arg, helper, or asset-resolution fields | The active recipe would require a removed Python helper. |
-| Python `importlib` orchestration in `smart-orchestrator.yaml` | The recipe predates the Rust/composable orchestration path. |
+| `orch_helper.py` in `smart-orchestrator.yaml` command, script, env, arg, helper, or asset-resolution fields | The active recipe would require a Python helper that the bundle does not ship. |
+| Python `importlib` orchestration in `smart-orchestrator.yaml` | It bypasses the composable recipes. |
 | `resolve-bundle-asset helper-path` used by the stale monolithic smart-orchestrator helper flow | It reintroduces old helper dispatch behavior. |
 | A monolithic smart-orchestrator that does not delegate to the companion recipes | It bypasses the composable contract. |
 
@@ -72,7 +71,7 @@ Allowed references:
 | Location | Allowed use |
 | --- | --- |
 | Tests | Regression fixtures proving stale recipes are rejected. |
-| Documentation | Historical explanation or troubleshooting. |
+| Documentation | Explanation or troubleshooting. |
 | Compatibility rejection logic | Marker strings used to identify stale active recipes. |
 
 The named asset `helper-path` remains valid outside stale smart-orchestrator
@@ -171,7 +170,7 @@ contents or environment variables.
 
 ## Configuration
 
-No new user configuration is required.
+No user configuration is required.
 
 | Input | Effect |
 | --- | --- |

@@ -1,7 +1,6 @@
 ---
 title: "Default Workflow Step 13 Validation Reference"
 description: "Contract for toolchain-aware outside-in local validation in default-workflow Step 13."
-last_updated: 2026-06-13
 review_schedule: quarterly
 owner: amplihack
 doc_type: reference

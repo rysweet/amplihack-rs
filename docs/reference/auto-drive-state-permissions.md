@@ -1,7 +1,6 @@
 ---
 title: Auto-drive State Permissions
 description: How auto-drive writes its state and evidence 0700/0600 under any umask, and when the evidence check repairs or refuses an entry, decided by the state folder's location under the auto-drive state root or, for files, by the folder being private.
-last_updated: 2026-11-18
 review_schedule: quarterly
 owner: workflow-team
 doc_type: reference
@@ -13,7 +12,7 @@ Auto-drive keeps its per-PR state and evidence in a private state folder.
 Every entry there must belong to the user running the drive and must not be
 open to group or other users. This page lists the rules the writers follow,
 what the evidence check does with each entry it opens, and the log line it
-writes when it repairs one (issue #2546).
+writes when it repairs one.
 
 See [Auto-drive Evidence and Outcomes](./auto-drive-evidence.md#validity-and-storage)
 for what the evidence itself must contain.
@@ -61,7 +60,7 @@ that redirects a log into `<run dir>/autodrive-state`, for example
 `qa-criterion1-attempt2-ffi.log`, leaves such a file. The evidence check
 repairs those files, as described below. For a drive started with
 `amplihack recipe run --detach`, the umask is that of the shell that ran the
-command, not the tmux server's (#2778); see
+command, not the tmux server's; see
 [Detached runs](./recipe-command.md#detached-runs).
 
 Pre-review baselines use existing restricted artifact storage with directories
@@ -122,7 +121,7 @@ Notes on the rows:
 | --- | --- | --- |
 | `Repair::Allowed` | The entry is at or below a repairable state folder (see [the location rule](#the-location-rule)) | `EvidenceStore` and `secure_fs` for entries in a repairable folder |
 | `Repair::PrivateFolder` | The entry is a single name opened with `openat(O_NOFOLLOW)` on a folder descriptor that passed `make_private(.., Kind::Dir, ..)` in the same operation. Files may be repaired; folders may not | `EvidenceStore::read_private` and `secure_fs::read` when the folder is not repairable by location, including every `Scope::Strict` read (`private_state::load` and `private_state::snapshot`) |
-| `Repair::Refuse` | Extra bits are refused, as before #2546 | Folder checks outside a repairable folder |
+| `Repair::Refuse` | Extra bits are refused | Folder checks outside a repairable folder |
 
 The repair is `fchmod` on the descriptor that was checked, so the entry
 checked is the entry changed. Nothing is changed for a refused entry.
@@ -267,12 +266,12 @@ What this means in practice:
 
 - A drive's slug folder under the state root, written under umask `002`, is
   repaired to `0700`, and its files to `0600`, with one log line each.
-- An explicit `autodrive_state_dir` anywhere else is checked strictly, as
-  before #2546, and must already be `0700`. This includes a folder named
+- An explicit `autodrive_state_dir` anywhere else is checked strictly and
+  must already be `0700`. This includes a folder named
   `autodrive-state` under a shared or temporary folder. A `0775` folder there
   is refused, unchanged, with the advice to run `chmod 700 <path>` or to keep
   drive state in a folder directly under the state root.
-- The runner's `<run dir>/autodrive-state` folders are no longer repairable
+- The runner's `<run dir>/autodrive-state` folders are not repairable
   by name. They are repairable only when `EvidenceStore::create` has just
   created them; an existing one must already be `0700`. Files read from such
   a `0700` folder are repaired under the private-folder rule below.
@@ -319,7 +318,7 @@ is not repairable by location, the folder check passes only in that state.
   one link was written by this user. Extra bits on it are left by the
   writer's umask, so they are removed and the read goes on.
 - **What it covers.** The agent-written `0644` and `0664` files in
-  `<run dir>/autodrive-state` (ResearchDrafts #865), and files in any other
+  `<run dir>/autodrive-state`, and files in any other
   private state folder, wherever it sits.
 - **What it does not cover.** Folders. A folder with extra bits is still
   repaired only by location, so a `0755` folder outside the state root is
@@ -328,18 +327,17 @@ is not repairable by location, the folder check passes only in that state.
   foreign group or a second link is refused as before.
 - **Strict reads of private state.** `private_state::load` and
   `private_state::snapshot` read `state.json` and its `.evidence` file with
-  `Scope::Strict`. Before this rule they repaired nothing. They now repair a
+  `Scope::Strict`. They repair a
   `0644` or `0664` `state.json` or `.evidence` file that this user owns in a
   `0700` folder, and log one line, as for any other file in a private
-  folder. This change is intended. A folder with extra bits is still refused.
+  folder. A folder with extra bits is still refused.
 - **The run folder above does not matter.** Only the folder the file is
   opened through is checked. `EvidenceStore::create` checks the store folder
   alone, on the descriptor it has just opened, and `secure_fs::read` checks
   the last parent (and, on a `.completion-*` path, the folders from the one
   above that part downwards). The run folder above `autodrive-state` is never
-  checked, so its mode does not change the result. In #865 the run folder
-  was `0700`; T1 also uses a `0700` run folder, and no test covers a `0755`
-  one.
+  checked, so its mode does not change the result. No test covers a `0755` run
+  folder.
 - **One decision per operation.** The folder is checked again on every read;
   no decision that a folder is private is cached.
 
@@ -456,8 +454,8 @@ way.
   `autodrive_untrusted_entries` in `autodrive_state.sh` do not repair. They
   move any entry with group or other write bits aside into an `untrusted-*`
   folder, log a warning, and the run redoes that work. Adding repair there
-  would mean new shell logic; it is left for a follow-up issue.
-- **Existing state folders.** No migration pass runs over old folders. Each
+  would need new shell logic.
+- **Existing state folders.** No pass runs over existing folders. Each
   entry is repaired when the check next opens it.
 - **Shared primary group.** If several users share this user's primary
   group, a group member could have written a group-writable file before the
@@ -483,7 +481,7 @@ way.
   stays open after the repair. The same holds under the location rule; the
   `WARNING` form of the log line flags a group with other members.
 - **Non-private state roots.** A state root with group or other write bits,
-  for example one an older shell created at `0775`, makes every slug folder
+  for example one created at `0775`, makes every slug folder
   under it strict. Run `chmod 700` on the root.
 - **Ancestors of the state root.** The rule checks the canonical state root,
   not the folders above it. A custom `AMPLIHACK_STATE_DIR` is trusted to sit
@@ -491,8 +489,7 @@ way.
 - **State roots reached through a symlink.** `Scope::of` requires the state
   folder's path to equal its canonical form, so a state root under a
   symlinked folder makes `check_dir` strict. On macOS `/tmp` is a symlink to
-  `/private/tmp`, so a root there is strict for `check_dir`; auto-drive
-  refuses macOS in any case until #1646.
+  `/private/tmp`, so a root there is strict for `check_dir`.
 - **Symlinks in the middle of a path.** `O_NOFOLLOW` only stops a symlink in
   the last part of a path. Repairs never reach outside a repairable root.
 
@@ -535,7 +532,7 @@ below finds them. They use temporary folders only.
 | `issue_2546_evidence_store_repairs_only_slug_folder_under_state_root` | In the child, `EvidenceStore::create` repairs a `0775` slug folder under the state root to `0700`. A `0775` folder outside the root, including one named `autodrive-state`, is refused with the row 7 reason and left unchanged |
 | `issue_2546_state_folder_0775_is_repaired_and_logged` | In the child, a slug folder chmod'ed to `0775` is repaired to `0700` by `EvidenceStore::create`, with a log line |
 | `issue_2546_hand_chmod_0664_is_repaired_and_logged` | In the child, a file in a slug folder chmod'ed to `0664` is repaired to `0600`, the read succeeds, and stderr names the path |
-| `issue_2546_outside_state_tree_stays_strict` | `Scope::of` gives `Scope::Strict` for a folder outside the state root. `secure_fs::read` on a `0644` file in a `0755` folder there fails with the row 7 reason and changes neither mode. A `0644` file in a `0700` folder there is repaired to `0600` and read (`b"notes"`), and a second read returns the same bytes. Before the private-folder rule, this second half expected a refusal |
+| `issue_2546_outside_state_tree_stays_strict` | `Scope::of` gives `Scope::Strict` for a folder outside the state root. `secure_fs::read` on a `0644` file in a `0755` folder there fails with the row 7 reason and changes neither mode. A `0644` file in a `0700` folder there is repaired to `0600` and read (`b"notes"`), and a second read returns the same bytes. |
 | `issue_2546_completion_part_outside_state_root_stays_strict` | A `0755` folder `x` above `x/.completion-y/f` outside the state root gives `Scope::Strict`, is refused and stays `0755` |
 | `issue_2546_rejected_prepare_changes_no_modes` | In the child, `prepare` with an invalid round label fails and leaves a `0775` slug folder at `0775` |
 | `issue_2546_prepare_refuses_context_outside_state_folder` | In the child, `prepare` refuses `--context-from-file` and `--evaluator-context-file` paths outside the slug folder, or with `..`, and leaves them unchanged |

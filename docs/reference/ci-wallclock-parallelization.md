@@ -4,17 +4,16 @@
 
 The `CI` workflow (`.github/workflows/ci.yml`) runs its validation jobs as a
 **fan-out from the trigger**, not a chain behind the lint job. Combined with a
-tag-conditional release-optimization profile, this cuts the required-check
-critical path roughly in half without changing what a `main` push or a tagged
-release actually ships.
+tag-conditional release-optimization profile, this shortens the required-check
+critical path without changing what a tagged release ships.
 
-This page documents two coupled behaviors introduced together:
+This page documents two coupled behaviors:
 
 1. **Job parallelization** — `test`, `install-smoke`, and every `cross-compile`
    leg start immediately instead of waiting on `check` (Lint & Format).
 2. **Conditional release optimization** — non-tag runs build the release
    profile with LTO **off** and 16 codegen units for speed; tag (`v*`) runs keep
-   full LTO with a single codegen unit so shipped binaries are unchanged.
+   full LTO with a single codegen unit for the shipped binaries.
 
 For the pinned toolchain, disk, and cache contract see
 [CI Pipeline Reference](ci-pipeline.md). For the broader concurrency/timeout
@@ -27,7 +26,7 @@ push / pull_request / merge_group
    ├─ check          (Lint & Format)            ── required
    ├─ test           (Test)                     ── required
    ├─ install-smoke  (Install Smoke Test)       ── required
-   └─ cross-compile  (Build <target>) × 4
+   └─ cross-compile  (Build <target>)
          ├─ Build x86_64-unknown-linux-gnu      ── required
          ├─ Build aarch64-unknown-linux-gnu     ── required
          ├─ Build x86_64-apple-darwin           ── required
@@ -36,29 +35,18 @@ push / pull_request / merge_group
 release  (Release)   ── tag push only, needs: [test, cross-compile]
 ```
 
-`check`, `test`, `install-smoke`, and the four `cross-compile` legs have **no
+`check`, `test`, `install-smoke`, and the `cross-compile` legs have **no
 `needs:` dependency on each other** — they are scheduled together the moment the
-workflow triggers. Only `release` declares `needs: [test, cross-compile]`, and
-it runs exclusively on `refs/tags/v*`.
+workflow triggers. `release` declares `needs: [test, cross-compile]` and runs
+exclusively on `refs/tags/v*`. `sccache-prune`, which tidies caches on `main`,
+waits for all the validation jobs.
 
-### Why `test` no longer waits on `check`
+### Why `test` does not wait on `check`
 
-The `check` job compiles the whole workspace for clippy (~15 min under the
-no-artifact-cache policy). Gating the expensive `test` job behind it serialized
-the required-check critical path to:
-
-```
-check (~15m) ─▶ test (~35m)  ≈ 50 min
-```
-
-Under strict "branches must be up to date" protection (on when this change was
-made; turned off on 9 Nov 2026), a fast-moving `main` would re-queue the branch before it could merge, so PRs could churn without ever
-landing. Running `test` **concurrently** with `check` drops the critical path to
-the longer single job:
-
-```
-max( check ~15m , test ~35m )  ≈ 35 min
-```
+The `check` job compiles the whole workspace for clippy, which takes a long time
+because no build artifacts are cached. Gating the expensive `test` job behind it
+would make the critical path the sum of the two jobs. Running them
+**concurrently** makes it the longer of the two.
 
 `concurrency: cancel-in-progress: true` still supersedes stale runs, so a new
 push cancels the previous run's jobs. A `check` failure now only costs redundant
@@ -67,12 +55,12 @@ check must still pass before merge.
 
 ### Correctness is preserved
 
-Removing `needs: check` changes **scheduling only**, not the merge gate. Branch
-protection still requires all 7 checks to be green: **Lint & Format**
-(`check`), **Test** (`test`), **Install Smoke Test**, and the four
+Having no `needs: check` affects **scheduling only**, not the merge gate. Branch
+protection requires every one of these checks to be green: **Lint & Format**
+(`check`), **Test** (`test`), **Install Smoke Test**, and the
 `cross-compile` legs. A lint or format regression
-fails `check` independently and blocks the merge exactly as before; the other
-jobs simply do not idle waiting to discover that.
+fails `check` independently and blocks the merge; the other
+jobs do not idle waiting to discover that.
 
 ## Conditional release optimization
 
@@ -137,7 +125,7 @@ cross-compile:
 The condition keys on the server-evaluated `github.ref` (`refs/tags/v*`), not on
 attacker-controllable head-ref content, so there is no injection surface.
 
-## Shipped artifacts are unchanged
+## Shipped artifacts are fully optimized
 
 The **Auto Release** workflow (`.github/workflows/release.yml`) does **not** set
 `CARGO_PROFILE_RELEASE_LTO` or `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`. Its `build`
@@ -159,13 +147,9 @@ in either workflow — is the fully optimized binary.
 
 ## Required checks
 
-> **Updated 9 Nov 2026:** this section used to mark only 3 checks as required
-> and said the other build legs were enforced in a merge queue. Both were
-> wrong: all 7 are required, and there is no merge queue on this user-owned
-> repository. [Branch protection on main](../contributing/branch-protection.md)
-> is the record; where this page disagrees with it, that page wins.
-
-Parallelization did not rename or remove any check. Branch protection on `main`
+There is no merge queue on this user-owned repository.
+[Branch protection on main](../contributing/branch-protection.md) is the record;
+where this page disagrees with it, that page wins. Branch protection on `main`
 requires these `name:` values:
 
 | Job             | Check name                        | Required |
@@ -183,19 +167,14 @@ leaves the old required check waiting forever and blocks every merge.
 
 ## Verifying the behavior
 
-Because the change is workflow-only, validate it by inspecting the YAML rather
-than running a build:
+This behaviour lives in the workflow files, so validate it by inspecting the YAML
+rather than running a build:
 
 ```bash
-# No downstream job should gate on check (fan-out, not chain):
-grep -n 'needs:' .github/workflows/ci.yml
-#   → exactly one real dependency — the `release` job's
-#     `needs: [test, cross-compile]`. The other three matches are
-#     `# No needs: check` comments on test / install-smoke / cross-compile
-#     explaining why each runs in parallel with Lint & Format.
-#
-# To see *only* the real dependency (anchored, comments excluded):
-grep -nE '^\s*needs:' .github/workflows/ci.yml   # → just the release job
+# No validation job should gate on check (fan-out, not chain):
+grep -nE '^\s*needs:' .github/workflows/ci.yml
+#   → only the `sccache-prune` and `release` jobs. The test, install-smoke
+#     and cross-compile jobs carry `# No needs: check` comments instead.
 
 # Conditional cross-compile optimization keyed on tag ref:
 grep -n 'CARGO_PROFILE_RELEASE' .github/workflows/ci.yml

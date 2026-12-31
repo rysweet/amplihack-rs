@@ -48,7 +48,7 @@ amplihack new --enable-spawning --sdk claude "Adaptive learning agent"
 | ---------------------------------------- | -------------------------- |
 | `amplihack eval sdk-eval-loop` | Run improvement iterations |
 | `--sdk copilot --iterations 5`           | 5 loops on Copilot SDK     |
-| `amplihack eval matrix-eval`   | 5-way agent comparison     |
+| `amplihack eval matrix-eval`   | Agent comparison           |
 
 ## SDK Selection Guide
 
@@ -107,7 +107,7 @@ amplihack eval sdk-eval-loop \
 ### Multi-SDK Comparison
 
 ```bash
-# Compare all 4 SDKs
+# Compare the SDKs
 amplihack eval matrix-eval \
   --runs 3 \
   --output sdk_comparison.json
@@ -131,7 +131,7 @@ amplihack eval long-horizon-memory \
 ┌──────────────────────┐
 │   Learning Agent     │
 │                      │
-│ - 7 Learning Tools   │
+│ - Learning Tools     │
 │ - Memory System      │
 │ - Intent Classifier  │
 │ - Agentic Loop       │
@@ -176,7 +176,7 @@ amplihack eval long-horizon-memory \
                      └──────────┘         └──────────┘
 ```
 
-## 7 Learning Tools
+## Learning Tools
 
 | Tool                  | Purpose                 | Example                   |
 | --------------------- | ----------------------- | ------------------------- |

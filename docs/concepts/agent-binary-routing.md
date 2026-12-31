@@ -40,7 +40,7 @@ The result: a session started as `copilot` could end up running `claude` for lat
 
 ## The solution: a config-driven resolver
 
-A single shared resolver (`amplihack_utils::agent_binary::resolve`) is now the only sanctioned way to determine the active binary. It consults four sources in order, falling through on missing or invalid input:
+A single shared resolver (`amplihack_utils::agent_binary::resolve`) is now the only sanctioned way to determine the active binary. It consults these sources in order, falling through on missing or invalid input:
 
 1. `AMPLIHACK_AGENT_BINARY` environment variable (explicit override), unless it
    is tagged `AMPLIHACK_AGENT_BINARY_SOURCE=default:<same binary>` as a parent's
@@ -50,9 +50,11 @@ A single shared resolver (`amplihack_utils::agent_binary::resolve`) is now the o
    such as `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` or `COPILOT_CLI`
    (`agent_binary::SESSION_MARKERS`). A `session:<binary>`-tagged value is one
    more marker of the CLI it names, ranked after that CLI's own markers
-3. `<repo>/.claude/runtime/launcher_context.json` `launcher` field, found by
+3. The configured `agent.binary`
+4. A value or session marker that a tmux server supplied
+5. `<repo>/.claude/runtime/launcher_context.json` `launcher` field, found by
    walking up from the working directory
-4. Built-in default `"copilot"`
+6. Built-in default `"copilot"`
 
 There is no `$AMPLIHACK_RUNTIME_ROOT` layer. `amplihack recipe run` does set
 `AMPLIHACK_RUNTIME_ROOT` for the runner, but the resolver never reads a
@@ -69,9 +71,11 @@ flowchart TD
     T -- no --> V1[Validate against allowlist]
     V1 -- ok --> R1[Return env value]
     V1 -- reject --> M
-    B -- no --> M{Session marker set?<br/>a session:&lt;cli&gt; value counts,<br/>after that CLI's own markers}
+    B -- no --> M{This session's marker set?<br/>a session:&lt;cli&gt; value counts,<br/>after that CLI's own markers}
     M -- yes --> R2[Return the marker's binary]
-    M -- no --> L1[Start the walk-up at cwd]
+    M -- no --> C{agent.binary configured,<br/>or a tmux server value?}
+    C -- yes --> R4[Return it, the configured value first]
+    C -- no --> L1[Start the walk-up at cwd]
     L1 --> U{Directory world-writable<br/>or foreign-owned?}
     U -- yes --> N[Name any launcher_context.json here<br/>as unusable, without reading it] --> D
     U -- no --> F{.claude/runtime/launcher_context.json<br/>fresh, ≤64 KiB, allowlisted?}
@@ -114,25 +118,19 @@ The launcher (`amplihack claude`, `amplihack copilot`, ...) records its choice
 in two places at start time:
 
 1. `<repo>/.claude/runtime/launcher_context.json`, which later processes in
-   the same checkout can read back (layer 3)
+   the same checkout can read back (layer 5)
 2. `AMPLIHACK_AGENT_BINARY` in the subprocess `Command` env, tagged
    `AMPLIHACK_AGENT_BINARY_SOURCE=session:<cli>`, which children read as a
    session marker of that CLI (layer 2)
 
 The launcher also removes every other CLI's session markers from the child.
 
-The export used to be untagged, which made it layer 1, an instruction above
-every marker. That was wrong for the one thing an environment variable cannot
-control: where it ends up. tmux copies the environment of whatever starts its
-server into the server's global environment, and every later session starts
-from that copy. An agent of an `amplihack copilot` session that started a
-server for a build gave `AMPLIHACK_AGENT_BINARY=copilot` to every later
-session on it. A Claude Code session in one of its panes then ran every recipe
-step under copilot, and so did the documented hand-off from that pane, because
-the pane's own resolution was layer 1 (crusty review of #1490). The launcher's
-export only says which session it started, the same kind of evidence as
-`COPILOT_CLI`, so it now ranks with the markers. In that pane, Claude Code's
-own marker answers.
+An untagged export would be layer 1, above every marker, and an environment
+variable cannot control where it ends up: tmux copies the environment of
+whatever starts its server into every later session, so one CLI's export would
+decide for another's session. The launcher's export only says which session it
+started, the same kind of evidence as `COPILOT_CLI`, so it ranks with the
+markers.
 
 The marker stripping is what keeps the ranking honest in the other direction.
 A Copilot session launched from a Claude Code shell would otherwise inherit

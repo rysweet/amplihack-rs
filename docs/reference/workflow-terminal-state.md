@@ -129,7 +129,7 @@ The probe's early successes are unchanged: `MERGED`, `CLOSED_OBSOLETE` and
 `NO_DIFF_SUCCESS`. A pull request with no diff against its base reads as
 `NO_DIFF_SUCCESS` or `CLOSED_OBSOLETE` whatever its checks say.
 
-See [Red CI at Finalization](default-workflow-agentic-finalization.md#red-ci-at-finalization-2966)
+See [Red CI at Finalization](default-workflow-agentic-finalization.md#red-ci-at-finalization)
 for the loop, the meaning of "green", the causes the run cannot fix, and the
 safeguards on the repair.
 
@@ -530,14 +530,14 @@ and the result still reports `terminal_success=false`.
 
 ### `finalization_handoff`
 
-Set only by `autodrive-build` step-02, so that a `BLOCKED_CI` build with a
-published PR, or a `FAILED_IMPLEMENTATION` build whose open PR the open-PR
-check confirmed, reaches auto-drive's crusty and merge-ready loops instead of
+Set only by `autodrive-build` step-02, so that a `BLOCKED_CI`,
+`FAILED_IMPLEMENTATION` or `FAILED_REPORTING` build whose pull request the
+assessment named reaches auto-drive's goal loop instead of
 ending the run (issue #1714). Since #2966 a `BLOCKED_CI` build names a cause
 the run could not fix itself, because CI it can fix is repaired first. It is on only when
 `RECIPE_VAR_finalization_handoff` is exactly `true`; there is no truthy alias
 and no bare-environment fallback. `default-workflow.yaml` declares it `""`, so
-a standalone run keeps failing closed on both states.
+a standalone run keeps failing closed on all three states.
 
 A `RECIPE_VAR_finalization_handoff=true` exported in the shell does not switch
 it on, because the recipe runner gives a recipe's declared context priority
@@ -545,10 +545,10 @@ over an inherited `RECIPE_VAR_` value. That protection depends on the runner
 keeping this priority. In the other direction, the hand-off depends on the
 `"true"` that step-02 passes to its sub-recipe overriding the `""` declared in
 `default-workflow.yaml`. If it does not, the flag is never on and an
-auto-drive build that ends `BLOCKED_CI` or `FAILED_IMPLEMENTATION` fails
+auto-drive build that ends in one of the three states fails
 closed as before. See the
 [allow-list](#finalization-hand-off-allow-list) and
-[Auto-Drive Finalization Hand-Off](./default-workflow-agentic-finalization.md#auto-drive-finalization-hand-off-1714).
+[Auto-Drive Finalization Hand-Off](./default-workflow-agentic-finalization.md#auto-drive-finalization-hand-off).
 
 ### Agentic Finalizer
 
@@ -582,13 +582,13 @@ success rules.
 `finalization_handoff_allowed` in
 `amplifier-bundle/tools/workflow_finalization_handoff.sh` is the only
 definition of which terminal states may be handed from `default-workflow` to
-auto-drive's crusty and merge-ready loops. It is an exact `case` match: no globs, regular
+auto-drive's goal loop. It is an exact `case` match: no globs, regular
 expressions, trimming or case folding.
 
 | State | Allowed | Reason |
 | --- | --- | --- |
-| `BLOCKED_CI` | Yes | A check on the PR head fails for a cause the run could not fix itself (#2966), so the PR needs the named human step and then merge-ready work on its checks. |
-| `FAILED_IMPLEMENTATION` | Yes, only on a PR the assessment named | `assess-finalization` decided the work is not complete and named the pull request it read, which the crusty loop reviews. Naming none fails closed. |
+| `BLOCKED_CI` | Yes | A check on the PR head fails for a cause the run could not fix itself (#2966), so the PR needs the named human step and then work on its checks. |
+| `FAILED_IMPLEMENTATION` | Yes, only on a PR the assessment named | `assess-finalization` decided the work is not complete and named the pull request it read, which the goal loop reviews. Naming none fails closed. |
 | `FAILED_CLOSED_UNMERGED` | No | The PR is closed. |
 | `FAILED_PR_METADATA_UNAVAILABLE` | No | No PR could be identified. |
 | `FAILED_MEANINGFUL_DIFF` | No | There is no diff worth reviewing. |
@@ -597,7 +597,7 @@ expressions, trimming or case folding.
 | `FAILED_INVALID_INPUT` | No | The evidence cannot be read. |
 | `FAILED_INVALID_EVIDENCE` | No | The evidence cannot be read. |
 | `FAILED_MISSING_TERMINAL_EVIDENCE` | No | The evidence cannot be read. |
-| `FAILED_REPORTING` | Yes, only on a PR the assessment named | `assess-finalization` decided the work is published and only the reporting step failed; the reporting narrative has no effect on the PR the loops review and fix. Naming none fails closed. |
+| `FAILED_REPORTING` | Yes, only on a PR the assessment named | `assess-finalization` decided the work is published and only the reporting step failed; the reporting narrative has no effect on the PR the goal loop reviews and fixes. Naming none fails closed. |
 | `FAILED_MISSING_TOOLING` | No | The tooling to read the evidence is missing. |
 | `HOLLOW_SUCCESS` | No | The agent output is empty, so the PR may be too. |
 | `INCOMPLETE` | No | The run did not finish. |

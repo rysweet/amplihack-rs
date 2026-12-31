@@ -1,7 +1,6 @@
 ---
 title: "Amplifier Command Reference"
 description: "Reference for launching Microsoft Amplifier through amplihack, including the argv and file-reference prompt delivery contract."
-last_updated: 2026-10-16
 review_schedule: quarterly
 owner: rysweet
 doc_type: reference
@@ -124,7 +123,7 @@ Linux's 131,072-byte limit on a single argument. See
 
 ### Prompt delivery configuration
 
-`AMPLIHACK_PROMPT_DELIVERY` controls the requested delivery mode for migrated
+`AMPLIHACK_PROMPT_DELIVERY` controls the requested delivery mode for
 subprocess launch paths. For Amplifier, the capability policy is intentionally
 narrow:
 

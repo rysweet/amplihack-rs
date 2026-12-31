@@ -1,7 +1,6 @@
 ---
 title: Automated Action Failure Investigation Reference
 description: Reference for inputs, configuration, evidence records, classifications, and closure semantics for automated GitHub Actions failure investigations.
-last_updated: 2026-06-14
 review_schedule: quarterly
 owner: amplihack-maintainers
 doc_type: reference
@@ -10,9 +9,7 @@ related: "../howto/investigate-automated-action-failures.md, ../tutorials/automa
 
 # Automated Action Failure Investigation Reference
 
-[PLANNED - Implementation Pending]
-
-This reference defines the intended contract for investigating user-reported scheduled or automated GitHub Actions failures. Remove this notice after the workflow and examples are proven in CI.
+This reference defines the contract for investigating user-reported scheduled or automated GitHub Actions failures.
 
 ## Command Interface
 
@@ -52,17 +49,9 @@ amplihack recipe run default-workflow \
 
 ### `NODE_OPTIONS`
 
-Large nested workflow runs use:
-
-```bash
-NODE_OPTIONS=--max-old-space-size=32768
-```
-
-The saved project preference is stored in:
-
-```text
-~/.amplihack/config
-```
+amplihack sets `--max-old-space-size` in `NODE_OPTIONS` from the machine's
+memory. `node.max_old_space_mb` in the amplihack configuration replaces that
+figure.
 
 ### GitHub Authentication
 

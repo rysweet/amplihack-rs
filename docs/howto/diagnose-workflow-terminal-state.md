@@ -115,7 +115,7 @@ for the full rules.
 
 This state can occur in older records or from other producers. Finalization
 assesses the pushed head and the open PR. See
-[The Run's Real Outcome](../reference/default-workflow-agentic-finalization.md#the-runs-real-outcome-2343).
+[The Run's Real Outcome](../reference/default-workflow-agentic-finalization.md#the-runs-real-outcome).
 
 The workflow produced terminal markers, but they were not trustworthy.
 
@@ -240,7 +240,7 @@ prove closure.
 Empty or inaccessible agent output means
 the run may have produced nothing at all, so it stays a blocker ahead of any
 success classification. See
-[The Run's Real Outcome](../reference/default-workflow-agentic-finalization.md#the-runs-real-outcome-2343).
+[The Run's Real Outcome](../reference/default-workflow-agentic-finalization.md#the-runs-real-outcome).
 
 `HOLLOW_SUCCESS` means a workflow path looked complete at the process level but
 did not produce meaningful terminal evidence. This often follows setup-only,

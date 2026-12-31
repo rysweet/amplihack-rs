@@ -1,9 +1,7 @@
 ---
 title: Hook State Root Reference
 description: Hook state paths, Stop controls, counter synchronisation and storage failure behaviour.
-last_updated: 2026-11-12
 doc_type: reference
-related_issues: ["#1963", "#2053", "#2361", "#2368"]
 ---
 
 # Hook State Root Reference
@@ -111,7 +109,7 @@ write when `HOME` is unusable. The launch contract file follows the same
 checkout rule, except that with no usable `HOME` the launch fails instead of
 skipping the file; see
 [Agent Prompt Channels Reference](./agent-prompt-channels.md#errors). This
-keeps runtime files out of checkouts that recipe steps stage (#2361).
+keeps runtime files out of checkouts that recipe steps stage.
 
 The probe is one `lstat` of `<AMPLIHACK_HOME>/.git`. It does not run git and
 does not look at parent directories, so a linked worktree (where `.git` is a
@@ -131,11 +129,10 @@ ls "$home/.amplihack/runtime/sessions/demo-2/metrics/"
 # post_tool_use_metrics.jsonl
 ```
 
-Releases before #2361 wrote hook state to `<checkout>/runtime/` and the
-contract file to `<checkout>/private/`. Those directories are not moved or
-deleted. The amplihack-rs `.gitignore` keeps ignoring both with root-anchored
-`/runtime/` and `/private/` entries; remove them by hand if you no longer
-need them.
+Hooks do not move or delete an existing `<checkout>/runtime/` or
+`<checkout>/private/` directory. The amplihack-rs `.gitignore` ignores both
+with root-anchored `/runtime/` and `/private/` entries; remove them by hand if
+you do not need them.
 
 ## Directory layout
 
@@ -169,9 +166,6 @@ need them.
         └── <project key>/
             └── blarify_stale
 ```
-
-The record formats inside each file are the same as they were when the files
-lived under `<project>/.claude/runtime/`. Only the location changed.
 
 ## Session keys
 
@@ -233,7 +227,7 @@ hook logs a warning and skips the write.
 
 Without a session id, SessionStart saves the original request under
 `sessions/unknown-session/logs/`, but the `session_id` field inside
-`original_request.json` is still `session-start`, as before. The key chooses
+`original_request.json` is `session-start`. The key chooses
 the directory only and does not change the record.
 
 PreCompact generates a session id of the form `session-<epoch seconds>` when
@@ -277,20 +271,20 @@ In this table, `S` is `<state root>/runtime/sessions/<session key>` and `P` is
 `<state root>/runtime/projects/<project key>`. For workflow and classification
 state only, append `/<project key>` to `S` when the session ID is absent or blank.
 
-| Hook | File | Format | Previous location |
-| --- | --- | --- | --- |
-| `post-tool-use` | `S/metrics/post_tool_use_metrics.jsonl` | One JSON line per tool call | `<cwd>/.claude/runtime/metrics/` |
-| `post-tool-use`, `user-prompt-submit` (`/dev`) | `S/workflow_state.json` | Workflow enforcement state | `<cwd>/.claude/runtime/workflow_state/<sid>.json` |
-| `post-tool-use` | `P/blarify_stale` | JSON marker | `<cwd>/.amplihack/blarify_stale` |
-| `session-start`, `pre-compact` | `S/logs/ORIGINAL_REQUEST.md`, `S/logs/original_request.json` | Markdown and JSON | `<cwd>/.claude/runtime/logs/<sid>/` |
-| `pre-compact` | `S/logs/compaction_metadata.jsonl` | One JSON line per compaction | `<cwd>/.claude/runtime/logs/<sid>/` |
-| `workflow-classification-reminder` | `S/classification_state.json` | Classification state; see [Coordination messages: state file](./coordination-messages.md#state-file) | `<cwd>/.claude/runtime/classification_state/<sid>.json` |
-| `stop` (lock) | `S/locks/lock_invocations.txt` | JSON counter, `{"value": N}` | `<cwd>/.claude/runtime/locks/<sid>/` |
-| `stop` (power steering) | `S/power-steering/session_count` | JSON counter, `{"value": N}` | `<cwd>/.claude/runtime/power-steering/<sid>/` |
-| `stop` (power steering) | `S/power-steering/.<session key>_completed`, `S/power-steering/summary.md` | Empty completion marker and Markdown summary | `<cwd>/.claude/runtime/power-steering/` and its `<sid>/` subdirectory |
-| `stop` (reflection) | `S/logs/FEEDBACK_SUMMARY.md` | Markdown feedback | `<cwd>/.claude/runtime/logs/<sid>/` |
-| `stop` (reflection) | `S/reflection/reflection_<session key>_<epoch seconds>.md`, `S/reflection/current_findings.md` | Markdown history and current findings | `<cwd>/.claude/runtime/reflection/` |
-| `stop` (reflection) | `S/reflection/.reflection_presented_<session key>` | Empty presentation semaphore | `<cwd>/.claude/runtime/reflection/` |
+| Hook | File | Format |
+| --- | --- | --- |
+| `post-tool-use` | `S/metrics/post_tool_use_metrics.jsonl` | One JSON line per tool call |
+| `post-tool-use`, `user-prompt-submit` (`/dev`) | `S/workflow_state.json` | Workflow enforcement state |
+| `post-tool-use` | `P/blarify_stale` | JSON marker |
+| `session-start`, `pre-compact` | `S/logs/ORIGINAL_REQUEST.md`, `S/logs/original_request.json` | Markdown and JSON |
+| `pre-compact` | `S/logs/compaction_metadata.jsonl` | One JSON line per compaction |
+| `workflow-classification-reminder` | `S/classification_state.json` | Classification state; see [Coordination messages: state file](./coordination-messages.md#state-file) |
+| `stop` (lock) | `S/locks/lock_invocations.txt` | JSON counter, `{"value": N}` |
+| `stop` (power steering) | `S/power-steering/session_count` | JSON counter, `{"value": N}` |
+| `stop` (power steering) | `S/power-steering/.<session key>_completed`, `S/power-steering/summary.md` | Empty completion marker and Markdown summary |
+| `stop` (reflection) | `S/logs/FEEDBACK_SUMMARY.md` | Markdown feedback |
+| `stop` (reflection) | `S/reflection/reflection_<session key>_<epoch seconds>.md`, `S/reflection/current_findings.md` | Markdown history and current findings |
+| `stop` (reflection) | `S/reflection/.reflection_presented_<session key>` | Empty presentation semaphore |
 
 The original-request directory always comes from the session id the hook
 received, never from a `session_id` field inside the captured record.
@@ -315,14 +309,14 @@ for it; if not, the transcript is read line by line up to the first request.
 
 ### The transcript is the only record
 
-PreCompact does not copy the transcript. The transcript is now the only record
+PreCompact does not copy the transcript. The transcript is the only record
 of the conversation, and Claude Code deletes transcripts after its
 `cleanupPeriodDays` setting. To keep a conversation for longer, raise that
 setting or copy the transcript yourself before it is deleted.
 
-Earlier versions wrote `S/logs/transcript_pre_compact.jsonl`. The hook no longer
-opens, creates or writes that file, and existing copies are left as they are.
-Do not link that name to the transcript: an older hook on the same machine
+The hook does not open, create or write
+`S/logs/transcript_pre_compact.jsonl`, and existing copies are left as they are.
+Do not link that name to the transcript: a hook binary that copies transcripts
 opens it with truncation and would empty the transcript.
 
 ### How to read the conversation as it was at a compaction
@@ -340,8 +334,8 @@ head -c "$(printf '%s' "$record" | jq .transcript_bytes)" \
 The hook also logs the outcome: an `info!` line on success, and a `warn!`
 line when no state root resolves or a write fails.
 
-Existing files at the old locations are not moved, copied or deleted. Remove
-them by hand if you no longer need them:
+Hook state files under `<project>/.claude/runtime/` and `<project>/.amplihack/`
+are not moved, copied or deleted. Remove them by hand if you do not need them:
 
 ```sh
 rm -f .claude/runtime/metrics/post_tool_use_metrics.jsonl .amplihack/blarify_stale
@@ -450,7 +444,7 @@ Generated state needs no checkout exclusions.
 
 Both Stop counters explicitly select blocking acquisition through
 `AtomicCounter`, `AtomicJsonFile` and `FileLock`. On Unix, acquisition uses
-`fcntl(F_SETLKW)` for the existing whole-file lock range. An interrupted call
+`fcntl(F_SETLKW)` for the whole-file lock range. An interrupted call
 (`EINTR`) is retried immediately, with no timer, deadline, polling or delayed
 retry. A competing invocation waits until the holder releases the lock; a
 live holder can delay it indefinitely. Contention alone does not cause a
@@ -471,27 +465,14 @@ released when its guard is dropped, including on an error.
 The companion file's continued existence does not mean the lock is held.
 
 Blocking acquisition is opt-in for these Stop operations. Other callers
-retain their existing timeout defaults. Non-Unix platforms retain
+use their timeout defaults. Non-Unix platforms retain
 best-effort locking without a cross-process exclusion guarantee.
 
 ### Platform coverage and validation
 
-The blocking path runs on both macOS and Linux. macOS evidence cannot establish
-Linux-only behaviour involving `/proc`, pidfd or FIFO pools. In particular,
-these tests in
-[`limit_resume_binary.rs`](../../bins/amplihack-hooks/tests/limit_resume_binary.rs)
-are gated with `#[cfg(target_os = "linux")]` and are omitted on macOS:
-
-- `resumes_when_a_fresh_cycle_has_capacity`
-- `shell_wrapped_hook_delivers_the_warning_from_the_swap_record_alone`
-- `second_run_on_the_same_event_is_a_silent_duplicate`
-- `toggle_file_turns_it_on_too`
-
-The [CI Test job](../../.github/workflows/ci.yml) runs the workspace tests on
-`ubuntu-latest`, where these cases are included. Record the corresponding
-passing Linux run and results for the reviewed revision in the pull request
-before claiming merge readiness. These limit-resume cases do not validate
-Stop counter locking.
+The blocking path runs on both macOS and Linux. The
+[CI Test job](../../.github/workflows/ci.yml) runs the workspace tests on
+`ubuntu-latest`.
 
 The state crate's contention test holds the real companion lock in a child
 process. Private unit-test instrumentation first attempts acquisition on the
@@ -506,10 +487,6 @@ under the environment mutex. It restores storage and session settings, feature
 flags and the lock iteration threshold after each test. Tests of explicit
 overrides establish those values themselves, so inherited skip flags or a low
 iteration limit cannot change other tests' expectations.
-
-Live lock and temporary-file placement requires
-observation while the files exist; a clean checkout after execution alone
-cannot establish that property.
 
 ## Directory permissions
 
@@ -590,7 +567,7 @@ the listed deliberate removals:
 | `workflow-classification-reminder` | The `.workflow_active` semaphore written by the orchestrator |
 | `stop` | Lock controls, power-steering configuration and disable sentinel, reflection configuration and suppression lock, redirect history, preferences and project context; removes the four lock controls only when the safety valve triggers |
 
-These writes still go under the project and are tracked by follow-up issues:
+These writes still go under the project:
 
 - `record_background_index_pid` and the blarify index artefacts written by
   `amplihack-memory` during session start.
@@ -662,13 +639,12 @@ assert!(dir.ends_with(UNKNOWN_SESSION_KEY));
 `ProjectDirs::metrics` (`<project>/.claude/runtime/metrics/`) remains in the
 type for compatibility, but the hooks no longer write there.
 
-Stop uses the existing `session_state_dir` API for generated storage and
-`ProjectDirs` for project inputs. Exported feature signatures remain compatible;
-the separation of resolved storage paths is internal to the hooks crate.
+Stop uses the `session_state_dir` API for generated storage and
+`ProjectDirs` for project inputs. The separation of resolved storage paths is internal to the hooks crate.
 
 ## Security notes
 
-The change closes one threat: hook output (tool metrics, full transcripts and
+The state root addresses one threat: hook output (tool metrics, full transcripts and
 the user's original prompts) being written into whatever directory the session
 runs in. In a target repository those files appear as untracked changes, fail
 commit checks and can be committed by accident. In the installed bundle they
@@ -676,7 +652,7 @@ mix user data into framework files.
 
 Residual cases that remain by design:
 
-- An `AMPLIHACK_HOME` that is the root of a Git checkout is skipped (#2361).
+- An `AMPLIHACK_HOME` that is the root of a Git checkout is skipped.
   If `HOME`, or an `AMPLIHACK_HOME` below the root of a work tree, is inside a
   git work tree, state still lands in that work tree, because the probe does
   not look at parent directories.
@@ -691,7 +667,7 @@ Residual cases that remain by design:
 
 ## Related
 
-- [Hook Specifications Reference](./hook-specifications.md): the eight hooks
+- [Hook Specifications Reference](./hook-specifications.md): the hooks
   and their events
 - [Coordination messages](./coordination-messages.md#state-file): the
   classification state file format

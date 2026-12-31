@@ -1,7 +1,6 @@
 ---
 title: "Agent Prompt Channels Reference"
 description: "How every amplihack launch path hands prompt, brief and contract text to an agent CLI without putting it in the child's argv: the contract file, the Claude Code version requirement, the passthrough rewrite, per-path channels, recipe agent steps, errors and tests."
-last_updated: 2026-11-16
 review_schedule: quarterly
 owner: rysweet
 doc_type: reference
@@ -21,7 +20,6 @@ its argv. This page lists the channel each launch path uses, the files
 amplihack writes, the checks that run before a launch, and the errors a user
 can see. For the reasons behind the rule, see
 [Why Prompt Text Stays Out of argv](../concepts/prompt-text-out-of-argv.md).
-Issue: [#2030](https://github.com/rysweet/amplihack-rs/issues/2030).
 
 ## Contents
 
@@ -40,7 +38,6 @@ Issue: [#2030](https://github.com/rysweet/amplihack-rs/issues/2030).
 - [Docker launches](#docker-launches)
 - [Environment variables](#environment-variables)
 - [Errors](#errors)
-- [Behaviour changes](#behaviour-changes)
 - [What argv still contains](#what-argv-still-contains)
 - [Tests](#tests)
 
@@ -56,47 +53,47 @@ For every agent CLI child (`claude`, `codex`, `copilot`, `amplifier`,
 - if none of those channels exists for the binary, the launch fails.
   amplihack never falls back to argv.
 
-No setting puts a prompt back in argv. `AMPLIHACK_PROMPT_DELIVERY=argv` is no
-longer an accepted value: amplihack treats it as unrecognised, logs a warning
-and uses `auto`. This matters because the variable is inherited by every
-nested step, so one export used to put every prompt below it back within reach
-of `pkill -f`.
+No setting puts a prompt back in argv. `AMPLIHACK_PROMPT_DELIVERY=argv` is not
+an accepted value: amplihack treats it as unrecognised, logs a warning and
+uses `auto`. This matters because the variable is inherited by every nested
+step, so one export would otherwise put every prompt below it within reach of
+`pkill -f`.
 
 ## Channels by launch path
 
-| Launch path | Before #2030 | After #2030 |
-| --- | --- | --- |
-| `amplihack claude`, `amplihack launch` (contract) | `--append-system-prompt <contract text>` | `--append-system-prompt-file <home>/private/system-prompt-append.md` |
-| `amplihack claude -- -p <task>` (nested, as in recipes) | `-p <task>` passed through | bare `-p`, task on stdin |
-| `amplihack claude -- --system-prompt <text>` | passed through | `--system-prompt-file <per-session file>` |
-| `amplihack claude -- --append-system-prompt <text>` | passed through | `--append-system-prompt-file <per-session file>`; amplihack's contract is not added |
-| Recipe agent steps (the agent CLI child) | `-p <brief> --system-prompt <agent md>` | bare `-p` with the brief on stdin, `--system-prompt-file <per-session file>` (rewritten by `amplihack claude`) |
-| Recipe agent steps (the `amplihack claude` wrapper process) | brief in argv | `--system-prompt-file <path>` and a bare `-p`, with the brief on the wrapper's stdin. The runner reports `agent_prompt_file_v1`; see [Recipe agent steps](#recipe-agent-steps) |
-| Recipe agent steps (the `amplihack codex` wrapper process) | brief in argv | `exec --output-last-message <path>` and `-`, with the brief on stdin |
-| Recipe agent steps (the `amplihack copilot` wrapper process) | brief in argv | `--add-dir <dir>` and `-p <pointer sentence>` naming the prompt file |
-| Auto-mode turn, Claude | stdin above 4096 bytes, argv below | stdin at every size |
-| Auto-mode turn, Codex | argv below 4096 bytes | `codex exec -`, prompt on stdin |
-| Auto-mode turn, Copilot | file reference above 4096 bytes, argv below | pointer sentence at every size, with `--add-dir <private dir>` |
-| Fleet and remote launches | `--prompt-file`, prompt on stdin (#1570) | unchanged; the remote file is created under `umask 077` and the started auto-mode child follows the auto-mode rows above |
-| `amplihack copilot -- -p <text>` (also `--prompt`, `-i`, `--interactive`) | passed through | the flag and the pointer sentence, with `--add-dir <private dir>` (no `--add-dir` under the external LiteLLM gateway); see [Passthrough rewrite for `amplihack codex` and `amplihack copilot`](#passthrough-rewrite-for-amplihack-codex-and-amplihack-copilot) |
-| `amplihack gemini -- -p <text>` (also `--prompt`), the recipe runner's `-p` pointer, and an auto-mode Gemini turn | passed through | `-p` and the pointer sentence naming a private 0600 copy (amplihack's contract, then the task, then any operator guidance), with `--include-directories <private dir>`. The runner's own file is never handed over. `--add-dir` becomes `--include-directories`. `--approval-mode yolo` is added unless the caller chose an approval mode (auto-mode passes it itself), and `--skip-trust` is added whatever the approval mode unless the caller passed it or set `GEMINI_CLI_TRUST_WORKSPACE`. See [Gemini Agent Binary Reference](gemini-agent-binary.md) (issue #3819) |
-| `amplihack agy -- -p <text>` (also `--print` and `--prompt`), the recipe runner's `-p` pointer, and an auto-mode agy turn | passed through | the prompt flag and the pointer sentence naming a private 0600 copy (amplihack's contract, then the task, then any operator guidance), with `--add-dir <private dir>`. The runner's own file is never handed over. `--dangerously-skip-permissions` is added unless the caller passed it or `--mode`. See [agy Agent Binary Reference](agy-agent-binary.md) (issue #3827) |
-| `amplihack codex -- exec <text>` (also `exec review`, `exec resume`, `exec fork`, top-level `review`) | passed through | `-` in place of `<text>`, prompt on stdin |
-| `amplihack codex -- '<prompt>'` (interactive first prompt), `amplihack codex -- resume <session> <text>`, `amplihack codex -- fork <session> <text>` | positional argv | unchanged; documented exception (see [What argv still contains](#what-argv-still-contains)) |
-| Auto-mode turn, Amplifier (`amplifier run`) | argv below 4096 bytes | pointer sentence |
-| `amplihack amplifier -- run <prompt>` | passed through | unchanged; documented exception (see [What argv still contains](#what-argv-still-contains)) |
-| `llm_client` (Claude) | argv below 4096 bytes | stdin |
-| `llm_client` (Copilot) | argv below 4096 bytes | pointer sentence |
-| `llm_client` (unknown launcher) | argv | error: `NoSafeChannel` |
-| `claude_process` (orchestration) | stdin above 4096 bytes | stdin |
-| `platform_cli` Claude delegate | `claude -p <prompt>` | `claude -p`, prompt on stdin |
-| `platform_cli` `amplifier run` | prompt in argv | pointer sentence |
-| `platform_cli` `gh copilot suggest` | prompt in argv | error: no safe channel (it reads neither stdin nor files) |
-| `copilot_strategy` (`gh copilot --prompt`) | prompt in argv | pointer sentence with `--add-dir <private dir>` |
-| `amplihack-turn` Copilot turn (`build_turn_argv`, Signal chat) | `-p <message>` | `-p <pointer sentence>` with `--add-dir <private dir>`; the file is removed after the turn |
-| `quality-loop.yaml` (three `amplihack copilot -p` calls) | `-p "$PROMPT"` | pointer sentence to a 0600 file, removed by an `EXIT` trap |
-| Interactive first prompt, `amplihack claude -- '<prompt>'` | positional argv | unchanged; out of scope (see [What argv still contains](#what-argv-still-contains)) |
-| litellm preflight probes | fixed probe strings | unchanged; the strings hold no prompt or contract text |
+| Launch path | Channel |
+| --- | --- |
+| `amplihack claude`, `amplihack launch` (contract) | `--append-system-prompt-file <home>/private/system-prompt-append.md` |
+| `amplihack claude -- -p <task>` (nested, as in recipes) | bare `-p`, task on stdin |
+| `amplihack claude -- --system-prompt <text>` | `--system-prompt-file <per-session file>` |
+| `amplihack claude -- --append-system-prompt <text>` | `--append-system-prompt-file <per-session file>`; amplihack's contract is not added |
+| Recipe agent steps (the agent CLI child) | bare `-p` with the brief on stdin, `--system-prompt-file <per-session file>` (rewritten by `amplihack claude`) |
+| Recipe agent steps (the `amplihack claude` wrapper process) | `--system-prompt-file <path>` and a bare `-p`, with the brief on the wrapper's stdin. The runner reports `agent_prompt_file_v1`; see [Recipe agent steps](#recipe-agent-steps) |
+| Recipe agent steps (the `amplihack codex` wrapper process) | `exec --output-last-message <path>` and `-`, with the brief on stdin |
+| Recipe agent steps (the `amplihack copilot` wrapper process) | `--add-dir <dir>` and `-p <pointer sentence>` naming the prompt file |
+| Auto-mode turn, Claude | stdin at every size |
+| Auto-mode turn, Codex | `codex exec -`, prompt on stdin |
+| Auto-mode turn, Copilot | pointer sentence at every size, with `--add-dir <private dir>` |
+| Fleet and remote launches | `--prompt-file`, prompt on stdin; the remote file is created under `umask 077` and the started auto-mode child follows the auto-mode rows above |
+| `amplihack copilot -- -p <text>` (also `--prompt`, `-i`, `--interactive`) | the flag and the pointer sentence, with `--add-dir <private dir>` (no `--add-dir` under the external LiteLLM gateway); see [Passthrough rewrite for `amplihack codex` and `amplihack copilot`](#passthrough-rewrite-for-amplihack-codex-and-amplihack-copilot) |
+| `amplihack gemini -- -p <text>` (also `--prompt`), the recipe runner's `-p` pointer, and an auto-mode Gemini turn | `-p` and the pointer sentence naming a private 0600 copy (amplihack's contract, then the task, then any operator guidance), with `--include-directories <private dir>`. The runner's own file is never handed over. `--add-dir` becomes `--include-directories`. `--approval-mode yolo` is added unless the caller chose an approval mode (auto-mode passes it itself), and `--skip-trust` is added whatever the approval mode unless the caller passed it or set `GEMINI_CLI_TRUST_WORKSPACE`. See [Gemini Agent Binary Reference](gemini-agent-binary.md) |
+| `amplihack agy -- -p <text>` (also `--print` and `--prompt`), the recipe runner's `-p` pointer, and an auto-mode agy turn | the prompt flag and the pointer sentence naming a private 0600 copy (amplihack's contract, then the task, then any operator guidance), with `--add-dir <private dir>`. The runner's own file is never handed over. `--dangerously-skip-permissions` is added unless the caller passed it or `--mode`. See [agy Agent Binary Reference](agy-agent-binary.md) |
+| `amplihack codex -- exec <text>` (also `exec review`, `exec resume`, `exec fork`, top-level `review`) | `-` in place of `<text>`, prompt on stdin |
+| `amplihack codex -- '<prompt>'` (interactive first prompt), `amplihack codex -- resume <session> <text>`, `amplihack codex -- fork <session> <text>` | positional argv; documented exception (see [What argv still contains](#what-argv-still-contains)) |
+| Auto-mode turn, Amplifier (`amplifier run`) | pointer sentence |
+| `amplihack amplifier -- run <prompt>` | passed through; documented exception (see [What argv still contains](#what-argv-still-contains)) |
+| `llm_client` (Claude) | stdin |
+| `llm_client` (Copilot) | pointer sentence |
+| `llm_client` (unknown launcher) | error: `NoSafeChannel` |
+| `claude_process` (orchestration) | stdin |
+| `platform_cli` Claude delegate | `claude -p`, prompt on stdin |
+| `platform_cli` `amplifier run` | pointer sentence |
+| `platform_cli` `gh copilot suggest` | error: no safe channel (it reads neither stdin nor files) |
+| `copilot_strategy` (`gh copilot --prompt`) | pointer sentence with `--add-dir <private dir>` |
+| `amplihack-turn` Copilot turn (`build_turn_argv`, Signal chat) | `-p <pointer sentence>` with `--add-dir <private dir>`; the file is removed after the turn |
+| `quality-loop.yaml` (three `amplihack copilot -p` calls) | pointer sentence to a 0600 file, removed by an `EXIT` trap |
+| Interactive first prompt, `amplihack claude -- '<prompt>'` | positional argv; out of scope (see [What argv still contains](#what-argv-still-contains)) |
+| litellm preflight probes | fixed probe strings, which hold no prompt or contract text |
 
 Claude Code 2.1.319 lists both `--system-prompt-file` and
 `--append-system-prompt-file` in `claude --help`, so one minimum covers every
@@ -117,7 +114,7 @@ claude --model opus[1m] --append-system-prompt-file /home/alice/.amplihack/priva
 | Property | Value |
 | --- | --- |
 | Path | `<amplihack home>/private/system-prompt-append.md` |
-| Amplihack home | `AMPLIHACK_HOME` if set, non-empty and not a Git checkout (no `.git` directory, file or symlink at its root, #2361); otherwise `~/.amplihack` |
+| Amplihack home | `AMPLIHACK_HOME` if set, non-empty and not a Git checkout (no `.git` directory, file or symlink at its root); otherwise `~/.amplihack` |
 | Directory mode | `private/` is 0700, owned by the current user |
 | File mode | 0600, regular file, owned by the current user |
 | Written by | `ensure_contract_file(home)`, at launch, never at install |
@@ -161,7 +158,7 @@ binary; nothing is copied over ssh.
 ### When the contract is injected
 
 The gate `should_inject_system_prompt_append(binary_name, extra_args, opt_out)`
-is unchanged and pure. Injection happens only when all of these hold:
+is pure. Injection happens only when all of these hold:
 
 1. The binary maps to an `AgentBinary` whose `supports_append_prompt` is true
    (`claude`, `rusty`, `rustyclawd`).
@@ -173,8 +170,7 @@ is unchanged and pure. Injection happens only when all of these hold:
 > `--append-system-prompt-file` could not be confirmed, and the text form is
 > never used, so `contract_injection_applies` returns false for a binary named
 > `rusty` or `rustyclawd`, and for a `claude` launch that resolves to a file of
-> either name. The pure gate above is unchanged; the check is at the launch
-> site.
+> either name. This check is at the launch site, outside the pure gate.
 
 When the gate is true, `build_command_for_dir` must receive the contract path:
 
@@ -192,14 +188,16 @@ and no command is built. The command is never built with contract text instead.
 
 `--append-system-prompt-file` needs Claude Code **2.1.319** or later.
 
-| Constant | Value | Status |
+| Constant | Value | Covers |
 | --- | --- | --- |
-| `MIN_APPEND_PROMPT_FILE_VERSION` | `(2, 1, 319)` | Settled; also covers `--system-prompt-file`, which 2.1.319 lists in `--help` |
+| `MIN_APPEND_PROMPT_FILE_VERSION` | `(2, 1, 319)` | `--append-system-prompt-file`, and `--system-prompt-file`, which 2.1.319 lists in `--help` |
 
 The gate runs when amplihack is about to inject the contract, or when the
 passthrough rewrite produced a `*-file` flag. It does not run when the user has
 opted out with `AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1` and supplied no text flag
-to rewrite, or for Docker launches.
+to rewrite, or for Docker launches. The external LiteLLM gateway pins Claude
+Code 2.1.247, below the minimum, so a routed Claude launch needs
+`AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1`.
 
 How the version is found:
 
@@ -286,8 +284,8 @@ in memory until amplihack exits and is never written to the rerun buffer.
 The caller's own stdin follows the payload as described above. A regular
 file on stdin is rewound for each attempt, so every attempt receives the same
 bytes; a pipe's contents go to the first attempt only, and later attempts get
-`/dev/null` and so the payload alone, as when the agent read the pipe
-directly before #2030.
+`/dev/null` and so the payload alone, as when an agent has already read the
+pipe.
 
 `Rewritten` implements `Debug` by hand. It prints `stdin_payload: Some(<n bytes>)`
 and never the text.
@@ -311,8 +309,8 @@ step 3 succeeds.
 `amplihack codex` and `amplihack copilot` rewrite their passthrough arguments
 in the same launch step as `amplihack claude`
 (`crates/amplihack-cli/src/commands/launch/codex_copilot_rewrite.rs`). The
-stdin payload is delivered the same way: a piped stdin written by
-`spawn_stdin_writer`.
+stdin payload is delivered the same way, and input piped to amplihack follows
+it, as for `amplihack claude`.
 
 Codex (`rewrite_codex_passthrough`):
 
@@ -358,7 +356,7 @@ rather than pass the arguments through, because passing them through would
 put the prompt on Codex's argv: an option a later Codex added, followed by a
 word, and a plain-`exec` `--image` that took more than one value with no
 prompt left. Each error says how to write the command so it is unambiguous. The flags added for recipe agent steps
-(#1985, #2317) go directly after `exec`, so `exec <text>` reaches Codex as
+ go directly after `exec`, so `exec <text>` reaches Codex as
 `exec --sandbox danger-full-access --dangerously-bypass-hook-trust -`.
 
 Interactive Codex is not rewritten. The first positional of a bare `codex` is
@@ -423,8 +421,7 @@ SIGKILL.
 ## Automatic prompt delivery never selects argv
 
 `amplihack_utils::prompt_delivery` decides the channel for every launch path
-except the passthrough rewrite. The 4096-byte threshold is gone: prompt size no
-longer affects the choice.
+except the passthrough rewrite. Prompt size does not affect the choice.
 
 | `AMPLIHACK_PROMPT_DELIVERY` | Order tried | If nothing fits |
 | --- | --- | --- |
@@ -476,8 +473,6 @@ pub fn deliver(
     caps: &DeliveryCaps,
 ) -> std::io::Result<DeliveryHandle>;
 ```
-
-`AUTO_TEMPFILE_THRESHOLD_BYTES` has been removed.
 
 `NoSafeChannel`'s `Display` text is fixed and contains no prompt text.
 Callers return it to their own caller; none of them retries the launch with
@@ -543,16 +538,17 @@ remove the file before the agent reads it.
 
 The Codex row in `flag_matrix.rs` sets `supports_prompt_stdin` and
 `supports_prompt_file_reference` to true. Codex gets no contract injection,
-because it has no append-prompt capability; that is unchanged.
+because it has no append-prompt capability.
 
 ## Copilot
 
 Copilot has no stdin prompt channel and no system-prompt file flag. Every
 Copilot prompt uses the pointer sentence, and the launch adds
 `--add-dir <private dir>` naming only the per-prompt 0700 directory, never a
-parent such as `$TMPDIR`. Copilot gets no contract, as before.
+parent such as `$TMPDIR`. Copilot gets no contract. Under the external LiteLLM
+gateway, whose launch policy forbids `--add-dir`, the launch omits it.
 
-The pointer sentence is `FILE_REFERENCE_TEMPLATE`, unchanged:
+The pointer sentence is `FILE_REFERENCE_TEMPLATE`:
 
 ```text
 Read and follow the complete instructions in the file {path}. Its contents are the task prompt.
@@ -564,7 +560,7 @@ rejected, so the sentence cannot be split.
 ## Recipe agent steps
 
 The recipe runner starts an agent step through an `amplihack <cli>` wrapper.
-Since recipe-runner-rs v0.7.0, which reports `agent_prompt_file_v1`, neither
+With recipe-runner-rs v0.7.0 or later, which reports `agent_prompt_file_v1`, neither
 the wrapper nor the agent CLI below it has the step's brief in argv, whatever
 its size.
 
@@ -576,7 +572,7 @@ its size.
 
 The prompt file lives in the attempt's own 0700 temporary directory at mode
 0600. `--system-prompt-file` replaces the CLI's default system prompt, as
-`--system-prompt <text>` did; it is not the appending
+`--system-prompt <text>` does; it is not the appending
 `--append-system-prompt-file`. Whatever follows the bare `-p` is another flag
 or nothing, so neither the wrapper nor the CLI takes it as the prompt.
 
@@ -669,38 +665,6 @@ All of these exit non-zero before the agent is spawned. None of them echo the
 prompt, brief or contract text, in the message, a log line, a tracing span or a
 panic payload.
 
-## Behaviour changes
-
-- `Auto` delivery no longer puts short prompts in argv.
-- `AMPLIHACK_PROMPT_DELIVERY=argv` is no longer accepted; it logs a warning and
-  behaves as `auto`.
-- Copilot and Codex still get no system contract.
-- Claude Code older than 2.1.319 fails to launch through amplihack unless
-  `AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1` is set.
-- `amplihack claude -- -p <text>` with stdin piped from the caller used to
-  concatenate the two; the child now receives only `<text>`. The recipe runner
-  does not pipe stdin into Claude steps.
-- A `-p` prompt that begins with `-` must use `--print=<text>`.
-- `llm_client` returns an error for an unknown launcher instead of using argv.
-- Auto-mode Copilot turns pass `--add-dir <private dir>`, except under the
-  external LiteLLM gateway, whose launch policy forbids `--add-dir`.
-- The external LiteLLM gateway pins Claude Code 2.1.247, below 2.1.319, so a
-  routed Claude launch needs `AMPLIHACK_NO_SYSTEM_PROMPT_APPEND=1`.
-- Launcher-built interactive `codex` launches with a first prompt receive the
-  pointer sentence; the 96 KiB interactive limit is gone.
-- Input piped to amplihack is still passed on when the prompt moves to
-  stdin. For `git diff | amplihack claude -p "review this"` and
-  `git diff | amplihack codex -- exec "review this"`, when amplihack's stdin
-  is a pipe, a socket or a non-empty file, the agent's stdin carries the
-  prompt, a blank line, then the piped input unchanged, copied as it arrives.
-  The agent sees end of input when the caller closes the pipe, as it would
-  reading the pipe itself. Codex used to wrap piped input in a `<stdin>`
-  block after the prompt; it now reads prompt and input as one text. A pipe
-  whose writer never closes after the agent exits does not hold amplihack
-  open: the copying thread is left behind and ends with the process.
-- `amplihack copilot -- -p <text>` passes Copilot the pointer sentence and
-  `--add-dir <private dir>` instead of the text.
-
 ## What argv still contains
 
 These are not prompt text and stay in argv: model names, working directories,
@@ -713,12 +677,12 @@ Five cases keep text in a process's argv. In each the text is on a command
 line the caller wrote themselves, not one amplihack built for a child it
 launched:
 
-| Case | Why | Tracking |
+| Case | Why | Status |
 | --- | --- | --- |
 | A Docker launch, `amplihack claude --docker -p '<text>'` | The host `docker` process receives the arguments before the rewrite, because the per-session files are host paths the container cannot see. The text is already in the caller's own `amplihack` argv | Accepted risk; a fix needs the private file mounted into the container |
-| `amplihack claude -- '<prompt>'` (interactive first prompt) | The text is in the wrapper's own argv, which the caller supplied, and interactive Claude cannot read its first prompt from stdin | [#2116](https://github.com/rysweet/amplihack-rs/issues/2116) (interactive `--prompt-file`) |
-| `amplihack codex -- '<prompt>'` (interactive first prompt) | The text is in the wrapper's own argv, which the caller supplied. The first positional of a bare `codex` may be a subcommand, and that list changes between Codex releases, so the rewrite cannot tell a prompt from a subcommand. `amplihack codex -- exec <text>` and `amplihack codex -- review <text>` are rewritten | [#2116](https://github.com/rysweet/amplihack-rs/issues/2116) |
-| `amplihack codex -- resume <session> '<prompt>'` and `amplihack codex -- fork <session> '<prompt>'` (top-level, interactive) | The text is in the wrapper's own argv, which the caller supplied. Both start an interactive Codex session whose terminal UI owns stdin, and their help (codex-cli 0.166.0) offers no `-` or stdin form for the prompt, so there is no other channel. The non-interactive `exec resume` and `exec fork` are rewritten | [#2116](https://github.com/rysweet/amplihack-rs/issues/2116) |
+| `amplihack claude -- '<prompt>'` (interactive first prompt) | The text is in the wrapper's own argv, which the caller supplied, and interactive Claude cannot read its first prompt from stdin | Open limitation; interactive launches have no `--prompt-file` |
+| `amplihack codex -- '<prompt>'` (interactive first prompt) | The text is in the wrapper's own argv, which the caller supplied. The first positional of a bare `codex` may be a subcommand, and that list changes between Codex releases, so the rewrite cannot tell a prompt from a subcommand. `amplihack codex -- exec <text>` and `amplihack codex -- review <text>` are rewritten | Open limitation |
+| `amplihack codex -- resume <session> '<prompt>'` and `amplihack codex -- fork <session> '<prompt>'` (top-level, interactive) | The text is in the wrapper's own argv, which the caller supplied. Both start an interactive Codex session whose terminal UI owns stdin, and their help (codex-cli 0.166.0) offers no `-` or stdin form for the prompt, so there is no other channel. The non-interactive `exec resume` and `exec fork` are rewritten | Open limitation |
 | `amplihack amplifier -- run <prompt>` | The text is in the wrapper's own argv, which the caller supplied. Upstream documents only `amplifier run [OPTIONS] [PROMPT]`, with no option arity table, so the rewrite cannot find the prompt safely. No bundled recipe uses this form; amplihack's own Amplifier launches (auto mode, `platform_cli`) use the pointer sentence | Accepted; use `--auto --prompt-file` |
 
 To start an interactive or auto-mode session without prompt text in any argv,
@@ -730,18 +694,18 @@ use `--prompt-file` with `--auto`; see
 | Test file | What it checks |
 | --- | --- |
 | `crates/amplihack-cli/tests/issue_2030_no_prompt_in_argv.rs` | Each launch path with a stub agent on `PATH`: argv has no sentinel phrase and no `tail -f /dev/null`; each `*-file` path is a regular 0600 file in a 0700 directory and holds the sentinel; stdin payloads arrive on stdin; per-session files are gone after exit 0, exit 1 and SIGTERM; version gate cases 2.1.318, unparseable and missing; contract file repair for 0644, wrong content and a symlink (the symlink target is unchanged); `private/` as a symlink or foreign-owned fails; a home path with a newline is rejected; no error path echoes the sentinel. The passthrough forms run through the real binary: `amplihack codex -- exec <text>` (plain, with `--json`, and after `--`) gives Codex argv ending in `-`, the text on stdin, and a `/proc/<pid>/cmdline` without the text; `exec -` is unchanged; two prompts fail before any spawn; `exec review --commit <sha>` is unchanged, while `exec review --base main <text>` and `exec fork <id> -i a.png <text>` end in `-` with the text on stdin; a caller's piped stdin reaches the agent after the prompt and a blank line, for Claude `-p` and `codex exec`, and a null stdin adds nothing; under the gateway, `-p` with `AMPLIHACK_COPILOT_NO_ALLOW_ALL=1` is refused before any spawn, and `-p --allow-all-tools` launches with `--allow-all-paths`, no `--add-dir`, and a pointer file the stub can read; `amplihack copilot -- -p`, `--prompt` and `-i` give the pointer sentence and an `--add-dir` naming only its private directory. `auto_mode_codex_turn_reads_stdin` and `auto_mode_copilot_turn_uses_pointer` cover only the `--auto --prompt-file` path |
-| `crates/amplihack-cli/tests/issue_2030_guards.rs` | Fails CI if any production code calls a `select_mode(` other than `try_select_mode(` (the old selector that answered `Argv` is removed), if any code under `crates/` builds `--append-system-prompt` followed by text, if any bundled recipe passes inline text to `-p` or `exec`, if a bundle file sets `AMPLIHACK_PROMPT_DELIVERY`, or if a `quality-loop.yaml` Copilot call lacks its private directory and `EXIT` trap |
+| `crates/amplihack-cli/tests/issue_2030_guards.rs` | Fails CI if any production code calls a `select_mode(` other than `try_select_mode(` if any code under `crates/` builds `--append-system-prompt` followed by text, if any bundled recipe passes inline text to `-p` or `exec`, if a bundle file sets `AMPLIHACK_PROMPT_DELIVERY`, or if a `quality-loop.yaml` Copilot call lacks its private directory and `EXIT` trap |
 | `crates/amplihack-cli/src/commands/launch/tests_issue_2030_contract.rs` | A 0644 contract file is repaired to 0600; a symlink is replaced and its target left unchanged; a foreign-owned `private/` is refused; two concurrent first launches both end with one complete file |
 | `crates/amplihack-cli/src/commands/launch/tests_passthrough_rewrite.rs` | Every row of the rewrite table; repeated flags are errors; `format!("{:?}", rewritten)` does not contain the sentinel |
 | `crates/amplihack-cli/src/commands/launch/tests_codex_exec_args.rs` | Each Codex option table equals the options listed in the saved codex-cli 0.166.0 help for its scope (root, `exec`, `exec review`, `exec resume`, `exec fork`, top-level `review`), with arity; `--image` is variadic only under plain `exec`; clap's attached-value, lone-`-` and `--` rules; unknown options followed by a word and missing values are refused without echoing the word |
 | `crates/amplihack-cli/src/commands/launch/tests_codex_copilot_rewrite.rs` | Every row of the Codex and Copilot passthrough tables: `exec <text>`, its `review`, `resume`, `fork` and `--` forms, and top-level `review <text>` put `-` in place of the text and the text in the payload; option values are not prompts, including `exec review --base/--commit/--title`, `--cyber-access-program`, and the single `-i` value under `exec fork` and `exec resume`; an ambiguous variadic `--image` or unknown option is an error that names no text; on a terminal `--allow-all-tools` gives no path access and a gateway `-p` launch is refused; `exec -`, interactive Codex, top-level `resume` and `fork`, and other subcommands are unchanged; two prompts are an error that names no text; Copilot pointer files are 0600 in a 0700 directory named by `--add-dir`, removed on drop |
 | `crates/amplihack-cli/src/commands/agent/tests_cmdline_issue_2030.rs` | The `/proc` argv parser recognises bare `-p` with `*-file` flags as print mode |
 | `crates/amplihack-utils/tests/prompt_delivery_issue_2030.rs` | `Auto` never returns `Argv` at any size; `AMPLIHACK_PROMPT_DELIVERY=argv` maps to `auto` and the prompt is not in argv; `NoSafeChannel` text is stable |
-| `crates/amplihack-launcher/tests/prompt_delivery_issue_2030.rs` | `codex exec -` gets stdin; interactive Codex, Copilot and Amplifier get the pointer sentence and `--add-dir` for the private directory only. The old 96 KiB and "requires terminal stdin" tests are rewritten as pointer-delivery tests |
+| `crates/amplihack-launcher/tests/prompt_delivery_issue_2030.rs` | `codex exec -` gets stdin; interactive Codex, Copilot and Amplifier get the pointer sentence and `--add-dir` for the private directory only. |
 | `crates/amplihack-delegation/tests/platform_cli_issue_2030.rs` | Each delegate's argv holds no sentinel |
 | `crates/amplihack-remote/src/script/issue_2030_tests.rs` | The remote script passes `--prompt-file` and creates the file under `umask 077` |
 | `crates/amplihack-turn/src/turn.rs` (unit test) | `build_turn_argv` returns argv with no message text: `-p` is followed by the pointer sentence, `--add-dir` names only the per-turn 0700 directory, and the file is gone after the turn. The `no_argv_append_text` guard does not catch `-p <text>`, so this test is the one that covers the Signal chat turn |
-| `crates/amplihack-cli/tests/system_prompt_append_fragment.rs` | Updated. The assertion at line 125 that the contract header contains "process table" or "visible" is replaced, because the new header says neither; it now checks that the header names `--append-system-prompt-file` |
+| `crates/amplihack-cli/tests/system_prompt_append_fragment.rs` | The contract header names `--append-system-prompt-file` |
 | `STUB` in `issue_2030_no_prompt_in_argv.rs` | The stub `claude`, `codex` and `copilot`, written into each test's isolated `PATH`. Driven by `STUB_VERSION`, `STUB_EXIT` and `STUB_SLEEP`; logs argv, a copy of its own `/proc/$$/cmdline`, stdin, and `stat` of every path after a `*-file` or `--add-dir` flag and in a pointer sentence |
 
 Every test runs under `isolated(..)` and never touches the real `~/.claude`,
