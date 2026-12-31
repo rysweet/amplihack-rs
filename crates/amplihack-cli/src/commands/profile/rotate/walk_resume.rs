@@ -70,11 +70,10 @@ pub(in crate::commands::profile::rotate) fn resume_walk(
             *probe = p;
         }
     }
-    // A change in the shared live records can send the gate to a queued
-    // login. Only untouched, carried readings (or no reading) still need
-    // a walk read. Keep the gate's answers and failure labels instead.
+    // The gate can try a queued login or one carried across a limit
+    // event. Keep its answer in place of the queued read or old reading.
     walk.labels = std::mem::take(&mut extra.labels).into_iter().collect();
-    walk.queue.retain(|name| {
+    let mut untouched = |name: &ProfileName| {
         let rejected =
             walk.walked.rejected.contains(name) || walk.walked.entries.refused.contains(name);
         let probe = probes.remove(name);
@@ -84,7 +83,9 @@ pub(in crate::commands::profile::rotate) fn resume_walk(
         walk.got
             .push((name.clone(), probe.unwrap_or_else(Probed::failed)));
         false
-    });
+    };
+    walk.queue.retain(&mut untouched);
+    walk.carried.retain(|(name, _)| untouched(name));
     // The first batch may have already confirmed a second target.
     let confirmed = walk
         .got

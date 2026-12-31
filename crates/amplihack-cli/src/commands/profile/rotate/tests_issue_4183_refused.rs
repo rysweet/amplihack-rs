@@ -116,22 +116,29 @@ fn successive_refusals_exhaust_the_walk_and_report_no_room() {
     });
 }
 
+fn take_aspen_after_measurement(c: &mut Ctx) -> tempfile::TempDir {
+    use crate::commands::profile::rotate::prelude::shared_live::{self, SharedLive};
+
+    let dir = tempfile::tempdir().unwrap();
+    c.settings.shared_live = SharedLive::of(Some(dir.path()));
+    c.measure = Some(|ctx, snap| {
+        let m = measure(ctx, snap)?;
+        let dir = ctx.settings.shared_live.dir().unwrap();
+        shared_live::write(dir, "other.json", Some("aspen"), clock()).unwrap();
+        Ok(m)
+    });
+    dir
+}
+
 /// Another rotator takes aspen after the walk pauses. The gate tries
 /// birch on its held reading before it returns to aspen. Both are refused.
 fn gate_tried_birch(birch: impl FnOnce(i64), count: usize) {
-    use crate::commands::profile::rotate::prelude::shared_live::{self, SharedLive};
+    use crate::commands::profile::rotate::prelude::shared_live;
 
     let f = fleet(&["aspen", "birch", "cedar"], &[]);
     private_run(&f, |t| {
         let mut c = model_watch(&f);
-        let dir = tempfile::tempdir().unwrap();
-        c.settings.shared_live = SharedLive::of(Some(dir.path()));
-        c.measure = Some(|ctx, snap| {
-            let m = measure(ctx, snap)?;
-            let dir = ctx.settings.shared_live.dir().unwrap();
-            shared_live::write(dir, "other.json", Some("aspen"), clock()).unwrap();
-            Ok(m)
-        });
+        let _dir = take_aspen_after_measurement(&mut c);
         keep(&mut c, "aspen", rd(t - 60, 10.0, 20.0), t - 60);
         keep(&mut c, "birch", rd(t - 60, 60.0, 30.0), t - 60);
         set("work", rd(t, 100.0, 20.0));
@@ -166,6 +173,35 @@ fn a_resumed_walk_skips_a_login_the_gate_read_and_found_spent() {
 #[test]
 fn a_resumed_walk_skips_a_login_that_refused_the_gate_read() {
     gate_tried_birch(|_| refuse("birch"), 2);
+}
+
+#[test]
+fn a_resumed_event_walk_keeps_the_gate_read_of_a_carried_login() {
+    use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
+
+    let f = fleet(&["aspen", "birch", "cedar"], &[]);
+    private_run(&f, |t| {
+        let mut c = model_watch(&f);
+        let _dir = take_aspen_after_measurement(&mut c);
+        c.event = true;
+        f.limit("work", SPEND_LIMIT, t + 3600);
+        keep(&mut c, "birch", rd(t - 60, 20.0, 30.0), t - 60);
+        set("work", rd(t, 20.0, 20.0));
+        set("aspen", rd(t, 10.0, 20.0));
+        for who in ["birch", "cedar", "spare"] {
+            set(who, rd(t, 96.0, 30.0));
+        }
+        spent_model_week(&mut c);
+        let outcome = cycle(&mut c, t, Mode::Watch);
+        let log = f.log();
+        assert_eq!(
+            ["aspen", "birch", "cedar", "spare"].map(reads),
+            [1, 1, 1, 1],
+            "{log}"
+        );
+        assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
+        assert!(f.live_is("work"), "{log}");
+    });
 }
 
 /// The batch reads birch and rechecks aspen. Aspen wins on room but
