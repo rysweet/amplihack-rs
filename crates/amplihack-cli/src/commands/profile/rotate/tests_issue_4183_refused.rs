@@ -177,6 +177,11 @@ fn a_resumed_walk_skips_a_login_that_refused_the_gate_read() {
 
 #[test]
 fn a_resumed_event_walk_keeps_the_gate_read_of_a_carried_login() {
+    carried_gate_read(|t| set("birch", rd(t, 96.0, 30.0)), 4);
+}
+
+/// The gate tries a carried reading for birch before the walk exhausts its queue.
+pub(super) fn carried_gate_read(birch: impl FnOnce(i64), answered: usize) {
     use crate::commands::profile::rotate::spend_blocks::SPEND_LIMIT;
 
     let f = fleet(&["aspen", "birch", "cedar"], &[]);
@@ -188,7 +193,8 @@ fn a_resumed_event_walk_keeps_the_gate_read_of_a_carried_login() {
         keep(&mut c, "birch", rd(t - 60, 20.0, 30.0), t - 60);
         set("work", rd(t, 20.0, 20.0));
         set("aspen", rd(t, 10.0, 20.0));
-        for who in ["birch", "cedar", "spare"] {
+        birch(t);
+        for who in ["cedar", "spare"] {
             set(who, rd(t, 96.0, 30.0));
         }
         spent_model_week(&mut c);
@@ -201,6 +207,10 @@ fn a_resumed_event_walk_keeps_the_gate_read_of_a_carried_login() {
         );
         assert_eq!(outcome, CycleOutcome::Alerted, "{log}");
         assert!(f.live_is("work"), "{log}");
+        assert!(
+            log.contains(&format!("wake: swap due, read {answered} of 4 plan logins")),
+            "{log}"
+        );
     });
 }
 

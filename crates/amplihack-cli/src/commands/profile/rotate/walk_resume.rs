@@ -85,7 +85,17 @@ pub(in crate::commands::profile::rotate) fn resume_walk(
         false
     };
     walk.queue.retain(&mut untouched);
-    walk.carried.retain(|(name, _)| untouched(name));
+    walk.carried.retain(|(name, _)| {
+        if untouched(name) {
+            return true;
+        }
+        // A login carried across an event skipped the queue. Count the attempt
+        // even if it failed. Only an answer counts as a read in due::finish.
+        if !walk.plan.contains(name) && !snap.decision_overflow().iter().any(|e| &e.name == name) {
+            walk.plan.push(name.clone());
+        }
+        false
+    });
     // The first batch may have already confirmed a second target.
     let confirmed = walk
         .got

@@ -184,14 +184,10 @@ fn walk_past_a_failed_read(work: f64, reads: (usize, usize, usize), counted: &st
         refuse("aspen");
         set("birch", rd(t, 50.0, 30.0));
         set("spare", rd(t, 10.0, 30.0));
-        assert_eq!(
-            cycle(&mut c, t, Mode::Watch),
-            CycleOutcome::Swapped,
-            "{}",
-            f.log()
-        );
-        assert_eq!(plan_reads(), reads, "{}", f.log());
+        let outcome = cycle(&mut c, t, Mode::Watch);
         let log = f.log();
+        assert_eq!(outcome, CycleOutcome::Swapped, "{log}");
+        assert_eq!(plan_reads(), reads, "{log}");
         assert!(log.contains(&format!("wake: swap due, {counted}")), "{log}");
     });
 }
@@ -204,6 +200,11 @@ fn a_full_walk_counts_only_the_plan_reads_with_an_answer() {
 #[test]
 fn an_early_stop_counts_only_the_plan_reads_with_an_answer() {
     walk_past_a_failed_read(100.0, (1, 1, 0), "read 1 of 3");
+}
+
+#[test]
+fn a_failed_gate_read_of_a_carried_login_counts_only_toward_the_plan_total() {
+    refused::carried_gate_read(|_| refuse("birch"), 3);
 }
 
 /// A week at 100% for one model alone reads as `Exhausted`, yet the live
