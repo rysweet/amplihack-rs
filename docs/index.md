@@ -77,7 +77,7 @@ Task(subagent_type='guide', prompt='I am new to amplihack. Teach me the basics.'
 
 The guide agent will walk you through workflows, prompting strategies, and hands-on exercises (60-90 minutes).
 
-### Plugin Architecture ⭐ NEW
+### Plugin Architecture
 
 Centralized plugin system that works across all your projects:
 
@@ -539,7 +539,7 @@ Specialized AI agents and tools for every development task.
 - **Multi-SDK Comparison**: 4-way eval comparison across Copilot, Claude, Microsoft Agent Framework, and mini SDK
 - **Current Score**: 97.5% overall median (L1-L7, 3-run median, mini SDK)
 
-### Memory-Enabled Agents ⭐ NEW
+### Memory-Enabled Agents
 
 **Learning agents that improve through experience and persist knowledge across sessions.**
 
@@ -567,7 +567,7 @@ Specialized AI agents and tools for every development task.
 3. **Bug Predictor** - Predicts likely bug locations based on learned characteristics
 4. **Performance Optimizer** - Learns performance anti-patterns and optimization techniques
 
-### Meta-Agentic Task Delegation ⭐ NEW
+### Meta-Agentic Task Delegation
 
 **Run AI agents in isolated subprocess environments with automatic validation and evidence collection.**
 
@@ -668,7 +668,7 @@ Execute complex tasks with simple slash commands.
 
 Persistent memory systems and knowledge management.
 
-### 5-Type Memory System ⭐ NEW
+### 5-Type Memory System
 
 Psychological memory model with episodic, semantic, procedural, prospective, and working memory:
 
@@ -720,7 +720,7 @@ amplihack query-code functions --file <path>
 
 - [External Knowledge Integration](external_knowledge_integration.md) - Import external data sources
 
-### Distributed Hive Mind ⭐ NEW
+### Distributed Hive Mind
 
 Multi-agent distributed memory system enabling agents to share knowledge across a gossip-based graph network.
 
@@ -761,7 +761,7 @@ Complete code indexing and analysis with multi-language support:
 
 Specific features and third-party integrations.
 
-### Native Binary Trace Logging ⭐ NEW
+### Native Binary Trace Logging
 
 Optional request/response logging using Anthropic's native Claude binary:
 
@@ -784,7 +784,7 @@ Intelligent guidance system that prevents common mistakes:
 - [Migration Guide v0.9.1](features/power-steering/migration-v0.9.1.md) - Upgrade guide
 - [Changelog v0.9.1](features/power-steering/changelog-v0.9.1.md) - Infinite loop fix release notes
 
-**Compaction Handling** ⭐ NEW
+**Compaction Handling**
 
 Robust handling of conversation compaction in long sessions:
 
@@ -897,12 +897,11 @@ Fix common issues and learn from past solutions.
 
 ### Troubleshooting
 
-- [Troubleshooting guides](troubleshooting/README.md) - Find symptoms and remedies
 - [Troubleshooting Guides](troubleshooting/README.md) - Common problems and fixes
 - [Memory Consent Issues](troubleshooting/memory-consent-issues.md) - Fix prompt, timeout, and detection problems
 - [Memory-Enabled Agents Issues](troubleshooting/memory-enabled-agents.md) - Fix memory persistence, pattern recognition, and learning problems
 - [Platform Bridge Troubleshooting](troubleshooting/platform-bridge.md) - Fix platform detection and CLI issues
-- [Stop Hook Exit Hang](troubleshooting/stop-hook-exit-hang.md) - Fix 10-13s hang on exit (resolved v0.9.1)
+- [Stop Hook Exit Hang](troubleshooting/stop-hook-exit-hang.md) - Fix 10-13s hang on exit
 
 ### Documentation Guides
 

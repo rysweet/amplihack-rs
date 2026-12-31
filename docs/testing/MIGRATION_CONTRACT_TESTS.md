@@ -47,27 +47,9 @@ constraint.
 ### `python_remote_tree_is_deleted_after_native_port`
 
 **Constraint**: No `.py` files may exist under
-`amplifier-bundle/tools/amplihack/remote/` after the Rust port.
-
-The 25 Python source files that previously implemented `amplihack remote` have
-been replaced by the `amplihack-remote` Rust crate.  This test ensures the
-Python tree is never re-introduced:
-
-```rust
-#[test]
-fn python_remote_tree_is_deleted_after_native_port() {
-    let remote_dir = repo_root().join("amplifier-bundle/tools/amplihack/remote");
-    let mut python_files = Vec::new();
-    collect_python_files(&remote_dir, &mut python_files);
-
-    assert!(
-        python_files.is_empty(),
-        "unexpected Python files under {}: {:#?}",
-        remote_dir.display(),
-        python_files
-    );
-}
-```
+`amplifier-bundle/tools/amplihack/remote/`. The `amplihack-remote` crate
+implements `amplihack remote`. The test collects Python files recursively
+and fails if it finds any.
 
 ---
 
@@ -97,21 +79,10 @@ assert_eq!(
     32_768,
     "remote start must persist memory_mb=32768 to match NODE_OPTIONS=--max-old-space-size=32768"
 );
-
-// Also verifies the default propagates when creating a session without an explicit override
-let state_file = tempfile::tempdir()
-    .expect("temp dir should be created")
-    .path()
-    .join("remote-state.json");
-let mut manager = SessionManager::new(Some(state_file)).expect("session manager should load");
-let session = manager
-    .create_session("vm-a", "check remote sessions", Some("auto"), Some(10), None)
-    .expect("valid session should be created");
-assert_eq!(
-    session.memory_mb, 32_768,
-    "sessions created without an override should persist the 32GB heap contract"
-);
 ```
+
+The test also creates a session without a memory override and checks that
+`session.memory_mb` is `32_768`.
 
 ---
 

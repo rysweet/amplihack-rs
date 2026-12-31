@@ -72,7 +72,7 @@ The reviewed inventory has 123 top-level and seven nested skills, 537 accessible
 
 New skills or model naming conventions require inventory and detector review. A passing regex guard does not establish semantic neutrality for unknown names or indirect configuration. Manual review includes every supporting file, exact contextual exceptions, provider contracts, and corresponding mirror guidance.
 
-The audit records the full skill inventory, accessible paths, link handling, preserved references and their reasons, validation evidence, tooling blockers, and staged and unstaged state. Static syntax checks are reported separately from SDK compatibility and live runtime validation. Existing unrelated differences between mirrors are preserved.
+The guard reads `amplifier-bundle/recipes/tests/skill-model-neutrality-audit.md` for the skill inventory. The audit records paths, link handling, exceptions and their reasons, validation evidence and tooling blockers. Static checks do not establish SDK compatibility or runtime behavior.
 
 ## Catalog API
 

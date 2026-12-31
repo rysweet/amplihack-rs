@@ -483,7 +483,7 @@ relevant guide. Keep the investigation log in the issue.
 2. **For batch operations** - Have amplihack build an agent with status tracking and iteration
 3. **For large systems** - Build smaller useful components first, then compose them
 4. **When stuck** - Don't give up, provide metacognitive strategies as context
-5. **After success** - Document learnings in DISCOVERIES.md for future reference
+5. **After success** - Record the solution in the relevant guide
 
 ### The Amplihack Philosophy
 
@@ -496,6 +496,6 @@ The challenges you overcome today become capabilities amplihack has tomorrow.
 ## Further Reading
 
 - **PHILOSOPHY.md** - Core principles and the Brick Philosophy
-- **DISCOVERIES.md** - Documented problems and solutions
+- [Troubleshooting](troubleshooting/README.md) - Problems and solutions
 - **`default-workflow` skill/recipe** - The multi-step development workflow
 - **agents/** - Specialized agent documentation

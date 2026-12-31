@@ -413,7 +413,7 @@ amplihack fleet auth vm-a    # Propagate auth tokens to a VM
 
 # From the Claude Code REPL (interactive session):
 /fleet scout                 # Same commands available as slash commands
-/fleet advance --session vm-b:rustyclawd
+/fleet advance --session vm-d:example-repo
 ```
 
 **Key capabilities:**

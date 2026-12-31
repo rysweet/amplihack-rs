@@ -6,19 +6,18 @@ even when its executable is missing from the launcher's search path.
 
 ## Quick Diagnosis
 
-Run these checks in the shell that launches amplihack.
+Check amplihack's npm prefix directly. The launcher searches its `bin`
+directory even when it is absent from `PATH`.
 
 ```bash
-npm list -g @github/copilot
-npm prefix -g
+npm list -g --prefix ~/.npm-global @github/copilot
+~/.npm-global/bin/copilot --version
 command -v copilot
-copilot --version
 ```
 
-On Linux and macOS, compare the path from `command -v` with the `bin`
-directory under the npm prefix. If that directory is missing from `PATH`,
-add it in the shell that starts amplihack. A child process cannot update
-its parent's environment.
+If you installed Copilot under another prefix, check `npm prefix -g`.
+On Linux and macOS, add that prefix's `bin` directory to `PATH` in the
+launching shell and verify the selected copy with `copilot --version`.
 
 ## Verification
 

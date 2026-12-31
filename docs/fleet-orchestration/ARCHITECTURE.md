@@ -171,12 +171,12 @@ amplihack fleet project remove <name>           # Remove a project
 
 ### Session Targeting
 
-Use `--session vm:session` to target a specific session across scout, advance,
-and dry-run commands:
+Use `--session vm:session` to target one session in scout, advance,
+or dry-run commands:
 
 ```bash
-amplihack fleet scout --session dev:cybergym-intg
-amplihack fleet advance --session dev:parallel-deploy-wk
+amplihack fleet scout --session vm-d:example-repo
+amplihack fleet advance --session vm-d:parallel-deploy-wk
 ```
 
 ### Default LLM Configuration

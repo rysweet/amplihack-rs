@@ -29,7 +29,7 @@ Ahoy! This be where ye learn to keep yer ship secure from digital pirates.
 
 ## Security Features Overview
 
-### Token Sanitization (NEW)
+### Token Sanitization
 
 Automatically detect and redact sensitive tokens from logs, errors, and debug output.
 
@@ -57,7 +57,7 @@ safe_msg = sanitizer.sanitize("Token: gho_abc123xyz")
 - [Token Sanitization Guide](./TOKEN_SANITIZATION_GUIDE.md) - Usage examples and patterns
 - [Security API Reference](./SECURITY_API_REFERENCE.md) - Complete API documentation
 
-### Model Validation (NEW)
+### Model Validation
 
 Unified model validation preventing routing conflicts and injection attacks.
 
@@ -80,7 +80,7 @@ Prevent path-traversal and metadata-injection attacks via unsanitized
 
 ---
 
-### Input Validation (NEW)
+### Input Validation
 
 Security-focused input validation for all external data.
 
@@ -92,7 +92,7 @@ Security-focused input validation for all external data.
 - Path traversal checks
 - Newline/null byte detection
 
-### Secure File Permissions (NEW)
+### Secure File Permissions
 
 Automatic secure permissions for sensitive files.
 

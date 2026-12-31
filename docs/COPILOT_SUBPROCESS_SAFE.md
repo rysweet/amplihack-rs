@@ -1,6 +1,6 @@
 # `amplihack copilot` — Subprocess-Safe Defaults
 
-**Scope:** `crates/amplihack-cli` — `Copilot` subcommand only (Codex / Amplifier subcommands unchanged)
+**Scope:** `crates/amplihack-cli` — `Copilot` subcommand only
 
 ## Overview
 
@@ -20,17 +20,16 @@ following are true:
 
 `AMPLIHACK_AGENT_BINARY` selects a CLI. It says nothing about whether someone
 is at the terminal and does **not** enable subprocess-safe mode.
-`AMPLIHACK_NONINTERACTIVE=1` for the runner, and every step runs with piped stdio.
+`amplihack recipe run` sets `AMPLIHACK_NONINTERACTIVE=1` for the runner.
+Each step runs with piped stdio.
 
 Detection happens once at dispatch time. The resolved value is propagated to
 all downstream code (including the docker launcher) so behavior is consistent
 end-to-end.
 
-> **Distinct from `is_noninteractive()`:** Subprocess-safe detection examines
-> all three standard streams (plus the explicit flag), while the older
-> `is_noninteractive()` helper only examined `stdin`. Callers of
-> `is_noninteractive()` keep their existing semantics; subprocess-safe is a
-> separate, stricter signal scoped to the Copilot subcommand.
+> Both checks honor `AMPLIHACK_NONINTERACTIVE=1`. For TTY detection,
+> `is_noninteractive()` examines only `stdin`. Copilot checks all three
+> streams and also accepts `--subprocess-safe`.
 
 ## Behavior
 
@@ -63,7 +62,7 @@ no duplicate is added:
 
 ### Reflection precedence
 
-`--reflection` (new opt-in) and `--no-reflection` are mutually exclusive
+`--reflection` and `--no-reflection` are mutually exclusive
 (enforced by clap `conflicts_with`). The effective decision uses this
 precedence:
 
@@ -71,8 +70,8 @@ precedence:
    subprocess-safe).
 2. **`--no-reflection` passed** → reflection OFF.
 3. **Subprocess-safe context active (and no explicit reflection flag)** →
-   reflection OFF (default flip).
-4. **Otherwise** → reflection ON (preexisting default).
+   reflection OFF.
+4. **Otherwise** → reflection ON.
 
 ## Usage
 
@@ -242,8 +241,8 @@ If your code currently appends `--allow-all-tools`, `--allow-all-paths`, or
 1. **Set `AMPLIHACK_NONINTERACTIVE=1`** before invoking, OR pass
    `--subprocess-safe` explicitly. (`AMPLIHACK_AGENT_BINARY` does not count;
    see below.)
-2. **Remove the workaround flags** from your argv (they are now redundant —
-   though keeping them is harmless thanks to duplicate suppression).
+2. **Remove the workaround flags** from your argv if they duplicate the
+   subprocess-safe defaults.
 3. **Verify** with `RUST_LOG=debug` that `subprocess_safe_resolved=true` and
    the granular flags appear in the launched `copilot` argv.
 
@@ -266,7 +265,6 @@ This feature does **not**:
 
 - Modify the Codex or Amplifier subcommands.
 - Change the separate `--allow-all` injection in auto mode.
-  which already injects `--allow-all` separately. Documented as a follow-up.
 - Introduce any new sandbox / permission models — it composes existing
   `copilot` CLI flags.
 - Add telemetry beyond a single `tracing::debug!` decision audit at the
@@ -282,7 +280,7 @@ This feature does **not**:
   operator who has explicitly disabled amplihack auto-permissioning of
   copilot keeps that posture even when subprocess-safe auto-detects.
   (See [layering](#layering-with---allow-all) above.)
-- **Trust model unchanged.** Anyone who can set `AMPLIHACK_NONINTERACTIVE` or
+- **Trust model.** Anyone who can set `AMPLIHACK_NONINTERACTIVE` or
   redirect stdio already controls process startup; subprocess-safe inherits
   that trust posture, never escalates it.
 - **Reflection defaults off** to prevent recursion when amplihack invokes itself.
@@ -291,10 +289,8 @@ This feature does **not**:
 
 ### Migration note: reflection in piped / CI contexts
 
-If you previously relied on amplihack `copilot` running its post-session
-reflection pass in a non-TTY context (CI logs, piped stdout, `tee`, `nohup`,
-…), be aware that reflection now defaults **off** when subprocess-safe
-auto-detects. To restore the prior behavior, pass `--reflection` explicitly:
+When CI or a pipe triggers subprocess-safe mode, reflection defaults to
+**off**. Pass `--reflection` to run the post-session reflection pass.
 
 ```bash
 amplihack copilot --reflection -p "build the thing" 2>&1 | tee out.log

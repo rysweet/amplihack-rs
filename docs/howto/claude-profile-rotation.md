@@ -2463,9 +2463,9 @@ room, a proved pane and a pane showing the menu receives one
 other; a session with no room, no proved pane, or a pane showing anything
 else receives none.
 
-An exit `2` wake can leave the usage-limit menu open. The keys path dismisses
-it in a managed terminal. Resuming without terminal input would require Claude
-Code to recheck the login and continue the same conversation.
+An exit `2` wake can leave the usage-limit menu open. The hook sends keys
+to dismiss it in a managed terminal. Resuming without terminal input would
+require Claude Code to recheck the login and continue the same conversation.
 
 ### Verify a wake
 

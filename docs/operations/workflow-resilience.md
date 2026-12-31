@@ -6,10 +6,10 @@ doc_type: reference
 
 # Workflow Publish and Finalize Resilience
 
-> Compatibility note: this page now uses the provider-neutral workflow contract.
-> GitHub PR publication can be automated. Azure DevOps, local, and unsupported
-> change-request publication return explicit manual or blocked provider states
-> instead of success-shaped `non-github` output.
+> GitHub and Azure Repos support automated publication. The CLI helper
+> `amplihack workflow change-request publish` returns `BlockedManualProvider`
+> if the required `gh` or `az` is missing. Local and unsupported hosts require
+> manual publication.
 
 `workflow-publish` and `workflow-finalize` classify already-terminal states
 before taking PR actions. Re-running a workflow after a merge, after an
@@ -46,8 +46,8 @@ branch state.
 
 | State | Publish result |
 | --- | --- |
-| Azure DevOps host | `ManualRequired` with an Azure Repos pull-request action; no `gh pr create` or `az repos pr create` call. |
-| Local or unsupported host | `ManualRequired` with provider-neutral next action; no remote provider command. |
+| Azure DevOps host | `az repos pr list` finds an active PR for the branch pair. If none matches, `az repos pr create` opens one. The publish script reports `BLOCKED_PROVIDER` if `az` is missing. |
+| Local or unsupported host | The CLI helper returns `ManualRequired`. The publish script skips PR creation with `state=non-github`. |
 | No branch diff against base | Success with `state=no-diff`; no PR is created. |
 | Existing open PR for the same head branch | Success with `state=existing-open-pr`; existing PR URL is returned. On GitHub with `base_branch` empty, an open PR into another base counts too; its base is kept, and it takes precedence over a merged or closed PR into the default branch ([details](../reference/workflow-delivery-inputs.md#an-open-pull-request-on-another-base)). |
 | Existing merged PR for the same head branch | Success with `state=already-merged`; merged PR URL is returned. |
@@ -113,7 +113,7 @@ These context keys influence publish/finalize behavior:
 | Context key | Used by | Meaning |
 | --- | --- | --- |
 | `repo_path` | publish, finalize | Repository root to inspect. Defaults to the recipe working directory. |
-| `provider_context` | publish, finalize | Structured provider helper result. `GitHub` enables GitHub PR handling; `AzureDevOps`, `Local`, and `Unsupported` use manual or blocked publication states. |
+| `provider_context` | publish, finalize | `GitHub` and `AzureDevOps` automate publication. Local and unsupported hosts require manual action. |
 | `remote_host_type` | publish | Legacy compatibility input. Implementations may accept `github`, `azure-devops`, `azdo`, or `local`, but must normalize to `provider_context` before provider operations. |
 | `branch_name` | publish, finalize | Current workflow branch or explicit branch to inspect. |
 | `base_branch` | publish, finalize | Explicit base for lookup, creation and diff checks. When empty, publish resolves the default base and can adopt an open GitHub PR on another base; finalize uses the recorded PR base. See [base selection](../reference/workflow-delivery-inputs.md#an-open-pull-request-on-another-base). |
@@ -226,7 +226,7 @@ for the safeguards and the limits of the design.
 | `FAILED_CLOSED_UNMERGED` | Agentic finalization found a closed PR without merge evidence and local meaningful diff remains. | Reopen, supersede with a follow-up branch, or remove/merge the diff before rerunning. |
 | `FAILED_MEANINGFUL_DIFF` | Local branch diff remains without accepted terminal publication, follow-up, no-op, or implementation-plus-verification evidence. | Publish the diff, create a durable follow-up, complete verification, or remove the unintended changes. |
 | `branch_diff_status=unknown` | Git could not determine a safe base/head diff. | Check remotes, fetch state, and branch name. |
-| `MANUAL_REQUIRED` | The repository needs a provider action that this workflow does not automate, such as creating an Azure Repos pull request. | Perform the named manual action, then rerun status/finalization with the durable change-request URL. |
+| `MANUAL_REQUIRED` | The repository needs a provider action that this workflow does not automate. | Perform the named manual action, then rerun status/finalization with the durable change-request URL. |
 | `BLOCKED_MANUAL_PROVIDER` | Required provider tooling, auth, permissions, or metadata is unavailable. | Fix the named blocker, then rerun the provider helper. |
 | `BLOCKED_CI` | A check on the PR head fails, or cannot run, for a cause the run cannot fix itself. The stderr line and `terminal_reason` name the check and the cause. | Take the step named in `required_next_action` (for example, add the missing secret or approve the workflow run), then rerun. Pending or fixable failures do not end a run this way. |
 | `FAILED_IMPLEMENTATION` | Durable implementation or verification evidence is absent or failed while meaningful work remains. An unfinished CI repair is not this state: the assessment is started again. | Resume `default-workflow` from implementation and verification, or choose a more specific failure state. |

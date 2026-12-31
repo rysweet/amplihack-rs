@@ -255,7 +255,7 @@ the PID for:
   no-op. No raw PID is ever passed to `kill(2)`, eliminating the PID-reuse
   (TOCTOU) window entirely.
 
-See [`docs/signal-chat-hardening.md`](signal-chat-hardening.md#f2--child-pre-emption-pid-reuse-toctou-fixed)
+See [`docs/signal-chat-hardening.md`](signal-chat-hardening.md#f2-child-pre-emption)
 for the hardening rationale and tests.
 
 ---

@@ -97,42 +97,33 @@ When the gate is true, the launch also needs Claude Code 2.1.319 or later; see
 | `copilot` | ❌ |
 | `codex` | ❌ |
 | `amplifier` | ❌ |
+| `gemini` | ❌ |
+| `agy` | ❌ |
 | anything else | ❌ |
 
 ### How binary names map to `AgentBinary`
 
-`AgentBinary` has exactly four variants — `Claude`, `Copilot`, `Codex`,
-`Amplifier` (`crates/amplihack-launcher/src/flag_matrix.rs`). There is **no**
-`Rusty` or `Rustyclawd` variant, so the `rusty` and `rustyclawd` rows above are
-true only by way of a name→variant mapping:
+The append gate calls `agent_binary_for_name` in
+`crates/amplihack-cli/src/commands/launch/system_prompt_append.rs`.
+Guidance routing uses a separate function, `agent_binary_for_tool` in
+`launch/guidance_route.rs`. Both map names to the six variants in
+`crates/amplihack-launcher/src/flag_matrix.rs`.
 
-```rust
-pub(super) fn agent_binary_for_tool(tool: &str) -> Option<AgentBinary> {
-    match tool {
-        "claude" | "rusty" | "rustyclawd" => Some(AgentBinary::Claude),
-        "copilot" => Some(AgentBinary::Copilot),
-        "codex" => Some(AgentBinary::Codex),
-        "amplifier" => Some(AgentBinary::Amplifier),
-        _ => None,
-    }
-}
-```
-
-The gate uses `agent_binary_for_tool` in `crates/amplihack-cli/src/commands/launch/mod.rs`
-so that flag selection and launch share one tool mapping.
-
-`rusty` and `rustyclawd` are claude-compatible front ends — `run_rustyclawd`
-delegates to `run_launch("claude", "claude", ...)`
-(`crates/amplihack-cli/src/commands/rustyclawd.rs`) — so mapping them onto
-`AgentBinary::Claude` is what lets the flag matrix answer for them at all.
-Without this mapping the table above is simply false for those two rows.
+| Names | `AgentBinary` |
+| --- | --- |
+| `claude`, `rusty`, `rustyclawd` | `Claude` |
+| `copilot` | `Copilot` |
+| `codex` | `Codex` |
+| `amplifier` | `Amplifier` |
+| `gemini` | `Gemini` |
+| `agy` | `Agy` |
 
 **`rusty` and `rustyclawd` get no contract.** Whether RustyClawd accepts
 `--append-system-prompt-file` could not be confirmed, and the text form is never
 used, so the launch site (`contract_injection_applies`) skips injection for a
 binary named `rusty` or `rustyclawd`, including a `claude` launch whose resolved
 executable has either name. The pure gate `should_inject_system_prompt_append`
-is unchanged and still maps those names to `AgentBinary::Claude`.
+maps those names to `AgentBinary::Claude`.
 
 An unrecognised name returns `None` and injects nothing: that is the
 `anything else ❌` row. `None` is the safe default — an unknown binary must never

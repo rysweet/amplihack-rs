@@ -408,13 +408,13 @@ amplihack eval long-horizon-memory --turns 5000 --questions 200 --segment-size 1
 
 Blocks 9-12 (security domain) together account for 30% of turns.
 
-**Security Domain Grading**
+**Security Log Retrieval**
 
-For security logs, the grader relies on these retrieval strategies.
+The answering agent uses these retrieval strategies.
 
 - Entity-linked retrieval for CVE IDs and incident references
-- Improved conflict detection for superseded vulnerabilities
-- Better aggregation of security event chains across contexts
+- Conflict detection for superseded vulnerabilities
+- Aggregation of security event chains across contexts
 
 **Data generation** is deterministic from `long_horizon_data.py` (same seed = same dialogue). When the `amplihack-agent-eval` package is installed, data types are imported from the package.
 

@@ -21,7 +21,6 @@ pull request to `main` with no path filter:
 
 A pull request can merge once required checks pass. Merge `main` into the
 branch only to resolve a conflict. The strict policy described in the
-[Merge Flow Reference](../reference/merge-flow.md) and the
 [Branch Protection Guard Reference](../reference/branch-protection-guard.md)
 does not apply. The required-checks section of the
 [CI Pipeline Reference](../reference/ci-pipeline.md#required-checks-and-merge-governance)

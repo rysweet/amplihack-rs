@@ -272,7 +272,7 @@ nav:
       - Discoveries: claude/context/DISCOVERIES.md
       - Security: SECURITY_RECOMMENDATIONS.md
       - XPIA Configuration: reference/xpia-configuration.md
-      - Testing: testing/TURN_DRIVER_CHARACTERIZATION_TESTS.md
+      - Turn Driver Tests: testing/TURN_DRIVER_CHARACTERIZATION_TESTS.md
       - Migration Contract Tests: testing/MIGRATION_CONTRACT_TESTS.md
       - Subprocess Env Isolation Tests: testing/SUBPROCESS_ENV_ISOLATION_TESTS.md
       - Troubleshooting: troubleshooting/README.md

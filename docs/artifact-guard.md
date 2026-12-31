@@ -266,12 +266,12 @@ Exact commands for the paths above:
   ...
 ```
 
-A pre-existing condition is printed on stderr and does **not** set a non-zero
-exit in the gate modes:
+In gate modes, the advisory on stderr explains that the run did not create
+these paths. It does **not** cause a non-zero exit. Excerpt from the report:
 
 ```text
 Artifact Guard: 668 pre-existing prohibited artifact path(s) in /repo — NOT blocking this pre-publish gate.
-These paths are committed in the baseline main (735b3633e9cd) and are untouched by this change, so they cannot enter its diff.
+...
 
   node_modules/  — 668 path(s), rule node-modules
       node_modules/pkg0/f120.js

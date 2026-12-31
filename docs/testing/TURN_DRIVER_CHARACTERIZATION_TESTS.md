@@ -35,17 +35,17 @@ paths. This makes them deterministic and safe to run in CI.
 
 ## Coverage table (INV → test)
 
-| INV | Coverage | Test(s) | File |
-| --- | -------- | ------- | ---- |
-| INV-1 | Pre-existing | `turn::turns_execute_one_at_a_time_per_session` (`SerialTurnDriver` + `MockRunner`) | `crates/amplihack-signal/tests/chat_it.rs` |
-| INV-2 | Pre-existing | `membership::{exact_expected_set_is_verified_and_may_relay, query_error_is_unverified_and_refuses_relay, unexpected_extra_member_refuses_relay, missing_expected_member_refuses_relay}` | `crates/amplihack-signal/tests/chat_it.rs` |
-| INV-2 | Pre-existing | `chat_membership_failclosed_it.rs` (parse/classify fail-closed, no member-number leakage) | `crates/amplihack-signal/tests/chat_membership_failclosed_it.rs` |
-| INV-3 | Pre-existing | `gating::tests::{empty_allowlist_denies_everything, rejects_sender_not_on_allowlist, rejects_empty_body, rejects_message_for_other_group, rejects_non_group_message, rejects_non_primary_device_sync_echo, rejects_bot_own_linked_device_sync, rejects_sync_not_authored_by_account, suppresses_*_echo_within_ttl}` | `crates/amplihack-signal/src/gating.rs` |
-| **INV-3** | **Added** | `characterization_inv3_inbound_gate_failclosed` (consolidated `fake_endpoint` anchor asserting deny-on-error/ambiguity, never fail-open, via `Gate::evaluate_at`) | `crates/amplihack-signal/tests/chat_it.rs` (`gating` mod) |
-| **INV-4** | Queue | `default_capacity_*` checks configuration. `queue_evicts_oldest_at_capacity` checks overflow. | `crates/amplihack-signal/src/signal_channel.rs` and `crates/amplihack-signal/tests/signal_channel_it.rs` |
-| **INV-5** | **Added** | `characterization_inv5_successive_turns_reuse_same_session_id` (successive `SerialTurnDriver::run_turn` calls emit the same `--session-id`; prompt is exactly one `-p` argv element even with shell metacharacters) | `crates/amplihack-signal/tests/chat_it.rs` (`turn` mod) |
-| **INV-6** | **Added** | `characterization_inv6_turn_runs_to_completion_no_wallclock_cap` (a turn returns its output on natural completion with no per-turn elapsed-time cap in the driver) | `crates/amplihack-signal/tests/chat_it.rs` (`turn` mod) |
-| **INV-7** | Turn budget | `channel_reaches_max_turns_and_stops_with_zero_exit` | `crates/amplihack-cli/src/commands/auto_mode/tests.rs` |
+| INV | Test(s) | File |
+| --- | ------- | ---- |
+| INV-1 | `turn::turns_execute_one_at_a_time_per_session` (`SerialTurnDriver` + `MockRunner`) | `crates/amplihack-signal/tests/chat_it.rs` |
+| INV-2 | `membership::{exact_expected_set_is_verified_and_may_relay, query_error_is_unverified_and_refuses_relay, unexpected_extra_member_refuses_relay, missing_expected_member_refuses_relay}` | `crates/amplihack-signal/tests/chat_it.rs` |
+| INV-2 | `chat_membership_failclosed_it.rs` (parse/classify fail-closed, no member-number leakage) | `crates/amplihack-signal/tests/chat_membership_failclosed_it.rs` |
+| INV-3 | `gating::tests::{empty_allowlist_denies_everything, rejects_sender_not_on_allowlist, rejects_empty_body, rejects_message_for_other_group, rejects_non_group_message, rejects_non_primary_device_sync_echo, rejects_bot_own_linked_device_sync, rejects_sync_not_authored_by_account, suppresses_*_echo_within_ttl}` | `crates/amplihack-signal/src/gating.rs` |
+| **INV-3** | `characterization_inv3_inbound_gate_failclosed` (consolidated `fake_endpoint` anchor asserting deny-on-error/ambiguity, never fail-open, via `Gate::evaluate_at`) | `crates/amplihack-signal/tests/chat_it.rs` (`gating` mod) |
+| **INV-4** | `default_capacity_*` checks configuration. `queue_evicts_oldest_at_capacity` checks overflow. | `crates/amplihack-signal/src/signal_channel.rs` and `crates/amplihack-signal/tests/signal_channel_it.rs` |
+| **INV-5** | `characterization_inv5_successive_turns_reuse_same_session_id` (successive `SerialTurnDriver::run_turn` calls emit the same `--session-id`; prompt is exactly one `-p` argv element even with shell metacharacters) | `crates/amplihack-signal/tests/chat_it.rs` (`turn` mod) |
+| **INV-6** | `characterization_inv6_turn_runs_to_completion_no_wallclock_cap` (a turn returns its output on natural completion with no per-turn elapsed-time cap in the driver) | `crates/amplihack-signal/tests/chat_it.rs` (`turn` mod) |
+| **INV-7** | `channel_reaches_max_turns_and_stops_with_zero_exit` | `crates/amplihack-cli/src/commands/auto_mode/tests.rs` |
 
 ## Characterization tests
 
@@ -61,8 +61,7 @@ operator instruction. The point is to pin the *deny-by-default* posture: any
 future change that turns one of these denials into an accept must break this
 test.
 
-Placement: `crates/amplihack-signal/tests/chat_it.rs`, in the existing `gating`
-module — no new `[[test]]` binary is registered.
+The test runs in the `gating` module of `crates/amplihack-signal/tests/chat_it.rs`.
 
 ### `default_capacity_*` and `queue_evicts_oldest_at_capacity` (INV-4)
 

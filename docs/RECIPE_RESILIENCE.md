@@ -1,6 +1,6 @@
 # Recipe Resilience: Branch Sanitization, Worktree Bases & Publish Safety
 
-This document describes resilience improvements to amplihack recipe execution:
+This guide covers three parts of recipe execution.
 
 1. **Branch Name Sanitization** — `default-workflow` step 4
    produces valid git branch names from any `task_description`, including
@@ -9,8 +9,8 @@ This document describes resilience improvements to amplihack recipe execution:
    the runner invokes an agent recovery step before raising a hard error, giving
    the workflow a chance to self-heal.
 3. **Default Workflow Reliability** — `workflow-worktree` resolves non-`main`
-   remote bases, and `workflow-publish` creates draft PRs without shell
-   `timeout` wrappers or required design-spec context.
+   remote bases, and `workflow-publish` checks for an existing pull request
+   before creating one.
 
 ---
 
@@ -18,7 +18,7 @@ This document describes resilience improvements to amplihack recipe execution:
 
 ### Problem
 
-`step-04-setup-worktree` in `amplifier-bundle/recipes/default-workflow.yaml`
+`step-04-setup-worktree` in `amplifier-bundle/recipes/workflow-worktree.yaml`
 creates a git worktree using a branch name derived from `task_description`.
 A raw task description copied from an issue or commit message can contain
 newlines. Git rejects branch names containing newlines.
@@ -27,91 +27,36 @@ newlines. Git rejects branch names containing newlines.
 fatal: 'fix login bug\nwith oauth' is not a valid branch name
 ```
 
-Other common failure modes:
+### Sanitization pipeline
 
-| Input character     | Git error                                         |
-| ------------------- | ------------------------------------------------- |
-| Uppercase letters   | Branch created but inconsistent with tooling      |
-| `(`, `)`, `/`, `:`  | Branch name parsing failures in some git versions |
-| Names > 60 chars    | Unwieldy; can hit filesystem path-length limits   |
-| Trailing `.` or `-` | `git check-ref-format` rejects them               |
+For a derived name, step 4 reads `TASK_DESCRIPTION` as data. Quoting the
+variable keeps shell syntax in the description from becoming a command.
 
-### Solution: Sanitization Pipeline
+1. Lowercase the first 65,536 characters and discard words containing
+   `/`, `\` or `@` to keep paths and addresses out of the branch name.
+2. Separate alphanumeric words with hyphens and remove a leading issue
+   number that matches the task.
+3. Skip words longer than 20 characters. Stop before the next whole word
+   would take the slug past 24 characters. Use the numeric `cksum` of the
+   task description if no words remain.
 
-Step 4 now runs `task_description` through a shell pipeline before constructing
-the branch name:
+For example, `Fix login bug` and `Fix login\nbug` with a newline both give
+`fix-login-bug`. The default branch format is `feat/issue-{number}-{slug}`.
 
-```
-newlines → spaces
-→ strip leading/trailing whitespace
-→ lowercase
-→ replace invalid chars ([^a-z0-9_.-]) with hyphens
-→ collapse consecutive hyphens
-→ truncate to 60 characters
-→ strip trailing hyphens and dots
-→ validate with git check-ref-format --branch
-→ fallback to {prefix}/issue-{n}-task if invalid
-```
+### Fallback behavior
 
-The resulting slug is inserted into the branch name as:
-
-```
-{prefix}/issue-{issue_number}-{slug}
-```
-
-Example transformations:
-
-| `task_description`                           | Branch slug                                 |
-| -------------------------------------------- | ------------------------------------------- |
-| `Fix login bug`                              | `fix-login-bug`                             |
-| `Fix authentication bug\nThis affects oauth` | `fix-authentication-bug-this-affects-oauth` |
-| `Add User Authentication`                    | `add-user-authentication`                   |
-| `fix: auth/login (oauth2)`                   | `fix-auth-login-oauth2`                     |
-| `fix_login_bug`                              | `fix_login_bug` _(underscore preserved)_    |
-| `bump version 1.2.3`                         | `bump-version-1.2.3` _(dot preserved)_      |
-| 120 'a' characters                           | `aaaa...` _(truncated to 60 chars)_         |
-| `!@#$%^&*()`                                 | fallback `{prefix}/issue-{n}-task`          |
-
-### Fallback Behavior
-
-If the sanitized slug is empty or fails `git check-ref-format --branch`, the
-branch name falls back to:
-
-```
-{prefix}/issue-{issue_number}-task
-```
-
-This ensures step 4 never blocks the workflow due to a pathological
-`task_description`.
-
-### Security Note
-
-The `task_description` value is always passed via a named environment variable
-(`$TASK_DESC`), never interpolated directly into the shell command string. This
-prevents shell injection from attacker-influenced task descriptions.
+An explicit branch name takes precedence over the derived name. If
+`git check-ref-format --branch` rejects the proposed new branch, the recipe
+warns and uses `feat/task-unnamed-<timestamp>`. See
+[Branch Name Generation](features/branch-name-generation.md) for collision handling.
 
 ---
 
 ## Default Workflow Reliability
 
-### Problem
-
-Two default-workflow helper recipes used to encode assumptions that are not true
-for every repository or execution environment:
-
-- `workflow-worktree` treated `origin/main` as the only valid worktree base.
-  Repositories whose default branch is `master` or `develop` failed before
-  implementation work could start.
-- `workflow-publish` wrapped its `gh` publish and PR shell paths in inline
-  `timeout`/`gtimeout` commands. Those wrappers duplicated recipe-runner timeout
-  control and made command failure handling harder to reason about.
-- PR body generation assumed design-spec context was always present. Under
-  `set -u`, a missing `design_spec` or `DESIGN_SPEC` value could fail the shell
-  before `gh pr create` was invoked.
-
 ### Worktree Base Selection
 
-`workflow-worktree` resolves the remote base ref in this order:
+For a new branch without an explicit base, `workflow-worktree` checks these refs in order.
 
 1. `origin/HEAD`
 2. `origin/master`
@@ -121,15 +66,14 @@ for every repository or execution environment:
 verifies as a remote-tracking ref under `refs/remotes/origin/`. That target may
 be `origin/main`, `origin/master`, `origin/develop`, or another remote default
 branch configured by the repository. If `origin/HEAD` is missing or invalid, the
-workflow checks the explicit fallback refs in order.
+workflow tries `git remote set-head origin -a` before checking the fallbacks.
 
 The first valid ref is used as `BASE_REF`. The corresponding branch name is used
-anywhere the workflow needs a human-readable base branch label. The workflow no
-longer requires `origin/main` to exist.
+anywhere the workflow needs a human-readable base branch label. `origin/main` need not exist.
 
 | Repository state                               | Base selected     | Outcome                                  |
 | ---------------------------------------------- | ----------------- | ---------------------------------------- |
-| remote default is `main`                       | `origin/main`     | Existing `main` behavior is preserved.   |
+| remote default is `main`                       | `origin/main`     | Uses the remote default branch.         |
 | remote default is `master`                     | `origin/master`   | Workflow runs without manual overrides.  |
 | other default via `origin/HEAD`                | `origin/<branch>` | Uses Git-verified remote default branch. |
 | no `origin/HEAD`, but `origin/master`          | `origin/master`   | Fallback supports older/local clones.    |
@@ -147,20 +91,15 @@ missing remote bootstrap mode, or an attacker-controlled context value.
 
 ### Publish and Pull-Request Execution
 
-`workflow-publish` runs its GitHub CLI publish and PR paths directly. It does
-not use shell-level timeout wrappers around `gh` commands:
+The publish helper looks for a pull request before creating one. For a new
+GitHub draft it calls `gh pr create --draft` with a title and a body file.
+The shared retry helper runs each attempt under `timeout 60`. If creation
+fails, publication reports `FAILED_PR_CREATE` with the command diagnostic.
+For Azure Repos, the helper uses `az repos pr list` and `az repos pr create`.
 
-```bash
-# Correct shape
-gh pr create --draft --title "$PR_TITLE" --body "$PR_BODY" 2>&1
-
-# Not used by workflow-publish
-timeout 300 gh pr create ...
-gtimeout 300 gh pr create ...
-```
-
-Recipe-level timeout controls remain available through recipe metadata and the
-CLI:
+The command timeout is separate from the recipe runner's `--step-timeout`
+option. For example, this command warns that the requested 30-minute
+step limit has no effect.
 
 ```bash
 amplihack recipe run default-workflow \
@@ -168,62 +107,12 @@ amplihack recipe run default-workflow \
   --step-timeout 1800
 ```
 
-Removing the shell wrappers does not make `gh` failures silent. The publish
-recipe still captures command output, checks the command exit status, and fails
-the step with the captured output when `gh` returns non-zero.
-
 ### Optional Design Specification Context
 
-PR creation accepts design-spec context as optional input. These inputs are
-recognized when present:
-
-| Input key      | Meaning                                      |
-| -------------- | -------------------------------------------- |
-| `design_spec`  | Lowercase recipe context value.              |
-| `DESIGN_SPEC`  | Uppercase environment/context value.         |
-
-If both values are present and non-empty, `design_spec` wins because explicit
-recipe context is more specific than the uppercase compatibility input. If
-neither value is present, or the selected value is empty, `workflow-publish`
-treats the design specification as empty optional content. Under `set -u`,
-missing design spec input is safe and must not produce an unbound-variable
-error.
-
-Example:
-
-```bash
-amplihack recipe run workflow-publish \
-  -c issue_number=573 \
-  -c task_description="Fix default-workflow recipe reliability" \
-  -c repo_path=.
-```
-
-The PR body is still generated, linked to the issue, and passed to
-`gh pr create`. The design-spec section is rendered only when meaningful content
-is available.
-
-### Configuration
-
-No new configuration is required for these reliability fixes.
-
-| Behavior                         | Configuration                                      |
-| -------------------------------- | -------------------------------------------------- |
-| Worktree base selection          | Automatic; Git-verified `origin/HEAD`, then `master`, then `develop`. |
-| Shell timeout removal            | Automatic; use recipe-runner timeout controls instead. |
-| Missing design specification     | Automatic; design spec is optional.                |
-
-### Validation Contract
-
-Regression coverage for this feature validates four failure modes:
-
-1. A repository without `origin/main` but with `origin/master` can create a
-   workflow worktree.
-2. A repository without `origin/main` or `origin/master` but with
-   `origin/develop` can create a workflow worktree.
-3. `workflow-publish` contains no shell `timeout` or `gtimeout` wrappers around
-   `gh pr create` or its other publish-path `gh` commands.
-4. PR creation succeeds under `set -u` when `design_spec` and `DESIGN_SPEC` are
-   both absent.
+The publish helper builds the pull request body from branch changes and
+available validation evidence. It does not require `design_spec` or
+`DESIGN_SPEC`, so an absent design specification cannot cause an unbound
+variable error under `set -u`.
 
 ---
 
@@ -231,14 +120,12 @@ Regression coverage for this feature validates four failure modes:
 
 ### Problem
 
-When a sub-recipe step failed, `RecipeRunner._execute_sub_recipe()` raised
-`StepExecutionError` immediately. The entire parent workflow halted with no
-opportunity to recover, even when the failure was transient (e.g., a flaky
-network call) or when an agent could trivially complete the remaining work.
+A transient failure in a sub-recipe can interrupt the parent workflow even
+when an agent can finish the remaining work.
 
 ### Solution: Recovery Agent Dispatch
 
-On sub-recipe failure, `_execute_sub_recipe()` now invokes
+On sub-recipe failure, `_execute_sub_recipe()` invokes
 `_attempt_agent_recovery()` before raising. The recovery agent receives full
 failure context and can either complete the work or confirm that the failure is
 unrecoverable.
@@ -386,15 +273,13 @@ partial output content (which may be sensitive) appearing in standard logs.
   raw output the caller passes in, so attacker-influenced content cannot
   exceed the budget.
 - Context keys matching sensitive patterns are redacted in `_summarise_context`.
-- The recovery agent uses the existing adapter credentials — no new
-  authentication surface is introduced.
+- The recovery agent uses the adapter's credentials.
 
 ---
 
 ## Configuration
 
-Neither feature introduces new configuration knobs. The sanitization pipeline
-and recovery flow are always active.
+Branch name sanitization runs automatically.
 
 To disable recovery for a specific sub-recipe step (not currently supported
 via YAML), set `adapter=None` when constructing `RecipeRunner`.
@@ -403,21 +288,6 @@ via YAML), set `adapter=None` when constructing `RecipeRunner`.
 
 ## Testing
 
-Both features have dedicated test suites in `tests/`:
-
-| File                                     | Tests | Coverage                                                                                                                                                                                            |
-| ---------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/test_branch_name_sanitization.py` | 16    | Newlines, special chars, truncation, trailing chars, fallback, `git check-ref-format` validation                                                                                                    |
-| `tests/test_sub_recipe_recovery.py`      | 21    | Recovery success, UNRECOVERABLE signal (case-insensitive), empty response, adapter exception, no adapter, successful sub-recipe (no recovery invoked), prompt content, working directory resolution |
-
-Run with:
-
-```bash
-.venv/bin/python -m pytest tests/test_branch_name_sanitization.py tests/test_sub_recipe_recovery.py -x -q
-```
-
-Expected output:
-
-```
-37 passed in ...s
-```
+- `tests/issue_1426_branch_name_not_prose.sh` checks derived names and branch reuse.
+- `tests/integration/workflow_publish_resilience.rs` checks branch state and GitHub retries.
+- `tests/integration/workflow_publish_azdo_contract_test.rs` covers Azure Repos publication.

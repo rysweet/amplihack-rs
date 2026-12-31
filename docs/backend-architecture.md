@@ -114,28 +114,11 @@ os.environ["AMPLIHACK_MEMORY_BACKEND"] = "sqlite"
 coordinator = MemoryCoordinator()
 ```
 
-## Coordinator Updates
+## Coordinator
 
-The `MemoryCoordinator` now accepts a `backend` parameter instead of `database`:
+Pass a backend instance with `backend` or select one by name with `backend_type`.
 
-**Old API (deprecated but still works):**
-
-```rust
-// use amplihack_memory::database:: MemoryDatabase
-
-database = MemoryDatabase()
-coordinator = MemoryCoordinator(database=database)
-```
-
-**New API (recommended):**
-
-```rust
-coordinator = MemoryCoordinator(backend_type="sqlite")
-# or
-coordinator = MemoryCoordinator()  # Uses default backend
-```
-
-### New Methods
+### Backend information
 
 - `get_backend_info()`: Returns backend capabilities and information
 
@@ -168,35 +151,12 @@ All backends must meet these performance requirements:
 - SQLite backend wrapper ✅
 - Coordinator integration ✅
 
-**Test Results:**
+## Python and Rust constructors
 
-- 92 passing tests (12 new backend tests)
-- 10 failing tests (unrelated Neo4j container tests)
-- Zero regressions from backend refactor
-
-## Migration Guide
-
-### Fer Existing Code
-
-No changes required! The coordinator still works with the old `database` parameter:
-
-```rust
-# Old code continues to work
-database = MemoryDatabase()
-coordinator = MemoryCoordinator(database=database)
-```
-
-### Fer New Code
-
-Use the new backend-aware API:
-
-```rust
-# Simple - use default backend
-coordinator = MemoryCoordinator()
-
-# Or specify backend explicitly
-coordinator = MemoryCoordinator(backend_type="sqlite")
-```
+In the Python interface, `database` accepts a `MemoryDatabase` instance for
+compatibility. Use `backend` for a custom backend or `backend_type` for a
+named one. In Rust, `MemoryCoordinator::new` in
+`crates/amplihack-memory/src/coordinator.rs` takes a `MemoryConfig`.
 
 ## Philosophy Alignment
 

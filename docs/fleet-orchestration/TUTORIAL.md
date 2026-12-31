@@ -64,15 +64,15 @@ Fleet commands work in two ways:
 ```bash
 amplihack fleet status
 amplihack fleet scout
-amplihack fleet advance --session vm-c:rustyclawd
+amplihack fleet advance --session vm-d:example-repo
 ```
 
 **From the Claude Code REPL (interactive session):**
 
 ```
 /fleet scout
-/fleet advance --session vm-c:rustyclawd
-/fleet watch vm-d cybergym
+/fleet advance --session vm-d:example-repo
+/fleet watch vm-d example-repo
 ```
 
 The `/fleet` slash command is available in any amplihack-powered Claude Code or
@@ -425,7 +425,7 @@ The SSH gather phase also queries `gh issue list --label fleet-objective` on eac
 
 | Variable            | Purpose                                                         | Default                                                                                    |
 | ------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `AZLIN_PATH` | Path to the azlin binary | Auto-detected via `which azlin` |
+| `AZLIN_PATH` | Path to the azlin binary | First executable `azlin` on `PATH`, then `~/src/azlin/.venv/bin/azlin` if executable |
 | `ANTHROPIC_API_KEY` | API key for Claude (required for dry-run and admiral reasoning) | (none -- must be set)                                                                      |
 
 ## Running in tmux
@@ -495,7 +495,7 @@ Or just describe what you want — Claude will pick the right command:
 ```
   VM           Session                Status     Action           Conf
   --------------------------------------------------------------------
-  vm-d          [>] cybergym-intg      running    wait             100%
+  vm-d          [>] example-repo       running    wait             100%
   vm-d          [.] parallel-deploy-wk idle       send_input        90%
   vm-c         [X] qa                 shell      send_input        90%
   vm-e         [~] agent-kgpacks      thinking   wait             100%
@@ -564,10 +564,10 @@ Both scout and advance support `--vm` and `--session` filters:
 /fleet scout --vm vm-d --skip-adopt
 
 # Scout one session (fastest — ~2 min):
-/fleet scout --session vm-d:cybergym-intg --skip-adopt
+/fleet scout --session vm-d:example-repo --skip-adopt
 
 # Advance one session:
-/fleet advance --session vm-d:cybergym-intg
+/fleet advance --session vm-d:example-repo
 
 # Advance one session with confirmation:
 /fleet advance --session vm-c:qa --confirm

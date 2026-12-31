@@ -4,13 +4,6 @@
 
 Ahoy, matey! Hit a snag? This be yer map to fix common issues and get back on course.
 
-## 🚨 Start Here - Common Issues
-
-**CHECK THIS FIRST!** Most problems have already been solved:
-
-
----
-
 ## Quick Fixes by Category
 
 ### Auto Mode Issues
@@ -19,7 +12,7 @@ Ahoy, matey! Hit a snag? This be yer map to fix common issues and get back on co
 
 ### Exit & Shutdown Issues
 
-- [Stop Hook Exit Hang](stop-hook-exit-hang.md) - Fix 10-13 second hang on exit (resolved in v0.9.1)
+- [Stop Hook Exit Hang](stop-hook-exit-hang.md) - Fix 10-13 second hang on exit
 
 ### Installation Issues
 
