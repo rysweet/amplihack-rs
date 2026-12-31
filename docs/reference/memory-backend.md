@@ -93,8 +93,8 @@ amplihack memory tree --backend sqlite
 # View graph-db flat memory tree
 amplihack memory tree --backend graph-db
 
-# Clean sessions from the SQLite store matching a glob
-amplihack memory clean "test_*" --backend sqlite --dry-run
+# Preview matches by default. Add --no-dry-run to delete.
+amplihack memory clean --pattern "test_*" --backend sqlite
 ```
 
 ### `--storage-path <path>`

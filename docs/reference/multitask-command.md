@@ -82,8 +82,8 @@ amplihack multitask cleanup workstreams.json --dry-run
 
 | Code | Meaning |
 |------|---------|
-| `0` | Success (all workstreams completed, or status/cleanup succeeded) |
-| `1` | Error (config not found, workstream failures, invalid arguments) |
+| `0` | Success includes workstream failures. Check `Failed:` in `REPORT.md`. |
+| `1` | Configuration, argument or setup error (`2` for syntax). |
 
 ## Workstream context in recipe mode
 

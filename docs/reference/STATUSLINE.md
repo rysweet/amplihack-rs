@@ -180,12 +180,9 @@ Control characters are removed from the login name before it is printed.
 
 #### Percentages and bars
 
-The percentage is `used_percentage` from the input, rounded half away from
-zero. The line prints the value it is given: a value over 100 is printed as
-reported, with a full bar, and a negative value as `0`. Before that, each
-window passes the same bounds check that `profile usage` applies to its
-readings, which limits `used_percentage` to 0 to 100; Claude Code's input
-therefore never shows more than `100%`. A window is treated as missing when
+As in `profile usage`, each window’s `used_percentage` is limited to the
+range 0 to 100, then rounded half away from zero for display. Inputs above
+100 print as `100%` and negative inputs as `0%`. A window is missing when
 its value is not a finite number, or when its `resets_at` is earlier than
 one day before now or later than eight days after now.
 
@@ -201,7 +198,7 @@ are empty (`░`).
 | 42.5 | `████░░░░░░ 43%`  |
 | 43   | `████░░░░░░ 43%`  |
 | 96   | `██████████ 96%`  |
-| 112  | `██████████ 112%` |
+| 112  | `██████████ 100%` |
 | -3   | `░░░░░░░░░░ 0%`   |
 
 The input is read once, up to 16 MiB. Only the first 1 MiB is parsed for

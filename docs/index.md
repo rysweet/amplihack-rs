@@ -536,7 +536,6 @@ Specialized AI agents and tools for every development task.
 - **5 Domain Agents**: Code Review, Meeting Synthesizer, Data Analysis, Document Creator, Project Planning
 - **Long-Horizon Memory Eval**: 1000-turn dialogue stress test
 - **Multi-SDK Comparison**: 4-way eval comparison across Copilot, Claude, Microsoft Agent Framework, and mini SDK
-- **Current Score**: 97.5% overall median (L1-L7, 3-run median, mini SDK)
 
 ### Memory-Enabled Agents ⭐ NEW
 

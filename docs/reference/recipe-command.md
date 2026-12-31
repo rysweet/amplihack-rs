@@ -56,14 +56,14 @@ amplihack recipe <SUBCOMMAND> [OPTIONS]
 List all recipes discovered in the [recipe search path](#recipe-search-path).
 
 ```
-amplihack recipe list [--dir <DIR>] [--format <FORMAT>] [--tag <TAG>]... [--verbose]
+amplihack recipe list [--format <FORMAT>] [--tags <TAGS>]... [--verbose] [RECIPE_DIR]
 ```
 
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--dir <DIR>` | (search path) | Search only this directory instead of the default path |
+| Argument or flag | Default | Description |
+|------------------|---------|-------------|
+| `[RECIPE_DIR]` | (search path) | Search only this directory |
 | `--format <FORMAT>` | `table` | Output format: `table`, `json`, or `yaml` |
-| `--tag <TAG>` | (none) | Filter by tag; repeat for AND logic (e.g. `--tag ci --tag lint`) |
+| `-t`, `--tags <TAGS>` | (none) | Repeat to require all specified tags |
 | `--verbose` | false | Include version, author, and step count in table output |
 
 ```sh
@@ -74,7 +74,7 @@ amplihack recipe list
 amplihack recipe list --verbose
 
 # Filter to recipes tagged both "ci" and "lint"
-amplihack recipe list --tag ci --tag lint
+amplihack recipe list --tags ci --tags lint
 
 # Output as JSON for scripting
 amplihack recipe list --format json
@@ -731,7 +731,7 @@ A recipe is a YAML file. The top-level document must be a mapping.
 | `description` | string | `""`      | Human-readable description shown in `list` output |
 | `version`     | string | `"1.0.0"` | Semantic version |
 | `author`      | string | `""`      | Author or team name |
-| `tags`        | list   | `[]`      | Labels used to filter with `--tag` |
+| `tags`        | list   | `[]`      | Labels used to filter with `--tags` |
 | `context`     | map    | `{}`      | Default values for context variables |
 
 ### Step fields
@@ -869,17 +869,16 @@ required host-tool work must fail before doing partial or misleading work.
 
 ## Recipe search path
 
-`amplihack recipe list` (without `--dir`) searches these directories in order,
-later entries overriding earlier ones with the same recipe name:
+Without `RECIPE_DIR`, `amplihack recipe list` uses only
+`$AMPLIHACK_BUNDLE_ROOT/amplifier-bundle/recipes/` if a bundle is selected.
+Otherwise it searches these directories in order. The last match for a name wins.
 
-1. `<git-repo-root>/amplifier-bundle/recipes/` (detected by walking up from cwd)
-2. `~/.amplihack/.claude/recipes/`
-3. `amplifier-bundle/recipes/` (relative to cwd)
-4. `amplifier-bundle/recipes/` (relative to cwd)
-5. `.claude/recipes/` (relative to cwd)
-
-When a recipe name appears in multiple directories, the last matching file wins.
-This allows local overrides of bundled recipes.
+1. `<git-repo-root>/amplifier-bundle/recipes/`
+2. `$AMPLIHACK_HOME/amplifier-bundle/recipes/` (if configured)
+3. `~/.amplihack/.claude/recipes/`
+4. `./amplifier-bundle/recipes/`
+5. `./src/amplihack/amplifier-bundle/recipes/`
+6. `./.claude/recipes/`
 
 ---
 

@@ -129,9 +129,8 @@ symlinks.
 
 ### tier2-plugin.yaml — Plugin command
 
-Validates `amplihack plugin list`, `plugin install`, and `plugin uninstall`.
-Covers installing a plugin from a local directory, listing installed plugins,
-and removing them.
+Tests `amplihack plugin install`, `plugin uninstall`, `plugin verify` and
+`plugin link`, including invalid manifests and missing plugins.
 
 **Expected result:** All cases pass (no known gaps).
 
@@ -139,8 +138,8 @@ and removing them.
 
 ### tier3-memory.yaml — Memory command
 
-Validates `amplihack memory show`, `memory add`, and `memory clear`. Tests both
-empty-state and populated-state scenarios.
+Tests `amplihack memory tree` and `memory clean` on SQLite, including dry runs
+and deletion, plus JSON transfers with `memory export` and `memory import`.
 
 **Expected result:** All cases pass (no known gaps).
 
