@@ -90,8 +90,7 @@ branch another session is using. To adopt such a branch on purpose, pass
 The slug is built from the task description and bounded on both ends:
 
 - Tokens containing `/`, `\` or `@` — filesystem paths, URLs, `org/repo` slugs, e-mail
-  addresses — are dropped whole. They are where `usersyousrcrepo-gws142repo-b`
-  came from.
+  addresses — are dropped whole to keep private paths and addresses out of the ref.
 - Tokens longer than 20 characters (identifier blobs, hashes) are dropped.
 - A leading `issue <N>` is skipped; the number is already in the branch name.
 - Words are joined with `-` **only while the result still fits 24 characters**, so the
@@ -137,8 +136,7 @@ Pass `branch_prefix` explicitly to override `feat`. The task's prose is ambiguou
 
 ## Never pipe into an early-exit stage
 
-The derivation bounds its input with a **shell substring**, never `| head -c`. That is
-not a style preference; the first version used `head` and it broke CI.
+The derivation bounds its input with a shell substring to avoid a broken pipe.
 
 `printf '%s' "$TASK" | head -c 65536 | tr … | sed …` — `head` stops reading once it has
 its bytes, so with a task larger than the 64 KiB pipe buffer the producer is left
@@ -154,12 +152,10 @@ $ X="$(printf '%s' "$BIG" | head -c 10)"; echo REACHED
 bash: printf: write error: Broken pipe          # rc=1, "REACHED" never printed
 ```
 
-Whether it fires at a given size is a race on the pipe buffer, which is why it was
-green on bash 5.3.9 locally and red on the runner's 5.2.21 with a 100 KB task
-description. An empty branch name is worse than an ugly one, so: **no pipeline stage
-may stop reading before its producer is done.** `tests/issue_1426_branch_name_not_prose.sh`
-guards this twice — B6 exercises a 100 KB description end to end, and D4 asserts the
-shape, deterministically, on every machine.
+The failure depends on how much data the producer writes before the reader
+exits. `tests/issue_1426_branch_name_not_prose.sh` checks a 100 KB description
+end to end in B6. D4 checks the pipeline itself so the test does not depend
+on timing.
 
 ---
 
@@ -249,9 +245,10 @@ Step-04 aborts on any other exit code. If the helper is missing, step-04 prints 
 ### Choosing a prefix
 
 Pass `-c branch_prefix=fix` to get `fix/issue-N-…`.
-- The one structured classification the orchestrator does produce, `task_type` in
-  `smart-classify-route.yaml`, has the vocabulary `Q&A | Operations | Investigation |
-  Development`. It carries no commit kind, so it cannot supply the prefix either.
+
+The `task_type` in `smart-classify-route.yaml` identifies the kind of work
+(Q&A, Operations, Investigation or Development). It supplies no commit
+prefix.
 
 <a id="item-6-caller-checkout"></a>
 

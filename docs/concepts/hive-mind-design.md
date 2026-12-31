@@ -158,10 +158,6 @@ through path-qualified imports.
 | Learning feed publisher                              | ✅ `feed::run_feed`                                       |
 | Per-agent distributed unit + coordinator             | ✅ `AgentNode` + `HiveCoordinator`                        |
 | Bloom / CRDT / DHT / gossip primitives               | ✅ re-exported                                            |
-| `amplihack hive` subcommand routing                  | ⏳ planned — `hive_haymaker.rs` exists but is not wired   |
-| Service Bus / Event Hubs transport                   | ⏳ planned — runner logs a stub warning today             |
-| Tree federation API on `HiveGraph` (parent/children) | ⏳ planned — federate by composing orchestrators today    |
-| `LearningAgent` ↔ hive bridge                        | ⏳ planned — `amplihack-agent-core` has no `hive_store` builder method today |
 
 ## Design Decisions
 
@@ -176,9 +172,8 @@ through path-qualified imports.
    via `Result<…, HiveError>`. Callers that want best-effort fan-out wrap
    the call and `tracing::warn!` on `Err`. The library does not swallow
    errors.
-4. **Cloud transport is opt-in and explicit.** Until Service Bus / Event
-   Hubs land, supplying a connection string emits a `tracing::warn!` and
-   falls back to `LocalEventBus`. There is no silent degradation.
+4. **Local transport.** The feed and evaluation handlers warn when given
+   a Service Bus connection string and use a fresh `LocalEventBus` for each call.
 
 ## Related
 

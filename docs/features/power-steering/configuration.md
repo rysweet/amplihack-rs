@@ -212,8 +212,6 @@ EVERY PR MUST include a "Test Plan" section describing manual testing performed.
 - Expected results specified
 ```
 
-Future versions will support this preference automatically.
-
 ---
 
 ## Consideration Configuration
@@ -622,21 +620,6 @@ git add .claude/tools/amplihack/considerations.yaml
 4. Test with a simple PR workflow
 5. Iterate based on feedback
 
-### From v0.9.1 to v0.10.0
-
-**Changes**:
-
-- Added: USER_PREFERENCES.md preference awareness
-- Added: Merge preference detection
-- No breaking changes to considerations.yaml
-
-**Migration**:
-
-1. Update Power-Steering code (automatic)
-2. Add preferences to USER_PREFERENCES.md (optional)
-3. Test merge preference behavior
-4. No configuration changes required
-
 ---
 
 ## Related Documentation
@@ -651,7 +634,7 @@ git add .claude/tools/amplihack/considerations.yaml
 ### Technical References
 
 - [Technical Reference: Merge Preferences](../../reference/power-steering-merge-preferences.md) - Developer docs
-- [considerations.yaml Schema](../../reference/power-steering-checker-configuration.md) - Complete YAML reference (coming soon)
+- [considerations.yaml Schema](../../reference/power-steering-checker-configuration.md) - Complete YAML reference
 - [USER_PREFERENCES.md Reference](../../reference/profile-management.md) - Complete preferences reference
 
 ---

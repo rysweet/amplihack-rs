@@ -283,10 +283,6 @@ A long-lived non-dumpable process such as `ssh-agent` could otherwise keep every
 - The remaining risk is a backward step of the system clock, described in
   [Known limits](#known-limits).
 
-Option (b) on its own was not adopted. A size notice makes the growth
-visible but does not stop it. The warning shown above, printed when more than
-5 releases are kept, remains as a backstop.
-
 ## Mapped directories under ~/.amplihack/.claude
 
 Install also copies mapped framework directories (skills, agents, context,
@@ -510,12 +506,9 @@ normally.
 
 A process still running 1.2.107 uses its own downgrade guard. If the installed version stamp is newer than the running binary, self-heal leaves the new release alone. `self_heal_from_older_binary_leaves_newer_release_alone` in `commands/install/tests/issue_1954_release_layout.rs` checks the guard in the code under test, not the installed copy.
 
-**Earlier releases.** The same hand-off to the new binary has been in
-`amplihack update` since 0.9.69, and
-`AMPLIHACK_POST_UPDATE_INSTALL=1` since 0.9.71. Releases from 0.9.69 to
-1.2.106 should behave as 1.2.107 does, but only the 1.2.107 hand-off is
-tested. From 0.9.69 or 0.9.70 the new binary still does the work, but
-`.installed-by` records `post_update=0`.
+**Update compatibility.** The hand-off test covers 1.2.107. With
+0.9.69 or 0.9.70 the new binary runs the install without
+`AMPLIHACK_POST_UPDATE_INSTALL=1`, so `.installed-by` records `post_update=0`.
 
 **Installs older than 0.9.69** run the install in the old process with the
 old code (`run_install` in-process), which re-stages the bundle in place.
@@ -616,9 +609,8 @@ its inode. Once nothing is left in them, `releases/.retired/` and
 - A source checkout's `amplifier-bundle` link is followed only when the
   `releases/` beside it is a real directory that meets the same rule, so a
   `releases` symlink cannot point staging at another tree.
-- The current runner pins its merge guard only from a release with trusted
-  ownership and modes. Planned auto-drive bundle selection retains these
-  checks independently of merge enforcement.
+- Auto-drive accepts a real bundle directory or a link into a completed
+  release. It checks ownership and permissions before trusting the bundle.
 - A release is allocated only under the install lock. Cleanup removes an
   incomplete release with no age check, which is safe only because no other
   process can be staging one at the same time.
@@ -741,7 +733,7 @@ rm -rf ~/.amplihack/releases/1.2.107
 | `commands/install/tests/issue_1582_bootstrap_lock.rs` | The [launch bootstrap's re-stage](#the-launch-bootstraps-re-stage). Two threads that both find the assets missing before the lock (held together by a barrier) re-stage once: one reports `Installed`, the other `NotNeeded`. A newer stamp written between the unlocked check and the lock stops the whole bootstrap with nothing changed in the home, with the downgrade warning written under the lock, and with no warning under `AMPLIHACK_SKIP_AUTO_INSTALL`. With complete assets, the whole bootstrap of a Claude launch creates no lock file. Under `AMPLIHACK_SKIP_AUTO_INSTALL` the bootstrap's re-stage still installs missing assets. The shared helper re-checks and installs with the lock held, and a failed re-stage still fails the launch and releases the lock. |
 | `tests/gadugi/run-issue-1582-concurrent-launch-scenario.sh` | Outside-in, run by CI in the `install-smoke` job (scenario `tests/gadugi/scenarios/issue-1582-concurrent-launch-restage.yaml`). On a temporary home it installs, removes a framework directory, holds the install lock itself, and starts two `amplihack claude` launches under a pseudo-terminal. Once both report the `⏳ waiting` line it releases the lock. Both launches exit 0, one new release appears, one `🔧 Bootstrapping` line is printed across both, and every file present after the install is present again. |
 | `update/tests/build_install_command.rs` (`exact_handoff_contract_matches_v1_2_107`) | The update hand-off has argv exactly `["install", "--force-refresh"]` and `AMPLIHACK_NO_UPDATE_CHECK=1`, `AMPLIHACK_NONINTERACTIVE=1` and `AMPLIHACK_POST_UPDATE_INSTALL=1` set, as in 1.2.107. Other variables (`AMPLIHACK_REPAIR_ORIGINAL_PATH`, `PATH`) are not part of the check. |
-| `commands/recipe/run/tests_merge_guard_pin.rs` | Current guard pinning rejects unsafe ownership/modes and invalid release paths. Planned trusted-bundle tests must also reject PR-authored instruction fallback; that coverage is not established here. |
+| `commands/recipe/run/tests_merge_guard_pin.rs` | Bundle selection rejects unsafe permissions and links outside completed releases. Switching the published link leaves the selected bundle unchanged. |
 | `commands/install/command_staging/tests.rs` | The previous slash-command set is retired under `releases/.retired/`, not deleted. When it cannot be retired, it is removed only if the scan shows no process uses it, and otherwise kept as `.unretired-<n>` and checked again by the next install; a leftover `.staging` tree is never deleted unchecked. |
 | `commands/install/tests/deploy_binary_tests.rs` (`stage_binary`) | On the production path, a deleted source with an installed binary is left alone, a missing source and destination is an error, and re-staging the installed binary copies it without touching the previous release. |
 

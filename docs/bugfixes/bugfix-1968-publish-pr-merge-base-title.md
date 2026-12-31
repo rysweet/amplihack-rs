@@ -86,7 +86,7 @@ the title text. A linked issue adds the suffix ` (#<issue>)`.
   fence or a line starting with `<` switches the rest of the excerpt to
   ordinary mention protection because lists and HTML can change where code
   ends. Credential and issue-reference filtering still applies inside code.
-- **Cap.** At most 200 bytes including any ` (#N)` suffix, without splitting a UTF-8 sequence. Trailing spaces and full stops are removed.
+- **Cap.** The 200-byte limit includes the suffix. For a linked issue, the claim check relies on that suffix, so only the title text is trimmed. The cut preserves UTF-8 characters and drops trailing spaces and full stops.
 - **Summary.** `Workflow-generated PR for #N: <title without suffix>.` is built
   from the capped title, so it shares the title's bound. The template keeps
   `Concise workflow-generated PR for <scope>.`

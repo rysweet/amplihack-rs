@@ -60,15 +60,7 @@ amplihack recipe run default-workflow \
 
 ## Documentation Created
 
-### In This Repo
-
-1. The CLI uses the Rust runner to execute recipes.
-   - Three-tier fallback system explanation
-   - Usage examples for all scenarios
-   - Troubleshooting guide
-   - Context passing details
-
-2. `INTEGRATION_SUMMARY.md` (this file) - Summary of changes
+See [Recipe Runner](../recipes/README.md) for usage, context passing and troubleshooting.
 
 ### Updated Files
 

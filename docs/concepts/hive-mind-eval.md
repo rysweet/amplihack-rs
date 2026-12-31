@@ -1,18 +1,8 @@
 # Hive Mind — Evaluation
 
-This page describes the **in-process evaluation harness** that ships in
-`amplihack-hive` today. It is the contract that any future cloud-backed
-runner must preserve.
-
-> **Rust port note**
-> Upstream `amplihack` runs the long-horizon eval as
-> `amplihack eval long-horizon-memory` against an Azure-deployed
-> hive (Container Apps + Service Bus / Event Hubs). The Rust port at
-> [`amplihack-hive::hive_eval`](../reference/hive-api.md) keeps the same
-> event-loop contract but executes against an in-process [`LocalEventBus`].
-> Cloud transport and packaged eval reports are upstream responsibilities
-> until the Rust port wires those backends — see
-> [Getting Started → Status](../tutorials/hive-mind-getting-started.md#status).
+The [evaluation harness](../reference/hive-api.md) in `amplihack-hive`
+runs in process. The `run_hive_feed` and `run_hive_eval` handlers each create
+a `LocalEventBus`, so a feed call does not populate a later evaluation.
 
 ## What Lives In This Repo
 
@@ -138,7 +128,7 @@ There are no `--mode`, `--question-set`, `--agents`, `--seeds`,
 `--memory-type`, `--sdk`, `--answer-mode`, `--parallel-workers`, `--load-db`,
 or `--skip-learning` flags in this port today. Those concepts live upstream.
 
-## Cloud Transport (Planned — Stubbed Today)
+## Service Bus connection strings
 
 Both runners check `sb_conn_str`; if non-empty the runner logs:
 
@@ -146,9 +136,7 @@ Both runners check `sb_conn_str`; if non-empty the runner logs:
 Service Bus transport is not yet implemented in Rust; using local event bus
 ```
 
-…and continues against a fresh `LocalEventBus`. There is no silent
-fall-through to noop and no Event Hubs path. The cloud transport story will
-land alongside the wired CLI subcommand.
+The handler continues against a fresh `LocalEventBus`.
 
 ## Related Docs
 

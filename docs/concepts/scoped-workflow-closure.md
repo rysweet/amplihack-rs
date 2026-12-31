@@ -7,10 +7,8 @@ unrelated pull request or stale process as current work.
 
 ## The Problem
 
-Workflow closure used to infer ownership from broad signals: recent pull
-requests, PR author, grep hits in titles or bodies, and PID-only process
-records. Those signals are convenient, but they are not authoritative. They can
-point at the wrong work when:
+Recent pull requests, authorship, text matches in titles or bodies and
+process IDs alone can point at unrelated work. This can happen when
 
 - the same user has multiple open PRs
 - a newer unrelated PR appears while an older workflow is closing

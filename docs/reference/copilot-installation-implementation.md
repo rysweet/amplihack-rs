@@ -435,8 +435,8 @@ available. `check_node_minimum_version()` probes the system and returns one of:
 Any `Err` variant in the Copilot launch path triggers
 `ensure_node_for_copilot()`, which downloads an official Node.js binary
 distribution to `~/.amplihack/runtimes/` and prepends its `bin/` directory to
-`PATH`. Extraction uses atomic staging (`.extracting` temp directory, then
-rename) to prevent broken partial installs. `amplihack install` reports the
+`PATH`. The bootstrap clears any leftover `.extracting` directory before
+retrying and renames the staged runtime only after verification. `amplihack install` reports the
 same errors as warnings and does not download Node.js during install.
 
 See [Node.js Runtime Auto-Install](../concepts/node-runtime-auto-install.md)
@@ -565,4 +565,3 @@ approach is correct because:
 
 - [Node.js Runtime Auto-Install](../concepts/node-runtime-auto-install.md) — automatic Node.js provisioning
 - [`NodeVersionError` Reference](../reference/node-version-error.md) — error enum API
-- An interrupted Node.js extraction must be retried from a clean directory.

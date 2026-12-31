@@ -8,7 +8,13 @@ Recipe Runner includes enhanced discovery diagnostics to help troubleshoot recip
 
 ### Search order
 
-An explicit recipe directory restricts discovery to that directory. A selected bundle also supplies a single recipe directory. Otherwise, the CLI searches these locations, skipping duplicates.
+An explicit directory limits `recipe list` to that directory. With a selected
+bundle, the default listing shows only that bundle's recipes. A named run
+checks the selected bundle first. If it finds no matching recipe, it tries
+the user directory, the repository bundle and then the three working-directory locations below.
+Nested recipes stay within the selected bundle.
+
+Without a selected bundle the CLI searches in this order, skipping duplicates.
 
 1. The repository's `amplifier-bundle/recipes/`
 2. The bundle under `AMPLIHACK_HOME`, when available
@@ -51,4 +57,3 @@ amplihack recipe list ./amplifier-bundle/recipes --verbose
 ## See Also
 
 - [Recipe Runner Documentation](./README.md)
-- Testing Results

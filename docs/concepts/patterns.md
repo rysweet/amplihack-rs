@@ -713,6 +713,7 @@ If ratio < 3.0, seek simpler alternatives.
 **Challenge**: Validation checkpoints in AI guidance can trigger model-specific responses, helping one model while breaking another.
 
 A model may interpret a checkpoint as an instruction to wait for permission. Specify how to continue after verification.
+
 **Solution**: Remove validation checkpoints, use flow language instead.
 
 **Example - Bad (STOP Gates)**:
@@ -753,6 +754,7 @@ After creating the issue, create a feature branch...
 - Provides clear structure without interruption points
 - Uses flow language ("After X, do Y") not interruption language ("STOP before Y")
 - Allows continuous autonomous execution
+
 **Key Points**:
 
 - Different models interpret "STOP" differently

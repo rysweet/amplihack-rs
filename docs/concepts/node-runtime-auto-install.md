@@ -168,4 +168,3 @@ Upgrade with: sudo apt-get install -y nodejs
 - [Idempotent Installation](./idempotent-installation.md) — repeated installs are safe
 - [`NodeVersionError` Reference](../reference/node-version-error.md) — API reference for the error enum
 - [Copilot Installation Implementation](../reference/copilot-installation-implementation.md) — npm-based tool installation
-- Retry interrupted extraction from a clean directory.

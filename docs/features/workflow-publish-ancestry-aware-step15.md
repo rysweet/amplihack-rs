@@ -89,6 +89,7 @@ These markers are contract strings. The following substrings are guaranteed and
 must not change without updating the regression tests that pin them:
 
 - `refuses to rebase divergent history`
+- `issue #978`
 - `ahead=`, `behind=`, `merge_base=`
 - `"pushed":"true"` on the fast-forward path
 - `"reason":"diverged-upstream"` (or `"pushed":"false"`) on divergence

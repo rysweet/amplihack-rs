@@ -350,39 +350,26 @@ amplihack ships with recipes covering the most common development workflows.
 | `ci-diagnostic`         | 5     | CI failure diagnosis and iterative fix loop             |
 | `quick-fix`             | 4     | Lightweight fix for simple, well-understood issues      |
 
-Recipes live in `~/.amplihack/.claude/recipes/`. Run `amplihack recipe list` to see all available recipes including any custom ones you have added.
+Run `amplihack recipe list` to see the recipes in the selected bundle or search directories.
 
 ### Choosing between quick-change, auto-drive-light and auto-drive-to-merge
 
 Three recipes take a task to a pull request with less supervision than `default-workflow` run by hand. They differ in how far they go and how much design work they do.
 
-**[PLANNED - Implementation Pending]** The auto-drive columns below describe
-the target authorization and finalization contracts. The current full composer
-defaults `no_merge` to `true` for the build without propagating it to final
-merging; passing it does not guarantee an open PR. Gate retirement is planned.
-See [current behavior and authority](../reference/auto-drive-to-merge.md#current-behavior-and-authority).
+| Recipe | Build | What happens after publication |
+| --- | --- | --- |
+| `quick-change` | One session for a small change. Over the default limits of 3 files or 150 lines, it hands the work to `default-workflow`. | Leaves the PR open for review. |
+| `auto-drive-light` | One session, followed by an eligibility check that informs the agent's review. | Runs the shared goal loop with `no_merge=true` by default. |
+| `auto-drive-to-merge` | Uses `autodrive-build` for work that needs the full workflow. | Runs the same loop with `no_merge=false` by default. |
 
-| | `quick-change` | `auto-drive-light` | `auto-drive-to-merge` |
-| --- | --- | --- | --- |
-| Build | One agent session | One agent session | `default-workflow`, including design and architect steps |
-| Ends at | An open PR | Verified open PR when merging disabled; confirmed merge when authorized | Verified open PR when merging disabled; confirmed merge when authorized |
-| Size check | Diff limits (3 files, 150 lines by default), hands over to `default-workflow` | Eligibility rules (300 lines, no new modules, public API, schema or recipe contract changes by default), escalates to `auto-drive-to-merge` | None |
-| Crusty review loop | No | Yes. A round whose findings are all minor ends the loop, and each finding is filed as its own follow-up issue linked to the task before merge | Yes, the same per-finding model |
-| Readiness and finalization | No | Shared agent steps and accepted evidence | Agent steps; all 13 criteria, captured authorization, expected-head protection, and platform confirmation |
-| Selected by smart-orchestrator | Yes, for small single-workstream tasks | No, run by name | No, run by name or skill |
-| Existing PR | Not supported | `pr_number` or `existing_branch` | `pr_number` or `existing_branch` |
-
-After implementation and validation, `no_merge=true` will keep a driven PR
-open. The planned defaults are `false` for full and `true` for light, with
-restrictions preserved through escalation. See the
-[planned verify-only guide](../howto/verify-pr-with-auto-drive.md).
-
-Use `quick-change` when you will review and merge the PR yourself. Use `auto-drive-light` for a small change that should be driven to merge without supervision. Use `auto-drive-to-merge` for a feature, a public interface change or anything that needs design.
+Both auto-drive recipes accept `pr_number` or `existing_branch` for an existing
+PR. The [goal loop](../reference/autodrive-goal-loop.md) checks the PR,
+handles review and repair, and can merge only with authorization.
+Set `no_merge=true` to leave a ready PR open.
 
 ```bash
-# [PLANNED] Requires implemented and tested invocation-wide authorization.
 amplihack recipe run auto-drive-light \
-  -c task_description="Clarify auto-drive readiness and merge outcomes in docs/reference/auto-drive-to-merge.md" \
+  -c task_description="Clarify auto-drive readiness and merge outcomes" \
   -c repo_path=. \
   -c no_merge=true
 ```
@@ -391,18 +378,9 @@ See [Quick-Change Recipe](../reference/quick-change-recipe.md), [Auto-Drive-Ligh
 
 ### Recipe Discovery
 
-The Recipe Runner automatically discovers recipes from these standard directories (in priority order):
-
-1. **Installed Package Path** — `site-packages/amplihack/amplifier-bundle/recipes/` (absolute, works from any directory)
-2. **Repository Root** — repo-root `amplifier-bundle/recipes/` (resolved via `Path(__file__)`, for editable installs)
-3. **User-Installed** — `~/.amplihack/.claude/recipes/` (custom user recipes)
-4. **CWD Bundle** — `amplifier-bundle/recipes/` (CWD-relative, legacy compatibility)
-5. **CWD Source** — `amplifier-bundle/recipes/` (CWD-relative, development)
-6. **Project-Specific** — `.claude/recipes/` (project-local recipes, can override)
-
-Later directories override earlier ones when recipe names collide. All bundled recipes are automatically available after installation without additional configuration.
-
-**Key Feature (v0.9.0)**: Recipe discovery includes the binary-relative path, ensuring all 16 bundled recipes are discoverable when you run amplihack from any working directory, not just from the amplihack repository itself.
+A named run uses the first matching recipe. The list command keeps the
+last parsed definition of each name. See [recipe discovery](recipe-discovery-troubleshooting.md#search-order)
+for the search order and the effect of selecting a bundle.
 
 ```bash
 # List all discovered recipes
@@ -524,21 +502,14 @@ amplihack recipe run my-workflow \
 
 **Problem**: `amplihack recipe list` shows no recipes or missing expected recipes.
 
-**Solution**: Recipe discovery automatically searches standard locations. Verify bundled recipes exist:
+**Solution**: Check the [search order](recipe-discovery-troubleshooting.md#search-order).
+List a directory directly to check what it supplies.
 
 ```bash
-# Check bundled recipe locations
-ls amplifier-bundle/recipes/*.yaml
-ls amplifier-bundle/recipes/*.yaml
-
-# Check user-installed recipes
-ls ~/.amplihack/.claude/recipes/*.yaml
-
-# Check project-specific recipes
-ls .claude/recipes/*.yaml
+amplihack recipe list ./amplifier-bundle/recipes
+amplihack recipe list ~/.amplihack/.claude/recipes
+amplihack recipe list ./.claude/recipes
 ```
-
-All bundled recipes (default-workflow, investigation, etc.) are automatically discovered. No manual installation required.
 
 ### Context Validation Errors
 

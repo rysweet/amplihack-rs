@@ -1,6 +1,6 @@
 # Resumable Workstream Timeouts
 
-**A parallel workstream that passes its runtime budget keeps its files and saved state, so a later run can continue it.**
+**A parallel workstream that passes its runtime budget is not discarded at that moment. Its work directory stays until the subprocess exits with a state that is eligible for cleanup.**
 
 > [Home](../index.md) > [Features](README.md) > Resumable Workstream Timeouts
 
@@ -16,8 +16,8 @@
 
 1. **The runtime budget is configurable.** `max_runtime` is a number of seconds, `7200` by default. Set it for one workstream in the JSON config, or for all with `--max-runtime`.
 2. **A timeout is not terminal.** The orchestrator records `timed_out_resumable` when a running workstream passes its budget. By default the subprocess keeps running.
-3. **Files are preserved.** The work directory, log and saved state stay in place until the workstream reaches a state that is eligible for cleanup.
-4. **A later run resumes at a checkpoint.** It reuses the preserved work directory and passes the saved checkpoint to the workflow.
+3. **Commit and push work you want to keep.** A workstream that ends as `failed_terminal` loses its work directory, including uncommitted changes and unpushed commits. Ctrl-C can cause this if it stops the subprocess.
+4. **A later run can reuse the directory.** When the work directory was kept, a run with the same `issue` uses it again and starts the workflow at its first step.
 
 This applies to `amplihack multitask run` and to the parallel workstreams of `smart-orchestrator`, which run with the default budget and policy unless the JSON config sets others.
 
@@ -52,7 +52,7 @@ The orchestrator keeps its files under `amplihack-workstreams` in the system tem
 - `log-<issue>.txt`: the output of the subprocess
 - `state/ws-<issue>.json`: the saved state
 
-A run continues a workstream only when it has the same `issue` and the same temporary directory. The work directory is reused when saved state exists and is not eligible for cleanup. Otherwise it is removed and cloned again.
+A run with the same `issue` and temporary directory reuses an existing work directory only if the saved state is readable and ineligible for cleanup. Otherwise the orchestrator replaces it with a fresh clone.
 
 The saved state holds the lifecycle state, cleanup eligibility, current step, checkpoint, worktree path, log path, last PID and exit code, runtime budget and timeout policy.
 
@@ -65,9 +65,9 @@ The saved state holds the lifecycle state, cleanup eligibility, current step, ch
 | `running` | The subprocess is active. | No |
 | `completed` | The subprocess exited with code 0. | Yes |
 | `failed_terminal` | The subprocess failed and no checkpoint is saved. | Yes |
-| `failed_resumable` | The subprocess failed after a checkpoint was saved. | No |
+| `failed_resumable` | The subprocess failed and the saved state held a `checkpoint_id`. amplihack never sets one. | No |
 | `timed_out_resumable` | The runtime budget expired. | No |
-| `interrupted_resumable` | The orchestrator was interrupted and stopped the subprocess. | No |
+| `interrupted_resumable` | No command or signal sets this state. | No |
 | `abandoned` | The workstream is disposable. No command sets this state. | Yes |
 
 Read `lifecycle_state` in the saved state to decide whether to resume. The heartbeat on stderr gives only the counts `running`, `completed`, `failed` and `total`, with no count for resumable workstreams.
@@ -76,17 +76,12 @@ Read `lifecycle_state` in the saved state to decide whether to resume. The heart
 
 ## Resume Boundaries in `default-workflow`
 
-A saved `checkpoint_id` reaches the workflow as `resume_checkpoint`. With either of these values, `default-workflow` skips the steps that write the tests and the implementation:
-
-- `checkpoint-after-implementation`
-- `checkpoint-after-review-feedback`
-
-It cannot replay part of a step. With no saved checkpoint, the workflow starts at its first step in the preserved work directory.
+The launcher passes an existing `checkpoint_id` as `resume_checkpoint`. The `workflow-tdd` steps that write tests and implement the change skip work for `checkpoint-after-implementation` or `checkpoint-after-review-feedback`. A checkpoint commit alone does not set this field.
 
 ---
 
 ## Cleanup Behavior
 
-When a subprocess has exited, the orchestrator removes the work directory of a workstream that is eligible for cleanup. The log and the saved state stay.
+After exit, the orchestrator removes eligible work directories and keeps the log and saved state.
 
-`amplihack multitask cleanup workstreams.json` follows another rule: it removes the work directory and saved state of each workstream whose pull request has merged, whatever its lifecycle state. Preview it with `--dry-run`.
+`amplihack multitask cleanup workstreams.json` removes the directory and saved state for merged pull requests. It skips missing directories, leaving their state files intact. Preview with `--dry-run`.

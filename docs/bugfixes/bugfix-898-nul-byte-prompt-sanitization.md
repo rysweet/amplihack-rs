@@ -38,8 +38,8 @@ A single source-of-truth helper in
 ```rust
 use std::borrow::Cow;
 
-/// Strip NUL (`0x00`) bytes from a prompt so it is safe to pass to a child
-/// a private file or stdin.
+/// Strip NUL (`0x00`) bytes before sending the prompt to a child process
+/// through a private file or stdin.
 ///
 /// - Fast path: when the input contains no NUL byte, returns
 ///   [`Cow::Borrowed`] with zero allocation and zero copying — the common case.

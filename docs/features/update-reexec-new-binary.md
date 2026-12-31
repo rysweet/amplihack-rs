@@ -126,13 +126,10 @@ The new binary does. The old binary only replaces the two files in
 and then starts the new binary as a child. All bundle staging, link switching
 and cleanup run in that child.
 
-So the first update from 1.2.107 to a release with the
+The tested hand-off from 1.2.107 to the
 [versioned install layout](../concepts/versioned-install-layout.md#the-first-update-to-this-release)
-is safe for live recipe runs and needs no quiet window. The same hand-off has
-been in `amplihack update` since 0.9.69, so updates from 0.9.69 to
-1.2.106 should behave the same way, but only the 1.2.107 hand-off is tested.
-Installs older than 0.9.69 run the install in-process with their own code
-and re-stage the bundle in place; stop recipe runs before updating them.
+keeps live recipe runs working. Stop recipe runs before updating an install
+older than 0.9.69 because its updater replaces the bundle in place.
 
 Each release records the process that committed it in `.installed-by`
 (`version`, `exe`, `pid`, `post_update`). After an update, `post_update=1`

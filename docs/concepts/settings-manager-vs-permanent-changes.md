@@ -4,15 +4,15 @@ Understanding when to use backup/restore patterns versus direct configuration wr
 
 ## The Backup/Restore Pattern
 
-SettingsManager implements a classic backup/restore pattern:
+In pseudocode, a settings manager can save and restore a session's settings.
 
-```rust
+```text
 class SettingsManager:
     def __enter__(self):
         self.backup = read_current_settings()
         return self
 
-    def __exit__(self):
+    def __exit__(self, exc_type, exc, traceback):
         restore_settings(self.backup)
 ```
 
@@ -22,8 +22,7 @@ This pattern is **correct** for temporary changes that should revert.
 
 Using SettingsManager for permanent changes creates a bug:
 
-```rust
-# BUGGY CODE (pre-v0.9.1)
+```text
 with SettingsManager() as settings:
     # 1. SettingsManager creates backup WITHOUT hooks
     backup = read_settings()  # No hooks yet
@@ -53,7 +52,7 @@ with SettingsManager() as settings:
 
 **Example - Testing temporary feature:**
 
-```rust
+```text
 with SettingsManager() as settings:
     settings.enable_experimental_feature()
     run_tests()
@@ -69,10 +68,9 @@ with SettingsManager() as settings:
 - System-wide configuration
 - Setup and installation operations
 
-**Example - Installing hooks (v0.9.1+):**
+**Example - Installing hooks:**
 
-```rust
-# CORRECT CODE (v0.9.1+)
+```text
 def launch_interactive():
     ensure_settings_json()  # Direct write
     # No backup/restore - hooks persist
@@ -131,7 +129,7 @@ Write permanent hook settings outside a temporary backup and restore block. Othe
 
 Context managers (with statements) are inherently designed for cleanup:
 
-```rust
+```text
 with open(file) as f:    # Open
     process(f)           # Use
     # Automatic close on exit
@@ -147,7 +145,7 @@ SettingsManager follows this pattern - it's **supposed to** revert changes.
 
 For permanent changes, use direct operations:
 
-```rust
+```text
 config = load_config()
 config.update(permanent_changes)
 save_config(config)

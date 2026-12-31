@@ -3,8 +3,6 @@
 How `amplihack recipe run` and `recipe-runner-rs` divide responsibility for
 observable recipe execution.
 
-**Status:** Planned finished-state architecture for recipe-runner transparency.
-
 ## Contents
 
 - [Overview](#overview)
@@ -20,12 +18,11 @@ Recipe execution has two layers:
 
 | Layer | Responsibility |
 | --- | --- |
-| `amplihack` CLI | Resolve the recipe and runner binary, pass context, forward stderr, format the final result, and propagate exit status. |
+| `amplihack` CLI | Resolve the recipe and runner binary, pass context, forward stderr, format the final result and set the exit status. |
 | `recipe-runner-rs` | Execute steps, know active child state, emit lifecycle progress and heartbeats, retain bounded recent output, and produce the structured result. |
 
-The runner owns execution transparency because it is the only process that knows
-which step, agent, subprocess, or nested recipe is active. The CLI must not infer
-step state by parsing human-readable text.
+The runner knows which step and child are active. The CLI forwards live
+diagnostics and reads the structured result to report step outcomes.
 
 ## Stream ownership
 
@@ -48,53 +45,35 @@ amplihack recipe run default-workflow \
 
 ## Progress event model
 
-The runner emits text progress lines for:
+The runner reports recipe and step progress, including skipped steps,
+and emits heartbeats during long steps. The CLI forwards stderr as it
+arrives and keeps a tail for diagnostics. The wrapper also writes log pointers to stderr so a reader
+can correlate the run ID with its logs. When `AMPLIHACK_RECIPE_LOG_JSONL`
+is set, the JSONL path appears in the log pointer.
 
-- recipe start, completion, and failure
-- step start, completion, failure, and skip
-- rate-limited heartbeats for long-running active steps
-- failure diagnostics with recent output snippets
-
-When `AMPLIHACK_RECIPE_LOG_JSONL` is set, the runner also writes structured
-JSONL events to that file. Structured events are not interleaved into stdout.
-
-`--progress` is not part of the wrapper contract. Progress is default; passing
-`--progress` to `amplihack recipe run` should produce an explicit unsupported
-flag error that points users to default stderr progress and `--verbose`.
+Progress is on stderr by default. The CLI rejects `--progress` and explains
+where to find progress output.
 
 ## Bounded output capture
 
-For each active child source and stream, the runner keeps a rolling buffer:
+The runner retains recent output separately for stdout and stderr.
+See the [runner settings](../reference/rust-runner-execution.md#environment-variables)
+for snippet limits and the heartbeat interval.
 
-| Bound | Configuration |
-| --- | --- |
-| Maximum lines | `AMPLIHACK_RECIPE_SNIPPET_LINES` |
-| Maximum bytes | `AMPLIHACK_RECIPE_SNIPPET_BYTES` |
-| Heartbeat interval | `AMPLIHACK_RECIPE_HEARTBEAT_INTERVAL_SECONDS` |
-
-The buffer is used for failure diagnostics, optional JSON result fields, and
-JSONL output snippet events. It prevents noisy child processes from flooding
-logs while still surfacing enough recent context to debug failures.
-
-This feature does not add a new redaction layer. Recipes and child tools must
-avoid printing secrets.
+For each step, the table shows up to the last five entries from each of
+`recent_stdout` and `recent_stderr`. It truncates entries longer than 300
+characters and marks the truncation. The separate `Output:` line shows
+up to 200 characters. These display limits do not redact secrets.
 
 ## Wrapper preservation
 
-The runner may add optional diagnostic fields to the final JSON result:
+The CLI parses the runner's JSON into a run result and a list of step
+results. Optional run fields include `phase`, `elapsed_ms`, `heartbeat_at`
+and `progress_summary`. Steps can include `step_name`, `child` and recent
+output from each stream.
 
-- `duration_seconds`
-- `progress_summary`
-- `failure_context`
-- `step_name`
-- `phase`
-- `child`
-- `last_heartbeat_at`
-- `recent_output`
-
-The CLI must preserve these fields when it reformats runner output as JSON or
-YAML. Unknown-field tolerant parsing is not enough if formatting drops the
-fields before users or scripts can read them.
+Both result types retain additional fields when the CLI formats them as
+JSON or YAML. The `recipe run` command omits the run's `context` from both formats.
 
 ## Related
 

@@ -47,9 +47,6 @@ Manual `amplihack install` invocations also write the stamp, so both the
 self-heal path and the explicit install path converge on the same source of
 truth.
 
-Once `0.8.112+` ships and a user runs it once, every subsequent launch
-self-heals automatically — closing the upgrade gap permanently.
-
 <a id="never-an-implicit-downgrade-1526"></a>
 
 ## Never an implicit downgrade
