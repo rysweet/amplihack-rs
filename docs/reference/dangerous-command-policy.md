@@ -1,7 +1,6 @@
 ---
 title: "Dangerous Command Policy"
 description: "The single list of dangerous commands amplihack ships, and the deny configuration it writes for Claude Code, Codex and Copilot CLI from that list."
-last_updated: 2026-11-17
 review_schedule: quarterly
 owner: rysweet
 doc_type: reference
@@ -50,7 +49,7 @@ To add your own entries, see
 - [Uninstall](#uninstall)
 - [Checking what was written](#checking-what-was-written)
 - [What the policy does not stop](#what-the-policy-does-not-stop)
-- [Verified behaviour and open checks](#verified-behaviour-and-open-checks)
+- [Verified behaviour and limits](#verified-behaviour-and-limits)
 - [Related](#related)
 
 ## The default list
@@ -58,10 +57,10 @@ To add your own entries, see
 Entries are rendered in this order, in every harness. The order is fixed, which
 is what makes a second run byte-identical to the first.
 
-Ten rendered prefixes come from six policy entries. The five push forms share
-one entry, whose last position holds the five flags as alternatives; that entry
+There are fewer policy entries than rendered prefixes. The push forms share
+one entry, whose last position holds the flags as alternatives; that entry
 has one identifier and becomes one Codex rule, while Claude and Copilot, which
-match text rather than tokens, get one prefix per alternative. The six
+match text rather than tokens, get one prefix per alternative. The
 identifiers are `pkill`, `killall`, `pgrep`, `tmux-kill-server`,
 `tmux-kill-session-all` and `git-push-force-or-delete`; they appear in the
 Codex file's comments and in the tests. Count prefixes when reading the tables
@@ -182,7 +181,7 @@ manages, so all four read the same `settings.json` and get the same
 
 ### Claude Code and the Claude-compatible tools
 
-The ten default prefixes are appended to `permissions.deny`, one entry each:
+The default prefixes are appended to `permissions.deny`, one entry each:
 
 ```json
 {
@@ -220,29 +219,23 @@ Two properties of Claude's own matcher decide how much this covers: whether a
 deny entry still applies under `defaultMode: bypassPermissions`, which is what
 amplihack writes into the same file, and whether a denied command is matched
 when it appears inside a `&&`, `;`, `|` or `$(...)` chain rather than at the
-head. The first was checked in a live session while this feature was built,
-and the second was checked there for `&&` only; the remaining three separators
-rest on the live testing reported in
-[#2674](https://github.com/rysweet/amplihack-rs/issues/2674). Each claim, with
-what it was checked against, is in
-[Verified behaviour and open checks](#verified-behaviour-and-open-checks).
-These are third-party behaviours that can change between releases, so they are
-recorded with their provenance rather than assumed.
+head. These are third-party behaviours that can change between releases. What is
+verified, and on which version, is in
+[Verified behaviour and limits](#verified-behaviour-and-limits).
 
 The same entries are written to each managed profile's `settings.json`, under
 `~/.amplihack/claude-profiles/<name>/settings.json`. A profile directory with
 no `settings.json` is left alone; amplihack does not create one. A profile
 seeded from your home settings gets the entries from the seeding path, so a
-profile created from a settings file written before this feature existed is
-still covered.
+profile created from a settings file that lacks them is still covered.
 
 ### Codex
 
 The Codex home (`$CODEX_HOME` if set and non-empty, otherwise `~/.codex`)
 gets one file, `$CODEX_HOME/rules/amplihack-dangerous-commands.rules`. It holds
-six rules, one per policy entry: Codex compares whole tokens, so the five push
-forms stay one rule whose last position lists them as alternatives rather than
-becoming five. Two of the six are shown:
+one rule per policy entry: Codex compares whole tokens, so the push
+forms stay one rule whose last position lists them as alternatives. Two of the
+rules are shown:
 
 ```python
 # amplihack: dangerous-command deny rules
@@ -298,7 +291,7 @@ still gets it. `amplihack uninstall` removes it again on the same terms.
 A launch writes it only when Codex is the client being launched. The implicit
 re-stage that runs on every launch deliberately does not: an explicit
 `amplihack claude` or `amplihack copilot` must leave a Codex home
-byte-identical, which issue #1538 pins. The Claude entries have no such
+byte-identical. The Claude entries have no such
 restriction, because the file they go in is the one the launch repair already
 writes, and they are refreshed on every launch.
 
@@ -325,7 +318,7 @@ Caused by:
 
 Which command forms Codex applies the rule to, and whether it discovers
 `$CODEX_HOME/rules/` without being pointed at it, are recorded in
-[Verified behaviour and open checks](#verified-behaviour-and-open-checks).
+[Verified behaviour and limits](#verified-behaviour-and-limits).
 
 ### Copilot CLI
 
@@ -373,19 +366,18 @@ The `:*` suffix is the prefix form GitHub documents for shell rules:
 `shell(git status)` is documented as matching that text literally and so
 would spare every invocation that carries arguments. Whether a bare stem
 nevertheless matches invocations with arguments is
-[not settled upstream](#verified-behaviour-and-open-checks); the suffixed
+[not verified](#verified-behaviour-and-limits); the suffixed
 form is the one both GitHub pages agree on, so it is what amplihack sends.
 
 The flags are built from the policy list alone; your own arguments are not
 read. So if you pass `--deny-tool=shell(pkill)`, or the identical
 `--deny-tool shell(pkill:*)`, amplihack adds its own beside it and Copilot
 receives the flag twice. Both deny the same command. Whether Copilot accepts
-a repeated `--deny-tool` is listed as an open check below. amplihack prefers
-the repetition to the alternative: the earlier version skipped a prefix that
-already followed a `--deny-tool` anywhere in your arguments, which an
-adjacent pair such as `--model --deny-tool shell(pkill:*)` satisfied while
-Copilot read `--deny-tool` as the model name, so the rule was dropped from
-both sides at once. A duplicate flag fails at launch if it is wrong; a
+a repeated `--deny-tool` is listed as not verified below. amplihack prefers
+the repetition to skipping a prefix that already follows a `--deny-tool` in
+your arguments: an adjacent pair such as `--model --deny-tool shell(pkill:*)`
+would pass that test while Copilot read `--deny-tool` as the model name, so
+the rule would be dropped from both sides at once. A duplicate flag fails at launch if it is wrong; a
 dropped rule says nothing.
 
 These are not the only flags amplihack injects into a `copilot` launch:
@@ -415,9 +407,9 @@ stop amplihack performs.
 
 Whether Copilot resolves a `--deny-tool` over a session approval already
 saved in the project's `permissions-config.json`, and whether it accepts a
-multi-token prefix such as `shell(git push --force:*)` at all, are recorded in
-[Verified behaviour and open checks](#verified-behaviour-and-open-checks).
-Until both are settled this is the weakest of the three renderings, and the
+multi-token prefix such as `shell(git push --force:*)` at all, are not
+[verified](#verified-behaviour-and-limits).
+That makes this the weakest of the three renderings, and the
 only one that is rebuilt rather than stored.
 
 ## Instance additions
@@ -509,13 +501,13 @@ block is current, and drift is computed over that block alone, so a launch
 whose hooks are up to date never reaches the settings writer. Empty
 `permissions.deny` by hand and the next interactive launch fills it again.
 
-Two gates stop a launch before either pass, and both predate this policy:
+Two gates stop a launch before either pass:
 
 - A non-interactive launch does no bootstrap at all. `is_noninteractive()` is
   true whenever stdin is not a TTY, so a launch from CI, through a pipe, or
   with `AMPLIHACK_NONINTERACTIVE=1` set refreshes nothing. The environment is
   assumed pre-provisioned.
-- A binary older than the install stamp writes nothing (issue #1526), so an
+- A binary older than the install stamp writes nothing, so an
   older `amplihack` left on `PATH` after an update refreshes nothing either.
 
 Neither is a way to switch the policy off: both leave whatever the last
@@ -535,8 +527,7 @@ created. Only `amplihack install` (which refreshes every managed profile)
 or `amplihack profile add` (which seeds a new one) writes a profile's file.
 
 The Codex row is the one exception, and it is deliberate. A launch of another
-client leaves the Codex home byte-identical, which issue #1538 pins and its
-integration tests check; only a Codex launch refreshes the rules file. An
+client leaves the Codex home byte-identical, which integration tests check; only a Codex launch refreshes the rules file. An
 explicit `amplihack install` or `amplihack update` writes it either way.
 
 A Codex home that does not exist is not created; the run says so and writes
@@ -670,7 +661,7 @@ separate file in `rules/` avoids the collision altogether, which is what the
 header comment of the generated file asks for. Codex loads every `.rules` file
 in that directory without being pointed at it, checked against codex-cli
 0.166.0 and recorded in
-[Verified behaviour and open checks](#verified-behaviour-and-open-checks), so a
+[Verified behaviour and limits](#verified-behaviour-and-limits), so a
 second file costs nothing as long as it parses.
 
 A file over 64 KiB reports `(is too large)` rather than the marker phrase,
@@ -810,7 +801,7 @@ writes into the profiles that have one and does not create files for the rest.
 ## Uninstall
 
 `amplihack uninstall` removes the Codex rules file, and only that file: the
-file's bytes must begin with the whole 41-character marker
+file's bytes must begin with the whole marker
 `# amplihack: dangerous-command deny rules`, so a symlink, an unmarked regular
 file, or a file whose first line merely begins `# amplihack:` and then says
 something else, is left in place. It is removed whenever it is there, on the
@@ -832,7 +823,7 @@ condition, and both come from one constant, so a search for either text finds
 the other. A file kept for an I/O reason gives that reason instead: `is a
 symlink`, `is too large`, or the error kind.
 
-The check is a prefix test on those 41 characters rather than a comparison of
+The check is a prefix test on the marker rather than a comparison of
 the whole first line, so a first line that starts with the marker and then
 carries further text of your own still counts as amplihack's file and is
 removed.
@@ -928,17 +919,13 @@ binary rather than the text. It does not. `pkill` matches the word `pkill`;
 not denied. Writing the path forms as extra entries does not close the gap,
 since the set of paths that reach a binary is open.
 
-The path-invocation and nested-shell rows were measured, not assumed:
-`codex execpolicy check` against the shipped file returns `{"matchedRules":[]}`
-for both `/usr/bin/pkill -f x` and `bash -lc "pkill -f x"` on codex-cli
-0.166.0. Issue #2589 records an earlier report that Codex caught those two
-forms; on this version it does not, and the table above is what holds.
+On codex-cli 0.166.0, `codex execpolicy check` against the shipped file returns `{"matchedRules":[]}`
+for both `/usr/bin/pkill -f x` and `bash -lc "pkill -f x"`.
 
 Two further costs:
 
 - `pgrep` is denied for read-only listing as well. Use `ps -ef` and read the
-  output. amplihack's own how-tos were rewritten to `ps -ef` when this policy
-  landed.
+  output.
 - The socket-qualified tmux forms are deliberately outside the prefix, because
   tests and sandboxes need `tmux -S <socket> kill-server`. The same fact is an
   escape.
@@ -948,14 +935,10 @@ recorded, wait for it with `wait $pid`, and never select a process by matching
 its command line. See
 [Wait Without Leaving Orphan Processes](../howto/wait-without-orphan-processes.md).
 
-## Verified behaviour and open checks
+## Verified behaviour and limits
 
 Each harness's matcher is third-party behaviour that can change between
-releases, so the claims this page rests on are listed here with the version
-they were checked against. The two Claude Code rows name the session rather
-than a version, because the version that session ran was not recorded; treat
-them as weaker than the Codex rows. A claim still open is one the
-implementation must settle before the sentence that depends on it is final.
+releases, so each claim names what it was checked against.
 
 | Claim | Status |
 |-------|--------|
@@ -967,42 +950,31 @@ implementation must settle before the sentence that depends on it is final.
 | Codex applies a rule to the absolute-path form (`/usr/bin/pkill`) | **no**, codex-cli 0.166.0: unmatched |
 | Codex applies a rule to the `bash -lc "..."` form | **no**, codex-cli 0.166.0: unmatched |
 | Codex matches a flag that carries its value (`--force-with-lease=<ref>`) or is grouped with another letter (`-fu`) | **no**, codex-cli 0.166.0: unmatched, and it cannot be closed in the rules file |
-| Claude Code applies `permissions.deny` under `defaultMode: bypassPermissions` | checked, Claude Code session with `Bash(pgrep:*)` denied and `defaultMode: bypassPermissions` set: `pgrep --version` was denied. First reported in [#2674](https://github.com/rysweet/amplihack-rs/issues/2674) |
-| Claude Code matches a denied prefix inside `&&`, `;`, `\|` and `$(...)` chains | checked for `&&` in the same session: `true && pgrep --version` was denied. The other three separators are still [#2674](https://github.com/rysweet/amplihack-rs/issues/2674) only |
+| Claude Code applies `permissions.deny` under `defaultMode: bypassPermissions` | checked; no version is recorded, so repeat the check below |
+| Claude Code matches a denied prefix inside `&&`, `;`, `\|` and `$(...)` chains | checked for `&&` only, no version recorded; the other separators are not verified |
 | Copilot CLI treats `shell(<prefix>:*)` as a prefix rule rather than a literal | documented by GitHub for shell rules, not executed here; amplihack sends the suffixed form because it is the one both GitHub pages agree on |
-| Copilot CLI matches a bare `shell(<prefix>)` against invocations with arguments | **not settled**: GitHub's CLI reference implies yes, its `permissions-config.json` reference documents literal matching, and [github/copilot-cli#1736](https://github.com/github/copilot-cli/issues/1736) reports the narrower behaviour. amplihack does not rely on it |
-| Copilot CLI resolves `--deny-tool` over a saved project approval | open |
-| Copilot CLI accepts a multi-token prefix in `shell(...)` | open |
-| Copilot CLI accepts the same `--deny-tool` value twice in one command line | open. It can happen whenever you deny a prefix amplihack already denies, since the injection reads none of your arguments. If Copilot rejects the repetition it does so at launch, which is the failure direction amplihack chose over silently dropping a rule |
+| Copilot CLI matches a bare `shell(<prefix>)` against invocations with arguments | **not settled**: GitHub's CLI reference implies yes, its `permissions-config.json` reference documents literal matching, and a report against Copilot CLI describes the narrower behaviour. amplihack does not rely on it |
+| Copilot CLI resolves `--deny-tool` over a saved project approval or an allow flag | not verified |
+| Copilot CLI accepts a multi-token prefix in `shell(...)` | not verified |
+| Copilot CLI accepts the same `--deny-tool` value twice in one command line | not verified. This happens whenever you deny a prefix amplihack already denies, since the injection reads none of your arguments. A rejection would be at launch, which amplihack prefers to silently dropping a rule |
 
 The bypass-mode row carries more weight than the others. amplihack writes
 `defaultMode: bypassPermissions` into the same file it writes the deny entries
-into, and four of the clients it manages (`claude`, `rusty`, `rustyclawd` and
+into, and the Claude-compatible clients it manages (`claude`, `rusty`, `rustyclawd` and
 `amplifier`) read that file. If Claude Code did not consult `permissions.deny`
-in that mode, the Claude rendering would cover nothing on any of them. It was
-checked directly: in a session with `defaultMode: bypassPermissions` set and
-`Bash(pgrep:*)` denied, `pgrep --version` was refused, as was
-`true && pgrep --version`. That agrees with the live testing reported in
-[#2674](https://github.com/rysweet/amplihack-rs/issues/2674). It is one
-session on one Claude Code version, not a property of every version you may
-run, so if you depend on the Claude rendering, repeat the check with one
-denied command in a bypass-mode session and record the version here.
+in that mode, the Claude rendering would cover nothing on any of them. To repeat the
+check, set `defaultMode: bypassPermissions` and deny `Bash(pgrep:*)`:
+`pgrep --version` and `true && pgrep --version` must both be refused. Run it on
+the version you depend on.
 
-The discovery check was made by putting a deliberately unparseable `.rules`
-file in `$CODEX_HOME/rules/` and starting `codex exec`: it stopped with
-`Error loading rules:` naming that file, which it had not been pointed at.
-That has a consequence beyond discovery: a malformed rules file in that
+On codex-cli 0.166.0, a deliberately unparseable `.rules` file in
+`$CODEX_HOME/rules/` makes `codex exec` stop with `Error loading rules:` naming
+that file, which it was not pointed at. So a malformed rules file in that
 directory stops Codex from starting at all, which is why the renderer refuses
 any character that is syntax in the file rather than escaping it.
 
-The two absolute-path and nested-shell results are negative, and correct the
-claim in the original issue that Codex catches those forms. They are listed
+The absolute-path and nested-shell results are negative. They are listed
 under [What the policy does not stop](#what-the-policy-does-not-stop).
-
-If a check comes back negative, the sentence it supports is amended rather than
-left standing: an open check is not an assumption this page is entitled to
-make. The Copilot checks need a `copilot` binary, which is not a dependency of
-the build.
 
 ## Related
 

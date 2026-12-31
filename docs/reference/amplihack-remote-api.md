@@ -9,7 +9,6 @@ returned values.
 ## Contents
 
 - [Design contract](#design-contract)
-- [Target implementation contract](#target-implementation-contract)
 - [High-level command API](#high-level-command-api)
 - [Synchronous execution](#synchronous-execution)
 - [Detached sessions](#detached-sessions)
@@ -34,27 +33,9 @@ The crate also keeps lower-level public building blocks for consumers that need
 direct control over packaging, provisioning, execution, integration, or session
 state.
 
-The Python remote implementation is not part of the runtime. The Rust API is the
-single supported implementation surface.
-
-## Target implementation contract
-
-This page is the issue #536 target contract. Existing lower-level modules remain
-public during the migration, but `amplihack-cli` should call only the
-command-shaped API once the `api` module lands.
-
-The following behaviors are part of the build target:
-
-- `exec` and `start_sessions` both require agent credentials. CLI code reads
-  `ANTHROPIC_API_KEY`, passes it into the API, and validation fails before
-  repository packaging, VM provisioning, or VM pool allocation begins.
-- Detached sessions use `NODE_OPTIONS=--max-old-space-size=32768`. The persisted
-  session state schema includes `memory_mb`, and sessions launched through
-  `start_sessions` record `memory_mb: 32768`.
-
 ## High-level command API
 
-The `api` module provides command-shaped request and response types.
+The `commands` module provides command-shaped request and response types.
 
 ```rust
 use std::path::PathBuf;
@@ -329,8 +310,7 @@ manager.start_session(&session.session_id)?;
 ```
 
 Detached sessions created by `start_sessions` store `Some(32_768)` for
-`memory_mb`. This value is part of the persisted state contract and mirrors the
-remote tmux environment's `NODE_OPTIONS=--max-old-space-size=32768` setting.
+`memory_mb`. This value is part of the persisted state contract.
 
 Session state values are serialized as lowercase strings:
 

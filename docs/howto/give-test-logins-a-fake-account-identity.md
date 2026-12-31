@@ -1,13 +1,11 @@
 ---
 title: Give Test Logins a Fake Account Identity
 type: howto
-updated: 2026-11-07
-related: issue #1753, issue #1693, issue #1699, issue #1946
 ---
 
 # Give Test Logins a Fake Account Identity
 
-Since issue #1753, rotation and manual switching decide which account a
+Rotation and manual switching decide which account a
 login belongs to from the login itself: the credential in a profile's
 `.credentials.json` is presented to the identity endpoint, and the account
 the server returns is the account of that login. A session can rewrite
@@ -64,8 +62,8 @@ from the fixture's `home` or `root`.
   journal first;
 - the fixture's endpoint decodes that hex and answers
   `GET /api/oauth/profile` with the same account and organization;
-- `GET /api/oauth/usage` answers `503`, so measurement falls back to the
-  canned figures set by `f.usage(..)` and never triggers a token refresh.
+- `GET /api/oauth/usage` answers `503` unless `f.usage_direct(..)` set an
+  answer, so measurement falls back to the figures set by `f.usage(..)`.
 
 The fixture also seeds a [recorded account](../reference/profile-command.md#recorded-account)
 for each profile in `<root>/.auto-switch.d/expected/`. Commands built with
@@ -174,18 +172,17 @@ credential:
 | `<tmp>/home/../../<other tempdir>` | Contains `..` |
 | `<tmp>xyz`, a sibling whose name starts with the fixture's name | A different component from `<tmp>` |
 
-The remaining errors are unchanged: `"fake login missing"`,
+The other errors are `"fake login missing"`,
 `"fake login invalid"`, `"fake identity missing"` and
 `"fake identity invalid"`.
 
 A credential written by any means other than `body()` is identifiable only
-if some `body()` call has already registered its fixture root. A swap that
+if a `body()` or `own_root()` call has registered its fixture root. A swap that
 moves a login between `<tmp>/home/.claude` and `<tmp>/root/<name>` stays
 readable, because both lie under the same root. If a new fixture needs the
 reader for a directory that `body()` has not seeded, seed one credential in
-it with `body()`. Do not widen the check in `read()`: before #1946 it
-accepted any directory under the system temp directory, including other
-tests' fixtures.
+it with `body()`. Do not widen the check in `read()` to any directory under the
+system temp directory, which includes other tests' fixtures.
 
 ## Change the account a login names
 
@@ -197,7 +194,7 @@ conflict rather than the case it describes.
 Call `login(path)` again on the credential beside the rewritten file. It
 writes the file in place, so the inode, which the rotate tests use to
 follow a login, does not change; assert that it has not. The example below is
-shortened from the #1592 test of the same name; the committed test has
+shortened from the test of the same name in `issue_1592_oneshot.rs`, which has
 further assertions:
 
 ```rust
@@ -227,9 +224,9 @@ ledger's profile, and the swap goes ahead.
 
 Both helpers seed a record for every profile. A test whose premise is "no
 record" must remove the fixture's records, using a path built from the
-fixture root. The #1650 tests remove the whole
+fixture root. The tests in `issue_1650_profile_identity.rs` remove the whole
 `<root>/.auto-switch.d/expected` directory. The example below is shortened
-from the #1650 test of the same name, which also checks the `note:` line
+from the test of the same name there, which also checks the `note:` line
 from `profile auto-switch status`:
 
 ```rust

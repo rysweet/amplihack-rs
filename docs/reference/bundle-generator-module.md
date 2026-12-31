@@ -6,14 +6,11 @@ distribution API for generating AI agent bundles from natural language
 descriptions.
 
 > **Scope note.** This reference documents the **internal organization** of the
-> module. The refactor that split the former single-file `bundle_generator.rs`
-> into a directory module is **behavior-preserving**: every public path, type,
-> and function is unchanged. If you only *consume* the API, see
-> [Usage](#usage) — nothing about your imports or call sites changes.
+> module. If you only *consume* the API, see [Usage](#usage).
 
 ## Overview
 
-`bundle_generator` implements a six-stage pipeline that turns a natural language
+`bundle_generator` implements a pipeline that turns a natural language
 prompt into a distributable agent bundle:
 
 1. **Parsing** — analyse prompts ([`PromptParser`])
@@ -88,8 +85,7 @@ public API.
 
 ## Public API
 
-All items below are re-exported from `mod.rs` and remain available at their
-original paths. No signatures changed in the refactor.
+All items below are re-exported from `mod.rs`.
 
 ### Errors — `error.rs`
 
@@ -232,8 +228,7 @@ impl GitHubDistributor {
 
 ## Usage
 
-Import paths are **identical** to before the refactor. The directory module is a
-drop-in replacement for the former single file.
+Import every public item from `amplihack_utils::bundle_generator`.
 
 ### Packaging a bundle
 
@@ -296,34 +291,26 @@ Guidelines:
   including tests that exercise private helpers. Do not widen visibility (e.g.
   `pub(crate)`) solely to relocate a test.
 
-## Invariants Preserved by the Refactor
+## Invariants
 
-The split maintains all pre-existing behavioral and security guarantees:
+The module keeps these behavioural and security guarantees:
 
-- **Public API is byte-compatible.** All public items keep the same
-  `bundle_generator::<Item>` paths and signatures; consumers need no changes.
 - **`GitHubDistributor.token` stays private.** The token is never re-exported,
   never placed on a command line/argv, and never interpolated into logs, error
   messages, or written files. It is supplied to `gh` through the process
   environment only.
 - **`gh` is always invoked via argument vectors** (`Command::args`/`arg`), never
   by constructing a shell string — no shell-injection surface.
-- **Output-path safety guard is unchanged.** `FilesystemPackager::new` still
-  rejects system directories via `validate_output_dir` and the `UNSAFE_PATHS`
-  blocklist.
-- **UTF-8 boundary safety is unchanged.** `truncate_to_char_boundary` still
-  truncates descriptions without splitting a multi-byte character.
-- **Test suite is fully preserved** (27 tests total) and continues to pass with
-  no regressions. Tests move with the code they exercise: `models.rs` (15),
-  `distributor.rs` (10), `error.rs` (1), and `packager.rs` (1); `traits.rs` and
-  `mod.rs` carry no unit tests today.
+- **Output paths are guarded.** `FilesystemPackager::new` rejects system
+  directories via `validate_output_dir` and the `UNSAFE_PATHS` blocklist.
+- **Truncation is UTF-8 safe.** `truncate_to_char_boundary` truncates
+  descriptions without splitting a multi-byte character.
 
 ## See Also
 
 - [Agent Bundle Generator — User Guide](../agent-bundle-generator-guide.md)
 - [Agent Bundle Generator — Design Document](../agent-bundle-generator-design.md)
 - [Agent Bundle Generator — Requirements](../agent-bundle-generator-requirements.md)
-- [Git Utilities API Reference](../git-utils-api.md)
 
 [`BundleGeneratorError`]: #errors--errorrs
 [`ParsedPrompt`]: #data-models--modelsrs

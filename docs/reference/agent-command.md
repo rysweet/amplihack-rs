@@ -212,8 +212,8 @@ Only these variables are ever recorded, matched by exact name:
 | `AMPLIHACK_AGENT_BINARY` |
 
 - A value must be at most 4096 bytes, with no control characters.
-  `AMPLIHACK_AGENT_BINARY` must also be `amplifier`, `claude`, `codex` or
-  `copilot`.
+  `AMPLIHACK_AGENT_BINARY` must also be `agy`, `amplifier`, `claude`, `codex`,
+  `copilot` or `gemini`.
 - Every other variable is left out. That includes credentials and variables
   that redirect API traffic (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `GH_TOKEN`,
@@ -1335,10 +1335,10 @@ The supervisor's lines go to your user journal
 (`journalctl --user -u amplihack-agent-supervisor.service`). On most
 distributions, members of the `adm` or `systemd-journal` group can read it.
 
-The login rotator needs the same treatment: issue #1759 covers running it as
-`amplihack-rotator.service`, and an installer shared by both units belongs
-with that work. Such an installer would write this unit unchanged. The two
-units are independent: either runs without the other.
+The login rotator can run under a unit of its own with
+`amplihack profile rotate watch --supervised`; see
+[Rotate owner](profile-command.md#rotate-owner). The two units are
+independent: either runs without the other.
 
 ## Platform support
 

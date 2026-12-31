@@ -2,7 +2,7 @@
 
 ## Overview
 
-The **active agent binary** is the AI tool (`claude`, `copilot`, `codex`, or `amplifier`) that the current process should treat as its runtime. It is resolved by a single shared function, used by every read site across `amplihack-cli`, `amplihack-utils`, `amplihack-workflows`, and `amplihack-hooks`. One shell helper approximates it (see below).
+The **active agent binary** is the AI tool (`agy`, `amplifier`, `claude`, `codex`, `copilot` or `gemini`) that the current process should treat as its runtime. It is resolved by a single shared function, used by every read site across `amplihack-cli`, `amplihack-utils`, `amplihack-workflows`, and `amplihack-hooks`. One shell helper approximates it (see below).
 
 **Canonical entry point (Rust):**
 
@@ -36,9 +36,8 @@ old to have the subcommand, `detect_cli` warns that no launcher context was
 read and answers `copilot`. `tests/issue_1525_migrate_detect_cli_parity.sh`
 checks the shell side, including that the two marker lists match, and
 `bins/amplihack/tests/issue_1525_migrate_detect_cli_uses_the_resolver.rs` runs
-`detect_cli` against the real binary. There is no Python implementation in
-this repository. The Rust resolver is authoritative wherever another
-implementation differs.
+`detect_cli` against the real binary. The Rust resolver is authoritative
+wherever another implementation differs.
 
 ## Resolution Precedence
 
@@ -46,11 +45,12 @@ The resolver evaluates sources in order and returns the first valid value. A val
 
 | # | Source | Notes |
 | - | --- | --- |
-| 1 | `AMPLIHACK_AGENT_BINARY` env var | Explicit override. Used by CI, tests, and external consumers that have not migrated yet. Ignored here while tagged `AMPLIHACK_AGENT_BINARY_SOURCE=default:<same binary>`, `session:<same binary>`, `tmux_server:<marker>` or `user_config:<same binary>` (see [What amplihack exports is tagged](#what-amplihack-exports-is-tagged)). A tag amplihack does not recognise, or a `user_config:` tag naming a different binary, leaves the value an explicit choice. It outranks a session marker naming a different CLI; `recipe run` and `agent-binary` then say so on stderr (see below). |
-| 2 | Live session marker | An environment variable the hosting CLI exports, such as `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT` or `COPILOT_CLI`. The full list is `agent_binary::SESSION_MARKERS`. An `AMPLIHACK_AGENT_BINARY` tagged `session:<binary>` is one more marker, of the CLI it names, ranked after that CLI's own markers. Inside tmux a marker may come from the server's copy of whatever started the server: a marker the server's global environment also holds ranks below layer 3 (and below a `tmux_server:*`-tagged value), not here. Each `amplihack <cli>` launch exports a random `AMPLIHACK_SESSION_NONCE`. When a process has one, the marker counts as the server's only if the server holds that same nonce as well as the marker, so a live `amplihack copilot` in a pane of a server another Copilot session started still answers here. See [Handing the binary to a detached launch](#handing-the-binary-to-a-detached-launch). |
-| 3 | Configured `agent.binary` | `ResolutionSource::UserConfig`, label `user_config`. Read from `~/.amplihack/config.toml` only ([user config](./user-config.md#agentbinary); a project file cannot set it). Without a configured value, an inherited `AMPLIHACK_AGENT_BINARY` tagged `user_config:<same binary>` (or a bare `user_config`) answers here instead. It ranks below the CLI this process runs in (layers 1 and 2) and above everything a tmux server supplied: a `tmux_server:*`-tagged value and a marker the server holds. Callers that cannot read the config (`amplihack-utils` alone, such as `llm_client`, `knowledge_builder` and `cascade`) get it through the exported tag. |
-| 4 | `<repo>/.claude/runtime/launcher_context.json` `launcher` field | Persisted state, possibly written by a different session. Consulted only while fresh, and never in or above a world-writable or foreign-owned directory. A file in such a directory is not read, but it is named when the answer was inferred (see below). |
-| 5 | Built-in default | `"copilot"` |
+| 1 | `AMPLIHACK_AGENT_BINARY` env var | Explicit override. Used by CI, tests and external consumers. Ignored here while tagged `AMPLIHACK_AGENT_BINARY_SOURCE=default:<same binary>`, `session:<same binary>`, `tmux_server:<marker>` or `user_config:<same binary>` (see [What amplihack exports is tagged](#what-amplihack-exports-is-tagged)). A tag amplihack does not recognise, or a `user_config:` tag naming a different binary, leaves the value an explicit choice. It outranks a session marker naming a different CLI; `recipe run` and `agent-binary` then say so on stderr (see below). |
+| 2 | Live session marker | An environment variable the hosting CLI exports, such as `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_ENTRYPOINT` or `COPILOT_CLI`. The full list is `agent_binary::SESSION_MARKERS`. An `AMPLIHACK_AGENT_BINARY` tagged `session:<binary>` is one more marker, of the CLI it names, ranked after that CLI's own markers. Inside tmux a marker may come from the server's copy of whatever started the server: a marker the server's global environment also holds ranks at layer 4, not here. Each `amplihack <cli>` launch exports a random `AMPLIHACK_SESSION_NONCE`. When a process has one, the marker counts as the server's only if the server holds that same nonce as well as the marker, so a live `amplihack copilot` in a pane of a server another Copilot session started still answers here. See [Handing the binary to a detached launch](#handing-the-binary-to-a-detached-launch). |
+| 3 | Configured `agent.binary` | `ResolutionSource::UserConfig`, label `user_config`. Read from `~/.amplihack/config.toml` only ([user config](./user-config.md#agentbinary); a project file cannot set it). When no user config file can be read, an inherited `AMPLIHACK_AGENT_BINARY` tagged `user_config:<same binary>` (or a bare `user_config`) answers here; a readable file without the key drops it. It ranks below the CLI this process runs in (layers 1 and 2) and above what a tmux server supplied (layer 4). Callers that cannot read the config (`amplihack-utils` alone, such as `llm_client`, `knowledge_builder` and `cascade`) get it through the exported tag. |
+| 4 | What a tmux server supplied | A `tmux_server:*`-tagged value, then a session marker the server's global environment holds. |
+| 5 | `<repo>/.claude/runtime/launcher_context.json` `launcher` field | Persisted state, possibly written by a different session. Consulted only while fresh, and never in or above a world-writable or foreign-owned directory. A file in such a directory is not read, but it is named when the answer was inferred (see below). |
+| 6 | Built-in default | `"copilot"` |
 
 If a source produces a value that fails validation (allowlist, length, character class), the resolver ignores it and falls through to the next source. **No source ever coerces an invalid value into a different name.** What is said about it depends on the source:
 
@@ -60,7 +60,7 @@ If a source produces a value that fails validation (allowlist, length, character
 Both WARNs are hidden at the default tracing filter, so `amplihack agent-binary` and `amplihack recipe run` say it on stderr:
 
 - A rejected `AMPLIHACK_AGENT_BINARY` is named whichever layer answered in its place, a session marker included: `AMPLIHACK_AGENT_BINARY is set but is not one of agy, amplifier, claude, codex, copilot or gemini`, then what answered, e.g. `; COPILOT_CLI, the copilot session marker in this environment, answered`. The user named a CLI and got a different one, so the line is needed even when a marker is the answer.
-- A launcher context that failed is named when the answer was inferred: `ignored <file>: it does not name amplifier, claude, codex, copilot or gemini as its launcher. Fix or delete it.` When a session marker or a valid `AMPLIHACK_AGENT_BINARY` answers, the file decided nothing and no notice names it; only its WARN is still logged.
+- A launcher context that failed is named when the answer was inferred: `ignored <file>: it does not name agy, amplifier, claude, codex, copilot or gemini as its launcher. Fix or delete it.` When a session marker or a valid `AMPLIHACK_AGENT_BINARY` answers, the file decided nothing and no notice names it; only its WARN is still logged.
 
 ### Resolving once for a whole recipe run
 
@@ -68,23 +68,21 @@ Both WARNs are hidden at the default tracing filter, so `amplihack agent-binary`
 `recipe-runner-rs` as `AMPLIHACK_AGENT_BINARY`. It has to: every step runs
 under the runner's curated environment, where the session markers of the CLI
 that started the run may be gone, and a nested `amplihack` resolving on its own
-there would fall through to the default (issue #1481).
+there would fall through to the default.
 
 The launcher-context walk-up for that decision starts at the run's working
 directory (`--working-dir`, default `.`), where the steps run. The top level
 then reads the same context file a nested `amplihack` in a step would.
 
-That one answer is also what the root-sandbox pre-flight checks (issue
-#1482): it refuses an agent recipe as root outside a sandbox only when the
+That one answer is also what the root-sandbox pre-flight checks: it refuses an agent recipe as root outside a sandbox only when the
 steps would actually run `claude`, because it looks at the same binary the
 runner is handed rather than resolving again from the caller's directory.
 
-When the answer was inferred rather than observed (layer 4 or 5), recipe run
-prints a notice on stderr saying why. From layer 4 it names the file it read,
+When the answer was inferred rather than observed (layer 5 or 6), recipe run
+prints a notice on stderr saying why. From layer 5 it names the file it read,
 by its full path. The walk-up visits ancestors, so that file need not be in
 the working directory. The notice adds a line for every
-`launcher_context.json` the walk-up passed over because it could not be used
-(issue #1525):
+`launcher_context.json` the walk-up passed over because it could not be used:
 
 ```text
 amplihack: agent steps will run under 'copilot' (no AMPLIHACK_AGENT_BINARY or agent session marker was found). Set AMPLIHACK_AGENT_BINARY to choose a different agent CLI.
@@ -108,7 +106,7 @@ user owns (`which another user owns`). A reason never quotes the file. A stale f
 is not listed, because sessions end and an old file is expected. A file whose
 age cannot be known is different: however recent it is, it will never be used,
 so it is listed. The walk-up still continues past an unusable file, so a
-parent directory's file can still answer, but the notice now says so. Rust
+parent directory's file can still answer, but the notice says so. Rust
 callers get the same evidence from `agent_binary::resolve_detailed`
 (`Resolution::context_file` and `Resolution::unusable_contexts`).
 
@@ -132,7 +130,7 @@ an `AMPLIHACK_AGENT_BINARY` (layer 1), when the marker names a different CLI, re
 the marker it overruled. These docs tell you to export the variable to choose a
 CLI, so a profile line written for one CLI and still exported inside another's
 session looks exactly like this. Without the line, every step would run under
-the wrong CLI with nothing in the output saying why (issue #1335):
+the wrong CLI with nothing in the output saying why:
 
 ```text
 amplihack: agent steps will run under 'copilot' (AMPLIHACK_AGENT_BINARY is set and overrides CLAUDECODE, the claude session marker in this environment). If this is a claude session, unset AMPLIHACK_AGENT_BINARY to run under claude.
@@ -194,7 +192,7 @@ override usually still sees another Claude marker and repeats the line.
 Agent-step stderr is shown only when a step fails. Rust callers get the
 marker, variable and binary, from `Resolution::session_marker`.
 
-When the answer came from layer 5, recipe run also exports
+When the answer came from layer 6, recipe run also exports
 `AMPLIHACK_AGENT_BINARY_SOURCE=default:<binary>`. The tag keeps a guess a guess
 on the way down:
 
@@ -224,26 +222,19 @@ the tag. No `EnvBuilder` method exports a bare name (see below).
 
 ### What amplihack exports is tagged
 
-`AMPLIHACK_AGENT_BINARY` used to mean two things. Exported by you, it is an
+`AMPLIHACK_AGENT_BINARY` can carry two meanings. Exported by you, it is an
 instruction. Exported by amplihack, it only reports which session amplihack
 launched or saw, and an environment variable cannot control where it ends up.
 tmux copies the environment of whatever starts its server into the server's
 global environment, and every later session on the server starts from that
 copy (tmux(1), GLOBAL AND SESSION ENVIRONMENT).
 
-`amplihack copilot` exported `AMPLIHACK_AGENT_BINARY=copilot` untagged. An
-agent of that session following the `USER_PREFERENCES.md` line "Use detached
-tmux for any orch / recipe runner / build", with no server running, started
-one, and the server's global environment then held both `COPILOT_CLI=1` and
-`AMPLIHACK_AGENT_BINARY=copilot`. Untagged, the second is layer 1, above every
-session marker. A Claude Code session in a pane of that server ran every
-recipe step under copilot, with only the generic "overrides CLAUDECODE" line.
-The documented hand-off from that pane carried copilot too, because the pane
-itself resolved layer 1. A detached run launched into the server without the
-hand-off answered from layer 1 and printed nothing at all, because only a
-marker that answers is checked against the server (crusty review of #1490).
+An agent session can be the one that starts the server. If `amplihack copilot`
+exported the value untagged, a server started from that session would hold it
+as layer 1, above every session marker, and a Claude Code session in a pane of
+that server would run every recipe step under copilot.
 
-Only an untagged value is an instruction now. amplihack exports one only where
+So only an untagged value is an instruction. amplihack exports one only where
 someone chose the binary. Your own `AMPLIHACK_AGENT_BINARY` is passed on as it
 was. The hand-off is the caller deciding what the far side runs. Everything
 else amplihack exports is tagged:
@@ -251,7 +242,7 @@ else amplihack exports is tagged:
 | Exported by | Value | `AMPLIHACK_AGENT_BINARY_SOURCE` |
 | --- | --- | --- |
 | A launcher (`amplihack claude`, `amplihack copilot`, `--auto`, the fleet reasoner's `claude -p`, ...) | the CLI it starts | `session:<cli>`, or `default:<cli>` when it was itself started on an inherited guess naming it |
-| `recipe run`, to its steps | its answer | none when the answer came from layer 1; `session:<binary>` from layer 2 or 4; `user_config:<binary>` from layer 3; `default:<binary>` from layer 5 |
+| `recipe run`, to its steps | its answer | none for layer 1 or a `tmux_server:` value; `session:<binary>` for layer 2, 5 or a marker the server holds; `user_config:<binary>` for layer 3; `default:<binary>` for layer 6 |
 | `amplihack agent-binary --shell` (the hand-off) | the caller's answer | see [Handing the binary to a detached launch](#handing-the-binary-to-a-detached-launch) |
 | The Claude Code plugin's `bootstrap` | `claude`, unless you set a value | `session:claude` |
 
@@ -264,12 +255,8 @@ no method that exports a bare name:
   which exports it untagged only for `ResolutionSource::Env`.
 - `EnvBuilder::set` refuses the variable and its tag in debug and test builds.
 
-The public `EnvBuilder::with_agent_binary` exported an untagged name while its
-doc described a launch. The fleet reasoner used it for its `claude` child, so
-a reasoner run from a Copilot session handed `claude` an instruction beside
-the inherited `COPILOT_CLI` (crusty review of #1490 at 960eaacb). It was
-removed. Two exports do not go through `EnvBuilder`: `amplihack-launcher`'s
-prompt delivery and the `rust_trial` environment. Both tag their value through
+Two exports do not go through `EnvBuilder`: `amplihack-launcher`'s prompt
+delivery and the `rust_trial` environment. Both tag their value through
 `agent_binary::session_tag` and `agent_binary::export_tag`.
 
 The resolver ranks a `session:<binary>` value with the session markers of the
@@ -335,15 +322,14 @@ On the far side the caller's markers are missing, and the starter's are
 present:
 
 - A server started from a plain shell has no marker, so the run takes the
-  `copilot` default, announced as a guess (#1335).
+  `copilot` default, announced as a guess.
 - A server started from a Copilot session holds `COPILOT_CLI=1`. When
   `amplihack copilot` started that session, the server also holds the
   launcher's `AMPLIHACK_AGENT_BINARY=copilot`, tagged
   `AMPLIHACK_AGENT_BINARY_SOURCE=session:copilot`. A run launched into the
   server from Claude Code resolves to copilot from `COPILOT_CLI`. To the far
   side that is an observation, not a guess; only the tmux check above
-  announces it. Before the launcher tagged its export, the far side answered
-  from layer 1 instead, and nothing announced it (see
+  announces it (see
   [What amplihack exports is tagged](#what-amplihack-exports-is-tagged)).
 - A Claude Code session started in a pane of that server holds its own
   markers beside the server's. Its own `CLAUDECODE` answers, so its recipe
@@ -352,8 +338,7 @@ present:
   answer. That is why this can work for weeks and then stop when another
   agent restarts the server.
 
-`amplihack agent-binary` resolves in the caller's shell and prints the answer
-(issue #1525):
+`amplihack agent-binary` resolves in the caller's shell and prints the answer:
 
 ```console
 $ amplihack agent-binary
@@ -407,8 +392,7 @@ amplihack: agent steps will run under 'copilot' (AMPLIHACK_AGENT_BINARY was hand
   `AMPLIHACK_AGENT_BINARY_SOURCE=default:<binary>`, so it stays a guess on the
   far side and nothing there persists it. Handing over
   `AMPLIHACK_AGENT_BINARY` alone would turn it into an instruction, and the
-  nested `amplihack <cli>` would write it to `launcher_context.json`
-  (#1481 again).
+  nested `amplihack <cli>` would write it to `launcher_context.json`.
 - Any other answer is printed with an empty tag, so a stale
   `default:<same binary>` or `session:<same binary>` already in the server's
   environment cannot veto it. That includes an answer from a session marker,
@@ -419,7 +403,7 @@ amplihack: agent steps will run under 'copilot' (AMPLIHACK_AGENT_BINARY was hand
   The exception is an answer read from a marker the tmux server holds, which
   gets `tmux_server:<marker variable>` (above). That tag is not a guess
   either, but it is not an instruction: the resolver ranks the value beside it
-  between layers 3 and 4, below a live session marker and a configured
+  at layer 4, below a live session marker and a configured
   `agent.binary`, and above a marker the server holds and
   `launcher_context.json`. `migrate.sh` treats it as a choice, and
   `recipe run`, when that value answers, exports it to its steps untagged. A tag naming a marker of a different CLI than the value
@@ -480,7 +464,6 @@ Environment variables do not survive every subprocess boundary in the launcher's
 - `tmux new-session -d` gives the command the tmux server's global environment, copied from whatever started the server, not the caller's (see [Handing the binary to a detached launch](#handing-the-binary-to-a-detached-launch)).
 - `setsid` and `nohup` pass the caller's environment on unchanged (setsid(1), nohup(1)), so a process they start sees only what its caller had; one started from a cron job or a service manager has no session marker to inherit.
 - Sub-recipes spawned by `amplihack recipe run` invoke fresh `amplihack` binaries that may be reading env from the user's shell rather than the parent recipe runner.
-- Python hooks shell out to subcommands using `subprocess.run` which inherits the calling Python's env, not the Rust launcher's.
 
 That is why the environment variable is not the only layer. It is also why a
 recipe run resolves once, at the top, and hands the answer down explicitly
@@ -495,7 +478,7 @@ directory). It has no `$AMPLIHACK_RUNTIME_ROOT` layer.
 The allowlist is **fixed** and identical in Rust and the shell helper:
 
 ```text
-{ "claude", "copilot", "codex", "amplifier" }
+{ "agy", "amplifier", "claude", "codex", "copilot", "gemini" }
 ```
 
 Validation rules applied to every candidate value, from `AMPLIHACK_AGENT_BINARY` or a launcher context's `launcher` field, before it can win precedence. They are `agent_binary::validate_binary_name`, in this order:
@@ -506,18 +489,6 @@ Validation rules applied to every candidate value, from `AMPLIHACK_AGENT_BINARY`
 - No prefix matching, no substring matching, no shell expansion
 
 A value that fails is treated as if its source were unset. It is never coerced into another name, and the resolver never writes it into a log line, under any filter. A rejected `AMPLIHACK_AGENT_BINARY` gets no log line of its own, and a rejected `launcher` field is named only by its file's path and a fixed reason. The stderr notice names the variable, never its value. What each source gets instead is under [Resolution Precedence](#resolution-precedence).
-
-## Default Change: claude → copilot
-
-Prior to this refactor, the implicit default was `"claude"`. The default is now **`"copilot"`** to match the project's preferred runtime. To preserve the old behavior for an isolated invocation, set the env var explicitly:
-
-```sh
-AMPLIHACK_AGENT_BINARY=claude amplihack recipe run smart-orchestrator -c task_description="..."
-```
-
-To force `"claude"` for a single command, set `AMPLIHACK_AGENT_BINARY=claude`.
-
-**Existing `claude` users:** a fresh `.claude/runtime/launcher_context.json` with `"launcher": "claude"` from a prior `amplihack claude` session resolves to `claude` when no env override or session marker answers first.
 
 ## File Format: `launcher_context.json`
 
@@ -553,55 +524,6 @@ reads `launcher` and `timestamp`; the other fields are owned by
 
 Hooks are native `amplihack-hooks <subcommand>` commands registered in settings.
 They do not resolve per-binary script files.
-
-### Hook Event Variants
-
-`HookEvent` is an enum with eight variants. Each variant maps to a fixed on-disk filename:
-
-| `HookEvent` variant | Native command            | Fires when                                                                  |
-| ------------------- | ------------------------- | --------------------------------------------------------------------------- |
-| `SessionStart`      | `amplihack-hooks session-start` | A new agent session is initialized                                   |
-| `SessionEnd`        | `amplihack-hooks session-stop`  | A session terminates (normal exit, crash, or user interrupt)          |
-| `UserPromptSubmit`  | `amplihack-hooks user-prompt-submit` | The user submits a prompt to the agent                              |
-| `PreToolUse`        | `amplihack-hooks pre-tool-use` | Before any tool call is executed                                      |
-| `PostToolUse`       | `amplihack-hooks post-tool-use` | After any tool call completes (success or failure)                   |
-| `Stop`              | `amplihack-hooks stop` | The top-level agent stops emitting work                                      |
-| `SubagentStop`      | `subagent_stop.py`        | A subagent (`task` tool / explore / general-purpose) finishes               |
-| `PreCompact`        | `pre_compact.py`          | Before context compaction runs                                              |
-
-The mapping is encoded in `HookEvent::filename()` and is the single source of truth for hook discovery.
-
-### Missing-Hook Error
-
-If the file does not exist, the resolver returns:
-
-```rust
-HookError::MissingHookForBinary {
-    binary: String,
-    event: HookEvent,
-    expected_path: PathBuf,
-    remediation: &'static str,
-}
-```
-
-Display format:
-
-```text
-No SessionEnd hook registered for active agent binary 'copilot'.
-Expected at: /home/alice/.amplihack/.claude/hooks/copilot/session_end.py
-To fix: install the hook at the expected path, switch binaries by re-launching
-with one of: 'amplihack claude' / 'amplihack copilot' / 'amplihack codex' /
-'amplihack amplifier', or set AMPLIHACK_AGENT_BINARY explicitly for a single
-invocation.
-```
-
-**There is no fallback to `claude`'s hooks.** A missing `copilot` hook is reported as a hard error so the user can either install the hook or switch binary explicitly. Stub files that exist solely to swallow `MissingHookForBinary` are explicitly disallowed.
-
-The path is **always** validated:
-
-1. The binary name is checked against the allowlist before being substituted into the path.
-2. The constructed path is `canonicalize`d.
-3. The result must `starts_with(amplihack_home.canonicalize())` — any escape via symlink or `..` is rejected.
 
 ## Examples
 

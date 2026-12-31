@@ -241,7 +241,6 @@ cleanup.
 ## Related Documentation
 
 - [Documentation Knowledge Graph](documentation-knowledge-graph.md) — internal doc graph
-- [Doc Graph Quick Reference](../reference/doc-graph-quick-reference.md) — cheat sheet
 - [Agent Memory Architecture](agent-memory-architecture.md) — overall memory system
 
 ---

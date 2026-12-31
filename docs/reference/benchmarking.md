@@ -3,10 +3,9 @@
 Complete guide for running Microsoft's eval-recipes benchmarks to measure
 amplihack performance.
 
-!!! note "Rust Port"
-    The eval-recipes benchmarking system works with both the upstream Python
-    amplihack and amplihack-rs. When benchmarking amplihack-rs, the agent
-    config uses the Rust binary directly.
+!!! note
+    When benchmarking amplihack-rs, the agent config uses the Rust binary
+    directly.
 
 ## Quick Start
 
@@ -34,7 +33,6 @@ uv run scripts/run_benchmarks.py \
 |---|---|
 | `amplihack` | Baseline amplihack with full context and workflow orchestration |
 | `claude_code` | Vanilla Claude Code for baseline comparison |
-| `amplihack_pr1443_v2` | amplihack with task classification fix (+36.5 point improvement) |
 
 ## Common Tasks
 
@@ -116,24 +114,10 @@ To test a specific PR branch:
       --task-filter "name=TASK"
     ```
 
-## Proven Results
-
-**PR #1443 Validation** (2025-11-19):
-
-| Metric | Score |
-|---|---|
-| Baseline (main) | 6.5/100 (created skill instead of tool) |
-| With fix (PR #1443 V2) | 43.0/100 (created executable tool) |
-| **Improvement** | **+36.5 points** proven via actual benchmark |
-
 ## Timing Expectations
 
-| Phase | Duration |
-|---|---|
-| Docker build | ~60 seconds |
-| Task execution | 5–15 minutes |
-| Test scoring | 8–12 minutes |
-| **Total** | **15–25 minutes per task** |
+A task takes minutes rather than seconds. After the Docker image is built, most
+of the time goes on running the task and scoring the result.
 
 ## Troubleshooting
 
@@ -145,8 +129,8 @@ To test a specific PR branch:
 **Import errors in generated code**
 
 - This is expected — eval tests both architecture and execution
-- Architecture scores (30%) award partial credit for good design
-- Execution scores (70%) require working code
+- Architecture scores award partial credit for good design
+- Execution scores require working code
 
 **Docker build fails**
 

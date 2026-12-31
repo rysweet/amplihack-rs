@@ -2,12 +2,6 @@
 
 > [Home](../index.md) > Reference > CI Resource Discipline
 
-> [PLANNED - Implementation Pending]
->
-> This page defines the CI resource contract to apply while implementing the
-> provider-neutral workflow feature. Existing workflows should be updated to match
-> this reference when PR 6 lands.
-
 CI workflows use explicit concurrency, timeout, matrix, and cache boundaries so
 required coverage remains reliable without wasting runner resources.
 
@@ -32,16 +26,10 @@ why queueing cannot resurrect a superseded commit.
 
 ## Timeouts
 
-Jobs set explicit `timeout-minutes`. Long-running jobs split expensive setup,
-build, and test phases so failures report the constrained phase rather than
-timing out the whole workflow.
-
-| Job type | Typical timeout |
-| --- | --- |
-| Formatting and docs checks | 10 minutes |
-| Rust unit tests without heavy native backends | 30 minutes |
-| Workspace tests with native backends | 60 minutes |
-| Release packaging | 45 minutes per target |
+Jobs do not set `timeout-minutes`, apart from the recipe runner pin check. A job
+that a wall clock cancels keeps no step output and looks like a cancelled run, so
+slow jobs are measured and fixed instead. GitHub's six-hour ceiling still ends a
+hung job.
 
 ## Matrix boundaries
 
@@ -79,30 +67,20 @@ CI keeps required coverage while reducing avoidable resource use:
 
 ## Repository workflow mapping
 
-Apply the resource contract to the existing workflow files:
+The contract applies to the workflow files as follows:
 
-| Workflow file | Jobs | Required resource discipline |
+| Workflow file | Jobs | Resource discipline |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | `check`, `test`, `install-smoke`, `cross-compile`, `release` | Add workflow/ref concurrency, job timeouts, cache keys scoped by target, and keep `test` using `cache-targets: false` for native-heavy workspace tests. |
-| `.github/workflows/docs.yml` | `build`, `deploy` | Keep docs-only path filters, add a 10-minute build timeout, and keep deploy dependent on strict build success. |
-| `.github/workflows/release.yml` | `version-bump`, `build`, `release` | Use non-cancellable publish sections, keep matrix bounded to release targets, and set per-job release timeouts. |
-| `.github/workflows/publish-snapshot.yml` | `cross-compile`, `release` | Keep Rust-only path filters, bound the target matrix to supported snapshot targets, and set packaging timeouts. |
-| `.github/workflows/atlas.yml` | `build-atlas` | Keep artifact retention explicit and add a docs/atlas scoped path filter when atlas generation becomes expensive. |
-| `.github/workflows/invisible-char-scan.yml` | `scan` | Keep safe base checkout, add timeout, and keep permissions read-only. |
+| `.github/workflows/ci.yml` | `check`, `test`, `install-smoke`, `cross-compile`, `sccache-prune`, `release` | Concurrency by workflow, event and ref, cache keys scoped by target, and `cache-targets: false` for the native-heavy workspace tests. |
+| `.github/workflows/docs.yml` | `build`, `deploy` | Path filters for documentation, and deploy depends on a successful strict build. |
+| `.github/workflows/release.yml` | `version-bump`, `build`, `release`, `sccache-prune` | Publishing is not cancellable and the matrix is bounded to release targets. |
+| `.github/workflows/publish-snapshot.yml` | `cross-compile`, `release` | Rust path filters and a target matrix bounded to snapshot targets. |
+| `.github/workflows/atlas.yml` | `build-atlas` | Artifact retention is explicit. |
+| `.github/workflows/invisible-char-scan.yml` | `scan` | Safe base checkout and read-only permissions. |
 
 Provider-neutral workflow tests belong in `.github/workflows/ci.yml` as unit
 tests and deterministic simulations. Do not add live GitHub/Azure DevOps matrix
 jobs for provider behavior.
-
-## Implementation checklist
-
-1. Add or verify workflow-level concurrency for every workflow.
-2. Add `timeout-minutes` to every job.
-3. Keep Rust cache restore optional and keyed by lockfile, target, and runner.
-4. Keep provider simulations deterministic and offline.
-5. Ensure generated simulation and runtime artifacts are not cached or uploaded
-   unless explicitly needed for debugging.
-6. Keep release publishing non-cancellable once artifact publication starts.
 
 ## See also
 

@@ -318,5 +318,4 @@ EOF
 
 - [Power Steering Worktree Support](./worktree-support.md) - Feature overview
 - [How to Troubleshoot Worktrees](../../howto/power-steering-worktree-troubleshooting.md) - Fix common issues
-- [Git Utils API Reference](../../reference/git-utils-api.md) - Technical documentation
 - [Power Steering Configuration](./configuration.md) - Configuration options

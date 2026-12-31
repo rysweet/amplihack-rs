@@ -2,7 +2,6 @@
 title: Nonfatal documentation review checkpoint
 description: Structured review status, durable references and nonfatal checkpoint output.
 type: reference
-updated: 2026-10-08
 ---
 
 # Nonfatal documentation review checkpoint

@@ -2,7 +2,6 @@
 
 **Document Type**: Reference (Diátaxis)
 **Audience**: Developers working with amplihack internals
-**Last Updated**: 2026-02-19
 
 ## Overview
 
@@ -320,32 +319,6 @@ Use appropriate logging levels based on exception severity:
 | `WARNING`  | Degraded operation, using fallbacks     | Config file missing, using defaults |
 | `ERROR`    | Operation failed but service continues  | Request failed, will retry          |
 | `CRITICAL` | Fatal errors requiring immediate action | Database corruption detected        |
-
-## Migration Notes
-
-### Pre-PR #2407 & #2409
-
-Previously, many exception blocks were silent:
-
-```rust
-# Before
-try:
-    operation()
-except Exception:
-    pass  # Silent failure
-```
-
-### Post-PR #2407 & #2409
-
-All exception blocks now log errors while preserving fail-open/fail-safe semantics:
-
-```rust
-# After
-try:
-    operation()
-except Exception as e:
-    logging.debug(f"Operation failed: {e}")
-```
 
 ## See Also
 
